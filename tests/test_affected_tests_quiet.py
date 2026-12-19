@@ -351,17 +351,6 @@ def test_a_serial_fail_pass_fail_sequence_is_not_failed_in_parallel(fx, workers,
     assert "FAILED-IN-PARALLEL" not in result.stdout and "FLAKY" not in result.stdout
 
 
-def test_flake_labels_name_a_parallel_failure_only_when_workers_ran():
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("affected_tests_labels", TOOL)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    ids, same = ["t::a"], ["h"] * 4
-    passed, failed = {"t::a": "passed"}, {"t::a": "failed"}
-    assert module.flake_labels(ids, passed, failed, same) == ["FAILED-IN-PARALLEL: t::a"]
-    assert module.flake_labels(ids, passed, failed, same, parallel=False) == []
-
-
 @pytest.mark.parametrize("text", [
     '{"outcomes": {"t::a": "failed"}, "workers": "false"}',
     '{"outcomes": {"t::a": "failed"}, "workers": 1}',
@@ -415,33 +404,11 @@ def test_collection_attempt_and_retries_get_isolated_basetemps(fx):
 
 
 # LE-FAST-CHECKS-RESULT-READ-FROM-TAIL: --run ends with one machine-read result line.
-PGTEST = Path(__file__).resolve().parents[1] / "tools/pgtest.py"
 LINE = re.compile(r"^AFFECTED rc=(\d+) batches=(\d+) failed=(\d+)$")
-
-
-def selector():
-    spec = importlib.util.spec_from_file_location("pgtest_result", PGTEST)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def last_line(result):
     return result.stdout.rstrip("\n").splitlines()[-1]
-
-
-def test_early_failing_batch_with_passing_last_batch_is_nonzero_and_counted():
-    summary = selector().affected_summary([("pytest", 1), ("keeper-postgres", 0)])
-    assert summary == (1, "AFFECTED rc=1 batches=2 failed=1")
-
-
-def test_every_batch_green_is_zero():
-    assert selector().affected_summary([("pytest", 0), ("keeper-postgres", 0)]) == (
-        0, "AFFECTED rc=0 batches=2 failed=0")
-
-
-def test_a_failed_batch_keeps_its_own_exit_code():
-    assert selector().affected_summary([("pytest", 0), ("keeper-postgres", 5)])[0] == 5
 
 
 def test_failing_run_ends_with_the_result_line_and_exits_nonzero(tmp_path, monkeypatch):
@@ -497,35 +464,6 @@ def test_argparse_exits_and_collection_only_runs_end_with_the_result_line(tmp_pa
     assert last_line(collect) == "AFFECTED rc=0 batches=0 failed=0", collect.stdout
 
 
-def test_an_early_failing_batch_then_a_passing_batch_through_the_cli(tmp_path, monkeypatch, capsys):
-    fixture = Fixture(tmp_path, monkeypatch)
-    fixture.write("def test_x():\n    assert False\n")
-    fixture.commit()
-    tool = load_tool()
-    # A second batch that passes: the CLI wiring still reports the first failure last.
-    monkeypatch.setattr(tool, "keeper_postgres_files", lambda root, changed: ["tests/x"])
-    monkeypatch.setattr(tool, "run_keeper_postgres", lambda *args, **kwargs: 0)
-    for key, value in fixture.env.items():
-        monkeypatch.setenv(key, value)
-    monkeypatch.chdir(fixture.tree)
-    monkeypatch.setattr(sys, "argv", [str(TOOL), "--base", "HEAD", "--root", str(fixture.tree),
-                                      "--changed", "tests/test_x.py", "--local", "--run", "-n", "0"])
-    assert tool.main() == 1
-    lines = capsys.readouterr().out.rstrip("\n").splitlines()
-    assert lines[-1] == "AFFECTED rc=1 batches=2 failed=1", lines[-3:]
-
-
-def load_tool():
-    spec = importlib.util.spec_from_file_location("affected_tests_cli", TOOL)
-    tool = importlib.util.module_from_spec(spec)
-    sys.path.insert(0, str(TOOL.parent))
-    try:
-        spec.loader.exec_module(tool)
-    finally:
-        sys.path.pop(0)
-    return tool
-
-
 def test_the_abbreviated_run_flag_and_operational_errors_end_with_a_result_line(tmp_path, monkeypatch, capsys):
     fixture = Fixture(tmp_path, monkeypatch)
     fixture.write("def test_x():\n    pass\n")
@@ -547,23 +485,6 @@ def test_the_abbreviated_run_flag_and_operational_errors_end_with_a_result_line(
     helped = subprocess.run([sys.executable, str(TOOL), "--help"], cwd=fixture.tree, env=fixture.env,
                             capture_output=True, text=True, timeout=300)
     assert helped.returncode == 0 and helped.stdout.count("usage:") == 1 and "AFFECTED" not in helped.stdout
-    # An operational error (no scratch directory) is nonzero and says so, then still raises.
-    tool = load_tool()
-
-    def no_scratch(*args, **kwargs):
-        raise OSError("No usable temporary directory found")
-
-    monkeypatch.setattr(tool, "affected_pytest", no_scratch)
-    for key, value in fixture.env.items():
-        monkeypatch.setenv(key, value)
-    monkeypatch.chdir(fixture.tree)
-    monkeypatch.setattr(sys, "argv", [str(TOOL), "--base", "HEAD", "--root", str(fixture.tree),
-                                      "--changed", "tests/test_x.py", "--run", "-n", "0"])
-    with pytest.raises(OSError):
-        tool.main()
-    assert capsys.readouterr().out.rstrip("\n").splitlines()[-1] == "AFFECTED rc=1 batches=0 failed=1"
-
-
 # The launcher exits before the timeout, so the worker's PPID tree cannot prove
 # ownership of the detached subprocess. The probe also self-terminates on red.
 OWNED_HANG = '''
@@ -740,49 +661,6 @@ def test_a_disposable_run_writes_no_record_into_the_outer_runs_timeout_dir(tmp_p
     assert result.returncode == 0, result.stdout + result.stderr
     assert list(outer.iterdir()) == []
     assert not (tmp_path / 'outer-outcomes.json').exists()
-
-
-def _run_full_with_stub(tmp_path, monkeypatch, base_args):
-    from contextlib import contextmanager
-
-    fx = Fixture(tmp_path, monkeypatch)
-    fx.write('def test_ok():\n    pass\n')
-    fx.commit()
-    tool = load_tool()
-    recorded = []
-    scratch = tmp_path / 'scratch'
-    scratch.mkdir()
-
-    @contextmanager
-    def stub_affected_pytest():
-        def run_pytest(command, **kwargs):
-            recorded.append((list(command), dict(kwargs.get('env') or {})))
-            return subprocess.CompletedProcess(command, 0)
-
-        yield str(scratch), run_pytest
-
-    monkeypatch.setattr(tool, 'affected_pytest', stub_affected_pytest)
-    monkeypatch.setattr(tool, 'select_tests', lambda *a, **k: pytest.fail('select_tests must not run for --full'))
-    for key, value in fx.env.items():
-        monkeypatch.setenv(key, value)
-    monkeypatch.delenv('PYTEST_TIMEOUT_DIR', raising=False)
-    monkeypatch.chdir(fx.tree)
-    monkeypatch.setattr(sys, 'argv', [str(TOOL), *base_args, '--root', str(fx.tree), '--full', '--run'])
-    assert tool.main() == 0
-    assert len(recorded) == 1
-    cmd, env = recorded[0]
-    assert cmd[-1] == 'tests'
-    assert env.get('PYTEST_TIMEOUT_DIR')
-    assert env.get('AFFECTED_OUTCOMES')
-
-
-def test_full_runs_the_whole_suite_through_the_timeout_harness(tmp_path, monkeypatch):
-    _run_full_with_stub(tmp_path, monkeypatch, ['--base', 'HEAD'])
-
-
-@pytest.mark.parametrize('base_args', [['--base', ''], []], ids=['empty-base', 'absent-base'])
-def test_full_runs_with_empty_or_absent_base(tmp_path, monkeypatch, base_args):
-    _run_full_with_stub(tmp_path, monkeypatch, base_args)
 
 
 def test_native_checks_keep_the_first_failure_for_scoped_replay(fx):

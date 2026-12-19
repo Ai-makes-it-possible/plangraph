@@ -1,9 +1,11 @@
-use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use regex::Regex;
 use serde::Deserialize;
+
+#[path = "input_inventory.rs"]
+mod inventory;
+use inventory::repo_inputs;
 
 use super::{
     inputs::contains as rust_input,
@@ -21,133 +23,23 @@ fn root() -> PathBuf {
         .unwrap()
 }
 
-/// Walk repository Rust sources without descending into generated targets.
-fn sources(directory: &Path, files: &mut Vec<PathBuf>) {
-    for entry in fs::read_dir(directory).unwrap() {
-        let entry = entry.unwrap();
-        let kind = entry.file_type().unwrap();
-        if kind.is_dir() && entry.file_name() != "target" {
-            sources(&entry.path(), files);
-        } else if kind.is_file() && entry.path().extension().is_some_and(|ext| ext == "rs") {
-            files.push(entry.path());
-        }
-    }
-}
-
-/// Resolve Rust include literals, manifest-relative paths and checkout-root joins.
-fn repo_inputs(root: &Path) -> BTreeMap<String, String> {
-    let include = Regex::new(r"include_(str|bytes)!\s*\(\s*$").unwrap();
-    let join = Regex::new(r"\.join\(\s*$").unwrap();
-    let root_read = Regex::new(r"\b(?:read|read_to_string|open)\(\s*$").unwrap();
-    let manifest_ref = Regex::new(r#"env!\s*\(\s*"CARGO_MANIFEST_DIR"\s*\)"#).unwrap();
-    let tokens = Regex::new(concat!(
-        r#"(?s)//[^\n]*|/\*.*?\*/|"#,
-        r#"b?'(?:\\(?:u\{[0-9a-fA-F_]+\}|x[0-9a-fA-F]{2}|[^\n])|[^'\\\n])'|"#,
-        r#"r(#{0,16})"|"(?:\\.|[^"\\])*""#,
-    ))
-    .unwrap();
-    let mut files = Vec::new();
-    sources(&root.join("rust"), &mut files);
-    files.sort();
-    let mut inputs = BTreeMap::new();
-    for source in files {
-        let directory = source.parent().unwrap();
-        let manifest = directory
-            .ancestors()
-            .find(|dir| dir.join("Cargo.toml").is_file())
-            .unwrap();
-        let text = fs::read_to_string(&source).unwrap();
-        let uses_manifest = manifest_ref.is_match(&text);
-        let mut pos = 0;
-        while let Some(token) = tokens.captures_at(&text, pos) {
-            let hit = token.get(0).unwrap();
-            pos = hit.end();
-            let mut value = if let Some(hashes) = token.get(1) {
-                let closing = format!("\"{}", hashes.as_str());
-                let Some(end) = text[pos..].find(&closing) else {
-                    continue;
-                };
-                let value = &text[pos..pos + end];
-                pos += end + closing.len();
-                value
-            } else if hit.as_str().starts_with('"') {
-                &hit.as_str()[1..hit.as_str().len() - 1]
-            } else {
-                continue;
-            };
-            let before = &text[..hit.start()];
-            // Inspect the last 40 characters rather than every prefix of the source.
-            let context_start = before
-                .char_indices()
-                .rev()
-                .nth(39)
-                .map_or(0, |(offset, _)| offset);
-            let context = &before[context_start..];
-            if value.contains('\n') && !context.contains("include_") {
-                continue;
-            }
-            let mut bases = Vec::new();
-            if include.is_match(context) || (context.trim().is_empty() && include.is_match(before))
-            {
-                bases.push(directory);
-            }
-            // Test helpers such as read(relative) resolve named files against the checkout.
-            if root_read.is_match(context) {
-                bases.push(root);
-            }
-            if uses_manifest {
-                if let Some(relative) = value.strip_prefix("{}/") {
-                    value = relative;
-                    bases.push(manifest);
-                }
-                if join.is_match(context) || (context.trim().is_empty() && join.is_match(before)) {
-                    bases.push(root);
-                }
-            }
-            if value.contains("../") {
-                bases.extend([directory, manifest]);
-                if uses_manifest && value.starts_with("/../") {
-                    value = value.trim_start_matches('/');
-                }
-            }
-            for base in bases {
-                let Ok(path) = base.join(value).canonicalize() else {
-                    continue;
-                };
-                let Ok(relative) = path.strip_prefix(root) else {
-                    continue;
-                };
-                if path.is_file()
-                    && !relative.starts_with("rust")
-                    && !relative.components().any(|p| p.as_os_str() == ".git")
-                {
-                    let line = before.bytes().filter(|byte| *byte == b'\n').count() + 1;
-                    inputs.insert(
-                        relative.to_string_lossy().replace('\\', "/"),
-                        format!("{}:{line}", source.strip_prefix(root).unwrap().display()),
-                    );
-                }
-            }
-        }
-    }
-    inputs
-}
-
 /// Require every out-of-tree Rust test input to be registered explicitly.
 #[test]
 fn ci_select_rust_repository_inputs_are_selected() {
     let inputs = repo_inputs(&root());
     for witness in [
         "docs/schemas/examples/hosts.example.json",
-        "catalog/review-leg-limits.json",
         "tests/fixtures/redact_parity.json",
         "tools/check_changelog_docs.py",
         "tools/probe_admission_policy_guard.py",
         "tests/test_fleet_snapshot.py",
-        "deploy/omniroute/lib/invoke-go-gate.ps1",
+        "deploy/watchdog/watchdog.xml",
+        "deploy/bootstrap.ps1",
+        "deploy/bootstrap.sh",
         "deploy/omniroute/README.md",
-        "deploy/omniroute/clients/models.md",
         "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv",
+        "deploy/omniroute/lib/invoke-go-gate.ps1",
+        "deploy/omniroute/clients/models.md",
         "AGENTS.md",
         "skills/fleet-handoff/SKILL.md",
         ".mcp.json",
@@ -187,19 +79,24 @@ fn ci_select_selection_golden() {
         if matches!(
             path.as_str(),
             "deploy/omniroute/clients/models.md"
-                | "deploy/omniroute/README.md" // The central gateway cutover test reads this guide.
-                | "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv"
+                | "deploy/bootstrap.ps1"
+                | "deploy/bootstrap.sh"
                 | "AGENTS.md"
                 | "skills/fleet-handoff/SKILL.md"
                 | "skills/batch-writer/references/procedures.md"
+                | "skills/plangraph-planning/references/task-contract.md"
+                | "src/plangraph/review/writer_brief.md"
                 | "tools/affected_tests.py"
                 | "tools/merge_batch_plan.py"
                 | ".github/actions/fleet-helper/action.yml"
                 | "README.md"
                 | "catalog/ai-registry.json"
                 | "catalog/ai-registry.schema.json"
+                | "changelog.d/MCP-SPAWNER-PROJECT-SERVER.md"
                 | "deploy/omniroute/clients/litellm/config.yaml"
                 | "deploy/omniroute/combos.json"
+                | "deploy/omniroute/README.md" // The central gateway cutover test reads this guide.
+                | "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv"
                 | "docs/ci-gate.md"
                 | "docs/contract/keeper-contract-v1-routes.md"
                 | "docs/native-codex-writer.md"
@@ -207,8 +104,8 @@ fn ci_select_selection_golden() {
                 | "docs/operations/spawner-disk-admission.md"
                 | "docs/spawner-operations.md"
                 | "src/plangraph/config/improve_protected_paths.json"
-                | "skills/plangraph-planning/references/task-contract.md"
-                | "src/plangraph/review/writer_brief.md"
+                | "src/plangraph/fleet_sync/__main__.py"
+                | "src/plangraph/fleet_sync/genconfig.py"
                 | "tests/_split_ci_environment.py"
                 | "tests/merge_batch_env.py"
                 | "tests/test_spawner_overflow.py"
@@ -222,7 +119,7 @@ fn ci_select_selection_golden() {
     }
 }
 
-/// Verify the scanner recognizes all supported runtime and compile-time path forms.
+/// Verify the scanner recognizes file reads, includes, and selected test names.
 #[test]
 fn ci_select_scans_unlisted_inputs() {
     let temp = tempfile::tempdir().unwrap();
@@ -267,6 +164,13 @@ fn ci_select_scans_unlisted_inputs() {
             assert!(!rust_input(path), "{expression}");
         }
     }
+    let selector = "tests/test_unlisted.py";
+    fs::create_dir(root.join("tests")).unwrap();
+    fs::write(root.join(selector), "").unwrap();
+    let rust = format!("fn selected(test: &str) -> bool {{ test == {selector:?} }}");
+    fs::write(&source, rust).unwrap();
+    assert!(repo_inputs(&root).contains_key(selector));
+    assert!(!rust_input(selector));
     fs::create_dir(root.join(".git")).unwrap();
     fs::write(root.join(".git/config"), "").unwrap();
     fs::write(

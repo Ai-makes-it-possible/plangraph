@@ -605,7 +605,7 @@ fn a_failing_command_carries_its_stdout_and_stderr() {
 }
 #[cfg(unix)]
 #[test]
-fn busy_exit_maps_to_fast_checks_busy_and_other_exits_to_failed() {
+fn busy_exits_keep_their_retry_reasons() {
     use std::{os::unix::process::ExitStatusExt, process::ExitStatus};
 
     let error = |code| shared_check_error(&ExitStatus::from_raw(code << 8), "fixture stderr");

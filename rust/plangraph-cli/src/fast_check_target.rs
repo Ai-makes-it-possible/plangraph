@@ -23,6 +23,7 @@ pub(super) use queue::{configured_slot_wait, resolve_cargo_target};
 #[path = "../../test_support/build_host.rs"]
 mod build_host;
 
+/// A selector-bearing head with an unavailable build mount leaves no check state.
 #[cfg(target_os = "linux")]
 #[test]
 fn build_target_refusal_precedes_slot_acquisition() {
@@ -33,14 +34,33 @@ fn build_target_refusal_precedes_slot_acquisition() {
             "disk_low: no work mount meets 5 GiB and 10% free ({}: work mount unavailable)",
             root.join("missing").display()
         );
+        let head = pg_worker_core::git::git(&root, &["rev-parse", "HEAD"]).unwrap();
         assert_eq!(
-            super::owned::run_at(&root, &[], &"a".repeat(40), None, None).unwrap_err(),
+            super::owned::run_at(&root, &[], &head, None, None).unwrap_err(),
             expected
         );
         assert!(!root.join("cache").exists() && !root.join("missing").exists());
+        assert!(!pg_worker_core::worktree::fast_check_state_dir(&root)
+            .unwrap()
+            .exists());
         return;
     }
     let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let selector = root.join(super::gate::SELECTOR);
+    std::fs::create_dir_all(selector.parent().unwrap()).unwrap();
+    std::fs::write(selector, "").unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &["add", "."],
+        &["commit", "-qm", "selector"],
+    ] {
+        let output = pg_worker_core::git_test_support::command(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
     let mut command = Command::new(std::env::current_exe().unwrap());
     build_host::configure(&mut command, temp.path(), "refusal-fixture", None);
     let output = command
@@ -50,6 +70,8 @@ fn build_target_refusal_precedes_slot_acquisition() {
         ])
         .env(ROOT, temp.path())
         .env("PLANGRAPH_BUILD_MOUNTS", temp.path().join("missing"))
+        .env_remove(pg_worker_core::host_profile::BUILD_POLICY)
+        .env_remove(cargo_build_target::PIN_ENV)
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
@@ -358,8 +380,11 @@ fn run_step_with_state(
         );
     }
     if tests && status.success() && !observed.positive {
-        eprintln!("fast-checks: Cargo test step reported no passing tests");
-        return Ok(zero_test_status());
+        eprintln!(
+            "fast-checks: Cargo test reported no passing tests for {:?}",
+            command.get_args()
+        );
+        return Ok(red::zero_test_status());
     }
     Ok(status)
 }
@@ -489,18 +514,6 @@ fn zero_exit_status() -> std::process::ExitStatus {
 fn zero_exit_status() -> std::process::ExitStatus {
     use std::os::windows::process::ExitStatusExt;
     std::process::ExitStatus::from_raw(0)
-}
-
-#[cfg(unix)]
-fn zero_test_status() -> std::process::ExitStatus {
-    use std::os::unix::process::ExitStatusExt;
-    std::process::ExitStatus::from_raw(1 << 8)
-}
-
-#[cfg(windows)]
-fn zero_test_status() -> std::process::ExitStatus {
-    use std::os::windows::process::ExitStatusExt;
-    std::process::ExitStatus::from_raw(1)
 }
 
 /// Stream Cargo diagnostics and collect lock waits and failed target hints.

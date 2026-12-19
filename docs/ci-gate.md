@@ -120,6 +120,12 @@ Branch protection on `main` requires only the `ci-gate` check — no review requ
 
 A `Commit trailers` step (`tools/ci_commit_gate.py`) checks each PR commit for a non-Claude `Writer:` trailer — the Writer may name a Claude model only as `claude-<model> <run|session|uuid id> [(note)]` (shape-only check; `claude-<model>` and the run-hex id are lowercase only, a uuid may be any case; the optional note is one parenthesised span that may not contain `)` (so no nested parens), a newline, or a second `Writer:` marker in any case) — and a `Test-Removal:` trailer when tests are removed. Exempt shas are listed in `tools/ci_commit_exempt.txt`.
 
+## Early policy job
+
+The `new-code-lang` job runs the base-pinned commit trailer check on pull
+requests and pushes beside the suites. Full pull requests also check migration
+declarations there. The required gate retains its policy checks for runs that
+did not complete early policy, including the title and description check.
 ## Where CI time goes
 
 Measured from the 485 runs of `tests.yml` created 2026-11-21 00:07Z to 2026-11-28 03:15Z (GitHub API runs 44841710542 to 46101977982, job rows per run; wall = run start to last update). Every job ran on a GitHub-hosted runner (`ubuntu-24.04` 7196 jobs, `windows-latest` 459): the repository variables `CI_SELF_HOSTED`, `CI_SELF_HOSTED_WIN` and `LAND_CREATOR_ID` are unset on 2026-11-28 (only the two `*_LABELS` variables exist), so the self-hosted paragraph below and the `tested-ff` push shortcut in `ci_select.py` do not apply today.
@@ -313,6 +319,9 @@ If main advances, refresh the candidate and lane receipts against the new main S
 the file-size ratchet uses the current baseline.
 
 ## Changed-test replay for the legacy Python batch builder
+
+The Windows replay planner invokes `plangraph windows-ci-commands` through the
+batch runner. An unavailable CLI is reported as a batch refusal.
 
 For new work, use the [pull request and merge queue rules](../AGENTS.md#branches-and-landing).
 The receipt commands here describe the legacy builder.

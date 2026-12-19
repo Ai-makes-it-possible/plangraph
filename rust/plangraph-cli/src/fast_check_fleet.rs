@@ -11,6 +11,7 @@ use crate::fast_check_dispatch::{
 };
 use pg_worker_core::host_command;
 use pg_worker_core::host_probe::{self, HostProbe};
+use pg_worker_core::host_profile::HostProfile;
 use pg_worker_core::hosts::{HostEntry, HostRegistry};
 use std::io::Write;
 use std::path::Path;
@@ -27,20 +28,18 @@ fn words(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| s.to_string()).collect()
 }
 
-/// `ssh` to the host's route (validated, option-safe) running `argv`; a WSL host goes
-/// through `wsl.exe --distribution D --exec`, in `cwd` when `in_cwd`.
+/// Run `argv` over SSH, with the registry's guest PATH on WSL and the checkout as requested.
 fn remote_command(host: &Candidate, argv: &[String], in_cwd: bool) -> Result<Command, String> {
     let route = host.route.as_deref().ok_or("host has no SSH route")?;
     let mut command = host_command::ssh(route).map_err(|_| "invalid SSH route".to_string())?;
     if let Some(distro) = host.wsl_distro.as_deref() {
-        if !host_command::valid_wsl_distro(distro) {
-            return Err("invalid WSL distribution".into());
-        }
-        command.args(["wsl.exe", "--distribution", distro]);
+        let mut hop = host_command::wsl_exec(distro, host.wsl_path.as_deref())
+            .map_err(|error| error.to_string())?;
         if in_cwd {
-            command.arg("--cd").arg(windows_word(&host.cwd)?);
+            // WSL consumes --cd as a launcher option before --exec.
+            hop.splice(3..3, ["--cd".into(), windows_word(&host.cwd)?]);
         }
-        command.arg("--exec");
+        command.args(hop);
         for word in argv {
             command.arg(windows_word(word)?);
         }
@@ -130,6 +129,7 @@ impl Fleet for Machines {
             mem_available_mb: probe.mem_available_mb,
             cpus: probe.cpus,
             load1: probe.load1,
+            psi_cpu_avg10: probe.psi_cpu_avg10,
             unavailable,
         })
     }
@@ -188,32 +188,45 @@ pub(super) fn check_capacity(checkout: &Path) -> Result<(), String> {
     disk(&target.primary)
 }
 
-/// Resolve a candidate's local or remote probe route from the fleet registry.
-fn candidate(host: &HostEntry, local: &str, cwd: String) -> Option<Candidate> {
+/// Resolve a registered host's route and guest PATH, reading its CPU profile for placement.
+fn candidate(
+    host: &HostEntry,
+    local: &HostEntry,
+    cwd: String,
+    checkout: Option<&Path>,
+) -> Option<Candidate> {
     Some(Candidate {
         name: host.id.clone(),
-        route: if host.id == local {
+        route: if host.id == local.id {
             None
         } else {
             Some(host.ssh_route()?)
         },
         wsl_distro: host.wsl_distro.clone(),
+        wsl_path: host.env.get("PATH").cloned(),
         cwd,
         mem_floor_mb: host.caps.mem_floor_mb,
+        cpu_load_threshold: checkout.map_or(host_probe::DEFAULT_CPU_LOAD_THRESHOLD, |checkout| {
+            HostProfile::placement_cpu_threshold(checkout, &host.id, None)
+        }),
     })
 }
 
+/// Resolve eligible hosts carrying the dispatch repository.
 fn candidates(
     registry: &HostRegistry,
     repo: &str,
     only: &[String],
 ) -> Result<Vec<Candidate>, String> {
-    let me = registry.self_host().id.clone();
+    let local = registry.self_host();
+    let checkout = local
+        .repo("plangraph")
+        .map_or(Path::new("."), |repo| Path::new(&repo.root));
     let found: Vec<Candidate> = registry
         .hosts
         .iter()
         .filter(|h| !h.inventory_only() && (only.is_empty() || only.contains(&h.id)))
-        .filter_map(|host| candidate(host, &me, host.repo(repo)?.root.clone()))
+        .filter_map(|host| candidate(host, local, host.repo(repo)?.root.clone(), Some(checkout)))
         .collect();
     if found.is_empty() {
         return Err(format!("no registry host carries repo {repo}"));
@@ -229,7 +242,7 @@ fn log_attempts(path: &Path, done: &crate::fast_check_dispatch::Done) -> Result<
         .map_err(|e| format!("{}: {e}", path.display()))?;
     for (index, attempt) in done.attempts.iter().enumerate() {
         let row = serde_json::json!({
-            "host": attempt.host, "attempt": index + 1, "verdict": attempt.verdict,
+            "host": attempt.host, "attempt": index + 1, "verdict": attempt.verdict, "reason": attempt.reason,
         });
         writeln!(file, "{row}").map_err(|e| e.to_string())?;
     }
@@ -248,6 +261,7 @@ pub(super) fn run(args: &[String]) -> super::Result<()> {
     let mut only: Vec<String> = Vec::new();
     let mut command: Vec<String> = Vec::new();
     let mut writer_state = None;
+    let mut excluded = Vec::new();
     let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
@@ -256,6 +270,7 @@ pub(super) fn run(args: &[String]) -> super::Result<()> {
             "--log" => log = Some(take(args, &mut index)?),
             "--report" => report = Some(take(args, &mut index)?),
             "--writer-state" => writer_state = Some(take(args, &mut index)?),
+            "--exclude-host" => excluded.push(take(args, &mut index)?),
             "--hosts" => {
                 only = take(args, &mut index)?
                     .split(',')
@@ -280,6 +295,9 @@ pub(super) fn run(args: &[String]) -> super::Result<()> {
     }
     if command.is_empty() && writer_state.is_none() {
         return Err("--dispatch needs a command after --".into());
+    }
+    if !excluded.is_empty() && writer_state.is_none() {
+        return Err("--exclude-host requires --writer-state".into());
     }
     let registry = HostRegistry::load(Path::new(
         &registry.ok_or("--dispatch needs --registry FILE")?,
@@ -308,7 +326,7 @@ pub(super) fn run(args: &[String]) -> super::Result<()> {
         writer_state: writer_state.map(Into::into),
     };
     if fleet.writer_state.is_some() {
-        let decision = place_writer(&fleet, &hosts, &fleet.local);
+        let decision = place_writer(&fleet, &hosts, &fleet.local, &excluded)?;
         println!(
             "{}",
             serde_json::to_string(&decision).map_err(|error| error.to_string())?
@@ -364,7 +382,7 @@ pub(crate) fn registry_capacity(
         let reads: Vec<_> = hosts
             .iter()
             .map(|host| {
-                candidate(host, &local.id, String::new())
+                candidate(host, local, String::new(), None)
                     .map(|route| scope.spawn(move || probe_capacity(&route, cutoff)))
             })
             .collect();

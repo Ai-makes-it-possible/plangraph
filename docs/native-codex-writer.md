@@ -667,12 +667,14 @@ Commit gates can start at the recorded upstream main when it descends from the
 admitted base and the writer head contains that main commit.
 
 Fast checks select affected Python files, named Rust integration targets, and unit
-tests. A retry of a specific pytest node needs a passing result for that node.
-Ordinary targeted pytest steps use pytest's exit status. The retry explicitly
-requests a short passed-test report so it can verify the selected node.
-Unit support is matched by include path. Shared configuration can request
-broader coverage, which the selector defers to `plangraph fast-checks --train` on a
-checked-out `batch/*`, `train/*` or `land/train-*` branch.
+tests. Ordinary targeted pytest steps use pytest's exit status. Replayed pytest
+nodes run with `-rfEp` to report each passed, failed, and errored node. A retry
+requires a passing result for each selected node.
+A changed Rust support file under a package's `tests` directory selects unit
+tests when a source module includes it through `include!` or `#[path]`.
+When shared configuration calls for broader coverage, the selector records the
+deferral and keeps the affected plan. Use `plangraph fast-checks --train` on a
+checked-out `batch/*`, `train/*` or `land/train-*` branch for full selection.
 The gate refuses a script removed from the base or missing from a sparse checkout
 when that script is tracked in the checked revision.
 When the checkout supplies the policy crate, the head gate builds and stages

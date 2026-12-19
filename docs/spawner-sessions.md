@@ -198,3 +198,20 @@ The guard checks uv's working directory and project overrides, including
 `-C`, as well as explicit virtual environment and pip installation targets.
 Pip can still select an interpreter by name or version. The guard refuses
 targets whose parent-directory traversal it cannot resolve.
+
+## Remote writer checkout identity
+
+An explicit writer checkout starts on its pinned commit. The overflow caller
+uses a transferred worker ref when one exists. If a registered worker already
+has the commit and no bundle is needed, the Rust placement command supplies
+a dedicated worker ref. The worker must resolve that ref to the pinned commit
+before it starts the session.
+
+The overflow caller passes the pinned commit and optional transferred ref to
+`plangraph overflow-placed-base` before launching the worker. It uses
+`PLANGRAPH_BIN` when configured and resolves `plangraph` on PATH otherwise.
+
+Host bootstrap checks cover both Linux systemd scheduling and Windows task
+registration. The Windows watchdog bridge uses the CLI selected by bootstrap,
+even when that executable is outside PATH. The native installer writes the task
+XML and reports Task Scheduler diagnostics when registration fails.

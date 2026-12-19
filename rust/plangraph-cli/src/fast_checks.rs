@@ -25,6 +25,8 @@ mod full;
 mod gate;
 #[path = "fast_check_lane_gate.rs"]
 mod lane_gate;
+#[path = "fast_check_nextest.rs"]
+mod nextest;
 #[path = "fast_check_worktree.rs"]
 mod owned;
 #[path = "fast_check_python.rs"]
@@ -170,6 +172,7 @@ fn exit_code(result: &Result<()>) -> i32 {
     match result {
         Ok(()) => 0,
         Err(error) if error.starts_with(POOL_BUSY) => stamp::BUSY_EXIT,
+        Err(error) if error.starts_with(stamp::HOST_BUSY) => stamp::HOST_BUSY_EXIT,
         Err(_) => 1,
     }
 }
@@ -478,6 +481,23 @@ fn execute(args: &[String]) -> Result<()> {
     if let Some((pin, encoded, _mount, target, cargo_path, deadline)) =
         cargo.as_ref().filter(|_| !candidate)
     {
+        if let Some(index) = steps.iter().position(|step| step.label == nextest::LABEL) {
+            let step = steps.remove(index);
+            let tick = Instant::now();
+            pin.revalidate().map_err(|error| error.to_string())?;
+            let result = nextest::run(&root, &step, target, cargo_path.as_deref(), encoded);
+            let seconds = tick.elapsed();
+            println!("{} wall seconds: {:.3}", step.label, seconds.as_secs_f64());
+            checks.push(Check {
+                label: step.label.clone(),
+                rc: i32::from(result.is_err()),
+                seconds: seconds.as_secs_f64(),
+            });
+            if let Err(error) = result {
+                eprintln!("{}: {error}", step.label);
+                return finish(start.elapsed(), &checks, &[step.label], results.as_deref());
+            }
+        }
         for step in steps.iter().filter(|step| readiness::applies(step)) {
             let mut command = Command::new(&step.args[0]);
             replay::scrub_test_env(&mut command);
@@ -696,6 +716,16 @@ fn execute(args: &[String]) -> Result<()> {
         failures.push("base-replay".into());
     }
     let result = finish(start.elapsed(), &checks, &failures, results.as_deref());
+    if failures == ["affected-tests"]
+        && !red_tests.is_empty()
+        && red_tests
+            .iter()
+            .all(|row| row.starts_with("pytest-timeout "))
+    {
+        if let Some(busy) = crate::fast_check_dispatch::host_busy_timeout("affected-tests") {
+            return Err(busy);
+        }
+    }
     if !red_tests.is_empty() {
         println!("fast-checks red tests:");
         let mut printed = std::collections::HashSet::new();

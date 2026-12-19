@@ -1,8 +1,8 @@
 //! Gate a candidate revision and choose its activation source.
 use super::super::{object_id, refresh_main::fetch_main, ReleaseStamp};
 use super::{
-    atomic, binary_dir, defer, failed_units, git, preview, readback, receipt, receipt_path,
-    restore, state_path, tree, Cycle, Gh,
+    atomic, binary_dir, defer, failed_units, git, markers, preview, readback, receipt,
+    receipt_path, restore, state_path, Cycle, Gh,
 };
 use crate::{land::keeper_schema, oversight::release_gate};
 use std::{fs, io, path::Path, process::Command};
@@ -22,13 +22,8 @@ impl Cycle<'_> {
         let mut gh = Gh {
             repo: config.github_repo.clone(),
         };
-        let shared = config
-            .shared_state
-            .join(config.github_repo.replace('/', "~"));
         self.step = "shared-state";
-        if !config.shared_state.is_dir() {
-            return Err("the configured shared_state directory is unavailable".into());
-        }
+        let shared = config.shared()?;
         let (fleet_available, _fleet) = self.lock(&shared, "rollout")?;
         if !fleet_available {
             return defer("another fleet rollout is running");
@@ -60,7 +55,7 @@ impl Cycle<'_> {
         let prefix = shared.join(&self.sha);
         self.step = "bad-release";
         match fs::read_to_string(prefix.with_extension("bad")) {
-            Ok(reason) if reason == "held for Keeper schema change" => {
+            Ok(reason) if reason == markers::SCHEMA_HOLD => {
                 return Err("fleet has held this Keeper schema change".into());
             }
             Ok(_) => {
@@ -165,8 +160,7 @@ impl Cycle<'_> {
             if self.dry_run {
                 self.trace("PLAN hold", held.display());
             } else {
-                atomic::write(&held, b"held for Keeper schema change")
-                    .map_err(|e| e.to_string())?;
+                atomic::write(&held, markers::SCHEMA_HOLD.as_bytes()).map_err(|e| e.to_string())?;
             }
             return Err(format!(
                 "held release with Keeper schema change {before} to {after}"
@@ -194,11 +188,11 @@ impl Cycle<'_> {
                 !self.dry_run,
             )
             .map_err(|error| error.to_string())
-            .and_then(|value| tree(&value))
             {
                 Ok(release) => {
-                    self.trace("OK readback", format!("verified local release {release}"));
-                    return self.finish_cycle(release);
+                    let tree = release["rust_tree"].as_str().unwrap_or_default();
+                    self.trace("OK readback", format!("verified local release {tree}"));
+                    return self.finish_cycle(&release);
                 }
                 Err(error) => self.trace(
                     "PLAN invalidate-receipt",
@@ -222,6 +216,7 @@ impl Cycle<'_> {
             .transpose()
             .map_err(|error| error.to_string())?
             .flatten();
+        // Sample the running system before advancing HEAD or replacing release files.
         self.step = "failed-units-before";
         let failed_before = failed_units(repo)?;
         self.trace(
@@ -254,13 +249,19 @@ impl Cycle<'_> {
                 self.fail_install(&snapshot, &shared, &mut gh, error, prior_good)
             })?;
         self.step = "publish-receipt";
-        if let Err(error) = atomic::write(&local_receipt, self.sha.as_bytes()) {
-            let error = error.to_string();
+        // Clear the failed health cycle before the receipt commits this activation.
+        let publish = markers::clear_pending(&shared, &self.sha)
+            .map_err(|error| format!("clear pending health failure: {error}"))
+            .and_then(|()| {
+                atomic::write(&local_receipt, self.sha.as_bytes())
+                    .map_err(|error| error.to_string())
+            });
+        if let Err(error) = publish {
             self.fail_install(&snapshot, &shared, &mut gh, &error, prior_good);
             return Err(error);
         }
         snapshot.finish()?;
-        self.finish_cycle(release)
+        self.finish_cycle(&release)
     }
 }
 

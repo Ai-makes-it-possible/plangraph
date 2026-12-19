@@ -3,7 +3,7 @@ use super::refresh_main::verify_current;
 use super::{
     binary_dir, git, install_with, plan, readback,
     rollout_artifacts::{BuildHost, BuildRelease},
-    stamp_path, state_path,
+    stamp_path, state_path, InstallHost,
 };
 use crate::{atomic, ci_watch::github::Gh, oversight};
 use pg_worker_core::redact;
@@ -19,9 +19,11 @@ use std::{
 mod health_checks;
 #[path = "rollout_restore.rs"]
 mod restore;
-use health_checks::{binary_health, failed_units, health, spawn_health};
+use health_checks::{binary_health, failed_units, health, retry, spawn_health};
 #[path = "rollout_cli.rs"]
 mod cli;
+#[path = "rollout_markers.rs"]
+mod markers;
 #[path = "rollout_preflight.rs"]
 mod preflight;
 #[path = "rollout_preview.rs"]
@@ -91,6 +93,14 @@ impl Config {
         }
         Ok(())
     }
+
+    /// Locate the repository's namespace in the mounted fleet state.
+    fn shared(&self) -> Result<PathBuf, String> {
+        if !self.shared_state.is_dir() {
+            return Err("the configured shared_state directory is unavailable".into());
+        }
+        Ok(self.shared_state.join(self.github_repo.replace('/', "~")))
+    }
 }
 
 struct Cycle<'a> {
@@ -103,7 +113,7 @@ struct Cycle<'a> {
 
 impl Cycle<'_> {
     /// Check freshness after publishing the healthy activation receipt.
-    fn finish_cycle(&mut self, release: String) -> Result<Option<String>, String> {
+    fn finish_cycle(&mut self, receipt: &serde_json::Value) -> Result<Option<String>, String> {
         self.step = "freshness";
         if self.dry_run {
             self.trace(
@@ -114,10 +124,13 @@ impl Cycle<'_> {
             return Ok(None);
         }
         verify_current(&self.config.repo, &self.sha).map_err(|e| e.to_string())?;
-        if let Err(error) = oversight::release_recovered(self.home, &self.config.host) {
+        let reader_current = receipt["process_reader_current"] == true;
+        if let Err(error) =
+            oversight::release_recovered(self.home, &self.config.host, reader_current)
+        {
             eprintln!("FAIL host-sync inbox: {error}");
         }
-        Ok(Some(release))
+        tree(receipt).map(Some)
     }
 
     /// Apply the release using the established installer and check what the unit will run.
@@ -127,7 +140,7 @@ impl Cycle<'_> {
         failed_before: &BTreeSet<String>,
         bin: &Path,
         source: Option<BuildRelease<'_>>,
-    ) -> Result<String, String> {
+    ) -> Result<serde_json::Value, String> {
         let config = self.config;
         let repo = &config.repo;
         self.step = "advance";
@@ -139,7 +152,7 @@ impl Cycle<'_> {
         let mut names = Vec::new();
         install_with(
             repo,
-            self.home,
+            &InstallHost::local(self.home, &config.host),
             config.with_keeper_backup,
             plan::plan,
             source.as_ref(),
@@ -161,9 +174,9 @@ impl Cycle<'_> {
         self.step = "binary-health";
         binary_health(repo, bin, &names)?;
         self.step = "keeper-whoami";
-        health(repo, &config.whoami)?;
+        retry(self.step, || health(repo, &config.whoami))?;
         self.step = "dry-run-spawn";
-        spawn_health(repo, &config.spawn)?;
+        retry(self.step, || spawn_health(repo, &config.spawn))?;
         self.step = "failed-units-after";
         let failed = failed_units(repo)?;
         let newly_failed = failed
@@ -174,7 +187,7 @@ impl Cycle<'_> {
             self.step = "newly-failed-units";
             return Err(format!("units newly failed: {}", newly_failed.join(", ")));
         }
-        tree(&release)
+        Ok(release)
     }
 
     /// Restore a cycle that never published its receipt before evaluating another release.
@@ -211,7 +224,7 @@ impl Cycle<'_> {
         Err(error.into())
     }
 
-    /// Fence a release only after a failed health probe.
+    /// Record a failed activation and fence only after a previous failed cycle for this head.
     fn fail_install(
         &self,
         snapshot: &restore::Snapshot,
@@ -227,14 +240,16 @@ impl Cycle<'_> {
                 "binary-health" | "keeper-whoami" | "dry-run-spawn" | "newly-failed-units"
             )
         {
-            let bad = shared.join(format!("{}.bad", self.sha));
-            match atomic::write(&bad, redact::redact(error).as_bytes()) {
-                Ok(()) => fenced = true,
-                Err(error) => self.finding("mark-bad", &error.to_string()),
+            match markers::record_failure(shared, &self.sha, &format!("{}: {error}", self.step)) {
+                Ok(bad) => fenced = bad,
+                Err(error) => self.finding("record-health-failure", &error),
             }
         }
         self.restore(snapshot, error);
         if fenced {
+            if let Err(error) = markers::clear_pending(shared, &self.sha) {
+                self.finding("clear-pending", &error);
+            }
             self.request_revert(shared, gh);
         }
     }

@@ -121,16 +121,18 @@ fn output(command: &mut Command) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&result.stdout).trim().into())
 }
 fn shared_check_error(status: &ExitStatus, output: &str) -> Option<String> {
-    match status.code() {
-        Some(0) => None,
-        code => Some(
-            check_busy_error(code, output)
-                .unwrap_or_else(|| format!("plangraph fast-checks failed ({status}):\n{output}")),
-        ),
+    if let Some(error) = check_busy_error(status.code(), output) {
+        Some(error)
+    } else if status.success() {
+        None
+    } else {
+        Some(format!(
+            "plangraph fast-checks failed ({status}):\n{output}"
+        ))
     }
 }
 
-/// Interpret the exit contract consistently for local checks and host-run.
+/// Both busy exits allow retrying the same head. Keep their reasons for host placement.
 fn check_busy_error(code: Option<i32>, output: &str) -> Option<String> {
     use pg_worker_core::fast_check_stamp::{BUSY_EXIT, HOST_BUSY_EXIT};
     let reason = match code? {
