@@ -11,12 +11,13 @@ use std::time::Duration;
 /// Model the Keeper release immediately before create previews were introduced.
 #[test]
 fn define_check_cannot_create_on_a_legacy_keeper() {
-    let (output, writes) = preview_against(native_cli(), false, "");
-    assert_eq!(writes, 0, "a legacy Keeper would have created the batch");
-    assert_eq!(output.status.code(), Some(2));
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("does not support definition previews")
-    );
+    for cli in [native_cli(), pg_cli()] {
+        let (output, writes) = preview_against(cli, false, "");
+        assert_eq!(writes, 0, "a legacy Keeper would have created the batch");
+        assert_eq!(output.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&output.stderr)
+            .contains("does not support definition previews"));
+    }
 }
 
 /// A malformed success reply must surface as a refusal before any output is emitted.
@@ -45,7 +46,7 @@ fn define_check_normalizes_the_definition_envelope_in_rust() {
                                      "under":"demo:GOAL","review_tier":"high"}]);
     let file = serde_json::json!({"parent":"demo:GOAL",
                                  "items":[{"project":"demo","id":"VALID"}]});
-    for mut cli in [native_cli(), pg_json_cli()] {
+    for mut cli in [native_cli(), native_json_cli(), pg_json_cli()] {
         cli.args(["--tier", "high"]);
         let (output, writes) = preview_batch(
             cli,
@@ -63,7 +64,23 @@ fn define_check_normalizes_the_definition_envelope_in_rust() {
     }
 }
 
-/// The pg entry point uses the same request guard and supports JSON output.
+/// Native JSON previews use the same request guard.
+#[test]
+fn native_json_define_check_uses_the_guarded_preview() {
+    let (refused, writes) = preview_against(native_json_cli(), false, "");
+    assert_eq!(writes, 0);
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("does not support definition previews")
+    );
+    let (checked, writes) =
+        preview_against(native_json_cli(), true, r#"{"checked":["demo:VALID"]}"#);
+    assert_eq!(writes, 0);
+    assert!(checked.status.success(), "{:?}", checked.stderr);
+    assert_eq!(checked.stdout, b"{\"checked\":[\"demo:VALID\"]}\n");
+}
+
+/// The compatibility entry preserves JSON output and the preview request guard.
 #[test]
 fn pg_define_check_uses_the_guarded_preview() {
     let (refused, writes) = preview_against(pg_json_cli(), false, "");
@@ -78,7 +95,76 @@ fn pg_define_check_uses_the_guarded_preview() {
     assert_eq!(checked.stdout, b"{\"checked\":[\"demo:VALID\"]}\n");
 }
 
-/// The compatibility entry forwards its options through the installed native supervisor.
+/// Without the native preview binary, the compatibility command refuses before sending a write.
+#[test]
+fn pg_define_check_refuses_without_a_native_parser() {
+    let fixture = tempfile::tempdir().unwrap();
+    let definitions = fixture.path().join("items.json");
+    std::fs::write(&definitions, r#"[{"project":"demo","id":"VALID"}]"#).unwrap();
+    let output = test_python::command()
+        .env_remove("PLANGRAPH_BIN")
+        .env("PLANGRAPH_KEEPER_PARSER", fixture.path().join("missing"))
+        .args([
+            "-c",
+            r#"
+from types import SimpleNamespace
+from unittest.mock import patch
+import sys
+from plangraph.keeper.cli_output_verbs import cmd_define
+
+args = SimpleNamespace(check=True, edit=False, file=sys.argv[1], tier=None)
+session = SimpleNamespace(_url='http://127.0.0.1:1', json_mode=True)
+with patch('plangraph.keeper.cli_verbs.write') as write:
+    assert cmd_define(args, session) == 2
+    write.assert_not_called()
+"#,
+        ])
+        .arg(definitions)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
+/// The compatibility parser refuses invalid input locally, including malformed standard input.
+#[test]
+fn pg_define_check_refuses_bad_definitions_without_a_traceback() {
+    let fixture = tempfile::tempdir().unwrap();
+    let missing = fixture.path().join("missing.json");
+    let malformed = fixture.path().join("malformed.json");
+    std::fs::write(&malformed, "{").unwrap();
+    for (file, diagnostic) in [
+        (missing.as_path(), "read definitions"),
+        (malformed.as_path(), "parse definitions"),
+        (std::path::Path::new("-"), "parse definitions"),
+    ] {
+        let mut command = pg_cli();
+        let mut process = command
+            .args(["--check", "--file"])
+            .arg(file)
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        process.stdin.take().unwrap().write_all(b"{").unwrap();
+        let output = process.wait_with_output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains(diagnostic), "{stderr}");
+        assert!(!stderr.contains("Traceback"), "{stderr}");
+    }
+}
+
+/// Invoke the Python console entry point with the checkout-built preview binary.
+fn pg_cli() -> Command {
+    let mut command = test_python::command();
+    command
+        .env_remove("PLANGRAPH_BIN")
+        .args(["-m", "plangraph.keeper.cli", "define"])
+        .env("PLANGRAPH_KEEPER_PARSER", env!("CARGO_BIN_EXE_plangraph"));
+    command
+}
+
+/// The compatibility entry forwards through the installed native supervisor.
 #[test]
 fn pg_define_check_bypasses_path_wrappers() {
     let output = test_python::command()
@@ -109,7 +195,6 @@ assert argv == [os.environ['PLANGRAPH_BIN'], 'keeper', 'define', '--compat-previ
         String::from_utf8_lossy(&output.stderr)
     );
 }
-
 /// A missing or relative parser is a usage refusal at the Python compatibility entry point.
 #[test]
 fn pg_define_check_refuses_unavailable_parser() {
@@ -123,6 +208,8 @@ fn pg_define_check_refuses_unavailable_parser() {
         let mut cli = pg_json_cli();
         cli.env("HOME", home.path())
             .env("USERPROFILE", home.path())
+            .env("PATH", "")
+            .env_remove("PG_KEEPER_POLICY_BIN")
             .args(["--check", "--file", "unused.json"]);
         match parser {
             Some(path) => cli.env("PLANGRAPH_KEEPER_PARSER", path),
@@ -146,13 +233,19 @@ fn native_cli() -> Command {
     command
 }
 
-/// Invoke pg through its normal Python entry point with the compiled Rust CLI.
+/// Invoke the compiled definition check with JSON output.
+fn native_json_cli() -> Command {
+    let mut command = native_cli();
+    command.arg("--json");
+    command
+}
+
+/// Invoke the Python entry point with JSON output.
 fn pg_json_cli() -> Command {
-    let mut command = test_python::command();
-    assert!(test_python::use_cargo_binary(&mut command, "plangraph"));
-    command.env("PLANGRAPH_BIN", env!("CARGO_BIN_EXE_plangraph"));
-    command.env("PLANGRAPH_KEEPER_PARSER", env!("CARGO_BIN_EXE_plangraph"));
-    command.args(["-m", "plangraph.keeper.cli", "define", "--json"]);
+    let mut command = pg_cli();
+    command
+        .env("PLANGRAPH_BIN", env!("CARGO_BIN_EXE_plangraph"))
+        .arg("--json");
     command
 }
 
@@ -240,6 +333,19 @@ fn preview_batch(
     // Release accept if the child failed before connecting.
     drop(TcpStream::connect(address));
     (output, server.join().unwrap())
+}
+
+/// Python Keeper policy requests use the checkout-built binary even with a cleared PATH.
+#[test]
+fn round2_keeper_policy_uses_the_checkout_binary() {
+    let mut command = test_python::command();
+    command.env("PATH", "");
+    assert!(test_python::use_cargo_binary(&mut command, "plangraph"));
+    let selected = command
+        .get_envs()
+        .find_map(|(key, value)| (key == "PG_KEEPER_POLICY_BIN").then_some(value).flatten());
+    let built = test_python::cargo_binary("plangraph").expect("checkout-built plangraph");
+    assert_eq!(selected, Some(built.as_os_str()));
 }
 
 /// Exercise both clients against the Keeper's real validators and disposable storage.

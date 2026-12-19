@@ -1,5 +1,6 @@
 //! Host rollout command dispatch and per-cycle output.
-use super::{oversight, Cycle};
+use super::super::{object_id, Env};
+use super::{markers, oversight, redact, Config, Cycle};
 use std::{
     ffi::OsString,
     fs::File,
@@ -15,10 +16,70 @@ pub(super) fn policy_path(home: &Path, xdg_config: Option<&Path>) -> PathBuf {
         .join("plangraph/host-sync.json")
 }
 
-/// Run one timer cycle with the local rollout policy or an explicit fixture config.
+/// Dispatch release cycles and operator overrides.
 pub(in crate::host_sync) fn run(args: &[OsString]) -> i32 {
-    let env = super::super::Env::from_process();
-    let Some(home) = env.home else {
+    match args {
+        [verb, rest @ ..] if verb == "run" => run_cycle(rest),
+        [verb, rest @ ..] if verb == "--clear-bad" => clear_bad(rest),
+        _ => 2,
+    }
+}
+
+/// Read the configured rollout policy, including the store shared with the fleet.
+fn read_config(path: &Path) -> io::Result<Config> {
+    File::open(path).and_then(|file| serde_json::from_reader(file).map_err(io::Error::other))
+}
+
+/// Validate the override arguments before opening any rollout state.
+fn clear_bad(args: &[OsString]) -> i32 {
+    let parsed = match args {
+        [repo, head, flag, reason, config @ ..]
+            if flag == "--reason" && !repo.is_empty() && config.len() <= 1 =>
+        {
+            head.to_str()
+                .filter(|head| object_id(head))
+                .zip(
+                    reason
+                        .to_str()
+                        .map(str::trim)
+                        .filter(|reason| !reason.is_empty()),
+                )
+                .map(|(head, reason)| (Path::new(repo), head, reason, config.first()))
+        }
+        _ => None,
+    };
+    let Some((repo, head, reason, config_path)) = parsed else {
+        eprintln!("usage: host-sync --clear-bad REPO FULL_HEAD --reason TEXT [CONFIG]");
+        return 2;
+    };
+    let env = Env::from_process();
+    let Some(home) = &env.home else {
+        eprintln!("FAIL host-sync configuration: HOME is not set");
+        return 2;
+    };
+    let path = config_path.map_or_else(
+        || policy_path(home, env.xdg_config_home.as_deref()),
+        PathBuf::from,
+    );
+    let result = read_config(&path)
+        .map_err(|error| format!("configuration: {error}"))
+        .and_then(|config| markers::clear(&config, repo, head, reason));
+    match result {
+        Ok(()) => {
+            println!("Cleared host-sync health markers for {head}");
+            0
+        }
+        Err(error) => {
+            eprintln!("FAIL host-sync clear-bad: {}", redact::redact(&error));
+            1
+        }
+    }
+}
+
+/// Run one timer cycle with the local rollout policy or an explicit config.
+fn run_cycle(args: &[OsString]) -> i32 {
+    let env = Env::from_process();
+    let Some(home) = &env.home else {
         eprintln!("FAIL host-sync configuration: HOME is not set");
         return 2;
     };
@@ -38,14 +99,13 @@ pub(in crate::host_sync) fn run(args: &[OsString]) -> i32 {
         }
     };
     let path = path.map_or_else(
-        || policy_path(&home, env.xdg_config_home.as_deref()),
+        || policy_path(home, env.xdg_config_home.as_deref()),
         PathBuf::from,
     );
     if dry_run {
         println!("DRY-RUN configuration {}", path.display());
     }
-    let config =
-        File::open(path).and_then(|file| serde_json::from_reader(file).map_err(io::Error::other));
+    let config = read_config(&path);
     let config = match config {
         Ok(config) => config,
         Err(error) => {
@@ -53,7 +113,7 @@ pub(in crate::host_sync) fn run(args: &[OsString]) -> i32 {
             eprintln!("FAIL host-sync configuration: {error}");
             if !dry_run {
                 if let Err(error) = oversight::release_failure(
-                    &home,
+                    home,
                     env.host_name.as_deref().unwrap_or("local"),
                     "unknown",
                     "configuration",
@@ -67,7 +127,7 @@ pub(in crate::host_sync) fn run(args: &[OsString]) -> i32 {
     };
     let mut cycle = Cycle {
         config: &config,
-        home: &home,
+        home,
         sha: "unknown".into(),
         step: "configuration",
         dry_run,

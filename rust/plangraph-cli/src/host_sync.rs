@@ -85,9 +85,10 @@ pub fn is_rollout_preview(args: &[OsString]) -> bool {
     matches!(args, [verb, rest @ ..] if verb == "run" && rest.iter().any(|arg| arg == "--dry-run"))
 }
 
+/// Dispatch host setup, rollout, and release state operations.
 pub fn run_cli(args: &[OsString]) -> i32 {
-    if matches!(args.first(), Some(flag) if flag == "run") {
-        return release::rollout::run(&args[1..]);
+    if matches!(args.first(), Some(flag) if flag == "run" || flag == "--clear-bad") {
+        return release::rollout::run(args);
     }
     if matches!(args.first(), Some(flag) if flag == "--install-env") {
         return unit_env::run(&args[1..]);
@@ -130,7 +131,7 @@ pub fn run_cli(args: &[OsString]) -> i32 {
         Ok(options) => options,
         Err(error) => {
             eprintln!("{error}");
-            eprintln!("usage: host-sync [--data-dir PATH] [--bin-dir PATH] | --refresh-main REPO [--with-keeper-backup] | --install-release REPO | --check-release REPO HEAD|--current [--with-keeper-backup] | --release-receipts REGISTRY | --plan-release-restart REPO HEAD INVENTORY [--with-keeper-backup] | --apply-release-restart REPO HEAD INVENTORY [--with-keeper-backup] | --install-env FAMILY | --install-host-policy SOURCE | --check-protoc | --install-wsl-guard POLICY HOST [--dry-run]");
+            eprintln!("usage: host-sync [--data-dir PATH] [--bin-dir PATH] | --refresh-main REPO [--with-keeper-backup] | --install-release REPO | --check-release REPO HEAD|--current [--with-keeper-backup] | --clear-bad REPO FULL_HEAD --reason TEXT [CONFIG] | --release-receipts REGISTRY | --plan-release-restart REPO HEAD INVENTORY [--with-keeper-backup] | --apply-release-restart REPO HEAD INVENTORY [--with-keeper-backup] | --install-env FAMILY | --install-host-policy SOURCE | --check-protoc | --install-wsl-guard POLICY HOST [--dry-run]");
             return 2;
         }
     };

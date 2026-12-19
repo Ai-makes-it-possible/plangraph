@@ -1,6 +1,7 @@
 pub(super) use super::snapshot::verify_checkout;
 use super::{output, Result, POOL_BUSY};
 use pg_worker_core::{
+    cargo_build_target::PIN_ENV,
     cargo_pool, fast_check_stamp as receipt,
     git::{git, LocalEnv},
     worktree,
@@ -9,10 +10,7 @@ use receipt::landing_gate::candidate::Candidate;
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
-};
-use std::{
-    process::ExitStatus,
+    process::{Command, ExitStatus},
     time::{Duration, Instant},
 };
 
@@ -122,10 +120,11 @@ pub(super) fn run_at(
     candidate: Option<Candidate>,
     lane_base: Option<&str>,
 ) -> Result<()> {
-    // Check mount admission before creating any state for selector-owned checks.
+    // Admit builds before creating check state. Foreign repositories can run a Git-only check.
     let selector =
         lane_base.is_some() || candidate.is_some() || super::gate::selector_at(root, head)?;
     let pin = selector.then(super::resolve_placement).transpose()?;
+    let encoded = serde_json::to_string(&pin).map_err(|error| error.to_string())?;
     let checkout_head = candidate
         .as_ref()
         .map(|merged| merged.checkout_commit(root))
@@ -219,15 +218,11 @@ pub(super) fn run_at(
     let mut check = Command::new(executable);
     check
         .env(RESULTS_ENV, &results)
+        .env_remove(PIN_ENV)
+        .envs(selector.then_some((PIN_ENV, encoded)))
         .current_dir(&checkout)
         .arg("fast-checks")
         .args(args.iter().filter(|arg| arg.as_str() != "--owned-worktree"));
-    if let Some(pin) = &pin {
-        let encoded = serde_json::to_string(pin).map_err(|error| error.to_string())?;
-        check.env(pg_worker_core::cargo_build_target::PIN_ENV, encoded);
-    } else {
-        check.env_remove(pg_worker_core::cargo_build_target::PIN_ENV);
-    }
     if let Some(base) = lane_base {
         check.args(["--base", base]);
     }
@@ -258,9 +253,9 @@ pub(super) fn run_at(
     })();
     // A checkout Git could not remove stays registered on disk for disk hygiene.
     if let Checkout::Disposable(owned) = owned {
-        if let Err(error) = owned.remove() {
-            return Err(format!("owned worktree cleanup: {error}"));
-        }
+        owned
+            .remove()
+            .map_err(|error| format!("owned worktree cleanup: {error}"))?;
     }
     drop(lease);
     let status = checked.inspect_err(|_| {
@@ -271,6 +266,13 @@ pub(super) fn run_at(
     if compiled.is_file() {
         fs::rename(&compiled, stamp.with_extension("compile.json"))
             .map_err(|error| error.to_string())?;
+    }
+    if status.code() == Some(receipt::HOST_BUSY_EXIT)
+        && (candidate.is_some() || lane_base.is_some())
+    {
+        // Lane and candidate receipts belong to completed checks of their pinned inputs.
+        let _ = fs::remove_file(&results);
+        return Err(format!("{}: no receipt for {head}", receipt::HOST_BUSY));
     }
     if status.code() != Some(receipt::BUSY_EXIT) {
         if let Some(candidate) = candidate {

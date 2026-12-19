@@ -7,6 +7,8 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
 };
+#[path = "host_sync_rollout/false_alarm.rs"]
+mod false_alarm;
 #[path = "host_sync_rollout/first_cycle.rs"]
 mod first_cycle;
 #[path = "host_sync_rollout/hooks.rs"]
@@ -275,41 +277,6 @@ fn rollout_advances_registered_checkouts_and_reports_drift() {
     );
 }
 
-#[test]
-fn failed_health_restores_checkout_binary_and_unit_and_requests_one_revert() {
-    let fixture = first_cycle::known_good_fixture();
-    fixture.checks(Some("success"));
-    let binary = fixture.home.join(".local/bin/fixture-bin");
-    let unit = fixture.home.join(".config/systemd/user/fixture.service");
-    fs::create_dir_all(binary.parent().unwrap()).unwrap();
-    fs::create_dir_all(unit.parent().unwrap()).unwrap();
-    let old_binary = "#!/bin/sh\n# previous release\nexit 0\n";
-    write_executable(&binary, old_binary);
-    fs::write(&unit, "old installed unit").unwrap();
-    fs::write(fixture.home.join("broken"), "").unwrap();
-
-    let failure = fixture.run();
-    assert_eq!(failure.status.code(), Some(1), "{failure:?}");
-    let error = String::from_utf8_lossy(&failure.stderr);
-    assert!(
-        error.contains("dry-run-spawn") && error.contains("fixture failure"),
-        "{failure:?}"
-    );
-    assert_eq!(
-        Fixture::git_at(&fixture.repo, &["rev-parse", "HEAD"]),
-        fixture.base
-    );
-    assert_eq!(fs::read_to_string(binary).unwrap(), old_binary);
-    assert_eq!(fs::read_to_string(unit).unwrap(), "old installed unit");
-    let again = fixture.run();
-    assert_eq!(again.status.code(), Some(1), "{again:?}");
-    assert!(String::from_utf8_lossy(&again.stderr).contains("marked this release bad"));
-    assert_eq!(
-        fs::read_to_string(fixture.home.join("requests")).unwrap(),
-        "revert\n"
-    );
-}
-
 /// Reconciliation continues past ten full pages before adopting or retrying the revert.
 #[test]
 fn pending_revert_is_reconciled_before_retry() {
@@ -327,6 +294,8 @@ fn pending_revert_is_reconciled_before_retry() {
             String::from_utf8_lossy(&failure.stderr).contains("fixture failure"),
             "{failure:?}"
         );
+        assert!(!fixture.home.join("requests").exists());
+        assert_eq!(fixture.run().status.code(), Some(1));
         let marker = fixture
             .shared
             .join("example~fixture")

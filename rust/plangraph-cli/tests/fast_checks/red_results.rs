@@ -44,8 +44,8 @@ esac
         "cargo",
         r#"#!/bin/sh
 case "$1" in
-metadata) exec "$FIXTURE_CARGO" "$@";;
 nextest) echo '{"rust-suites":{}}';;
+metadata) printf '{"packages":[{"name":"case","manifest_path":"%s/case/Cargo.toml"}]}\n' "$PWD";;
 clippy) test -z "$FAIL_CLIPPY";;
 test)
     case " $* " in *' --no-fail-fast '*) ;; *) exit 4;; esac
@@ -70,7 +70,6 @@ esac
                 .unwrap(),
             )
             .env("FAIL_CLIPPY", lint)
-            .env("FIXTURE_CARGO", env!("CARGO"))
             .env("NO_PYTEST", no_pytest)
             .env("PLANGRAPH_STATE_DIR", root.join("state"))
             .output()

@@ -211,13 +211,19 @@ receipt permits a local build. An unreadable source or corrupt matching
 release stops the cycle. The controller copies binaries from a matching receipt.
 
 Only the exact main tip with green required checks can roll out. The canary
-publishes a shared receipt after health passes. Local activation errors restore
-the previous files and checkout for retry. A failed health probe restores the
-previous release and records a finding. Once this host has a valid good receipt,
-a probe failure also marks the SHA bad and requests a revert pull request.
-After an unconfirmed request, a later
-cycle checks open and closed pull requests back to the original merge before
-retrying.
+publishes a shared receipt after health passes. Each failed binary, Keeper
+whoami, or dry-run spawn probe gets one retry after a short pause. The installed
+`pg-spawnd` runs a read-only state-directory probe within the command timeout.
+Host-sync compares unit names against the failed units it captured before
+activation and counts only newly failed units.
+
+Local activation errors restore the previous files and checkout for retry.
+Once a host has a valid good receipt, the first health failure for a release
+writes a shared `<sha>.pending` marker and rolls back. The next eligible
+cycle tries that head again. Successful activation removes the pending marker.
+A second failed health cycle on that head writes `<sha>.bad`, rolls back, and
+requests a revert pull request. After an unconfirmed request, a later cycle
+checks open and closed pull requests back to the original merge before retrying.
 A Keeper schema change holds the release
 before activation. The rollout test exercises that hold with an executable Keeper
 migration registry. Read each host’s failures with
@@ -232,6 +238,16 @@ the worker service environment. The profile rollout verifies active service
 processes after restarting units with stale values. Profile findings have
 their own oversight entry so a healthy binary activation can proceed while
 an operator investigates a missing drive or an environment mismatch.
+
+#### Clearing a rollout marker
+
+Run `plangraph host-sync --clear-bad REPO FULL_HEAD --reason "Verified probe recovery"`
+using the configured rollout checkout. The command reads the local
+`host-sync.json` by default and accepts a config path after the reason. Under the fleet
+rollout lock, the command records the reason, host, time, and marker names in a
+shared `<sha>.clear-*.json` audit entry and removes the health markers for that
+head. The next scheduled cycle can attempt it again. Keeper schema holds and
+existing revert requests retain their own records.
 
 
 The tracked `plangraph-host-sync.timer` runs `plangraph host-sync run`. Replace
@@ -299,7 +315,10 @@ On Linux, initial privileged process reader promotion is an operator step.
 From the installed checkout on the landed release, run
 `host-sync --promote-process-reader "$PWD"` with the host's authorized sudo
 commands available. Later landed installs refresh the privileged reader from
-the release receipt. `host-sync --check-release` includes its protocol readback.
+the release receipt. If a privileged staging step fails, the release can
+activate with the existing root reader and an oversight finding for the owner.
+`host-sync --check-release` includes the privileged reader's protocol readback
+in `process_reader_current`.
 The controller's `host-sync --release-receipts` verifies the installed release
 artifacts concurrently within the fleet deadline.
 

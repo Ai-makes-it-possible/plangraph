@@ -62,15 +62,14 @@ fn pythonpath(root: &Path) -> Result<OsString, String> {
 
 /// Run an existing Python test tool that emits a JSON result.
 fn python_json(checkout: &Checkout, command: &[String]) -> Result<Value, String> {
+    let policy = std::env::current_exe().map_err(|e| e.to_string())?;
     let result = Command::new(&checkout.python)
         .arg(checkout.tools.join(&command[0]))
         .args(&command[1..])
         .current_dir(&checkout.root)
         .env("PYTHONPATH", pythonpath(&checkout.tools)?)
-        .env(
-            "PLANGRAPH_CI_BIN",
-            std::env::current_exe().map_err(|e| e.to_string())?,
-        )
+        .env("PLANGRAPH_CI_BIN", &policy)
+        .env("PLANGRAPH_BIN", &policy)
         .output()
         .map_err(|e| e.to_string())?;
     if !result.status.success() {
@@ -305,6 +304,7 @@ pub(super) fn run(argv: &[String]) -> Result<bool, String> {
     );
     io::stdout().flush().map_err(|e| e.to_string())?;
     if run {
+        let policy = std::env::current_exe().map_err(|e| e.to_string())?;
         for argv in commands(&plan, class, &checkout, base, head)? {
             let mut command = Command::new(&argv[0]);
             if argv[0] == "cargo" {
@@ -312,7 +312,8 @@ pub(super) fn run(argv: &[String]) -> Result<bool, String> {
             } else {
                 command
                     .current_dir(root)
-                    .env("PYTHONPATH", pythonpath(root)?);
+                    .env("PYTHONPATH", pythonpath(root)?)
+                    .env("PLANGRAPH_BIN", &policy);
             }
             if !command
                 .args(&argv[1..])
@@ -345,6 +346,8 @@ fn round3_postgres_entry_uses_the_pinned_inventory() {
         String::from_utf8(out.stdout).unwrap().trim().to_owned()
     };
     git(&["init", "-q"]);
+    git(&["commit", "-qm", "empty inventory", "--allow-empty"]);
+    let empty = git(&["rev-parse", "HEAD"]);
     std::fs::create_dir(root.join("tests")).unwrap();
     let pinned = root.join("tests/test_keeper_pinned.py");
     std::fs::write(&pinned, "# fixture").unwrap();
@@ -374,6 +377,16 @@ fn round3_postgres_entry_uses_the_pinned_inventory() {
     assert!(!command[0]
         .iter()
         .any(|arg| arg == "tests/test_keeper_untracked.py"));
+    assert_eq!(
+        commands(&plan, "pytest-postgres", &checkout, &empty, &empty).unwrap_err(),
+        "the pinned tree has no PostgreSQL tests"
+    );
+    std::fs::create_dir(root.join("tests/contract")).unwrap();
+    let contract = commands(&plan, "pytest-postgres", &checkout, &empty, &empty).unwrap();
+    assert_eq!(
+        contract[0].last().map(String::as_str),
+        Some("tests/contract")
+    );
 }
 
 #[cfg(test)]

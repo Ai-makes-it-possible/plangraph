@@ -1,15 +1,54 @@
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
+/// A failed or timed-out fallback helper refuses the host before starting a writer.
+#[test]
+fn fallback_helper_errors_are_checkout_refusals() {
+    let output = test_python::command()
+        .env_remove("PLANGRAPH_BIN")
+        .args([
+            "-c",
+            r#"
+import subprocess
+from unittest.mock import patch
+from plangraph.spawner import overflow
+
+host = {'ssh': 'fixture', 'repo': '/fixture/repo', 'spawner_src': '/fixture/src', 'registry': True}
+for error in (subprocess.CalledProcessError(2, 'plangraph'),
+              subprocess.TimeoutExpired('plangraph', 10),
+              FileNotFoundError('plangraph')):
+    calls = []
+    def run(args, **kwargs):
+        calls.append(args)
+        if args[:2] == ['plangraph', 'overflow-fallback-placement']:
+            raise error
+        if args[0] == 'ssh':
+            return subprocess.CompletedProcess(args, 0, '/fixture/staging')
+        raise AssertionError(args)
+
+    with (patch.object(overflow, 'target_checkout', return_value=host['repo']),
+          patch.object(overflow, 'native_placement', return_value=None),
+          patch.object(subprocess, 'run', run)):
+        try:
+            overflow.remote_spawn('fixture', host, {'repo': '/fixture/source'},
+                                  'fixture', [], automatic=True, checkout_head='a' * 40)
+        except overflow.RemoteRefusal as exc:
+            assert 'could not prepare the checkout commits' in str(exc), exc
+        else:
+            raise AssertionError('the writer was not refused')
+    assert [call[0] for call in calls] == ['ssh', 'plangraph', 'ssh'], calls
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
 /// Exercise both remote spawn paths that have a checkout head without a transfer ref.
 #[test]
 fn remote_spawn_pins_the_checkout_head_without_a_placement_ref() {
     let mut python = test_python::command();
     assert!(test_python::use_cargo_binary(&mut python, "plangraph"));
-    python.env(
-        "PG_FIXTURE_PLACEMENT_CLI",
-        test_python::cargo_binary("plangraph").unwrap(),
-    );
     let output = python
         .args([
             "-c",
@@ -19,7 +58,6 @@ import os
 import shlex
 import subprocess
 from unittest.mock import patch
-from plangraph import fleet_snapshot
 from plangraph.spawner import overflow, prompt_input
 
 head = 'a' * 40
@@ -48,7 +86,8 @@ for diff, placement, expected in [
         return subprocess.CompletedProcess(argv, 0, head)
 
     card = {'repo': '/fixture/source', **({'diff_ref': diff} if diff else {})}
-    with patch.object(fleet_snapshot, '_projection_binary', return_value=os.environ['PG_FIXTURE_PLACEMENT_CLI']), \
+    with patch('shutil.which', return_value=None), \
+         patch('plangraph.fleet_snapshot._projection_binary', return_value=os.environ['PG_FIXTURE_PLACEMENT_CLI']), \
          patch.object(overflow, 'native_placement', return_value=placement), \
          patch.object(prompt_input, 'review_transfer_steps', return_value=([], [])), \
          patch.object(prompt_input, 'placement_transfer_steps', return_value=([], [])), \
@@ -58,6 +97,8 @@ for diff, placement, expected in [
         assert result['status'] == 'running', result
 "#,
         ])
+        .env_remove("PLANGRAPH_BIN")
+        .env("PG_FIXTURE_PLACEMENT_CLI", env!("CARGO_BIN_EXE_plangraph"))
         .output()
         .unwrap();
     assert!(
@@ -126,7 +167,7 @@ fn registered_writer_checkout_round_trips_the_pinned_commit() {
         let mut python = test_python::command();
         assert!(test_python::use_cargo_binary(&mut python, "plangraph"));
         python.env(
-            "PG_FIXTURE_PLACEMENT_CLI",
+            "PLANGRAPH_BIN",
             test_python::cargo_binary("plangraph").unwrap(),
         );
         pg_worker_core::git_test_support::configure(&mut python, fixture.path());
@@ -229,8 +270,6 @@ with ExitStack() as patches:
     patches.enter_context(patch.object(host_ready, 'worktree_disk_root', return_value=tmp_path / 'attempts'))
     if case == 'fallback':
         patches.enter_context(patch.object(o, 'native_placement', return_value=None))
-    from plangraph import fleet_snapshot
-    patches.enter_context(patch.object(fleet_snapshot, '_projection_binary', return_value=os.environ['PG_FIXTURE_PLACEMENT_CLI']))
     patches.enter_context(patch.object(subprocess, 'run', transport))
     service = SimpleNamespace(runner=SimpleNamespace())
     card = {'cwd': str(work)}

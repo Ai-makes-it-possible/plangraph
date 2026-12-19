@@ -18,7 +18,7 @@ fn fast_checks_refuse_unsupported_harness_during_nextest_list() {
     let validate_inventory = |value: serde_json::Value| {
         let mut file = tempfile::tempfile().unwrap();
         write!(file, "{value}").unwrap();
-        validate(fixture.path(), file, Command::new(env!("CARGO")))
+        validate(fixture.path(), file, OsStr::new(env!("CARGO")), None)
     };
     let mut inventory = json!({"rust-suites":{"demo::custom":{"testcases":{}}}});
     assert!(validate_inventory(inventory.clone())
@@ -61,5 +61,48 @@ fn fast_checks_list_custom_harnesses_in_glob_members() {
         json!({"rust-suites":{"demo::custom":{"testcases":{"case":{}}}}})
     )
     .unwrap();
-    validate(fixture.path(), inventory, Command::new(env!("CARGO"))).unwrap();
+    validate(fixture.path(), inventory, OsStr::new(env!("CARGO")), None).unwrap();
+}
+
+/// The Linux-only parity exemption does not cover other harnesses or the Linux build.
+#[test]
+fn fleet_launch_parity_is_only_required_on_linux() {
+    for os in ["windows", "macos"] {
+        assert!(!harness_runs_on_host(
+            "pg-spawnd",
+            "fleet_launch_parity",
+            os
+        ));
+        assert!(harness_runs_on_host("pg-spawnd", "other_harness", os));
+        assert!(harness_runs_on_host("other", "fleet_launch_parity", os));
+    }
+    assert!(harness_runs_on_host(
+        "pg-spawnd",
+        "fleet_launch_parity",
+        "linux"
+    ));
+}
+
+/// Metadata uses the same executable search path that produced nextest's inventory.
+#[cfg(unix)]
+#[test]
+fn nextest_validation_uses_the_prepared_cargo_path() {
+    let fixture = tempfile::tempdir().unwrap();
+    let rust = fixture.path().join("rust");
+    fs::create_dir(&rust).unwrap();
+    let tools = tempfile::tempdir().unwrap();
+    pg_worker_core::executable_test_support::write_script(
+        tools.path(),
+        "fixture-cargo",
+        "#!/bin/sh\n[ \"$1\" = metadata ] || exit 2\nprintf '%s\\n' '{\"packages\":[]}'\n",
+    );
+    let mut inventory = tempfile::tempfile().unwrap();
+    write!(inventory, "{{\"rust-suites\":{{}}}}").unwrap();
+    validate(
+        fixture.path(),
+        inventory,
+        OsStr::new("fixture-cargo"),
+        Some(tools.path().as_os_str()),
+    )
+    .unwrap();
 }

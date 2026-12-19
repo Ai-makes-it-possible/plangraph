@@ -13,6 +13,9 @@ mod pytest_selection;
 mod python_inputs;
 #[path = "ci_workflow_rules/toolchain.rs"]
 mod toolchain;
+#[cfg(target_os = "linux")]
+#[path = "ci_workflow_rules/tree_reuse.rs"]
+mod tree_reuse;
 const SETUP: &str = "./.github/actions/setup-rust";
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -155,7 +158,18 @@ fn ci_gate_needs_every_always_job_and_passes_the_ratchet_bases() {
         assert!(gate.iter().any(|id| id == name), "{name}");
         let job = &jobs(&wf)[name];
         assert_eq!(job["needs"], "select");
-        assert_eq!(job["if"], "${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}");
+        assert_eq!(
+            job["if"],
+            "${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}"
+        );
+    }
+    assert!(!jobs(&wf).contains_key("early-policy"));
+    let policy = &jobs(&wf)["new-code-lang"];
+    for step in [
+        "Commit trailers (base-pinned checker)",
+        "Require MIGRATION on a keeper schema rise",
+    ] {
+        assert!(step_named(policy, step).is_some(), "{step}");
     }
     for (job, var, base) in [
         ("file-size", "FILESIZE_REQUIRE_BASE", "github.event.before || github.event_name == 'pull_request' && 'origin/main' || 'HEAD~1'"),
@@ -246,25 +260,21 @@ fn rust_jobs_test_the_selected_crates_and_the_whole_workspace_without_a_list() {
     }
 }
 
-fn cargo_commands(job: &Value) -> Vec<String> {
-    let mut out = vec![];
-    for step in steps(job) {
-        for line in step["run"].as_str().unwrap_or("").lines() {
-            if line.trim_start().starts_with("cargo test ") {
-                out.push(line.trim().to_owned());
-            }
-        }
-    }
-    out
-}
-
 #[test]
 fn the_windows_legs_together_run_the_two_crates_of_the_windows_selection() {
-    let wf = workflow();
-    let mut all = cargo_commands(&wf["jobs"]["rust-windows"]);
-    all.extend(cargo_commands(&wf["jobs"]["rust-windows-core"]));
+    let workflow = std::fs::File::open(root().join(".github/workflows/tests.yml")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .arg("windows-ci-commands")
+        .stdin(workflow)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let commands: Vec<Vec<String>> = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
-        all,
+        commands
+            .iter()
+            .map(|argv| argv.join(" "))
+            .collect::<Vec<_>>(),
         [
             "cargo test -p pg-spawnd --no-fail-fast",
             "cargo test --locked -p plangraph-cli --test setup_contract --no-fail-fast",

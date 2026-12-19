@@ -23,6 +23,7 @@ pub(super) use queue::{configured_slot_wait, resolve_cargo_target};
 #[path = "../../test_support/build_host.rs"]
 mod build_host;
 
+/// A selector-bearing head with an unavailable build mount leaves no check state.
 #[cfg(target_os = "linux")]
 #[test]
 fn build_target_refusal_precedes_slot_acquisition() {
@@ -70,6 +71,7 @@ fn build_target_refusal_precedes_slot_acquisition() {
         .env(ROOT, temp.path())
         .env("PLANGRAPH_BUILD_MOUNTS", temp.path().join("missing"))
         .env_remove(pg_worker_core::host_profile::BUILD_POLICY)
+        .env_remove(cargo_build_target::PIN_ENV)
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");

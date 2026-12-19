@@ -87,7 +87,7 @@ exit 0
         commands.starts_with("nextest list --workspace "),
         "{commands}"
     );
-    assert!(commands.lines().nth(1).unwrap().starts_with("metadata "));
+    assert!(commands.lines().last().unwrap().starts_with("metadata "));
     let green = run(r#""named":{"ignored":false}"#);
     assert!(green.status.success(), "{green:?}");
 }

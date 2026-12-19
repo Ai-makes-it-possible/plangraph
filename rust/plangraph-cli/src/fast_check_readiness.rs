@@ -188,6 +188,15 @@ fn preparation_timeout_reports_zero_test_starts_and_keeps_busy_exit() {
     assert_eq!(super::exit_code(&Err(error)), 75);
 }
 
+/// Preparation timeout diagnostics identify the specific step without counting a test start.
+#[test]
+fn preparation_timeout_has_the_zero_test_busy_contract() {
+    assert_eq!(
+        preparation_timeout("fixture").0,
+        json!({"reason": "host_busy", "stage": "cargo_prepare", "tests_started": 0, "step": "fixture"})
+    );
+}
+
 /// Read the harness label printed by Cargo before libtest starts.
 pub(super) fn running_binary(line: &str) -> Option<&str> {
     line.trim_start()

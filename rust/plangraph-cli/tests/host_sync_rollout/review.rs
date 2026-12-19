@@ -218,6 +218,8 @@ fn revert_retries_a_command_that_could_not_start() {
     fixture.checks(Some("success"));
     fs::write(fixture.home.join("broken"), "").unwrap();
     fs::write(fixture.home.join("remove-gh"), "").unwrap();
+    assert_eq!(fixture.run().status.code(), Some(1));
+    assert!(!fixture.home.join("requests").exists());
     let failure = fixture.run();
     assert_eq!(failure.status.code(), Some(1), "{failure:?}");
     assert!(

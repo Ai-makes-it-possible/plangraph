@@ -1,10 +1,10 @@
 //! Check that custom Cargo test targets can list their cases through libtest.
 use serde_json::Value;
 use std::{
+    ffi::OsStr,
     fs::{self, File},
     io::{Seek, SeekFrom},
     path::Path,
-    process::Command,
 };
 
 /// Keep inventory checks identifiable in the exact-head fast-check stamp.
@@ -37,7 +37,12 @@ pub(super) fn step_for(root: &Path, selection: &str, paths: &[String]) -> Option
 }
 
 /// Decode nextest's workspace list and check each custom harness declared by the workspace.
-pub(super) fn validate(root: &Path, mut result: File, cargo: Command) -> Result<(), String> {
+fn validate(
+    root: &Path,
+    mut result: File,
+    cargo: &OsStr,
+    cargo_path: Option<&OsStr>,
+) -> Result<(), String> {
     result
         .seek(SeekFrom::Start(0))
         .map_err(|error| error.to_string())?;
@@ -45,7 +50,7 @@ pub(super) fn validate(root: &Path, mut result: File, cargo: Command) -> Result<
     if !inventory["rust-suites"].is_object() {
         return Err("nextest did not report the workspace inventory".into());
     }
-    let workspace = crate::deploy_manifest::scan::workspace_metadata(root, cargo)?;
+    let workspace = crate::deploy_manifest::scan::workspace_metadata(root, cargo, cargo_path)?;
     let packages = workspace["packages"]
         .as_array()
         .ok_or("workspace packages absent")?;
@@ -68,7 +73,9 @@ pub(super) fn validate(root: &Path, mut result: File, cargo: Command) -> Result<
                     .get("name")
                     .and_then(toml::Value::as_str)
                     .ok_or("custom harness has no name")?;
-                require_listed(&inventory, name, test)?;
+                if harness_runs_on_host(name, test, std::env::consts::OS) {
+                    require_listed(&inventory, name, test)?;
+                }
             }
         }
     }
@@ -84,7 +91,7 @@ pub(super) fn run(
     encoded: &str,
 ) -> Result<(), String> {
     let inventory = tempfile::tempfile().map_err(|error| error.to_string())?;
-    let mut command = Command::new(&step.args[0]);
+    let mut command = std::process::Command::new(&step.args[0]);
     command.current_dir(root).args(&step.args[1..]);
     command.stdout(inventory.try_clone().map_err(|error| error.to_string())?);
     super::replay::scrub_test_env(&mut command);
@@ -94,11 +101,12 @@ pub(super) fn run(
     if !status.success() {
         return Err(format!("nextest could not list workspace tests ({status})"));
     }
-    let mut metadata = Command::new(command.get_program());
-    if let Some(path) = cargo_path {
-        metadata.env("PATH", path);
-    }
-    validate(root, inventory, metadata)
+    validate(root, inventory, OsStr::new(&step.args[0]), cargo_path)
+}
+
+/// Fleet launch parity only has a Linux test body. Other custom harnesses must list on every host.
+fn harness_runs_on_host(package: &str, target: &str, os: &str) -> bool {
+    (package, target) != ("pg-spawnd", "fleet_launch_parity") || os == "linux"
 }
 
 #[cfg(test)]

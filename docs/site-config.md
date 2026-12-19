@@ -121,8 +121,10 @@ setting produces a `disk_low` refusal that names the receiving host.
 `keeper --as` runs the keeper client of `paths.checkout` in that checkout with `PG_URL`,
 `PG_TOKEN_FILE` and `PYTHONPATH` from the profile; a relative `--file` argument is made
 absolute from the caller's directory first. Exit 124 on timeout.
-A `define --check` request uses the running Plangraph binary with the role's
-Keeper URL, token-file path and timeout.
+For `define --check`, the role profile supplies the same URL, token file and
+timeout to the preview command in the running Plangraph binary. The preview resolves definition files
+against the caller's directory, and it supports JSON output and unambiguous
+option abbreviations even when the configured checkout predates previews.
 
 `resume-digest --role` prints the snapshot age (`STALE` past `stale_minutes`), items the
 role holds with lease state (`EXPIRED`), `LAPSED` claims the card lists that the keeper

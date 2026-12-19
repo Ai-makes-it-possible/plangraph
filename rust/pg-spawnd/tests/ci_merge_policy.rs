@@ -13,6 +13,9 @@ fn root() -> PathBuf {
 fn python(source: &str) {
     let fixture = tempfile::tempdir().unwrap();
     let mut command = test_python::command();
+    let cli = test_python::cargo_binary("plangraph")
+        .expect("the workspace fixture build must include plangraph");
+    command.env("PLANGRAPH_CI_BIN", cli);
     pg_worker_core::git_test_support::configure(&mut command, fixture.path());
     let output = command
         .args(["-c", source])
@@ -121,8 +124,10 @@ fn full_tier_needs_every_workflow_job() {
         assert!(selection.contains(input), "missing {input}");
     }
     assert!(!selection.contains("PR_DRAFT"));
-    // Only a train push or a trusted full dispatch selects the full tier; no step forces `--full`.
-    assert_eq!(selection.matches("--full").count(), 0);
+    assert_eq!(selection.matches("--full").count(), 1);
+    assert!(selection.contains(
+        "if [ \"${{ github.event_name }}\" = merge_group ]; then\n            args=(--full)"
+    ));
     for input in ["--event", "--base-ref", "--head-ref", "--labels"] {
         assert!(gate.contains(input), "ci-gate missing {input}");
     }

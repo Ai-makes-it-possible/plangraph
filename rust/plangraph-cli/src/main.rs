@@ -44,6 +44,9 @@ fn run() -> i32 {
     {
         return bootstrap_memory_copy::run(&args[1..]);
     }
+    if args.first().is_some_and(|arg| arg == "affected-test-run") {
+        return plangraph_cli::affected_test_run::run();
+    }
     if let Some(code) = port_commands::dispatch(&args) {
         return code;
     }
@@ -228,7 +231,7 @@ fn run() -> i32 {
         return plangraph_cli::codex_readiness::run(&args[1..]);
     }
     #[cfg(all(windows, target_arch = "x86_64"))]
-    if args.first().is_some_and(|s| s == "orphan-keepalives") {
+    if args.first().is_some_and(|arg| arg == "orphan-keepalives") {
         return pg_worker_core::orphan_keepalives::cli(&args[1..]);
     }
     if let [command, repo] = args.as_slice() {

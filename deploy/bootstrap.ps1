@@ -104,17 +104,12 @@ function Invoke-PlangraphBootstrap {
         }
     }
 
-    $checkout = Split-Path -Parent $PSScriptRoot
-    $pythonPath = (Get-Command $pythonCommand -CommandType Application).Source
-    $watchdogAction = "install"
-    $watchdogArgs = @("windows-watchdog-$watchdogAction", $checkout, $pythonPath)
-    if ($DryRun) { Write-Host "[DRY-RUN] Would install the Windows watchdog from $checkout" }
+    $watchdogArgs = @("-m", "plangraph.spawner.stall_watchdog", "install", "--host", "windows")
+    if ($DryRun) { Write-Host "[DRY-RUN] Would execute: $pythonCommand $($watchdogArgs -join ' ')" }
     else {
-        $watchdogCommand = $env:PLANGRAPH_BIN
-        if (-not $watchdogCommand) {
-            $installed = Get-Command plangraph.exe -CommandType Application -ErrorAction SilentlyContinue
-            if ($installed) { $watchdogCommand = $installed.Source }
-        }
+        $watchdogName = if ($env:PLANGRAPH_BIN) { $env:PLANGRAPH_BIN } else { "plangraph" }
+        $installed = Get-Command $watchdogName -CommandType Application -ErrorAction SilentlyContinue
+        $watchdogCommand = if ($installed) { $installed.Source }
         $supported = $false
         if ($watchdogCommand -and (Test-Path -LiteralPath $watchdogCommand -PathType Leaf)) {
             $previousPreference = $ErrorActionPreference
@@ -126,22 +121,30 @@ function Invoke-PlangraphBootstrap {
                 $ErrorActionPreference = $previousPreference
             }
         }
-        if ($supported) {
-            & $watchdogCommand @watchdogArgs
-        } else {
-            $cargo = Get-Command cargo.exe -CommandType Application -ErrorAction SilentlyContinue
+        if (-not $supported) {
+            $cargo = Get-Command cargo -CommandType Application -ErrorAction SilentlyContinue
             if (-not $cargo) { throw "Watchdog installation needs the current plangraph or Cargo" }
-            $previousBin = $env:PLANGRAPH_BIN
+            $checkout = Split-Path -Parent $PSScriptRoot
+            Push-Location (Join-Path $checkout "rust")
             try {
-                Remove-Item Env:PLANGRAPH_BIN -ErrorAction SilentlyContinue
-                Push-Location (Join-Path $checkout "rust")
-                try { & $cargo.Source run --locked -p plangraph-cli --bin plangraph -- @watchdogArgs }
-                finally { Pop-Location }
+                # Read the executable path from Cargo so custom target directories work.
+                $watchdogCommand = & $cargo.Source build --locked -p plangraph-cli --bin plangraph --message-format=json-render-diagnostics |
+                    ForEach-Object { ConvertFrom-Json -InputObject $_ } |
+                    Where-Object { $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'plangraph' -and $_.executable } |
+                    Select-Object -ExpandProperty executable
+                if ($LASTEXITCODE -ne 0 -or -not $watchdogCommand) { throw "Watchdog installer build failed" }
             } finally {
-                $env:PLANGRAPH_BIN = $previousBin
+                Pop-Location
             }
         }
-        if ($LASTEXITCODE -ne 0) { throw "Watchdog installation failed" }
+        $previousBin = $env:PLANGRAPH_BIN
+        try {
+            $env:PLANGRAPH_BIN = $watchdogCommand
+            & $pythonCommand @watchdogArgs
+            if ($LASTEXITCODE -ne 0) { throw "Watchdog installation failed" }
+        } finally {
+            $env:PLANGRAPH_BIN = $previousBin
+        }
     }
 
     # Omnigraph: site config, cache client, session environment, health verification.

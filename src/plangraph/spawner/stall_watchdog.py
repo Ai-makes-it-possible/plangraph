@@ -444,11 +444,7 @@ def install(host, destination, *, python=None, root=None, run=subprocess.run, di
             run(['systemctl', '--user', 'disable', '--now', 'plangraph-remote-probe.timer'], check=True)
         run(['systemctl', '--user', 'enable', '--now', 'plangraph-stall-watchdog.timer'], check=True)
     elif host == 'windows':
-        task = destination / 'plangraph-stall-watchdog.xml'
-        subprocess.run([os.environ.get('PLANGRAPH_BIN') or 'plangraph', 'windows-watchdog-render', str(root), python, str(task)], check=True, timeout=30)
-        run(['schtasks', '/Create', '/TN', 'Plangraph Stall Watchdog', '/XML', str(task), '/F'], check=True)
-        if disabled:
-            run(['schtasks', '/Change', '/TN', 'Plangraph Stall Watchdog', '/DISABLE'], check=True)
+        run([os.environ.get("PLANGRAPH_BIN") or "plangraph", "windows-watchdog-install", root, python, destination, ("enabled", "disabled")[disabled]], check=True, timeout=60)
     else:
         raise ValueError('unsupported watchdog host')
 

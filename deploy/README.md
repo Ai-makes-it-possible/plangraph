@@ -91,7 +91,9 @@ Append `--dry-run` to print the install commands.
 Normal bootstrap calls `python3 -m plangraph.spawner.stall_watchdog install --host linux`, which creates user
 units and enables `plangraph-stall-watchdog.timer`. On Windows,
 `plangraph windows-watchdog-install CHECKOUT PYTHON` creates the recurring **Plangraph Stall Watchdog** scheduled task.
-Bootstrap honors `PLANGRAPH_BIN` and builds the installer from the checkout when the installed CLI lacks that command.
+The Windows bootstrap checks `PLANGRAPH_BIN` or the CLI on PATH for installer support.
+If needed, it builds the CLI from the checkout with Cargo. The Python install entry point
+uses that same executable to register the task.
 These persistent steps require human action or explicit pre-authorization; no sudo or linger workaround.
 On the orchestrator, separately run the same dry-run/review/authorized bootstrap to create units; the remote
 timer stays disabled: enrollment never enables it. On the orchestrator, run `bootstrap.sh --probe-host NAME --probe-config FILE`

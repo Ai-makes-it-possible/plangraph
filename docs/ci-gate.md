@@ -29,7 +29,27 @@ policy, and Class-Search validation for the supplied range.
 
 The `select` job (`plangraph ci select`) maps changed paths to the suites `pytest`, `pytest-postgres`, `rust`, `rust-worker`, `rust-spike` and `browser`; `scrub`, `file-size`, `new-code-lang` and `changelog-docs` run on every change. The hosted workflow runs Windows legs only for historical bases whose Python gate requires them. Unknown paths, or a change under `.github/`, `requirements-ci.txt`, or the legacy selector path, run every suite; a docs-only change runs only those four fast jobs and `ci-gate`, except a Rust input under `docs/` (`RUST_INPUTS`, for example `docs/flow-watchdog.md`), which also selects `rust`. A change only under `.github/workflows/` selects `pytest` and `rust`. An explicit `--full` selects every suite even with an event such as `workflow_dispatch`. The CI Rust command owns the repository input list. A draft `lane/*` pull request, and a title or body edit, skip `select` through the `if:` at `tests.yml:36`.
 
-For a same-repository pull request targeting the default branch, `select` first tries to reuse a verified `workflow_dispatch` full run on the exact head and workflow blob (D-7162; it records the run, attempt and blob for `ci-gate`). When that proof is missing or stale, the pull request runs the full suite itself. A manual dispatch is that full run. Outside this reuse scope the full suite runs exactly once, on the merge candidate into `main` (`full_run_required`): a `land/train-*` head or a pull request labelled `ci-full` at merge time (not a `land-part` part), both targeting `main`. Every other event runs the affected selection of its own diff: `batch/*` heads, parts, lanes, the merge queue, and the push to `main`, which selects from `github.event.before` to `github.sha`. The Python jobs then run `tools/affected_tests.py --base <select base>`; `rust-lint` applies Clippy to the packages named by `rust-packages`. The `rust` job replays affected tests or builds the full-run nextest archive. Omit the package list to use the whole workspace. The historical Windows matrix has separate jobs for `pg-spawnd` and `pg-worker-core`. `land` accepts a green `workflow_dispatch` full run on the exact head in place of the pull request run's jobs, and records the dispatch's rerun attempts like a pull request run's.
+GitHub merge groups select the full suite with `plangraph ci select --full`
+against the queue candidate. The required `ci-gate` verifies the job rollup
+with the comparison-base policy and requires a fresh, full-workspace
+selection for the merge group. The [queue CI spec](specs/CI-RUNS-ONCE-PER-TREE.md)
+describes the selector outputs and acceptance checks.
+
+For a same-repository pull request targeting the default branch, `select`
+first tries to reuse a verified `workflow_dispatch` full run on the exact
+head and workflow blob (D-7162). It records the run, attempt and blob for
+`ci-gate`. When proof is missing or stale, the regular event selector applies.
+It selects full CI for a `land/train-*` head or a PR labelled `ci-full`
+targeting `main`, with `land-part` taking precedence. Manual dispatches use
+the same event selector and request the full tier on train and batch refs.
+`land` accepts a verified dispatch on the exact head and records its attempts.
+The affected tier uses the PR diff or the push to `main` from
+`github.event.before` to `github.sha`. The Python jobs run
+`tools/affected_tests.py --base <select base>`, and `rust-lint` applies Clippy
+to the packages named by `rust-packages`. The `rust` job replays affected
+tests or builds the full-run nextest archive. An empty package list uses the
+whole workspace. Historical bases retain separate Windows jobs for
+`pg-spawnd` and `pg-worker-core`.
 
 The Omnigraph deployment tests embed `deploy/bootstrap.sh` and
 `deploy/bootstrap.ps1`. The selector registers both scripts as Rust inputs.
@@ -101,6 +121,12 @@ Branch protection on `main` requires only the `ci-gate` check — no review requ
 
 A `Commit trailers` step (`tools/ci_commit_gate.py`) checks each PR commit for a non-Claude `Writer:` trailer — the Writer may name a Claude model only as `claude-<model> <run|session|uuid id> [(note)]` (shape-only check; `claude-<model>` and the run-hex id are lowercase only, a uuid may be any case; the optional note is one parenthesised span that may not contain `)` (so no nested parens), a newline, or a second `Writer:` marker in any case) — and a `Test-Removal:` trailer when tests are removed. Exempt shas are listed in `tools/ci_commit_exempt.txt`.
 
+## Early policy job
+
+The `new-code-lang` job runs the base-pinned commit trailer check on pull
+requests and pushes beside the suites. Full pull requests also check migration
+declarations there. The required gate retains its policy checks for runs that
+did not complete early policy, including the title and description check.
 ## Where CI time goes
 
 Measured from the 485 runs of `tests.yml` created 2026-11-21 00:07Z to 2026-11-28 03:15Z (GitHub API runs 44841710542 to 46101977982, job rows per run; wall = run start to last update). Every job ran on a GitHub-hosted runner (`ubuntu-24.04` 7196 jobs, `windows-latest` 459): the repository variables `CI_SELF_HOSTED`, `CI_SELF_HOSTED_WIN` and `LAND_CREATOR_ID` are unset on 2026-11-28 (only the two `*_LABELS` variables exist), so the self-hosted paragraph below and the `tested-ff` push shortcut in `ci_select.py` do not apply today.
@@ -294,6 +320,9 @@ If main advances, refresh the candidate and lane receipts against the new main S
 the file-size ratchet uses the current baseline.
 
 ## Changed-test replay for the legacy Python batch builder
+
+The Windows replay planner invokes `plangraph windows-ci-commands` through the
+batch runner. An unavailable CLI is reported as a batch refusal.
 
 For new work, use the [pull request and merge queue rules](../AGENTS.md#branches-and-landing).
 The receipt commands here describe the legacy builder.

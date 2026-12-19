@@ -100,37 +100,42 @@ fn a_profile_sets_url_token_file_pythonpath_and_timeout() {
         .contains(&("PG_URL".into(), "http://other.invalid:2".into())));
 }
 
-/// Role-scoped previews must stay in Rust even with an older Python checkout.
+/// Role-scoped previews resolve caller-relative files and run the native client with profile credentials.
 #[test]
-fn role_scoped_definition_preview_uses_the_native_client() {
+fn role_scoped_preview_routes_abbreviations_and_global_options() {
     let (dir, cfg) = world(true);
     assert!(dir
         .path()
         .join("checkout/src/plangraph/keeper/cli.py")
         .is_file());
-    let inv = plan(
-        dir.path(),
-        &cfg,
-        "plan-order",
-        &strings(&["--json", "define", "--chec", "--file=rel.json"]),
-        Path::new("/caller"),
-    )
-    .unwrap();
+    let cwd = dir.path().join("caller");
+    let args = strings(&[
+        "--conf=fixture",
+        "--js",
+        "define",
+        "--ch",
+        "--file=items.json",
+    ]);
+    let invocation = plan(dir.path(), &cfg, "plan-order", &args, &cwd).unwrap();
     assert_eq!(
-        inv.program,
+        invocation.program,
         std::env::current_exe().unwrap().to_string_lossy()
     );
+    assert_eq!(invocation.cwd, cwd);
     assert_eq!(
-        inv.args,
+        invocation.args,
         [
-            "keeper",
-            "define",
-            "--check",
-            "--file=/caller/rel.json",
-            "--json"
+            "keeper".into(),
+            "define".into(),
+            "--check".into(),
+            format!("--file={}", cwd.join("items.json").display()),
+            "--json".into()
         ]
     );
-    assert_eq!(inv.timeout.as_secs(), 120);
+    assert!(invocation
+        .env
+        .contains(&("PG_URL".into(), "http://keeper.invalid:1".into())));
+    assert_eq!(invocation.timeout.as_secs(), 120);
 }
 
 #[test]

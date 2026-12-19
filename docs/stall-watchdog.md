@@ -142,14 +142,20 @@ Completed runs without an item still deliver to the parent Inbox; their
 `keeper.delivered` marker records `not-applicable: no item` because the item-event
 API has no target. This holds whether keeper transport is configured or absent.
 
+The scheduled Windows watchdog runs the stall tick. The Windows work-copy
+reaper requires readable working directories for processes in its session.
+When that evidence is incomplete, it retains the checkout and records the reason.
+
 ### Orphaned shell keepalives on Windows
 
-The x64 Windows task runs `plangraph orphan-keepalives --apply` after its stall tick.
+The x64 Windows task also runs `plangraph orphan-keepalives --apply` after its stall tick.
 `plangraph windows-watchdog-install CHECKOUT PYTHON` reads the checkout template,
 registers the UTF-16 task, and pins the installer executable or the path in
 `PLANGRAPH_BIN`. Pass `DESTINATION disabled` to write the task XML in a specific directory
-and leave the task disabled. The Windows bootstrap uses a configured or installed
-installer that supports this command and builds it from the checkout if needed.
+and leave the task disabled. The Windows bootstrap uses the watchdog CLI and
+builds the installer from the checkout if needed. A bare `PLANGRAPH_BIN`
+command resolves on PATH. A failed task registration reports both diagnostic
+streams.
 `windows-watchdog-render CHECKOUT PYTHON OUTPUT` writes the XML for inspection.
 The renderer escapes supplied paths for XML. The two actions share a
 two-minute execution limit. The command checks for exact `tail -f /dev/null`
@@ -167,7 +173,3 @@ Each completed apply-mode check records the stale count and working-set bytes
 observed before any stops, plus the number of successful stop requests.
 Zero-count samples are retained. Report-only checks update the latest JSON
 without adding an observation to the journal.
-
-The Windows work-copy reaper requires readable working directories for
-processes in its session. When that evidence is incomplete, the reaper retains
-the checkout and records the reason.

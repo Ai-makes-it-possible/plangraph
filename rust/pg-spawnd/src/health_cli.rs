@@ -1,22 +1,26 @@
 //! Health reports, optional baseline writes, and explicit placement sampling.
 use serde_json::Value;
-use std::{collections::BTreeMap, io::Write};
+use std::{collections::BTreeMap, fs, io, io::Write, path::Path};
 
 #[path = "review_acceptance.rs"]
 mod review_acceptance;
 #[path = "review_fleet.rs"]
 mod review_fleet;
 
-const HELP: &str = "health [--state PATH] --json | health report [--state PATH] --since RFC3339 --until RFC3339 [--baseline] [--fleet] [--json] | health sample-placement [--state PATH]";
+const HELP: &str = "health [--state PATH] --json | health probe [--state PATH] --json | health report [--state PATH] --since RFC3339 --until RFC3339 [--baseline] [--fleet] [--json] | health sample-placement [--state PATH]";
+
+/// Dispatch health reports, placement sampling, and the bounded rollout probe.
 pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), String> {
     let report = args.first().is_some_and(|a| a == "report");
     let sample = args.first().is_some_and(|a| a == "sample-placement");
+    let probe = args.first().is_some_and(|a| a == "probe");
+    let subcommand = report || sample || probe;
     if args.first().is_some_and(|a| a == "--help" || a == "-h")
-        || (report || sample) && args.get(1).is_some_and(|a| a == "--help" || a == "-h")
+        || subcommand && args.get(1).is_some_and(|a| a == "--help" || a == "-h")
     {
         return writeln!(out, "{HELP}").map_err(|e| e.to_string());
     }
-    let mut args = args.into_iter().skip(usize::from(report || sample));
+    let mut args = args.into_iter().skip(usize::from(subcommand));
     let mut flags = BTreeMap::new();
     while let Some(flag) = args.next() {
         if flags.contains_key(&flag) {
@@ -38,6 +42,14 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
             std::env::var_os(k)
         })
     };
+    if probe {
+        if !flags.contains_key("--json") {
+            return Err("missing --json".into());
+        }
+        probe_state(&resolve_state()?)?;
+        return writeln!(out, "{}", serde_json::json!({"ok": true}))
+            .map_err(|error| error.to_string());
+    }
     if sample {
         let snapshot = crate::placement_admission::execute(&resolve_state()?)?;
         serde_json::to_writer(&mut *out, &snapshot).map_err(|error| error.to_string())?;
@@ -127,6 +139,21 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     }
     Ok(())
 }
+
+/// Verify the run directory can be opened without enumerating or reconciling records.
+fn probe_state(state: &Path) -> Result<(), String> {
+    let runs = state.join("runs");
+    for (directory, name) in [(state, "state"), (runs.as_path(), "runs")] {
+        crate::health_report_rows::regular(directory, true)
+            .map_err(|error| format!("{name} directory: {error}"))?;
+    }
+    match fs::read_dir(runs) {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("runs directory: {error}")),
+    }
+}
+
 fn baseline(state: &std::path::Path, since: i64, until: i64, report: &Value) -> Result<(), String> {
     let dir = state.join("reports");
     let path = dir.join(format!("baseline-{since}-{until}.json"));

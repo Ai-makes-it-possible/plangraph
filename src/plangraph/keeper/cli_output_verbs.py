@@ -129,7 +129,7 @@ def cmd_define(args, session):
     check = getattr(args, "check", False)
     if check and args.edit:
         return _refuse("--check validates creates and cannot be combined with --edit")
-    if check: return __import__("subprocess").run([launcher, "keeper", "define", "--compat-preview", f"--file={args.file}", *([f"--tier={args.tier}"] if args.tier else []), *([f"--url={session._url}"] if session._url else []), *(["--json"] if session.json_mode else [])]).returncode if os.path.isabs(launcher := os.environ.get("PLANGRAPH_BIN") or os.path.expanduser("~/.local/bin/plangraph" + (".exe" if os.name == "nt" else ""))) and __import__("shutil").which(launcher) else _refuse("keeper preview requires an absolute executable native launcher")
+    if check: return __import__("subprocess").run([os.path.abspath(launcher), "keeper", "define", "--compat-preview", f"--file={args.file}", *([f"--tier={args.tier}"] if args.tier else []), *([f"--url={session._url}"] if session._url else []), *(["--json"] if session.json_mode else [])]).returncode if (launcher := __import__("shutil").which(os.environ.get("PLANGRAPH_BIN") or os.environ.get("PLANGRAPH_KEEPER_PARSER") or os.environ.get("PG_KEEPER_POLICY_BIN") or __import__("shutil").which(os.path.expanduser("~/.local/bin/plangraph" + (".exe" if os.name == "nt" else ""))) or "plangraph")) else _refuse("keeper preview requires an executable plangraph")
     path = Path(args.file)
     payload = json.loads(path.read_text(encoding="utf-8"))
     if args.edit:

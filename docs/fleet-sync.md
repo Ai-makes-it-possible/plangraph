@@ -190,9 +190,10 @@ Configure the build host and health probes in `host-sync.json` as described
 in the [host release runbook](../deploy/systemd/README.md#host-release-binaries).
 The build host installs the eligible release first. The controller then reads
 its matching receipt and verifies the mounted binaries before publishing its
-own copy. A first-cycle health failure restores the local checkout and files
-and records a finding. Later health failures also fence the release and
-request a revert.
+own copy. Host-sync retries each failed probe once before rolling back. On
+a host with a good receipt, the first failed health cycle records a pending
+marker for the release head. A second failed health cycle for that head fences
+the release and requests a revert.
 
 ### Fleet tool links
 

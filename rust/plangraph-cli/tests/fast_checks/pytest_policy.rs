@@ -1,10 +1,11 @@
 use super::{fast_checks_with_fixture_target, git, Fixture};
+use crate::{repo_root, runtime_paths};
 use std::fs;
 
 #[test]
 fn affected_merge_build_tests_plan_the_spawner_launcher() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_plangraph"))
+    let root = repo_root();
+    let output = std::process::Command::new(runtime_paths::plangraph_binary())
         .current_dir(root)
         .args([
             "fast-checks",
@@ -54,7 +55,10 @@ test "$PG_KEEPER_POLICY_BIN" = "$built" || exit 7
 test "$PLANGRAPH_BIN" = "$built" || exit 8
 test "$(cat "$built")" = "checkout policy" || exit 9
 printf '%s\n' "$label" >> order
-if [ "$label" = replay ]; then printf '%s\n' 'PASSED test_example.py::test_example'; fi
+if [ "$label" = replay ]; then
+    case " $* " in *" test_example.py::test_example "*) ;; *) exit 10;; esac
+    printf '%s\n' 'PASSED test_example.py::test_example'
+fi
 "#,
     );
     write_script(
