@@ -460,6 +460,7 @@ class SpawnerRunner:
                 job.status, job.exit_code, job.stderr, job.end_time = 'failed', 1, str(exc), time.time()
                 return job
             resolved_exe, launch_refusal = _resolve_launch(resolved_exe, cmd[1:], is_nt=_is_nt())
+            resolved_exe, launch_refusal, job._local_launch_fault = json.loads(__import__('subprocess').run([os.environ.get('PLANGRAPH_LIFECYCLE_PUBLISHER') or __import__('plangraph.fleet_snapshot', fromlist=['_projection_binary'])._projection_binary(), 'checkout-launch'], input=json.dumps(dict(program=os.fspath(resolved_exe), cwd=os.fspath(work_dir), path=child_env.get('PATH'), model=model_or_combo, args=cmd[1:], prior_refusal=launch_refusal)), encoding='utf-8', capture_output=True, check=True, timeout=10).stdout, object_hook=lambda fields: __import__('plangraph.spawner.probe_cleanup', fromlist=['LocalLaunchFault']).LocalLaunchFault(**fields))
             if launch_refusal:
                 job.status, job.exit_code = 'failed', 1
                 job.stderr, job.end_time = launch_refusal, time.time()

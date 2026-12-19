@@ -6,9 +6,16 @@ use crate::{
     leg_ref::{AdapterCatalog, LegCatalog},
     placement::Args,
 };
-use pg_worker_core::routing_policy::{executable_transport_skip, CandidateSkip, LegTransportFacts};
-use serde_json::Value;
-use std::{ffi::OsStr, path::Path};
+use pg_worker_core::routing_policy::{
+    checked_launch_program, CandidateSkip, LegTransportFacts, GATEWAY_TRANSPORT_DISABLED,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    ffi::OsStr,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+};
 
 /// Preserve the diagnostic and stable reason on the existing spawn refusal surface.
 pub(crate) fn refusal(skip: CandidateSkip) -> ToolError {
@@ -74,10 +81,18 @@ pub(crate) fn rendered(spec: &LaunchSpec) -> Result<(), ToolError> {
         (key == "PATH" || cfg!(windows) && key.eq_ignore_ascii_case("PATH"))
             .then(|| OsStr::new(value))
     });
-    if let Some(skip) = executable_transport_skip(OsStr::new(program), &spec.cwd, path) {
-        return Err(refusal(skip));
-    }
-    let mut flags = spec.argv[1..]
+    checked(program, &spec.cwd, path, &spec.argv[1..]).map(|_| ())
+}
+
+/// Check the target and model flags together, returning the resolved file to the launcher.
+fn checked(
+    program: &str,
+    cwd: &Path,
+    path: Option<&OsStr>,
+    args: &[String],
+) -> Result<Option<PathBuf>, ToolError> {
+    let resolved = checked_launch_program(OsStr::new(program), cwd, path).map_err(refusal)?;
+    let mut flags = args
         .iter()
         .map(String::as_str)
         .take_while(|arg| *arg != "--");
@@ -90,7 +105,47 @@ pub(crate) fn rendered(spec: &LaunchSpec) -> Result<(), ToolError> {
             reference(model)?;
         }
     }
-    Ok(())
+    Ok(resolved)
+}
+
+#[derive(Deserialize)]
+struct CheckoutLaunch {
+    program: String,
+    cwd: PathBuf,
+    path: Option<String>,
+    model: Option<String>,
+    args: Vec<String>,
+    prior_refusal: Option<String>,
+}
+
+/// Apply the same executable and model policy to the checkout runner's final prepared command.
+pub(crate) fn checkout(input: impl Read, out: &mut dyn Write) -> Result<(), String> {
+    let request: CheckoutLaunch =
+        serde_json::from_reader(input).map_err(|error| error.to_string())?;
+    let result = if let Some(prior) = request.prior_refusal {
+        json!([request.program, prior, null])
+    } else {
+        let model = request.model.as_deref().map_or(Ok(()), reference);
+        match model.and_then(|()| {
+            checked(
+                &request.program,
+                &request.cwd,
+                request.path.as_deref().map(OsStr::new),
+                &request.args,
+            )
+        }) {
+            Ok(path) => json!([
+                path.unwrap_or_else(|| PathBuf::from(request.program)),
+                null,
+                null
+            ]),
+            Err(error) => json!([
+                request.program, error.into_error_data().message,
+                {"code": GATEWAY_TRANSPORT_DISABLED}
+            ]),
+        }
+    };
+    writeln!(out, "{result}").map_err(|error| error.to_string())
 }
 
 /// Translate the planner's typed refusal without repeating the transport rules.

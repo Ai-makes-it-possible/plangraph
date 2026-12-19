@@ -100,6 +100,12 @@ documentation = "docs/SPAWNER.md#installed-run-queries"
 ["pg-spawnd probe-scope"]
 documentation = "docs/routing.md#probe-scope"
 
+["plangraph routing-policy benchmark-rows"]
+documentation = "docs/operations/spawner-card-routing.md#card-driven-routing-core"
+
+["pg-spawnd checkout-launch"]
+documentation = "docs/operations/spawner-run-queries.md#checkout-launch-admission"
+
 ["plangraph_agent_spawn wait_seconds"]
 documentation = "docs/spawner-ps.md#owner-projection"
 

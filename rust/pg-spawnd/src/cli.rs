@@ -169,6 +169,9 @@ pub(crate) fn execute(
     if verb.as_deref() == Some("probe-scope") && rest.is_empty() {
         return crate::dispatch_probe::select_scope(std::io::stdin().lock(), out);
     }
+    if verb.as_deref() == Some("checkout-launch") && rest.is_empty() {
+        return crate::dispatch_transport::checkout(std::io::stdin().lock(), out);
+    }
     if verb.as_deref() == Some("ci-slowest-snapshot") {
         return publish_slowest_snapshot(&rest, std::io::stdin().lock());
     }

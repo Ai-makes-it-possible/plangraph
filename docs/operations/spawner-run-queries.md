@@ -21,3 +21,15 @@ takes the session from `env.PG_SESSION_UNIT` in the host's registry entry, and w
 session probe is skipped. Move the old value there, and replace a `pgrep -f` command-line
 substring (no longer matched under `pgrep -x --`) with a systemd unit name
 (`.service`/`.scope`/etc.), a `.pid` file path, or the exact process name (`comm`).
+
+## Checkout launch admission
+
+The checkout runner checks its rendered command with `pg-spawnd checkout-launch`
+before it creates a process. Rust resolves the executable using the child
+working directory and search path, rejects retired model and executable
+bindings, and returns the file for the runner to execute. Probe refusals carry
+a local `gateway_transport_disabled` fault and leave the provider's quota state alone.
+
+The bundled installed launcher can run reviewer sweeps through this guard and
+the Rust probe scope. Custom probe adapters return `gateway_transport_disabled`
+for reviewer sweeps.

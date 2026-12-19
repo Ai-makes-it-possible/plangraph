@@ -86,7 +86,7 @@ pub(crate) fn probe(state: &Path, args: &Args) -> Result<String, ToolError> {
     boolean(args, "all_writers", "--all-writers", &mut bulk)?;
     boolean(args, "all_reviewers", "--all-reviewers", &mut bulk)?;
     let bundled = bundled_scope();
-    if bulk.iter().any(|flag| flag == "--all-reviewers") {
+    if !bundled && bulk.iter().any(|flag| flag == "--all-reviewers") {
         return Err(review_sweep_refused());
     }
     let mut timeout = 30.0;

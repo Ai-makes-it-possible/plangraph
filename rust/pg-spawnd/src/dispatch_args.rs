@@ -126,10 +126,12 @@ pub(crate) fn probe_options(args: &[OsString]) -> Result<Vec<OsString>, String> 
             if matches!(name, "--l" | "--le" | "--leg") {
                 pins.extend(supplied.or_else(|| flags.peek()?.to_str()));
             } else if name.len() > "--all-".len() && "--all-reviewers".starts_with(name) {
-                return Err(crate::dispatch_probe::review_sweep_refused()
-                    .into_error_data()
-                    .message
-                    .into_owned());
+                if !crate::dispatch_probe::bundled_scope() {
+                    return Err(crate::dispatch_probe::review_sweep_refused()
+                        .into_error_data()
+                        .message
+                        .into_owned());
+                }
             } else if name.len() > "--all-".len() && "--all-writers".starts_with(name) {
                 if supplied.is_some() {
                     return Err("--all-writers does not take a value".into());
