@@ -24,7 +24,7 @@ def remote_open(config, local):
 
 
 def generate(registry):
-    with __import__("contextlib").suppress(RuntimeError, __import__("subprocess").SubprocessError): return json.loads(result.stdout if (result := __import__("subprocess").run([__import__("plangraph.fleet_snapshot", fromlist=["_projection_binary"])._projection_binary(), "genconfig", "generate"], input=json.dumps(registry), encoding="utf-8", stdout=__import__("subprocess").PIPE, timeout=30)).returncode == 0 else "")
+    with __import__("contextlib").ExitStack() as projection: projection.push(lambda _, error, __: (_ for _ in ()).throw(ValueError(str(error))) if isinstance(error, (RuntimeError, __import__("subprocess").SubprocessError)) else False); return json.loads(__import__("subprocess").run([__import__("plangraph.fleet_snapshot", fromlist=["_projection_binary"])._projection_binary(), "genconfig", "generate"], input=json.dumps(registry), encoding="utf-8", stdout=__import__("subprocess").PIPE, check=True, timeout=30).stdout)
 
 
 def sources(registry, *, _run=__import__("subprocess").run): return json.loads(_run([__import__("plangraph.fleet_snapshot", fromlist=["_projection_binary"])._projection_binary(), "genconfig", "sources", "--registry", str(registry)], encoding="utf-8", capture_output=True, check=True, timeout=30).stdout)

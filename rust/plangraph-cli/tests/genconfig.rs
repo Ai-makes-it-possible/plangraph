@@ -111,7 +111,7 @@ with patch.object(fleet_snapshot, '_projection_binary', side_effect=RuntimeError
     );
 }
 
-/// A rejected native route projection only disables overflow admission.
+/// Direct callers see projection errors and overflow disables remote admission.
 #[test]
 fn genconfig_rejection_disables_overflow() {
     let output = test_python::command()
@@ -122,14 +122,26 @@ import subprocess
 import sys
 from unittest.mock import patch
 from plangraph import fleet_snapshot
+from plangraph.fleet_sync import genconfig
 from plangraph.spawner.overflow import placement_config
 
 fallback = {'hosts': {}, 'public_repos': []}
 with patch.object(fleet_snapshot, '_projection_binary', return_value=sys.argv[1]):
     assert placement_config({'hosts': False}) == fallback
-for error in (subprocess.CalledProcessError(1, ['pg-spawnd'], output='{"overflow-hosts.json":{}}'),
-              subprocess.TimeoutExpired(['pg-spawnd'], 30), RuntimeError('missing helper')):
-    with patch.object(fleet_snapshot, '_projection_binary', side_effect=error):
+for error, failing_call, attribute in (
+    (RuntimeError('missing helper'), fleet_snapshot, '_projection_binary'),
+    (subprocess.TimeoutExpired(['pg-spawnd'], 30), subprocess, 'run'),
+    (subprocess.CalledProcessError(1, ['pg-spawnd'], output='{"overflow-hosts.json":{}}'),
+     subprocess, 'run'),
+):
+    with patch.object(fleet_snapshot, '_projection_binary', return_value=sys.argv[1]), \
+         patch.object(failing_call, attribute, side_effect=error):
+        try:
+            genconfig.generate({'hosts': []})
+        except ValueError as failure:
+            assert str(error) in str(failure), failure
+        else:
+            raise AssertionError(f'generate did not raise for {type(error).__name__}')
         assert placement_config({'hosts': []}, 'check') == fallback
 "#,
         ])
