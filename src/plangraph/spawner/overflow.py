@@ -746,7 +746,7 @@ def remote_spawn(name, host, card, prompt, options, *, automatic=False, checkout
                 try:
                     placement = native_placement(
                         source_repo, dict(base_ref=checkout_head) if checkout_head else rewritten, Path(local))
-                    placement = placement or (json.loads(subprocess.run([os.environ.get('PLANGRAPH_BIN') or 'plangraph', 'overflow-fallback-placement', checkout_head, PLACEMENT_BRANCHES], capture_output=True, check=True, timeout=10).stdout) if checkout_head and host.get('registry') else None)
+                    placement = placement or (json.loads(subprocess.run(['plangraph', 'overflow-fallback-placement', checkout_head, PLACEMENT_BRANCHES], capture_output=True, check=True, timeout=10).stdout) if checkout_head and host.get('registry') else None)
                 except (OSError, ValueError, subprocess.SubprocessError):
                     raise RemoteRefusal('could not prepare the checkout commits') from None
                 if placement:

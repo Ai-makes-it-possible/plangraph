@@ -442,7 +442,7 @@ def build_standalone_fallback_command(
     check_retired(model)
     cname = client_name.lower()
     if cname == "agy":
-        return json.loads(__import__("subprocess").run([os.environ.get("PLANGRAPH_BIN") or "plangraph", "routing-policy", "agy-argv"], input=json.dumps(dict(role=role, tool_mode=tool_mode, model=model, review_settings=AGY_REVIEW_SETTINGS)), encoding="utf-8", capture_output=True, check=True, timeout=5, env=without_prompt_env(os.environ)).stdout)
+        return json.loads(__import__("subprocess").run([os.environ.get("PLANGRAPH_BIN") or "plangraph", "routing-policy", "agy-argv"], input=json.dumps(dict(role=role, tool_mode=tool_mode, model=model, plan=(model or "").lower().removeprefix("agy/").startswith(AGY_PLAN_REVIEW_MODELS), review_settings=AGY_REVIEW_SETTINGS)), encoding="utf-8", capture_output=True, check=True, timeout=5, env=without_prompt_env(os.environ)).stdout)
     if cname in ("qoder", "qodercli"):
         cmd = ["qodercli", "-p", "", "--input-format", "text"]
         if model:

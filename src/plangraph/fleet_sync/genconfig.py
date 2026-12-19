@@ -23,15 +23,12 @@ def remote_open(config, local):
         for name, row in config.get('hosts', {}).items() if name != local)
 
 
-def generate(registry, *, _run=__import__("subprocess").run):
-    """Project an in-memory registry and preserve failures at the compatibility boundary."""
-    try:
-        return json.loads(_run([__import__("plangraph.fleet_snapshot", fromlist=["_projection_binary"])._projection_binary(), "genconfig", "generate"], input=json.dumps(registry), encoding="utf-8", stdout=__import__("subprocess").PIPE, check=True, timeout=30).stdout)
-    except (RuntimeError, __import__("subprocess").SubprocessError) as error:
-        raise ValueError("native host registry projection failed") from error
+def generate(registry):
+    with __import__("contextlib").suppress(RuntimeError, __import__("subprocess").SubprocessError): return json.loads(result.stdout if (result := __import__("subprocess").run([__import__("plangraph.fleet_snapshot", fromlist=["_projection_binary"])._projection_binary(), "genconfig", "generate"], input=json.dumps(registry), encoding="utf-8", stdout=__import__("subprocess").PIPE, timeout=30)).returncode == 0 else "")
 
 
 def sources(registry, *, _run=__import__("subprocess").run): return json.loads(_run([__import__("plangraph.fleet_snapshot", fromlist=["_projection_binary"])._projection_binary(), "genconfig", "sources", "--registry", str(registry)], encoding="utf-8", capture_output=True, check=True, timeout=30).stdout)
 
 
-def sync(registry, write=False, directory=None): return __import__("subprocess").run([__import__("plangraph.fleet_snapshot", fromlist=["_projection_binary"])._projection_binary(), "genconfig", "write" if write else "check", "--directory", str(directory or config_dir()), "--registry", "-"], input=json.dumps(registry), encoding="utf-8", timeout=30).returncode
+def sync(registry, write=False, directory=None):
+    return __import__("subprocess").run([__import__("plangraph.fleet_snapshot", fromlist=["_projection_binary"])._projection_binary(), "genconfig", "write" if write else "check", "--directory", str(directory or config_dir()), "--registry", "-"], input=json.dumps(registry), encoding="utf-8", timeout=30).returncode

@@ -117,16 +117,27 @@ with tempfile.TemporaryDirectory() as directory:
 "#;
 
 #[cfg(unix)]
+/// Both the policy build and the selected tests must hold the shared target lease.
 #[test]
 fn preflight_overrides_private_target_and_holds_shared_lease() {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let tmp = tempfile::tempdir().unwrap();
-    // A stand-in for `plangraph rust-build env`: the seat environment carries what it prints.
     let stub = tmp.path().join("stub");
     std::fs::create_dir(&stub).unwrap();
-    pg_worker_core::executable_test_support::write_executable(
-        stub.join("plangraph"),
-        "#!/bin/sh\nprintf 'CARGO_INCREMENTAL=1\\nCARGO_BUILD_JOBS=7\\n'\n",
+    let shared = tmp.path().join("shared");
+    let policy_key = shared.join("policy-bin/fixture-key");
+    let cli = pg_worker_core::executable_test_support::write_ready_script(
+        &stub,
+        "plangraph",
+        r#"#!/bin/sh
+case "$*" in
+    'rust-build env'|'rust-build env '*) printf 'CARGO_INCREMENTAL=1\nCARGO_BUILD_JOBS=7\n' ;;
+    'ci data preflight-scrub-base') printf '"HEAD"\n' ;;
+    'ci data policy-target') printf '%s\n' "$FIXTURE_POLICY_TARGET_JSON" ;;
+    'ci data preflight-failure') printf '"fixture failure"\n' ;;
+    *) exit 2 ;;
+esac
+"#,
     );
     let path = format!(
         "{}:{}",
@@ -136,6 +147,11 @@ fn preflight_overrides_private_target_and_holds_shared_lease() {
     let output = test_python::command()
         .current_dir(&repo)
         .env("PATH", path)
+        .env("PLANGRAPH_CI_BIN", cli)
+        .env(
+            "FIXTURE_POLICY_TARGET_JSON",
+            serde_json::to_string(&policy_key).unwrap(),
+        )
         .env_remove("CI")
         .env("RUSTC_WRAPPER", "fixture-rustc-wrapper")
         .env_remove("PLANGRAPH_CARGO_TARGET_CAP_GB")
@@ -144,7 +160,7 @@ fn preflight_overrides_private_target_and_holds_shared_lease() {
         .env("PYTHONPATH", repo.join("src"))
         .env_remove(pg_worker_core::cargo_build_target::PIN_ENV)
         .env_remove(pg_worker_core::cargo_build_target::BUILD_MOUNTS)
-        .env("PLANGRAPH_CARGO_TARGET_DIR", tmp.path().join("shared"))
+        .env("PLANGRAPH_CARGO_TARGET_DIR", shared)
         .env("CARGO_TARGET_DIR", tmp.path().join("private"))
         .args(["-c", r#"
 import importlib.util, json, os, sys, tempfile
@@ -157,10 +173,6 @@ p = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(p)
 shared = Path(os.environ['PLANGRAPH_CARGO_TARGET_DIR'])
 assert shared_cargo_target() == shared
-def ci_command():
-    # This fixture measures the Cargo lease after the scrub-base policy returns.
-    return [sys.executable, '-c', 'import json; print(json.dumps("HEAD"))']
-
 seen = []
 def run(command, cwd, env):
     if command[:2] == ['cargo', 'build']:
@@ -182,7 +194,7 @@ def run(command, cwd, env):
             return 0, json.dumps(dict(reason='compiler-artifact', executable=str(built),
                                       target=dict(name='pg-policy', kind=['bin'])))
     return 0, ''
-with patch.object(p, 'ci_command', ci_command), patch.object(p, 'run', run), patch.object(p, 'rust_commands', return_value=[['cargo', 'test']]):
+with patch.object(p, 'run', run), patch.object(p, 'rust_commands', return_value=[['cargo', 'test']]):
     assert p.main(['--base', 'HEAD', '--fast']) == 0
 # The policy step's one pg-policy build runs first, under the same shared lease.
 assert len(seen) == 2 and seen[0][:2] == ['cargo', 'build'], seen
@@ -195,7 +207,7 @@ with cargo_lease(exclusive=True):
     # The shared lease has been released and the caller's private target was never used.
     assert not Path(os.environ['CARGO_TARGET_DIR']).exists()
 seen.clear()
-with patch.dict(os.environ, PLANGRAPH_CARGO_TARGET_CAP_GB='0'), patch.object(p, 'ci_command', ci_command), patch.object(p, 'run', run), patch.object(p, 'rust_commands', return_value=[['cargo', 'test']]):
+with patch.dict(os.environ, PLANGRAPH_CARGO_TARGET_CAP_GB='0'), patch.object(p, 'run', run), patch.object(p, 'rust_commands', return_value=[['cargo', 'test']]):
     assert p.main(['--base', 'HEAD', '--fast']) == 1
 assert not seen, 'over-cap preflight built anyway'
 "#])

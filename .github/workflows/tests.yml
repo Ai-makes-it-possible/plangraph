@@ -289,7 +289,7 @@ jobs:
           printf '%s\n' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
           cargo run --locked --quiet --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- land-train require-migration --repo . --base "$(git merge-base "$PR_BASE" "$PR_HEAD")" --head "$PR_HEAD" --body-file "$RUNNER_TEMP/pr-body.md"
 
-  # D-653: every change -> CHANGELOG.md + docs (.docs-map)
+  # D-653: every change -> changelog fragments and mapped docs.
   changelog-docs:
     name: 'Changelog fragment and docs'
     needs: select
@@ -299,6 +299,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
+      - uses: ./.github/actions/setup-rust
+        with:
+          configure-cache: 'false'
       - name: Fetch main for a manual dispatch
         if: ${{ github.event_name == 'workflow_dispatch' }}
         run: git fetch origin main:refs/remotes/origin/main
@@ -309,7 +312,7 @@ jobs:
             echo "Dispatch head is current main. No changelog range."
             exit 0
           fi
-          python3 tools/check_changelog_docs.py
+          cargo run --locked --quiet --manifest-path rust/Cargo.toml -p pg-policy -- --check-changelog-docs
 
   # The gate and landing do not wait for this external container and PyPI smoke test.
   readme-clean:
@@ -398,12 +401,12 @@ jobs:
         uses: ./.github/actions/bounded-step
         with:
           seconds: 465
-          command: cargo build -j 4 --release -p pg-spawnd -p plangraph-cli --bin pg-spawnd --bin plangraph --manifest-path rust/Cargo.toml
+          command: cargo build -j 4 --release -p pg-spawnd -p plangraph-cli -p pg-policy --bin pg-spawnd --bin plangraph --bin pg-policy --manifest-path rust/Cargo.toml
       - name: Stage the helper with its tree id
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/fleet-helper"
-          cp "${CARGO_TARGET_DIR:-rust/target}/release/"{pg-spawnd,plangraph} "$RUNNER_TEMP/fleet-helper/"
+          cp "${CARGO_TARGET_DIR:-rust/target}/release/"{pg-spawnd,plangraph,pg-policy} "$RUNNER_TEMP/fleet-helper/"
           git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/fleet-helper/tree"
       - uses: actions/upload-artifact@v4
         with:

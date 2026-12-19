@@ -24,12 +24,15 @@ fn quickstart_clears_ready_marker_before_launch() {
 
 #[test]
 fn docs_map_has_one_inbox_watermark_destination() {
-    let map = read(".docs-map");
-    let destinations: Vec<_> = map
-        .lines()
-        .filter_map(|line| line.strip_prefix("rust/plangraph-cli/tests/inbox_watermark.rs -> "))
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let rules = pg_worker_core::writer_docs_map::checkout_rules(&root).unwrap();
+    let destinations: Vec<_> = rules
+        .iter()
+        .filter_map(|(source, docs)| {
+            (source == "rust/plangraph-cli/tests/inbox_watermark.rs").then_some(docs.as_slice())
+        })
         .collect();
-    assert_eq!(destinations, ["docs/projector.md"]);
+    assert_eq!(destinations, [&["docs/projector.md"]]);
 }
 
 #[test]

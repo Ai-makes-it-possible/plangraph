@@ -106,6 +106,7 @@ pub(super) fn prepare(
         "docs fold train #{train} base={base} merge={merge}"
     )];
     let mut metrics = measure(root, &format!("{base}..{merge}"))?;
+    lines.extend(super::docs_audit::run(root, &base, &merge)?);
     if paths.is_empty() {
         lines.push("folded 0 fragment(s)".into());
         lines.append(&mut metrics);
