@@ -99,6 +99,14 @@ fn deliver(
         DISK_HYGIENE_ZERO_PROGRESS | DISK_HYGIENE_BELOW_ALARM => {
             disk_pressure_text(event, rule, host).ok_or("invalid disk hygiene event")?
         }
+        pg_worker_core::disk_pressure::RULE => {
+            let status = text("status")?;
+            let device = event["device"].as_u64().ok_or("invalid pressure device")?;
+            let free = event["free_bytes"]
+                .as_u64()
+                .ok_or("invalid pressure free bytes")?;
+            format!("Disk build {status} on {host}, device {device}, {free} bytes free")
+        }
         "host-link-down" => format!(
             "Host link from {host} to {} unreachable since {since}",
             text("peer")?
@@ -208,6 +216,7 @@ fn run_with(
                 | "worker-host-recovered"
                 | DISK_HYGIENE_ZERO_PROGRESS
                 | DISK_HYGIENE_BELOW_ALARM
+                | pg_worker_core::disk_pressure::RULE
                 | SITE_COMMAND_FAILED
                 | TRAIN_DEPLOY_FAILED),
             ),

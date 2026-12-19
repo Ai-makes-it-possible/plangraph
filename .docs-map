@@ -405,6 +405,11 @@ rust/worker-core/src/windows_ci_commands.rs -> docs/landing-train.md
 rust/worker-core/src/pytest_postgres.rs -> docs/TESTING.md
 rust/worker-core/src/host_profile/drive_policy.rs -> docs/host-tools.md
 rust/worker-core/src/disk_growth.rs -> docs/host-tools.md
+rust/worker-core/src/disk_pressure.rs -> docs/operations/worker-disks.md
+rust/worker-core/src/bin/pg_disk_hygiene/pressure.rs -> docs/operations/worker-disks.md
+rust/worker-core/tests/disk_pressure.rs -> docs/operations/worker-disks.md
+deploy/systemd/pg-disk-pressure.* -> docs/operations/worker-disks.md
+rust/plangraph-cli/tests/lane_cleanup_scheduled.rs -> docs/lane-lifetime.md
 rust/worker-core/src/disk_watermark_tests.rs -> docs/host-tools.md
 rust/worker-core/tests/cpu_headroom.rs -> docs/host-tools.md
 rust/worker-core/src/cleanup_policy_owner_tests.rs -> docs/host-tools.md

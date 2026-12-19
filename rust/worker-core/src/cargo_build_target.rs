@@ -97,6 +97,7 @@ pub fn preview_child() -> io::Result<Placement> {
 fn resolve_child_with(select: impl FnOnce() -> io::Result<Placement>) -> io::Result<Placement> {
     match inherited_pin()? {
         Some(pin) => {
+            crate::disk_pressure::admit()?;
             pin.revalidate()?;
             Ok(pin)
         }

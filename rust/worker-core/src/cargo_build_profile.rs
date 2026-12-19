@@ -31,6 +31,7 @@ pub fn preview() -> io::Result<Placement> {
 
 /// Admit on the receiving host, moving legacy pins onto configured build drives.
 pub fn resolve_native(pin: Option<&Placement>, resume: bool, host: &str) -> io::Result<Placement> {
+    crate::disk_pressure::admit()?;
     let config = BuildConfig::local()?;
     resolve_native_with(
         &config,
@@ -192,6 +193,7 @@ impl BuildConfig {
 
     /// Use the shared policy for profile and legacy mounts, with preview limited to reads.
     fn resolve(&self, pin: Option<&Placement>, preview: bool) -> io::Result<Placement> {
+        crate::disk_pressure::admit()?;
         self.resolve_with(
             pin,
             preview,
