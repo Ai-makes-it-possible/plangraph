@@ -150,6 +150,8 @@ fn ci_select_rust_repository_inputs_are_selected() {
         "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv",
         "AGENTS.md",
         "skills/fleet-handoff/SKILL.md",
+        ".mcp.json",
+        "skills/batch-writer/references/procedures.md",
     ] {
         assert!(
             inputs.contains_key(witness),
@@ -189,6 +191,7 @@ fn ci_select_selection_golden() {
                 | "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv"
                 | "AGENTS.md"
                 | "skills/fleet-handoff/SKILL.md"
+                | "skills/batch-writer/references/procedures.md"
                 | "tools/affected_tests.py"
                 | "tools/merge_batch_plan.py"
                 | ".github/actions/fleet-helper/action.yml"

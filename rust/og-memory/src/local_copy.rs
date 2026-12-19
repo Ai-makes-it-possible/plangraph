@@ -13,8 +13,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
+    env::{self, VarError},
     fs::File,
     io::{self, BufRead, BufReader, Read},
+    num::NonZeroU64,
     path::Path,
 };
 
@@ -28,6 +30,7 @@ pub enum CopyError {
     Storage,
     InProgress,
     DiskFloor,
+    InvalidDiskFloor,
     SizeLimit { limit_bytes: u64 },
     Incomplete,
     Invalid,
@@ -58,23 +61,36 @@ impl CopyInfo {
     }
 }
 
-/// Fetch one complete snapshot using the authenticated read-only baseline route.
+/// Fetch one complete snapshot, reserving the configured or host default disk floor.
 pub fn refresh(
     client: &Http,
     directory: &Path,
     now: impl Fn() -> u64,
 ) -> Result<CopyInfo, CopyError> {
-    pull(directory, now, available, || {
-        client.graph_baseline().map_err(CopyError::Transport)
-    })
+    let floor = match env::var("OG_MEMORY_SNAPSHOT_MIN_FREE_BYTES") {
+        Ok(value) => Some(value.parse().map_err(|_| CopyError::InvalidDiskFloor)?),
+        Err(VarError::NotPresent) => None,
+        Err(VarError::NotUnicode(_)) => return Err(CopyError::InvalidDiskFloor),
+    };
+    pull(
+        directory,
+        now,
+        |directory| available(directory, floor),
+        || client.graph_baseline().map_err(CopyError::Transport),
+    )
 }
 
-/// Leave at least the host's disk alarm floor free during atomic replacement.
-fn available(directory: &Path) -> Result<u64, CopyError> {
+/// Measure room for the copy after reserving the disk floor and metadata space.
+fn available(directory: &Path, floor: Option<NonZeroU64>) -> Result<u64, CopyError> {
     let space = disk_space(directory).map_err(|_| CopyError::Storage)?;
-    let floor = Thresholds::default()
-        .for_filesystem(space.total)
-        .alarm_free_bytes;
+    let floor = floor.map_or_else(
+        || {
+            Thresholds::default()
+                .for_filesystem(space.total)
+                .alarm_free_bytes
+        },
+        NonZeroU64::get,
+    );
     space
         .free
         .checked_sub(floor)

@@ -22,7 +22,19 @@ fn native_build_target_refuses_before_checkout_and_keeps_admitted_pin() {
     fs::create_dir_all(&run).unwrap();
     let request = run.join("native-request.json");
     let record = run.join("record.json");
-    let pin = pg_worker_core::cargo_build_target::Placement::legacy(temp.path().join("admitted"));
+    let admitted = temp.path().join("admitted");
+    fs::create_dir(&admitted).unwrap();
+    let mounts = std::env::join_paths([&mount, &admitted]).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+        .args(["host", "build-target"])
+        .env("HOME", temp.path())
+        .env("XDG_CONFIG_HOME", temp.path().join("config"))
+        .env("PLANGRAPH_BUILD_MOUNTS", &mounts)
+        .env("PG_TEST_BUILD_MOUNT", &admitted)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let pin: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     for carry in [false, true] {
         let mut input = serde_json::json!({"record_path":record, "prompt":"brief",
             "record":{"repo":temp.path(), "run_id":"run-buildtarget", "tool_path":"/missing"}});
@@ -33,9 +45,19 @@ fn native_build_target_refuses_before_checkout_and_keeps_admitted_pin() {
         let output = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
             .arg("native-writer")
             .arg(&request)
+            .env("HOME", temp.path())
+            .env("XDG_CONFIG_HOME", temp.path().join("config"))
             .env_remove("PLANGRAPH_WORKTREE_MOUNTS")
             .env_remove("PLANGRAPH_DISK_MIN_FREE_PERCENT")
-            .env("PLANGRAPH_BUILD_MOUNTS", &mount)
+            .env(
+                "PLANGRAPH_BUILD_MOUNTS",
+                if carry {
+                    mounts.as_os_str()
+                } else {
+                    mount.as_os_str()
+                },
+            )
+            .env("PG_TEST_BUILD_MOUNT", &admitted)
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
@@ -173,6 +195,8 @@ fn native_writer_fixture(hostile_policy: bool, systemd_path: bool, slices: Optio
         .tempdir()
         .unwrap();
     let dir = fixture.path().to_path_buf();
+    let build_mount = dir.join("build-mount");
+    fs::create_dir(&build_mount).unwrap();
     fs::write(
         dir.join("write-status-command.json"),
         card_fixture::command("write_status"),
@@ -433,6 +457,7 @@ printf '{{"index_identity":"fixture-index","index_commit":"%s","index":"fixture-
         .env("GIT_AUTHOR_NAME", "Fixture").env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
         .env("GIT_COMMITTER_NAME", "Fixture").env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
         .env("NATIVE_BINARY", spawnd)
+        .env("PG_TEST_BUILD_MOUNT", build_mount)
         .env("PLANGRAPH_NATIVE_REVIEW_CLI", serde_json::json!(["python3", review_cli]).to_string())
         .env("FIXTURE_DIR", &dir).env("FIXTURE_BASE", &base).env("PLANGRAPH_HOST_NAME", "fixture")
         .args(["-c", r#"

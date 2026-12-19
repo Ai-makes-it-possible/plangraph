@@ -153,7 +153,7 @@ fn reopen(
     if !cancelled_without_head && recovery_head(&record)? != head {
         return Err("native worktree HEAD differs from the ended run".into());
     }
-    let placement = cargo_admission(record.get("cargo_build"), true)?;
+    let placement = cargo_admission(record.get("cargo_build"), true, &record)?;
     host.worktree_free()?
         .require(native_writer::DISK_FLOOR_GB)?;
     let recheck = resume.recheck;

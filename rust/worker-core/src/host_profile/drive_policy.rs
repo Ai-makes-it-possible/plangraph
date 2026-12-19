@@ -67,6 +67,7 @@ impl Selection {
 pub(crate) struct DrivePolicy {
     rule: Selection,
     floors: Vec<u64>,
+    preview: bool,
 }
 
 impl DrivePolicy {
@@ -75,6 +76,7 @@ impl DrivePolicy {
         (rule != Selection::MostFree).then_some(Self {
             rule,
             floors: Vec::new(),
+            preview: false,
         })
     }
 
@@ -99,7 +101,22 @@ impl DrivePolicy {
             .collect::<Option<Vec<_>>>()
             .filter(|floors| floors.len() == count && count != 0)
             .ok_or_else(invalid)?;
-        Ok(Self { rule, floors })
+        Ok(Self {
+            rule,
+            floors,
+            preview: false,
+        })
+    }
+
+    /// Read the next eligible drive without advancing the runtime cursor.
+    pub(crate) fn preview(mut self) -> Self {
+        self.preview = true;
+        self
+    }
+
+    /// A tentative round-robin pick must be reserved again at admission.
+    pub(crate) fn round_robin(&self) -> bool {
+        self.rule == Selection::RoundRobin
     }
 
     /// Return the minimum byte count for this mount.
@@ -130,11 +147,15 @@ impl DrivePolicy {
         if !eligible.iter().any(Option::is_some) {
             return Ok(None);
         }
-        let cursor = if self.rule == Selection::RoundRobin {
+        let cursor = if self.round_robin() {
             let path = crate::cleanup_policy::site_state()?
                 .join("drive-selection")
                 .join(format!("{role}.cursor"));
-            reserve_drive_cursor(&path)?
+            if self.preview {
+                read_drive_cursor(&path)?
+            } else {
+                reserve_drive_cursor(&path)?
+            }
         } else {
             0
         };
@@ -154,16 +175,21 @@ pub fn reserve_drive_cursor(path: &Path) -> io::Result<u64> {
         &mut rand::rng(),
     )
     .map_err(io::Error::other)?;
-    let cursor = match fs::read_to_string(path) {
-        Ok(value) => value.trim().parse::<u64>().map_err(io::Error::other)?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
-        Err(error) => return Err(error),
-    };
+    let cursor = read_drive_cursor(path)?;
     crate::run::record_io::atomic_write_private(
         path,
         cursor.wrapping_add(1).to_string().as_bytes(),
     )?;
     Ok(cursor)
+}
+
+/// Read an atomically published cursor, with a new role starting at the first drive.
+fn read_drive_cursor(path: &Path) -> io::Result<u64> {
+    match fs::read_to_string(path) {
+        Ok(value) => value.trim().parse::<u64>().map_err(io::Error::other),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
+        Err(error) => Err(error),
+    }
 }
 
 /// Resolve an explicit safety floor, or use the legacy default only for unprofiled mounts.

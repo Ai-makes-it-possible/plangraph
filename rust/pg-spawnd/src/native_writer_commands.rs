@@ -14,18 +14,19 @@ pub(super) fn read_record(path: &Path) -> Result<Value, String> {
         .map_err(|error| error.into_error_data().message.into_owned())
 }
 
-pub(super) fn cargo_admission(value: Option<&Value>, resume: bool) -> Result<Placement, String> {
+/// Use the receiver's build configuration for launch and saved-run admission.
+pub(super) fn cargo_admission(
+    value: Option<&Value>,
+    resume: bool,
+    record: &Value,
+) -> Result<Placement, String> {
     let pin = value
         .map(|value| serde_json::from_value::<Placement>(value.clone()))
         .transpose()
         .map_err(|_| "disk_low: invalid admitted cargo target")?;
-    match pin {
-        Some(pin) if !resume => {
-            pin.revalidate().map_err(|error| error.to_string())?;
-            Ok(pin)
-        }
-        pin => cargo_build_target::resolve(pin.as_ref()).map_err(|error| error.to_string()),
-    }
+    let host = record["host"].as_str().unwrap_or("local");
+    cargo_build_target::resolve_native(pin.as_ref(), resume, host)
+        .map_err(|error| error.to_string())
 }
 
 /// Record the native writer process as the owner and supervisor of this activation.
@@ -291,7 +292,6 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
         .ok_or("invalid run id")?;
     let default = directory.join("worktree");
     let admission = (|| {
-        let placement = cargo_admission(request.get("cargo_build"), false)?;
         let repo = Path::new(record["repo"].as_str().ok_or("repo missing")?);
         let cwd = pg_worker_core::work_disks::repository_directory(
             repo,
@@ -299,6 +299,7 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
         )
         .map_err(|error| error.to_string())?
         .map_or_else(|| default.clone(), |root| root.join(id));
+        let placement = cargo_admission(request.get("cargo_build"), false, &record)?;
         Ok::<_, String>((cwd, placement))
     })();
     let (cwd, placement) = match admission {
@@ -383,7 +384,7 @@ pub(crate) fn resume_saved(args: Vec<String>) -> Result<(), String> {
     let id = prior["run_id"].as_str().ok_or("run id missing")?;
     let cwd = Path::new(prior["cwd"].as_str().ok_or("worktree path missing")?);
     pg_worker_core::work_copies::existing_run(id, cwd).map_err(|error| error.to_string())?;
-    let placement = cargo_admission(prior.get("cargo_build"), true)?;
+    let placement = cargo_admission(prior.get("cargo_build"), true, &prior)?;
     let mut resumed = crate::writer_control::take_resume(record)?;
     resumed.as_object().ok_or("invalid saved writer record")?;
     native_writer::clear_ended(&mut resumed, native_writer::SAVED_REOPEN_FIELDS);

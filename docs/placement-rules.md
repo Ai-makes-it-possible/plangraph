@@ -5,11 +5,16 @@
 Default CLI/MCP admission and SSH target selection use the registry role RAM
 reservation above `caps.mem_floor_mb`. Native writer admission also checks the
 host's writer places.
+
 Feeder batch preflight checks the configured spawner state for an existing
 native writer holding any requested item key or the same push ref. A queued
 writer can hold its scope before it receives a writer place.
-A shared placement fixture fixes local worker hardware at one writer place when
-checking disk refusals, so the result is independent of CI runner capacity.
+
+The shared placement fixture uses the Cargo-built `pg-spawnd` and a temporary
+host profile. It fixes local hardware at one writer place and supplies a
+build-drive mount on debug Linux or a pinned legacy Cargo target on other
+builds, so disk refusal checks are independent of the runner's setup.
+
 Healthy, fresh targets are ranked by available RAM above their floor, then name.
 The overflow routing file supplies `hosts`, the `public_repos` allowlist and
 the orchestration thresholds below; legacy local limit overrides are ignored. A repository absent from the allowlist

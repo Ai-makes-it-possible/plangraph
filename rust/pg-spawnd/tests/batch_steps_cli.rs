@@ -156,15 +156,12 @@ fn interrupted_deferred_checkpoint_recovers_only_the_bound_prefix() {
     );
 }
 
-#[test]
-fn native_batch_steps_resumes_interrupted_claim_through_real_entry() {
+fn real_batch_steps_command(fixture: &Fixture) -> Command {
     use pg_worker_core::{
         cargo_build_target::Placement, executable_test_support::write_private_executable,
         git_test_support,
     };
     use sha2::{Digest, Sha256};
-    use std::os::unix::process::ExitStatusExt;
-    let fixture = Fixture::new();
     let root = fixture.root();
     let repo = root.join("repo");
     let git = |argv: &[&str]| {
@@ -255,37 +252,76 @@ exit 2
         ".plangraph-writer-clone-{:x}.lock",
         Sha256::digest(checkout.as_os_str().as_encoded_bytes())
     ));
-    let command = || {
-        Command::new(&daemon)
-            .env_clear()
-            .env("HOME", root)
-            .env("PLANGRAPH_SPAWN_STATE", root)
-            .env("PLANGRAPH_HOST_NAME", "fixture")
-            .env("B27_FIXTURE_DAEMON", &daemon)
-            .env("B27_CHECKOUT_LOCK", &lock_path)
-            .env("PG_SPAWND_PYTHON", &interpreter)
-            .env("PATH", &path)
-            .arg("batch-steps")
-            .args(&args)
-            .output()
-            .unwrap()
-    };
+    let mut command = Command::new(&daemon);
+    command
+        .env_clear()
+        .env("HOME", root)
+        .env("PLANGRAPH_SPAWN_STATE", root)
+        .env("PLANGRAPH_HOST_NAME", "fixture")
+        .env("B27_FIXTURE_DAEMON", &daemon)
+        .env("B27_CHECKOUT_LOCK", &lock_path)
+        .env("PG_SPAWND_PYTHON", &interpreter)
+        .env("PATH", &path)
+        .arg("batch-steps")
+        .args(&args);
+    command
+}
+
+#[test]
+fn native_batch_steps_refuses_legacy_target_without_configured_build_drive() {
+    let fixture = Fixture::new();
+    let output = real_batch_steps_command(&fixture).output().unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("disk_low: host fixture: missing build drives in host profile or PLANGRAPH_BUILD_MOUNTS"),
+        "{output:?}"
+    );
+    assert!(!fixture.steps().exists());
+    assert!(!fixture.root().join("repo/fixture-keeper-calls").exists());
+    assert!(!fixture.request().with_file_name("worktree").exists());
+}
+
+#[test]
+fn native_batch_steps_resumes_interrupted_claim_through_real_entry() {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::process::ExitStatusExt;
+
+    let fixture = Fixture::new();
+    let repo = fixture.root().join("repo");
+    let mount = fixture.root().join("build-mount");
+    fs::create_dir(&mount).unwrap();
+    let mut command = real_batch_steps_command(&fixture);
+    command
+        .env("PLANGRAPH_BUILD_MOUNTS", &mount)
+        .env("PG_TEST_BUILD_MOUNT", &mount);
+
+    let record_path = fixture.request().with_file_name("record.json");
+    let record: serde_json::Value =
+        serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
+    let checkout = record_path.with_file_name("worktree");
+    let lock_path = checkout.with_file_name(format!(
+        ".plangraph-writer-clone-{:x}.lock",
+        Sha256::digest(checkout.as_os_str().as_encoded_bytes())
+    ));
     let mut recovering = record.clone();
     recovering["recovery"] = json!({"patch":"fixture.patch"});
     recovering["reason"] = json!("uncommitted_edits");
     fs::write(&record_path, recovering.to_string()).unwrap();
-    let recovery = command();
+    let recovery = command.output().unwrap();
     assert_eq!(recovery.status.code(), Some(2), "{recovery:?}");
     assert!(String::from_utf8_lossy(&recovery.stderr).contains("pending uncommitted edits"));
     fs::write(&record_path, record.to_string()).unwrap();
     let checkout_guard = pg_worker_core::lockfile::try_lock(&lock_path)
         .unwrap()
         .unwrap();
-    let busy = command();
+    let busy = command.output().unwrap();
     assert_eq!(busy.status.code(), Some(2), "{busy:?}");
     assert!(String::from_utf8_lossy(&busy.stderr).contains("writer_clone_busy"));
     drop(checkout_guard);
-    let interrupted = command();
+    let interrupted = command.output().unwrap();
+
     assert_eq!(
         interrupted.status.signal(),
         Some(libc::SIGKILL),
@@ -297,7 +333,7 @@ exit 2
         serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
     assert_eq!(admitted["round_cause"], "initial");
     assert_eq!(admitted["round_item_key"], ITEMS[0]);
-    let result = command();
+    let result = command.output().unwrap();
     assert_eq!(result.status.code(), Some(4), "{result:?}");
     let receipt: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(receipt["outcome"], "failed");

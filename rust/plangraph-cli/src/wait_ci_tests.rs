@@ -1,5 +1,6 @@
 use super::*;
 use std::cell::{Cell, RefCell};
+use std::time::Instant;
 
 fn run(id: u64, status: &str, conclusion: &str, sha: &str) -> Run {
     Run {
@@ -270,7 +271,7 @@ fn a_command_is_killed_at_its_limit_counted_from_before_the_spawn() {
     let mut slow = Command::new("sh");
     slow.args(["-c", "sleep 30"]);
     let started = Instant::now();
-    let error = run_limited(&mut slow, Duration::from_millis(300)).unwrap_err();
+    let error = run_limited(slow, Deadline::after(Duration::from_millis(300))).unwrap_err();
     assert_eq!(error, GH_TIMED_OUT);
     assert!(
         started.elapsed() < Duration::from_secs(5),
@@ -281,7 +282,7 @@ fn a_command_is_killed_at_its_limit_counted_from_before_the_spawn() {
     let mut leaks = Command::new("sh");
     leaks.args(["-c", "(sleep 30 &) ; echo rows"]);
     let started = Instant::now();
-    let error = run_limited(&mut leaks, Duration::from_millis(300)).unwrap_err();
+    let error = run_limited(leaks, Deadline::after(Duration::from_millis(300))).unwrap_err();
     assert_eq!(error, GH_TIMED_OUT);
     assert!(
         started.elapsed() < Duration::from_secs(5),
@@ -290,27 +291,32 @@ fn a_command_is_killed_at_its_limit_counted_from_before_the_spawn() {
     );
 }
 
-/// The budget includes the command's startup: a spawn that itself takes longer than the limit
-/// ends in the timeout even though the command, once running, would finish at once.
+/// An exhausted budget wins over startup, even when spawning would fail immediately.
+#[test]
+fn an_expired_budget_never_attempts_to_spawn() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = Command::new(dir.path().join("missing-gh"));
+    assert_eq!(
+        run_limited(missing, Deadline::after(Duration::ZERO)).unwrap_err(),
+        GH_TIMED_OUT
+    );
+}
+
+/// Even a failure in the startup handshake cannot keep the wait running past its deadline.
 #[cfg(unix)]
 #[test]
 fn startup_time_is_part_of_the_limit() {
     use std::os::unix::process::CommandExt;
     let mut slow_start = Command::new("true");
-    // SAFETY: the closure only sleeps in the forked child before exec.
+    // SAFETY: the closure sleeps in the forked child before returning an OS error.
     unsafe {
         slow_start.pre_exec(|| {
             std::thread::sleep(Duration::from_millis(600));
-            Ok(())
+            Err(std::io::Error::from_raw_os_error(libc::ECANCELED))
         });
     }
-    let started = Instant::now();
-    let error = run_limited(&mut slow_start, Duration::from_millis(300)).unwrap_err();
+    let error = run_limited(slow_start, Deadline::after(Duration::from_millis(300))).unwrap_err();
     assert_eq!(error, GH_TIMED_OUT);
-    assert!(
-        started.elapsed() >= Duration::from_millis(600),
-        "the spawn was not slow"
-    );
     // The same command with a limit that covers the startup succeeds.
     let mut covered = Command::new("true");
     // SAFETY: as above.
@@ -320,7 +326,7 @@ fn startup_time_is_part_of_the_limit() {
             Ok(())
         });
     }
-    assert!(run_limited(&mut covered, Duration::from_secs(20)).is_ok());
+    assert!(run_limited(covered, Deadline::after(Duration::from_secs(20))).is_ok());
 }
 
 #[test]

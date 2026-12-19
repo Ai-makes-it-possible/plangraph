@@ -65,7 +65,7 @@ pub(super) fn run(state: &Path, source: &str, prompt: Option<&Path>) -> Result<V
     )
     .map_err(|error| error.to_string())?
     .map_or_else(|| destination.join("worktree"), |root| root.join(&id));
-    let cargo = cargo_admission(prior.get("cargo_build"), true)?;
+    let cargo = cargo_admission(prior.get("cargo_build"), true, &prior)?;
     let mut record = request["record"].clone();
     record["run_id"] = json!(id);
     record["status"] = json!("running");

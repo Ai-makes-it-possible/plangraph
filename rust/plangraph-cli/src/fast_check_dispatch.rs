@@ -4,7 +4,7 @@
 //! load per CPU is below `MAX_LOAD_PER_CPU`. The least loaded eligible host runs the
 //! checks. A completed failure carrying the `host_busy` reason line (printed by
 //! `tools/preflight.py` when an affected-test timeout fired on a loaded host) can retry
-//! once on another eligible host. Other failures are final.
+//! once on another eligible host, as can a completed Cargo pool timeout. Other failures are final.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::thread;
@@ -125,6 +125,9 @@ pub fn classify(outcome: &Outcome) -> Verdict {
     }
     if outcome.code == 0 {
         return Verdict::Pass;
+    }
+    if outcome.code == pg_worker_core::fast_check_stamp::BUSY_EXIT {
+        return Verdict::HostBusy;
     }
     let busy = outcome.output.lines().any(|line| {
         serde_json::from_str::<Value>(line.trim())

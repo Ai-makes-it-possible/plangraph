@@ -130,6 +130,7 @@ print(json.dumps(dict(run_id='run-review', status='completed', head_sha=head, ho
         .unwrap();
         let directory = root.path().join("state/runs").join(RUN);
         fs::create_dir_all(&directory).unwrap();
+        fs::create_dir(root.path().join("build-mount")).unwrap();
         let interpreter = review_transport::install(root.path());
         write_review_registry(root.path(), &repo, &interpreter);
         Self {
@@ -181,6 +182,7 @@ print(json.dumps(dict(run_id='run-review', status='completed', head_sha=head, ho
         cmd.env_clear()
             .env("PATH", self.tool_path())
             .env("HOME", self.root.path())
+            .env("PG_TEST_BUILD_MOUNT", self.root.path().join("build-mount"))
             .env(
                 "PYTHONPATH",
                 Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src"),
