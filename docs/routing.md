@@ -24,13 +24,14 @@ host. Keep the separate OpenRouter policy in force.
 The worker-core projector takes resolved default, installed and restored leg
 facts, the requested role and a single Unix timestamp. Installed rows replace
 default rows with the same ID in place. Restored-only rows supply skip reasons.
-An explicit binding must match the eligible current row's launch identity.
+Explicit bindings compare the current launch identity using the effective
+provider, inferred from the qualified model when the resolver omits it.
 
-Native Muse CLI and direct Meta API identities (including `console-meta`,
-`meta_api` and `meta-api`) produce a permanent `gateway_transport_disabled`
-skip with `leg_disabled` evidence. An ordinary disabled row becomes eligible
-at its expiry. The projection preserves candidate order for ranking. The
-planner replay covers this boundary ahead of the Rust dispatch checkpoint.
+Native Muse CLI (including default Windows executable suffixes) and direct
+Meta API identities (`meta`, `console-meta`, `meta_api` and `meta-api`) produce
+a permanent `gateway_transport_disabled` skip with `leg_disabled` evidence.
+Ordinary disables expire at their timestamp. The planner replay checks stable
+candidate order ahead of Rust dispatch.
 
 ## Writer and review ordering
 

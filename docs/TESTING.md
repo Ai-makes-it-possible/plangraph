@@ -59,11 +59,11 @@ The remote prompt test uses the shared `train_cli` fixture during setup. The fix
 gives a cold checkout build its own deadline and shares one build across xdist workers
 before the test passes the CLI path to its isolated worker.
 
-`pg-host-readiness --project PATH` checks that Cargo starts for both the
-checkout's `rust-toolchain.toml` pin and `stable`. A broken stable Cargo
-component appears in its errors with the rustup repair commands. Fast-check
-pytest subprocesses inherit the checkout pin when they invoke Cargo from
-temporary fixture repositories.
+`pg-host-readiness --project PATH` checks Cargo under the checkout pin and
+`stable`, and reports rustup repair commands for a broken stable component.
+The routing fixture uses the CLI lookup's default Windows `PATHEXT` names.
+Fast-check pytest subprocesses inherit the checkout pin when they invoke Cargo
+from temporary fixture repositories.
 
 The selector's optional PostgreSQL pass needs both the server binaries and
 `psycopg` in the test interpreter to start a throwaway cluster. It reports a

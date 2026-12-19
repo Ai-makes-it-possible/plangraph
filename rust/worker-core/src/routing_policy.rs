@@ -58,30 +58,42 @@ impl LegTransportFacts {
         self.roles.iter().any(|entry| entry == role)
     }
 
+    /// Use the resolved provider when supplied, or infer it from a qualified model.
+    fn effective_provider(&self) -> Option<&str> {
+        self.provider.as_deref().or_else(|| {
+            self.model
+                .split_once('/')
+                .map(|(provider, _)| provider.trim())
+        })
+    }
+
     /// Compare the resolved execution target of two rows with the same ID.
     fn same_binding(&self, other: &Self) -> bool {
         self.harness == other.harness
             && self.executable == other.executable
-            && self.provider == other.provider
             && self.model == other.model
+            && self
+                .effective_provider()
+                .unwrap_or_default()
+                .eq_ignore_ascii_case(other.effective_provider().unwrap_or_default())
     }
 
     /// Recognize the retired transports by executable or resolved provider identity.
     fn retired_transport(&self) -> Option<&'static str> {
         let executable = self.executable.rsplit(['/', '\\']).next()?;
-        let executable = executable.to_ascii_lowercase();
-        if self.harness == "muse" || matches!(executable.as_str(), "muse" | "muse.exe") {
+        // Resolved facts can describe a Windows launch even on a non-Windows planner.
+        if self.harness == "muse"
+            || crate::env_check::cli_names("muse", true, None)
+                .iter()
+                .any(|name| executable.eq_ignore_ascii_case(name))
+        {
             return Some("native Muse CLI");
         }
-        let provider = self
-            .provider
-            .as_deref()
-            .or_else(|| self.model.split_once('/').map(|(provider, _)| provider))?;
-        matches!(
-            provider.trim().to_ascii_lowercase().as_str(),
-            "meta" | "console-meta" | "meta_api" | "meta-api"
-        )
-        .then_some("direct Meta API")
+        let provider = self.effective_provider()?;
+        ["meta", "console-meta", "meta_api", "meta-api"]
+            .iter()
+            .any(|name| provider.eq_ignore_ascii_case(name))
+            .then_some("direct Meta API")
     }
 
     /// Report the permanent refusal independently of any saved expiry.
@@ -226,4 +238,78 @@ pub fn project_candidates<'a>(
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REVIEW: &[&str] = &["review"];
+
+    /// Windows launchers for the native CLI are recognized through a generic harness.
+    #[test]
+    fn windows_muse_executable_variants_are_retired() {
+        let launchers = ["muse.CMD", "muse.bat", "MUSE.com", "muse.exe", "muse"];
+        let mut installed = launchers
+            .map(|name| {
+                LegTransportFacts::new(
+                    name,
+                    "generic",
+                    &format!(r"C:\fixture\{name}"),
+                    None,
+                    "spark",
+                    REVIEW,
+                )
+            })
+            .to_vec();
+        installed.push(LegTransportFacts::new(
+            "other",
+            "generic",
+            r"C:\fixture\muse.cmd.backup",
+            None,
+            "spark",
+            REVIEW,
+        ));
+        let result = project_candidates(&[], &installed, &[], "review", 0.0);
+        assert_eq!(
+            result
+                .eligible
+                .iter()
+                .map(|row| row.id())
+                .collect::<Vec<_>>(),
+            ["other"]
+        );
+        for (row, skip) in installed.iter().zip(&result.skipped) {
+            assert_eq!(skip.leg, row.id());
+            assert_eq!(skip.code, Some("gateway_transport_disabled"));
+            assert_eq!(result.require_binding(row).unwrap_err(), *skip);
+        }
+        assert_eq!(result.skipped.len(), launchers.len());
+    }
+
+    /// A resolved provider and the equivalent model prefix identify the same launch.
+    #[test]
+    fn explicit_and_inferred_provider_bindings_match() {
+        let leg = |provider| {
+            LegTransportFacts::new(
+                "vendor",
+                "opencode",
+                "opencode",
+                provider,
+                "OpenRouter/meta/spark",
+                REVIEW,
+            )
+        };
+        let installed = [leg(None)];
+        let restored = [leg(Some("openrouter"))];
+        for (current, saved) in [(&installed, &restored), (&restored, &installed)] {
+            let result = project_candidates(&[], current, saved, "review", 0.0);
+            assert!(std::ptr::eq(
+                result.require_binding(&saved[0]).unwrap(),
+                &current[0]
+            ));
+            let refusal = result.require_binding(&leg(Some("other"))).unwrap_err();
+            assert_eq!(refusal.code, Some("conflicting_binding"));
+        }
+    }
 }
