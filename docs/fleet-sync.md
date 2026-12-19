@@ -85,9 +85,12 @@ registry field, the command prints its path and bounded value on one error
 line before writing either projection. Release installation uses the same
 generator and includes the diagnostic in its failure log.
 `plangraph genconfig sources --registry PATH` emits checkout routes by host
-name, alias, and SSH target. The Python fleet-sync and spawner callers share
-the Rust projection through `pg-spawnd genconfig`. An unavailable or rejected
-projection leaves the configured remote query paths in use and disables
+name, alias, and SSH target. The spawner calls `pg-spawnd genconfig
+sources-or-empty --registry PATH` for remote `ps`. It returns the name and
+target maps, with two empty maps when the optional registry is unavailable,
+rejected, or exceeds the 30-second lookup budget. The configured remote query
+paths stay in use in that case. The installed launcher supplies its native
+binary. Standalone remote `ps` resolves `pg-spawnd` on `PATH`. A rejected placement projection disables
 registry-derived overflow placement.
 Overflow uses the transferred checkout ref when one exists. For a registered
 writer checkout that needs no bundle, it creates a worker placement ref at

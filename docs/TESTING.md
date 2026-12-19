@@ -249,6 +249,10 @@ colon-separated list of absolute guest directories.
 returns the same Boolean classification used for committed Postgres inventories.
 The Rust CLI test passes SQLite and keeper import cases as stdin fixtures.
 
+The spawner's missing-role regression covers implicit routing and an explicit
+leg through the Python admission path. Each refusal allows one registry
+projection read and no seat launch.
+
 `tools/preflight.py` runs its Rust family with a private `CARGO_TARGET_DIR`
 (`preflight-cargo-*` under `PLANGRAPH_PREFLIGHT_RUN_DIR`, default the parent of
 the shared target) so concurrent pushes do not wait on one cargo lock, but only

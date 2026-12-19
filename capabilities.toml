@@ -244,6 +244,9 @@ documentation = "docs/fleet-sync.md"
 ["pg-spawnd genconfig"]
 documentation = "docs/fleet-sync.md"
 
+["pg-spawnd genconfig sources-or-empty"]
+documentation = "docs/fleet-sync.md"
+
 ["plangraph bench-fetch"]
 documentation = "docs/routing.md#benchmark-cells-and-the-utility-shadow"
 

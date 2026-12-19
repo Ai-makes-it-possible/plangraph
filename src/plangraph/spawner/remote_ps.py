@@ -275,13 +275,10 @@ def registry_sources(directory):
     only when it names exactly one host with the configured transport and WSL distribution. No readable, valid
     registry gives empty maps and the configured paths stand.
     """
-    from plangraph.fleet_sync import genconfig
-    names, targets = {}, {}
     try:
-        with __import__("contextlib").suppress(RuntimeError, subprocess.SubprocessError): return ((sources := genconfig.sources(registry))["names"], sources["targets"]) if (registry := directory / "hosts.json").is_file() else (names, targets)
+        return tuple(json.loads(subprocess.Popen([os.environ.get('PLANGRAPH_LIFECYCLE_PUBLISHER') or 'pg-spawnd', 'genconfig', 'sources-or-empty', '--registry', directory / 'hosts.json'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).communicate()[0]))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}, {}
-    return names, targets
 
 
 def _registry_entry(host, sources):
