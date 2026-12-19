@@ -121,23 +121,18 @@ impl Deploy {
             let previous = startup::invocation(STEP_LIMIT)?;
             restart_attempted = true;
             restart_keeper()?;
-            let started = startup::invocation(STEP_LIMIT)?;
-            if started.is_empty() || started == previous {
-                return Err(
-                    "keeper_native_refresh_missing: restart reported no new invocation".into(),
-                );
-            }
+            let started = startup::invocation(STEP_LIMIT)?
+                .filter(|id| previous.as_ref() != Some(id))
+                .ok_or("keeper_native_refresh_missing: restart reported no new invocation")?;
             self.restart_spawner()?;
-            let deadline = Instant::now() + Duration::from_secs(60);
-            let probes = self.smoke(deadline);
-            startup::verify(&started, deadline)?;
-            probes?;
-            println!("KEEPER DEPLOY SMOKE ok");
+            self.smoke(Instant::now() + Duration::from_secs(60))?;
+            startup::verify(&started, Instant::now() + STEP_LIMIT)?;
             Ok(started)
         })();
         match result {
             Ok(invocation) => {
                 fs::remove_file(saved).map_err(|error| error.to_string())?;
+                eprintln!("KEEPER DEPLOY SMOKE ok");
                 Ok(invocation)
             }
             Err(reason) => match self.restore(&saved, restart_attempted) {

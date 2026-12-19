@@ -90,6 +90,24 @@ pub struct Step<'a> {
 
 const SHOW: &str = "LoadState,ActiveState,Result,ExecMainExitTimestamp,InvocationID,Type";
 
+/// Read a unit's current invocation ID using the caller's host-command runner.
+pub(crate) fn invocation_id(
+    unit: &str,
+    read: impl FnOnce(&[&str]) -> Result<String, String>,
+) -> Result<Option<String>, String> {
+    let id = read(&[
+        "systemctl",
+        "--user",
+        "show",
+        "-p",
+        "InvocationID",
+        "--value",
+        unit,
+    ])?;
+    let id = id.trim();
+    Ok((!id.is_empty()).then(|| id.to_owned()))
+}
+
 /// A [`RunRead`] from `systemctl show -p ...` output; a unit systemd does not know is `absent`.
 pub fn parse_show(text: &str) -> RunRead {
     let props = Properties::parse(text);
@@ -281,21 +299,7 @@ impl Step<'_> {
                 return Err(format!("{} failed", argv.join(" ")));
             }
         }
-        self.invocation(unit)
-    }
-
-    /// Read the invocation started by a host deployment.
-    fn invocation(&self, unit: &str) -> Result<Option<String>, String> {
-        let (_, id) = self.sys.run(&[
-            "systemctl",
-            "--user",
-            "show",
-            "-p",
-            "InvocationID",
-            "--value",
-            unit,
-        ])?;
-        Ok(Some(id.trim().to_owned()).filter(|s| !s.is_empty()))
+        invocation_id(unit, |argv| self.sys.run(argv).map(|(_, stdout)| stdout))
     }
 
     /// Read unit state or verify release identity and any reported current reader.

@@ -436,8 +436,9 @@ The Keeper service starts through `plangraph keeper-policy serve-merge-refresh`.
 Update direct-Python unit overrides to use this launcher and retain the existing
 PostgreSQL, forge and `PG_LANDING_HOSTS` settings. Set `PG_KEEPER_PYTHON` for a
 virtualenv or select it with `--python`. Its Python major.minor must match the
-runtime linked into the launcher. On a mismatch, `serve-merge-refresh` and
-`merge-refresh` exit before interpreter startup and print
+runtime linked into the launcher. `serve-merge-refresh` and `merge-refresh`
+query the selected Python's version in a subprocess. On a mismatch, both exit
+before embedded startup and print
 `python_version_mismatch linked=<major.minor> keeper=<major.minor>` on stderr.
 The deploy smoke requires `keeper: native merge refresh installed` in the journal
 for the restarted invocation. Verify that record before comparing scan counts.

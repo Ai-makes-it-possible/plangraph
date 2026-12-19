@@ -23,6 +23,7 @@ fn git(repo: &Path, args: &[&str]) {
 enum ResultMode {
     Success,
     MissingNativeRefresh,
+    ClaimAndNativeRefreshFailure,
     SmokeFailure,
     CandidateDown,
     UnreleasedProbe,
@@ -126,7 +127,10 @@ esac
     fs::write(root.join("previous-invocation.journal"), startup).unwrap();
     fs::write(
         root.join("fixture-invocation.journal"),
-        if mode == ResultMode::MissingNativeRefresh {
+        if matches!(
+            mode,
+            ResultMode::MissingNativeRefresh | ResultMode::ClaimAndNativeRefreshFailure
+        ) {
             "keeper: legacy launch\n"
         } else {
             startup
@@ -172,7 +176,7 @@ esac
 "#,
     );
     let marker = match mode {
-        ResultMode::SmokeFailure => Some("refuse-claim"),
+        ResultMode::SmokeFailure | ResultMode::ClaimAndNativeRefreshFailure => Some("refuse-claim"),
         ResultMode::CandidateDown => Some("fail-candidate"),
         ResultMode::UnreleasedProbe => Some("refuse-release"),
         ResultMode::LiveClaim => Some("live-claim"),
@@ -215,7 +219,10 @@ esac
     );
     let smoke_failure = matches!(
         mode,
-        ResultMode::SmokeFailure | ResultMode::CandidateDown | ResultMode::UnreleasedProbe
+        ResultMode::SmokeFailure
+            | ResultMode::CandidateDown
+            | ResultMode::UnreleasedProbe
+            | ResultMode::ClaimAndNativeRefreshFailure
     );
     if smoke_failure {
         command.args(["keeper-restart", "--deploy"]).arg(config);
@@ -290,10 +297,14 @@ esac
         assert_eq!(trace.matches("snapshot").count(), 2, "{trace}");
         if smoke_failure {
             assert!(!trace.contains("close-merged"));
+            assert!(
+                !stderr.contains("keeper_native_refresh_missing"),
+                "{stderr}"
+            );
         }
     } else {
         assert!(result.status.success(), "{result:?}");
-        assert!(String::from_utf8_lossy(&result.stdout).contains("fixture-invocation"));
+        assert_eq!(result.stdout, b"fixture-invocation\n", "{result:?}");
         let applied = fs::read_to_string(&drop_in).unwrap();
         assert_eq!(applied.lines().next(), after.to_str());
         assert!(
@@ -319,6 +330,7 @@ esac
     assert!(!drop_in.with_extension("before-deploy").exists(), "{trace}");
 }
 
+/// Return only the invocation ID consumed by the train's first-run proof.
 #[test]
 fn successful_smoke_after_both_restarts_keeps_the_candidate_drop_in() {
     deploy(ResultMode::Success);
@@ -328,6 +340,12 @@ fn successful_smoke_after_both_restarts_keeps_the_candidate_drop_in() {
 #[test]
 fn keeper_deploy_requires_native_refresh_in_the_restarted_invocation() {
     deploy(ResultMode::MissingNativeRefresh);
+}
+
+/// Preserve the failing claim probe when the same invocation also has no startup record.
+#[test]
+fn keeper_deploy_reports_claim_failure_when_native_refresh_is_missing() {
+    deploy(ResultMode::ClaimAndNativeRefreshFailure);
 }
 
 #[test]
