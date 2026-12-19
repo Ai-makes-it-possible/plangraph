@@ -63,14 +63,14 @@ fn fixround_postgres_entry_selection_excludes_sqlite_only_imports() {
     git(&["add", "."]);
     git(&["commit", "-qm", "test inputs"]);
     let script = super::root().join("tools/merge_batch_plan.py");
+    let cli = super::test_python::cargo_binary("plangraph")
+        .expect("the workspace fixture build must include plangraph");
     let output = super::test_python::command()
         .arg(&script)
         .args(["postgres-tests", &git(&["rev-parse", "HEAD"])])
         .current_dir(root)
-        .env(
-            "PLANGRAPH_TEST_FLEET_SPAWND",
-            env!("CARGO_BIN_EXE_pg-spawnd"),
-        )
+        .env_remove("PLANGRAPH_CI_BIN")
+        .env("PLANGRAPH_BIN", cli)
         .output()
         .unwrap();
     assert!(
@@ -365,12 +365,37 @@ fn postgres_archive_limits_shards_to_integration_and_lifecycle_tests() {
     assert!(spawner.contains(
         "(package(pg-spawnd) & kind(bin) & test(=review_retry::cargo_tests::postgres_review_checkout_lifecycle))"
     ));
-    assert!(spawner.contains("(package(pg-worker-core) & kind(lib) & test("));
+    assert!(spawner.contains("(package(pg-worker-core) & kind(lib) & ("));
     for regression in [
         "postgres_tracks_creation",
         "registry_waits_past_sql_timeouts",
         "postgres_ends_a_checkout",
     ] {
         assert!(spawner.contains(regression), "{regression}: {spawner}");
+    }
+}
+
+/// The spawner shard runs all archived work-copy fixtures against the Postgres service.
+#[test]
+fn work_copy_regressions_use_the_postgres_service() {
+    let workflow = include_str!("../../../../.github/workflows/tests.yml");
+    let prefix = "pytest-postgres/steps/Spawner integration fixture on PostgreSQL";
+    let mut fields = BTreeMap::new();
+    visit_jobs(workflow, |path, text| {
+        if path.starts_with(prefix) {
+            fields.insert(path.to_owned(), text.to_owned());
+        }
+    });
+    assert_eq!(fields[&format!("{prefix}/if")], "matrix.shard == 1");
+    let command = &fields[&format!("{prefix}/with/command")];
+    for argument in [
+        "export PLANGRAPH_TEST_WORK_COPY_DSN=\"$PG_DSN\"",
+        "--no-tests=fail",
+        "package(pg-worker-core)",
+        "test(=work_copies::store::alpha_regression_registry_waits_past_sql_timeouts_for_checkout_lock)",
+        "test(=work_copies::tests::postgres_tracks_creation_use_removal_and_vanishing_across_connections)",
+        "test(=work_copies::tests::round2_postgres_ends_a_checkout_with_unborn_head)",
+    ] {
+        assert!(command.contains(argument), "{argument}: {command}");
     }
 }

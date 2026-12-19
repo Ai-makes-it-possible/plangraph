@@ -131,9 +131,16 @@ with access to the approved privileged commands can enroll the host by running
 `host-sync --promote-process-reader "$PWD"`. The publisher verifies the release
 receipt, stages the privileged artifact, applies its capability and atomically
 replaces the installed reader. Hosts with a privileged copy refresh it during
-`host-sync --install-release`. Release readback reports `process_reader_current`
+`host-sync --install-release`. If a privileged staging step fails before the
+swap, the release activates with the existing reader. Host-sync logs
+`RELEASE STAGED process reader head=<sha> awaiting owner promotion` and opens
+one oversight finding for the host. Run `host-sync --promote-process-reader "$PWD"`
+from the landed checkout to finish promotion. Host-sync clears the finding
+when it verifies the promoted reader. Swap and post-swap verification failures still
+fail the install. Release readback reports `process_reader_current`
 after checking the artifact, ownership, mode, capability and versioned inventory
-response. Verify both legacy modes and the new mode before enabling hygiene. The helper
+response. A staged reader reports `false` while the user binaries remain current.
+Verify both legacy modes and the new mode before enabling hygiene. The helper
 serves as the fallback after denied direct access and is authoritative in
 reader mode. If direct access and the reader fail, hygiene can still use readable
 process evidence for owner-private paths when all unreadable processes lack
@@ -513,14 +520,14 @@ merge conflicts immediately, and red joined checks. Malformed rows make the
 observation incomplete while valid rows still produce findings. The feeder check reports writer places
 that have sat idle alongside ready work for 15 minutes.
 
-Owned fast checks wait up to 900 seconds for a check slot by default. The caller
-can set `PG_FAST_CHECK_SLOT_WAIT_S` to a whole number of seconds from 0 to 7200.
-Interactive checks use an isolated temporary target if a warm slot is unavailable
-and the caller has omitted the wait setting. The shared Cargo pool sizes leases,
-holder inventories and checks from cores, available memory and disk. The admission
-record names the lock, holder PID and run.
-The final record includes waited milliseconds. Exit 75 reports busy, so dispatch
-can retry the check on another eligible host. The `cargo.queue`
+Owned fast checks wait up to 900 seconds for a warm slot by default. Set
+`PG_FAST_CHECK_SLOT_WAIT_S` to 0 through 7200 whole seconds. Interactive checks
+without a wait setting can use a temporary target when warm slots are busy.
+The shared Cargo pool uses CPU, memory and disk capacity. Admission records
+name the lock, holder PID and run. Final records include milliseconds waited.
+Dispatch applies each host's memory floor and load threshold, ranks eligible
+hosts by CPU load and pressure, and records the placement reason. Exit 75 or a
+completed `host_busy` result can retry on another eligible host. The `cargo.queue`
 oversight check reports a host when an active wait exceeds five minutes, a
 finished wait exceeds ten minutes, or the last hour's wait time exceeds build
 time. For long active waits it includes the waiting runs, lock holders and

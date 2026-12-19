@@ -7,6 +7,7 @@ mod config;
 mod finding;
 mod inbox;
 mod probe;
+mod release;
 mod runner;
 mod schedule;
 
@@ -36,71 +37,10 @@ use std::time::{Duration, Instant};
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) use checks::ready::observe as landing_waiting;
 pub(crate) use checks::ready::release_gate;
-
-/// Deliver one release finding per host, revision and step, counting repeat observations.
-pub(crate) fn release_failure(
-    home: &Path,
-    host: &str,
-    sha: &str,
-    step: &str,
-    error: &str,
-) -> Result<(), String> {
-    let subject = format!("{sha}:{step}");
-    let mut signal = finding::Signal::new(
-        &subject,
-        finding::Severity::Warn,
-        &format!("{sha} {step}: {error}"),
-    );
-    signal.evidence = serde_json::json!({"host": host, "sha": sha, "step": step, "error": error});
-    release_observation(home, host, "host-sync", vec![signal], false)
-}
-
-/// Close the active findings once a host verifies a complete activation.
-pub(crate) fn release_recovered(home: &Path, host: &str) -> Result<(), String> {
-    release_observation(home, host, "host-sync", Vec::new(), true)
-}
-
-/// Publish worker profile drift without fencing an otherwise healthy binary release.
-pub fn host_profile_observation(
-    home: &Path,
-    host: &str,
-    findings: Vec<String>,
-) -> Result<(), String> {
-    let signals = findings
-        .into_iter()
-        .map(|message| {
-            use sha2::{Digest, Sha256};
-            let subject = format!("profile:{:x}", Sha256::digest(message.as_bytes()));
-            finding::Signal::new(&subject, finding::Severity::Warn, &message)
-        })
-        .collect();
-    release_observation(home, host, "host-profile", signals, true)
-}
-
-/// Apply a release observation through the shared finding lifecycle.
-fn release_observation(
-    home: &Path,
-    host: &str,
-    check: &str,
-    signals: Vec<finding::Signal>,
-    complete: bool,
-) -> Result<(), String> {
-    let store = Store::new(&home.join(".local/state/plangraph/oversight"));
-    let reading = inbox::Reading {
-        host,
-        check,
-        probe: None,
-        dedup: "<host>:<check>:<normalized reason>",
-        to: &["attended-impl".into()],
-        now: SystemClock.now(),
-        period: 0,
-        clear_after: 1,
-    };
-    store.edit(|inbox| {
-        inbox.observe_with_coverage(&reading, signals, complete);
-        Ok(())
-    })
-}
+pub use release::host_profile_observation;
+#[cfg(target_os = "linux")]
+pub(crate) use release::process_reader_observation;
+pub(crate) use release::{release_failure, release_recovered};
 
 const USAGE: &str = "usage: plangraph oversight run --due | run --check ID | inbox --role ROLE [--hosts all] [--json] [--open] [--actionable] | ack ID --item KEY [--lesson LE] [--fix SHA] | collect | baseline --accept | handoff-check";
 

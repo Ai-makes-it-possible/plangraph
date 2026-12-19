@@ -2,7 +2,7 @@
 use super::super::{object_id, refresh_main::fetch_main, ReleaseStamp};
 use super::{
     atomic, binary_dir, defer, failed_units, git, markers, preview, readback, receipt,
-    receipt_path, restore, state_path, tree, Cycle, Gh,
+    receipt_path, restore, state_path, Cycle, Gh,
 };
 use crate::{land::keeper_schema, oversight::release_gate};
 use std::{fs, io, path::Path, process::Command};
@@ -188,11 +188,11 @@ impl Cycle<'_> {
                 !self.dry_run,
             )
             .map_err(|error| error.to_string())
-            .and_then(|value| tree(&value))
             {
                 Ok(release) => {
-                    self.trace("OK readback", format!("verified local release {release}"));
-                    return self.finish_cycle(release);
+                    let tree = release["rust_tree"].as_str().unwrap_or_default();
+                    self.trace("OK readback", format!("verified local release {tree}"));
+                    return self.finish_cycle(&release);
                 }
                 Err(error) => self.trace(
                     "PLAN invalidate-receipt",
@@ -261,7 +261,7 @@ impl Cycle<'_> {
             return Err(error);
         }
         snapshot.finish()?;
-        self.finish_cycle(release)
+        self.finish_cycle(&release)
     }
 }
 

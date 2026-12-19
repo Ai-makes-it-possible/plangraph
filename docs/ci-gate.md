@@ -118,6 +118,13 @@ Branch protection on `main` requires only the `ci-gate` check — no review requ
 
 A `Commit trailers` step (`tools/ci_commit_gate.py`) checks each PR commit for a non-Claude `Writer:` trailer — the Writer may name a Claude model only as `claude-<model> <run|session|uuid id> [(note)]` (shape-only check; `claude-<model>` and the run-hex id are lowercase only, a uuid may be any case; the optional note is one parenthesised span that may not contain `)` (so no nested parens), a newline, or a second `Writer:` marker in any case) — and a `Test-Removal:` trailer when tests are removed. Exempt shas are listed in `tools/ci_commit_exempt.txt`.
 
+## Early policy job
+
+The `new-code-lang` job runs the base-pinned commit trailer check on pull
+requests and pushes beside the suites. Full pull requests also check migration
+declarations there. The required gate retains its policy checks for runs that
+did not complete early policy, including the title and description check.
+
 ## Changelog and documentation policy
 
 The `changelog-docs` job builds `pg-policy` from the checked-out revision and checks `merge-base(base, head)..head`. It validates committed `docs-map.d/` fragments at both ends, enforces the earlier date, and checks every matching rule independently. An undated legacy map enforces immediately. An updated shared Cargo manifest or lock uses the head rules. Added per-item area docs still satisfy their corresponding shared references. Merge queue checks validate the combined candidate. The shadow merge gate collects the required jobs and protected-path matcher from Rust before its offline decision. A change to `.docs-map` or `docs-map.d/` fails the protected-path check even when the required jobs are green.
@@ -319,6 +326,9 @@ If main advances, refresh the candidate and lane receipts against the new main S
 the file-size ratchet uses the current baseline.
 
 ## Changed-test replay for the legacy Python batch builder
+
+The Windows replay planner invokes `plangraph windows-ci-commands` through the
+batch runner. An unavailable CLI is reported as a batch refusal.
 
 For new work, use the [pull request and merge queue rules](../AGENTS.md#branches-and-landing).
 The receipt commands here describe the legacy builder.

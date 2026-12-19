@@ -541,6 +541,7 @@ fn busy_exit_maps_to_fast_checks_busy_and_other_exits_to_failed() {
         error(75).as_deref(),
         Some("fast_checks_busy: fixture stderr")
     );
+    assert_eq!(error(76), error(75));
     let failed = error(1).unwrap();
     assert!(
         failed.starts_with("plangraph fast-checks failed ("),

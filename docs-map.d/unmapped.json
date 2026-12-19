@@ -1,5 +1,4 @@
 [
-  "deploy/bootstrap.ps1",
   "deploy/bootstrap.sh",
   "deploy/ctx-watchdog/ctx-watchdog.service.in",
   "deploy/ctx-watchdog/ctx-watchdog.timer.in",
