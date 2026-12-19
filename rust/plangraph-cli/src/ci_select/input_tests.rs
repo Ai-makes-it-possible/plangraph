@@ -112,8 +112,7 @@ fn ci_select_selection_golden() {
                 | "tests/test_fleet_snapshot.py"
                 | "tools/sync-openhands-profiles.py"
         ) {
-            // Checkout-relative test assets gain Rust coverage.
-            expected[2] = true;
+            expected[2] = true; // Checkout-relative test inputs gain Rust coverage.
         }
         assert_eq!(select(std::slice::from_ref(&path)), expected, "{path}");
     }
@@ -219,6 +218,8 @@ fn ci_select_registered_input_cases() {
         ("docs/placement-rules.md", &["rust"][..]),
         ("docs/rust-hooks.md", &["rust"][..]),
         (".docs-map", &["rust"][..]),
+        ("docs-map.d/policy", &["rust"][..]),
+        ("docs-map.d/sample.map", &["rust"][..]),
         (
             "tests/fixtures/redact_parity.json",
             &["pytest", "pytest-postgres", "rust"][..],
@@ -264,8 +265,13 @@ fn ci_select_registered_input_cases() {
     }
 
     let checkout = root();
+    let docs_policy = if checkout.join("docs-map.d").is_dir() {
+        "docs-map.d/policy"
+    } else {
+        ".docs-map"
+    };
     for path in [
-        ".docs-map",
+        docs_policy,
         "docs/rust-hooks.md",
         "tests/hooks/parity_payloads.json",
         "tests/_split_ci_environment.py",

@@ -7,9 +7,10 @@ The native writer hands its last committed head to
 `plangraph land-train alpha --repo DIR --head SHA --publish yes` on terminal
 success or failure. Intake pins the head under `refs/plangraph/alpha-outbox/`,
 serializes integration in the repository's Git common directory, and merges in
-a detached scratch clone. A lone `.docs-map` conflict can combine additions to
-distinct mappings. Remaps or deletions through conflicted lines require a
-resolution. Unresolved conflicts leave alpha in place and record the two heads and paths
+a detached scratch clone. Mapping fragments for distinct sources merge independently.
+The candidate's committed policy must validate before alpha advances. A lone legacy
+`.docs-map` conflict can still combine independent additions during rollout.
+Conflicting edits to the same source require a resolution. Unresolved conflicts leave alpha in place and record the two heads and paths
 under `plangraph/alpha` in the Git common directory. Without `--publish yes`, intake integrates locally. Publication uses Git's regular push hooks.
 
 The affected verification runs after the merge, outside the intake lock. A green

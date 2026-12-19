@@ -242,3 +242,52 @@ fn finalize_docs_map_rejects_a_modified_existing_fragment() {
     let error = docs_map::check_on(&f.tree, base.trim(), head.trim(), today).unwrap_err();
     assert!(error.contains("src/keeper.rs -> docs/KEEPER.md"), "{error}");
 }
+
+#[test]
+fn test_repo_mirror_docs_mapping_is_crate_only() {
+    let rules = docs_map::checkout_rules(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .as_path(),
+    )
+    .unwrap();
+    let mirror_rules: Vec<_> = rules
+        .iter()
+        .filter(|(_, docs)| docs.iter().any(|doc| doc == "docs/repo-mirror.md"))
+        .collect();
+    assert_eq!(
+        mirror_rules,
+        [&("rust/pg-ctx/**".into(), vec!["docs/repo-mirror.md".into()])]
+    );
+    let matcher = docs_map::glob_to_regex(&mirror_rules[0].0).unwrap();
+    for path in [
+        "rust/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust/pg-probe/src/lib.rs",
+    ] {
+        assert!(!matcher.is_match(path), "{path}");
+    }
+}
+
+#[test]
+fn test_workspace_manifests_never_map_to_single_crate_docs() {
+    let rules = docs_map::checkout_rules(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .as_path(),
+    )
+    .unwrap();
+    for (pattern, docs) in rules {
+        let matcher = docs_map::glob_to_regex(&pattern).unwrap();
+        if ["rust/Cargo.toml", "rust/Cargo.lock"]
+            .iter()
+            .any(|path| matcher.is_match(path))
+        {
+            assert!(
+                docs.iter()
+                    .all(|doc| matches!(doc.as_str(), "README.md" | "CONTRIBUTING.md")),
+                "{pattern}: {docs:?}"
+            );
+        }
+    }
+}
