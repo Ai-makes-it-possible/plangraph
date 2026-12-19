@@ -3,7 +3,12 @@
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    io::Write,
+    path::Path,
+    process::{Command, Stdio},
+};
 
 fn git(repo: &Path, args: &[&str]) {
     let out = Command::new("git")
@@ -145,6 +150,43 @@ fn committed_scrub_checks_private_words_in_gitlink_paths() {
     let out = legacy_scan(repo.path());
     assert_eq!(out.status.code(), Some(1));
     let output = String::from_utf8_lossy(&out.stdout);
+    assert!(output.contains(":0: private-word"), "{output}");
+    assert!(!output.contains("unrelatedprivateword"));
+    let head = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(repo.path())
+        .output()
+        .unwrap();
+    let head = String::from_utf8(head.stdout).unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut python = test_python::command();
+    test_python::use_cargo_binary(&mut python, "plangraph");
+    let mut hook = python
+        .arg(root.join("tools/hooks/pre-push"))
+        .arg("origin")
+        .current_dir(repo.path())
+        .env("PLANGRAPH_SCRUB_WORDS", repo.path().join("words"))
+        .env_remove("PLANGRAPH_SCRUB_RULES")
+        .env_remove("PREFLIGHT_SKIP")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(
+        hook.stdin.take().unwrap(),
+        "refs/heads/topic {} refs/heads/topic {}",
+        head.trim(),
+        oid.trim()
+    )
+    .unwrap();
+    let out = hook.wait_with_output().unwrap();
+    let output = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(1), "{output}");
     assert!(output.contains(":0: private-word"), "{output}");
     assert!(!output.contains("unrelatedprivateword"));
 }

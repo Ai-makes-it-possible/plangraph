@@ -62,7 +62,6 @@ mod deploy_timer_block;
 #[cfg(test)]
 mod deploy_timer_block_tests;
 pub mod deploy_train;
-mod docs_audit;
 mod docs_fold;
 mod docs_fold_git;
 mod driver;

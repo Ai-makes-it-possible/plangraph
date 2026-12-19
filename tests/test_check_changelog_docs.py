@@ -190,6 +190,44 @@ def test_workspace_docs_map_requires_more_than_feature_documentation(test_repo, 
     assert "docs-map 0 warning(s)/1 error(s)" in result.stdout
 
 
+def test_repo_mirror_docs_mapping_is_crate_only():
+    from tools.check_changelog_docs import glob_to_regex, parse_docs_map
+
+    _, rules, errors = parse_docs_map((ROOT / ".docs-map").read_text())
+    assert not errors
+    mirror_rules = [(pattern, docs) for _, pattern, docs in rules
+                    if "docs/repo-mirror.md" in docs]
+    assert mirror_rules == [("rust/pg-ctx/**", ["docs/repo-mirror.md"])]
+    for path in ("rust/Cargo.toml", "rust/Cargo.lock", "rust/pg-probe/src/lib.rs"):
+        assert all(not glob_to_regex(pattern).fullmatch(path) for pattern, _ in mirror_rules)
+
+
+def test_writer_docs_map_shared_parity():
+    import json
+    from pathlib import Path
+
+    from tools.check_changelog_docs import glob_to_regex, parse_docs_map
+
+    cases = json.loads((Path(__file__).parent / "fixtures/writer_docs_map.json").read_text())
+    for pattern, path, matches in cases["globs"]:
+        assert bool(glob_to_regex(pattern).match(path)) == matches, (pattern, path)
+    for text, date, entries, error_classes in cases["maps"]:
+        parsed_date, rules, errors = parse_docs_map(text)
+        assert (parsed_date.isoformat() if parsed_date else None) == date, text
+        assert [[line, glob, docs] for line, glob, docs in rules] == entries, text
+        assert [error.split(": ", 1)[1].split(":", 1)[0] for error in errors] == error_classes
+
+
+def test_workspace_manifests_never_map_to_single_crate_docs(tools_importable):
+    from check_changelog_docs import glob_to_regex, parse_docs_map
+    from tests.changelog_docs_util import ROOT
+    _, rules, errors = parse_docs_map((ROOT / ".docs-map").read_text(encoding="utf-8"))
+    assert not errors
+    for _, pattern, docs in rules:
+        if any(glob_to_regex(pattern).match(p) for p in ("rust/Cargo.toml", "rust/Cargo.lock")):
+            assert set(docs) <= {"README.md", "CONTRIBUTING.md"}, (pattern, docs)
+
+
 def test_retired_workspace_manifest_rule_does_not_require_crate_docs(test_repo):
     repo, _ = test_repo
     commit_files(repo, {".docs-map": "rust/Cargo.* -> docs/context-probes.md\n"}, "map workspace")

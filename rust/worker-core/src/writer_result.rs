@@ -5,7 +5,6 @@ use crate::{
     workspace::{Mode, Workspace},
     workspace_resolver::git_command,
 };
-use crate::{writer_changelog as changelog, writer_docs_map as docs_map};
 use std::{
     io::Write,
     path::{Path, PathBuf},
@@ -218,3 +217,9 @@ mod tests;
 
 #[path = "writer_file_size.rs"]
 mod file_size;
+
+#[path = "writer_changelog.rs"]
+mod changelog;
+
+#[path = "writer_docs_map.rs"]
+mod docs_map;

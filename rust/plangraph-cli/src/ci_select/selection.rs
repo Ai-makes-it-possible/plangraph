@@ -47,7 +47,7 @@ fn is_docs(path: &str) -> bool {
     path.ends_with(".md")
         || path.starts_with("docs/")
         || name.starts_with("CHANGELOG")
-        || pg_worker_core::writer_docs_map::is_policy_path(path)
+        || name == ".docs-map"
 }
 
 /// Return whether the selector knows how to classify a path.

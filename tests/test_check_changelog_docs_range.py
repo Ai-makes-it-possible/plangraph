@@ -300,6 +300,57 @@ def test_parse_error_names_the_revision(test_repo):
     assert "(.docs-map at head " in res.stdout
 
 
+def _load_module():
+    import importlib.util
+
+    from tests.changelog_docs_util import SCRIPT
+
+    spec = importlib.util.spec_from_file_location("check_changelog_docs_under_test", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _failing_runner(mod, failing_cmd):
+    real = mod.git
+
+    def fake(root, *args):
+        if args and args[0] == failing_cmd:
+            import subprocess
+
+            return subprocess.CompletedProcess(["git", *args], 128, "", "fatal: injected failure")
+        return real(root, *args)
+
+    return fake
+
+
+@pytest.mark.parametrize("failing_cmd", ["rev-list", "diff-tree", "log"])
+@pytest.mark.parametrize("warn_only", [False, True])
+def test_git_failure_in_commit_enumeration_fails_instead_of_passing(test_repo, monkeypatch, capsys, failing_cmd, warn_only):
+    repo, base = test_repo
+    commit_files(repo, {"src/a.py": "a = 1\n"}, "feature without changelog")
+    mod = _load_module()
+    monkeypatch.setattr(mod, "git", _failing_runner(mod, failing_cmd))
+    argv = ["--base", base, "--cwd", str(repo)] + (["--warn-only"] if warn_only else [])
+    code = mod.main(argv)
+    out = capsys.readouterr().out
+    assert "injected failure" in out
+    assert "check-changelog-docs: ok" not in out
+    assert code == (0 if warn_only else 1)
+
+
+def test_git_failure_reading_docs_map_fails(test_repo, monkeypatch, capsys):
+    repo, _ = test_repo
+    base2 = docs_map_repo(repo, RULE)
+    _foo_change(repo)
+    mod = _load_module()
+    monkeypatch.setattr(mod, "git", _failing_runner(mod, "ls-tree"))
+    code = mod.main(["--base", base2, "--cwd", str(repo), *TODAY])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "injected failure" in out and ".docs-map at merge-base" in out
+
+
 @pytest.mark.parametrize("message,allowed", [
     ("docs edit", False),
     ("release\n\nRelease: 1.2.3", True),
