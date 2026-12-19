@@ -44,7 +44,6 @@ def _known_family(value):
 # prefix) or is a ``RULINGS`` row with exactly one numbered ruling that starts with ``GO``.
 # The statement may name a pull request (``GO #12``, ``GO <project> PR #12``, ``GO <project>
 # PR 12``) and one full ``GO-HEAD`` token; both bind the verdict to one merged PR head.
-_GO_HEAD = re.compile(r"(?<![\w-])GO-HEAD\s+`?([0-9a-fA-F]{40})(?![\w])")
 
 
 def _go_statement(text):
@@ -54,31 +53,17 @@ def _go_statement(text):
 
 def _go_binding(statement, project):
     """``(pr, head)`` of a GO that names one PR and one full GO-HEAD, else ``(None, None)``."""
-    if not isinstance(statement, str):
-        return None, None
-    end = r"(?=$|[\s,;:.])"
-    named = (re.match(rf"^GO\s+(?:{re.escape(project)}\s+PR\s+(?:#|`#)?|(?:`#|#))([0-9]+)`?{end}", statement))
-    if named and statement[:named.end()].count("`") % 2:
-        named = None
-    heads = _GO_HEAD.findall(statement)
-    if not named or len(heads) != 1:
-        return None, None
-    return int(named[1]), heads[0].lower()
+    return tuple(json.loads(__import__("subprocess").run([os.path.abspath(os.environ.get("PG_KEEPER_POLICY_BIN", os.path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--binding"], input=json.dumps(dict(statement=statement, project=project)), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout)) if isinstance(statement, str) else (None, None)
 
 
 def _go_leading_head(statement):
     """The 8 to 64 hex digits a GO statement leads with (``GO <head>``), else ``None``."""
-    bound = re.match(r"^GO\s+`?([0-9a-fA-F]{8,64})(?![\w])", statement)
-    return bound[1] if bound else None
+    return json.loads(__import__("subprocess").run([os.path.abspath(os.environ.get("PG_KEEPER_POLICY_BIN", os.path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--leading-head"], input=statement, encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout)
 
 
 def _names_item(statement, key):
     """True when the statement names the item by full key or bare id (whole token)."""
-    if (scope := go_key_scope(statement)) is not None:
-        return key in scope
-    bare = key.split(":", 1)[-1]
-    return any(re.search(rf"(?<![\w:-]){re.escape(name)}(?![\w:-])", statement)
-               for name in (key, bare))
+    return json.loads(__import__("subprocess").run([os.path.abspath(os.environ.get("PG_KEEPER_POLICY_BIN", os.path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--names-item"], input=json.dumps(dict(statement=statement, key=key)), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout)
 
 
 class WaiverMixin:
@@ -200,7 +185,7 @@ class WaiverMixin:
                        for candidate in projects)):
             # Review prose may itself discuss a NO GO; authority is the leading
             # GO verdict and its one explicit, full-length GO-HEAD token.
-            bounds = re.findall(r"(?<![\w-])GO-HEAD\s+`?([0-9a-fA-F]{40})(?![\w])", text)
+            bounds = json.loads(__import__("subprocess").run([os.path.abspath(os.environ.get("PG_KEEPER_POLICY_BIN", os.path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--heads"], input=text, encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout)
         else:
             if re.search(r"(?i)\b(?:no|not)\b.*\bgo\b", text):
                 raise Refused("evidence_unverified",

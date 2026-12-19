@@ -289,10 +289,12 @@ whose own or explicitly named repository failed retain the per-project refusal.
 The `deploy_snapshot_ms` counter measures deployment history and diff reads.
 It sums overlapping worker intervals and can exceed the refresh wall time.
 
-Keeper parses GO rows with the installed Rust `plangraph` binary at
+Keeper parses the live decisions snapshot, close scopes and merged GO evidence
+with the installed Rust `plangraph` binary at
 `~/.local/bin/plangraph`. Service deployments can set `PG_KEEPER_POLICY_BIN`
 to another absolute installation path. An unavailable parser leaves the row
-without a verifiable GO statement.
+without a verifiable GO statement. The decisions adapter still supplies the
+authoritative document, and Keeper checks named part heads against Git.
 The same installed binary evaluates host-sync deployment proofs. An explicit
 `Deploy-Hosts` list stays authoritative when a host has not reported. With no
 explicit list, Keeper uses the reporting hosts.

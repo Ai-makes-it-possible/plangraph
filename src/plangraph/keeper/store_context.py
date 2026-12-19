@@ -793,21 +793,7 @@ class ContextMixin:
 
     def _landing_go_rows(self, item, proofs, snapshot):
         """``[{decision_id, pr}]``: the GO rows that name this item and bind a landed PR or head."""
-        from .store_waiver import (_go_binding as go_binding, _go_leading_head as go_leading_head,
-                                   _go_statement as go_statement, _names_item as names_item)
-
-        projects, rows = {self._merge_project(item), item["project"]}, []   # a Merge-Repo item may be named by either
-        for did in decisions_naming(snapshot["book"], item["key"]) if snapshot else ():
-            statement = go_statement(snapshot["texts"].get(did))
-            if statement is None or not names_item(statement, item["key"]):
-                continue
-            pr, head = next((b for b in (go_binding(statement, p) for p in sorted(projects)) if b[0]), (None, None))
-            bound = go_leading_head(statement)
-            # A row bound to a PR counts only for the PR that merged with exactly that head.
-            rows += [{"decision_id": did, "pr": p["pr"]} for p in proofs
-                     if (pr is not None and p["pr"] == pr and p["head"].startswith(head))
-                     or (pr is None and bound and p["head"].startswith(bound.lower()))]
-        return rows
+        return __import__("json").loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--landing-rows"], input=__import__("json").dumps(dict(key=item["key"], projects=sorted({self._merge_project(item), item["project"]}), candidates=[(did, snapshot["texts"].get(did)) for did in decisions_naming(snapshot["book"], item["key"])], proofs=[(p["pr"], p["head"]) for p in proofs])), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout) if snapshot else []
 
     @staticmethod
     def _stale_override(key, reason, facts):

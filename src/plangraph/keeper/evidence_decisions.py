@@ -63,12 +63,6 @@ _QUOTED_TEXT_RE = re.compile(r"""\x60[^\x60]*\x60|"[^"]*"|(?<!\w)'[^']*'""")
 _WS_RE = re.compile(r"\s+")
 # A whole ``project:ID`` key (the same shape tools/apply_batch.py accepts).
 _KEY_TOKEN_RE = re.compile(r"[^:@/\s,]+:[^:@/\s,]+\Z")
-_CLOSES_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}\Z")
-
-# One part-table entry: "Batch 23, part head <sha>", "Batch 13, PR #1084, head <sha>", "Batch 26, heads <sha> and fix <sha>".
-_HEX = r"`?[0-9a-f]{7,40}(?![\w])`?"
-_PART_HEADS = re.compile(r"(?<![\w-])Batch\s+\d+\w*(?:\s*\([^)]*\))?,\s*(?:PR\s*#\d+,\s*)?(?:(?:part|lane)\s+)?heads?\s+"
-                         rf"({_HEX}(?:(?:,\s*|\s+and\s+(?:fix\s+)?){_HEX})*)")
 
 # Row 40 "supersedes / corrects / withdraws / replaces D-12" retires D-12.
 _SUPERSEDES_RE = re.compile(
@@ -189,21 +183,6 @@ def read_decisions_origin(path: Path) -> str:
         raise DecisionsOriginUnreadable from None
 
 
-def _parse_closes_token(token: str) -> tuple[str, str | None] | None:
-    """Parse a Closes token into (key, sha|None). Returns None if invalid."""
-    if "@" in token:
-        parts = token.split("@")
-        if len(parts) != 2:
-            return None
-        key, sha = parts
-        if _KEY_TOKEN_RE.fullmatch(key) and _CLOSES_SHA_RE.fullmatch(sha):
-            return key, sha
-        return None
-    if _KEY_TOKEN_RE.fullmatch(token):
-        return token, None
-    return None
-
-
 def _listed_tokens(cell: str, pattern: re.Pattern):
     """Yield normalized list tokens without consuming the surrounding prose."""
     for token, _, _ in _listed_key_entries(cell, pattern):
@@ -243,44 +222,6 @@ def _listed_key_entries(cell: str, pattern: re.Pattern):
             left = next_left
 
 
-def go_part_entries(statement):
-    """Read part-table entries, keeping each match span for its key scope."""
-    return _PART_HEADS.finditer(statement)
-
-
-def go_part_tokens(entry):
-    """Return the revision tokens named by one GO part-table entry."""
-    return re.findall(r"[0-9a-f]{7,40}", entry[1])
-
-
-def close_commit_scope(cell):
-    """Return the key and revision bindings from one decision cell."""
-    return _close_commit_tokens(_listed_tokens(cell, _CLOSES_RE))
-
-
-def _close_commit_tokens(tokens):
-    result: dict[str, str | None] = {}
-    invalid: set[str] = set()
-    for token in tokens:
-        parsed = _parse_closes_token(token)
-        if parsed is None:
-            continue
-        key, sha = parsed
-        if key in invalid:
-            continue
-        prev = result.get(key)
-        if prev is None:
-            result[key] = sha
-        elif sha is not None:
-            p_l, s_l = prev.lower(), sha.lower()
-            if s_l.startswith(p_l) and len(sha) > len(prev):
-                result[key] = sha
-            elif not p_l.startswith(s_l):
-                invalid.add(key)
-                del result[key]
-    return result
-
-
 def _decision_cell(row: str) -> str:
     """The DECISION cell (3rd column) of a ``|`` table row (``""`` when short).
 
@@ -311,12 +252,7 @@ def _prose_lines(text: str):
 
 def parse_rows(text) -> dict[str, list[str]]:
     """Normalised prose decision rows of one document text, keyed ``D-<int>``."""
-    rows: dict[str, list[str]] = {}
-    for line in _prose_lines(text):
-        match = DECISION_LINE_RE.match(line)
-        if match:
-            rows.setdefault(f"D-{int(match.group(1))}", []).append(line)
-    return rows
+    return __import__("json").loads(subprocess.run([os.path.abspath(os.environ.get("PG_KEEPER_POLICY_BIN", os.path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--decision-rows"], input=text, encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout) if text else {}
 
 
 class DecisionsAdapter:
@@ -481,7 +417,7 @@ class DecisionsAdapter:
 
     def closes_with_commits(self, decision_id: str) -> dict[str, str | None]:
         """Map of key -> sha|None for valid ``Closes:`` tokens in *decision_id*'s rows."""
-        return _close_commit_tokens(self._scoped_tokens(decision_id, _CLOSES_RE))
+        return __import__("json").loads(subprocess.run([os.path.abspath(os.environ.get("PG_KEEPER_POLICY_BIN", os.path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--close-rows"], input=__import__("json").dumps(rows), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout) if (canonical := self._canonical(decision_id)) is not None and (rows := self._rows().get(canonical)) else {}
 
     def closes(self, decision_id: str) -> set[str]:
         """The whole ``Closes: <project:ID>`` keys in the DECISION cell of *decision_id*'s rows.

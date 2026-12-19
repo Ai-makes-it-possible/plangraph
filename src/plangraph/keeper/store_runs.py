@@ -11,7 +11,6 @@ import re
 
 from . import context_sources, timing
 from .errors import Refused, failure_site
-from .evidence_decisions import close_commit_scope, go_part_entries, go_part_tokens
 from .evidence_git import plan_items
 from .evidence_pr import indexed_revision, landed_go_part
 from .evidence_runs import RunRecordAdapter
@@ -21,7 +20,6 @@ from ..review.family import model_family
 __all__ = ["RunsMixin", "normalise_run"]
 
 _REVIEW_RUN = re.compile(r"Review-Run:[ \t]+(\S+)[ \t]+(run-\S+)[ \t]+([0-9a-f]{40})[ \t]*")
-_GO_HEAD_TOKEN = re.compile(r"(?<![\w-])GO-HEAD\s+`?([0-9a-fA-F]{40})(?![\w])")
 _RUN_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z")
 _PHASES = ("started", "finished")
 _VERDICTS = ("pass", "fail", "invalid", None)
@@ -33,35 +31,14 @@ _UTC_DATE_RE = re.compile(
     r"(?:\.[0-9]+)?(?:Z|\+00:00))?\Z")
 
 
-_GO_KEYS = re.compile(r"(?<![\w-])GO-KEYS\b")
-_GO_KEY = r"[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+"
-_GO_PART_KEYS = re.compile(
-    rf"\s*,\s*keys(?:[ \t]*:[ \t]*|[ \t]+)"
-    rf"(?:\[({_GO_KEY}(?:\s*,\s*{_GO_KEY})*)\]|"
-    rf"({_GO_KEY}(?:(?:\s*,\s*|\s+){_GO_KEY})*))(?=$|[\s;,(])",
-    re.I)
-
-
 def go_key_tokens(statement):
     """The raw tokens of the one ``GO-KEYS [...]`` block, or ``None`` without a single readable block."""
-    markers = list(_GO_KEYS.finditer(statement or ""))
-    if len(markers) != 1:
-        return None
-    block = re.match(r"\s+\[([^\]]*)\](?=$|[\s;])", statement[markers[0].end():])
-    return [token.strip() for token in block[1].split(",")] if block else None
+    return json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--key-tokens"], input=statement or "", encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout)
 
 
 def go_key_scope(statement):
     """Explicit train scope, empty if malformed; None selects the legacy GO grammar."""
-    markers = list(_GO_KEYS.finditer(statement or ""))
-    if not markers:
-        return None
-    if len(markers) != 1:
-        return set()
-    block = re.match(r"\s+\[([^\]]*)\](?=$|[\s;])", statement[markers[0].end():])
-    if not block or not re.fullmatch(rf"{_GO_KEY}(?:\s*,\s*{_GO_KEY})*", block[1].strip()):
-        return set()
-    return {key.strip() for key in block[1].split(",")}
+    return set(keys) if (keys := json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--key-scope"], input=statement or "", encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout)) is not None else None
 
 
 def go_row_check(text, *, delivered=None, deferred=(), plan_key=None, expected_migration=None):
@@ -111,8 +88,6 @@ def go_row_check(text, *, delivered=None, deferred=(), plan_key=None, expected_m
 
 def merged_decision_delivery(indexes, book, key, project):
     """Match a landed revision explicitly scoped to the key in a decision row."""
-    from .store_waiver import _go_binding, _go_statement
-
     for did in sorted(book["index"].get(key, ()), key=lambda value: int(value[2:]), reverse=True):
         rows = book["rows"][did]
         if len(rows) != 1 or did in book["superseded"]:
@@ -124,28 +99,14 @@ def merged_decision_delivery(indexes, book, key, project):
                       if index and not index.get("origin_stale") and cells[1] in (project, name)]
         if not candidates:
             continue
-        if revision := close_commit_scope(cells[2]).get(key):
+        if revision := json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--closes"], input=cells[2], encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout).get(key):
             for index in candidates:
                 sha = indexed_revision(index, revision.lower())
                 commit = index.get("merged_history", {}).get(sha, ((), None))[1]
                 if commit and (commit.get("merge") or {}).get("sha") == sha:
                     return {**commit, "source": f"Close decision {did}"}
             return None
-        statement = _go_statement(cells[2]) or ""
-        pr, head = _go_binding(statement, cells[1])
-        scope = go_key_scope(statement)
-        if head is None or scope is not None and key not in scope:
-            continue
-        entries = list(go_part_entries(statement))
-        for n, entry in enumerate(entries):
-            end = entries[n + 1].start() if n + 1 < len(entries) else len(statement)
-            declared = _GO_PART_KEYS.match(statement, entry.end(), end)
-            if not declared or key not in re.findall(_GO_KEY, declared[1] or declared[2]):
-                continue
-            for index in candidates:
-                for token in go_part_tokens(entry):
-                    if match := landed_go_part(index, head, token, pr):
-                        return {**match, "source": f"GO part {did}"}
+        if (scope := json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--part-scope"], input=json.dumps(dict(cell=cells[2], key=key, project=cells[1])), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout)) and (match := next((proof for tokens in scope[2] for index in candidates for token in tokens if (proof := landed_go_part(index, scope[1], token, scope[0]))), None)): return {**match, "source": f"GO part {did}"}
     return None
 
 
@@ -464,30 +425,9 @@ class RunsMixin:
         """
         decisions = decisions or self._ctx(item, now).decisions
         rows = decisions._rows_strict().get(decision_id, ())
-        if len(rows) != 1:
-            return False, None
-        cells = [c.strip() for c in rows[0].split("|")[1:]]
         project = self._merge_project(item)
-        if len(cells) < 3 or cells[1] not in (item["project"], project):
-            return False, None
-        text = cells[2]
-        from .store_waiver import _go_statement
-        declared = go_key_scope(_go_statement(text))
-        if declared is not None:
-            return item["key"] in declared, None
-        keys = re.findall(r"(?<![\w:-])[A-Za-z][A-Za-z0-9_.-]*:[A-Za-z0-9_.-]+", text)
-        if keys and item["key"] in keys:
-            return True, None
-        if keys and project != item["project"] and re.search(
-                r"(?<![\w:-])" + re.escape(item["key"].split(":", 1)[1]) + r"(?![\w:-])", text):
-            return True, None
-        if not keys and not require_key:
-            return True, None  # legacy head-only GO; the caller selected this row
-        bare = item["key"].split(":", 1)[1]
-        if not keys and re.search(r"(?<![\w:-])" + re.escape(bare) + r"(?![\w:-])", text):
-            return True, None
-        part = self._merged_go_part(item, text)
-        return part is not None, part
+        with contextlib.suppress(OSError, ValueError, __import__("subprocess").SubprocessError): return ((part := self._merged_go_part(item, scope[1])) is not None, part) if (scope := json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--scope"], input=json.dumps(dict(rows=rows, project=item["project"], merge_project=project, key=item["key"], require_key=require_key)), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout))[1] is not None else (scope[0], None)
+        return False, None
 
     def _merged_go_part(self, item, text):
         """Full head of the part a GO row names that lies in its GO-HEAD and carries the item's Plan-Item commit.
@@ -495,10 +435,7 @@ class RunsMixin:
         Only the heads the row names after ``head``/``heads`` count, never the GO-HEAD itself (it would
         vouch for every key of the train); a commit with the exact trailer must be an ancestor of that part.
         """
-        from .store_waiver import _go_statement  # lazy: store_waiver imports this module
-        text = _go_statement(text) or ""  # only the accepted GO ruling speaks, never a sibling ruling of the row
-        go_heads = {h.lower() for h in _GO_HEAD_TOKEN.findall(text)}
-        tokens = list(dict.fromkeys(t for entry in go_part_entries(text) for t in go_part_tokens(entry)))
+        go_heads, tokens = json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--parts"], input=text, encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout)
         if len(go_heads) != 1 or not tokens:
             return None
         go_head = go_heads.pop()

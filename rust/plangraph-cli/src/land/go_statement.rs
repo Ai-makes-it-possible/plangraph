@@ -59,6 +59,11 @@ pub(super) fn ruling(cell: &str) -> (Option<&str>, Option<&str>) {
 
 /// Read a UTF-8 decision cell or decisions document on stdin and emit JSON.
 pub fn run_cli(args: &[String]) -> i32 {
+    if let [mode] = args {
+        if super::go_keeper::MODES.contains(&mode.as_str()) {
+            return super::go_keeper::run(mode);
+        }
+    }
     let document = args == ["--document"];
     if !document && !args.is_empty() && args != ["--json"] {
         eprintln!("usage: plangraph go-statement [--json | --document] < stdin");
@@ -114,20 +119,25 @@ pub(super) fn pull_request(statement: &str) -> Option<(Option<&str>, u64)> {
 
 /// Extract the unique full GO-HEAD, independently of the PR syntax.
 pub(super) fn full_head(statement: &str) -> Option<String> {
+    let mut matches = heads(statement);
+    let head = matches.next()?;
+    matches.next().is_none().then_some(head)
+}
+
+/// Read full GO-HEAD tokens for consumers that also handle legacy duplicate spellings.
+pub(super) fn heads(statement: &str) -> impl Iterator<Item = String> + '_ {
     static TOKEN: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"GO-HEAD\s+`?([0-9a-fA-F]{40})").unwrap());
     let word = |c: char| c.is_alphanumeric() || c == '_';
-    let mut heads = TOKEN
+    TOKEN
         .captures_iter(statement)
-        .filter(|c| {
+        .filter(move |c| {
             let (all, hex) = (c.get(0).unwrap(), c.get(1).unwrap());
             let before = statement[..all.start()].chars().next_back();
             let after = statement[hex.end()..].chars().next();
             !before.is_some_and(|b| word(b) || b == '-') && !after.is_some_and(word)
         })
-        .map(|c| c[1].to_lowercase());
-    let head = heads.next()?;
-    heads.next().is_none().then_some(head)
+        .map(|c| c[1].to_lowercase())
 }
 
 /// The version of the one `MIGRATION <version>` field after the first `;` of `statement`; `None` when there

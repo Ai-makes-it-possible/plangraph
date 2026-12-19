@@ -281,6 +281,11 @@ failure. Proposed, not applied: `docs/proposals/keeper-ci-config.md`. The decisi
 
 ## Legacy and decision closes
 
+The decisions snapshot uses the Rust policy binary for decision-row and
+`Closes:` parsing. The same binary interprets GO scope and part tokens for
+close, ready, claim and reconciliation. Keeper verifies any Git evidence
+against the configured repository.
+
 X7b covers the two ways work leaves the system without ever going through a review: a
 historical commit as proof, and a router decision that closes a whole batch.  Both are
 **router-only and legacy-only** — nothing on the normal `standard`/`high` path changes.
