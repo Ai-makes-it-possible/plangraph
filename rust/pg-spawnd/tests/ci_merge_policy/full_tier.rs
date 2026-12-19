@@ -82,7 +82,7 @@ fn fixround_postgres_entry_selection_excludes_sqlite_only_imports() {
     assert_eq!(selected, ["tests/test_postgres.py"]);
 }
 
-/// Both full Python jobs must expose the staged CLI to the ready and train fixtures.
+/// Both full Python jobs must expose the staged CLIs to the ready, train and policy fixtures.
 #[cfg(target_os = "linux")]
 #[test]
 fn python_fixtures_use_the_staged_checkout_cli() {
@@ -97,7 +97,7 @@ fn python_fixtures_use_the_staged_checkout_cli() {
     let temp = tempfile::tempdir().unwrap();
     let staged = temp.path().join("fleet-helper");
     std::fs::create_dir(&staged).unwrap();
-    for name in ["plangraph", "pg-spawnd"] {
+    for name in ["plangraph", "pg-spawnd", "pg-policy"] {
         pg_worker_core::executable_test_support::write_private_executable(
             staged.join(name),
             "#!/bin/sh\nexit 0\n",
@@ -114,11 +114,15 @@ fn python_fixtures_use_the_staged_checkout_cli() {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     let exports = std::fs::read_to_string(env_file).unwrap();
-    for variable in ["PLANGRAPH_CI_BIN", "PLANGRAPH_TEST_CLI"] {
+    for (variable, binary) in [
+        ("PLANGRAPH_CI_BIN", "plangraph"),
+        ("PLANGRAPH_TEST_CLI", "plangraph"),
+        ("PG_CHANGELOG_DOCS_BIN", "pg-policy"),
+    ] {
         assert!(
             exports
                 .lines()
-                .any(|line| line == format!("{variable}={}", staged.join("plangraph").display())),
+                .any(|line| line == format!("{variable}={}", staged.join(binary).display())),
             "{exports}"
         );
     }
@@ -240,11 +244,18 @@ fn shared_python_helper_stages_the_configured_cargo_artifact() {
     let root = super::root();
     let workflow = std::fs::read_to_string(root.join(".github/workflows/tests.yml")).unwrap();
     let mut stage = None;
+    let mut build = None;
     visit_jobs(&workflow, |path, command| {
         if path == "helper/steps/Stage the helper with its tree id/run" {
             stage = Some(command.to_owned());
         }
+        if path == "helper/steps/Build Rust CLIs for Python integration tests/with/command" {
+            build = Some(command.to_owned());
+        }
     });
+    let build = build.expect("helper artifact build step");
+    assert!(build.contains("-p pg-policy"));
+    assert!(build.contains("--bin pg-policy"));
 
     let temp = tempfile::tempdir().unwrap();
     let target = temp.path().join("configured target");
@@ -254,6 +265,10 @@ fn shared_python_helper_stages_the_configured_cargo_artifact() {
     let artifacts = [
         ("pg-spawnd", b"spawner artifact".as_slice()),
         ("plangraph", b"keeper CLI artifact".as_slice()),
+        (
+            "pg-policy",
+            b"changelog and docs policy artifact".as_slice(),
+        ),
     ];
     for (binary, contents) in artifacts {
         std::fs::write(release.join(binary), contents).unwrap();

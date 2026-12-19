@@ -378,6 +378,8 @@ the new base. Settlement reports direct reference edits in the original train ra
 repeat the query, run `plangraph land-train fold-docs --repo-dir DIR --measure BASE..MERGE`
 with the frozen base and the verified merge so the writeback itself is outside the range.
 
+Settlement runs the documentation policy over that same landed range and prints the remaining coverage inventory count. It files one Keeper task per missing mapped update, keyed by the range and rule, with the commits that touched the source. The task description stays within Keeper's 2,000-character limit and lists as many complete touching commit IDs as fit, with the count of any remaining IDs. A rejected task leaves the other gaps eligible for delivery. Retries reuse existing task keys. The audit also lists Markdown citations to paths removed in the range and to Rust or Python declarations cited as `path::symbol` that the landed change removed.
+
 ## Rollout evidence, attribution and telemetry
 B6 journals the timer hold and backups under the train head before landing.
 After settlement, bind the rollout to the verified landed revision. The verify

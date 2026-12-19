@@ -6,6 +6,7 @@ mod test_python;
 
 use std::fs;
 use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
@@ -35,6 +36,11 @@ fn git(root: &Path, args: &[&str]) -> String {
 
 fn commit(root: &Path) -> String {
     git(root, &["add", "."]);
+    commit_index(root)
+}
+
+/// Commit the staged tree, including gitlinks without a working directory.
+fn commit_index(root: &Path) -> String {
     git(root, &["commit", "-qm", "fixture\n\nPlan-Item: plangraph:TEST\nWriter: codex/test\nChangelog: skip (isolated test fixture)"]);
     git(root, &["rev-parse", "HEAD"])
 }
@@ -61,6 +67,7 @@ fn declare_source_limit(root: &Path) {
     .unwrap();
 }
 
+/// Run the real hook with the policy binary built by this test target.
 fn hook(root: &Path, heads: &[&str], preflight: bool) -> Output {
     let mut command = test_python::command();
     command
@@ -68,6 +75,7 @@ fn hook(root: &Path, heads: &[&str], preflight: bool) -> Output {
         .arg("origin")
         .current_dir(root)
         .env_clear()
+        .env("PG_CHANGELOG_DOCS_BIN", env!("CARGO_BIN_EXE_pg-policy"))
         .env("PATH", std::env::var_os("PATH").unwrap())
         .env("HOME", root)
         .env("GIT_DIR", fixture_path(root, ".git"))
@@ -104,6 +112,10 @@ fn push_other_branch_ignores_checkout_only_oversize_file() {
     fs::write(fixture_path(root, "notes.txt"), "dirty\n".repeat(1001)).unwrap();
     let output = hook(root, &[&head], false);
     assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("check-changelog-docs: ok"),
+        "{output:?}"
+    );
 }
 
 #[test]
@@ -224,6 +236,45 @@ fn push_scrub_reads_pushed_rules_instead_of_dirty_checkout_rules() {
         String::from_utf8_lossy(&output.stderr).contains("bad scrub config"),
         "{output:?}"
     );
+}
+
+/// The real hook refuses gitlink paths with private words without echoing the path.
+#[test]
+fn push_scrub_checks_private_words_in_gitlink_paths() {
+    let (dir, _) = fixture();
+    let root = dir.path();
+    let word = "unrelatedprivateword";
+    git(
+        root,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            "160000",
+            &"f".repeat(40),
+            word,
+        ],
+    );
+    let head = commit_index(root);
+    let config = root.join(".config/plangraph");
+    fs::create_dir_all(&config).unwrap();
+    let mut words = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(config.join("scrub-words.txt"))
+        .unwrap();
+    writeln!(words, "{word}").unwrap();
+
+    let out = hook(root, &[&head], true);
+    let output = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(1), "{output}");
+    assert!(output.contains(":0: private-word"), "{output}");
+    assert!(!output.contains(word));
 }
 
 #[test]
