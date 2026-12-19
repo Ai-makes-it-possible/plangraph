@@ -1,4 +1,4 @@
-//! Revalidate a prepared review when the worker is ready to launch it.
+//! Revalidate a prepared attempt when the worker is ready to launch it.
 
 use crate::{
     errors::{RefusalKind, ToolError},
@@ -13,14 +13,15 @@ use pg_worker_core::{
 };
 use serde_json::Value;
 
-pub(crate) fn review_guard(finish: FinishHook, args: &Args, leg: &Value) -> FinishHook {
+pub(crate) fn launch_guard(finish: FinishHook, args: &Args, leg: &Value, role: &str) -> FinishHook {
     let args = args
         .iter()
         .filter(|(key, _)| *key != "prompt")
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
     let leg = leg.clone();
-    finish.with_launch_check(move |record| review_binding(record, &args, &leg))
+    let role = role.to_owned();
+    finish.with_launch_check(move |record| current_binding(record, &args, &leg, &role))
 }
 
 pub(super) fn retry_guard(mut spec: RunSpec, record: &RunRecord, args: &Args) -> RunSpec {
@@ -33,12 +34,18 @@ pub(super) fn retry_guard(mut spec: RunSpec, record: &RunRecord, args: &Args) ->
     spec.finish = spec
         .finish
         .take()
-        .map(|finish| review_guard(finish, args, leg));
+        .map(|finish| launch_guard(finish, args, leg, "review"));
     spec
 }
 
-fn review_binding(record: &RunRecord, args: &Args, saved: &Value) -> Option<CandidateSkip> {
-    let error = crate::dispatch_catalog::retry_row(super::state_of(record), args, saved).err()?;
+fn current_binding(
+    record: &RunRecord,
+    args: &Args,
+    saved: &Value,
+    role: &str,
+) -> Option<CandidateSkip> {
+    let error =
+        crate::dispatch_catalog::current_row(super::state_of(record), args, saved, role).err()?;
     let code = match error {
         ToolError::Refused {
             kind: RefusalKind::LegBinding(code),
@@ -47,7 +54,7 @@ fn review_binding(record: &RunRecord, args: &Args, saved: &Value) -> Option<Cand
         _ => "stale_binding",
     };
     let reason = if code == "stale_binding" {
-        "current review launch binding unavailable".into()
+        "current launch binding unavailable".into()
     } else {
         error.into_error_data().message.into_owned()
     };

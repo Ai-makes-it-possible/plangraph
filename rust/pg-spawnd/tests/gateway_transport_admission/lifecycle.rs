@@ -133,7 +133,8 @@ fn queued_review_revalidates_when_the_worker_is_granted() {
             None,
             None,
         );
-        let finish = dispatch_resume::review_guard(finish, args.as_object().unwrap(), &initial);
+        let finish =
+            dispatch_resume::launch_guard(finish, args.as_object().unwrap(), &initial, "review");
         let spec = RunSpec {
             run_id: run_id.clone(),
             job_id: new_job_id(),

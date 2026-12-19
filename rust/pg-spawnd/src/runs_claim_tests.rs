@@ -5,6 +5,93 @@ use pg_worker_core::{
     slots::SlotClass,
 };
 
+/// Each native run role revalidates the selected route after worker admission.
+#[cfg(target_os = "linux")]
+#[test]
+fn prepared_nonreview_launch_refuses_a_rebound_worker_binding() {
+    use pg_worker_core::executable_test_support::write_executable;
+    use std::{fs, process::Command};
+
+    const FIXTURE: &str = "PG_NONREVIEW_BINDING_FIXTURE";
+    let Some(state) = std::env::var_os(FIXTURE) else {
+        let dir = tempfile::tempdir().unwrap();
+        let route = dir.path().join("adapter");
+        write_executable(
+            &route,
+            "#!/bin/sh\ncat \"$PG_NONREVIEW_BINDING_FIXTURE/route.json\"\n",
+        );
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env(FIXTURE, dir.path())
+            .env("PG_SPAWND_ADAPTER", route)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        return;
+    };
+    let state = Path::new(&state);
+    let program = state.join("client");
+    write_executable(
+        &program,
+        "#!/bin/sh\ncat >/dev/null\nprintf started > marker\n",
+    );
+    let supervisor = Supervisor::new(SupervisorCfg::new(Config {
+        state_dir: state.into(),
+        confinement: pg_worker_core::run::group::Confinement::Plain,
+        ..Config::default()
+    }))
+    .unwrap();
+    let runs = Runs::new(Arc::new(supervisor));
+    for role in ["implement", "research"] {
+        let saved = json!({"id":"fixture","model":"opencode-go/original","harness":"opencode","family":"fixture","roles":[role]});
+        let mut current = saved.clone();
+        current["model"] = json!("opencode-go/changed");
+        fs::write(
+            state.join("route.json"),
+            json!({"first_leg":current,"legs":[current]}).to_string(),
+        )
+        .unwrap();
+        let id = new_run_id();
+        runs.start_prepared(
+            state,
+            json!({"card":{"estimate_tokens":1000}, "prompt":"fixture"})
+                .as_object()
+                .unwrap(),
+            "fixture",
+            &json!(role),
+            &json!({"first_leg":saved,"legs":[saved]}),
+            &saved,
+            &id,
+            &new_job_id(),
+            crate::launch::LaunchSpec {
+                argv: vec![program.to_string_lossy().into_owned()],
+                cwd: state.into(),
+                env: Default::default(),
+                stdin: Some("fixture".into()),
+                prompt: Some("fixture".into()),
+                warnings: None,
+                events: None,
+                max_request_tokens: None,
+                split_inline_diff: false,
+            },
+            None,
+            &json!({}),
+            false,
+            None,
+        )
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+        let record = wait(state, &id, Duration::from_secs(3))
+            .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+        assert_eq!(record["reason"], "conflicting_binding", "{record}");
+        assert!(!state.join("marker").exists());
+    }
+}
+
 /// The live launch adapter and the saved review share caller, source, and head writers.
 #[cfg(unix)]
 #[test]

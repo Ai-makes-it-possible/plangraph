@@ -398,7 +398,7 @@ fn prepare(
         .and_then(Path::parent)
         .unwrap();
     let run_id = value["run_id"].as_str().unwrap();
-    let current = crate::dispatch_catalog::retry_row(state, args, leg)?;
+    let current = crate::dispatch_catalog::current_row(state, args, leg, "review")?;
     let leg = &current;
     let job_id = new_job_id();
     let cwd = if crate::cli_review::eligible(leg) {

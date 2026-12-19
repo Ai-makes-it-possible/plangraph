@@ -191,12 +191,16 @@ pub(crate) fn admit_row(row: &Value, role: &str, now: f64) -> Result<(), ToolErr
     }
 }
 
-/// Refresh the review route and return the saved leg only if its binding remains eligible.
-pub(crate) fn retry_row(state: &Path, args: &Args, saved: &Value) -> Result<Value, ToolError> {
-    let role = "review";
+/// Refresh the role's route and return the saved leg only if its binding remains eligible.
+pub(crate) fn current_row(
+    state: &Path,
+    args: &Args,
+    saved: &Value,
+    role: &str,
+) -> Result<Value, ToolError> {
     let stale = || ToolError::Refused {
         kind: RefusalKind::LegBinding("stale_binding"),
-        message: "stale_binding: no current review launch binding".into(),
+        message: "stale_binding: no current launch binding".into(),
         legs: vec![],
     };
     let requested = facts(saved, role).ok_or_else(stale)?;
@@ -204,7 +208,7 @@ pub(crate) fn retry_row(state: &Path, args: &Args, saved: &Value) -> Result<Valu
     args.insert("role".into(), json!(role));
     let text = crate::placement::route(state, &args)?;
     let plan = serde_json::from_str(&text)
-        .map_err(|_| ToolError::Internal("invalid review retry route".into()))?;
+        .map_err(|_| ToolError::Internal("invalid launch route".into()))?;
     let current: Vec<_> = rows(&plan).filter_map(|row| facts(row, role)).collect();
     let projection = project_candidates(
         &[],
