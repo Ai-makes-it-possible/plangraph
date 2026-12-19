@@ -200,8 +200,6 @@
   "rust/pg-spawnd/src/gitconfig_guard_layout_tests.rs",
   "rust/pg-spawnd/src/gitconfig_guard_tests.rs",
   "rust/pg-spawnd/src/hand_run.rs",
-  "rust/pg-spawnd/src/health_cli.rs",
-  "rust/pg-spawnd/src/health_cli_tests.rs",
   "rust/pg-spawnd/src/health_report.rs",
   "rust/pg-spawnd/src/health_report_placement.rs",
   "rust/pg-spawnd/src/health_report_placement_tests.rs",

@@ -19,9 +19,11 @@ use std::{
 mod health_checks;
 #[path = "rollout_restore.rs"]
 mod restore;
-use health_checks::{binary_health, failed_units, health, spawn_health};
+use health_checks::{binary_health, failed_units, health, retry, spawn_health};
 #[path = "rollout_cli.rs"]
 mod cli;
+#[path = "rollout_markers.rs"]
+mod markers;
 #[path = "rollout_preflight.rs"]
 mod preflight;
 #[path = "rollout_preview.rs"]
@@ -90,6 +92,14 @@ impl Config {
             return Err("rollout units must be release services or timers outside Keeper".into());
         }
         Ok(())
+    }
+
+    /// Locate the repository's namespace in the mounted fleet state.
+    fn shared(&self) -> Result<PathBuf, String> {
+        if !self.shared_state.is_dir() {
+            return Err("the configured shared_state directory is unavailable".into());
+        }
+        Ok(self.shared_state.join(self.github_repo.replace('/', "~")))
     }
 }
 
@@ -161,9 +171,9 @@ impl Cycle<'_> {
         self.step = "binary-health";
         binary_health(repo, bin, &names)?;
         self.step = "keeper-whoami";
-        health(repo, &config.whoami)?;
+        retry(self.step, || health(repo, &config.whoami))?;
         self.step = "dry-run-spawn";
-        spawn_health(repo, &config.spawn)?;
+        retry(self.step, || spawn_health(repo, &config.spawn))?;
         self.step = "failed-units-after";
         let failed = failed_units(repo)?;
         let newly_failed = failed
@@ -211,7 +221,7 @@ impl Cycle<'_> {
         Err(error.into())
     }
 
-    /// Fence a release only after a failed health probe.
+    /// Record a failed activation and fence only after a previous failed cycle for this head.
     fn fail_install(
         &self,
         snapshot: &restore::Snapshot,
@@ -227,14 +237,16 @@ impl Cycle<'_> {
                 "binary-health" | "keeper-whoami" | "dry-run-spawn" | "newly-failed-units"
             )
         {
-            let bad = shared.join(format!("{}.bad", self.sha));
-            match atomic::write(&bad, redact::redact(error).as_bytes()) {
-                Ok(()) => fenced = true,
-                Err(error) => self.finding("mark-bad", &error.to_string()),
+            match markers::record_failure(shared, &self.sha, &format!("{}: {error}", self.step)) {
+                Ok(bad) => fenced = bad,
+                Err(error) => self.finding("record-health-failure", &error),
             }
         }
         self.restore(snapshot, error);
         if fenced {
+            if let Err(error) = markers::clear_pending(shared, &self.sha) {
+                self.finding("clear-pending", &error);
+            }
             self.request_revert(shared, gh);
         }
     }
