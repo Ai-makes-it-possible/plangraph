@@ -4,6 +4,9 @@ Moved from docs/SPAWNER.md.
 
 ## Card-driven routing core
 
+Train delta reviews submit ordinary seats through the installed
+`plangraph-spawn` dispatcher and use the joined receipt for split reviews.
+
 `planner.routing.plan_spawn(card, role="implement"|"review"|"orchestrate"|"research")` applies the
 canonical `route_card` eligibility and tier rules to role-tagged `DEFAULT_LEGS`.
 `WRITER_ORDER` puts Sol medium first and the gated Claude fallbacks before Astra and agy Hydrogen high. Hydrogen medium serves read-only tools review in agy plan mode. Plain Sol is explicit-only. See [implement route defaults](routing.md) and [research routing](routing.md#research-routing).

@@ -216,7 +216,7 @@ except (ConfigError, OSError, ValueError) as exc:
         &self,
         repo: &Path,
         item: &str,
-        python: &dyn Fn() -> std::process::Command,
+        spawner: impl FnOnce() -> Result<std::process::Command, String>,
     ) -> Result<String, String> {
         let repo = repo.canonicalize().map_err(|e| e.to_string())?;
         if super::git::out(&repo, &["rev-parse", "HEAD"])? != self.artifact.train_sha
@@ -265,21 +265,13 @@ except (ConfigError, OSError, ValueError) as exc:
             "estimate_tokens": self.prompt.len().div_ceil(3)
         })
         .to_string();
-        let mut cmd = python();
-        cmd.args([
-            "-m",
-            "plangraph.spawner.cli",
-            "spawn",
-            "--role",
-            "review",
-            "--card",
-            &card,
-        ])
-        .arg("--cwd")
-        .arg(&repo)
-        .arg("--prompt-file")
-        .arg(&prompt)
-        .args(["--wait", "3300", "--json"]);
+        let mut cmd = spawner()?;
+        cmd.args(["spawn", "--role", "review", "--card", &card])
+            .arg("--cwd")
+            .arg(&repo)
+            .arg("--prompt-file")
+            .arg(&prompt)
+            .args(["--wait", "3300", "--json"]);
         for family in &self.excluded {
             cmd.args(["--writer-family", family]);
         }
@@ -304,6 +296,58 @@ except (ConfigError, OSError, ValueError) as exc:
 
 fn hash(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn native_train_delta_submits_a_witnessed_review() {
+    use super::build_tests::{g, Fx};
+    use std::process::Command;
+
+    let repo = Fx::new();
+    let base = repo.base();
+    let head = repo.commit(&base, "delta.txt", "fixture change\n");
+    g(repo.path(), &["checkout", "--detach", &head]);
+    let artifact = Delta {
+        base,
+        train_sha: head,
+        policy: Policy {
+            version: "fixture".into(),
+            git: "fixture".into(),
+            attributes: String::new(),
+        },
+        merges: vec![],
+        remerges: vec![],
+        resolutions: vec![],
+    };
+    let packet = ReviewPacket {
+        artifact: &artifact,
+        diff_sha256: "fixture".into(),
+        prompt: "review fixture replay".into(),
+        excluded: BTreeSet::from(["openai".into()]),
+    };
+    let bin = tempfile::tempdir().unwrap();
+    let spawner = bin.path().join("plangraph-spawn");
+    pg_worker_core::executable_test_support::write_executable(
+        &spawner,
+        r#"#!/bin/sh
+set -eu
+[ "$1 $2 $3 $4" = "spawn --role review --card" ]
+case $5 in *'"witness_required":true'*) ;; *) exit 1 ;; esac
+shift 5
+[ "$1 $3" = "--cwd --prompt-file" ]
+[ "$(cat "$4")" = "review fixture replay" ]
+shift 4
+[ "$*" = "--wait 3300 --json --writer-family openai" ]
+printf '%s' '{"run_id":"run-fixture"}'
+"#,
+    );
+    assert_eq!(
+        packet
+            .dispatch(repo.path(), "example:train", || Ok(Command::new(&spawner)))
+            .unwrap(),
+        "run-fixture"
+    );
 }
 
 /// Receipt minted by the train admission verifier after it validates the seat and replay.

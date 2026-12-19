@@ -594,7 +594,11 @@ pub(super) fn run_inner(
                     accepted_review = Some(run);
                 }
                 if cmd == "review" {
-                    let run_id = packet.dispatch(&repo, &need("item")?, python)?;
+                    let run_id = packet.dispatch(&repo, &need("item")?, || {
+                        crate::review::installed_spawner_command().ok_or_else(|| {
+                            "train delta review needs installed plangraph-spawn".into()
+                        })
+                    })?;
                     lines.push(format!("train delta review run {run_id}"));
                 }
                 if let Some(path) = flags.get("delta-out") {

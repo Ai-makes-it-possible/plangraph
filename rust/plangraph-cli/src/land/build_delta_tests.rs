@@ -383,11 +383,13 @@ if expected_writer == 'openai':
     assert result['chosen_leg']['id'] in ('mimo-v2.6-pro', 'mimo-v2.6-flash'), result['chosen_leg']
 print(rendered.getvalue())
 "#,
+                "fixture",
+                "argv-prefix",
             ]);
-        cmd
+        Ok(cmd)
     };
     packet
-        .dispatch(fx.path(), "example:train", &fake_gateway)
+        .dispatch(fx.path(), "example:train", fake_gateway)
         .unwrap();
 }
 
