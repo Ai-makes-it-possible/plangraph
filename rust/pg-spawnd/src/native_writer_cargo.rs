@@ -422,6 +422,7 @@ mod tests {
         assert!(cargo_cache::try_exclusive_lease(&b).unwrap().is_none());
     }
 
+    /// The writer keeps its warm target through a resume and reclaims it at terminal exit.
     #[test]
     fn a_resumed_run_gets_its_old_target_back_and_a_completed_run_removes_it() {
         let pool = tempfile::tempdir().unwrap();
@@ -443,7 +444,9 @@ mod tests {
             "an unfinished run keeps it"
         );
         assert_eq!(target_of(&resumed, None), target);
-        resumed.end_cargo_target(true);
+        pg_worker_core::disk_runtime::test_support::with_current_process(|| {
+            resumed.end_cargo_target(true);
+        });
         assert!(!target.exists(), "a completed run removes it");
     }
 }

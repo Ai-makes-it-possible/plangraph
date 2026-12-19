@@ -763,6 +763,7 @@ mod capacity_tests {
         assert_eq!(count(Some(" 5 ")), 5);
     }
 
+    /// Private run targets do not consume pool capacity or remove legacy wrapper output.
     #[test]
     fn legacy_run_targets_do_not_consume_slot_capacity() {
         let temp = tempfile::tempdir().unwrap();
@@ -790,7 +791,10 @@ mod capacity_tests {
         assert_eq!(count, 2, "admit checks to the slot that already exists");
         let next = acquire_check_slot(&primary, count, "next-check", None).unwrap();
         assert_eq!(next.path, slot);
-        crate::cargo_run_target::reclaim_run_target(run).unwrap();
+        let removed = crate::disk_runtime::test_support::with_current_process(|| {
+            crate::cargo_run_target::reclaim_run_target_for(run, None, Some(temp.path())).unwrap()
+        });
+        assert_eq!(removed, cfg!(unix));
         assert!(legacy.exists(), "the wrapper owns its legacy target");
     }
 }
