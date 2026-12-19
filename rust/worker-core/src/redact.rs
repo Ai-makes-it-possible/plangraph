@@ -5,10 +5,18 @@
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
+#[path = "redact_pem.rs"]
+mod pem;
+#[cfg(test)]
+#[path = "redact_work_tests.rs"]
+pub(super) mod work_tests;
+
 /// Placeholder that replaces each redacted secret.
 pub const REDACTED: &str = "[REDACTED]";
 /// Hard cap on a gate/check tail kept in workflow history.
 pub const MAX_TAIL_BYTES: usize = 64 * 1024;
+const ASSIGNMENTS: std::ops::Range<usize> = 1..3;
+const STRUCTURED_TOKENS: std::ops::Range<usize> = 3..6;
 
 /// Compiled once and applied in order; plain alternations only, because the
 /// `regex` crate has no lookaround and no backreferences.
@@ -17,16 +25,7 @@ fn patterns() -> &'static [regex::Regex] {
     RS.get_or_init(|| {
         let tokens = super::redact_tokens::pattern();
         let [assign_0, assign_1] = super::redact_tokens::assignment_patterns();
-        let specs: [&str; 9] = [
-            // 1. PEM private-key blocks, complete: header through the matching
-            //    footer, newlines included. Applied FIRST and to the whole
-            //    text, because a multi-line secret cannot be redacted line by
-            //    line — a line-wise cut would leave the half behind it.
-            r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
-            // 2. A PEM header with no END after it (the block was cut off by
-            //    the supervised-output cap): redact from the header to the end
-            //    of the text. Second, so a complete block is always preferred.
-            r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*",
+        let specs: [&str; 7] = [
             // 3. Authorization/Bearer headers: keep the word "Bearer", cut the value.
             r"(?i)\bbearer\s+(?:[A-Za-z0-9._~+/=-]{8,}|\[REDACTED\])",
             // 4a. Env-style assignments: keep the credential name, cut the
@@ -97,29 +96,29 @@ enum Mode {
     Source,
 }
 
+/// Mask whole PEM blocks before applying the token and assignment rules.
 fn redact_inner(text: &str, mode: Mode, allow_shas: &BTreeSet<String>) -> String {
     let rs = patterns();
-    let out = rs[0].replace_all(text, REDACTED).into_owned();
-    let out = rs[1].replace_all(&out, REDACTED).into_owned();
+    let out = pem::redact(text);
     let out = super::redact_wrapped::redact_bearer_wrapped(&out);
-    let out = rs[2].replace_all(&out, "Bearer [REDACTED]").into_owned();
+    let out = rs[0].replace_all(&out, "Bearer [REDACTED]").into_owned();
     let source = mode == Mode::Source;
     let out = if source {
         // Source masks wrapped tokens first, so no name survives them.
         super::redact_wrapped::redact_wrapped(&out)
     } else {
-        super::redact_wrapped::join_shielded_assignments(&out, &rs[3..5])
+        super::redact_wrapped::join_shielded_assignments(&out, &rs[ASSIGNMENTS])
     };
-    let out = super::redact_tokens::replace_assignments(&rs[3], &out, source);
-    let out = super::redact_tokens::replace_assignments(&rs[4], &out, source);
+    let out = super::redact_tokens::replace_assignments(&rs[1], &out, source);
+    let out = super::redact_tokens::replace_assignments(&rs[2], &out, source);
     let out = super::redact_wrapped::redact_wrapped(&out);
     let out = super::redact_tokens::redact_url_userinfo(&out);
-    let out = rs[5].replace_all(&out, REDACTED).into_owned();
-    let out = rs[6].replace_all(&out, REDACTED).into_owned();
+    let out = rs[3].replace_all(&out, REDACTED).into_owned();
+    let out = rs[4].replace_all(&out, REDACTED).into_owned();
     let out = if allow_shas.is_empty() {
-        rs[7].replace_all(&out, REDACTED).into_owned()
+        rs[5].replace_all(&out, REDACTED).into_owned()
     } else {
-        rs[7]
+        rs[5]
             .replace_all(&out, |m: &regex::Captures| {
                 let t = m.get(0).unwrap().as_str();
                 if super::redact_tokens::is_allowlisted_sha(t, allow_shas) {
@@ -131,12 +130,12 @@ fn redact_inner(text: &str, mode: Mode, allow_shas: &BTreeSet<String>) -> String
             .into_owned()
     };
     // 8. Long blobs must mix digits and letters; plain words and paths survive.
-    rs[8]
+    rs[6]
         .replace_all(&out, |m: &regex::Captures| {
             super::redact_tokens::redact_blob(
                 m.get(0).unwrap().as_str(),
-                &rs[8],
-                &rs[7],
+                &rs[6],
+                &rs[5],
                 allow_shas,
             )
         })
@@ -149,14 +148,15 @@ pub fn contains_structured_secret(
     assignment: impl Fn(&str, &str, &str) -> bool,
 ) -> bool {
     let rules = patterns();
-    rules[..3]
-        .iter()
-        .chain(&rules[5..8])
-        .any(|rule| rule.is_match(text))
+    pem::contains_header(text)
+        || rules[..1]
+            .iter()
+            .chain(&rules[STRUCTURED_TOKENS])
+            .any(|rule| rule.is_match(text))
         || super::redact_wrapped::redact_wrapped(text) != text
         || super::redact_wrapped::redact_bearer_wrapped(text) != text
         || super::redact_tokens::redact_url_userinfo(text) != text
-        || rules[3..5].iter().any(|rule| {
+        || rules[ASSIGNMENTS].iter().any(|rule| {
             rule.captures_iter(text)
                 .any(|m| assignment(&m[1], m[3].trim(), &m[4]))
         })
