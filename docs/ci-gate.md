@@ -33,6 +33,8 @@ For a same-repository pull request targeting the default branch, `select` first 
 
 The Omnigraph deployment tests embed `deploy/bootstrap.sh` and
 `deploy/bootstrap.ps1`. The selector registers both scripts as Rust inputs.
+The `pg-policy` repository-configuration tests also read `.mcp.json` and
+`skills/batch-writer/references/procedures.md`, so the selector tracks both files.
 
 Skill text (`skills/**/*.md` and `skills/<name>/evals/evals.json`) selects only `pytest`, whose affected run picks the skill tests; the skills that Rust embeds keep their Rust jobs, and a skill eval file beside any non-text path runs the full suite. A push to `main` of a merge commit whose first-parent diff (renames split into delete and add) is only skill text and Markdown that no Rust, worker, unit or CI check reads runs the fast jobs only and reports `tested=true` with evidence `text-only merge`; any other path runs the affected selection (D-7122).
 

@@ -175,6 +175,9 @@ const RUST_INPUTS: &[&str] = &[
     "deploy/omniroute/README.md", // The central cutover fixture checks the operations guide.
     "deploy/omniroute/clients/*.jsonc",
     "deploy/omniroute/clients/models.md",
+    // The pg-policy repository-configuration fixtures read both files.
+    ".mcp.json",
+    "skills/batch-writer/references/procedures.md",
 ];
 
 /// Match explicit Rust inputs, including glob stars that span directory separators.
