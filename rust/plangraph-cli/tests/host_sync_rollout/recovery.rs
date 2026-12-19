@@ -91,7 +91,7 @@ fn refresh_preserves_a_published_legacy_rollout() {
     make_legacy(&fixture);
     let policy = fixture.home.join(".config/plangraph/host-sync.json");
     fs::create_dir_all(policy.parent().unwrap()).unwrap();
-    fs::copy(&fixture.config, policy).unwrap();
+    fs::write(policy, fs::read(&fixture.config).unwrap()).unwrap();
     refresh_until_fetch_fails(&fixture);
     assert_eq!(
         Fixture::git_at(&fixture.repo, &["rev-parse", "HEAD"]),
