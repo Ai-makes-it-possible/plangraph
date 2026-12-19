@@ -179,6 +179,9 @@ coverage, with `land-part` taking precedence. [Workflow selector](../.github/wor
 and [PR tier policy](../rust/plangraph-cli/src/ci_select/gate.rs#L17-L27).
 Bounded `plangraph fast-checks` selects Rust tests that name changed Python inputs,
 such as the Keeper priority fixture for `store_input.py`.
+The `ci_workflow_rules` suite uses the checkout-built selector to verify that
+each Python input to native review routing, GO verification, and apply-batch
+is registered and independently selects Rust CI.
 Outside file-only local preflight, conftest/shared helpers, config, and deleted or unmapped files can
 select the full suite. AST cannot establish arbitrary runtime, plugin, or filesystem dependencies.
 Request full verification when changing behavior with those dependencies.

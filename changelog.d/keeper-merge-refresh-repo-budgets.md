@@ -1,0 +1,1 @@
+Fixed scheduled Keeper merge refreshes so slow default refs are reported per repository while verified peers remain eligible to close. Default refs refresh before deployment diffs, and the fleet receipt read has a reserved deadline and reports unavailable hosts.

@@ -19,9 +19,15 @@ type TraceFn = unsafe extern "C" fn(Raw, Raw, c_int, Raw) -> c_int;
 type CFunction = unsafe extern "C" fn(Raw, Raw) -> Raw;
 
 #[repr(C)]
+union MethodCall {
+    positional: CFunction,
+    keywords: unsafe extern "C" fn(Raw, Raw, Raw) -> Raw,
+}
+
+#[repr(C)]
 struct MethodDef {
     name: *const c_char,
-    call: CFunction,
+    call: MethodCall,
     flags: c_int,
     doc: *const c_char,
 }
@@ -32,13 +38,17 @@ unsafe impl Sync for MethodDef {}
 
 static CONSTANT: MethodDef = MethodDef {
     name: c"scoped_snapshot".as_ptr(),
-    call: constant,
+    call: MethodCall {
+        positional: constant,
+    },
     flags: 0x0001, // METH_VARARGS
     doc: ptr::null(),
 };
 static FETCH: MethodDef = MethodDef {
     name: c"scoped_fetch".as_ptr(),
-    call: cached_fetch,
+    call: MethodCall {
+        positional: cached_fetch,
+    },
     flags: 0x0001,
     doc: ptr::null(),
 };
@@ -91,6 +101,7 @@ python_api! {
     set_trace: "PyEval_SetTrace" => unsafe extern "C" fn(Option<TraceFn>, Raw),
     frame_code: "PyFrame_GetCode" => unsafe extern "C" fn(Raw) -> Raw,
     tuple_item: "PyTuple_GetItem" => unsafe extern "C" fn(Raw, isize) -> Raw,
+    tuple_size: "PyTuple_Size" => unsafe extern "C" fn(Raw) -> isize,
     dict_item: "PyDict_GetItemWithError" => unsafe extern "C" fn(Raw, Raw) -> Raw,
     error_set: "PyErr_Occurred" => unsafe extern "C" fn() -> Raw,
     set_error: "PyErr_SetString" => unsafe extern "C" fn(Raw, *const c_char),

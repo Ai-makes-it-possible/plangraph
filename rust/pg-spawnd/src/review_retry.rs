@@ -601,6 +601,10 @@ fn advance(
     let run_id = value["run_id"].as_str().unwrap();
     let (job_id, mut launch, review, writers) = prepared;
     let mut metadata = json!({"cwd":launch.cwd});
+    let mut plan = value["plan"].clone();
+    if crate::seat_fallback::bind_coverage(&mut plan, &value["seat_group"], &leg)? {
+        metadata["plan"] = plan;
+    }
     if let Some(writers) = writers {
         metadata["given_writer_families"] = writers;
     }

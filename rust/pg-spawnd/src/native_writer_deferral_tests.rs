@@ -167,6 +167,9 @@ fn native_defers_when_the_host_offers_no_repository_review_seat() {
     assert_eq!(driver.reviews.len(), 1);
     assert_eq!(driver.pushed, ["final-head"]);
     assert_eq!(record["writer_checks_only"]["head"], "final-head");
+    assert!(record["writer_checks_only"]["accepted_at"]
+        .as_f64()
+        .is_some_and(|timestamp| timestamp > 0.0));
     assert_eq!(record["fast_checks"]["status"], "passed");
 }
 

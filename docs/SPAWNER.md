@@ -177,14 +177,11 @@ An implement run can place an explicit cwd on a ready registry worker when the c
 
 See [installed spawner run queries](operations/spawner-run-queries.md) for the launcher, owner receipts, and bounded waits.
 
-`pg-spawnd writer start` and `pg-spawnd seat start` launch a plan-order part
-from a prepared card and prompt. See [remote placement](operations/spawner-remote-placement.md#start-a-writer-or-review-seats)
-for required card fields and exact-head binding.
+`pg-spawnd writer start` and `pg-spawnd seat start` launch a plan-order part from a prepared card and prompt.
+See [remote placement](operations/spawner-remote-placement.md#start-a-writer-or-review-seats) for required card fields and exact-head binding.
 
-Native review routing reads seat order, concurrency and fallback policy from
-the registry. See [review seat concurrency](routing.md#review-seat-concurrency),
-[review launch isolation](lean-review-harness.md), and
-[native review receipts](native-codex-writer.md).
+Native review routing reads seat order, concurrency and fallback policy from the registry.
+See [review seat concurrency](routing.md#review-seat-concurrency), [launch isolation](lean-review-harness.md), and [native receipts](native-codex-writer.md).
 
 A queued admission is rechecked for cancellation before placement, removed when a host accepts it, and finalized as failed if admission raises an exception. A native writer waiting for a build host records each worker refusal in its queue entry.
 An acceptance needs a `FILES READ:` line naming an opened repository file. Missing file evidence advances to the next leg in the same run, as do quota refusals, including zero-exit CLI refusals. `--no-fallthrough` stops after the failed leg and retains its reason. See [review quota fallthrough](review-quota-fallthrough.md).
@@ -329,6 +326,9 @@ attachment uses the request cap of the prepared launch.
 Split review requests use the running spawner's seat admission. Reviewers read
 their assigned patch from an ignored file in the review checkout. The spawner
 saves attempt identities before launch and keeps a usable verdict for each part.
+The Unix fixture verifies that `pg-spawnd review-route` calls `plangraph_agent_route` through a private socket under `XDG_RUNTIME_DIR/plangraph` and returns the supervisor's route.
+Ordinary paired native launches use the compatibility slot allocator. Each slot owns its spare families and records a refusal if it exhausts them.
+The receipt records the current leg and canonical family after a retry and preserves both slots' family reservations and the peer's run and outcome.
 The shared split-review client sends its pinned request to `pg-spawnd review-parts`
 on standard input and passes the supervisor diagnostic to the caller.
 It reads patch entries in one Git diff and keeps each rename with both paths.

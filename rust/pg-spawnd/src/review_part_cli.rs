@@ -1,33 +1,92 @@
 //! Dispatch a multi-family split review through the running review supervisor.
 use serde_json::{json, Value};
 use std::io::{Read, Write};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::Duration;
 
-/// Read a scoped dispatch request on stdin and print the durable seat envelope.
-pub(crate) fn run(out: &mut dyn Write, tool: &str) -> Result<(), String> {
+/// Preview a review route or dispatch a scoped request through the supervisor.
+pub(crate) fn run(out: &mut dyn Write, route_only: bool) -> Result<(), String> {
+    let args = read_request()?;
+    let response = if route_only {
+        dispatch(args, "plangraph_agent_route")?
+    } else {
+        review_parts(args)?
+    };
+    serde_json::to_writer(&mut *out, &response).map_err(|e| e.to_string())?;
+    writeln!(out).map_err(|e| e.to_string())
+}
+
+/// Extract just the metadata that an admitted review route may persist.
+pub(crate) fn effort_decision(card: &Value) -> Option<&str> {
+    card["effort"]
+        .as_str()
+        .filter(|effort| matches!(*effort, "high" | "xhigh" | "max"))?;
+    card["effort_decision"]
+        .as_str()
+        .filter(|decision| pg_worker_core::review_run::valid_decision(decision))
+}
+
+/// Return elevated effort evidence, with a bounded diagnostic for compatibility launches.
+pub(crate) fn effort_record(out: &mut dyn Write, compat: bool) -> Result<(), String> {
+    let record = if compat {
+        bounded_effort_record(read_request, Duration::from_secs(30))
+    } else {
+        project_effort(Value::Object(read_request()?)).unwrap_or_else(|| json!({}))
+    };
+    writeln!(out, "{record}").map_err(|error| error.to_string())
+}
+
+/// Keep the decision and requested effort together when both fields are valid.
+fn project_effort(card: Value) -> Option<Value> {
+    let decision = effort_decision(&card)?;
+    Some(json!({"effort_decision":decision,"review_requested_effort":card["effort"]}))
+}
+
+/// Bound reading and projecting optional launch metadata, including an unfinished input pipe.
+fn bounded_effort_record(
+    read: impl FnOnce() -> Result<serde_json::Map<String, Value>, String> + Send + 'static,
+    timeout: Duration,
+) -> Value {
+    let missing = |reason: &str| json!({"event":"review_effort_missing","reason":reason});
+    let (reply, result) = mpsc::channel();
+    let worker = std::thread::Builder::new().spawn(move || {
+        let projection = read().map_err(|_| "invalid_request").and_then(|request| {
+            project_effort(Value::Object(request)).ok_or("invalid_launch_metadata")
+        });
+        let _ = reply.send(projection);
+    });
+    if worker.is_err() {
+        return missing("projection_start_failed");
+    }
+    match result.recv_timeout(timeout) {
+        Ok(projection) => projection.unwrap_or_else(missing),
+        Err(RecvTimeoutError::Timeout) => missing("projection_timeout"),
+        Err(RecvTimeoutError::Disconnected) => missing("projection_failed"),
+    }
+}
+
+/// Decode a bounded JSON request from the command's stdin.
+fn read_request() -> Result<serde_json::Map<String, Value>, String> {
     let mut input = Vec::new();
     std::io::stdin()
         .take(8 * 1024 * 1024)
         .read_to_end(&mut input)
         .map_err(|e| e.to_string())?;
-    let args: serde_json::Map<String, Value> =
-        serde_json::from_slice(&input).map_err(|e| e.to_string())?;
-    let response = review_parts(args, tool)?;
-    serde_json::to_writer(&mut *out, &response).map_err(|e| e.to_string())?;
-    writeln!(out).map_err(|e| e.to_string())
+    serde_json::from_slice(&input).map_err(|e| e.to_string())
 }
 
-/// Plan a split preview from pinned objects without acquiring a supervisor seat.
-fn review_parts(args: serde_json::Map<String, Value>, tool: &str) -> Result<Value, String> {
-    if tool == "plangraph_agent_spawn"
-        && args.get("dry_run") == Some(&json!(true))
+/// Preview objects locally or send a live request to the supervisor.
+fn review_parts(args: serde_json::Map<String, Value>) -> Result<Value, String> {
+    if args.get("dry_run") == Some(&json!(true))
         && args
             .get("card")
             .is_none_or(|card| card["review_parts"] != false)
     {
-        return crate::review_part_scope::preview(&args)
-            .map_err(|error| error.into_error_data().message.into_owned());
+        crate::review_part_scope::preview(&args)
+            .map_err(|error| error.into_error_data().message.into_owned())
+    } else {
+        dispatch(args, "plangraph_agent_spawn")
     }
-    dispatch(args, tool)
 }
 
 #[cfg(any(unix, windows))]
@@ -46,12 +105,9 @@ fn dispatch(args: serde_json::Map<String, Value>, tool: &str) -> Result<Value, S
             return request(args, tool).await;
         };
         let remaining = (deadline - pg_worker_core::run::finalize::now()).clamp(0.0, 86400.0);
-        tokio::time::timeout(
-            std::time::Duration::from_secs_f64(remaining),
-            request(args, tool),
-        )
-        .await
-        .map_err(|_| "review_deadline: split review family coverage still outstanding")?
+        tokio::time::timeout(Duration::from_secs_f64(remaining), request(args, tool))
+            .await
+            .map_err(|_| "review_deadline: split review family coverage still outstanding")?
     })
 }
 
@@ -71,7 +127,7 @@ async fn request(args: serde_json::Map<String, Value>, tool: &str) -> Result<Val
     };
     #[cfg(windows)]
     let stream = match tokio::time::timeout(
-        std::time::Duration::from_secs(10),
+        Duration::from_secs(10),
         crate::transport_windows::connect_optional(),
     )
     .await
@@ -157,6 +213,24 @@ fn dispatch(_args: serde_json::Map<String, Value>, _tool: &str) -> Result<Value,
 mod tests {
     use super::*;
 
+    /// A stalled projection reports absent effort without waiting for its input.
+    #[test]
+    fn bounded_effort_projection_reports_timeout() {
+        let (unblock, wait) = mpsc::channel();
+        let event = bounded_effort_record(
+            move || {
+                wait.recv().unwrap();
+                Ok(serde_json::Map::new())
+            },
+            Duration::from_millis(10),
+        );
+        unblock.send(()).unwrap();
+        assert_eq!(
+            event,
+            json!({"event":"review_effort_missing","reason":"projection_timeout"})
+        );
+    }
+
     /// Run Git in a temporary review checkout and return its trimmed output.
     fn git(root: &std::path::Path, args: &[&str]) -> String {
         let output = pg_worker_core::git_test_support::command(root)
@@ -190,8 +264,7 @@ mod tests {
 
         let args = json!({"dry_run":true,"prompt":"Check the boundary.",
             "card":{"diff_ref":{"repo":root,"base":base,"head":head}}});
-        let preview =
-            review_parts(args.as_object().unwrap().clone(), "plangraph_agent_spawn").unwrap();
+        let preview = review_parts(args.as_object().unwrap().clone()).unwrap();
         assert_eq!(preview["status"], "dry_run");
         assert_eq!(preview["manifest"]["head"], head);
         assert_eq!(preview["seats"], json!([]));

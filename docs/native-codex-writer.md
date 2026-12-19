@@ -299,9 +299,12 @@ The review seat follows the current spawner route. A card can pin a seat with
 The review record includes the selected leg and its harness. Before each
 automatic review attempt, the worker checks the host's route for repository-capable seats.
 An empty route records `review_status: deferred_to_batch_seat`, the
-`review_deferred_head`, and the per-leg `review_causes`. With matching route
-evidence and passing checks on the exact head, the worker records a
-`writer_checks_only` acceptance and uses the normal lane push gates. Once a
+`review_deferred_head`, and the per-leg `review_causes` from the route plan's
+`skipped` entries. Those entries carry `leg`, `reason` and `evidence`, including
+`evidence.reset_at` when a quota reset time is available. With matching route
+evidence, passing checks and a fresh verification of the exact head, the worker
+records the head and check acceptance time in `writer_checks_only` and uses the
+normal lane push gates. Once a
 seat is admitted, normal verdict retries apply. On push retry, a legacy marker
 without a deferred head can be cleared when the saved review and acceptance
 receipt both bind the seat's ACCEPT to the exact checked head.
@@ -674,11 +677,12 @@ the advertised push destination tip if it is an ancestor of the writer head,
 or the admitted base when no such destination tip is available.
 
 Fast checks select affected Python files, named Rust integration targets, and unit
-tests. Ordinary targeted pytest steps use pytest's exit status. Replayed pytest
+tests. Prior-CI replay uses the same Cargo test target parser for failure hints.
+Ordinary targeted pytest steps use pytest's exit status. Replayed pytest
 nodes run with `-rfEp` to report each passed, failed, and errored node. A retry
 requires a passing result for each selected node.
 A changed Rust support file under a package's `tests` directory selects unit
-tests when a source module includes it through `include!` or `#[path]`.
+tests only when a source module includes it through `include!` or `#[path]`.
 When shared configuration calls for broader coverage, the selector records the
 deferral and keeps the affected plan. Use `plangraph fast-checks --train` on a
 checked-out `batch/*`, `train/*` or `land/train-*` branch for full selection.

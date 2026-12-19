@@ -1,15 +1,16 @@
 //! Attach native observation preparation to a private Keeper scan.
-use super::{cstr, MethodDef, Object, Python, Raw, Result, CALLBACK_API};
+use super::{cstr, MethodCall, MethodDef, Object, Python, Raw, Result, CALLBACK_API};
 use std::{marker::PhantomData, ptr};
 
 static SNAPSHOT: MethodDef = method(c"native_refresh_snapshot", snapshot);
+static SCAN: MethodDef = method(c"native_merge_scan", scan_projects);
 static WARM: MethodDef = method(c"native_refresh_warm", warm);
 static LOOKUP: MethodDef = method(c"native_refresh_lookup", lookup);
 
 pub(super) const fn method(name: &'static std::ffi::CStr, call: super::CFunction) -> MethodDef {
     MethodDef {
         name: name.as_ptr(),
-        call,
+        call: MethodCall { positional: call },
         flags: 0x0001,
         doc: ptr::null(),
     }
@@ -78,7 +79,16 @@ unsafe extern "C" fn snapshot(original: Raw, _: Raw) -> Raw {
             "_warm_merge_candidates",
             &py.scoped_callable(&WARM, &payload)?,
         )?;
+        scan.set("warm_merge_scan", &py.scoped_callable(&SCAN, &scan)?)?;
         Ok(Some(read))
+    })
+}
+
+/// Run bounded phases on the detached store used by the published generation.
+unsafe extern "C" fn scan_projects(scan: Raw, args: Raw) -> Raw {
+    invoke(scan, args, |py, scan, args| {
+        super::super::scan::warm_scan(py, &scan, &args.tuple_at(0)?)?;
+        Ok(Some(py.module("builtins")?.attr("None")?))
     })
 }
 
