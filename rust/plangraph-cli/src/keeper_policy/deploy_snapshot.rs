@@ -55,7 +55,7 @@ impl Request {
 
     /// Return completed proofs within the batch's remaining budget.
     pub(super) fn read_until(self, deadline: Instant) -> Read<Value> {
-        let mut objects = Objects::open(&self.repo)?;
+        let mut objects = Objects::open(&self.repo, deadline)?;
         objects.commit_tree(&self.head)?;
         let mut scan = Scan {
             request: &self,
@@ -337,7 +337,7 @@ impl<'a> Scan<'a> {
 
 /// Attach part host declarations only to units touched by that part's own landed diff.
 fn part_hosts(
-    objects: &Objects,
+    objects: &mut Objects,
     parts: &BTreeMap<&str, (&str, Paths)>,
 ) -> Read<BTreeMap<String, BTreeSet<String>>> {
     static UNIT: LazyLock<regex::Regex> = LazyLock::new(|| {

@@ -124,10 +124,7 @@ pub(super) fn warm_scan(py: &Python, scan: &Object<'_>, candidates: &Object<'_>)
         );
         if budget > 0. {
             let result = with_budget(py, budget, || {
-                scan.method(
-                    "_warm_merge_candidates",
-                    &[&git, name, index, candidates, &previous],
-                )
+                observations::warm(py, scan, &git, name, index, candidates, &previous)
             });
             if let Err(error) = result {
                 eprintln!("keeper: merge evidence warm failed project={project}: {error}");
