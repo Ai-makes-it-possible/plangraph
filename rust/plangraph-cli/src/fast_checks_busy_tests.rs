@@ -66,3 +66,38 @@ fn loaded_host_timeout_publishes_a_red_receipt_and_requests_retry() {
     assert!(receipt.lines().any(|line| line == format!("tree {tree}")));
     assert_eq!(exit_code(&Err(error)), stamp::HOST_BUSY_EXIT);
 }
+
+/// Lane and candidate checks retain scoped red receipts on a retryable host timeout.
+#[cfg(unix)]
+#[test]
+fn loaded_host_timeout_keeps_scoped_gate_receipts() {
+    use std::{os::unix::process::ExitStatusExt, process::ExitStatus};
+    let (repo, head) = tests::repo();
+    let root = repo.path();
+    let candidate = stamp::landing_gate::candidate::Candidate::merge(root, &head, &head).unwrap();
+    let tree = candidate.tree.clone();
+    let results = root.join("results");
+    let rows = "check affected-tests rc=1 wall=1.250\n";
+    for (candidate, lane) in [(None, Some(head.as_str())), (Some(candidate), None)] {
+        std::fs::write(&results, rows).unwrap();
+        let error = owned::settle_at(
+            root,
+            &head,
+            &tree,
+            &results,
+            ExitStatus::from_raw(stamp::HOST_BUSY_EXIT << 8),
+            candidate,
+            lane,
+        )
+        .unwrap_err();
+        assert_eq!(exit_code(&Err(error)), stamp::HOST_BUSY_EXIT);
+        let stamp = fast_check_stamp(root, &head).unwrap();
+        let kind = if lane.is_some() {
+            "lane-gate"
+        } else {
+            "merge-candidate"
+        };
+        let text = std::fs::read_to_string(stamp.with_extension(kind)).unwrap();
+        assert!(text.contains(&format!("result red\n{rows}")), "{text}");
+    }
+}

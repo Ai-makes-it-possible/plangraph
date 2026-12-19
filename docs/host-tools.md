@@ -528,8 +528,8 @@ name the lock, holder PID and run. Final records include milliseconds waited.
 Dispatch applies each host's memory floor and load threshold, ranks eligible
 hosts by CPU load and pressure, and records the placement reason. Exit 75 or a
 completed `host_busy` result can retry on another eligible host. Exit 76
-reports an affected-test timeout on a loaded host and preserves the red
-receipt for ordinary owned checks. The `cargo.queue`
+reports a timeout on a loaded host and preserves the red receipt in the
+scope of the check. The `cargo.queue`
 oversight check reports a host when an active wait exceeds five minutes, a
 finished wait exceeds ten minutes, or the last hour's wait time exceeds build
 time. For long active waits it includes the waiting runs, lock holders and

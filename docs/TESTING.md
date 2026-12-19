@@ -212,8 +212,9 @@ The next run recreates a registered checkout with those flags under the same slo
 Snapshot verification and child execution both clear inherited repository, worktree and
 index overrides before entering a detached checkout.
 Fast-check Cargo output uses plain diagnostics for the check log and its parsers.
-A loaded-host timeout in affected tests publishes a red receipt for the checked
-tree. The exit status lets the caller retry that head on another host.
+A loaded-host timeout publishes a red receipt for the checked tree. Lane receipts
+retain the pinned base and candidate receipts retain the tested main commit.
+Exit 76 tells the caller to retry that head on another host.
 
 Install the repository-pinned cargo-nextest release (see `.github/actions/setup-nextest/action.yml`)
 for Rust preflight. Ordinary preflight runs the selected Rust cases using
