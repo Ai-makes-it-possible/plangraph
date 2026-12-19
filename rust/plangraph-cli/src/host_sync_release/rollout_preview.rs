@@ -35,6 +35,22 @@ impl Cycle<'_> {
         }
     }
 
+    /// Report the post-activation work without updating registered checkouts.
+    pub(super) fn preview_finish(&self) {
+        if !self.config.checkout_mirrors.is_empty() || !self.config.checkout_search_dirs.is_empty()
+        {
+            self.trace(
+                "PLAN checkout-mirrors",
+                "advance clean registered checkouts and report drift",
+            );
+        }
+        self.trace(
+            "PLAN freshness",
+            format!("verify HEAD and refreshed origin/main match {}", self.sha),
+        );
+        self.trace("PLAN clear-findings", &self.config.host);
+    }
+
     /// Verify the release source and show the activation steps with their concrete inputs.
     pub(super) fn preview_install(
         &self,
@@ -83,6 +99,10 @@ impl Cycle<'_> {
                 "save {base}, release stamp, installed binaries and configured units to {}",
                 pending.display()
             ),
+        );
+        self.trace(
+            "PLAN install-hooks",
+            "install candidate hooks before advancing the checkout",
         );
         self.trace(
             "PLAN advance",
@@ -147,11 +167,7 @@ impl Cycle<'_> {
             "PLAN finish",
             format!("remove {} and the snapshot copies", pending.display()),
         );
-        self.trace(
-            "PLAN freshness",
-            format!("verify HEAD and refreshed origin/main match {}", self.sha),
-        );
-        self.trace("PLAN clear-findings", &config.host);
+        self.preview_finish();
         self.trace(
             "PLAN rollback on failure",
             format!(

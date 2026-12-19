@@ -43,6 +43,10 @@ impl Cycle<'_> {
         self.trace("OK checkout", format!("{} is on main", repo.display()));
         let pending = state.join("rollout-restore.json");
         self.recover(&pending, &shared)?;
+        if !self.dry_run {
+            self.step = "host-profile";
+            crate::host_sync::host_profile::observe_rollout(repo, self.home, &config.host);
+        }
         self.step = "fetch";
         self.sha = if self.dry_run {
             preview::remote_tip(repo)?

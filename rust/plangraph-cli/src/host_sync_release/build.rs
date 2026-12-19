@@ -17,14 +17,7 @@ pub(super) fn with_artifacts<T>(
     args: &[String],
     use_artifacts: impl FnOnce(&Path) -> io::Result<T>,
 ) -> io::Result<T> {
-    let pin = pg_worker_core::cargo_build_target::resolve_child()?;
-    let expected = absolute_target(&pin.primary)?;
-    let explicit = absolute_target(&explicit_target(repo)?)?;
-    let target = pg_worker_core::cargo_cache::require_writer_target(
-        repo,
-        Some(explicit.as_os_str()),
-        &expected,
-    )?;
+    let (pin, target) = target(repo)?;
     #[cfg(target_os = "linux")]
     let _lease = pg_worker_core::cargo_cache::build_writer_lease(&pin, &target)?;
     let mut build = Command::new(cargo);
@@ -55,6 +48,21 @@ pub(super) fn verify_artifacts(artifacts: &Path, binaries: &[Binary]) -> io::Res
     Ok(())
 }
 
+/// Resolve and validate a local build target without creating or leasing it.
+pub(super) fn target(
+    repo: &Path,
+) -> io::Result<(pg_worker_core::cargo_build_target::Placement, PathBuf)> {
+    let pin = pg_worker_core::cargo_build_target::resolve_child()?;
+    let expected = absolute_target(&pin.primary)?;
+    let explicit = absolute_target(&explicit_target(repo)?)?;
+    let target = pg_worker_core::cargo_cache::require_writer_target(
+        repo,
+        Some(explicit.as_os_str()),
+        &expected,
+    )?;
+    Ok((pin, target))
+}
+
 /// Resolve an admitted target with any existing symlinks before validating its placement.
 fn absolute_target(path: &Path) -> io::Result<PathBuf> {
     let mut target = PathBuf::new();
@@ -72,9 +80,14 @@ fn absolute_target(path: &Path) -> io::Result<PathBuf> {
 }
 
 /// Publish one executable by same-directory replacement and return the installed digest.
-pub(super) fn publish(source: &Path, destination: &Path) -> io::Result<String> {
+pub(super) fn publish(
+    source: &Path,
+    destination: &Path,
+    expected: Option<&str>,
+) -> io::Result<String> {
     let mut input = fs::File::open(source)?;
     let mut digest = Sha256::new();
+    let mut installed_digest = String::new();
     atomic::publish_executable_with(destination, |staged| {
         let mut buffer = [0; 64 * 1024];
         loop {
@@ -86,6 +99,13 @@ pub(super) fn publish(source: &Path, destination: &Path) -> io::Result<String> {
             staged.write_all(bytes)?;
             digest.update(bytes);
         }
+        installed_digest = format!("{:x}", digest.finalize());
+        if expected.is_some_and(|expected| expected != installed_digest) {
+            return Err(io::Error::other(format!(
+                "build artifact changed: {}",
+                source.display()
+            )));
+        }
         Ok(())
     })?;
     if !is_executable(destination) {
@@ -94,5 +114,5 @@ pub(super) fn publish(source: &Path, destination: &Path) -> io::Result<String> {
             destination.display()
         )));
     }
-    Ok(format!("{:x}", digest.finalize()))
+    Ok(installed_digest)
 }

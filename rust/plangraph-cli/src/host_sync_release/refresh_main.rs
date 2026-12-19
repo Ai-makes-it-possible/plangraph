@@ -115,14 +115,14 @@ fn activate(
     expected: &str,
     snapshot: &mut Snapshot,
 ) -> io::Result<String> {
-    claude_hooks::install(repo, expected, home, |paths| {
+    claude_hooks::install(repo, expected, home, None, |paths| {
         snapshot.capture_paths(paths).map_err(io::Error::other)
     })?;
     git(repo, &["merge", "--ff-only", expected])?;
     if git(repo, &["rev-parse", "HEAD"])? != expected {
         return Err(io::Error::other("checkout main differs from origin/main"));
     }
-    install_with(repo, home, keeper, plan::plan, |names| {
+    install_with(repo, home, keeper, plan::plan, None, |names| {
         snapshot
             .capture_binaries(&binary_dir(home), &names)
             .map_err(io::Error::other)

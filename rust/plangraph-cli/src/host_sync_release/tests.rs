@@ -13,7 +13,7 @@ fn publishing_a_release_binary_sets_the_mode_and_returns_the_installed_digest() 
     fs::write(&source, b"new release").unwrap();
     fs::write(&destination, b"previous release").unwrap();
 
-    let digest = build::publish(&source, &destination).unwrap();
+    let digest = build::publish(&source, &destination, None).unwrap();
     assert_eq!(fs::read(&destination).unwrap(), b"new release");
     assert_eq!(
         fs::metadata(&destination).unwrap().permissions().mode() & 0o777,

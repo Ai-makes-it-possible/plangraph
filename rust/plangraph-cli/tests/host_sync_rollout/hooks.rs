@@ -87,6 +87,34 @@ fn candidate_hook_is_installed_before_rollout_advances_main() {
     );
 }
 
+/// A verified build host supplies the candidate hook before checkout advancement.
+#[test]
+fn build_host_hook_is_installed_before_rollout_without_local_cargo() {
+    let fixture = candidate();
+    fixture.checks(Some("success"));
+    let producer = fixture.run();
+    assert!(producer.status.success(), "{producer:?}");
+
+    let source_state = fixture.temp.path().join("build-state");
+    let source_bin = fixture.temp.path().join("build-bin");
+    fs::rename(fixture.home.join(".local/state/plangraph"), &source_state).unwrap();
+    fs::rename(fixture.home.join(".local/bin"), &source_bin).unwrap();
+    fs::remove_file(fixture.home.join(PATH)).unwrap();
+    Fixture::git_at(&fixture.repo, &["reset", "--keep", &fixture.base]);
+    let mut config: Value = serde_json::from_slice(&fs::read(&fixture.config).unwrap()).unwrap();
+    config["build_host"] = json!({"state_dir": source_state, "bin_dir": source_bin});
+    fs::write(&fixture.config, config.to_string()).unwrap();
+    write_executable(
+        fixture.tools.join("cargo"),
+        "#!/bin/sh\necho called > \"$HOME/cargo-called\"\nexit 19\n",
+    );
+
+    let output = fixture.run();
+    assert!(output.status.success(), "{output:?}");
+    assert!(fixture.home.join(PATH).is_file());
+    assert!(!fixture.home.join("cargo-called").exists());
+}
+
 #[test]
 fn rollout_failure_restores_previous_hook() {
     let fixture = candidate();

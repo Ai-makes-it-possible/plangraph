@@ -17,6 +17,7 @@ pub(super) struct Config {
     pub(super) units: Vec<String>,
     #[serde(default)]
     pub(super) with_keeper_backup: bool,
+    pub(super) build_host: Option<super::super::rollout_artifacts::BuildHost>,
     #[serde(default)]
     pub(super) checkout_mirrors: mirrors::Checkouts,
     #[serde(default)]
@@ -28,6 +29,13 @@ impl Config {
     pub(super) fn validate(&self) -> Result<(), String> {
         if !self.repo.is_absolute() || !self.shared_state.is_absolute() {
             return Err("repo and shared_state must be absolute paths".into());
+        }
+        if self
+            .build_host
+            .as_ref()
+            .is_some_and(|host| !host.state_dir.is_absolute() || !host.bin_dir.is_absolute())
+        {
+            return Err("build_host state_dir and bin_dir must be absolute paths".into());
         }
         let slug_words = self.github_repo.split('/').collect::<Vec<_>>();
         let safe = |word: &str| {

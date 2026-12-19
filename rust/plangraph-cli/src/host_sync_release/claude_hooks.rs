@@ -1,5 +1,7 @@
 //! Install the hooks of the pinned candidate while the previous checkout is still active.
-use super::{build, cargo_path, executable, git, is_executable, plan};
+use super::{
+    build, cargo_path, executable, git, is_executable, plan, BuildRelease, ReleaseReceipt,
+};
 use crate::deploy_manifest::{claude_hooks::SETTINGS_PATH, Manifest, MANIFEST_PATH};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -43,17 +45,21 @@ pub(super) fn verify(repo: &Path, head: &str, home: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Build and publish required hooks from the pinned revision, calling back before publication.
+/// Install pinned hooks from the verified build host or a local build before activating the checkout.
 pub(super) fn install(
     repo: &Path,
     head: &str,
     home: &Path,
+    source: Option<&BuildRelease<'_>>,
     before_publish: impl FnOnce(&[PathBuf]) -> io::Result<()>,
 ) -> io::Result<()> {
     let repo = repo.canonicalize()?;
     let hooks = required(&repo, head, home)?;
     if hooks.is_empty() {
         return Ok(());
+    }
+    if let Some(source) = source {
+        return publish(&hooks, source.bin, Some(&source.receipt), before_publish);
     }
     let binaries: Vec<_> = hooks
         .values()
@@ -81,19 +87,47 @@ pub(super) fn install(
         &plan::build_args(&binaries),
         |artifacts| {
             build::verify_artifacts(artifacts, &binaries)?;
-            let paths: Vec<_> = hooks.keys().cloned().collect();
-            for path in &paths {
-                crate::atomic::regular(path)?;
-            }
-            before_publish(&paths)?;
-            for (path, (_, name)) in &hooks {
-                fs::create_dir_all(path.parent().unwrap())?;
-                build::publish(&artifacts.join(executable(name)), path)?;
-                println!("RELEASE INSTALLED {}", path.display());
-            }
-            Ok(())
+            publish(&hooks, artifacts, None, before_publish)
         },
     );
     let cleanup = git(&repo, &["worktree", "remove", "--force", source_arg]);
     result.and(cleanup.map(|_| ()))
+}
+
+/// Snapshot every destination and check producer digests before replacing executable bytes.
+fn publish(
+    hooks: &BTreeMap<PathBuf, plan::Binary>,
+    artifacts: &Path,
+    receipt: Option<&ReleaseReceipt>,
+    before_publish: impl FnOnce(&[PathBuf]) -> io::Result<()>,
+) -> io::Result<()> {
+    let paths: Vec<_> = hooks.keys().cloned().collect();
+    for path in &paths {
+        crate::atomic::regular(path)?;
+    }
+    let artifacts = hooks
+        .iter()
+        .map(|(path, (_, name))| {
+            let name = executable(name);
+            let expected = receipt
+                .map(|receipt| {
+                    receipt
+                        .binaries
+                        .get(&name)
+                        .map(|record| record.sha256.as_str())
+                        .ok_or_else(|| {
+                            io::Error::other(format!("build host receipt has no hook {name}"))
+                        })
+                })
+                .transpose()?;
+            Ok((path, artifacts.join(name), expected))
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    before_publish(&paths)?;
+    for (path, source, expected) in artifacts {
+        fs::create_dir_all(path.parent().unwrap())?;
+        build::publish(&source, path, expected)?;
+        println!("RELEASE INSTALLED {}", path.display());
+    }
+    Ok(())
 }
