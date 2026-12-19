@@ -1,5 +1,8 @@
 //! Project one catalog snapshot into the planner's cost and intelligence inputs.
 
+#[path = "dispatch_catalog_input/keeper.rs"]
+mod keeper;
+
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -93,9 +96,23 @@ pub(crate) fn execute(
     input: impl Read,
     out: &mut dyn Write,
 ) -> Result<(), String> {
+    if args == ["route-card"] {
+        let request: keeper::CardRoute =
+            serde_json::from_reader(input).map_err(|error| error.to_string())?;
+        serde_json::to_writer(&mut *out, &request.rank()?).map_err(|error| error.to_string())?;
+        return writeln!(out).map_err(|error| error.to_string());
+    }
+    if args == ["final-order"] {
+        let request: keeper::FinalOrder =
+            serde_json::from_reader(input).map_err(|error| error.to_string())?;
+        return writeln!(out, "{}", json!(request.rank()?)).map_err(|error| error.to_string());
+    }
     let mode = match args {
         [mode] if matches!(mode.as_str(), "tiers" | "scores" | "writer-snapshot") => mode,
-        _ => return Err("routing-catalog requires tiers, scores or writer-snapshot".into()),
+        _ => return Err(
+            "routing-catalog requires tiers, scores, writer-snapshot, route-card or final-order"
+                .into(),
+        ),
     };
     let result = if mode == "tiers" {
         let rows: Vec<Row> = serde_json::from_reader(input).map_err(|error| error.to_string())?;

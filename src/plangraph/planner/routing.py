@@ -264,71 +264,11 @@ def route_card(card: Mapping, *, legs: Sequence[Leg] = DEFAULT_LEGS, subtasks: i
     if per_leg and class_estimate > class_limit(window_class):
         window_class = pick_window_class(class_estimate, floor=window_class, full_window=full_window)
         reasons.append(f'request limit: window class upgraded to {window_class}')
-    window_fits = _fits(effective, window_class)
     serving_windows = WINDOW_CLASSES[WINDOW_CLASSES.index(window_class):] if research else (largest,)
-    bound_notes = []
-    dropped: dict[str, int] = dict(unbound)
-    eligible: list[tuple[int, int, Leg]] = []
-    for pos, leg in enumerate(legs):
-        declared_bound = (per_leg and leg.max_request_tokens is not None
-                          and (research or window_class == largest)
-                          and any(w in leg.windows for w in serving_windows))
-        if not leg_active(leg, now=now):
-            why = "disabled"
-        elif effective_role == "implement" and implement_family_excluded(leg):
-            why = "excluded_family"
-        elif effective_role in ("implement", "review") and leg.id in LOW_RISK_ONLY_LEGS and not low_risk:
-            why = "low_risk_only"
-        elif leg.id in unavailable:
-            why = "unavailable"
-        elif leg.family in exclude_fams:
-            why = "excluded_family"
-        elif (need := unmet_need(leg, card)) is not None:
-            why = "needs_" + need
-        elif no_train and leg.trains_on_data:
-            why = "trains_on_data"
-        elif research and card.get("web_required") and not leg.has_web_tools:
-            why = "web_access_unavailable"
-        elif declared_bound and effective > leg.max_request_tokens:
-            why = "max_request_tokens"
-            bound_notes.append(f"{leg.id}: max_request_tokens {leg.max_request_tokens}")
-        elif per_leg and not declared_bound and leg.max_request_tokens is not None and (
-                research or effective * 100 > USABLE_FRACTION_PCT * leg.max_request_tokens):
-            why = "window_class"
-        elif (not per_leg or leg.max_request_tokens is None) and window_class not in leg.windows:
-            why = "window_class"
-        elif not declared_bound and not window_fits:
-            why = "over_window_share"
-            bound_notes.append(f"{leg.id}: {USABLE_FRACTION_PCT}% of {window_class} is {_window_share(window_class)} tokens")
-        elif leg.max_request_tokens is not None and effective > leg.max_request_tokens:
-            why = "max_request_tokens"
-        else:
-            eligible.append((TIERS.index(leg.tier), pos, leg))
-            continue
-        dropped[why] = dropped.get(why, 0) + 1
-    for why, count in dropped.items():
-        reasons.append(f"excluded {count} legs: {why}")
-    reasons.extend(bound_notes)
+    reasons, dropped, eligible, plan = (decision := json.loads(__import__("subprocess").run([os.environ.get("PLANGRAPH_LIFECYCLE_PUBLISHER") or __import__("plangraph.fleet_snapshot", fromlist=["_projection_binary"])._projection_binary(), "routing-catalog", "route-card"], input=json.dumps(dict(candidates=[(asdict(leg), leg_active(leg, now=now), implement_family_excluded(leg), unmet_need(leg, card), review_key(leg, 0, 0)[2]) for leg in legs], effective=effective, window_class=window_class, window_share=_window_share(window_class), window_limit=WINDOW_TOKENS[largest], share_percent=USABLE_FRACTION_PCT, serving_windows=serving_windows, per_leg=per_leg, largest_window=largest, research=research, no_train=no_train, low_risk=low_risk, web_required=bool(card.get("web_required")), role=effective_role, unavailable=list(unavailable), exclude_families=sorted(exclude_fams), low_risk_only=sorted(LOW_RISK_ONLY_LEGS), writer_order=WRITER_ORDER, tiers=TIERS, reasons=reasons, unbound=unbound)), encoding="utf-8", capture_output=True, check=True, timeout=10).stdout))["reasons"], dict(decision["dropped"]), decision["eligible"], tuple(map(legs.__getitem__, decision["eligible"]))
     if not eligible:
         raise RouteError(f"no eligible leg for {window_class} (effective {effective}): "
                          + "; ".join(reasons), exclusion_reasons=dropped)
-    if effective_role == "implement":
-        from .route_policy import implement_key
-        eligible.sort(key=lambda t: implement_key(t[2], t[0], t[1]))
-    elif effective_role == "review":
-        large = effective > WINDOW_TOKENS[largest]
-        eligible.sort(key=lambda t: (
-            t[2].family != "subq" if large else t[2].family == "subq",
-            review_key(t[2], t[0], t[1]),
-        ))
-    else:
-        large = effective > WINDOW_TOKENS[largest]
-        eligible.sort(key=lambda t: (
-            research and t[2].claude_family,
-            (t[2].family != "subq" if large else t[2].family == "subq") if research else False,
-            t[0], t[1],
-        ))
-    plan = tuple(leg for _, _, leg in eligible)
     level, seats = _review(tags, risk)
     return Route(window_class=window_class, harness=plan[0].harness, legs=plan,
                  attempt_budget=ATTEMPT_BUDGET, promotions=PROMOTIONS,
@@ -729,48 +669,7 @@ def plan_spawn(card, *, role, writer_families=(), exclude_families=(), leg_reade
                 ordered[i] = leg
             if positions:
                 source = "benchmark"
-    if role == "implement":
-        from .route_policy import implement_key
-        order = {leg.id: i for i, leg in enumerate(ordered)}
-        ordered.sort(key=lambda leg: implement_key(leg, TIERS.index(leg.tier), order[leg.id]))
-    if role == "review":
-        # Benchmarks rank families, not interchangeable seats within a family.
-        # Restore table order only in each family's measured slots, retaining
-        # cross-family ranking and keeping unmeasured legs behind measured ones.
-        input_order = {leg.id: i for i, leg in enumerate(legs)}
-        for family in {leg.family for leg in ordered}:
-            for tier in TIERS:
-                positions = [i for i, leg in enumerate(ordered)
-                             if leg.family == family and leg.tier == tier
-                             and (leg.model in rows or leg.id in rows)]
-                siblings = sorted((ordered[i] for i in positions),
-                                  key=lambda leg: input_order[leg.id])
-                for i, leg in zip(positions, siblings):
-                    ordered[i] = leg
-        # Only measured legs bypass role preferences, never the cost-tier key.
-        table_order = {leg.id: i for i, leg in enumerate(ordered)}
-        ordered.sort(key=lambda leg: (
-            leg.family != "subq" if large_context else leg.family == "subq",
-            review_key(leg, TIERS.index(leg.tier), table_order[leg.id],
-                       measured=rows.get(leg.model, rows.get(leg.id)) is not None),
-        ))
-    if native_review:
-        gpt_diff = "openai" in writer_set and bool(card.get("diff_ref"))
-        ordered.sort(key=lambda leg: (
-            0 if (large_context and leg.family == "subq") else 1,
-            len(REVIEW_ORDER) + 2 + REVIEW_ORDER.index(leg.id) if leg.id in (REVIEW_ARGON_LOW, REVIEW_ARGON)
-            else REVIEW_ORDER.index(leg.id) if leg.id in REVIEW_ORDER
-            else len(REVIEW_ORDER) + (leg.id in LOW_RISK_ONLY_LEGS),
-        ))
-        if sensitive_review and not gpt_diff:
-            preferred_claude = next((leg.id for leg in ordered if leg.id in CLAUDE_FALLBACKS), None)
-            ordered.sort(key=lambda leg: leg.id != preferred_claude)
-        source = "operator-order"
-    ordered.sort(key=lambda leg: (
-        (leg.family != "subq" if large_context else leg.family == "subq") if role == "research" else False,
-        role in ("orchestrate", "research") and leg.claude_family,  # D-4812/D-297: Claude last
-        CLAUDE_FALLBACKS.index(leg.id) if role in ("orchestrate", "research") and leg.id in CLAUDE_FALLBACKS else 0,
-    ))
+    ordered, source = list(map(ordered.__getitem__, (final := json.loads(__import__("subprocess").run([os.environ.get("PLANGRAPH_LIFECYCLE_PUBLISHER") or __import__("plangraph.fleet_snapshot", fromlist=["_projection_binary"])._projection_binary(), "routing-catalog", "final-order"], input=json.dumps(dict(legs=[(leg.id, leg.family, leg.tier, leg.claude_family, review_key(leg, 0, 0)[2], leg.model in rows or leg.id in rows, rows.get(leg.model, rows.get(leg.id)) is not None) for leg in ordered], role=role, large_context=large_context, source=source, native_review=native_review, sensitive_review=sensitive_review, has_diff=bool(card.get("diff_ref")), writers=sorted(writer_set), writer_order=WRITER_ORDER, tiers=TIERS, input_order=[leg.id for leg in legs], review_order=REVIEW_ORDER, last_review=(REVIEW_ARGON_LOW, REVIEW_ARGON), low_risk_only=sorted(LOW_RISK_ONLY_LEGS), claude_fallbacks=CLAUDE_FALLBACKS)), encoding="utf-8", capture_output=True, check=True, timeout=10).stdout))["order"])), final["source"]
     if role in ('implement', 'review'):
         from plangraph.planner.route_policy import codex_leg_effort
         ordered = [codex_leg_effort(leg, card) for leg in ordered]
