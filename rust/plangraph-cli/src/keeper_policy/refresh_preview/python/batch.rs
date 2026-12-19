@@ -4,7 +4,6 @@ use std::{marker::PhantomData, ptr};
 
 static SNAPSHOT: MethodDef = method(c"native_refresh_snapshot", snapshot);
 static SCAN: MethodDef = method(c"native_merge_scan", scan_projects);
-static WARM: MethodDef = method(c"native_refresh_warm", warm);
 static LOOKUP: MethodDef = method(c"native_refresh_lookup", lookup);
 
 pub(super) const fn method(name: &'static std::ffi::CStr, call: super::CFunction) -> MethodDef {
@@ -73,12 +72,6 @@ unsafe extern "C" fn snapshot(original: Raw, _: Raw) -> Raw {
         }
         let scan = read.tuple_at(1)?;
         isolate_adapters(py, &scan)?;
-        let warm = scan.attr("_warm_merge_candidates")?;
-        let payload = py.arguments(&[&scan, &warm])?;
-        scan.set(
-            "_warm_merge_candidates",
-            &py.scoped_callable(&WARM, &payload)?,
-        )?;
         scan.set("warm_merge_scan", &py.scoped_callable(&SCAN, &scan)?)?;
         Ok(Some(read))
     })
@@ -136,12 +129,6 @@ fn isolate_adapters<'py>(py: &'py Python, scan: &Object<'py>) -> Result<()> {
         }
     }
     scan.set("ctx", &ctx)
-}
-
-unsafe extern "C" fn warm(payload: Raw, args: Raw) -> Raw {
-    invoke(payload, args, |py, payload, args| {
-        super::super::observations::warm(py, &payload.tuple_at(0)?, &payload.tuple_at(1)?, &args)
-    })
 }
 
 unsafe extern "C" fn lookup(payload: Raw, args: Raw) -> Raw {

@@ -286,8 +286,9 @@ subprocess call and the total within the Rust policy. Rows with the same
 `fetch_pid` in one invocation can represent aliases of the same fetch.
 A failed fetch leaves that repository unavailable to the close pass. Items
 whose own or explicitly named repository failed retain the per-project refusal.
-The `deploy_snapshot_ms` counter measures deployment history and diff reads.
-It sums overlapping worker intervals and can exceed the refresh wall time.
+The `deploy_snapshot_ms` counter measures repository deployment history and
+diff work. The `merge_refresh_release_snapshot` record reports the duration
+of the fleet receipt read and coverage indexing, including unavailable hosts.
 
 Keeper parses GO rows with the installed Rust `plangraph` binary at
 `~/.local/bin/plangraph`. Service deployments can set `PG_KEEPER_POLICY_BIN`
@@ -324,29 +325,23 @@ journalctl --user --utc -o json --since "$FROM_UTC" --until "$UNTIL_UTC" \
 
 Keep timestamps, output receipts, sample counts, workload, concurrent
 rollouts and omissions. Deduplicate by Keeper invocation ID and generation.
-`deploy_snapshot_attempts` counts candidate visits. A visit can reuse a
-previous unchanged deployment proof or share the repository's batch with
-other candidates. The internal `plangraph keeper-policy batch-deploy-snapshot`
-command receives Keeper's pinned work-index facts on standard input and reads
-the matching committed trees directly. It reports per-item proof tokens and
-path statuses, along with the number of repository opens and comparisons.
-Keeper uses the established reader for explicit merge revisions and deliveries
-whose topology or cancellation requires separate verification.
-`open_lanes_attempts` also counts candidate visits. Candidates share the
-`batch-lane-ancestry` command's Git history walk at the refresh's pinned tip.
-Hosted lane checks and exceptional Git graphs still use Keeper's existing
-verification.
-Keeper calls `batch-refresh-observations` once per repository to publish
-ordinary deployment proofs and lane ancestry memo entries. Rust selects
-eligible proofs and leaves named revisions and uncertain results on the
-existing authority path.
-The deploy batch indexes default ancestry once and reuses that index for
-part ranges. `batch-merged-prs` batches cold commit associations by
-repository. It validates the merge commit, repository, and target branch and
-leaves incomplete or ambiguous results to the established lookup. Keeper
-shares the exact landing and CI observations within a refresh and reuses
-verified landing records in subsequent daemon generations. Forge batch time
+On the native daemon, `deploy_snapshot_attempts`, `landing_warm_attempts`
+and `open_lanes_attempts` count repository batches with deliveries. The deploy
+batch reuses unchanged proofs and shares pinned ancestry, commit messages
+and tree comparisons across candidate proofs. Explicit merge revisions and
+uncertain topology still use the existing verifier under a shared short
+deadline. Deferred proofs stay unavailable until a successful refresh.
+
+The lane batch reads one ref listing and warms hosted lane checks by branch
+and tip. Frozen close still checks the relevant lanes. `batch-merged-prs`
+batches cold commit associations by repository and target branch. The
+generation shares the exact landing and CI results, including misses.
+Subsequent generations can reuse verified landing records. Forge batch time
 is included in `landing_warm` and `merged_pr_for`. [GitHub commit associations](https://docs.github.com/en/graphql/reference/commits)
+
+Each generation reads fleet receipts after warming the repositories. Every
+candidate uses the resulting coverage from the published index. Keeper
+logs missing or invalid receipts and holds the items that require them.
 Match unit waits to generation intervals using the terminal timestamp minus
 `elapsed_ms` for the start. Treat ambiguous or missing matches as
 unclassified. Compare terminal passes, pending streaks and service failures by
@@ -442,6 +437,8 @@ serve-merge-refresh`. Set `PG_KEEPER_PYTHON` in the service environment when
 Keeper uses a virtualenv. Existing unit overrides that invoke Python directly
 need the new launcher. Keep the daemon's existing PostgreSQL, forge and
 `PG_LANDING_HOSTS` settings.
+The Rust launcher logs `keeper: native merge refresh installed` at startup.
+Verify that record for the restarted invocation before comparing scan counts.
 
 `pg-merge-close.service` calls `plangraph merge-close --keeper-scope` with the
 Keeper system credential. It warms the cursor range outside the writer lock

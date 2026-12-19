@@ -49,14 +49,25 @@ fn read_coverage(
         return Ok(BTreeMap::new());
     }
     let allowance = super::observations::timeout(py, RELEASE_SECONDS)?;
-    let deadline = Instant::now() + Duration::from_secs_f64(allowance);
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs_f64(allowance);
     let reports = py
         .native(|| fleet::read(Path::new(&registry), Duration::from_secs_f64(allowance)))
         .map_err(|_| "cannot read landing host registry")?;
     let history: History = index
         .method("get", &[&py.text("merged_history")?, &py.dict()?])?
         .decode_json()?;
-    Ok(coverage(&history, reports, deadline))
+    let coverage = coverage(&history, reports, deadline);
+    eprintln!(
+        "{}",
+        json!({
+            "event": "merge_refresh_release_snapshot",
+            "elapsed_ms": started.elapsed().as_millis(),
+            "hosts": coverage.len(),
+            "unavailable": coverage.values().filter(|receipt| receipt.is_none()).count(),
+        })
+    );
+    Ok(coverage)
 }
 
 /// Share ancestry for equal revisions while retaining every host with an unavailable receipt.

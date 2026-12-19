@@ -1,6 +1,7 @@
 //! Run the existing Keeper refresh and close preview in a private, read-only view.
 mod daemon;
 mod installation;
+mod lanes;
 mod observations;
 mod options;
 mod python;
