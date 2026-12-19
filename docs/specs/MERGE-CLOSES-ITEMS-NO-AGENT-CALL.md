@@ -1,0 +1,48 @@
+# MERGE-CLOSES-ITEMS-NO-AGENT-CALL
+
+- plan_source — Keeper item digest supplied for this batch, router decisions D-4504, D-6485, D-6486, D-6899, D-7133 and D-7266 through D-7275 as scoped below.
+- base commit — `e75569ca3`.
+- card SHA-256 — `6c7ccced9274e9d4219c8d2046ed162c33781cbfe0e1a72aaabcce636e436004`.
+- tree SHA-256 — `d108b0b2152ced5ec918c3bdbe292ff49f4dcb8151e6b54e30a2db90b23ba2df`.
+- evidence_after_deploy — Capture one ordinary protected queue landing and the system Keeper timer's corresponding close report, item state, merge evidence and cleared claim. Bind the PR, landing SHA and available check identities to that run. Retain at least one real partial delivery or explicitly report its absence from the sample.
+
+## Objective
+
+Settle eligible keeper items after a protected pull request reaches the configured default branch, with a single automatic close path for every active state and no per-item operator action.
+
+## Decision sources
+
+- D-6485 and D-6486 established automatic close and the recorded review-witness policy. D-6899 (rule 3.81), D-6790 (rule 9.23), D-6907 (rule 3.84) and D-7275 preserve required deployment and live evidence and the reviewed landing contract. Existing alternate or historically authorized paths keep their own proof requirements. D-4504 sensitive scope remains manual. See `src/plangraph/keeper/store_waiver.py::_auto_close_one`.
+- For new work D-7266/D-7267 replace the train premise of D-7133 (rule 3.124) with independently reviewed PRs landing through the protected merge queue. The existing `AGENTS.md` branch rules and `skills/attended-implementer/references/landing.md` require full CI on the exact merge-group candidate. Standing authority is `merge_close_decision` from Keeper config. Historical head-bound GO rows remain evidence when present. An ordinary protected-queue PR needs no legacy GO row and must not report its absence as a defect. A linked but unreadable historical record remains unverified.
+- Use first-parent reachability on the pinned default branch plus the forge's merged PR association by exact landing SHA, repository and base ref. Use existing trailer parsing for whole and partial delivery, including the landing commit itself. Preserve exact squash associations, cross-repository hints and open-lane/revert checks. A commit subject or GO text alone grants no merge authority. See `src/plangraph/keeper/store_waiver.py::_merged_auto_proofs`, `src/plangraph/keeper/store_close.py::_note_merged_parts` and `rust/plangraph-cli/src/keeper_policy/merged_pr_batch.rs::parse`.
+- Extend the existing landing record with an optional `queue` object containing the candidate SHA, workflow run ID and attempt, associated PR/head, base ref, required check names and conclusions. Use forge workflow runs with event `merge_group` and check results for that exact candidate. Accept the binding only when the candidate is the landing SHA or the forge supplies an explicit association of candidate to exact landed PR/head and base. A missing or ambiguous association is `queue_checks_unverified`. Keep a PR-head affected run or a later push run out of that field. Look up the configured required-check set using the same trusted forge policy as queue admission. Record the actual required and observed names. If that set is unreadable, record unknown coverage. Keep historical PR-head checks annotated as historical evidence. See `src/plangraph/keeper/evidence_pr.py::landing_record` for the existing PR-head-only record and `docs/landing-train.md:349` for the queue trigger.
+- Distinguish protected queues from explicitly configured legacy landings using the warmed repository policy and trusted forge evidence. A verified modern queue run is sufficient to classify a queue landing. On a protected queue repository, a newer landing without a retrievable run is queue evidence unknown. Stored immutable legacy landing receipts or a matching historical GO classify legacy proof. An unclassified record reports `landing_policy_unknown` and existing historical attribution, without asserting either queue checks or a missing historical GO. A missing standing authority, check witness or applicable seat witness remains a recorded gap as today, with the current configured review enforcement deciding seat refusal. Provenance, sensitive scope and deployment remain actual eligibility checks. See `src/plangraph/keeper/store_context.py::_landing_evidence` and `docs/KEEPER.md:578`.
+
+## State and ownership
+
+- The Keeper daemon owns all writes. Extend the existing frozen landing observation and transaction. Recheck current item state, epoch, merged PR proof, deployment gate and seat rules under the writer's transaction. Record commit evidence and transition `open`, `claimed` or `in_review` to `done`, clearing claimant, delegate and lease in the same commit. A partial-only key stays active and gets one note for the identified landing. A refused key retains its state and current lease. See `src/plangraph/keeper/store_waiver.py::_land_merged` and `src/plangraph/keeper/store_close.py::_close_merged_auto_run`.
+- Read and cache queue observations by repository and immutable landing identity once per refresh. Retain missing evidence as a named flag and retry a transient read under the existing observation cache lifetime for unresolved keys. An unavailable repository or expired proof does not advance its cursor. A crash after an individual close and before checkpoint replays from the predecessor cursor. Already-closed items have no second write. No new state database. See `rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs::run_pass` and `rust/plangraph-cli/src/keeper_policy/refresh_preview/scope.rs::settle_full`.
+- Keep the landing assembler in Rust beside the existing batch forge reader. Bind that assembler at the daemon's landing-evidence call site the same way the native release hooks are installed. Consume existing facts from the committed/frozen view. The legacy Python function remains historical plumbing for a non-native Keeper; if the implementation removes any replaced Python body, leave only one Rust invocation for that call path. Do not add Python policy or Python tests. Take the close result and landing flags from the same assembler in preview and apply.
+
+## Call paths
+
+- Drive protected-queue settlement through the already enabled `pg-merge-close.timer` and its authenticated `merge-close --keeper-scope` path. Merge queue admission needs no new callback. Keep `land-train finish` as the existing historical consumer, including its explicit deploy option and historical audit. Its close step and direct close previews must read the same assembled evidence when the native daemon serves them. See `deploy/systemd/pg-merge-close.service:14`, `rust/plangraph-cli/src/merge_close/daemon.rs::render` and `rust/plangraph-cli/src/land/finish_close.rs::record_and_close`.
+- Run the same release/deploy and review gates as the existing authenticated close. The controller never mints a deploy row from merge or CI and never invokes an agent to settle an item. `ITEMS-CLOSE-BY-THEMSELVES-AFTER-HOST-SYNC` owns any further release-policy changes. `KEEPER-TIMERS-WAIT-FOR-RESTART-REFRESH` owns restart/pending classification. These specs share the daemon integration surface and can land sequentially in that order or be staffed as one implementation batch.
+
+## Reuse
+
+Use the existing bounded repository batch and errors in `merged_pr_batch`, frozen observation hooks in `refresh_observations`, current Store write primitives, the landed delivery index, and existing review-witness attribution. D-7274 authorized the deploy snapshot port and scoped its grant to that read. That authorization supplies history for this spec. It confers no broader gate edit.
+
+## Tests
+
+- `scoped_queue_close_records_candidate_checks_and_releases_active_items` drives the authenticated scoped preview and apply with temporary Git history and a Rust fixture forge. Exercise open, claimed and in-review keys, a squash, a landing-commit trailer and an exact queue check set. Assert exact PR/head/landing/candidate and check identities, preview zero writes, apply one terminal event and cleared holders, and replay zero extras. The base records PR-head checks and flags the missing legacy GO.
+- `scoped_close_preserves_partial_sensitive_and_unproven_deliveries` drives the same entry point with a partial-only key, sensitive card, unlanded head, open lane, unseen candidate check set, similarly named run, legacy GO, and one unavailable repository. Assert named dispositions, no foreign coverage, no cursor advancement for the failed repository and one partial note after retry. A proved queue landing with unknown candidate checks reports that gap and can settle if the existing deploy and review gates pass. At base the queue gap is represented as generic PR-head evidence.
+- `scheduled_close_renders_queue_evidence_gaps` drives the CLI against a structured report fixture and checks that landed, partial, policy-unknown and unverified-candidate evidence can be distinguished from deployment debt in the journal.
+
+## Non-goals
+
+Keep the protected branch settings, queue admission, deploy automation, per-item approval policy for sensitive work and historical GO import in their existing owners.
+
+## Acceptance
+
+Run the card's `check_cmd`. It checks the three tests above with a nonempty exact selection. After deployment a normal queue landing that clears the existing gates reaches `done` through the scheduled close without an agent or a new GO row. The secured Keeper readback and journal agree on the exact landed work and any unverified evidence.

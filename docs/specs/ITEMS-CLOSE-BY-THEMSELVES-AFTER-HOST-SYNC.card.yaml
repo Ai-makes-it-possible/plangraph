@@ -1,0 +1,71 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "ITEMS-CLOSE-BY-THEMSELVES-AFTER-HOST-SYNC": {
+      "outcome": "Close merged items automatically after verified host activation and any required live witness.",
+      "read_set": [
+        "rust/plangraph-cli/src/host_sync_release.rs",
+        "rust/plangraph-cli/src/host_sync_release/publication.rs",
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "src/plangraph/keeper/evidence.py",
+        "src/plangraph/keeper/evidence_types.py",
+        "src/plangraph/keeper/store_waiver.py",
+        "src/plangraph/keeper/store_close.py",
+        "src/plangraph/keeper/store_verbs.py",
+        "src/plangraph/keeper/events.py",
+        "deploy/systemd/pg-live-probe.service"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/release_live.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/release_watch.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/release.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope.rs",
+        "rust/plangraph-cli/src/keeper_policy/merge_scope/cursor.rs",
+        "rust/plangraph-cli/src/merge_close/daemon.rs",
+        "rust/plangraph-cli/src/host_sync_release/fleet.rs",
+        "rust/plangraph-cli/src/host_sync_release/readback.rs",
+        "rust/worker-core/src/live_probe.rs",
+        "rust/worker-core/src/bin/pg-live-probe.rs",
+        "rust/worker-core/tests/live_probe.rs",
+        "rust/plangraph-cli/tests/keeper_host_sync_close.rs",
+        "rust/plangraph-cli/tests/keeper_host_sync_close/fixtures.rs",
+        "deploy/systemd/pg-live-probe.timer",
+        "deploy/systemd/pg-live-probe.service",
+        "deploy/manifest.toml",
+        "docs/KEEPER.md",
+        "docs/keeper-operations.md",
+        "docs/live-probes.md",
+        "capabilities.toml",
+        "changelog.d/keeper-host-sync-live-close.md",
+        "docs-map.d/keeper-host-sync-live-close.map"
+      ],
+      "exports": [
+        "close_merged_auto",
+        "host-sync release receipt",
+        "pg-live-probe run and gate",
+        "merged-not-live"
+      ],
+      "forbid_paths": [
+        "src/plangraph/keeper/store_reopen.py",
+        "rust/worker-core/src/host_command.rs",
+        ".github/workflows/tests.yml",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "sh -ec 'result=$(cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_host_sync_close -- --list); printf \"%s\\n\" \"$result\"; for name in host_sync_backlog_uses_the_registered_scope_and_retries_once_per_landing host_sync_activation_holds_explicit_live_until_all_required_witnesses_pass host_sync_confirmed_probe_regression_reopens_once_and_requires_fresh_pass; do printf \"%s\\n\" \"$result\" | rg -Fx \"$name: test\"; done; cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_host_sync_close; result=$(cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test live_probe bound_probe_runner_records_only_the_observed_revision_and_named_host -- --list); printf \"%s\\n\" \"$result\"; for name in bound_probe_runner_records_only_the_observed_revision_and_named_host; do printf \"%s\\n\" \"$result\" | rg -Fx \"$name: test\"; done; cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test live_probe bound_probe_runner_records_only_the_observed_revision_and_named_host'",
+      "heldout_check": null,
+      "window_class": "256k",
+      "risk_tags": [
+        "migration",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 90000
+    }
+  }
+}

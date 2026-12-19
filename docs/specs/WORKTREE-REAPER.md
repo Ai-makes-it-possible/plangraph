@@ -11,6 +11,8 @@
 Extend the existing approved worktree reaper to quarantine and retire clean abandoned checkouts with unmerged heads while preserving an exact recoverable archive for each head. The approved adapter currently delegates to the ordinary merged-only rule and labels all candidate rows as merged. See `rust/worker-core/src/reaper.rs:341`, `rust/pg-reap/src/lib.rs:196` and `rust/worker-core/src/reap_journal.rs:59`.
 
 ## Decision sources
+Premise reconfirmed against D-6806 at e75569ca3
+
 
 - The digest binds the done prerequisite `plangraph:Q-CTX-UNMERGED` to D-5112 and the merged plan at `314b26a204fd7538e2e473b1a989eedc01f3f6d6`. D-6603 removed the old probe dependency. D-5521 covers the report-only slice at `4857a8dc462151a4fe3a0f11fb772081987a720f`. D-6618 covers the merged approved adapter at `655631211ddc59b8a637870166fec5289a9761a6`. The recorded scope stays in force. Each live apply needs a fresh D-id. See `docs/plan/context/PLAN.md:433` and the source ledger lines in the header.
 - Use the same live protection list, clean status including ignored files, strict idle threshold of more than seven days for a source checkout, complete keeper and PR inventories, and exact path, branch and head. Once those checks pass, the existing age-based `State::Abandoned` supports a report candidate with an unmerged head. The archive protects the commit even when the head was never pushed. The current keeper digest supplies the seven-day source threshold and the dirty-path hold. The older context plan supplies the archive and separate quarantine retention. See `rust/pg-reap/src/lib.rs:144`, `:164`, `rust/worker-core/src/sweep_facts.rs:208`, `rust/worker-core/src/reaper.rs:155` and `:362`.

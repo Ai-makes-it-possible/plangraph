@@ -11,6 +11,8 @@
 Classify each observed red CI job and route its exact failure evidence through the existing fix path with one bounded mechanical repair when eligible.
 
 ## Decision sources
+Premise reconfirmed against D-6748 at e75569ca3
+
 
 - Use GitHub repository/head/run/attempt/job identities from the API and bounded scrubbed job output. Explicit job family and recognized step diagnostics authorize fmt or machine-applicable Clippy only. Use classes fmt, clippy, file-size, missing-trailer, missing-module, flake, code, infrastructure, configuration and unknown, with mixed at run level. Missing/truncated/conflicting diagnostics and unmapped Cargo workspaces route to a writer without automatic mutation (`github.rs::Github`, `logs.rs::failures`, `scan.rs::scan_with_owner` under `rust/plangraph-cli/src/ci_watch`).
 - Start from the earlier implementation from batch 158 round 15 at head `40e4cf0aa03b9e6bb05300a4c1ce1224534c041f`, identified by that commit's Plan-Item trailer. Reuse its classifier, repair and reporting contracts within the tree. Integrate them at the base's split scan boundary. The candidate head is source material outside the bound base and has no design-acceptance claim here.
