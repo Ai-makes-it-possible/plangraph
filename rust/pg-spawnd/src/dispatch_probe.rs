@@ -9,6 +9,15 @@ use crate::{
 use serde_json::Value;
 use std::{path::Path, time::Duration};
 
+#[path = "dispatch_probe/scope.rs"]
+mod scope;
+pub(crate) use scope::select_scope;
+
+/// Only the bundled probe runner consumes the Rust scope before scheduling.
+pub(crate) fn bundled_scope() -> bool {
+    std::env::var_os("PG_SPAWND_ADAPTER").is_none()
+}
+
 /// The legacy reviewer scheduler cannot accept an admitted scope.
 pub(crate) fn review_sweep_refused() -> ToolError {
     let code = pg_worker_core::routing_policy::GATEWAY_TRANSPORT_DISABLED;
@@ -76,6 +85,7 @@ pub(crate) fn probe(state: &Path, args: &Args) -> Result<String, ToolError> {
     let mut bulk = Vec::new();
     boolean(args, "all_writers", "--all-writers", &mut bulk)?;
     boolean(args, "all_reviewers", "--all-reviewers", &mut bulk)?;
+    let bundled = bundled_scope();
     if bulk.iter().any(|flag| flag == "--all-reviewers") {
         return Err(review_sweep_refused());
     }
@@ -94,7 +104,9 @@ pub(crate) fn probe(state: &Path, args: &Args) -> Result<String, ToolError> {
         .map(|pair| pair[1].as_str())
         .collect();
     crate::dispatch_transport::compatibility_pins(state, &pins)?;
-    if !bulk.is_empty() {
+    if bundled {
+        argv.extend(bulk);
+    } else if !bulk.is_empty() {
         for leg in writer_pins(state, &pins)? {
             argv.extend(["--leg".into(), leg]);
         }

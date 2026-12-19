@@ -619,24 +619,7 @@ async def probe_many(runner, legs=(), all_writers=False, timeout=None, *, all_re
     if unknown:
         raise ParameterRefused('unknown legs: ' + ', '.join(sorted(unknown)))
     timeout = seconds('PLANGRAPH_LEG_PROBE_TIMEOUT_S', 180, timeout, positive=True, parameter='--timeout')
-    # --all-writers means the routed writers; --all-reviewers means the routed reviewers.
-    selected = []
-    seen = set()
-    review_ids = set()
-    def add(leg, review=False):
-        if leg.id not in seen:
-            seen.add(leg.id)
-            selected.append(leg)
-            if review:
-                review_ids.add(leg.id)
-    for leg in SPAWNABLE_LEGS:
-        if leg_active(leg) and (leg.id in ids or (all_writers and leg in DEFAULT_LEGS and
-                                                  any(r in leg.roles for r in ('implement', 'fix')))):
-            # A named Hydrogen probe checks the D-6550 review seat. Writer sweeps still probe commits.
-            add(leg, review=leg.id == REVIEW_HYDROGEN and leg.id in ids and not all_writers and role is None)
-    if all_reviewers:
-        for leg in routed_review_legs():
-            add(leg, review=True)
+    selected, review_ids = list(map((SPAWNABLE_LEGS + (reviewers := tuple(routed_review_legs()) if all_reviewers else ())).__getitem__, (scope := json.loads(subprocess.run([os.environ.get("PLANGRAPH_LIFECYCLE_PUBLISHER") or __import__("plangraph.fleet_snapshot", fromlist=["_projection_binary"])._projection_binary(), "probe-scope"], input=json.dumps(dict(registered=[(leg, leg in DEFAULT_LEGS) for leg in SPAWNABLE_LEGS], reviewers=reviewers, ids=sorted(ids), all_writers=all_writers, role=role, dual_role=REVIEW_HYDROGEN, now=time.time()), default=vars), encoding="utf-8", stdout=subprocess.PIPE, check=True, timeout=10).stdout))["selected"])), set(scope["review_ids"])
     executables = {harness: resolve_harness_client(harness) for harness in {leg.harness for leg in selected}}
     if selected and not any(executable for executable, _ in executables.values()):
         return dict(ok=False, probes=[dict(id=leg.id, **_missing_harness(leg.harness, executables[leg.harness][1]))

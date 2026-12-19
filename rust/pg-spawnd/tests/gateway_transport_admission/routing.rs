@@ -337,3 +337,6 @@ fn installed_route_refuses_a_conflicting_first_binding() {
     assert_eq!(plan["skipped"].as_array().unwrap().len(), 1);
     assert_eq!(plan["skipped"][0]["code"], "gateway_transport_disabled");
 }
+
+#[path = "probe_scope.rs"]
+mod probe_scope;

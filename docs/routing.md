@@ -65,10 +65,14 @@ advance to an eligible leg in the same planned family slot when fallthrough
 is allowed. Restored queue bindings that leave the current route appear in
 the skipped rows without rejoining the candidate order.
 
-Installed and native writer sweeps pass the adapter only the named writer
-legs with eligible bindings. Installed reviewer sweeps are refused while the
-compatibility scheduler cannot accept an admitted review scope.
-The refusal is independent of any individual catalog alias.
+## Probe scope
+
+The bundled scheduler applies `pg-spawnd probe-scope` to current leg bindings
+before it checks quota or launches a probe. A writer sweep exercises Hydrogen's
+writer prompt. A named Hydrogen probe uses the review prompt by default.
+Custom adapters receive only admitted named writer legs. Installed reviewer
+sweeps return `gateway_transport_disabled` until the admitted reviewer scope
+can be carried through the launch boundary.
 
 A supervised review retry reads the current review route before rendering the
 saved leg. A missing or rebound leg is skipped, and a permitted successor keeps

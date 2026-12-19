@@ -134,8 +134,10 @@ pub(crate) fn probe_options(args: &[OsString]) -> Result<Vec<OsString>, String> 
                 if supplied.is_some() {
                     return Err("--all-writers does not take a value".into());
                 }
-                writers = true;
-                continue;
+                if !crate::dispatch_probe::bundled_scope() {
+                    writers = true;
+                    continue;
+                }
             }
         }
         forwarded.push(arg.clone());
