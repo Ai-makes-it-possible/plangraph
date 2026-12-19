@@ -278,7 +278,9 @@ The candidate receipt records the pull request head, main SHA, merged tree ID, a
 of `cargo fmt --all --check`, workspace Clippy with `-D warnings`, and workspace tests
 with `--no-fail-fast`. Verify it immediately before offering the pull request to the queue.
 The verifier reads main from origin at admission and refuses stale evidence or a failed
-command. The legacy `land` path calls the same verifier before offering a Plangraph train.
+command. The legacy `land` path passes `--base BASE` with the train's frozen base.
+For this form, the verifier applies when the base commit contains the Rust or legacy
+Python CI selector.
 If main advances, refresh the candidate and lane receipts against the new main SHA so
 the file-size ratchet uses the current baseline.
 

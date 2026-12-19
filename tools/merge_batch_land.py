@@ -693,8 +693,7 @@ def land_with_lease(args, lease, st, mode):
             require_main_green(repo, st["head"], args.go_row)
             if lease:
                 landing_journal(repo, "check_dependencies", pr=number, head=st["head"], **lease)
-            if git("ls-tree", "--name-only", st["base_head"], "--", "tools/ci_select.py", "rust/plangraph-cli/src/ci_select/mod.rs", cwd=st["worktree"]).stdout.strip(): run([plangraph_command(), "fast-checks", "--require-merge-candidate", st["head"]], cwd=st["worktree"], timeout=180)
-            gh("pr", "merge", str(number), "--repo", repo, "--merge", "--match-head-commit", st["head"], "--subject", subject, "--body", merge_trailers(st))
+            run([os.environ.get("PLANGRAPH_CI_BIN") or plangraph_command(), "fast-checks", "--require-merge-candidate", st["head"], "--base", st["base_head"]], cwd=st["worktree"], timeout=180); gh("pr", "merge", str(number), "--repo", repo, "--merge", "--match-head-commit", st["head"], "--subject", subject, "--body", merge_trailers(st))
         if lease:
             record_stage(repo, batch_key, "merge", st["head"], started)
     elif pr["state"] not in ("MERGED", "OPEN"):

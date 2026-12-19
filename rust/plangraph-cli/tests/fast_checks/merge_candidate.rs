@@ -5,6 +5,38 @@ use std::{
     process::{Command, Output},
 };
 
+/// Legacy train admission selects the gate from the frozen base tree.
+#[test]
+fn train_admission_checks_the_selector_at_the_frozen_base() {
+    let repo = Repo::new();
+    let foreign = repo.commit("base without a selector");
+    repo.write(SELECTOR, "");
+    let python = repo.commit("base with the Python selector");
+    let rust_selector = "rust/plangraph-cli/src/ci_select/mod.rs";
+    fs::create_dir_all(repo.root.join(rust_selector).parent().unwrap()).unwrap();
+    fs::remove_file(repo.root.join(SELECTOR)).unwrap();
+    repo.write(rust_selector, "");
+    let rust = repo.commit("base with the Rust selector");
+    let admit = |base| repo.cli(&["--require-merge-candidate", &rust, "--base", base]);
+
+    // A selector introduced by the proposed head does not opt the frozen base in.
+    assert_exit(&admit(&foreign), 0);
+    for base in [&python, &rust] {
+        let refusal = admit(base);
+        assert_exit(&refusal, 1);
+        assert!(
+            String::from_utf8_lossy(&refusal.stderr).contains("cannot read current origin/main"),
+            "{refusal:?}"
+        );
+    }
+    let invalid = admit(&"0".repeat(40));
+    assert_exit(&invalid, 1);
+    assert!(
+        String::from_utf8_lossy(&invalid.stderr).contains("ls-tree"),
+        "{invalid:?}"
+    );
+}
+
 /// A source-side edit during a check cannot change the committed candidate or its stamp.
 #[test]
 fn queue_gate_tests_the_candidate_and_refuses_a_stale_main() {

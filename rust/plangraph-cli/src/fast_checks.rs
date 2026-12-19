@@ -185,10 +185,7 @@ fn execute(args: &[String]) -> Result<()> {
         return fleet::run(&args[1..]);
     }
     if args.first().map(String::as_str) == Some("--require-merge-candidate") {
-        let [_, head] = args else {
-            return Err("--require-merge-candidate requires one full head object ID".into());
-        };
-        return lane_gate::require_candidate(Path::new("."), head);
+        return lane_gate::require_candidate(Path::new("."), &args[1..]);
     }
     if args.first().map(String::as_str) == Some("--receipt-ref") {
         // The pre-push hook asks which receipt ref belongs to a lane ref: one mapping, in one place.

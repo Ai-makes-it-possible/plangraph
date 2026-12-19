@@ -1,10 +1,11 @@
 //! Run the whole-workspace push gate without selecting or executing test commands.
 
-use super::{owned, step, Result, Step};
+use super::{gate, owned, step, Result, Step};
 use pg_worker_core::fast_check_stamp::{
     landing_gate::{self, candidate},
     BudgetOverrun, Check,
 };
+use pg_worker_core::lane_delete::{remote_sha, valid_sha};
 use std::{path::Path, process::ExitStatus};
 
 /// The exact formatting, lint and document headroom commands required of the landing head.
@@ -34,9 +35,23 @@ pub(super) fn run_history(root: &Path, args: &[String], base: &str, head: &str) 
     Ok(())
 }
 
-/// Read main from origin at admission, so an outdated tracking ref cannot admit a pull request.
-pub(super) fn require_candidate(root: &Path, head: &str) -> Result<()> {
-    let main = pg_worker_core::lane_delete::remote_sha(root, "origin", "refs/heads/main")
+/// Verify against current main, using the frozen base to scope legacy train admission.
+pub(super) fn require_candidate(root: &Path, args: &[String]) -> Result<()> {
+    let head = match args {
+        [head] => head,
+        [head, flag, base] if flag == "--base" && valid_sha(head) && valid_sha(base) => {
+            if !gate::selector_at(root, &format!("{base}^{{commit}}"))? {
+                return Ok(());
+            }
+            head
+        }
+        _ => {
+            return Err(
+                "expected --require-merge-candidate HEAD [--base BASE] with full commit IDs".into(),
+            )
+        }
+    };
+    let main = remote_sha(root, "origin", "refs/heads/main")
         .map_err(|error| format!("cannot read current origin/main for queue admission: {error}"))?
         .ok_or("origin has no refs/heads/main for queue admission")?;
     candidate::require_green(root, head, &main)?;
