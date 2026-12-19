@@ -313,33 +313,12 @@ fn writer_commits_refuse_staged_whitespace_and_unassigned_items() {
 fn writer_language_freeze_writes_and_clears_the_resume_receipt() {
     let dir = repo();
     let root = dir.path();
-    assert!(git(
-        root,
-        &["commit", "--allow-empty", "-m", "base\n\nWriter: codex"]
-    )
-    .status
-    .success());
+    writer_language::activate_policy(root);
+    assert!(git(root, &["commit", "-m", "base\n\nWriter: codex"])
+        .status
+        .success());
     let base = String::from_utf8(git(root, &["rev-parse", "HEAD"]).stdout).unwrap();
-    std::fs::copy(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/check_new_code_lang.py"),
-        root.join("tools/check_new_code_lang.py"),
-    )
-    .unwrap();
-    let policy = root.join("policy");
-    pg_worker_core::executable_test_support::write_ready_executable(
-        &policy,
-        r#"#!/bin/sh
-if [ "$#" = 2 ] && [ "$1" = --test-sources ]; then exit 0; fi
-if [ "$#" != 4 ] || [ "$1" != --base ] || [ "$2" != "$PG_WRITER_LANGUAGE_BASE" ] ||
-   [ "$3" != --head ] || [ -n "${CLASS_SEARCH_BASE:-}" ]; then exit 3; fi
-case "$(git diff --name-only "$2" "$4")" in
-    frozen.py) echo 'FAIL frozen.py: Python lines are frozen (D-7207)'; exit 1 ;;
-    allowed.txt) exit 0 ;;
-    *) exit 3 ;;
-esac
-"#,
-    );
-    let receipt = root.join("native-python-refusal.json");
+    let receipt = root.join("language-refusal.json");
     let attempt = || {
         pg_worker_core::git_test_support::command(root)
             .args([
@@ -351,18 +330,23 @@ esac
             .env("PG_WRITER_LANGUAGE_BASE", base.trim())
             .env("PG_WRITER_LANGUAGE_REFUSAL", &receipt)
             .env("CLASS_SEARCH_BASE", "fixture-ambient-base")
-            .env("PG_POLICY_BIN", &policy)
+            .env_remove("PLANGRAPH_SCRUB_WORDS")
             .output()
             .unwrap()
     };
-    std::fs::write(root.join("frozen.py"), "").unwrap();
+    std::fs::write(root.join("frozen.py"), "# frozen source\n").unwrap();
     assert!(git(root, &["add", "frozen.py"]).status.success());
     let refused = attempt();
     assert!(!refused.status.success(), "{refused:?}");
-    let diagnostic = "Python lines are frozen (D-7207). Port the change to Rust.";
-    assert!(String::from_utf8_lossy(&refused.stderr).contains(diagnostic));
     let saved: String = serde_json::from_slice(&std::fs::read(&receipt).unwrap()).unwrap();
-    assert_eq!(saved, diagnostic);
+    assert!(saved.contains("FAIL frozen.py in "), "{saved}");
+    assert!(saved.contains(pg_policy::PYTHON_FREEZE), "{saved}");
+    assert!(
+        saved.contains("Port the capability and its tests to Rust"),
+        "{saved}"
+    );
+    assert!(String::from_utf8_lossy(&refused.stderr).contains(&saved));
+    assert_eq!(git(root, &["rev-parse", "HEAD"]).stdout, base.as_bytes());
     assert!(git(root, &["rm", "-f", "frozen.py"]).status.success());
     std::fs::write(root.join("allowed.txt"), "allowed\n").unwrap();
     assert!(git(root, &["add", "allowed.txt"]).status.success());
