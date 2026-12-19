@@ -1,0 +1,388 @@
+//! FIFO lease admission for exact landing heads.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::io::Read;
+
+const OWNER_PREFIX: &str = "pg-fifo:";
+const STATE_PREFIX: &str = "@merge-waits/";
+const DAY: u64 = 86_400;
+
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+struct Identity {
+    batch_key: String,
+    head: String,
+}
+
+impl Identity {
+    /// Validate the exact head and the existing journal batch key range.
+    fn validate(&self) -> Result<(), String> {
+        if self.batch_key.trim().is_empty()
+            || self.batch_key.chars().count() > 256
+            || self.batch_key.contains(char::is_control)
+            || !pg_worker_core::lane_delete::valid_sha(&self.head)
+            || self.head.bytes().any(|byte| byte.is_ascii_uppercase())
+        {
+            return Err("merge queue requires a batch key and a full lowercase head".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+struct Ticket {
+    #[serde(flatten)]
+    id: Identity,
+    ready: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Arrival {
+    #[serde(flatten)]
+    id: Identity,
+    first_wait: u64,
+    expires: u64,
+    ready: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Grant {
+    #[serde(flatten)]
+    id: Identity,
+    first_wait: u64,
+    granted: u64,
+    wait_s: u64,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+struct State {
+    pending: Vec<Arrival>,
+    grants: Vec<Grant>,
+}
+
+#[derive(Deserialize)]
+struct Request {
+    #[serde(default)]
+    repo: String,
+    state: Value,
+    now: u64,
+    ttl: u64,
+    held: bool,
+    same_owner: bool,
+    ticket: Option<Ticket>,
+}
+
+#[derive(Deserialize)]
+struct Report {
+    state: Value,
+    now: u64,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Encoded {
+    owner: String,
+    ticket: Ticket,
+}
+
+#[derive(Deserialize)]
+struct OwnerRequest {
+    wire: String,
+    steward: bool,
+}
+
+#[derive(Deserialize)]
+struct Ready {
+    repo: String,
+    pr: u64,
+    #[serde(default)]
+    checks: Vec<String>,
+    #[serde(flatten)]
+    id: Identity,
+}
+
+impl State {
+    /// Decode stored JSON text as well as the native wire representation.
+    fn decode(value: Value) -> Result<Self, String> {
+        match value {
+            Value::Null => Ok(Self::default()),
+            Value::String(encoded) => serde_json::from_str(&encoded).map_err(|e| e.to_string()),
+            other => serde_json::from_value(other).map_err(|e| e.to_string()),
+        }
+    }
+
+    /// Remove expired tickets and retain one UTC rolling day of grants.
+    fn prune(&mut self, now: u64) {
+        self.pending.retain(|entry| entry.expires > now);
+        self.grants
+            .retain(|grant| now.saturating_sub(grant.granted) < DAY);
+    }
+}
+
+/// Return the replacement queue state and an optional refusal to grant the lease.
+fn decide(request: Request) -> Result<Value, String> {
+    let Request {
+        repo,
+        state,
+        now,
+        ttl,
+        held,
+        same_owner,
+        ticket,
+    } = request;
+    if repo.starts_with(STATE_PREFIX) || !(1..=86_400).contains(&ttl) {
+        return Err("invalid merge queue repository or lease TTL".into());
+    }
+    let mut state = State::decode(state)?;
+    state.prune(now);
+    let Some(ticket) = ticket else {
+        let waiting = (!same_owner && state.pending.iter().any(|entry| entry.ready))
+            .then(|| json!({"position":0,"first_wait":now}));
+        return Ok(json!({"state":state,"waiting":waiting}));
+    };
+    ticket.id.validate()?;
+    if same_owner {
+        return Ok(json!({"state":state,"waiting":null}));
+    }
+    state
+        .pending
+        .retain(|entry| entry.id.batch_key != ticket.id.batch_key || entry.id == ticket.id);
+    let expiry = now.saturating_add(ttl);
+    let slot = state.pending.iter().position(|entry| entry.id == ticket.id);
+    let slot = match slot {
+        Some(index) => {
+            let entry = &mut state.pending[index];
+            entry.expires = expiry;
+            entry.ready = ticket.ready;
+            index
+        }
+        None => {
+            state.pending.push(Arrival {
+                id: ticket.id,
+                first_wait: now,
+                expires: expiry,
+                ready: ticket.ready,
+            });
+            state.pending.len() - 1
+        }
+    };
+    let ready_position = state.pending[..=slot]
+        .iter()
+        .filter(|entry| entry.ready)
+        .count();
+    if !held && ticket.ready && ready_position == 1 {
+        let entry = state.pending.remove(slot);
+        state.grants.push(Grant {
+            id: entry.id,
+            first_wait: entry.first_wait,
+            granted: now,
+            wait_s: now.saturating_sub(entry.first_wait),
+        });
+        Ok(json!({"state":state,"waiting":null}))
+    } else {
+        let first_wait = state.pending[slot].first_wait;
+        Ok(json!({"state":state,"waiting":{"position":ready_position,"first_wait":first_wait}}))
+    }
+}
+
+/// Decode the ticket envelope, leaving the owner token available for principal binding.
+fn owner(encoded: &str) -> Result<Value, String> {
+    let value = encoded
+        .strip_prefix(OWNER_PREFIX)
+        .ok_or("missing merge queue owner envelope")?;
+    let encoded: Encoded = serde_json::from_str(value).map_err(|e| e.to_string())?;
+    encoded.ticket.id.validate()?;
+    if encoded.owner.len() != 32 || !encoded.owner.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("merge queue owner must be an opaque 32-hex nonce".into());
+    }
+    Ok(json!([encoded.owner, encoded.ticket]))
+}
+
+/// Read the private JSON lease-policy request from the Keeper adapter.
+pub(crate) fn policy(action: &str, input: impl Read) -> i32 {
+    let read = |error: serde_json::Error| error.to_string();
+    let answer = match action {
+        "merge-queue" => serde_json::from_reader(input)
+            .map_err(read)
+            .and_then(decide),
+        "merge-queue-owner" => serde_json::from_reader::<_, OwnerRequest>(input)
+            .map_err(read)
+            .and_then(|request| {
+                if !request.steward {
+                    return Err("only a landing steward may submit a ready ticket".into());
+                }
+                owner(&request.wire)
+            }),
+        "merge-queue-report" => serde_json::from_reader::<_, Report>(input)
+            .map_err(read)
+            .and_then(|report| {
+                let mut state = State::decode(report.state)?;
+                state.prune(report.now);
+                let longest = state
+                    .grants
+                    .iter()
+                    .map(|grant| grant.wait_s)
+                    .max()
+                    .unwrap_or(0);
+                Ok(json!({"longest_wait_s":longest,"grants":state.grants,"pending":state.pending}))
+            }),
+        _ => unreachable!("validated lease action"),
+    };
+    match answer {
+        Ok(result) => {
+            println!("{result}");
+            0
+        }
+        Err(error) => {
+            eprintln!("merge queue: {error}");
+            2
+        }
+    }
+}
+
+/// Validate the requested exact head before the Python lander enters its lease context.
+pub(super) fn ready_lease(input: impl Read) -> Result<Value, String> {
+    let ready: Ready = serde_json::from_reader(input).map_err(|e| e.to_string())?;
+    ready.id.validate()?;
+    if ready.pr == 0
+        || !ready.repo.split_once('/').is_some_and(|(owner, repo)| {
+            [owner, repo].into_iter().all(|part| {
+                !part.is_empty()
+                    && part
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b))
+            })
+        })
+    {
+        return Err("merge queue requires a repository and PR number".into());
+    }
+    let pr = observe_pr(&ready)?;
+    if pr["headRefOid"] != ready.id.head {
+        return Err("merge lock refused: the batch PR head changed".into());
+    }
+    if pr["state"] != "MERGED" {
+        if pr["state"] == "OPEN" && pr["isDraft"] == false {
+            match verify_checks(&ready) {
+                Ok(()) => {
+                    let fresh = observe_pr(&ready)?;
+                    if fresh["headRefOid"] != ready.id.head
+                        || fresh["state"] != "OPEN"
+                        || fresh["isDraft"] != false
+                    {
+                        return Err(
+                            "merge lock refused: the batch PR changed while reading its checks"
+                                .into(),
+                        );
+                    }
+                }
+                Err(error) if !on_main(&ready).unwrap_or(false) => return Err(error),
+                Err(_) => {}
+            }
+        } else if !on_main(&ready)? {
+            return Err("merge lock refused: the requested PR is not ready".into());
+        }
+    }
+    Ok(json!({"repo":ready.repo,"ticket":Ticket { id:ready.id, ready:true }}))
+}
+
+/// Bind the check results to the current open PR head.
+fn observe_pr(ready: &Ready) -> Result<Value, String> {
+    let observed = crate::ci_watch::github::command(
+        "gh",
+        &[
+            "pr",
+            "view",
+            &ready.pr.to_string(),
+            "--repo",
+            &ready.repo,
+            "--json",
+            "headRefOid,state,isDraft",
+        ],
+    )?;
+    serde_json::from_str(&observed).map_err(|e| e.to_string())
+}
+
+/// A tested-fast-forward can still need settlement after its head reaches main.
+fn on_main(ready: &Ready) -> Result<bool, String> {
+    let query = format!("repos/{}/compare/{}...main", ready.repo, ready.id.head);
+    let observed =
+        crate::ci_watch::github::command("gh", &["api", &query, "--jq", ".merge_base_commit.sha"])?;
+    Ok(observed.trim() == ready.id.head)
+}
+
+/// Check the required set, or the exact override set the legacy lander will verify.
+fn verify_checks(ready: &Ready) -> Result<(), String> {
+    use std::process::Command;
+    let mut gh = Command::new("gh");
+    gh.args([
+        "pr",
+        "checks",
+        &ready.pr.to_string(),
+        "--repo",
+        &ready.repo,
+        "--json",
+        "name,bucket",
+    ]);
+    if ready.checks.is_empty() {
+        gh.arg("--required");
+    }
+    let output = gh
+        .output()
+        .map_err(|_| "cannot execute gh for merge lock readiness".to_string())?;
+    if !(output.status.success()
+        || !ready.checks.is_empty() && matches!(output.status.code(), Some(1 | 8)))
+    {
+        return Err("merge lock refused: the batch check request failed".into());
+    }
+    let rows: Vec<Value> = serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
+    let required: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            ready.checks.is_empty()
+                || row["name"]
+                    .as_str()
+                    .is_some_and(|name| ready.checks.iter().any(|check| check == name))
+        })
+        .collect();
+    if required.is_empty()
+        || required
+            .iter()
+            .any(|row| !matches!(row["bucket"].as_str(), Some("pass" | "skipping")))
+        || ready
+            .checks
+            .iter()
+            .any(|check| !required.iter().any(|row| row["name"] == *check))
+    {
+        return Err("merge lock refused: the requested PR head is not ready".into());
+    }
+    Ok(())
+}
+
+/// Keep the legacy repo wire shape and carry the exact queued identity on acquisition.
+pub(super) fn bind_journal(body: &mut Value) -> Result<(), String> {
+    let Some(context) = body["repo"].as_object() else {
+        return Ok(());
+    };
+    let repo = context
+        .get("repo")
+        .and_then(Value::as_str)
+        .ok_or("lease context missing repo")?
+        .to_owned();
+    if body["action"] == "acquire" {
+        let ticket: Ticket = serde_json::from_value(
+            context
+                .get("ticket")
+                .cloned()
+                .ok_or("lease context missing ticket")?,
+        )
+        .map_err(|e| e.to_string())?;
+        let owner = body["owner"]
+            .as_str()
+            .ok_or("lease context missing owner")?
+            .to_owned();
+        let encoded =
+            serde_json::to_string(&Encoded { owner, ticket }).map_err(|e| e.to_string())?;
+        body["owner"] = json!(format!("{OWNER_PREFIX}{encoded}"));
+    }
+    body["repo"] = json!(repo);
+    Ok(())
+}

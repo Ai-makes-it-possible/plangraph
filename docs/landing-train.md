@@ -352,6 +352,12 @@ unavailable and prints a warning. Keeper-backed settlement still requires the jo
 The journal launch reports a missing landing CLI before interpreting the Keeper
 reply. Base freshness and migration checks still run in that case.
 
+The lander checks the exact PR head on the forge before requesting its Keeper
+lease. A ready batch keeps its first wait across retries on the same head.
+Keeper expires stale tickets and grants the oldest ready one after the current
+lease clears. `plangraph landing lock-waits OWNER/REPO` reports pending
+tickets, grant waits and the longest recorded wait in the last 24 hours.
+
 With keeper landing configured, pass `merge_batch.py build --review-runs FILE` a JSON map of PR
 numbers to item keys and keeper-bound run IDs, such as `{"42":{"demo:A":"run-aaa"}}`. Build checks
 the proposed parts before creating its branch. Push repeats the check on the active parts before

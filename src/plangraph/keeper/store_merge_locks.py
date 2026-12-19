@@ -217,6 +217,7 @@ class MergeLocksMixin:
             return self._lock_acquire(principal, repo, {"owner": body.get("owner"), "ttl_s": 1800}, now)
         if action == "release":
             return self._lock_release(principal, repo, {"owner": body.get("owner"), "token": body.get("token")}, now)
+        if action == "lock-waits": return json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "keeper-policy", "merge-queue-report"], input=json.dumps(dict(state=(self.conn.execute("SELECT owner FROM merge_locks WHERE repo=?", ("@merge-waits/" + repo,)).fetchone() or {"owner": None})["owner"], now=int(now))), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout)
         if action == "pending":
             rows = self.conn.execute(
                 "SELECT * FROM landing_trains WHERE repo=? AND abandoned=0 AND cursor<? ORDER BY pr",
@@ -451,7 +452,7 @@ class MergeLocksMixin:
         repo = _text("repo", repo, required=True, cap=512)
         from .store_worker import _check_body, _lock_owner, _escape_principal_name
         _check_body(body, _ACQUIRE_KEYS, "lock_acquire")
-        owner = _text("owner", body.get("owner"), required=True, cap=256)
+        owner, ticket = json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "keeper-policy", "merge-queue-owner"], input=json.dumps(dict(wire=body["owner"], steward=principal.role in ("router", "system"))), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout) if isinstance(body.get("owner"), str) and body["owner"].startswith("pg-fifo:") else (_text("owner", body.get("owner"), required=True, cap=256), None)
         owner = _lock_owner(principal, owner)
         if len(owner) > _OWNER_MAX:
             raise Refused("validation",
@@ -465,6 +466,7 @@ class MergeLocksMixin:
             row = self.conn.execute(
                 "SELECT token, owner, expires_at FROM merge_locks WHERE repo=?",
                 (repo,)).fetchone()
+            if ((queued := self.conn.execute("SELECT owner FROM merge_locks WHERE repo=?", ("@merge-waits/" + repo,)).fetchone()) is not None or ticket is not None or repo.startswith("@merge-waits/")) and (gate := json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "keeper-policy", "merge-queue"], input=json.dumps(dict(repo=repo, state=queued["owner"] if queued is not None else None, now=t, ttl=ttl, held=bool(row and row["owner"] and row["expires_at"] > t), same_owner=bool(row and row["owner"] == owner and row["expires_at"] > t), ticket=ticket)), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout)) and self.conn.execute("INSERT INTO merge_locks(repo,token,owner,expires_at) VALUES(?,0,?,0) ON CONFLICT(repo) DO UPDATE SET owner=excluded.owner", ("@merge-waits/" + repo, json.dumps(gate["state"]))).rowcount and gate["waiting"] is not None: return {"waiting": gate["waiting"]} if ticket is not None else (_ for _ in ()).throw(Refused("conflict", "merge lock has a queued ready batch"))
             if row is None:
                 token = 1
                 self.conn.execute(

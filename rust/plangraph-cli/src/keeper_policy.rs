@@ -97,6 +97,9 @@ pub fn run(args: &[String]) -> i32 {
     }
     let input = io::stdin().lock();
     let result = match args.first().map(String::as_str).filter(|_| args.len() == 1) {
+        Some(action @ ("merge-queue" | "merge-queue-report" | "merge-queue-owner")) => {
+            return crate::landing::queue::policy(action, input);
+        }
         Some("required-deploy-hosts") => {
             serde_json::from_reader::<_, HostScope>(input).map(|scope| json!(scope.required()))
         }

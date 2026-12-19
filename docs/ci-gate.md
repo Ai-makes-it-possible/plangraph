@@ -347,6 +347,10 @@ batch runner. An unavailable CLI is reported as a batch refusal.
 For new work, use the [pull request and merge queue rules](../AGENTS.md#branches-and-landing).
 The receipt commands here describe the legacy builder.
 
+The legacy land command checks the exact forge head and its required checks
+before it asks Keeper for the merge lease. A queued refusal keeps the batch's
+first wait for a retry on that head.
+
 `python3 tools/merge_batch.py build` requires five consistent observations of each applicable changed test in addition
 to the part's hosted Tests run and successful `ci-gate`. Use the declared parent head as a stacked part's comparison
 base. Use the fetched protected-branch head for an independent part. The receipt records the fork point

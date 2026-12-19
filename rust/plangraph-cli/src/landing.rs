@@ -2,6 +2,8 @@ use crate::feeder::{Env, SlowKeeper, Transport};
 use serde_json::Value;
 use std::io;
 
+pub(crate) mod queue;
+
 pub(crate) fn deliver_from_env(body: Value) -> Result<Value, String> {
     let env = crate::env::load(&crate::env::default_path()?, std::env::vars())?;
     SlowKeeper {
@@ -55,10 +57,23 @@ fn execute(env: &Env, args: &[String]) -> Result<Value, String> {
     };
     match args {
         [command] if command == "journal" => {
-            let body =
+            let mut body =
                 serde_json::from_reader(io::stdin().lock()).map_err(|_| "invalid landing JSON")?;
-            keeper.call("land", Some(body))
+            queue::bind_journal(&mut body)?;
+            let answer = keeper.call("land", Some(body))?;
+            if let Some(wait) = answer["waiting"].as_object() {
+                return Err(format!(
+                    "merge lock queued: position {}, first wait {}",
+                    wait["position"], wait["first_wait"]
+                ));
+            }
+            Ok(answer)
         }
+        [command] if command == "ready-lease" => queue::ready_lease(io::stdin().lock()),
+        [command, repo] if command == "lock-waits" => keeper.call(
+            "land",
+            Some(serde_json::json!({"action":"lock-waits","repo":repo})),
+        ),
         [command, rest @ ..] if command == "ci-import" => crate::landing_ci::import(&keeper, rest),
         [command, rest @ ..] if command == "verify-hosts" => crate::landing_hosts::run(env, rest),
         [command] if command == "host-agent" => crate::landing_hosts::agent(),
