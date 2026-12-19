@@ -4,6 +4,8 @@
 host = "example-host"
 # The python environment the test tools live in; host-run puts its bin first on PATH.
 python_env = "$HOME/code/plangraph/.venv"
+# The host-ready service prepends this directory when it runs its tool and trust probes.
+codex_bin_dir = "$HOME/.local/bin"
 max_writers = 4
 pool_slots = 3
 

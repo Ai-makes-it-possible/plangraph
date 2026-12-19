@@ -1,0 +1,1 @@
+- Read private host profiles for readiness tools and build mounts, preserve WSL disk refusals, and install the binaries assigned to the host by the deployment manifest.

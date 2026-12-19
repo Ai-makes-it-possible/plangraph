@@ -121,6 +121,18 @@ documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
 ["plangraph host-sync run --dry-run"]
 documentation = "docs/fleet-sync.md#scheduled-rust-rollout"
 
+["plangraph host-sync run"]
+documentation = "docs/fleet-sync.md#scheduled-rust-rollout"
+
+["plangraph host-sync onboard"]
+documentation = "docs/fleet-sync.md#onboard-a-host"
+
+["pg-spawnd host readiness-sweep"]
+documentation = "docs/host-tools.md#three-host-writer-and-review-rollout"
+
+["pg-spawnd host wsl-build-target"]
+documentation = "docs/operations/spawner-disk-admission.md#receiving-host-profile-and-wsl-diagnostics"
+
 ["plangraph host-sync --install-release REPO"]
 documentation = "docs/host-tools.md#rust-host-tools-disk-hygiene"
 

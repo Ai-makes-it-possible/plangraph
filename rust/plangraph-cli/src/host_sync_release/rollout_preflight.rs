@@ -1,5 +1,9 @@
 //! Gate a candidate revision and choose its activation source.
-use super::super::{object_id, refresh_main::fetch_main, ReleaseStamp};
+use super::super::{
+    object_id,
+    refresh_main::{fetch_main, verify_current},
+    ReleaseStamp,
+};
 use super::{
     atomic, binary_dir, defer, failed_units, git, markers, preview, readback, receipt,
     receipt_path, restore, state_path, Cycle, Gh,
@@ -52,6 +56,9 @@ impl Cycle<'_> {
             "PLAN fetch",
             format!("update origin/main in {}", repo.display()),
         );
+        self.step = "checkout-freshness";
+        verify_clean(repo)?;
+        let base = git(repo, &["rev-parse", "HEAD"]).map_err(|e| e.to_string())?;
         let prefix = shared.join(&self.sha);
         self.step = "bad-release";
         match fs::read_to_string(prefix.with_extension("bad")) {
@@ -115,23 +122,8 @@ impl Cycle<'_> {
                 )
             },
         );
-        self.step = "checkout";
-        let base = git(repo, &["rev-parse", "HEAD"]).map_err(|e| e.to_string())?;
-        if !git(
-            repo,
-            &[
-                "--no-optional-locks",
-                "status",
-                "--porcelain",
-                "--untracked-files=no",
-            ],
-        )
-        .map_err(|e| e.to_string())?
-        .is_empty()
-        {
-            return Err("host checkout has tracked local changes".into());
-        }
-        self.trace("OK checkout", format!("tracked files clean at {base}"));
+        self.step = "checkout-freshness";
+        self.trace("OK checkout", format!("checkout clean at {base}"));
         if self.dry_run
             && git(
                 repo,
@@ -263,6 +255,30 @@ impl Cycle<'_> {
         snapshot.finish()?;
         self.finish_cycle(&release)
     }
+}
+
+/// Check that a checkout has no staged, unstaged, or unignored local changes.
+fn verify_clean(repo: &Path) -> Result<(), String> {
+    let status = git(
+        repo,
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "--untracked-files=normal",
+        ],
+    )
+    .map_err(|error| error.to_string())?;
+    if status.is_empty() {
+        return Ok(());
+    }
+    Err("host checkout has local changes".into())
+}
+
+/// Require the checked-out source to match the fetched origin tip before installation.
+pub(super) fn verify_activation_checkout(repo: &Path, expected: &str) -> Result<(), String> {
+    verify_current(repo, expected).map_err(|error| error.to_string())?;
+    verify_clean(repo)
 }
 
 /// Look for a valid receipt from this host, including revisions other than the candidate.

@@ -22,11 +22,11 @@ pub fn load_for_host(
     cfg: &SiteConfig,
     host: &str,
 ) -> Result<Option<HostProfile>, String> {
-    let path = HostProfile::path_in(&expand(home, &cfg.paths.checkout), host);
-    if !path.is_file() {
-        return Ok(None);
-    }
-    HostProfile::load(&path).map(Some)
+    HostProfile::for_site(
+        &HostProfile::config_directory(home),
+        &expand(home, &cfg.paths.checkout),
+        host,
+    )
 }
 
 fn free_gb(home: &Path) -> impl Fn(&Drive) -> Option<u64> + '_ {
@@ -37,12 +37,11 @@ pub fn run(home: &Path, cfg: &SiteConfig, args: &[String]) -> Result<i32, String
     let [action, target, rest @ ..] = args else {
         return Err(USAGE.into());
     };
-    let path = if Path::new(target).is_file() {
-        PathBuf::from(target)
+    let profile = if Path::new(target).is_file() {
+        HostProfile::load(Path::new(target))?
     } else {
-        HostProfile::path_in(&expand(home, &cfg.paths.checkout), target)
+        load_for_host(home, cfg, target)?.ok_or("host profile is missing")?
     };
-    let profile = HostProfile::load(&path)?;
     let free = free_gb(home);
     match (action.as_str(), rest) {
         ("check", []) => {

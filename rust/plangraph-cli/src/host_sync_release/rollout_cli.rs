@@ -1,6 +1,6 @@
 //! Host rollout command dispatch and per-cycle output.
 use super::super::{object_id, Env};
-use super::{markers, oversight, redact, Config, Cycle};
+use super::{candidate, markers, onboard, oversight, redact, Config, Cycle};
 use std::{
     ffi::OsString,
     fs::File,
@@ -12,18 +12,20 @@ use std::{
 pub(in crate::host_sync) fn run(args: &[OsString]) -> i32 {
     match args {
         [verb, rest @ ..] if verb == "run" => run_cycle(rest),
+        [verb, rest @ ..] if verb == "onboard" => onboard::run(rest),
+        [verb] if verb == "--activate-candidate" => candidate::run(),
         [verb, rest @ ..] if verb == "--clear-bad" => clear_bad(rest),
         _ => 2,
     }
 }
 
 /// Read the configured rollout policy, including the store shared with the fleet.
-fn read_config(path: &Path) -> io::Result<Config> {
+pub(super) fn read_config(path: &Path) -> io::Result<Config> {
     File::open(path).and_then(|file| serde_json::from_reader(file).map_err(io::Error::other))
 }
 
 /// Resolve the configuration that the scheduled cycle uses by default.
-fn default_config(env: &Env, home: &Path) -> PathBuf {
+pub(super) fn default_config(env: &Env, home: &Path) -> PathBuf {
     env.xdg_config_home
         .clone()
         .unwrap_or_else(|| home.join(".config"))

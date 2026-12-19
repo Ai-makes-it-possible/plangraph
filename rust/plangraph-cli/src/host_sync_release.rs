@@ -11,6 +11,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs};
 
+#[path = "host_sync_release/binaries.rs"]
+mod binaries;
+use binaries::{prepare, Planner};
+
 const ARTIFACT_RECEIPT_ENV: &str = "PLANGRAPH_RELEASE_ARTIFACT_RECEIPT";
 
 #[path = "host_sync_release/fleet.rs"]
@@ -99,21 +103,6 @@ pub(crate) fn state_path(home: &Path) -> PathBuf {
         .join("plangraph")
 }
 
-type Planner = fn(&serde_json::Value, bool) -> Result<Vec<plan::Binary>, String>;
-
-/// The binaries to install and the cargo arguments that build them, checked against the workspace
-/// marks. `planner` is the generator under check; the check does not trust it.
-fn prepare(
-    metadata: &serde_json::Value,
-    keeper: bool,
-    planner: Planner,
-) -> Result<(Vec<plan::Binary>, Vec<String>), String> {
-    let binaries = planner(metadata, keeper)?;
-    let args = plan::build_args(&binaries);
-    plan::check_build(metadata, &args, keeper)?;
-    Ok((binaries, args))
-}
-
 pub(crate) fn artifacts_dir(repo: &Path) -> io::Result<PathBuf> {
     Ok(explicit_target(repo)?.join("release"))
 }
@@ -171,14 +160,21 @@ fn install_with(
     let stamp = stamp_path(&state, keeper);
     let release = ReleaseStamp::from_repo(&repo)?;
     let tree = &release.rust_tree;
-    if let Some(source) = source {
+    let deployed = binaries::deployed(&repo, home, keeper)?;
+    if let Some(source) =
+        source.filter(|source| binaries::check_receipt(&source.receipt, &deployed).is_ok())
+    {
         source.receipt.verify(&release)?;
         if source.receipt.activated_head() != release.head || !release_inputs_clean(&repo)? {
             return Err(io::Error::other(
                 "checkout differs from the build host release",
             ));
         }
-        let names: Vec<_> = source.receipt.binaries.keys().cloned().collect();
+        let names: Vec<_> = if deployed.is_empty() {
+            source.receipt.binaries.keys().cloned().collect()
+        } else {
+            deployed.iter().map(|(_, name)| executable(name)).collect()
+        };
         before_install(names.clone())?;
         return publish_release(
             &repo,
@@ -192,7 +188,8 @@ fn install_with(
     }
     let cargo = cargo_path(home, env::var_os("PATH").as_deref());
     let metadata = plan::workspace_metadata(&repo, &cargo)?;
-    let (binaries, build_args) = prepare(&metadata, keeper, planner).map_err(io::Error::other)?;
+    let (binaries, build_args) =
+        prepare(&metadata, keeper, planner, &deployed).map_err(io::Error::other)?;
     let names: Vec<_> = binaries.iter().map(|(_, name)| executable(name)).collect();
     before_install(names.clone())?;
     let reusable = fs::read_to_string(&stamp)

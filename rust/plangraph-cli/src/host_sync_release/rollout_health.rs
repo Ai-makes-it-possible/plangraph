@@ -2,6 +2,7 @@
 use pg_worker_core::{host_command, redact};
 use std::{
     collections::BTreeSet,
+    env,
     ffi::OsStr,
     path::Path,
     process::{Command, Stdio},
@@ -69,7 +70,10 @@ fn binary_probe(repo: &Path, exe: &Path, isolated: &Path, name: &str) -> Result<
         }
         "pg-keeper-backup" => (&["--help"][..], 2),
         "pg-ctx" | "turn-budget-hook" => (&["--help"][..], 0),
-        _ => (&["--version"][..], 0),
+        "pg-host-readiness" => (&["--child-start"][..], 0),
+        "plangraph" | "plangraph-spawn" | "pg-telemetry" => (&["--version"][..], 0),
+        // Readback already checks executable digests for tools without a supported smoke verb.
+        _ => return Ok(()),
     };
     let output = host_command::capture(
         Command::new(exe)
@@ -92,10 +96,25 @@ fn binary_probe(repo: &Path, exe: &Path, isolated: &Path, name: &str) -> Result<
     Ok(())
 }
 
-/// Dispatch a configured read-only health probe without a shell.
-pub(super) fn health(repo: &Path, argv: &[String]) -> Result<(), String> {
+/// Read Keeper identity and check the expected reader when configured.
+pub(super) fn keeper_health(
+    repo: &Path,
+    argv: &[String],
+    principal: Option<&str>,
+) -> Result<(), String> {
     let args = argv[1..].iter().map(String::as_str).collect::<Vec<_>>();
-    command(repo, OsStr::new(&argv[0]), &args).map(|_| ())
+    let output = command(repo, OsStr::new(&argv[0]), &args)?;
+    principal.map_or(Ok(()), |name| verify_reader(output.as_bytes(), name))
+}
+
+/// Check the Keeper server authenticated the expected host reader.
+pub(super) fn verify_reader(output: &[u8], principal: &str) -> Result<(), String> {
+    let reader: serde_json::Value =
+        serde_json::from_slice(output).map_err(|_| "Keeper whoami returned invalid JSON")?;
+    if reader["name"] != principal || reader["role"] != "reader" {
+        return Err("Keeper whoami principal or reader role mismatch".into());
+    }
+    Ok(())
 }
 
 /// Plan a research seat with the configured spawner's own routing and harness admission.
@@ -114,15 +133,13 @@ pub(super) fn research_route(argv: &[String]) -> Option<Vec<String>> {
 
 /// Require an eligible local research route, or execute a site-supplied probe wrapper.
 pub(super) fn spawn_health(repo: &Path, argv: &[String]) -> Result<(), String> {
-    let Some(route) = research_route(argv) else {
-        return health(repo, argv);
-    };
-    let output = capture(
-        repo,
-        Command::new(&route[0])
-            .args(&route[1..])
-            .env("PLANGRAPH_OWN_HARNESS", "on"),
-    )?;
+    let route = research_route(argv);
+    let argv = route.as_deref().unwrap_or(argv);
+    let mut command = spawn_command(repo, argv)?;
+    if route.is_none() {
+        return capture(repo, &mut command).map(|_| ());
+    }
+    let output = capture(repo, command.env("PLANGRAPH_OWN_HARNESS", "on"))?;
     let plan: serde_json::Value = serde_json::from_str(&output)
         .map_err(|error| format!("invalid research route: {error}"))?;
     if plan["first_leg"]["id"].as_str().is_none_or(str::is_empty)
@@ -133,6 +150,46 @@ pub(super) fn spawn_health(repo: &Path, argv: &[String]) -> Result<(), String> {
         return Err("no eligible research leg on this host".into());
     }
     Ok(())
+}
+
+/// Prepend the release source to both inherited and explicitly wrapped Python paths.
+fn spawn_command(repo: &Path, argv: &[String]) -> Result<Command, String> {
+    let pythonpath = |existing: Option<&OsStr>| {
+        env::join_paths(
+            std::iter::once(repo.join("src")).chain(
+                existing
+                    .into_iter()
+                    .flat_map(env::split_paths)
+                    .filter(|path| !path.as_os_str().is_empty()),
+            ),
+        )
+        .map_err(|error| format!("release Python path: {error}"))
+    };
+    let mut command = Command::new(&argv[0]);
+    command.env(
+        "PYTHONPATH",
+        pythonpath(env::var_os("PYTHONPATH").as_deref())?,
+    );
+    let wrapper = Path::new(&argv[0]).file_name() == Some(OsStr::new("env"));
+    if let Some((index, path)) = argv[1..]
+        .iter()
+        .enumerate()
+        .find_map(|(index, arg)| {
+            arg.strip_prefix("PYTHONPATH=")
+                .map(|path| (index + 1, path))
+        })
+        .filter(|_| wrapper)
+    {
+        let mut assignment = std::ffi::OsString::from("PYTHONPATH=");
+        assignment.push(pythonpath(Some(OsStr::new(path)))?);
+        command
+            .args(&argv[1..index])
+            .arg(assignment)
+            .args(&argv[index + 1..]);
+        return Ok(command);
+    }
+    command.args(&argv[1..]);
+    Ok(command)
 }
 
 /// Capture failed unit names without systemd's optional status glyph.

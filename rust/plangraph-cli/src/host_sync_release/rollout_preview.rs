@@ -92,7 +92,15 @@ impl Cycle<'_> {
                 config.repo.display()
             ),
         );
+        self.trace(
+            "PLAN checkout-freshness",
+            "require the clean checkout at the fetched main tip before installing",
+        );
         self.trace("PLAN install", install);
+        self.trace(
+            "PLAN candidate-activation",
+            "use the candidate CLI for the unit and health steps",
+        );
         self.trace(
             "PLAN projections",
             "refresh generated host registry projections if configured",
@@ -101,7 +109,7 @@ impl Cycle<'_> {
             self.trace(
                 "PLAN install-units",
                 format!(
-                    "copy {:?} from deploy/systemd to {} and run systemctl --user daemon-reload",
+                    "publish {:?} to {}, reload systemd, and restart the selected services",
                     config.units,
                     restore::unit_dir(self.home).display()
                 ),

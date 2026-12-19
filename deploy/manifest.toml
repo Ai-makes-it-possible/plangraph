@@ -41,6 +41,13 @@ env_files = ["host-sync.env"]
 first_run = "the host-sync timer reports an installed SHA or a finding in the attended inbox"
 
 [[unit]]
+name = "plangraph-md-sync"
+files = ["plangraph-md-sync.service"]
+hosts = ["keeper"]
+env_files = ["md-sync.env"]
+first_run = "plangraph-md-sync.service completes and writes md-sync.status.json"
+
+[[unit]]
 name = "liveness-watchdog"
 dir = "liveness"
 files = ["liveness-watchdog@.service", "liveness-watchdog@.timer"]

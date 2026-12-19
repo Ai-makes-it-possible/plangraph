@@ -432,10 +432,10 @@ credential-shaped text redacted.
 
 ## Scheduled Keeper merge close
 
-The Keeper service starts the original daemon through `plangraph keeper-policy
-serve-merge-refresh`. Set `PG_KEEPER_PYTHON` in the service environment when
-Keeper uses a virtualenv. Existing unit overrides that invoke Python directly
-need the new launcher. Keep the daemon's existing PostgreSQL, forge and
+The Keeper service uses `plangraph keeper-policy serve-merge-refresh` from the
+main release checkout. Host-sync renders the working directory and Python
+source path for the selected checkout and restarts the service. Set
+`PG_KEEPER_PYTHON` for a virtualenv and retain the PostgreSQL, forge and
 `PG_LANDING_HOSTS` settings.
 
 `pg-merge-close.service` calls `plangraph merge-close --keeper-scope` with the

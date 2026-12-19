@@ -169,7 +169,7 @@ enabling or starting the live cycle. It checks the remote main tip, CI,
 canary receipt, checkout, Keeper schema, and release source when the cycle
 reaches those steps. The tip commit must already exist locally for the
 checkout and schema checks. The preview shows the planned changes and the
-probes that will run against the installed release. Pending checks and a
+probes that the candidate CLI will run before publishing a receipt. Pending checks and a
 missing canary receipt defer the cycle. The preview writes no rollout files,
 Git refs, or findings.
 
@@ -181,6 +181,40 @@ own copy. Host-sync retries each failed probe once before rolling back. On
 a host with a good receipt, the first failed health cycle records a pending
 marker for the release head. A second failed health cycle for that head fences
 the release and requests a revert.
+
+### Onboard a host
+
+Run `plangraph host-sync onboard [REGISTRY]` as the systemd user with the product
+CLI installed. The command defaults to `hosts.json` in the Plangraph config
+directory and uses the entry named by `self`. Set `repos.plangraph.root` to the
+local release checkout. Set these keys in that entry's private `env` table.
+
+| Key | Value |
+| --- | --- |
+| `PG_URL` | Keeper base URL. |
+| `PG_TOKEN_FILE` | Absolute or home-relative path to this host's provisioned reader credential. The regular file must have mode `0600`. |
+| `PLANGRAPH_KEEPER_READER` | The Reader principal name that Keeper returns from `whoami`. |
+| `PLANGRAPH_GITHUB_REPO` | GitHub repository in `OWNER/REPO` form. |
+| `PLANGRAPH_CARGO_TARGET_DIR` | Pinned local target. For WSL use the guest work-drive target. If omitted, the receiving host's build profile selects it. |
+| `PLANGRAPH_HOST_SYNC_UNITS` | Optional space-separated release service and timer names. |
+| `PLANGRAPH_HOST_SYNC_LEGACY_SCRIPT` | Optional old rollout script to back up. |
+
+Onboarding verifies the existing Reader credential, records its path in a
+`host-sync` Keeper profile, and creates the local rollout and its build environment.
+It uses the local host as its own canary and stores receipts under the local
+Plangraph state directory. The rollout imports the candidate checkout's Python
+source for its research route probe. Legacy units and the previous rollout script
+are retained in `host-sync-backup`. The command reads back the generated files and
+checks that the installed user timer is enabled and active.
+
+For a Keeper rollout, include `plangraph-keeper.service`,
+`plangraph-stall-watchdog.service`, `liveness-watchdog@router.service`,
+`plangraph-md-sync.service`, and `plangraph-render.service` as applicable to the
+host. Put `PLANGRAPH_MD_SYNC_QUESTIONS`, `PLANGRAPH_MD_SYNC_ANSWERS`,
+`PLANGRAPH_MD_SYNC_DECISIONS`, `PG_URL`, and `PG_TOKEN_FILE` in `md-sync.env`
+if the host runs the Markdown importer.
+For a rollout-managed render service, the trusted exporter uses the rollout's
+verified SHA and checkout. The rollout restores that pin with the unit on rollback.
 
 ### Fleet tool links
 

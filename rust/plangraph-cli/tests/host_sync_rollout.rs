@@ -7,12 +7,18 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
 };
+#[path = "host_sync_rollout/checkout.rs"]
+mod checkout;
 #[path = "host_sync_rollout/false_alarm.rs"]
 mod false_alarm;
 #[path = "host_sync_rollout/first_cycle.rs"]
 mod first_cycle;
 #[path = "../../test_support/keeper_schema.rs"]
 mod keeper_schema_fixture;
+#[path = "host_sync_rollout/onboard.rs"]
+mod onboard;
+#[path = "host_sync_rollout/release_units.rs"]
+mod release_units;
 #[path = "host_sync_rollout/review.rs"]
 mod review;
 

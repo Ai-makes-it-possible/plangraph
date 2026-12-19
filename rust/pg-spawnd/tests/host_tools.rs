@@ -1,5 +1,8 @@
 use std::process::Command;
 
+#[path = "host_tools/readiness.rs"]
+mod readiness;
+
 #[test]
 fn readiness_rejects_a_cargo_target_blocked_by_a_file() {
     let temp = tempfile::tempdir().unwrap();

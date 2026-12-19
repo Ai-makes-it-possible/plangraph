@@ -1,5 +1,17 @@
 # Disk admission and Cargo cache limits
 
+## Receiving host profile and WSL diagnostics
+
+Store private drive declarations in `<config>/plangraph/hosts/<id>.toml`,
+where `<config>` is `$XDG_CONFIG_HOME` or `~/.config`. The receiver checks this
+profile before the checkout profile and uses drives with the `build` role. In a
+WSL guest, name the absolute guest mount for the work drive.
+
+`pg-spawnd host wsl-build-target HOST DISTRO PATH ENV_FILE` runs the read-only
+placement probe over Windows SSH into the guest. An empty PATH or env file
+argument means the guest defaults. A guest disk refusal surfaces as the
+original `disk_low:` line in the readiness record.
+
 ## Build mounts
 
 Fast checks and suites use the shared compiler cache with incremental mode off.

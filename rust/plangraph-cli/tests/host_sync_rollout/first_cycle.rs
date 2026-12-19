@@ -4,6 +4,58 @@ use std::collections::BTreeMap;
 #[path = "../../../test_support/python.rs"]
 mod test_python;
 
+/// The timer's spawn probe resolves Python imports against the just-activated checkout.
+#[test]
+fn spawn_probe_imports_the_candidate_source() {
+    let fixture = Fixture::new();
+    fixture.checks(Some("success"));
+    write_executable(
+        fixture.tools.join("fixture-spawn"),
+        "#!/bin/sh\n[ \"${PYTHONPATH%%:*}\" = \"$PWD/src\" ] || { echo 'candidate source missing' >&2; exit 2; }\n",
+    );
+    let result = fixture.run();
+    assert!(result.status.success(), "{result:?}");
+}
+
+/// A rollout executes its newly installed CLI for activation within the same cycle.
+#[test]
+fn candidate_activation_runs_before_the_receipt_is_published() {
+    let fixture = Fixture::new();
+    fixture.checks(Some("success"));
+    write_executable(
+        fixture.tools.join("cargo"),
+        format!(
+            r#"#!/bin/sh
+if [ "$1" = metadata ]; then
+    printf '%s' '{{"packages":[{{"name":"fixture","metadata":{{"plangraph":{{"host-binaries":["plangraph"]}}}},"targets":[{{"name":"plangraph","kind":["bin"]}}]}}]}}'
+else
+    mkdir -p "$CARGO_TARGET_DIR/release"
+    cat > "$CARGO_TARGET_DIR/release/plangraph" <<'CANDIDATE'
+#!/bin/sh
+if [ "$*" = 'host-sync --activate-candidate' ]; then
+    echo entered-candidate > "$HOME/activated-by"
+fi
+exec "{}" "$@"
+CANDIDATE
+    chmod 755 "$CARGO_TARGET_DIR/release/plangraph"
+fi
+"#,
+            env!("CARGO_BIN_EXE_plangraph")
+        ),
+    );
+    write_executable(
+        fixture.tools.join("fixture-whoami"),
+        "#!/bin/sh\n[ -f \"$HOME/activated-by\" ] || { echo stale-activator >&2; exit 2; }\n",
+    );
+
+    let result = fixture.run();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(
+        fs::read_to_string(fixture.home.join("activated-by")).unwrap(),
+        "entered-candidate\n"
+    );
+}
+
 /// Model a prior healthy rollout for the local host.
 pub(super) fn known_good_fixture() -> Fixture {
     let fixture = Fixture::new();
