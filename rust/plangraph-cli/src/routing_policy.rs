@@ -1,5 +1,6 @@
 //! Native routing-policy commands for the spawner and Keeper.
 
+pub(crate) mod benchmark;
 mod keeper;
 
 use pg_worker_core::routing_policy::review::{
@@ -124,6 +125,7 @@ pub fn run(args: &[String]) -> i32 {
             .map_err(|error| error.to_string()),
         Some("phase-plan") => keeper::phase_plan(input),
         Some("phase-startable") => keeper::phase_startable(input),
+        Some("benchmark-rows") => benchmark::read(input),
         Some("review-seats") => serde_json::from_reader::<_, ReviewRequest>(input)
             .map_err(|error| error.to_string())
             .and_then(|request| request.select())
@@ -142,7 +144,7 @@ pub fn run(args: &[String]) -> i32 {
             })
             .map_err(|error| error.to_string()),
         _ => {
-            eprintln!("usage: plangraph routing-policy <agy-argv|required-seats|agy-quota-leg|phase-plan|phase-startable|review-seats|review-weak-pair|review-uncovered>");
+            eprintln!("usage: plangraph routing-policy <agy-argv|required-seats|agy-quota-leg|phase-plan|phase-startable|review-seats|review-weak-pair|review-uncovered|benchmark-rows>");
             return 2;
         }
     };

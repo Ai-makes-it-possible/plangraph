@@ -3,10 +3,8 @@ from __future__ import annotations
 
 import json
 import logging
-import sqlite3
 import time
 from datetime import datetime, timezone
-from pathlib import Path
 
 from plangraph.routing_errors import SpawnRefused
 
@@ -81,55 +79,7 @@ def benchmark_rows_from_db(path):
 
     Prefer the current catalog view. Older databases expose raw benchmark tables.
     """
-    try:
-        uri = Path(path).expanduser().resolve().as_uri() + "?mode=ro"
-        conn = sqlite3.connect(uri, uri=True)
-        try:
-            conn.row_factory = sqlite3.Row
-            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            table = next((t for t in BENCHMARK_COLUMNS if t in tables), None)
-            if table is None:
-                return {}, [f"{path}: missing benchmark table (catalog_benchmarks or model_benchmarks)"]
-            result = {}
-            cells = benchmark_cells(conn)
-            coding = {}
-            if cells is not None:
-                if "coding_index" in {c[1] for c in conn.execute("PRAGMA table_info(catalog_benchmarks)")}:
-                    # the coding index the view does not carry
-                    coding = dict(conn.execute("SELECT model_id, coding_index FROM catalog_benchmarks"))
-                for model, values in cells.items():
-                    first = next((row for row in values if row['legacy']), values[0])
-                    result[model] = dict(_utility_row(first), benchmark_rows=values,
-                                         benchmark_row_count=len(values))
-                    if coding.get(model) is not None:   # model-level: the cells stay the catalog's own rows
-                        result[model]["coding_index"] = coding[model]
-                raw_rows = ()
-            else:
-                raw_rows = conn.execute(f'SELECT * FROM "{table}"')
-            for raw in raw_rows:
-                row = dict(raw)
-                for original, canonical in BENCHMARK_COLUMNS[table].items():
-                    if original in row and canonical not in row:
-                        row[canonical] = row[original]
-                model = row.get("model_id")
-                if not isinstance(model, str) or not model:
-                    return {}, [f"{path}: {table} row missing model_id"]
-                if model in result:
-                    result[model]["benchmark_row_count"] += 1
-                else:
-                    result[model] = dict(row, benchmark_row_count=1)
-            # Bare harness models use the exact provider-qualified catalog key.
-            # Preserve explicit rows; absent measurements must remain gaps.
-            from .legs import DEFAULT_LEGS
-            for leg in DEFAULT_LEGS:
-                key = leg.model if '/' in leg.model else f'{leg.harness}/{leg.model}'
-                if key in result:
-                    result.setdefault(leg.model, result[key])
-            return result, []
-        finally:
-            conn.close()
-    except (OSError, ValueError, sqlite3.Error) as exc:
-        return {}, [f"{path}: cannot read benchmark database: {exc}"]
+    return tuple(json.loads(__import__("subprocess").run([__import__("os").environ.get("PLANGRAPH_BIN") or "plangraph", "routing-policy", "benchmark-rows"], input=json.dumps(dict(path=__import__("os").fspath(path), columns=list(BENCHMARK_COLUMNS.items()), legs=[(leg.model, leg.harness) for leg in __import__("plangraph.planner.legs", fromlist=["DEFAULT_LEGS"]).DEFAULT_LEGS])), encoding="utf-8", capture_output=True, check=True, timeout=10).stdout))
 
 
 # --- Rank eligibility rules (plangraph:ROUTE-RANK-RULES) -------------------------------------------

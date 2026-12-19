@@ -54,3 +54,45 @@ fn phase_assembly_defers_later_overlaps_and_preserves_candidate_evidence() {
     assert_eq!(blocked["ready"], false);
     assert_eq!(blocked["blocked"], json!(["no opencode leg"]));
 }
+
+#[test]
+fn installed_benchmark_reader_preserves_catalog_cells_and_legacy_rows() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("catalog.db");
+    let request = |path: &std::path::Path| {
+        json!({"path":path,
+        "columns":[["catalog_benchmarks",{}],["model_benchmarks",{"intelligence":"aa_intelligence","tok_per_s":"verified_tok_per_s"}]],
+        "legs":[["fixture","codex"],["unmeasured","codex"]]})
+    };
+    let absent = routing_policy("benchmark-rows", &request(&path));
+    assert!(absent[1][0]
+        .as_str()
+        .unwrap()
+        .contains("cannot read benchmark database"));
+    assert!(!path.exists());
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE model_benchmarks(model_id TEXT,intelligence REAL,tok_per_s REAL);
+        INSERT INTO model_benchmarks VALUES ('codex/fixture',40,70),('codex/fixture',10,20);",
+    )
+    .unwrap();
+    let legacy = routing_policy("benchmark-rows", &request(&path));
+    assert_eq!(legacy[1], json!([]));
+    assert_eq!(legacy[0]["codex/fixture"]["benchmark_row_count"], 2);
+    assert_eq!(legacy[0]["fixture"]["aa_intelligence"], 40.0);
+    assert_eq!(legacy[0]["fixture"]["verified_tok_per_s"], 70.0);
+    assert!(legacy[0].get("unmeasured").is_none());
+    conn.execute_batch("CREATE TABLE catalog_benchmarks(model_id TEXT,coding_index REAL);
+        INSERT INTO catalog_benchmarks VALUES ('codex/fixture',84);
+        CREATE VIEW catalog_benchmark_rows AS
+         SELECT 'codex/fixture' AS model_id,'high' AS effort,'codex' AS harness,75.0 AS score,0 AS legacy,0.2 AS cost_per_task_usd
+         UNION ALL SELECT 'codex/fixture','medium','codex',50.0,1,NULL;").unwrap();
+    let current = routing_policy("benchmark-rows", &request(&path));
+    let row = &current[0]["fixture"];
+    assert_eq!(row["aa_intelligence"], 50.0);
+    assert_eq!(row["coding_index"], 84.0);
+    assert_eq!(row["benchmark_row_count"], 2);
+    assert!(row.get("cost_per_task_usd").is_none());
+    assert_eq!(row["benchmark_rows"][0]["effort"], "high");
+    assert_eq!(row["benchmark_rows"][0]["score"], 75.0);
+}

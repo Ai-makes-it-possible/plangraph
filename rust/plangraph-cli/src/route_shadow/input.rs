@@ -165,12 +165,7 @@ pub(super) struct Bench {
 impl Bench {
     pub fn open(path: &Path) -> Result<Self, rusqlite::Error> {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let current: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'view'
-                AND name = 'catalog_benchmark_rows')",
-            [],
-            |row| row.get(0),
-        )?;
+        let current = crate::routing_policy::benchmark::has_preferred_view(&conn)?;
         let (source, query) = if current {
             (
                 "preferred",

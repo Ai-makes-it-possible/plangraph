@@ -58,8 +58,10 @@ Operator safety rules and `route_card` tier order come first; U_core permutes me
 CLI route/spawn and MCP load an existing `PLANGRAPH_CATALOG_DB` (default `~/.cache/plangraph/spawner_catalog.db`), unless `--bench-db`/`bench_db` overrides it.
 Route JSON `candidates` exposes each leg's tier, `u_core` (null without a row), `p_source` (`prior`/`measured`), and skip reason/evidence; live limited legs are skipped.
 
-`benchmark_rows_from_db(path)` returns `(rows_by_model_id, errors)` using SQLite
-read-only mode and prefers the catalog view by effort and harness. It never creates a database.
+`benchmark_rows_from_db(path)` calls `plangraph routing-policy benchmark-rows`
+for the installed SQLite snapshot. The Rust reader opens the file read-only,
+prefers the catalog view by effort and harness, and returns `(rows_by_model_id, errors)`.
+Route shadowing uses the same preferred-view detection.
 Older images expose `catalog_benchmarks` or OmniRoute `model_benchmarks`.
 `BENCHMARK_COLUMNS` documents the small column alias map. Missing/unreadable files,
 missing tables and malformed model IDs return an empty mapping with explicit errors. Shared default registrations do not change explicit effort-model alias resolution.
