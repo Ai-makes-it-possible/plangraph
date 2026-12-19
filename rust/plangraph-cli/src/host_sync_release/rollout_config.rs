@@ -15,6 +15,8 @@ pub(super) struct Config {
     pub(super) spawn: Vec<String>,
     #[serde(default)]
     pub(super) units: Vec<String>,
+    #[serde(default = "super::default_non_release_health_units")]
+    pub(super) non_release_health_units: Vec<String>,
     #[serde(default)]
     pub(super) with_keeper_backup: bool,
     pub(super) build_host: Option<super::super::rollout_artifacts::BuildHost>,

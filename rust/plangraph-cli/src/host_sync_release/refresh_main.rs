@@ -140,7 +140,7 @@ fn activate(
     let host = InstallHost::local(home, env.host_name.as_deref().unwrap_or("local"));
     install_with(repo, &host, keeper, plan::plan, None, |names| {
         snapshot
-            .capture_binaries(&binary_dir(home), &names)
+            .capture_binaries(&binary_dir(home), names)
             .map_err(io::Error::other)
     })?;
     super::super::host_profile::observe_local_release(repo, home, |paths| {

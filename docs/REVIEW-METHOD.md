@@ -162,6 +162,10 @@ base is an ancestor of the reviewed head and that the head is contained in
 the same observed `origin/main` used by the freshness check. The seat and
 approval name the original range.
 
+For a branch awaiting landing that is behind main, the CLI checks that the
+pinned head merges cleanly with the observed main tip. A merge conflict
+refuses the review before routing seats.
+
 The 400-line limit is informed by Cisco and SmartBear's field study of human
 reviews. Magistrate's delegation prompt specifies groups of one to five related
 files. The EMNLP 2025 experiment isolates context length from retrieval and
