@@ -6,7 +6,6 @@ use super::{
 use crate::{atomic, ci_watch::github::Gh, oversight};
 use pg_worker_core::redact;
 use std::{
-    collections::BTreeSet,
     fs::{self, File},
     io,
     path::{Path, PathBuf},
@@ -18,7 +17,7 @@ mod health_checks;
 mod mirrors;
 #[path = "rollout_restore.rs"]
 pub(super) mod restore;
-use health_checks::{binary_health, failed_units, health, retry, spawn_health};
+use health_checks::{binary_health, health, retry, spawn_health, UnitBaseline};
 #[path = "rollout_cli.rs"]
 mod cli;
 #[path = "rollout_markers.rs"]
@@ -35,6 +34,11 @@ pub(in crate::host_sync) use cli::run;
 mod config;
 pub(super) use config::check_mirrors;
 use config::Config;
+
+/// Leave provider liveness failures to the scheduled probe and Oversight.
+fn default_non_release_health_units() -> Vec<String> {
+    vec!["plangraph-review-probe.service".into()]
+}
 
 impl Config {
     /// Locate the repository namespace after verifying the shared store is available.
@@ -76,7 +80,6 @@ impl Cycle<'_> {
     fn activate(
         &mut self,
         snapshot: &mut restore::Snapshot,
-        failed_before: &BTreeSet<String>,
         bin: &Path,
         source: Option<BuildRelease<'_>>,
     ) -> Result<serde_json::Value, String> {
@@ -93,8 +96,7 @@ impl Cycle<'_> {
             return Err("checkout HEAD differs from the release".into());
         }
         self.step = "install";
-        let mut names = Vec::new();
-        install_with(
+        let (names, failed_before) = install_with(
             repo,
             &InstallHost::local(self.home, &config.host),
             config.with_keeper_backup,
@@ -102,10 +104,9 @@ impl Cycle<'_> {
             source.as_ref(),
             |binaries| {
                 snapshot
-                    .capture_binaries(bin, &binaries)
+                    .capture_binaries(bin, binaries)
                     .map_err(io::Error::other)?;
-                names = binaries;
-                Ok(())
+                UnitBaseline::capture(repo).map_err(io::Error::other)
             },
         )
         .map_err(|e| e.to_string())?;
@@ -122,11 +123,7 @@ impl Cycle<'_> {
         self.step = "dry-run-spawn";
         retry(self.step, || spawn_health(repo, &config.spawn))?;
         self.step = "failed-units-after";
-        let failed = failed_units(repo)?;
-        let newly_failed = failed
-            .difference(failed_before)
-            .cloned()
-            .collect::<Vec<_>>();
+        let newly_failed = failed_before.newly_failed(repo, &config.non_release_health_units)?;
         if !newly_failed.is_empty() {
             self.step = "newly-failed-units";
             return Err(format!("units newly failed: {}", newly_failed.join(", ")));

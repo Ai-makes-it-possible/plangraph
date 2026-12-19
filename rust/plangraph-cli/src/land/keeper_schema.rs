@@ -99,36 +99,32 @@ pub fn rise(
 /// `land-train keeper-schema --repo DIR --base SHA --head SHA [--project PROJECT] [--go-statement TEXT --pr N --slug OWNER/NAME]`:
 /// the two evidence fields of a train as one JSON line, `{"keeper_schema": {"base": N, "head": M},
 /// "migration": K|null}`. The versions come from the pinned revisions; `migration` is the field of the GO
-/// statement, which must name this exact pull request and head or the command refuses.
+/// statement, which must name this pull request and canonical head or the command refuses.
 pub(super) fn run_cli(
     flags: &std::collections::BTreeMap<String, String>,
     python: &dyn Fn() -> Command,
 ) -> Result<Vec<String>, String> {
     let need = |k: &str| flags.get(k).ok_or_else(|| format!("missing --{k}"));
     let repo = Path::new(need("repo")?);
-    let head_rev = need("head")?;
-    let aliases = flags
-        .get("project")
-        .map(|project| crate::keeper_commit_map::Aliases::configured(project))
+    let project = flags.get("project").map(String::as_str).or_else(|| {
+        flags
+            .get("slug")
+            .map(|slug| slug.rsplit('/').next().unwrap_or(slug))
+    });
+    let aliases = project
+        .map(crate::keeper_commit_map::Aliases::configured)
         .transpose()?
         .unwrap_or_default();
-    let exact_head = aliases.required(head_rev)?;
-    let (base, head) = (
-        at(repo, aliases.required(need("base")?)?, python)?,
-        at(repo, exact_head, python)?,
-    );
+    let head_rev = aliases.required(need("head")?)?;
+    let base_rev = aliases.required(need("base")?)?;
+    let (base, head) = (at(repo, base_rev, python)?, at(repo, head_rev, python)?);
     let migration = match flags.get("go-statement") {
         Some(text) => {
             let pr = need("pr")?
                 .parse::<u64>()
                 .map_err(|e| format!("--pr: {e}"))?;
-            let full = if exact_head != head_rev && pg_worker_core::lane_delete::valid_sha(head_rev)
-            {
-                head_rev.to_owned()
-            } else {
-                git::out(repo, &["rev-parse", &format!("{exact_head}^{{commit}}")])?
-            };
-            super::go_statement::migration_for(text, need("slug")?, pr, &full)?
+            let full = git::out(repo, &["rev-parse", &format!("{head_rev}^{{commit}}")])?;
+            super::go_statement::migration_for(text, need("slug")?, pr, &full, &aliases)?
         }
         None => None,
     };

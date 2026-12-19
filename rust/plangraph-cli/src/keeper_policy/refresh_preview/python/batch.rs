@@ -1,15 +1,16 @@
 //! Attach native observation preparation to a private Keeper scan.
-use super::{cstr, MethodDef, Object, Python, Raw, Result, CALLBACK_API};
+use super::{cstr, MethodCall, MethodDef, Object, Python, Raw, Result, CALLBACK_API};
 use std::{marker::PhantomData, ptr};
 
 static SNAPSHOT: MethodDef = method(c"native_refresh_snapshot", snapshot);
+static SCAN: MethodDef = method(c"native_merge_scan", scan_projects);
 static WARM: MethodDef = method(c"native_refresh_warm", warm);
 static LOOKUP: MethodDef = method(c"native_refresh_lookup", lookup);
 
 pub(super) const fn method(name: &'static std::ffi::CStr, call: super::CFunction) -> MethodDef {
     MethodDef {
         name: name.as_ptr(),
-        call,
+        call: MethodCall { positional: call },
         flags: 0x0001,
         doc: ptr::null(),
     }
@@ -56,11 +57,20 @@ impl<'py> Object<'py> {
     }
 }
 
+/// Attach batching only to the detached scan, leaving the live store's adapters alone.
 unsafe extern "C" fn snapshot(original: Raw, _: Raw) -> Raw {
     invoke(original, ptr::null_mut(), |py, original, _| {
         let Some(read) = original.call_preserving_error(&[], || Ok(()))? else {
             return Ok(None);
         };
+        // The legacy projects control also reads candidates, outside any generation.
+        if !py
+            .module("plangraph.keeper.timing")?
+            .method("merge_refresh_timing", &[])?
+            .truth()?
+        {
+            return Ok(Some(read));
+        }
         let scan = read.tuple_at(1)?;
         isolate_adapters(py, &scan)?;
         let warm = scan.attr("_warm_merge_candidates")?;
@@ -69,7 +79,16 @@ unsafe extern "C" fn snapshot(original: Raw, _: Raw) -> Raw {
             "_warm_merge_candidates",
             &py.scoped_callable(&WARM, &payload)?,
         )?;
+        scan.set("warm_merge_scan", &py.scoped_callable(&SCAN, &scan)?)?;
         Ok(Some(read))
+    })
+}
+
+/// Run bounded phases on the detached store used by the published generation.
+unsafe extern "C" fn scan_projects(scan: Raw, args: Raw) -> Raw {
+    invoke(scan, args, |py, scan, args| {
+        super::super::scan::warm_scan(py, &scan, &args.tuple_at(0)?)?;
+        Ok(Some(py.module("builtins")?.attr("None")?))
     })
 }
 
@@ -91,6 +110,16 @@ fn isolate_adapters<'py>(py: &'py Python, scan: &Object<'py>) -> Result<()> {
         let adapter = scan.method("_adapter", &[&key])?;
         if !adapter.truth()? {
             continue;
+        }
+        if name == "git" {
+            let fields = builtins.method("getattr", &[&adapter, &py.text("__dict__")?, &none])?;
+            if fields.value != none.value {
+                // Share the normal work index across generations, including the first cold read.
+                fields.method(
+                    "setdefault",
+                    &[&py.text("_context_work_index")?, &py.dict()?],
+                )?;
+            }
         }
         let adapter = copy.call(&[&adapter], &[])?;
         if name == "git"

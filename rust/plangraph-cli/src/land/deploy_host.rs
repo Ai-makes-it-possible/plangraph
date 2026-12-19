@@ -108,15 +108,35 @@ pub fn parse_show(text: &str) -> RunRead {
     }
 }
 
+/// Translate binary release verification into the deployment status contract.
+fn binary_status(installed: bool) -> RunRead {
+    RunRead {
+        is_active: if installed { "installed" } else { "stale" }.into(),
+        result: None,
+        exec_main_exit_timestamp: None,
+        oneshot: false,
+        invocation: None,
+    }
+}
+
 /// Validate a release receipt (schema 1 or 2) for `bin` and require a matching head when supplied.
 pub(super) fn parse_release_receipt(
     receipt: &serde_json::Value,
     bin: &str,
     expected_head: Option<&str>,
 ) -> bool {
+    release_binary_digest(receipt, bin, expected_head).is_some()
+}
+
+/// Read the named artifact digest from either supported receipt representation.
+pub(super) fn release_binary_digest<'a>(
+    receipt: &'a serde_json::Value,
+    bin: &str,
+    expected_head: Option<&str>,
+) -> Option<&'a str> {
     let schema = receipt.get("schema").and_then(|s| s.as_u64());
     if !schema.is_none_or(|s| s == 1 || s == 2) {
-        return false;
+        return None;
     }
     let head_ok = expected_head.is_none_or(|want| {
         receipt
@@ -125,16 +145,22 @@ pub(super) fn parse_release_receipt(
             .and_then(|v| v.as_str())
             == Some(want)
     });
-    head_ok
-        && receipt["binaries"].as_object().is_some_and(|bins| {
-            bins.iter().any(|(k, v)| {
-                k.trim_end_matches(".exe") == bin
-                    && ((schema != Some(2) && v.as_str().is_some_and(|s| !s.is_empty()))
-                        || (schema != Some(1)
-                            && v.get("sha256")
-                                .and_then(|s| s.as_str())
-                                .is_some_and(|s| !s.is_empty())))
-            })
+    if !head_ok {
+        return None;
+    }
+    receipt["binaries"]
+        .as_object()?
+        .iter()
+        .filter(|(name, _)| name.trim_end_matches(".exe") == bin)
+        .find_map(|(_, value)| {
+            let digest = match schema {
+                Some(1) => value.as_str(),
+                Some(2) => value.get("sha256").and_then(serde_json::Value::as_str),
+                _ => value
+                    .as_str()
+                    .or_else(|| value.get("sha256").and_then(serde_json::Value::as_str)),
+            }?;
+            (!digest.is_empty()).then_some(digest)
         })
 }
 
@@ -272,7 +298,7 @@ impl Step<'_> {
         Ok(Some(id.trim().to_owned()).filter(|s| !s.is_empty()))
     }
 
-    /// Read the installed unit state or the verified user release receipt.
+    /// Read unit state or verify release identity and any reported current reader.
     pub fn read(&self, unit: &str) -> Result<RunRead, String> {
         if let Some(bin) = unit.strip_prefix("bin:") {
             let installed = match self.require_landed() {
@@ -283,18 +309,21 @@ impl Step<'_> {
                     let (ok, out) = self.sys.run(&argv)?;
                     let receipt: serde_json::Value =
                         serde_json::from_str(out.trim()).unwrap_or_default();
+                    #[cfg(target_os = "linux")]
+                    if ok && bin == "pg-process-cwds" && receipt["process_reader_current"] != false
+                    {
+                        use super::deploy_process_reader::{published, release_digest};
+                        let installed = match release_digest(&receipt, &head) {
+                            Some(digest) => published(self.sys, digest)?,
+                            None => false,
+                        };
+                        return Ok(binary_status(installed));
+                    }
                     ok && parse_release_receipt(&receipt, bin, Some(&head))
                 }
                 Err(_) => false,
             };
-            let is_active = if installed { "installed" } else { "stale" };
-            return Ok(RunRead {
-                is_active: is_active.into(),
-                result: None,
-                exec_main_exit_timestamp: None,
-                oneshot: false,
-                invocation: None,
-            });
+            return Ok(binary_status(installed));
         }
         let (_, out) = self
             .sys

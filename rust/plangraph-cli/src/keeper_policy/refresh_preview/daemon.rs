@@ -200,6 +200,7 @@ fn run_pass(
     }
     let mut response = json!({
         "scan": "ready", "elapsed_seconds": elapsed.as_secs_f64(), "within_budget": elapsed < budget,
+        "budget_seconds": (!request.full).then_some(budget.as_secs()),
         "closed": report.closed, "listed": report.listed, "would_close": report.would_close,
         "scan_errors": report.errors, "deployment_pending": report.deployments,
         "parts": report.parts, "merged_not_done": report.pending.len(),
@@ -307,6 +308,7 @@ fn pages(
     }
 }
 
+/// Apply a page against the frozen bundle and restore the writer's previous view.
 fn apply_page<'py>(
     session: &Session<'py>,
     scope: Option<&scope::Selection>,
@@ -329,18 +331,16 @@ fn apply_page<'py>(
         if let Some(scope) = scope {
             scope.bind_page(session, &store, &session.none, after)?;
         }
-        super::release::with_gate(py, &store, || {
-            store.attr("close_merged_auto")?.call(
-                &[principal],
-                &[
-                    ("apply", yes),
-                    ("frozen", yes),
-                    ("limit", &py.int(scope::PAGE_SIZE as _)?),
-                    ("after", after),
-                    ("require_seats", seats),
-                ],
-            )
-        })
+        store.attr("close_merged_auto")?.call(
+            &[principal],
+            &[
+                ("apply", yes),
+                ("frozen", yes),
+                ("limit", &py.int(scope::PAGE_SIZE as _)?),
+                ("after", after),
+                ("require_seats", seats),
+            ],
+        )
     })();
     for name in names
         .iter()

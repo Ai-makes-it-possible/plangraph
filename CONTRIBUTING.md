@@ -115,6 +115,7 @@ affected preflight. Other refs refuse the flag. On a train push, a missing
 resolver commit and the invalid trailer.
 Private scrub words come from `PLANGRAPH_SCRUB_WORDS` or `~/.config/plangraph/scrub-words.txt`;
 when neither is present, public rules still run but scrub reports SKIP with a reason.
+A public-scrub hit on a published constant in a test fixture (for example a systemd journal MESSAGE_ID) is allowed by one `[[scrub.allow_value]]` entry in `tools/split/scrub_ci.toml` that names the file, the rule, the value's sha256 from `--hash-hits` and why the value is public; never split or reword a value to hide it from the scrub.
 `PREFLIGHT_TOOLS_DIR` overrides tool paths in direct preflight runs.
 The revision controls `FILESIZE_REQUIRE_BASE`, `NEWCODE_BASE` and `CHANGELOG_BASE`
 are scoped to policy checks. Other families receive none of these controls,
@@ -804,14 +805,19 @@ base-revision OPERATOR authority; D-5840 and D-5830 do not count. See
 
 The pre-push hook runs `git diff --check origin/main...head` on the committed
 tree and checks commit trailers on `origin/main..head` before scrub and
-preflight. It queries open PR heads and checks foreign merges when gh/network
-access is available; offline pushes still run the local trailer gate and
-explicitly report the skipped open-PR check. Whitespace diagnostics show the
-path, line and Git rule. Refused pushes outside a native writer run leave a private event for
-`plangraph oversight run --check friction.untracked`.
+preflight. The hook delegates open-PR discovery and the foreign-merge check
+to `plangraph pre-push-open-pr`. The commit-gate helper uses the same command
+in `--snapshot` mode with saved open and folded head lists. Offline pushes still
+run the local trailer gate and report the skipped open-PR check. Whitespace
+diagnostics show the path, line and Git rule. Refused pushes outside a native
+writer run leave a private event for `plangraph oversight run --check friction.untracked`.
 For a landing train re-push, keep the folded parts' head SHAs in the train PR's
 part table. `merge_batch push` uses the batch's saved part heads for the first
 push, before the batch PR exists. See [the commit gate](docs/ci-gate.md).
+
+`tools/apply_batch.py --dry-run` delegates batch validation and preview to
+`plangraph apply-batch-dry-run`. It uses the CLI on `PATH` or runs the checkout's
+CLI through Cargo when the installed CLI is unavailable.
 
 Review prompt builders use `src/plangraph/review/review_brief.md` through
 `plangraph.review.prompt.render_brief`. Supply item context explicitly (the judge
