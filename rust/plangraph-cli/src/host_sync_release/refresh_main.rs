@@ -1,7 +1,7 @@
 use super::{
-    binary_dir, claude_hooks, git, install_with, plan, readback, rollout::restore::Snapshot,
-    state_path, Env,
+    binary_dir, claude_hooks, git, install_with, plan, readback, rollout, state_path, Env,
 };
+use rollout::restore::Snapshot;
 use std::{ffi::OsString, fs, io, path::Path};
 
 const MAIN: &str = "refs/remotes/origin/main";
@@ -71,7 +71,12 @@ pub(super) fn fetch_main_with(git: impl Fn(&[&str]) -> io::Result<String>) -> io
 }
 
 /// Activate an exact landed release or restore the checkout and installed files after failure.
-fn refresh(repo: &Path, home: &Path, keeper: bool) -> io::Result<(String, String)> {
+fn refresh(
+    repo: &Path,
+    home: &Path,
+    xdg_config: Option<&Path>,
+    keeper: bool,
+) -> io::Result<(String, String)> {
     if git(repo, &["symbolic-ref", "--quiet", "HEAD"])? != "refs/heads/main" {
         return Err(io::Error::other("host checkout must be on main"));
     }
@@ -80,16 +85,24 @@ fn refresh(repo: &Path, home: &Path, keeper: bool) -> io::Result<(String, String
     let _lock = crate::atomic::try_lock(&state.join("host-rollout"))?;
     let pending = state.join("rollout-restore.json");
     if let Some(prior) = Snapshot::load(&pending).map_err(io::Error::other)? {
-        prior
-            .restore_release(repo, home)
-            .and_then(|()| prior.finish())
-            .map_err(io::Error::other)?;
+        if !prior
+            .published(repo, |sha| {
+                rollout::legacy_receipt(repo, home, xdg_config, sha)
+            })
+            .map_err(io::Error::other)?
+        {
+            prior
+                .restore_release(repo, home)
+                .map_err(io::Error::other)?;
+        }
+        prior.finish().map_err(io::Error::other)?;
     }
     let expected = fetch_main(repo)?;
     let base = git(repo, &["rev-parse", "HEAD"])?;
     git(repo, &["merge-base", "--is-ancestor", &base, &expected])?;
-    let mut snapshot = Snapshot::start_release(&pending, repo, home, keeper, &base, &expected, &[])
-        .map_err(io::Error::other)?;
+    let mut snapshot =
+        Snapshot::start_release(&pending, repo, home, keeper, &base, &expected, None)
+            .map_err(io::Error::other)?;
     match activate(repo, home, keeper, &expected, &mut snapshot) {
         Ok(tree) => {
             snapshot.finish().map_err(io::Error::other)?;
@@ -148,10 +161,19 @@ pub(in crate::host_sync) fn run(args: &[OsString]) -> i32 {
             return 2;
         }
     };
-    let result = Env::from_process()
+    let env = Env::from_process();
+    let result = env
         .home
+        .as_deref()
         .ok_or_else(|| io::Error::other("HOME is not set"))
-        .and_then(|home| refresh(Path::new(repo), &home, keeper));
+        .and_then(|home| {
+            refresh(
+                Path::new(repo),
+                home,
+                env.xdg_config_home.as_deref(),
+                keeper,
+            )
+        });
     match result {
         Ok((head, release)) => {
             println!("at {head} installed {release}");

@@ -15,6 +15,8 @@ mod hooks;
 mod keeper_schema_fixture;
 #[path = "host_sync_rollout/mirror_drift.rs"]
 mod mirror_drift;
+#[path = "host_sync_rollout/recovery.rs"]
+mod recovery;
 #[path = "host_sync_rollout/review.rs"]
 mod review;
 

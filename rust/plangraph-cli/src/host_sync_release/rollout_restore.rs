@@ -1,5 +1,5 @@
 //! Durable restore set for a host release cycle.
-use super::{git, health_checks::command, stamp_path, state_path, Config};
+use super::{git, health_checks::command, recovery_receipt, stamp_path, state_path, Config};
 use crate::atomic;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -15,6 +15,14 @@ struct FileBackup {
     copy: Option<PathBuf>,
 }
 
+#[derive(Default, Deserialize, Serialize)]
+enum Completion {
+    #[default]
+    Legacy,
+    Manual,
+    Rollout(PathBuf),
+}
+
 #[derive(Deserialize, Serialize)]
 pub(in crate::host_sync::release) struct Snapshot {
     path: PathBuf,
@@ -25,6 +33,8 @@ pub(in crate::host_sync::release) struct Snapshot {
     reload: bool,
     #[serde(default)]
     restore_profile: bool,
+    #[serde(default)]
+    completion: Completion,
 }
 
 impl Snapshot {
@@ -35,6 +45,7 @@ impl Snapshot {
         home: &Path,
         base: &str,
         sha: &str,
+        receipt: &Path,
     ) -> Result<Self, String> {
         Self::start_release(
             path,
@@ -43,7 +54,7 @@ impl Snapshot {
             config.with_keeper_backup,
             base,
             sha,
-            &config.units,
+            Some((&config.units, receipt)),
         )
     }
 
@@ -55,8 +66,12 @@ impl Snapshot {
         keeper: bool,
         base: &str,
         sha: &str,
-        units: &[String],
+        rollout: Option<(&[String], &Path)>,
     ) -> Result<Self, String> {
+        let (units, completion) = rollout
+            .map_or((&[][..], Completion::Manual), |(units, receipt)| {
+                (units, Completion::Rollout(receipt.into()))
+            });
         let mut snapshot = Self {
             path: path.into(),
             repo: repo.canonicalize().map_err(|e| e.to_string())?,
@@ -65,6 +80,7 @@ impl Snapshot {
             files: Vec::new(),
             reload: !units.is_empty(),
             restore_profile: false,
+            completion,
         };
         let dir = snapshot.directory();
         if dir.exists() {
@@ -105,6 +121,28 @@ impl Snapshot {
     /// The release revision described by this transaction.
     pub(super) fn sha(&self) -> &str {
         &self.sha
+    }
+
+    /// Check the operation's publication record before deciding whether to restore its files.
+    pub(in crate::host_sync::release) fn published(
+        &self,
+        repo: &Path,
+        legacy: impl FnOnce(&str) -> Result<bool, String>,
+    ) -> Result<bool, String> {
+        self.verify_checkout(repo)?;
+        match &self.completion {
+            Completion::Legacy => legacy(&self.sha),
+            Completion::Manual => Ok(false),
+            Completion::Rollout(path) => recovery_receipt(path, &self.sha),
+        }
+    }
+
+    /// Bind recovery to the checkout captured by the journal.
+    fn verify_checkout(&self, repo: &Path) -> Result<(), String> {
+        if repo.canonicalize().map_err(|e| e.to_string())? != self.repo {
+            return Err("restore journal belongs to a different checkout".into());
+        }
+        Ok(())
     }
 
     /// Capture every binary the candidate installer can create or replace.
@@ -188,9 +226,7 @@ impl Snapshot {
         home: &Path,
         restore_profile: impl FnOnce() -> io::Result<()>,
     ) -> Result<(), String> {
-        if repo.canonicalize().map_err(|e| e.to_string())? != self.repo {
-            return Err("restore journal belongs to a different checkout".into());
-        }
+        self.verify_checkout(repo)?;
         let current = git(&self.repo, &["rev-parse", "HEAD"]).map_err(|e| e.to_string())?;
         if current == self.sha {
             git(&self.repo, &["reset", "--keep", &self.base]).map_err(|e| e.to_string())?;
@@ -300,7 +336,7 @@ fn profile_rollback_restores_generated_files_before_restarting_units() {
     fs::create_dir_all(previous.parent().unwrap()).unwrap();
     fs::write(previous, "old").unwrap();
     let mut snapshot =
-        Snapshot::start_release(&journal, root, root, false, &before, &after, &[]).unwrap();
+        Snapshot::start_release(&journal, root, root, false, &before, &after, None).unwrap();
     snapshot.capture_profile(&paths).unwrap();
     for path in &paths {
         fs::create_dir_all(path.parent().unwrap()).unwrap();

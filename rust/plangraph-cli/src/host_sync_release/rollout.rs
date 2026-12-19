@@ -130,7 +130,9 @@ impl Cycle<'_> {
             return Ok(());
         };
         self.sha = snapshot.sha().into();
-        if receipt(shared, &self.sha, &self.config.host)? {
+        if snapshot.published(&self.config.repo, |sha| {
+            receipt(shared, sha, &self.config.host)
+        })? {
             return if self.dry_run {
                 self.trace(
                     "PLAN recovery",
@@ -251,7 +253,41 @@ fn receipt_path(shared: &Path, sha: &str, host: &str) -> PathBuf {
 
 /// Verify the canary or local host published a receipt for this exact revision.
 fn receipt(shared: &Path, sha: &str, host: &str) -> Result<bool, String> {
-    match fs::read_to_string(receipt_path(shared, sha, host)) {
+    receipt_matches(&receipt_path(shared, sha, host), sha)
+}
+
+/// Recover older timer journals using the local rollout policy for the same checkout.
+pub(super) fn legacy_receipt(
+    repo: &Path,
+    home: &Path,
+    xdg_config: Option<&Path>,
+    sha: &str,
+) -> Result<bool, String> {
+    let config: Config = serde_json::from_reader(
+        File::open(cli::policy_path(home, xdg_config))
+            .map_err(|error| format!("cannot read rollout policy for legacy journal: {error}"))?,
+    )
+    .map_err(|error| format!("cannot parse rollout policy for legacy journal: {error}"))?;
+    config.validate()?;
+    if config.repo.canonicalize().map_err(|e| e.to_string())?
+        != repo.canonicalize().map_err(|e| e.to_string())?
+    {
+        return Err("rollout policy for legacy journal belongs to a different checkout".into());
+    }
+    recovery_receipt(&receipt_path(&config.shared_dir(), sha, &config.host), sha)
+}
+
+/// Require the receipt store to be accessible before treating a missing receipt as unpublished.
+fn recovery_receipt(path: &Path, sha: &str) -> Result<bool, String> {
+    if !path.is_absolute() || path.parent().is_none_or(|parent| !parent.is_dir()) {
+        return Err("the rollout receipt directory is unavailable".into());
+    }
+    receipt_matches(path, sha)
+}
+
+/// Compare the publication record to the exact revision in the journal or policy.
+fn receipt_matches(path: &Path, sha: &str) -> Result<bool, String> {
+    match fs::read_to_string(path) {
         Ok(value) => Ok(value == sha),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error.to_string()),

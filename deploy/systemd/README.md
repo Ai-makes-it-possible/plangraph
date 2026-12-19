@@ -207,8 +207,7 @@ Keeper backup profile before the controller cycle. The controller reads the
 producer's receipt under its shared release lock and verifies the exact
 activated SHA, release inputs and executable checksums. An absent or older
 receipt permits a local build. An unreadable source or corrupt matching
-release stops the cycle. The controller copies artifacts without invoking
-Cargo when the receipt matches.
+release stops the cycle. The controller copies binaries from a matching receipt.
 
 Only the exact main tip with green required checks can roll out. The canary
 publishes a shared receipt after health passes. Local activation errors restore
@@ -223,8 +222,9 @@ before activation. The rollout test exercises that hold with an executable Keepe
 migration registry. Read each host’s failures with
 `plangraph oversight inbox --role attended-impl`.
 
-A failed merge, installation, or release readback restores the previous checkout
-and captured artifacts, including Claude hooks.
+A failed activation restores the previous checkout and captured artifacts. A
+pending journal is retired when its exact good receipt is present. Recovery
+uses the local rollout policy to find receipts for older journals.
 
 Each cycle also applies the matching `configuration/hosts/<host>.toml` to
 the worker service environment. The profile rollout verifies active service
@@ -266,11 +266,11 @@ The timer verifies the primary checkout's tracking tip after the mirror work
 before reporting the whole cycle current.
 
 Host sync reads the candidate's `.claude/settings.json` and deploy manifest
-before moving main. Rollout builds the registered command hooks from the
-candidate and installs them at their manifest paths before advancing the
-checkout. Rollout restores the previous hook
-binaries if activation fails. `--install-release` also installs the hooks
-for the supplied checkout, and `--check-release` checks their executability.
+before moving main. It copies the hooks when the verified build-host receipt
+covers them all and builds them locally from the pinned candidate otherwise.
+It installs them at their manifest paths before advancing the checkout.
+`--install-release` also installs the hooks for the supplied checkout, and
+`--check-release` checks their executability.
 Declare every command hook's destination in the manifest for all roles.
 Use a literal executable path or the `sh -c '…; exec "$1" MODE' _ "$HOME/…"`
 form in the settings so host sync can resolve the path without executing the hook.

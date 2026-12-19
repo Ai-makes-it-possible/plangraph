@@ -22,9 +22,7 @@ impl Cycle<'_> {
         let mut gh = Gh {
             repo: config.github_repo.clone(),
         };
-        let shared = config
-            .shared_state
-            .join(config.github_repo.replace('/', "~"));
+        let shared = config.shared_dir();
         self.step = "shared-state";
         if !config.shared_state.is_dir() {
             return Err("the configured shared_state directory is unavailable".into());
@@ -245,7 +243,14 @@ impl Cycle<'_> {
             return Ok(None);
         }
         self.step = "snapshot";
-        let mut snapshot = restore::Snapshot::start(&pending, config, self.home, &base, &self.sha)?;
+        let mut snapshot = restore::Snapshot::start(
+            &pending,
+            config,
+            self.home,
+            &base,
+            &self.sha,
+            &local_receipt,
+        )?;
         let release = self
             .activate(&mut snapshot, &failed_before, &bin, source)
             .inspect_err(|error| {

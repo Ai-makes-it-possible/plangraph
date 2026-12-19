@@ -45,7 +45,24 @@ pub(super) fn verify(repo: &Path, head: &str, home: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Install pinned hooks from the verified build host or a local build before activating the checkout.
+/// Determine whether the pinned hook set needs a local build during rollout.
+pub(super) fn needs_local_build(
+    repo: &Path,
+    head: &str,
+    home: &Path,
+    source: &BuildRelease<'_>,
+) -> io::Result<bool> {
+    Ok(!covers_hooks(&required(repo, head, home)?, &source.receipt))
+}
+
+/// A producer can supply the hook set only when its receipt records every artifact.
+fn covers_hooks(hooks: &BTreeMap<PathBuf, plan::Binary>, receipt: &ReleaseReceipt) -> bool {
+    hooks
+        .values()
+        .all(|(_, name)| receipt.binaries.contains_key(&executable(name)))
+}
+
+/// Install pinned hooks from a complete producer receipt or build them before activation.
 pub(super) fn install(
     repo: &Path,
     head: &str,
@@ -58,7 +75,7 @@ pub(super) fn install(
     if hooks.is_empty() {
         return Ok(());
     }
-    if let Some(source) = source {
+    if let Some(source) = source.filter(|source| covers_hooks(&hooks, &source.receipt)) {
         return publish(&hooks, source.bin, Some(&source.receipt), before_publish);
     }
     let binaries: Vec<_> = hooks

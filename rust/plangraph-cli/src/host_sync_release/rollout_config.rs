@@ -25,6 +25,11 @@ pub(super) struct Config {
 }
 
 impl Config {
+    /// Locate this repository's receipts in the shared rollout store.
+    pub(super) fn shared_dir(&self) -> PathBuf {
+        self.shared_state.join(self.github_repo.replace('/', "~"))
+    }
+
     /// Require explicit fleet identity, a mounted receipt store, and safe health probes.
     pub(super) fn validate(&self) -> Result<(), String> {
         if !self.repo.is_absolute() || !self.shared_state.is_absolute() {
