@@ -4,10 +4,11 @@
 mod test_python;
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const BIN: &str = env!("CARGO_BIN_EXE_plangraph");
+const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 const SCRIPTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools");
 const FILE_SIZE_CHECKER: &str = include_str!("../../../tools/check_file_size.py");
 const SPAWNER_FOLD_CAP: usize = 668;
@@ -225,11 +226,22 @@ fn fold_areas_match_both_docs_maps() {
         .lines()
         .map(|line| line.split_once(':').unwrap().0)
         .collect();
-    let expected: Vec<_> = pg_worker_core::writer_docs_map::DOC_AREAS
-        .iter()
-        .map(|(_, reference)| *reference)
-        .collect();
-    assert_eq!(refs, expected);
+    let root = PathBuf::from(ROOT);
+    let python = fs::read_to_string(root.join("tools/check_changelog_docs.py")).unwrap();
+    let rust = fs::read_to_string(root.join("rust/worker-core/src/writer_docs_map.rs")).unwrap();
+    let python_map = regex::Regex::new(r#"fragment_docs = \{([^}]+)\}"#).unwrap();
+    let rust_map =
+        regex::Regex::new(r#"covered\.insert\(match &captures\[1\] \{([^}]+)\}"#).unwrap();
+    let python_pair = regex::Regex::new(r#""([a-z]+)": "([^"]+)""#).unwrap();
+    let rust_pair = regex::Regex::new(r#""([a-z]+)" => "([^"]+)""#).unwrap();
+    let pairs = |map: &regex::Regex, pair: &regex::Regex, source: &str| {
+        pair.captures_iter(&map.captures(source).unwrap()[1])
+            .map(|c| (c[1].to_owned(), c[2].to_owned()))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let expected = pairs(&python_map, &python_pair, &python);
+    assert_eq!(pairs(&rust_map, &rust_pair, &rust), expected);
+    assert_eq!(refs, expected.values().collect::<Vec<_>>());
 }
 
 #[test]

@@ -9,7 +9,11 @@ use regex::Regex;
 
 use super::docs_fold_git as git;
 
-pub(super) use pg_worker_core::writer_docs_map::DOC_AREAS as AREAS;
+pub(super) const AREAS: [(&str, &str); 3] = [
+    ("contributing", "CONTRIBUTING.md"),
+    ("keeper", "docs/KEEPER.md"),
+    ("spawner", "docs/SPAWNER.md"),
+];
 const MAX_PROSE_LINE: usize = 600;
 const USAGE: &str = "usage: plangraph land-train fold-docs --repo-dir DIR [--check 1 | --measure BASE..HEAD | --train PR --base SHA --merge SHA]";
 

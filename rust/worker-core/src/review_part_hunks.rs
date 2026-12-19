@@ -39,7 +39,7 @@ impl Fragment<'_> {
                 .file
                 .paths
                 .iter()
-                .all(|path| crate::writer_docs_map::is_policy_path(path) || path.ends_with(".lock"))
+                .all(|path| path == ".docs-map" || path.ends_with(".lock"))
     }
 }
 

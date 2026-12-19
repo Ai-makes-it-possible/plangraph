@@ -106,15 +106,6 @@ documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
 ["plangraph merge-close --keeper-scope"]
 documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
 
-["pg-policy --check-changelog-docs"]
-documentation = "docs/ci-gate.md#changelog-and-documentation-policy"
-
-["pg-policy --render-docs-map"]
-documentation = "CONTRIBUTING.md#changelog-and-documentation"
-
-["pg-policy --render-docs-map-unmapped"]
-documentation = "CONTRIBUTING.md#changelog-and-documentation"
-
 ["plangraph merge-close --scheduled"]
 documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
 

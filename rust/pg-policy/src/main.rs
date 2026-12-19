@@ -1,5 +1,4 @@
 //! New-code language policy. All authority is read from committed revisions.
-mod changelog_docs;
 mod keeper_collection;
 mod known_plan_item_keys;
 mod part_entry;
@@ -189,14 +188,6 @@ fn fast_check(args: &[String]) -> Result<Vec<String>, String> {
 
 fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
-    match args.first().map(String::as_str) {
-        Some("--check-changelog-docs") => std::process::exit(changelog_docs::run(&args[1..])),
-        Some("--render-docs-map") => std::process::exit(changelog_docs::render(&args[1..], false)),
-        Some("--render-docs-map-unmapped") => {
-            std::process::exit(changelog_docs::render(&args[1..], true))
-        }
-        _ => {}
-    }
     if args.as_slice() == ["--python-ports"] {
         if let Err(error) = pg_policy::report_python_ports() {
             eprintln!("python-ports: {error}");

@@ -29,30 +29,30 @@ fn retired_python_waivers_stay_retired() {
 
 #[test]
 fn hook_docs_mapping_is_crate_local_and_sorted_at_insertion() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let entries = pg_worker_core::writer_docs_map::checkout_rules(&root).unwrap();
+    let map = repo_file(".docs-map");
+    let entries: Vec<_> = map.lines().filter(|line| !line.starts_with('#')).collect();
     assert_eq!(
         entries
             .iter()
-            .filter(|(source, docs)| source == "rust/pg-hook/**" && docs == &["docs/rust-hooks.md"])
+            .filter(|line| **line == "rust/pg-hook/** -> docs/rust-hooks.md")
             .count(),
         1,
-        "the crate mapping is present exactly once"
+        "the lane adds its crate mapping exactly once"
     );
     let hook = entries
         .iter()
-        .position(|(source, _)| source == "rust/pg-hook/**")
+        .position(|line| *line == "rust/pg-hook/** -> docs/rust-hooks.md")
         .unwrap();
     let probe = entries
         .iter()
-        .position(|(source, _)| source == "rust/pg-probe/**")
+        .position(|line| line.starts_with("rust/pg-probe/**"))
         .unwrap();
-    assert!(hook < probe, "render the crate rules in path order");
+    assert!(hook < probe, "insert crate rules in path order");
     assert!(!repo_file("docs/rust-hooks.md").is_empty());
     assert!(
         !entries
             .iter()
-            .any(|(source, _)| matches!(source.as_str(), "rust/Cargo.toml" | "rust/Cargo.lock")),
+            .any(|line| line.starts_with("rust/Cargo.toml") || line.starts_with("rust/Cargo.lock")),
         "shared workspace files must not map to one crate's documentation"
     );
 }

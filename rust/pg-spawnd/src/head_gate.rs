@@ -182,9 +182,6 @@ pub fn run_with(
     let head_gates = tracked(gate.head)?;
     let mut log = String::new();
     let mut ran = Vec::new();
-    let mut staged_policy = None;
-    let mut policy_lease = None;
-    let mut policy_env = Vec::new();
     for ((name, args), relative) in gates.into_iter().zip(gate_paths) {
         let path = gate.cwd.join(&relative);
         let at_head = head_gates.lines().any(|gate| gate == relative);
@@ -198,9 +195,8 @@ pub fn run_with(
         if !path.is_file() {
             continue;
         }
-        let language = name == "check_new_code_lang.py";
-        let docs = name == "check_changelog_docs.py";
-        if language
+        let policy = name == "check_new_code_lang.py";
+        if policy
             && gate.cwd.join("rust/Cargo.toml").is_file()
             && !git(
                 gate.cwd,
@@ -223,24 +219,16 @@ pub fn run_with(
         }
         let mut child = command(if cfg!(windows) { "python" } else { "python3" });
         child.arg(path).args(args).current_dir(gate.cwd);
-        if docs || language {
+        let _lease = if policy {
             child
                 .env("CLASS_SEARCH_BASE", gate.base)
                 .env("NEWCODE_BASE", gate.base);
-        }
-        if docs {
-            child.args(range(&[]));
-        }
+            prepare_policy(&mut child)?
+        } else {
+            None
+        };
         let started = std::time::Instant::now();
-        if (language || docs)
-            && staged_policy.is_none()
-            && gate.cwd.join(policy_binary::MANIFEST).is_file()
-        {
-            policy_lease = prepare_policy(&mut child)?;
-            policy_env = child
-                .get_envs()
-                .map(|(name, value)| (name.to_owned(), value.map(std::ffi::OsStr::to_owned)))
-                .collect();
+        let staged = if policy && gate.cwd.join(policy_binary::MANIFEST).is_file() {
             let mut cargo = command("cargo");
             for (key, value) in child.get_envs() {
                 match value {
@@ -248,23 +236,14 @@ pub fn run_with(
                     None => cargo.env_remove(key),
                 };
             }
-            staged_policy = Some(
-                policy_binary::build(&mut cargo, gate.cwd).map_err(|e| format!("{name}: {e}"))?,
-            );
-        }
-        if let Some(policy) = staged_policy.as_ref().filter(|_| language || docs) {
-            for (key, value) in &policy_env {
-                match value {
-                    Some(value) => child.env(key, value),
-                    None => child.env_remove(key),
-                };
-            }
+            Some(policy_binary::build(&mut cargo, gate.cwd).map_err(|e| format!("{name}: {e}"))?)
+        } else {
+            None
+        };
+        if let Some(policy) = &staged {
             child.env("PG_POLICY_BIN", policy.as_os_str());
         }
         let output = child.output().map_err(|e| format!("{name}: {e}"))?;
-        if language {
-            drop(policy_lease.take());
-        }
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         if !output.status.success() {
