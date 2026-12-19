@@ -43,8 +43,11 @@ native launcher checks the selected row and the executable and model arguments
 returned by the renderer. After a queued run gets a worker, the monitor resolves
 the executable again before recording a launch marker. On Unix it resolves
 relative `PATH` entries in the child's working directory and uses the platform
-search path for an environment without `PATH`. A refusal there releases the
-worker through normal run cleanup.
+search path for an environment without `PATH`. On Windows a supplied child
+`PATH` is searched ahead of the executable, system and Windows directories,
+followed by the parent `PATH`. The monitor passes the checked executable path
+to the launcher, so a changed alias or another name search cannot select a
+different file. A refusal there releases the worker through normal run cleanup.
 
 The installed JSON route command and native route tool apply the same Rust projection
 to the current route rows. The projection reports disabled transports and active

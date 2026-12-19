@@ -1,11 +1,11 @@
 //! Project resolved leg facts before ranking, seat selection, or launch admission.
 
 use serde::Serialize;
-use std::{
-    collections::{HashMap, HashSet},
-    ffi::OsStr,
-    path::{Path, PathBuf},
-};
+use std::collections::{HashMap, HashSet};
+
+mod executable;
+
+pub use executable::{checked_launch_program, executable_transport_skip};
 
 /// The stable reason shared by route skips and launch refusals.
 pub const GATEWAY_TRANSPORT_DISABLED: &str = "gateway_transport_disabled";
@@ -119,68 +119,6 @@ impl LegTransportFacts {
         let reason = self.disabled.as_ref()?;
         (!self.expires.is_some_and(|expires| now >= expires))
             .then(|| CandidateSkip::disabled(self.id(), reason.clone(), None))
-    }
-}
-
-/// Check the named executable and the file it resolves to at launch time.
-pub fn executable_transport_skip(
-    program: &OsStr,
-    cwd: &Path,
-    search_path: Option<&OsStr>,
-) -> Option<CandidateSkip> {
-    let skip = |name| LegTransportFacts::new("", "", name, None, "", &[]).permanent_skip();
-    if let Some(refusal) = program.to_str().and_then(skip) {
-        return Some(refusal);
-    }
-    let resolved = launch_executable(program, cwd, search_path)?;
-    let resolved = resolved.canonicalize().ok()?;
-    resolved.file_name()?.to_str().and_then(skip)
-}
-
-#[cfg(unix)]
-fn launch_executable(program: &OsStr, cwd: &Path, search_path: Option<&OsStr>) -> Option<PathBuf> {
-    use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
-    if program.as_bytes().contains(&b'/') {
-        return Some(cwd.join(program));
-    }
-    let search_path = match search_path {
-        Some(path) => path,
-        None => default_exec_path()?,
-    };
-    std::env::split_paths(search_path).find_map(|dir| {
-        let file = cwd.join(dir).join(program);
-        std::fs::metadata(&file)
-            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-            .then_some(file)
-    })
-}
-
-#[cfg(unix)]
-fn default_exec_path() -> Option<&'static OsStr> {
-    use std::{ffi::OsString, os::unix::ffi::OsStringExt, sync::OnceLock};
-    static DEFAULT: OnceLock<Option<OsString>> = OnceLock::new();
-    DEFAULT
-        .get_or_init(|| {
-            // SAFETY: confstr first measures the platform path, then writes into the allocated buffer.
-            let len = unsafe { libc::confstr(libc::_CS_PATH, std::ptr::null_mut(), 0) };
-            let mut bytes = vec![0_u8; len];
-            let written = unsafe { libc::confstr(libc::_CS_PATH, bytes.as_mut_ptr().cast(), len) };
-            (written == len && len > 0).then(|| {
-                bytes.pop();
-                OsString::from_vec(bytes)
-            })
-        })
-        .as_deref()
-}
-
-#[cfg(not(unix))]
-fn launch_executable(program: &OsStr, cwd: &Path, search_path: Option<&OsStr>) -> Option<PathBuf> {
-    let file = Path::new(program);
-    if file.components().count() == 1 && !file.is_absolute() {
-        let parent_path = std::env::var_os("PATH");
-        crate::env_check::find_cli(program.to_str()?, search_path.or(parent_path.as_deref()))
-    } else {
-        Some(cwd.join(file))
     }
 }
 

@@ -117,14 +117,23 @@ fn attempt(
             env: &spec.env,
             stdin_piped: spec.stdin.is_some(),
         };
-        if let Some(skip) = route_skip.or_else(|| launch.transport_skip()) {
-            let _ = record.push_event(
-                json!({"event":"launch_refused", "reason":skip.code, "evidence":skip.evidence}),
-            );
-            record.set("error", json!(skip.reason));
-            record.set("reason", json!(skip.code));
-            return (2, false, StopOutcome::Empty);
-        }
+        let program = match route_skip.map_or_else(|| launch.checked_program(), Err) {
+            Ok(path) => path,
+            Err(skip) => {
+                let _ = record.push_event(
+                    json!({"event":"launch_refused", "reason":skip.code, "evidence":skip.evidence}),
+                );
+                record.set("error", json!(skip.reason));
+                record.set("reason", json!(skip.code));
+                return (2, false, StopOutcome::Empty);
+            }
+        };
+        let launch = LaunchSpec {
+            program: program
+                .as_deref()
+                .map_or(launch.program, std::path::Path::as_os_str),
+            ..launch
+        };
         // From here a crash leaves the launch outcome unknown: the slot restart release keeps
         // a run whose record carries this marker.
         if rt.admission.marks_launch() {

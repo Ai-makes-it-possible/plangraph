@@ -1,0 +1,1 @@
+- Inventory the remaining Python fixture dependencies and documentation mappings, and bind transport checks to the exact executable passed to the worker launcher.

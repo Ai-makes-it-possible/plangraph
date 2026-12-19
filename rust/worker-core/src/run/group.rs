@@ -2,7 +2,7 @@
 use std::{
     ffi::{OsStr, OsString},
     io,
-    path::Path,
+    path::{Path, PathBuf},
     process::Child,
     thread,
     time::{Duration, Instant},
@@ -35,7 +35,9 @@ pub struct LaunchSpec<'a> {
 }
 impl LaunchSpec<'_> {
     /// Resolve the executable with the launch environment immediately before starting it.
-    pub(super) fn transport_skip(&self) -> Option<crate::routing_policy::CandidateSkip> {
+    pub(super) fn checked_program(
+        &self,
+    ) -> Result<Option<PathBuf>, crate::routing_policy::CandidateSkip> {
         let search_path = self
             .env
             .iter()
@@ -44,7 +46,7 @@ impl LaunchSpec<'_> {
                 key == "PATH" || cfg!(windows) && key.to_string_lossy().eq_ignore_ascii_case("PATH")
             })
             .map(|(_, value)| value.as_os_str());
-        crate::routing_policy::executable_transport_skip(self.program, self.cwd, search_path)
+        crate::routing_policy::checked_launch_program(self.program, self.cwd, search_path)
     }
 }
 #[derive(Debug)]
@@ -105,6 +107,17 @@ impl Launcher for SystemLauncher {
         confinement: &Confinement,
         limits: &RunLimits,
     ) -> Result<Grouped, LaunchError> {
+        validate_unit(unit)?;
+        let program = spec
+            .checked_program()
+            .map_err(|skip| io::Error::new(io::ErrorKind::PermissionDenied, skip.reason))?
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "launch executable unavailable")
+            })?;
+        let spec = &LaunchSpec {
+            program: program.as_os_str(),
+            ..*spec
+        };
         #[cfg(target_os = "linux")]
         {
             super::group_unix::launch(unit, spec, confinement, limits, &Default::default())

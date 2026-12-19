@@ -22,6 +22,17 @@ fn checked_path(
     check(&path)?;
     let canonical = fs::canonicalize(&path).map_err(|e| format!("tool_missing: codex: {e}"))?;
     check(&canonical)?;
+    if let Some(skip) = pg_worker_core::routing_policy::executable_transport_skip(
+        canonical.as_os_str(),
+        Path::new("."),
+        None,
+    ) {
+        return Err(format!(
+            "{}: {}",
+            skip.code.unwrap_or("leg_disabled"),
+            skip.reason
+        ));
+    }
     // Preserve npm's selected symlink path while checking its actual target.
     Ok(path)
 }

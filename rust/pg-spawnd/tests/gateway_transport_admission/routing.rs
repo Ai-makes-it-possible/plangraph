@@ -2,6 +2,70 @@ use super::{binary, marker_script, TempDir};
 use serde_json::{json, Value};
 use std::process::Command;
 
+/// A launcher must receive the executable the monitor checked, even if the alias changes.
+#[cfg(target_os = "linux")]
+#[test]
+fn worker_launch_uses_the_canonical_executable_it_checked() {
+    use pg_worker_core::run::{
+        group::{
+            Confinement, Grouped, LaunchError, LaunchSpec, Launcher, RunLimits, SystemLauncher,
+        },
+        record::{new_job_id, new_run_id, RunRecord},
+        supervise::{self, Config, NoLimit, RunSpec, Runtime},
+    };
+    use std::{fs, os::unix::fs::symlink, path::PathBuf, sync::Arc};
+
+    struct Retarget(PathBuf);
+    impl Launcher for Retarget {
+        fn launch(
+            &self,
+            unit: &str,
+            spec: &LaunchSpec<'_>,
+            mode: &Confinement,
+            limits: &RunLimits,
+        ) -> Result<Grouped, LaunchError> {
+            fs::remove_file(&self.0)?;
+            symlink("muse", &self.0)?;
+            SystemLauncher.launch(unit, spec, mode, limits)
+        }
+    }
+
+    let state = TempDir::new();
+    let root = state.path();
+    marker_script(&root.join("opencode"), "permitted", None);
+    marker_script(&root.join("muse"), "retired", None);
+    let alias = root.join("client");
+    symlink("opencode", &alias).unwrap();
+    let rt = Runtime::with(
+        Config {
+            state_dir: root.into(),
+            confinement: Confinement::Plain,
+            ..Config::default()
+        },
+        Arc::new(NoLimit),
+        Arc::new(Retarget(alias.clone())),
+    );
+    let run_id = new_run_id();
+    let spec = RunSpec {
+        run_id: run_id.clone(),
+        job_id: new_job_id(),
+        program: alias.into(),
+        args: vec![],
+        cwd: root.into(),
+        env: vec![],
+        stdin: None,
+        base: Default::default(),
+        events: vec![],
+        finish: None,
+        allow_shas: Default::default(),
+    };
+    supervise::start(&rt, spec).unwrap().join().unwrap();
+    let record = RunRecord::read(root, &run_id).unwrap().to_value();
+    assert_eq!(record["status"], "completed", "{record}");
+    assert!(root.join("permitted").is_file());
+    assert!(!root.join("retired").exists());
+}
+
 #[test]
 fn installed_pins_resolve_retired_ids_and_compatibility_option_prefixes() {
     let state = TempDir::new();

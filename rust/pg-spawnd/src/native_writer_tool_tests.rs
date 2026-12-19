@@ -71,6 +71,25 @@ fn skips_non_executables_and_resolves_relative_path_from_writer_cwd() {
     );
 }
 
+/// The executable resolver shared by fresh and resumed writers refuses a retired target.
+#[cfg(unix)]
+#[test]
+fn saved_writer_path_cannot_rebind_codex_to_retired_transport() {
+    let root = tempfile::tempdir().unwrap();
+    let tool = root.path().join("codex");
+    executable(&root.path().join("permitted"));
+    executable(&root.path().join("muse"));
+    std::os::unix::fs::symlink("permitted", &tool).unwrap();
+    assert_eq!(resolve(root.path().as_os_str(), root.path()).unwrap(), tool);
+    fs::remove_file(&tool).unwrap();
+    std::os::unix::fs::symlink("muse", &tool).unwrap();
+    let refusal = resolve(root.path().as_os_str(), root.path()).unwrap_err();
+    assert!(
+        refusal.starts_with("gateway_transport_disabled:"),
+        "{refusal}"
+    );
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn refuses_linux_symlink_into_windows_mount() {

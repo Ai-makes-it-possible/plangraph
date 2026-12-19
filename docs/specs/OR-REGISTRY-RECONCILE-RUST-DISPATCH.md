@@ -2,8 +2,8 @@
 
 - plan_source. Keeper item `plangraph:OR-REGISTRY-RECONCILE-RUST-DISPATCH` and checkpoint 2 of slice 2 in `docs/specs/OR-REGISTRY-RECONCILE.md`.
 - base commit. 9749e0e0c74e0e0c915b77842dc61dbcf18afa0b
-- card SHA-256. 458a890415fc7de4f4d3790198a0ee82b60acb5e9d0af6961e40c90f0421e3a7
-- tree SHA-256. cf9b096f9eda4dd2468eb8d1af076f8f321da80bdd566eec23ca3d168e974b33
+- card SHA-256. 8be192903ca75b32fbf72b24446a97a58f54d914829f4847785a685be3117a05
+- tree SHA-256. ae34d49e9dd2cb627d60e377c7d550fab7207f07166f8ee4a969a471aec4a832
 - evidence_after_deploy. Capture CLI and API route, explicit pin, dequeue, resume and alternate-attempt results from the same candidate and policy revision.
 
 ## Objective
@@ -93,6 +93,8 @@ Port moves a Python operation or switches a Rust caller to shared admission. Del
 | `rust/pg-spawnd/src/work_mode_settings.rs` | keep `settings` through `placement::route` |
 | `rust/pg-spawnd/src/cli_review.rs` | keep `select`, `cwd` and `isolate`, with selection fed only eligible bindings |
 | `rust/pg-spawnd/src/launch_io.rs` | keep `capture` and its subprocess limits; port the launch-spec fixture if the renderer moves |
+| `rust/pg-spawnd/src/dispatch_resume_cli.rs` | port local installed resume and recheck to the native owner request and keep its acknowledged round and record response |
+| `rust/pg-spawnd/src/native_writer_tool.rs` | check the actual Codex target when the saved writer PATH is resolved on fresh and resumed turns |
 | `rust/pg-spawnd/src/native_writer_review.rs` | port `review_cli`, `scoped_review_record_verdict` and native writer review launch to the installed Rust entry; keep the existing joined review and evidence semantics |
 | `rust/pg-spawnd/src/main.rs` | keep `main` installed dispatch; register new internal route and launch modules |
 | `rust/pg-spawnd/src/cli.rs` | keep `execute` and `run` owner-query dispatch; port native entry parsing when needed for route and launch |
@@ -109,15 +111,35 @@ Port moves a Python operation or switches a Rust caller to shared admission. Del
 | `rust/plangraph-cli/src/review_fallback.rs` | keep `recover` and `retry_transport` through `spawn_one_seat` with the selected binding |
 | `rust/plangraph-cli/src/feeder/adapters.rs` | port `Adapters::launch` to the installed Rust entry; keep `spawner_listing` read-only behavior |
 | `rust/plangraph-cli/src/land/delta.rs` | port `ReviewPacket::dispatch` review commands to the installed Rust door; keep scoped joined review |
-| `rust/plangraph-cli/src/routing_policy.rs` | keep `selected_seats` and `run` subordinate policy calls; reuse existing seat-family selection in the planner |
+| `rust/plangraph-cli/src/routing_policy.rs` | keep `selected_seats` and `run`; declare `mod keeper` here and wire the stored-card and phase callers through it |
 | `src/plangraph/planner/review_order.py` | port `review_key`, `catalog_tiers` and `catalog_score` consumers of route order facts |
 | `src/plangraph/planner/benchmarks.py` | port `benchmark_for_leg`, `rank_ineligible`, `current_facts`, `current_index_version` and data loading for native routes; keep the independent benchmark tool's compatibility export |
 | `src/plangraph/routing_support/resolver.py` | keep `get_catalog_models` and `loaded_catalog_seed_sha` catalog and diagnostics reads; native routing consumes the same installed facts |
 | `src/plangraph/routing_support/clients.py` | keep `build_command`, `build_child_env` and `build_routing_envelope_headers` as behavior oracles; port any replaced launch rendering code once all callers move |
 | `src/plangraph/spawner/clients.py` | keep the compatibility module alias to the shared renderer |
 | `src/plangraph/spawner/resolver.py` | keep the compatibility module alias to the shared catalog reader |
-| `rust/worker-core/src/run/group.rs` | keep `Launcher::launch` process ownership, extending its typed denial only if used by the monitor |
+| `rust/worker-core/src/run/group.rs` | preserve `Launcher::launch` process ownership and pass the shared checked executable into the launch |
+| `rust/worker-core/src/routing_policy/executable.rs` | resolve the child executable with platform search directories and feed that same path to refusal checks and launch |
 | `rust/worker-core/src/review_split.rs` | keep `dispatch_review_parts` serialized part dispatch to the admitted Rust owner |
+
+### Legacy fixture dependencies
+
+Complete these migrations before deleting `plan_spawn`. The affected Python fixtures use in-process defaults or import a helper whose module loads those defaults. Replace the affected mechanics in Rust, then remove the corresponding Python definitions and imports. Preserve independent assertions in mixed files.
+
+| File | Symbol and disposition |
+| --- | --- |
+| `tests/conftest.py` | port `fixed_catalog_rows` as explicit empty catalog inputs to Rust ordering fixtures, then delete the Python fixture once its last caller moves |
+| `tests/registry_route_util.py` | port fixture users of the module-level `plan_spawn` import, `_service`, `_Runner`, and `use_projected_overflow_config`; delete the retired import and helpers after their callers move |
+| `tests/mechanics_legs.py` | port `install_fallthrough_legs` and `fallthrough_legs` to injected role-bearing Rust catalog rows |
+| `tests/historical_legs.py` | port `historical_zen_legs` and `without_d4196` to explicit fixture rows without mutating planner defaults |
+| `tests/test_review_admission_overflow.py` | port `config`, the local-versus-overflow tests, and the absent-config refusal using the compatibility projection fixture |
+| `tests/test_spawner_overflow_caps.py` | port `registry` and its overflow launch and admission consumers before retiring the helper import; keep independent cache and capacity assertions |
+| `tests/test_spawner_queue_drain.py` | port `room`, the queue and cancellation cases using it, and `test_queue_closes_when_wait_leaves_local_admission`; preserve independent stale-record readers |
+| `tests/test_spawner_seat_cwd_round2.py` | port both overflow fixture callers and preserve all explicit-checkout placement assertions |
+
+### Documentation coverage
+
+Whenever a planned docs-map rule lands, remove its source from `docs-map.d/unmapped.json` in the same change if the source appears in the inventory. Recheck every planned rule against the committed inventory. Keep the inventory sorted and preserve every path that remains uncovered.
 
 ### Legacy Python tests
 
@@ -349,8 +371,10 @@ Use the planner's one transport predicate and current `leg_ref.rs` resolution, t
 
 ## Tests
 
-- `gateway_transport_admission::disabled_transports_never_dispatch` drives `plangraph review`, the ordinary spawner CLI and MCP route/spawn with injected fake direct credentials. Assert named skips in plan and named refusal for pin, raw model and native Muse executable. Assert no prompt or child marker for denied attempts. Run positive OpenCode Go and OpenRouter cases. The base can send stale and explicit input through different adapter paths.
-- `gateway_transport_admission::queued_and_retry_bindings_are_revalidated` injects saved enabled rows and changes installed facts between selection and dequeue, resume or retry. Assert the same refusal and release, followed by a permitted alternate if policy allows. Drive the real queue and supervisor hook with fixture effects.
+- `ordinary_review_stops_before_spawn_when_the_installed_route_is_retired` drives `plangraph review` through the built spawner binary with a fake direct credential. The named skip must reach the review caller before it can forward a prompt. `ordinary_review_uses_the_installed_dispatcher_for_route_and_spawn` covers the positive OpenCode Go path.
+- `disabled_installed_spawn_pin_refuses_before_the_adapter`, `installed_pins_resolve_retired_ids_and_compatibility_option_prefixes`, and `disabled_native_transport_never_reaches_the_child` cover explicit selectors, named probes, and the MCP transport. Preserve the OpenRouter control and the refusal before rendering or writing a child marker.
+- `dequeued_review_skips_rebound_leg_and_admits_fresh_alternate`, `retry_skips_rebound_candidate_and_keeps_attempt_lineage`, and `queued_review_revalidates_when_the_worker_is_granted` exercise the seat queue, retry selection and worker grant with changed bindings. `prepared_nonreview_launch_refuses_a_rebound_worker_binding` verifies the same check for native implement and research launches. `worker_launch_uses_the_canonical_executable_it_checked` covers a retargeted executable alias.
+- `saved_writer_path_cannot_rebind_codex_to_retired_transport` checks the executable resolver shared by fresh and resumed writers. `installed_local_resume_and_recheck_use_the_native_owner_without_python` covers the owner acknowledgement and refused round. Also exercise successful local and remote resume with current bindings and preserved attempt lineage before accepting this checkpoint.
 
 ## Non-goals
 
@@ -358,4 +382,4 @@ Registry rendering, central rollout, retry backoff and new supervisor/CLI lineag
 
 ## Acceptance
 
-Verify that the migrated call sites, module exports and CLI invocations match the planner-head inventory. Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test gateway_transport_admission` with the candidate CLI for the end-to-end fixture. Exercise ordinary and native doors in the same checkpoint and verify no live caller reaches a retired Python admission body.
+Verify that the migrated call sites, module exports and CLI invocations match the planner-head inventory. Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test gateway_transport_admission` with the candidate CLI for the end-to-end fixture. Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test gateway_transport_admission` with the candidate spawner binary also built. Exercise ordinary and native doors in the same checkpoint and verify no live caller reaches a retired Python admission body. Verify the committed docs-map coverage and compile the Keeper module from its parent.
