@@ -10,6 +10,7 @@ use std::{
 const SLOT_RETRY_INTERVAL: Duration = Duration::from_millis(200);
 const SLOT_WAIT_ERROR: &str = "PG_FAST_CHECK_SLOT_WAIT_S must be whole seconds from 0 to 7200";
 
+/// Validate a caller-supplied queue wait or use the standard receipt wait.
 pub(in crate::fast_checks) fn slot_wait(value: Option<&str>) -> Result<Duration> {
     let Some(value) = value else {
         return Ok(Duration::from_secs(900));
@@ -22,11 +23,13 @@ pub(in crate::fast_checks) fn slot_wait(value: Option<&str>) -> Result<Duration>
         .ok_or_else(|| SLOT_WAIT_ERROR.into())
 }
 
-/// By default the check uses an isolated target when no warm slot is ready.
-pub(in crate::fast_checks) fn configured_slot_wait() -> Result<Option<Duration>> {
-    std::env::var_os("PG_FAST_CHECK_SLOT_WAIT_S")
-        .map(|value| slot_wait(Some(value.to_str().unwrap_or(""))))
-        .transpose()
+/// Receipt runs queue by default. Interactive checks can still use an isolated target.
+pub(in crate::fast_checks) fn configured_slot_wait(owned: bool) -> Result<Option<Duration>> {
+    match std::env::var_os("PG_FAST_CHECK_SLOT_WAIT_S") {
+        Some(value) => slot_wait(Some(value.to_str().unwrap_or(""))).map(Some),
+        None if owned => slot_wait(None).map(Some),
+        None => Ok(None),
+    }
 }
 
 pub(in crate::fast_checks) fn resolve_cargo_target(

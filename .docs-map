@@ -17,6 +17,11 @@ rust/plangraph-cli/tests/omniroute_go_gate.rs -> deploy/omniroute/README.md
 rust/plangraph-cli/src/probe_ledger.rs -> skills/routing-registry/references/live-state.md
 rust/plangraph-cli/tests/probe_ledger.rs -> skills/routing-registry/references/live-state.md
 rust/plangraph-cli/src/fast_check_worktree.rs -> docs/TESTING.md
+rust/plangraph-cli/src/fast_check_target.rs -> docs/TESTING.md
+rust/plangraph-cli/src/fast_check_snapshot.rs -> docs/TESTING.md
+rust/worker-core/src/git.rs -> docs/TESTING.md
+rust/worker-core/src/worktree/detached.rs -> docs/TESTING.md
+rust/plangraph-cli/tests/fast_checks_foreign_repo.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/fast_checks/paths.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/support/fast_check_paths.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/support/fast_check_remap.rs -> docs/TESTING.md
@@ -25,6 +30,10 @@ rust/plangraph-cli/src/fast_check_compile_baseline.rs -> CONTRIBUTING.md
 rust/plangraph-cli/src/fast_check_python.rs -> CONTRIBUTING.md
 rust/plangraph-cli/src/fast_check_lane_gate.rs -> CONTRIBUTING.md
 rust/worker-core/src/fast_check_stamp/landing_gate.rs -> CONTRIBUTING.md
+rust/worker-core/src/fast_check_stamp/landing_gate/candidate.rs -> docs/ci-gate.md
+rust/plangraph-cli/tests/fast_checks/merge_candidate.rs -> docs/ci-gate.md
+rust/plangraph-cli/tests/fast_checks/lane_history.rs -> CONTRIBUTING.md
+tools/merge_batch_land.py -> docs/ci-gate.md
 rust/pg-mcp/** -> docs/keeper/mcp-rust.md
 rust/pg-probe/** -> docs/context-probes.md
 rust/pg-reap/** -> docs/pg-reap.md
@@ -112,6 +121,9 @@ deploy/systemd/pg-oversight.* -> docs/operations/oversight-inbox.md
 rust/plangraph-cli/src/ci_watch/open_heads.rs -> docs/host-tools.md
 rust/plangraph-cli/tests/oversight_ready.rs -> docs/host-tools.md
 rust/plangraph-cli/src/fast_check_queue.rs -> docs/host-tools.md
+rust/worker-core/src/cargo_pool.rs -> docs/host-tools.md
+rust/plangraph-cli/src/fast_check_dispatch*.rs -> docs/host-tools.md
+rust/plangraph-cli/tests/fast_checks/pool.rs -> docs/host-tools.md
 src/plangraph/config/improve_protected_paths.json -> docs/routing.md
 rust/plangraph-cli/tests/improve_protected_paths.rs -> docs/routing.md
 rust/pg-spawnd/src/native_writer_prompt.rs -> docs/native-codex-writer.md
@@ -164,6 +176,9 @@ rust/pg-spawnd/src/native_writer_check_host.rs -> docs/SPAWNER.md
 rust/plangraph-cli/src/fast_check_affected.rs -> docs/native-codex-writer.md
 rust/plangraph-cli/tests/support/fast_check_pytest.rs -> docs/native-codex-writer.md
 rust/plangraph-cli/src/fast_check_red.rs -> docs/native-codex-writer.md
+rust/plangraph-cli/src/fast_checks.rs -> docs/native-codex-writer.md
+rust/plangraph-cli/tests/fast_checks.rs -> docs/native-codex-writer.md
+rust/plangraph-cli/tests/fast_checks/red_results.rs -> docs/native-codex-writer.md
 rust/plangraph-cli/src/fast_check_retry.rs -> docs/native-codex-writer.md
 rust/plangraph-cli/src/router_ruling.rs -> docs/routing.md
 rust/pg-spawnd/src/lane_keeper.rs -> docs/native-writer-progress-admission.md

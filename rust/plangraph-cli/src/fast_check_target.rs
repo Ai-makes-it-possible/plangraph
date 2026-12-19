@@ -33,7 +33,10 @@ fn build_target_refusal_precedes_slot_acquisition() {
             "disk_low: no work mount meets 5 GiB and 10% free ({}: work mount unavailable)",
             root.join("missing").display()
         );
-        assert_eq!(super::owned::run(&root, &[]).unwrap_err(), expected);
+        assert_eq!(
+            super::owned::run_at(&root, &[], &"a".repeat(40), None, None).unwrap_err(),
+            expected
+        );
         assert!(!root.join("cache").exists() && !root.join("missing").exists());
         return;
     }
