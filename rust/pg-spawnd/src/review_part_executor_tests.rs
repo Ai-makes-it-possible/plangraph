@@ -111,6 +111,7 @@ fn split_executor_dry_run_uses_valid_cards_and_returns_full_preview_records() {
             &checkout,
             true,
             &scopes,
+            &mut |leg| Ok(leg.clone()),
             &mut launch,
         )
         .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
@@ -134,6 +135,7 @@ fn split_executor_dry_run_uses_valid_cards_and_returns_full_preview_records() {
         &checkout,
         false,
         &scopes,
+        &mut |leg| Ok(leg.clone()),
         &mut |state, request| {
             custom.request_for_launch(state, request, std::time::Duration::from_secs(5))
         },
@@ -208,6 +210,7 @@ fn split_executor_does_not_retry_parameter_errors() {
             work.path(),
             false,
             &scopes,
+            &mut |leg| Ok(leg.clone()),
             &mut |_, _| {
                 launches += 1;
                 Err(crate::placement::parameter("invalid fixture diff_ref"))
@@ -219,6 +222,65 @@ fn split_executor_does_not_retry_parameter_errors() {
         assert_eq!(result["part_attempts"][0].as_array().unwrap().len(), 1);
     }
     assert_eq!(launches, scopes.plan.manifest.parts.len());
+}
+
+#[test]
+fn split_reservation_rebinding_advances_only_when_fallthrough_is_allowed() {
+    let work = tempfile::tempdir().unwrap();
+    let state = work.path().join("state");
+    let runs = fixture_runs(&state);
+    let scopes = fixture_scopes();
+    let original =
+        json!({"id":"original","harness":"opencode","model":"opencode-go/one","family":"muse"});
+    let alternate =
+        json!({"id":"alternate","harness":"opencode","model":"opencode-go/two","family":"muse"});
+    let plan = json!({"first_leg":original,"legs":[original,alternate]});
+    for allow_fallthrough in [false, true] {
+        let args = json!({"role":"review","prompt":"resolve reviewed scope","wait_seconds":2,
+            "no_fallthrough":!allow_fallthrough, "card":{"estimate_tokens":1000}});
+        let mut rendered = Vec::new();
+        let group = crate::review_part_executor::run(
+            &runs,
+            &state,
+            args.as_object().unwrap(),
+            "local",
+            &json!("review"),
+            &plan,
+            &original,
+            work.path(),
+            false,
+            &scopes,
+            &mut |leg| {
+                if leg["id"] == "original" {
+                    return Err(crate::errors::ToolError::Refused {
+                        kind: crate::errors::RefusalKind::LegBinding("conflicting_binding"),
+                        message: "conflicting_binding: launch target changed".into(),
+                        legs: vec![],
+                    });
+                }
+                Ok(leg.clone())
+            },
+            &mut |_, request| {
+                rendered.push(request["leg"]["id"].clone());
+                Err(crate::placement::parameter("fixture renderer refused"))
+            },
+        )
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+        if allow_fallthrough {
+            assert_eq!(
+                rendered,
+                vec![json!("alternate"); scopes.plan.manifest.parts.len()]
+            );
+            assert_eq!(group["part_attempts"][0].as_array().unwrap().len(), 1);
+        } else {
+            assert!(rendered.is_empty());
+            assert_eq!(group["part_attempts"][0], json!([]));
+            assert_eq!(
+                group["reason"],
+                "conflicting_binding: launch target changed"
+            );
+        }
+    }
 }
 
 /// A launch path that fails every part stops the group after a few attempts instead of retrying each part.
@@ -248,6 +310,7 @@ fn split_executor_stops_after_repeated_launch_failures() {
         work.path(),
         false,
         &scopes,
+        &mut |leg| Ok(leg.clone()),
         &mut |_, _| {
             launches += 1;
             Err(crate::errors::ToolError::Internal(

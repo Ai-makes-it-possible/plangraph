@@ -16,7 +16,7 @@ use pg_worker_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::Path,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -75,6 +75,7 @@ pub(crate) fn run(
     cwd: &Path,
     dry: bool,
     scopes: &ScopePlan,
+    revalidate: &mut impl FnMut(&Value) -> Result<Value, ToolError>,
     launch: &mut impl FnMut(&Path, &mut Value) -> Result<LaunchSpec, ToolError>,
 ) -> Result<Value, ToolError> {
     let manifest = &scopes.plan.manifest;
@@ -119,6 +120,7 @@ pub(crate) fn run(
     let mut launch_failures = 0;
     let mut records = Vec::new();
     let mut full_legs = BTreeSet::new();
+    let mut denied = BTreeMap::new();
     loop {
         full_legs.clear();
         let mut complete = true;
@@ -157,9 +159,9 @@ pub(crate) fn run(
                 route,
                 leg,
                 latest.as_ref(),
-                scopes,
-                index,
+                (scopes, index),
                 args.get("no_fallthrough") != Some(&json!(true)),
+                &denied,
             );
             let exhausted =
                 attempts.len() >= scopes.limits.max_attempts_per_part || next_leg.is_none();
@@ -183,6 +185,31 @@ pub(crate) fn run(
             if full_legs.contains(leg_id) {
                 continue;
             }
+            let refreshed;
+            let next_leg = if dry {
+                next_leg
+            } else {
+                refreshed = match revalidate(next_leg) {
+                    Ok(current) => current,
+                    Err(
+                        error @ ToolError::Refused {
+                            kind: crate::errors::RefusalKind::LegBinding(_),
+                            ..
+                        },
+                    ) => {
+                        denied.insert(
+                            leg_id.to_owned(),
+                            error.into_error_data().message.into_owned(),
+                        );
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
+                &refreshed
+            };
+            if !first_pass && Instant::now() >= deadline {
+                continue;
+            }
             let mut alternate;
             let route = if next_leg["id"] == leg["id"] {
                 route
@@ -193,6 +220,7 @@ pub(crate) fn run(
                 &alternate
             };
             let mut admission = route.clone();
+            admission["first_leg"] = next_leg.clone();
             admission["seat_admission"] = policy.clone();
             let mut slot = Vec::new();
             let child = match admit_group(
@@ -202,11 +230,23 @@ pub(crate) fn run(
                 dry,
                 args,
                 &mut slot,
-                &mut Fixed(admission.clone()),
+                &mut Fixed::queued(admission.clone(), state, args),
             ) {
                 Ok(child) => child,
                 Err(error) if is_queue_refusal(&error) => {
                     full_legs.insert(leg_id);
+                    continue;
+                }
+                Err(
+                    error @ ToolError::Refused {
+                        kind: crate::errors::RefusalKind::LegBinding(_),
+                        ..
+                    },
+                ) => {
+                    denied.insert(
+                        leg_id.to_owned(),
+                        error.into_error_data().message.into_owned(),
+                    );
                     continue;
                 }
                 Err(error) => return Err(error),
@@ -324,6 +364,7 @@ pub(crate) fn run(
                 .flatten()
                 .rev()
                 .find_map(|attempt| attempt.failure.as_deref())
+                .or_else(|| denied.values().next().map(String::as_str))
                 .unwrap_or(if !full_legs.is_empty() {
                     "review_parts_waiting_for_slots"
                 } else if usable == total {

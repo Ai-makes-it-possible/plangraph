@@ -78,12 +78,37 @@ fn clock() -> f64 {
         .map_or(0.0, |d| d.as_secs_f64())
 }
 
-/// Ports for a seat that must stay on the leg it was planned for (one group of a split review): the
-/// route never changes, so admission only waits for a slot on that leg.
-pub(crate) struct Fixed(pub Value);
-impl Ports for Fixed {
+/// A seat that must retain a selected binding through any wait for its slot.
+pub(crate) struct Fixed<'a> {
+    plan: Value,
+    live: Option<Live<'a>>,
+}
+impl<'a> Fixed<'a> {
+    pub(crate) fn immediate(plan: Value) -> Self {
+        Self { plan, live: None }
+    }
+
+    pub(crate) fn queued(plan: Value, state: &'a Path, args: &'a crate::placement::Args) -> Self {
+        Self {
+            plan,
+            live: Some(Live { state, args }),
+        }
+    }
+}
+impl Ports for Fixed<'_> {
     fn route(&mut self) -> Result<Value, ToolError> {
-        Ok(self.0.clone())
+        let mut plan = self.plan.clone();
+        if let Some(live) = &self.live {
+            let leg = crate::dispatch_catalog::current_row(
+                live.state,
+                live.args,
+                &plan["first_leg"],
+                "review",
+            )?;
+            plan["first_leg"] = leg.clone();
+            plan["legs"] = json!([leg]);
+        }
+        Ok(plan)
     }
     fn now(&self) -> f64 {
         clock()
@@ -230,7 +255,7 @@ pub(crate) fn reserve_now(
     if let Some(doc) = plan["seat_admission"].as_object_mut() {
         doc.insert("queue_wait_seconds".into(), json!(0));
     }
-    Ok(admit(state, plan.clone(), &mut Fixed(plan))?.1)
+    Ok(admit(state, plan.clone(), &mut Fixed::immediate(plan))?.1)
 }
 
 pub(crate) enum ReviewRoute {

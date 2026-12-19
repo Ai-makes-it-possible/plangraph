@@ -242,6 +242,7 @@ fn a_refused_later_group_keeps_the_started_run_ids_and_never_reads_as_a_pass() {
         work.path(),
         false,
         &groups,
+        &mut |leg| Ok(leg.clone()),
         &mut launch,
     )
     .ok()
@@ -310,6 +311,7 @@ fn a_fallback_seat_gets_one_transition_and_fails_its_group_with_its_started_ids(
         work.path(),
         false,
         &groups,
+        &mut |leg| Ok(leg.clone()),
         &mut launch,
     )
     .ok()

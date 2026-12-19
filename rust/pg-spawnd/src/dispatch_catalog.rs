@@ -177,7 +177,7 @@ impl QueueBindings {
     /// Compare every reused ID with the original binding before the next reservation.
     pub(crate) fn refresh(&mut self, plan: &mut Value, now: f64) -> Result<(), ToolError> {
         let current: Vec<_> = rows(plan).filter_map(|row| facts(row, "review")).collect();
-        let projection = project_candidates(&[], &current, &[], "review", now);
+        let projection = project_candidates(&[], &current, &self.seen, "review", now);
         if let Some(saved) = self
             .pin
             .as_deref()
@@ -187,15 +187,25 @@ impl QueueBindings {
                 .require_binding(saved)
                 .map_err(|skip| route_refusal(plan, skip))?;
         }
-        let mut denied = Vec::new();
+        let mut denied: Vec<_> = projection
+            .skipped
+            .iter()
+            .filter(|skip| {
+                current.iter().all(|row| row.id() != skip.leg)
+                    && !skips(plan).any(|reported| reported["leg"] == skip.leg)
+            })
+            .cloned()
+            .collect();
+        let mut observed = Vec::new();
         for row in &current {
             let prior = self.seen.iter().find(|prior| prior.id() == row.id());
             match projection.require_binding(prior.unwrap_or(row)) {
                 Err(skip) => denied.push(skip),
-                Ok(_) if prior.is_none() => self.seen.push(row.clone()),
+                Ok(_) if prior.is_none() => observed.push(row.clone()),
                 Ok(_) => {}
             }
         }
+        self.seen.extend(observed);
         remove_denied(plan, &denied);
         add_skips(plan, &denied);
         if let Some(pin) = &self.pin {
@@ -250,8 +260,20 @@ pub(crate) fn current_row(
     projection
         .require_binding(&requested)
         .map_err(|skip| route_refusal(&plan, skip))?;
-    let selected = rows(&plan).find(|row| row["id"] == requested.id()).cloned();
-    selected.ok_or_else(stale)
+    let selected = rows(&plan)
+        .find(|row| row["id"] == requested.id())
+        .ok_or_else(stale)?;
+    if ["family", "tool_mode"].iter().any(|key| {
+        saved
+            .get(key)
+            .is_some_and(|prior| !prior.is_null() && selected[*key] != *prior)
+    }) {
+        return Err(binding_refusal(
+            "conflicting_binding",
+            "conflicting_binding: current family or tools differ from the prepared seat".into(),
+        ));
+    }
+    Ok(selected.clone())
 }
 
 #[cfg(all(test, unix))]
@@ -260,6 +282,25 @@ mod tests {
     use crate::leg_ref::{admit, AdapterCatalog};
     use pg_worker_core::executable_test_support::write_executable;
     use std::{fs, process::Command};
+
+    #[test]
+    fn restored_queue_bindings_produce_named_skips_without_restoring_eligibility() {
+        let stale = json!({"id":"retained","model":"opencode-go/previous","roles":["review"]});
+        let limited = json!({"id":"limited","model":"opencode-go/limited","roles":["review"]});
+        let next = json!({"id":"next","model":"opencode-go/current","roles":["review"]});
+        let prior = json!({"first_leg":stale,"legs":[stale,limited]});
+        let mut bindings = QueueBindings::new(&prior, false);
+        let mut fresh = json!({"first_leg":next,"legs":[next],
+            "skipped":[{"leg":"limited","reason":"limited","evidence":{"kind":"quota"}}]});
+        bindings
+            .refresh(&mut fresh, 100.0)
+            .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+        assert_eq!(fresh["legs"], json!([next]));
+        assert_eq!(fresh["first_leg"], next);
+        assert_eq!(fresh["skipped"][0]["reason"], "limited");
+        assert_eq!(fresh["skipped"][1]["leg"], "retained");
+        assert_eq!(fresh["skipped"][1]["code"], "stale_binding");
+    }
 
     #[test]
     fn projected_empty_routes_keep_the_specific_refusal() {
@@ -290,7 +331,8 @@ mod tests {
     #[test]
     fn split_launch_revalidation_routes_the_exact_large_card() {
         const FIXTURE: &str = "PG_DISPATCH_SPLIT_CARD";
-        let leg = json!({"id":"fixture","harness":"opencode","model":"opencode-go/fixture","roles":["review"]});
+        let leg = json!({"id":"fixture","harness":"opencode","model":"opencode-go/fixture",
+            "roles":["review"],"family":"muse","tool_mode":"tools"});
         if let Some(state) = std::env::var_os(FIXTURE) {
             let state = Path::new(&state);
             let paths = (0..1000)
@@ -303,6 +345,18 @@ mod tests {
             let current = current_row(state, args, &leg, "review")
                 .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
             assert_eq!(current, leg);
+            for (key, value) in [("family", "deepseek"), ("tool_mode", "inline-only")] {
+                let mut saved = leg.clone();
+                saved[key] = json!(value);
+                let error = current_row(state, args, &saved, "review")
+                    .unwrap_err()
+                    .into_error_data();
+                assert_eq!(
+                    error.data.unwrap()["reason"],
+                    "conflicting_binding",
+                    "{key}"
+                );
+            }
             return;
         }
         let state = tempfile::tempdir().unwrap();

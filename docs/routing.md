@@ -59,6 +59,12 @@ When a review queue refresh changes a previously admitted leg's execution
 identity, it records a `conflicting_binding` skip before taking the next
 permitted seat reservation.
 
+Split reviews refresh each selected binding before reserving a new attempt
+and recheck any fixed seat that waits for capacity. A refused binding can
+advance to an eligible leg in the same planned family slot when fallthrough
+is allowed. Restored queue bindings that leave the current route appear in
+the skipped rows without rejoining the candidate order.
+
 Installed and native writer sweeps pass the adapter only the named writer
 legs with eligible bindings. Installed reviewer sweeps are refused while the
 compatibility scheduler cannot accept an admitted review scope.

@@ -1,0 +1,1 @@
+- Refresh split review bindings before reserving a seat and preserve named skips for restored queue bindings.

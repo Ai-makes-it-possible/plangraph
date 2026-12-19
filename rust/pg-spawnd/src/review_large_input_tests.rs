@@ -72,6 +72,7 @@ fn large_review_moves_a_silent_part_to_the_next_leg() {
         work.path(),
         false,
         &scopes,
+        &mut |leg| Ok(leg.clone()),
         &mut |_: &Path, request: &mut Value| {
             requests.push(request.clone());
             let script = if request["leg"] == first {
@@ -174,6 +175,7 @@ fn large_review_starts_available_seats_and_defers_the_rest() {
         work.path(),
         false,
         &scopes,
+        &mut |leg| Ok(leg.clone()),
         &mut |_, request| {
             let id = request["run_id"].as_str().unwrap();
             launched.push(id.to_owned());

@@ -87,6 +87,7 @@ pub(crate) fn dispatch(
                         cwd,
                         dry,
                         scopes,
+                        &mut |leg| crate::dispatch_catalog::current_row(state, args, leg, "review"),
                         &mut |state, request| {
                             crate::launch::LaunchAdapter::from_env().request_for_launch(
                                 state,

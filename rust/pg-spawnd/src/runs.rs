@@ -109,6 +109,7 @@ impl Runs {
                     &cwd,
                     dry,
                     &scopes,
+                    &mut |leg| crate::dispatch_catalog::current_row(state, args, leg, "review"),
                     &mut launch_adapter,
                 );
             }

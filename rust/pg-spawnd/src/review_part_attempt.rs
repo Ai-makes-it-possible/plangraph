@@ -3,7 +3,7 @@ use crate::review_part_scope::ScopePlan;
 use crate::review_split::{seat_verdict, SeatVerdict};
 use pg_worker_core::review_split::ReviewLimits;
 use serde_json::{json, Value};
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 /// Reserve configured capacity without waiting. Pinned family slots default to one seat.
 pub(super) fn seat_policy(route: &Value, pinned_families: bool) -> Value {
@@ -106,9 +106,9 @@ pub(super) fn next_leg<'a>(
     route: &'a Value,
     initial: &'a Value,
     latest: Option<&Value>,
-    scopes: &ScopePlan,
-    index: usize,
+    scope: (&ScopePlan, usize),
     allow_fallthrough: bool,
+    denied: &BTreeMap<String, String>,
 ) -> Option<&'a Value> {
     let legs = route["legs"].as_array().map_or(&[][..], Vec::as_slice);
     let previous = latest
@@ -123,17 +123,20 @@ pub(super) fn next_leg<'a>(
     let no_review = latest.is_some_and(|record| {
         crate::runs::terminal(record) && seat_verdict(state, record).is_none()
     });
-    if !no_review {
+    let excluded = |leg: &Value| leg["id"].as_str().is_some_and(|id| denied.contains_key(id));
+    if !no_review && !excluded(current) {
         return Some(current);
     }
     if !allow_fallthrough {
         return None;
     }
+    let (scopes, index) = scope;
     let part = &scopes.plan.manifest.parts[index];
     let previous = legs.iter().position(|leg| leg["id"] == current["id"])?;
     pg_worker_core::review_run::fallback_legs(&legs[previous + 1..]).find(|leg| {
         let limits = ReviewLimits::from_policy(&scopes.policy, leg);
-        (scopes.inline || !crate::prompt::is_inline_only(leg))
+        !excluded(leg)
+            && (scopes.inline || !crate::prompt::is_inline_only(leg))
             && scopes.plan.patches[index].len() <= limits.max_patch_bytes
             && part.changed_lines <= limits.max_changed_lines
             && part.file_count <= limits.max_files
@@ -184,9 +187,9 @@ mod tests {
                 &route,
                 &first,
                 Some(&latest),
-                &scopes,
-                0,
-                true
+                (&scopes, 0),
+                true,
+                &BTreeMap::new(),
             ),
             Some(&next)
         );
@@ -195,9 +198,9 @@ mod tests {
             &route,
             &first,
             Some(&latest),
-            &scopes,
-            0,
-            false
+            (&scopes, 0),
+            false,
+            &BTreeMap::new(),
         )
         .is_none());
         latest["stdout_tail"] = json!("VERDICT: PASS\n");
@@ -207,12 +210,35 @@ mod tests {
                 &route,
                 &first,
                 Some(&latest),
-                &scopes,
-                0,
-                true
+                (&scopes, 0),
+                true,
+                &BTreeMap::new(),
             ),
             Some(&first)
         );
+        let denied = BTreeMap::from([("mimo-v2.6-pro".into(), "stale_binding".into())]);
+        assert_eq!(
+            next_leg(
+                state.path(),
+                &route,
+                &first,
+                None,
+                (&scopes, 0),
+                true,
+                &denied
+            ),
+            Some(&next),
+        );
+        assert!(next_leg(
+            state.path(),
+            &route,
+            &first,
+            None,
+            (&scopes, 0),
+            false,
+            &denied
+        )
+        .is_none());
     }
 
     /// A part dispatcher never queues inside admission. Pinned routes also bound unlisted legs.
