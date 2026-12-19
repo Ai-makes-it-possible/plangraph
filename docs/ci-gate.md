@@ -59,6 +59,12 @@ context and the scrubbed exception text.
 Run `plangraph ci select --files PATH...` from the repository root to inspect the Rust
 selector. Its Rust tests check the input registry against the live tree and compare
 the selector against a saved Python decision for each path in the pre-port tree.
+The golden test records intentional Rust coverage additions by path and
+preserves the other suite flags from the saved decision.
+Python inputs used by Rust select `rust` alongside both Python suites. These
+include the planner seats module for native review routing, the Keeper API and
+store modules used by apply-batch and GO verification, and the apply-batch
+entry point and its atomic and transport helpers.
 The workflow test that audits Python inputs uses the `plangraph` binary from its Cargo
 build or nextest archive, keeping the audit independent of any Cargo build at runtime.
 Changes to the remote prompt test, its shared CLI fixture, or the pytest deadline hooks

@@ -124,6 +124,9 @@ additional files deferred to CI. Workflow-only changes select CI regression
 tests in local preflight and the affected PR tier. The full suite runs for a same-repository pull request targeting the default branch (reusing a verified dispatch when it can and running the suite when it cannot) and for the merge candidate into main (a train head or a `ci-full` pull request).
 Bounded `plangraph fast-checks` also selects Rust tests that name a changed
 Python input, including the Keeper priority fixture for `store_input.py`.
+The `ci_workflow_rules` suite uses the checkout-built selector to verify that
+each Python input to native review routing, GO verification, and apply-batch
+is registered and independently selects Rust CI.
 Outside file-only local preflight, conftest/shared helpers, config, and deleted or unmapped files can
 select the full suite. AST cannot establish arbitrary runtime, plugin, or filesystem dependencies.
 Request full verification when changing behavior with those dependencies.

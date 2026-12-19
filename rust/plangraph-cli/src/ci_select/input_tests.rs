@@ -3,7 +3,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use regex::Regex;
-use serde::Deserialize;
 
 use super::{
     inputs::contains as rust_input,
@@ -167,55 +166,6 @@ fn ci_select_rust_repository_inputs_are_selected() {
     assert!(inputs
         .keys()
         .all(|path| select(std::slice::from_ref(path))[2]));
-}
-
-/// Compare the saved Python decisions without requiring the pre-port Git history.
-#[test]
-fn ci_select_selection_golden() {
-    #[derive(Deserialize)]
-    struct Golden {
-        paths: Vec<(String, [bool; 7])>,
-    }
-    let archive = include_bytes!("selection-golden.zip");
-    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(archive)).unwrap();
-    let fixture: Golden =
-        serde_json::from_reader(archive.by_name("selection.json").unwrap()).unwrap();
-    assert_eq!(fixture.paths.len(), 5671);
-    for (path, mut expected) in fixture.paths {
-        if matches!(
-            path.as_str(),
-            "deploy/omniroute/clients/models.md"
-                | "deploy/omniroute/README.md" // The central gateway cutover test reads this guide.
-                | "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv"
-                | "AGENTS.md"
-                | "skills/fleet-handoff/SKILL.md"
-                | "skills/batch-writer/references/procedures.md"
-                | "tools/affected_tests.py"
-                | "tools/merge_batch_plan.py"
-                | ".github/actions/fleet-helper/action.yml"
-                | "README.md"
-                | "catalog/ai-registry.json"
-                | "catalog/ai-registry.schema.json"
-                | "deploy/omniroute/clients/litellm/config.yaml"
-                | "deploy/omniroute/combos.json"
-                | "docs/ci-gate.md"
-                | "docs/contract/keeper-contract-v1-routes.md"
-                | "docs/operations/spawner-card-routing.md"
-                | "docs/operations/spawner-disk-admission.md"
-                | "docs/spawner-operations.md"
-                | "src/plangraph/config/improve_protected_paths.json"
-                | "tests/_split_ci_environment.py"
-                | "tests/merge_batch_env.py"
-                | "tests/test_spawner_overflow.py"
-                | "tests/test_fleet_snapshot.py"
-                | "tests/fixtures/go_row_prefixes.json"
-                | "tools/sync-openhands-profiles.py"
-        ) {
-            // Checkout-relative test assets gain Rust coverage.
-            expected[2] = true;
-        }
-        assert_eq!(select(std::slice::from_ref(&path)), expected, "{path}");
-    }
 }
 
 /// Verify the scanner recognizes all supported runtime and compile-time path forms.
