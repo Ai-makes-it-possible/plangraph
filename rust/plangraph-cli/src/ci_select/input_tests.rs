@@ -150,6 +150,8 @@ fn ci_select_rust_repository_inputs_are_selected() {
         "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv",
         "AGENTS.md",
         "skills/fleet-handoff/SKILL.md",
+        ".mcp.json",
+        "skills/batch-writer/references/procedures.md",
     ] {
         assert!(
             inputs.contains_key(witness),

@@ -28,9 +28,17 @@ impl Sys for RealSys {
     /// Run host commands, using the bundled host-sync when no standalone command is installed.
     fn run(&self, argv: &[&str]) -> Result<(bool, String), String> {
         let (cmd, args) = argv.split_first().ok_or("empty command")?;
-        let out = std::process::Command::new(cmd)
-            .args(args)
-            .output()
+        let mut command = std::process::Command::new(cmd);
+        command.args(args);
+        #[cfg(target_os = "linux")]
+        let output = if args == ["--hygiene-references"] {
+            pg_worker_core::host_command::capture(&mut command, std::time::Duration::from_secs(30))
+        } else {
+            command.output()
+        };
+        #[cfg(not(target_os = "linux"))]
+        let output = command.output();
+        let out = output
             .or_else(|error| {
                 if *cmd != "host-sync" || error.kind() != std::io::ErrorKind::NotFound {
                     return Err(error);
@@ -241,7 +249,7 @@ impl Step<'_> {
 
     /// Installs `unit` and returns the invocation its restart started.
     pub fn install(&self, unit: &str) -> Result<Option<String>, String> {
-        let head = self.require_landed()?;
+        self.require_landed()?;
         let repo = self.repo.to_string_lossy().into_owned();
         if let Some(bin) = unit.strip_prefix("bin:") {
             let mut argv = vec!["host-sync", "--install-release", &repo];
@@ -250,13 +258,14 @@ impl Step<'_> {
                 return Err(format!("host-sync --install-release failed for {bin}"));
             }
             #[cfg(target_os = "linux")]
-            if bin == "pg-process-cwds" {
-                let digest = super::deploy_process_reader::release_digest(self.sys, &repo, &head)?
-                    .ok_or("process reader and disk hygiene need a verified release receipt")?;
-                super::deploy_process_reader::install(self.sys, &digest)?;
+            if bin == "pg-process-cwds"
+                && !self
+                    .sys
+                    .run(&["host-sync", "--promote-process-reader", &repo])?
+                    .0
+            {
+                return Err("host-sync --promote-process-reader failed".into());
             }
-            #[cfg(not(target_os = "linux"))]
-            let _ = head;
             return Ok(None);
         }
         let entry = self.entry(&self.manifest()?, unit)?;

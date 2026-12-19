@@ -1,16 +1,18 @@
 //! `gh` as `wait ci` runs it: bounded by the time left, named by its first error line on failure.
+use crate::wait::{nap, Deadline};
 use std::io::Read;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::Duration;
 
 const GH_TIMEOUT: Duration = Duration::from_secs(60);
 pub(crate) const GH_TIMED_OUT: &str = "gh timed out";
 
-/// `gh`, killed after `budget` (at most `GH_TIMEOUT`): a hung `gh` must not outlive the deadline.
-pub(crate) fn gh(args: &[String], budget: Duration) -> Result<String, String> {
+/// Run `gh` through the deadline, with a separate maximum for a single request.
+pub(crate) fn gh(args: &[String], deadline: Deadline) -> Result<String, String> {
     let mut command = Command::new("gh");
     command.args(args);
-    let (status, text, stderr) = run_limited(&mut command, budget.min(GH_TIMEOUT))?;
+    let (status, text, stderr) = run_limited(command, deadline.cap(GH_TIMEOUT))?;
     if status.success() {
         Ok(text)
     } else {
@@ -29,9 +31,60 @@ pub(super) fn gh_failure(stderr: &str) -> String {
     }
 }
 
-/// How long the process poll may sleep: 50 ms, never more than the time left.
-pub(super) fn nap(limit: Duration, elapsed: Duration) -> Duration {
-    Duration::from_millis(50).min(limit.saturating_sub(elapsed))
+/// Signal the child and its Unix process group, then reap away from the wait's return path.
+fn stop(mut child: Child) {
+    #[cfg(unix)]
+    // SAFETY: the unreaped child was spawned as the leader of its own process group.
+    unsafe {
+        libc::killpg(child.id() as i32, libc::SIGKILL);
+    }
+    #[cfg(not(unix))]
+    let _ = child.kill();
+    if matches!(child.try_wait(), Ok(None)) {
+        let _ = std::thread::Builder::new().spawn(move || child.wait());
+    }
+}
+
+/// Start the command without waiting indefinitely for its exec handshake. The launcher owns
+/// cleanup until a synchronous handoff gives the waiting thread the child.
+fn launch(mut command: Command, deadline: Deadline) -> Result<Child, String> {
+    if deadline.remaining().is_zero() {
+        return Err(GH_TIMED_OUT.into());
+    }
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let (sender, receiver) = mpsc::sync_channel(0);
+    std::thread::Builder::new()
+        .spawn(move || {
+            if deadline.remaining().is_zero() {
+                return;
+            }
+            if let Err(mpsc::SendError(Ok(child))) = sender.send(command.spawn()) {
+                stop(child);
+            }
+        })
+        .map_err(|_| "cannot start gh launcher".to_string())?;
+    let result = deadline.receive(&receiver);
+    drop(receiver);
+    match result {
+        Ok(Ok(child)) if deadline.remaining().is_zero() => {
+            stop(child);
+            Err(GH_TIMED_OUT.into())
+        }
+        Err(RecvTimeoutError::Timeout) => Err(GH_TIMED_OUT.into()),
+        Ok(Err(_)) | Err(RecvTimeoutError::Disconnected) if deadline.remaining().is_zero() => {
+            Err(GH_TIMED_OUT.into())
+        }
+        Ok(result) => result.map_err(|_| "cannot execute gh".into()),
+        Err(RecvTimeoutError::Disconnected) => Err("gh launcher exited".into()),
+    }
 }
 
 /// Read `pipe` to its end on a thread; the receiver gets the text (never awaited past a limit).
@@ -46,47 +99,41 @@ fn drain(
     receiver
 }
 
-/// Run `command` within `limit`, counted from before it is spawned (its startup is part of the
-/// budget). The child is killed at the limit; its output is read on a thread and awaited with the
-/// same limit, so a descendant that keeps the pipe open cannot hold the caller, and output that
-/// arrives after the limit does not count. The error output is returned only for a failed command
-/// and only as far as it arrived within the limit.
+/// Run `command` through one deadline across startup, process exit and pipe reads.
 pub(super) fn run_limited(
-    command: &mut Command,
-    limit: Duration,
-) -> Result<(std::process::ExitStatus, String, String), String> {
-    let started = Instant::now();
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|_| "cannot execute gh".to_string())?;
+    command: Command,
+    deadline: Deadline,
+) -> Result<(ExitStatus, String, String), String> {
+    let mut child = launch(command, deadline)?;
     let receiver = drain(child.stdout.take().ok_or("no gh stdout")?);
     let errors = drain(child.stderr.take().ok_or("no gh stderr")?);
-    let status = loop {
-        match child.try_wait().map_err(|e| e.to_string())? {
-            Some(status) => break status,
-            None if started.elapsed() >= limit => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(GH_TIMED_OUT.into());
-            }
-            None => std::thread::sleep(nap(limit, started.elapsed())),
+    // Keep the leader unreaped until stdout closes, so its group remains available for cleanup
+    // even if a descendant holding that pipe outlives the leader.
+    let text = match deadline.receive(&receiver) {
+        Ok(Ok(text)) => text,
+        result => {
+            stop(child);
+            return Err(match result {
+                Ok(Err(error)) => error.to_string(),
+                _ => GH_TIMED_OUT.into(),
+            });
         }
     };
-    let text = receiver
-        .recv_timeout(limit.saturating_sub(started.elapsed()))
-        .map_err(|_| GH_TIMED_OUT.to_string())?
-        .map_err(|e| e.to_string())?;
-    if started.elapsed() > limit {
-        return Err(GH_TIMED_OUT.into());
-    }
+    let status = loop {
+        if deadline.remaining().is_zero() {
+            stop(child);
+            return Err(GH_TIMED_OUT.into());
+        }
+        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
+            break status;
+        }
+        std::thread::sleep(nap(deadline.limit(), deadline.elapsed()));
+    };
     let stderr = if status.success() {
         String::new()
     } else {
-        errors
-            .recv_timeout(limit.saturating_sub(started.elapsed()))
+        deadline
+            .receive(&errors)
             .ok()
             .and_then(Result::ok)
             .unwrap_or_default()

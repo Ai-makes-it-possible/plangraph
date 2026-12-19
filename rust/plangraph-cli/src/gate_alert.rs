@@ -4,7 +4,7 @@
 //! Exit 0 when there is nothing to say (no green run of the head yet, a GO request exists, or the
 //! run turned green inside the grace, default 900 s), 1 with an `ALERT` line, 2 on a usage or `gh`
 //! error. A GO request is a pull request comment line `GO-REQ ...` that names the current head.
-use crate::wait::Options;
+use crate::wait::{Deadline, Options};
 use crate::wait_ci::{gh, latest_run, newest_run, pr_head, repo_args, Run};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -52,6 +52,7 @@ pub fn stale_gate(
     })
 }
 
+/// Read the current PR comments within the gate alert's request budget.
 fn comments(options: &Options, pr: &str) -> Result<Vec<String>, String> {
     let mut args = vec![
         "pr".into(),
@@ -61,8 +62,8 @@ fn comments(options: &Options, pr: &str) -> Result<Vec<String>, String> {
         "comments".into(),
     ];
     args.extend(repo_args(options));
-    let value: Value =
-        serde_json::from_str(&gh(&args, GH_BUDGET)?).map_err(|_| "invalid gh JSON".to_string())?;
+    let value: Value = serde_json::from_str(&gh(&args, Deadline::after(GH_BUDGET))?)
+        .map_err(|_| "invalid gh JSON".to_string())?;
     Ok(value["comments"]
         .as_array()
         .map(|rows| {
@@ -73,8 +74,9 @@ fn comments(options: &Options, pr: &str) -> Result<Vec<String>, String> {
         .unwrap_or_default())
 }
 
+/// Read the head, its latest run and its comments before testing for an alert.
 fn check(options: &Options, pr: &str, grace: Duration) -> Result<Option<Alert>, String> {
-    let (branch, head) = pr_head(options, pr, GH_BUDGET)?;
+    let (branch, head) = pr_head(options, pr, Deadline::after(GH_BUDGET))?;
     let run = latest_run(options, &branch, &head, GH_BUDGET)?;
     let go = requests_go(&comments(options, pr)?, &head);
     Ok(stale_gate(run.as_slice(), &head, go, Utc::now(), grace))

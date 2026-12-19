@@ -1,7 +1,7 @@
 //! Read the active release receipt and verify the installed binaries.
 use super::{
-    binary_dir, git, object_id, restart_plan, stamp_path, state_path, verify_installed, Env,
-    ReleaseReceipt, ReleaseStamp,
+    binary_dir, git, object_id, reader_readback, restart_plan, stamp_path, state_path,
+    verify_installed, Env, ReleaseReceipt, ReleaseStamp, ARTIFACT_RECEIPT_ENV,
 };
 use std::{
     collections::BTreeMap,
@@ -17,6 +17,7 @@ pub(super) fn readback(
     expected: &str,
     home: &Path,
     keeper: bool,
+    check_reader: bool,
 ) -> io::Result<serde_json::Value> {
     if !object_id(expected) {
         return Err(io::Error::other("expected a full checkout commit ID"));
@@ -49,6 +50,17 @@ pub(super) fn readback(
             "checkout HEAD moved during release readback",
         ));
     }
+    let (process_reader_current, process_reader_artifact_current) =
+        reader_readback(check_reader, |_live| {
+            #[cfg(target_os = "linux")]
+            {
+                super::process_reader::current(home, &receipt, _live)
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                Ok(None)
+            }
+        })?;
     Ok(serde_json::json!({
         "status": "current",
         "schema": 1,
@@ -57,6 +69,8 @@ pub(super) fn readback(
         "activated_head": receipt.activated_head(),
         "rust_tree": tree,
         "installed_at_ms": restart_plan::modified_ms(&stamp_file)?,
+        "process_reader_current": process_reader_current,
+        "process_reader_artifact_current": process_reader_artifact_current,
         "binaries": receipt.binaries.into_iter().map(|(name, artifact)| (name, artifact.sha256)).collect::<BTreeMap<_, _>>(),
     }))
 }
@@ -73,6 +87,7 @@ pub(in crate::host_sync) fn check(args: &[OsString]) -> i32 {
             return 2;
         }
     };
+    let check_reader = !std::env::var_os(ARTIFACT_RECEIPT_ENV).is_some_and(|value| value == "1");
     let result = Env::from_process()
         .home
         .zip(head.to_str())
@@ -80,9 +95,9 @@ pub(in crate::host_sync) fn check(args: &[OsString]) -> i32 {
         .and_then(|(home, head)| {
             let repo = Path::new(repo);
             if head == "--current" {
-                current_readback(repo, &home, keeper)
+                current_readback(repo, &home, keeper, check_reader)
             } else {
-                readback(repo, head, &home, keeper)
+                readback(repo, head, &home, keeper, check_reader)
             }
         });
     match result {
@@ -98,13 +113,18 @@ pub(in crate::host_sync) fn check(args: &[OsString]) -> i32 {
 }
 
 /// Read back either installed release profile at the current checkout's commit.
-fn current_readback(repo: &Path, home: &Path, keeper: bool) -> io::Result<serde_json::Value> {
+pub(super) fn current_readback(
+    repo: &Path,
+    home: &Path,
+    keeper: bool,
+    check_reader: bool,
+) -> io::Result<serde_json::Value> {
     let head = git(repo, &["rev-parse", "HEAD"])?;
-    readback(repo, &head, home, keeper).or_else(|error| {
+    readback(repo, &head, home, keeper, check_reader).or_else(|error| {
         if keeper {
             Err(error)
         } else {
-            readback(repo, &head, home, true)
+            readback(repo, &head, home, true, check_reader)
         }
     })
 }

@@ -150,8 +150,13 @@ These are performance goals, not assertions to weaken when a host is overloaded.
 A clean persistent fast-check slot advances with an ordinary detached
 checkout, preserving timestamps of unchanged files even when Git has stale
 index stat data. A slot with tracked edits uses a forced checkout to restore
-the requested tree. Fast-check Cargo output uses plain diagnostics for the
-check log and its parsers.
+the requested tree. Owned checks use this snapshot even when the source worktree
+changes. Before and after execution, they refuse snapshot entries that Git status
+could hide through `assume-unchanged` or `skip-worktree` and report the input path.
+The next run recreates a registered checkout with those flags under the same slot lease.
+Snapshot verification and child execution both clear inherited repository, worktree and
+index overrides before entering a detached checkout.
+Fast-check Cargo output uses plain diagnostics for the check log and its parsers.
 
 Install the repository-pinned cargo-nextest release (see `.github/actions/setup-nextest/action.yml`)
 for Rust preflight. Ordinary preflight runs the selected Rust cases using

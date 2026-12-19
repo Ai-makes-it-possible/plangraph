@@ -934,6 +934,10 @@ use review::{review_run_text, review_verdict};
 #[cfg(test)]
 #[path = "native_writer_base_tests.rs"]
 mod base_tests;
+// The test-support dev dependency enables the fixture mount on debug Linux.
+#[cfg(all(test, target_os = "linux", debug_assertions))]
+#[path = "native_writer_host_request_fixture.rs"]
+mod request_fixture;
 #[cfg(test)]
 #[path = "native_writer_review_range_tests.rs"]
 mod review_range_tests;
