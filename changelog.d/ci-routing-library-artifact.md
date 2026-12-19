@@ -1,0 +1,1 @@
+CI builds the pg-spawnd routing library (libpg_spawnd.so) with the fleet helper and the test archives and exports its path as PLANGRAPH_ROUTING_LIB, so callers can load the Rust routing projection in-process.

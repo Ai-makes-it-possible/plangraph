@@ -8,6 +8,9 @@ description = "Host capacity probe CLI"
 [package.metadata.plangraph]
 host-binaries = ["pg-spawnd", "plangraph-spawn"]
 
+[lib]
+crate-type = ["rlib", "cdylib"]
+
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 tempfile = "3"
