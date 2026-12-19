@@ -232,12 +232,10 @@ fn the_merge_close_service_runs_the_scheduled_mode_with_a_state_directory() {
     let service = include_str!("../../../deploy/systemd/pg-merge-close.service");
     let retry = include_str!("../../../deploy/systemd/pg-merge-close-continue.service");
     let timer = include_str!("../../../deploy/systemd/pg-merge-close-continue.timer");
-    let keeper = include_str!("../../../deploy/systemd/plangraph-keeper.service");
-    assert!(service.contains(" merge-close --keeper-scope\n"));
-    assert!(keeper.contains("StateDirectory=plangraph-keeper\n"));
-    assert!(keeper.contains(" --cursor-state %S/plangraph-keeper/merge-close.json\n"));
-    assert!(retry.contains("StateDirectory=pg-merge-close\n"));
-    assert!(retry.contains(" merge-close --scheduled --state %S/pg-merge-close/pending.json"));
+    for unit in [service, retry] {
+        assert!(unit.contains("StateDirectory=pg-merge-close\n"));
+        assert!(unit.contains(" merge-close --scheduled --state %S/pg-merge-close/pending.json"));
+    }
     assert!(retry.contains("--continue"));
     assert!(timer.contains("Unit=pg-merge-close-continue.service"));
     assert!(timer.contains("OnUnitActiveSec=1min"));

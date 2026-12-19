@@ -384,12 +384,12 @@ Run `og-memory snapshot-pull` on a host with `OG_MEMORY_BASE_URL` and
 `OG_MEMORY_TOKEN_FILE` configured. The pull sends `POST changes/baseline`
 relative to the `plangraph` graph URL using Omnigraph HTTP 0.13. The configured
 bearer needs the graph's export grant.
-The response streams records at a single commit. The client requires a complete
-response ending with the commit ID before atomically replacing the 0600 copy
-under `$XDG_STATE_HOME/og-memory` (default `~/.local/state/og-memory`). A failed
-pull keeps the previous copy. The copy is capped at 64 MiB. The pull uses the
-host disk alarm floor by default. `OG_MEMORY_SNAPSHOT_MIN_FREE_BYTES` sets a positive
-reserve in bytes. `og-memory snapshot-pull --dry-run` plans without network or file writes.
+The response streams records at a single commit and ends with its commit ID.
+The client requires the terminal record and a complete response before
+atomically replacing the 0600 copy under `$XDG_STATE_HOME/og-memory` (default
+`~/.local/state/og-memory`). A failed pull keeps the previous copy. The pull
+respects the host disk alarm floor and caps the copy at 64 MiB. Run
+`og-memory snapshot-pull --dry-run` for a plan without network or file writes.
 
 `og-memory recall` tries central access first. During an outage, the CLI can
 give results from the copy, with a `stale` line stating its commit and age in
