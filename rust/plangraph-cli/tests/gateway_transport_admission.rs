@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+#[path = "gateway_transport_admission/keeper.rs"]
+mod keeper;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 

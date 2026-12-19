@@ -195,12 +195,10 @@ def plan_phase(store: Any, principal: Any, key: str, *, repo_root: Path | str,
             "route": _route_dict(route),
             "route_error": route_error,
             "shadow_id": shadow_id,
-            "deferred": False,
         })
 
     # Intra-plan write-set overlaps (cards are in key order).
     overlaps: list[dict] = []
-    deferred: set[str] = set()
     for i in range(len(cards)):
         a = cards[i]
         for j in range(i + 1, len(cards)):
@@ -210,35 +208,8 @@ def plan_phase(store: Any, principal: Any, key: str, *, repo_root: Path | str,
             for path_a, _other_key, path_b in hits:
                 overlaps.append({"a": a["key"], "b": b["key"],
                                  "path_a": path_a, "path_b": path_b})
-            if hits:
-                deferred.add(b["key"])
-    for c in cards:
-        if c["key"] in deferred:
-            c["deferred"] = True
-
-    blocked: list[str] = []
-    if not legs:
-        blocked.append("no opencode leg")
-
-    startable_cards = [c for c in cards
-                       if c["ready"] and c["route"] is not None
-                       and not c["deferred"] and c["start_allowed"]]
-    ready = bool(not blocked and startable_cards)
-
-    return {
-        "phase": key,
-        "review_method": asdict(method),
-        "review_scope": review_scope_value,
-        "ready": ready,
-        "blocked": blocked,
-        "cards": cards,
-        "overlaps": overlaps,
-        "skipped": skipped,
-        "busy": busy,
-    }
+    return json.loads(__import__("subprocess").run([__import__("os").environ.get("PLANGRAPH_BIN") or "plangraph", "routing-policy", "phase-plan"], input=json.dumps(dict(phase=key, review_method=asdict(method), review_scope=review_scope_value, leg_count=len(legs), cards=cards, overlaps=overlaps, skipped=skipped, busy=busy)), encoding="utf-8", capture_output=True, check=True, timeout=10).stdout)
 
 def startable(plan: Mapping) -> list[str]:
     """Keys of the cards that may start now (ready, routed, not deferred, allowed)."""
-    return [c["key"] for c in plan["cards"]
-            if c["ready"] and c["route"] is not None
-            and not c["deferred"] and c["start_allowed"]]
+    return json.loads(__import__("subprocess").run([__import__("os").environ.get("PLANGRAPH_BIN") or "plangraph", "routing-policy", "phase-startable"], input=json.dumps(plan), encoding="utf-8", capture_output=True, check=True, timeout=10).stdout)

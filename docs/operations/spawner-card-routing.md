@@ -91,6 +91,12 @@ enforces the Mimo provider fence, and appends an audit JSON line to
 `$XDG_STATE_HOME/plangraph/spawn-overrides.jsonl` (or injected `log_path`).
 Readiness remains separate in `planner/readiness.py`.
 
+Keeper assembles each authorized phase plan with
+`plangraph routing-policy phase-plan`. It passes the routed cards, readiness
+findings, governor decisions, and overlapping write sets. The command defers
+later conflicting cards and computes readiness with the same startability
+rule as `phase-startable`.
+
 Plangraph Spawner provisions, routes, and supervises autonomous agents across multi-model coding workflows. It combines a local WAL-mode SQLite benchmark catalog, a 5-rung tier priority ladder, fine-grained task complexity and risk measurement, OmniRoute ACP-first execution with full Windows Tailnet environment preservation, cross-family code review isolation, and a JSON-RPC 2.0 MCP server.
 
 ---

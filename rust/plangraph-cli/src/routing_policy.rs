@@ -1,4 +1,6 @@
-//! Native argument and required-seat policy for the legacy planner transport.
+//! Native routing-policy commands for the spawner and Keeper.
+
+mod keeper;
 
 use pg_worker_core::writer_families::{keeper_families, python_command};
 use serde::Deserialize;
@@ -103,7 +105,7 @@ impl QuotaLeg {
     }
 }
 
-/// Read admitted routing facts from stdin and return the selected JSON argv or seat indexes.
+/// Read admitted routing facts from stdin and emit the requested JSON projection.
 pub fn run(args: &[String]) -> i32 {
     let input = io::stdin().lock();
     let result = match args.first().map(String::as_str).filter(|_| args.len() == 1) {
@@ -117,8 +119,10 @@ pub fn run(args: &[String]) -> i32 {
         Some("agy-quota-leg") => serde_json::from_reader::<_, QuotaLeg>(input)
             .map(|request| json!(request.is_agy()))
             .map_err(|error| error.to_string()),
+        Some("phase-plan") => keeper::phase_plan(input),
+        Some("phase-startable") => keeper::phase_startable(input),
         _ => {
-            eprintln!("usage: plangraph routing-policy agy-argv|required-seats|agy-quota-leg");
+            eprintln!("usage: plangraph routing-policy agy-argv|required-seats|agy-quota-leg|phase-plan|phase-startable");
             return 2;
         }
     };
