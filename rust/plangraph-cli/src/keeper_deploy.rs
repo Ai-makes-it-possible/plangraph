@@ -11,6 +11,7 @@ use std::{
 };
 
 mod registry;
+mod startup;
 
 pub(crate) const KEEPER: &str = "plangraph-keeper.service";
 const STEP_LIMIT: Duration = Duration::from_secs(30);
@@ -85,8 +86,8 @@ impl Deploy {
         Ok(())
     }
 
-    /// Keep a durable previous drop-in until the post-restart probes have passed.
-    fn run(&self, landed: Option<&str>) -> Result<(), String> {
+    /// Return the verified invocation and keep the previous drop-in until smoke passes.
+    fn run(&self, landed: Option<&str>) -> Result<String, String> {
         self.validate()?;
         let revision = crate::land::git::out(&self.checkout, &["rev-parse", "HEAD"])?;
         if landed.is_some_and(|landed| landed != revision) {
@@ -113,16 +114,32 @@ impl Deploy {
         self.require_idle(&self.previous_checkout)?;
         atomic::copy(&self.drop_in, &saved).map_err(|error| error.to_string())?;
         let mut restart_attempted = false;
-        let result = (|| {
+        let result: Result<_, String> = (|| {
             self.publish_drop_in(registry.as_deref())?;
             self.reload_checkout(&self.checkout)?;
             self.require_idle(&self.previous_checkout)?;
+            let previous = startup::invocation(STEP_LIMIT)?;
             restart_attempted = true;
-            self.restart_services()?;
-            self.smoke(Instant::now() + Duration::from_secs(60))
+            restart_keeper()?;
+            let started = startup::invocation(STEP_LIMIT)?;
+            if started.is_empty() || started == previous {
+                return Err(
+                    "keeper_native_refresh_missing: restart reported no new invocation".into(),
+                );
+            }
+            self.restart_spawner()?;
+            let deadline = Instant::now() + Duration::from_secs(60);
+            let probes = self.smoke(deadline);
+            startup::verify(&started, deadline)?;
+            probes?;
+            println!("KEEPER DEPLOY SMOKE ok");
+            Ok(started)
         })();
         match result {
-            Ok(()) => fs::remove_file(saved).map_err(|error| error.to_string()),
+            Ok(invocation) => {
+                fs::remove_file(saved).map_err(|error| error.to_string())?;
+                Ok(invocation)
+            }
             Err(reason) => match self.restore(&saved, restart_attempted) {
                 Ok(()) => Err(format!(
                     "{reason}; restored previous Keeper checkout and drop-in"
@@ -151,7 +168,8 @@ impl Deploy {
         atomic::copy(saved, &self.drop_in).map_err(|error| error.to_string())?;
         self.reload_checkout(&self.previous_checkout)?;
         if restart_attempted {
-            self.restart_services()?;
+            restart_keeper()?;
+            self.restart_spawner()?;
         }
         fs::remove_file(saved).map_err(|error| error.to_string())
     }
@@ -162,9 +180,8 @@ impl Deploy {
         self.require_tree(checkout)
     }
 
-    /// Restart Keeper before the dependent spawner.
-    fn restart_services(&self) -> Result<(), String> {
-        ctl(&["restart", KEEPER], "restart Keeper")?;
+    /// Restart the spawner after switching Keeper.
+    fn restart_spawner(&self) -> Result<(), String> {
         ctl(&["restart", &self.spawner_service], "restart spawner")
     }
 
@@ -301,9 +318,13 @@ impl Deploy {
             ]),
             "close_merged dry-run probe",
         )?;
-        println!("KEEPER DEPLOY SMOKE ok");
         Ok(())
     }
+}
+
+/// Restart the Keeper user service after publishing or restoring its drop-in.
+fn restart_keeper() -> Result<(), String> {
+    ctl(&["restart", KEEPER], "restart Keeper")
 }
 
 /// Run a bounded systemd user-manager operation.
@@ -336,11 +357,11 @@ fn checked_output(output: io::Result<Output>, step: &str) -> Result<Output, Stri
 
 /// Load and execute a configured same-schema deployment.
 pub fn run(config: &Path) -> Result<(), String> {
-    load(config)?.run(None)
+    load(config)?.run(None).map(|_| ())
 }
 
-/// Deploy a Keeper checkout pinned to the revision authorized by the train.
-pub(crate) fn run_landed(config: &Path, revision: &str) -> Result<(), String> {
+/// Deploy the authorized Keeper checkout and return the invocation that passed smoke.
+pub(crate) fn run_landed(config: &Path, revision: &str) -> Result<String, String> {
     load(config)?.run(Some(revision))
 }
 

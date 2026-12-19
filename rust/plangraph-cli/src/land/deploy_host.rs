@@ -345,7 +345,7 @@ impl Step<'_> {
     }
 }
 
-/// `land-train deploy-host`: one host step; `check` prints its `MISSING` lines.
+/// Run one host deployment step and return the invocation verified by the install.
 pub(super) fn run_cli(flags: &BTreeMap<String, String>) -> Result<Vec<String>, String> {
     let need = |k: &str| {
         flags
@@ -366,8 +366,7 @@ pub(super) fn run_cli(flags: &BTreeMap<String, String>) -> Result<Vec<String>, S
             let config = std::env::var_os("PG_KEEPER_DEPLOY_CONFIG")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| step.sys.home().join(".config/plangraph/keeper-deploy.json"));
-            crate::keeper_deploy::run_landed(&config, &step.rev)?;
-            Ok(step.invocation(&unit)?.into_iter().collect())
+            Ok(vec![crate::keeper_deploy::run_landed(&config, &step.rev)?])
         }
         "install" => Ok(step.install(&unit)?.into_iter().collect()),
         "read" => Ok(vec![

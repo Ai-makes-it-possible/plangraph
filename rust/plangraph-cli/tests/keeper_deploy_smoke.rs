@@ -22,6 +22,7 @@ fn git(repo: &Path, args: &[&str]) {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ResultMode {
     Success,
+    MissingNativeRefresh,
     SmokeFailure,
     CandidateDown,
     UnreleasedProbe,
@@ -101,7 +102,9 @@ fn deploy(mode: ResultMode) {
         r#"#!/bin/sh
 set -eu
 case "$2" in
-  show) if [ "$4" = InvocationID ]; then printf 'fixture-invocation\n'; else /usr/bin/head -n 1 "$HOME/live.conf"; fi;;
+  show) if [ "$4" = InvocationID ]; then
+      if [ -e "$HOME/candidate-started" ]; then printf 'fixture-invocation\n'; else printf 'previous-invocation\n'; fi
+    else /usr/bin/head -n 1 "$HOME/live.conf"; fi;;
   daemon-reload|restart)
     printf '%s %s\n' "$2" "${3:-}" >> "$HOME/trace"
     if [ "$(/usr/bin/head -n 1 "$HOME/live.conf")" = "$HOME/after" ]; then
@@ -111,9 +114,35 @@ case "$2" in
       if [ "$2" = restart ] && [ "$3" = plangraph-keeper.service ] && [ -e "$HOME/fail-candidate" ]; then
         : > "$HOME/keeper-down"
       fi
+      if [ "$2" = restart ] && [ "$3" = plangraph-keeper.service ]; then
+        : > "$HOME/candidate-started"
+      fi
     fi;;
   *) exit 99;;
 esac
+"#,
+    );
+    let startup = "keeper: native merge refresh installed\n";
+    fs::write(root.join("previous-invocation.journal"), startup).unwrap();
+    fs::write(
+        root.join("fixture-invocation.journal"),
+        if mode == ResultMode::MissingNativeRefresh {
+            "keeper: legacy launch\n"
+        } else {
+            startup
+        },
+    )
+    .unwrap();
+    write_executable(
+        tools.join("journalctl"),
+        r#"#!/bin/sh
+set -eu
+[ "$*" = "--user --quiet --no-pager --user-unit=plangraph-keeper.service --output=cat --lines=1 $7 MESSAGE=keeper: native merge refresh installed" ]
+case "$7" in
+  _SYSTEMD_INVOCATION_ID=*) invocation=${7#*=};;
+  *) exit 99;;
+esac
+/usr/bin/grep -Fx 'keeper: native merge refresh installed' "$HOME/$invocation.journal" || [ "$?" = 1 ]
 "#,
     );
     write_executable(
@@ -236,12 +265,15 @@ esac
             assert_eq!(trace.matches("snapshot").count(), 2, "{trace}");
             assert_eq!(trace.matches("daemon-reload").count(), 2, "{trace}");
         }
-    } else if smoke_failure {
-        assert_eq!(result.status.code(), Some(1), "{result:?}");
-        let reason = if mode == ResultMode::UnreleasedProbe {
-            "release probe"
-        } else {
-            "claim probe"
+    } else if smoke_failure || mode == ResultMode::MissingNativeRefresh {
+        let code = if smoke_failure { 1 } else { 3 };
+        assert_eq!(result.status.code(), Some(code), "{result:?}");
+        let reason = match mode {
+            ResultMode::MissingNativeRefresh => {
+                "keeper_native_refresh_missing invocation=fixture-invocation"
+            }
+            ResultMode::UnreleasedProbe => "release probe",
+            _ => "claim probe",
         };
         let stderr = String::from_utf8_lossy(&result.stderr);
         assert!(stderr.contains(reason), "{stderr}");
@@ -256,7 +288,9 @@ esac
         assert_eq!(trace.matches("restart plangraph-keeper.service").count(), 2);
         assert_eq!(trace.matches("restart fixture-spawner.service").count(), 2);
         assert_eq!(trace.matches("snapshot").count(), 2, "{trace}");
-        assert!(!trace.contains("close-merged"));
+        if smoke_failure {
+            assert!(!trace.contains("close-merged"));
+        }
     } else {
         assert!(result.status.success(), "{result:?}");
         assert!(String::from_utf8_lossy(&result.stdout).contains("fixture-invocation"));
@@ -288,6 +322,12 @@ esac
 #[test]
 fn successful_smoke_after_both_restarts_keeps_the_candidate_drop_in() {
     deploy(ResultMode::Success);
+}
+
+/// A startup record from the previous invocation cannot satisfy the rollout probe.
+#[test]
+fn keeper_deploy_requires_native_refresh_in_the_restarted_invocation() {
+    deploy(ResultMode::MissingNativeRefresh);
 }
 
 #[test]

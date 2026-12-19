@@ -104,7 +104,7 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         py.bind_release_snapshot(&refresh)?;
         let data = py.arguments(&[&server, &settings, &original, &failure])?;
         refresh.set("control", &py.scoped_callable(&CONTROL, &data)?)?;
-        eprintln!("keeper: native merge refresh installed");
+        eprintln!("{}", crate::keeper_policy::NATIVE_REFRESH_READY);
         Ok(Some(py.module("builtins")?.attr("None")?))
     })
 }

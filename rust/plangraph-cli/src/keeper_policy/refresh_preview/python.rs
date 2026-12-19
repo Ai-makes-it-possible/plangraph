@@ -1,5 +1,5 @@
-//! Bind the installed Keeper interpreter only when running the offline preview.
-//! Calls go to existing Python objects. The regular CLI has no libpython dependency.
+//! Bind the installed Keeper interpreter for the daemon and offline preview.
+//! The configured runtime must match the Python version already linked into the CLI.
 mod batch;
 #[cfg(test)]
 pub(super) mod budget_test;

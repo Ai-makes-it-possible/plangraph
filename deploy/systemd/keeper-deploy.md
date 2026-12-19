@@ -30,7 +30,9 @@ the deploy restores and reloads the previous configuration.
 
 After restarting both services, the smoke step claims and releases the probe
 item, reads the origin decisions document, and asks Keeper to preview
-`close-merged --from-open`. The probes share a 60-second deadline. A failed
-step restores the previous drop-in and restarts the previous checkout even
-when the candidate is unavailable or the smoke probe still holds its lease.
+`close-merged --from-open`. It requires `keeper: native merge refresh installed`
+in the user journal for the Keeper invocation the deploy started. A missing
+record fails with `keeper_native_refresh_missing`. The probes share a 60-second
+deadline. A failed step restores the previous drop-in and restarts the previous
+checkout even when the candidate is unavailable or the probe still holds its lease.
 A schema change requires the protected migration command.
