@@ -1,7 +1,10 @@
 //! Native writer review routing delegates to the host spawner before opening a seat.
 use super::Host;
 use serde_json::{json, Value};
-use std::{path::Path, process::Command};
+use std::{
+    path::Path,
+    process::{Command, Output},
+};
 
 impl Host {
     /// A structured empty route is eligible for deferral. Command and admission
@@ -14,22 +17,21 @@ impl Host {
         families: &[String],
         head: &str,
     ) -> Result<Option<Value>, String> {
-        let output = super::output(
-            command
-                .args(&self.review_cli[1..])
-                .arg("--state")
-                .arg(&self.state)
-                .args(["route", "--card", &card.to_string(), "--role", "review"])
-                .args(
-                    families
-                        .iter()
-                        .flat_map(|family| ["--exclude-family", family]),
-                )
-                .arg("--json")
-                .current_dir(clone),
-        )?;
-        let mut plan: Value = serde_json::from_str(&output)
-            .map_err(|error| format!("review route preview unreadable: {error}"))?;
+        let output = command
+            .args(&self.review_cli[1..])
+            .arg("--state")
+            .arg(&self.state)
+            .args(["route", "--card", &card.to_string(), "--role", "review"])
+            .args(
+                families
+                    .iter()
+                    .flat_map(|family| ["--exclude-family", family]),
+            )
+            .arg("--json")
+            .current_dir(clone)
+            .output()
+            .map_err(|error| error.to_string())?;
+        let mut plan = review_plan(output)?;
         if self.lab.private(Some(&self.repo)) {
             crate::lab::guard_route(&self.lab, Some(&self.repo), &mut plan)
                 .map_err(|error| error.into_error_data().message.into_owned())?;
@@ -48,6 +50,51 @@ impl Host {
             json!({"status":"deferred_to_batch_seat","head":head,"causes":causes}),
         ))
     }
+}
+
+fn review_plan(output: Output) -> Result<Value, String> {
+    let plan = serde_json::from_slice::<Value>(&output.stdout);
+    if output.status.success() {
+        return plan.map_err(|error| format!("review route preview unreadable: {error}"));
+    }
+    if output.status.code() == Some(2) {
+        if let Ok(plan) = plan {
+            if plan["error"] == crate::dispatch_catalog::NO_ELIGIBLE_LEG
+                && plan["legs"].as_array().is_some_and(Vec::is_empty)
+                && plan["skipped"]
+                    .as_array()
+                    .is_some_and(|rows| !rows.is_empty())
+            {
+                return Ok(plan);
+            }
+        }
+    }
+    Err(format!(
+        "command failed ({}):\nstdout: {}\nstderr: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout).trim(),
+        String::from_utf8_lossy(&output.stderr).trim()
+    ))
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn projected_route_refusal_keeps_the_native_review_deferral_evidence() {
+    use std::{os::unix::process::ExitStatusExt, process::ExitStatus};
+    let plan = json!({
+        "error":crate::dispatch_catalog::NO_ELIGIBLE_LEG, "legs":[],
+        "skipped":[{"leg":"fixture","code":"gateway_transport_disabled"}],
+    });
+    let output = |status, plan: &Value| Output {
+        status: ExitStatus::from_raw(status << 8),
+        stdout: serde_json::to_vec(plan).unwrap(),
+        stderr: b"fixture diagnostic".to_vec(),
+    };
+    assert_eq!(review_plan(output(2, &plan)).unwrap(), plan);
+    assert!(review_plan(output(1, &plan))
+        .unwrap_err()
+        .contains("fixture diagnostic"));
+    assert!(review_plan(output(2, &json!({"error":"adapter refused"}))).is_err());
 }
 /// Optional card pin with the same audited reason bar as other explicit legs.
 pub(super) fn review_override(card: &Value) -> Result<Option<(String, String)>, String> {

@@ -744,8 +744,7 @@ pub(super) fn scoped_review_record_verdict(
     Ok(verdict)
 }
 
-/// Spawner CLI argv prefix for review runs; PLANGRAPH_NATIVE_REVIEW_CLI (a JSON string
-/// array) replaces the default `python3 -m plangraph.spawner.cli`.
+/// Spawner CLI argv for review, with the same-release dispatcher as the default.
 pub(super) fn review_cli() -> Result<Vec<String>, String> {
     match std::env::var("PLANGRAPH_NATIVE_REVIEW_CLI") {
         Ok(text) => serde_json::from_str::<Vec<String>>(&text)
@@ -754,12 +753,33 @@ pub(super) fn review_cli() -> Result<Vec<String>, String> {
             .ok_or_else(|| {
                 "PLANGRAPH_NATIVE_REVIEW_CLI must be a non-empty JSON string array".into()
             }),
-        Err(_) => Ok(vec![
-            if cfg!(windows) { "python" } else { "python3" }.into(),
-            "-m".into(),
-            "plangraph.spawner.cli".into(),
-        ]),
+        Err(_) => {
+            let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+            Ok(vec![installed_review_cli(&executable)?])
+        }
     }
+}
+
+fn installed_review_cli(executable: &Path) -> Result<String, String> {
+    executable
+        .with_file_name(format!("plangraph-spawn{}", std::env::consts::EXE_SUFFIX))
+        .into_os_string()
+        .into_string()
+        .map_err(|_| "installed review dispatcher path is not UTF-8".into())
+}
+
+#[cfg(test)]
+#[test]
+fn native_review_dispatch_uses_the_current_release() {
+    let install = tempfile::tempdir().unwrap();
+    let executable = install.path().join("pg-spawnd");
+    let dispatcher = installed_review_cli(&executable).unwrap();
+    assert_eq!(
+        Path::new(&dispatcher),
+        install
+            .path()
+            .join(format!("plangraph-spawn{}", std::env::consts::EXE_SUFFIX))
+    );
 }
 /// The run record a spawner CLI printed: the whole output, or its last top-level object.
 pub(super) fn printed_record(stdout: &str) -> Option<Value> {
