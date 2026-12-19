@@ -346,6 +346,18 @@ pub(super) fn entries(dir: &Path, folders: bool) -> Result<Vec<PathBuf>, String>
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
         Err(error) => return Err(error.to_string()),
     };
+    entry_paths(dir, folders)
+}
+
+/// Distinguish an unavailable inventory from one that has no entries.
+pub(super) fn required_entries(dir: &Path, folders: bool) -> Result<Vec<PathBuf>, String> {
+    entry_paths(
+        fs::read_dir(dir).map_err(|error| error.to_string())?,
+        folders,
+    )
+}
+
+fn entry_paths(dir: fs::ReadDir, folders: bool) -> Result<Vec<PathBuf>, String> {
     let mut paths = Vec::new();
     for entry in dir {
         let entry = entry.map_err(|e| e.to_string())?;
