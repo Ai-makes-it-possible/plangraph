@@ -11,7 +11,7 @@ pub(crate) struct InstallUnits {
     pub timers: BTreeSet<String>,
 }
 
-/// Select each configured unit and explicitly scheduled companion from the manifest.
+/// Select each configured unit and any same-name companion timer from the manifest.
 pub(crate) fn select(manifest: &Manifest, names: &[String]) -> Result<InstallUnits, String> {
     let mut plan = InstallUnits::default();
     for name in names {
@@ -21,21 +21,14 @@ pub(crate) fn select(manifest: &Manifest, names: &[String]) -> Result<InstallUni
             .filter(|unit| unit.scope == super::Scope::User && unit.not_deployed.is_none())
             .find_map(|unit| source_name(unit, name).map(|source| (unit, source)))
             .ok_or_else(|| format!("{name}: no source in the deployment manifest"))?;
-        plan.files
-            .insert(name.clone(), PathBuf::from(unit.source_dir()).join(source));
-        if unit.enable.is_some() {
-            let timer = unit.installed_enable_unit()?;
-            if timer.ends_with(".timer") {
-                let source = source_name(unit, timer)
-                    .ok_or_else(|| format!("{timer}: no source in the deployment manifest"))?;
-                let timer = match (timer.split_once("@."), instance_name(name)) {
-                    (Some((stem, suffix)), Some((_, instance, _))) => {
-                        format!("{stem}@{instance}.{suffix}")
-                    }
-                    _ => timer.to_owned(),
-                };
-                plan.files
-                    .insert(timer.clone(), PathBuf::from(unit.source_dir()).join(source));
+        let directory = PathBuf::from(unit.source_dir());
+        plan.files.insert(name.clone(), directory.join(source));
+        if name.ends_with(".timer") {
+            plan.timers.insert(name.clone());
+        } else if let Some(stem) = name.strip_suffix(".service") {
+            let timer = format!("{stem}.timer");
+            if let Some(source) = source_name(unit, &timer) {
+                plan.files.insert(timer.clone(), directory.join(source));
                 plan.timers.insert(timer);
             }
         }
@@ -92,4 +85,61 @@ pub(crate) fn render(text: &str, root: &Path, python: &Path) -> Result<String, S
         .replace("%h/code/plangraph", &root)
         .replace("@ROOT@", &root)
         .replace("@PYTHON@", &python))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::deploy_manifest::Scope;
+
+    /// Every manifest timer uses its tracked source and the selected service's instance.
+    #[test]
+    fn manifest_timer_families_follow_the_selected_service() {
+        let manifest = Manifest::parse(include_str!("../../../../deploy/manifest.toml")).unwrap();
+        let mut timer_families = 0;
+        for unit in &manifest.unit {
+            for (index, source) in unit.files.iter().enumerate() {
+                let installed = match &unit.installer {
+                    Some(installer) => &installer.renders[index],
+                    None => source.strip_suffix(".in").unwrap_or(source),
+                };
+                let Some(stem) = installed.strip_suffix(".timer") else {
+                    continue;
+                };
+                timer_families += 1;
+                let stem = stem.strip_suffix('@').map_or_else(
+                    || stem.to_owned(),
+                    |stem| format!("{stem}@fixture.instance"),
+                );
+                let service = format!("{stem}.service");
+                let timer = format!("{stem}.timer");
+                let selection = select(&manifest, &[service]);
+                if unit.scope == Scope::System || unit.not_deployed.is_some() {
+                    assert!(selection.is_err(), "{}: {timer}", unit.name);
+                } else {
+                    let plan = selection.unwrap();
+                    let expected = PathBuf::from(unit.source_dir()).join(source);
+                    assert_eq!(plan.files.get(&timer), Some(&expected), "{}", unit.name);
+                    let explicit = select(&manifest, std::slice::from_ref(&timer)).unwrap();
+                    assert_eq!(explicit.files, BTreeMap::from([(timer.clone(), expected)]));
+                    assert_eq!(explicit.timers, plan.timers);
+                    assert_eq!(plan.timers, BTreeSet::from([timer]), "{}", unit.name);
+                }
+            }
+        }
+        assert!(timer_families > 0);
+    }
+
+    /// The Rust installer refuses a checkout root that would split systemd arguments.
+    #[test]
+    fn watchdog_template_refuses_whitespace_in_checkout_root() {
+        let template = include_str!("../../../../deploy/watchdog/watchdog.service");
+        let interpreter = Path::new("/fixture/bin/interpreter");
+        let rendered = render(template, Path::new("/fixture/checkout"), interpreter).unwrap();
+        assert!(rendered
+            .lines()
+            .any(|line| line == "WorkingDirectory=/fixture/checkout"));
+        let error = render(template, Path::new("/fixture/with space"), interpreter).unwrap_err();
+        assert_eq!(error, "path cannot be represented in a systemd unit");
+    }
 }

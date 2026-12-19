@@ -69,13 +69,6 @@ for host in ("linux", "windows"):
     calls[host] = []
     install(host, fixture / host, python=sys.executable,
             run=lambda args, **kw: calls[host].append(list(map(str, args))))
-try:
-    install("linux", fixture / "invalid", root=fixture / "with space",
-            run=lambda *args, **kw: sys.exit("unexpected scheduler call"))
-except ValueError as error:
-    assert "whitespace" in str(error), error
-else:
-    raise AssertionError("invalid checkout path accepted")
 print(json.dumps(calls))
 "#,
         ])

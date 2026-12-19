@@ -217,6 +217,11 @@ whoami, or dry-run spawn probe gets one retry after a short pause. The installed
 Host-sync compares unit names against the failed units it captured before
 activation and counts only newly failed units.
 
+Selecting a user service in the rollout configuration also selects its
+same-name companion timer when the deployment manifest contains one. A
+template service and its timer use the same instance. After health checks pass,
+the rollout enables selected timers and journals their previous state for rollback.
+
 Local activation errors restore the previous files and checkout for retry.
 Once a host has a valid good receipt, the first health failure for a release
 writes a shared `<sha>.pending` marker and rolls back. The next eligible
