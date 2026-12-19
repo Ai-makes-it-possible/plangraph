@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 pub(in crate::oversight) const ID: &str = "runs.failure-reasons";
 const DAY: i64 = 86_400;
 const THRESHOLD: u64 = 3;
+const GOAL_ID: &str = "RUN-FAILURE-TRACKING";
+const GOAL: &str = "plangraph:RUN-FAILURE-TRACKING";
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 struct Daily {
@@ -67,20 +69,28 @@ impl Daily {
 }
 
 /// Retain two UTC dates so a failure just before midnight gets another poll.
-fn daily(rows: &[Value], now: i64, host: &str) -> Vec<Daily> {
+fn daily(rows: &[Value], now: i64, host: &str) -> (Vec<Daily>, usize) {
     let first_day = now.div_euclid(DAY) - 1;
     let mut unique = BTreeMap::new();
+    let mut invalid = 0;
     for row in rows {
-        if friction::failed_run(row) != Some(true) {
-            continue;
+        match friction::failed_run(row) {
+            Some(true) => (),
+            Some(false) => continue,
+            None => {
+                invalid += 1;
+                continue;
+            }
         }
-        let Some(id) = row["run_id"].as_str().filter(|id| !id.is_empty()) else {
+        let Some(id) = row["run_id"].as_str().filter(|id| !id.trim().is_empty()) else {
+            invalid += 1;
             continue;
         };
         let Some(ended) = row["ended"]
             .as_f64()
             .filter(|at| at.is_finite() && *at > 0.0 && *at <= now as f64)
         else {
+            invalid += 1;
             continue;
         };
         let ended = ended as i64;
@@ -106,14 +116,15 @@ fn daily(rows: &[Value], now: i64, host: &str) -> Vec<Daily> {
         let by_host = groups.entry((date.date_naive(), reason)).or_default();
         *by_host.entry(host.to_owned()).or_default() += 1;
     }
-    groups
+    let daily = groups
         .into_iter()
         .map(|((date, reason), hosts)| Daily {
             day: date.to_string(),
             reason,
             hosts,
         })
-        .collect()
+        .collect();
+    (daily, invalid)
 }
 
 /// A structured reason code stays stable when its diagnostic detail changes.
@@ -185,7 +196,7 @@ fn plan(daily: &Daily, items: &[Value]) -> Option<Delivery> {
         return None;
     }
     let definition = json!({
-        "project": "plangraph", "id": id, "kind": "lane",
+        "project": "plangraph", "id": id, "kind": "lane", "under": GOAL,
         "title": format!("Fix run failure {}", daily.reason),
         "description": format!(
             "Why: The daily run record tally found this failure reason.\nHow: Diagnose the recorded failure and add a regression test for its cause.\n{}{}\n{marker}",
@@ -198,6 +209,20 @@ fn plan(daily: &Daily, items: &[Value]) -> Option<Delivery> {
         definition: Some(definition),
         note,
     })
+}
+
+/// Create the standing goal through the same Keeper definition path as its lanes.
+fn ensure_goal(keeper: &mut impl SliceKeeper) -> Result<(), String> {
+    match keeper.show(GOAL)? {
+        None => keeper.create_items(vec![json!({
+            "project":"plangraph", "id":GOAL_ID, "kind":"goal", "operator":false,
+            "title":"Track terminal run failures",
+            "description":"Why: Recurring runner failures need fix lanes.\nHow: Attach observed failures and their daily incidents to this goal.",
+            "done_criteria":"Covered daily run failures reach their Keeper fix lanes."
+        })]),
+        Some(goal) if goal["kind"] == "goal" && goal["state"].as_str().is_some_and(|state| !matches!(state, "done" | "cancelled")) => Ok(()),
+        Some(_) => Err(format!("Keeper parent {GOAL} must be an active goal")),
+    }
 }
 
 /// Serialize delivery so a retry reads the Keeper's incident history before writing.
@@ -221,6 +246,7 @@ fn deliver(ctx: &Context<'_>, daily: &[Daily]) -> Result<(), String> {
         .as_array_mut()
         .ok_or("keeper snapshot missing items")?;
     let mut failed = BTreeMap::new();
+    let mut goal = None;
     for row in daily {
         if failed.contains_key(&row.reason) {
             continue;
@@ -232,6 +258,10 @@ fn deliver(ctx: &Context<'_>, daily: &[Daily]) -> Result<(), String> {
             return Err("run failure delivery exhausted its hourly check budget".into());
         }
         if let Some(mut definition) = delivery.definition {
+            if let Err(error) = goal.get_or_insert_with(|| ensure_goal(&mut keeper)) {
+                failed.insert(&row.reason, format!("{}: {error}", delivery.key));
+                continue;
+            }
             if let Err(error) = keeper.create_items(vec![definition.clone()]) {
                 failed.insert(&row.reason, format!("{}: {error}", delivery.key));
                 continue;
@@ -262,13 +292,19 @@ fn deliver(ctx: &Context<'_>, daily: &[Daily]) -> Result<(), String> {
 /// Publish daily counts even when Keeper delivery is temporarily unavailable.
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     let (rows, coverage) = sources::runs(ctx)?;
-    let daily = daily(&rows, ctx.now, ctx.host);
+    let (daily, malformed) = daily(&rows, ctx.now, ctx.host);
     let delivery = if daily.is_empty() {
         None
     } else {
         deliver(ctx, &daily).err()
     };
-    let gaps = coverage.into_iter().chain(delivery).collect::<Vec<_>>();
+    let invalid = (malformed > 0)
+        .then(|| format!("{malformed} native run records have invalid failure facts"));
+    let gaps = coverage
+        .into_iter()
+        .chain(invalid)
+        .chain(delivery)
+        .collect::<Vec<_>>();
     Ok(Observation {
         signals: daily.iter().map(Daily::signal).collect(),
         data: json!(daily),
@@ -287,7 +323,7 @@ mod tests {
     fn utc_counts_reuse_the_existing_item_and_open_a_new_reason() {
         let row = |id: &str, host: &str, reason: &str, at: u64| json!({"run_id": id, "host": host, "reason": reason, "ended": at, "status": "failed"});
         let repeated = row("run-a", "runner-a", "no_commit: no work", 86_408);
-        let data = daily(
+        let (data, invalid) = daily(
             &[
                 repeated.clone(),
                 repeated,
@@ -300,6 +336,7 @@ mod tests {
             86_420,
             "fixture",
         );
+        assert_eq!(invalid, 1);
         assert_eq!(data.len(), 3);
         let existing = json!({
             "key": "plangraph:FIX-NO-COMMIT", "state": "open",
@@ -326,6 +363,7 @@ mod tests {
         assert!(plan(known, &[delivered]).is_none());
         let new = plan(&data[1], &[]).unwrap();
         let mut definition = new.definition.unwrap();
+        assert_eq!(definition["under"], "plangraph:RUN-FAILURE-TRACKING");
         assert_eq!(
             new.key,
             format!("plangraph:{}", definition["id"].as_str().unwrap())
@@ -336,5 +374,62 @@ mod tests {
         let retry = plan(&data[1], &[definition]).unwrap();
         assert_eq!(retry.note, new.note);
         assert!(retry.definition.is_none());
+    }
+
+    #[test]
+    fn missing_inventory_and_malformed_terminal_facts_leave_coverage_gaps() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().join("runs");
+        assert!(sources::read_runs(&root).is_err());
+        std::fs::create_dir(&root).unwrap();
+        assert_eq!(sources::read_runs(&root).unwrap(), (vec![], None));
+        let rows = [
+            json!({"status":"failed", "ended":90}),
+            json!({"status":"failed", "run_id":"", "ended":90}),
+            json!({"status":"refused", "run_id":"missing-time"}),
+            json!({"status":"timeout", "run_id":"bad-time", "ended":0}),
+            json!({"status":"timeout", "run_id":"future", "ended":101}),
+            json!({"status":"running", "run_id":"in-progress"}),
+            json!({"status":"failed", "run_id":"valid", "ended":100}),
+        ];
+        let (observed, gaps) = daily(&rows, 100, "fixture");
+        assert_eq!(gaps, 5);
+        assert_eq!(observed[0].total(), 1);
+    }
+
+    #[test]
+    fn standing_goal_is_created_once_and_terminal_goal_refuses() {
+        #[derive(Default)]
+        struct Keeper(Option<Value>);
+
+        impl SliceKeeper for Keeper {
+            fn show(&mut self, key: &str) -> Result<Option<Value>, String> {
+                assert_eq!(key, GOAL);
+                Ok(self.0.clone())
+            }
+
+            fn create_items(&mut self, mut items: Vec<Value>) -> Result<(), String> {
+                assert!(self.0.is_none());
+                assert_eq!(items.len(), 1);
+                let mut item = items.pop().unwrap();
+                assert_eq!(item["id"], GOAL_ID);
+                assert_eq!(item["kind"], "goal");
+                item["state"] = json!("open");
+                self.0 = Some(item);
+                Ok(())
+            }
+
+            fn edit_definition(&mut self, _: &str, _: Value) -> Result<(), String> {
+                panic!("the goal should never be edited")
+            }
+        }
+
+        let mut keeper = Keeper::default();
+        ensure_goal(&mut keeper).unwrap();
+        ensure_goal(&mut keeper).unwrap();
+        keeper.0.as_mut().unwrap()["state"] = json!("done");
+        assert!(ensure_goal(&mut keeper)
+            .unwrap_err()
+            .contains("active goal"));
     }
 }
