@@ -147,6 +147,7 @@ fn scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch() {
     exercise_batch_observations(&py, &scan, &original);
     prepare_and_settle_real_refs(&py, &session, &namespace.call(&[], &[]).unwrap());
     release::exercise_host_sync_close(&py);
+    release::exercise_legacy_frozen_close(&py);
     trace::exercise_caught_worker_trace(&py);
     writer::exercise_native_control(&py);
     super::super::python::budget_test::exercise_cold_scheduled_refresh(&py);

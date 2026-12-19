@@ -10,7 +10,7 @@ use std::{
 };
 
 pub(super) const PAGE_SIZE: usize = 25;
-const SCAN_BUDGET: Duration = Duration::from_secs(180);
+const SCOPE_BUDGET: Duration = Duration::from_secs(65);
 
 pub(super) struct Selection {
     keys: BTreeSet<String>,
@@ -27,19 +27,19 @@ impl Selection {
         ledger: Option<&Ledger>,
     ) -> Result<Self> {
         let started = Instant::now();
-        let deadline = started + SCAN_BUDGET;
+        let deadline = started + SCOPE_BUDGET;
         let py = session.py;
         let read = session.refresh.method("_read_candidates", &[])?;
         let scan = read.tuple_at(1)?;
         let candidates: Vec<(String, String)> = read.tuple_at(0)?.decode_json()?;
         let active_keys: BTreeSet<String> = candidates.iter().map(|(key, _)| key.clone()).collect();
         let git = scan.method("_adapter", &[&py.text("git")?])?;
-        let registered: BTreeSet<String> = git.method("scan_projects", &[])?.decode_json()?;
+        let registered = order_projects(git.method("scan_projects", &[])?.decode_json()?);
         let fetch = scan.attr("_refresh_merged_default_ref")?;
-        let fetched = py.dict()?;
+        let fetch_started = Instant::now();
+        let fetched = super::scan::refresh_defaults(py, &scan, &git, &registered)?;
+        let fetch_time = fetch_started.elapsed();
         let mut pins = BTreeMap::new();
-        let mut cached: BTreeMap<(PathBuf, String), Object<'_>> = BTreeMap::new();
-        let mut fetch_time = Duration::ZERO;
         let mut keys = BTreeSet::new();
         for project in order_projects(options.cursors.keys().cloned().collect()) {
             if !registered.contains(&project) {
@@ -49,25 +49,7 @@ impl Selection {
             let name = py.text(&project)?;
             let repo = PathBuf::from(py.decode(&git.method("repo_path", &[&name])?)?);
             let reference = py.decode(&git.method("repo_ref", &[&name])?)?;
-            let identity = (repo.clone(), reference.clone());
-            let fetched_ref = if let Some(result) = cached.get(&identity) {
-                result.owned()
-            } else {
-                let fetch_started = Instant::now();
-                let remaining = deadline.saturating_duration_since(fetch_started);
-                let budget = py
-                    .module("plangraph.keeper.timing")?
-                    .method("io_budget", &[&py.int(remaining.as_secs() as _)?])?;
-                budget.method("__enter__", &[])?;
-                let result = fetch.call(&[&git, &name], &[]);
-                budget.method("__exit__", &[&session.none, &session.none, &session.none])?;
-                fetch_time += fetch_started.elapsed();
-                let result = result?;
-                cached.insert(identity, result.owned());
-                result
-            };
-            fetched.method("__setitem__", &[&name, &fetched_ref])?;
-            if !fetched_ref.truth()? {
+            if !fetched.method("__getitem__", &[&name])?.truth()? {
                 eprintln!("merge scope default ref refresh failed for {project}");
                 continue;
             }

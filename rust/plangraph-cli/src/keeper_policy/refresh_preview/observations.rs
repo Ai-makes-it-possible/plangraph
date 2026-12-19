@@ -19,7 +19,7 @@ pub(super) fn warm<'py>(
         return original
             .call_preserving_error(&[&git, &project, &index, &candidates, &previous], || Ok(()));
     }
-    let prepared = timed(py, "deploy_snapshot", || {
+    let prepared = timed(py, "deploy_snapshot", false, || {
         deployment(py, scan, &git, &project, &index, &previous)
     });
     let prepared = match &prepared {
@@ -30,8 +30,8 @@ pub(super) fn warm<'py>(
         }
     };
     let ci = scan.method("_adapter", &[&py.text("ci")?])?;
-    let forge = timed(py, "landing_warm", || {
-        timed(py, "merged_pr_for", || {
+    let forge = timed(py, "landing_warm", false, || {
+        timed(py, "merged_pr_for", false, || {
             pull_requests(py, scan, &ci, &git, &project, &index, &candidates)
         })
     })
@@ -74,7 +74,7 @@ fn deployment<'py>(
         "order": fields("order")?.decode_json::<Value>()?,
         "items": encode_sets(py, &scan.attr("_deploy_inputs")?)?,
         "previous": pairs(py, previous)?,
-        "timeout_seconds": timeout(py, 180)?,
+        "timeout_seconds": timeout(py, 15.)?,
     }))?;
     let result = py.native(|| request.read());
     if let Some(ancestry) = result["ancestry"]
@@ -143,7 +143,7 @@ fn pull_requests<'py>(
         "cached": pairs(py, &scan.attr("_landings")?)?,
         "now": scan.method("now", &[])?.decode_json::<Value>()?,
         "miss_seconds": scan.attr("_LANDING_MISS_S")?.decode_json::<Value>()?,
-        "timeout_seconds": timeout(py, 30)?,
+        "timeout_seconds": timeout(py, 10.)?,
     }))?;
     let report = py.native(|| request.read());
     let Some(observations) = report["observations"]
@@ -172,24 +172,29 @@ fn adapter_shape(py: &Python, adapter: &Object<'_>) -> Result<(String, Value)> {
     Ok((name, builtins.method("list", &[&fields])?.decode_json()?))
 }
 
-fn timed<T>(py: &Python, name: &str, read: impl FnOnce() -> Result<T>) -> Result<T> {
+/// Record a native observation in the active generation when called by the builder.
+pub(super) fn timed<T>(
+    py: &Python,
+    name: &str,
+    attempt: bool,
+    read: impl FnOnce() -> Result<T>,
+) -> Result<T> {
     let refresh = py
         .module("plangraph.keeper.timing")?
         .method("merge_refresh_timing", &[])?;
-    let builtins = py.module("builtins")?;
-    let none = builtins.attr("None")?;
+    if !refresh.truth()? {
+        return read();
+    }
     let stage = refresh
         .attr("stage")?
-        .call(&[&py.text(name)?], &[("attempt", &builtins.attr("False")?)])?;
-    stage.method("__enter__", &[])?;
-    let result = read();
-    stage.method("__exit__", &[&none, &none, &none])?;
-    result
+        .call(&[&py.text(name)?], &[("attempt", &py.json(&attempt)?)])?;
+    py.with(&stage, |_| read())
 }
 
-fn timeout(py: &Python, seconds: std::ffi::c_long) -> Result<f64> {
+/// Sample the current Keeper I/O deadline without extending an outer budget.
+pub(super) fn timeout(py: &Python, seconds: f64) -> Result<f64> {
     py.module("plangraph.keeper.timing")?
-        .method("io_timeout", &[&py.int(seconds)?])?
+        .method("io_timeout", &[&py.json(&seconds)?])?
         .decode_json()
 }
 
