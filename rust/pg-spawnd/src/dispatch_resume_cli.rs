@@ -1,4 +1,7 @@
-//! Route a local writer round to the native owner with the saved request pins.
+//! Route a writer round to the native owner with the saved request pins.
+
+#[path = "dispatch_resume_remote.rs"]
+mod remote;
 
 use serde_json::{json, Value};
 use std::{
@@ -6,9 +9,9 @@ use std::{
     fs::File,
     io::{Read, Write},
     path::{Path, PathBuf},
-    process::Command,
-    time::Duration,
 };
+#[cfg(unix)]
+use std::{process::Command, time::Duration};
 
 const MAX_PROMPT: usize = 1024 * 1024;
 
@@ -63,28 +66,40 @@ fn options(args: &[OsString], recheck: bool) -> Option<Options<'_>> {
     })
 }
 
-/// Use the owner protocol for an existing local writer; remote mirrors stay with their current ingress.
-pub(super) fn installed(args: &[OsString], out: &mut dyn Write) -> Option<Result<i32, String>> {
+/// Resume through the owner named by the saved writer receipt.
+pub(crate) fn installed(args: &[OsString], out: &mut dyn Write) -> Result<i32, String> {
+    let usage = "usage: plangraph-spawn [--state PATH] resume RUN_ID --prompt-file FILE [--add-item KEY] [--decision D-ID]\n       plangraph-spawn [--state PATH] recheck RUN_ID";
     let (state, command) = crate::dispatch_args::parts(args);
+    crate::dispatch_args::require_utf8(&args[..args.len() - command.len()])?;
     let [verb, args @ ..] = command else {
-        return None;
+        return Err(usage.into());
     };
-    let opts = options(args, verb == "recheck")?;
-    let state = match crate::state::resolve_state(state, |key| std::env::var_os(key)) {
-        Ok(state) => state,
-        Err(error) => return Some(Err(error)),
-    };
-    let directory = pg_worker_core::run::record::run_dir(&state, opts.id).ok()?;
-    let path = directory.join("record.json");
-    let prior = crate::records::read_record_file(&path).ok()?;
-    if prior["run_kind"] != "native-codex"
-        || pg_worker_core::run::review_signal::is_origin_copy(&prior)
-    {
-        return None;
+    if verb != "resume" && verb != "recheck" {
+        return Err(usage.into());
     }
-    Some(run(&opts, &path, &prior, out, |body| {
-        call_owner(&state, opts.id, body)
-    }))
+    if args == ["--help"] || args == ["-h"] {
+        return writeln!(out, "{usage}")
+            .map(|()| 0)
+            .map_err(|error| error.to_string());
+    }
+    let opts = options(args, verb == "recheck").ok_or(usage)?;
+    let state = crate::state::resolve_state(state, |key| std::env::var_os(key))?;
+    let Ok(directory) = pg_worker_core::run::record::run_dir(&state, opts.id) else {
+        eprintln!("unknown run id");
+        return Ok(1);
+    };
+    let path = directory.join("record.json");
+    let Ok(prior) = crate::records::read_record_file(&path) else {
+        eprintln!("unknown or invalid run record");
+        return Ok(1);
+    };
+    run(&opts, &path, &prior, out, |body| {
+        if pg_worker_core::run::review_signal::is_origin_copy(&prior) {
+            remote::call(opts.id, &prior, body)
+        } else {
+            call_owner(&state, opts.id, body)
+        }
+    })
 }
 
 fn run(
@@ -108,12 +123,18 @@ fn run(
     Ok(code)
 }
 
+#[cfg(unix)]
 fn call_owner(state: &Path, id: &str, request: &str) -> Result<(i32, Vec<u8>), String> {
     let mut command = Command::new(std::env::current_exe().map_err(|error| error.to_string())?);
     command.args(["resume-local", id, "--state"]).arg(state);
     crate::adapter::run_command_input(command, Duration::from_secs(10), Some(request))
         .map(|(code, bytes, _)| (code, bytes))
         .map_err(|error| error.into_error_data().message.into_owned())
+}
+
+#[cfg(not(unix))]
+fn call_owner(_: &Path, _: &str, _: &str) -> Result<(i32, Vec<u8>), String> {
+    Err("local native writer resume requires a Unix owner".into())
 }
 
 fn read_reply(
@@ -145,8 +166,12 @@ fn read_reply(
     {
         return Err("invalid native resume acknowledgement".into());
     }
-    let current = crate::records::read_record_file(path)
-        .map_err(|error| error.into_error_data().message.into_owned())?;
+    let current = if pg_worker_core::run::review_signal::is_origin_copy(prior) {
+        remote::project(path, prior, &ack)?
+    } else {
+        crate::records::read_record_file(path)
+            .map_err(|error| error.into_error_data().message.into_owned())?
+    };
     let code =
         super::saved_code(&current).unwrap_or(if current["status"] == "running" { 0 } else { 1 });
     Ok((current, code))
@@ -155,7 +180,8 @@ fn read_reply(
 fn request_body(opts: &Options<'_>, prior: &Value) -> Result<String, String> {
     let round = prior.get("resume_number").map_or(Some(0), Value::as_u64);
     let head = prior["final_head"].as_str();
-    if prior["role"] != "implement"
+    if prior["run_kind"] != "native-codex"
+        || prior["role"] != "implement"
         || ["host", "session_id", "cwd"]
             .iter()
             .any(|key| prior[*key].as_str().is_none_or(str::is_empty))
@@ -214,7 +240,7 @@ mod tests {
             decision: Some(""),
         };
         let prior = json!({
-            "role":"implement", "host":"fixture", "session_id":"fixture",
+            "run_kind":"native-codex", "role":"implement", "host":"fixture", "session_id":"fixture",
             "cwd":state.path(), "status":"failed", "ended":1,
             "final_head":"0123456789abcdef0123456789abcdef01234567",
         });

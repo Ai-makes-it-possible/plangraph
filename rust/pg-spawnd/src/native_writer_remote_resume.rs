@@ -1,10 +1,15 @@
 //! Target-host fix-round acknowledgement and detached native resume.
+#[cfg(unix)]
 use pg_worker_core::run::record::run_dir;
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
 use serde_json::{json, Value};
+#[cfg(unix)]
 use sha2::{Digest, Sha256};
+use std::io::Read;
+#[cfg(unix)]
 use std::{
-    io::{BufRead, BufReader, Read, Seek, Write},
+    io::{BufRead, BufReader, Seek, Write},
     os::unix::process::CommandExt,
     path::Path,
     process::{Command, Stdio},
@@ -63,6 +68,7 @@ impl Request {
         Ok(request)
     }
 
+    #[cfg(unix)]
     fn digest(&self) -> String {
         if self.add_items.is_empty() && self.decision.is_none() {
             format!("{:x}", Sha256::digest(self.prompt.as_bytes()))
@@ -73,6 +79,7 @@ impl Request {
     }
 
     /// Verify the caller's pins, or return the acknowledgement of an identical retry.
+    #[cfg(unix)]
     pub(crate) fn check(&self, id: &str, record: &Value) -> Result<Option<Value>, String> {
         if record["run_id"] != id
             || record["run_kind"] != "native-codex"
@@ -118,6 +125,7 @@ impl Request {
     }
 
     /// Persist enough of the original request to acknowledge an identical retry.
+    #[cfg(unix)]
     pub(crate) fn remember(&self, record: &mut Value) {
         record["resume_prompt_sha256"] = json!(self.digest());
         if self.final_head.is_none() {
@@ -126,15 +134,18 @@ impl Request {
     }
 }
 
+#[cfg(unix)]
 pub(crate) fn acknowledged(record: &Value) -> Value {
     json!({"ok":true,"run_id":record["run_id"],"resume_number":record["resume_number"],
            "started":record["started"]})
 }
 
+#[cfg(unix)]
 pub(crate) fn refused(id: &str, reason: String) -> Value {
     json!({"ok":false,"run_id":id,"error":reason})
 }
 
+#[cfg(unix)]
 pub(crate) fn launch(args: &[String], input: impl Read, out: &mut dyn Write) -> Result<(), String> {
     let usage = "usage: pg-spawnd resume-local RUN_ID [--state PATH]";
     let (id, state) = match args {

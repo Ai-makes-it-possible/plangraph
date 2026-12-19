@@ -2,8 +2,8 @@
 
 - plan_source. Keeper item `plangraph:OR-REGISTRY-RECONCILE-RUST-DISPATCH` and checkpoint 2 of slice 2 in `docs/specs/OR-REGISTRY-RECONCILE.md`.
 - base commit. 9749e0e0c74e0e0c915b77842dc61dbcf18afa0b
-- card SHA-256. 23d1a6f815ce48be71bc9369b470aaad317cf521a17d55e068f4d11efcc59bca
-- tree SHA-256. 9202fc2145d3f0996ca18be20e5ceecf4aff596907b2c39e04c81f16a8d260de
+- card SHA-256. 2382d3d1a0ed143be3f1a15625db0af228102ca87ac38fb031b736f8c9f65edf
+- tree SHA-256. 27bfb19d5f2f99bf6bd218f791e11924d7140982970cd21069c330d6ff0f1505
 - evidence_after_deploy. Capture CLI and API route, explicit pin, dequeue, resume and alternate-attempt results from the same candidate and policy revision.
 
 ## Objective
@@ -93,6 +93,9 @@ Port moves a Python operation or switches a Rust caller to shared admission. Del
 | `rust/pg-spawnd/src/work_mode_settings.rs` | keep `settings` through `placement::route` |
 | `rust/pg-spawnd/src/cli_review.rs` | keep `select`, `cwd` and `isolate`, with selection fed only eligible bindings |
 | `rust/pg-spawnd/src/launch_io.rs` | keep `capture` and its subprocess limits; port the launch-spec fixture if the renderer moves |
+| `rust/pg-spawnd/src/dispatch_resume_remote.rs` | resolve the owner SSH or WSL route and project acknowledged rounds |
+| `rust/pg-spawnd/src/native_writer_remote_resume.rs` | keep the owner protocol and share request validation with the installed client |
+| `rust/pg-spawnd/src/review_part_attempt.rs` | choose only eligible saved alternate legs when a split binding is refused |
 | `rust/pg-spawnd/src/dispatch_resume_cli.rs` | port local installed resume and recheck to the native owner request and keep its acknowledged round and record response |
 | `rust/pg-spawnd/src/native_writer_review_route.rs` | port native writer route preview and preserve structured empty-route deferral |
 | `rust/pg-spawnd/src/native_writer_tool.rs` | check the actual Codex target when the saved writer PATH is resolved on fresh and resumed turns |
@@ -378,7 +381,7 @@ Use the planner's one transport predicate and current `leg_ref.rs` resolution, t
 - `ordinary_review_stops_before_spawn_when_the_installed_route_is_retired` drives `plangraph review` through the built spawner binary with a fake direct credential. The named skip must reach the review caller before it can forward a prompt. `ordinary_review_uses_the_installed_dispatcher_for_route_and_spawn` covers the positive OpenCode Go path.
 - `disabled_installed_spawn_pin_refuses_before_the_adapter`, `installed_pins_resolve_retired_ids_and_compatibility_option_prefixes`, and `disabled_native_transport_never_reaches_the_child` cover explicit selectors, named probes, and the MCP transport. Preserve the OpenRouter control and the refusal before rendering or writing a child marker.
 - `dequeued_review_skips_rebound_leg_and_admits_fresh_alternate`, `retry_skips_rebound_candidate_and_keeps_attempt_lineage`, and `queued_review_revalidates_when_the_worker_is_granted` exercise the seat queue, retry selection and worker grant with changed bindings. `prepared_nonreview_launch_refuses_a_rebound_worker_binding` verifies the same check for native implement and research launches. `worker_launch_uses_the_canonical_executable_it_checked` covers a retargeted executable alias.
-- `saved_writer_path_cannot_rebind_codex_to_retired_transport` checks the executable resolver shared by fresh and resumed writers. `installed_local_resume_and_recheck_use_the_native_owner_without_python` covers the owner acknowledgement and refused round. Also exercise successful local and remote resume with current bindings and preserved attempt lineage before accepting this checkpoint.
+- `saved_writer_path_cannot_rebind_codex_to_retired_transport` checks the executable resolver shared by fresh and resumed writers. `installed_local_resume_and_recheck_use_the_native_owner_without_python` covers the owner acknowledgement and refused round. Also exercise successful local and remote resume with current bindings and preserved attempt lineage before accepting this checkpoint. The source entry is exercised by `resumes_cancelled_run_through_the_checkout_entry`. The remote command and receipt drive the target owner in `remote_origin_resumes_the_same_session_through_the_real_owner`.
 
 ## Non-goals
 

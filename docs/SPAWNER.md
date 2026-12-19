@@ -96,11 +96,16 @@ named probe commands resolve explicit pins before passing them to the
 compatibility adapter. A pin on a retired transport exits 2 with
 `gateway_transport_disabled`, including when its credentials are present.
 
-Installed `plangraph-spawn resume` and `recheck` submit local native writer
-rounds to the Rust owner protocol on Unix. The owner rechecks the stored host,
+Installed `plangraph-spawn resume` and `recheck` submit native writer rounds
+through the Rust owner protocol. Checkout commands use the same client.
+The owner rechecks the stored host,
 session, checkout, head and round before acknowledging the request. A native
-refusal exits 2 with its run ID and reason. Owner communication and
+refusal exits 2 with its run ID and reason. Local owner communication and
 acknowledgement failures exit 1, and an empty decision is treated as absent.
+For remote runs, the client submits the saved pins to the configured SSH or
+WSL route. An unavailable remote acknowledgement returns the retryable
+refusal. A valid acknowledgement updates the origin receipt only while the
+ended round still matches.
 For installed commands with repeated leading `--state` options, the last
 path determines the state and prior values must also be valid UTF-8 for run
 queries.

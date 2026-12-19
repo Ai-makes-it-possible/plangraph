@@ -325,6 +325,15 @@ pub(crate) fn execute(
     if verb.as_deref() == Some("resume") {
         return crate::native_writer_host::resume(rest, out);
     }
+    if verb.as_deref() == Some("resume-cli") {
+        let args: Vec<_> = rest.into_iter().map(std::ffi::OsString::from).collect();
+        let code = crate::run_query_cli::resume_writer(&args, out)?;
+        if code != 0 {
+            let _ = out.flush();
+            std::process::exit(code);
+        }
+        return Ok(());
+    }
     #[cfg(unix)]
     if verb.as_deref() == Some("resume-local") {
         return crate::native_writer_remote_resume::launch(&rest, std::io::stdin(), out);

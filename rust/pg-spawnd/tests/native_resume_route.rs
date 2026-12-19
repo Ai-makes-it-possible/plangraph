@@ -190,6 +190,77 @@ fn resumes_same_session_and_produces_new_commit() {
     assert_resumed(&fixture, &prior);
 }
 
+#[test]
+fn remote_origin_resumes_the_same_session_through_the_real_owner() {
+    let fixture = Fixture::new();
+    let prior = fixture.record();
+    let request = fixture.request();
+    let origin = fixture.root.path().join("origin");
+    let directory = origin.join("runs").join(RUN);
+    fs::create_dir_all(&directory).unwrap();
+    let mut mirror = prior.clone();
+    mirror["overflow_remote"] = json!(true);
+    mirror["origin_receipt"] = json!(true);
+    let path = directory.join("record.json");
+    fs::write(&path, mirror.to_string()).unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let mut registry = json!({"version":1,"self":"fixture-origin","hosts":[]});
+    for (id, transport, state) in [
+        ("fixture-origin", "local", origin.clone()),
+        ("fixture-host", "ssh", fixture.root.path().join("state")),
+    ] {
+        registry["hosts"].as_array_mut().unwrap().push(json!({
+            "id":id,"aliases":[],"transport":transport,"os":"linux","state_dir":state,
+            "caps":{"max_runs":2,"max_sessions":2,"max_writers":1,"max_seats":1,"mem_floor_mb":64},
+            "warmup":{"warmup_s":1,"ramp_mb":{}},"session_mb":32,"roles":["implement"],
+            "repos":{"plangraph":{"root":root,"worktrees_root":fixture.root.path().join("worktrees"),
+                "remote":"origin","import_roots":["src"],"cache_env":{}}},
+        }));
+    }
+    let config = fixture.root.path().join(".config/plangraph");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
+    write_executable(
+        fixture.root.path().join("bin/ssh"),
+        r#"#!/bin/sh
+test "$6" = fixture-host || exit 1
+shift 6
+test "$*" = 'pg-spawnd steps' || exit 1
+exec "$@"
+"#,
+    );
+    let prompt = fixture.root.path().join("remote-prompt.txt");
+    fs::write(&prompt, "brief marker external fix").unwrap();
+    let output = fixture
+        .command()
+        .env("PG_SPAWND_INSTALLED_LAUNCHER", "1")
+        .arg("--state")
+        .arg(origin)
+        .args(["resume", RUN, "--prompt-file"])
+        .arg(prompt)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(receipt["status"], "running", "{receipt}");
+    assert_eq!(receipt["resume_number"], 1);
+    assert_eq!(receipt["resume_from"]["head"], prior["final_head"]);
+    assert_eq!(receipt["origin_receipt"], true);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap(),
+        receipt
+    );
+    assert_eq!(
+        fixture.resume(&request)["ok"],
+        true,
+        "owner acknowledges identical request"
+    );
+    assert_resumed(&fixture, &prior);
+}
+
 /// Check that the saved session continued from the worktree's previous head.
 fn assert_resumed(fixture: &Fixture, prior: &Value) {
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -215,17 +286,17 @@ fn assert_resumed(fixture: &Fixture, prior: &Value) {
 }
 
 #[test]
-fn resumes_cancelled_run_through_the_python_control_route() {
-    resume_cancelled(true);
+fn resumes_cancelled_run_through_the_checkout_entry() {
+    resume_cancelled(true, true);
 }
 
 #[test]
 fn resumes_cancelled_run_before_it_records_a_final_head() {
-    resume_cancelled(false);
+    resume_cancelled(false, false);
 }
 
 /// Exercise coordinator routing and the target's persisted resume pins.
-fn resume_cancelled(has_saved_head: bool) {
+fn resume_cancelled(has_saved_head: bool, checkout: bool) {
     let fixture = Fixture::new();
     let mut prior = fixture.record();
     let record_path = fixture.directory.join("record.json");
@@ -244,30 +315,28 @@ fn resume_cancelled(has_saved_head: bool) {
     cancelled.as_object_mut().unwrap().remove("survivors");
     fs::write(&record_path, cancelled.to_string()).unwrap();
 
-    let mut command = test_python::command();
-    command.env_clear();
-    for (key, value) in fixture.command().get_envs() {
-        if let Some(value) = value {
-            command.env(key, value);
+    let prompt = fixture.root.path().join("prompt.txt");
+    fs::write(&prompt, "brief marker external fix").unwrap();
+    let mut command = if checkout {
+        let mut command = test_python::command();
+        command.env_clear();
+        for (key, value) in fixture.command().get_envs() {
+            if let Some(value) = value {
+                command.env(key, value);
+            }
         }
-    }
+        command.args(["-m", "plangraph.spawner.cli"]);
+        command
+    } else {
+        let mut command = fixture.command();
+        command.env("PG_SPAWND_INSTALLED_LAUNCHER", "1");
+        command
+    };
     let output = command
-        .arg("-c")
-        .arg(
-            r#"
-import sys
-from plangraph import fleet_snapshot
-from plangraph.spawner.remote_ps import resume_run
-from plangraph.spawner.service import SpawnService
-
-fleet_snapshot._projection_binary = lambda: sys.argv[1]
-result = resume_run(SpawnService(state=sys.argv[2]), sys.argv[3], 'brief marker external fix')
-assert result['resume_number'] == 1, result
-"#,
-        )
-        .arg(binary::spawnd())
+        .arg("--state")
         .arg(fixture.root.path().join("state"))
-        .arg(RUN)
+        .args(["resume", RUN, "--prompt-file"])
+        .arg(prompt)
         .output()
         .unwrap();
     assert!(
@@ -275,6 +344,8 @@ assert result['resume_number'] == 1, result
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    let projection: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(projection["resume_number"], 1, "{projection}");
     let retry = fixture.resume(&json!({
         "host": cancelled["host"], "session_id": cancelled["session_id"],
         "cwd": cancelled["cwd"], "final_head": cancelled["final_head"],

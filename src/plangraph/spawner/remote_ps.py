@@ -1,7 +1,6 @@
 """Optional, bounded SSH fan-out for ps; transport diagnostics stay private."""
 from concurrent.futures import ThreadPoolExecutor, wait
 import json
-import math
 import os
 from pathlib import Path
 import re
@@ -730,69 +729,6 @@ def native_result(record, *, verb='result', message=None, seat_group=None, scope
             return dict(run_id=record['run_id'], ok=False,
                         error='resume acknowledgement unavailable; retry the same request')
         return native_receipt(dict(record, remote_query_error='host query failed'))
-
-
-def resume_run(service, run_id, prompt, *, recheck=False, add_items=(), decision=None):
-    """Resume a recorded native writer on its owning host and save the current round."""
-    from plangraph.fleet_snapshot import _projection_binary
-
-    prior = service.result(run_id)
-    pins = ('host', 'session_id', 'cwd')
-    head = prior.get('final_head')
-    cancelled = prior.get('status') == 'cancelled'
-    round_number = prior.get('resume_number', 0)
-    if (prior.get('run_kind') != 'native-codex' or prior.get('role') != 'implement'
-            or not all(isinstance(prior.get(key), str) and prior[key] for key in pins)
-            or not ((isinstance(head, str) and head) or (cancelled and head is None))):
-        raise ValueError('resume requires a native writer record with host, session, worktree and head')
-    if (prior.get('status') not in ('completed', 'failed', 'cancelled') or prior.get('ended') is None
-            or type(round_number) is not int or not 0 <= round_number < 2**64 - 1):
-        raise ValueError('native writer has no ended round to resume')
-    if recheck:
-        if prompt or not isinstance(head, str) or not re.fullmatch(r'[0-9a-fA-F]{40}', head):
-            raise ValueError('recheck needs the recorded head and an empty prompt')
-    elif not prompt.strip() or len(prompt.encode()) > MAX_OUTPUT or '\0' in prompt:
-        raise ValueError('resume prompt must contain between 1 byte and 1 MiB of text')
-
-    request = json.dumps({**{key: prior[key] for key in pins}, 'final_head': head,
-                          'resume_number': round_number, 'prompt': prompt,
-                          **({'recheck': True} if recheck else {}),
-                          **({'add_items': list(add_items), 'decision': decision} if add_items or decision else {})})
-    remote = bool(prior.get('overflow_remote') or prior.get('origin_receipt'))
-    if remote:
-        ack = native_result(prior, verb='resume', message=request)
-    else:
-        reply = subprocess.run([_projection_binary(), 'resume-local', run_id,
-                                '--state', str(service.state)], input=request.encode(),
-                               capture_output=True, timeout=10)
-        if reply.returncode:
-            raise ValueError('local resume acknowledgement unavailable; retry the same request')
-        ack = json.loads(reply.stdout)
-    if not isinstance(ack, dict) or ack.get('run_id') != run_id:
-        raise ValueError('invalid native resume acknowledgement')
-    if ack.get('ok') is False and isinstance(ack.get('error'), str):
-        return ack
-    started = ack.get('started')
-    new_round = ack.get('resume_number')
-    if (ack.get('ok') is not True or type(new_round) is not int or new_round != round_number + 1
-            or type(started) not in (int, float) or not 0 < started < math.inf):
-        raise ValueError('invalid native resume acknowledgement')
-    current = service.result(run_id)
-    if not remote or current.get('resume_number', 0) >= new_round:
-        return current
-
-    previous = dict(head=head, status=prior['status'],
-                    started=prior.get('started'), ended=prior['ended'],
-                    exit_code=prior.get('exit_code'))
-    running = dict(prior, status='running', started=started, overflow_remote=True,
-                   resume_number=new_round, review_rounds=0, resume_from=previous)
-    for field in ('round_stop', 'round_counts', 'review_test_status', 'pushed',
-                  'push_failures', 'ledger_error', 'remote_query_error', 'remote_process',
-                  'quota_limited', 'quota_record_error'):
-        running.pop(field, None)
-    running = native_receipt(running)
-    service._save(running)
-    return running
 
 
 def steer_run(service, run_id, message, host=None, *, add_items=(), decision=None):

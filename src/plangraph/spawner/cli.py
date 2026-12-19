@@ -359,6 +359,7 @@ def main(argv=None):
     p = commands.add_parser('recheck', help='review and run checks on the native writer’s saved head')
     p.add_argument('run_id')
     args = parser.parse_args(argv)
+    if args.verb in ('resume', 'recheck'): return subprocess.call(['pg-spawnd', 'resume-cli', *(sys.argv[1:] if argv is None else argv)])
     if getattr(args, 'parent_session', None):
         # notify.annotate_parent reads it where the record is created, in this process or a supervisor.
         os.environ['PLANGRAPH_SPAWN_PARENT_SESSION'] = args.parent_session
@@ -705,17 +706,6 @@ raise SystemExit(code)
             from .remote_ps import steer_run
             scope = dict(add_items=args.add_item, decision=args.decision) if args.add_item or args.decision else {}
             result = steer_run(service, args.run_id, sys.stdin.read(16385), args.host, **scope)
-        elif args.verb == 'resume':
-            from .remote_ps import MAX_OUTPUT, resume_run
-            with args.prompt_file.open('rb') as source:
-                prompt = source.read(MAX_OUTPUT + 1)
-            if len(prompt) > MAX_OUTPUT:
-                raise ValueError('resume prompt must contain between 1 byte and 1 MiB of text')
-            scope = dict(add_items=args.add_item, decision=args.decision) if args.add_item or args.decision else {}
-            result = resume_run(service, args.run_id, prompt.decode('utf-8'), **scope)
-        elif args.verb == 'recheck':
-            from .remote_ps import resume_run
-            result = resume_run(service, args.run_id, '', recheck=True)
         elif args.verb == 'wait':
             result = asyncio.run(service.wait(args.run_id, timeout=args.timeout))
         else:

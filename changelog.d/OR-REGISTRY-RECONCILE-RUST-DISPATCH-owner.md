@@ -1,0 +1,1 @@
+- Route native writer resume and recheck through the configured owner and record the acknowledged round in Rust.
