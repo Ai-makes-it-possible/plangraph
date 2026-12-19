@@ -1,6 +1,8 @@
 //! Thin wrapper over the `git` CLI.
 
-use std::{path::Path, process::Command};
+use std::path::Path;
+#[cfg(not(test))]
+use std::process::Command;
 
 #[derive(Debug, thiserror::Error)]
 pub enum GitError {
@@ -32,24 +34,16 @@ pub fn check_rev(rev: &str) -> Result<(), GitError> {
 
 /// Run `git <args>` in `dir` and return raw stdout bytes.
 pub fn git_bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
-    read_bytes(&mut command(dir), args)
-}
-
-/// Prepare Git with the same prompt and fixture settings for every read.
-fn command(dir: &Path) -> Command {
     #[cfg(test)]
     let mut cmd = crate::git_test_support::command(dir);
     #[cfg(not(test))]
     let mut cmd = Command::new("git");
-    cmd.current_dir(dir)
+    let out = cmd
+        .args(args)
+        .current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(std::process::Stdio::null());
-    cmd
-}
-
-/// Capture a Git read while preserving its diagnostic and literal stdout bytes.
-fn read_bytes(cmd: &mut Command, args: &[&str]) -> Result<Vec<u8>, GitError> {
-    let out = cmd.args(args).output()?;
+        .stdin(std::process::Stdio::null())
+        .output()?;
     if out.status.success() {
         Ok(out.stdout)
     } else {
@@ -58,43 +52,6 @@ fn read_bytes(cmd: &mut Command, args: &[&str]) -> Result<Vec<u8>, GitError> {
             code: out.status.code(),
             stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
         })
-    }
-}
-
-/// The repository-local environment that must not cross a worktree boundary.
-pub struct LocalEnv(Vec<String>);
-
-impl LocalEnv {
-    /// Let Git report its own list of local overrides.
-    pub fn discover(dir: &Path) -> Result<Self, GitError> {
-        Ok(Self(
-            git(dir, &["rev-parse", "--local-env-vars"])?
-                .lines()
-                .map(str::to_owned)
-                .collect(),
-        ))
-    }
-
-    /// Select the checkout by its directory and read the literal objects there.
-    pub fn scrub(&self, cmd: &mut Command) {
-        for variable in &self.0 {
-            cmd.env_remove(variable);
-        }
-        cmd.env("GIT_NO_REPLACE_OBJECTS", "1");
-    }
-
-    /// Capture Git bytes without caller-provided repository, worktree or index overrides.
-    pub fn read_bytes(&self, dir: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
-        let mut cmd = command(dir);
-        self.scrub(&mut cmd);
-        read_bytes(&mut cmd, args)
-    }
-
-    /// Read Git text under the same checkout environment as an isolated child process.
-    pub fn read(&self, dir: &Path, args: &[&str]) -> Result<String, GitError> {
-        Ok(String::from_utf8_lossy(&self.read_bytes(dir, args)?)
-            .trim()
-            .to_owned())
     }
 }
 

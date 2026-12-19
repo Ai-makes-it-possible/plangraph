@@ -1,11 +1,5 @@
-pub(super) use super::snapshot::verify_checkout;
 use super::{output, Result, POOL_BUSY};
-use pg_worker_core::{
-    cargo_pool, fast_check_stamp as receipt,
-    git::{git, LocalEnv},
-    worktree,
-};
-use receipt::landing_gate::candidate::Candidate;
+use pg_worker_core::{cargo_pool, fast_check_stamp as receipt, git::git, worktree};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -85,6 +79,29 @@ impl Checkout {
     }
 }
 
+/// Bind the checkout to its Git registration and committed tree at both evidence boundaries.
+pub(super) fn verify_checkout(path: &Path, identity: &Path, head: &str, tree: &str) -> Result<()> {
+    let read = |args: &[&str]| git(path, args).map_err(|error| format!("FC-REFUSED: {error}"));
+    if worktree::detached::git_dir(path).map_err(|error| format!("FC-REFUSED: {error}"))?
+        != identity
+        || read(&["rev-parse", "HEAD"])? != head
+        || read(&["rev-parse", "HEAD^{tree}"])? != tree
+        || !read(&["branch", "--show-current"])?.is_empty()
+    {
+        return Err("FC-REFUSED: checkout identity, HEAD or tree changed".into());
+    }
+    let status = read(&[
+        "status",
+        "--porcelain=v1",
+        "--untracked-files=all",
+        "--ignore-submodules=none",
+    ])?;
+    if !status.is_empty() {
+        return Err(format!("FC-REFUSED: checkout changed\n{status}"));
+    }
+    Ok(())
+}
+
 /// Lease a pool slot before any checkout exists, for a head that builds with cargo.
 fn lease_slot(
     root: &Path,
@@ -115,41 +132,24 @@ pub(super) fn slot_checkout(slot: &Path) -> Result<PathBuf> {
 }
 
 /// Run committed checks in a checkout and publish the stamp only after cleanup.
-pub(super) fn run_at(
-    root: &Path,
-    args: &[String],
-    head: &str,
-    candidate: Option<Candidate>,
-    lane_base: Option<&str>,
-) -> Result<()> {
+pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
     let pin = super::resolve_placement()?;
     let encoded = serde_json::to_string(&pin).map_err(|error| error.to_string())?;
-    let checkout_head = candidate
-        .as_ref()
-        .map(|merged| merged.checkout_commit(root))
-        .transpose()?;
-    let checkout_head = checkout_head.as_deref().unwrap_or(head);
-    let tree = git(
-        root,
-        &[
-            "--no-replace-objects",
-            "rev-parse",
-            &format!("{checkout_head}^{{tree}}"),
-        ],
-    )
-    .map_err(|error| error.to_string())?;
+    let head = git(root, &["rev-parse", "HEAD"]).map_err(|error| error.to_string())?;
+    let tree = git(root, &["rev-parse", &format!("{head}^{{tree}}")])
+        .map_err(|error| error.to_string())?;
     let source = worktree::detached::git_dir(root).map_err(|error| error.to_string())?;
-    let stamp = worktree::fast_check_stamp(root, head).map_err(|error| error.to_string())?;
+    let stamp = worktree::fast_check_stamp(root, &head).map_err(|error| error.to_string())?;
     let state = stamp.parent().ok_or("stamp directory missing")?;
     fs::create_dir_all(state).map_err(|error| error.to_string())?;
-    let local_env = LocalEnv::discover(root).map_err(|error| error.to_string())?;
+    let local_vars =
+        git(root, &["rev-parse", "--local-env-vars"]).map_err(|error| error.to_string())?;
     let executable = std::env::current_exe().map_err(|error| error.to_string())?;
     // Only a numbered slot has a persistent checkout.
-    let selector =
-        lane_base.is_some() || candidate.is_some() || super::gate::selector_at(root, head)?;
+    let selector = super::gate::selector_at(root, &head)?;
     let lease_started = Instant::now();
     let wait = if selector {
-        super::target::configured_slot_wait(true)?
+        super::target::configured_slot_wait()?
     } else {
         None
     };
@@ -165,7 +165,7 @@ pub(super) fn run_at(
         if let Some(slot) = super::target::Held::from_supervisor(&pin.primary)? {
             Some(slot)
         } else {
-            lease_slot(root, &pin, head, wait)
+            lease_slot(root, &pin, &head, wait)
                 .map_err(|error| match error.split_once('\n') {
                     // Keep the holders with the busy outcome of the owned check.
                     Some((summary, holders)) if summary.starts_with(POOL_BUSY) => {
@@ -196,14 +196,14 @@ pub(super) fn run_at(
     let owned = match &lease {
         Some(lease) if lease.warm_slot() => {
             let src = slot_checkout(&lease.path)?;
-            match worktree::refresh_persistent(root, &src, checkout_head) {
+            match worktree::refresh_persistent(root, &src, &head) {
                 Ok(()) => Checkout::Persistent(src),
                 Err(pg_worker_core::git::GitError::Io(error))
                     if error.kind() == std::io::ErrorKind::AlreadyExists =>
                 {
                     eprintln!("{error}; reserving a disposable checkout");
                     Checkout::Disposable(
-                        worktree::Detached::add(root, checkout_head, "fast")
+                        worktree::Detached::add(root, &head, "fast")
                             .map_err(|error| error.to_string())?,
                     )
                 }
@@ -211,8 +211,7 @@ pub(super) fn run_at(
             }
         }
         _ => Checkout::Disposable(
-            worktree::Detached::add(root, checkout_head, "fast")
-                .map_err(|error| error.to_string())?,
+            worktree::Detached::add(root, &head, "fast").map_err(|error| error.to_string())?,
         ),
     };
     let checkout = owned.path().to_path_buf();
@@ -224,20 +223,19 @@ pub(super) fn run_at(
         .current_dir(&checkout)
         .arg("fast-checks")
         .args(args.iter().filter(|arg| arg.as_str() != "--owned-worktree"));
-    if let Some(base) = lane_base {
-        check.args(["--base", base]);
-    }
     match &lease {
         Some(lease) => check.env(super::LEASED_SLOT_ENV, &lease.path),
         None => check.env_remove(super::LEASED_SLOT_ENV),
     };
-    local_env.scrub(&mut check);
+    for variable in local_vars.lines() {
+        check.env_remove(variable);
+    }
     let checked = (|| {
         let identity = worktree::detached::git_dir(&checkout).map_err(|error| error.to_string())?;
         if identity == source {
             return Err("FC-REFUSED: check shares the source worktree identity".into());
         }
-        verify_checkout(&local_env, &checkout, &identity, checkout_head, &tree)?;
+        verify_checkout(&checkout, &identity, &head, &tree)?;
         check.env(
             PREPARE_MILLIS,
             wait.unwrap_or(super::readiness::DEFAULT_PREPARE_BUDGET)
@@ -246,7 +244,7 @@ pub(super) fn run_at(
                 .to_string(),
         );
         let status = pin.revalidate().and_then(|()| check.status());
-        verify_checkout(&local_env, &checkout, &identity, checkout_head, &tree)?;
+        verify_checkout(&checkout, &identity, &head, &tree)?;
         status.map_err(|error| error.to_string())
     })();
     // A checkout Git could not remove stays registered on disk for disk hygiene.
@@ -265,19 +263,16 @@ pub(super) fn run_at(
         fs::rename(&compiled, stamp.with_extension("compile.json"))
             .map_err(|error| error.to_string())?;
     }
-    if status.code() != Some(receipt::BUSY_EXIT) {
-        if let Some(candidate) = candidate {
-            let (checks, budget) = read_checks(&results)?;
-            return super::lane_gate::settle_candidate(
-                root, head, candidate, &tree, &checks, budget, status,
-            );
-        }
-        if let Some(base) = lane_base {
-            let (checks, budget) = read_checks(&results)?;
-            return super::lane_gate::settle_lane(root, head, base, &tree, &checks, budget, status);
-        }
+    if args.iter().any(|arg| arg == "--lane") && status.code() != Some(receipt::BUSY_EXIT) {
+        let (checks, _) = read_checks(&results)?;
+        receipt::landing_gate::publish(root, &head, &tree, &checks)?;
+        return if status.success() {
+            receipt::landing_gate::require_green(root, &head)
+        } else {
+            Err(format!("lane gate checks failed ({status})"))
+        };
     }
-    settle(root, head, Some(&tree), &results, status)
+    settle(root, &head, Some(&tree), &results, status)
 }
 
 /// Publish checks with their verified checkout tree, when the caller ran in a reservation.

@@ -33,8 +33,6 @@ mod python;
 mod readiness;
 #[path = "fast_check_selector.rs"]
 mod selector;
-#[path = "fast_check_snapshot.rs"]
-mod snapshot;
 #[path = "fast_check_target.rs"]
 mod target;
 use target::{
@@ -184,9 +182,6 @@ fn execute(args: &[String]) -> Result<()> {
     if args.first().map(String::as_str) == Some("--dispatch") {
         return fleet::run(&args[1..]);
     }
-    if args.first().map(String::as_str) == Some("--require-merge-candidate") {
-        return lane_gate::require_candidate(Path::new("."), &args[1..]);
-    }
     if args.first().map(String::as_str) == Some("--receipt-ref") {
         // The pre-push hook asks which receipt ref belongs to a lane ref: one mapping, in one place.
         let target = args.get(1).ok_or("--receipt-ref requires a ref")?;
@@ -264,7 +259,6 @@ fn execute(args: &[String]) -> Result<()> {
     let mut owned = false;
     let mut train = false;
     let mut lane = false;
-    let mut candidate = false;
     let mut rust_test_plan = false;
     let mut retry_unchanged = false;
     let mut retry_base = None;
@@ -275,7 +269,6 @@ fn execute(args: &[String]) -> Result<()> {
             "--plan" => dry = true,
             "--train" => train = true,
             "--lane" => lane = true,
-            "--merge-candidate" => candidate = true,
             "--retry-unchanged" => retry_unchanged = true,
             "--retry-base" => {
                 index += 1;
@@ -298,15 +291,11 @@ fn execute(args: &[String]) -> Result<()> {
     if retry_base.is_some() && !retry_unchanged {
         return Err("--retry-base requires --retry-unchanged".into());
     }
-    if (lane || candidate)
-        && (lane && candidate || train || rust_test_plan || retry_unchanged || files.is_some())
-    {
-        return Err(
-            "--lane and --merge-candidate each require a dedicated whole-workspace run".into(),
-        );
+    if lane && (train || rust_test_plan || retry_unchanged || files.is_some()) {
+        return Err("--lane runs only the whole-workspace gate".into());
     }
-    if (lane || candidate) && !dry && !owned && std::env::var_os(owned::RESULTS_ENV).is_none() {
-        return Err("--lane and --merge-candidate require --owned-worktree".into());
+    if lane && !dry && !owned && std::env::var_os(owned::RESULTS_ENV).is_none() {
+        return Err("--lane requires --owned-worktree".into());
     }
     if rust_test_plan {
         if owned || train || files.is_some() {
@@ -322,20 +311,9 @@ fn execute(args: &[String]) -> Result<()> {
         if dry || files.is_some() {
             return Err("--owned-worktree checks the committed HEAD and cannot be used with --plan or --files".into());
         }
-        let head = pg_worker_core::git::git(&root, &["rev-parse", "--verify", "HEAD"])
-            .map_err(|error| error.to_string())?;
-        if lane {
-            return lane_gate::run_history(&root, args, &base, &head);
-        }
-        let merged = candidate
-            .then(|| {
-                use stamp::landing_gate::candidate::{tracking_main, Candidate};
-                Candidate::merge(&root, &head, &tracking_main(&root)?)
-            })
-            .transpose()?;
-        return owned::run_at(&root, args, &head, merged, None);
+        return owned::run(&root, args);
     }
-    let (gate, paths) = if lane || candidate {
+    let (gate, paths) = if lane {
         (gate::Gate::Selector, Vec::new())
     } else {
         gate::inputs(&root, &base, files, dry)?
@@ -344,14 +322,10 @@ fn execute(args: &[String]) -> Result<()> {
         selection,
         mut steps,
         _scratch,
-    } = if lane || candidate {
+    } = if lane {
         gate::Plan {
             selection: String::new(),
-            steps: if lane {
-                lane_gate::steps()
-            } else {
-                lane_gate::candidate_steps()
-            },
+            steps: lane_gate::steps(),
             _scratch: None,
         }
     } else {
@@ -367,7 +341,7 @@ fn execute(args: &[String]) -> Result<()> {
     let retry_paths = retry_base
         .map(|base| gate::inputs(&root, base, None, true).map(|(_, paths)| paths))
         .transpose()?;
-    let base_replay = if lane || candidate {
+    let base_replay = if lane {
         None
     } else {
         replay::failed_check(&root, &base)
@@ -421,7 +395,7 @@ fn execute(args: &[String]) -> Result<()> {
         let mount = None;
         let head = pg_worker_core::git::git(&root, &["rev-parse", "HEAD"])
             .map_err(|error| error.to_string())?;
-        let wait = target::configured_slot_wait(results.is_some())?;
+        let wait = target::configured_slot_wait()?;
         let inherited = std::env::var(owned::PREPARE_MILLIS)
             .ok()
             .and_then(|value| value.parse().ok())
@@ -469,15 +443,23 @@ fn execute(args: &[String]) -> Result<()> {
     };
     let mut failures = Vec::new();
     let mut red_tests = Vec::new();
-    let previous = if lane || candidate {
+    let previous = if lane {
         Vec::new()
     } else {
         retry::previous_steps(&root)?
     };
-    let mut python = None;
-    if let Some((pin, encoded, _mount, target, cargo_path, deadline)) =
-        cargo.as_ref().filter(|_| !candidate)
+    let python = if steps
+        .iter()
+        .chain(previous.iter().map(|(_, step)| step))
+        .any(|step| step.args[0] == "python3" && step.is_test())
     {
+        let python = python::resolve(&root)?;
+        println!("fast-checks Python: {}", python.display());
+        Some(python)
+    } else {
+        None
+    };
+    if let Some((pin, encoded, _mount, target, cargo_path, deadline)) = &cargo {
         for step in steps.iter().filter(|step| readiness::applies(step)) {
             let mut command = Command::new(&step.args[0]);
             replay::scrub_test_env(&mut command);
@@ -498,7 +480,7 @@ fn execute(args: &[String]) -> Result<()> {
                 )?;
                 let label = format!("{}/compile", step.label);
                 return finish(
-                    start.elapsed(),
+                    Duration::ZERO,
                     &[stamp::Check {
                         label: label.clone(),
                         rc: output.status.code().unwrap_or(-1),
@@ -510,6 +492,9 @@ fn execute(args: &[String]) -> Result<()> {
             }
         }
     }
+    let admission = cargo
+        .as_ref()
+        .map_or(Duration::ZERO, |_| lease_started.elapsed());
     let replay_policy = if matches!(gate, gate::Gate::Selector)
         && previous
             .iter()
@@ -530,33 +515,22 @@ fn execute(args: &[String]) -> Result<()> {
         .chain(previous)
         .chain(steps.into_iter().map(|step| (None, step)))
     {
+        if prior.is_none()
+            && failures
+                .iter()
+                .any(|label: &String| label.starts_with("previous/"))
+        {
+            break;
+        }
         let test = step.is_test();
         if !lane && prior.is_none() && !failures.is_empty() && !test {
             continue;
         }
         let tick = Instant::now();
         let program = if step.args[0] == "python3" && test {
-            match python.get_or_insert_with(|| {
-                python::resolve(&root)
-                    .inspect(|path| println!("fast-checks Python: {}", path.display()))
-            }) {
-                Ok(path) => path.as_path(),
-                Err(error) => {
-                    let label = if prior.is_some() {
-                        format!("previous/{}", step.label)
-                    } else {
-                        step.label
-                    };
-                    eprintln!("fast-checks: {label}: {error}");
-                    checks.push(Check {
-                        label: label.clone(),
-                        rc: 1,
-                        seconds: tick.elapsed().as_secs_f64(),
-                    });
-                    failures.push(label);
-                    continue;
-                }
-            }
+            python
+                .as_deref()
+                .unwrap_or_else(|| Path::new(&step.args[0]))
         } else {
             Path::new(&step.args[0])
         };
@@ -695,11 +669,15 @@ fn execute(args: &[String]) -> Result<()> {
     if base_replay_failed {
         failures.push("base-replay".into());
     }
-    let result = finish(start.elapsed(), &checks, &failures, results.as_deref());
+    let result = finish(
+        start.elapsed().saturating_sub(admission),
+        &checks,
+        &failures,
+        results.as_deref(),
+    );
     if !red_tests.is_empty() {
         println!("fast-checks red tests:");
-        let mut printed = std::collections::HashSet::new();
-        for test in red_tests.iter().filter(|test| printed.insert(*test)) {
+        for test in red_tests {
             println!("{test}");
         }
     }

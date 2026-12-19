@@ -1,1 +1,0 @@
-Bind merge queue admission to workspace checks on the current merge candidate and landing gate evidence for each introduced commit against current main. Keep all red test outcomes, preserve timing overruns, report contention in the shared Cargo pool as retryable, and recover reserved snapshots after refusing hidden tracked edits.

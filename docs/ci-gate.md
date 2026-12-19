@@ -266,28 +266,6 @@ and the corresponding Python files still present at HEAD. Where the overlap cove
 capability in a larger module or test file, finish migrating its other callers
 before deletion.
 
-## Merge candidate checks before queueing
-
-Fetch `origin/main` in the checkout of the exact pull request head. Run the lane gate for
-the commits it introduces and check the merge candidate in a detached checkout.
-
-```sh
-git fetch origin main
-plangraph fast-checks --lane --owned-worktree
-plangraph fast-checks --merge-candidate --owned-worktree
-plangraph fast-checks --require-merge-candidate "$(git rev-parse HEAD)"
-```
-
-The candidate receipt records the pull request head, main SHA, merged tree ID, and results
-of `cargo fmt --all --check`, workspace Clippy with `-D warnings`, and workspace tests
-with `--no-fail-fast`. Verify it immediately before offering the pull request to the queue.
-The verifier reads main from origin at admission and refuses stale evidence or a failed
-command. The legacy `land` path passes `--base BASE` with the train's frozen base.
-For this form, the verifier applies when the base commit contains the Rust or legacy
-Python CI selector.
-If main advances, refresh the candidate and lane receipts against the new main SHA so
-the file-size ratchet uses the current baseline.
-
 ## Changed-test replay for the legacy Python batch builder
 
 For new work, use the [pull request and merge queue rules](../AGENTS.md#branches-and-landing).

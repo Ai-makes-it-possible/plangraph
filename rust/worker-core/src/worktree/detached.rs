@@ -2,7 +2,7 @@
 //! spawner's check role so both test the named head and never the caller's working tree.
 
 use super::{fast_check_state_dir, mutation_lock};
-use crate::git::{check_rev, GitError, LocalEnv};
+use crate::git::{check_rev, git, GitError};
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
@@ -10,34 +10,19 @@ const SLOT_OWNER: &str = "plangraph-fast-check-slot";
 
 /// Resolve the canonical Git administration directory that identifies one worktree.
 pub fn git_dir(path: &Path) -> Result<PathBuf, GitError> {
-    git_dir_in(&LocalEnv::discover(path)?, path)
-}
-
-/// Resolve a checkout registration without inheriting a different Git directory.
-fn git_dir_in(local: &LocalEnv, path: &Path) -> Result<PathBuf, GitError> {
-    Ok(PathBuf::from(local.read(path, &["rev-parse", "--absolute-git-dir"])?).canonicalize()?)
-}
-
-/// Report an index entry that Git status can hide through assume-unchanged or skip-worktree.
-pub fn hidden_index_path(local: &LocalEnv, path: &Path) -> Result<Option<String>, GitError> {
-    let flags = local.read_bytes(path, &["ls-files", "-v", "-z"])?;
-    Ok(flags.split(|byte| *byte == 0).find_map(|entry| {
-        let (flag, rest) = entry.split_first()?;
-        (flag.is_ascii_lowercase() || *flag == b'S')
-            .then(|| String::from_utf8_lossy(&rest[1..]).into_owned())
-    }))
+    Ok(PathBuf::from(git(path, &["rev-parse", "--absolute-git-dir"])?).canonicalize()?)
 }
 
 /// Refuse to repurpose a checkout unless fast checks created it for this slot.
-fn require_slot_owner(local: &LocalEnv, repo: &Path, src: &Path) -> Result<PathBuf, GitError> {
+fn require_slot_owner(repo: &Path, src: &Path) -> Result<PathBuf, GitError> {
     let refuse =
         || std::io::Error::other("FC-REFUSED: slot checkout has a different worktree identity");
     if src.symlink_metadata()?.is_symlink() || src.canonicalize()? == repo.canonicalize()? {
         return Err(refuse().into());
     }
-    let dir = git_dir_in(local, src)?;
+    let dir = git_dir(src)?;
     let common = |path: &Path| -> Result<PathBuf, GitError> {
-        Ok(PathBuf::from(local.read(
+        Ok(PathBuf::from(git(
             path,
             &["rev-parse", "--path-format=absolute", "--git-common-dir"],
         )?)
@@ -46,9 +31,9 @@ fn require_slot_owner(local: &LocalEnv, repo: &Path, src: &Path) -> Result<PathB
     let registration = std::fs::read_to_string(dir.join("gitdir")).map_err(|_| refuse())?;
     let expected = src.join(".git").canonicalize()?;
     if common(src)? != common(repo)?
-        || dir == git_dir_in(local, repo)?
+        || dir == git_dir(repo)?
         || Path::new(registration.trim()).canonicalize()? != expected
-        || !local.read(src, &["branch", "--show-current"])?.is_empty()
+        || !git(src, &["branch", "--show-current"])?.is_empty()
     {
         return Err(refuse().into());
     }
@@ -69,7 +54,6 @@ fn require_slot_owner(local: &LocalEnv, repo: &Path, src: &Path) -> Result<PathB
 pub struct Detached {
     repo: PathBuf,
     directory: TempDir,
-    local: LocalEnv,
 }
 
 impl Detached {
@@ -77,7 +61,6 @@ impl Detached {
     /// `label` names the producer in the directory name (`check-<random>-<label>`).
     pub fn add(repo: &Path, head: &str, label: &str) -> Result<Self, GitError> {
         check_rev(head)?;
-        let local = LocalEnv::discover(repo)?;
         let state = fast_check_state_dir(repo)?;
         std::fs::create_dir_all(&state)?;
         let directory = tempfile::Builder::new()
@@ -86,14 +69,13 @@ impl Detached {
             .tempdir_in(&state)?;
         let checkout = directory.path().to_string_lossy().into_owned();
         let _lock = mutation_lock(repo)?;
-        local.read(
+        git(
             repo,
             &["worktree", "add", "--detach", "--", &checkout, head],
         )?;
         Ok(Detached {
             repo: repo.to_path_buf(),
             directory,
-            local,
         })
     }
 
@@ -116,41 +98,26 @@ impl Detached {
         let checkout = self.directory.path().to_string_lossy().into_owned();
         let removed = (|| {
             let _lock = mutation_lock(&self.repo)?;
-            remove_checkout(
-                &self.local,
-                &self.repo,
+            crate::cleanup_policy::remove(
                 self.directory.path(),
-                &checkout,
+                Some(&self.repo),
                 state,
+                "detached-fast-check-worktree",
+                || {
+                    git(
+                        &self.repo,
+                        &["worktree", "remove", "--force", "--", &checkout],
+                    )
+                    .map_err(std::io::Error::other)
+                },
             )
+            .map_err(GitError::from)
         })();
         if removed.is_err() {
             let _ = self.directory.keep();
         }
         removed.map(|_| ())
     }
-}
-
-/// Unregister a fast-check-owned checkout while preserving the cleanup journal and policy.
-fn remove_checkout(
-    local: &LocalEnv,
-    repo: &Path,
-    path: &Path,
-    target: &str,
-    state: Option<&Path>,
-) -> Result<(), GitError> {
-    crate::cleanup_policy::remove(
-        path,
-        Some(repo),
-        state,
-        "detached-fast-check-worktree",
-        || {
-            local
-                .read(repo, &["worktree", "remove", "--force", "--", target])
-                .map_err(std::io::Error::other)
-        },
-    )?;
-    Ok(())
 }
 
 /// Bring the persistent checkout `src` of `repo` to `head`, in place.
@@ -161,67 +128,38 @@ fn remove_checkout(
 /// cargo slot the checkout belongs to: nothing else may use `src` meanwhile.
 pub fn refresh_persistent(repo: &Path, src: &Path, head: &str) -> Result<(), GitError> {
     check_rev(head)?;
-    let local = LocalEnv::discover(repo)?;
     let _lock = mutation_lock(repo)?;
     crate::cleanup_policy::Policy::load()?.check(src, Some(repo))?;
     let target = src.to_string_lossy().into_owned();
     if src.symlink_metadata().is_ok() {
-        require_slot_owner(&local, repo, src)?;
-        if hidden_index_path(&local, src)?.is_some() {
-            // Rebuild only our registered checkout. A regular checkout can retain hidden edits.
-            remove_checkout(&local, repo, src, &target, None)?;
+        require_slot_owner(repo, src)?;
+        git(src, &["clean", "-fdq"])?;
+        // Force can rewrite unchanged files when their stat data differs from the index.
+        if git(src, &["status", "--porcelain=v1", "--untracked-files=no"])?.is_empty() {
+            git(src, &["checkout", "-q", "--detach", head])?;
         } else {
-            local.read(src, &["clean", "-fdq"])?;
-            // Force can rewrite unchanged files when their stat data differs from the index.
-            if local
-                .read(src, &["status", "--porcelain=v1", "--untracked-files=no"])?
-                .is_empty()
-            {
-                local.read(src, &["checkout", "-q", "--detach", head])?;
-            } else {
-                local.read(src, &["checkout", "-q", "--detach", "-f", head])?;
-            }
-            local.read(src, &["clean", "-fdq"])?;
-            return Ok(());
+            git(src, &["checkout", "-q", "--detach", "-f", head])?;
         }
+        git(src, &["clean", "-fdq"])?;
+        return Ok(());
     }
     // The checkout may have disappeared while its Git registration survived.
-    let _ = local.read(repo, &["worktree", "prune"]);
+    let _ = git(repo, &["worktree", "prune"]);
     if let Some(parent) = src.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    local.read(
+    git(
         repo,
         &["worktree", "add", "--detach", "-f", "--", &target, head],
     )?;
-    std::fs::write(git_dir_in(&local, src)?.join(SLOT_OWNER), [])?;
+    std::fs::write(git_dir(src)?.join(SLOT_OWNER), [])?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::git::git;
     use crate::testutil::{commit_all, repo, write};
-
-    /// Restoring a reserved slot eliminates index flags and the edits they hide.
-    #[test]
-    fn persistent_checkout_recovers_hidden_input_edits() {
-        let (dir, head) = repo();
-        let holder = tempfile::tempdir().unwrap();
-        let src = holder.path().join("slot-1.src");
-        for flag in ["--assume-unchanged", "--skip-worktree"] {
-            refresh_persistent(dir.path(), &src, &head).unwrap();
-            git(&src, &["update-index", flag, "README.md"]).unwrap();
-            write(&src, "README.md", "hidden edit\n");
-            refresh_persistent(dir.path(), &src, &head).unwrap();
-            assert_eq!(
-                std::fs::read_to_string(src.join("README.md")).unwrap(),
-                "hello\n"
-            );
-            assert_eq!(git(&src, &["ls-files", "-v"]).unwrap(), "H README.md");
-        }
-    }
 
     #[test]
     fn a_detached_checkout_holds_the_named_commit_and_removal_unregisters_it() {

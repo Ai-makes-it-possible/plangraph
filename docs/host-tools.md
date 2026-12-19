@@ -513,14 +513,9 @@ merge conflicts immediately, and red joined checks. Malformed rows make the
 observation incomplete while valid rows still produce findings. The feeder check reports writer places
 that have sat idle alongside ready work for 15 minutes.
 
-Owned fast checks wait up to 900 seconds for a check slot by default. The caller
-can set `PG_FAST_CHECK_SLOT_WAIT_S` to a whole number of seconds from 0 to 7200.
-Interactive checks use an isolated temporary target if a warm slot is unavailable
-and the caller has omitted the wait setting. The shared Cargo pool sizes leases,
-holder inventories and checks from cores, available memory and disk. The admission
-record names the lock, holder PID and run.
-The final record includes waited milliseconds. Exit 75 reports busy, so dispatch
-can retry the check on another eligible host. The `cargo.queue`
+Fast checks use a warm check slot or a private temporary target. When a caller
+opts into waiting for a warm slot, the admission record names the lock, holder
+PID and run. The final record includes waited milliseconds. The `cargo.queue`
 oversight check reports a host when an active wait exceeds five minutes, a
 finished wait exceeds ten minutes, or the last hour's wait time exceeds build
 time. For long active waits it includes the waiting runs, lock holders and
