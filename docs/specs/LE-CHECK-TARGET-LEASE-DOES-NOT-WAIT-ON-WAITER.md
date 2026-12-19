@@ -2,8 +2,8 @@
 
 - plan_source. Controller item `plangraph:LE-CHECK-TARGET-LEASE-DOES-NOT-WAIT-ON-WAITER`, C64, batches B3 and B15.
 - base commit. b8ad837be3d79e4bb41a7edc2548ef80a4538d60
-- card SHA-256. 2521fc315cfe95c1d803fdec858073f549b274db4b4901003e6c70d4c6d50b3e
-- tree SHA-256. 013e377d0a0ccebf184104961bc97fe677091f5d6beea086d516794dc405e97d
+- card SHA-256. 89049426a410a5a3cc73abfa91b23537f377fa31c937be105fba1dab1ba0f270
+- tree SHA-256. 1b42955ed56d403fbdabaea0825a017d35b81f982729253de0039f93b57d7756
 - evidence_after_deploy. Retain the first authorized build-host preflight receipt with the bound commit and observed outcome.
 
 ## Objective

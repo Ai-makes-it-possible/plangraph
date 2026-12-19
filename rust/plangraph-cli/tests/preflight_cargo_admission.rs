@@ -3,246 +3,126 @@
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
-use pg_worker_core::git_test_support;
-use serde_json::{json, Value};
+#[path = "preflight_cargo_admission/fixture.rs"]
+mod fixture;
+
+use fixture::{script, Fixture};
+use pg_worker_core::cargo_cache;
 use std::{
-    env, fs,
-    io::{BufRead, BufReader},
-    os::unix::{
-        fs::{symlink, PermissionsExt},
-        process::CommandExt,
-    },
+    fs,
+    os::{fd::AsRawFd, unix::process::ExitStatusExt},
     path::Path,
-    process::{Child, ExitStatus, Stdio},
-    sync::mpsc::{self, Receiver},
-    thread,
+    process::Command,
     time::Duration,
 };
 
-struct Fixture {
-    dir: tempfile::TempDir,
-    base: String,
-    head: String,
-}
+/// Hold the artifact open until staging tries to read it and probe the real target lock.
+#[test]
+fn policy_staging_keeps_the_compiler_lease_exclusive() {
+    let fixture = Fixture::new();
+    let artifact = fixture.cached_policy();
+    fs::create_dir_all(artifact.parent().unwrap()).unwrap();
+    script(&artifact, "echo staged policy ran");
+    let run = fixture.start("stage", "stage", &fixture.head);
+    let active = run.row("active", "spawned");
+    assert_eq!(active["step"], "policy_build");
 
-impl Fixture {
-    /// Create a repository with stub tool checks and a barrier-controlled Cargo.
-    fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        for subdir in ["bin", "rust", "tools/checks/split"] {
-            fs::create_dir_all(root.join(subdir)).unwrap();
-        }
-        fs::copy(
-            checkout.join("tools/preflight.py"),
-            root.join("tools/preflight.py"),
-        )
-        .unwrap();
-        symlink(
-            checkout.join("tools/pgtest.py"),
-            root.join("tools/pgtest.py"),
-        )
-        .unwrap();
-        symlink(checkout.join("src"), root.join("src")).unwrap();
-        for tool in [
-            "split/scrub_check.py",
-            "check_file_size.py",
-            "check_changelog_docs.py",
-            "ci_commit_gate.py",
-            "skill-rules.py",
-        ] {
-            fs::write(root.join("tools/checks").join(tool), "").unwrap();
-        }
-        fs::copy(
-            checkout.join("tools/check_new_code_lang.py"),
-            root.join("tools/checks/check_new_code_lang.py"),
-        )
-        .unwrap();
-        script(
-            &root.join("bin/pg-spawnd"),
-            r#"
-if [ "$2" = build-target ]; then
-    printf '%s\n' "$FIXTURE_PLACEMENT"
-fi
-"#,
-        );
-        script(
-            &root.join("bin/cargo"),
-            r#"
-case "$1" in
-    fmt) exit 0 ;;
-    build|clippy|test) ;;
-    *) exit 99 ;;
-esac
-printf '%s\n' "$$" >> "$FIXTURE_ROOT/$FIXTURE_REQUEST.children"
-if [ "$FIXTURE_BLOCK" = "$1" ]; then
-    while [ ! -f "$FIXTURE_ROOT/$FIXTURE_REQUEST.release" ]; do sleep 0.02; done
-fi
-if [ "$1" = build ]; then
-    case " $* " in
-        *" --bin plangraph "*) name=plangraph ;;
-        *) name=pg-policy ;;
-    esac
-    artifact="$CARGO_TARGET_DIR/debug/$name"
-    mkdir -p "$(dirname "$artifact")"
-    printf '#!/bin/sh\n[ "$FIXTURE_REQUEST" = "%s" ]\n' "$FIXTURE_REQUEST" > "$artifact"
-    chmod +x "$artifact"
-    printf '{"reason":"compiler-artifact","target":{"name":"%s","kind":["bin"]},"executable":"%s"}\n' "$name" "$artifact"
-fi
-"#,
-        );
-        git(root, &["init", "-qb", "main"]);
-        git(root, &["commit", "--allow-empty", "-qm", "base"]);
-        let base = git(root, &["rev-parse", "HEAD"]);
-        fs::write(
-            root.join("rust/Cargo.toml"),
-            "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n",
-        )
-        .unwrap();
-        git(root, &["add", "rust/Cargo.toml"]);
-        git(root, &["commit", "-qm", "head"]);
-        let head = git(root, &["rev-parse", "HEAD"]);
-        Self { dir, base, head }
-    }
-
-    /// Start the real CLI with an independently movable candidate ref.
-    fn start(&self, name: &str, block: &str, revision: &str) -> Run {
-        self.start_mode(name, block, revision, true)
-    }
-
-    /// Select lane or local mode while retaining the same target and fixture controls.
-    fn start_mode(&self, name: &str, block: &str, revision: &str, lane: bool) -> Run {
-        let root = self.dir.path();
-        let target = root.join("cargo-target");
-        let mut command = test_python::command();
-        let path = command
-            .get_envs()
-            .find(|(key, _)| *key == "PATH")
-            .unwrap()
-            .1
-            .unwrap();
-        let path = env::join_paths(std::iter::once(root.join("bin")).chain(env::split_paths(path)))
-            .unwrap();
-        let interpreter = command.get_program().to_owned();
-        let mut child = command
-            .current_dir(root)
-            .process_group(0)
-            .arg("tools/preflight.py")
-            .args(["--base", &self.base, "--head", revision, "--fail-fast"])
-            .args(lane.then_some("--lane"))
-            .env("HOME", root)
-            .env("PATH", path)
-            .env("PREFLIGHT_PYTHON", interpreter)
-            .env("PREFLIGHT_TOOLS_DIR", root.join("tools/checks"))
-            .env("PLANGRAPH_CI_BIN", env!("CARGO_BIN_EXE_plangraph"))
-            .env("PLANGRAPH_CARGO_TARGET_DIR", &target)
-            .env("FIXTURE_ROOT", root)
-            .env("FIXTURE_REQUEST", name)
-            .env("FIXTURE_BLOCK", block)
-            .env(
-                "FIXTURE_PLACEMENT",
-                json!({"schema": 1, "primary": target, "mount": null,
-                "device": null, "inode": null, "samples": null, "skipped": [],
-                "free_bytes": null, "total_bytes": null})
-                .to_string(),
-            )
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let stderr = child.stderr.take().unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let (sender, rows) = mpsc::channel();
-        let diagnostics = thread::spawn(move || {
-            let mut text = String::new();
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                if let Some(json) = line.strip_prefix("PREFLIGHT_LEASE ") {
-                    let _ = sender.send(serde_json::from_str::<Value>(json).unwrap());
-                }
-                text.push_str(&line);
-                text.push('\n');
-            }
-            text
-        });
-        let output = thread::spawn(move || std::io::read_to_string(stdout).unwrap());
-        Run {
-            child,
-            rows,
-            diagnostics: Some(diagnostics),
-            output: Some(output),
-        }
-    }
-
-    /// Move the named ref to the requested commit.
-    fn point(&self, name: &str, commit: &str) {
-        git(
-            self.dir.path(),
-            &["update-ref", &format!("refs/heads/{name}"), commit],
-        );
-    }
-
-    /// Let the compiler attempt exit normally.
-    fn release(&self, name: &str) {
-        fs::write(self.dir.path().join(format!("{name}.release")), "").unwrap();
-    }
-}
-
-/// Install a fixture executable.
-fn script(path: &Path, body: &str) {
-    fs::write(path, format!("#!/bin/sh\nset -eu\n{body}")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-}
-
-/// Run a fixture Git command with production hooks isolated.
-fn git(root: &Path, args: &[&str]) -> String {
-    let output = git_test_support::command(root).args(args).output().unwrap();
-    assert!(
-        output.status.success(),
+    let source = fs::OpenOptions::new().write(true).open(artifact).unwrap();
+    // SAFETY: source is an owned, writable fixture file. The kernel breaks this
+    // write lease when the staging process tries to open it for reading.
+    assert_ne!(
+        unsafe { libc::fcntl(source.as_raw_fd(), libc::F_SETLEASE, libc::F_WRLCK) },
+        -1,
         "{}",
-        String::from_utf8_lossy(&output.stderr)
+        std::io::Error::last_os_error()
     );
-    String::from_utf8(output.stdout).unwrap().trim().into()
+    let mut observer = Command::new("sleep").arg("10").spawn().unwrap();
+    // SAFETY: use the live fixture child as the SIGIO recipient. Its default
+    // disposition exits on the notification without signalling the test harness.
+    assert_ne!(
+        unsafe { libc::fcntl(source.as_raw_fd(), libc::F_SETOWN, observer.id() as i32) },
+        -1,
+        "{}",
+        std::io::Error::last_os_error()
+    );
+    fixture.release("stage");
+    let signal = observer.wait().unwrap().signal();
+    let writer_excluded = cargo_cache::try_exclusive_lease(&fixture.target())
+        .unwrap()
+        .is_none();
+    let reader_excluded = cargo_cache::try_shared_lease(&fixture.target())
+        .unwrap()
+        .is_none();
+    drop(source);
+
+    assert_eq!(
+        signal,
+        Some(libc::SIGIO),
+        "staging never opened the policy artifact"
+    );
+    assert!(
+        writer_excluded,
+        "staging released the target to another writer"
+    );
+    assert!(reader_excluded, "staging downgraded the compiler lease");
+    let terminal = run.row("terminal", "completed");
+    assert_eq!(terminal["request_id"], active["request_id"]);
+    assert_eq!(terminal["exit_code"], 0);
+    let (status, _, detail) = run.finish();
+    assert!(
+        status.success() && detail.contains("staged policy ran"),
+        "{detail}"
+    );
+    assert!(cargo_cache::try_exclusive_lease(&fixture.target())
+        .unwrap()
+        .is_some());
 }
 
-struct Run {
-    child: Child,
-    rows: Receiver<Value>,
-    diagnostics: Option<thread::JoinHandle<String>>,
-    output: Option<thread::JoinHandle<String>>,
-}
+/// A busy cached read promptly falls through to a bounded compiler wait.
+#[test]
+fn busy_cached_policy_read_falls_back_without_running_cargo() {
+    let mut fixture = Fixture::new();
+    fixture.base.clone_from(&fixture.head);
+    let artifact = fixture.cached_policy();
+    fs::create_dir_all(artifact.parent().unwrap()).unwrap();
+    script(&artifact, "echo cached policy ran");
 
-impl Run {
-    /// Read the next live receipt before allowing the fixture to continue.
-    fn row(&self, phase: &str, reason: &str) -> Value {
-        let row = self
-            .rows
-            .recv_timeout(Duration::from_secs(12))
-            .unwrap_or_else(|err| panic!("expected {phase}/{reason}: {err}"));
-        assert_eq!(row["version"], 1, "{row}");
-        assert_eq!(row["phase"], phase, "{row}");
-        assert_eq!(row["reason"], reason, "{row}");
-        row
-    }
-
-    /// Reap the CLI and retain its diagnostics for assertions on its result.
-    fn finish(mut self) -> (ExitStatus, Vec<Value>, String) {
-        let status = self.child.wait().unwrap();
-        let mut detail = self.output.take().unwrap().join().unwrap();
-        detail.push_str(&self.diagnostics.take().unwrap().join().unwrap());
-        (status, self.rows.try_iter().collect(), detail)
-    }
-}
-
-impl Drop for Run {
-    /// Stop lingering fixture processes when an assertion fails.
-    fn drop(&mut self) {
-        if self.child.try_wait().ok().flatten().is_none() {
-            // SAFETY: the unreaped child owns its fixture process-group ID.
-            unsafe { libc::kill(-(self.child.id() as i32), libc::SIGTERM) };
-            let _ = self.child.wait();
+    let holder = cargo_cache::try_exclusive_lease(&fixture.target())
+        .unwrap()
+        .unwrap();
+    let busy = fixture.start("busy", "", &fixture.head);
+    // This fixture's target is inside its disposable checkout, so trimming
+    // refuses it immediately. A blocking cached read would consume five seconds
+    // before the native compiler admission could report this wait.
+    let wait = busy.row_within("wait", "target_busy", Duration::from_secs(4));
+    let terminal = busy.row("terminal", "lease_timeout");
+    assert_eq!(wait["step"], "policy_build");
+    assert_eq!(wait["request_id"], terminal["request_id"]);
+    assert_eq!(wait["target_id"], terminal["target_id"]);
+    for row in [&wait, &terminal] {
+        for field in ["pid", "child_exit_ns", "exit_code"] {
+            assert!(row[field].is_null(), "{row}");
         }
     }
+    let (status, extra, detail) = busy.finish();
+    assert_eq!(status.code(), Some(1), "{detail}");
+    assert!(extra.is_empty(), "{detail}");
+    assert!(
+        detail.contains("pg-policy build: cargo lease unavailable: target busy"),
+        "{detail}"
+    );
+    assert!(!detail.contains("cached policy ran"), "{detail}");
+    assert!(!fixture.dir.path().join("busy.children").exists());
+
+    drop(holder);
+    let (status, rows, detail) = fixture.start("reused", "", &fixture.head).finish();
+    assert!(status.success() && rows.is_empty(), "{detail}");
+    assert!(
+        detail.contains("pg-policy: using current cached executable"),
+        "{detail}"
+    );
+    assert!(detail.contains("cached policy ran"), "{detail}");
+    assert!(!fixture.dir.path().join("reused.children").exists());
 }
 
 /// Verify compiler intervals at the actual local/lane preflight entry point.
@@ -370,7 +250,7 @@ print(json.dumps({"tests": ["tests/test_hooks_prepush_paths.py"]}))
 fn unusable_policy_lease_reports_a_pre_spawn_refusal() {
     let fixture = Fixture::new();
     let root = fixture.dir.path();
-    let lock = pg_worker_core::cargo_cache::lease_lock_path(&root.join("cargo-target")).unwrap();
+    let lock = cargo_cache::lease_lock_path(&fixture.target()).unwrap();
     fs::create_dir(lock).unwrap();
     fs::write(
         root.join("tools/checks/check_changelog_docs.py"),
@@ -384,12 +264,17 @@ fn unusable_policy_lease_reports_a_pre_spawn_refusal() {
         assert!(row[field].is_null(), "{row}");
     }
     let (status, rows, detail) = run.finish();
-    assert!(!status.success(), "{detail}");
+    assert_eq!(status.code(), Some(1), "{detail}");
     assert!(rows.is_empty(), "{detail}");
     assert!(
         detail.contains("pg-policy build: cargo lease unavailable"),
         "{detail}"
     );
     assert!(detail.contains("independent policy check ran"), "{detail}");
+    assert!(detail.contains("policy: 1 check(s) failed:"), "{detail}");
+    assert!(
+        detail.lines().any(|line| line.starts_with("FAIL policy ")),
+        "{detail}"
+    );
     assert!(!root.join("broken.children").exists());
 }

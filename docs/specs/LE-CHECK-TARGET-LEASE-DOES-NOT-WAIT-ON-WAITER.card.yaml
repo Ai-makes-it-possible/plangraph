@@ -31,7 +31,10 @@
         "docs/ci-gate.md",
         "docs/TESTING.md",
         "docs-map.d/5cec801d871ec30d321a8d8ae642f61e4963f11b7151f21db0e350d2e420bc53.map",
-        "CONTRIBUTING.md"
+        "CONTRIBUTING.md",
+        "rust/plangraph-cli/tests/preflight_cargo_admission/fixture.rs",
+        "tests/test_preflight_policy_prebuild.py",
+        "docs-map.d/df47bb5ea0fb803b15eb04b80a4212b62c77d05ab3a7e82404e4a0cb430a673b.map"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
