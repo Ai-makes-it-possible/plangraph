@@ -2,8 +2,8 @@
 
 - plan_source. Keeper item `plangraph:OR-REGISTRY-RECONCILE-RUST-DISPATCH` and checkpoint 2 of slice 2 in `docs/specs/OR-REGISTRY-RECONCILE.md`.
 - base commit. 9749e0e0c74e0e0c915b77842dc61dbcf18afa0b
-- card SHA-256. 2382d3d1a0ed143be3f1a15625db0af228102ca87ac38fb031b736f8c9f65edf
-- tree SHA-256. 27bfb19d5f2f99bf6bd218f791e11924d7140982970cd21069c330d6ff0f1505
+- card SHA-256. d8c52f2bf60be3e62f512d510f1e94fd0144e61773eb618be6eb257cbaaf8b2b
+- tree SHA-256. 7f582b6770cbc7ad3a7272de0468abdc0c9db9f0a7ab3b54dbe60b984957e71c
 - evidence_after_deploy. Capture CLI and API route, explicit pin, dequeue, resume and alternate-attempt results from the same candidate and policy revision.
 
 ## Objective
@@ -75,6 +75,7 @@ Port moves a Python operation or switches a Rust caller to shared admission. Del
 | `src/plangraph/keeper/store_cards.py` | keep independent `rule_level` and `log_level_lowering` card checks |
 | `tools/plangraph-spawn.py` | keep `main` import as the source launcher entry while the compatibility call line owns dispatch |
 | `rust/pg-spawnd/src/tools.rs` | keep `dispatch` as the MCP owner; route its route/spawn/probe calls through the ported boundaries |
+| `rust/pg-spawnd/src/dispatch_catalog_input.rs` | project explicit and inferred catalog bindings into live tier, score and writer-snapshot inputs |
 | `rust/pg-spawnd/src/placement.rs` | port `route`, `route_args`, `native_spawn`, `checkout_spawn`, `probe`; delete `spawn_adapter` and `native_call` after checkout and native admission ports; keep independent `owner_control` |
 | `rust/pg-spawnd/src/adapter.rs` | keep `command`, `Adapter::run`, `Adapter::run_input` and scoped execution for remaining diagnostics; delete superseded gateway route and spawn adapter plumbing |
 | `rust/pg-spawnd/src/run_query_cli.rs` | port `installed`, `spawn_options` and `spawn` to typed native route/spawn/probe/resume dispatch; keep `execute`, `compat` for unrelated verbs and JSON result semantics |
@@ -116,6 +117,7 @@ Port moves a Python operation or switches a Rust caller to shared admission. Del
 | `rust/plangraph-cli/src/feeder/adapters.rs` | port `Adapters::launch` to the installed Rust entry; keep `spawner_listing` read-only behavior |
 | `rust/plangraph-cli/src/land/cli.rs` | use the installed dispatcher for the land review command |
 | `rust/plangraph-cli/src/land/delta.rs` | port `ReviewPacket::dispatch` review commands to the installed Rust door; keep scoped joined review |
+| `rust/plangraph-cli/src/routing_policy/keeper.rs` | assemble authorized phase plans and determine startable cards from routed facts |
 | `rust/plangraph-cli/src/routing_policy.rs` | keep `selected_seats` and `run`; declare `mod keeper` here and wire the stored-card and phase callers through it |
 | `src/plangraph/planner/review_order.py` | port `review_key`, `catalog_tiers` and `catalog_score` consumers of route order facts |
 | `src/plangraph/planner/benchmarks.py` | port `benchmark_for_leg`, `rank_ineligible`, `current_facts`, `current_index_version` and data loading for native routes; keep the independent benchmark tool's compatibility export |
@@ -248,7 +250,7 @@ Port the listed gateway assertions and setup to the Rust route, admission, launc
 | `tests/test_spawner_base_fresh.py` | `_supervise_with`, `factory`, `test_admission_timeout_removes_unlaunched_worktree`, `test_admission_timeout_terminates_admitted_children_but_not_prior_runs`, `test_admission_wait_returns_refreshed_record_for_empty_seats`, `test_admitted_spawn_leaves_the_callers_admission_clock_unset`, `test_continuation_rechecks_base`, `test_detached_cli_split_refusal_exits_nonzero`, `test_every_worker_role`, `test_launch_variants_cannot_bypass`, `test_native_spawn_wait_preserves_failed_and_completed_status`, `test_probe_budget_counts_routing_time_spent_before_the_run_record`, `test_review_of_a_fixed_head_on_a_lagging_base`, `test_spawn_attaches_the_saved_refusal_run_id_to_the_exception`, `test_spawn_wait_timeout_does_not_report_a_provisional_native_refusal`, `test_split_writer_refusals_are_waited_and_reported`, `test_stuck_initiating_probe_is_a_leg_skip_not_an_admission_timeout` |
 | `tests/test_spawner_base_fresh_worktree.py` | `test_fresh_worktree_does_not_admit_the_stale_caller`, `test_refused_owned_lane_is_reusable_after_origin_advances` |
 | `tests/test_spawner_cancel_cross_process.py` | `test_cancel_from_a_second_service_kills_the_child` |
-| `tests/test_spawner_cli_catalog.py` | `test_missing_legs_registered_for_utility` |
+| `tests/test_spawner_cli_catalog.py` | `test_missing_legs_registered_for_utility`, `test_writer_snapshot_scores_real_legs_from_seed_catalog` |
 | `tests/test_spawner_context_guard.py` | `test_dispatch_spawn_builds_the_pack_once_for_its_legs`, `test_service_spawn_builds_the_pack_once_for_its_legs` |
 | `tests/test_spawner_context_pack.py` | `test_big_named_file_warns_in_spawn_result`, `test_sliced_big_file_no_warning` |
 | `tests/test_spawner_delta.py` | `test_rounds_refused_raises` |

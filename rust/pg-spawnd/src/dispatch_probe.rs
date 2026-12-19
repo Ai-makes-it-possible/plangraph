@@ -2,7 +2,7 @@
 
 use crate::{
     dispatch_transport,
-    errors::ToolError,
+    errors::{RefusalKind, ToolError},
     leg_ref::{AdapterCatalog, LegCatalog},
     placement::{boolean, parameter, run, strings, Args},
 };
@@ -11,8 +11,12 @@ use std::{path::Path, time::Duration};
 
 /// The legacy reviewer scheduler cannot accept an admitted scope.
 pub(crate) fn review_sweep_refused() -> ToolError {
-    dispatch_transport::reference("opencode-meta-muse-ember")
-        .expect_err("direct Meta review transport is permanently disabled")
+    let code = pg_worker_core::routing_policy::GATEWAY_TRANSPORT_DISABLED;
+    ToolError::Refused {
+        kind: RefusalKind::LegBinding(code),
+        message: format!("{code}: reviewer sweep requires an admitted probe scope"),
+        legs: vec![],
+    }
 }
 
 /// Project the legacy default writer scope to individually admitted probe targets.

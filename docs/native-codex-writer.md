@@ -137,8 +137,10 @@ publishing its cancellation receipt. If cancellation races with normal exit
 or timeout, the cancellation marker blocks another leg while the owner
 finishes cleanup.
 The writer keeps its inherited target for preflight. The worker releases the
-directory at review teardown. `PLANGRAPH_NATIVE_REVIEW_CLI`, a JSON argv array, replaces
-`python3 -m plangraph.spawner.cli`. The review prompt uses the versioned review
+directory at review teardown. The native writer uses the installed
+`plangraph-spawn` dispatcher from the same release. Set
+`PLANGRAPH_NATIVE_REVIEW_CLI` to a JSON argv array to override it.
+The review prompt uses the versioned review
 brief and includes the writer's done criteria and invariants, both SHAs, changed
 public symbols and their first callers, the writer session log and any test evidence
 already available for the exact head. The completed run's

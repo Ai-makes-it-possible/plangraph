@@ -323,6 +323,62 @@ fn python_repr(value: &serde_json::Value) -> String {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn mcp_writer_probe_forwards_the_filtered_scope() {
+        use serde_json::json;
+        use std::{fs, path::Path, process::Command};
+        const STATE: &str = "PG_TEST_MCP_PROBE_SCOPE";
+        if let Some(state) = std::env::var_os(STATE) {
+            let state = Path::new(&state);
+            let request = serde_json::from_value(json!({
+                "name":"plangraph_agent_probe",
+                "arguments":{"leg":["explicit"],"all_writers":true,"timeout":2}
+            }))
+            .unwrap();
+            let result = dispatch(&request, state, "fixture", None).unwrap();
+            assert_eq!(result.content[0].as_text().unwrap().text, r#"{"ok":true}"#);
+            let argv = fs::read_to_string(state.join("argv")).unwrap();
+            assert_eq!(
+                argv.lines().skip(2).collect::<Vec<_>>(),
+                [
+                    "probe",
+                    "--leg",
+                    "explicit",
+                    "--timeout",
+                    "2",
+                    "--leg",
+                    "approved",
+                    "--json"
+                ]
+            );
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let state = temp.path();
+        let adapter = state.join("adapter");
+        let scope = json!({
+            "work_mode_writer_legs":[{"id":"approved"},{"id":"retired"}],
+            "legs":[{"id":"approved","model":"opencode-go/fixture","roles":["implement"]},
+                {"id":"retired","model":"meta/fixture","roles":["implement"]}]
+        });
+        pg_worker_core::executable_test_support::write_executable(
+            &adapter,
+            format!("#!/bin/sh\ncase $3 in\ncatalog) printf '[]';;\nroute) printf '%s' '{scope}';;\nprobe) printf '%s\\n' \"$@\" > \"$2/argv\"; printf '{{\"ok\":true}}';;\nesac\n"),
+        );
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env(STATE, state)
+            .env("PG_SPAWND_ADAPTER", adapter)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}"
+        );
+    }
+
     #[test]
     fn native_steer_mcp_queues_for_a_running_run_by_run_id() {
         let state = tempfile::tempdir().unwrap();

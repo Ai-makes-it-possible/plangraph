@@ -16,7 +16,21 @@ impl Fixture {
     fn with_host(output: &str, code: i32, stderr: &str, host: &str) -> Self {
         let state = TempDir::new();
         let script = state.path().join("adapter");
-        pg_worker_core::executable_test_support::write_executable(&script, format!("#!/bin/sh\nif [ \"$3\" = catalog ]; then printf '[]'; exit 0; fi\nprintf '%s\\n' \"$@\" > '{}'/argv\nprintf '%s' '{}'\nprintf '%s\\n' '{}' >&2\nexit {}\n",state.path().display(),output,stderr,code));
+        pg_worker_core::executable_test_support::write_executable(
+            &script,
+            format!(
+                "#!/bin/sh\nif [ \"$3\" = catalog ]; then printf '[]'; exit 0; fi\n\
+                 printf '%s\\n' \"$@\" > \"$2/argv\"\n\
+                 if [ \"$3\" = route ] && [ -f \"$2/writer-probe-scope.json\" ]; then\n\
+                   for arg do\n\
+                     if [ \"$arg\" = --writer-snapshot ]; then\n\
+                       cat \"$2/writer-probe-scope.json\"; exit 0\n\
+                     fi\n\
+                   done\n\
+                 fi\n\
+                 printf '%s' '{output}'\nprintf '%s\\n' '{stderr}' >&2\nexit {code}\n"
+            ),
+        );
         let launch = state.path().join("launch");
         pg_worker_core::executable_test_support::write_executable(&launch, format!("#!/bin/sh\ncat >/dev/null\nprintf '%s' '{{\"argv\":[\"/bin/true\"],\"cwd\":\"{}\",\"env\":{{}},\"prompt\":\"fixture prompt\",\"stdin\":\"fixture prompt\"}}'\n", std::env::current_dir().unwrap().display()));
         let socket = state.path().join("socket");
@@ -241,14 +255,32 @@ fn argv_and_passthrough() {
         json!({"ok":false,"plan":1,"work_mode":"batch","work_mode_reason":"manual batch"})
     );
     assert_eq!(std::fs::read_to_string(f.state.path().join("argv")).unwrap(),format!("--state\n{}\nroute\n--card\n{{\"x\":1}}\n--role\nreview\n--exclude-family\na\n--exclude-family\nb\n--review-of\nrun-a\n--require-bench\n--bench-db\ndb\n--json\n",f.state.path().display()));
-    f.call(
+    std::fs::write(
+        f.state.path().join("writer-probe-scope.json"),
+        json!({
+            "work_mode_writer_legs":[{"id":"approved-writer"},{"id":"opencode-meta-muse-ember"}],
+            "legs":[{"id":"approved-writer","model":"opencode-go/fixture","roles":["implement"]}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let reply = f.call(
         "probe",
         json!({"leg":["a","b"],"all_writers":true,"timeout":2}),
     );
     assert_eq!(
+        serde_json::from_str::<Value>(
+            reply["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{reply}"))
+        )
+        .unwrap(),
+        json!({"ok":false,"plan":1}),
+    );
+    assert_eq!(
         std::fs::read_to_string(f.state.path().join("argv")).unwrap(),
         format!(
-            "--state\n{}\nprobe\n--leg\na\n--leg\nb\n--all-writers\n--timeout\n2\n--json\n",
+            "--state\n{}\nprobe\n--leg\na\n--leg\nb\n--timeout\n2\n--leg\napproved-writer\n--json\n",
             f.state.path().display()
         )
     );

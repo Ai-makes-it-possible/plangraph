@@ -1,0 +1,1 @@
+- Update bulk probe coverage for filtered writer pins and keep unsupported reviewer sweeps on the typed refusal path.

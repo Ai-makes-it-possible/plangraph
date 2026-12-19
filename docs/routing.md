@@ -68,6 +68,7 @@ the skipped rows without rejoining the candidate order.
 Installed and native writer sweeps pass the adapter only the named writer
 legs with eligible bindings. Installed reviewer sweeps are refused while the
 compatibility scheduler cannot accept an admitted review scope.
+The refusal is independent of any individual catalog alias.
 
 A supervised review retry reads the current review route before rendering the
 saved leg. A missing or rebound leg is skipped, and a permitted successor keeps

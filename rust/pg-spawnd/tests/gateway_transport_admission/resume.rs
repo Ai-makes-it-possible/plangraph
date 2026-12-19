@@ -3,6 +3,46 @@ use serde_json::{json, Value};
 use std::{fs, process::Command};
 
 #[test]
+fn resume_and_recheck_refuse_invalid_state_prefixes() {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    let temp = TempDir::new();
+    let root = temp.path();
+    let adapter = root.join("adapter");
+    marker_script(&adapter, "compatibility-called", None);
+    let prompt = root.join("prompt.txt");
+    fs::write(&prompt, "resume fixture").unwrap();
+    for native_bridge in [false, true] {
+        for inline in [false, true] {
+            for verb in ["resume", "recheck"] {
+                let mut command = Command::new(binary::spawnd());
+                if native_bridge {
+                    command.arg("resume-cli");
+                } else {
+                    command.env("PG_SPAWND_INSTALLED_LAUNCHER", "1");
+                }
+                command.arg("--state").arg(root);
+                if inline {
+                    command.arg(OsString::from_vec(b"--st=\xff".to_vec()));
+                } else {
+                    command.args(["--st"]).arg(OsString::from_vec(vec![255]));
+                }
+                command.args([verb, "run-fixture"]);
+                if verb == "resume" {
+                    command.arg("--prompt-file").arg(&prompt);
+                }
+                let output = command.env("PG_SPAWND_ADAPTER", &adapter).output().unwrap();
+                assert_eq!(output.status.code(), Some(2), "{output:?}");
+                assert!(
+                    String::from_utf8_lossy(&output.stderr).contains("non-UTF-8 argument"),
+                    "{output:?}"
+                );
+            }
+        }
+    }
+    assert!(!root.join("compatibility-called").exists());
+}
+
+#[test]
 fn installed_remote_resume_projects_the_owners_acknowledged_round() {
     use pg_worker_core::{executable_test_support::write_executable, remote_steps::Plan};
     use std::env;
