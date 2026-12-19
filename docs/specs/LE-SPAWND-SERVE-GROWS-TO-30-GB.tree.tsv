@@ -1,14 +1,21 @@
 path	write	budget	entry points	new or changed
-rust/pg-spawnd/src/serve.rs	write	50	SpawndServer::call_tool and serve_unix, serve_windows restart fence	changed
-rust/pg-spawnd/src/tools.rs	write	35	health_json and dispatch live health	changed
-rust/pg-spawnd/src/review_part_executor.rs	write	60	run owns active group attempt state	changed
-rust/pg-spawnd/src/review_part_scope.rs	write	70	plan and attach transient scoped patch producer	changed
-rust/pg-spawnd/src/review_split.rs	write	40	save_seat_group and finish_group_seats	changed
-rust/pg-spawnd/tests/review_part_memory.rs	write	125	serve repeated split dispatch, live RSS, and health alarms	changed
-rust/plangraph-cli/src/oversight/checks/memory.rs	write	45	evaluate and signals of the specific daemon instance	changed
-rust/plangraph-cli/src/oversight/checks/memory_tests.rs	write	65	memory alarm and busy-instance deferral	changed
-rust/plangraph-cli/src/host_sync_release/restart_plan.rs	write	45	plan and apply revalidate idle instance before restart	changed
-docs/SPAWNER.md	write	14	health measurement, bounded retention and restart fence	changed
-changelog.d/LE-SPAWND-SERVE-GROWS-TO-30-GB.md	write	5	serve split-review memory and RSS	new
-docs/host-tools.md	write	20	daemon RSS signal and safe restart decision	changed
-changelog.d/LE-SPAWND-SERVE-GROWS-TO-30-GB.md	write	5	record the decision in the changelog	new
+rust/pg-spawnd/src/serve.rs	write	80	serve session admission and idle watch	changed
+rust/pg-spawnd/src/serve_tests.rs	write	20	health regressions with no serving instance	changed
+rust/pg-spawnd/src/tools.rs	write	50	serve health includes instance RSS	changed
+rust/pg-spawnd/src/records.rs	write	5	expose local idle ownership check	changed
+rust/pg-spawnd/src/records_inventory.rs	write	30	stream and verify local run ownership before restart	changed
+rust/pg-spawnd/src/serve_rss.rs	write	260	daemon watch, admission fence and user service readback	new
+rust/pg-spawnd/src/serve_rss_tests.rs	write	150	idle and current instance regressions	new
+rust/worker-core/src/run/mod.rs	write	2	register RSS evidence	changed
+rust/worker-core/src/run/supervisor.rs	write	15	prove supervisor has no active or finishing handles	changed
+rust/worker-core/src/run/spawnd_rss.rs	write	100	instance identity, RSS observation and freshness	new
+rust/plangraph-cli/src/oversight/checks/memory.rs	write	30	local daemon health signal	changed
+rust/plangraph-cli/src/oversight/checks/memory_tests.rs	write	45	stale and replaced local RSS samples	changed
+docs/host-tools.md	write	24	per-host cap and replacement readback	changed
+changelog.d/LE-SPAWND-SERVE-RSS-RESTART.md	write	5	daemon RSS and idle-only replacement	new
+docs-map.d/27da474be7569b50d1651c41bfa46f5227524947d6244fe7e649336cd5bf99d0.map	write	1	map RSS implementation and regressions to host tools	new
+docs-map.d/068fc3990b66619cea8a6a119b97eb2da7d7beedbd3157ab1c595e97251796a6.map	write	1	map RSS implementation and regressions to host tools	new
+docs-map.d/b90b4f7dd47c207f91c1193b3bbe52e0d16e4c2c7cfdd6e65b74dbdadbcd41e1.map	write	1	map RSS implementation and regressions to host tools	new
+rust/pg-spawnd/src/round_replan_ports.rs	write	20	guard background replan commands during the idle fence	changed
+rust/pg-spawnd/src/round_replan_ports_tests.rs	write	5	check daemon bootstrap uses the same restart fence	changed
+docs/spawner-ps.md	write	7	local ownership proof for daemon restart	changed

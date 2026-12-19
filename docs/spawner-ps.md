@@ -65,6 +65,10 @@ an owner start after the recorded end can establish a resumed round. A
 dispatcher cancellation remains visible during an owner outage. Wait and
 active PS recognize ended runs with legacy terminal status names.
 
+Before a configured RSS replacement, the daemon checks local ownership records
+with admission closed. Any unsettled or unreadable record defers the restart.
+The check reads the saved records without reconciling or rewriting them.
+
 ### B16 bundle replay
 
 Replay an extracted bundle with the daemon from the release under test.

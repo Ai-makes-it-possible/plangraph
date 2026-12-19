@@ -369,11 +369,13 @@ pub(crate) fn pass(state: &Path, exec: &dyn Exec) -> Vec<(String, String)> {
 
 /// Run the queued replan jobs for as long as the process lives. A failed step stays saved in its
 /// job file and the next pass retries it.
-pub(crate) fn start(state: PathBuf) {
+pub(crate) fn start(state: PathBuf, rss: std::sync::Arc<crate::serve::rss::Watch>) {
     std::thread::spawn(move || loop {
-        for (job, outcome) in pass(&state, &SystemExec(&state)) {
-            if outcome != "done" && outcome != "busy" {
-                eprintln!("replan {job}: {outcome}");
+        if let Some(_admission) = rss.enter() {
+            for (job, outcome) in pass(&state, &SystemExec(&state)) {
+                if outcome != "done" && outcome != "busy" {
+                    eprintln!("replan {job}: {outcome}");
+                }
             }
         }
         std::thread::sleep(PASS_INTERVAL);

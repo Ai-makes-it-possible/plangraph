@@ -2,8 +2,8 @@
 
 - plan_source. Keeper item `plangraph:LE-SPAWND-SERVE-GROWS-TO-30-GB`; the incident report and existing Rust memory fixture.
 - base commit. c4fac016f53388403c4d5daf184d54ef59524558
-- card SHA-256. 17905326f05a0c1531f44a0bee75b295677982c095a69c23dd7d53e67547fcd4
-- tree SHA-256. 47b718dc1bb851e4fbb65c85c618af7b3d47ec28dad707f76d1dca076015fd5c
+- card SHA-256. 1325cbaeda1e6b81ea93144651302b9b687cbfed80d436f906358333d24fc75a
+- tree SHA-256. e69bb0335240f009acdbf76713b991c54f6560853e6a1ca6ab71a4c8d60c5c44
 - evidence_after_deploy. Record baseline and candidate dispatch traces and one production day of comparable split reviews, with pids linked only by redacted process instance identifiers.
 
 ## Objective
@@ -12,7 +12,7 @@ Bound live `pg-spawnd serve` RSS across repeated split review groups, report the
 
 ## Decision sources
 
-- D-7289 sets the cap from the measured steady-state memory of the serving `pg-spawnd` process. Use 1,000,000,000 bytes as the floor and follow the measured value above that. Require an alarm above the cap. No serving instance was visible in the batch seat's process inventory, and the isolated baseline daemon was refused a Unix socket bind. Capture the steady-state value and its source from daemon health or `/proc/<pid>/status` on a host that can run the fixture before enabling the action.
+- D-7289 sets the cap from the measured steady-state memory of the serving `pg-spawnd` process. Use 1,000,000,000 bytes as the default and floor. Set `PG_SPAWND_RSS_CAP_BYTES` on the daemon service when the measured value is higher. Require an alarm above the configured cap. The orchestrator measures steady-state RSS from daemon health or `/proc/<pid>/status` outside the batch sandbox and records its source before enabling restart.
 - On Linux read VmRSS in KiB and convert to bytes. Read VmHWM for the fixture high-water mark as in `rust/pg-spawnd/tests/review_part_memory.rs::rss`. Emit unavailable on platforms without an established process RSS reader. Only an available measurement can trigger a restart.
 - Profile first on the production dispatch path, using the fixture workload and recording idle, per-group peak, settled RSS, failure class and process identity. Inspect shared ownership in `review_part_executor.rs::run`, `review_part_scope.rs::attach` and `review_split.rs::finish_group_seats` before committing a cause. The base test `large_split_daemon_reuses_one_prior_manifest` checks response size and prints memory readings without a daemon RSS bound.
 
@@ -20,12 +20,12 @@ Bound live `pg-spawnd serve` RSS across repeated split review groups, report the
 
 Use one process-local owner for transient group and patch data. Finished, refused, failed or disconnected requests release the same memory, retaining only durable manifest, receipt and attempt files required for resume. Stream a current part through its existing isolation carrier, including exact digest verification. Reopen only that part on retry. Protect same-manifest reattachment and deterministic proof.
 
-The daemon owns the barrier between request admission and the idle check. Under D-7289 oversight asks the existing restart manager to restart the same instance only after it has stopped accepting work and proved zero in-flight requests and supervised jobs. On a competing admission or ambiguous identity defer and keep reporting the alarm. Use the existing busy check in `host_sync_release/restart_plan.rs::apply` as a second guard and record outcome, current process age and RSS. Enable automatic restart per host. Under rule 3.112 enable it on just one host until one idle restart is read back with a new process identity and healthy service.
+The daemon owns the barrier between request admission and the idle check. For an over-cap sample the daemon takes exclusive admission, checks supervisor handles and durable run ownership, and verifies the exact process identity and the user service manager's failure-restart policy. It persists the old instance and RSS before exiting its own process under that policy. On a competing admission or ambiguous identity it defers and keeps reporting the alarm. Set `PG_SPAWND_RSS_RESTART=on` per host. Under rule 3.112 enable it on just one host until one idle restart is read back with a new process identity and healthy service.
 
 ## Call paths
 
 - Use the real socket server (`serve.rs::SpawndServer::call_tool`) and normal review dispatch. Keep the cold manifest and retry state disk-owned, and drop work-local buffers before sending the final group result. Record the live metric and its source/availability on `tools.rs::dispatch` for `plangraph_agent_health`; a standalone reporting process cannot supply its own RSS as the daemon's.
-- Extend `rust/plangraph-cli/src/oversight/checks/memory.rs::evaluate` to consume the same daemon observation and report threshold crossing. Before implementing the action, confirm the owner that can accept quiesce and drain the production service. The base oversight check reads host memory/top processes and is not a daemon restart owner.
+- Extend `rust/plangraph-cli/src/oversight/checks/memory.rs::evaluate` to consume the local daemon's instance-bound observation and report threshold crossing. The configured user service manager replaces the process after the daemon's fenced idle decision. Oversight reads that observation without making a separate restart decision.
 
 ## Reuse
 
@@ -33,8 +33,8 @@ Use the existing private split MCP fixture, exact review group lock and launch f
 
 ## Tests
 
-- `serve_repeated_split_reviews_stay_below_rss_cap` extends the real MCP fixture with the 20-group workload from the brief, including launch failure, completion and resumption. Sample the same process before each dispatch and at terminal/idle completion, use peak RSS for the cap, and assert the next group has no retained state from the completed one. Keep the existing proof and response-size assertions. Establish the specific base failure with a capture before implementation.
-- `spawnd_rss_health_is_instance_bound` and `spawnd_rss_restart_defers_busy_or_replaced_daemon` exercise the health/oversight command paths with under-cap, equality, over-cap, unavailable sample, in-flight request, and changed PID identity fixtures. The base health response at `tools.rs::health_json` supplies no RSS or alarm and base oversight has no daemon-scoped idle action.
+- Run the existing `review_part_memory` MCP fixture on a socket-capable host. Collect the 20-group workload evidence there, including launch failure, completion and resumption. Sample the same process before dispatch and after terminal and idle transitions. Record peak RSS, cap crossings, busy deferrals and the next group's retained state.
+- `spawnd_rss_health_is_instance_bound`, `spawnd_rss_restart_defers_busy_or_replaced_daemon` and `spawnd_rss_oversight_ignores_stale_or_replaced_instances` exercise the local health and oversight paths with under-cap, equality, over-cap, unavailable sample, in-flight request and changed process identity fixtures. The base health response at `tools.rs::health_json` supplies no RSS or alarm.
 
 ## Non-goals
 
@@ -42,4 +42,4 @@ Changing review limits, terminating active writers, deleting durable review proo
 
 ## Acceptance
 
-Record the steady-state reading and its source, then profile the base and close the write set around the measured retention path and actual quiesce door. Run the card targets and compare matched live evidence before selecting the first host for explicit enablement. Read back one idle restart before widening enablement.
+Run the card targets for the configured alarm and idle restart. The orchestrator records the steady-state reading and its source on a socket-capable host, compares the workload traces and reads back one idle restart before widening enablement.

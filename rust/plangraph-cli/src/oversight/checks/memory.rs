@@ -8,6 +8,7 @@ use crate::{
 use pg_worker_core::{
     fleet_series::{self, Rss},
     hosts::HostRegistry,
+    run::spawnd_rss::{Sample, SAMPLE_FILE},
 };
 use serde::Serialize;
 use serde_json::json;
@@ -97,13 +98,33 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
             top_rss,
         });
     }
+    let spawner_state = super::operational::sources::spawn_state(ctx, None);
+    let spawnd_rss = rss_sample(&spawner_state, std::path::Path::new("/proc"), now);
+    let mut alerts = signals(&rows);
+    if let Some(sample) = spawnd_rss.as_ref().filter(|sample| sample.over_cap()) {
+        let mut signal = Signal::new(
+            &format!("{}/pg-spawnd", ctx.host),
+            Severity::Warn,
+            "pg-spawnd RSS is above its cap",
+        );
+        signal.evidence = json!({"spawnd_rss": sample});
+        alerts.push(signal);
+    }
     Ok(Observation {
-        signals: signals(&rows),
-        data: json!({"hosts": rows, "unavailable": missing}),
+        signals: alerts,
+        data: json!({"hosts": rows, "unavailable": missing, "spawnd_rss": spawnd_rss}),
         complete: missing.is_empty(),
         blind: (!missing.is_empty())
             .then(|| format!("capacity unavailable for {}", missing.join(", "))),
     })
+}
+
+/// Read only a recent sample bound to the currently visible local instance.
+fn rss_sample(state: &std::path::Path, proc_root: &std::path::Path, now: u64) -> Option<Sample> {
+    use std::io::Read;
+    let file = std::fs::File::open(state.join(SAMPLE_FILE)).ok()?;
+    let sample: Sample = serde_json::from_reader(file.take(4096)).ok()?;
+    sample.current(proc_root, now).then_some(sample)
 }
 
 #[cfg(test)]

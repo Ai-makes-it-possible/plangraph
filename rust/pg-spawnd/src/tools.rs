@@ -49,20 +49,6 @@ pub(crate) fn list_tools() -> ListToolsResult {
     ListToolsResult::with_all_items(tools())
 }
 
-fn health_json(total: u64, running: usize) -> String {
-    format!(
-        concat!(
-            r#"{{"status":"healthy","daemon":"pg-spawnd","#,
-            r#""spawner_version":"pg-spawnd {version}","placement":"off","#,
-            r#""runner_jobs_total":{total},"active_jobs_count":{running},"#,
-            r#""catalog_models_count":0,"gateway_default_url":""}}"#
-        ),
-        version = env!("CARGO_PKG_VERSION"),
-        total = total,
-        running = running
-    )
-}
-
 /// Dispatch one `tools/call` request.
 ///
 /// Unknown tool names are a JSON-RPC protocol error that reveals nothing about
@@ -229,10 +215,7 @@ pub(crate) fn dispatch(
         return Ok(CallToolResult::success(vec![ContentBlock::text(text)]));
     }
     match name {
-        "plangraph_agent_health" => Ok(CallToolResult::success(vec![ContentBlock::text({
-            let (total, running) = runs.map(|r| r.health_counts(state)).unwrap_or_default();
-            health_json(total, running)
-        })])),
+        "plangraph_agent_health" => Ok(crate::serve::rss::health(state, runs, None)),
         other if tool_names().contains(other) => {
             Ok(CallToolResult::error(vec![ContentBlock::text(format!(
                 "not implemented in pg-spawnd yet ({})",

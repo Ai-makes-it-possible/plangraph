@@ -31,3 +31,29 @@ fn memory_split_names_the_loaded_and_spare_hosts_and_top_processes() {
     assert_eq!(findings[0].evidence["spare"]["host"], "spare");
     assert_eq!(findings[0].evidence["constrained"]["swap_free_mb"], 1);
 }
+
+/// Oversight refuses stale observations and replacements even when the PID is the same.
+#[cfg(target_os = "linux")]
+#[test]
+fn spawnd_rss_oversight_ignores_stale_or_replaced_instances() {
+    use pg_worker_core::run::spawnd_rss::{Instance, DEFAULT_CAP_BYTES, SAMPLE_MAX_AGE_SECS};
+    let state = tempfile::tempdir().unwrap();
+    let proc_root = std::path::Path::new("/proc");
+    let mut sample = Sample {
+        instance: Instance::read(proc_root, std::process::id()),
+        source: Some("proc_status_vmrss".into()),
+        rss_bytes: Some(DEFAULT_CAP_BYTES + 1),
+        cap_bytes: DEFAULT_CAP_BYTES,
+        restart_enabled: false,
+        observed_at: 100,
+        serve_elapsed_seconds: 30,
+        action: "restart_disabled".into(),
+    };
+    let path = state.path().join(SAMPLE_FILE);
+    std::fs::write(&path, serde_json::to_vec(&sample).unwrap()).unwrap();
+    assert!(rss_sample(state.path(), proc_root, 100).unwrap().over_cap());
+    assert!(rss_sample(state.path(), proc_root, 101 + SAMPLE_MAX_AGE_SECS).is_none());
+    sample.instance.as_mut().unwrap().start_ticks += 1;
+    std::fs::write(path, serde_json::to_vec(&sample).unwrap()).unwrap();
+    assert!(rss_sample(state.path(), proc_root, 100).is_none());
+}
