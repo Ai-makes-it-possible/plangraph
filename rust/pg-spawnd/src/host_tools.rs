@@ -37,7 +37,7 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
                 pin.revalidate().map_err(|e| e.to_string())?;
                 pin
             } else {
-                cargo_build_target::resolve(None).map_err(|e| e.to_string())?
+                cargo_build_target::preview().map_err(|e| e.to_string())?
             };
             serde_json::to_string(&placement).map_err(|e| e.to_string())?
         }
@@ -73,7 +73,7 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
 fn startup_writability(state: Option<&str>) -> String {
     let run_root_ok = crate::state::resolve_state(state, |key| std::env::var_os(key))
         .is_ok_and(|root| probe_directory(&root).is_ok());
-    let target_dir_ok = cargo_build_target::resolve_child()
+    let target_dir_ok = cargo_build_target::preview_child()
         .is_ok_and(|placement| probe_directory(&placement.primary).is_ok());
     serde_json::json!({"run_root_ok": run_root_ok, "target_dir_ok": target_dir_ok}).to_string()
 }

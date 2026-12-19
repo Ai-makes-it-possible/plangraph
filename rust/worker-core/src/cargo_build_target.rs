@@ -1,11 +1,10 @@
 //! Cargo placement for a build run.
 pub use crate::cargo_target_links::native_directory;
 use crate::{
-    cargo_cache,
     disk_runtime::DiskSpace,
     host_profile::{
         drive_policy::{minimum_percent, DrivePolicy},
-        Selection, BUILD_POLICY,
+        Selection,
     },
     work_disks as disks,
 };
@@ -24,6 +23,13 @@ pub const PIN_ENV: &str = "PLANGRAPH_ADMITTED_CARGO_TARGET";
 const FREE_PERCENT: &str = "PLANGRAPH_DISK_MIN_FREE_PERCENT";
 const PRIMARY: &str = "plangraph/cargo-target";
 pub(crate) const UNAVAILABLE: &str = "work mount unavailable";
+
+#[path = "cargo_build_mount_probe.rs"]
+mod probe;
+#[path = "cargo_build_profile.rs"]
+mod profile;
+pub(crate) use probe::BuildMountProbe;
+pub use profile::{preview, resolve, resolve_native};
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Placement {
@@ -61,11 +67,12 @@ pub struct BuildRoot {
     pub writable: bool,
 }
 
+/// Discover configured mounts for maintenance, even if the host profile cannot be read.
 pub fn inventory() -> (Vec<BuildRoot>, Vec<Sample>) {
-    disks::build_inventory_with(
-        env::var_os(BUILD_MOUNTS).as_deref(),
-        &crate::host_readiness::BuildMountProbe,
-    )
+    let mounts = profile::BuildConfig::local()
+        .map(|config| config.mounts)
+        .unwrap_or_else(|_| env::var_os(BUILD_MOUNTS));
+    disks::build_inventory_with(mounts.as_deref(), &BuildMountProbe)
 }
 pub trait MountProbe {
     fn mount_points(&self) -> io::Result<Vec<PathBuf>>;
@@ -76,27 +83,24 @@ pub trait MountProbe {
     }
 }
 
-/// Resolve a new admission or revalidate the headroom on a saved run's mount.
-pub fn resolve(pin: Option<&Placement>) -> io::Result<Placement> {
-    resolve_with_policy(
-        env::var_os(BUILD_MOUNTS).as_deref(),
-        env::var_os(FREE_PERCENT).as_deref(),
-        env::var_os(BUILD_POLICY).as_deref(),
-        pin,
-        disks::ordered_rule(BUILD_SELECTION),
-        || Ok(cargo_cache::shared_cache_roots()?.remove(0)),
-        &crate::host_readiness::BuildMountProbe,
-    )
-}
-
 /// Resolve a trusted child invocation. An explicit pin is checked without sampling headroom.
 pub fn resolve_child() -> io::Result<Placement> {
+    resolve_child_with(|| resolve(None))
+}
+
+/// Check an inherited pin or preview a child target without advancing placement.
+pub fn preview_child() -> io::Result<Placement> {
+    resolve_child_with(preview)
+}
+
+/// Revalidate an inherited pin or use the requested placement operation.
+fn resolve_child_with(select: impl FnOnce() -> io::Result<Placement>) -> io::Result<Placement> {
     match inherited_pin()? {
         Some(pin) => {
             pin.revalidate()?;
             Ok(pin)
         }
-        None => resolve(None),
+        None => select(),
     }
 }
 
@@ -140,7 +144,7 @@ impl Placement {
 
     /// Check a trusted pin at an operation boundary without changing the admission record.
     pub fn revalidate(&self) -> io::Result<()> {
-        self.validate_with(&crate::host_readiness::BuildMountProbe)
+        self.validate_with(&BuildMountProbe)
     }
 
     pub fn lost_mount(&self) -> io::Error {
@@ -209,16 +213,13 @@ pub fn resolve_with_rule(
 fn resolve_with_policy(
     list: Option<&OsStr>,
     percent: Option<&OsStr>,
-    policy: Option<&OsStr>,
+    policy: Option<DrivePolicy>,
     pin: Option<&Placement>,
     rule: Selection,
     legacy: impl FnOnce() -> io::Result<PathBuf>,
     probe: &impl MountProbe,
 ) -> io::Result<Placement> {
     let paths = configured_mounts(list);
-    let policy = policy
-        .map(|value| DrivePolicy::parse(value, paths.as_ref().map_or(0, Vec::len)))
-        .transpose()?;
     if let Some(pin) = pin {
         pin.validate_with(probe)?;
         if let Some(mount) = &pin.mount {

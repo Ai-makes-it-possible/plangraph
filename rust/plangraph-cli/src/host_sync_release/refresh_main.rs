@@ -72,7 +72,7 @@ fn refresh(repo: &Path, home: &Path, keeper: bool) -> io::Result<(String, String
         return Err(io::Error::other("checkout main differs from origin/main"));
     }
     install(repo, home, keeper)?;
-    let receipt = readback(repo, &expected, home, keeper)?;
+    let receipt = readback(repo, &expected, home, keeper, true)?;
     verify_current(repo, &expected)?;
     let tree = receipt["rust_tree"]
         .as_str()
