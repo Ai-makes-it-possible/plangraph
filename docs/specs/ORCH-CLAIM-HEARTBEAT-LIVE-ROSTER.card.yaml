@@ -1,0 +1,45 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "ORCH-CLAIM-HEARTBEAT-LIVE-ROSTER": {
+      "outcome": "Renew the orchestrator's current claim epochs for the items still held by a live batch, and report the outcome for each held key.",
+      "read_set": [
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/store_verbs.py",
+        "rust/pg-spawnd/src/batch_writer_brief.rs",
+        "rust/pg-spawnd/src/agent_view.rs",
+        "rust/pg-spawnd/src/run_owner_client.rs",
+        "rust/plangraph-cli/src/ci_watch/batch_failure.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/claim_heartbeat.rs",
+        "rust/plangraph-cli/src/claim_heartbeat_roster.rs",
+        "rust/plangraph-cli/src/keeper_events.rs",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/port_commands.rs",
+        "rust/plangraph-cli/tests/claim_heartbeat.rs",
+        "docs/KEEPER.md",
+        "capabilities.toml",
+        "changelog.d/ORCH-CLAIM-HEARTBEAT-LIVE-ROSTER.md",
+        "docs-map.d/1d026fde0b6fb3d20612d16fe38f7f06d58c6246493d9c1d138730eabf1db7cd.map",
+        "docs-map.d/1b23b41ba6f4bb0d515850540cad380cb3a4ddabfa280062a1607a91273158a9.map"
+      ],
+      "exports": [
+        "plangraph claim-heartbeat",
+        "v1/heartbeat_batch"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test claim_heartbeat",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 29000
+    }
+  }
+}

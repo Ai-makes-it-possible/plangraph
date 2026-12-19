@@ -1,0 +1,23 @@
+path	disposition	budget	entry points	new or changed
+rust/worker-core/src/run/supervisor.rs	write	115	group start and local FIFO permits	changed
+rust/worker-core/src/run/supervise.rs	write	70	group monitor startup and rollback	changed
+rust/worker-core/src/run/monitor.rs	write	40	ready fence before actual launch	changed
+rust/worker-core/src/run/slot_bind.rs	write	65	durable group reservation integration	changed
+rust/worker-core/src/run/slot_bind/execution_group.rs	write	275	transactional group decisions	new
+rust/worker-core/src/run/slot_bind/restart.rs	write	85	group release on proof	changed
+rust/worker-core/src/run/slot_bind_tests.rs	write	85	interleaved capacity and release cases	changed
+rust/worker-core/src/slots.rs	write	45	backward compatible group metadata	changed
+rust/pg-spawnd/src/selected_review.rs	write	95	one prepared request for a selected pair	changed
+rust/pg-spawnd/src/runs.rs	write	85	shared prepared RunSpec integration	changed
+rust/pg-spawnd/src/runs_group.rs	write	160	prepared group submission and receipt	new
+rust/pg-spawnd/src/reconcile_slots.rs	write	55	startup group recovery	changed
+rust/pg-spawnd/tests/execution_group_holds.rs	write	280	MCP and restart interleavings	new
+docs/SPAWNER.md	write	25	daemon execution-group holds	changed
+capabilities.toml	write	6	durable execution-group admission	changed
+changelog.d/R6B-S1-ADMISSION-HOLDS.md	write	3	durable group reservation	new
+rust/pg-spawnd/src/spawn.rs	write	35	selected pair dispatch and fallback mode	changed
+rust/pg-spawnd/src/main.rs	write	4	register grouped run adapter	changed
+docs/routing.md	write	7	launch monitor reservation boundary	changed
+docs-map.d/30ef2736f82fd70c55084151fe83c87bc663a88579e8c7bdac057026cbfd9682.map	write	1	durable execution-group mapping	new
+docs-map.d/27af93cb7fbe4fb5f049af0a548ef27fc9252082f56638b5ebd5fb6b77c3eddf.map	write	1	group submit mapping	new
+docs-map.d/0d167eff7f25b3bc72bae266b887e8796e95e8860e5bc488a6a0864f7e46c84c.map	write	1	group integration test mapping	new

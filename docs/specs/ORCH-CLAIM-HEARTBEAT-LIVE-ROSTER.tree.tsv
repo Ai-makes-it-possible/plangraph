@@ -1,0 +1,12 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/claim_heartbeat.rs	write	240	command, authenticated claims and report	new
+rust/plangraph-cli/src/claim_heartbeat_roster.rs	write	240	owner roster, fleet and PR liveness reader	new
+rust/plangraph-cli/src/keeper_events.rs	write	30	Client fenced JSON POST	changed
+rust/plangraph-cli/src/lib.rs	write	4	register claim-heartbeat module	changed
+rust/plangraph-cli/src/port_commands.rs	write	12	claim-heartbeat CLI dispatch	changed
+rust/plangraph-cli/tests/claim_heartbeat.rs	write	340	CLI roster and Keeper wire tests	new
+docs/KEEPER.md	write	20	live roster renewal command	changed
+capabilities.toml	write	7	orchestrator claim heartbeat	changed
+changelog.d/ORCH-CLAIM-HEARTBEAT-LIVE-ROSTER.md	write	3	item-level renewal reporting	new
+docs-map.d/1d026fde0b6fb3d20612d16fe38f7f06d58c6246493d9c1d138730eabf1db7cd.map	write	1	claim heartbeat Rust mapping	new
+docs-map.d/1b23b41ba6f4bb0d515850540cad380cb3a4ddabfa280062a1607a91273158a9.map	write	1	claim heartbeat integration test mapping	new
