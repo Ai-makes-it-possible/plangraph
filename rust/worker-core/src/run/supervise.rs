@@ -319,9 +319,21 @@ pub fn create_record(rt: &Runtime, spec: &mut RunSpec) -> Result<RunRecord, Star
     record.save()?;
     Ok(record)
 }
-pub fn launch_error(record: &mut RunRecord, error: LaunchError) {
+pub(super) fn launch_refused(record: &mut RunRecord, skip: crate::routing_policy::CandidateSkip) {
+    let _ = record.push_event(
+        json!({"event":"launch_refused", "reason":skip.code, "evidence":skip.evidence}),
+    );
+    record.set("error", json!(skip.reason));
+    record.set("reason", json!(skip.code));
+}
+
+pub fn launch_error(record: &mut RunRecord, error: LaunchError) -> i32 {
     let mut detail = None;
     let name = match error {
+        LaunchError::TransportRefused(skip) => {
+            launch_refused(record, skip);
+            return 2;
+        }
         LaunchError::Io(e) => format!("{:?}", e.kind()),
         LaunchError::ScopeUnavailable(msg) => {
             detail = Some(msg);
@@ -344,6 +356,7 @@ pub fn launch_error(record: &mut RunRecord, error: LaunchError) {
     }
     record.set("error", json!(format!("spawn failed: {name}")));
     record.set("reason", json!(format!("spawn failed: {name}")));
+    1
 }
 
 /// A run that never got a monitor: the queued record ends as failed with `reason`.

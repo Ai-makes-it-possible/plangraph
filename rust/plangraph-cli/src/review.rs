@@ -180,8 +180,8 @@ fn part_items(items: Vec<String>) -> Result<Vec<String>, String> {
     Ok(members)
 }
 
-/// Use the installed dispatch entry when available, retaining the source checkout entry.
-fn spawner_command(repo_root: &Path) -> Command {
+/// Select the installed dispatcher or an explicit operator command.
+pub(crate) fn installed_spawner_command() -> Option<Command> {
     if let Ok(custom) = std::env::var("PLANGRAPH_SPAWNER_CMD") {
         let mut parts = custom.split_whitespace();
         if let Some(bin) = parts.next() {
@@ -189,13 +189,18 @@ fn spawner_command(repo_root: &Path) -> Command {
             for arg in parts {
                 cmd.arg(arg);
             }
-            return cmd;
+            return Some(cmd);
         }
     }
-    if let Some(dispatcher) =
-        pg_worker_core::env_check::find_cli("plangraph-spawn", std::env::var_os("PATH").as_deref())
-    {
-        return Command::new(dispatcher);
+    pg_worker_core::env_check::find_cli("plangraph-spawn", std::env::var_os("PATH").as_deref())
+        .and_then(|path| std::path::absolute(path).ok())
+        .map(Command::new)
+}
+
+/// Use the installed dispatch entry when available, retaining the source checkout entry.
+fn spawner_command(repo_root: &Path) -> Command {
+    if let Some(command) = installed_spawner_command() {
+        return command;
     }
     let mut cmd = python_command(Some(repo_root));
     cmd.args(["-m", "plangraph.spawner.cli"]);

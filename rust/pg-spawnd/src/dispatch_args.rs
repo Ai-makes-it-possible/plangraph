@@ -10,21 +10,33 @@ pub(crate) fn command(args: &[OsString]) -> Option<&str> {
     parts(args).1.first()?.to_str()
 }
 
+pub(crate) fn require_utf8(args: &[OsString]) -> Result<(), String> {
+    if args.iter().any(|arg| arg.to_str().is_none()) {
+        return Err("non-UTF-8 argument".into());
+    }
+    Ok(())
+}
+
 pub(crate) fn parts(args: &[OsString]) -> (Option<&str>, &[OsString]) {
-    let Some(flag) = args.first().and_then(|arg| arg.to_str()) else {
-        return (None, args);
-    };
-    let (name, value) = option(flag);
-    if !matches!(name, "--s" | "--st" | "--sta" | "--stat" | "--state") {
-        return (None, args);
+    let mut state = None;
+    let mut rest = args;
+    while let Some((flag, tail)) = rest.split_first() {
+        let Some(flag) = flag.to_str() else { break };
+        let (name, value) = option(flag);
+        if !matches!(name, "--s" | "--st" | "--sta" | "--stat" | "--state") {
+            break;
+        }
+        if let Some(value) = value {
+            state = Some(value);
+            rest = tail;
+        } else if let Some((value, tail)) = tail.split_first() {
+            state = value.to_str();
+            rest = tail;
+        } else {
+            return (state, &[]);
+        }
     }
-    match value {
-        Some(value) => (Some(value), &args[1..]),
-        None => (
-            args.get(1).and_then(|arg| arg.to_str()),
-            args.get(2..).unwrap_or_default(),
-        ),
-    }
+    (state, rest)
 }
 
 fn option(flag: &str) -> (&str, Option<&str>) {
@@ -50,6 +62,7 @@ pub(crate) struct SpawnOptions<'a> {
 
 /// Extract the wait budget and check leg and model pins, including argparse prefixes.
 pub(crate) fn spawn_options(args: &[OsString]) -> Result<SpawnOptions<'_>, String> {
+    require_utf8(args)?;
     let (state, command) = parts(args);
     let tail = command.get(1..).unwrap_or_default();
     let mut forwarded = args[..args.len() - tail.len()].to_vec();
@@ -94,19 +107,51 @@ pub(crate) fn spawn_options(args: &[OsString]) -> Result<SpawnOptions<'_>, Strin
     })
 }
 
-pub(crate) fn probe_pins(args: &[OsString]) -> Result<(), String> {
+pub(crate) fn probe_options(args: &[OsString]) -> Result<Vec<OsString>, String> {
+    require_utf8(args)?;
     let (state, command) = parts(args);
-    let mut flags = command.iter().skip(1).peekable();
+    let tail = command.get(1..).unwrap_or_default();
+    let mut forwarded = args[..args.len() - tail.len()].to_vec();
+    let mut flags = tail.iter().peekable();
     let mut pins = Vec::new();
+    let mut writers = false;
     while let Some(arg) = flags.next() {
-        let Some(flag) = arg.to_str() else { continue };
-        if flag == "--" {
+        if arg == "--" {
+            forwarded.push(arg.clone());
+            forwarded.extend(flags.cloned());
             break;
         }
-        let (name, supplied) = option(flag);
-        if matches!(name, "--l" | "--le" | "--leg") {
-            pins.extend(supplied.or_else(|| flags.peek()?.to_str()));
+        if let Some(flag) = arg.to_str() {
+            let (name, supplied) = option(flag);
+            if matches!(name, "--l" | "--le" | "--leg") {
+                pins.extend(supplied.or_else(|| flags.peek()?.to_str()));
+            } else if name.len() > "--all-".len() && "--all-reviewers".starts_with(name) {
+                return Err(crate::dispatch_probe::review_sweep_refused()
+                    .into_error_data()
+                    .message
+                    .into_owned());
+            } else if name.len() > "--all-".len() && "--all-writers".starts_with(name) {
+                if supplied.is_some() {
+                    return Err("--all-writers does not take a value".into());
+                }
+                writers = true;
+                continue;
+            }
         }
+        forwarded.push(arg.clone());
     }
-    check_pins(state, &pins)
+    check_pins(state, &pins)?;
+    if writers {
+        let state = crate::state::resolve_state(state, |key| std::env::var_os(key))?;
+        let legs = crate::dispatch_probe::writer_pins(&state, &pins)
+            .map_err(|error| error.into_error_data().message.into_owned())?
+            .into_iter()
+            .map(|leg| OsString::from(format!("--leg={leg}")));
+        let end = forwarded
+            .iter()
+            .position(|arg| arg == "--")
+            .unwrap_or(forwarded.len());
+        forwarded.splice(end..end, legs);
+    }
+    Ok(forwarded)
 }

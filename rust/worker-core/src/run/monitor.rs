@@ -120,11 +120,7 @@ fn attempt(
         let program = match route_skip.map_or_else(|| launch.checked_program(), Err) {
             Ok(path) => path,
             Err(skip) => {
-                let _ = record.push_event(
-                    json!({"event":"launch_refused", "reason":skip.code, "evidence":skip.evidence}),
-                );
-                record.set("error", json!(skip.reason));
-                record.set("reason", json!(skip.code));
+                launch_refused(record, skip);
                 return (2, false, StopOutcome::Empty);
             }
         };
@@ -154,10 +150,7 @@ fn attempt(
             &rt.cfg.limits,
         ) {
             Ok(g) => Some(g),
-            Err(e) => {
-                launch_error(record, e);
-                return (1, false, StopOutcome::Empty);
-            }
+            Err(e) => return (launch_error(record, e), false, StopOutcome::Empty),
         };
         let g = grouped.as_mut().unwrap();
         let identity = g.group.identity();

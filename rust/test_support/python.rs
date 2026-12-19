@@ -74,6 +74,30 @@ pub fn cargo_binary(name: &str) -> Option<std::path::PathBuf> {
     })
 }
 
+/// Supply the matching dispatcher even when only the plangraph-cli package was built.
+#[allow(dead_code)]
+pub fn spawnd_binary() -> std::path::PathBuf {
+    static DISPATCHER: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    DISPATCHER
+        .get_or_init(|| {
+            if cargo_binary("pg-spawnd").is_none() {
+                let manifest = manifest_dir();
+                let workspace = manifest
+                    .ancestors()
+                    .find(|dir| dir.join("pg-spawnd/Cargo.toml").is_file())
+                    .expect("locate the Rust workspace");
+                let status = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+                    .args(["build", "--locked", "-p", "pg-spawnd", "--bin", "pg-spawnd"])
+                    .current_dir(workspace)
+                    .status()
+                    .expect("build the candidate pg-spawnd");
+                assert!(status.success(), "pg-spawnd fixture build failed: {status}");
+            }
+            cargo_binary("pg-spawnd").expect("locate the candidate pg-spawnd")
+        })
+        .clone()
+}
+
 /// Put the CLI built for this test run ahead of installed copies in the Python subprocess.
 #[allow(dead_code)] // Only tests whose Python subprocess looks up a CLI on PATH need this.
 pub fn use_cargo_binary(command: &mut Command, name: &str) -> bool {

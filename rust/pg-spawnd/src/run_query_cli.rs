@@ -40,7 +40,7 @@ pub(crate) fn installed(args: &[OsString], out: &mut dyn Write) -> Option<Result
         "--version" | "wait" | "status" | "result" | "ps" | "shim" | "serve" => None,
         "route" => Some(route(args, out)),
         "spawn" => Some(spawn(args, out)),
-        "probe" => Some(dispatch_args::probe_pins(args).and_then(|()| compat(args))),
+        "probe" => Some(dispatch_args::probe_options(args).and_then(|argv| compat(&argv))),
         #[cfg(unix)]
         "resume" | "recheck" => resume_cli::installed(args, out).or_else(|| Some(compat(args))),
         _ => Some(compat(args)),
@@ -49,6 +49,7 @@ pub(crate) fn installed(args: &[OsString], out: &mut dyn Write) -> Option<Result
 
 /// Read one run or the active fleet view with an optional local-only scope.
 pub(crate) fn execute(args: &[OsString], out: &mut dyn Write) -> Result<i32, String> {
+    dispatch_args::require_utf8(args)?;
     let (mut state, args) = dispatch_args::parts(args);
     let words: Vec<_> = args
         .iter()

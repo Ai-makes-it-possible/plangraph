@@ -632,14 +632,7 @@ mod tests {
             .unwrap()
             .parent()
             .unwrap();
-        if crate::test_python::cargo_binary("pg-spawnd").is_none() {
-            let status = Command::new("cargo")
-                .args(["build", "--locked", "-p", "pg-spawnd", "--bin", "pg-spawnd"])
-                .current_dir(root.join("rust"))
-                .status()
-                .unwrap();
-            assert!(status.success());
-        }
+        crate::test_python::spawnd_binary();
         let mut fixture_python = crate::test_python::command();
         assert!(crate::test_python::use_cargo_binary(
             &mut fixture_python,

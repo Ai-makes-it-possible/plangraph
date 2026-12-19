@@ -4,7 +4,7 @@ use crate::{
     errors::{RefusalKind, ToolError},
 };
 use serde_json::{Map, Value};
-use std::{path::Path, time::Duration};
+use std::{io::Write, path::Path, time::Duration};
 
 pub(crate) type Args = Map<String, Value>;
 
@@ -101,6 +101,13 @@ pub(crate) fn run(
 }
 /// Build planner arguments, translating a validated registered comparison into the adapter's form.
 pub(crate) fn route_args(args: &Args) -> Result<Vec<String>, ToolError> {
+    route_request(args, false).map(|(argv, _card_file)| argv)
+}
+
+fn route_request(
+    args: &Args,
+    revalidate: bool,
+) -> Result<(Vec<String>, Option<tempfile::NamedTempFile>), ToolError> {
     crate::leg_ref::check_review_role(args)?;
     let mut card = args
         .get("card")
@@ -129,6 +136,23 @@ pub(crate) fn route_args(args: &Args) -> Result<Vec<String>, ToolError> {
         }
     }
     let card = card.to_string();
+    let (card, card_file) = if card.len() > 24000 {
+        if !revalidate {
+            return Err(parameter("card too large for the route adapter"));
+        }
+        let card_error = |_: std::io::Error| {
+            ToolError::Internal("could not store the prepared review card".into())
+        };
+        let mut file = tempfile::NamedTempFile::new().map_err(card_error)?;
+        file.write_all(card.as_bytes()).map_err(card_error)?;
+        let path = file
+            .path()
+            .to_str()
+            .ok_or_else(|| ToolError::Internal("prepared review card path is not UTF-8".into()))?;
+        (format!("@{path}"), Some(file))
+    } else {
+        (card, None)
+    };
     let role = args
         .get("role")
         .and_then(Value::as_str)
@@ -145,7 +169,7 @@ pub(crate) fn route_args(args: &Args) -> Result<Vec<String>, ToolError> {
     let mut argv = vec![
         "route".into(),
         "--card".into(),
-        card.clone(),
+        card,
         "--role".into(),
         role.into(),
     ];
@@ -169,11 +193,8 @@ pub(crate) fn route_args(args: &Args) -> Result<Vec<String>, ToolError> {
                 .into(),
         ]);
     }
-    if card.len() > 24000 {
-        return Err(parameter("card too large for the route adapter"));
-    }
     argv.push("--json".into());
-    Ok(argv)
+    Ok((argv, card_file))
 }
 /// Apply the Rust transport projection before native review selection and admission.
 pub(crate) fn route(state: &Path, args: &Args) -> Result<String, ToolError> {
@@ -184,7 +205,18 @@ pub(crate) fn route(state: &Path, args: &Args) -> Result<String, ToolError> {
 
 /// Plan with selectors already resolved by this request's admission pass.
 pub(crate) fn route_admitted(state: &Path, args: &Args) -> Result<String, ToolError> {
-    let mut argv = route_args(args)?;
+    route_plan(state, args, false)
+}
+
+/// Check the exact prepared card, including path scope added when reserving a split seat.
+pub(crate) fn revalidate_route(state: &Path, args: &Args) -> Result<String, ToolError> {
+    crate::card_sandbox::check(args)?;
+    let args = crate::leg_ref::admit(&crate::leg_ref::AdapterCatalog::new(state), args)?;
+    route_plan(state, &args, true)
+}
+
+fn route_plan(state: &Path, args: &Args, revalidate: bool) -> Result<String, ToolError> {
+    let (mut argv, _card_file) = route_request(args, revalidate)?;
     let fallback = std::env::current_dir().map_err(|e| ToolError::Internal(e.to_string()))?;
     let repo = args["card"]
         .get("repo")

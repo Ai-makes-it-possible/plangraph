@@ -78,6 +78,8 @@ pub enum LaunchError {
     BadUnit,
     #[error(transparent)]
     Io(#[from] io::Error),
+    #[error("{}", .0.reason)]
+    TransportRefused(crate::routing_policy::CandidateSkip),
     #[error("scope unavailable: {0}")]
     ScopeUnavailable(String),
     #[error("scope not entered")]
@@ -110,7 +112,7 @@ impl Launcher for SystemLauncher {
         validate_unit(unit)?;
         let program = spec
             .checked_program()
-            .map_err(|skip| io::Error::new(io::ErrorKind::PermissionDenied, skip.reason))?
+            .map_err(LaunchError::TransportRefused)?
             .ok_or_else(|| {
                 io::Error::new(io::ErrorKind::NotFound, "launch executable unavailable")
             })?;

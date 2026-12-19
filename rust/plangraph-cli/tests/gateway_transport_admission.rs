@@ -61,12 +61,12 @@ fn ordinary_review_dispatch(model: &str, allow: bool) {
         &python,
         "#!/bin/sh\nif [ \"$1:$2\" = '-m:plangraph.spawner.cli' ]; then exit 74; fi\nexec \"$PG_REVIEW_TEST_PYTHON\" \"$@\"\n",
     );
-    let dispatcher = test_python::cargo_binary("pg-spawnd")
-        .expect("build the candidate pg-spawnd for the gateway fixture");
+    let dispatcher = test_python::spawnd_binary();
     let interpreter = test_python::command().get_program().to_owned();
     let adapter = temp.path().join("route-adapter");
+    fs::create_dir(temp.path().join("bin")).unwrap();
     pg_worker_core::executable_test_support::write_executable(
-        temp.path().join("plangraph-spawn"),
+        temp.path().join("bin/plangraph-spawn"),
         "#!/bin/sh\nexec \"$PG_REVIEW_TEST_SPAWND\" \"$@\"\n",
     );
     pg_worker_core::executable_test_support::write_executable(
@@ -87,11 +87,12 @@ esac
 "#,
     );
     let path = env::join_paths(
-        std::iter::once(temp.path().to_owned())
+        std::iter::once(Path::new("bin").to_owned())
             .chain(env::split_paths(&env::var_os("PATH").unwrap_or_default())),
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .current_dir(temp.path())
         .args(["review", "--repo"])
         .arg(&work)
         .args(["--base", &base, "--head", &head, "--no-fetch", "--dry-run"])

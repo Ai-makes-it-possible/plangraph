@@ -61,35 +61,61 @@ fn add_skips(plan: &mut Value, denied: &[CandidateSkip]) {
     );
 }
 
+fn skip_code(skip: &Value) -> &'static str {
+    match skip["code"].as_str() {
+        Some(GATEWAY_TRANSPORT_DISABLED) => GATEWAY_TRANSPORT_DISABLED,
+        Some("role_ineligible") => "role_ineligible",
+        Some("conflicting_binding") => "conflicting_binding",
+        Some("leg_disabled") => "leg_disabled",
+        _ if skip["evidence"]["kind"] == "leg_disabled" => "leg_disabled",
+        _ => "leg_unavailable",
+    }
+}
+
+fn skip_refusal(skip: &Value) -> ToolError {
+    let code = skip_code(skip);
+    let detail = pg_worker_core::redact::redact(
+        skip["reason"]
+            .as_str()
+            .unwrap_or("leg left the current route"),
+    );
+    binding_refusal(code, format!("{code}: {detail}"))
+}
+
+fn binding_refusal(code: &'static str, message: String) -> ToolError {
+    ToolError::Refused {
+        kind: RefusalKind::LegBinding(code),
+        message,
+        legs: vec![],
+    }
+}
+
 /// Preserve the reason when a fresh route already excluded a saved leg.
 fn route_refusal(plan: &Value, missing: CandidateSkip) -> ToolError {
     if missing.code == Some("stale_binding") {
-        let skip = plan["skipped"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|row| row["leg"] == missing.leg);
-        if let Some(skip) = skip {
-            let reason = match skip["code"].as_str() {
-                Some(GATEWAY_TRANSPORT_DISABLED) => GATEWAY_TRANSPORT_DISABLED,
-                Some("role_ineligible") => "role_ineligible",
-                Some("conflicting_binding") => "conflicting_binding",
-                _ if skip["evidence"]["kind"] == "leg_disabled" => "leg_disabled",
-                _ => "leg_unavailable",
-            };
-            let detail = pg_worker_core::redact::redact(
-                skip["reason"]
-                    .as_str()
-                    .unwrap_or("leg left the current route"),
-            );
-            return ToolError::Refused {
-                kind: RefusalKind::LegBinding(reason),
-                message: format!("{reason}: {detail}"),
-                legs: vec![],
-            };
+        if let Some(skip) = skips(plan).find(|row| row["leg"] == missing.leg) {
+            return skip_refusal(skip);
         }
     }
     dispatch_transport::refusal(missing)
+}
+
+fn skips(plan: &Value) -> impl Iterator<Item = &Value> {
+    plan["skipped"].as_array().into_iter().flatten()
+}
+
+/// Use the typed refusal when the projection leaves no launch candidate.
+pub(crate) fn empty_plan_refusal(plan: &Value) -> Option<ToolError> {
+    if plan["error"] != NO_ELIGIBLE_LEG {
+        return None;
+    }
+    let skip = skips(plan)
+        .find(|row| skip_code(row) == GATEWAY_TRANSPORT_DISABLED)
+        .or_else(|| skips(plan).find(|row| skip_code(row) != "leg_unavailable"));
+    Some(skip.map_or_else(
+        || binding_refusal("leg_unavailable", NO_ELIGIBLE_LEG.into()),
+        skip_refusal,
+    ))
 }
 
 /// Remove denied IDs from candidate, seat and coverage references.
@@ -108,9 +134,13 @@ fn remove_denied(plan: &mut Value, denied: &[CandidateSkip]) {
     }
     if !allowed(&plan["first_leg"]["id"]) {
         plan["first_leg"] = plan["legs"].get(0).cloned().unwrap_or(Value::Null);
-        if plan["first_leg"].is_null() && plan["error"].is_null() {
-            plan["error"] = json!(NO_ELIGIBLE_LEG);
-        }
+    }
+    if !denied.is_empty()
+        && plan["first_leg"].is_null()
+        && plan["legs"].as_array().is_none_or(Vec::is_empty)
+        && plan["error"].is_null()
+    {
+        plan["error"] = json!(NO_ELIGIBLE_LEG);
     }
 }
 
@@ -206,7 +236,7 @@ pub(crate) fn current_row(
     let requested = facts(saved, role).ok_or_else(stale)?;
     let mut args = args.clone();
     args.insert("role".into(), json!(role));
-    let text = crate::placement::route(state, &args)?;
+    let text = crate::placement::revalidate_route(state, &args)?;
     let plan = serde_json::from_str(&text)
         .map_err(|_| ToolError::Internal("invalid launch route".into()))?;
     let current: Vec<_> = rows(&plan).filter_map(|row| facts(row, role)).collect();
@@ -230,6 +260,69 @@ mod tests {
     use crate::leg_ref::{admit, AdapterCatalog};
     use pg_worker_core::executable_test_support::write_executable;
     use std::{fs, process::Command};
+
+    #[test]
+    fn projected_empty_routes_keep_the_specific_refusal() {
+        for (details, expected) in [
+            (
+                json!({"model":"meta/fixture"}),
+                "gateway_transport_disabled",
+            ),
+            (json!({"roles":["implement"]}), "role_ineligible"),
+            (
+                json!({"disabled":"under maintenance","expires":80}),
+                "leg_disabled",
+            ),
+        ] {
+            let mut leg = json!({"id":"candidate","harness":"opencode","model":"opencode-go/fixture",
+                "roles":["review"]});
+            leg.as_object_mut()
+                .unwrap()
+                .extend(details.as_object().unwrap().clone());
+            let mut plan = json!({"first_leg":leg,"legs":[leg]});
+            project(&mut plan, "review", 60.0);
+            let error = empty_plan_refusal(&plan).unwrap().into_error_data();
+            assert_eq!(error.data.unwrap()["reason"], expected);
+            assert!(error.message.contains(expected));
+        }
+    }
+
+    #[test]
+    fn split_launch_revalidation_routes_the_exact_large_card() {
+        const FIXTURE: &str = "PG_DISPATCH_SPLIT_CARD";
+        let leg = json!({"id":"fixture","harness":"opencode","model":"opencode-go/fixture","roles":["review"]});
+        if let Some(state) = std::env::var_os(FIXTURE) {
+            let state = Path::new(&state);
+            let paths = (0..1000)
+                .map(|i| format!("src/fixture_review_module_{i}.rs"))
+                .collect::<Vec<_>>();
+            let args =
+                json!({"role":"review","card":{"estimate_tokens":1000,"diff_ref":{"paths":paths}}});
+            let args = args.as_object().unwrap();
+            assert!(crate::placement::route_args(args).is_err());
+            let current = current_row(state, args, &leg, "review")
+                .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+            assert_eq!(current, leg);
+            return;
+        }
+        let state = tempfile::tempdir().unwrap();
+        let adapter = state.path().join("adapter");
+        let plan = json!({"first_leg":leg,"legs":[leg]});
+        write_executable(&adapter, format!(
+            "#!/bin/sh\ncase $5 in @*) grep -q fixture_review_module_999 \"${{5#@}}\" || exit 1;; *) exit 1;; esac\nprintf '%s' '{plan}'\n"
+        ));
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env(FIXTURE, state.path())
+            .env("PG_SPAWND_ADAPTER", &adapter)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}"
+        );
+    }
 
     #[test]
     fn compatibility_placement_refuses_retired_ids_with_reference_mode_off() {

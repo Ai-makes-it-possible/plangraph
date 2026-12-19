@@ -82,38 +82,54 @@ pub(super) fn installed(args: &[OsString], out: &mut dyn Write) -> Option<Result
     {
         return None;
     }
-    Some(run(opts, &state, &path, &prior, out))
+    Some(run(&opts, &path, &prior, out, |body| {
+        call_owner(&state, opts.id, body)
+    }))
 }
 
 fn run(
-    opts: Options<'_>,
-    state: &Path,
+    opts: &Options<'_>,
     path: &Path,
     prior: &Value,
     out: &mut dyn Write,
+    call: impl FnOnce(&str) -> Result<(i32, Vec<u8>), String>,
 ) -> Result<i32, String> {
-    let request = match request_body(&opts, prior) {
-        Ok(body) => body,
+    let result = request_body(opts, prior)
+        .and_then(|body| call(&body))
+        .and_then(|(code, bytes)| read_reply(opts.id, path, prior, code, &bytes));
+    let (row, code) = match result {
+        Ok(result) => result,
         Err(error) => {
             eprintln!("{error}");
             return Ok(1);
         }
     };
+    super::write_json(out, &row)?;
+    Ok(code)
+}
+
+fn call_owner(state: &Path, id: &str, request: &str) -> Result<(i32, Vec<u8>), String> {
     let mut command = Command::new(std::env::current_exe().map_err(|error| error.to_string())?);
-    command
-        .args(["resume-local", opts.id, "--state"])
-        .arg(state);
-    let (code, bytes, _) =
-        crate::adapter::run_command_input(command, Duration::from_secs(10), Some(&request))
-            .map_err(|error| error.into_error_data().message.into_owned())?;
+    command.args(["resume-local", id, "--state"]).arg(state);
+    crate::adapter::run_command_input(command, Duration::from_secs(10), Some(request))
+        .map(|(code, bytes, _)| (code, bytes))
+        .map_err(|error| error.into_error_data().message.into_owned())
+}
+
+fn read_reply(
+    id: &str,
+    path: &Path,
+    prior: &Value,
+    code: i32,
+    bytes: &[u8],
+) -> Result<(Value, i32), String> {
     if code != 0 {
         return Err("local resume acknowledgement unavailable; retry the same request".into());
     }
     let ack: Value =
-        serde_json::from_slice(&bytes).map_err(|_| "invalid native resume acknowledgement")?;
-    if ack["run_id"] == opts.id && ack["ok"] == false && ack["error"].is_string() {
-        super::write_json(out, &ack)?;
-        return Ok(2);
+        serde_json::from_slice(bytes).map_err(|_| "invalid native resume acknowledgement")?;
+    if ack["run_id"] == id && ack["ok"] == false && ack["error"].is_string() {
+        return Ok((ack, 2));
     }
     let expected_round = prior
         .get("resume_number")
@@ -121,7 +137,7 @@ fn run(
         .unwrap_or(0)
         + 1;
     if ack["ok"] != true
-        || ack["run_id"] != opts.id
+        || ack["run_id"] != id
         || ack["resume_number"] != expected_round
         || ack["started"]
             .as_f64()
@@ -131,8 +147,9 @@ fn run(
     }
     let current = crate::records::read_record_file(path)
         .map_err(|error| error.into_error_data().message.into_owned())?;
-    super::write_json(out, &current)?;
-    Ok(super::saved_code(&current).unwrap_or(if current["status"] == "running" { 0 } else { 1 }))
+    let code =
+        super::saved_code(&current).unwrap_or(if current["status"] == "running" { 0 } else { 1 });
+    Ok((current, code))
 }
 
 fn request_body(opts: &Options<'_>, prior: &Value) -> Result<String, String> {
@@ -175,9 +192,70 @@ fn request_body(opts: &Options<'_>, prior: &Value) -> Result<String, String> {
     let body = json!({
         "host":prior["host"], "session_id":prior["session_id"], "cwd":prior["cwd"],
         "final_head":prior["final_head"], "resume_number":round, "prompt":prompt,
-        "recheck":recheck, "add_items":opts.items, "decision":opts.decision,
+        "recheck":recheck, "add_items":opts.items, "decision":opts.decision.filter(|value| !value.is_empty()),
     })
     .to_string();
     crate::native_writer_remote_resume::Request::read(body.as_bytes())?;
     Ok(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn owner_protocol_failures_exit_one_and_refusals_exit_two() {
+        let state = tempfile::tempdir().unwrap();
+        let path = state.path().join("missing-record.json");
+        let opts = Options {
+            id: "run-fixture",
+            prompt: None,
+            items: vec![],
+            decision: Some(""),
+        };
+        let prior = json!({
+            "role":"implement", "host":"fixture", "session_id":"fixture",
+            "cwd":state.path(), "status":"failed", "ended":1,
+            "final_head":"0123456789abcdef0123456789abcdef01234567",
+        });
+        let refused = json!({"ok":false,"run_id":"run-fixture","error":"owner refused"});
+        for (reply, expected) in [
+            (Err("owner timed out".into()), 1),
+            (Ok((1, vec![])), 1),
+            (Ok((0, b"broken acknowledgement".to_vec())), 1),
+            (
+                Ok((
+                    0,
+                    br#"{"ok":true,"run_id":"wrong","started":2,"resume_number":1}"#.to_vec(),
+                )),
+                1,
+            ),
+            (
+                Ok((
+                    0,
+                    br#"{"ok":true,"run_id":"run-fixture","started":2,"resume_number":1}"#.to_vec(),
+                )),
+                1,
+            ),
+            (Ok((0, serde_json::to_vec(&refused).unwrap())), 2),
+        ] {
+            let mut out = Vec::new();
+            assert_eq!(
+                run(&opts, &path, &prior, &mut out, |request| {
+                    let request =
+                        crate::native_writer_remote_resume::Request::read(request.as_bytes())
+                            .unwrap();
+                    assert!(request.decision.is_none());
+                    reply
+                })
+                .unwrap(),
+                expected
+            );
+            if expected == 1 {
+                assert!(out.is_empty());
+            } else {
+                assert_eq!(serde_json::from_slice::<Value>(&out).unwrap(), refused);
+            }
+        }
+    }
 }

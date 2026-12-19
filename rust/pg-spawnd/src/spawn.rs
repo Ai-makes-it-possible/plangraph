@@ -316,12 +316,8 @@ pub(crate) fn spawn(
     let args = &admitted;
     let plan: Value = serde_json::from_str(&placement::route_admitted(state, args)?)
         .map_err(|_| ToolError::Internal("route adapter returned invalid output".into()))?;
-    if plan["error"] == crate::dispatch_catalog::NO_ELIGIBLE_LEG {
-        return Err(ToolError::Refused {
-            kind: crate::errors::RefusalKind::LegBinding("leg_unavailable"),
-            message: crate::dispatch_catalog::NO_ELIGIBLE_LEG.into(),
-            legs: vec![],
-        });
+    if let Some(error) = crate::dispatch_catalog::empty_plan_refusal(&plan) {
+        return Err(error);
     }
     let leg = &plan["first_leg"];
     if !plan["legs"].is_array()

@@ -2,8 +2,8 @@
 
 - plan_source. Keeper item `plangraph:OR-REGISTRY-RECONCILE-RUST-DISPATCH` and checkpoint 2 of slice 2 in `docs/specs/OR-REGISTRY-RECONCILE.md`.
 - base commit. 9749e0e0c74e0e0c915b77842dc61dbcf18afa0b
-- card SHA-256. 8be192903ca75b32fbf72b24446a97a58f54d914829f4847785a685be3117a05
-- tree SHA-256. ae34d49e9dd2cb627d60e377c7d550fab7207f07166f8ee4a969a471aec4a832
+- card SHA-256. 23d1a6f815ce48be71bc9369b470aaad317cf521a17d55e068f4d11efcc59bca
+- tree SHA-256. 9202fc2145d3f0996ca18be20e5ceecf4aff596907b2c39e04c81f16a8d260de
 - evidence_after_deploy. Capture CLI and API route, explicit pin, dequeue, resume and alternate-attempt results from the same candidate and policy revision.
 
 ## Objective
@@ -94,6 +94,7 @@ Port moves a Python operation or switches a Rust caller to shared admission. Del
 | `rust/pg-spawnd/src/cli_review.rs` | keep `select`, `cwd` and `isolate`, with selection fed only eligible bindings |
 | `rust/pg-spawnd/src/launch_io.rs` | keep `capture` and its subprocess limits; port the launch-spec fixture if the renderer moves |
 | `rust/pg-spawnd/src/dispatch_resume_cli.rs` | port local installed resume and recheck to the native owner request and keep its acknowledged round and record response |
+| `rust/pg-spawnd/src/native_writer_review_route.rs` | port native writer route preview and preserve structured empty-route deferral |
 | `rust/pg-spawnd/src/native_writer_tool.rs` | check the actual Codex target when the saved writer PATH is resolved on fresh and resumed turns |
 | `rust/pg-spawnd/src/native_writer_review.rs` | port `review_cli`, `scoped_review_record_verdict` and native writer review launch to the installed Rust entry; keep the existing joined review and evidence semantics |
 | `rust/pg-spawnd/src/main.rs` | keep `main` installed dispatch; register new internal route and launch modules |
@@ -110,6 +111,7 @@ Port moves a Python operation or switches a Rust caller to shared admission. Del
 | `rust/plangraph-cli/src/review.rs` | port `spawner_command`, `run_route`, `spawn_one_seat` and `review_group` calls to the installed Rust entry; keep the ordinary CLI review owner and exit behavior |
 | `rust/plangraph-cli/src/review_fallback.rs` | keep `recover` and `retry_transport` through `spawn_one_seat` with the selected binding |
 | `rust/plangraph-cli/src/feeder/adapters.rs` | port `Adapters::launch` to the installed Rust entry; keep `spawner_listing` read-only behavior |
+| `rust/plangraph-cli/src/land/cli.rs` | use the installed dispatcher for the land review command |
 | `rust/plangraph-cli/src/land/delta.rs` | port `ReviewPacket::dispatch` review commands to the installed Rust door; keep scoped joined review |
 | `rust/plangraph-cli/src/routing_policy.rs` | keep `selected_seats` and `run`; declare `mod keeper` here and wire the stored-card and phase callers through it |
 | `src/plangraph/planner/review_order.py` | port `review_key`, `catalog_tiers` and `catalog_score` consumers of route order facts |
@@ -123,6 +125,8 @@ Port moves a Python operation or switches a Rust caller to shared admission. Del
 | `rust/worker-core/src/review_split.rs` | keep `dispatch_review_parts` serialized part dispatch to the admitted Rust owner |
 
 ### Legacy fixture dependencies
+
+The Rust test harness uses `rust/test_support/python.rs::spawnd_binary` for candidate dispatcher discovery during the port.
 
 Complete these migrations before deleting `plan_spawn`. The affected Python fixtures use in-process defaults or import a helper whose module loads those defaults. Replace the affected mechanics in Rust, then remove the corresponding Python definitions and imports. Preserve independent assertions in mixed files.
 

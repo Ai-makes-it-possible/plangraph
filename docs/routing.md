@@ -48,6 +48,9 @@ search path for an environment without `PATH`. On Windows a supplied child
 followed by the parent `PATH`. The monitor passes the checked executable path
 to the launcher, so a changed alias or another name search cannot select a
 different file. A refusal there releases the worker through normal run cleanup.
+Both the monitor and the final launcher record the permanent refusal code and
+its evidence. Split reviews revalidate the exact prepared path scope, including
+cards expanded beyond the public route command's size limit.
 
 The installed JSON route command and native route tool apply the same Rust projection
 to the current route rows. The projection reports disabled transports and active
@@ -55,6 +58,10 @@ temporary holds in `skipped` and keeps the admitted order and seat references.
 When a review queue refresh changes a previously admitted leg's execution
 identity, it records a `conflicting_binding` skip before taking the next
 permitted seat reservation.
+
+Installed and native writer sweeps pass the adapter only the named writer
+legs with eligible bindings. Installed reviewer sweeps are refused while the
+compatibility scheduler cannot accept an admitted review scope.
 
 A supervised review retry reads the current review route before rendering the
 saved leg. A missing or rebound leg is skipped, and a permitted successor keeps

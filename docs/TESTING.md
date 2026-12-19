@@ -37,6 +37,10 @@ release target. The exposure test verifies that the Python jobs receive the stag
 `plangraph` and `pg-policy` paths. The B15 priority replay checks stable batch selection
 and compile admission against saved records.
 
+The ordinary review and feeder fixtures use an existing candidate `pg-spawnd`
+or build it in the inherited Cargo target when a package-only test run has
+no candidate binary.
+
 ### PostgreSQL selection
 
 Local affected checks and landing replay use the Rust `postgres-test-source`

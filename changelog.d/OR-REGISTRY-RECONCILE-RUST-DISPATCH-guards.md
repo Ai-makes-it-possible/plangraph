@@ -1,0 +1,1 @@
+- Close retired-transport admission gaps in installed options, bulk probes, and the final launch recheck. Preserve local resume exit codes and the selected review dispatcher.

@@ -39,7 +39,10 @@ fn installed_local_resume_and_recheck_use_the_native_owner_without_python() {
         assert_eq!(refused["run_id"], "run-fixture");
         assert_eq!(refused["ok"], false);
         assert!(
-            refused["error"].as_str().unwrap().contains("native"),
+            refused["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("native request unreadable:"),
             "{refused}"
         );
     }

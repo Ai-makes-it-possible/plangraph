@@ -99,7 +99,11 @@ compatibility adapter. A pin on a retired transport exits 2 with
 Installed `plangraph-spawn resume` and `recheck` submit local native writer
 rounds to the Rust owner protocol on Unix. The owner rechecks the stored host,
 session, checkout, head and round before acknowledging the request. A native
-refusal returns its run ID and reason without reopening the ended record.
+refusal exits 2 with its run ID and reason. Owner communication and
+acknowledgement failures exit 1, and an empty decision is treated as absent.
+For installed commands with repeated leading `--state` options, the last
+path determines the state and prior values must also be valid UTF-8 for run
+queries.
 
 Denied-tool OpenCode reviews exiting 1 preserve exact final verdicts from pending text without a stop frame, but not after an explicit non-stop finish; other transport-completion checks remain strict.
 Isolated OpenCode Go reviews accept credential rows with `active = 1` (legacy)

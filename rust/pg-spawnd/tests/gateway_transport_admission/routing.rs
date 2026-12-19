@@ -2,10 +2,168 @@ use super::{binary, marker_script, TempDir};
 use serde_json::{json, Value};
 use std::process::Command;
 
+#[test]
+fn installed_writer_sweeps_forward_only_admitted_legs() {
+    let root = TempDir::new();
+    let adapter = root.path().join("adapter");
+    let scope = json!({
+        "work_mode_writer_legs":[
+            {"id":"opencode-meta-muse-ember"}, {"id":"live"}, {"id":"rebound"},
+            {"id":"current-rebound"}, {"id":"route-only"}
+        ],
+        "legs":[
+            {"id":"current-rebound","model":"opencode-go/model"},
+            {"id":"current-rebound","model":"meta/model"},
+            {"id":"route-only","model":"opencode-go/model"}
+        ]
+    });
+    let bindings = json!([
+        {"id":"live","model":"opencode-go/model","roles":["implement"]},
+        {"id":"rebound","model":"console-meta/model","roles":["implement"]}
+    ]);
+    pg_worker_core::executable_test_support::write_executable(
+        &adapter,
+        format!("#!/bin/sh\ncase $3 in\nroute) printf '%s' '{scope}';;\ncatalog) printf '%s' '{bindings}';;\nprobe) shift 3; printf '%s\\n' \"$@\";;\nesac\n"),
+    );
+    let probe = |flag| {
+        Command::new(binary::spawnd())
+            .arg("--state")
+            .arg(root.path())
+            .args(["probe", flag, "--json"])
+            .env("PG_SPAWND_INSTALLED_LAUNCHER", "1")
+            .env("PG_SPAWND_ADAPTER", &adapter)
+            .output()
+            .unwrap()
+    };
+    for flag in ["--all-writers", "--all-w"] {
+        let output = probe(flag);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"--json\n--leg=live\n--leg=route-only\n");
+    }
+    for flag in ["--all-reviewers", "--all-r"] {
+        let output = probe(flag);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("gateway_transport_disabled"));
+    }
+}
+
+#[test]
+fn repeated_state_flags_cannot_bypass_installed_pin_admission() {
+    let root = TempDir::new();
+    let state = root.path();
+    let adapter = state.join("adapter");
+    marker_script(&adapter, "compatibility-called", None);
+    for (states, request) in [
+        (
+            vec!["--state", "unused", "--state", "chosen"],
+            vec!["spawn", "--model", "meta/fixture"],
+        ),
+        (
+            vec!["--state=unused", "--state=chosen"],
+            vec!["spawn", "--mod=meta/fixture"],
+        ),
+        (
+            vec!["--st", "unused", "--stat", "chosen"],
+            vec!["probe", "--le", "opencode-meta-muse-ember"],
+        ),
+    ] {
+        let output = Command::new(binary::spawnd())
+            .args(states)
+            .args(request)
+            .env("PG_SPAWND_INSTALLED_LAUNCHER", "1")
+            .env("PG_SPAWND_ADAPTER", &adapter)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("gateway_transport_disabled"),
+            "{output:?}"
+        );
+    }
+    assert!(!state.join("compatibility-called").exists());
+}
+
+#[test]
+fn installed_query_rejects_a_non_utf8_state_even_when_followed_by_a_valid_state() {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    let root = TempDir::new();
+    let state = root.path();
+    for verb in ["ps", "status", "wait"] {
+        let mut command = Command::new(binary::spawnd());
+        command
+            .arg("--state")
+            .arg(OsString::from_vec(vec![255]))
+            .arg("--state")
+            .arg(state)
+            .arg(verb);
+        if verb != "ps" {
+            command.arg("run-example");
+        }
+        let output = command
+            .env("PG_SPAWND_INSTALLED_LAUNCHER", "1")
+            .env("PLANGRAPH_SPAWN_STATE", state)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("non-UTF-8 argument"),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
+fn installed_dispatch_rejects_a_non_utf8_state_before_using_catalog_bindings() {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    let root = TempDir::new();
+    let adapter = root.path().join("adapter");
+    marker_script(&adapter, "compatibility-called", None);
+    for verb in ["spawn", "probe"] {
+        let output = Command::new(binary::spawnd())
+            .arg("--state")
+            .arg(OsString::from_vec(vec![255]))
+            .args([verb, "--leg=installed-alias"])
+            .env("PG_SPAWND_INSTALLED_LAUNCHER", "1")
+            .env("PG_SPAWND_ADAPTER", &adapter)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("non-UTF-8 argument"));
+    }
+    assert!(!root.path().join("compatibility-called").exists());
+}
+
 /// A launcher must receive the executable the monitor checked, even if the alias changes.
 #[cfg(target_os = "linux")]
 #[test]
 fn worker_launch_uses_the_canonical_executable_it_checked() {
+    let (root, record) = worker_launch_with_retarget("client");
+    assert_eq!(record["status"], "completed", "{record}");
+    assert!(root.path().join("permitted").is_file());
+    assert!(!root.path().join("retired").exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn final_launcher_recheck_records_typed_transport_refusal() {
+    let (root, record) = worker_launch_with_retarget("opencode");
+    assert_eq!(record["reason"], "gateway_transport_disabled", "{record}");
+    assert_eq!(record["exit_code"], 2, "{record}");
+    let event = record["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["event"] == "launch_refused")
+        .unwrap();
+    assert_eq!(event["reason"], "gateway_transport_disabled", "{event}");
+    assert_eq!(event["evidence"]["kind"], "leg_disabled", "{event}");
+    assert!(!root.path().join("permitted").exists());
+    assert!(!root.path().join("retired").exists());
+}
+
+#[cfg(target_os = "linux")]
+fn worker_launch_with_retarget(target: &str) -> (TempDir, Value) {
     use pg_worker_core::run::{
         group::{
             Confinement, Grouped, LaunchError, LaunchSpec, Launcher, RunLimits, SystemLauncher,
@@ -43,7 +201,7 @@ fn worker_launch_uses_the_canonical_executable_it_checked() {
             ..Config::default()
         },
         Arc::new(NoLimit),
-        Arc::new(Retarget(alias.clone())),
+        Arc::new(Retarget(root.join(target))),
     );
     let run_id = new_run_id();
     let spec = RunSpec {
@@ -61,9 +219,7 @@ fn worker_launch_uses_the_canonical_executable_it_checked() {
     };
     supervise::start(&rt, spec).unwrap().join().unwrap();
     let record = RunRecord::read(root, &run_id).unwrap().to_value();
-    assert_eq!(record["status"], "completed", "{record}");
-    assert!(root.join("permitted").is_file());
-    assert!(!root.join("retired").exists());
+    (state, record)
 }
 
 #[test]
