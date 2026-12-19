@@ -505,6 +505,7 @@ ledger that match a train part's frozen PR and head.
 Resume digests can call `plangraph oversight inbox --role overseer --open`.
 The hourly `runs.failure-reasons` check prints daily totals and per-host counts
 from the configured spawner records in that inbox, including for `attended-impl`.
+It reports missing run inventories and invalid terminal records as coverage gaps.
 See the [run failure reasons experiment](specs/RUN-FAILURE-REASONS-WATCHED-AND-FIXED.md)
 for the Keeper item rules and measurement.
 CI Watch sends same-attempt Rust timeout advisories to this inbox after a
