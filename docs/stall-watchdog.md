@@ -118,6 +118,9 @@ without routing alerts or signalling.
 Check failures are isolated from completion and claim processing.
 
 `read_runs` only reads snapshots; `sweep_runs` owns queued-run expiry and corrupt-record diagnostics during a watchdog tick.
+The backlog regression runs a watchdog tick with the Cargo-built attempt projector
+on an isolated PATH. It checks that the fresh run is delivered first in the 25-attempt
+batch and that its delivery marker is saved.
 
 Docker and containerd processes identified by runtime ancestry or Docker
 cgroups are recorded as container-owned in the process samples. They are

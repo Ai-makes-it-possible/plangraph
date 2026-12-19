@@ -10,18 +10,20 @@ use std::{
 
 /// Run one bounded command on the candidate checkout and surface its sanitized failure.
 pub(super) fn command(repo: &Path, program: &OsStr, args: &[&str]) -> Result<String, String> {
+    capture(repo, Command::new(program).args(args))
+}
+
+/// Run a fully configured health command within the rollout probe budget.
+fn capture(repo: &Path, command: &mut Command) -> Result<String, String> {
+    let program = command.get_program().to_string_lossy().into_owned();
     let output = host_command::capture(
-        Command::new(program)
-            .current_dir(repo)
-            .args(args)
-            .stdin(Stdio::null()),
+        command.current_dir(repo).stdin(Stdio::null()),
         Duration::from_secs(30),
     )
-    .map_err(|error| format!("{}: {error}", program.to_string_lossy()))?;
+    .map_err(|error| format!("{program}: {error}"))?;
     if !output.status.success() {
         return Err(format!(
-            "{} exited {}: {}",
-            program.to_string_lossy(),
+            "{program} exited {}: {}",
             output.status,
             String::from_utf8_lossy(&output.stderr).trim()
         ));
@@ -73,6 +75,43 @@ pub(super) fn binary_health(repo: &Path, bin: &Path, names: &[String]) -> Result
 pub(super) fn health(repo: &Path, argv: &[String]) -> Result<(), String> {
     let args = argv[1..].iter().map(String::as_str).collect::<Vec<_>>();
     command(repo, OsStr::new(&argv[0]), &args).map(|_| ())
+}
+
+/// Plan a research seat with the configured spawner's own routing and harness admission.
+/// The route stops before launch preparation needs a Cargo target.
+pub(super) fn research_route(argv: &[String]) -> Option<Vec<String>> {
+    let verb = argv.iter().skip(1).position(|arg| arg == "spawn")? + 1;
+    let mut route = argv[..verb].to_vec();
+    route.extend(["route", "--role", "research", "--json", "--card"].map(str::to_owned));
+    // The spawner requires a positive estimate. A route check sends no model request.
+    route.push(
+        serde_json::json!({"task": "Verify host rollout research routing", "estimate_tokens": 1})
+            .to_string(),
+    );
+    Some(route)
+}
+
+/// Require an eligible local research route, or execute a site-supplied probe wrapper.
+pub(super) fn spawn_health(repo: &Path, argv: &[String]) -> Result<(), String> {
+    let Some(route) = research_route(argv) else {
+        return health(repo, argv);
+    };
+    let output = capture(
+        repo,
+        Command::new(&route[0])
+            .args(&route[1..])
+            .env("PLANGRAPH_OWN_HARNESS", "on"),
+    )?;
+    let plan: serde_json::Value = serde_json::from_str(&output)
+        .map_err(|error| format!("invalid research route: {error}"))?;
+    if plan["first_leg"]["id"].as_str().is_none_or(str::is_empty)
+        || plan["first_leg"]["harness"]
+            .as_str()
+            .is_none_or(str::is_empty)
+    {
+        return Err("no eligible research leg on this host".into());
+    }
+    Ok(())
 }
 
 /// Capture failed unit names before and after the activation.

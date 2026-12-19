@@ -1,4 +1,4 @@
-use super::Driver;
+use super::{prompt_text, Driver};
 use serde_json::{json, Value};
 
 /// The slice identities created by the worker, including a saved registration receipt.
@@ -20,9 +20,50 @@ fn registered_keys(report: &Value) -> impl Iterator<Item = &Value> {
         .flat_map(move |field| report[field].as_array().into_iter().flatten())
 }
 
-/// Persist the interval even when a writer exits with an error. Save the first
-/// turn's session and head before registering slices so cancellation can resume it.
+/// Resume the same writer when the commit hook refused a Python addition.
 pub(crate) fn execute_turn(
+    driver: &mut impl Driver,
+    record: &mut Value,
+    session: Option<&str>,
+    prompt: &str,
+) -> Result<String, (i32, String)> {
+    let mut session = session.map(str::to_owned);
+    let mut prompt = prompt.to_owned();
+    loop {
+        let actual = execute_one_turn(driver, record, session.as_deref(), &prompt)?;
+        let Some(refusal) = driver.language_refusal().map_err(|error| (6, error))? else {
+            return Ok(actual);
+        };
+        prompt = python_port_prompt(driver, record, &refusal)?;
+        record["resumes"] = json!(record["resumes"].as_u64().unwrap_or(0) + 1);
+        session = Some(actual);
+    }
+}
+
+/// Record the diagnostic and give the writer at most two turns to complete the Rust port.
+pub(super) fn python_port_prompt(
+    driver: &mut impl Driver,
+    record: &mut Value,
+    refusal: &str,
+) -> Result<String, (i32, String)> {
+    let count = record["python_port_resumes"].as_u64().unwrap_or(0);
+    record["python_port_refusal"] = json!({
+        "head": record["final_head"], "output": refusal, "at": chrono::Utc::now().to_rfc3339(),
+    });
+    if count >= 2 {
+        driver.save(record).map_err(|error| (6, error))?;
+        return Err((7, refusal.to_owned()));
+    }
+    record["python_port_resumes"] = json!(count + 1);
+    driver.save(record).map_err(|error| (6, error))?;
+    Ok(format!(
+        "Port the affected Python capability and its tests to Rust in this turn. Switch callers, delete the old implementation and tests, and declare the single replacement caller line with Python-Edit: port <capability> when needed. Correct your own unpushed batch commits if needed and finish the turn.\n{}",
+        prompt_text::quote("LANGUAGE REFUSAL", refusal)
+    ))
+}
+
+/// Persist the interval even on error and save the session before registering slices.
+fn execute_one_turn(
     driver: &mut impl Driver,
     record: &mut Value,
     session: Option<&str>,
