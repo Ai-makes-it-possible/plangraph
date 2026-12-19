@@ -57,20 +57,16 @@ fn attempt(
     let mut grouped: Option<Grouped> = None;
     let mut capture = None;
     let mut attempt_usage = None;
-    let cancelled = || cancel.load(Ordering::SeqCst) || record_dir_cancelled(&rt, &spec.run_id);
+    let cancel_marker = record.path().with_file_name("cancelled");
+    let cancelled = || cancel.load(Ordering::SeqCst) || cancel_marker.exists();
     let result = catch_unwind(AssertUnwindSafe(|| {
         if permit.is_none() {
             // Admission can block; mirror CLI markers into the same flag it observes.
             let admitting = Arc::new(AtomicBool::new(true));
-            let (active, flag, runtime, id) = (
-                admitting.clone(),
-                cancel.clone(),
-                rt.clone(),
-                spec.run_id.clone(),
-            );
+            let (active, flag, marker) = (admitting.clone(), cancel.clone(), cancel_marker.clone());
             let watcher = thread::spawn(move || {
                 while active.load(Ordering::SeqCst) {
-                    if record_dir_cancelled(&runtime, &id) {
+                    if marker.exists() {
                         flag.store(true, Ordering::SeqCst);
                     }
                     thread::sleep(Duration::from_millis(10));
@@ -114,6 +110,14 @@ fn attempt(
             env: &spec.env,
             stdin_piped: spec.stdin.is_some(),
         };
+        if let Some(skip) = launch.transport_skip() {
+            let _ = record.push_event(
+                json!({"event":"launch_refused", "reason":skip.code, "evidence":skip.evidence}),
+            );
+            record.set("error", json!(skip.reason));
+            record.set("reason", json!(skip.code));
+            return (2, false, StopOutcome::Empty);
+        }
         // From here a crash leaves the launch outcome unknown: the slot restart release keeps
         // a run whose record carries this marker.
         if rt.admission.marks_launch() {
@@ -323,8 +327,7 @@ fn attempt(
         None
     };
     // Cancellation can arrive while stopping the group or draining readers.
-    let cancelled =
-        cancelled || cancel.load(Ordering::SeqCst) || record_dir_cancelled(&rt, &spec.run_id);
+    let cancelled = cancelled || cancel.load(Ordering::SeqCst) || cancel_marker.exists();
     if let Some(sample) = attempt_usage {
         usage.add_attempt(sample);
     }
@@ -375,14 +378,6 @@ fn finish_attempt(
     finalize::finish(record, hook, code, cancelled, stop, capture)
 }
 
-fn record_dir_cancelled(rt: &Runtime, id: &str) -> bool {
-    rt.cfg
-        .state_dir
-        .join("runs")
-        .join(id)
-        .join("cancelled")
-        .exists()
-}
 fn exit_code(status: std::process::ExitStatus) -> i32 {
     if let Some(code) = status.code() {
         return code;

@@ -1,7 +1,14 @@
 //! Project resolved leg facts before ranking, seat selection, or launch admission.
 
 use serde::Serialize;
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    ffi::OsStr,
+    path::Path,
+};
+
+/// The stable reason shared by route skips and launch refusals.
+pub const GATEWAY_TRANSPORT_DISABLED: &str = "gateway_transport_disabled";
 
 /// Resolved launch identity and the role and expiry facts used to admit a leg.
 #[derive(Clone, Debug)]
@@ -97,12 +104,12 @@ impl LegTransportFacts {
     }
 
     /// Report the permanent refusal independently of any saved expiry.
-    fn permanent_skip(&self) -> Option<CandidateSkip> {
+    pub fn permanent_skip(&self) -> Option<CandidateSkip> {
         self.retired_transport().map(|transport| {
             CandidateSkip::disabled(
                 self.id(),
                 format!("{transport} transport is permanently disabled"),
-                Some("gateway_transport_disabled"),
+                Some(GATEWAY_TRANSPORT_DISABLED),
             )
         })
     }
@@ -113,6 +120,26 @@ impl LegTransportFacts {
         (!self.expires.is_some_and(|expires| now >= expires))
             .then(|| CandidateSkip::disabled(self.id(), reason.clone(), None))
     }
+}
+
+/// Check the named executable and the file it resolves to at launch time.
+pub fn executable_transport_skip(
+    program: &OsStr,
+    cwd: &Path,
+    search_path: Option<&OsStr>,
+) -> Option<CandidateSkip> {
+    let skip = |name| LegTransportFacts::new("", "", name, None, "", &[]).permanent_skip();
+    if let Some(refusal) = program.to_str().and_then(skip) {
+        return Some(refusal);
+    }
+    let path = Path::new(program);
+    let resolved = if path.components().count() == 1 && !path.is_absolute() {
+        crate::env_check::find_cli(program.to_str()?, search_path)?
+    } else {
+        cwd.join(path)
+    };
+    let resolved = resolved.canonicalize().ok()?;
+    skip(resolved.to_str()?)
 }
 
 /// A role-scoped refusal in the planner's skipped-leg format.

@@ -267,11 +267,13 @@ impl LegCatalog for AdapterCatalog<'_> {
         Ok(rows)
     }
 }
+/// Admit exact selectors and enforce permanent transport policy in every reference mode.
 pub(crate) fn admit(
     catalog: &dyn LegCatalog,
     args: &crate::placement::Args,
 ) -> Result<crate::placement::Args, crate::errors::ToolError> {
     check_review_role(args)?;
+    crate::dispatch_transport::selection(args)?;
     if crate::cli_review::kind(args).is_some() {
         if args.get("role").and_then(|v| v.as_str()) != Some("review") || args.contains_key("model")
         {

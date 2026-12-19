@@ -220,6 +220,7 @@ impl LaunchAdapter {
         original: &mut Value,
         timeout: Duration,
     ) -> Result<LaunchSpec, ToolError> {
+        crate::dispatch_transport::leg(&original["leg"])?;
         // Resolve the head writers and serialise before any child exists: an error here leaves nothing to reap.
         let mut request = prepare_writers(state, original, &crate::prompt::repos())?;
         if request["role"] == "review" {
@@ -280,7 +281,11 @@ impl LaunchAdapter {
             .code()
             .ok_or_else(|| internal("launch adapter killed by a signal"))?;
         match code {
-            0 if stdout.len() <= MAX_ADAPTER_BYTES => parse(&stdout),
+            0 if stdout.len() <= MAX_ADAPTER_BYTES => {
+                let spec = parse(&stdout)?;
+                crate::dispatch_transport::rendered(&spec)?;
+                Ok(spec)
+            }
             0 => Err(invalid()),
             2 | 10 => {
                 let text = String::from_utf8_lossy(&stderr);

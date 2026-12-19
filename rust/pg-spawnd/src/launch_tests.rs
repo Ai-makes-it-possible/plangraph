@@ -118,6 +118,48 @@ fn request_pipe_and_exits() {
         assert_eq!(error.message, expected);
     }
 }
+
+/// Reject disabled transport identities before render input or child launch is prepared.
+#[test]
+fn gateway_transport_checks_selected_and_rendered_binding() {
+    let (dir, mut spec) = fixture();
+    let model = "opencode-go/muse-ember";
+    let mut request = json!({
+        "role":"implement","leg":{"id":"fixture","harness":"opencode","model":model},
+        "prompt":"fixture","cwd":dir.0,"state":dir.0,
+    });
+    let adapter = script(
+        &dir,
+        &format!("cat > '{0}/request'\ncat '{0}/spec'", dir.display()),
+    );
+    for (selected, program, rendered, adapter_called) in [
+        ("meta/muse-ember", "opencode", "meta/muse-ember", false),
+        (model, "muse.cmd", model, true),
+        (model, "opencode", "meta-api/muse-ember", true),
+    ] {
+        request["leg"]["model"] = json!(selected);
+        spec["argv"] = json!([program, "run", "--model", rendered]);
+        std::fs::write(dir.join("spec"), spec.to_string()).unwrap();
+        let error = adapter
+            .request(&dir, &request, Duration::from_secs(1))
+            .err()
+            .expect("transport was admitted")
+            .into_error_data();
+        assert_eq!(error.data.unwrap()["reason"], "gateway_transport_disabled");
+        assert_eq!(dir.join("request").exists(), adapter_called);
+        if adapter_called {
+            std::fs::remove_file(dir.join("request")).unwrap();
+        }
+    }
+    for model in [model, "openrouter/meta-llama/llama-fixture"] {
+        request["leg"]["model"] = json!(model);
+        spec["argv"] = json!(["opencode", "run", "--model", model]);
+        std::fs::write(dir.join("spec"), spec.to_string()).unwrap();
+        assert!(adapter
+            .request(&dir, &request, Duration::from_secs(1))
+            .is_ok());
+    }
+}
 #[test]
 fn timeout_kills_group() {
     let (dir, _) = fixture();
