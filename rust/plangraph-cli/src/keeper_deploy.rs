@@ -4,7 +4,7 @@ use pg_worker_core::host_command;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
-    fs,
+    fs, io,
     path::{Component, Path, PathBuf},
     process::{Command, Output},
     time::{Duration, Instant},
@@ -14,6 +14,8 @@ mod registry;
 
 pub(crate) const KEEPER: &str = "plangraph-keeper.service";
 const STEP_LIMIT: Duration = Duration::from_secs(30);
+// Full snapshots contain item descriptions and evidence as well as claim state.
+const SNAPSHOT_STDOUT_LIMIT: usize = 64 * 1024 * 1024;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -95,7 +97,7 @@ impl Deploy {
         let _lock = atomic::try_lock(&self.drop_in).map_err(|error| error.to_string())?;
         let saved = self.drop_in.with_extension("before-deploy");
         if saved.try_exists().map_err(|error| error.to_string())? {
-            self.restore(&saved)?;
+            self.restore(&saved, true)?;
             return Err(
                 "restored a Keeper deployment interrupted before smoke confirmation".into(),
             );
@@ -110,14 +112,18 @@ impl Deploy {
         let registry = registry::render(&self.checkout, &revision, landed.is_some())?;
         self.require_idle(&self.previous_checkout)?;
         atomic::copy(&self.drop_in, &saved).map_err(|error| error.to_string())?;
-        let activate = || {
+        let mut restart_attempted = false;
+        let result = (|| {
             self.publish_drop_in(registry.as_deref())?;
-            self.restart(&self.checkout)?;
+            self.reload_checkout(&self.checkout)?;
+            self.require_idle(&self.previous_checkout)?;
+            restart_attempted = true;
+            self.restart_services()?;
             self.smoke(Instant::now() + Duration::from_secs(60))
-        };
-        match activate() {
+        })();
+        match result {
             Ok(()) => fs::remove_file(saved).map_err(|error| error.to_string()),
-            Err(reason) => match self.restore(&saved) {
+            Err(reason) => match self.restore(&saved, restart_attempted) {
                 Ok(()) => Err(format!(
                     "{reason}; restored previous Keeper checkout and drop-in"
                 )),
@@ -140,18 +146,24 @@ impl Deploy {
         publish().map_err(|error| format!("publish Keeper drop-in: {error}"))
     }
 
-    /// Restore the previous drop-in and verify both services restarted against it.
-    fn restore(&self, saved: &Path) -> Result<(), String> {
+    /// Restore the previous configuration even if the candidate cannot serve requests.
+    fn restore(&self, saved: &Path, restart_attempted: bool) -> Result<(), String> {
         atomic::copy(saved, &self.drop_in).map_err(|error| error.to_string())?;
-        self.require_idle(&self.previous_checkout)?;
-        self.restart(&self.previous_checkout)?;
+        self.reload_checkout(&self.previous_checkout)?;
+        if restart_attempted {
+            self.restart_services()?;
+        }
         fs::remove_file(saved).map_err(|error| error.to_string())
     }
 
-    /// Reload the drop-in and restart Keeper before the dependent spawner.
-    fn restart(&self, checkout: &Path) -> Result<(), String> {
+    /// Reload the drop-in and verify which checkout the next start would use.
+    fn reload_checkout(&self, checkout: &Path) -> Result<(), String> {
         ctl(&["daemon-reload"], "reload Keeper drop-in")?;
-        self.require_tree(checkout)?;
+        self.require_tree(checkout)
+    }
+
+    /// Restart Keeper before the dependent spawner.
+    fn restart_services(&self) -> Result<(), String> {
         ctl(&["restart", KEEPER], "restart Keeper")?;
         ctl(&["restart", &self.spawner_service], "restart spawner")
     }
@@ -189,7 +201,16 @@ impl Deploy {
                 "--json",
             ]);
             let step = format!("Keeper restart {verb}");
-            let output = checked_output(&mut command, STEP_LIMIT, &step)?;
+            let output = if verb == "snapshot" {
+                host_command::capture_with_stdout_limit(
+                    &mut command,
+                    STEP_LIMIT,
+                    SNAPSHOT_STDOUT_LIMIT,
+                )
+            } else {
+                host_command::capture(&mut command, STEP_LIMIT)
+            };
+            let output = checked_output(output, &step)?;
             // The snapshot CLI reports its offline fallback on stderr.
             if !output.stderr.is_empty() {
                 return Err(format!("{step}: cannot verify a live response"));
@@ -297,17 +318,16 @@ fn ctl(args: &[&str], step: &str) -> Result<(), String> {
 
 /// Keep service or client output private while retaining the failed operation and exit status.
 fn checked(command: &mut Command, limit: Duration, step: &str) -> Result<String, String> {
-    let output = checked_output(command, limit, step)?;
+    if limit.is_zero() {
+        return Err(format!("{step}: smoke deadline expired"));
+    }
+    let output = checked_output(host_command::capture(command, limit), step)?;
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// Capture a successful bounded operation without emitting its output.
-fn checked_output(command: &mut Command, limit: Duration, step: &str) -> Result<Output, String> {
-    if limit.is_zero() {
-        return Err(format!("{step}: smoke deadline expired"));
-    }
-    let output =
-        host_command::capture(command, limit).map_err(|error| format!("{step}: {error}"))?;
+fn checked_output(output: io::Result<Output>, step: &str) -> Result<Output, String> {
+    let output = output.map_err(|error| format!("{step}: {error}"))?;
     if !output.status.success() {
         return Err(format!("{step}: {}", output.status));
     }

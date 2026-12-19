@@ -463,8 +463,9 @@ leave the cursor and item state untouched.
 
 On a controller still using `merge-close --scheduled`, the continuation waits
 up to 420 seconds for the shared state lock and reads the pending streak after
-it acquires the lock. The scheduled process waits up to 190 seconds by default
-for Keeper's 180-second scan. This scan uses the same batched deploy and forge
+it acquires the lock. The scheduled process waits up to 150 seconds by default.
+A scan that is still running can continue within Keeper's 180-second budget.
+This scan uses the same batched deploy and forge
 observations as the scoped service. On a cold Keeper, the batches avoid
 repeated deployment reads that can exhaust the scan before it reaches later
 repositories' default refs.

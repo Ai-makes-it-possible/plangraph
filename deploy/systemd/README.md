@@ -364,7 +364,7 @@ must be available before the first throughput tick.
 ### Keeper deploy smoke
 
 See [Keeper deployment](keeper-deploy.md) for the guarded restart, registry,
-and smoke checks.
+smoke checks, and recovery when the candidate Keeper is unavailable.
 
 ## Switching a feeder from shadow to live
 
