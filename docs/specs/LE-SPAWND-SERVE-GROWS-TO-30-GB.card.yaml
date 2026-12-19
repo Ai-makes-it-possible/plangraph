@@ -26,7 +26,8 @@
         "rust/plangraph-cli/src/host_sync_release/restart_plan.rs",
         "docs/SPAWNER.md",
         "changelog.d/LE-SPAWND-SERVE-GROWS-TO-30-GB.md",
-        "docs/host-tools.md"
+        "docs/host-tools.md",
+        "changelog.d/LE-SPAWND-SERVE-GROWS-TO-30-GB.md"
       ],
       "exports": [],
       "forbid_paths": [],

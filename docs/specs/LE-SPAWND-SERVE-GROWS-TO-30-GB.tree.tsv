@@ -11,3 +11,4 @@ rust/plangraph-cli/src/host_sync_release/restart_plan.rs	write	45	plan and apply
 docs/SPAWNER.md	write	14	health measurement, bounded retention and restart fence	changed
 changelog.d/LE-SPAWND-SERVE-GROWS-TO-30-GB.md	write	5	serve split-review memory and RSS	new
 docs/host-tools.md	write	20	daemon RSS signal and safe restart decision	changed
+changelog.d/LE-SPAWND-SERVE-GROWS-TO-30-GB.md	write	5	record the decision in the changelog	new

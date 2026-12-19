@@ -2,8 +2,8 @@
 
 - plan_source. Keeper item `plangraph:LE-SPAWND-SERVE-GROWS-TO-30-GB`; the incident report and existing Rust memory fixture.
 - base commit. c4fac016f53388403c4d5daf184d54ef59524558
-- card SHA-256. dfca235e9dd680ecea0a6ff1a829b4871e1aaeed8312d63aa9855c3b49f17c1e
-- tree SHA-256. f27d2a3d105c890b3267df2535150985c04b9866c8c13077dea36a25ccb982da
+- card SHA-256. 17905326f05a0c1531f44a0bee75b295677982c095a69c23dd7d53e67547fcd4
+- tree SHA-256. 47b718dc1bb851e4fbb65c85c618af7b3d47ec28dad707f76d1dca076015fd5c
 - evidence_after_deploy. Record baseline and candidate dispatch traces and one production day of comparable split reviews, with pids linked only by redacted process instance identifiers.
 
 ## Objective
@@ -12,15 +12,15 @@ Bound live `pg-spawnd serve` RSS across repeated split review groups, report the
 
 ## Decision sources
 
-- The brief requires 20 groups of over 1,000 parts, RSS below 1 GB and post-completion RSS within 10 percent of pre-dispatch. DEFAULT interpret 1 GB as 1,000,000,000 bytes, use it as the default configurable alarm threshold, and require an alarm above the configured value. Compare settled RSS with the inclusive band from 90 to 110 percent of the measured pre-dispatch value.
-- Use RSS from the serving process identity. On Linux read VmRSS in KiB and convert to bytes; read VmHWM for the fixture high water mark as in `rust/pg-spawnd/tests/review_part_memory.rs::rss`. For other platforms DEFAULT emit unavailable when the current process RSS has no established reader. Never treat unavailability as zero or allow it to trigger a restart.
+- D-7289 sets the cap from the measured steady-state memory of the serving `pg-spawnd` process. Use 1,000,000,000 bytes as the floor and follow the measured value above that. Require an alarm above the cap. No serving instance was visible in the batch seat's process inventory, and the isolated baseline daemon was refused a Unix socket bind. Capture the steady-state value and its source from daemon health or `/proc/<pid>/status` on a host that can run the fixture before enabling the action.
+- On Linux read VmRSS in KiB and convert to bytes. Read VmHWM for the fixture high-water mark as in `rust/pg-spawnd/tests/review_part_memory.rs::rss`. Emit unavailable on platforms without an established process RSS reader. Only an available measurement can trigger a restart.
 - Profile first on the production dispatch path, using the fixture workload and recording idle, per-group peak, settled RSS, failure class and process identity. Inspect shared ownership in `review_part_executor.rs::run`, `review_part_scope.rs::attach` and `review_split.rs::finish_group_seats` before committing a cause. The base test `large_split_daemon_reuses_one_prior_manifest` checks response size and prints memory readings without a daemon RSS bound.
 
 ## State and ownership
 
 Use one process-local owner for transient group and patch data. Finished, refused, failed or disconnected requests release the same memory, retaining only durable manifest, receipt and attempt files required for resume. Stream a current part through its existing isolation carrier, including exact digest verification. Reopen only that part on retry. Protect same-manifest reattachment and deterministic proof.
 
-The daemon owns the barrier between request admission and the idle check. Oversight owns the restart decision and only asks the existing manager to restart the same instance after it has stopped accepting work and proved zero in-flight requests and supervised jobs. On a competing admission or ambiguous identity defer and keep reporting the alarm. Use the existing busy check in `host_sync_release/restart_plan.rs::apply` as a second guard and record outcome, current process age and RSS. Verify a new identity/health after a real restart. DEFAULT require explicit enablement of the automatic action until the selected service manager and quiesce protocol are confirmed.
+The daemon owns the barrier between request admission and the idle check. Under D-7289 oversight asks the existing restart manager to restart the same instance only after it has stopped accepting work and proved zero in-flight requests and supervised jobs. On a competing admission or ambiguous identity defer and keep reporting the alarm. Use the existing busy check in `host_sync_release/restart_plan.rs::apply` as a second guard and record outcome, current process age and RSS. Enable automatic restart per host. Under rule 3.112 enable it on just one host until one idle restart is read back with a new process identity and healthy service.
 
 ## Call paths
 
@@ -42,4 +42,4 @@ Changing review limits, terminating active writers, deleting durable review proo
 
 ## Acceptance
 
-Confirm the default cap and restart owner, profile the base as prescribed and re-size the write set around the measured retention path and the actual quiesce door. Run the card targets and compare matched live evidence before enabling the action.
+Record the steady-state reading and its source, then profile the base and close the write set around the measured retention path and actual quiesce door. Run the card targets and compare matched live evidence before selecting the first host for explicit enablement. Read back one idle restart before widening enablement.
