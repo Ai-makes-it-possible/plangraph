@@ -53,6 +53,7 @@ fn watchdog_scheduler_uses_systemd_or_the_native_installer() {
         .unwrap();
     let output = test_python::command()
         .env("XDG_CONFIG_HOME", fixture.path().join("config"))
+        .env_remove("PLANGRAPH_BIN")
         .env_remove("PLANGRAPH_PROBE_HOSTS")
         .env_remove("PLANGRAPH_PROBE_NOTIFY_CMD")
         .args([
@@ -190,6 +191,37 @@ fn watchdog_install_resolves_command_names_and_preserves_diagnostics() {
         )),
         "{xml}"
     );
+}
+
+/// The Python installer runs the selected Rust CLI even without a Plangraph on PATH.
+#[cfg(unix)]
+#[test]
+fn watchdog_install_uses_the_configured_cli() {
+    use pg_worker_core::executable_test_support::write_private_executable;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let state = fixture.path().join("state");
+    let binary = test_python::cargo_binary("plangraph").expect("built Plangraph CLI");
+    write_private_executable(fixture.path().join("schtasks"), "#!/bin/sh\nexit 0\n");
+
+    let output = test_python::command()
+        .env("PATH", fixture.path())
+        .env("PLANGRAPH_BIN", &binary)
+        .env("PLANGRAPH_SPAWN_STATE", &state)
+        .args([
+            "-m",
+            "plangraph.spawner.stall_watchdog",
+            "install",
+            "--host",
+            "windows",
+        ])
+        .output()
+        .unwrap();
+
+    assert!(output.status.success(), "{output:?}");
+    assert!(state
+        .join("watchdog/task/plangraph-stall-watchdog.xml")
+        .is_file());
 }
 
 /// Legacy review records keep valid effort evidence and tolerate unavailable optional transport.
