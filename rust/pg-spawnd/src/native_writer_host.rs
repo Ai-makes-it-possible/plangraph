@@ -115,7 +115,7 @@ fn output(command: &mut Command) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&result.stdout).trim().into())
 }
 fn shared_check_error(status: &ExitStatus, output: &str) -> Option<String> {
-    if status.code() == Some(pg_worker_core::fast_check_stamp::BUSY_EXIT) {
+    if retryable_check_exit(status.code()) {
         Some(format!("{}: {output}", native_writer::FAST_CHECKS_BUSY))
     } else if status.success() {
         None
@@ -124,6 +124,12 @@ fn shared_check_error(status: &ExitStatus, output: &str) -> Option<String> {
             "plangraph fast-checks failed ({status}):\n{output}"
         ))
     }
+}
+
+/// Both a busy pool and a loaded test host permit retrying the same head.
+fn retryable_check_exit(code: Option<i32>) -> bool {
+    use pg_worker_core::fast_check_stamp::{BUSY_EXIT, HOST_BUSY_EXIT};
+    matches!(code, Some(BUSY_EXIT | HOST_BUSY_EXIT))
 }
 
 impl Host {
@@ -463,9 +469,8 @@ impl Host {
         log.push_str(&block);
         pg_worker_core::run::record_io::atomic_write_private(&stamp.with_extension("log"), log.as_bytes())?;
         if remote.is_some() && !shared.status.success()
-            && stdout.lines().filter_map(|line| line.strip_prefix("== rc=")).next_back()
-                .and_then(|code| code.parse::<i32>().ok())
-                == Some(pg_worker_core::fast_check_stamp::BUSY_EXIT)
+            && retryable_check_exit(stdout.lines().filter_map(|line| line.strip_prefix("== rc=")).next_back()
+                .and_then(|code| code.parse::<i32>().ok()))
         {
             return Err(format!("{}: {block}", native_writer::FAST_CHECKS_BUSY).into());
         }

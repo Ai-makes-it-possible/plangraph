@@ -3,7 +3,7 @@ use super::refresh_main::verify_current;
 use super::{
     binary_dir, git, install_with, plan, readback,
     rollout_artifacts::{BuildHost, BuildRelease},
-    stamp_path, state_path,
+    stamp_path, state_path, InstallHost,
 };
 use crate::{atomic, ci_watch::github::Gh, oversight};
 use pg_worker_core::redact;
@@ -113,7 +113,7 @@ struct Cycle<'a> {
 
 impl Cycle<'_> {
     /// Check freshness after publishing the healthy activation receipt.
-    fn finish_cycle(&mut self, release: String) -> Result<Option<String>, String> {
+    fn finish_cycle(&mut self, receipt: &serde_json::Value) -> Result<Option<String>, String> {
         self.step = "freshness";
         if self.dry_run {
             self.trace(
@@ -124,10 +124,13 @@ impl Cycle<'_> {
             return Ok(None);
         }
         verify_current(&self.config.repo, &self.sha).map_err(|e| e.to_string())?;
-        if let Err(error) = oversight::release_recovered(self.home, &self.config.host) {
+        let reader_current = receipt["process_reader_current"] == true;
+        if let Err(error) =
+            oversight::release_recovered(self.home, &self.config.host, reader_current)
+        {
             eprintln!("FAIL host-sync inbox: {error}");
         }
-        Ok(Some(release))
+        tree(receipt).map(Some)
     }
 
     /// Apply the release using the established installer and check what the unit will run.
@@ -137,7 +140,7 @@ impl Cycle<'_> {
         failed_before: &BTreeSet<String>,
         bin: &Path,
         source: Option<BuildRelease<'_>>,
-    ) -> Result<String, String> {
+    ) -> Result<serde_json::Value, String> {
         let config = self.config;
         let repo = &config.repo;
         self.step = "advance";
@@ -149,7 +152,7 @@ impl Cycle<'_> {
         let mut names = Vec::new();
         install_with(
             repo,
-            self.home,
+            &InstallHost::local(self.home, &config.host),
             config.with_keeper_backup,
             plan::plan,
             source.as_ref(),
@@ -184,7 +187,7 @@ impl Cycle<'_> {
             self.step = "newly-failed-units";
             return Err(format!("units newly failed: {}", newly_failed.join(", ")));
         }
-        tree(&release)
+        Ok(release)
     }
 
     /// Restore a cycle that never published its receipt before evaluating another release.

@@ -1,6 +1,7 @@
 pub(super) use super::snapshot::verify_checkout;
 use super::{output, Result, POOL_BUSY};
 use pg_worker_core::{
+    cargo_build_target::PIN_ENV,
     cargo_pool, fast_check_stamp as receipt,
     git::{git, LocalEnv},
     worktree,
@@ -9,10 +10,7 @@ use receipt::landing_gate::candidate::Candidate;
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
-};
-use std::{
-    process::ExitStatus,
+    process::{Command, ExitStatus},
     time::{Duration, Instant},
 };
 
@@ -122,7 +120,10 @@ pub(super) fn run_at(
     candidate: Option<Candidate>,
     lane_base: Option<&str>,
 ) -> Result<()> {
-    let pin = super::resolve_placement()?;
+    // Admit builds before creating check state. Foreign repositories can run a Git-only check.
+    let selector =
+        lane_base.is_some() || candidate.is_some() || super::gate::selector_at(root, head)?;
+    let pin = selector.then(super::resolve_placement).transpose()?;
     let encoded = serde_json::to_string(&pin).map_err(|error| error.to_string())?;
     let checkout_head = candidate
         .as_ref()
@@ -144,16 +145,13 @@ pub(super) fn run_at(
     fs::create_dir_all(state).map_err(|error| error.to_string())?;
     let local_env = LocalEnv::discover(root).map_err(|error| error.to_string())?;
     let executable = std::env::current_exe().map_err(|error| error.to_string())?;
-    // Only a numbered slot has a persistent checkout.
-    let selector =
-        lane_base.is_some() || candidate.is_some() || super::gate::selector_at(root, head)?;
     let lease_started = Instant::now();
     let wait = if selector {
         super::target::configured_slot_wait(true)?
     } else {
         None
     };
-    let lease = if selector {
+    let lease = if let Some(pin) = &pin {
         super::readiness::phase(
             "lease",
             "started",
@@ -165,7 +163,7 @@ pub(super) fn run_at(
         if let Some(slot) = super::target::Held::from_supervisor(&pin.primary)? {
             Some(slot)
         } else {
-            lease_slot(root, &pin, head, wait)
+            lease_slot(root, pin, head, wait)
                 .map_err(|error| match error.split_once('\n') {
                     // Keep the holders with the busy outcome of the owned check.
                     Some((summary, holders)) if summary.starts_with(POOL_BUSY) => {
@@ -220,7 +218,8 @@ pub(super) fn run_at(
     let mut check = Command::new(executable);
     check
         .env(RESULTS_ENV, &results)
-        .env(pg_worker_core::cargo_build_target::PIN_ENV, encoded)
+        .env_remove(PIN_ENV)
+        .envs(selector.then_some((PIN_ENV, encoded)))
         .current_dir(&checkout)
         .arg("fast-checks")
         .args(args.iter().filter(|arg| arg.as_str() != "--owned-worktree"));
@@ -245,15 +244,18 @@ pub(super) fn run_at(
                 .as_millis()
                 .to_string(),
         );
-        let status = pin.revalidate().and_then(|()| check.status());
+        let status = pin
+            .as_ref()
+            .map_or(Ok(()), |pin| pin.revalidate())
+            .and_then(|()| check.status());
         verify_checkout(&local_env, &checkout, &identity, checkout_head, &tree)?;
         status.map_err(|error| error.to_string())
     })();
     // A checkout Git could not remove stays registered on disk for disk hygiene.
     if let Checkout::Disposable(owned) = owned {
-        if let Err(error) = owned.remove() {
-            return Err(format!("owned worktree cleanup: {error}"));
-        }
+        owned
+            .remove()
+            .map_err(|error| format!("owned worktree cleanup: {error}"))?;
     }
     drop(lease);
     let status = checked.inspect_err(|_| {
@@ -264,6 +266,10 @@ pub(super) fn run_at(
     if compiled.is_file() {
         fs::rename(&compiled, stamp.with_extension("compile.json"))
             .map_err(|error| error.to_string())?;
+    }
+    if status.code() == Some(receipt::HOST_BUSY_EXIT) {
+        let _ = fs::remove_file(&results);
+        return Err(format!("{}: no receipt for {head}", receipt::HOST_BUSY));
     }
     if status.code() != Some(receipt::BUSY_EXIT) {
         if let Some(candidate) = candidate {

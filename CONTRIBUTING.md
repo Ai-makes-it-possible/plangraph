@@ -46,12 +46,18 @@ isolated test database, with an explicit host and database. The selected Python
 interpreter imports `psycopg` and runs `SELECT 1` before pytest. Missing optional
 prerequisites and batches with no executed tests report `keeper-postgres: SKIPPED`.
 `KEEPER_POSTGRES` records the outcome with the exact clean checkout SHA or `workspace`.
+The landing and affected-test runners use the `plangraph postgres-test-source`
+classifier. Its import heuristic leaves SQLite-only tests in the general suite.
 
 Keeper tests insert many rows with `World.execute_many`; `tests/test_keeper_tests_lint.py` refuses `w.conn.executemany`.
 
 The pre-push hook runs no tests. Lane pushes run the public scrub, commit gate, and fast-checks stamp gate.
 After `plangraph fast-checks --owned-worktree` reports green for the exact head, run the brief's `PUSH:` command once.
 Owned checks verify the reserved checkout's Git identity, detached HEAD and clean tree before and after execution. An existing checkout at a Cargo slot's source path must have been registered by fast checks before it can be refreshed.
+A Cargo preparation timeout emits `stage="cargo_prepare"` and `tests_started=0`
+with the busy outcome (exit 75). An affected-test timeout on a loaded host uses
+the host-busy outcome (exit 76). The native writer can retry the same head
+after either outcome.
 Fast checks report Cargo lease, cache, compile and harness observations as `FAST-CHECK-PHASE` rows. Compiler preparation runs under the selected lease. A preparation timeout exits busy before a test starts.
 On a compiler error during preparation, `FAST-CHECK-COMPILE` reports zero test starts and the result of one matching compilation on the bound base. The owned check saves this record alongside the head's receipt.
 For steps that need pytest, fast checks probe the current checkout's virtualenv, the primary checkout's virtualenv, `PLANGRAPH_PYTHON`, and the first Python on PATH in that order. The probe runs `python -I -m pytest --version` with checkout configuration, third-party plugins, and conftest files disabled. The log names the selected interpreter.
@@ -261,6 +267,7 @@ python tools/affected_tests.py --base origin/main --run -n auto  # writers / PR 
 python tools/affected_tests.py --full --run -n auto              # full suite with the CI timeout harness
 ```
 
+
 `cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test benchmark_rows`
 checks the catalog schema and strict route admission. Both the schema and the
 legacy provenance fixture select Rust CI checks.
@@ -307,7 +314,7 @@ The router liveness installation test selects Rust CI when its deployed config o
 `skills/router-core/SKILL.md` selects Rust CI because the batch CLI tests check its command examples; `tests/fixtures/replan_slice_definition.json` does because the spawner's replan test asserts it.
 `ci_select.RUST_WORKER_INPUTS` lists inputs that also select the standalone
 Temporal worker job, including `tools/probe_admission_policy_guard.py`.
-Include paths passed through read helpers too: `pg-hook` reads `.docs-map`,
+Include paths passed through read helpers too: `pg-hook` reads `docs-map.d/`,
 `docs/rust-hooks.md`, `tools/new_code_allowlist.txt` and its parity corpus at
 `tests/hooks/parity_payloads.json`; all four are explicit selector inputs.
 `setup/manifest.toml` and `docs/setup.md` select the Rust job because the CLI setup contract test (`rust/plangraph-cli/tests/setup_contract.rs`) reads them.
@@ -495,9 +502,15 @@ plangraph is the only home of the OmniRoute setup (D-7201): the model registry `
 
 ## Changelog and documentation
 
-Every PR records its changelog only in `changelog.d/<ITEM-KEY>.md` (several parts of one item: `<ITEM-KEY>-<n>.md`). Add a non-heading entry line against the merge-base; fragments must be direct children and README.md is excluded. Do not edit `CHANGELOG.md` in an ordinary PR, including doc-only edits, deletions or edits later reverted in the range. The gate checks each commit; merges may inherit parent ledger edits, but must preserve additions and cannot invent ledger lines or discard common base lines (unless a parent already deleted them) without a release trailer. A release commit is recognized only by a nonempty `Release: <version or release description>` trailer in its trailing trailer block (case-insensitive); body prose and empty trailers do not qualify. Release maintainers run `python3 tools/changelog_fold.py`, then commit the folded changelog and fragment deletions with that trailer. `--check` writes nothing and exits 1 while fragments remain; empty and heading-only fragments remain with a warning. A release trailer permits the CHANGELOG edit but does not waive the fragment requirement for code changes. Non-doc changes may instead carry `Changelog: skip (<reason>)` on every non-doc commit, with a nonempty reason for typos or format-only edits; merge commits do not count. Neither skip trailers nor fragments excuse a non-release CHANGELOG edit. The changelog/docs checker imports `ci_commit_gate._trailer_block_lines`: the block is the maximal trailing run of paragraphs made entirely of trailer-shaped lines. Attribution paragraphs such as `Co-Authored-By` and `Claude-Session` may follow policy trailers across blank lines; prose after a skip ends its eligibility. Furthermore, repository documentation mappings in `.docs-map` pair path globs with their corresponding doc files; changes touching a mapped path must update at least one of its listed docs. Globs: `*` stays inside one path segment, `**` spans segments; the `# enforce-after:` date is the first day the mapping is an error (earlier days warn). `python3 tools/check_changelog_docs.py` (range `merge-base(base, --head)..head`) verifies this in CI and runs with `--warn-only` on each pushed sha in the pre-push hook.
+Every PR records its changelog only in `changelog.d/<ITEM-KEY>.md` (several parts of one item: `<ITEM-KEY>-<n>.md`). Add a non-heading entry line against the merge-base; fragments must be direct children and README.md is excluded. Do not edit `CHANGELOG.md` in an ordinary PR, including doc-only edits, deletions or edits later reverted in the range. The gate checks each commit; merges may inherit parent ledger edits, but must preserve additions and cannot invent ledger lines or discard common base lines (unless a parent already deleted them) without a release trailer. A release commit is recognized only by a nonempty `Release: <version or release description>` trailer in its trailing trailer block (case-insensitive); body prose and empty trailers do not qualify. Release maintainers run `python3 tools/changelog_fold.py`, then commit the folded changelog and fragment deletions with that trailer. `--check` writes nothing and exits 1 while fragments remain; empty and heading-only fragments remain with a warning. A release trailer permits the CHANGELOG edit but does not waive the fragment requirement for code changes. Non-doc changes may instead carry `Changelog: skip (<reason>)` on every non-doc commit, with a nonempty reason for typos or format-only edits; merge commits do not count. Neither skip trailers nor fragments excuse a non-release CHANGELOG edit. The changelog/docs checker recognizes the maximal trailing run of paragraphs made entirely of trailer-shaped lines. Attribution paragraphs such as `Co-Authored-By` and `Claude-Session` may follow policy trailers across blank lines; prose after a skip ends its eligibility.
 
-`tests/fixtures/writer_docs_map.json` is the shared glob/parser case table for Rust writer finalization and `test_writer_docs_map_shared_parity` in `tests/test_check_changelog_docs.py`; run the latter with `python3 -m pytest -q -n 2 tests/test_check_changelog_docs.py`. Rust reads the head map; CI additionally retains merge-base rules (see [writer finalization](docs/SPAWNER.md#writer-result-finalization)).
+Add one UTF-8 rule per source path or glob under `docs-map.d/`. Name the file with the lowercase SHA-256 of the trimmed source followed by `.map`. Use `<path or glob> -> <doc>[, <doc>...]`, sort the alternatives, and end the line with a newline. Every matching rule requires an update to one of its listed docs. `*` and `?` stay within a path segment, and `**` spans segments. `docs-map.d/policy` sets the inclusive enforcement date. To inspect the current rules, run `pg-policy --render-docs-map`.
+
+Run `pg-policy --check-changelog-docs --base origin/main --head HEAD` to check the committed range. The pre-push hook runs the same checker with `--warn-only`. Source changes under `rust/`, `src/`, `tools/`, and `deploy/` need coverage. When you map or remove a previously uncovered source, update `docs-map.d/unmapped.json` to remove the entry. The inventory can only shrink. To compute it from a committed revision, use `pg-policy --render-docs-map-unmapped [REV]`.
+
+Mapping changes use protected review. Local preflight gets its `pg-policy` cache key from the checkout's Rust CI helper, which accounts for shared checker sources and Cargo configuration.
+
+`tests/fixtures/writer_docs_map.json` exercises the Rust parser and glob matcher. Writer finalization uses committed head rules. CI also retains merge-base rules.
 
 Shared `rust/Cargo.toml` and `rust/Cargo.lock` stay unmapped unless an existing workspace-wide doc applies; their mappings follow the head revision so retired crate-specific rules do not block other crates. Other paths retain merge-base and head enforcement.
 
@@ -590,8 +603,8 @@ The trusted future collector owns
 completeness, freshness and evidence provenance; this CLI grants no authority.
 First refusal wins: head, CI red/pending, seat absent/pinned/family/findings/
 acceptance, gate path, tier, PLAN key, preflight, stale green (rule 3.19).
-Python imports the existing strict seat parser/coverage and trailer door table;
-additional conservative path categories cover docs-map, deployment, allowlists,
+Python imports the existing strict seat parser/coverage and trailer door table. Required checks and fragment-path restrictions are collected through the Rust CLI before the shadow gate makes its decision.
+Additional conservative path categories cover docs-map, deployment, allowlists,
 redact/auth and gate/check/scrub tools without copying the door list.
 
 The facts object and every CI/seat record require exactly the keys above;
@@ -872,7 +885,8 @@ Use a warm `CARGO_TARGET_DIR`; the profile does not install dependencies.
 The fleet snapshot selection builds `pg-spawnd` from the checkout under the
 Cargo pool lease before pytest. Fast checks and the native writer gate validate
 Class-Search body lines in the commit range using `pg-policy`.
-The affected and CI PostgreSQL test lists share the `pg-spawnd` backend check.
+The affected and CI PostgreSQL test lists share the Rust backend classifier.
+The `plangraph postgres-tests HEAD` command reads the CI inventory at the pinned revision.
 Contract tests and designated Keeper tests retain their declared scope.
 The import-based fallback excludes SQLite-only fixtures.
 OpenHands profile sync uses the matching `pg-spawnd` build for private writes.

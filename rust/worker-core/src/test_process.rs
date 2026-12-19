@@ -160,11 +160,17 @@ impl Child {
         return self.owned.child.try_wait().map(|status| status.is_some());
     }
 
-    /// Stop the owned scope and reap its leader.
+    /// Stop the owned scope and wait for its live members before reaping the leader.
     pub fn stop(&mut self) -> io::Result<ExitStatus> {
-        if let StopOutcome::Survivors(pids) =
-            stop_group(self.owned.group.as_ref(), Duration::ZERO, CLEANUP)
-        {
+        if self.stopped {
+            return self.owned.child.wait();
+        }
+        let group = self.owned.group.as_ref();
+        // A /proc scan can miss a descendant born while it runs. Signal the
+        // group while the unreaped leader still reserves its process group ID.
+        #[cfg(target_os = "linux")]
+        group.kill();
+        if let StopOutcome::Survivors(pids) = stop_group(group, Duration::ZERO, CLEANUP) {
             return Err(io::Error::other(format!(
                 "test scope still active: {pids:?}"
             )));
@@ -302,4 +308,67 @@ pub fn executable(path: &std::path::Path) -> bool {
     }
     #[cfg(not(unix))]
     path.is_file()
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use crate::run::group::{Identity, RunGroup};
+    use std::sync::{atomic::AtomicUsize, Arc};
+
+    struct ForkingGroup {
+        identity: Identity,
+        killed: AtomicBool,
+        scans_after_kill: Arc<AtomicUsize>,
+    }
+
+    impl RunGroup for ForkingGroup {
+        /// Return the ownership identity used for teardown.
+        fn identity(&self) -> &Identity {
+            &self.identity
+        }
+
+        /// A scan can miss the child before the kill, and can see it until it exits.
+        fn members(&self) -> io::Result<Vec<u32>> {
+            let exiting = self.killed.load(Ordering::Relaxed)
+                && self.scans_after_kill.fetch_add(1, Ordering::Relaxed) == 0;
+            Ok(if exiting {
+                vec![self.identity.pid]
+            } else {
+                vec![]
+            })
+        }
+
+        /// Immediate cleanup skips graceful termination.
+        fn terminate(&self) {
+            panic!("affected commands must stop without a grace period");
+        }
+
+        /// Start the descendant's simulated exit.
+        fn kill(&self) {
+            self.killed.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Wait for the group even if an inventory before signaling would miss a descendant.
+    #[test]
+    fn affected_stop_kills_before_confirming_group_is_empty() {
+        let mut child = start(&Command::new("true"), Streams::Capture).unwrap();
+        let scans_after_kill = Arc::new(AtomicUsize::new(0));
+        child.owned.group = Box::new(ForkingGroup {
+            identity: Identity {
+                pid: child.owned.child.id(),
+                start_time: None,
+                group: None,
+            },
+            killed: AtomicBool::new(false),
+            scans_after_kill: Arc::clone(&scans_after_kill),
+        });
+
+        assert!(child.stop().unwrap().success());
+        assert!(
+            scans_after_kill.load(Ordering::Relaxed) >= 2,
+            "cleanup must observe the group empty after signaling it"
+        );
+    }
 }

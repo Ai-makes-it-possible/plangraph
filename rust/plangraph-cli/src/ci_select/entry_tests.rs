@@ -16,6 +16,7 @@ fn ci_select_entry_class_commands_match_the_selected_suite() {
             .into(),
     };
     std::fs::create_dir_all(checkout.root.join("tests/contract")).unwrap();
+    std::fs::write(checkout.root.join("tests/contract/test_fixture.py"), "").unwrap();
     let git = |args: &[&str]| {
         let output = pg_worker_core::git_test_support::command(&checkout.root)
             .args(args)

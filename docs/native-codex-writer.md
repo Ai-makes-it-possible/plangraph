@@ -1,5 +1,7 @@
 # Native Codex writer runs
 
+The native head gate builds and stages one checkout-matched `pg-policy` executable for its changelog/docs and new-code checks. Both validators receive the admitted range.
+
 Native Codex writer cards use `run_kind: "native-codex"`, `repo` (an explicit absolute local
 repository path; missing or relative paths are refused before admission), and `base_ref` (a `refs/heads/...` or `refs/tags/...` ref that exists on `origin` or, for a lane head never pushed, in the host repository; a ref found in neither is refused by name before any worktree is made).
 Submit through `python3 -m plangraph.spawner.cli spawn --card @card.json
@@ -451,6 +453,10 @@ Fast checks run affected Python files and named Rust integration targets or unit
 modules. Shared configuration can request broader coverage. The selector records
 that deferral and keeps the affected plan. Use `plangraph fast-checks --train` on a
 checked-out `batch/*`, `train/*` or `land/train-*` branch for full selection.
+A changed Rust support file under a package's `tests` directory selects unit
+tests only when a source module includes that file through `include!` or
+`#[path]`. Replayed pytest nodes run with `-rfEp`, so the log names each passed,
+failed and errored node; a test step that succeeds without that evidence fails.
 A saved check marked `running` is retried if the writer resumes on that head.
 Hosted checks consume the same affected Rust plan and run the full archives only
 for a merge candidate or a trusted full dispatch. The planner batches test-reference

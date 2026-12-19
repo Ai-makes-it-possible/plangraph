@@ -5,6 +5,23 @@ use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
+pub(super) const PYTEST_REPLAY_REPORT: &str = "-rfEp";
+
+/// Request a short named pass report, along with the failure and error summaries.
+fn named_pytest(node: &str) -> Vec<String> {
+    [
+        "-m",
+        "pytest",
+        "-q",
+        "--color=no",
+        PYTEST_REPLAY_REPORT,
+        "--",
+        node,
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
 /// Turn the previous attempt's named failures into exact test steps for this checkout.
 pub(super) fn previous_steps(root: &Path) -> Result<Vec<(Option<String>, Step)>> {
     let Some(payload) = std::env::var_os("PG_FAST_CHECK_PREVIOUS_RED") else {
@@ -34,10 +51,12 @@ fn previous_steps_for(
             if !super::replay::valid_node(node) {
                 continue;
             }
-            super::step(
-                "affected-tests",
-                &["python3", "-m", "pytest", "-q", "--", node],
-            )
+            Step {
+                label: "affected-tests".into(),
+                args: std::iter::once("python3".into())
+                    .chain(named_pytest(node))
+                    .collect(),
+            }
         } else if let Some(case) = previous_rust_case(&selector) {
             let Some(package) = packages.iter().find(|package| package.name == case.package) else {
                 continue;
@@ -215,12 +234,7 @@ pub(super) fn replay(
         {
             return false;
         }
-        (
-            "python3".into(),
-            ["-m", "pytest", "-q", "--", node]
-                .map(String::from)
-                .to_vec(),
-        )
+        ("python3".into(), named_pytest(node))
     } else if let Some((binary, test)) = failure
         .strip_prefix("rust ")
         .and_then(|row| row.split_once(' '))
@@ -375,7 +389,7 @@ mod tests {
         write_script(
             root,
             "python3",
-            "#!/bin/sh\n[ \"$*\" = '-m pytest -q -- test_sample.py::test_failure' ] || exit 3\nprintf 'replayed\\n' >> attempts\n",
+            "#!/bin/sh\n[ \"$*\" = '-m pytest -q --color=no -rfEp -- test_sample.py::test_failure' ] || exit 3\nprintf 'replayed\\n' >> attempts\nprintf 'PASSED test_sample.py::test_failure\\n'\n",
         );
         let mut environment = Command::new("fixture");
         environment.env("PATH", root);

@@ -55,6 +55,11 @@ fn head_gate_runs_checkout_policy_without_bootstrapping_the_ci_cli() {
     })
     .to_string();
     let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    fs::write(
+        cwd.join("tools/check_changelog_docs.py"),
+        include_str!("../../../tools/check_changelog_docs.py"),
+    )
+    .unwrap();
     let pythonpath = std::env::join_paths([sources.join("tools"), sources.join("src")]).unwrap();
     let leases = Cell::new(0);
     let (log, checks) = run_with(
@@ -99,7 +104,14 @@ fn head_gate_runs_checkout_policy_without_bootstrapping_the_ci_cli() {
         "{log}"
     );
     assert_eq!(leases.get(), 1);
-    assert_eq!(checks[0].label, "check-new-code-lang");
+    assert_eq!(checks[0].label, "check-changelog-docs");
+    assert_eq!(checks[1].label, "check-new-code-lang");
+    assert!(
+        log.contains(&format!(
+            "--check-changelog-docs --base {base} --head {base}"
+        )),
+        "{log}"
+    );
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {

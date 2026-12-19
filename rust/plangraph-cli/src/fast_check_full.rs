@@ -47,8 +47,7 @@ pub(super) fn run(action: &str, args: &[String]) -> Result<()> {
         let path = full::publish(repo, registry_path, &expected, Path::new(report))?;
         println!("{}", path.display());
     } else {
-        let registry = HostRegistry::load(registry_path)
-            .map_err(|error| format!("{}: {error}", registry_path.display()))?;
+        let registry = HostRegistry::load(registry_path).map_err(|error| error.to_string())?;
         let verified = full::verify(repo, &registry, &expected)?;
         println!(
             "{}",
