@@ -263,7 +263,7 @@ when the pushing checkout has dirty files at that same revision. Git's local
 hook environment is removed for the child so repository discovery selects the
 temporary worktree. Cleanup runs after successful checks and failures. The
 pushing checkout's Python interpreter remains available to launch preflight.
-Rust regressions in `pg-hook`'s `pushed_tree` integration target exercise these
+Rust regressions in `pg-policy`'s `pushed_tree` integration target exercise these
 paths by feeding the real hook Git's ref records from isolated repositories.
 
 The `guard-hook` binary wraps effective Claude Code PreToolUse guards with
