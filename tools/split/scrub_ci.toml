@@ -1267,3 +1267,9 @@ path = "rust/plangraph-cli/tests/pre_push_open_pr/preflight_context.rs"
 rule = "credential-shape"
 value_sha256 = "5d84f9eb822a81c77ec967cb9854701eddbc6b4b9be4611ab141755865fc0eb1"
 why = "Checkout-relative file-size checker path in the interpreter fixture's content assertion"
+
+[[scrub.allow_value]]
+path = "rust/plangraph-cli/tests/host_sync_rollout/false_alarm.rs"
+rule = "high-entropy"
+value_sha256 = "fc68713c752b31aedec4c2abd5c6dafd04012e357b2a4de0b00b5616c05652f2"
+why = "Public systemd journal MESSAGE_ID constants (job finished, unit failed) in a journalctl fixture"
