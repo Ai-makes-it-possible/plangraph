@@ -350,6 +350,7 @@ impl Runs {
                 followup,
             );
             if role == "review" {
+                finish = crate::review_retry::dispatch_resume::review_guard(finish, args, leg);
                 finish = crate::review_cargo::finishing(state, run_id, &launch.env, finish);
             }
             let spec = RunSpec {

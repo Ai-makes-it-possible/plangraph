@@ -263,6 +263,7 @@ fn retry_transport(
         followup,
     )
     .ok()
+    .map(|spec| dispatch_resume::retry_guard(spec, record, args))
 }
 
 /// The failed initial attempt and skipped legs do not spend a retry.
@@ -352,7 +353,7 @@ fn next(
                 slot,
                 followup,
             ) {
-                Ok(spec) => return Some(spec),
+                Ok(spec) => return Some(dispatch_resume::retry_guard(spec, record, &args)),
                 Err(error) => skip(record, leg, error.into_error_data().message),
             },
             Err(error) => skip(record, leg, error.into_error_data().message),
@@ -961,6 +962,13 @@ mod tests {
         );
     }
 }
+
+#[path = "dispatch_resume.rs"]
+pub(crate) mod dispatch_resume;
+
+#[path = "../tests/gateway_transport_admission/lifecycle.rs"]
+#[cfg(all(test, target_os = "linux"))]
+mod worker_revalidation_tests;
 
 #[cfg(all(test, target_os = "linux"))]
 #[path = "review_retry_cargo_tests.rs"]

@@ -20,9 +20,12 @@ use std::{
 };
 type TerminalHook = Box<dyn FnOnce(&mut RunRecord, Status) -> Option<RunSpec> + Send>;
 type SurvivorCleanup = Box<dyn FnOnce(&mut RunRecord) + Send>;
+type LaunchCheck =
+    Box<dyn FnOnce(&RunRecord) -> Option<crate::routing_policy::CandidateSkip> + Send>;
 
 pub struct FinishHook {
     terminal: TerminalHook,
+    launch_check: Option<LaunchCheck>,
     survivor_cleanup: Option<SurvivorCleanup>,
     group_cleanup: Option<SurvivorCleanup>,
 }
@@ -34,9 +37,26 @@ impl FinishHook {
     ) -> Self {
         Self {
             terminal: Box::new(terminal),
+            launch_check: None,
             survivor_cleanup: None,
             group_cleanup: None,
         }
+    }
+
+    /// Check the attempt binding after its worker is granted and before recording a launch.
+    pub fn with_launch_check(
+        mut self,
+        check: impl FnOnce(&RunRecord) -> Option<crate::routing_policy::CandidateSkip> + Send + 'static,
+    ) -> Self {
+        self.launch_check = Some(Box::new(check));
+        self
+    }
+
+    pub(super) fn check_launch(
+        &mut self,
+        record: &RunRecord,
+    ) -> Option<crate::routing_policy::CandidateSkip> {
+        self.launch_check.take().and_then(|check| check(record))
     }
 
     /// Run preparation before the terminal hook while preserving its cleanup callbacks.

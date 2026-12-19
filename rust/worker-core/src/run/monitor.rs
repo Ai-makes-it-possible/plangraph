@@ -93,6 +93,13 @@ fn attempt(
         if cancelled() {
             return (1, true, StopOutcome::Empty);
         }
+        let route_skip = spec
+            .finish
+            .as_mut()
+            .and_then(|finish| finish.check_launch(record));
+        if cancelled() {
+            return (1, true, StopOutcome::Empty);
+        }
         spec.env.retain(|(key, _)| {
             !key.to_string_lossy()
                 .eq_ignore_ascii_case(super::record::HELPER_OWNER_ENV)
@@ -110,7 +117,7 @@ fn attempt(
             env: &spec.env,
             stdin_piped: spec.stdin.is_some(),
         };
-        if let Some(skip) = launch.transport_skip() {
+        if let Some(skip) = route_skip.or_else(|| launch.transport_skip()) {
             let _ = record.push_event(
                 json!({"event":"launch_refused", "reason":skip.code, "evidence":skip.evidence}),
             );
