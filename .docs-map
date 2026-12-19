@@ -406,6 +406,8 @@ rust/worker-core/src/pytest_postgres.rs -> docs/TESTING.md
 rust/worker-core/src/host_profile/drive_policy.rs -> docs/host-tools.md
 rust/worker-core/src/disk_growth.rs -> docs/host-tools.md
 rust/worker-core/src/disk_pressure.rs -> docs/operations/worker-disks.md
+rust/worker-core/src/disk_runtime_post_run_tests.rs -> docs/operations/spawner-disk-admission.md
+rust/plangraph-cli/src/host_link_bridge_pressure_tests.rs -> docs/operations/spawner-disk-admission.md
 rust/worker-core/src/bin/pg_disk_hygiene/pressure.rs -> docs/operations/worker-disks.md
 rust/worker-core/tests/disk_pressure.rs -> docs/operations/worker-disks.md
 deploy/systemd/pg-disk-pressure.* -> docs/operations/worker-disks.md

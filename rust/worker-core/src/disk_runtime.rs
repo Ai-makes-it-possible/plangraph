@@ -294,18 +294,13 @@ fn reclaim_admitted_target(
     let _mount = crate::cargo_cache::BuildMount::open(pin)?;
     #[cfg(not(target_os = "linux"))]
     pin.revalidate()?;
-    post_run_cargo_using(checkout, &pin.primary, cap, require_cargo_output, |scope| {
-        #[cfg(target_os = "linux")]
-        {
-            Ok(!crate::cargo_pool_trim::target_has_no_references(scope))
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            process_references().map(|(paths, building)| {
-                building || paths.iter().any(|path| path.starts_with(scope))
-            })
-        }
-    })
+    post_run_cargo_using(
+        checkout,
+        &pin.primary,
+        cap,
+        require_cargo_output,
+        host_cache_busy(process_references),
+    )
 }
 
 /// Bring the admitted target below the push cap in the host namespace before invoking Git.
@@ -392,8 +387,18 @@ pub fn shared_cache_capped(
         path, guards, building, cap, pressure, apply, report, processes,
     )
 }
+/// Preserve the host-wide build guard and references inside the target for synchronous trimming.
+fn host_cache_busy(
+    mut process_reader: impl FnMut() -> io::Result<(Vec<std::path::PathBuf>, bool)>,
+) -> impl FnMut(&Path) -> io::Result<bool> {
+    move |scope| {
+        let (paths, building) = process_reader()?;
+        Ok(building || paths.iter().any(|path| path.starts_with(scope)))
+    }
+}
+
+/// Trim the shared cache with the host-wide build and process-reference checks.
 #[allow(clippy::too_many_arguments)]
-/// Keep the legacy caller's host-wide build flag when it supplies only cwd evidence.
 fn shared_cache_using(
     path: &Path,
     guards: &Guards,
@@ -402,7 +407,7 @@ fn shared_cache_using(
     pressure: bool,
     apply: bool,
     report: &mut Report,
-    mut process_reader: impl FnMut() -> io::Result<(Vec<std::path::PathBuf>, bool)>,
+    process_reader: impl FnMut() -> io::Result<(Vec<std::path::PathBuf>, bool)>,
 ) -> io::Result<()> {
     shared_cache_levels(
         path,
@@ -413,10 +418,7 @@ fn shared_cache_using(
         pressure,
         apply,
         report,
-        |scope| {
-            let (paths, building) = process_reader()?;
-            Ok(building || paths.iter().any(|path| path.starts_with(scope)))
-        },
+        host_cache_busy(process_reader),
     )
 }
 

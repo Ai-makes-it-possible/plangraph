@@ -2,6 +2,10 @@
 use super::hygiene::{read_hygiene_processes, scan_hygiene_processes};
 use super::*;
 
+#[cfg(target_os = "linux")]
+#[path = "disk_runtime_post_run_tests.rs"]
+mod post_run_tests;
+
 /// A cap refusal distinguishes a held lease from other reasons to preserve the target.
 #[test]
 #[cfg(target_os = "linux")]
@@ -548,7 +552,7 @@ fn post_run_caps_identified_debug_only_when_idle() {
     assert!(sibling.join("data").exists());
 }
 
-/// Host post-run trimming uses references to this target even while another build is active.
+/// The cap pass honors the target predicate it receives, keeping the referenced target only.
 #[cfg(target_os = "linux")]
 #[test]
 fn post_run_trim_keeps_the_referenced_target_and_trims_an_idle_one() {

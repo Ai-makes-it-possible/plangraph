@@ -24,6 +24,13 @@ Invocations that allow legacy placement use `PLANGRAPH_CARGO_TARGET_DIR` or
 `~/.cache/plangraph/cargo-target` when the list is empty. Worktree placement
 is independent.
 
+The local pressure hold applies before native admission, profile placement and
+preview. It also applies when a child revalidates an inherited pin. A held
+filesystem returns `disk_low` before drive selection or pin validation. See the
+[native admission check](../../rust/worker-core/src/cargo_build_profile.rs#L32-L43),
+[profile resolver](../../rust/worker-core/src/cargo_build_profile.rs#L194-L202),
+and [inherited pin check](../../rust/worker-core/src/cargo_build_target.rs#L96-L105).
+
 Each run keeps its admitted primary at `<mount>/plangraph/cargo-target`. Ordinary
 and review slots use the sibling `cargo-target-pool`. A later run may choose a
 different disk and use the idle or empty cache already there. Disk hygiene
@@ -215,8 +222,13 @@ Under pressure the timer can reclaim Cargo-marked private targets in approved
 cache and scratch locations and ignored, untracked `rust/target` directories
 in registered worktrees after 30 minutes without writes. Pins, live run records,
 process references, foreign ownership, leases and mount boundaries protect
-individual candidates. Admission and post-run trimming retain their existing
-host-wide build checks.
+individual candidates. The synchronous push cap and post-run trim defer shared
+cache eviction while a build is running anywhere on the host or a process has a
+reference inside the target. The process probe reads working directories,
+executables, roots and open file paths. The `CARGO_TARGET_DIR` setting inherited
+by preflight's cleanup command does not by itself count as a reference. See the
+[process probe](../../rust/worker-core/src/disk_runtime.rs#L145-L172) and
+[shared-cache busy check](../../rust/worker-core/src/disk_runtime.rs#L390-L398).
 
 Pool trimming can keep a shared debug profile and evict a stale build unit
 within it. The timer rechecks the newest unit before removal. A slot total
