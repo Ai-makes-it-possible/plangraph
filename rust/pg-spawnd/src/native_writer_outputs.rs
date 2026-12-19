@@ -47,6 +47,56 @@ fn physical(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
+/// Resolve aliases of the admitted roots, then create the rest without following links.
+fn create_under_roots(roots: &[&Path], path: &Path) -> io::Result<bool> {
+    let canonical = roots
+        .iter()
+        .map(|root| root.canonicalize().ok())
+        .collect::<Vec<_>>();
+    let outer = roots
+        .iter()
+        .zip(&canonical)
+        .filter_map(|(root, resolved)| {
+            let resolved = resolved.as_deref()?;
+            // A root inside another writable root must be opened from that outer root.
+            // An independent alias for the inner root would skip those components.
+            let nested = root.ancestors().skip(1).any(|ancestor| {
+                roots.contains(&ancestor)
+                    || ancestor.canonicalize().is_ok_and(|path| {
+                        canonical
+                            .iter()
+                            .flatten()
+                            .any(|root| path.starts_with(root))
+                    })
+            });
+            (!nested).then_some(resolved)
+        })
+        .collect::<Vec<_>>();
+
+    for prefix in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
+        let Ok(resolved) = prefix.canonicalize() else {
+            continue;
+        };
+        let Some(root) = outer
+            .iter()
+            .filter(|root| resolved.starts_with(root))
+            .min_by_key(|root| root.components().count())
+        else {
+            continue;
+        };
+        if resolved != *root {
+            return Err(io::Error::other("expected an alias of the writable root"));
+        }
+        let suffix = path.strip_prefix(prefix).map_err(io::Error::other)?;
+        crate::native_writer_sandbox::create_directory(root, &root.join(suffix))?;
+        return Ok(true);
+    }
+    if roots.iter().any(|root| path.starts_with(root)) {
+        return Err(io::Error::other("writable root is unavailable"));
+    }
+    Ok(false)
+}
+
 impl Host {
     /// Prepare the review directory under its enclosing run or checkout when applicable.
     pub(super) fn prepare_reviews_directory(&self) -> Result<(), String> {
@@ -55,22 +105,15 @@ impl Host {
             let reviews = std::path::absolute(&self.reviews)?;
             let cwd = std::path::absolute(&self.cwd)?;
             let run = std::path::absolute(run)?;
-            let root = [cwd.as_path(), run.as_path()]
-                .into_iter()
-                .filter(|root| reviews.starts_with(root))
-                .min_by_key(|root| root.components().count());
-            let root = match root {
-                Some(root) => root,
-                None => {
-                    // Only the review directory itself is granted in this supervisor-owned parent.
-                    let parent = reviews
-                        .parent()
-                        .ok_or_else(|| io::Error::other("review directory parent missing"))?;
-                    fs::create_dir_all(parent)?;
-                    parent
-                }
-            };
-            crate::native_writer_sandbox::create_directory(root, &reviews)
+            if create_under_roots(&[&cwd, &run], &reviews)? {
+                return Ok(());
+            }
+            // Only the review directory itself is granted in this supervisor-owned parent.
+            let parent = reviews
+                .parent()
+                .ok_or_else(|| io::Error::other("review directory parent missing"))?;
+            fs::create_dir_all(parent)?;
+            crate::native_writer_sandbox::create_directory(parent, &reviews)
         };
         prepare().map_err(|error| format!("review directory: {error}"))
     }
@@ -98,6 +141,15 @@ impl Host {
         declarations(&self.brief)
             .find_map(|(key, path)| (key == "OUTPUT_DIR").then(|| self.cwd.join(path)))
             .unwrap_or_else(|| self.record_path.with_file_name("output"))
+    }
+
+    /// Create an output beneath one of the run's writable roots.
+    pub(super) fn prepare_output_directory(&self, run: &Path, output: &Path) -> Result<(), String> {
+        match create_under_roots(&[&self.cwd, run, &self.reviews], output) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("output_outside_run: OUTPUT_DIR".into()),
+            Err(error) => Err(format!("output_directory: {error}")),
+        }
     }
 }
 

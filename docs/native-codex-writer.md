@@ -58,8 +58,10 @@ linked-worktree metadata, Cargo target and managed uv paths under the same
 workspace-write roots as the resumed turn. If a write fails, the host reports
 the affected scope as `preflight_write` before starting the turn.
 
-The supervisor revalidates declared outputs at each turn. Directory creation
-checks each component below the writable root, including between resumes.
+The supervisor revalidates declared outputs at each turn. `OUTPUT_DIR` can use
+the canonical path or an alias of the enclosing writable root. Directory
+creation checks each component below that root without following links,
+including between resumes.
 
 When one-minute load exceeds the CPU count, each reservation adds 45 seconds
 up to a 90-second delay. The next launch discards an invalid or out-of-range

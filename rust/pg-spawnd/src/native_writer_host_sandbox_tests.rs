@@ -60,6 +60,51 @@ pub(super) fn fixture_host(dir: &tempfile::TempDir) -> (Host, PathBuf, PathBuf) 
     (host, repo, worktree)
 }
 
+#[cfg(unix)]
+#[test]
+fn writer_creates_output_using_the_canonical_worktree_spelling() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut host, _, worktree) = fixture_host(&dir);
+    let run = host.record_path.parent().unwrap();
+    let alias = dir.path().join("worktree-alias");
+    std::os::unix::fs::symlink(&worktree, &alias).unwrap();
+    host.cwd = alias;
+    host.reviews = host.cwd.join("reviews");
+    let canonical = worktree.canonicalize().unwrap();
+    let alternate = dir.path().join("alternate-spelling");
+    std::os::unix::fs::symlink(&worktree, &alternate).unwrap();
+    for (root, name) in [(&canonical, "canonical"), (&alternate, "alternate")] {
+        let output = root.join("reports").join(name);
+        host.brief = format!("OUTPUT_DIR: {}", output.display());
+        host.validate_outputs(&json!({})).unwrap();
+        let command = host
+            .writer_command("codex", Some("fixture-session"), run)
+            .unwrap();
+        assert!(canonical.join("reports").join(name).is_dir());
+        assert!(
+            command
+                .get_envs()
+                .any(|(key, value)| key == "PLANGRAPH_OUTPUT_DIR"
+                    && value == Some(output.as_os_str()))
+        );
+    }
+    assert!(canonical.join("reviews").is_dir());
+
+    let reports = canonical.join("reports");
+    let linked = canonical.join("linked-reports");
+    std::os::unix::fs::symlink(&reports, &linked).unwrap();
+    host.brief = format!("OUTPUT_DIR: {}", linked.join("child").display());
+    host.validate_outputs(&json!({})).unwrap();
+    let refused = host.writer_command("codex", Some("fixture-session"), run);
+    assert!(matches!(refused, Err(error) if error.starts_with("output_directory:")));
+    assert!(!reports.join("child").exists());
+
+    host.cwd = dir.path().join("missing-worktree");
+    host.reviews = host.cwd.join("reviews");
+    assert!(host.prepare_reviews_directory().is_err());
+    assert!(!host.cwd.exists());
+}
+
 #[test]
 fn writer_and_fast_checks_use_admitted_build_target() {
     use pg_worker_core::cargo_build_target::{Placement, BUILD_MOUNTS, PIN_ENV};

@@ -374,13 +374,7 @@ impl Host {
             crate::native_writer_sandbox::windows_uv(&mut command, directory, &temporary)?;
         }
         let output_directory = self.output_directory();
-        let output_root = [self.cwd.as_path(), directory, self.reviews.as_path()]
-            .into_iter()
-            .filter(|root| output_directory.starts_with(root))
-            .min_by_key(|root| root.components().count())
-            .ok_or("output_outside_run: OUTPUT_DIR")?;
-        create_directory(output_root, &output_directory)
-            .map_err(|error| format!("output_directory: {error}"))?;
+        self.prepare_output_directory(directory, &output_directory)?;
         command.env("PLANGRAPH_OUTPUT_DIR", output_directory);
         command.env(
             "PG_WRITER_PLAN_ITEMS",
