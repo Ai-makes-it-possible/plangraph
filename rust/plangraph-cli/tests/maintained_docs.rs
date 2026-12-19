@@ -1,4 +1,4 @@
-use std::{fs, path::Path};
+use std::{collections::BTreeSet, fs, path::Path};
 
 fn read(path: &str) -> String {
     fs::read_to_string(
@@ -33,6 +33,25 @@ fn docs_map_has_one_inbox_watermark_destination() {
         })
         .collect();
     assert_eq!(destinations, [&["docs/projector.md"]]);
+}
+
+/// Each source pattern lists its alternative documents in a single rule.
+#[test]
+fn docs_map_has_one_rule_per_source_pattern() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let rules = pg_worker_core::writer_docs_map::checkout_rules(&root).unwrap();
+    assert!(!rules.is_empty(), "expected docs-map rules");
+    let mut sources = BTreeSet::new();
+    let mut duplicates = BTreeSet::new();
+    for (source, _) in &rules {
+        if !sources.insert(source) {
+            duplicates.insert(source);
+        }
+    }
+    assert!(
+        duplicates.is_empty(),
+        "duplicate docs-map rules: {duplicates:?}"
+    );
 }
 
 #[test]
