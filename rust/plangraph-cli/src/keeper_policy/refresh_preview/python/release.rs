@@ -1,14 +1,19 @@
 //! Bind the native release gate at the policy's existing read and evidence call sites.
 use super::{
     batch::{invoke, method},
-    Object, Python, Raw, Result,
+    MethodCall, MethodDef, Object, Python, Raw, Result,
 };
 use serde_json::Value;
 use std::ptr;
 
-static GATE: super::MethodDef = method(c"native_release_gate", gate);
-static RECORD: super::MethodDef = method(c"native_release_record", record);
-static SNAPSHOT: super::MethodDef = method(c"native_release_snapshot", snapshot);
+static GATE: MethodDef = method(c"native_release_gate", gate);
+static RECORD: MethodDef = MethodDef {
+    name: c"native_release_record".as_ptr(),
+    call: MethodCall { keywords: record },
+    flags: 0x0001 | 0x0002, // METH_VARARGS | METH_KEYWORDS
+    doc: ptr::null(),
+};
+static SNAPSHOT: MethodDef = method(c"native_release_snapshot", snapshot);
 
 impl Python {
     /// Collect fleet receipts through the native builder for both scheduled entry points.
@@ -45,8 +50,9 @@ unsafe extern "C" fn snapshot(refresh: Raw, args: Raw) -> Raw {
 }
 
 impl<'py> Object<'py> {
-    fn forward(&self, args: &Self) -> Result<Option<Self>> {
-        let result = unsafe { (self.python.0.call)(self.value, args.value, ptr::null_mut()) };
+    /// Forward the caller's arguments and leave Python exceptions intact.
+    fn forward(&self, args: &Self, kwargs: Raw) -> Result<Option<Self>> {
+        let result = unsafe { (self.python.0.call)(self.value, args.value, kwargs) };
         if result.is_null() {
             return Ok(None);
         }
@@ -59,14 +65,13 @@ impl<'py> Object<'py> {
 /// Give frozen automatic closes the reason for a missing required receipt.
 unsafe extern "C" fn gate(payload: Raw, args: Raw) -> Raw {
     invoke(payload, args, |py, payload, args| {
-        let Some(original) = payload.tuple_at(1)?.forward(&args)? else {
+        let Some(original) = payload.tuple_at(1)?.forward(&args, ptr::null_mut())? else {
             return Ok(None);
         };
         let store = payload.tuple_at(0)?;
         let builtins = py.module("builtins")?;
         let none = builtins.attr("None")?;
-        let frozen = builtins.method("getattr", &[&store, &py.text("_frozen_lanes")?, &none])?;
-        if !frozen.truth()? {
+        if !frozen(py, &store)? {
             return Ok(Some(original));
         }
         let item = args.tuple_at(0)?;
@@ -106,17 +111,21 @@ unsafe extern "C" fn gate(payload: Raw, args: Raw) -> Raw {
     })
 }
 
-unsafe extern "C" fn record(payload: Raw, args: Raw) -> Raw {
+/// Deduplicate automatic receipt writes while preserving the manual evidence API.
+unsafe extern "C" fn record(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(payload, args, |py, payload, args| {
-        if py.decode(&args.tuple_at(2)?)? == "deploy" {
+        let store = payload.tuple_at(0)?;
+        // Automatic close writes six positional arguments. Manual evidence may supply merged_open.
+        if kwargs.is_null()
+            && unsafe { (py.0.tuple_size)(args.value) } == 6
+            && frozen(py, &store)?
+            && py.decode(&args.tuple_at(2)?)? == "deploy"
+        {
             let reference: Value = args.tuple_at(3)?.decode_json()?;
             if reference["source"] == "host-sync" {
                 let item = args.tuple_at(1)?;
                 let key = item.method("__getitem__", &[&py.text("key")?])?;
-                let evidence: Vec<Value> = payload
-                    .tuple_at(0)?
-                    .method("_evidence", &[&key])?
-                    .decode_json()?;
+                let evidence: Vec<Value> = store.method("_evidence", &[&key])?.decode_json()?;
                 let epoch: Value = item
                     .method("__getitem__", &[&py.text("epoch")?])?
                     .decode_json()?;
@@ -129,6 +138,14 @@ unsafe extern "C" fn record(payload: Raw, args: Raw) -> Raw {
                 }
             }
         }
-        payload.tuple_at(1)?.forward(&args)
+        payload.tuple_at(1)?.forward(&args, kwargs)
     })
+}
+
+/// Match both legacy and native automatic closes while the store uses a published index.
+fn frozen(py: &Python, store: &Object<'_>) -> Result<bool> {
+    store
+        .attr("__dict__")?
+        .method("get", &[&py.text("_frozen_lanes")?])?
+        .truth()
 }

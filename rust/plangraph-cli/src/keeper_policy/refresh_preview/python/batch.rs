@@ -1,5 +1,5 @@
 //! Attach native observation preparation to a private Keeper scan.
-use super::{cstr, MethodDef, Object, Python, Raw, Result, CALLBACK_API};
+use super::{cstr, MethodCall, MethodDef, Object, Python, Raw, Result, CALLBACK_API};
 use std::{marker::PhantomData, ptr};
 
 static SNAPSHOT: MethodDef = method(c"native_refresh_snapshot", snapshot);
@@ -10,7 +10,7 @@ static LOOKUP: MethodDef = method(c"native_refresh_lookup", lookup);
 pub(super) const fn method(name: &'static std::ffi::CStr, call: super::CFunction) -> MethodDef {
     MethodDef {
         name: name.as_ptr(),
-        call,
+        call: MethodCall { positional: call },
         flags: 0x0001,
         doc: ptr::null(),
     }

@@ -135,34 +135,26 @@ pub(super) fn with_gate<'py, T>(
         return call();
     }
     let result = call();
+    store.delete("_record_evidence")?;
     store.delete("_live_status")?;
     result
 }
 
-/// Use the same release policy for both close commands on the daemon's writer.
+/// Install the release gate with its receipt deduplication on the writer or a preview view.
 pub(super) fn install_gate(py: &Python, store: &Object<'_>) -> Result<bool> {
     if !configured() {
         return Ok(false);
     }
-    let live = store.attr("_live_status")?;
-    store.set("_live_status", &py.release_gate(store, &live)?)?;
+    let class = py.module("builtins")?.method("type", &[store])?;
+    // A committed view is copied from the writer. Bind its methods to the view's own connection.
+    let bind = |name| class.attr(name)?.method("__get__", &[store, &class]);
+    let live = py.release_gate(store, &bind("_live_status")?)?;
+    let record = py.release_record(store, &bind("_record_evidence")?)?;
+    let hooks = py.dict()?;
+    hooks.method("__setitem__", &[&py.text("_live_status")?, &live])?;
+    hooks.method("__setitem__", &[&py.text("_record_evidence")?, &record])?;
+    store.attr("__dict__")?.method("update", &[&hooks])?;
     Ok(true)
-}
-
-/// Reuse an existing verified release row during the native close transaction.
-pub(super) fn with_record<T>(
-    py: &Python,
-    store: &Object<'_>,
-    call: impl FnOnce() -> Result<T>,
-) -> Result<T> {
-    if !configured() {
-        return call();
-    }
-    let record = store.attr("_record_evidence")?;
-    store.set("_record_evidence", &py.release_record(store, &record)?)?;
-    let result = call();
-    store.delete("_record_evidence")?;
-    result
 }
 
 /// Enable release gating when Keeper has a landing host roster.

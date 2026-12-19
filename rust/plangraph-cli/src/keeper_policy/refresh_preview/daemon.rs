@@ -331,18 +331,16 @@ fn apply_page<'py>(
         if let Some(scope) = scope {
             scope.bind_page(session, &store, &session.none, after)?;
         }
-        super::release::with_record(py, &store, || {
-            store.attr("close_merged_auto")?.call(
-                &[principal],
-                &[
-                    ("apply", yes),
-                    ("frozen", yes),
-                    ("limit", &py.int(scope::PAGE_SIZE as _)?),
-                    ("after", after),
-                    ("require_seats", seats),
-                ],
-            )
-        })
+        store.attr("close_merged_auto")?.call(
+            &[principal],
+            &[
+                ("apply", yes),
+                ("frozen", yes),
+                ("limit", &py.int(scope::PAGE_SIZE as _)?),
+                ("after", after),
+                ("require_seats", seats),
+            ],
+        )
     })();
     for name in names
         .iter()

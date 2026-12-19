@@ -194,3 +194,102 @@ pub(super) fn exercise_host_sync_close<'py>(py: &'py Python) {
     assert_eq!(claims(&record), 1);
     waiver.set("host_sync_deploy_ref", &before).unwrap();
 }
+
+/// Drive the legacy HTTP write with a verified receipt already stored in the item's epoch.
+pub(super) fn exercise_legacy_frozen_close(py: &Python) {
+    let namespace = py.dict().unwrap();
+    namespace
+        .method(
+            "__setitem__",
+            &[
+                &py.text("install_native").unwrap(),
+                &py.daemon_ready(&py.dict().unwrap()).unwrap(),
+            ],
+        )
+        .unwrap();
+    py.module("builtins")
+        .unwrap()
+        .method(
+            "exec",
+            &[&py.text(LEGACY_FROZEN_CLOSE).unwrap(), &namespace],
+        )
+        .unwrap();
+}
+
+const LEGACY_FROZEN_CLOSE: &str = r#"
+import os
+import sqlite3
+from contextlib import nullcontext
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+from plangraph.keeper.api import KeeperHandler
+from plangraph.keeper.api_routes import MergeRefresh
+from plangraph.keeper.auth import Principal
+from plangraph.keeper.evidence_types import Result
+from plangraph.keeper.store import Store
+
+with sqlite3.connect(":memory:") as conn:
+    conn.row_factory = sqlite3.Row
+    conn.execute("CREATE TABLE evidence (id INTEGER PRIMARY KEY, key, epoch, kind, ref, verified, detail, at)")
+    store = Store(conn)
+    store._append = Mock()
+    now = 1_800_000_000
+    key, merge, revision = "demo:LIVE", "a" * 40, "b" * 40
+    item = dict(key=key, project="demo", state="open", epoch=1, review_tier="none",
+                done_criteria="Live: verify the running service.", note="live-probe: pending")
+    receipt = {"source": "host-sync", "id": f"host-sync:{revision}", "landings": [merge],
+               "hosts": {"fixture-peer": revision}, "binaries": {}}
+    principal = Principal("system", "system", [], None)
+    proof = Result(True, "verified host-sync release receipts")
+    store._record_evidence(principal, item, "deploy", receipt, now, proof)
+    assert store._live_status(item, now - 1) is None
+    store._run = lambda _principal, _action, _key, call, **_: call(now)
+    store._write = nullcontext
+    store._get_or_refuse = lambda _: dict(item)
+    store._auto_merge_candidates = lambda *_: [dict(item)]
+    store._close_pending_reasons = dict
+    store._assert_unlocked = Mock()
+    store._card_requires_non_anthropic_seats = lambda _: False
+    store._scan_projects = lambda _: ["demo"]
+    store._warm = lambda _: True
+    store._auto_deploy_scan = lambda _: ((merge, (), {}), [])
+    store._deploy_scan_current = lambda *_: True
+    store._landing_floor = lambda *_args, **_kwargs: now - 1
+    store._merged_auto_proofs = lambda _: [{"pr": 1, "merge_sha": merge, "head": merge}]
+    store._landing_evidence = lambda *_: {"flags": {}}
+    store._land_merged = Mock(return_value={"state": "done"})
+
+    server = SimpleNamespace(store=store)
+    refresh = server.merge_refresh = MergeRefresh(server)
+    refresh.state = "ready"
+    refresh.expires_at = float("inf")
+    refresh._bundle = {"_warmed": {"demo": {"commits": {key: [{"sha": merge}]},
+                                           "prs": {}, "branches": []}},
+                       "_release_project": "demo", "_release_coverage": {
+                           "fixture-peer": (revision, {merge}, set())}}
+    handler = object.__new__(KeeperHandler)
+    handler.server = server
+    configured_registry = os.environ.get("PG_LANDING_HOSTS")
+    os.environ["PG_LANDING_HOSTS"] = "fixture-registry"
+    try:
+        install_native(server)
+    finally:
+        if configured_registry is None:
+            del os.environ["PG_LANDING_HOSTS"]
+        else:
+            os.environ["PG_LANDING_HOSTS"] = configured_registry
+    with patch("plangraph.keeper.store_waiver.host_sync_deploy_ref", return_value=receipt):
+        report = handler._write("close_merged_auto", {"apply": True}, principal)
+        assert [row["key"] for row in report["closed"]] == [key], report
+        rows = store._evidence(key)
+        audits = [call.args for call in store._append.call_args_list if call.args[2] == "evidence_added"]
+        assert (len(rows), len(audits)) == (1, 1), (len(rows), len(audits))
+        assert rows[0]["ref"] == receipt and rows[0]["verified"]
+
+        # The permanent hook shares the writer with the manual keyword-only evidence caller.
+        store._record_evidence(principal, item, "deploy", {"source": "manual"}, now, proof,
+                               merged_open=merge)
+        assert len(store._evidence(key)) == 2
+        assert store._append.call_args.args[3]["merged_open"] == merge
+conn.close()
+"#;
