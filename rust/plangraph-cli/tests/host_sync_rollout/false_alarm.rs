@@ -71,7 +71,7 @@ fn reports_only_units_that_first_fail_after_activation() {
             r#"#!/bin/sh
 set -eu
 [ "$2" = "list-units" ] || exit 0
-if [ "$(cat rust/source)" = "old" ]; then
+if [ ! -x "$HOME/.local/bin/fixture-bin" ]; then
     printf '● already-failed.service loaded failed failed Old failure\n'
 else
     printf 'already-failed.service loaded failed failed Old failure\n'
@@ -113,10 +113,11 @@ fn reports_running_retry_as_new_only_when_last_invocation_did_not_fail() {
             r#"#!/bin/sh
 set -eu
 [ "$2" = "list-units" ] || exit 0
-case "$3:$(cat rust/source)" in
-    --state=activating:old) printf 'retry.service loaded activating start Timer retry\n' ;;
-    --state=failed:new) printf 'retry.service loaded failed failed Timer retry\n' ;;
-esac
+if [ "$3" = "--state=activating" ] && [ ! -x "$HOME/.local/bin/fixture-bin" ]; then
+    printf 'retry.service loaded activating start Timer retry\n'
+elif [ "$3" = "--state=failed" ] && [ -x "$HOME/.local/bin/fixture-bin" ]; then
+    printf 'retry.service loaded failed failed Timer retry\n'
+fi
 "#,
         );
         let history = last_result
@@ -143,6 +144,86 @@ printf '%s\n' '{history}'
     }
 }
 
+/// Model a unit that is running until the candidate binary is installed.
+fn fail_unit_after_publication(fixture: &Fixture) {
+    write_executable(
+        fixture.tools.join("systemctl"),
+        r#"#!/bin/sh
+set -eu
+[ "$2" = "list-units" ] || exit 0
+if [ -x "$HOME/.local/bin/fixture-bin" ]; then
+    printf 'fixture.service loaded failed failed Scheduled retry\n'
+fi
+"#,
+    );
+}
+
+/// A successful user-manager start job supersedes the unit's earlier failure.
+#[test]
+fn review_fix_successful_user_start_job_supersedes_older_failure() {
+    let fixture = first_cycle::known_good_fixture();
+    fixture.checks(Some("success"));
+    fail_unit_after_publication(&fixture);
+    write_executable(
+        fixture.tools.join("journalctl"),
+        r#"#!/bin/sh
+set -eu
+case " $* " in
+    *" MESSAGE_ID=39f53479d3a045ac8e11786248231fbf "*)
+        printf '{"MESSAGE_ID":"39f53479d3a045ac8e11786248231fbf"}\n' ;;
+    *)  printf '{"MESSAGE_ID":"be02cf6855d2428ba40df7e9d022f03d"}\n' ;;
+esac
+"#,
+    );
+    let result = fixture.run();
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("units newly failed: fixture.service"),
+        "{result:?}"
+    );
+    assert!(marker(&fixture, "pending").is_file());
+    assert!(!marker(&fixture, "first.good").exists());
+}
+
+/// A failed invocation during local compilation predates binary publication.
+#[cfg(target_os = "linux")]
+#[test]
+fn review_fix_failure_during_build_predates_publication() {
+    let fixture = first_cycle::known_good_fixture();
+    fixture.checks(Some("success"));
+    fail_unit_after_publication(&fixture);
+    let cargo = fixture.tools.join("cargo");
+    let script = fs::read_to_string(&cargo).unwrap();
+    write_executable(
+        cargo,
+        script.replacen(
+            "else\n",
+            "else\n  /usr/bin/date +%s%6N > \"$HOME/build-failure-at\"\n",
+            1,
+        ),
+    );
+    write_executable(
+        fixture.tools.join("journalctl"),
+        r#"#!/bin/sh
+set -eu
+for arg do
+    case "$arg" in
+        --until=@*)
+            cutoff=${arg#--until=@}
+            cutoff=${cutoff%.*}${cutoff#*.} ;;
+    esac
+done
+if [ "$cutoff" -ge "$(cat "$HOME/build-failure-at")" ]; then
+    printf '{"MESSAGE_ID":"be02cf6855d2428ba40df7e9d022f03d"}\n'
+fi
+"#,
+    );
+    let result = fixture.run();
+    assert!(result.status.success(), "{result:?}");
+    assert!(marker(&fixture, "first.good").is_file());
+    assert!(!marker(&fixture, "pending").exists());
+}
+
 /// The shipped policy leaves reviewer outages to the probe and its service monitor.
 #[test]
 fn review_probe_is_excluded_from_release_health_by_default() {
@@ -160,7 +241,7 @@ fn review_probe_is_excluded_from_release_health_by_default() {
             r#"#!/bin/sh
 set -eu
 [ "$2" = "list-units" ] || exit 0
-if [ "$(cat rust/source)" = "new" ]; then
+if [ -x "$HOME/.local/bin/fixture-bin" ]; then
     printf 'plangraph-review-probe.service loaded failed failed Scheduled review probe\n'
 fi
 "#,

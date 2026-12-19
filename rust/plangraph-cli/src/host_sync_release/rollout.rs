@@ -143,7 +143,6 @@ impl Cycle<'_> {
     fn activate(
         &mut self,
         snapshot: &mut restore::Snapshot,
-        failed_before: &UnitBaseline,
         bin: &Path,
         source: Option<BuildRelease<'_>>,
     ) -> Result<serde_json::Value, String> {
@@ -155,8 +154,7 @@ impl Cycle<'_> {
             return Err("checkout HEAD differs from the release".into());
         }
         self.step = "install";
-        let mut names = Vec::new();
-        install_with(
+        let (names, failed_before) = install_with(
             repo,
             &InstallHost::local(self.home, &config.host),
             config.with_keeper_backup,
@@ -164,10 +162,9 @@ impl Cycle<'_> {
             source.as_ref(),
             |binaries| {
                 snapshot
-                    .capture_binaries(bin, &binaries)
+                    .capture_binaries(bin, binaries)
                     .map_err(io::Error::other)?;
-                names = binaries;
-                Ok(())
+                UnitBaseline::capture(repo).map_err(io::Error::other)
             },
         )
         .map_err(|e| e.to_string())?;

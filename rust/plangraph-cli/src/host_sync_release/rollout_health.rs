@@ -136,12 +136,12 @@ pub(super) fn spawn_health(repo: &Path, argv: &[String]) -> Result<(), String> {
 }
 
 pub(super) struct UnitBaseline {
-    pub(super) failed: BTreeSet<String>,
+    failed: BTreeSet<String>,
     cutoff: String,
 }
 
 impl UnitBaseline {
-    /// Capture failed units and the journal cutoff before the release changes anything.
+    /// Capture failed units and the journal cutoff just before publication.
     pub(super) fn capture(repo: &Path) -> Result<Self, String> {
         let failed = failed_units(repo)?;
         let time = SystemTime::now()
@@ -172,6 +172,7 @@ impl UnitBaseline {
 fn last_result_failed(repo: &Path, unit: &str, cutoff: &str) -> Result<bool, String> {
     const UNIT_FAILED: &str = "be02cf6855d2428ba40df7e9d022f03d";
     const UNIT_SUCCEEDED: &str = "7ad2d189f7e94e70a38c781354912448";
+    const UNIT_STARTED: &str = "39f53479d3a045ac8e11786248231fbf";
     let result = command(
         repo,
         OsStr::new("journalctl"),
@@ -187,6 +188,7 @@ fn last_result_failed(repo: &Path, unit: &str, cutoff: &str) -> Result<bool, Str
             &format!("USER_UNIT={unit}"),
             &format!("MESSAGE_ID={UNIT_FAILED}"),
             &format!("MESSAGE_ID={UNIT_SUCCEEDED}"),
+            &format!("MESSAGE_ID={UNIT_STARTED}"),
         ],
     )?;
     if result.trim().is_empty() {
@@ -198,7 +200,7 @@ fn last_result_failed(repo: &Path, unit: &str, cutoff: &str) -> Result<bool, Str
 }
 
 /// Capture failed unit names without systemd's optional status glyph.
-fn failed_units(repo: &Path) -> Result<BTreeSet<String>, String> {
+pub(super) fn failed_units(repo: &Path) -> Result<BTreeSet<String>, String> {
     let result = command(
         repo,
         OsStr::new("systemctl"),
