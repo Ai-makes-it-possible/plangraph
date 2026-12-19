@@ -220,9 +220,10 @@ For an instantiated service with a companion timer template, the rollout install
 and enables the timer for the same instance. Configure units that need additional
 installer substitutions, such as the context watchdog, through their installers.
 When a previous Linux supervisor sends an activation request for its first
-upgrade, the candidate checks the calling executable against the rollback copy.
-That cycle can update the configured units. Companion timers require a cycle
-supervised by the upgraded CLI, which can restore their previous schedules.
+upgrade, the candidate checks the calling executable against the rollback copy
+and records that it consumed the request. The previous supervisor's journal
+still controls rollback of the configured units. Companion timers require a
+cycle supervised by the upgraded CLI, which can restore their previous schedules.
 For a rollout-managed render service, the trusted exporter uses the rollout's
 verified SHA and checkout. The rollout restores that pin with the unit on rollback.
 Fleet receipt output uses the registry id. An enrolled host can use a declared

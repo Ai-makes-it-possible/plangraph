@@ -30,6 +30,8 @@ pub(super) struct Snapshot {
     )]
     legacy_units_changed: Option<bool>,
     #[serde(default)]
+    legacy_request_consumed: bool,
+    #[serde(default)]
     restarted: Vec<String>,
     #[serde(default)]
     authorized_request: Option<String>,
@@ -73,6 +75,7 @@ impl Snapshot {
             files: Vec::new(),
             reload: !config.units.is_empty(),
             legacy_units_changed: None,
+            legacy_request_consumed: false,
             restarted: Vec::new(),
             authorized_request: None,
             scheduled: Vec::new(),
@@ -163,7 +166,8 @@ impl Snapshot {
     pub(super) fn consume_legacy(&mut self, cli: &Path) -> Result<(), String> {
         use crate::deploy_manifest::stamp::sha256_file;
         let refused = "legacy candidate activation request is not authorized by the supervisor";
-        if self.legacy_units_changed != Some(false) || self.authorized_request.is_some() {
+        // Nonce-less supervisors always journaled units_changed, with either rollback intent.
+        if !self.legacy() || self.legacy_request_consumed || self.authorized_request.is_some() {
             return Err(refused.into());
         }
         let previous = self
@@ -179,8 +183,8 @@ impl Snapshot {
         if sha256_file(&running).as_deref() != Ok(previous.as_str()) {
             return Err(refused.into());
         }
-        // The previous supervisor uses this field to restore and restart its original units.
-        self.legacy_units_changed = Some(true);
+        // Preserve the previous supervisor's rollback intent when recording consumption.
+        self.legacy_request_consumed = true;
         self.save()
     }
 

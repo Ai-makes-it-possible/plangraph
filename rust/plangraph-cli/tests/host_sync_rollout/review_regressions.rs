@@ -184,44 +184,42 @@ fn receipt_validation_uses_each_host_role_file() {
     }
 }
 
-/// The previous supervisor can activate its first upgraded candidate with its legacy request.
+/// Legacy activation requires a legacy journal and the exact backed-up supervisor.
 #[cfg(target_os = "linux")]
 #[test]
-fn candidate_accepts_the_previous_supervisors_request_once() {
+fn candidate_binds_legacy_journals_to_the_previous_supervisor_once() {
+    use pg_worker_core::executable_test_support::write_private_executable;
     use std::io::Seek;
 
-    let fixture = Fixture::new();
-    fixture.checks(Some("success"));
+    let mut fixture = Fixture::new();
+    amend(&mut fixture, |repo| {
+        let deploy = repo.join("deploy");
+        fs::write(deploy.join("manifest.toml"), "[[unit]]\nname='fixture'\nfiles=['fixture.service', 'fixture.timer']\nhosts=['all']\nfirst_run='check'\n").unwrap();
+        fs::write(
+            deploy.join("systemd/fixture.timer"),
+            "[Timer]\nOnBootSec=1min\n",
+        )
+        .unwrap();
+    });
     assert!(fixture.run().status.success());
+    let units = fixture.home.join(".config/systemd/user");
+    let timer = units.join("fixture.timer");
+    if timer.exists() {
+        fs::remove_file(&timer).unwrap();
+    }
+    write_executable(
+        fixture.tools.join("systemctl"),
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$HOME/systemctl.log\"\n",
+    );
     let state = fixture.home.join(".local/state/plangraph");
     let journal = state.join("rollout-restore.json");
     let lock = fs::File::open(state.join("host-rollout.plangraph-lock")).unwrap();
     lock.lock().unwrap();
     let backup = state.join("previous-cli");
-    let supervisor = std::env::current_exe().unwrap();
-    pg_worker_core::executable_test_support::write_private_executable(
-        &backup,
-        fs::read(&supervisor).unwrap(),
-    );
-    let unit = fixture.home.join(".config/systemd/user/fixture.service");
-    fs::write(
-        &journal,
-        json!({
-            "path": journal, "repo": fixture.repo.canonicalize().unwrap(),
-            "base": fixture.base, "sha": fixture.tip, "reload": true, "units_changed": false,
-            "files": [
-                {"target": fixture.home.join(".local/bin/plangraph"), "copy": backup},
-                {"target": unit, "copy": null}
-            ]
-        })
-        .to_string(),
-    )
-    .unwrap();
     let config: Value = serde_json::from_slice(&fs::read(&fixture.config).unwrap()).unwrap();
-    let request = json!({"sha": fixture.tip, "config": config});
-    let activate = || {
+    let activate = |config: &Value| {
         let mut stdin = tempfile::tempfile().unwrap();
-        write!(stdin, "{request}").unwrap();
+        write!(stdin, "{}", json!({"sha": fixture.tip, "config": config})).unwrap();
         stdin.rewind().unwrap();
         let result = Command::new(env!("CARGO_BIN_EXE_plangraph"))
             .args(["host-sync", "--activate-candidate"])
@@ -234,15 +232,62 @@ fn candidate_accepts_the_previous_supervisors_request_once() {
             .unwrap();
         serde_json::from_slice::<Value>(&result.stdout).unwrap()
     };
-    let reply = activate();
-    assert_eq!(reply["Ok"]["head"], fixture.tip, "{reply}");
-    let saved: Value = serde_json::from_slice(&fs::read(journal).unwrap()).unwrap();
-    assert_eq!(
-        saved["units_changed"], true,
-        "legacy supervisor needs restart intent"
-    );
-    let replay = activate();
-    assert_eq!(replay["Err"]["step"], "candidate-activation", "{replay}");
+    for (parent, matches) in [
+        (fixture.tools.join("git"), false),
+        (std::env::current_exe().unwrap(), true),
+    ] {
+        write_private_executable(&backup, fs::read(parent).unwrap());
+        for (units_changed, admit) in [(Some(true), matches), (Some(false), matches), (None, false)]
+        {
+            let reload = units_changed.unwrap_or(true);
+            let mut config = config.clone();
+            let mut files =
+                vec![json!({"target": fixture.home.join(".local/bin/plangraph"), "copy": backup})];
+            if reload {
+                files.push(json!({"target": units.join("fixture.service"), "copy": null}));
+            } else {
+                config["units"] = json!([]);
+            }
+            let mut before = json!({
+                "path": journal, "repo": fixture.repo.canonicalize().unwrap(),
+                "base": fixture.base, "sha": fixture.tip, "reload": reload, "files": files
+            });
+            if let Some(changed) = units_changed {
+                before["units_changed"] = json!(changed);
+            }
+            fs::write(&journal, before.to_string()).unwrap();
+            let reply = activate(&config);
+            let saved: Value = serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
+            if admit {
+                assert_eq!(
+                    reply["Ok"]["head"], fixture.tip,
+                    "{units_changed:?}: {reply}"
+                );
+                assert_eq!(saved["units_changed"], before["units_changed"]);
+                assert!(
+                    !timer.exists(),
+                    "only the upgraded supervisor can roll back a timer"
+                );
+            } else {
+                assert_eq!(
+                    saved, before,
+                    "{units_changed:?}, matching parent {matches}"
+                );
+            }
+            let denied = if admit { activate(&config) } else { reply };
+            assert_eq!(denied["Err"]["step"], "candidate-activation", "{denied}");
+            assert!(
+                denied["Err"]["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("not authorized"),
+                "{denied}"
+            );
+        }
+    }
+    assert!(!fs::read_to_string(fixture.home.join("systemctl.log"))
+        .unwrap()
+        .contains("--user enable"));
 }
 
 /// A public stdin invocation alone cannot authorize another unit activation.
