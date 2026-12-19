@@ -436,7 +436,6 @@ rust/plangraph-cli/src/ci_watch/keeper/definition_preview.rs -> docs/KEEPER.md
 rust/plangraph-cli/tests/ci_early_policy.rs -> docs/ci-gate.md
 rust/plangraph-cli/src/fast_check_nextest*.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/fast_checks/nextest.rs -> docs/TESTING.md
-rust/plangraph-cli/tests/ci_workflow_rules/tree_reuse.rs -> docs/ci-gate.md
 rust/plangraph-cli/src/port_commands.rs -> docs/ci-gate.md, docs/stall-watchdog.md
 rust/plangraph-cli/tests/port_commands.rs -> docs/spawner-sessions.md
 rust/plangraph-cli/src/affected_test_run.rs -> docs/TESTING.md
