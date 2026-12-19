@@ -375,7 +375,7 @@ impl Host {
                 roots.push(path);
             }
         }
-        session::language_env(&mut command, directory, &self.base_pin());
+        session::language_env(self, &mut command, directory);
         if let Some(words) = review::scrub_words() {
             command.env("PLANGRAPH_SCRUB_WORDS", words);
         }

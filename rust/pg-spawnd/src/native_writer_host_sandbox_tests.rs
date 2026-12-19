@@ -72,6 +72,16 @@ fn writer_and_fast_checks_use_admitted_build_target() {
     for session in [None, Some("session-1")] {
         let command = host.writer_command("codex", session, run).unwrap();
         let vars: std::collections::HashMap<_, _> = command.get_envs().collect();
+        let base = host.base_pin();
+        let refusal = run.join("language-refusal.json");
+        assert_eq!(
+            vars.get(std::ffi::OsStr::new("PG_WRITER_LANGUAGE_BASE")),
+            Some(&Some(std::ffi::OsStr::new(&base)))
+        );
+        assert_eq!(
+            vars.get(std::ffi::OsStr::new("PG_WRITER_LANGUAGE_REFUSAL")),
+            Some(&Some(refusal.as_os_str()))
+        );
         let own =
             pg_worker_core::cargo_run_target::run_target_path(&pin.primary, "run-sandbox").unwrap();
         assert_eq!(
@@ -429,6 +439,19 @@ fn lab_writer_wraps_the_native_command_in_the_worker_jail() {
                 args.iter()
                     .any(|arg| arg.to_string_lossy().starts_with(&format!("{key}="))),
                 "{key}"
+            );
+        }
+        for setting in [
+            format!("PG_WRITER_LANGUAGE_BASE={}", host.base_pin()),
+            format!(
+                "PG_WRITER_LANGUAGE_REFUSAL={}",
+                run.join("lab-tmp/language-refusal.json").display()
+            ),
+        ] {
+            assert!(
+                args.iter()
+                    .any(|arg| **arg == *std::ffi::OsStr::new(&setting)),
+                "{setting}"
             );
         }
     }

@@ -125,6 +125,8 @@ impl Host {
                     Some(
                         "PG_WRITER_PLAN_ITEMS"
                             | "PLANGRAPH_SCRUB_WORDS"
+                            | super::session::LANGUAGE_BASE_ENV
+                            | super::session::LANGUAGE_REFUSAL_ENV
                             | "CARGO_INCREMENTAL"
                             | "CARGO_BUILD_JOBS"
                             | "RUST_TEST_THREADS"

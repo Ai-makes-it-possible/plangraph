@@ -57,6 +57,7 @@ struct Fake {
     head_script: Vec<&'static str>,
     /// Turns after which HEAD is still the base (no commit yet).
     uncommitted_turns: usize,
+    /// Number of turns whose commit hook refuses a Python addition.
     python_refusals: usize,
     language_refusal_error: Option<&'static str>,
     /// When false, green fast checks leave no stamp.

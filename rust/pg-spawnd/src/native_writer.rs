@@ -77,7 +77,7 @@ pub(crate) trait Driver {
     fn submit_memory(&self) -> Option<Value> {
         None
     }
-    /// Read the latest unresolved commit-time Python refusal from this turn.
+    /// Read the commit hook's Python policy refusal for the turn just completed.
     fn language_refusal(&self) -> Result<Option<String>, String> {
         Ok(None)
     }

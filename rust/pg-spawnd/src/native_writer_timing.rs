@@ -21,7 +21,7 @@ fn registered_keys(report: &Value) -> impl Iterator<Item = &Value> {
         .flat_map(move |field| report[field].as_array().into_iter().flatten())
 }
 
-/// Continue a writer in the same session when its commit hook asks for a Rust port.
+/// Resume the same writer when the commit hook refused a Python addition.
 pub(crate) fn execute_turn(
     driver: &mut impl Driver,
     record: &mut Value,
@@ -41,7 +41,7 @@ pub(crate) fn execute_turn(
     }
 }
 
-/// Book a Python port refusal and allow at most two recovery turns per run.
+/// Record the diagnostic and give the writer at most two turns to complete the Rust port.
 pub(super) fn python_port_prompt(
     driver: &mut impl Driver,
     record: &mut Value,

@@ -52,14 +52,25 @@ impl ReleaseReceipt {
 
     /// Load a receipt whose artifacts match the expected release inputs.
     pub(crate) fn load(path: &Path, release: &ReleaseStamp) -> io::Result<Self> {
+        let receipt = Self::read(path)?;
+        receipt.verify(release)?;
+        Ok(receipt)
+    }
+
+    /// Read a host's receipt before choosing the revision to verify.
+    pub(crate) fn read(path: &Path) -> io::Result<Self> {
         let bytes = std::fs::read(path.with_extension("json"))?;
-        let receipt: Self = serde_json::from_slice(&bytes)?;
-        if receipt.schema != 2
-            || !object_id(&receipt.build_head)
-            || !object_id(receipt.activated_head())
-            || receipt.rust_tree != release.rust_tree
-            || receipt.binaries.is_empty()
-            || receipt.binaries.iter().any(|(name, artifact)| {
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+
+    /// Verify the receipt schema, release identity, binary names and digests.
+    pub(crate) fn verify(&self, release: &ReleaseStamp) -> io::Result<()> {
+        if self.schema != 2
+            || !object_id(&self.build_head)
+            || !object_id(self.activated_head())
+            || self.rust_tree != release.rust_tree
+            || self.binaries.is_empty()
+            || self.binaries.iter().any(|(name, artifact)| {
                 name.is_empty()
                     || matches!(name.as_str(), "." | "..")
                     || !name
@@ -73,7 +84,7 @@ impl ReleaseReceipt {
                 "release receipt differs from the pinned release or is invalid",
             ));
         }
-        Ok(receipt)
+        Ok(())
     }
 }
 

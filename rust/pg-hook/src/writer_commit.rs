@@ -5,11 +5,62 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 pub const ITEMS: &str = "PG_WRITER_PLAN_ITEMS";
+const LANGUAGE_BASE: &str = "PG_WRITER_LANGUAGE_BASE";
+const LANGUAGE_REFUSAL: &str = "PG_WRITER_LANGUAGE_REFUSAL";
 
 /// Check staged whitespace without printing added source lines.
 pub fn staged_whitespace() -> Result<(), String> {
     let tree = git(&["write-tree"])?;
     whitespace(&tree)
+}
+
+/// Scan the Git index with the configured site list when committing in a public checkout.
+pub fn staged_public_scrub() -> Result<(), String> {
+    let root = git(&["rev-parse", "--show-toplevel"])?;
+    let root = Path::new(&root);
+    if !root.join("tools/preflight_private_scrub.py").is_file() {
+        return Ok(());
+    }
+    let words = match std::env::var_os("PLANGRAPH_SCRUB_WORDS") {
+        Some(path) => path.into(),
+        None => {
+            let config = std::env::var_os("XDG_CONFIG_HOME")
+                .filter(|path| !path.is_empty())
+                .map(std::path::PathBuf::from)
+                .or_else(|| std::env::home_dir().map(|home| home.join(".config")));
+            let Some(path) = config.map(|root| root.join("plangraph/scrub-words.txt")) else {
+                return Ok(());
+            };
+            if !path
+                .try_exists()
+                .map_err(|_| "cannot inspect private word list")?
+            {
+                return Ok(());
+            }
+            path
+        }
+    };
+    let tree = git(&["write-tree"])?;
+    let parent = git(&["rev-parse", "--verify", "HEAD"]).ok();
+    let base = match &parent {
+        Some(commit) => commit.clone(),
+        None => git(&["mktree"])?,
+    };
+    let head = staged_tip(&tree, parent.as_deref(), b"pre-commit scrub\n")?;
+    public_scrub(root, &base, &head, &words)
+}
+
+/// Run the shared public scrub against a proposed commit.
+fn public_scrub(root: &Path, base: &str, head: &str, words: &Path) -> Result<(), String> {
+    let words = words.to_str().ok_or("invalid private-word path")?;
+    if words.is_empty() {
+        return Err("missing private-word path".into());
+    }
+    python(
+        root,
+        &root.join("tools/preflight_private_scrub.py"),
+        ["--base", base, "--head", head, "--words", words],
+    )
 }
 
 /// Check the index using the whitespace attributes in the staged tree.
@@ -58,8 +109,81 @@ pub fn check(
         }
     }
     let base = git(&["rev-parse", "HEAD"])?;
-    let mut child = Command::new("git")
-        .args(["commit-tree", &tree, "-p", &base, "--no-gpg-sign"])
+    let head = staged_tip(&tree, Some(&base), message)?;
+    check_language(&head)?;
+    python(root, gate, ["check", "--base", &base, "--head", &head])?;
+    let docs = root.join("tools/check_changelog_docs.py");
+    if docs.is_file() || root.join(".docs-map").exists() {
+        python(root, &docs, ["--base", &base, "--head", &head])?;
+    }
+    if let Some(words) = std::env::var_os("PLANGRAPH_SCRUB_WORDS") {
+        public_scrub(root, &base, &head, Path::new(&words))?;
+    }
+    if !git(&[
+        "diff",
+        "--cached",
+        "--name-only",
+        "--diff-filter=ACM",
+        "--",
+        "*.rs",
+    ])?
+    .is_empty()
+    {
+        format_index(root)?;
+    }
+    if let Some(path) = std::env::var_os(LANGUAGE_REFUSAL) {
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("clear writer language refusal: {error}")),
+        }
+    }
+    Ok(())
+}
+
+/// Apply the native supervisor's pinned language policy and return its refusal to Git.
+fn check_language(head: &str) -> Result<(), String> {
+    let Some(base) = std::env::var_os(LANGUAGE_BASE) else {
+        return Ok(());
+    };
+    let base = base.to_str().ok_or("invalid writer language base")?;
+    let errors = pg_policy::check_writer_commit(base, head)
+        .map_err(|error| format!("check-new-code-lang: {error}"))?;
+    if errors.is_empty() {
+        return Ok(());
+    }
+    let refusal = errors.join("\n");
+    if refusal.contains(pg_policy::PYTHON_FREEZE) {
+        if let Some(path) = std::env::var_os(LANGUAGE_REFUSAL) {
+            if let Err(error) = record_language_refusal(Path::new(&path), &refusal) {
+                return Err(format!(
+                    "{refusal}\nrecord writer language refusal: {error}"
+                ));
+            }
+        }
+    }
+    Err(refusal)
+}
+
+/// Publish the refusal atomically for the supervisor that owns the active writer turn.
+fn record_language_refusal(path: &Path, refusal: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let parent = path
+        .parent()
+        .ok_or("writer language refusal path has no parent")?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    serde_json::to_writer(&mut temp, refusal)?;
+    temp.persist(path)?;
+    Ok(())
+}
+
+/// Give the range validators an unreferenced commit containing the index.
+fn staged_tip(tree: &str, parent: Option<&str>, message: &[u8]) -> Result<String, String> {
+    let mut git = Command::new("git");
+    git.args(["commit-tree", tree, "--no-gpg-sign"]);
+    if let Some(parent) = parent {
+        git.args(["-p", parent]);
+    }
+    let mut child = git
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -74,85 +198,10 @@ pub fn check(
     if !out.status.success() {
         return Err("cannot inspect staged commit".into());
     }
-    let head = std::str::from_utf8(&out.stdout)
+    Ok(std::str::from_utf8(&out.stdout)
         .map_err(|e| e.to_string())?
-        .trim();
-    python(root, gate, ["check", "--base", &base, "--head", head])?;
-    check_writer_language(root, head)?;
-    let docs = root.join("tools/check_changelog_docs.py");
-    if docs.is_file() || root.join(".docs-map").exists() {
-        python(root, &docs, ["--base", &base, "--head", head])?;
-    }
-    if let Some(words) = std::env::var_os("PLANGRAPH_SCRUB_WORDS") {
-        let path = root.join("tools/preflight_private_scrub.py");
-        let words = words.to_str().ok_or("invalid private-word path")?;
-        python(
-            root,
-            &path,
-            ["--base", &base, "--head", head, "--words", words],
-        )?;
-    }
-    if git(&[
-        "diff",
-        "--cached",
-        "--name-only",
-        "--diff-filter=ACM",
-        "--",
-        "*.rs",
-    ])?
-    .is_empty()
-    {
-        return Ok(());
-    }
-    format_index(root)
-}
-
-/// Check the proposed commit through the shared language policy and save a freeze refusal.
-fn check_writer_language(root: &Path, head: &str) -> Result<(), String> {
-    let (Some(base), Some(receipt)) = (
-        std::env::var_os("PG_WRITER_LANGUAGE_BASE"),
-        std::env::var_os("PG_WRITER_LANGUAGE_REFUSAL"),
-    ) else {
-        return Ok(());
-    };
-    let gate = root.join("tools/check_new_code_lang.py");
-    if !gate.is_file() {
-        return Ok(());
-    }
-    let receipt = Path::new(&receipt);
-    let output = Command::new("python3")
-        .arg(gate)
-        .arg("--base")
-        .arg(base)
-        .args(["--head", head])
-        .env_remove("CLASS_SEARCH_BASE")
-        .current_dir(root)
-        .output()
-        .map_err(|error| format!("writer language policy: {error}"))?;
-    let result = String::from_utf8_lossy(&output.stdout);
-    if output.status.success() {
-        match std::fs::remove_file(receipt) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("clear writer language refusal: {error}")),
-        }
-        return Ok(());
-    }
-    if result
-        .lines()
-        .any(|line| line.starts_with("FAIL ") && line.contains("Python lines are frozen (D-7207)"))
-    {
-        let diagnostic = "Python lines are frozen (D-7207). Port the change to Rust.";
-        let parent = receipt
-            .parent()
-            .ok_or("missing writer language refusal directory")?;
-        let file = tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
-        serde_json::to_writer(file.as_file(), diagnostic).map_err(|error| error.to_string())?;
-        file.persist(receipt).map_err(|error| error.to_string())?;
-        return Err(diagnostic.into());
-    }
-    eprint!("{result}{}", String::from_utf8_lossy(&output.stderr));
-    Err("writer language policy refused the staged commit".into())
+        .trim()
+        .to_owned())
 }
 
 /// Run the workspace formatter on index contents in a private temporary directory.
@@ -204,6 +253,7 @@ fn python<'a>(
 fn git(args: &[&str]) -> Result<String, String> {
     let out = Command::new("git")
         .args(args)
+        .stdin(Stdio::null())
         .output()
         .map_err(|e| e.to_string())?;
     if !out.status.success() {

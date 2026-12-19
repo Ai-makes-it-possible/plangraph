@@ -33,7 +33,7 @@ impl Cases {
             (command_start && plain && text == "time") || (time_option && text == "-p");
         self.command_started |= !plain
             || !(time_option
-                || super::super::RESERVED.contains(&text)
+                || crate::shell_argv::RESERVED.contains(&text)
                 || matches!(text, "time" | "coproc"));
         match self.at(depth) {
             Some(phase @ Phase::Subject) => *phase = Phase::In,
