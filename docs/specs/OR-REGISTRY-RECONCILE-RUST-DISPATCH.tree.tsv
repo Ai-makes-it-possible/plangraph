@@ -1,1 +1,325 @@
 path	write	budget	entry points	new or changed
+capabilities.toml	write	10	Rust route and spawn entry points	changed
+changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH.md	write	3	dispatch cutover changelog	new
+docs-map.d/03f120200bb21336c668e80a58884280d11e32a8bee6891c12c0da76b8a04c45.map	write	1	map rust/pg-spawnd/src/native_writer_review.rs to docs/routing.md	new
+docs-map.d/06a863a5da1f0f8ceb724bd4b9f27078808185dd2d048e93d9b7d4854a9ab286.map	write	1	map rust/pg-spawnd/src/dispatch_catalog.rs to docs/routing.md	new
+docs-map.d/0f88445f18114d645c507e72fa76027ff21624ff3c1ad67c987aa27e4e41fbfe.map	write	1	map rust/plangraph-cli/src/routing_policy/keeper.rs to docs/routing.md	new
+docs-map.d/1023967ec9710a0996ceba8599187bc474c8fbc2b0d48eae08e5012c13486ae5.map	write	1	map rust/plangraph-cli/src/feeder/runtime/deadline_tests.rs to docs/routing.md	new
+docs-map.d/14028ab6caad8c6c0324dce95492a59d07b8eda049c03788498346a99f0a1d32.map	write	1	map rust/worker-core/src/run/group.rs to docs/routing.md	new
+docs-map.d/1986f833f81b054192a3dd3ba765260e715857ad911c20a2974ad29a2b0a9cad.map	write	1	map rust/pg-spawnd/src/leg_ref.rs to docs/routing.md	new
+docs-map.d/1e2bd0c1ca7be7720c338493ad31eb59745cf7c3d430ae04bfe5fb1add0ea258.map	write	1	map rust/worker-core/src/routing_policy/rank.rs to docs/routing.md	new
+docs-map.d/1ed4f760c3acad1cd813561c779a4237691b18f6590c9d91eebcbde68593b166.map	write	1	map rust/worker-core/src/lib.rs to docs/routing.md	new
+docs-map.d/207e68f59d89a415305738741935828fb6260e1f5d89650c15b2debad9bec4eb.map	write	1	map rust/pg-spawnd/src/review_retry.rs to docs/routing.md	new
+docs-map.d/20c60ce2db09e7c6af11acafbac93cb190c878703c17f1d860bf90048b6849db.map	write	1	map rust/plangraph-cli/tests/gateway_transport_admission.rs to docs/routing.md	new
+docs-map.d/217656cedbadef1ea21bc32bb53a46a46bbddcc0c3351973d54423ac38188356.map	write	1	map rust/pg-spawnd/src/review_part_executor_tests.rs to docs/routing.md	new
+docs-map.d/229216634d8daf35add3d958ba3c0282c1812501ac2f022e50d1d41448efe5fb.map	write	1	map rust/pg-spawnd/src/review_check_receipt_tests.rs to docs/routing.md	new
+docs-map.d/24e44708af5b94bae6c61662ecd9d55ad177c7eb789b9e96d934881d3e19f59f.map	write	1	map rust/pg-spawnd/src/dispatch_preview.rs to docs/routing.md	new
+docs-map.d/30e34bbe614995bb1f8d701dbc9de8af16c8c4d2aa0ff00bc536327860ceb73e.map	write	1	map rust/plangraph-cli/src/feeder/runtime/live_tests.rs to docs/routing.md	new
+docs-map.d/385530e8855569551f46075a043033500e55fc6b2026f7958ff04fb66088f5dd.map	write	1	map rust/worker-core/src/routing_policy/review.rs to docs/routing.md	new
+docs-map.d/3e616ed545ec613d54831c3bcdece49eb645433ccadedfd98786e0a5818947aa.map	write	1	map rust/plangraph-cli/src/feeder/adapters.rs to docs/routing.md	new
+docs-map.d/3eef691ac691e44ce550f596a801e07e038026394c88ce9bc766e96853100843.map	write	1	map rust/pg-spawnd/src/leg_ref_admission_tests.rs to docs/routing.md	new
+docs-map.d/540d59d2f43eb96a85367ea50e0ed851388aede486dacb2abd6eca421d636ce7.map	write	1	map rust/pg-spawnd/tests/gateway_transport_admission/placement.rs to docs/routing.md	new
+docs-map.d/54629ff3a7c60f11a571d9db780ec0f28c139283c1cec6b2981909fa8413dda4.map	write	1	map rust/worker-core/src/routing_policy/catalog.rs to docs/routing.md	new
+docs-map.d/57314e629fb937b3942ae4a787bf2b4f2002547c19f08dc1d13cf9371744bb4c.map	write	1	map rust/worker-core/src/routing_policy/plan.rs to docs/routing.md	new
+docs-map.d/5eb0f6966f231bc4fd3e3c09beb2d05f786f73f2b3bd3d4a51b93771a456a26a.map	write	1	map rust/plangraph-cli/src/land/build_delta_tests.rs to docs/routing.md	new
+docs-map.d/646c84f1860742f3488964972eb0d4cb16fa123125b4e20cbe6389d6af77f0e2.map	write	1	map rust/pg-spawnd/tests/gateway_transport_admission/lifecycle.rs to docs/routing.md	new
+docs-map.d/7112200b7e1d32f835b79b7c89175034460c4a0428b20be79e0fe1b8067f231d.map	write	1	map rust/pg-spawnd/tests/gateway_transport_admission.rs to docs/routing.md	new
+docs-map.d/7933d0a1e8fe4b2d196ad75bdd9cd0de07d9a18e753630f042ca6eb13e4af5ee.map	write	1	map rust/pg-spawnd/src/cli_review_tests.rs to docs/routing.md	new
+docs-map.d/7dcd04b79b4e74a8002ca7a791d0158c91efd2586b657043262ec2526473ca46.map	write	1	map rust/pg-spawnd/src/launch_tests.rs to docs/routing.md	new
+docs-map.d/7dcd16c4f4f369db032caf6862e0d8c9eb2a65d9e29ef6864665390601074933.map	write	1	map rust/pg-spawnd/src/cli_review_isolation_tests.rs to docs/routing.md	new
+docs-map.d/81523be378761fe5702b777db72867d9b9d0b69daff64a9dfdd5816d21e024dd.map	write	1	map rust/pg-spawnd/src/native_writer_placement_tests.rs to docs/routing.md	new
+docs-map.d/840025be42b1137eeb986cf9dbd40a7dafeb5a56fdde2904bc70f66f52c8aa6d.map	write	1	map rust/pg-spawnd/src/dispatch_placement.rs to docs/routing.md	new
+docs-map.d/8dd3cacb15048f71468bf626d20d25dc79f0749bb9643ce50451bd80d7cdbe69.map	write	1	map rust/pg-spawnd/src/spawn.rs to docs/routing.md	new
+docs-map.d/965794cb560cd27c50ad61dd8b5199ea3af72e0336a79707fc632f0e614289c3.map	write	1	map rust/plangraph-cli/src/review.rs to docs/routing.md	new
+docs-map.d/9956c994ac27a3d2cd2c0ad4350b7140b2f6cabb223e57d579e8f5cc3bcaa21a.map	write	1	map rust/pg-spawnd/src/dispatch_resume.rs to docs/routing.md	new
+docs-map.d/9cef93f7f468a0f0c913d639e684599f45bbcb164759185794d5066306b12ef3.map	write	1	map rust/pg-spawnd/src/adapter.rs to docs/routing.md	new
+docs-map.d/a0746ffba50793aa5802c33bfe9a08a66f79a126d2f0ec5da9769e8ab6355883.map	write	1	map rust/pg-spawnd/src/dispatch_args.rs to docs/routing.md	new
+docs-map.d/a3ebde24e1c53bb837b76b703e62abf76e7d28dc7cb356335cc1623e924ded49.map	write	1	map rust/pg-spawnd/src/errors.rs to docs/routing.md	new
+docs-map.d/a6d8f97e0e710b6140f4919eccfded5754033cc17ae3a9218f38ada955f2dbf4.map	write	1	map rust/pg-spawnd/src/seat_admission.rs to docs/routing.md	new
+docs-map.d/a6eda143f041a919c14239aee66a648a301e3b296f27bc8a0178c4cb28bc3ce9.map	write	1	map rust/plangraph-cli/src/land/delta.rs to docs/routing.md	new
+docs-map.d/a95a803e795482814d61fffdbf675aee11fdf59cddbe79b8f8f4876899554399.map	write	1	map rust/pg-spawnd/src/tools.rs to docs/routing.md	new
+docs-map.d/aa84cb58ddaa866b96ad288c9e229546923ae2b70774a609aee2bfb53522cbc6.map	write	1	map rust/pg-spawnd/src/dispatch_probe.rs to docs/routing.md	new
+docs-map.d/aae30a67fd24c09a7f65c030feda01ccf15dbdf9b9e5faf8bc1cf048c9cefb0c.map	write	1	map rust/pg-spawnd/src/placement.rs to docs/routing.md	new
+docs-map.d/af16e03ab7ef8b354d24f371d00dd525fdc9e004df8ab2d8eef6c8e7e91d0cba.map	write	1	map rust/pg-spawnd/tests/gateway_transport_admission/launch.rs to docs/routing.md	new
+docs-map.d/b4265feab257875228d76224574c480945bd03ffe8b2d0e00d6290dc41d520e8.map	write	1	map rust/pg-spawnd/src/runs.rs to docs/routing.md	new
+docs-map.d/b4ad053e8226b7592d386d34775673ba63e821ae294125db4a86b305d59c48b3.map	write	1	map rust/pg-spawnd/src/dispatch_transport.rs to docs/routing.md	new
+docs-map.d/b65751156e19365e63e43acf7ed4f90e8b6756a82fa7783abc1ed07b83c3b5c6.map	write	1	map rust/pg-spawnd/tests/gateway_transport_admission/routing.rs to docs/routing.md	new
+docs-map.d/bbb2e473201bf6d30f4a0cc615280972d222ce26d609e8c99657ef6cbb17c9ba.map	write	1	map rust/worker-core/src/run/supervise.rs to docs/routing.md	new
+docs-map.d/be02bfb85d34c0222b9c0faca4a19975c1a6fc2ef0d0fd27dc363a87815287e2.map	write	1	map rust/plangraph-cli/tests/gateway_transport_admission/keeper.rs to docs/routing.md	new
+docs-map.d/cdb011b745e1c8474c550bb40111afbc38f7161e36575fb7928e2abc638a28a5.map	write	1	map rust/pg-spawnd/src/runs_claim_tests.rs to docs/routing.md	new
+docs-map.d/dd04390a42a257afb6714be824f0aa23b23615c3ecf219594f0d2908b3d5c13a.map	write	1	map rust/pg-spawnd/src/launch.rs to docs/routing.md	new
+docs-map.d/dd3f740a8aaac65f85b3501fedc94706023b6b0c1f70622f546bb66e58253246.map	write	1	map rust/pg-spawnd/src/cli.rs to docs/routing.md	new
+docs-map.d/ddcc0a5bafbe3038946bfb3bc8f7d1a2d0ded7ef0317178c1fa13032ef038720.map	write	1	map rust/pg-spawnd/src/main.rs to docs/routing.md	new
+docs/routing.md	write	35	route and transport refusal semantics	changed
+docs/SPAWNER.md	write	18	installed route/spawn doors after current owner read-back	changed
+rust/pg-spawnd/src/adapter.rs	write	30	keep command, Adapter::run, Adapter::run_input and scoped execution for remaining diagnostics; delete superseded gateway route and spawn adapter plumbing	changed
+rust/pg-spawnd/src/cli_review_isolation_tests.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/src/cli_review_tests.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/src/cli.rs	write	30	keep execute and run owner-query dispatch; port native entry parsing when needed for route and launch	changed
+rust/pg-spawnd/src/dispatch_args.rs	write	315	installed CLI parser	new
+rust/pg-spawnd/src/dispatch_catalog.rs	write	320	installed rules, binding and liveness reads	new
+rust/pg-spawnd/src/dispatch_placement.rs	write	370	native and checkout admission	new
+rust/pg-spawnd/src/dispatch_preview.rs	write	305	read-only preview and render preparation	new
+rust/pg-spawnd/src/dispatch_probe.rs	write	285	probe admission and deadline	new
+rust/pg-spawnd/src/dispatch_resume.rs	write	235	saved binding revalidation	new
+rust/pg-spawnd/src/dispatch_transport.rs	write	210	request and rendered transport identity	new
+rust/pg-spawnd/src/errors.rs	write	40	port ToolError::into_error_data and refused_record_error to serialize the stable transport refusal without changing the existing refusal fields	changed
+rust/pg-spawnd/src/launch_io.rs	write	65	keep capture and its subprocess limits; port the launch-spec fixture if the renderer moves	changed
+rust/pg-spawnd/src/launch_tests.rs	write	72	port the affected adapter fixture setup for 2 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/src/launch.rs	write	75	port LaunchAdapter::request_for_launch over the admitted request and rendered target with no legacy admission; keep pipe limits, preflight and independent render inputs	changed
+rust/pg-spawnd/src/leg_ref_admission_tests.rs	write	21	port the affected adapter fixture setup for 3 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/src/leg_ref.rs	write	120	port admit and AdapterCatalog::legs to fresh installed rows, including binding facts for pins; keep resolve_leg, mode, role rules and exact alias handling	changed
+rust/pg-spawnd/src/main.rs	write	15	keep main installed dispatch; register new internal route and launch modules	changed
+rust/pg-spawnd/src/native_writer_placement_tests.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/src/native_writer_review.rs	write	35	port review_cli, scoped_review_record_verdict and native writer review launch to the installed Rust entry; keep the existing joined review and evidence semantics	changed
+rust/pg-spawnd/src/placement.rs	write	335	port route, route_args, native_spawn, checkout_spawn, probe; delete spawn_adapter and native_call after checkout and native admission ports; keep independent owner_control	changed
+rust/pg-spawnd/src/review_check_receipt_tests.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/src/review_part_executor_tests.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/src/review_retry.rs	write	55	port prepare, retry_transport, next and advance to re-admit without resetting retry ownership or count; keep hook_with_group and witness	changed
+rust/pg-spawnd/src/run_query_cli.rs	write	290	port installed, spawn_options and spawn to typed native route/spawn/probe/resume dispatch; keep execute, compat for unrelated verbs and JSON result semantics	changed
+rust/pg-spawnd/src/runs_claim_tests.rs	write	14	port the affected adapter fixture setup for 2 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/src/runs.rs	write	35	port Runs::spawn_using and Runs::start_prepared to check selected and rendered facts before prompt or checkout creation and preserve binding identity in RunSpec	changed
+rust/pg-spawnd/src/seat_admission.rs	write	65	port Live::route, reserve_now, admit_review_route and admit paths to require current plan binding on dequeue; keep existing queue and permit ownership	changed
+rust/pg-spawnd/src/spawn.rs	write	75	port spawn, cover_with_fallback, fallback_seats and refusal record projection to the admitted plan before worker reservation	changed
+rust/pg-spawnd/src/tools.rs	write	24	keep dispatch as the MCP owner; route its route/spawn/probe calls through the ported boundaries	changed
+rust/pg-spawnd/tests/agy_account_admission.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/tests/agy_quota.rs	write	21	port the affected adapter fixture setup for 3 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/tests/agy_review_spawn.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/tests/benchmark_rows.rs	write	14	port the affected adapter fixture setup for 2 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/tests/check_role_routing.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/tests/codex_effort.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/tests/codex_review_cleanup.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/tests/common/placement.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/tests/empty_diff_spawn.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/tests/fleet_ps.rs	write	14	port the affected adapter fixture setup for 2 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/tests/gateway_transport_admission.rs	write	360	real CLI/MCP transport refusal and revalidation	new
+rust/pg-spawnd/tests/gateway_transport_admission/launch.rs	write	375	rendering, quota and retry admission parity	new
+rust/pg-spawnd/tests/gateway_transport_admission/lifecycle.rs	write	380	record, notification and owner cleanup parity	new
+rust/pg-spawnd/tests/gateway_transport_admission/placement.rs	write	380	queue, overflow and native placement parity	new
+rust/pg-spawnd/tests/gateway_transport_admission/routing.rs	write	350	route policy and ranking parity	new
+rust/pg-spawnd/tests/leg_context.rs	write	28	port the affected adapter fixture setup for 4 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/tests/mimo_output_cap.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/tests/native_tools.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/tests/native_writer_mcp.rs	write	35	port the affected adapter fixture setup for 5 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/tests/placement_spawn.rs	write	14	port the affected adapter fixture setup for 2 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/tests/placement_tools.rs	write	14	port the affected adapter fixture setup for 2 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/tests/record_item_key_tests.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/tests/review_diff_split.rs	write	14	port the affected adapter fixture setup for 2 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/tests/review_part_memory.rs	write	14	port the affected adapter fixture setup for 2 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/tests/review_probe_path.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/tests/review_prompt_argv_limit.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/tests/review_route_policy.rs	write	14	port the affected adapter fixture setup for 2 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/tests/run_lifecycle.rs	write	14	port the affected adapter fixture setup for 2 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/tests/runstate_generation/replay.rs	write	14	port the affected adapter fixture setup for 2 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/tests/serve_cli.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/tests/steps_cli.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/tests/witness_job_identity.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/plangraph-cli/src/feeder/adapters.rs	write	26	port Adapters::launch to the installed Rust entry; keep spawner_listing read-only behavior	changed
+rust/plangraph-cli/src/feeder/runtime/deadline_tests.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/plangraph-cli/src/feeder/runtime/live_tests.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/plangraph-cli/src/land/build_delta_tests.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/plangraph-cli/src/land/delta.rs	write	24	port ReviewPacket::dispatch review commands to the installed Rust door; keep scoped joined review	changed
+rust/plangraph-cli/src/review.rs	write	100	port spawner_command, run_route, spawn_one_seat and review_group calls to the installed Rust entry; keep the ordinary CLI review owner and exit behavior	changed
+rust/plangraph-cli/src/routing_policy/keeper.rs	write	340	stored-card and phase routes	new
+rust/plangraph-cli/tests/central_gateway_cutover.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/plangraph-cli/tests/gateway_transport_admission.rs	write	360	ordinary CLI and stored-card route parity	new
+rust/plangraph-cli/tests/gateway_transport_admission/keeper.rs	write	360	readiness, phase and shadow route parity	new
+rust/plangraph-cli/tests/host_sync_rollout/first_cycle.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/plangraph-cli/tests/loaded_catalog_seed.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/plangraph-cli/tests/overflow_placed_base.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/plangraph-cli/tests/review_part.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/worker-core/src/lib.rs	write	8	keep module registration and register new planner or binding modules	changed
+rust/worker-core/src/routing_policy.rs	write	65	port launch-time admission with project_candidates and CandidateProjection::require_binding; keep one permanent eligibility predicate	changed
+rust/worker-core/src/routing_policy/catalog.rs	write	325	typed catalog rows and identity	new
+rust/worker-core/src/routing_policy/plan.rs	write	385	native route plan	new
+rust/worker-core/src/routing_policy/rank.rs	write	345	risk, context and benchmark order	new
+rust/worker-core/src/routing_policy/review.rs	write	275	writer-family and review seat policy	new
+rust/worker-core/src/run/group.rs	write	24	keep Launcher::launch process ownership, extending its typed denial only if used by the monitor	changed
+rust/worker-core/src/run/monitor.rs	write	28	port monitor and attempt to revalidate after permit acquisition before writing a launch marker	changed
+rust/worker-core/src/run/supervise.rs	write	35	port RunSpec, validate, launch_error and start as needed to carry the typed denial and preserve record shape	changed
+src/plangraph/keeper/api_routes.py	write	30	port _phase_plan at the existing authorized API endpoint and retain its role and repository checks	changed
+src/plangraph/planner/__init__.py	write	24	delete replaced route_card, route_for_card, pack_for_card and gate_card exports, imports and transitive exports of retired route helpers; keep independent planner exports	changed
+src/plangraph/planner/benchmarks.py	write	150	port benchmark_for_leg, rank_ineligible, current_facts, current_index_version and data loading for native routes; keep the independent benchmark tool's compatibility export	changed
+src/plangraph/planner/legs.py	write	565	delete leg_active; port routed_review_legs, review_route_pool, research_route_pool, claude_fallback_legs, explicit_only_skips, resolve_harness, resolve_legs, own_harness_legs, harness_skips, refuse_foreign_pin, load_legs, role_leg, bound_legs, opencode_counterpart, unmet_need, launch_model and the default, explicit and readiness row data; keep render-only facts with a single catalog owner	changed
+src/plangraph/planner/phase.py	write	140	port plan_phase and startable callers of the routed result; keep the phase schema and policy	changed
+src/plangraph/planner/review_order.py	write	100	port review_key, catalog_tiers and catalog_score consumers of route order facts	changed
+src/plangraph/planner/route_policy.py	write	175	port the planner-side policy reads and candidate rules, including role, pinned review policy and effort resolution; keep independent role/reporting readers through the shared policy implementation	changed
+src/plangraph/planner/routing.py	write	700	delete route_card, plan_spawn and their retired imports and exports; port Route, SpawnPlan, hand_picked, next_after_failure, pick_window_class, catalog_tiers, effective_estimate and the ranking, validation and plan serialization used by the old entry points; keep independently used benchmark and exception exports	changed
+src/plangraph/planner/seats.py	write	200	port plan-side pick_seats, writer/context exclusions and alternate selection used by plan_spawn; keep independent identity and diagnostic readers	changed
+src/plangraph/planner/service.py	write	165	port gate_card, route_for_card and pack_for_card with existing stored-card permissions, result shape and readiness behavior; keep import_batch and unrelated helpers	changed
+src/plangraph/planner/shadow.py	write	110	port route_with_shadow, including the advisory answer and durable decision append; keep decision reads and outcome/summary operations	changed
+src/plangraph/routing_support/leg_state_flag.py	write	75	delete service_plan after both reader paths move; port fallback provenance and HungBoundary.rank use; keep reader setup for retained diagnostics	changed
+src/plangraph/routing_support/liveness.py	write	65	port routing credential_skip_reason, read_leg_model, unavailable, require_available integration; keep non-admission telemetry	changed
+src/plangraph/spawner/base_fresh.py	write	90	port admitted_spawn wait/admission handoff and fresh-base validation used by SeatSpawnMixin.spawn; keep independent run receipt readers	changed
+src/plangraph/spawner/cli.py	write	375	port main route, spawn, probe, resume and recheck branches including writer snapshot, explicit/prompt-file placement and foreground/group wait; delete _supervise and route/spawn parsing branches after the Rust target is ready; reserve the one Python call line for module entry compatibility	changed
+src/plangraph/routing_support/clients.py	write	160	keep build_command, build_child_env and build_routing_envelope_headers as behavior oracles; port any replaced launch rendering code once all callers move	changed
+src/plangraph/spawner/doctor.py	write	35	port _diagnose.route and _diagnose.probe_role through the admitted route/probe operations; keep independent checks	changed
+src/plangraph/spawner/host_ready_source.py	write	30	keep live_runner runner capability diagnostics outside dispatch; port its concrete launch-time backend check together with the probe owner	changed
+src/plangraph/spawner/launch_spec.py	write	330	port build from target selection through render preparation and fresh_main spawn handoff; delete calls to admit_leg and SpawnerRunner.spawn; keep standalone preflight and diagnostics with independent callers	changed
+src/plangraph/spawner/leg_probe.py	write	420	port probe, before_launch, probe_served_legs, probe_many and route_probe_scope admission/selection; keep diagnostics and evidence extraction not bound to a dispatch	changed
+src/plangraph/spawner/mcp.py	write	110	port MCPSpawnerServer.call_tool route, spawn and probe dispatch to the Rust server, then delete replaced branches, retaining independent MCP tools and registration	changed
+src/plangraph/spawner/overflow.py	write	390	port local_unserved_models, remote_spawn, native_spawn, native_queue_card, native_launch_checks and readmitted worker placement; keep independently used host readiness facts	changed
+src/plangraph/spawner/remote_ps.py	write	95	port resume_run admission/replay and remote dispatch target; keep result, cancel and steer transports	changed
+src/plangraph/spawner/runner.py	write	790	delete SpawnerRunner.spawn and the dynamic _route/_spawn overrides in spawn_service; port rendering preparation and final dispatch, retry, redaction and process bookkeeping used by them; keep cancel, steer, status, reaping and standalone runner observations	changed
+src/plangraph/spawner/seat_artifact.py	write	115	port launch_seat_slots and finish_smart_group fallback dispatch; keep independently used group result readers	changed
+src/plangraph/spawner/seat_spawn.py	write	835	delete SeatSpawnMixin.spawn, _spawn_seats, _launch_leg and fresh_spawn after callers move; port admit, admit_writer_batch, admit_spawn, queue helpers, _prepare_leg_prompt, _leg_prompt, _unbounded_leg_prompt and resume of admitted local/overflow dispatch; keep independent result annotations and diagnostics	changed
+src/plangraph/spawner/service.py	write	615	delete SpawnService._route and _spawn plus retired imports; port SpawnService.route, _given_writers, _continue_writer (fixer launch), _spawn_check and admission refusal publication; keep run reads and unrelated management	changed
+src/plangraph/spawner/target.py	write	105	delete admit_leg; port resolve_target, resolve_launch_target, strict_pin, effective_leg and corresponding imports; keep quota_paused callers on shared quota authority	changed
+tests/test_a3_hardening.py	write	47	port rollback-safe gateway regression coverage for 3 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_admission_overflow.py	write	138	port rollback-safe gateway regression coverage for 10 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_bench_required.py	write	86	port rollback-safe gateway regression coverage for 6 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_benchmark_data_contract.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_claude_child_env.py	write	47	port rollback-safe gateway regression coverage for 3 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_claude_stream_render.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_cost_context.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_dispatch_refusal.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_gateway_witness.py	write	47	port rollback-safe gateway regression coverage for 3 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_gemini_flash_retired.py	write	73	port rollback-safe gateway regression coverage for 5 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_harness_own_first_route.py	write	60	port rollback-safe gateway regression coverage for 4 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_harness_recorded_per_run.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_host_ready.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_jev_attempt_thread.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_leg_claude_haiku.py	write	47	port rollback-safe gateway regression coverage for 3 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_leg_expiry.py	write	73	port rollback-safe gateway regression coverage for 5 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_leg_grok_muse.py	write	73	port rollback-safe gateway regression coverage for 5 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_leg_json_fields.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_leg_liveness.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_leg_probe_budget.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_leg_probe_d3465.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_leg_probe_sandbox.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_leg_probe_w1.py	write	86	port rollback-safe gateway regression coverage for 6 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_leg_served_ids.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_leg_snapshot_fallback.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_leg_state_flip.py	write	99	port rollback-safe gateway regression coverage for 7 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_legs_removed_models.py	write	47	port rollback-safe gateway regression coverage for 3 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_luna_review_leg.py	write	60	port rollback-safe gateway regression coverage for 4 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_mimo_provider_policy.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_mimo_verdict_timeouts.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_muse_fix_round1.py	write	73	port rollback-safe gateway regression coverage for 5 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_opencode_isolation_go.py	write	99	port rollback-safe gateway regression coverage for 7 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_opencode_served_witness.py	write	99	port rollback-safe gateway regression coverage for 7 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_orchestrate_claude_last.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_placement_planning.py	write	125	port rollback-safe gateway regression coverage for 9 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_planner_jev_questions.py	write	99	port rollback-safe gateway regression coverage for 7 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_planner_jev_shadow.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_planner_pack_admission.py	write	60	port rollback-safe gateway regression coverage for 4 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_planner_phase.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_planner_routing.py	write	333	port rollback-safe gateway regression coverage for 25 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_planner_service.py	write	86	port rollback-safe gateway regression coverage for 6 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_planner_shadow.py	write	177	port rollback-safe gateway regression coverage for 13 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_prod_checkout.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_prompt_file.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_providers_file.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_question_bridge.py	write	47	port rollback-safe gateway regression coverage for 3 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_redact_parity.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_redact_source_mode.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_registry_fu.py	write	99	port rollback-safe gateway regression coverage for 7 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_registry_route.py	write	190	port rollback-safe gateway regression coverage for 14 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_registry_seats.py	write	229	port rollback-safe gateway regression coverage for 17 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_review_gpt_native_codex_leg.py	write	47	port rollback-safe gateway regression coverage for 3 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_review_inline_seat.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_review_launch_windows.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_review_legs_d3552.py	write	47	port rollback-safe gateway regression coverage for 3 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_review_method.py	write	125	port rollback-safe gateway regression coverage for 9 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_review_order.py	write	60	port rollback-safe gateway regression coverage for 4 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_review_probe_codex_limit.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_review_probe_opencode_limit.py	write	47	port rollback-safe gateway regression coverage for 3 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_review_probe_own_harness.py	write	47	port rollback-safe gateway regression coverage for 3 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_route_agy_reset.py	write	47	port rollback-safe gateway regression coverage for 3 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_route_claude_effort_legs.py	write	125	port rollback-safe gateway regression coverage for 9 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_route_codex_usage_limit.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_route_free_first.py	write	359	port rollback-safe gateway regression coverage for 27 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_route_implement_policy.py	write	86	port rollback-safe gateway regression coverage for 6 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_route_order_d6652.py	write	177	port rollback-safe gateway regression coverage for 13 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_route_policy_review_choice.py	write	190	port rollback-safe gateway regression coverage for 14 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_route_rank_rules.py	write	47	port rollback-safe gateway regression coverage for 3 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_route_round3.py	write	73	port rollback-safe gateway regression coverage for 5 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_route_seat_slot_family.py	write	255	port rollback-safe gateway regression coverage for 19 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_run_exit_live.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_run_exit_notify.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_run_prompt_record_seams.py	write	47	port rollback-safe gateway regression coverage for 3 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_run_prompt_record.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_run_watchdog.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_seat_findings_last.py	write	60	port rollback-safe gateway regression coverage for 4 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_seat_no_verdict.py	write	60	port rollback-safe gateway regression coverage for 4 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_seat_path_fixes.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_seat_tag.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_seat_wait_record_retry.py	write	47	port rollback-safe gateway regression coverage for 3 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_secret_redaction.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawn_admission_render.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawn_cancel_d3505.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawn_cli_probe_text.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawn_cli_quota_result_codex.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawn_cli.py	write	203	port rollback-safe gateway regression coverage for 15 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawn_control_bytes.py	write	47	port rollback-safe gateway regression coverage for 3 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawn_plan.py	write	112	port rollback-safe gateway regression coverage for 8 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawn_win_followup.py	write	73	port rollback-safe gateway regression coverage for 5 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawn_win_render.py	write	86	port rollback-safe gateway regression coverage for 6 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawn_win_stdin.py	write	73	port rollback-safe gateway regression coverage for 5 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_base_fresh_worktree.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_base_fresh.py	write	229	port rollback-safe gateway regression coverage for 17 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_cancel_cross_process.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_cli_catalog.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_context_guard.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_context_pack.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_delta_r2.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_delta.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_doctor.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_git_config_guard.py	write	99	port rollback-safe gateway regression coverage for 7 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_hardening_delivery.py	write	86	port rollback-safe gateway regression coverage for 6 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_host_bench.py	write	151	port rollback-safe gateway regression coverage for 11 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_item_key.py	write	73	port rollback-safe gateway regression coverage for 5 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_kill_own_tree.py	write	86	port rollback-safe gateway regression coverage for 6 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_kill_r3.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_launch_spec.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_leg_state.py	write	73	port rollback-safe gateway regression coverage for 5 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_limit_fallthrough.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_model_refusal.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_oom_reason.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_orphan_slice1.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_overflow.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_paid_last.py	write	164	port rollback-safe gateway regression coverage for 12 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_probe_host_not_ready.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_prompt_argv_limit.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_quota_failfast.py	write	60	port rollback-safe gateway regression coverage for 4 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_resolver_mcp.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_review_empty_diff.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_review_tools_inline_launch_boundary.py	write	164	port rollback-safe gateway regression coverage for 12 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_review_tools_inline.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_round1.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_run_tree.py	write	73	port rollback-safe gateway regression coverage for 5 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_run_worktree.py	write	47	port rollback-safe gateway regression coverage for 3 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_seat_cwd_round4.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_seat_cwd.py	write	60	port rollback-safe gateway regression coverage for 4 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_seat_fallthrough.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_seat_fixes.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_target.py	write	60	port rollback-safe gateway regression coverage for 4 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_terminal_events.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_text_only_toolcall.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_w29b.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_win_job.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_witness_env_load.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_writer_gaps.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_supervisor_log_rotation_gapless.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_w10_regressions.py	write	60	port rollback-safe gateway regression coverage for 4 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_w11_selection.py	write	60	port rollback-safe gateway regression coverage for 4 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_w12_regressions.py	write	47	port rollback-safe gateway regression coverage for 3 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_w13_regressions.py	write	73	port rollback-safe gateway regression coverage for 5 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_w16_regressions.py	write	86	port rollback-safe gateway regression coverage for 6 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_w18_doors.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_w20_round8.py	write	47	port rollback-safe gateway regression coverage for 3 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_w28_regressions.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_w30_regressions.py	write	73	port rollback-safe gateway regression coverage for 5 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_w31a_regressions.py	write	60	port rollback-safe gateway regression coverage for 4 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_w31b_regressions.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_w31c_regressions.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_w32a_regressions.py	write	73	port rollback-safe gateway regression coverage for 5 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_w33a_regressions.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_w36_regressions.py	write	47	port rollback-safe gateway regression coverage for 3 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_w4_regressions.py	write	47	port rollback-safe gateway regression coverage for 3 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_w8_regressions.py	write	47	port rollback-safe gateway regression coverage for 3 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_w9_regressions.py	write	47	port rollback-safe gateway regression coverage for 3 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_win_recorded_cancel.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_writer_c_hardening.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_writer_disabled_d3828.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_writer_isolation.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
