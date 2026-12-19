@@ -5,10 +5,10 @@ use pg_worker_core::{
     run::record::new_run_id,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
-    env, io,
+    io,
     io::Write,
     path::{Path, PathBuf},
     process::Command,
@@ -16,20 +16,20 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::policy_key;
+use super::{policy_key, preflight_disk, preflight_session::Environment};
 
-const BINDING: &str = "PLANGRAPH_PREFLIGHT_BINDING";
+pub(super) const BINDING: &str = "PLANGRAPH_PREFLIGHT_BINDING";
 const RETRY: Duration = Duration::from_millis(100);
 
 #[derive(Deserialize)]
-struct BindRequest {
-    root: PathBuf,
-    base: String,
-    head: String,
+pub(super) struct BindRequest {
+    pub(super) root: PathBuf,
+    pub(super) base: String,
+    pub(super) head: String,
 }
 
 #[derive(Serialize, Deserialize)]
-struct Binding {
+pub(super) struct Binding {
     root: PathBuf,
     base: String,
     head: String,
@@ -38,22 +38,9 @@ struct Binding {
     stage: PathBuf,
 }
 
-/// Resolve a candidate and its source ref once for all compiler steps.
-pub(super) fn bind(input: Value) -> Result<Value, String> {
-    let input: BindRequest = serde_json::from_value(input).map_err(|error| error.to_string())?;
-    let executable = env::current_exe().map_err(|error| error.to_string())?;
-    let stage = tempfile::Builder::new()
-        .prefix("preflight-build-")
-        .tempdir()
-        .map_err(|error| error.to_string())?;
-    let binding = Binding::resolve(input, stage.path().to_owned());
-    let binding = serde_json::to_string(&binding).map_err(|error| error.to_string())?;
-    Ok(json!([executable, binding, stage.keep()]))
-}
-
 impl Binding {
     /// Read refs directly so a compiler does not depend on the test tool's PATH.
-    fn resolve(input: BindRequest, stage: PathBuf) -> Result<Self, String> {
+    pub(super) fn resolve(input: BindRequest, stage: PathBuf) -> Result<Self, String> {
         let root = input
             .root
             .canonicalize()
@@ -115,20 +102,6 @@ enum Step {
 }
 
 impl Step {
-    /// Recognize the policy and train build commands by their binary requests.
-    fn from_command(command: &[String]) -> Self {
-        if command[1] == "build" && command.iter().any(|arg| arg == "--message-format=json") {
-            for pair in command.windows(2) {
-                match (pair[0].as_str(), pair[1].as_str()) {
-                    ("-p", "pg-policy") => return Self::PolicyBuild,
-                    ("--bin", "plangraph") => return Self::TrainCliBuild,
-                    _ => (),
-                }
-            }
-        }
-        Self::Rust
-    }
-
     /// Select the executable to stage for build steps that feed another check.
     fn executable(self) -> Option<&'static str> {
         match self {
@@ -143,6 +116,7 @@ impl Step {
 struct Request {
     command: Vec<String>,
     cwd: PathBuf,
+    env: Environment,
 }
 
 struct Admission {
@@ -159,28 +133,64 @@ struct Admission {
 
 type Outcome = (&'static str, i32, String, Option<PathBuf>);
 
-/// Admit one command on its physical Cargo target and return captured output to its caller.
-pub(super) fn run(input: Value) -> Result<Value, String> {
-    let request: Request = serde_json::from_value(input).map_err(|error| error.to_string())?;
+impl Request {
+    /// Preserve the caller's explicit environment without mutating the preflight process.
+    fn process(&self) -> Command {
+        let mut command = Command::new(&self.command[0]);
+        command
+            .env_clear()
+            .envs(&self.env)
+            .args(&self.command[1..])
+            .current_dir(&self.cwd);
+        command
+    }
+}
+
+/// Bind a compiler request to the same physical path used by target cleanup.
+fn admit(request: Request, step: Step) -> Outcome {
+    match prepare(request, step) {
+        Ok((mut admission, target, pin)) => {
+            let outcome = match platform::install() {
+                Ok(()) => admission.execute(&target, &pin),
+                Err(error) => failure("admission_failed", error),
+            };
+            admission.emit("terminal", outcome.0, admission.pid);
+            outcome
+        }
+        Err(error) => failure("admission_failed", error),
+    }
+}
+
+/// Read the session and mount pin supplied by the preflight launcher.
+fn prepare(
+    request: Request,
+    step: Step,
+) -> Result<(Admission, PathBuf, cargo_build_target::Placement), String> {
     if !matches!(request.command.as_slice(), [cargo, command, ..]
         if cargo == "cargo" && matches!(command.as_str(), "build" | "check" | "clippy" | "test" | "nextest"))
     {
         return Err("preflight-cargo requires a compiling Cargo command".into());
     }
-    let binding = env::var(BINDING).map_err(|error| error.to_string())?;
+    let binding = request
+        .env
+        .get(BINDING)
+        .ok_or("preflight Cargo session unavailable")?;
     let binding: Result<Binding, String> =
-        serde_json::from_str(&binding).map_err(|error| error.to_string())?;
-    let binding = match binding {
-        Ok(binding) => binding,
-        Err(error) => return Ok(json!([1, format!("{error}\n")])),
-    };
-    let pin = cargo_build_target::inherited_pin()
-        .map_err(|error| error.to_string())?
-        .ok_or("preflight-cargo requires admitted Cargo placement")?;
-    let step = Step::from_command(&request.command);
+        serde_json::from_str(binding).map_err(|error| error.to_string())?;
+    let binding = binding?;
+    let pin: cargo_build_target::Placement = serde_json::from_str(
+        request
+            .env
+            .get(cargo_build_target::PIN_ENV)
+            .ok_or("preflight-cargo requires admitted Cargo placement")?,
+    )
+    .map_err(|error| error.to_string())?;
     let selected = match step {
         Step::PolicyBuild => pin.primary.clone(),
-        _ => env::var_os("CARGO_TARGET_DIR").map_or_else(|| pin.primary.clone(), PathBuf::from),
+        _ => request
+            .env
+            .get("CARGO_TARGET_DIR")
+            .map_or_else(|| pin.primary.clone(), PathBuf::from),
     };
     let target = cargo_cache::physical_target(&selected).map_err(|error| error.to_string())?;
     let lock = cargo_cache::lease_lock_path(&target).map_err(|error| error.to_string())?;
@@ -194,29 +204,21 @@ pub(super) fn run(input: Value) -> Result<Value, String> {
         }
         _ => "private",
     };
-    let mut admission = Admission {
-        binding,
-        request,
-        step,
-        request_id: new_run_id(),
-        target_id,
-        target_class,
-        pid: None,
-        exit: None,
-        parent: platform::parent(),
-    };
-    let (reason, code, output, binary) = match platform::install() {
-        Ok(()) => admission.execute(&target, &pin),
-        Err(error) => failure("admission_failed", error),
-    };
-    admission.emit("terminal", reason, admission.pid);
-    let mut output = output;
-    if let (Some(name), Some(binary)) = (step.executable(), binary) {
-        let artifact = json!({"reason": "compiler-artifact", "executable": binary,
-            "target": {"name": name, "kind": ["bin"]}});
-        output.push_str(&format!("{artifact}\n"));
-    }
-    Ok(json!([code, output]))
+    Ok((
+        Admission {
+            binding,
+            request,
+            step,
+            request_id: new_run_id(),
+            target_id,
+            target_class,
+            pid: None,
+            exit: None,
+            parent: platform::parent(),
+        },
+        target,
+        pin,
+    ))
 }
 
 /// Use an identical spelling for aliases of the same Windows lease file.
@@ -309,10 +311,10 @@ impl Admission {
             Ok(lease) => lease,
             Err(outcome) => return outcome,
         };
-        let mut command = Command::new(&self.request.command[0]);
-        command
-            .args(&self.request.command[1..])
-            .current_dir(&self.request.cwd);
+        if let Err(error) = preflight_disk::check(&self.binding.root, pin, &self.request.env) {
+            return failure("admission_failed", error);
+        }
+        let mut command = self.request.process();
         let keydir = if matches!(self.step, Step::PolicyBuild) {
             match policy_key::target(&self.binding.root, target) {
                 Ok(path) => {
@@ -326,12 +328,12 @@ impl Admission {
         } else {
             None
         };
-        if pin.mount.is_some() {
-            if let Err(error) = pin.revalidate() {
-                return failure("admission_failed", error);
-            }
+        let (reason, code, mut text, binary) = self.compile(command, keydir.as_deref(), pin);
+        if let Err(error) = preflight_disk::check(&self.binding.root, pin, &self.request.env) {
+            text.push_str(&format!("{error}\n"));
+            return ("admission_failed", 1, text, None);
         }
-        self.compile(command, keydir.as_deref(), pin)
+        (reason, code, text, binary)
     }
 }
 
@@ -345,3 +347,7 @@ mod platform;
 
 #[path = "preflight_cargo_child.rs"]
 mod child;
+
+#[path = "preflight_cargo_commands.rs"]
+mod commands;
+pub(super) use commands::{process, train};

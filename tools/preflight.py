@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from plangraph.spawner.host_ready import (cargo_build, cargo_child_env, cargo_lease, cargo_target_cap_gb,
                                           disk_free_gb, prune_stale_private_targets, reclaim_cargo_target,
                                           running_disk_refusal, shared_cargo_target)
-from plangraph.spawner.host_ready_source import CARGO_BUILD, build_parent, cargo_artifact, check_build_pin, policy_artifact
+from plangraph.spawner.host_ready_source import CARGO_BUILD, build_parent, check_build_pin, policy_artifact
 from plangraph.spawner.overflow import available_memory_mb
 
 RUST_TIMEOUT = 600
@@ -46,10 +46,7 @@ def ci_command():
 
 def ci_data(operation, facts=None):
     """Exchange JSON facts with the Rust CI policy."""
-    result = subprocess.run([*ci_command(), "data", operation], input=json.dumps(facts),
-                            capture_output=True, text=True)
-    if result.returncode:
-        raise ValueError(result.stderr.strip() or f"CI policy exited {result.returncode}")
+    result = subprocess.run([*ci_command(), "data", operation], input=json.dumps(facts), stdout=subprocess.PIPE, text=True, check=True)
     return json.loads(result.stdout)
 
 
@@ -156,15 +153,11 @@ def run_test_process(command, **kwargs):
 
 
 def run(command, cwd, env):
-    if "PLANGRAPH_PREFLIGHT_BINDING" in env and command[0] == "cargo" and command[1] != "fmt":
-        return json.loads(subprocess.check_output([env["PLANGRAPH_PREFLIGHT_CLI"], "ci", "data", "preflight-cargo"], input=json.dumps(dict(command=command, cwd=str(cwd))), env=env, text=True))
     timeout = check_timeout(command, cwd, env)
     try:
         nextest = command[:3] == ["cargo", "nextest", "run"]
         runner = run_test_process if nextest or is_affected_step(command) else subprocess.run
-        result = runner(command, cwd=cwd, env=env, text=True,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                timeout=timeout)
+        result = runner([*ci_command(), "preflight-process", *command], input=json.dumps((str(cwd), env), default=str), stdout=subprocess.PIPE, text=True, timeout=timeout)
         hangs = "".join(f"HUNG {binary}::{test}\n" for binary, test in nextest_hangs(result.stdout)) if nextest else ""
         return result.returncode, hangs + result.stdout
     except subprocess.TimeoutExpired as exc:
@@ -598,23 +591,7 @@ def reuse_policy(root, cleanup):
 
 
 def build_policy(root, env, cleanup):
-    """Build pg-policy and stage this checkout's own artifact while the shared lease is held.
-
-    The build target is keyed by the sources (policy_target), so no other checkout's build can
-    replace this artifact, and cleanup needs the exclusive lease, so the copy happens before release.
-    Returns (code, text, staged binary or None); an unusable lease is a failed build named in the
-    text, so the independent policy checks still run."""
-    refusal = running_disk_refusal(root)
-    if refusal:
-        return 1, refusal + '\n', None
-    keydir = policy_target(root)
-    code, text, binary = compile_policy(root, env, keydir)
-    if not code and binary is None:
-        code, text = 1, text + 'pg-policy build reported no usable executable\n'
-    refusal = running_disk_refusal(root)
-    if refusal:
-        return 1, text + refusal + '\n', None
-    return code, text, binary
+    return compile_policy(root, env, policy_target(root))
 
 
 # A live build holds a shared lease on the target; trimming waits this long, then skips.
@@ -654,6 +631,7 @@ def main(argv=None, root=None):
             for path in cleanup:
                 shutil.rmtree(path, ignore_errors=True)
             CARGO_BUILD.reset(token)
+            ci_data("preflight-end", (os.getpid(), id(cleanup)))
 
 
 def _main(argv, root, cleanup):
@@ -685,8 +663,7 @@ def _main(argv, root, cleanup):
     env = dict(os.environ)
     env['PATH'] = cargo_path(env)
     env = cargo_child_env(env)
-    env["PLANGRAPH_PREFLIGHT_CLI"], env["PLANGRAPH_PREFLIGHT_BINDING"], stage = ci_data("preflight-bind", dict(root=str(root), base=args.base, head=args.head))
-    cleanup.append(stage)
+    env = ci_data("preflight-begin", (str(root), args.base, args.head, os.getpid(), id(cleanup), env))
     # Nested test repositories own their revision history, not this checkout's base.
     for key in policy_bases:
         env.pop(key, None)
@@ -695,29 +672,12 @@ def _main(argv, root, cleanup):
     def python(name, *extra):
         return [interpreter, str(tools / name), *extra]
 
-    def run_cargo(command, cwd, command_env):
-        refusal = running_disk_refusal(root)
-        if refusal:
-            return 1, refusal + '\n'
-        code, output = run(command, cwd, command_env)
-        refusal = running_disk_refusal(root)
-        return (1, output + refusal + '\n') if refusal else (code, output)
-
     def invoke(command, cwd, command_env):
-        if command[0] != 'cargo' or command[1] == 'fmt':
-            return run(command, cwd, command_env)
-        return run_cargo(command, cwd, command_env)
+        return run(command, cwd, command_env)
 
     def build_train_cli(command_env):
-        build = ["cargo", "build", "--locked", "--manifest-path", "rust/Cargo.toml",
-                 "-p", "plangraph-cli", "--bin", "plangraph", "--message-format=json"]
         print("tests: building plangraph-cli before the affected-test deadline", flush=True)
-        code, output = run_cargo(build, root, command_env)
-        executable, output = cargo_artifact(output, "plangraph")
-        print(output, end="", flush=True)
-        if code or not executable:
-            raise FailFamily("plangraph-cli build did not produce PLANGRAPH_TEST_CLI")
-        return executable
+        return ci_data("preflight-train", (str(root), command_env))
 
     scrub = python("split/scrub_check.py", ".", "--base", json.loads(subprocess.run([*ci_command(), "data", "preflight-scrub-base"], input=json.dumps(dict(root=str(root), base=args.scrub_base or args.base, head=args.head)), stdout=subprocess.PIPE, text=True, check=True).stdout), "--head", args.head,
                    "--rules", str(tools / "split/manifest.toml"),

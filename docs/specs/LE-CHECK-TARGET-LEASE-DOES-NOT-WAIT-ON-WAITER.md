@@ -2,8 +2,8 @@
 
 - plan_source. Controller item `plangraph:LE-CHECK-TARGET-LEASE-DOES-NOT-WAIT-ON-WAITER`, C64, batches B3 and B15.
 - base commit. b8ad837be3d79e4bb41a7edc2548ef80a4538d60
-- card SHA-256. 89049426a410a5a3cc73abfa91b23537f377fa31c937be105fba1dab1ba0f270
-- tree SHA-256. 1b42955ed56d403fbdabaea0825a017d35b81f982729253de0039f93b57d7756
+- card SHA-256. d74897363a583119e343b0e87e7e668a044091b025d7108bee91d7eb24d68aa6
+- tree SHA-256. 5c02b09c977c80d532c55a8530b49e3c5cfea6e3363d8883f508e76197c02dea
 - evidence_after_deploy. Retain the first authorized build-host preflight receipt with the bound commit and observed outcome.
 
 ## Objective
@@ -28,7 +28,7 @@ Review r1 MED-2. Treat the five overlapping preflight scopes as one writer batch
 
 Use the target and lock identity, platform handling, retry deadline and lease lifetime from `src/plangraph/spawner/host_ready.py::_cargo_lease_for` and `src/plangraph/spawner/host_ready_source.py::_try_cargo_lock`. Keep cancellation-aware exclusive retries in `host_ready.py::_cargo_lease_for`. Own the preflight lifecycle and JSON serialization beside `LeaseWait` in `src/plangraph/spawner/probe_cleanup.py`. Use the existing `tools/pgtest.py::run_test_process` to observe child start and reap on cancellation, preserving the existing process-tree cleanup. The final file caps are 815 lines for `host_ready.py`, 326 for `probe_cleanup.py` and 629 for `pgtest.py` across the batch.
 
-For the Rust port authorized in batch lck-1089, managed preflights call `plangraph ci data preflight-cargo`. It owns exclusive retries, lifecycle receipts and child staging. The command uses the shared Cargo cache lock and the existing Rust process supervisor. The Python read lease still covers cached policy artifact reads, and the legacy Python bounded runner still covers affected tests.
+For the Rust port authorized in batch lck-1089, managed preflights call `plangraph ci preflight-process` and the native policy and train build commands. It owns exclusive retries, lifecycle receipts and child staging. The command uses the shared Cargo cache lock and the existing Rust process supervisor. The Python read lease still covers cached policy artifact reads, and the legacy Python bounded runner still covers affected tests.
 
 ### Lease evidence
 

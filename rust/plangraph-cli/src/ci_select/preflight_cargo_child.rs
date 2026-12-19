@@ -107,16 +107,6 @@ impl Admission {
         }
         let code = self.exit.and_then(|exit| exit.1).unwrap_or(1);
         let Some(executable) = self.step.executable() else {
-            let mut hangs = String::new();
-            if self
-                .request
-                .command
-                .starts_with(&["cargo".into(), "nextest".into(), "run".into()])
-            {
-                for (binary, test) in host_facts::hangs(&json!(output)) {
-                    hangs.push_str(&format!("HUNG {binary}::{test}\n"));
-                }
-            }
             return (
                 if code == 0 {
                     "completed"
@@ -124,7 +114,7 @@ impl Admission {
                     "child_failed"
                 },
                 code,
-                hangs + &output,
+                output.into_owned(),
                 None,
             );
         };

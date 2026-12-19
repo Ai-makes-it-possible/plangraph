@@ -34,7 +34,11 @@
         "CONTRIBUTING.md",
         "rust/plangraph-cli/tests/preflight_cargo_admission/fixture.rs",
         "tests/test_preflight_policy_prebuild.py",
-        "docs-map.d/df47bb5ea0fb803b15eb04b80a4212b62c77d05ab3a7e82404e4a0cb430a673b.map"
+        "docs-map.d/df47bb5ea0fb803b15eb04b80a4212b62c77d05ab3a7e82404e4a0cb430a673b.map",
+        "rust/plangraph-cli/src/ci_select/command.rs",
+        "rust/plangraph-cli/src/ci_select/preflight_cargo_commands.rs",
+        "rust/plangraph-cli/src/ci_select/preflight_disk.rs",
+        "rust/plangraph-cli/src/ci_select/preflight_session.rs"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"

@@ -16,6 +16,73 @@ use std::{
     time::Duration,
 };
 
+/// Disk refusal belongs to the native admission and never starts a compiler.
+#[test]
+fn policy_cap_refusal_is_recorded_before_start() {
+    let fixture = Fixture::new();
+    let run = fixture.start_configured("capped", "", &fixture.head, true, |cmd| {
+        cmd.env("PLANGRAPH_CARGO_TARGET_CAP_GB", "0");
+    });
+    let row = run.row("terminal", "admission_failed");
+    assert_eq!(row["step"], "policy_build");
+    assert!(row["pid"].is_null());
+    let (status, rows, detail) = run.finish();
+    assert_eq!(status.code(), Some(1), "{detail}");
+    assert!(rows.is_empty(), "{detail}");
+    assert!(
+        detail.contains("pg-policy build: cargo_target_cap"),
+        "{detail}"
+    );
+    assert!(!fixture.dir.path().join("capped.children").exists());
+}
+
+/// Reject cap growth after the compiler reaps and remove the native staging directory.
+#[test]
+fn policy_cap_growth_refuses_and_cleans_the_native_session() {
+    let fixture = Fixture::new();
+    let scratch = fixture.dir.path().join("scratch");
+    fs::create_dir(&scratch).unwrap();
+    let run = fixture.start_configured("growth", "cap", &fixture.head, true, |cmd| {
+        cmd.env("PLANGRAPH_CARGO_TARGET_CAP_GB", "0.001")
+            .env("TMPDIR", &scratch);
+    });
+    let active = run.row("active", "spawned");
+    let terminal = run.row("terminal", "admission_failed");
+    assert_eq!(terminal["request_id"], active["request_id"]);
+    assert_eq!(terminal["pid"], active["pid"]);
+    assert_eq!(terminal["exit_code"], 0);
+    assert!(terminal["child_exit_ns"].is_u64());
+    let (status, rows, detail) = run.finish();
+    assert_eq!(status.code(), Some(1), "{detail}");
+    assert!(rows.is_empty(), "{detail}");
+    assert!(
+        detail.contains("pg-policy build: cargo_target_cap"),
+        "{detail}"
+    );
+    assert_eq!(fs::read_dir(scratch).unwrap().count(), 0);
+    assert!(cargo_cache::try_exclusive_lease(&fixture.target())
+        .unwrap()
+        .is_some());
+}
+
+/// A successful Cargo exit cannot report a staged policy without a usable artifact.
+#[test]
+fn policy_missing_artifact_is_a_staging_failure() {
+    let fixture = Fixture::new();
+    let run = fixture.start("missing", "missing", &fixture.head);
+    let active = run.row("active", "spawned");
+    let terminal = run.row("terminal", "staging_failed");
+    assert_eq!(terminal["request_id"], active["request_id"]);
+    assert_eq!(terminal["exit_code"], 0);
+    let (status, rows, detail) = run.finish();
+    assert_eq!(status.code(), Some(1), "{detail}");
+    assert!(rows.is_empty(), "{detail}");
+    assert!(
+        detail.contains("pg-policy build reported no usable executable"),
+        "{detail}"
+    );
+}
+
 /// Hold the artifact open until staging tries to read it and probe the real target lock.
 #[test]
 fn policy_staging_keeps_the_compiler_lease_exclusive() {
