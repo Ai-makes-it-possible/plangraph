@@ -149,6 +149,22 @@ Before dispatching each subsequent slice, record its exact file list, added plus
 and check in its own card and tree. Serialize shared routing, retry and `.docs-map` changes in plan
 order.
 
+### Checkpoints at the current base
+
+Slice 1 landed in PR #1441, recorded under D-7262
+(`plangraph-data:router/docs/decisions-log.md:7030`). The checkpoint specs
+below were prepared at `c4fac016f53388403c4d5daf184d54ef59524558`.
+The parent card still describes the reviewed slice 1 artifact.
+
+- [Rust planner](OR-REGISTRY-RECONCILE-RUST-PLANNER.md) covers slice 2 candidate
+  projection and route parity on default, installed and restored rows.
+- [Rust dispatch](OR-REGISTRY-RECONCILE-RUST-DISPATCH.md) follows the planner.
+  Confirm its replacement door and Python deletion inventory at the planner
+  head before authorizing the implementation checkpoint.
+- [Supervisor restart](OR-REGISTRY-RECONCILE-SUPERVISOR-RESTART.md) follows
+  dispatch and owns slice 3. Keep its part attachment, identity and retry
+  budgets unchanged by the later CLI-owned slice.
+
 1. **Fleet cutover and configured route exclusions.** Land the default policy, registry removal,
    models guide, central drift playbook and Rust fixtures together. The removed declaration and
    its gate land atomically with the new absence assertion and the deletion-only migration of

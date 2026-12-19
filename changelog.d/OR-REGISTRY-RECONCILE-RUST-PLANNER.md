@@ -1,0 +1,1 @@
+- Project retired gateway transports out of Rust planner candidates before ranking. Preserve disabled reasons and validate saved bindings against current leg facts.

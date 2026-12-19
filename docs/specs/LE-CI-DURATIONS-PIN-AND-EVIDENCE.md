@@ -6,6 +6,41 @@
 - tree SHA-256. c1296cc7522d81d2a695a908ce6cc3371f82fe05be5c87baefc2e1df1122cc06
 - evidence_after_deploy. Report matched cohorts of ten eligible train runs before and after the pin, the per-suite shard spreads, the number of pg-spawnd builds per run, and time to ci-gate.
 
+### Current-base dispatch hold
+
+Rechecked at `c4fac016f53388403c4d5daf184d54ef59524558`. Keep the reviewed
+artifact and cohort contract below as the decision record. Its base commit and
+verifier refer to the historical workflow. The current workflow has a different
+producer and pin precedence.
+
+- `.github/workflows/tests.yml:148-196` assembles attempt-scoped per-shard
+  artifacts from a green run whose head reached main. The resulting
+  `pytest-durations-pin` artifact supplies the current workflow's shards.
+- The fallback paths at `.github/workflows/tests.yml:565` and `:954` are
+  `deploy/ci-watch/pytest-durations-general.json` and
+  `deploy/ci-watch/pytest-durations-postgres.json`. When present, the dynamic
+  artifact takes precedence at `:572` and `:960`. The reviewed
+  `.github/pytest-durations-*.json` paths are outside that call path. Current
+  full coverage uses the helper job at `:382-418`.
+- DEFAULT for the operator: retarget the item to current consumers and compare
+  ten matched runs with and without usable weights, labeling fallback versus
+  artifact use. For a fallback pin, publish the two current fallback paths in
+  one data-only change and bind each map to the same source run and attempt.
+  Count an after run as exercising the fallback pin only when its jobs
+  actually used that pin. For an artifact-path comparison, record the timing
+  artifact identity and distinguish its effect from a committed fallback.
+- Alternative: retain the original reviewed pin contract after
+  LE-CI-TRAIN-CACHE-PARTITION-ARTIFACT exposes its exact producer and consumers.
+  Sequence any workflow change after PR #1480 and confirm the current workflow
+  owner. A new verifier implementation or change to existing Python behavior
+  requires a Rust port under D-7207.
+- No qualifying archived capture or matched outcome data was available in the
+  pinned checkouts. Before dispatch freeze the measurement windows and obtain
+  independent run/attempt, job and artifact evidence. The item thresholds
+  remain ten matched pairs, at most 120 seconds from each shard to its suite
+  median, one helper build per run, and an after median below 600 seconds.
+  Update the existing card and tree when the workflow contract is selected.
+
 ## Objective
 
 Pin elapsed test durations for both pytest suites so their existing scheduler can balance work by measured time (`tests/_split_ci_environment.py::shard_items`, `tests/_split_ci_environment.py::_weighted_shard`).

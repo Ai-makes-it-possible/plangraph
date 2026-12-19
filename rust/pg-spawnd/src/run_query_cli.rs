@@ -187,7 +187,7 @@ struct SpawnOptions<'a> {
     review: bool,
 }
 
-/// Extract the wait budget without interpreting the legacy spawn card or prompt.
+/// Extract the wait budget and reject disabled pins without reading the legacy card or prompt.
 fn spawn_options(args: &[OsString]) -> Result<SpawnOptions<'_>, String> {
     let mut forwarded = Vec::with_capacity(args.len());
     let mut state = None;
@@ -222,6 +222,18 @@ fn spawn_options(args: &[OsString]) -> Result<SpawnOptions<'_>, String> {
         } else if let Some(value) = arg.to_str().and_then(|arg| arg.strip_prefix("--wait=")) {
             wait = seconds(value)?;
         } else {
+            if let Some(flag) = arg.to_str() {
+                let selector = match flag.split_once('=') {
+                    Some(("--leg" | "--model", value)) => Some(value),
+                    None if matches!(flag, "--leg" | "--model") => {
+                        flags.peek().and_then(|value| value.to_str())
+                    }
+                    _ => None,
+                };
+                if let Some(model) = selector {
+                    crate::dispatch_transport::reference(model).map_err(message)?;
+                }
+            }
             if arg == "--role" {
                 role = flags.peek().and_then(|arg| arg.to_str());
             } else if let Some(value) = arg.to_str().and_then(|arg| arg.strip_prefix("--role=")) {

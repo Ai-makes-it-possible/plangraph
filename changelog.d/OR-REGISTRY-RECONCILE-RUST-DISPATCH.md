@@ -1,0 +1,1 @@
+- Refuse direct Meta model selectors and native Muse launches at the Rust admission and worker boundaries.

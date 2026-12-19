@@ -271,6 +271,7 @@ pub(crate) fn cover_with_fallback(
         |seat, plan| runs.spawn(state, seat, host, role.clone(), plan),
     )
 }
+/// Select the shared launch path and verify its transport before reserving a worker.
 pub(crate) fn spawn(
     state: &Path,
     args: &Args,
@@ -333,6 +334,7 @@ pub(crate) fn spawn(
     {
         return Err(ToolError::Internal("route adapter returned no leg".into()));
     }
+    crate::dispatch_transport::leg(leg)?;
     if role == "review" && args["card"]["review_parts"] == true {
         return crate::review_part_families::dispatch(state, args, host, runs, &plan);
     }

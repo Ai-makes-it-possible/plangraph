@@ -253,6 +253,7 @@ pub(crate) fn probe(state: &Path, args: &Args) -> Result<String, ToolError> {
 pub(crate) fn native_spawn(state: &Path, args: &Args) -> Result<Value, ToolError> {
     crate::card_sandbox::check(args)?;
     crate::spawn::validate(args)?;
+    crate::dispatch_transport::selection(args)?;
     if !args["card"]
         .get("repo")
         .and_then(Value::as_str)

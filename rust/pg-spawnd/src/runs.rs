@@ -147,6 +147,7 @@ impl Runs {
         crate::run_owner_client::wait(state, &run_id, false, Some(timeout))
     }
 
+    /// Start an admitted launch only while its selected and rendered transports are permitted.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn start_prepared(
         &self,
@@ -164,6 +165,8 @@ impl Runs {
         dry: bool,
         part: Option<&crate::review_part_scope::PartDispatch<'_>>,
     ) -> Result<Value, ToolError> {
+        crate::dispatch_transport::leg(leg)?;
+        crate::dispatch_transport::rendered(&launch)?;
         let lab = crate::lab::Lab::load_or_warn();
         if lab.enabled {
             let repos = crate::prompt::repos();

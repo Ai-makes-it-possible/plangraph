@@ -1,0 +1,30 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-OPENCODE-ZEN-FREE-ID-FAILS-WHILE-OPENCODE-GO-IS-ACTIVE": {
+      "outcome": "Resolve or refuse Zen free review bindings when OpenCode Go is active and retry the named refusal on another eligible leg.",
+      "read_set": [
+        "src/plangraph/planner/legs.py",
+        "src/plangraph/spawner/opencode_isolation.py",
+        "src/plangraph/spawner/launch_spec.py",
+        "src/plangraph/spawner/target.py",
+        "src/plangraph/spawner/runner.py",
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "rust/plangraph-cli/src/review_fallback.rs",
+        "rust/worker-core/src/outcome/markers.rs",
+        "catalog/ai-registry.json"
+      ],
+      "write_set": [],
+      "exports": [],
+      "forbid_paths": [],
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "public-contract"
+      ],
+      "estimate_tokens": 12000
+    }
+  }
+}

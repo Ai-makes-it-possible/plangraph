@@ -19,6 +19,29 @@ check excludes the `meta/` leg from other roles and refuses its pins. Verify
 review, implement, research and orchestrate routes plus pin refusals on every
 host. Keep the separate OpenRouter policy in force.
 
+### Rust candidate projection
+
+The worker-core projector takes resolved default, installed and restored leg
+facts, the requested role and a single Unix timestamp. Installed rows replace
+default rows with the same ID in place. Restored-only rows supply skip reasons.
+Explicit bindings compare the current launch identity using the effective
+provider, inferred from the qualified model when the resolver omits it.
+
+Native Muse CLI (including default Windows executable suffixes) and direct
+Meta API identities (`meta`, `console-meta`, `meta_api` and `meta-api`) produce
+a permanent `gateway_transport_disabled` skip with `leg_disabled` evidence.
+Ordinary disables expire at their timestamp. The planner replay checks stable
+candidate order ahead of Rust dispatch.
+
+### Rust transport refusal
+
+Explicit qualified selectors for the disabled transports receive
+`gateway_transport_disabled` from the native route and spawn tools and from
+the installed spawn CLI. The native launcher checks the selected row and the
+executable and model arguments returned by the renderer. After a queued run
+gets a worker, the monitor resolves the executable again before recording a
+launch marker. A refusal there releases the worker through normal run cleanup.
+
 ## Writer and review ordering
 
 The review route policy also carries the [train single-seat rules](spawner-reliability.md#train-part-single-seat-rules).

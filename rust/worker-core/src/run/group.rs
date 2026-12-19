@@ -33,6 +33,21 @@ pub struct LaunchSpec<'a> {
     pub env: &'a [(OsString, OsString)],
     pub stdin_piped: bool,
 }
+impl LaunchSpec<'_> {
+    /// Resolve the executable with the launch environment immediately before starting it.
+    pub(super) fn transport_skip(&self) -> Option<crate::routing_policy::CandidateSkip> {
+        let parent_path = std::env::var_os("PATH");
+        let search_path = self
+            .env
+            .iter()
+            .find(|(key, _)| {
+                key == "PATH" || cfg!(windows) && key.to_string_lossy().eq_ignore_ascii_case("PATH")
+            })
+            .map(|(_, value)| value.as_os_str())
+            .or(parent_path.as_deref());
+        crate::routing_policy::executable_transport_skip(self.program, self.cwd, search_path)
+    }
+}
 #[derive(Debug)]
 pub struct Identity {
     pub pid: u32,

@@ -1,0 +1,27 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LAND-SETTLE-WIRED-INTO-MERGE-LAND": {
+      "outcome": "Resume exact merged-train settlement through the Rust journal and derive Keeper acknowledgment from checked results.",
+      "read_set": [
+        "tools/merge_batch_land.py",
+        "tools/merge_batch_build.py",
+        "tools/merge_batch_plan.py",
+        "src/plangraph/keeper/store_merge_locks.py",
+        "rust/plangraph-cli/src/land/cli.rs",
+        "rust/plangraph-cli/src/land/finish.rs",
+        "rust/plangraph-cli/tests/landing_settlement.rs"
+      ],
+      "write_set": [],
+      "exports": [],
+      "forbid_paths": [],
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 12000
+    }
+  }
+}
