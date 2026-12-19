@@ -731,6 +731,9 @@ fn cargo_preparation_reports_cache_before_a_harness_can_run() {
         bin.path(),
         "cargo",
         r#"#!/bin/sh
+if [ "$1" = metadata ]; then
+    exec "$FIXTURE_CARGO" "$@"
+fi
 if [ "$1" = nextest ]; then
     echo '{"rust-suites":{}}'
     exit 0
@@ -757,6 +760,7 @@ esac
         .current_dir(root)
         .args(["fast-checks", "--owned-worktree", "--base", &base])
         .env("PATH", path)
+        .env("FIXTURE_CARGO", env!("CARGO"))
         .env("CARGO_HOME", bin.path())
         .env("HOME", bin.path())
         .env("PG_FAST_CHECK_SLOT_WAIT_S", "90");

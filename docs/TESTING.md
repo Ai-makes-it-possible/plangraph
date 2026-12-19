@@ -150,8 +150,9 @@ These are performance goals, not assertions to weaken when a host is overloaded.
 Fast checks run `cargo nextest list --workspace` before compiling the selected
 test targets when the main Rust job is selected or a workflow changes.
 Nextest must report at least one case for each harness-free integration target.
-Fast checks use Cargo metadata to resolve member globs and exclusions before
-reading the harness declarations in those manifests.
+Fast checks use the same Cargo for listing and metadata, including on hosts
+whose login PATH omits the Cargo bin directory. Metadata resolves member globs
+and exclusions before the check reads the harness declarations.
 
 ## Preflight Rust target and sccache
 
@@ -165,6 +166,8 @@ The next run recreates a registered checkout with those flags under the same slo
 Snapshot verification and child execution both clear inherited repository, worktree and
 index overrides before entering a detached checkout.
 Fast-check Cargo output uses plain diagnostics for the check log and its parsers.
+A loaded-host timeout in affected tests publishes a red receipt for the checked
+tree. The exit status lets the caller retry that head on another host.
 
 Install the repository-pinned cargo-nextest release (see `.github/actions/setup-nextest/action.yml`)
 for Rust preflight. Ordinary preflight runs the selected Rust cases using

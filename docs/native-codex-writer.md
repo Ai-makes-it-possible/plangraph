@@ -511,6 +511,10 @@ with an idle warm Cargo slot or an isolated temporary target. Remote checks run 
 and the writer imports the validated green receipt for the exact head before
 review or push.
 
+An affected-test timeout on a loaded check host leaves a red receipt there.
+The native writer retries the same head on its own host after a remote timeout
+of this kind. Local loaded-host timeouts use the build-capacity backoff.
+
 When build capacity forces a retry, the writer records the affected build host
 and the start of the backoff, releasing its writer place while it waits. Its
 item keys remain held. The supervisor clears the wait before retrying and

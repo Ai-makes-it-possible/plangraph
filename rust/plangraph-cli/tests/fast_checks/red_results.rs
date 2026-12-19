@@ -44,6 +44,7 @@ esac
         "cargo",
         r#"#!/bin/sh
 case "$1" in
+metadata) exec "$FIXTURE_CARGO" "$@";;
 nextest) echo '{"rust-suites":{}}';;
 clippy) test -z "$FAIL_CLIPPY";;
 test)
@@ -69,6 +70,7 @@ esac
                 .unwrap(),
             )
             .env("FAIL_CLIPPY", lint)
+            .env("FIXTURE_CARGO", env!("CARGO"))
             .env("NO_PYTEST", no_pytest)
             .env("PLANGRAPH_STATE_DIR", root.join("state"))
             .output()

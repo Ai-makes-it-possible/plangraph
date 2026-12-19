@@ -38,3 +38,31 @@ fn busy_child_publishes_no_receipt() {
     assert!(receipt.lines().any(|line| line == tree_line));
     assert!(git(root, &["rev-parse", "--verify", &reference]).is_ok());
 }
+
+/// A loaded-host timeout keeps the red receipt and tells the caller to retry.
+#[cfg(unix)]
+#[test]
+fn loaded_host_timeout_publishes_a_red_receipt_and_requests_retry() {
+    use std::{os::unix::process::ExitStatusExt, process::ExitStatus};
+    let (repo, head) = tests::repo();
+    let root = repo.path();
+    let tree = git(root, &["rev-parse", &format!("{head}^{{tree}}")]).unwrap();
+    let results = root.join("results");
+    let rows = "check affected-tests rc=1 wall=1.250\n";
+    std::fs::write(&results, rows).unwrap();
+    let error = owned::settle(
+        root,
+        &head,
+        Some(&tree),
+        &results,
+        ExitStatus::from_raw(stamp::HOST_BUSY_EXIT << 8),
+    )
+    .unwrap_err();
+    let receipt = std::fs::read_to_string(fast_check_stamp(root, &head).unwrap()).unwrap();
+    assert!(
+        receipt.contains(&format!("result red\n{rows}")),
+        "{receipt}"
+    );
+    assert!(receipt.lines().any(|line| line == format!("tree {tree}")));
+    assert_eq!(exit_code(&Err(error)), stamp::HOST_BUSY_EXIT);
+}

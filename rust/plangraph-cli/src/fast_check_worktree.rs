@@ -272,10 +272,6 @@ pub(super) fn run_at(
         fs::rename(&compiled, stamp.with_extension("compile.json"))
             .map_err(|error| error.to_string())?;
     }
-    if status.code() == Some(receipt::HOST_BUSY_EXIT) {
-        let _ = fs::remove_file(&results);
-        return Err(format!("{}: no receipt for {head}", receipt::HOST_BUSY));
-    }
     if status.code() != Some(receipt::BUSY_EXIT) {
         if let Some(candidate) = candidate {
             let (checks, budget) = read_checks(&results)?;
@@ -318,6 +314,12 @@ pub(super) fn settle(
         Some(tree) => receipt::publish_owned(root, head, tree, &checks, budget)?,
         None => receipt::publish_with_budget(root, head, &checks, budget)?,
     };
+    if status.code() == Some(receipt::HOST_BUSY_EXIT) {
+        return Err(format!(
+            "{}: affected tests timed out for {head}",
+            receipt::HOST_BUSY
+        ));
+    }
     if !status.success() {
         return Err(format!("owned worktree checks failed ({status})"));
     }

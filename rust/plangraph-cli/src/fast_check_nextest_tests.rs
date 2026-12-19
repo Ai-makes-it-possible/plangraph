@@ -18,7 +18,7 @@ fn fast_checks_refuse_unsupported_harness_during_nextest_list() {
     let validate_inventory = |value: serde_json::Value| {
         let mut file = tempfile::tempfile().unwrap();
         write!(file, "{value}").unwrap();
-        validate(fixture.path(), file)
+        validate(fixture.path(), file, Command::new(env!("CARGO")))
     };
     let mut inventory = json!({"rust-suites":{"demo::custom":{"testcases":{}}}});
     assert!(validate_inventory(inventory.clone())
@@ -61,5 +61,5 @@ fn fast_checks_list_custom_harnesses_in_glob_members() {
         json!({"rust-suites":{"demo::custom":{"testcases":{"case":{}}}}})
     )
     .unwrap();
-    validate(fixture.path(), inventory).unwrap();
+    validate(fixture.path(), inventory, Command::new(env!("CARGO"))).unwrap();
 }

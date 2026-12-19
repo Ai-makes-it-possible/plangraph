@@ -177,6 +177,7 @@ fn exit_code(result: &Result<()>) -> i32 {
     }
 }
 
+/// Run the requested fast-check mode and record its outcome.
 fn execute(args: &[String]) -> Result<()> {
     if args
         .first()
@@ -725,6 +726,13 @@ fn execute(args: &[String]) -> Result<()> {
         &failures,
         results.as_deref(),
     );
+    if !red_tests.is_empty() {
+        println!("fast-checks red tests:");
+        let mut printed = std::collections::HashSet::new();
+        for test in red_tests.iter().filter(|test| printed.insert(*test)) {
+            println!("{test}");
+        }
+    }
     if failures == ["affected-tests"]
         && !red_tests.is_empty()
         && red_tests
@@ -733,13 +741,6 @@ fn execute(args: &[String]) -> Result<()> {
     {
         if let Some(busy) = crate::fast_check_dispatch::host_busy_timeout("affected-tests") {
             return Err(busy);
-        }
-    }
-    if !red_tests.is_empty() {
-        println!("fast-checks red tests:");
-        let mut printed = std::collections::HashSet::new();
-        for test in red_tests.iter().filter(|test| printed.insert(*test)) {
-            println!("{test}");
         }
     }
     result

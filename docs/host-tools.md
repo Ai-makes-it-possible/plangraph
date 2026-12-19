@@ -519,8 +519,9 @@ Interactive checks use an isolated temporary target if a warm slot is unavailabl
 and the caller has omitted the wait setting. The shared Cargo pool sizes leases,
 holder inventories and checks from cores, available memory and disk. The admission
 record names the lock, holder PID and run.
-The final record includes waited milliseconds. Exit 75 reports busy, so dispatch
-can retry the check on another eligible host. The `cargo.queue`
+The final record includes waited milliseconds. Exit 75 reports a busy pool.
+Exit 76 reports an affected-test timeout on a loaded host with a red receipt.
+Dispatch can retry either exit on another eligible host. The `cargo.queue`
 oversight check reports a host when an active wait exceeds five minutes, a
 finished wait exceeds ten minutes, or the last hour's wait time exceeds build
 time. For long active waits it includes the waiting runs, lock holders and
