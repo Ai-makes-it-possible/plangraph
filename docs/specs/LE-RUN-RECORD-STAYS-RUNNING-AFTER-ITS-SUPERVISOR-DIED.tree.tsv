@@ -1,6 +1,6 @@
 path	disposition	budget	entry points	new or changed
 .docs-map	write	35	C1 E1	changed
-capabilities.toml	write	24	C1 E1	new
+capabilities.d/LE-RUN-RECORD-STAYS-RUNNING-AFTER-ITS-SUPERVISOR-DIED.toml	write	24	C1 E1	new
 changelog.d/LE-AGENT-PS-REMOTE-HOST-QUERY-FAULTS.md	write	20	C1 E1	changed
 changelog.d/spawner-dead-run-reap.md	write	20	C1 E1	new
 deploy/manifest.toml	write	30	C1 E1 installed CLI	changed

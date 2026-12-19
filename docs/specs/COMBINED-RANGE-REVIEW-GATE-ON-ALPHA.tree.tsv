@@ -37,6 +37,6 @@ docs/landing-train.md	write	55	alpha intake, rollout and beta cut	changed
 docs/REVIEW-METHOD.md	write	50	incremental review and exact status	changed
 AGENTS.md	write	15	alpha and beta branch rules	changed
 skills/attended-implementer/references/operating-model.md	write	30	intake cadence, cap and promotion rules	changed
-capabilities.toml	write	25	combined review and promotion capability entries	changed
+capabilities.d/COMBINED-RANGE-REVIEW-GATE-ON-ALPHA.toml	write	25	combined review and promotion capability entries	new
 .docs-map	write	10	alpha review module documentation links	changed
 changelog.d/COMBINED-RANGE-REVIEW-GATE-ON-ALPHA.md	write	8	user-visible gate behavior	new

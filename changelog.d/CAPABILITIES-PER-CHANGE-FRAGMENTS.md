@@ -1,0 +1,1 @@
+- Move capability declarations to `capabilities.d/` fragments so parallel changes can declare capabilities independently.

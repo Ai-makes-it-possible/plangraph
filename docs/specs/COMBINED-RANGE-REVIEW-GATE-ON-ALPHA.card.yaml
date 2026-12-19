@@ -58,7 +58,7 @@ cards:
       - docs/REVIEW-METHOD.md
       - AGENTS.md
       - skills/attended-implementer/references/operating-model.md
-      - capabilities.toml
+      - capabilities.d/COMBINED-RANGE-REVIEW-GATE-ON-ALPHA.toml
       - .docs-map
       - changelog.d/COMBINED-RANGE-REVIEW-GATE-ON-ALPHA.md
     exports:
