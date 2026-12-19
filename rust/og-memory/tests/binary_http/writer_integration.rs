@@ -88,16 +88,13 @@ fn contract_mismatch_queues_owned_routing_alert() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-/// The timer's snapshot pull reports the same compatibility failure as interactive operations.
+/// The timer's snapshot pull reports contract mismatches when its configured reserve is met.
 #[test]
 fn snapshot_pull_contract_mismatch_queues_owned_routing_alert() {
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let base = format!("http://{}/graphs/plangraph", listener.local_addr().unwrap());
-    // The pull enforces its disk floor on the state volume. Use the build
-    // volume so pressure on the system temporary volume cannot stop the request.
-    let executable = std::env::current_exe().unwrap();
-    let root = tempfile::tempdir_in(executable.parent().unwrap()).unwrap();
+    let root = tempfile::tempdir().unwrap();
     let path = root.path().join("token");
     let mut token = std::fs::OpenOptions::new()
         .write(true)
@@ -115,13 +112,17 @@ fn snapshot_pull_contract_mismatch_queues_owned_routing_alert() {
             r#"{"code":"api_contract_mismatch"}"#,
         );
     });
-    let output = binary(&["snapshot-pull"])
-        .env("XDG_STATE_HOME", root.path())
-        .env("OG_MEMORY_BASE_URL", &base)
-        .env("OG_MEMORY_TOKEN_FILE", &path)
-        .env("HOST_LINK_ID", "fixture")
-        .output()
-        .unwrap();
+    let snapshot_pull = |floor: u64| {
+        binary(&["snapshot-pull"])
+            .env("XDG_STATE_HOME", root.path())
+            .env("OG_MEMORY_BASE_URL", &base)
+            .env("OG_MEMORY_TOKEN_FILE", &path)
+            .env("OG_MEMORY_SNAPSHOT_MIN_FREE_BYTES", floor.to_string())
+            .env("HOST_LINK_ID", "fixture")
+            .output()
+            .unwrap()
+    };
+    let output = snapshot_pull(1);
     assert!(
         String::from_utf8_lossy(&output.stderr).contains("snapshot-pull failed reason=Unavailable"),
         "{output:?}"
@@ -134,6 +135,13 @@ fn snapshot_pull_contract_mismatch_queues_owned_routing_alert() {
             .unwrap();
     assert_eq!(event["recipient"], "routing");
     assert_eq!(event["item_key"], "plangraph:LE-OMNIGRAPH-CONTRACT-ALERT");
+
+    let output = snapshot_pull(u64::MAX);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("snapshot-pull failed reason=DiskFloor"),
+        "{output:?}"
+    );
 }
 
 /// Answer a fixture request without retaining response bodies in logs.

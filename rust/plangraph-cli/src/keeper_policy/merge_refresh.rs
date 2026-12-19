@@ -128,7 +128,7 @@ pub(super) fn order_projects(mut projects: Vec<String>) -> Vec<String> {
 }
 
 /// Accept the registered-ref grammar before using a ref or remote in Git arguments.
-fn valid_ref(reference: &str) -> bool {
+pub(super) fn valid_ref(reference: &str) -> bool {
     !reference.is_empty()
         && !reference.starts_with('-')
         && !reference.contains("..")

@@ -458,6 +458,12 @@ caches in candidate order. Merge and CI lookups reuse one observation per
 adapter and exact arguments for the generation. Nested attempts count actual
 adapter calls, including failures.
 
+The [Rust preview](keeper-operations.md#read-only-keeper-merge-refresh)
+prepares ordinary deployment proofs, immutable lane ancestry and hosted PR
+observations in repository batches before calling the same evidence policy.
+The preview uses the existing readers for observations that the native
+batch could not verify.
+
 Stage durations sum work across threads, so they can exceed elapsed wall time.
 `residual_ms` subtracts the wall time covered by any top-level stage before
 rounding. It includes project enumeration and work inside the publication mutex.
