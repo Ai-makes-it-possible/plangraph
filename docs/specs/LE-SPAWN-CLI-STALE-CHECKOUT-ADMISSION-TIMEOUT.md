@@ -2,8 +2,8 @@
 
 - plan_source. Keeper item `plangraph:LE-SPAWN-CLI-STALE-CHECKOUT-ADMISSION-TIMEOUT`; D-5864 in `plangraph-data:router/docs/decisions-log.md:1328`.
 - base commit. c4fac016f53388403c4d5daf184d54ef59524558
-- card SHA-256. 0207139940680b7b5d9fe84a7697d52d8b692b02ccd4e2a50e1e3965e7ca2e19
-- tree SHA-256. 227af12c258b7394f0b2aa53997fa14ef047e0ec9b2752c546e965d3a724c08f
+- card SHA-256. 25017c34613bcf7fece9387a3b11b75d8cdb44da0e65eec26e9caf3d3c197ee0
+- tree SHA-256. c1c7d3890a1d36fba467d8cce52cb1c92f175d9c7845234e7cde500801ad185b
 - evidence_after_deploy. Read back the installed command and its effective main checkout on all three fleet roles; replay each admission wait and retain the resulting redacted record.
 
 ## Objective
@@ -12,17 +12,17 @@ Install a supported `plangraph-spawn` entry on PATH from the configured main che
 
 ## Decision sources
 
-- D-5864 and the production-from-main rule use the configured main checkout's trusted path and refreshed default ref. Compare the command's actual code checkout, including independent clones and symlinks, to that verified ref. DEFAULT limit is zero commits behind for production entry; allow a positive ceiling only if the operator specifies it. Fetch or ref resolution failure yields explicit checkout-unverified rather than a synthetic lag number. The existing reviewed-work admission exception in `base_fresh.py::admit_base` applies to the target worktree, not the command checkout.
+- D-7289 sets zero lag for the installed main entry. Resolve the actual code checkout, including independent clones and symlinks, against the refreshed default ref of the trusted configured main checkout (D-5864). Refuse a stale checkout with the measured lag and threshold. Fetch or ref resolution failure yields `checkout-unverified`. The reviewed-work exception in `base_fresh.py::admit_base` still applies to the target worktree.
 - Keep the current total 180-second admission budget and existing probe budget policy (`docs/SPAWNER.md:220`). Report elapsed monotonic time, a machine-readable wait phase and its last known redacted state. Phase choices come from the actual waits: base fetch, RAM/slot admission, or leg resolution/probe. A deadline before any phase observation uses a named initialization state.
 
 ## State and ownership
 
-Host setup owns registration of a user-level launcher. Resolve the configured checkout and supported import/install context independently of working directory. The parent launcher owns deadline and admission receipt; the supervised child owns the last typed wait update. A timeout persists before cleanup and survives a late child exit via `rust/worker-core/src/run/lifecycle.rs`. Keep refused-worktree ownership rules, never remove a continuation, and create nothing for dry run beyond its existing behavior.
+Host setup owns registration of a user-level launcher. Resolve the configured checkout and supported import/install context independently of working directory. The parent launcher owns deadline and admission receipt. The supervised child owns the last typed wait update. A timeout persists before cleanup and survives a late child exit via `rust/worker-core/src/run/lifecycle.rs`. Keep refused-worktree ownership rules, never remove a continuation, and create nothing for dry run beyond its existing behavior.
 
 ## Call paths
 
-- Conditional source inventory starts at `rust/plangraph-cli/src/setup.rs::run_selected` and `::apply`, `rust/pg-spawnd/src/install_check.rs` and the current `tools/plangraph-spawn.py` door. Extend the existing install contract when the production launcher choice is confirmed. Correct `docs/SPAWNER.md` and `skills/plangraph-spawn/SKILL.md` examples after the owning doc PR. Sequence protected release or doc changes after PR #1449's relevant tranche and record the current owner.
-- `src/plangraph/spawner/cli.py::main` routes detached CLI and `base_fresh.py::_admitted_spawn` handles the legacy acknowledgment and timeout. Port that handshake, preserving the MCP/admission API semantics. Switch its callers to the same Rust lifecycle then delete the replaced Python. Do not add a shell source file under the freeze.
+- Extend the installed `plangraph-spawn` entry declared in `deploy/manifest.toml` and selected by `rust/pg-spawnd/src/main.rs::main` and `run_query_cli.rs::installed`. Keep its query verbs and switch documented PATH calls in `docs/SPAWNER.md` and `skills/plangraph-spawn/SKILL.md` with their current owners.
+- D-7289 ports the bounded admission handshake to Rust. Both the foreground and detached spawn branches in `src/plangraph/spawner/cli.py` call `base_fresh.py::admitted_spawn`. Move both calls and the installed compatibility dispatch to the Rust lifecycle, preserve MCP/admission API semantics, and delete the replaced Python. Treat a durable writer queue receipt as a completed admission, as in `base_fresh.py::_admitted_spawn`.
 
 ## Reuse
 
@@ -39,4 +39,4 @@ Replacing the entire spawner, altering target-worktree freshness decisions, incr
 
 ## Acceptance
 
-Confirm the production lag limit and whether the existing installed Rust shim can front the legacy command until the Rust acknowledgment port. DEFAULT install a Rust entry fronting the admitted main CLI and port the handshake as a dependency-closed checkpoint. Alternative combine launcher and full native CLI switch when that port is available. Close the caller, host setup manifest and later PR ownership inventory before dispatch.
+Complete the installed entry and bounded Rust handshake together. Run both tests and read back the configured main entry and the named timeout phases after deployment. Close the legacy caller, installation and deletion inventory before making the switch.

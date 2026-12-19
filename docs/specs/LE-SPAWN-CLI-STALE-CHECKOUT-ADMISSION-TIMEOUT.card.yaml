@@ -12,9 +12,14 @@
         "src/plangraph/spawner/base_fresh.py",
         "rust/worker-core/src/run/lifecycle.rs",
         "docs/SPAWNER.md",
-        "setup/manifest.toml"
+        "setup/manifest.toml",
+        "deploy/manifest.toml",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/run_query_cli.rs"
       ],
-      "write_set": [],
+      "write_set": [
+        "changelog.d/LE-SPAWN-CLI-STALE-CHECKOUT-ADMISSION-TIMEOUT.md"
+      ],
       "exports": [],
       "forbid_paths": [],
       "heldout_check": null,
