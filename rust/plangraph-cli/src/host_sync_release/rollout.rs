@@ -3,13 +3,12 @@ use super::refresh_main::verify_current;
 use super::{
     binary_dir, git, install_with, plan, readback,
     rollout_artifacts::{BuildHost, BuildRelease},
-    stamp_path, state_path,
+    stamp_path, state_path, InstallHost,
 };
 use crate::{atomic, ci_watch::github::Gh, oversight};
 use pg_worker_core::redact;
 use serde::Deserialize;
 use std::{
-    collections::BTreeSet,
     fs::{self, File},
     io,
     path::{Path, PathBuf},
@@ -19,7 +18,7 @@ use std::{
 mod health_checks;
 #[path = "rollout_restore.rs"]
 mod restore;
-use health_checks::{binary_health, failed_units, health, retry, spawn_health};
+use health_checks::{binary_health, health, retry, spawn_health, UnitBaseline};
 #[path = "rollout_cli.rs"]
 mod cli;
 #[path = "rollout_markers.rs"]
@@ -44,9 +43,16 @@ struct Config {
     spawn: Vec<String>,
     #[serde(default)]
     units: Vec<String>,
+    #[serde(default = "default_non_release_health_units")]
+    non_release_health_units: Vec<String>,
     #[serde(default)]
     with_keeper_backup: bool,
     build_host: Option<BuildHost>,
+}
+
+/// Leave provider liveness failures to the scheduled probe and Oversight.
+fn default_non_release_health_units() -> Vec<String> {
+    vec!["plangraph-review-probe.service".into()]
 }
 
 impl Config {
@@ -134,7 +140,6 @@ impl Cycle<'_> {
     fn activate(
         &mut self,
         snapshot: &mut restore::Snapshot,
-        failed_before: &BTreeSet<String>,
         bin: &Path,
         source: Option<BuildRelease<'_>>,
     ) -> Result<serde_json::Value, String> {
@@ -146,19 +151,18 @@ impl Cycle<'_> {
             return Err("checkout HEAD differs from the release".into());
         }
         self.step = "install";
-        let mut names = Vec::new();
-        install_with(
+        let host = InstallHost { home: self.home };
+        let (names, failed_before) = install_with(
             repo,
-            self.home,
+            &host,
             config.with_keeper_backup,
             plan::plan,
             source.as_ref(),
             |binaries| {
                 snapshot
-                    .capture_binaries(bin, &binaries)
+                    .capture_binaries(bin, binaries)
                     .map_err(io::Error::other)?;
-                names = binaries;
-                Ok(())
+                UnitBaseline::capture(repo).map_err(io::Error::other)
             },
         )
         .map_err(|e| e.to_string())?;
@@ -175,11 +179,7 @@ impl Cycle<'_> {
         self.step = "dry-run-spawn";
         retry(self.step, || spawn_health(repo, &config.spawn))?;
         self.step = "failed-units-after";
-        let failed = failed_units(repo)?;
-        let newly_failed = failed
-            .difference(failed_before)
-            .cloned()
-            .collect::<Vec<_>>();
+        let newly_failed = failed_before.newly_failed(repo, &config.non_release_health_units)?;
         if !newly_failed.is_empty() {
             self.step = "newly-failed-units";
             return Err(format!("units newly failed: {}", newly_failed.join(", ")));
