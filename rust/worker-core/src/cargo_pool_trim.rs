@@ -116,20 +116,40 @@ pub(crate) fn target_has_no_references(path: &Path) -> bool {
 pub(crate) fn no_references_except_lease(path: &Path, lease: &Path) -> bool {
     #[cfg(target_os = "linux")]
     {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        use crate::disk_runtime::hygiene_references;
-        #[cfg(any(test, feature = "test-support"))]
-        let rows = crate::disk_runtime::test_support::references(deadline)
-            .unwrap_or_else(|| hygiene_references(deadline));
-        #[cfg(not(any(test, feature = "test-support")))]
-        let rows = hygiene_references(deadline);
-        rows.is_ok_and(|inventory| inventory.blocking_reason(path, lease, &[]).is_none())
+        reference_protection(path, lease).is_ok_and(|reason| reason.is_none())
     }
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (path, lease);
         true
     }
+}
+
+/// Distinguish a failed inventory from an inventory that reports a protected target.
+#[cfg(target_os = "linux")]
+fn reference_protection(path: &Path, lease: &Path) -> io::Result<Option<&'static str>> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    use crate::disk_runtime::hygiene_references;
+    #[cfg(any(test, feature = "test-support"))]
+    let rows = crate::disk_runtime::test_support::references(deadline)
+        .unwrap_or_else(|| hygiene_references(deadline));
+    #[cfg(not(any(test, feature = "test-support")))]
+    let rows = hygiene_references(deadline);
+    rows.map(|inventory| inventory.blocking_reason(path, lease, &[]))
+}
+
+/// Check a drained review's target under the reclamation lease, with legacy process evidence as a fallback.
+#[cfg(unix)]
+pub(crate) fn finished_review_target_is_idle(path: &Path, original: &fs::Metadata) -> bool {
+    #[cfg(target_os = "linux")]
+    let idle = match reference_protection(path, Path::new("")) {
+        Ok(reason) => reason.is_none(),
+        Err(_) => crate::disk_runtime::process_references()
+            .is_ok_and(|(paths, _)| !paths.iter().any(|reference| reference.starts_with(path))),
+    };
+    #[cfg(not(target_os = "linux"))]
+    let idle = true;
+    idle && same_target_directory(path, original)
 }
 
 /// Prove that a disposable target keeps its original directory identity and has no references.

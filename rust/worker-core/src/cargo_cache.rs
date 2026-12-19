@@ -318,7 +318,7 @@ pub fn reclaim_finished_review_target_for(
         target,
         true,
         (repo, state, "finished-review-cargo-target"),
-        |path| crate::cargo_pool_trim::original_target_is_idle(path, original),
+        |path| crate::cargo_pool_trim::finished_review_target_is_idle(path, original),
     )
 }
 
@@ -461,6 +461,74 @@ mod tests {
         assert!(run.join("cargo-target.plangraph-lock").exists());
         let journal = std::fs::read_to_string(state.join("cleanup.ndjson")).unwrap();
         assert!(journal.contains("\"event\":\"removed\""));
+    }
+
+    /// A legacy-only reader can prove the completed seat's target is idle.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn completed_review_target_uses_legacy_reader_when_hygiene_probe_fails() {
+        use std::{fs, process::Command};
+
+        const FIXTURE: &str = "PG_REVIEW_LEGACY_READER_FIXTURE";
+        if let Some(root) = env::var_os(FIXTURE) {
+            let root = PathBuf::from(root);
+            let target = root.join("cargo-target");
+            let original = target.symlink_metadata().unwrap();
+            let state = root.join("state");
+            let probe = root.join("reader.json");
+            let output = target.join("output");
+            let remove = || {
+                reclaim_finished_review_target_for(&root, &target, &original, None, Some(&state))
+                    .unwrap()
+            };
+            let evidence = |paths: &[&Path], building| {
+                fs::write(&probe, serde_json::to_vec(&(paths, building)).unwrap()).unwrap();
+            };
+            let open = File::open(&output).unwrap();
+            evidence(&[&output], false);
+            assert!(!remove(), "an open file keeps the target");
+            drop(open);
+            fs::remove_file(&probe).unwrap();
+            assert!(!remove(), "unavailable legacy evidence keeps the target");
+            // Cargo may be running elsewhere, including the test runner itself.
+            evidence(&[], true);
+            assert!(
+                remove(),
+                "complete idle evidence lets the finished seat reclaim its target"
+            );
+            assert!(!target.exists());
+            return;
+        }
+
+        let fixture =
+            crate::run::record_io::private_temp_dir(&env::temp_dir(), "review-reader-", "")
+                .unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        fs::create_dir(root.join("cargo-target")).unwrap();
+        fs::write(root.join("cargo-target/output"), b"review output").unwrap();
+        let reader = crate::executable_test_support::write_ready_script(
+            &root,
+            "reader",
+            "#!/bin/sh\ncase \"$1\" in --references) exec cat \"$0.json\";; *) exit 2;; esac\n",
+        );
+        let module = module_path!().split_once("::").unwrap().1;
+        let output = Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                &format!(
+                    "{module}::completed_review_target_uses_legacy_reader_when_hygiene_probe_fails"
+                ),
+            ])
+            .env(FIXTURE, &root)
+            .env("PG_PROCESS_INVENTORY", "reader")
+            .env("PG_PROCESS_CWD_READER", reader)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("running 1 test"),
+            "{stdout}"
+        );
     }
 
     #[test]
