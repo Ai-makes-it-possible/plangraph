@@ -295,6 +295,8 @@ with the installed Rust `plangraph` binary at
 to another absolute installation path. An unavailable parser leaves the row
 without a verifiable GO statement. The decisions adapter still supplies the
 authoritative document, and Keeper checks named part heads against Git.
+The native reader selects close decision IDs, projects ready and claim evidence
+from the decisions snapshot, and matches reconciliation against warmed history.
 Merged close submits one scope projection for the decision snapshot when a
 head still needs a dated GO. The Rust reader returns matching rows and parsed
 part candidates. Keeper checks parts only while a head still needs a dated GO,

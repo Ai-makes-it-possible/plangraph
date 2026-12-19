@@ -68,6 +68,42 @@ fn close_scopes_distinguish_contractions_from_opening_quotes() {
 }
 
 #[test]
+fn keeper_snapshot_reads_preserve_numbered_order_and_null_scope() {
+    let sha = "a".repeat(40);
+    let cell = format!("GO #12 GO-HEAD {sha}; demo:A-LANE");
+    let snapshot = json!({
+        "book":{"index":{"demo:A-LANE":["D-10"],"A-LANE":["D-2"]}},
+        "texts":{"D-10":cell,"D-2":cell}
+    });
+    let item = json!({"key":"demo:A-LANE","project":"demo"});
+    let proofs = json!([{"pr":12,"head":sha}]);
+    assert_eq!(
+        request(
+            "--landing-snapshot",
+            &json!([item, "forge", proofs, snapshot]).to_string()
+        ),
+        json!([{"decision_id":"D-2","pr":12},{"decision_id":"D-10","pr":12}])
+    );
+    assert_eq!(request("--key-set", "GO #12"), Value::Null);
+    assert_eq!(
+        request("--key-set", "GO #12; GO-KEYS [demo:A, demo:A]"),
+        json!({"demo:A":null})
+    );
+    assert_eq!(
+        request(
+            "--close-decision",
+            &json!([" d-002 ", {"D-2":["| D-2 | demo | Closes: demo:A |"]}]).to_string()
+        ),
+        json!({"demo:A":null})
+    );
+    assert_eq!(request("--close-decision", "[2,{}]"), json!({}));
+    assert_eq!(
+        request("--row-external", r#"[[ "| D-2 | other | GO |"],"demo"]"#),
+        true
+    );
+}
+
+#[test]
 fn scanned_go_rows_return_one_projection_with_part_facts() {
     let head = "a".repeat(40);
     let rows = json!({
@@ -105,6 +141,18 @@ fn native_delivery_uses_the_newest_unretired_row_and_exact_introducing_merge() {
     assert_eq!(run(Vec::<&str>::new()), Value::Null);
     assert_eq!(
         run(vec!["D-10"]),
+        json!({"sha":part,"merge":merge,"source":"GO part D-9"})
+    );
+    let book = json!({
+        "rows": {"D-9":rows[0][1],"D-10":rows[1][1]},
+        "index": {"demo:A":["D-9","D-10"],"demo:B":["D-10"]},
+        "superseded": {"D-10":"D-11"}
+    });
+    assert_eq!(
+        request(
+            "--delivery-snapshot",
+            &json!([indexes, book, "demo:A", "demo"]).to_string()
+        ),
         json!({"sha":part,"merge":merge,"source":"GO part D-9"})
     );
 }

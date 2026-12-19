@@ -793,7 +793,7 @@ class ContextMixin:
 
     def _landing_go_rows(self, item, proofs, snapshot):
         """``[{decision_id, pr}]``: the GO rows that name this item and bind a landed PR or head."""
-        return __import__("json").loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--landing-rows"], input=__import__("json").dumps(dict(key=item["key"], projects=sorted({self._merge_project(item), item["project"]}), candidates=[(did, snapshot["texts"].get(did)) for did in decisions_naming(snapshot["book"], item["key"])], proofs=[(p["pr"], p["head"]) for p in proofs])), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout) if snapshot else []
+        return json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--landing-snapshot"], input=json.dumps([item, self._merge_project(item), proofs, snapshot], default=list), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout) if snapshot else []
 
     @staticmethod
     def _stale_override(key, reason, facts):

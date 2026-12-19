@@ -236,7 +236,7 @@ def _decision_cell(row: str) -> str:
 
 
 def _prose_lines(text: str):
-    """Return lines outside fenced and indented code blocks."""
+    """Yield lines outside fenced and indented code blocks."""
     return __import__("json").loads(subprocess.run([os.path.abspath(os.environ.get("PG_KEEPER_POLICY_BIN", os.path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--prose-lines"], input=text, encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout) if text else []
 
 
@@ -407,7 +407,7 @@ class DecisionsAdapter:
 
     def closes_with_commits(self, decision_id: str) -> dict[str, str | None]:
         """Map of key -> sha|None for valid ``Closes:`` tokens in *decision_id*'s rows."""
-        return __import__("json").loads(subprocess.run([os.path.abspath(os.environ.get("PG_KEEPER_POLICY_BIN", os.path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--close-rows"], input=__import__("json").dumps(rows), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout) if (canonical := self._canonical(decision_id)) is not None and (rows := self._rows().get(canonical)) else {}
+        return __import__("json").loads(subprocess.run([os.path.abspath(os.environ.get("PG_KEEPER_POLICY_BIN", os.path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--close-decision"], input=__import__("json").dumps([decision_id, self._rows()], default=list), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout)
 
     def closes(self, decision_id: str) -> set[str]:
         """The whole ``Closes: <project:ID>`` keys in the DECISION cell of *decision_id*'s rows.

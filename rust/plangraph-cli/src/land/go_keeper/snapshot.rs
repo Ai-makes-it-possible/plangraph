@@ -1,0 +1,88 @@
+use super::{close_scope, landing_rows, LandingRows};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Deserialize)]
+pub(super) struct Item {
+    key: String,
+    project: String,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Proof {
+    pr: Option<u64>,
+    head: String,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Landing {
+    book: Book,
+    texts: BTreeMap<String, Option<String>>,
+}
+
+#[derive(Deserialize)]
+struct Book {
+    index: BTreeMap<String, Vec<String>>,
+}
+
+type Rows = BTreeMap<String, Vec<String>>;
+
+fn canonical_id(id: &str) -> Option<String> {
+    let id = id.trim().to_ascii_uppercase();
+    let digits = id.strip_prefix("D-").unwrap_or(&id);
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let digits = digits.trim_start_matches('0');
+    Some(format!(
+        "D-{}",
+        if digits.is_empty() { "0" } else { digits }
+    ))
+}
+
+pub(super) fn close_decision((id, rows): (Value, Rows)) -> Value {
+    let row = id
+        .as_str()
+        .and_then(canonical_id)
+        .and_then(|id| rows.get(&id));
+    json!(close_scope::closes(
+        row.into_iter()
+            .flatten()
+            .filter_map(|line| line.split('|').nth(3))
+    ))
+}
+
+pub(super) fn landing(
+    (item, merge_project, proofs, snapshot): (Item, String, Vec<Proof>, Option<Landing>),
+) -> Vec<Value> {
+    let Some(snapshot) = snapshot else {
+        return Vec::new();
+    };
+    let bare = item
+        .key
+        .rsplit_once(':')
+        .map_or(item.key.as_str(), |(_, bare)| bare);
+    let index = &snapshot.book.index;
+    let mut ids = BTreeSet::new();
+    ids.extend(index.get(&item.key).into_iter().flatten());
+    if bare.len() >= 6 && bare.contains('-') {
+        ids.extend(index.get(bare).into_iter().flatten());
+    }
+    let mut ids: Vec<_> = ids.into_iter().collect();
+    ids.sort_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
+    landing_rows(LandingRows {
+        key: item.key,
+        projects: BTreeSet::from([item.project, merge_project])
+            .into_iter()
+            .collect(),
+        candidates: ids
+            .into_iter()
+            .map(|id| (id.clone(), snapshot.texts.get(id).cloned().flatten()))
+            .collect(),
+        proofs: proofs
+            .into_iter()
+            .map(|proof| (proof.pr, proof.head))
+            .collect(),
+    })
+}

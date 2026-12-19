@@ -32,12 +32,12 @@ _UTC_DATE_RE = re.compile(
 
 def go_key_tokens(statement):
     """The raw tokens of the one ``GO-KEYS [...]`` block, or ``None`` without a single readable block."""
-    return json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--key-tokens"], input=statement or "", encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout) if statement else None
+    return json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--key-tokens"], input=statement, encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout) if statement else None
 
 
 def go_key_scope(statement):
     """Explicit train scope, empty if malformed; None selects the legacy GO grammar."""
-    return set(keys) if statement and (keys := json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--key-scope"], input=statement or "", encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout)) is not None else None
+    return json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--key-set"], input=statement, encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout, object_hook=set) if statement else None
 
 
 def go_row_check(text, *, delivered=None, deferred=(), plan_key=None, expected_migration=None):
@@ -87,7 +87,7 @@ def go_row_check(text, *, delivered=None, deferred=(), plan_key=None, expected_m
 
 def merged_decision_delivery(indexes, book, key, project):
     """Match a landed revision explicitly scoped to the key in a decision row."""
-    return json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--decision-delivery"], input=json.dumps(dict(key=key, project=project, rows=[(did, book["rows"][did]) for did in book["index"][key]], superseded=list(book["superseded"]), indexes=[(name, {field: index[field] for field in ("origin_stale", "revision_order", "merged_history") if field in index}) for name, index in indexes.items() if index])), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout) if book["index"].get(key) else None
+    return json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--delivery-snapshot"], input=json.dumps([[(name, {field: index[field] for field in ("origin_stale", "revision_order", "merged_history") if field in index}) for name, index in indexes.items() if index], book, key, project], default=list), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout) if book["index"].get(key) else None
 
 
 def _operator_authority(row):

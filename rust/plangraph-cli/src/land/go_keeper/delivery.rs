@@ -13,13 +13,43 @@ pub(super) struct Request {
 }
 
 #[derive(Deserialize)]
-struct Index {
+pub(super) struct Index {
     #[serde(default)]
     origin_stale: bool,
     #[serde(default)]
     revision_order: Vec<String>,
     #[serde(default)]
     merged_history: BTreeMap<String, (Vec<String>, Value)>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Book {
+    rows: BTreeMap<String, Vec<String>>,
+    index: BTreeMap<String, Vec<String>>,
+    superseded: BTreeMap<String, String>,
+}
+
+type Indexes = Vec<(String, Option<Index>)>;
+
+pub(super) fn snapshot(
+    (indexes, mut book, key, project_name): (Indexes, Book, String, String),
+) -> Option<Value> {
+    let rows = book
+        .index
+        .remove(&key)?
+        .into_iter()
+        .filter_map(|id| book.rows.remove(&id).map(|rows| (id, rows)))
+        .collect();
+    project(Request {
+        key,
+        project: project_name,
+        rows,
+        superseded: book.superseded.into_keys().collect(),
+        indexes: indexes
+            .into_iter()
+            .filter_map(|(name, index)| Some((name, index?)))
+            .collect(),
+    })
 }
 
 impl Index {

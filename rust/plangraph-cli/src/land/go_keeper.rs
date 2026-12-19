@@ -11,6 +11,7 @@ use std::{
 };
 mod close_scope;
 mod delivery;
+mod snapshot;
 
 pub(super) const MODES: &[&str] = &[
     "--decision-rows",
@@ -22,15 +23,20 @@ pub(super) const MODES: &[&str] = &[
     "--part-scope",
     "--closes",
     "--close-rows",
+    "--close-decision",
     "--row-project",
+    "--row-external",
     "--binding",
     "--leading-head",
     "--heads",
     "--key-scope",
+    "--key-set",
     "--key-tokens",
     "--names-item",
     "--landing-rows",
+    "--landing-snapshot",
     "--decision-delivery",
+    "--delivery-snapshot",
 ];
 
 #[derive(Deserialize)]
@@ -340,6 +346,13 @@ fn scoped_parts(facts: &PartScope) -> Option<(u64, String, Vec<Vec<&str>>)> {
     (!tokens.is_empty()).then_some((pr, head, tokens))
 }
 
+fn row_project(rows: &[String]) -> Option<&str> {
+    match rows {
+        [row] => row.split('|').nth(2).map(str::trim),
+        _ => None,
+    }
+}
+
 /// Decode one Keeper action from stdin and return its JSON projection.
 pub(super) fn run(mode: &str) -> i32 {
     let result = (|| -> Result<Value, Box<dyn std::error::Error>> {
@@ -366,12 +379,14 @@ pub(super) fn run(mode: &str) -> i32 {
                     rows.iter().filter_map(|row| row.split('|').nth(3))
                 ))
             }
+            "--close-decision" => snapshot::close_decision(serde_json::from_str(&input)?),
             "--row-project" => {
                 let rows: Vec<String> = serde_json::from_str(&input)?;
-                json!(match rows.as_slice() {
-                    [row] => row.split('|').nth(2).map(str::trim),
-                    _ => None,
-                })
+                json!(row_project(&rows))
+            }
+            "--row-external" => {
+                let (rows, project): (Vec<String>, String) = serde_json::from_str(&input)?;
+                json!(row_project(&rows).is_some_and(|recorded| recorded != project))
             }
             "--binding" => {
                 let query: Binding = serde_json::from_str(&input)?;
@@ -381,13 +396,19 @@ pub(super) fn run(mode: &str) -> i32 {
             "--leading-head" => json!(leading_head(&input)),
             "--heads" => json!(go_statement::heads(&input).collect::<Vec<_>>()),
             "--key-scope" => json!(go_document::key_scope(&input, false)),
+            "--key-set" => json!(go_document::key_scope(&input, false).map(|keys| keys
+                .into_iter()
+                .map(|key| (key, ()))
+                .collect::<BTreeMap<_, _>>())),
             "--key-tokens" => json!(go_document::raw_keys(&input)),
             "--names-item" => {
                 let query: Named = serde_json::from_str(&input)?;
                 json!(names_item(&query.statement, &query.key))
             }
             "--landing-rows" => json!(landing_rows(serde_json::from_str(&input)?)),
+            "--landing-snapshot" => json!(snapshot::landing(serde_json::from_str(&input)?)),
             "--decision-delivery" => json!(delivery::project(serde_json::from_str(&input)?)),
+            "--delivery-snapshot" => json!(delivery::snapshot(serde_json::from_str(&input)?)),
             _ => unreachable!("validated by go-statement dispatch"),
         })
     })();
