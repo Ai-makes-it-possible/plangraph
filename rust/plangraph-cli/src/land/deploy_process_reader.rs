@@ -38,7 +38,8 @@ pub(super) fn release_digest(
         Some(_) => return Ok(None),
     };
     let digest = |name: &str| {
-        release_binary_digest(&receipt, name, expected_build).filter(|hash| valid_digest(hash))
+        release_binary_digest(&receipt, name, expected_build)
+            .filter(|hash| crate::runner::download::valid_hash(hash))
     };
     if digest("pg-disk-hygiene").is_some() {
         return Ok(digest("pg-process-cwds").map(str::to_owned));
@@ -138,17 +139,9 @@ fn digest(sys: &dyn Sys, path: &str) -> Result<String, String> {
     output
         .split_whitespace()
         .next()
-        .filter(|value| success && valid_digest(value))
+        .filter(|value| success && crate::runner::download::valid_hash(value))
         .map(str::to_owned)
         .ok_or_else(|| "process reader digest unavailable".into())
-}
-
-/// A SHA-256 artifact digest, in the lowercase format written by release receipts.
-fn valid_digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 #[cfg(test)]
