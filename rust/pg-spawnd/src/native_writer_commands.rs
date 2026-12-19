@@ -253,7 +253,7 @@ impl Host {
     }
 }
 
-/// Start the owner-local native supervisor from its saved launch request.
+/// Validate the saved launch record before acquiring run ownership.
 pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     if cfg!(windows) {
         return Err("native writer requires the POSIX overflow transport in slice 1".into());
@@ -268,13 +268,14 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
             .as_str()
             .ok_or("record_path missing")?,
     );
+    let mut record = request["record"].clone();
+    record
+        .as_object_mut()
+        .ok_or("native request record must be an object")?
+        .remove("review_python");
     let mut owner = crate::writer_control::supervisor_guard(&record_path)?;
     #[cfg(target_os = "linux")]
     super::batch_steps::refuse_legacy(&record_path)?;
-    let mut record = request["record"].clone();
-    if let Some(fields) = record.as_object_mut() {
-        fields.remove("review_python");
-    }
     record["native_request_sha256"] = json!(request_digest);
     mark_process(&mut record);
     if !crate::writer_control::claim_launch(&record_path, &record)? {

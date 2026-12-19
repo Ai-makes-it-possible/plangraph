@@ -452,14 +452,14 @@ On Unix, an explicit prompt file continues an available saved session in its
 linked worktree. A disk stop, a missing checkout or session, or a resume with
 the default continuation prompt starts a fresh linked worktree from the saved
 final head or admitted base. The new run carries the saved Codex session when
-available, retains the admitted item scope, and rebinds the brief and card to
-its own status, slice, and output paths. It copies the source status file and
-the steering queue with its delivery receipts. Only pending steering is read
-to the writer on the next turn. A rejected review remains bound to its
-reviewed head and still requires fix-class evidence, including with a
-replacement session. A merge continuation uses the source run's pinned
-operand and requires it to be an ancestor of the saved head before it
-registers a worktree.
+available and retains the admitted item scope. It rebinds declared brief paths
+and the card's review, status and slice paths before creating the checkout.
+Malformed typed run values refuse the resume. [Saved brief relocation](../rust/pg-spawnd/src/native_writer_resume_artifacts.rs#L35-L75)
+and [typed input validation](../rust/pg-spawnd/src/batch_writer_brief.rs#L46-L61).
+The new run copies any source status report and the steering delivery receipts
+so only pending messages reach the writer. An outstanding fix still requires
+class evidence, including with a replacement session. A saved merge requires
+the source run's pinned operand to be an ancestor of the saved head. [Fresh resume](../rust/pg-spawnd/src/native_writer_fresh_resume.rs#L87-L168).
 The remote fix-round control route verifies the same worktree and requires the
 current head to match the reviewed head and the
 tracked files to be clean. The run records the review round, input head and

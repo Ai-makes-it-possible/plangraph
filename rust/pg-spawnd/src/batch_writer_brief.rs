@@ -44,15 +44,16 @@ fn payload(text: &str) -> Option<&str> {
     })
 }
 
-/// Rebind a typed batch request without changing its items or admission metadata.
+/// Rebind a typed batch request, refusing malformed run values before mutation.
 pub fn relocate_run(text: &str, worktree: &Path, status: &str) -> Result<Option<String>, String> {
     let Some(payload) = payload(text) else {
         return Ok(None);
     };
     let mut input: serde_json::Value =
         serde_json::from_str(payload).map_err(|error| error.to_string())?;
-    let run = input["run"]
-        .as_object_mut()
+    let run = input
+        .get_mut("run")
+        .and_then(serde_json::Value::as_object_mut)
         .ok_or("invalid batch writer run values")?;
     run.insert("worktree".into(), serde_json::json!(worktree));
     run.insert("status_file".into(), serde_json::json!(status));

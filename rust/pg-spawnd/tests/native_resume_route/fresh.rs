@@ -50,6 +50,74 @@ printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":10,"output_tok
     );
 }
 
+/// Invalid saved batch shapes return a CLI diagnostic without creating a new owner.
+#[test]
+fn fresh_resume_refuses_malformed_typed_run_values() {
+    let fixture = Fixture::new();
+    let runs = fixture.directory.parent().unwrap();
+    for payload in [
+        json!([]),
+        json!("invalid"),
+        json!(1),
+        json!(true),
+        Value::Null,
+        json!({}),
+        json!({"run": []}),
+        json!({"run": "invalid"}),
+        json!({"run": 1}),
+        json!({"run": true}),
+        json!({"run": null}),
+    ] {
+        let prior = settle(&fixture, fixture.record(), |request| {
+            request["prompt"] = json!(format!("PLANGRAPH-BATCH-INPUT-V1\n{payload}"));
+        });
+        let output = resume(&fixture);
+        let reason = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{payload}: {reason}");
+        assert_eq!(
+            reason.trim(),
+            "invalid batch writer run values",
+            "{payload}"
+        );
+        assert!(output.stdout.is_empty(), "{payload}");
+        assert_eq!(fixture.record(), prior, "{payload}");
+        assert_eq!(fs::read_dir(runs).unwrap().count(), 1, "{payload}");
+    }
+}
+
+/// Invalid launch records are refused before taking the run's supervisor lock.
+#[test]
+fn native_launch_refuses_malformed_request_records() {
+    let fixture = Fixture::prepare();
+    let request = fixture.directory.join("malformed-request.json");
+    let launch = fixture.directory.with_file_name("run-malformed");
+    fs::create_dir(&launch).unwrap();
+    for record in [
+        json!([]),
+        json!("invalid"),
+        json!(1),
+        json!(true),
+        Value::Null,
+    ] {
+        let payload = json!({"record_path": launch.join("record.json"), "record": record});
+        fs::write(&request, payload.to_string()).unwrap();
+        let output = fixture
+            .command()
+            .arg("native-writer")
+            .arg(&request)
+            .output()
+            .unwrap();
+        let reason = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{record}: {reason}");
+        assert_eq!(
+            reason.trim(),
+            "native request record must be an object",
+            "{record}"
+        );
+        assert_eq!(fs::read_dir(&launch).unwrap().count(), 0, "{record}");
+    }
+}
+
 /// The new owner sees feeder and batch output paths, completed items, and queued steering.
 #[test]
 fn fresh_resume_relocates_artifacts_and_delivers_only_pending_steering() {
@@ -57,12 +125,12 @@ fn fresh_resume_relocates_artifacts_and_delivers_only_pending_steering() {
     let status = fixture.directory.join("reviews/feeder-status.txt");
     let slices = status.with_extension("slices.json");
     let output_dir = fixture.directory.join("old-output");
+    let mut prior = fixture.record();
     fs::write(&status, "DONE demo:FIXTURE recorded previously\n").unwrap();
     let brief = format!(
-        "---\nname: batch-writer\n---\nItem key: demo:FIXTURE\n\n# Run values\nSTATUS_FILE: `{}`\nSLICES_FILE: `{}`\nOUTPUT_DIR: `{}`\n",
-        status.display(), slices.display(), output_dir.display()
+        "---\nname: batch-writer\n---\nItem key: demo:FIXTURE\n\n# Run values\nWORKTREE: {}\nSTATUS_FILE: `{}`\nSLICES_FILE: `{}`\nOUTPUT_DIR: `{}`\n",
+        prior["cwd"].as_str().unwrap(), status.display(), slices.display(), output_dir.display()
     );
-    let mut prior = fixture.record();
     prior["session_id"] = Value::Null;
     prior["manifest"]["brief"] = json!(brief);
     prior["writer_status_path"] = json!(status);
@@ -86,8 +154,9 @@ fn fresh_resume_relocates_artifacts_and_delivers_only_pending_steering() {
         &fixture,
         r#"printf '%s' "$prompt" | grep -q 'pending fixture steering'
 if printf '%s' "$prompt" | grep -q 'already delivered'; then exit 7; fi
-printf '%s' "$prompt" | grep -Fq "OUTPUT_DIR: `$PLANGRAPH_OUTPUT_DIR`"
-test -d "$PLANGRAPH_OUTPUT_DIR""#,
+printf '%s' "$prompt" | grep -Fxq "OUTPUT_DIR: \`$PLANGRAPH_OUTPUT_DIR\`"
+test -d "$PLANGRAPH_OUTPUT_DIR"
+printf '%s\n' continuation > "$PLANGRAPH_OUTPUT_DIR/resume.txt""#,
     );
     let output = resume(&fixture);
     assert!(output.status.success(), "{output:?}");
@@ -101,12 +170,44 @@ test -d "$PLANGRAPH_OUTPUT_DIR""#,
     assert_eq!(resumed["steer_messages"].as_array().unwrap().len(), 2);
     assert_eq!(resumed["steer_messages"][0]["id"], 1, "{resumed:#}");
     assert_eq!(resumed["steer_messages"][1]["id"], 2, "{resumed:#}");
-    for field in ["writer_status_path", "writer_slices_path"] {
-        assert_ne!(resumed[field], prior[field], "{field}");
-        assert!(resumed["manifest"]["brief"]
-            .as_str()
-            .unwrap()
-            .contains(resumed[field].as_str().unwrap()));
+    let run = fixture
+        .directory
+        .parent()
+        .unwrap()
+        .join(resumed["run_id"].as_str().unwrap());
+    let persisted: Value =
+        serde_json::from_slice(&fs::read(run.join("record.json")).unwrap()).unwrap();
+    assert_eq!(persisted["output_dir"], json!(run.join("output")));
+    assert_eq!(persisted["output_export"], json!(run.join("output-export")));
+    assert_eq!(
+        fs::read_to_string(run.join("output-export/resume.txt")).unwrap(),
+        "continuation\n"
+    );
+    let saved: Value =
+        serde_json::from_slice(&fs::read(run.join("native-request.json")).unwrap()).unwrap();
+    assert_eq!(saved["record_path"], json!(run.join("record.json")));
+    assert_eq!(saved["record"]["run_id"], resumed["run_id"]);
+    assert_eq!(saved["record"]["cwd"], resumed["cwd"]);
+    assert_ne!(resumed["cwd"], prior["cwd"]);
+    let reviews = run.join("reviews");
+    assert_eq!(saved["card"]["review_dir"], json!(reviews));
+    for (field, name) in [
+        ("writer_status_path", "status.txt"),
+        ("writer_slices_path", "slices.json"),
+    ] {
+        assert_eq!(resumed[field], json!(reviews.join(name)), "{field}");
+        assert_eq!(saved["card"][field], resumed[field], "{field}");
+    }
+    for brief in [&saved["prompt"], &resumed["manifest"]["brief"]] {
+        let brief = brief.as_str().unwrap();
+        for line in [
+            format!("WORKTREE: {}", resumed["cwd"].as_str().unwrap()),
+            format!("STATUS_FILE: `{}`", reviews.join("status.txt").display()),
+            format!("SLICES_FILE: `{}`", reviews.join("slices.json").display()),
+            format!("OUTPUT_DIR: `{}`", run.join("output").display()),
+        ] {
+            assert!(brief.lines().any(|actual| actual == line), "{line}");
+        }
     }
     assert_eq!(
         fs::read_to_string(resumed["writer_status_path"].as_str().unwrap()).unwrap(),
