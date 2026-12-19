@@ -1,0 +1,16 @@
+path	disposition	budget	entry_points	label
+rust/pg-spawnd/src/host_tools.rs	write	85	host ready dispatch	changed
+rust/pg-spawnd/src/host_ready.rs	write	350	readiness CLI, roster and cache publication	new
+rust/pg-spawnd/src/host_ready/probe.rs	write	390	bounded per-host probe and failure recording	new
+rust/pg-spawnd/src/host_ready/transport.rs	write	340	registry transport, deadlines and literal argv	new
+rust/pg-spawnd/src/host_ready/test_tools.rs	write	260	pre-push interpreter and effective service mask	new
+rust/pg-spawnd/src/host_ready/readout.rs	write	230	typed results and served-leg retention	new
+deploy/host-ready/host-ready.service	write	12	timer-driven Rust sweep entry point	changed
+src/plangraph/spawner/host_ready.py	write	190	delete ported sweep and test-tools bodies and delegate	changed
+src/plangraph/spawner/host_ready_source.py	write	490	delete ported sweep-only probe bodies	changed
+tests/test_host_ready.py	write	1000	delete cases after equivalent Rust coverage	changed
+rust/pg-spawnd/tests/host_ready.rs	write	390	readiness CLI and cache integration	new
+rust/pg-spawnd/tests/host_ready/fixtures.rs	write	300	registry, command and host response fixtures	new
+rust/pg-spawnd/tests/host_ready/parity.rs	write	390	translated checkout, WSL and cache cases	new
+docs/host-readiness-sweep.md	write	160	operator reproduction and readiness classification	new
+changelog.d/LE-HOST-READY-FIRST-SWEEP-DELL-AND-CODING-VM-NOT-READY.md	write	12	operator-facing change	new

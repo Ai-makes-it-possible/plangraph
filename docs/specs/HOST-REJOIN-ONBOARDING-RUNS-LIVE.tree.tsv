@@ -1,0 +1,21 @@
+path	disposition	budget	entry_points	label
+rust/pg-spawnd/src/main.rs	write	10	worker rejoin and inventory module registration	changed
+rust/pg-spawnd/src/cli.rs	write	65	rejoin and worker-active-runs command dispatch	changed
+rust/pg-spawnd/src/worker_liveness.rs	write	110	host observation and episode inventory	changed
+rust/pg-spawnd/src/worker_rejoin.rs	write	350	rejoin CLI and episode gate adapter	new
+rust/pg-spawnd/src/worker_rejoin_checks.rs	write	300	checkout, install, units, disk, sweep and leg readback	new
+rust/pg-spawnd/src/worker_rejoin_runs.rs	write	350	typed attempt classification and lifecycle dispatch	new
+rust/pg-spawnd/src/worker_inventory.rs	write	275	worker-side active, dead and terminal evidence	new
+rust/pg-spawnd/src/reconcile_serve.rs	write	130	shared attachment and terminal completion entry	changed
+rust/pg-spawnd/src/runs.rs	write	140	finish evidence and result delivery integration	changed
+rust/pg-spawnd/src/worker_rejoin_completion.rs	write	310	shared rejoin and reconcile completion receipt and retry	new
+rust/worker-core/src/worker_host.rs	write	160	Store and outage-episode placement fence	changed
+rust/worker-core/src/worker_host_rejoin.rs	write	350	serialized rejoin receipts and idempotent attempt progress	new
+rust/worker-core/src/reaper.rs	write	105	approved applied deletion and report candidate counters	changed
+rust/worker-core/src/bin/pg-worktree-sweep.rs	write	95	invocation-scoped sweep receipt publication	changed
+rust/worker-core/tests/worker_host_rejoin.rs	write	350	worker episode state and stale receipt cases	new
+rust/worker-core/tests/worktree_sweep_receipt.rs	write	230	structured sweep count integration	new
+rust/pg-spawnd/tests/worker_liveness.rs	write	110	hold across reachability changes	changed
+rust/pg-spawnd/tests/worker_rejoin.rs	write	575	run settlement, attachment, retries and host probes	new
+docs/host-tools.md	write	65	rejoin receipt and registry contract	changed
+changelog.d/HOST-REJOIN-ONBOARDING-RUNS-LIVE.md	write	12	operator-facing change	new
