@@ -3,6 +3,7 @@ use super::deadline::{
 };
 use super::{receipts, *};
 use pg_worker_core::host_command::capture_until;
+use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Seek, Write};
 use std::path::{Path, PathBuf};
@@ -55,6 +56,35 @@ pub(super) fn spawner_listing(env: &Env, repo: &Path) -> Command {
     let mut command = python(env, repo);
     command.args(["-m", "plangraph.spawner.cli", "ps"]);
     command
+}
+
+/// Keep the feeder's configured environment when using the installed launch entry.
+fn spawner_launch(env: &Env, repo: &Path) -> Command {
+    let mut source = python(env, repo);
+    let inherited_path = std::env::var_os("PATH");
+    let path = env
+        .get("PATH")
+        .map(OsStr::new)
+        .or(inherited_path.as_deref());
+    let Some(program) = pg_worker_core::env_check::find_cli("plangraph-spawn", path)
+        .and_then(|path| std::path::absolute(path).ok())
+    else {
+        source.args(["-m", "plangraph.spawner.cli"]);
+        return source;
+    };
+    let mut installed = Command::new(program);
+    installed
+        .current_dir(repo)
+        .envs(source.get_envs().filter_map(|(k, v)| v.map(|v| (k, v))));
+    let python = env
+        .get("PLANGRAPH_PYTHON")
+        .filter(|value| !value.is_empty());
+    if let Some(python) = python.filter(|_| {
+        !env.contains_key("PG_SPAWND_PYTHON") && std::env::var_os("PG_SPAWND_PYTHON").is_none()
+    }) {
+        installed.env("PG_SPAWND_PYTHON", python);
+    }
+    installed
 }
 
 pub(super) fn output(mut cmd: Command) -> Result<Value, String> {
@@ -410,20 +440,13 @@ impl<T: Transport> Adapters<'_, T> {
         fs::write(&card_path, card.to_string())
             .map_err(|_| io::Error::other("cannot write card"))?;
         fs::write(&prompt_path, brief).map_err(|_| io::Error::other("cannot write brief"))?;
-        let mut cmd = python(self.env, &self.repo);
+        let mut cmd = spawner_launch(self.env, &self.repo);
         pin_local(&mut cmd, dir.path())?;
-        cmd.args([
-            "-m",
-            "plangraph.spawner.cli",
-            "spawn",
-            "--role",
-            "implement",
-            "--card",
-        ])
-        .arg(format!("@{}", card_path.display()))
-        .arg("--prompt-file")
-        .arg(prompt_path)
-        .args(["--wait", "0"]);
+        cmd.args(["spawn", "--role", "implement", "--card"])
+            .arg(format!("@{}", card_path.display()))
+            .arg("--prompt-file")
+            .arg(prompt_path)
+            .args(["--wait", "0"]);
         let window = deadlines().map(|d| (d.launch, d.launch));
         let receipt = capture_until(cmd.stdin(Stdio::null()), window, spawner_ran, true, |out| {
             receipts::parse_launch(&out.stdout, out.status.code())
@@ -697,6 +720,46 @@ print(json.dumps(dict(host=decide(100,2000,3000,rows,True).host)))
             self.0.borrow_mut().push((v.into(), b));
             Ok(json!({"epoch":19}))
         }
+    }
+    #[cfg(unix)]
+    #[test]
+    fn feeder_launch_uses_installed_dispatch_and_preserves_admission_receipt() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path();
+        use pg_worker_core::executable_test_support::write_executable;
+        write_executable(
+            path.join("python3"),
+            "#!/bin/sh\nprintf '%s' '{\"status\":\"running\",\"run_id\":\"run-source\"}'\n",
+        );
+        write_executable(path.join("plangraph-spawn"), "#!/bin/sh\n[ \"$1\" = spawn ] && [ \"$2:$3\" = --role:implement ] && [ -f \"$PLANGRAPH_OVERFLOW_HOSTS\" ] || exit 2\nprintf '%s' '{\"status\":\"running\",\"run_id\":\"run-installed\"}'\n");
+        let env = Env::from([("PATH".into(), path.display().to_string())]);
+        let adapter = Adapters {
+            keeper: Fake(RefCell::default()),
+            env: &env,
+            repo: path.into(),
+            state: path.into(),
+            host: "fixture".into(),
+        };
+        let claims = BTreeMap::from([("example:A".into(), 7)]);
+        let mut started = false;
+        let receipt = adapter
+            .launch(
+                &json!({"item_key":"example:A"}),
+                "fixture",
+                &claims,
+                &mut started,
+            )
+            .unwrap();
+        assert!(started);
+        assert_eq!(receipt["run_id"], "run-installed");
+        let launch = fs::read_dir(path)
+            .unwrap()
+            .filter_map(Result::ok)
+            .find(|entry| entry.file_name().to_string_lossy().starts_with("launch-"))
+            .unwrap();
+        let receipt: Value =
+            serde_json::from_slice(&fs::read(launch.path().join("receipt.json")).unwrap()).unwrap();
+        assert_eq!(receipt["claim_epochs"], json!(claims));
     }
     #[test]
     fn keeper_payloads_match_cli_and_release_claim_epoch() {

@@ -1,0 +1,1 @@
+- Submit feeder launches through the installed Rust dispatch entry when it is available.
