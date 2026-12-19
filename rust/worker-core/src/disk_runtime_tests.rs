@@ -1,5 +1,5 @@
 #[cfg(target_os = "linux")]
-use super::hygiene::{read_hygiene_processes, scan_hygiene_processes};
+use super::hygiene::scan_hygiene_processes;
 use super::*;
 
 /// A cap refusal distinguishes a held lease from other reasons to preserve the target.

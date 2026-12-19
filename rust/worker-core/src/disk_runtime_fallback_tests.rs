@@ -1,4 +1,7 @@
-use super::hygiene::{place, resolve_hygiene, scan_degraded_processes, scan_hygiene_processes};
+use super::hygiene::{
+    place, resolve_hygiene, scan_degraded_processes, scan_hygiene_processes, scan_reader_processes,
+};
+use super::process_paths::{decode_process_rows, scan_process_rows};
 use crate::{disk_hygiene::HygieneInventory, proc_mounts::Mount};
 use std::{
     fs, io,
@@ -27,6 +30,38 @@ fn process(proc: &Path, pid: u32, uid: u32, comm: &str, cwd: &Path, denied: bool
     if denied {
         fs::set_permissions(dir.join("fd"), fs::Permissions::from_mode(0o000)).unwrap();
     }
+}
+
+/// Reader output includes the readable rows and counts denied and vanished PIDs.
+#[test]
+fn unprivileged_inventory_skips_denied_and_vanished_processes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let proc = tmp.path().join("proc");
+    let busy = tmp.path().join("busy");
+    let denied = tmp.path().join("denied");
+    fs::create_dir(&busy).unwrap();
+    fs::create_dir(&denied).unwrap();
+    process(&proc, 100, 1000, "idle", &busy, false);
+    process(&proc, 200, 1000, "idle", &denied, true);
+    fs::create_dir(proc.join("300")).unwrap();
+
+    let fd = proc.join("200/fd");
+    let fd_denied = fs::read_dir(&fd).is_err();
+    let legacy = scan_process_rows(&proc, true, true);
+    let hygiene = scan_reader_processes(&proc, Instant::now() + Duration::from_secs(10));
+    fs::set_permissions(&fd, fs::Permissions::from_mode(0o700)).unwrap();
+    let legacy = serde_json::to_vec(&legacy.unwrap()).unwrap();
+    let hygiene = serde_json::to_vec(&hygiene.unwrap()).unwrap();
+    let count = 1 + usize::from(fd_denied);
+    let paths = decode_process_rows(&legacy).unwrap();
+    assert_eq!(paths.2, count);
+    assert!(paths.0.contains(&busy));
+    assert_eq!(paths.0.contains(&denied), !fd_denied);
+    assert_eq!(decode_process_rows(b"[[],false]").unwrap().2, 0);
+    let decoded = HygieneInventory::decode(&hygiene).unwrap();
+    assert!(decoded.blocks(&busy));
+    assert_eq!(decoded.blocks(&denied), !fd_denied);
+    assert_eq!(decoded.skipped_processes, count);
 }
 
 /// An exited build can retain its PID and stat entry while losing its references.
@@ -195,7 +230,7 @@ fn round2_degraded_inventory_keeps_exposed_candidates_and_allows_private_idle_on
 
 #[test]
 fn round2_reader_timeout_has_a_distinct_kind_and_the_next_call_can_succeed() {
-    use super::hygiene::read_cached_hygiene_processes;
+    use super::process_paths::read_cached_hygiene_processes;
     use std::sync::OnceLock;
     let tmp = tempfile::tempdir().unwrap();
     let reader = tmp.path().join("reader");
@@ -271,7 +306,7 @@ fn round2_stacked_container_mounts_follow_the_visible_device() {
 
 #[test]
 fn reader_that_rejects_the_hygiene_flag_is_named_incompatible() {
-    use super::hygiene::read_hygiene_processes;
+    use super::read_hygiene_processes;
     let tmp = tempfile::tempdir().unwrap();
     let reader = tmp.path().join("reader");
     crate::executable_test_support::write_private_executable(

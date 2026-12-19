@@ -1,0 +1,1 @@
+- Fixed: The unprivileged process reader returns readable process references and reports skipped processes. Host sync installs the reader with the other user release binaries under D-7282.

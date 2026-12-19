@@ -1,4 +1,8 @@
 //! Bounded process evidence for disk hygiene.
+use super::process_paths::{
+    process_dirs, process_reader, read_cached_hygiene_processes, read_hygiene_processes,
+    reader_only, remaining, unreadable_process, vanished,
+};
 use super::*;
 use crate::disk_hygiene::{file_identity, invalid_inventory, HygieneInventory};
 use crate::private_targets::{process_cargo_path, resolve_deleted_path};
@@ -11,25 +15,19 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn remaining(deadline: Instant) -> io::Result<Duration> {
-    deadline
-        .checked_duration_since(Instant::now())
-        .ok_or_else(|| io::ErrorKind::TimedOut.into())
-}
-
 /// Obtain hygiene evidence from proc or the authoritative reader. If the reader fails,
 /// preserve readable references and flag any resulting inventory as degraded.
 pub fn hygiene_references(deadline: Instant) -> io::Result<HygieneInventory> {
     static READER_FAULT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     if reader_only() {
-        return read_hygiene_processes(&process_reader(), deadline);
+        return read_hygiene_processes(&process_reader()?, deadline);
     }
 
     // SAFETY: geteuid has no preconditions.
     let uid = unsafe { libc::geteuid() };
     resolve_hygiene(
         scan_hygiene_processes(Path::new("/proc"), deadline),
-        || read_cached_hygiene_processes(&process_reader(), deadline, &READER_FAULT),
+        || read_cached_hygiene_processes(&process_reader()?, deadline, &READER_FAULT),
         || scan_degraded_processes(Path::new("/proc"), deadline, uid),
     )
 }
@@ -56,73 +54,9 @@ pub(super) fn resolve_hygiene(
     })
 }
 
-/// Read the hygiene inventory in the privileged, read-only helper.
+/// Read the hygiene inventory in the unprivileged helper.
 pub fn hygiene_references_direct() -> io::Result<HygieneInventory> {
-    scan_hygiene_processes(Path::new("/proc"), Instant::now() + Duration::from_secs(30))
-}
-
-pub(super) fn read_cached_hygiene_processes(
-    reader: &Path,
-    deadline: Instant,
-    fault: &std::sync::OnceLock<String>,
-) -> io::Result<HygieneInventory> {
-    if let Some(error) = fault.get() {
-        return Err(io::Error::other(error.clone()));
-    }
-    read_hygiene_processes(reader, deadline).inspect_err(|error| {
-        if error.kind() != io::ErrorKind::TimedOut {
-            let _ = fault.set(error.to_string());
-        }
-    })
-}
-
-pub(super) fn read_hygiene_processes(
-    reader: &Path,
-    deadline: Instant,
-) -> io::Result<HygieneInventory> {
-    let output = crate::host_command::capture(
-        process_reader_command(reader)?.arg("--hygiene-references"),
-        remaining(deadline)?.min(Duration::from_secs(30)),
-    )?;
-    if !output.status.success() {
-        return Err(hygiene_reader_exit(&output));
-    }
-    let rows = HygieneInventory::decode(&output.stdout).map_err(|error| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!(
-                "process reader incompatible: expected --hygiene-references version 1 ({error})"
-            ),
-        )
-    })?;
-    remaining(deadline)?;
-    Ok(rows)
-}
-
-/// Name known helper failures without copying arbitrary stderr into the report.
-fn hygiene_reader_exit(output: &std::process::Output) -> io::Error {
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    if stderr.lines().any(|line| {
-        line.starts_with("usage: pg-process-cwds ") && !line.contains("--hygiene-references")
-    }) {
-        return io::Error::new(
-            io::ErrorKind::InvalidData,
-            "process reader incompatible: --hygiene-references is unsupported",
-        );
-    }
-    let errno = stderr.lines().find_map(|line| {
-        let (_, suffix) = line
-            .strip_prefix("process inventory: ")?
-            .rsplit_once(" (os error ")?;
-        suffix.strip_suffix(')')?.parse::<i32>().ok()
-    });
-    let reason = errno.map_or_else(
-        || output.status.to_string(),
-        |code| io::Error::from_raw_os_error(code).to_string(),
-    );
-    io::Error::other(format!(
-        "process reader --hygiene-references failed: {reason}"
-    ))
+    scan_reader_processes(Path::new("/proc"), Instant::now() + Duration::from_secs(30))
 }
 
 /// Identify the live process, treating exited tasks that still have a PID as gone.
@@ -153,7 +87,7 @@ pub(super) type Foreign = (Vec<Mount>, Vec<Mount>);
 fn foreign_mounts(pid: &Path) -> io::Result<Option<Foreign>> {
     let theirs = match fs::read_link(pid.join("ns/mnt")) {
         Ok(namespace) => namespace,
-        Err(error) if vanished(&error) => return Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
     if fs::read_link("/proc/self/ns/mnt")? == theirs {
@@ -171,11 +105,11 @@ fn insert_link(
     let name = match fs::read_link(link) {
         Ok(name) if name.is_absolute() => name,
         Ok(_) => return Ok(()),
-        Err(error) if vanished(&error) => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error),
     };
     let meta = match fs::metadata(link) {
-        Err(error) if !vanished(&error) => return Err(error),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         result => result.ok(),
     };
     paths.extend(place(&name, meta.as_ref(), foreign)?);
@@ -241,15 +175,43 @@ pub(super) fn place(
     Ok(vec![])
 }
 
+/// Collect complete hygiene rows, preserving failures for the direct caller.
 pub(super) fn scan_hygiene_processes(
     root: &Path,
     deadline: Instant,
 ) -> io::Result<HygieneInventory> {
+    scan_hygiene_rows(root, deadline, false, |pid| scan_pid(pid, deadline, None))
+}
+
+/// Omit processes the reader cannot inspect and include them in the inventory count.
+pub(super) fn scan_reader_processes(
+    root: &Path,
+    deadline: Instant,
+) -> io::Result<HygieneInventory> {
+    scan_hygiene_rows(root, deadline, true, |pid| scan_pid(pid, deadline, None))
+}
+
+/// Merge observations once per PID, with an optional count of omitted rows.
+fn scan_hygiene_rows(
+    root: &Path,
+    deadline: Instant,
+    skip_unreadable: bool,
+    read_pid: impl Fn(&Path) -> io::Result<Option<HygieneInventory>>,
+) -> io::Result<HygieneInventory> {
     let mut rows = HygieneInventory::default();
     for pid in process_dirs(root)? {
         remaining(deadline)?;
-        if let Some(row) = scan_pid(&pid?, deadline, None)? {
-            rows.merge(row);
+        match read_pid(&pid?) {
+            Ok(Some(row)) => rows.merge(row),
+            Ok(None) => rows.skipped_processes += usize::from(skip_unreadable),
+            Err(error)
+                if skip_unreadable
+                    && (unreadable_process(&error)
+                        || error.raw_os_error() == Some(libc::ESRCH)) =>
+            {
+                rows.skipped_processes += 1
+            }
+            Err(error) => return Err(error),
         }
     }
     remaining(deadline)?;
@@ -302,15 +264,9 @@ pub(super) fn scan_degraded_processes(
     deadline: Instant,
     uid: u32,
 ) -> io::Result<HygieneInventory> {
-    let mut rows = HygieneInventory::default();
-    for pid in process_dirs(root)? {
-        remaining(deadline)?;
-        if let Some(row) = scan_pid(&pid?, deadline, Some(uid))? {
-            rows.merge(row);
-        }
-    }
-    remaining(deadline)?;
-    Ok(rows)
+    scan_hygiene_rows(root, deadline, false, |pid| {
+        scan_pid(pid, deadline, Some(uid))
+    })
 }
 
 /// One process's cwd, open files, root, executable and Cargo target settings; `None` when
@@ -337,7 +293,7 @@ fn scan_pid(
             remaining(deadline)?;
             match fd {
                 Ok(fd) => insert_link(&fd.path(), &mut row.open_paths, foreign)?,
-                Err(error) if vanished(&error) => continue,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(error),
             }
         }
