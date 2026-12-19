@@ -26,16 +26,15 @@ fn transient_binary_keeper_and_spawn_failures_are_retried() {
     let cargo = fixture.tools.join("cargo");
     let script = fs::read_to_string(&cargo)
         .unwrap()
+        .replace("\r\n", "\n")
         .replace("fixture-bin", "pg-spawnd");
-    let (metadata, _) = script.split_once("else\n").unwrap();
+    let (metadata_script, _) = script.split_once("else\n").unwrap();
+    write_executable(cargo, format!("{metadata_script}fi\n"));
+    // Seed the build output so the fake Cargo only needs to provide metadata.
+    let release = fixture.home.join("target/release");
+    fs::create_dir_all(&release).unwrap();
     write_executable(
-        cargo,
-        format!(
-            "{metadata}else\nmkdir -p \"$CARGO_TARGET_DIR/release\"\ncat \"$HOME/spawner\" > \"$CARGO_TARGET_DIR/release/pg-spawnd\"\nchmod 755 \"$CARGO_TARGET_DIR/release/pg-spawnd\"\nfi\n"
-        ),
-    );
-    fs::write(
-        fixture.home.join("spawner"),
+        release.join("pg-spawnd"),
         r#"#!/bin/sh
 set -eu
 [ "$*" = "health probe --json" ] || exit 9
@@ -43,8 +42,7 @@ first="$HOME/pg-spawnd.calls"
 if [ ! -f "$first" ]; then echo call > "$first"; exit 1; fi
 echo call >> "$first"
 "#,
-    )
-    .unwrap();
+    );
 
     let result = fixture.run();
     assert!(result.status.success(), "{result:?}");
@@ -127,7 +125,7 @@ fn clear_bad_audits_both_marker_types_and_allows_a_fresh_cycle() {
         let config = fixture.home.join(".config/plangraph/host-sync.json");
         fs::create_dir_all(config.parent().unwrap()).unwrap();
         if suffix == "bad" {
-            fs::copy(&fixture.config, config).unwrap();
+            fs::write(config, fs::read(&fixture.config).unwrap()).unwrap();
         }
         fs::write(marker(&fixture, suffix), "failed health").unwrap();
         let request = marker(&fixture, "revert-requested");
