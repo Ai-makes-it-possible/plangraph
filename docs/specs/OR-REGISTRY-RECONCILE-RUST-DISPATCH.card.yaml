@@ -1,0 +1,42 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "OR-REGISTRY-RECONCILE-RUST-DISPATCH": {
+      "outcome": "Route ordinary CLI and API requests through Rust transport admission before preparing or launching a seat.",
+      "read_set": [
+        "docs/specs/OR-REGISTRY-RECONCILE.md",
+        "src/plangraph/planner/routing.py",
+        "src/plangraph/planner/legs.py",
+        "src/plangraph/spawner/service.py",
+        "src/plangraph/spawner/cli.py",
+        "src/plangraph/spawner/target.py",
+        "src/plangraph/spawner/runner.py",
+        "src/plangraph/spawner/launch_spec.py",
+        "rust/pg-spawnd/src/tools.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "rust/worker-core/src/run/monitor.rs",
+        "rust/plangraph-cli/src/review.rs",
+        "src/plangraph/planner/service.py",
+        "src/plangraph/planner/shadow.py",
+        "src/plangraph/routing_support/leg_state_flag.py",
+        "src/plangraph/spawner/leg_probe.py",
+        "src/plangraph/spawner/overflow.py",
+        "src/plangraph/spawner/seat_spawn.py",
+        "rust/pg-spawnd/src/adapter.rs"
+      ],
+      "write_set": [],
+      "exports": [],
+      "forbid_paths": [],
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "auth"
+      ],
+      "estimate_tokens": 12000
+    }
+  }
+}

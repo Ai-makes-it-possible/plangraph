@@ -1,0 +1,24 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-ROUTER-GO-RUNS-DEPLOY-EVIDENCE-GATE": {
+      "outcome": "Enforce verified host deployment evidence at the authorized GO gate.",
+      "read_set": [
+        "rust/plangraph-cli/src/land/finish.rs",
+        "rust/plangraph-cli/src/land/finish_close.rs",
+        "rust/plangraph-cli/src/land/go_verify.rs",
+        "rust/plangraph-cli/src/land/deploy_evidence_tests.rs"
+      ],
+      "write_set": [],
+      "exports": [],
+      "forbid_paths": [],
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 12000
+    }
+  }
+}

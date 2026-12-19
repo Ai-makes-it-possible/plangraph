@@ -1,0 +1,13 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/ci_select/mod.rs	write	8	export the shared CI change classifier inside the CLI crate	changed
+rust/plangraph-cli/src/ci_select/selection.rs	write	42	is_text and shared committed-range classification	changed
+rust/plangraph-cli/src/ci_select/command.rs	write	75	select, write_selection, text_merge and gate	changed
+rust/plangraph-cli/src/ci_select/gate.rs	write	44	problems and required fast results	changed
+rust/plangraph-cli/src/review_gate.rs	write	35	check and parse default reviewer count	changed
+rust/plangraph-cli/src/review_gate_tests.rs	write	55	review approval and unreviewed or mixed ranges	changed
+rust/plangraph-cli/tests/ci_select_entry/selection.rs	write	100	ci select and ci gate event fixtures	changed
+.github/workflows/tests.yml	write	80	select, ci-gate and text skill lint	changed
+docs/ci-gate.md	write	25	text selection and protected gate	changed
+docs/REVIEW-METHOD.md	write	18	text review quorum	changed
+changelog.d/CI-AND-REVIEW-BY-CHANGE-CLASS.md	write	5	CI and review text-only policy	new
+rust/plangraph-cli/src/ci_select/args.rs	write	15	parse trusted range coordinates in ci gate and merge queue	changed

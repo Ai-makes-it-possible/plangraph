@@ -1,0 +1,26 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "ITEM-SUPERSEDE-GATE": {
+      "outcome": "Record supersession and resolve similar Keeper definitions before they can be claimed.",
+      "read_set": [
+        "src/plangraph/keeper/store_create.py",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/store_verbs.py",
+        "src/plangraph/keeper/store_context.py",
+        "rust/plangraph-cli/src/keeper_define.rs",
+        "rust/plangraph-cli/src/feeder/selection.rs"
+      ],
+      "write_set": [],
+      "exports": [],
+      "forbid_paths": [],
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "public-contract"
+      ],
+      "estimate_tokens": 12000
+    }
+  }
+}
