@@ -456,22 +456,17 @@ def main(argv=None):
                 if admission:
                     result['seat_admission'] = dict(admission)
             if args.leg_scores:
-                from plangraph.planner.review_order import catalog_score
                 from plangraph.routing_support.resolver import get_catalog_models
                 rows = get_catalog_models()
-                result['leg_scores'] = {leg.id: catalog_score(leg, rows) for leg in routed.legs}
+                result['leg_scores'] = json.loads(subprocess.run([os.environ.get("PLANGRAPH_LIFECYCLE_PUBLISHER") or __import__("plangraph.fleet_snapshot", fromlist=["_projection_binary"])._projection_binary(), "routing-catalog", "scores"], input=json.dumps(dict(legs=routed.legs, rows=rows), default=__import__("dataclasses").asdict), encoding="utf-8", capture_output=True, check=True, timeout=10).stdout)
             if args.writer_snapshot:
                 from plangraph.planner.legs import DEFAULT_LEGS
-                from plangraph.planner.review_order import catalog_score
                 from plangraph.routing_support.resolver import get_catalog_models
                 writers = result if args.role == 'implement' else service._route(args.card, 'implement').to_dict()
                 served = {leg['id'] for leg in writers['legs']}
                 skipped = {row['leg']: row['reason'] for row in writers['skipped']}
                 rows = get_catalog_models()
-                result['work_mode_writer_legs'] = [dict(
-                    id=leg.id, aa_intelligence=catalog_score(leg, rows), served=leg.id in served,
-                    unavailable_reason=skipped.get(leg.id) if leg.id not in served else None)
-                    for leg in DEFAULT_LEGS if 'implement' in leg.roles]
+                result['work_mode_writer_legs'] = json.loads(subprocess.run([os.environ.get("PLANGRAPH_LIFECYCLE_PUBLISHER") or __import__("plangraph.fleet_snapshot", fromlist=["_projection_binary"])._projection_binary(), "routing-catalog", "writer-snapshot"], input=json.dumps(dict(legs=DEFAULT_LEGS, rows=rows, served=sorted(served), skipped=skipped), default=__import__("dataclasses").asdict), encoding="utf-8", capture_output=True, check=True, timeout=10).stdout)
         elif args.verb == 'spawn':
             from plangraph.planner.route_policy import refuse_card_sandbox
             try:

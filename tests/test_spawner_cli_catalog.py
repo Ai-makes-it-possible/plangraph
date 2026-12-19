@@ -51,17 +51,6 @@ def test_missing_legs_registered_for_utility(lid, model):
     assert (row['active'], row['family'], row['harness']) == (True, leg.family, leg.harness)
 
 
-def test_writer_snapshot_scores_real_legs_from_seed_catalog():
-    from plangraph.planner.legs import DEFAULT_LEGS
-    from plangraph.planner.review_order import catalog_score
-    rows = resolver.get_catalog_models()
-    scores = {leg.id: catalog_score(leg, rows) for leg in DEFAULT_LEGS if 'implement' in leg.roles}
-    assert scores['cx-gpt-6.2-sol-medium'] >= 50.0
-    assert scores['cx-gpt-6.2-astra'] >= 50.0
-    assert scores['mimo-v2.6-pro'] == 46.0
-    assert scores['agy-gemini-4-hydrogen-high'] is None
-
-
 def test_route_leg_scores_reports_catalog_intelligence_per_routed_leg(monkeypatch, capsys):
     from types import SimpleNamespace
     from plangraph.planner.legs import DEFAULT_LEGS

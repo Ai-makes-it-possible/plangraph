@@ -163,6 +163,9 @@ pub(crate) fn execute(
     }
     let verb = first;
     let rest: Vec<String> = args.collect();
+    if verb.as_deref() == Some("routing-catalog") {
+        return crate::dispatch_catalog_input::execute(&rest, std::io::stdin().lock(), out);
+    }
     if verb.as_deref() == Some("ci-slowest-snapshot") {
         return publish_slowest_snapshot(&rest, std::io::stdin().lock());
     }

@@ -1,0 +1,1 @@
+- Resolve catalog tier overrides, intelligence scores and writer snapshot rows through one Rust projection.

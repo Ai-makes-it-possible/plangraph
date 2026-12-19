@@ -2,6 +2,8 @@
 
 #[path = "common/binary.rs"]
 mod binary;
+#[path = "gateway_transport_admission/catalog.rs"]
+mod catalog;
 mod common;
 #[path = "gateway_transport_admission/resume.rs"]
 mod resume;

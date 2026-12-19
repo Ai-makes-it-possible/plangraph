@@ -96,6 +96,10 @@ named probe commands resolve explicit pins before passing them to the
 compatibility adapter. A pin on a retired transport exits 2 with
 `gateway_transport_disabled`, including when its credentials are present.
 
+The planner's tier overrides, per-leg scores and writer probe snapshot use
+`pg-spawnd routing-catalog` to project the supplied catalog rows. An explicit
+catalog ID takes precedence over an inferred provider alias.
+
 Installed `plangraph-spawn resume` and `recheck` submit native writer rounds
 through the Rust owner protocol. Checkout commands use the same client.
 The owner rechecks the stored host,

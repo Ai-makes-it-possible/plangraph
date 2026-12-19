@@ -12,39 +12,13 @@ def catalog_tiers(legs, rows):
     """Project explicit catalog costs, never admission or writer permissions."""
     from dataclasses import replace
     from .legs import TIERS
-    tiers = {row.get('id') or row.get('model_id'): row.get('tier') for row in rows}
-    for row in rows:
-        provider = row.get('provider_id') or row.get('harness')
-        if provider and row.get('upstream_id'):
-            tiers.setdefault(f"{provider}/{row['upstream_id']}", row.get('tier'))
+    tiers = __import__("json").loads(__import__("subprocess").run([__import__("os").environ.get("PLANGRAPH_LIFECYCLE_PUBLISHER") or __import__("plangraph.fleet_snapshot", fromlist=["_projection_binary"])._projection_binary(), "routing-catalog", "tiers"], input=__import__("json").dumps(list(rows)), encoding="utf-8", capture_output=True, check=True, timeout=10).stdout)
     # Harness-local model names resolve through their catalog provider prefix.
     def tier(leg):
         catalog_id = leg.model if '/' in leg.model else f'{leg.harness}/{leg.model}'
         return tiers.get(catalog_id)
     return tuple(replace(leg, tier=tier(leg))
                  if tier(leg) in TIERS else leg for leg in legs)
-
-
-#: Legs whose model name differs from the catalog row that carries their score.
-LEG_CATALOG_IDS = {'cx-gpt-6.2-sol-medium': 'cxa/gpt-6-sol-xhigh',
-                   'cx-gpt-6.2-astra': 'cxa/gpt-6-sol-xhigh',
-                   'agy-gemini-4-argon-low': 'gemini/gemini-4-argon-high',
-                   'agy-gemini-4-argon-medium': 'gemini/gemini-4-argon-high'}
-
-
-def catalog_score(leg, rows):
-    """AA intelligence of the catalog row a leg maps to, or None when unscored."""
-    by_id = {row.get('id') or row.get('model_id'): row for row in rows}
-    for row in rows:
-        provider = row.get('provider_id') or row.get('harness')
-        if provider and row.get('upstream_id'):
-            by_id.setdefault(f"{provider}/{row['upstream_id']}", row)
-    leg_model = leg.model if '/' in leg.model else f'{leg.harness}/{leg.model}'
-    for key in (leg.model, leg_model, LEG_CATALOG_IDS.get(leg.id)):
-        score = (by_id.get(key) or {}).get('aa_intelligence')
-        if score is not None:
-            return score
-    return None
 
 
 def payment_tier(leg, role):
