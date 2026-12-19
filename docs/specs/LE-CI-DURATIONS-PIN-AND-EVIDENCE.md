@@ -1,85 +1,49 @@
 # LE-CI-DURATIONS-PIN-AND-EVIDENCE
 
-- plan_source. Controller item `plangraph:LE-CI-DURATIONS-PIN-AND-EVIDENCE`, plan-order-0847, SHA-256 `380b1a3ef07f0c40e99bc52e4e1bfa3588bc8fc81698e0bf83361d087007ce34` of its canonical JSON object (sorted keys, compact UTF-8). Prerequisite `plangraph:LE-CI-TRAIN-CACHE-PARTITION-ARTIFACT` owns `.github/workflows/tests.yml`, `.github/actions/fetch-spawnd/action.yml`, `rust/pg-spawnd/src/bin/ci-flake/main.rs` and `rust/pg-spawnd/src/bin/ci-flake/durations.rs` for this artifact path, verified on the prerequisite reference at `d4dc42afb`.
-- base commit. ed105212a98acee19c69b139adee767021a84e7a
-- card SHA-256. b201a6706fa110d416b6087145d50236cc8f97941e1fd48adab891d9637a58d3
-- tree SHA-256. c1296cc7522d81d2a695a908ce6cc3371f82fe05be5c87baefc2e1df1122cc06
-- evidence_after_deploy. Report matched cohorts of ten eligible train runs before and after the pin, the per-suite shard spreads, the number of pg-spawnd builds per run, and time to ci-gate.
-
-### Current-base dispatch hold
-
-Rechecked at `c4fac016f53388403c4d5daf184d54ef59524558`. Keep the reviewed
-artifact and cohort contract below as the decision record. Its base commit and
-verifier refer to the historical workflow. The current workflow has a different
-producer and pin precedence.
-
-- `.github/workflows/tests.yml:148-196` assembles attempt-scoped per-shard
-  artifacts from a green run whose head reached main. The resulting
-  `pytest-durations-pin` artifact supplies the current workflow's shards.
-- The fallback paths at `.github/workflows/tests.yml:565` and `:954` are
-  `deploy/ci-watch/pytest-durations-general.json` and
-  `deploy/ci-watch/pytest-durations-postgres.json`. When present, the dynamic
-  artifact takes precedence at `:572` and `:960`. The reviewed
-  `.github/pytest-durations-*.json` paths are outside that call path. Current
-  full coverage uses the helper job at `:382-418`.
-- DEFAULT for the operator: retarget the item to current consumers and compare
-  ten matched runs with and without usable weights, labeling fallback versus
-  artifact use. For a fallback pin, publish the two current fallback paths in
-  one data-only change and bind each map to the same source run and attempt.
-  Count an after run as exercising the fallback pin only when its jobs
-  actually used that pin. For an artifact-path comparison, record the timing
-  artifact identity and distinguish its effect from a committed fallback.
-- Alternative: retain the original reviewed pin contract after
-  LE-CI-TRAIN-CACHE-PARTITION-ARTIFACT exposes its exact producer and consumers.
-  Sequence any workflow change after PR #1480 and confirm the current workflow
-  owner. A new verifier implementation or change to existing Python behavior
-  requires a Rust port under D-7207.
-- No qualifying archived capture or matched outcome data was available in the
-  pinned checkouts. Before dispatch freeze the measurement windows and obtain
-  independent run/attempt, job and artifact evidence. The item thresholds
-  remain ten matched pairs, at most 120 seconds from each shard to its suite
-  median, one helper build per run, and an after median below 600 seconds.
-  Update the existing card and tree when the workflow contract is selected.
+- plan_source. Controller item `plangraph:LE-CI-DURATIONS-PIN-AND-EVIDENCE`, plan-order-0847, and D-7289.
+- base commit. 2446a4e361a83fc0e3b630b50490ec8d083d2776
+- card SHA-256. c51ec760e1a559167ca503c36a1a1988be1b8d296d1f9f2934d47308c8d1fc2e
+- tree SHA-256. 14a9de7dd5661bfd73bd22909d414fbbcae5343fa3e11fd597312c8c0fabdea1
+- evidence_after_deploy. Ten matched pairs with timing source per suite, shard durations, helper build inventory and elapsed time to ci-gate.
 
 ## Objective
 
-Pin elapsed test durations for both pytest suites so their existing scheduler can balance work by measured time (`tests/_split_ci_environment.py::shard_items`, `tests/_split_ci_environment.py::_weighted_shard`).
+Keep measured weights available for both pytest suites and measure their effect through the current workflow.
 
 ## Decision sources
 
-- Use the newest completed full Tests run on the default branch with successful `ci-gate` and the complete `pytest-durations-combined` artifact. Take both maps from the same run attempt. Record the source head, run and attempt, artifact ID, and extracted SHA-256 for each map. `tools/ci_select.py::gate` defines the success rollup. `tests/_split_ci_environment.py::pytest_terminal_summary` emits canonical JSON durations after a successful pytest session.
-- At the pinned base neither pin exists. The SQLite and Postgres workflow job definitions have no duration input or combined artifact publication (`.github/workflows/tests.yml:139`, `.github/workflows/tests.yml:257`, `.github/workflows/tests.yml:405`, `.github/workflows/tests.yml:505`, `.github/workflows/tests.yml:921`). The workflow also builds pg-spawnd separately in the two Python jobs (`.github/workflows/tests.yml:169`, `.github/workflows/tests.yml:457`). Hold this spec out of dispatch until the attended session has applied its explicit dependency edge, the prerequisite has landed, and a qualifying source artifact is available. The prerequisite reference has the pin paths, fetch action, producer and full-run upload, and is outside the pinned base. The pin writer owns the two map files and the report. The prerequisite owns the workflow and its helpers. Review r1 D1 applied.
+D-7289 retargets the item to the current dynamic weights and the fallback pins under `deploy/ci-watch/`. The `select` job in `.github/workflows/tests.yml:148-196` combines complete per-suite shard artifacts from one successful run attempt whose head is on main. It uploads the resulting pair as `pytest-durations-pin-<attempt>`. General and Postgres jobs prefer that artifact and otherwise use their checked-in fallback maps (`.github/workflows/tests.yml:565-577` and `:953-965`). Without usable weights they shard by hash. The full-run helper job builds the shared binaries (`.github/workflows/tests.yml:382-418`).
 
 ## State and ownership
 
-The bot or router publishes both validated maps together in a pin-only change. The task's evidence report follows after the measured window. Retain exact artifact bytes and require both files to be valid, nonempty mappings from canonical node ID to finite nonnegative seconds. Missing files, incomplete artifacts and mismatched source attempts leave the prior pin in service. Retries recheck the same pair and publish them together (`tests/_split_ci_environment.py::_ci_nodeid`, `tests/_split_ci_environment.py::_weighted_shard`, `tests/_split_ci_environment.py::pytest_terminal_summary`).
+Publish both fallback maps together in a data-only change at `deploy/ci-watch/pytest-durations-general.json` and `deploy/ci-watch/pytest-durations-postgres.json`. Select the newest eligible source with both complete suites from the same run attempt. Keep the source head, run and attempt, each shard artifact ID and its SHA-256, and the hashes of the two resulting maps. Require valid nonempty maps from canonical node IDs to finite nonnegative seconds, with each node ID occurring once per suite. Keep the previous pins in service when the source cannot be verified.
 
 ## Call paths
 
-Both full-run jobs feed `pytest_collection_modifyitems` in `tests/conftest.py:404`, which reads the job shard and calls `tests/_split_ci_environment.py::shard_items`. Each job supplies its own pin through `PYTEST_SHARD_DURATIONS_FILE`. Bind the two pin hashes and the workflow head used in each evidence row so the cohort really used the expected configuration.
+The full pytest jobs feed `PYTEST_SHARD_DURATIONS_FILE` into the existing shard assignment in `tests/_split_ci_environment.py::shard_items`. For every measured run record exact workflow and head, run/attempt, and the timing input actually consumed by each suite. Label each suite as dynamic artifact, checked-in fallback, or no usable weights. Bind a dynamic artifact by producing run, attempt and artifact identity and a fallback by commit and map hash.
 
 ## Reuse
 
-Use the existing duration schema, node ID normalization and group-aware assignment. Run the existing shard fixtures through `shard_selector` in `tests/test_conftest_env.py::test_pytest_shards_balance_recorded_durations` and `tests/test_conftest_env.py::test_pytest_shards_preserve_groups_and_cover_every_case`.
+Reuse the workflow's per-attempt validation and existing group-aware shard assignment. The reviewed verifier at this spec's base commit documents the historical artifact and pin paths. Its replacement uses the current workflow and needs the independently captured run and artifact records.
 
 ## Tests
 
-- The card's `pin` smoke command runs the protected verifier's `workflow_pins` and `verify_source`. Removing a step's duration-map environment variable, shared build dependency, full-run upload, or either verified archive member fails the command. The pinned base fails before the map checks because its workflow lacks the shared build and pin consumers (`.github/workflows/tests.yml:138`, `.github/workflows/tests.yml:405`, `tests/_split_ci_environment.py::shard_items`).
-- The card's acceptance command also runs `verify_report`. Missing evidence, a changed hash, a source attempt mismatch, an omitted shard, a skipped build, an unmatched or duplicate train, a spread above 120 seconds or an after median of 600 seconds or more fails. Verify the report with the same independently captured source files that the pin verifier uses (`tools/ci_select.py::part_cost`). Review r1 D2 applied.
-- The plan source binds the exact controller key and canonical digest. Its required outcome is ten eligible train runs per arm, per-backend shard spreads within 120 seconds, one projection build per run, and an after median below 600 seconds. Review r1 D3 applied.
+- `duration_pin_verifies_same_attempt_and_current_paths` confirms the dynamic path takes precedence and both fallback files match the same verified source attempt. Reject incomplete or overlapping shards, invalid durations, and mismatched attempts or hashes.
+- `duration_evidence_matches_weight_source_and_cohorts` rejects a report with a mislabeled weight source, an omitted shard or helper build, an unmatched or duplicate run, a spread above 120 seconds, or an after median of 600 seconds or more.
 
 ## Non-goals
 
-Changes to tests, selection, workflow and artifact production belong to separate work. The pin commit contains the two generated maps. The report lives at the evidence path in the card.
+Changes to the scheduler, workflow and artifact producer belong to their current owners. Publish the fallback maps together and keep the measured cohort in a separate report.
 
 ## Acceptance
 
-Run the card smoke command before publishing the pin. Run the card `check_cmd` after collecting ten matched pairs and writing the report. Both commands run from the repository root. The attended operator supplies the read-only capture directory as `PG_DURATION_EVIDENCE_DIR`. The commands fail if the directory or a required file is absent.
+Before publishing, verify the artifact identities, archive bytes and both reproduced pins. Freeze the UTC windows, eligibility rules and strata before comparing outcomes. Collect successful full runs and use attempt 1 as the primary observation. Keep all retries and exclusion reasons. Match by runner type and suite mix. Within each stratum pair runs in order of distance from the pin publication time, breaking ties by run ID. Rank pairs by the farther member's distance and then run IDs and take the first ten. The after arm must use the named timing source in both suites. A run that used dynamic weights cannot count as fallback-pin evidence.
 
-- `source.json` binds the paginated qualifying source run/attempt/artifact identities as `eligible_sources`, the selected full-run record as `run`, its attempt-scoped successful ci-gate as `job`, the successful upload step as `upload`, and the download metadata as `artifact`. Include `full` from the selected workflow run and `archive_sha256` from the downloaded `artifact.zip`. The job's `run_attempt` comes from the attempt endpoint used to capture it. Retain the run and artifact queries in `train-runs.json` alongside the timing queries. The verifier binds both pins to the same archive, and the artifact to the exact upload step and attempt.
-- Freeze the UTC windows, eligibility rules and runner/suite strata before reading outcomes. Use attempt 1 as the primary observation and keep every retry separately. Record the pin commit's UTC time and all primary candidates, including exclusions. Set `eligible` on every primary row, with runner, suite mix, timestamps and phase for eligible rows. Within each stratum, pair rows in order of distance to the pin time and break ties by run ID. Rank pairs by their farther member's distance, then by run IDs, and take the first ten. Preserve exclusions with reasons and retries with outcomes. Independently capture `train-runs.json` with the verifier's fields for timestamps, build steps, pin hashes and job ordinals, populated from the run jobs and exact workflow/head. The report has one fenced `json duration-evidence` block containing the compared capture fields, `source`, both capture SHA-256 fields and the recomputed `wall_median_seconds`. The verifier checks UTC timestamps, complete per-backend shard sets, the shared build and pin, the after-run shard spreads and the cohort medians (`.github/workflows/tests.yml:138`, `.github/workflows/tests.yml:405`, `.github/workflows/tests.yml:921`, `tools/ci_select.py::part_cost`).
+For each pair report both suite shard ordinals and durations, all actual pg-spawnd builds and time from run creation to ci-gate completion. Require each after shard to be within 120 seconds of its suite median, one pg-spawnd build per after run and an after median below 600 seconds. Preserve the independent captures alongside the report hashes so the result can be replayed. The checkout supplies neither a qualifying current source capture nor the matched outcomes.
 
-### Protected duration verification
+### Historical verifier
+
+The reviewed verifier below documents the previous workflow and artifact contract for the Rust port. Its pins and artifact name apply to that workflow revision.
 
 ```python duration-verify
 import hashlib
