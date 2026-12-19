@@ -124,6 +124,13 @@ fn integrate_locked(
         )?;
         match commit {
             git::Merged::Clean { commit, .. } => {
+                for warning in pg_worker_core::writer_docs_map::validate_merge(
+                    checkout.path(),
+                    &[&row.before, &row.writer],
+                    &commit,
+                )? {
+                    eprintln!("alpha: warning: {warning}");
+                }
                 checkout.adopt_objects(&commit)?;
                 row.alpha = commit;
                 row.state = "integrated";

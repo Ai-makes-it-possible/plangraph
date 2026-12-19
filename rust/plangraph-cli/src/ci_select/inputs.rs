@@ -77,7 +77,6 @@ const RUST_INPUTS: &[&str] = &[
     ".github/actions/bounded-step/action.yml",
     ".github/actions/fleet-helper/action.yml", // The GO verifier test reads the action.
     "rust-toolchain.toml",
-    ".docs-map",
     ".gitignore",
     // Maintained documentation is checked against the live CLI and workflow.
     "README.md",
@@ -96,6 +95,7 @@ const RUST_INPUTS: &[&str] = &[
     "deploy/omniroute/README.md", // The central cutover fixture checks the operations guide.
     "src/plangraph/config/improve_protected_paths.json",
     "docs/schemas/**",
+    "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv", // The train-selection protocol fixture reads the planned inputs.
     "docs/flow-watchdog.md",
     "docs/native-codex-writer.md",
     "docs/operations/spawner-routing-algorithm.md",
@@ -199,11 +199,16 @@ const RUST_INPUTS: &[&str] = &[
     "deploy/omniroute/lib/invoke-go-gate.ps1",
     "deploy/omniroute/clients/*.jsonc",
     "deploy/omniroute/clients/models.md",
+    "deploy/omniroute/README.md", // The gateway cutover tests read the deployed contract.
+    // Inputs for the pg-policy repository configuration tests.
+    ".mcp.json",
+    "skills/batch-writer/references/procedures.md",
 ];
 
 /// Match explicit Rust inputs, including glob stars that span directory separators.
 pub(super) fn contains(path: &str) -> bool {
-    WORKER_INPUTS.contains(&path)
+    pg_worker_core::writer_docs_map::is_policy_path(path)
+        || WORKER_INPUTS.contains(&path)
         || RUST_INPUTS.iter().any(|pattern| {
             if let Some(prefix) = pattern.strip_suffix("/**") {
                 path.strip_prefix(prefix)

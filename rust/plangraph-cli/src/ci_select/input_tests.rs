@@ -159,6 +159,8 @@ fn ci_select_registered_input_cases() {
         ("docs/placement-rules.md", &["rust"][..]),
         ("docs/rust-hooks.md", &["rust"][..]),
         (".docs-map", &["rust"][..]),
+        ("docs-map.d/policy", &["rust"][..]),
+        ("docs-map.d/sample.map", &["rust"][..]),
         (
             "tests/fixtures/redact_parity.json",
             &["pytest", "pytest-postgres", "rust"][..],
@@ -204,8 +206,13 @@ fn ci_select_registered_input_cases() {
     }
 
     let checkout = root();
+    let docs_policy = if checkout.join("docs-map.d").is_dir() {
+        "docs-map.d/policy"
+    } else {
+        ".docs-map"
+    };
     for path in [
-        ".docs-map",
+        docs_policy,
         "docs/rust-hooks.md",
         "tests/hooks/parity_payloads.json",
         "tests/_split_ci_environment.py",

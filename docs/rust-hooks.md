@@ -76,13 +76,17 @@ never through production arguments. Import regressions explicitly seed sibling a
 and interpreter discovery are deferred: there is no verified `pg-hook` Windows test
 result at the reviewed head, so the `rust-windows` job does not run `cargo test -p pg-hook`.
 
-The file-size boundary fixtures in `rust/pg-hook/tests/pushed_tree.rs` run the real
+The file-size boundary fixtures in `rust/pg-policy/tests/pushed_tree.rs` run the real
 pre-push hook with a committed source cap of 1,000 lines in the temporary
 repository. The hook accepts a 1,000-line source file and refuses a 1,001-line
 source file at that cap, even when the pushing checkout exempts the larger file.
+The pre-push fixtures supply the Cargo-built `pg-policy` binary to the hook
+so its changelog check can run without a nested Cargo build.
 
-Only `rust/pg-hook/**` maps to this doc; the shared workspace manifest and lock
-file remain unmapped, as required by `.docs-map`'s shared-file policy.
+The `rust/pg-hook/**` rule maps the hook crate to this doc. The shared workspace
+manifest and lock file remain unmapped under the docs map's shared-file policy.
+The writer commit hook checks documentation against its proposed commit tree
+through the shared Rust checker.
 Merge policy tests retain the unique crate-local mapping and its existing doc,
 and preserve all workspace members in main's path order, including `pg-reap`.
 Hook ports, property tests, 14-day zero-diff observation, rollback canary and settings
@@ -259,7 +263,7 @@ when the pushing checkout has dirty files at that same revision. Git's local
 hook environment is removed for the child so repository discovery selects the
 temporary worktree. Cleanup runs after successful checks and failures. The
 pushing checkout's Python interpreter remains available to launch preflight.
-Rust regressions in `pg-hook`'s `pushed_tree` integration target exercise these
+Rust regressions in `pg-policy`'s `pushed_tree` integration target exercise these
 paths by feeding the real hook Git's ref records from isolated repositories.
 
 The `guard-hook` binary wraps effective Claude Code PreToolUse guards with
