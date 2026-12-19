@@ -1,0 +1,11 @@
+.github/workflows/tests.yml	write	-	blocking test wrapper, stable artifact names and report-only steps	changed
+deploy/ci-watch/rust-quarantine.json	write	-	reviewed advisory Rust ledger format	new
+rust/plangraph-cli/src/ci_select/mod.rs	write	-	flake producer module registration	changed
+rust/plangraph-cli/src/ci_select/command.rs	write	-	ci retry-diagnostic and quarantine-report dispatch	changed
+rust/plangraph-cli/src/ci_select/flake_retry.rs	write	-	collector, bounded rerun, advisory report	new
+rust/plangraph-cli/src/ci_watch/scan.rs	write	-	bounded merge-group artifact scan	changed
+rust/plangraph-cli/src/ci_watch/flake_artifact/mod.rs	write	-	associate suite/partition, checkout and attribution with observed job	changed
+rust/plangraph-cli/src/ci_watch/flake_artifact/producer.rs	write	-	versioned verification for scoped test identities	changed
+rust/plangraph-cli/tests/ci_retry_quarantine.rs	write	-	workflow producer to ci-watch and Keeper fixtures	new
+docs/ci-gate.md	write	-	flake artifact and quarantine operator contract	changed
+changelog.d/LE-CI-FLAKE-RETRY-QUARANTINE-WIRING.md	write	-	publish same-checkout flake evidence	new

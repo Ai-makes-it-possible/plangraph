@@ -1,0 +1,5 @@
+rust/worker-core/src/disk_runtime.rs	write	-	post_run_cargo_using; shared_cache_levels	changed
+rust/worker-core/src/disk_runtime_tests.rs	write	-	post-run and pressure fixtures	changed
+rust/plangraph-cli/tests/stable_slot_build_reuse.rs	write	-	fast-checks --head with isolated Git and Cargo fixtures	new
+docs/TESTING.md	write	-	record the two-head experiment and fixture command	changed
+changelog.d/FAST-CHECKS-REUSE-BUILDS-STABLE-SLOT-CHECKOUT.md	write	-	preserve warm Cargo outputs	changed

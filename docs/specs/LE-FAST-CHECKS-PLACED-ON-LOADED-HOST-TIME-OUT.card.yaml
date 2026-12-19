@@ -1,0 +1,42 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-FAST-CHECKS-PLACED-ON-LOADED-HOST-TIME-OUT": {
+      "outcome": "Classify a contention-bound affected-test timeout with the same CPU admission threshold used to place and retry the check.",
+      "read_set": [
+        "rust/worker-core/src/host_probe.rs",
+        "rust/worker-core/src/host_profile.rs",
+        "rust/plangraph-cli/src/fast_check_dispatch_tests.rs",
+        "rust/plangraph-cli/src/fast_check_fleet_tests.rs",
+        "rust/plangraph-cli/src/fast_check_readiness.rs",
+        "rust/plangraph-cli/src/affected_test_run/outcome.rs",
+        "rust/plangraph-cli/src/fast_check_worktree.rs",
+        "rust/plangraph-cli/src/fast_check_target.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/fast_check_dispatch.rs",
+        "rust/plangraph-cli/src/fast_check_fleet.rs",
+        "rust/plangraph-cli/src/fast_checks.rs",
+        "rust/plangraph-cli/tests/fast_check_load_timeout.rs",
+        "changelog.d/LE-FAST-CHECKS-PLACED-ON-LOADED-HOST-TIME-OUT.md"
+      ],
+      "exports": [
+        "plangraph fast-checks",
+        "plangraph fast-checks --dispatch"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test fast_check_load_timeout && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib fast_check_dispatch",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 18000
+    }
+  }
+}

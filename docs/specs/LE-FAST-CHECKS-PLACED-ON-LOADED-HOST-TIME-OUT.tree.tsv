@@ -1,0 +1,5 @@
+rust/plangraph-cli/src/fast_check_dispatch.rs	write	-	rejection; host_busy_timeout; verified timeout disposition	changed
+rust/plangraph-cli/src/fast_check_fleet.rs	write	-	candidate and Machines::run threshold selection	changed
+rust/plangraph-cli/src/fast_checks.rs	write	-	affected-tests completion and busy disposition	changed
+rust/plangraph-cli/tests/fast_check_load_timeout.rs	write	-	fast-checks and --dispatch with controlled probe and child	new
+changelog.d/LE-FAST-CHECKS-PLACED-ON-LOADED-HOST-TIME-OUT.md	write	-	one load threshold for admission and timeout	new
