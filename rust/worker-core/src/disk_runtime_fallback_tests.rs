@@ -51,7 +51,7 @@ fn unprivileged_inventory_skips_denied_and_vanished_processes() {
     let legacy = scan_process_paths(&proc, true);
     let deadline = Instant::now() + Duration::from_secs(10);
     let hygiene = scan_reader_processes(&proc, deadline);
-    fs::set_permissions(&fd, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::remove_dir(fd).unwrap();
     if fd_denied {
         assert_eq!(legacy.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
     } else {
