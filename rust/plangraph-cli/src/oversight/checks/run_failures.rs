@@ -213,16 +213,12 @@ fn plan(daily: &Daily, items: &[Value]) -> Option<Delivery> {
 
 /// Create the standing goal through the same Keeper definition path as its lanes.
 fn ensure_goal(keeper: &mut impl SliceKeeper) -> Result<(), String> {
-    match keeper.show(GOAL)? {
-        None => keeper.create_items(vec![json!({
+    keeper::ensure_standing_goal(keeper, GOAL, || json!({
             "project":"plangraph", "id":GOAL_ID, "kind":"goal", "operator":false,
             "title":"Track terminal run failures",
             "description":"Why: Recurring runner failures need fix lanes.\nHow: Attach observed failures and their daily incidents to this goal.",
             "done_criteria":"Covered daily run failures reach their Keeper fix lanes."
-        })]),
-        Some(goal) if goal["kind"] == "goal" && goal["state"].as_str().is_some_and(|state| !matches!(state, "done" | "cancelled")) => Ok(()),
-        Some(_) => Err(format!("Keeper parent {GOAL} must be an active goal")),
-    }
+    })).map_err(|failure| failure.message)
 }
 
 /// Serialize delivery so a retry reads the Keeper's incident history before writing.
@@ -428,8 +424,9 @@ mod tests {
         ensure_goal(&mut keeper).unwrap();
         ensure_goal(&mut keeper).unwrap();
         keeper.0.as_mut().unwrap()["state"] = json!("done");
-        assert!(ensure_goal(&mut keeper)
-            .unwrap_err()
-            .contains("active goal"));
+        assert_eq!(
+            ensure_goal(&mut keeper).unwrap_err(),
+            format!("Keeper parent {GOAL} must be active with kind goal")
+        );
     }
 }
