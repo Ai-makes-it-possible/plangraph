@@ -86,7 +86,7 @@ fn plan(
     keeper: bool,
 ) -> io::Result<(u64, Vec<PlanRow>)> {
     let repo = repo.canonicalize()?;
-    let receipt = readback(&repo, head, home, keeper)?;
+    let receipt = readback(&repo, head, home, keeper, true)?;
     let installed_at_ms = receipt["installed_at_ms"]
         .as_u64()
         .ok_or_else(|| io::Error::other("release readback has no install marker time"))?;

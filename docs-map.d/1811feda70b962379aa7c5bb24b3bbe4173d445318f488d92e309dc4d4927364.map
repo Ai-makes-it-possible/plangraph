@@ -1,1 +1,1 @@
-rust/pg-spawnd/src/bin/plangraph-spawn.rs -> docs/operations/spawner-run-queries.md
+rust/pg-spawnd/src/bin/plangraph-spawn.rs -> docs/SPAWNER.md, docs/operations/spawner-run-queries.md
