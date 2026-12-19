@@ -681,6 +681,8 @@ When the checkout supplies the policy crate, the head gate builds and stages
 its Cargo-reported executable under the gate's Cargo lease before running the
 language and Class-Search checks.
 The writer keeps a private target on the work drive across turns and resumes.
+For local fast checks, `plangraph fast-checks --owned-worktree` acquires the
+check slot and passes its lease to the process that builds.
 Its Cargo commands use incremental compilation according to the host's Rust
 build settings. The pinned sccache 0.21.0 runs incremental compilations locally
 and can serve non-incremental compilations from the host cache. The policy

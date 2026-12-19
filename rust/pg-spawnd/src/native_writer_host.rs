@@ -583,8 +583,8 @@ impl Host {
         let shared = match remote {
             Some(host) => self.remote_fast_checks(host, head, previous.as_deref())?,
             None => {
+                // The owned-worktree command leases the check slot and passes it to its child.
                 let mut command = self.fast_checks_command()?;
-                let _place = self.claim_build_place(&self.cargo_build()?)?;
                 if let Some(previous) = previous {
                     command.env("PG_FAST_CHECK_PREVIOUS_RED", previous);
                 } else {

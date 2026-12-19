@@ -359,6 +359,16 @@ fn fast_checks_stand_in() {
         return;
     }
     let cwd = std::env::current_dir().unwrap();
+    let _check_slot = cwd.join("fixture-check-slot").exists().then(|| {
+        let pin: Placement = serde_json::from_str(&std::env::var(PIN_ENV).unwrap()).unwrap();
+        let lease =
+            pg_worker_core::cargo_pool::acquire_check_slot(&pin.primary, 2, "fixture-check", None)
+                .expect(
+                    "the owned check must be able to lease slot 1 while the writer holds slot 0",
+                );
+        assert_eq!(lease.slot_index, 1);
+        lease
+    });
     if cwd.join("fixture-red").exists() {
         let [node, panic, stderr] = RED_LINES;
         println!("test {node} ... FAILED\n{panic}");
@@ -386,6 +396,28 @@ fn fast_checks_stand_in() {
         .exists()
         .then(|| BudgetOverrun::new(690_000_000_000, 300).unwrap());
     publish_with_budget(&cwd, &head, &[check], budget).unwrap();
+}
+
+#[test]
+fn local_fast_checks_can_lease_the_check_slot_during_a_writer_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = Host::prepared_fixture(dir.path());
+    let pin = host.cargo_build().unwrap();
+    let writer =
+        pg_worker_core::cargo_pool::acquire_slot(&pin.primary, 2, "writer-turn", None).unwrap();
+    assert_eq!(writer.slot_index, 0);
+    fs::write(host.cwd.join("fixture-check-slot"), "").unwrap();
+    let head = host.head().unwrap();
+
+    host.fast_checks_with_scrub(&head, None).unwrap();
+
+    assert!(host.stamped(&head));
+    assert!(pg_worker_core::cargo_cache::try_shared_lease(&writer.path)
+        .unwrap()
+        .is_none());
+    assert!(
+        pg_worker_core::cargo_pool::acquire_check_slot(&pin.primary, 2, "next-check", None).is_ok()
+    );
 }
 
 #[test]
