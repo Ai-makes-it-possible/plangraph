@@ -210,17 +210,33 @@ release stops the cycle. The controller copies artifacts without invoking
 Cargo when the receipt matches.
 
 Only the exact main tip with green required checks can roll out. The canary
-publishes a shared receipt after health passes. Local activation errors restore
-the previous files and checkout for retry. A failed health probe restores the
-previous release and records a finding. Once this host has a valid good receipt,
-a probe failure also marks the SHA bad and requests a revert pull request.
-After an unconfirmed request, a later
-cycle checks open and closed pull requests back to the original merge before
-retrying.
+publishes a shared receipt after health passes. Each failed binary, Keeper
+whoami, or dry-run spawn probe gets one retry after a short pause. The installed
+`pg-spawnd` runs a read-only state-directory probe within the command timeout.
+Host-sync compares unit names against the failed units it captured before
+activation and counts only newly failed units.
+
+Local activation errors restore the previous files and checkout for retry.
+Once a host has a valid good receipt, the first health failure for a release
+writes a shared `<sha>.pending` marker and rolls back. The next eligible
+cycle tries that head again. Successful activation removes the pending marker.
+A second failed health cycle on that head writes `<sha>.bad`, rolls back, and
+requests a revert pull request. After an unconfirmed request, a later cycle
+checks open and closed pull requests back to the original merge before retrying.
 A Keeper schema change holds the release
 before activation. The rollout test exercises that hold with an executable Keeper
 migration registry. Read each host’s failures with
 `plangraph oversight inbox --role attended-impl`.
+
+#### Clearing a rollout marker
+
+Run `plangraph host-sync --clear-bad REPO FULL_HEAD --reason "Verified probe recovery"`
+using the configured rollout checkout. The command reads the local
+`host-sync.json` by default and accepts a config path after the reason. Under the fleet
+rollout lock, the command records the reason, host, time, and marker names in a
+shared `<sha>.clear-*.json` audit entry and removes the health markers for that
+head. The next scheduled cycle can attempt it again. Keeper schema holds and
+existing revert requests retain their own records.
 
 
 The tracked `plangraph-host-sync.timer` runs `plangraph host-sync run`. Replace

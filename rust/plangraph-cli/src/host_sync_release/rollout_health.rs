@@ -1,5 +1,5 @@
 //! Read-only rollout health probes.
-use pg_worker_core::host_command;
+use pg_worker_core::{host_command, redact};
 use std::{
     collections::BTreeSet,
     ffi::OsStr,
@@ -7,6 +7,18 @@ use std::{
     process::{Command, Stdio},
     time::Duration,
 };
+
+/// Retry one failed probe after a short pause, returning only the second failure.
+pub(super) fn retry<T>(
+    step: &str,
+    mut probe: impl FnMut() -> Result<T, String>,
+) -> Result<T, String> {
+    probe().or_else(|error| {
+        eprintln!("RETRY host-sync {step}: {}", redact::redact(&error));
+        std::thread::sleep(Duration::from_secs(1));
+        probe()
+    })
+}
 
 /// Run one bounded command on the candidate checkout and surface its sanitized failure.
 pub(super) fn command(repo: &Path, program: &OsStr, args: &[&str]) -> Result<String, String> {
@@ -33,40 +45,49 @@ fn capture(repo: &Path, command: &mut Command) -> Result<String, String> {
 
 /// Exercise each installed executable at its harmless CLI entry point.
 pub(super) fn binary_health(repo: &Path, bin: &Path, names: &[String]) -> Result<(), String> {
-    let isolated = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let isolated = retry("binary-health setup", || {
+        tempfile::tempdir().map_err(|e| e.to_string())
+    })?;
     for name in names {
-        let exe = bin.join(name);
-        let probe = name.strip_suffix(".exe").unwrap_or(name);
-        if probe == "pg-spawnd" {
-            command(repo, exe.as_os_str(), &["health", "--json"])?;
-            continue;
+        retry("binary-health", || {
+            binary_probe(repo, &bin.join(name), isolated.path(), name)
+        })?;
+    }
+    Ok(())
+}
+
+/// Invoke one installed binary using its read-only entry point.
+fn binary_probe(repo: &Path, exe: &Path, isolated: &Path, name: &str) -> Result<(), String> {
+    let probe = name.strip_suffix(".exe").unwrap_or(name);
+    let (args, usage_exit) = match probe {
+        "pg-spawnd" => {
+            command(repo, exe.as_os_str(), &["health", "probe", "--json"])?;
+            return Ok(());
         }
-        let (args, usage_exit) = match probe {
-            "pg-disk-hygiene" | "pg-worktree-sweep" | "flow-watchdog" | "pg-process-cwds" => {
-                (&["--help"][..], 1)
-            }
-            "pg-keeper-backup" => (&["--help"][..], 2),
-            "pg-ctx" | "turn-budget-hook" => (&["--help"][..], 0),
-            _ => (&["--version"][..], 0),
-        };
-        let output = host_command::capture(
-            Command::new(&exe)
-                .args(args)
-                .stdin(Stdio::null())
-                .current_dir(isolated.path())
-                .env_clear()
-                .env("HOME", isolated.path())
-                .env("USERPROFILE", isolated.path()),
-            Duration::from_secs(30),
-        )
-        .map_err(|e| format!("{name}: {e}"))?;
-        if !output.status.success() && output.status.code() != Some(usage_exit) {
-            return Err(format!(
-                "{name} exited {}: {}",
-                output.status,
-                String::from_utf8_lossy(&output.stderr).trim()
-            ));
+        "pg-disk-hygiene" | "pg-worktree-sweep" | "flow-watchdog" | "pg-process-cwds" => {
+            (&["--help"][..], 1)
         }
+        "pg-keeper-backup" => (&["--help"][..], 2),
+        "pg-ctx" | "turn-budget-hook" => (&["--help"][..], 0),
+        _ => (&["--version"][..], 0),
+    };
+    let output = host_command::capture(
+        Command::new(exe)
+            .args(args)
+            .stdin(Stdio::null())
+            .current_dir(isolated)
+            .env_clear()
+            .env("HOME", isolated)
+            .env("USERPROFILE", isolated),
+        Duration::from_secs(30),
+    )
+    .map_err(|e| format!("{name}: {e}"))?;
+    if !output.status.success() && output.status.code() != Some(usage_exit) {
+        return Err(format!(
+            "{name} exited {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
     }
     Ok(())
 }
@@ -114,7 +135,7 @@ pub(super) fn spawn_health(repo: &Path, argv: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Capture failed unit names before and after the activation.
+/// Capture failed unit names without systemd's optional status glyph.
 pub(super) fn failed_units(repo: &Path) -> Result<BTreeSet<String>, String> {
     let result = command(
         repo,
@@ -124,12 +145,20 @@ pub(super) fn failed_units(repo: &Path) -> Result<BTreeSet<String>, String> {
             "list-units",
             "--state=failed",
             "--plain",
+            "--full",
             "--no-legend",
             "--no-pager",
         ],
     )?;
     Ok(result
         .lines()
-        .filter_map(|line| line.split_whitespace().next().map(str::to_owned))
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let unit = match fields.next()? {
+                "●" | "×" => fields.next()?,
+                unit => unit,
+            };
+            Some(unit.to_owned())
+        })
         .collect())
 }

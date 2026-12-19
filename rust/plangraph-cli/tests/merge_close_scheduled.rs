@@ -34,16 +34,33 @@ fn a_refresh_running_at_the_wait_is_a_pending_pass_not_an_error() {
     keeper.assert_finished();
 }
 
+/// Every refresh verb can return a terminal error with diagnostics.
 #[test]
-fn a_failed_refresh_and_a_bad_status_stay_errors() {
-    for (scan, expected) in [
-        ("failed", "keeper merge index refresh failed"),
-        ("weird", "keeper reply has no valid merge index status"),
+fn a_failed_refresh_and_a_bad_status_keep_failure_details() {
+    for (action, scan, expected) in [
+        ("start", "failed", "keeper merge index refresh failed"),
+        ("resume", "failed", "keeper merge index refresh failed"),
+        ("status", "failed", "keeper merge index refresh failed"),
+        (
+            "status",
+            "weird",
+            "keeper reply has no valid merge index status",
+        ),
     ] {
-        let control = Script::new([
-            (json!({"refresh":"start"}), json!({"scan":"running"})),
-            (json!({"refresh":"status"}), json!({"scan":scan})),
-        ]);
+        let failure = (
+            json!({"refresh":action}),
+            json!({"scan":scan,"error":"scan_timeout","reason":"forge deadline elapsed",
+                   "step":"merged_pr_for","item":"demo:B","key":"demo:A","seconds":180.25}),
+        );
+        let control = if action == "status" {
+            Script::new([
+                (json!({"refresh":"start"}), json!({"scan":"running"})),
+                failure,
+            ])
+        } else {
+            Script::new([failure])
+        };
+        let timing = ScheduleTiming::new(Duration::ZERO, Duration::from_secs(400));
         let error = run_pass(
             &Script::new([]),
             &control,
@@ -51,11 +68,26 @@ fn a_failed_refresh_and_a_bad_status_stay_errors() {
             true,
             None,
             false,
-            ScheduleTiming::new(Duration::ZERO, Duration::from_secs(400)),
+            if action == "resume" {
+                timing.resuming()
+            } else {
+                timing
+            },
             &mut |_| panic!("no refresh outcome"),
         )
         .unwrap_err();
-        assert_eq!(error, expected);
+        assert!(error.starts_with(expected), "{error}");
+        for detail in [
+            "scan_timeout",
+            "forge deadline elapsed",
+            "merged_pr_for",
+            "demo:B",
+            "demo:A",
+            "180.25",
+        ] {
+            assert!(error.contains(detail), "{error}");
+        }
+        control.assert_finished();
     }
 }
 
@@ -277,24 +309,12 @@ fn skips_while_held(name: &str) {
     )
     .unwrap()
     .expect("lock free after the run");
-    for extra in [false, true] {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
-        command
-            .args(["merge-close", "--scheduled", "--state"])
-            .arg(&state)
-            .env_clear()
-            .env("HOME", root.path())
-            .env("PATH", root.path());
-        if extra {
-            command.arg("--continue");
-        }
-        let output = command.output().unwrap();
-        assert_eq!(output.status.code(), Some(0), "{output:?}");
-        assert!(String::from_utf8(output.stdout)
-            .unwrap()
-            .starts_with("merge_close_busy"));
-        assert!(!state.exists(), "a skipped run writes no streak");
-    }
+    let output = run();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(String::from_utf8(output.stdout)
+        .unwrap()
+        .starts_with("merge_close_busy"));
+    assert!(!state.exists(), "a skipped run writes no streak");
     drop(held);
     assert_eq!(run().status.code(), Some(1), "the lock is released");
 }

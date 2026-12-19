@@ -146,11 +146,17 @@ fn run_pass(
         repos::Repositories::new(scratch.path()).project(&mut config)?;
         Session::new(py, &settings.config, &config)?
     };
+    let failure = py.capture_scan_failures(&session.refresh)?;
     let started = std::time::Instant::now();
     let mut scope = session.refresh(&options, Some(&ledger), false)?;
     let elapsed = started.elapsed();
     let budget = std::time::Duration::from_secs(180);
     let state = py.decode(&session.refresh.attr("state")?)?;
+    if state == "failed" {
+        let mut reply = py.scan_failure(&session.refresh, &failure)?;
+        reply["within_budget"] = json!(false);
+        return Ok(reply);
+    }
     if state != "ready" || (!request.full && elapsed >= budget) {
         return Err(format!(
             "merge index refresh ended {state} after {:.3} seconds",

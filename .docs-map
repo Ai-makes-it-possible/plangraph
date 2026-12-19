@@ -60,6 +60,8 @@ rust/plangraph-cli/src/keeper_policy/merge_scope/** -> docs/keeper-operations.md
 rust/plangraph-cli/src/keeper_policy/merge_scope.rs -> docs/keeper-operations.md
 rust/plangraph-cli/src/keeper_policy/refresh_preview/** -> docs/keeper-operations.md
 rust/plangraph-cli/src/merge_close/** -> docs/keeper-operations.md
+rust/plangraph-cli/src/merge_close_unit.rs -> docs/keeper-operations.md
+deploy/systemd/pg-merge-close-continue.service -> docs/keeper-operations.md
 deploy/systemd/pg-merge-close.service -> docs/keeper-operations.md
 deploy/systemd/plangraph-keeper.service -> docs/keeper-operations.md
 src/plangraph/routing_support/clients.py -> docs/lean-review-harness.md
@@ -260,6 +262,8 @@ rust/plangraph-cli/src/ci_watch/train_reds*.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/delivery.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/reseat*.rs -> docs/landing-train.md
 rust/plangraph-cli/src/host_sync_release/rollout*.rs -> deploy/systemd/README.md
+rust/pg-spawnd/src/health_cli*.rs -> docs/spawner-reliability.md
+rust/pg-spawnd/src/health_probe_tests.rs -> docs/spawner-reliability.md
 rust/plangraph-cli/src/host_sync_release/readback.rs -> deploy/systemd/README.md
 rust/plangraph-cli/tests/host_sync_rollout.rs -> deploy/systemd/README.md
 rust/plangraph-cli/src/land/deploy_sequence_landed*.rs -> docs/landing-train.md

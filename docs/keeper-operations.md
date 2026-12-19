@@ -460,3 +460,24 @@ registered name and full commit ID joined with an equals sign. Keeper fetches
 the preview into disposable refs and returns the refresh elapsed time and
 close dispositions. The journal records its refresh stages. Preview calls
 leave the cursor and item state untouched.
+
+On a controller still using `merge-close --scheduled`, the continuation waits
+up to 420 seconds for the shared state lock and reads the pending streak after
+it acquires the lock. The continuation service allows time for both the wait
+and the close pass. A failed refresh exits nonzero and writes the Keeper reason
+and any available failure fields to the journal.
+
+After deploying the client and restarting Keeper through `serve-merge-refresh`,
+run this once on the controller with the unit's Keeper credentials and state
+directory, during a window when the scheduled unit is idle. With the default
+state directory, the command is
+
+```sh
+PG_MERGE_CLOSE_REFRESH_WAIT_SECS=210 plangraph merge-close --scheduled \
+  --state "${XDG_STATE_HOME:-$HOME/.local/state}/pg-merge-close/pending.json"
+```
+
+Check for a `closed` row or a nonzero exit with the Keeper's refresh failure
+reason. If the scan is healthy but no item qualifies, the report lists the
+remaining dispositions. Compare the installed unit's `ExecStart` with the
+scoped service definition above when the controller still invokes `--scheduled`.
