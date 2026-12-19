@@ -50,7 +50,8 @@ fn a_failed_refresh_and_a_bad_status_keep_failure_details() {
         let failure = (
             json!({"refresh":action}),
             json!({"scan":scan,"error":"scan_timeout","reason":"forge deadline elapsed",
-                   "step":"merged_pr_for","item":"demo:B","key":"demo:A","seconds":180.25}),
+                   "step":"merged_pr_for","item":"demo:B","key":"demo:A","seconds":180.25,
+                   "generation":17,"budget_seconds":180}),
         );
         let control = if action == "status" {
             Script::new([
@@ -84,6 +85,8 @@ fn a_failed_refresh_and_a_bad_status_keep_failure_details() {
             "demo:B",
             "demo:A",
             "180.25",
+            "generation=17",
+            "budget_seconds=180",
         ] {
             assert!(error.contains(detail), "{error}");
         }

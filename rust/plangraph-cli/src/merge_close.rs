@@ -19,10 +19,8 @@ use refresh::refresh_index;
 /// Keep a bound on each keeper call, including a page of close results.
 const MAX_TIME_SECS: u32 = 300;
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(95);
-/// The scheduled pass waits this long for the keeper scan (its budget is 180 s, see
-/// `MergeRefresh.SCAN_BUDGET_SECONDS`), which leaves 150 s of the 300 s index age and 250 s of the
-/// pass budget for paging. A scan still running then is continued by the next pass.
-pub(crate) const SCHEDULED_REFRESH_WAIT: Duration = Duration::from_secs(150);
+/// Wait through Keeper's 180 s generation budget and allow another control request.
+pub(crate) const SCHEDULED_REFRESH_WAIT: Duration = Duration::from_secs(190);
 const WAIT_SWITCH: &str = "PG_MERGE_CLOSE_REFRESH_WAIT_SECS";
 const REFRESH_STILL_RUNNING: &str = "merge index refresh is still running";
 /// Consecutive scheduled passes that end on a pending refresh before the unit warns on stderr (it still exits 0).
