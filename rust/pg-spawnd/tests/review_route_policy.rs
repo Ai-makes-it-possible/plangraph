@@ -1,6 +1,9 @@
+#[cfg(unix)]
+mod common;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
+use pg_worker_core::executable_test_support::write_executable;
 use serde_json::{json, Value};
 
 fn planner(script: &str) -> Value {
@@ -194,13 +197,12 @@ print(json.dumps([[l.id for l in route_card(dict(estimate_tokens=size), legs=leg
 #[test]
 fn review_route_cli_previews_through_the_supervisor() {
     use std::io::{BufRead, BufReader, Write};
-    use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+    use std::os::unix::net::UnixListener;
     use std::process::{Command, Stdio};
 
     let runtime = tempfile::tempdir().unwrap();
     let directory = runtime.path().join("plangraph");
-    std::fs::create_dir(&directory).unwrap();
-    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+    common::create_private_dir(&directory).unwrap();
     let listener = UnixListener::bind(directory.join("spawnd.sock")).unwrap();
     let args = json!({
         "role":"review", "card":{"title":"Fixture"},
@@ -317,7 +319,8 @@ fn compatibility_review_effort_uses_the_installed_helper_and_records_optional_fa
     let install = fixture.path().join(".local/bin");
     std::fs::create_dir_all(&install).unwrap();
     let binary = std::path::Path::new(env!("CARGO_BIN_EXE_pg-spawnd"));
-    std::fs::copy(binary, install.join(binary.file_name().unwrap())).unwrap();
+    let installed = install.join(binary.file_name().unwrap());
+    write_executable(installed, std::fs::read(binary).unwrap());
     let output = test_python::command()
         .args([
             "-c",
