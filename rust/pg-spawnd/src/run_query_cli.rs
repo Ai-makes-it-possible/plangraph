@@ -1,18 +1,16 @@
 //! Installed CLI routing for the shared run query client.
-use crate::{adapter, errors::ToolError, run_owner_client as owner};
+use crate::{
+    adapter,
+    dispatch_args::{self, SpawnOptions},
+    errors::ToolError,
+    run_owner_client as owner,
+};
 use serde_json::Value;
 use std::{ffi::OsString, io::Write, time::Duration};
 
 const QUERY_USAGE: &str = "usage: plangraph-spawn [--state PATH] wait|status|result RUN_ID [--timeout SECONDS] [--local] [--verbose]\n       plangraph-spawn [--state PATH] ps [--local|--all-hosts] [--active]";
 
-/// Identify read verbs after an optional global state override.
-pub(crate) fn command(args: &[OsString]) -> Option<&str> {
-    match args.first()?.to_str()? {
-        "--state" => args.get(2)?.to_str(),
-        flag if flag.starts_with("--state=") => args.get(1)?.to_str(),
-        verb => Some(verb),
-    }
-}
+pub(crate) use crate::dispatch_args::command;
 
 /// Route installed compatibility verbs without intercepting daemon commands.
 pub(crate) fn installed(args: &[OsString], out: &mut dyn Write) -> Option<Result<i32, String>> {
@@ -39,25 +37,22 @@ pub(crate) fn installed(args: &[OsString], out: &mut dyn Write) -> Option<Result
         "--version" | "wait" | "status" | "result" | "ps" | "shim" | "serve" => None,
         "route" => Some(route(args, out)),
         "spawn" => Some(spawn(args, out)),
+        "probe" => Some(dispatch_args::probe_pins(args).and_then(|()| compat(args))),
         _ => Some(compat(args)),
     }
 }
 
 /// Read one run or the active fleet view with an optional local-only scope.
 pub(crate) fn execute(args: &[OsString], out: &mut dyn Write) -> Result<i32, String> {
+    let (mut state, args) = dispatch_args::parts(args);
     let words: Vec<_> = args
         .iter()
         .map(|arg| arg.to_str().ok_or("non-UTF-8 argument"))
         .collect::<Result<_, _>>()?;
-    let (verb, state, rest) = match words.as_slice() {
-        ["--state", state, verb, rest @ ..] => (*verb, Some(*state), rest),
-        [flag, verb, rest @ ..] if flag.starts_with("--state=") => {
-            (*verb, flag.strip_prefix("--state="), rest)
-        }
-        [verb, rest @ ..] => (*verb, None, rest),
+    let (verb, rest) = match words.as_slice() {
+        [verb, rest @ ..] => (*verb, rest),
         [] => return Err(QUERY_USAGE.into()),
     };
-    let mut state = state;
     let mut timeout = None;
     let mut scope = None;
     let mut id = None;
@@ -128,7 +123,7 @@ pub(crate) fn execute(args: &[OsString], out: &mut dyn Write) -> Result<i32, Str
 }
 
 /// Parse the compatibility CLI's signed seconds, rejecting nonfinite values.
-fn seconds(text: &str) -> Result<f64, String> {
+pub(crate) fn seconds(text: &str) -> Result<f64, String> {
     text.parse::<f64>()
         .ok()
         .filter(|seconds| seconds.is_finite())
@@ -136,7 +131,7 @@ fn seconds(text: &str) -> Result<f64, String> {
 }
 
 /// Convert an accepted wait to a representable duration.
-fn duration(seconds: f64) -> Result<Duration, String> {
+pub(crate) fn duration(seconds: f64) -> Result<Duration, String> {
     Duration::try_from_secs_f64(seconds)
         .map_err(|_| "timeout exceeds the supported duration".into())
 }
@@ -245,77 +240,6 @@ fn route_role(args: &[OsString]) -> &str {
     role
 }
 
-struct SpawnOptions<'a> {
-    forwarded: Vec<OsString>,
-    state: Option<&'a str>,
-    wait: Duration,
-    review: bool,
-}
-
-/// Extract the wait budget and reject disabled pins without reading the legacy card or prompt.
-fn spawn_options(args: &[OsString]) -> Result<SpawnOptions<'_>, String> {
-    let mut forwarded = Vec::with_capacity(args.len());
-    let mut state = None;
-    let mut wait: f64 = 0.0;
-    let mut role = None;
-    let mut seats = false;
-    let mut flags = args.iter().peekable();
-    while let Some(arg) = flags.next() {
-        if arg == "--" {
-            forwarded.push(arg.clone());
-            forwarded.extend(flags.cloned());
-            break;
-        }
-        if forwarded.is_empty() && arg == "--state" {
-            let path = flags.next().ok_or("missing --state value")?;
-            state = path.to_str();
-            forwarded.extend([arg.clone(), path.clone()]);
-        } else if let Some(path) = arg
-            .to_str()
-            .and_then(|arg| arg.strip_prefix("--state="))
-            .filter(|_| forwarded.is_empty())
-        {
-            state = Some(path);
-            forwarded.push(arg.clone());
-        } else if arg == "--wait" {
-            wait = seconds(
-                flags
-                    .next()
-                    .and_then(|seconds| seconds.to_str())
-                    .ok_or("missing --wait value")?,
-            )?;
-        } else if let Some(value) = arg.to_str().and_then(|arg| arg.strip_prefix("--wait=")) {
-            wait = seconds(value)?;
-        } else {
-            if let Some(flag) = arg.to_str() {
-                let selector = match flag.split_once('=') {
-                    Some(("--leg" | "--model", value)) => Some(value),
-                    None if matches!(flag, "--leg" | "--model") => {
-                        flags.peek().and_then(|value| value.to_str())
-                    }
-                    _ => None,
-                };
-                if let Some(model) = selector {
-                    crate::dispatch_transport::reference(model).map_err(message)?;
-                }
-            }
-            if arg == "--role" {
-                role = flags.peek().and_then(|arg| arg.to_str());
-            } else if let Some(value) = arg.to_str().and_then(|arg| arg.strip_prefix("--role=")) {
-                role = Some(value);
-            }
-            seats |= arg == "--seats";
-            forwarded.push(arg.clone());
-        }
-    }
-    Ok(SpawnOptions {
-        forwarded,
-        state,
-        wait: duration(wait.max(0.0))?,
-        review: seats || role == Some("review"),
-    })
-}
-
 /// Submit once with the compatibility adapter and wait on the admitted Rust run view.
 fn spawn(args: &[OsString], out: &mut dyn Write) -> Result<i32, String> {
     let SpawnOptions {
@@ -323,7 +247,7 @@ fn spawn(args: &[OsString], out: &mut dyn Write) -> Result<i32, String> {
         state,
         wait,
         review,
-    } = spawn_options(args)?;
+    } = dispatch_args::spawn_options(args)?;
     // Review admission owns replacement scheduling, including seats with no run ID yet.
     if review {
         return compat(args);

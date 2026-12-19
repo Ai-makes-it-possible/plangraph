@@ -69,7 +69,9 @@ mod prompt;
 mod prompt_git;
 mod prompt_prefix;
 use pg_spawnd::{pyjson, role_header};
+mod dispatch_args;
 mod dispatch_catalog;
+mod dispatch_probe;
 mod dispatch_transport;
 mod reconcile;
 #[allow(dead_code)]

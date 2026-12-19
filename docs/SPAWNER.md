@@ -89,6 +89,13 @@ The S1c Rust docs-map gate reads committed `docs-map.d/` fragments, with a legac
 
 Plain `ps` and its `--all-hosts` alias share the MCP merged listing, normalize configured host labels, and preserve fixed failure reasons with bounded exception-class and SSH-exit metadata. Doctor checks configured source directories in parallel (see [cross-host ps](spawner-ps.md)).
 `plangraph-spawn ps --local` lists the run records on the current host without querying configured SSH hosts. The feeder uses this option to look for a matching admission within the remaining launch deadline when a launch receipt is unreadable.
+
+Installed `plangraph-spawn route --json` projects current candidate rows through the
+shared Rust transport policy before printing the route. Installed spawn and
+named probe commands resolve explicit pins before passing them to the
+compatibility adapter. A pin on a retired transport exits 2 with
+`gateway_transport_disabled`, including when its credentials are present.
+
 Denied-tool OpenCode reviews exiting 1 preserve exact final verdicts from pending text without a stop frame, but not after an explicit non-stop finish; other transport-completion checks remain strict.
 Isolated OpenCode Go reviews accept credential rows with `active = 1` (legacy)
 or `active IS NULL` (v2 in use), never `active = 0`. Only the most recently updated

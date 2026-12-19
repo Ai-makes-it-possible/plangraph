@@ -227,6 +227,48 @@ mod tests {
     use pg_worker_core::executable_test_support::write_executable;
     use std::{fs, process::Command};
 
+    #[test]
+    fn compatibility_placement_refuses_retired_ids_with_reference_mode_off() {
+        const FIXTURE: &str = "PG_DISPATCH_FIXTURE_PINS";
+        if let Some(state) = std::env::var_os(FIXTURE) {
+            let state = Path::new(&state);
+            for id in ["opencode-meta-muse-ember", "installed-alias"] {
+                let args = json!({"role":"implement","card":{"estimate_tokens":1000},"prompt":"fixture","leg":id});
+                let check = |error: ToolError| {
+                    let error = error.into_error_data();
+                    assert_eq!(
+                        error.data.unwrap()["reason"],
+                        "gateway_transport_disabled",
+                        "{id}"
+                    );
+                };
+                check(
+                    crate::placement::checkout_spawn(state, args.as_object().unwrap()).unwrap_err(),
+                );
+                let args = json!({"leg":["opencode-go-muse-ember",id]});
+                check(crate::placement::probe(state, args.as_object().unwrap()).unwrap_err());
+            }
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let adapter = dir.path().join("adapter");
+        write_executable(&adapter, "#!/bin/sh\nif [ \"$3\" = catalog ]; then\n  printf '%s' '[{\"id\":\"installed-alias\",\"model\":\"meta/model\",\"roles\":[]}]'\nelse\n  touch \"$PG_DISPATCH_FIXTURE_PINS/launched\"\n  printf '%s' '{\"run_id\":\"fixture\"}'\nfi\n");
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env(FIXTURE, dir.path())
+            .env("PG_SPAWND_ADAPTER", &adapter)
+            .env("PLANGRAPH_RELIABILITY_LEG_REF", "off")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        assert!(!dir.path().join("launched").exists());
+    }
+
     /// The catalog binding for an exact alias is read again on the next request.
     #[test]
     fn alias_refusal_uses_the_current_catalog_model() {

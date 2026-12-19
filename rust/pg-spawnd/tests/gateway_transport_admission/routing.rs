@@ -2,6 +2,57 @@ use super::{binary, marker_script, TempDir};
 use serde_json::{json, Value};
 use std::process::Command;
 
+#[test]
+fn installed_pins_resolve_retired_ids_and_compatibility_option_prefixes() {
+    let state = TempDir::new();
+    let route = state.path().join("adapter");
+    pg_worker_core::executable_test_support::write_executable(
+        &route,
+        "#!/bin/sh\nif [ \"$3\" = catalog ]; then\n  printf '%s' '[{\"id\":\"installed-alias\",\"model\":\"meta-api/model\",\"roles\":[]}]'\nelse\n  printf 'child called'\nfi\n",
+    );
+    for args in [
+        vec!["spawn", "--leg", "opencode-meta-muse-ember"],
+        vec!["spawn", "--leg=opencode-console-muse-spark"],
+        vec!["spawn", "--mode", "meta/model"],
+        vec!["spawn", "--mod=console-meta/model"],
+        vec!["spawn", "--m=meta_api/model"],
+        vec!["spawn", "--leg=installed-alias"],
+        vec!["probe", "--le=opencode-meta-muse-ember"],
+        vec!["probe", "--leg", "installed-alias"],
+    ] {
+        let output = Command::new(binary::spawnd())
+            .arg("--st")
+            .arg(state.path())
+            .args(&args)
+            .env("PG_SPAWND_INSTALLED_LAUNCHER", "1")
+            .env("PG_SPAWND_ADAPTER", &route)
+            .env("META_API_KEY", "fixture")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
+        assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("gateway_transport_disabled"),
+            "{args:?}: {output:?}"
+        );
+    }
+    let output = Command::new(binary::spawnd())
+        .arg("--state")
+        .arg(state.path())
+        .args([
+            "spawn",
+            "--mode=opencode-go/model",
+            "--",
+            "--model=meta/model",
+        ])
+        .env("PG_SPAWND_INSTALLED_LAUNCHER", "1")
+        .env("PG_SPAWND_ADAPTER", &route)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"child called");
+}
+
 /// The installed route uses current transport facts and keeps the remaining candidate order.
 #[test]
 fn installed_route_reports_transport_and_expiry_skips() {

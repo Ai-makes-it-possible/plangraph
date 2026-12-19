@@ -3,11 +3,12 @@
 use crate::{
     errors::{RefusalKind, ToolError},
     launch::LaunchSpec,
+    leg_ref::{AdapterCatalog, LegCatalog},
     placement::Args,
 };
 use pg_worker_core::routing_policy::{executable_transport_skip, CandidateSkip, LegTransportFacts};
 use serde_json::Value;
-use std::ffi::OsStr;
+use std::{ffi::OsStr, path::Path};
 
 /// Preserve the diagnostic and stable reason on the existing spawn refusal surface.
 pub(crate) fn refusal(skip: CandidateSkip) -> ToolError {
@@ -19,18 +20,39 @@ pub(crate) fn refusal(skip: CandidateSkip) -> ToolError {
     }
 }
 
-/// Check a qualified model selector independently of any caller-provided harness.
-pub(crate) fn reference(model: &str) -> Result<(), ToolError> {
-    check(LegTransportFacts::new("", "", "", None, model, &[]))
+/// Check qualified models and legacy IDs whose bindings predate the installed catalog.
+pub(crate) fn reference(selector: &str) -> Result<(), ToolError> {
+    let model = match selector {
+        "opencode-meta-muse-ember" => "meta/muse-ember-1.1",
+        "opencode-console-muse-spark" => "console-meta/muse-spark-1.3-contributor",
+        model => model,
+    };
+    check(LegTransportFacts::new(selector, "", "", None, model, &[]))
 }
 
 /// Refuse a definitively disabled raw selector before routing or catalog reads.
 pub(crate) fn selection(args: &Args) -> Result<(), ToolError> {
     let harness = args.get("harness").and_then(Value::as_str).unwrap_or("");
     check(LegTransportFacts::new("", harness, "", None, "", &[]))?;
-    for key in ["leg", "model"] {
-        if let Some(model) = args.get(key).and_then(Value::as_str) {
-            reference(model)?;
+    for selector in ["leg", "model"]
+        .into_iter()
+        .filter_map(|key| args.get(key).and_then(Value::as_str))
+    {
+        reference(selector)?;
+    }
+    Ok(())
+}
+
+/// Resolve named pins before passing a request to a compatibility launch or probe.
+pub(crate) fn compatibility_pins(state: &Path, selectors: &[&str]) -> Result<(), ToolError> {
+    for selector in selectors {
+        reference(selector)?;
+    }
+    if selectors.iter().any(|selector| !selector.contains('/')) {
+        for row in AdapterCatalog::new(state).legs()? {
+            if selectors.contains(&row.id.as_str()) || selectors.contains(&row.model.as_str()) {
+                reference(&row.model)?;
+            }
         }
     }
     Ok(())
@@ -48,12 +70,10 @@ pub(crate) fn rendered(spec: &LaunchSpec) -> Result<(), ToolError> {
     let Some(program) = spec.argv.first() else {
         return Ok(());
     };
-    let parent_path = std::env::var_os("PATH");
-    let path = spec
-        .env
-        .get("PATH")
-        .map(OsStr::new)
-        .or(parent_path.as_deref());
+    let path = spec.env.iter().find_map(|(key, value)| {
+        (key == "PATH" || cfg!(windows) && key.eq_ignore_ascii_case("PATH"))
+            .then(|| OsStr::new(value))
+    });
     if let Some(skip) = executable_transport_skip(OsStr::new(program), &spec.cwd, path) {
         return Err(refusal(skip));
     }

@@ -16,7 +16,7 @@ impl Fixture {
     fn with_host(output: &str, code: i32, stderr: &str, host: &str) -> Self {
         let state = TempDir::new();
         let script = state.path().join("adapter");
-        pg_worker_core::executable_test_support::write_executable(&script, format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'/argv\nprintf '%s' '{}'\nprintf '%s\\n' '{}' >&2\nexit {}\n",state.path().display(),output,stderr,code));
+        pg_worker_core::executable_test_support::write_executable(&script, format!("#!/bin/sh\nif [ \"$3\" = catalog ]; then printf '[]'; exit 0; fi\nprintf '%s\\n' \"$@\" > '{}'/argv\nprintf '%s' '{}'\nprintf '%s\\n' '{}' >&2\nexit {}\n",state.path().display(),output,stderr,code));
         let launch = state.path().join("launch");
         pg_worker_core::executable_test_support::write_executable(&launch, format!("#!/bin/sh\ncat >/dev/null\nprintf '%s' '{{\"argv\":[\"/bin/true\"],\"cwd\":\"{}\",\"env\":{{}},\"prompt\":\"fixture prompt\",\"stdin\":\"fixture prompt\"}}'\n", std::env::current_dir().unwrap().display()));
         let socket = state.path().join("socket");

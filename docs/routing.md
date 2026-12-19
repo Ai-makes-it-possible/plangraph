@@ -35,14 +35,18 @@ candidate order ahead of Rust dispatch.
 
 ### Rust transport refusal
 
-Explicit qualified selectors for the disabled transports receive
+Explicit model and leg selectors for the disabled transports receive
 `gateway_transport_disabled` from the native route and spawn tools and from
-the installed spawn CLI. The native launcher checks the selected row and the
-executable and model arguments returned by the renderer. After a queued run
-gets a worker, the monitor resolves the executable again before recording a
-launch marker. A refusal there releases the worker through normal run cleanup.
+installed spawn and named probe commands. Checkout placement and named probes
+check registered bindings before invoking their compatibility adapters. The
+native launcher checks the selected row and the executable and model arguments
+returned by the renderer. After a queued run gets a worker, the monitor resolves
+the executable again before recording a launch marker. On Unix it resolves
+relative `PATH` entries in the child's working directory and uses the platform
+search path for an environment without `PATH`. A refusal there releases the
+worker through normal run cleanup.
 
-The installed route command and native route tool apply the same Rust projection
+The installed JSON route command and native route tool apply the same Rust projection
 to the current route rows. The projection reports disabled transports and active
 temporary holds in `skipped` and keeps the admitted order and seat references.
 When a review queue refresh changes a previously admitted leg's execution

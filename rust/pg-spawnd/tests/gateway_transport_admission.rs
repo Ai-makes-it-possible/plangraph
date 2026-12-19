@@ -271,3 +271,78 @@ fn queued_executable_retarget_refuses_and_releases_the_worker() {
     assert_eq!(record["reason"], "gateway_transport_disabled", "{record}");
     assert!(!cwd.join("launched").exists());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn worker_resolves_relative_path_in_child_and_ignores_parent_path_when_unset() {
+    const FIXTURE: &str = "PG_WORKER_PATH_FIXTURE";
+    let Some(root) = std::env::var_os(FIXTURE) else {
+        let root = TempDir::new();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .current_dir(root.path())
+            .env(FIXTURE, root.path())
+            .env("PATH", root.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        return;
+    };
+    let root = Path::new(&root);
+    let cwd = root.join("checkout");
+    fs::create_dir(&cwd).unwrap();
+    fs::create_dir(cwd.join("tools")).unwrap();
+    fs::create_dir(root.join("tools")).unwrap();
+    marker_script(&root.join("allowed"), "daemon-launched", None);
+    marker_script(&cwd.join("muse"), "checkout-launched", None);
+    symlink("allowed", root.join("client")).unwrap();
+    symlink("../allowed", root.join("tools/client")).unwrap();
+    symlink("muse", cwd.join("client")).unwrap();
+    symlink("../muse", cwd.join("tools/client")).unwrap();
+    symlink(cwd.join("muse"), root.join("true")).unwrap();
+    let rt = Runtime::with(
+        Config {
+            state_dir: root.into(),
+            confinement: Confinement::Plain,
+            ..Config::default()
+        },
+        Arc::new(supervise::NoLimit),
+        Arc::new(SystemLauncher),
+    );
+    let mut outcomes = Vec::new();
+    for (index, search) in [Some("."), Some(""), Some("tools"), None]
+        .into_iter()
+        .enumerate()
+    {
+        let run_id = format!("run-path{index}");
+        let spec = RunSpec {
+            job_id: format!("job-path{index}"),
+            run_id: run_id.clone(),
+            program: if search.is_some() { "client" } else { "true" }.into(),
+            args: vec![],
+            cwd: cwd.clone(),
+            env: search
+                .into_iter()
+                .map(|path| ("PATH".into(), path.into()))
+                .collect(),
+            stdin: None,
+            base: serde_json::from_value(json!({"role":"implement"})).unwrap(),
+            events: vec![],
+            finish: None,
+            allow_shas: Default::default(),
+        };
+        supervise::start(&rt, spec).unwrap().join().unwrap();
+        let record = RunRecord::read(root, &run_id).unwrap().to_value();
+        outcomes.push(record[if search.is_some() { "reason" } else { "status" }].clone());
+    }
+    let mut expected = vec![json!("gateway_transport_disabled"); 3];
+    expected.push(json!("completed"));
+    assert_eq!(outcomes, expected);
+    assert!(!cwd.join("checkout-launched").exists());
+    assert!(!root.join("daemon-launched").exists());
+}

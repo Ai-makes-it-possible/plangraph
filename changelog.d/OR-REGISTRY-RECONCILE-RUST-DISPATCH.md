@@ -1,1 +1,2 @@
 - Refuse direct Meta and native Muse transports in Rust routes and launches, and revalidate review bindings on dequeue and retry.
+- Check named checkout, installed CLI and probe pins, and resolve launch executables with the child's Unix working directory and search path.
