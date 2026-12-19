@@ -503,6 +503,10 @@ Train failure attribution can also use named failures in the local CI Watch
 ledger that match a train part's frozen PR and head.
 
 Resume digests can call `plangraph oversight inbox --role overseer --open`.
+The hourly `runs.failure-reasons` check prints daily totals and per-host counts
+from the configured spawner records in that inbox, including for `attended-impl`.
+See the [run failure reasons experiment](specs/RUN-FAILURE-REASONS-WATCHED-AND-FIXED.md)
+for the Keeper item rules and measurement.
 CI Watch sends same-attempt Rust timeout advisories to this inbox after a
 successful CI run. The finding includes the run, attempt and test timings.
 Handoff checks can call `plangraph oversight handoff-check`, which exits 2 and
