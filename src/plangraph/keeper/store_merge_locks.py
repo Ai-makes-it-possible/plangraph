@@ -12,7 +12,6 @@ from .store_cards import _text
 
 _LOCK_ROLES = ("router", "system", "l1", "worker", "spawner", "phase-worker")
 _OWNER_MAX = 512
-_ACQUIRE_KEYS = frozenset(("owner", "ttl_s"))
 _RELEASE_KEYS = frozenset(("token", "owner"))
 _LAND_STEPS = ("evidence", "close_parts", "host_sync", "cleanup")
 # The deploy step sits between evidence and close_parts. It is journaled in the manifest, not in the cursor,
@@ -217,7 +216,7 @@ class MergeLocksMixin:
             return self._lock_acquire(principal, repo, {"owner": body.get("owner"), "ttl_s": 1800}, now)
         if action == "release":
             return self._lock_release(principal, repo, {"owner": body.get("owner"), "token": body.get("token")}, now)
-        if action == "lock-waits": return json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "keeper-policy", "merge-queue-report"], input=json.dumps(dict(state=(self.conn.execute("SELECT owner FROM merge_locks WHERE repo=?", ("@merge-waits/" + repo,)).fetchone() or {"owner": None})["owner"], now=int(now))), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout)
+        if action == "lock-waits": return json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "keeper-policy", "merge-queue-report"], input=json.dumps(dict(rows=self.conn.execute("SELECT owner FROM merge_locks WHERE repo='@merge-waits/' || ?", (repo,)).fetchall(), now=int(now)), default=tuple), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout)
         if action == "pending":
             rows = self.conn.execute(
                 "SELECT * FROM landing_trains WHERE repo=? AND abandoned=0 AND cursor<? ORDER BY pr",
@@ -450,10 +449,11 @@ class MergeLocksMixin:
     def _lock_acquire(self, principal, repo, body, now):
         self._require_role(principal, *_LOCK_ROLES)
         repo = _text("repo", repo, required=True, cap=512)
-        from .store_worker import _check_body
-        _check_body(body, _ACQUIRE_KEYS, "lock_acquire")
         with self._write():
-            return (lambda plan: (__import__("plangraph.keeper.store_ops", fromlist=["_raise_refusals"])._raise_refusals([Refused(*plan["refusal"])] if "refusal" in plan else []), [self.conn.execute(*write) for write in plan.get("writes", ())], plan["result"])[2])(json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "keeper-policy", "merge-queue-acquire"], input=json.dumps(dict(repo=repo, wire=body["owner"] if isinstance(body.get("owner"), str) and body["owner"].startswith("pg-fifo:") else _text("owner", body.get("owner"), required=True, cap=256), role=principal.role, principal=principal.name, ttl=body.get("ttl_s"), now=int(now), rows=[dict(row) for row in self.conn.execute("SELECT repo, token, owner, expires_at FROM merge_locks WHERE repo IN (?, ?)", (repo, "@merge-waits/" + repo)).fetchall()])), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout))
+            plan = json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "keeper-policy", "merge-queue-acquire"], input=json.dumps(dict(repo=repo, body=body, role=principal.role, principal=principal.name, now=int(now), rows=self.conn.execute("SELECT repo, token, owner, expires_at FROM merge_locks WHERE repo IN (?, '@merge-waits/' || ?)", (repo, repo)).fetchall()), default=tuple), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout)
+            if "refusal" in plan:
+                raise Refused(*plan["refusal"])
+            return json.loads(self.conn.execute(*plan["statement"]).fetchall()[0][0])
 
     def lock_release(self, principal, repo, body):
         """Release using the owner and generation returned by ``lock_acquire``."""

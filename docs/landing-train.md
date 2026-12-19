@@ -359,7 +359,10 @@ set, the readiness step uses that binary.
 The lander checks the exact PR head on the forge before requesting its Keeper
 lease. A ready batch keeps its first wait across retries on the same head.
 Keeper expires stale tickets and grants the oldest ready one after the current
-lease clears. `plangraph landing lock-waits OWNER/REPO` reports pending
+lease clears. The Rust lease policy validates the authenticated owner's role
+and returns one statement for both the wait record and lease row. Keeper
+executes it under its existing transaction lock.
+`plangraph landing lock-waits OWNER/REPO` reports pending
 tickets, grant waits and the longest recorded wait in the last 24 hours.
 
 With keeper landing configured, pass `merge_batch.py build --review-runs FILE` a JSON map of PR

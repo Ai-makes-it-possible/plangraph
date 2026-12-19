@@ -5,6 +5,9 @@ use serde_json::{json, Value};
 use std::io::Read;
 
 use pg_worker_core::landing_journal::{bind_lease, FIFO_OWNER_PREFIX as OWNER_PREFIX};
+mod lease;
+use lease::{acquire, steward_owner};
+
 const STATE_PREFIX: &str = "@merge-waits/";
 const DAY: u64 = 86_400;
 
@@ -74,7 +77,10 @@ struct Request {
 
 #[derive(Deserialize)]
 struct Report {
+    #[serde(default)]
     state: Value,
+    #[serde(default)]
+    rows: Vec<(String,)>,
     now: u64,
 }
 
@@ -88,25 +94,6 @@ struct Encoded {
 struct OwnerRequest {
     wire: String,
     steward: bool,
-}
-
-#[derive(Deserialize)]
-struct LockRow {
-    repo: String,
-    token: u64,
-    owner: String,
-    expires_at: u64,
-}
-
-#[derive(Deserialize)]
-struct Acquire {
-    repo: String,
-    wire: String,
-    role: String,
-    principal: String,
-    ttl: Value,
-    now: u64,
-    rows: Vec<LockRow>,
 }
 
 struct Ready {
@@ -223,104 +210,33 @@ fn owner(encoded: &str) -> Result<Encoded, String> {
     Ok(encoded)
 }
 
-/// Plan both writes against the adapter's live transaction and return typed refusals.
-fn acquire(request: Acquire) -> Result<Value, (&'static str, String)> {
-    let validation = |msg: &str| ("validation", msg.to_owned());
-    if request.repo.starts_with(STATE_PREFIX) {
-        return Err(validation("merge lock repository uses a reserved prefix"));
-    }
-    let ttl = request
-        .ttl
-        .as_u64()
-        .filter(|ttl| (1..=DAY).contains(ttl))
-        .ok_or_else(|| validation("ttl_s must be an integer in 1..86400"))?;
-    let (nonce, ticket) = if request.wire.starts_with(OWNER_PREFIX) {
-        if !matches!(request.role.as_str(), "router" | "system") {
-            return Err((
-                "forbidden",
-                "only a landing steward may submit a ready ticket".into(),
-            ));
-        }
-        let encoded = owner(&request.wire).map_err(|_| validation("invalid merge queue ticket"))?;
-        (encoded.owner, Some(encoded.ticket))
-    } else {
-        (request.wire, None)
-    };
-    let owner = format!(
-        "{}:{nonce}",
-        request.principal.replace('%', "%25").replace(':', "%3A")
-    );
-    if owner.chars().count() > 512 {
-        return Err(validation(
-            "owner (with the principal prefix) exceeds 512 characters",
-        ));
-    }
-    let queue_repo = format!("{STATE_PREFIX}{}", request.repo);
-    let active = request.rows.iter().find(|row| row.repo == request.repo);
-    let queued = request.rows.iter().find(|row| row.repo == queue_repo);
-    let held = active.is_some_and(|row| !row.owner.is_empty() && row.expires_at > request.now);
-    let same_owner = held && active.is_some_and(|row| row.owner == owner);
-    let has_ticket = ticket.is_some();
-    let mut writes = Vec::new();
-    if has_ticket || queued.is_some() {
-        let gate = decide(Request {
-            repo: request.repo.clone(),
-            state: queued.map_or(Value::Null, |row| json!(row.owner)),
-            now: request.now,
-            ttl,
-            held,
-            same_owner,
-            ticket,
-        })
-        .map_err(|_| validation("invalid merge queue state"))?;
-        writes.push(lease_write(&queue_repo, 0, &gate["state"].to_string(), 0));
-        if !gate["waiting"].is_null() {
-            if !has_ticket {
-                return Err(("conflict", "merge lock has a queued ready batch".into()));
-            }
-            return Ok(json!({"writes":writes, "result":{"waiting":gate["waiting"]}}));
-        }
-    }
-    if held && !same_owner {
-        return Err((
-            "conflict",
-            "merge lock for repo is held by another owner".into(),
-        ));
-    }
-    let token = active.map_or(1, |row| row.token + u64::from(!same_owner));
-    writes.push(lease_write(&request.repo, token, &owner, request.now + ttl));
-    Ok(json!({"writes":writes, "result":{"token":token,"owner":owner}}))
-}
-
-fn lease_write(repo: &str, token: u64, owner: &str, expires: u64) -> Value {
-    json!([
-        "INSERT INTO merge_locks(repo,token,owner,expires_at) VALUES(?,?,?,?) ON CONFLICT(repo) DO UPDATE SET token=excluded.token,owner=excluded.owner,expires_at=excluded.expires_at",
-        [repo, token, owner, expires]
-    ])
-}
-
 /// Read the private JSON lease-policy request from the Keeper adapter.
 pub(crate) fn policy(action: &str, input: impl Read) -> i32 {
     let read = |error: serde_json::Error| error.to_string();
     let answer = match action {
         "merge-queue-acquire" => serde_json::from_reader(input)
-            .map_err(read)
-            .map(|request| acquire(request).unwrap_or_else(|refusal| json!({"refusal":refusal}))),
+            .map_err(|_| ("validation", "malformed merge queue request".into()))
+            .and_then(acquire)
+            .map_or_else(|refusal| Ok(json!({"refusal":refusal})), Ok),
         "merge-queue" => serde_json::from_reader(input)
             .map_err(read)
             .and_then(decide),
         "merge-queue-owner" => serde_json::from_reader::<_, OwnerRequest>(input)
             .map_err(read)
             .and_then(|request| {
-                if !request.steward {
-                    return Err("only a landing steward may submit a ready ticket".into());
-                }
-                owner(&request.wire).map(|encoded| json!([encoded.owner, encoded.ticket]))
+                steward_owner(&request.wire, request.steward)
+                    .map(|encoded| json!([encoded.owner, encoded.ticket]))
+                    .map_err(|(_, message)| message)
             }),
         "merge-queue-report" => serde_json::from_reader::<_, Report>(input)
             .map_err(read)
             .and_then(|report| {
-                let mut state = State::decode(report.state)?;
+                let state = report
+                    .rows
+                    .into_iter()
+                    .next()
+                    .map_or(report.state, |(owner,)| json!(owner));
+                let mut state = State::decode(state)?;
                 state.prune(report.now);
                 let longest = state
                     .grants

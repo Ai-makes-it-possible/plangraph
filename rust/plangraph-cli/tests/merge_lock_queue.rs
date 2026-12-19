@@ -4,6 +4,77 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[test]
+fn native_acquire_maps_refusals_and_plans_one_statement() {
+    let ticket = format!(
+        "pg-fifo:{}",
+        json!({
+            "owner":"a".repeat(32), "ticket":{"batch_key":"fixture","head":"b".repeat(40),"ready":true}
+        })
+    );
+    let acquire = |wire, role, rows| {
+        policy(
+            "merge-queue-acquire",
+            json!({
+                "repo":"demo","body":{"owner":wire,"ttl_s":10},"role":role,"principal":"fixture","now":5,"rows":rows
+            }),
+        )
+    };
+    for role in ["l1", "worker", "phase-worker", "spawner"] {
+        assert_eq!(
+            acquire(json!(ticket), role, json!([]))["refusal"][0],
+            "forbidden"
+        );
+    }
+    for wire in [
+        json!(false),
+        json!("pg-fifo:{}"),
+        json!("  "),
+        json!("a".repeat(257)),
+    ] {
+        assert_eq!(
+            acquire(wire, "router", json!([]))["refusal"][0],
+            "validation"
+        );
+    }
+    let placeholder = "x".repeat(8);
+    let refusal = acquire(
+        json!(format!("login fixture/{placeholder}")),
+        "router",
+        json!([]),
+    );
+    assert_eq!(refusal["refusal"][0], "validation");
+    assert!(!refusal.to_string().contains(&placeholder));
+    let allowed = acquire(json!("login docs/team/guide.md"), "router", json!([]));
+    assert!(allowed["statement"].is_array());
+    assert_eq!(
+        acquire(json!(ticket), "router", json!([]))["statement"][1]
+            .as_array()
+            .unwrap()
+            .len(),
+        9
+    );
+    assert_eq!(
+        acquire(json!("other"), "router", json!([["demo", 1, "held", 12]]))["refusal"][0],
+        "conflict"
+    );
+    for body in [
+        Value::Null,
+        json!({"owner":"started","ttl_s":10,"extra":true}),
+        json!({"owner":"started","ttl_s":true}),
+    ] {
+        assert_eq!(
+            policy(
+                "merge-queue-acquire",
+                json!({
+                    "repo":"demo","body":body,"role":"router","principal":"fixture","now":5,"rows":[]
+                })
+            )["refusal"][0],
+            "validation"
+        );
+    }
+}
+
 #[allow(dead_code)]
 #[path = "../../test_support/python.rs"]
 mod test_python;
