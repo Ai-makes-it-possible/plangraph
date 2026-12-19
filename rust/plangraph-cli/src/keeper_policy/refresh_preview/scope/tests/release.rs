@@ -14,6 +14,7 @@ pub(super) fn exercise_host_sync_close<'py>(py: &'py Python) {
         .unwrap()
         .method("Store", &[&conn])
         .unwrap();
+    store.set("_frozen_lanes", &yes).unwrap();
     store
         .set("_release_project", &py.text("demo").unwrap())
         .unwrap();
@@ -131,6 +132,20 @@ pub(super) fn exercise_host_sync_close<'py>(py: &'py Python) {
     );
     assert_eq!(claims(&record), 0);
     assert_eq!(claims(&closed), 0);
+    let unavailable = py
+        .json(&json!({"one":[revision,[merge],[]], "two":null}))
+        .unwrap();
+    store
+        .set("_frozen_release_coverage", &without(&unavailable))
+        .unwrap();
+    assert_eq!(
+        attempt()["deployment_pending"]["missing"],
+        json!(["host_sync_release_receipt_unavailable: two"])
+    );
+    assert_eq!(claims(&closed), 0);
+    store
+        .set("_frozen_release_coverage", &without(&py.dict().unwrap()))
+        .unwrap();
 
     let receipt = receipts(vec![merge.clone()]).unwrap();
     waiver

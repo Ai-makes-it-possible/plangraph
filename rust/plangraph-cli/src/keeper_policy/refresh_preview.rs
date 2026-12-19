@@ -7,6 +7,7 @@ mod python;
 mod release;
 mod report;
 mod repos;
+mod scan;
 mod scope;
 
 use super::merge_scope::cursor::Ledger;
@@ -243,6 +244,7 @@ impl<'py> Session<'py> {
                 .py
                 .batch_snapshot(&self.refresh.attr("_read_candidates")?)?,
         )?;
+        self.py.bind_release_snapshot(&self.refresh)?;
         let run = || {
             build.call(&[&self.py.int(0)?, &started], &[])?;
             Ok(scope)
@@ -253,6 +255,7 @@ impl<'py> Session<'py> {
             run()
         };
         self.refresh.delete("_read_candidates")?;
+        self.refresh.delete("_read_release_coverage")?;
         result
     }
 

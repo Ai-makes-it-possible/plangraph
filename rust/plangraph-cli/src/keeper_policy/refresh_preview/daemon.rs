@@ -308,6 +308,7 @@ fn pages(
     }
 }
 
+/// Apply a page against the frozen bundle and restore the writer's previous view.
 fn apply_page<'py>(
     session: &Session<'py>,
     scope: Option<&scope::Selection>,
@@ -330,7 +331,7 @@ fn apply_page<'py>(
         if let Some(scope) = scope {
             scope.bind_page(session, &store, &session.none, after)?;
         }
-        super::release::with_gate(py, &store, || {
+        super::release::with_record(py, &store, || {
             store.attr("close_merged_auto")?.call(
                 &[principal],
                 &[
