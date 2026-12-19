@@ -21,7 +21,7 @@ from pgtest import (cargo_path, nextest_policy_error,
                     run_test_process as run_bounded_test, selected_count, test_environment)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
-from plangraph.spawner.host_ready import (_cargo_lease_for, cargo_build, cargo_child_env, cargo_lease, cargo_target_cap_gb,
+from plangraph.spawner.host_ready import (cargo_build, cargo_child_env, cargo_lease, cargo_target_cap_gb,
                                           disk_free_gb, prune_stale_private_targets, reclaim_cargo_target,
                                           running_disk_refusal, shared_cargo_target)
 from plangraph.spawner.host_ready_source import CARGO_BUILD, build_parent, cargo_artifact, check_build_pin, policy_artifact
@@ -156,6 +156,8 @@ def run_test_process(command, **kwargs):
 
 
 def run(command, cwd, env):
+    if "PLANGRAPH_PREFLIGHT_BINDING" in env and command[0] == "cargo" and command[1] != "fmt":
+        return json.loads(subprocess.check_output([env["PLANGRAPH_PREFLIGHT_CLI"], "ci", "data", "preflight-cargo"], input=json.dumps(dict(command=command, cwd=str(cwd))), env=env, text=True))
     timeout = check_timeout(command, cwd, env)
     try:
         nextest = command[:3] == ["cargo", "nextest", "run"]
@@ -602,32 +604,17 @@ def build_policy(root, env, cleanup):
     replace this artifact, and cleanup needs the exclusive lease, so the copy happens before release.
     Returns (code, text, staged binary or None); an unusable lease is a failed build named in the
     text, so the independent policy checks still run."""
-    try:
-        lease = cargo_lease()
-    except OSError as exc:
-        return 1, f'cargo lease unavailable: {type(exc).__name__}: {exc}\n', None
-    with lease:
-        refusal = running_disk_refusal(root)
-        if refusal:
-            return 1, refusal + '\n', None
-        keydir = policy_target(root)
-        code, text, executable = compile_policy(root, env, keydir)
-        binary = None
-        if not code:
-            try:
-                binary = stage_policy_binary(executable, cleanup) if executable else None
-            except OSError:
-                binary = None
-            try:
-                os.utime(keydir)  # a reused key stays newer than the prune window
-            except OSError:
-                pass
-            if binary is None:
-                code, text = 1, text + 'pg-policy build reported no usable executable\n'
-        refusal = running_disk_refusal(root)
-        if refusal:
-            return 1, text + refusal + '\n', None
-        return code, text, binary
+    refusal = running_disk_refusal(root)
+    if refusal:
+        return 1, refusal + '\n', None
+    keydir = policy_target(root)
+    code, text, binary = compile_policy(root, env, keydir)
+    if not code and binary is None:
+        code, text = 1, text + 'pg-policy build reported no usable executable\n'
+    refusal = running_disk_refusal(root)
+    if refusal:
+        return 1, text + refusal + '\n', None
+    return code, text, binary
 
 
 # A live build holds a shared lease on the target; trimming waits this long, then skips.
@@ -698,6 +685,8 @@ def _main(argv, root, cleanup):
     env = dict(os.environ)
     env['PATH'] = cargo_path(env)
     env = cargo_child_env(env)
+    env["PLANGRAPH_PREFLIGHT_CLI"], env["PLANGRAPH_PREFLIGHT_BINDING"], stage = ci_data("preflight-bind", dict(root=str(root), base=args.base, head=args.head))
+    cleanup.append(stage)
     # Nested test repositories own their revision history, not this checkout's base.
     for key in policy_bases:
         env.pop(key, None)
@@ -715,33 +704,20 @@ def _main(argv, root, cleanup):
         return (1, output + refusal + '\n') if refusal else (code, output)
 
     def invoke(command, cwd, command_env):
-        if command[0] != 'cargo':
+        if command[0] != 'cargo' or command[1] == 'fmt':
             return run(command, cwd, command_env)
-        # Share the spawner's target, cap checks and cleanup lease.
-        try:
-            target = Path(command_env["CARGO_TARGET_DIR"])
-            lease = (_cargo_lease_for(target, placement=pin)
-                     if pin["mount"] and target != Path(pin["primary"]) else cargo_lease())
-        except OSError as exc:
-            return 1, f'cargo lease unavailable: {type(exc).__name__}: {exc}\n'
-        with lease:
-            return run_cargo(command, cwd, command_env)
+        return run_cargo(command, cwd, command_env)
 
     def build_train_cli(command_env):
         build = ["cargo", "build", "--locked", "--manifest-path", "rust/Cargo.toml",
                  "-p", "plangraph-cli", "--bin", "plangraph", "--message-format=json"]
         print("tests: building plangraph-cli before the affected-test deadline", flush=True)
-        try:
-            # Keep another managed build from replacing the shared executable before we copy it.
-            with cargo_lease(exclusive=True, wait=RUST_TIMEOUT):
-                code, output = run_cargo(build, root, command_env)
-                executable, output = cargo_artifact(output, "plangraph")
-                print(output, end="", flush=True)
-                if code or not executable:
-                    raise FailFamily("plangraph-cli build did not produce PLANGRAPH_TEST_CLI")
-                return stage_binary(executable, cleanup, "preflight-test-cli-")
-        except OSError as exc:
-            raise FailFamily(f"could not prepare PLANGRAPH_TEST_CLI: {exc}") from exc
+        code, output = run_cargo(build, root, command_env)
+        executable, output = cargo_artifact(output, "plangraph")
+        print(output, end="", flush=True)
+        if code or not executable:
+            raise FailFamily("plangraph-cli build did not produce PLANGRAPH_TEST_CLI")
+        return executable
 
     scrub = python("split/scrub_check.py", ".", "--base", json.loads(subprocess.run([*ci_command(), "data", "preflight-scrub-base"], input=json.dumps(dict(root=str(root), base=args.scrub_base or args.base, head=args.head)), stdout=subprocess.PIPE, text=True, check=True).stdout), "--head", args.head,
                    "--rules", str(tools / "split/manifest.toml"),

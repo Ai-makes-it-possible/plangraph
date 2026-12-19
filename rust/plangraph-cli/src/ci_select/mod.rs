@@ -13,6 +13,7 @@ mod host_facts;
 mod inputs;
 mod policy_key;
 mod preflight;
+mod preflight_cargo;
 mod selection;
 
 #[cfg(test)]

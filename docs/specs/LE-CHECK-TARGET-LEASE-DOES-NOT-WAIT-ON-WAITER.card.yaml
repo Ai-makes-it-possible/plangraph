@@ -17,7 +17,21 @@
         "rust/plangraph-cli/tests/preflight_cargo_admission.rs",
         "changelog.d/LE-CHECK-TARGET-LEASE-DOES-NOT-WAIT-ON-WAITER.md",
         "src/plangraph/spawner/probe_cleanup.py",
-        "tools/pgtest.py"
+        "tools/pgtest.py",
+        "rust/plangraph-cli/Cargo.toml",
+        "rust/plangraph-cli/src/ci_select/facts.rs",
+        "rust/plangraph-cli/src/ci_select/mod.rs",
+        "rust/plangraph-cli/src/ci_select/preflight_cargo.rs",
+        "rust/plangraph-cli/src/ci_select/preflight_cargo_child.rs",
+        "rust/plangraph-cli/src/ci_select/preflight_cargo_platform.rs",
+        "rust/worker-core/src/cargo_cache.rs",
+        "rust/worker-core/src/stall.rs",
+        "rust/worker-core/src/test_process.rs",
+        "capabilities.toml",
+        "docs/ci-gate.md",
+        "docs/TESTING.md",
+        "docs-map.d/5cec801d871ec30d321a8d8ae642f61e4963f11b7151f21db0e350d2e420bc53.map",
+        "CONTRIBUTING.md"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"

@@ -7,6 +7,12 @@ documentation = "docs/TESTING.md#fast-writer-l2-and-pr-checks"
 ["plangraph affected-tree-hash"]
 documentation = "docs/TESTING.md#fast-writer-l2-and-pr-checks"
 
+["plangraph ci data preflight-bind"]
+documentation = "docs/ci-gate.md#preflight-compiler-admission"
+
+["plangraph ci data preflight-cargo"]
+documentation = "docs/ci-gate.md#preflight-compiler-admission"
+
 ["plangraph postgres-test-source"]
 documentation = "docs/TESTING.md#postgresql-selection"
 
