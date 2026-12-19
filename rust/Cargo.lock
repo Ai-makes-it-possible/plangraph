@@ -2407,6 +2407,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "globset",
+ "pg-policy",
  "pg-worker-core",
  "regex",
  "serde",
@@ -2467,6 +2468,7 @@ dependencies = [
  "pg-worker-core",
  "proc-macro2",
  "regex",
+ "serde_json",
  "syn 2.0.119",
  "tempfile",
  "tree-sitter",

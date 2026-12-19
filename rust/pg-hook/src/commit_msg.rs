@@ -17,19 +17,24 @@ fn install(root: &Path) -> Result<i32, Box<dyn std::error::Error>> {
     )?;
     let executable = std::env::current_exe()?;
     let destination = hooks.join("commit-msg");
+    let pre_commit = hooks.join("pre-commit");
+    // Refresh our previous hook, including installs from before staged scrubbing.
+    let install_pre_commit = match std::fs::symlink_metadata(&pre_commit) {
+        Ok(metadata) if metadata.is_file() && destination.is_file() => {
+            std::fs::read(&pre_commit)? == std::fs::read(&destination)?
+        }
+        Ok(_) => false,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(error) => return Err(error.into()),
+    };
     if destination.canonicalize().ok().as_ref() != Some(&executable) {
         std::fs::copy(&executable, &destination)?;
     }
     let permissions = std::fs::metadata(&executable)?.permissions();
     std::fs::set_permissions(&destination, permissions.clone())?;
-    let pre_commit = hooks.join("pre-commit");
-    match std::fs::symlink_metadata(&pre_commit) {
-        Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            std::fs::copy(&executable, &pre_commit)?;
-            std::fs::set_permissions(&pre_commit, permissions)?;
-        }
-        Err(error) => return Err(error.into()),
+    if install_pre_commit && pre_commit.canonicalize().ok().as_ref() != Some(&executable) {
+        std::fs::copy(&executable, &pre_commit)?;
+        std::fs::set_permissions(&pre_commit, permissions)?;
     }
     for args in [
         vec!["config", "extensions.worktreeConfig", "true"],
@@ -72,6 +77,7 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
         if std::env::var_os(writer_commit::ITEMS).is_some() {
             writer_commit::staged_whitespace()?;
         }
+        writer_commit::staged_public_scrub()?;
         return Ok(0);
     }
     let message = std::env::args_os().nth(1).ok_or("missing message file")?;
