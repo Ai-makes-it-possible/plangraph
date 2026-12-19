@@ -11,14 +11,20 @@ use std::{
 };
 mod close_scope;
 mod delivery;
+mod part;
+mod scan;
 mod snapshot;
 
 pub(super) const MODES: &[&str] = &[
     "--decision-rows",
+    "--decision-fields",
+    "--keeper-request",
     "--prose-lines",
     "--scope",
     "--scope-batch",
     "--scope-proof",
+    "--scan-scopes",
+    "--scope-resolve",
     "--parts",
     "--part-scope",
     "--closes",
@@ -360,12 +366,16 @@ pub(super) fn run(mode: &str) -> i32 {
         io::stdin().lock().read_to_string(&mut input)?;
         Ok(match mode {
             "--decision-rows" => json!(decision_rows(&input)),
+            "--decision-fields" => snapshot::fields(serde_json::from_str(&input)?),
+            "--keeper-request" => scan::keeper_request(serde_json::from_str(&input)?)?,
             "--prose-lines" => json!(go_document::prose_lines(&input).collect::<Vec<_>>()),
             "--scope" => {
                 let query: ScopeQuery = serde_json::from_str(&input)?;
                 json!(scope(&query.rows, &query.scope))
             }
             "--scope-batch" => json!(batch_scope(&serde_json::from_str(&input)?)),
+            "--scan-scopes" => json!(scan::candidates(serde_json::from_str(&input)?)),
+            "--scope-resolve" => json!(scan::resolve(serde_json::from_str(&input)?)),
             "--scope-proof" => {
                 let query: ScopeQuery = serde_json::from_str(&input)?;
                 json!(scope_proof(&query.rows, &query.scope))

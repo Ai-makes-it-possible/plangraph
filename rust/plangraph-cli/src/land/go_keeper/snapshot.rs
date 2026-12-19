@@ -53,6 +53,47 @@ pub(super) fn close_decision((id, rows): (Value, Rows)) -> Value {
     ))
 }
 
+/// Resolve fields only from one row with an unambiguous column header.
+pub(super) fn fields((id, document): (Value, String)) -> Value {
+    let Some(id) = id.as_str().and_then(canonical_id) else {
+        return json!({});
+    };
+    let mut header = Vec::new();
+    let mut found = None;
+    for line in super::go_document::prose_lines(&document) {
+        let cells: Vec<_> = line
+            .trim()
+            .trim_matches('|')
+            .split('|')
+            .map(str::trim)
+            .collect();
+        if cells
+            .get(2)
+            .is_some_and(|cell| cell.eq_ignore_ascii_case("decision"))
+        {
+            header = cells.iter().map(|cell| cell.to_lowercase()).collect();
+            if header.iter().collect::<BTreeSet<_>>().len() != header.len() {
+                header.clear();
+            }
+        }
+        if super::go_document::decision_row(line).is_some_and(|(row_id, _)| row_id == id) {
+            if found.is_some() {
+                return json!({});
+            }
+            found = Some(if header.len() == cells.len() {
+                json!(header
+                    .iter()
+                    .cloned()
+                    .zip(cells)
+                    .collect::<BTreeMap<_, _>>())
+            } else {
+                json!({})
+            });
+        }
+    }
+    found.unwrap_or_else(|| json!({}))
+}
+
 pub(super) fn landing(
     (item, merge_project, proofs, snapshot): (Item, String, Vec<Proof>, Option<Landing>),
 ) -> Vec<Value> {

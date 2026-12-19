@@ -294,13 +294,14 @@ with the installed Rust `plangraph` binary at
 `~/.local/bin/plangraph`. Service deployments can set `PG_KEEPER_POLICY_BIN`
 to another absolute installation path. An unavailable parser leaves the row
 without a verifiable GO statement. The decisions adapter still supplies the
-authoritative document, and Keeper checks named part heads against Git.
+authoritative document, and the native reader verifies named part heads against Git.
 The native reader selects close decision IDs, projects ready and claim evidence
 from the decisions snapshot, and matches reconciliation against warmed history.
 Merged close submits one scope projection for the decision snapshot when a
-head still needs a dated GO. The Rust reader returns matching rows and parsed
-part candidates. Keeper checks parts only while a head still needs a dated GO,
-and a projection failure leaves the proofs already found intact.
+head still needs a dated GO. Rust reads each repository's delivery history once
+for the projection and returns the decision IDs that cover the item. Keeper
+checks the returned rows against the merged PR proofs and preserves earlier
+proofs if the optional projection is unavailable.
 Keeper's lease transaction also applies the Rust admission result, including
 typed refusals for malformed or unauthorized queue tickets.
 The same installed binary evaluates host-sync deployment proofs. An explicit

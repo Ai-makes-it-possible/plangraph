@@ -404,45 +404,9 @@ class RunsMixin:
         its list omits is also covered by a part head the row names (``part``, else ``None``).
         """
         decisions = decisions or self._ctx(item, now).decisions
-        with contextlib.suppress(OSError, ValueError, TypeError, IndexError, __import__("subprocess").SubprocessError): part = None; return ((part := self._merged_go_part(item, scope[1])) is not None, part) if (scope := getattr(decisions, "scoped_go", {}).get(decision_id) or json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--scope-proof"], input=json.dumps(dict(rows=decisions._rows_strict().get(decision_id, ()), project=item["project"], merge_project=self._merge_project(item), key=item["key"], require_key=require_key)), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout))[1] is not None else (scope[0], None)
-        return part is not None, part
-
-    def _merged_go_part(self, item, text):
-        """Full head of the part a GO row names that lies in its GO-HEAD and carries the item's Plan-Item commit.
-
-        Only the heads the row names after ``head``/``heads`` count, never the GO-HEAD itself (it would
-        vouch for every key of the train); a commit with the exact trailer must be an ancestor of that part.
-        """
-        go_heads, tokens = json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--parts"], input=text, encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout) if isinstance(text, str) else text
-        if len(go_heads) != 1 or not tokens:
-            return None
-        go_head = go_heads.pop()
-        git, project = self._adapter("git"), self._merge_project(item)
-        repo = git.repo_path(project)
-        try:
-            commits = context_sources.plan_item_commits(git, project, item["key"], fetch=False, limit=None)
-        except Exception:  # noqa: BLE001 - an unreadable git proof never authorizes
-            return None
-        shas = [c["sha"] for c in commits or () if valid_commit_ref(c.get("sha"))]
-        if not shas:
-            return None
-
-        def within(inner, outer):
-            return git._run(repo, ["merge-base", "--is-ancestor", "--end-of-options", inner, outer]).returncode == 0
-
-        named = []
-        for token in tokens:
-            found = git._run(repo, ["rev-parse", "--verify", "--quiet", "--end-of-options", f"{token.strip('`')}^{{commit}}"])
-            part = found.stdout.strip() if found.returncode == 0 else ""
-            if valid_commit_ref(part) and part != go_head and within(part, go_head):
-                named.append(part)
-        match = next((part for part in named if any(within(sha, part) for sha in shas)), None)
-        merge = git.merge_commit_of(repo, go_head, git.repo_ref(project)) if match else None
-        # Every commit the GO's merge brought for the item must lie in a named part, as for a cited review part.
-        if match and merge and valid_commit_ref(merge[0]) and self._parts_cover_merge(
-                (git, repo), merge[0], {item["key"], item["key"].split(":", 1)[-1]}, named):
-            return match
-        return None
+        project = self._merge_project(item)
+        from .store_waiver import _go_statement
+        return tuple(_go_statement(("scope-resolve", dict(rows=decisions._rows_strict, project=item["project"], merge_project=project, key=item["key"], require_key=require_key, decision_id=decision_id, repo=context_sources._repo_ref(self._adapter("git"), project)))) or (False, None))
 
     def _merged_open_prs_checked(self, item, decision_id, head, now, require_each_go=False):
         from . import context_sources
@@ -543,12 +507,9 @@ class RunsMixin:
         decisions = self._ctx(item, now).decisions
         dated = {h: self._go_row_dated(decisions, p["decision_id"])
                  for h, p in proofs.items() if "decision_id" in p}
-        with contextlib.suppress(OSError, ValueError, TypeError, __import__("subprocess").SubprocessError): decisions = __import__("types").SimpleNamespace(decisions=(scopes := {}).keys, fields=decisions.fields, _rows_strict=decisions._rows_strict, scoped_go=scopes); scopes.update(json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--scope-batch"], input=json.dumps(dict(rows=decisions._rows_strict(), project=item["project"], merge_project=self._merge_project(item), key=item["key"], require_key=True)), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout)) if not all(dated.get(h) for h in proofs) else None
-        for did in sorted(decisions.decisions()):
+        for did in (__import__("plangraph.keeper.store_waiver", fromlist=["_go_statement"])._go_statement(("scan-scopes", dict(rows=decisions._rows_strict, project=item["project"], merge_project=self._merge_project(item), key=item["key"], require_key=True, heads=list(proofs), dated=dated, repo=context_sources._repo_ref(self._adapter("git"), self._merge_project(item))))) or ()) if not all(dated.get(h) for h in proofs) else ():
             if all(dated.get(h) for h in proofs):
                 break
-            if not self._merged_go_scope_matches(did, item, now, decisions=decisions):
-                continue
             try:
                 other_head, _ = self._merged_go_proof(item, did, now, all_work=True)
             except Refused:

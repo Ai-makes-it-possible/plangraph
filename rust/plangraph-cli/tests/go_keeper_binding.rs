@@ -115,6 +115,79 @@ fn scanned_go_rows_return_one_projection_with_part_facts() {
         "D-6":["| D-6 | demo | GO demo:A |", "| D-6 | demo | WAIT |"]
     });
     assert_eq!(request("--scope-batch", &json!({"rows":rows,"project":"demo","merge_project":"forge","key":"demo:A","require_key":true}).to_string()), json!({"D-2":[true,null],"D-3":[false,[[head],["bbbbbbb"]]]}));
+    let scanned = |dated| {
+        request("--scan-scopes", &json!({
+        "rows":rows,"project":"demo","merge_project":"forge","key":"demo:A","require_key":true,
+        "heads":[head], "dated":dated
+    }).to_string())
+    };
+    assert_eq!(scanned(json!({(head.clone()):true})), json!([]));
+    assert_eq!(scanned(json!({(head.clone()):false})), json!(["D-2"]));
+}
+
+#[test]
+fn native_part_scope_covers_every_delivery_and_rejects_reverted_parts() {
+    let repo = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let output = pg_worker_core::git_test_support::command(repo.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    let commit = |subject, trailer| {
+        git(&["commit", "--allow-empty", "-m", subject, "-m", trailer]);
+        git(&["rev-parse", "HEAD"])
+    };
+    git(&["init", "-b", "main"]);
+    commit("base", "");
+    git(&["switch", "-c", "part"]);
+    let first = commit("one", "Plan-Item: demo:A");
+    let second = commit("two", "Plan-Item: demo:A");
+    let head = commit("batch tip", "Plan-Item: demo:B");
+    git(&["switch", "main"]);
+    git(&["merge", "--no-ff", "part", "-m", "Merge fixture"]);
+    let merge = git(&["rev-parse", "HEAD"]);
+    let repo_fact = json!([repo.path(), "main"]);
+    let scope = |part: &str| {
+        let row = format!("| D-7 | demo | GO #7 GO-HEAD {head}; Batch 4, head {part} |");
+        request(
+            "--scope-resolve",
+            &json!({
+                "rows":{"D-7":[row]},"project":"demo","merge_project":"demo","key":"demo:A",
+                "require_key":true,"decision_id":"D-7","repo":repo_fact
+            })
+            .to_string(),
+        )
+    };
+    assert_eq!(scope(&first), json!([false, null]));
+    assert_eq!(scope(&second), json!([true, second]));
+    assert_eq!(scope(&head), json!([false, null]));
+    commit("Revert fixture", &format!("This reverts commit {merge}."));
+    assert_eq!(scope(&second), json!([false, null]));
+}
+
+#[test]
+fn native_fields_refuse_ambiguous_rows_and_headers() {
+    let fields = |doc: &str| request("--decision-fields", &json!([" d-02 ", doc]).to_string());
+    let valid = "| ID | PROJECT | DECISION | BY |\n| D-2 | demo | GO #9 | ROUTER |\n";
+    assert_eq!(
+        fields(valid),
+        json!({"id":"D-2","project":"demo","decision":"GO #9","by":"ROUTER"})
+    );
+    assert_eq!(
+        fields(&format!("{valid}| D-2 | demo | WAIT | ROUTER |")),
+        json!({})
+    );
+    assert_eq!(
+        fields("| ID | PROJECT | DECISION | PROJECT |\n| D-2 | demo | GO #9 | ROUTER |"),
+        json!({})
+    );
 }
 
 #[test]

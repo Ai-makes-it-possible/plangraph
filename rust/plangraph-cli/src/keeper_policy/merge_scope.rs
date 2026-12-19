@@ -94,7 +94,7 @@ impl Request {
             ],
             deadline,
         )?;
-        let deliveries = commit_records(&repo, &output, deadline)?;
+        let deliveries = commit_records(&repo, &output, deadline, true)?;
         let mut cancelled = HashSet::new();
         let mut keys = BTreeSet::new();
         // Topological order guarantees that cancellation precedes the delivery it targets.
@@ -103,7 +103,14 @@ impl Request {
                 continue;
             }
             if let Some(revert) = &record.revert {
-                self.cancel(revert, &record.id, &deliveries, &mut cancelled, deadline)?;
+                Self::cancel(
+                    &self.repo,
+                    revert,
+                    &record.id,
+                    &deliveries,
+                    &mut cancelled,
+                    deadline,
+                )?;
                 continue;
             }
             keys.extend(record.names.iter().cloned());
@@ -116,7 +123,7 @@ impl Request {
     }
 
     fn cancel(
-        &self,
+        repo: &Path,
         revert: &Revert,
         source: &str,
         deliveries: &[Commit],
@@ -126,20 +133,20 @@ impl Request {
         if let Some(target) = &revert.target {
             let spec = format!("{target}^{{commit}}");
             if let Some(target) = git_optional(
-                &self.repo,
+                repo,
                 &["rev-parse", "--verify", "--end-of-options", &spec],
                 deadline,
             )? {
                 let target = target.trim();
                 let parents = git(
-                    &self.repo,
+                    repo,
                     &["rev-list", "--parents", "-n1", "--end-of-options", target],
                     deadline,
                 )?;
                 if let Some(parent) = parents.split_whitespace().nth(1) {
                     let hidden = format!("^{parent}");
                     let introduced = git(
-                        &self.repo,
+                        repo,
                         &["rev-list", "--end-of-options", target, &hidden],
                         deadline,
                     )?;
@@ -158,7 +165,7 @@ impl Request {
                         .iter()
                         .any(|name| revert.names.contains(name))
                     && git_optional(
-                        &self.repo,
+                        repo,
                         &[
                             "merge-base",
                             "--is-ancestor",
@@ -176,6 +183,83 @@ impl Request {
         }
         Ok(())
     }
+}
+
+/// Read live, exact Plan-Item deliveries for a single key without using merge-body mentions.
+pub(crate) fn part_deliveries(
+    path: &Path,
+    reference: &str,
+    key: &str,
+    deadline: Instant,
+) -> Result<(String, Vec<String>)> {
+    if !valid_key(key) {
+        return Err("invalid GO part key".into());
+    }
+    let bare = key.split_once(':').map_or(key, |(_, bare)| bare);
+    let quoted = |name: &str| name.replace('.', "\\.");
+    let grep = format!("^Plan-Item:[ \t]*({}|{})[ \t]*$", quoted(key), quoted(bare));
+    let tip = pin(path, reference, deadline)?;
+    let out = git(
+        path,
+        &[
+            "log",
+            "--format=%H",
+            "--topo-order",
+            "--no-show-signature",
+            "-E",
+            "--regexp-ignore-case",
+            "--grep",
+            &grep,
+            "--grep",
+            "^(Revert|Train [0-9]+: drop([ \t]|$)|This reverts commit |Dropped-Part:)",
+            "--end-of-options",
+            &tip,
+        ],
+        deadline,
+    )?;
+    let repo = gix::open_opts(path, gix::open::Options::isolated())
+        .map_err(|_| "cannot open GO part repository")?;
+    if repo
+        .is_shallow()
+        .map_err(|_| "cannot read shallow boundary")?
+        || repo
+            .references()
+            .map_err(|_| "cannot read GO part refs")?
+            .prefixed("refs/replace/")
+            .map_err(|_| "cannot read replacement refs")?
+            .next()
+            .is_some()
+    {
+        return Err("GO part proof needs complete, unmodified history".into());
+    }
+    let deliveries = commit_records(&repo, &out, deadline, false)?;
+    let mut cancelled = HashSet::new();
+    for record in &deliveries {
+        if let Some(revert) = record
+            .revert
+            .as_ref()
+            .filter(|_| !cancelled.contains(&record.id))
+        {
+            Request::cancel(
+                path,
+                revert,
+                &record.id,
+                &deliveries,
+                &mut cancelled,
+                deadline,
+            )?;
+        }
+    }
+    let deliveries = deliveries
+        .into_iter()
+        .filter(|record| {
+            record.revert.is_none()
+                && !cancelled.contains(&record.id)
+                && record.names.iter().any(|name| name == key || name == bare)
+        })
+        .map(|record| record.id)
+        .collect();
+    Ok((tip, deliveries))
 }
 
 /// Distinguish a force-push or side-branch cursor from a continuation of the same default.
@@ -226,7 +310,12 @@ struct Commit {
 }
 
 /// Read commit messages individually so subprocess output stays bounded by the ID count.
-fn commit_records(repo: &gix::Repository, output: &str, deadline: Instant) -> Result<Vec<Commit>> {
+fn commit_records(
+    repo: &gix::Repository,
+    output: &str,
+    deadline: Instant,
+    include_body: bool,
+) -> Result<Vec<Commit>> {
     if output.lines().count() > MAX_COMMITS {
         return Err("invalid or oversized merge scope history".into());
     }
@@ -244,7 +333,7 @@ fn commit_records(repo: &gix::Repository, output: &str, deadline: Instant) -> Re
                 .map_err(|_| "invalid scope commit message")?;
             let mut names = trailer_values(message, "Plan-Item");
             let revert = Revert::from_message(message, &names);
-            if revert.is_none() && commit.parent_ids().nth(1).is_some() {
+            if include_body && revert.is_none() && commit.parent_ids().nth(1).is_some() {
                 names.extend(body_items(message).map(str::to_owned));
             }
             names.retain(|key| valid_key(key));

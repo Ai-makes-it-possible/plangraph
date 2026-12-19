@@ -335,17 +335,7 @@ class DecisionsAdapter:
 
     def fields(self, decision_id):
         """Unique row by named table columns; absent/ambiguous headers refuse."""
-        canonical = self._canonical(decision_id)
-        header, found = None, []
-        for line in _prose_lines(self._document(_strict=True)):
-            cells = [c.strip() for c in line.strip().strip("|").split("|")]
-            names = [c.lower() for c in cells]
-            if len(names) >= 3 and names[2] == "decision":
-                header = names if len(set(names)) == len(names) else None
-            match = DECISION_LINE_RE.match(line)
-            if match and f"D-{int(match[1])}" == canonical:
-                found.append(dict(zip(header, cells)) if header and len(header) == len(cells) else {})
-        return found[0] if len(found) == 1 else {}
+        return __import__("json").loads(subprocess.run([os.path.abspath(os.environ.get("PG_KEEPER_POLICY_BIN", os.path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--decision-fields"], input=__import__("json").dumps([decision_id, self._document(_strict=True)], default=list), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout)
 
     def _rows(self, *, _strict=False) -> dict[str, list[str]]:
         """Normalised prose rows; origin failures raise, local reads can be best effort."""

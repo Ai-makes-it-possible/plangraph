@@ -28,12 +28,13 @@ class Scan(RunsMixin):
         return SimpleNamespace(decisions=self.decisions)
     def _merge_project(self, item):
         return item['project']
+    def _adapter(self, name):
+        return None
     def _go_row_dated(self, decisions, did):
         return True
     def _merged_go_proof(self, item, did, now, *, all_work=False):
+        assert did == 'D-1', 'proof checked after the earlier row completed the scan'
         return head, None
-    def _merged_go_part(self, *args):
-        raise AssertionError('the part was checked after the earlier row completed the scan')
 
 scan = Scan()
 complete = {head: {'decision_id': 'D-1'}}
@@ -46,7 +47,13 @@ for failure in (FileNotFoundError('missing'), subprocess.TimeoutExpired('policy'
         scan._merged_scan_go_rows(item, proofs, 1)
         assert proofs == {head: {}}
         assert run.call_count == 1
-reply = '{"D-1": [true, null], "D-2": [false, [["head"], ["part"]]]}'
+reply = '{"statement": ["D-1", "D-2"]}'
+with patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, reply)) as run:
+    proofs = {head: {}}
+    scan._merged_scan_go_rows(item, proofs, 1)
+    assert proofs == complete
+    assert run.call_count == 1
+del scan.decisions.fields
 with patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, reply)) as run:
     proofs = {head: {}}
     scan._merged_scan_go_rows(item, proofs, 1)
@@ -111,12 +118,16 @@ fn keeper_merged_part_ignores_sibling_rulings() {
             r#"
 from plangraph.keeper.store_runs import RunsMixin
 
-class NoProof:
+from types import SimpleNamespace
+class NoProof(RunsMixin):
+    def _merge_project(self, item):
+        return item['project']
     def _adapter(self, name):
-        raise AssertionError('checked a proof without a GO-HEAD in the accepted statement')
+        return None
 
-row = 'RULINGS (1) GO aaaaaaaa; Batch 3, part head bbbbbbbb (2) NO GO; GO-HEAD ' + 'f' * 40
-assert RunsMixin._merged_go_part(NoProof(), {}, row) is None
+cell = 'RULINGS (1) GO aaaaaaaa; Batch 3, part head bbbbbbbb (2) NO GO; GO-HEAD ' + 'f' * 40
+decisions = SimpleNamespace(_rows_strict=lambda: {'D-1': [f'| D-1 | demo | {cell} |']})
+assert NoProof()._merged_go_scope('D-1', {'project':'demo', 'key':'demo:A'}, 0, decisions=decisions) == (False, None)
 "#,
         ])
         .output()
