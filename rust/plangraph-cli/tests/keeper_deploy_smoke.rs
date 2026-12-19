@@ -54,13 +54,15 @@ fn deploy(mode: ResultMode) {
         "deploy/manifest.toml",
         "deploy/systemd/plangraph-keeper.service",
     ] {
-        fs::copy(source.join(path), after.join(path)).unwrap();
+        let contents = fs::read(source.join(path)).unwrap();
+        fs::write(after.join(path), contents).unwrap();
     }
     git(&after, &["add", "deploy"]);
     if mode == ResultMode::SchemaChange {
         let schema = "src/plangraph/keeper/schema_pg.py";
         fs::create_dir_all(after.join(schema).parent().unwrap()).unwrap();
-        fs::copy(source.join(schema), after.join(schema)).unwrap();
+        let contents = fs::read(source.join(schema)).unwrap();
+        fs::write(after.join(schema), contents).unwrap();
         git(&after, &["add", schema]);
     }
     git(&after, &["commit", "-qm", "deploy Keeper unit"]);
