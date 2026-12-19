@@ -60,6 +60,16 @@ fn unverified_legacy_child(record: &Value) -> bool {
         && !record["pid_start"].is_u64()
 }
 
+/// Use the generic Linux owner check for unresolved child records. Standalone affected runners
+/// supply their own PID and start tick to `gone`.
+fn requires_local_owner_check(record: &Value) -> bool {
+    cfg!(target_os = "linux")
+        && record["run_kind"] != "affected-tests"
+        && !record["pid"].is_null()
+        && record["exit_code"].is_null()
+        && !unverified_legacy_child(record)
+}
+
 /// Accept only positive PIDs representable by the platform's process probe.
 #[cfg(unix)]
 fn valid_pid(pid: u64) -> Option<u32> {
@@ -99,11 +109,7 @@ pub(super) fn refresh(state: &Path, path: &Path, record: Value) -> Value {
             return None;
         }
         #[cfg(target_os = "linux")]
-        if !row["pid"].is_null()
-            && row["exit_code"].is_null()
-            && !unverified_legacy_child(row)
-            && !super::reap::local_owner_gone(row, dir)
-        {
+        if requires_local_owner_check(row) && !super::reap::local_owner_gone(row, dir) {
             return None;
         }
         gone(row)
@@ -121,12 +127,8 @@ pub(super) fn refresh(state: &Path, path: &Path, record: Value) -> Value {
     let Some(pid) = dead_supervisor(&current) else {
         return current;
     };
-    // The native writer's PID is its supervisor identity. Other runs can record a separate child.
-    let finished = if current["run_kind"] != "native-codex"
-        && !current["pid"].is_null()
-        && current["exit_code"].is_null()
-        && !unverified_legacy_child(&current)
-        && cfg!(target_os = "linux")
+    // The native writer's PID is its supervisor identity.
+    let finished = if current["run_kind"] != "native-codex" && requires_local_owner_check(&current)
     {
         super::reap::stalled(&current)
     } else {
