@@ -10,20 +10,93 @@
 //! named error (exit 2), not at the deadline.
 //! plangraph wait lane-alert --status FILE [--remote R] [--branch B] [--grace SECS]   (see lane_alert.rs)
 //! plangraph wait gate-alert --pr N [--repo R] [--workflow W] [--grace SECS]   (see gate_alert.rs)
-//! Every wait writes `<name>.json` under the job directory (`--result-dir`, `$CLAUDE_JOB_DIR/waits`,
-//! else `~/.local/state/plangraph/waits`) so that a successor reads the outcome without waiting again.
+//! Waits publish `<name>.json` under the job directory (`--result-dir`, `$CLAUDE_JOB_DIR/waits`,
+//! else `~/.local/state/plangraph/waits`) so a successor can read the outcome. A CI wait reports a
+//! stalled result write on stderr if the file cannot be published by the deadline plus 250 ms.
 //! Exit codes: 0 green, 1 red, 2 usage or error, 3 deadline (the output names what was still pending).
 use crate::atomic;
-use crate::wait_ci::run_ci;
+use crate::wait_ci::run_ci_until;
 use crate::wait_files::run_files;
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const USAGE: &str = "usage: plangraph wait ci (--pr N | --branch B) [--sha S] [--repo R] [--workflow W] [--deadline SECS] [--poll SECS] [--name N] [--result-dir D]\n       plangraph wait files [--status FILE]... [--result FILE]... [--deadline SECS] [--poll SECS] [--name N] [--result-dir D]";
 pub(crate) const DEFAULT_DEADLINE: Duration = Duration::from_secs(3600);
 pub(crate) const DEFAULT_POLL: Duration = Duration::from_secs(20);
+const CI_RECORD_GRACE: Duration = Duration::from_millis(250);
+
+/// One monotonic deadline, represented without overflowing on a large `--deadline`.
+#[derive(Clone, Copy)]
+pub(crate) struct Deadline {
+    start: Instant,
+    limit: Duration,
+}
+
+impl Deadline {
+    /// Start measuring the budget now.
+    pub(crate) fn after(limit: Duration) -> Self {
+        Self {
+            start: Instant::now(),
+            limit,
+        }
+    }
+
+    /// Bound a new operation without moving the outer deadline.
+    pub(crate) fn cap(self, budget: Duration) -> Self {
+        Self {
+            limit: self.limit.min(self.start.elapsed().saturating_add(budget)),
+            ..self
+        }
+    }
+
+    /// Time left before the deadline, including any time spent preparing the operation.
+    pub(crate) fn remaining(self) -> Duration {
+        self.limit.saturating_sub(self.start.elapsed())
+    }
+
+    /// The original time budget for this deadline.
+    pub(crate) fn limit(self) -> Duration {
+        self.limit
+    }
+
+    /// Time since the wait began, including any deadline overrun.
+    pub(crate) fn elapsed(self) -> Duration {
+        self.start.elapsed()
+    }
+
+    /// Sleep in short steps so a scheduling delay before sleeping cannot restart a long pause.
+    pub(crate) fn sleep(self) {
+        loop {
+            let pause = nap(self.limit, self.start.elapsed());
+            if pause.is_zero() {
+                return;
+            }
+            std::thread::sleep(pause);
+        }
+    }
+
+    /// Wait for work through the deadline, refreshing the clock after each short wait.
+    pub(crate) fn receive<T>(self, receiver: &Receiver<T>) -> Result<T, RecvTimeoutError> {
+        loop {
+            let pause = nap(self.limit, self.start.elapsed());
+            if pause.is_zero() {
+                return Err(RecvTimeoutError::Timeout);
+            }
+            match receiver.recv_timeout(pause) {
+                Err(RecvTimeoutError::Timeout) => continue,
+                result => return result,
+            }
+        }
+    }
+}
+
+/// Limit a relative wait to 50 ms even when the absolute deadline is far away.
+pub(crate) fn nap(limit: Duration, elapsed: Duration) -> Duration {
+    Duration::from_millis(50).min(limit.saturating_sub(elapsed))
+}
 
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
@@ -129,6 +202,28 @@ fn write_record(
     Ok(path)
 }
 
+/// Keep filesystem syncs off the CI wait's exit path if they exhaust the publication grace.
+fn write_ci_record(
+    deadline: Deadline,
+    write: impl FnOnce() -> Result<PathBuf, String> + Send + 'static,
+) -> Result<PathBuf, String> {
+    let deadline = Deadline {
+        limit: deadline.limit.saturating_add(CI_RECORD_GRACE),
+        ..deadline
+    };
+    let (sender, receiver) = mpsc::channel();
+    std::thread::Builder::new()
+        .spawn(move || {
+            if !deadline.remaining().is_zero() {
+                let _ = sender.send(write());
+            }
+        })
+        .map_err(|error| format!("result writer: {error}"))?;
+    deadline
+        .receive(&receiver)
+        .map_err(|_| "result file: publication exceeded the CI deadline".to_string())?
+}
+
 #[derive(Default)]
 pub(crate) struct Options {
     pub(crate) pr: Option<String>,
@@ -211,6 +306,7 @@ pub fn digest_rows(job: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Run a wait command, publishing its outcome record when the write completes in time.
 pub fn cli(args: &[String]) -> Option<i32> {
     if args.first().map(String::as_str) != Some("wait") {
         return None;
@@ -221,22 +317,25 @@ pub fn cli(args: &[String]) -> Option<i32> {
     if args.get(1).map(String::as_str) == Some("gate-alert") {
         return Some(crate::gate_alert::run(&args[2..]));
     }
-    let (kind, rest) = match args.get(1).map(String::as_str) {
-        Some(kind @ ("ci" | "files")) => (kind, &args[2..]),
+    let kind = match args.get(1).map(String::as_str) {
+        Some("ci") => "ci",
+        Some("files") => "files",
         _ => {
             eprintln!("{USAGE}");
             return Some(2);
         }
     };
-    let options = match parse(rest) {
+    let options = match parse(&args[2..]) {
         Ok(options) => options,
         Err(error) => {
             eprintln!("{error}\n{USAGE}");
             return Some(2);
         }
     };
-    let ran = if kind == "ci" {
-        run_ci(&options)
+    let ci_deadline =
+        (kind == "ci").then(|| Deadline::after(options.deadline.unwrap_or(DEFAULT_DEADLINE)));
+    let ran = if let Some(deadline) = ci_deadline {
+        run_ci_until(&options, deadline)
     } else {
         run_files(&options)
     };
@@ -249,20 +348,25 @@ pub fn cli(args: &[String]) -> Option<i32> {
     };
     let name = options.name.clone().unwrap_or(default_name);
     let dir = result_dir(options.result_dir.as_deref());
-    match write_record(&dir, &name, kind, &name, &outcome, elapsed) {
-        Ok(path) => println!(
-            "WAIT {kind} {} {} result={}",
-            outcome.word(),
-            outcome.detail(),
-            path.display()
-        ),
+    let code = outcome.code();
+    let word = outcome.word();
+    let detail = outcome.detail().to_owned();
+    let record = if let Some(deadline) = ci_deadline {
+        write_ci_record(deadline, move || {
+            write_record(&dir, &name, kind, &name, &outcome, elapsed)
+        })
+    } else {
+        write_record(&dir, &name, kind, &name, &outcome, elapsed)
+    };
+    match record {
+        Ok(path) => println!("WAIT {kind} {word} {detail} result={}", path.display()),
         Err(error) => {
             // The outcome still counts; a successor just cannot read it from a file.
-            println!("WAIT {kind} {} {}", outcome.word(), outcome.detail());
+            println!("WAIT {kind} {word} {detail}");
             eprintln!("wait {kind}: {error}");
         }
     }
-    Some(outcome.code())
+    Some(code)
 }
 
 #[cfg(test)]
