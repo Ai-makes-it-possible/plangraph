@@ -127,14 +127,14 @@ impl Snapshot {
     pub(in crate::host_sync::release) fn published(
         &self,
         repo: &Path,
-        legacy: impl FnOnce(&str) -> Result<bool, String>,
+        legacy: impl FnOnce(&str) -> bool,
     ) -> Result<bool, String> {
         self.verify_checkout(repo)?;
-        match &self.completion {
+        Ok(match &self.completion {
             Completion::Legacy => legacy(&self.sha),
-            Completion::Manual => Ok(false),
+            Completion::Manual => false,
             Completion::Rollout(path) => recovery_receipt(path, &self.sha),
-        }
+        })
     }
 
     /// Bind recovery to the checkout captured by the journal.

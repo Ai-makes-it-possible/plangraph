@@ -222,9 +222,9 @@ before activation. The rollout test exercises that hold with an executable Keepe
 migration registry. Read each host’s failures with
 `plangraph oversight inbox --role attended-impl`.
 
-A failed activation restores the previous checkout and captured artifacts. A
-pending journal is retired when its exact good receipt is present. Recovery
-uses the local rollout policy to find receipts for older journals.
+A failed activation restores the previous checkout and captured artifacts.
+Recovery retires a journal with an exact good receipt. When it cannot verify
+publication through the recorded path or legacy policy, it restores the prior release.
 
 Each cycle also applies the matching `configuration/hosts/<host>.toml` to
 the worker service environment. The profile rollout verifies active service
