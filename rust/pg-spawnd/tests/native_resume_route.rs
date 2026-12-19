@@ -278,7 +278,7 @@ fn resumed_sandbox_fixture_accepts_a_managed_path_prefix() {
     let delegate = fixture.root.path().join("bin/fixture-sandbox");
     write_executable(
         &delegate,
-        "#!/bin/sh\nset -eu\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nPATH=\"$PWD/managed-bin:$PATH\" exec \"$@\"\n",
+        "#!/bin/sh\nset -eu\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nPATH=\"${PWD}/managed-bin:${PATH}\" exec \"$@\"\n",
     );
     assert_sandbox_resume(&fixture, &delegate);
 }
