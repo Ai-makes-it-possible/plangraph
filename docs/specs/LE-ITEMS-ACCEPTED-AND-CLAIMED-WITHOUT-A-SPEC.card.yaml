@@ -1,0 +1,73 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-ITEMS-ACCEPTED-AND-CLAIMED-WITHOUT-A-SPEC": {
+      "outcome": "Require a complete reviewed file set on main before Keeper hands out lane work and expose a per-plan missing-spec queue.",
+      "read_set": [
+        "deploy/systemd/plangraph-keeper.service",
+        "rust/plangraph-cli/src/keeper_define.rs",
+        "rust/plangraph-cli/src/feeder/specs.rs",
+        "rust/test_support/python.rs",
+        "rust/test_support/keeper_postgres.rs",
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/auth.py",
+        "src/plangraph/keeper/config.py",
+        "src/plangraph/keeper/context_sources.py",
+        "src/plangraph/keeper/evidence_git.py",
+        "src/plangraph/keeper/oversight_policy.py",
+        "src/plangraph/keeper/store.py",
+        "src/plangraph/keeper/store_create.py",
+        "src/plangraph/keeper/store_ops.py",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/keeper/store_context.py",
+        "src/plangraph/keeper/store_verbs.py",
+        "src/plangraph/planner/worker_claim.py"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/keeper_spec_claim.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/spec_admission.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_admission.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_claim.rs",
+        "rust/plangraph-cli/tests/keeper_spec_admission.rs",
+        "rust/plangraph-cli/tests/keeper_spec_admission/fixture.rs",
+        "rust/plangraph-cli/tests/keeper_spec_admission_edges.rs",
+        "tests/contract/test_definitions.py",
+        "docs/KEEPER.md",
+        "docs/contract/keeper-contract-v1-routes.md",
+        "docs/contract/keeper-contract-v1.json",
+        "docs/operations/keeper-spec-admission.md",
+        "capabilities.toml",
+        "changelog.d/LE-ITEMS-ACCEPTED-AND-CLAIMED-WITHOUT-A-SPEC.md",
+        "docs-map.d/keeper-spec-admission.map"
+      ],
+      "exports": [
+        "spec_ref and needs_spec on lane definitions",
+        "needs_spec and needs_spec_by_plan ready groups",
+        "keeper claim KEY --spec-for GATE",
+        "claim event spec_main"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".github/workflows/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "sh -ec 'found=$(cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_spec_admission -- --list); printf \"%s\\n\" \"$found\"; for case_name in define_requires_explicit_spec_or_placeholder ready_groups_legacy_items_before_the_limit writer_claims_require_current_main_spec spec_claim_is_plan_scoped_and_does_not_start_work; do printf \"%s\\n\" \"$found\" | rg \"(^|::)${case_name}: test$\"; done; cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_spec_admission; found=$(cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_spec_admission_edges -- --list); printf \"%s\\n\" \"$found\"; for case_name in spec_admission_fails_closed_and_preserves_existing_guards; do printf \"%s\\n\" \"$found\" | rg \"(^|::)${case_name}: test$\"; done; cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_spec_admission_edges'",
+      "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_contracts legacy_ready_context_skips_guard_refusals_without_dropping_old_unclaimed_work && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_priority_range keeper_priority_accepts_scale_and_preserves_oversight_threshold",
+      "window_class": "256k",
+      "risk_tags": [
+        "auth",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 69000
+    }
+  }
+}
