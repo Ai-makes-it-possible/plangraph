@@ -1,0 +1,49 @@
+project: plangraph
+cards:
+  FIX-ROUNDS-ESCALATE-AFTER-THREE:
+    outcome: "Count every writer fix turn in one batch ledger and force an evidence-backed replan after five fixes or two consecutive fixes without progress."
+    read_set:
+      - "rust/pg-spawnd/src/round_progress.rs"
+      - "rust/pg-spawnd/src/round_progress_history.rs"
+      - "rust/pg-spawnd/src/round_replan.rs"
+      - "rust/pg-spawnd/src/round_replan_ports.rs"
+      - "rust/pg-spawnd/src/round_replan_return.rs"
+      - "rust/pg-spawnd/src/native_writer_flow.rs"
+      - "rust/pg-spawnd/src/native_batch_steps_actions.rs"
+      - "rust/pg-spawnd/src/native_writer_commands.rs"
+      - "docs/specs/FIX-ROUND-RESUME-THROUGH-SPAWNER.md"
+    write_set:
+      - "rust/pg-spawnd/src/round_progress.rs"
+      - "rust/pg-spawnd/src/round_progress_history.rs"
+      - "rust/pg-spawnd/src/round_progress_batch_tests.rs"
+      - "rust/pg-spawnd/src/round_replan.rs"
+      - "rust/pg-spawnd/src/round_replan_ports.rs"
+      - "rust/pg-spawnd/src/round_replan_report.rs"
+      - "rust/pg-spawnd/src/round_replan_tests.rs"
+      - "rust/pg-spawnd/src/native_writer.rs"
+      - "rust/pg-spawnd/src/native_writer_flow.rs"
+      - "rust/pg-spawnd/src/native_batch_steps.rs"
+      - "rust/pg-spawnd/src/native_batch_steps_actions.rs"
+      - "rust/pg-spawnd/src/native_writer_commands.rs"
+      - "rust/pg-spawnd/src/native_writer_stop_tests.rs"
+      - "skills/unattended-orchestration/cards/batch.md"
+      - "docs/skills/rule-disposition.md"
+      - "docs/spawner-operations.md"
+      - "changelog.d/FIX-ROUNDS-ESCALATE-AFTER-THREE.md"
+    exports:
+      - "round_progress::admit"
+      - "round_progress::stop_reason"
+      - "round_replan::run_pending"
+    forbid_paths:
+      - "src/plangraph/spawner/"
+      - "src/plangraph/keeper/"
+      - "tools/new_code_allowlist.txt"
+    smoke_checks:
+      - "git diff --check"
+    check_cmd: >-
+      cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd fix_round_policy
+    heldout_check: null
+    window_class: 256k
+    risk_tags:
+      - "public-contract"
+    estimate_tokens: 75000

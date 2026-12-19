@@ -1,0 +1,33 @@
+project: plangraph
+cards:
+  SKILL-RULES-TO-GATES:
+    outcome: "Convert the approved mechanical skill rules in S5 sets 2–5 into exercised production gates and track the disposition of every audited rule."
+    read_set:
+      - "docs/skills/rule-disposition.md"
+      - "tests/test_skill_rule_disposition.py"
+      - "tools/skill-rules.py"
+      - "rust/pg-policy/src/main.rs"
+      - "tools/preflight.py"
+      - "AGENTS.md"
+      - "skills/attended-implementer/references/operating-model.md"
+    write_set:
+      - "docs/skills/rule-disposition.md"
+      - "docs/skills/rule-disposition-s5.tsv"
+      - "rust/pg-policy/src/main.rs"
+      - "rust/pg-policy/src/skill_disposition.rs"
+      - "rust/pg-policy/tests/skill_disposition.rs"
+      - "capabilities.toml"
+      - "changelog.d/SKILL-RULES-TO-GATES.md"
+    exports:
+      - "pg-policy --skill-disposition"
+    forbid_paths:
+      - "tools/new_code_allowlist.txt"
+      - "src/plangraph/"
+    smoke_checks:
+      - "git diff --check"
+    check_cmd: >-
+      cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test skill_disposition
+    heldout_check: null
+    window_class: 256k
+    risk_tags: []
+    estimate_tokens: 43000

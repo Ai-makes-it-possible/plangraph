@@ -1,0 +1,9 @@
+path	disposition	budget	entry points	new or changed
+src/plangraph/keeper/api_routes.py	write	1	close_merged_auto inventory dispatch	changed
+rust/plangraph-cli/src/keeper_policy.rs	write	12	keeper-policy deployment-inventory dispatch	changed
+rust/plangraph-cli/src/keeper_policy/deploy_snapshot.rs	write	45	pinned landing facts	changed
+rust/plangraph-cli/src/keeper_policy/deployment_inventory.rs	write	300	inventory page and report projection	new
+rust/plangraph-cli/tests/keeper_deployment_inventory.rs	write	310	Keeper API and Rust command fixtures	new
+docs/keeper-operations.md	write	30	Keeper inventory contract	changed
+capabilities.toml	write	8	deploy inventory capability	changed
+changelog.d/TRAIN-DEPLOYMENT-EVIDENCE-GO-ENFORCEMENT.md	write	2	release note	new

@@ -1,0 +1,22 @@
+project: plangraph
+cards:
+  ALPHA-RANGE-REVIEW-FINDINGS-FIXED:
+    outcome: "Reconcile all archived HIGH and MED findings for the pinned alpha range to verified fixes or authorized dispositions on their main-targeted tranches."
+    read_set:
+      - "AGENTS.md"
+      - "skills/attended-implementer/references/operating-model.md"
+      - "docs/specs/COMBINED-RANGE-REVIEW-GATE-ON-ALPHA.md"
+      - "docs/keeper/t9-t10-merged-open-audit.md"
+    write_set: []
+    exports: []
+    forbid_paths: []
+    smoke_checks:
+      - "git diff --check"
+    check_cmd: >-
+      git merge-base --is-ancestor 1b339e3f1 HEAD && git merge-base --is-ancestor 342e808ed HEAD &&
+      git merge-base --is-ancestor f23e983a HEAD
+    heldout_check: null
+    window_class: 128k
+    risk_tags: []
+    estimate_tokens: 14000
+    check_kind: regression

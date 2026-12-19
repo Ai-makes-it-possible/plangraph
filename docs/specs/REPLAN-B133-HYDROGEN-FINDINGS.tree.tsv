@@ -1,0 +1,8 @@
+path	disposition	budget	entry points	new or changed
+src/plangraph/keeper/evidence_spawner.py	write	1	review_seats adapter call replacing witness validation	changed
+rust/plangraph-cli/src/keeper_policy.rs	write	15	keeper-policy review-seat dispatcher	changed
+rust/plangraph-cli/src/keeper_policy/review_seat.rs	write	320	exact-head record validation and proof projection	new
+rust/plangraph-cli/tests/keeper_review_seat.rs	write	290	real Keeper and Rust witness fixtures	new
+docs/keeper-operations.md	write	18	merged-close review witness contract	changed
+capabilities.toml	write	8	Keeper review-seat policy capability	changed
+changelog.d/keeper-review-seat-evidence.md	write	2	release note	new

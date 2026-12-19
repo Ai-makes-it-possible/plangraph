@@ -1,0 +1,40 @@
+project: plangraph
+cards:
+  TRAIN-DEPLOYMENT-EVIDENCE-GO-ENFORCEMENT:
+    outcome: "Expose a read-only Keeper inventory of unresolved deployment evidence for default-branch landings, including completed items."
+    read_set:
+      - "src/plangraph/keeper/api_routes.py"
+      - "src/plangraph/keeper/store_close.py"
+      - "src/plangraph/keeper/store_context.py"
+      - "src/plangraph/keeper/store_support.py"
+      - "src/plangraph/keeper/store_runs.py"
+      - "src/plangraph/keeper/evidence.py"
+      - "rust/plangraph-cli/src/keeper_policy/deploy_snapshot.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_observations.rs"
+    write_set:
+      - "src/plangraph/keeper/api_routes.py"
+      - "rust/plangraph-cli/src/keeper_policy.rs"
+      - "rust/plangraph-cli/src/keeper_policy/deploy_snapshot.rs"
+      - "rust/plangraph-cli/src/keeper_policy/deployment_inventory.rs"
+      - "rust/plangraph-cli/tests/keeper_deployment_inventory.rs"
+      - "docs/keeper-operations.md"
+      - "capabilities.toml"
+      - "changelog.d/TRAIN-DEPLOYMENT-EVIDENCE-GO-ENFORCEMENT.md"
+    exports:
+      - "keeper close_merged_auto inventory mode"
+      - "keeper-policy deployment-inventory"
+    forbid_paths:
+      - "rust/plangraph-cli/src/merge_close.rs"
+      - "rust/plangraph-cli/src/land/"
+      - "docs/deploy-evidence.md"
+      - "tools/new_code_allowlist.txt"
+    smoke_checks:
+      - "git diff --check"
+    check_cmd: >-
+      cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_deployment_inventory
+    heldout_check: null
+    window_class: 256k
+    risk_tags:
+      - "public-contract"
+      - "live-step"
+    estimate_tokens: 57000
