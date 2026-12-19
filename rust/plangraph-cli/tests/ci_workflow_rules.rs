@@ -13,6 +13,9 @@ mod pytest_selection;
 mod python_inputs;
 #[path = "ci_workflow_rules/toolchain.rs"]
 mod toolchain;
+#[cfg(target_os = "linux")]
+#[path = "ci_workflow_rules/tree_reuse.rs"]
+mod tree_reuse;
 const SETUP: &str = "./.github/actions/setup-rust";
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")

@@ -79,6 +79,9 @@ documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
 ["plangraph merge-close --keeper-scope"]
 documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
 
+["plangraph merge-close --scheduled"]
+documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
+
 ["pg-spawnd batch-steps"]
 documentation = "docs/operations/spawner-disk-admission.md#native-writer-capacity-waits"
 

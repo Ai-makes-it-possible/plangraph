@@ -123,8 +123,10 @@ fn full_tier_needs_every_workflow_job() {
         assert!(selection.contains(input), "missing {input}");
     }
     assert!(!selection.contains("PR_DRAFT"));
-    // Only a train push or a trusted full dispatch selects the full tier; no step forces `--full`.
-    assert_eq!(selection.matches("--full").count(), 0);
+    assert_eq!(selection.matches("--full").count(), 1);
+    assert!(selection.contains(
+        "if [ \"${{ github.event_name }}\" = merge_group ]; then\n            args=(--full)"
+    ));
     for input in ["--event", "--base-ref", "--head-ref", "--labels"] {
         assert!(gate.contains(input), "ci-gate missing {input}");
     }

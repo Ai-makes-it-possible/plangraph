@@ -8,8 +8,8 @@ WorkingDirectory=%h/code/plangraph
 EnvironmentFile=-%h/.config/plangraph/plangraph.env
 StateDirectory=pg-merge-close
 StateDirectoryMode=0700
-# Does nothing (exit 0, no keeper call) unless pg-merge-close.service left a pending streak less than 240 s ago:
-# the keeper scan then still falls inside its 300 s index age, and this run closes from it.
+# Waits for the previous scheduled writer, then continues a pending streak from the last 240 s.
 ExecStart=%h/.local/bin/plangraph merge-close --scheduled --state %S/pg-merge-close/pending.json --continue
-TimeoutStartSec=420
+# Allow 420 s to acquire the state lock and 400 s for the pass, with 20 s for overhead.
+TimeoutStartSec=840
 UMask=0077

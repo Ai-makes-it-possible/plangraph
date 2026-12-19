@@ -16,9 +16,10 @@ except for a change under `src/plangraph/spawner/`, `planner/` or `routing_suppo
 test that reaches it (the pre-push hook keeps the bound with `--keep-local-bound`).
 The Rust workflow test replays both pytest shard commands with a fixture runner to verify
 affected selection and the general and PostgreSQL test partition.
-It also checks that push, merge queue, and manual dispatch trigger the workflow,
-that `plangraph ci select` receives the triggering event name, and that the
-verdict runs the policy from the comparison base. These jobs install the pinned
+The workflow tests cover push, merge queue, and manual dispatch triggers. They
+replay the selector to verify that merge groups use `plangraph ci select --full`
+and check that the queue gate rejects affected-only results after the
+comparison-base policy accepts the job rollup. These jobs install the pinned
 Rust toolchain without loading compiler-cache settings from the PR checkout.
 The CI dependency test checks that both Linux Rust jobs use the shared hashed lockfile when
 running the fast-check integration tests.
@@ -124,21 +125,19 @@ The push hook uses `--local --files-only` to keep up to 39 test files, giving
 priority to policy checks, changed tests and direct consumers. A changed package
 initializer selects local tests that explicitly import the package or a changed
 export. Local selection stops at re-export boundaries. The selector reports
-additional files deferred to CI. Workflow-only changes select CI regression
-tests in local preflight and the affected PR tier. A same-repository PR targeting
-the default branch can reuse a verified full dispatch. If reuse fails, the event
-selector uses affected coverage for ordinary PRs. It requests full coverage for
-`land/train-*` or `ci-full` PRs targeting `main`, excluding `land-part`.
-See [the full-coverage policy](../rust/plangraph-cli/src/ci_select/gate.rs#L17-L27).
-Bounded `plangraph fast-checks` also selects Rust tests that name a changed
-Python input, including the Keeper priority fixture for `store_input.py`.
+additional files deferred to CI. Workflow-only changes select CI regression tests
+in local preflight and the affected PR tier. Merge groups select the full suite.
+A same-repository PR targeting the default branch can reuse a verified full
+dispatch. Otherwise, `land/train-*` or `ci-full` PRs targeting `main` request full
+coverage, with `land-part` taking precedence. [Workflow selector](../.github/workflows/tests.yml#L113-L143)
+and [PR tier policy](../rust/plangraph-cli/src/ci_select/gate.rs#L17-L27).
+Bounded `plangraph fast-checks` selects Rust tests that name changed Python inputs,
+such as the Keeper priority fixture for `store_input.py`.
 Outside file-only local preflight, conftest/shared helpers, config, and deleted or unmapped files can
 select the full suite. AST cannot establish arbitrary runtime, plugin, or filesystem dependencies.
 Request full verification when changing behavior with those dependencies.
 
-To run the full suite explicitly, use the same runner as the
-[CI gate](ci-gate.md).
-
+Use the [CI runner](ci-gate.md) to run the full Python suite locally.
 ```sh
 python3 tools/affected_tests.py --full --run -n auto --maxfail 10
 ```

@@ -60,6 +60,8 @@ rust/plangraph-cli/src/keeper_policy/merge_scope/** -> docs/keeper-operations.md
 rust/plangraph-cli/src/keeper_policy/merge_scope.rs -> docs/keeper-operations.md
 rust/plangraph-cli/src/keeper_policy/refresh_preview/** -> docs/keeper-operations.md
 rust/plangraph-cli/src/merge_close/** -> docs/keeper-operations.md
+rust/plangraph-cli/src/merge_close_unit.rs -> docs/keeper-operations.md
+deploy/systemd/pg-merge-close-continue.service -> docs/keeper-operations.md
 deploy/systemd/pg-merge-close.service -> docs/keeper-operations.md
 deploy/systemd/plangraph-keeper.service -> docs/keeper-operations.md
 src/plangraph/routing_support/clients.py -> docs/lean-review-harness.md
@@ -346,6 +348,7 @@ rust/plangraph-cli/tests/maintained_docs.rs -> docs/ci-gate.md
 rust/worker-core/tests/keeper_placement_report.rs -> docs/placement-rules.md
 rust/plangraph-cli/src/omniroute_go.rs -> deploy/omniroute/README.md
 rust/plangraph-cli/tests/ci_workflow_rules/toolchain.rs -> docs/ci-gate.md
+rust/plangraph-cli/tests/ci_workflow_rules/tree_reuse.rs -> docs/ci-gate.md
 rust/plangraph-cli/tests/omniroute_litellm.rs -> deploy/omniroute/clients/models.md
 rust/plangraph-cli/tests/keeper_events/contract.rs -> docs/KEEPER.md
 rust/plangraph-cli/tests/keeper_storage_schema/locking.rs -> docs/keeper-postgres.md

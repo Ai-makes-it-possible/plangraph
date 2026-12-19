@@ -4,17 +4,21 @@
 //! The streak lives in one private file (`{"pending":N,"at":EPOCH}`). Missing or unreadable
 //! means zero. It is committed right after the first refresh outcome, before any page is read:
 //! a run killed earlier neither counts nor resets. Any outcome that is not pending resets it.
-//! Both services take the lock beside the file (`<state file name>.lock`) for the whole run; a run that
-//! finds it held ends at once with `merge_close_busy` and exit 0.
+//! Both scheduled runs take the lock beside the file (`<state file name>.lock`) for the whole
+//! pass. A continuation waits for the previous writer before reading the pending streak.
 use crate::feeder::Env;
 use crate::merge_close::{
     refresh_wait, scheduled_pass, Pass, Refresh, ScheduleTiming, CONTINUE_WINDOW_SECS, PASS_BUDGET,
     PENDING_LIMIT, SCHEDULED_REFRESH_WAIT,
 };
+use pg_worker_core::lockfile::{self, LockGuard};
 use serde_json::json;
 use std::cell::Cell;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+// Allow the previous scheduled service its full 420 s start timeout.
+const CONTINUATION_LOCK_WAIT: Duration = Duration::from_secs(420);
 
 /// The pending count and the epoch second of the pass that last ended pending.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -56,23 +60,36 @@ pub fn lock_path(state: &Path) -> Option<std::path::PathBuf> {
     Some(state.with_file_name(name))
 }
 
-fn lock_runs(state: &Path) -> Result<Option<pg_worker_core::lockfile::LockGuard>, String> {
+/// Take the state lock, waiting only for a continuation with a pending pass to check.
+fn lock_runs(state: &Path, continue_only: bool) -> Result<Option<LockGuard>, String> {
     let lock =
         lock_path(state).ok_or_else(|| format!("--state {} names no file", state.display()))?;
     if let Some(parent) = state.parent().filter(|p| !p.as_os_str().is_empty()) {
         pg_worker_core::run::record_io::ensure_private_dir(parent)
             .map_err(|err| format!("create merge-close state dir {}: {err}", parent.display()))?;
     }
-    pg_worker_core::lockfile::try_lock(&lock)
-        .map_err(|err| format!("lock merge-close state {}: {err}", state.display()))
+    let acquired = lockfile::try_lock(&lock)
+        .map_err(|err| format!("lock merge-close state {}: {err}", state.display()))?;
+    if acquired.is_some() || !continue_only {
+        return Ok(acquired);
+    }
+    let seconds = CONTINUATION_LOCK_WAIT.as_secs();
+    println!("merge_close_waiting\tanother scheduled run holds the state\t{seconds}s");
+    lockfile::lock_for(&lock, CONTINUATION_LOCK_WAIT)
+        .map(Some)
+        .map_err(|err| {
+            format!(
+                "wait up to {seconds}s for merge-close state {}: {err}",
+                state.display()
+            )
+        })
 }
 
 /// One scheduled run; returns the exit status. `continue_only` (the continuation timer) does
 /// nothing unless a pending pass left a scan that can still be read inside the index age.
 pub fn run_unit(env: &Env, state: &Path, continue_only: bool, project: Option<&str>) -> i32 {
-    // One scheduled run at a time across both services: a second run reads the streak the first
-    // one has not written yet. The lock dies with the process, so a crash never holds it.
-    let _lock = match lock_runs(state) {
+    // Read the streak under the lock so it reflects the previous writer's final outcome.
+    let _lock = match lock_runs(state, continue_only) {
         Ok(Some(lock)) => lock,
         Ok(None) => {
             println!("merge_close_busy\tanother scheduled run holds the state");
