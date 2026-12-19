@@ -20,6 +20,18 @@ pub trait Sys {
     /// Runs `argv`; returns whether it exited 0 and its stdout.
     fn run(&self, argv: &[&str]) -> Result<(bool, String), String>;
     fn home(&self) -> PathBuf;
+
+    /// Check for the existing root-owned reader enrolled by the operator.
+    #[cfg(target_os = "linux")]
+    fn process_reader_enrolled(&self) -> std::io::Result<bool> {
+        use std::io::ErrorKind;
+        use std::os::unix::fs::MetadataExt;
+        match std::fs::metadata(super::deploy_process_reader::READER) {
+            Ok(metadata) => Ok(metadata.is_file() && metadata.uid() == 0),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
 }
 
 pub struct RealSys;
@@ -211,6 +223,7 @@ impl Step<'_> {
         }
     }
 
+    /// Check unit dependencies or the inputs for publishing a user release binary.
     pub fn check(&self, unit: &str) -> Result<Vec<String>, String> {
         let manifest = self.manifest()?;
         let home = self.sys.home();
@@ -225,21 +238,9 @@ impl Step<'_> {
                     crate::deploy_manifest::MANIFEST_PATH
                 ));
             }
-            let missing = super::deploy_host_check::check_binary(&self.repo, &home, bin);
-            #[cfg(target_os = "linux")]
-            let missing =
-                if bin == "pg-process-cwds" && !super::deploy_process_reader::current(self.sys)? {
-                    missing
-                        .into_iter()
-                        .chain([format!(
-                            "MISSING binary {}",
-                            super::deploy_process_reader::READER
-                        )])
-                        .collect()
-                } else {
-                    missing
-                };
-            return Ok(missing);
+            return Ok(super::deploy_host_check::check_binary(
+                &self.repo, &home, bin,
+            ));
         }
         let entry = self.entry(&manifest, unit)?;
         Ok(super::deploy_host_check::check_unit(
@@ -256,15 +257,6 @@ impl Step<'_> {
             argv.extend(self.release_flag(bin));
             if !self.sys.run(&argv)?.0 {
                 return Err(format!("host-sync --install-release failed for {bin}"));
-            }
-            #[cfg(target_os = "linux")]
-            if bin == "pg-process-cwds"
-                && !self
-                    .sys
-                    .run(&["host-sync", "--promote-process-reader", &repo])?
-                    .0
-            {
-                return Err("host-sync --promote-process-reader failed".into());
             }
             return Ok(None);
         }
@@ -306,29 +298,27 @@ impl Step<'_> {
         Ok(Some(id.trim().to_owned()).filter(|s| !s.is_empty()))
     }
 
-    /// Read the unit status or verify the landed release identity of an installed binary.
+    /// Read unit state or verify release identity and any reported current reader.
     pub fn read(&self, unit: &str) -> Result<RunRead, String> {
         if let Some(bin) = unit.strip_prefix("bin:") {
             let installed = match self.require_landed() {
                 Ok(head) => {
                     let repo = self.repo.to_string_lossy().into_owned();
-                    #[cfg(target_os = "linux")]
-                    if bin == "pg-process-cwds" {
-                        let digest =
-                            super::deploy_process_reader::release_digest(self.sys, &repo, &head)?;
-                        let installed = match digest {
-                            Some(digest) => {
-                                super::deploy_process_reader::published(self.sys, &digest)?
-                            }
-                            None => false,
-                        };
-                        return Ok(binary_status(installed));
-                    }
                     let mut argv = vec!["host-sync", "--check-release", &repo, &head];
                     argv.extend(self.release_flag(bin));
                     let (ok, out) = self.sys.run(&argv)?;
                     let receipt: serde_json::Value =
                         serde_json::from_str(out.trim()).unwrap_or_default();
+                    #[cfg(target_os = "linux")]
+                    if ok && bin == "pg-process-cwds" && receipt["process_reader_current"] != false
+                    {
+                        use super::deploy_process_reader::{published, release_digest};
+                        let installed = match release_digest(&receipt, &head) {
+                            Some(digest) => published(self.sys, digest)?,
+                            None => false,
+                        };
+                        return Ok(binary_status(installed));
+                    }
                     ok && parse_release_receipt(&receipt, bin, Some(&head))
                 }
                 Err(_) => false,

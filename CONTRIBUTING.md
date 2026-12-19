@@ -46,12 +46,18 @@ isolated test database, with an explicit host and database. The selected Python
 interpreter imports `psycopg` and runs `SELECT 1` before pytest. Missing optional
 prerequisites and batches with no executed tests report `keeper-postgres: SKIPPED`.
 `KEEPER_POSTGRES` records the outcome with the exact clean checkout SHA or `workspace`.
+The landing and affected-test runners use the `plangraph postgres-test-source`
+classifier. Its import heuristic leaves SQLite-only tests in the general suite.
 
 Keeper tests insert many rows with `World.execute_many`; `tests/test_keeper_tests_lint.py` refuses `w.conn.executemany`.
 
 The pre-push hook runs no tests. Lane pushes run the public scrub, commit gate, and fast-checks stamp gate.
 After `plangraph fast-checks --owned-worktree` reports green for the exact head, run the brief's `PUSH:` command once.
 Owned checks verify the reserved checkout's Git identity, detached HEAD and clean tree before and after execution. An existing checkout at a Cargo slot's source path must have been registered by fast checks before it can be refreshed.
+A Cargo preparation timeout emits `stage="cargo_prepare"` and `tests_started=0`
+with the busy outcome (exit 75). An affected-test timeout on a loaded host uses
+the host-busy outcome (exit 76). The native writer can retry the same head
+after either outcome.
 Fast checks report Cargo lease, cache, compile and harness observations as `FAST-CHECK-PHASE` rows. Compiler preparation runs under the selected lease. A preparation timeout exits busy before a test starts.
 On a compiler error during preparation, `FAST-CHECK-COMPILE` reports zero test starts and the result of one matching compilation on the bound base. The owned check saves this record alongside the head's receipt.
 For steps that need pytest, fast checks probe the current checkout's virtualenv, the primary checkout's virtualenv, `PLANGRAPH_PYTHON`, and the first Python on PATH in that order. The probe runs `python -I -m pytest --version` with checkout configuration, third-party plugins, and conftest files disabled. The log names the selected interpreter.
@@ -260,6 +266,7 @@ python -m pip install -r requirements-ci.txt  # dev deps, including pytest-xdist
 python tools/affected_tests.py --base origin/main --run -n auto  # writers / PR / L2
 python tools/affected_tests.py --full --run -n auto              # full suite with the CI timeout harness
 ```
+
 
 `cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test benchmark_rows`
 checks the catalog schema and strict route admission. Both the schema and the
@@ -877,7 +884,8 @@ Use a warm `CARGO_TARGET_DIR`; the profile does not install dependencies.
 The fleet snapshot selection builds `pg-spawnd` from the checkout under the
 Cargo pool lease before pytest. Fast checks and the native writer gate validate
 Class-Search body lines in the commit range using `pg-policy`.
-The affected and CI PostgreSQL test lists share the `pg-spawnd` backend check.
+The affected and CI PostgreSQL test lists share the Rust backend classifier.
+The `plangraph postgres-tests HEAD` command reads the CI inventory at the pinned revision.
 Contract tests and designated Keeper tests retain their declared scope.
 The import-based fallback excludes SQLite-only fixtures.
 OpenHands profile sync uses the matching `pg-spawnd` build for private writes.

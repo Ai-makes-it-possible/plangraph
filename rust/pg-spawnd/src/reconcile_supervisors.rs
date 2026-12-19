@@ -13,9 +13,18 @@ pub(super) fn gone(record: &Value) -> Option<u32> {
     if !super::reap::eligible(record) {
         return None;
     }
-    // Earlier native resumes updated this pair before publishing `running`, while the
-    // supervisor fields could still describe their original launcher.
+    if record["run_kind"] == "affected-tests" {
+        #[cfg(target_os = "linux")]
+        {
+            let pid = record["pid"].as_u64().and_then(valid_pid)?;
+            let start = record["pid_start"].as_u64().filter(|tick| *tick > 0)?;
+            return pid_gone(pid, Some(start)).then_some(pid);
+        }
+        #[cfg(not(target_os = "linux"))]
+        return None;
+    }
     if record["run_kind"] == "native-codex" {
+        // A resumed record can still have supervisor fields for its original launcher.
         let native_pid = record["pid"].as_u64().and_then(valid_pid);
         if let Some((pid, start)) = native_pid.zip(record["pid_start"].as_u64()) {
             return pid_gone(pid, Some(start)).then_some(pid);
@@ -271,6 +280,12 @@ mod tests {
         record["pid_start"] = json!(start);
         record["supervisor_pid"] = json!(expired_pid);
         assert_eq!(gone(&record), None);
+
+        // The legacy dispatcher did not persist child identity or own a detached child.
+        record["supervisor_pid"] = Value::Null;
+        record["supervisor_pid_start"] = Value::Null;
+        record["pid_start"] = Value::Null;
+        assert_eq!(gone(&record), Some(expired_pid));
     }
 
     /// Windows leaves a record with only POSIX supervisor evidence untouched.

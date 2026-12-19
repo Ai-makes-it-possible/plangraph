@@ -73,10 +73,16 @@ case "$outcome" in
     compile) echo 'error: could not compile `fixture`' >&2; exit 101 ;;
     infrastructure) exit 15 ;;
 esac
-printf '     Running unittests src/lib.rs (target/debug/deps/fixture-a1b2)\n' >&2
+binary=fixture
+[ "$outcome" != other_binary ] || binary=sibling
+printf '     Running unittests src/lib.rs (target/debug/deps/%s-a1b2)\n' "$binary" >&2
 case "$outcome" in
     zero) printf '\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n' ;;
-    pass) printf '\nrunning 1 test\ntest suite::full_context ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n' ;;
+    no_tcp) printf '\nrunning 1 test\ntest suite::full_context ... FAILED\n\nError: "PG_URL required"\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n'; exit 101 ;;
+    pass|other_pass|other_binary)
+      name=full_context
+      [ "$outcome" != other_pass ] || name=other
+      printf '\nrunning 1 test\ntest suite::%s ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n' "$name" ;;
     *) printf '\nrunning 1 test\ntest suite::%s ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n' "$outcome"; exit 101 ;;
 esac
 "#,
@@ -230,6 +236,7 @@ fn replay_requires_completed_comparable_test_results() {
         ("different", "inconclusive", Some("base_failed_differently")),
         ("missing", "inconclusive", Some("missing_target")),
         ("compile", "inconclusive", Some("compile_failed")),
+        ("no_tcp", "inconclusive", Some("infrastructure_failed")),
         (
             "infrastructure",
             "inconclusive",
@@ -248,6 +255,7 @@ fn replay_requires_completed_comparable_test_results() {
         ("different", "candidate_did_not_repeat"),
         ("missing", "missing_target"),
         ("compile", "compile_failed"),
+        ("no_tcp", "infrastructure_failed"),
         ("infrastructure", "infrastructure_failed"),
         ("zero", "zero_tests"),
     ] {
@@ -265,6 +273,50 @@ fn replay_requires_completed_comparable_test_results() {
     assert_eq!(result["classification"], "inconclusive", "{result}");
     assert_eq!(result["reason"], "context_mismatch", "{result}");
     assert_eq!(result["base"]["outcome"], "context_mismatch", "{result}");
+}
+
+/// A passing sibling cannot establish that the original failing test passed on the base.
+#[test]
+fn replay_requires_the_named_test_to_pass_at_base() {
+    for base in ["other_pass", "other_binary"] {
+        let f = Fixture::new(base, "full_context");
+        let result = f.replay(&f.capture());
+        assert_eq!(result["classification"], "inconclusive", "{result}");
+        assert_eq!(result["reason"], "base_test_not_observed", "{result}");
+        assert_eq!(
+            result["candidate"]["failed_test"]["test"],
+            "suite::full_context"
+        );
+        assert_eq!(result["base"]["test_count"], 1);
+    }
+}
+
+/// A command that selected zero tests produces a receipt and a failing gate.
+#[test]
+fn capture_fails_when_cargo_executes_zero_tests() {
+    let f = Fixture::new("pass", "zero");
+    let dest = f.temp.path().join("capture");
+    let result = f.run(
+        &[
+            "capture-test",
+            "--base",
+            "HEAD^",
+            "--out",
+            dest.to_str().unwrap(),
+            "--",
+            "cargo",
+            "test",
+            "-p",
+            "fixture",
+            "--lib",
+        ],
+        "--cfg fixture",
+    );
+    assert!(!result.status.success(), "{result:?}");
+    let receipt: Value =
+        serde_json::from_slice(&fs::read(dest.join("receipt.json")).unwrap()).unwrap();
+    assert_eq!(receipt["original"]["test_count"], 0);
+    assert_eq!(receipt["original"]["outcome"], "zero_tests");
 }
 
 /// An interrupted attempt cannot authorize either comparison execution.

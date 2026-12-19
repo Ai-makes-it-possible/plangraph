@@ -73,6 +73,10 @@ pub(crate) fn inventory(root: &Path) -> Result<Vec<Entry>, ReconcileError> {
             if record["status"] != "running" || !record["ended"].is_null() {
                 return Ok(());
             }
+            if record["run_kind"] == "affected-tests" {
+                // These records are settled by local supervisor reconciliation.
+                return Ok(());
+            }
             let role = record["role"].as_str().ok_or(ReconcileError::Invalid)?;
             crate::reconcile::mode(None, &Value::Null, role)?;
             let mut attempts = record["attempts"]

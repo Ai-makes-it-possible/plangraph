@@ -51,6 +51,43 @@ fn write_record(state: &Path, id: &str, pid: u32) -> Value {
     row
 }
 
+/// A killed affected runner settles without a seat role or an attempt ledger.
+#[test]
+fn affected_runner_record_is_reaped_using_its_original_pid() {
+    let state = tempfile::tempdir().unwrap();
+    let pid = std::process::id();
+    let start = pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), pid).unwrap();
+    for (id, tick) in [("run-reused", start + 1), ("run-live", start)] {
+        let dir = state.path().join("runs").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("record.json"),
+            json!({
+                "run_id": id, "run_kind": "affected-tests", "status": "running",
+                "pid": pid, "pid_start": tick, "started": 1
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
+    let pins = state.path().join("pins.json");
+    std::fs::write(&pins, "[]").unwrap();
+    let dead_dir = state.path().join("runs/run-reused");
+    let live_dir = state.path().join("runs/run-live");
+    let guards = || pg_worker_core::disk_hygiene::Guards::load(&pins, state.path()).unwrap();
+    assert!(guards().live_run_owns(&dead_dir));
+    reconcile(Some(state.path()), &[], None);
+    let read = |id| {
+        let file = state.path().join("runs").join(id).join("record.json");
+        serde_json::from_slice::<Value>(&std::fs::read(file).unwrap()).unwrap()
+    };
+    assert_eq!(read("run-reused")["status"], "failed");
+    assert!(read("run-reused")["ended"].is_number());
+    assert_eq!(read("run-live")["status"], "running");
+    assert!(!guards().live_run_owns(&dead_dir));
+    assert!(guards().live_run_owns(&live_dir));
+}
+
 #[test]
 fn reconciliation_cli_returns_a_boolean_terminal_row_or_null() {
     let state = tempfile::tempdir().unwrap();

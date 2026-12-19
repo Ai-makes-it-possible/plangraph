@@ -1,3 +1,30 @@
+["CI new-code-lang"]
+documentation = "docs/ci-gate.md#early-policy-job"
+
+["plangraph affected-test-run"]
+documentation = "docs/TESTING.md#fast-writer-l2-and-pr-checks"
+
+["plangraph affected-tree-hash"]
+documentation = "docs/TESTING.md#fast-writer-l2-and-pr-checks"
+
+["plangraph postgres-test-source"]
+documentation = "docs/TESTING.md#postgresql-selection"
+
+["plangraph postgres-tests"]
+documentation = "docs/TESTING.md#postgresql-selection"
+
+["plangraph windows-ci-commands"]
+documentation = "docs/ci-gate.md#changed-test-replay-for-the-legacy-python-batch-builder"
+
+["plangraph windows-watchdog-render"]
+documentation = "docs/stall-watchdog.md#orphaned-shell-keepalives-on-windows"
+
+["plangraph windows-watchdog-install"]
+documentation = "docs/stall-watchdog.md#orphaned-shell-keepalives-on-windows"
+
+["plangraph keeper define --check"]
+documentation = "docs/KEEPER.md#cli-pg"
+
 ["pg-policy --known-plan-item-keys"]
 documentation = "docs/ci-gate.md#keeper-key-membership"
 
@@ -84,6 +111,9 @@ documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
 
 ["plangraph host-sync run --dry-run"]
 documentation = "docs/fleet-sync.md#scheduled-rust-rollout"
+
+["plangraph host-sync --install-release REPO"]
+documentation = "docs/host-tools.md#rust-host-tools-disk-hygiene"
 
 ["plangraph host-sync --clear-bad"]
 documentation = "deploy/systemd/README.md#clearing-a-rollout-marker"

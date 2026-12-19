@@ -237,6 +237,7 @@ rust/pg-spawnd/src/launch_io.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/seat_occupancy.rs -> docs/SPAWNER.md
 rust/pg-spawnd/tests/review_part_memory.rs -> docs/SPAWNER.md
 rust/worker-core/src/run/review_silence.rs -> docs/SPAWNER.md
+rust/plangraph-cli/src/review_join.rs -> docs/SPAWNER.md
 rust/plangraph-cli/src/review_join.rs -> docs/SPAWNER.md, docs/REVIEW-METHOD.md
 rust/pg-spawnd/src/native_writer_policy.rs -> docs/placement-rules.md
 rust/plangraph-cli/src/land/own_replay.rs -> docs/landing-train.md
@@ -357,6 +358,7 @@ rust/plangraph-cli/tests/ci_workflow_rules/tree_reuse.rs -> docs/ci-gate.md
 rust/plangraph-cli/tests/omniroute_litellm.rs -> deploy/omniroute/clients/models.md
 rust/plangraph-cli/tests/keeper_events/contract.rs -> docs/KEEPER.md
 rust/plangraph-cli/tests/keeper_storage_schema/locking.rs -> docs/keeper-postgres.md
+rust/pg-spawnd/tests/review_route_policy.rs -> docs/spawner-leg-state.md
 rust/pg-spawnd/tests/review_route_policy.rs -> docs/spawner-leg-state.md, docs/SPAWNER.md
 rust/pg-spawnd/tests/check_role_routing.rs -> docs/operations/spawner-check-role.md
 rust/pg-spawnd/tests/slowest_snapshot.rs -> docs/TESTING.md
@@ -385,6 +387,7 @@ rust/plangraph-cli/src/evidence/popup.rs -> docs/operations/windows-popup-diagno
 rust/plangraph-cli/tests/popup_evidence.rs -> docs/operations/windows-popup-diagnostics.md
 rust/worker-core/src/cargo_build_profile.rs -> docs/operations/spawner-disk-admission.md
 rust/plangraph-cli/src/host_sync_release/process_reader.rs -> docs/host-tools.md
+rust/plangraph-cli/src/host_sync_release/publication.rs -> docs/host-tools.md
 rust/worker-core/src/cargo_build_mount_probe.rs -> docs/operations/spawner-disk-admission.md
 
 rust/worker-core/src/fast_check_stamp/full.rs -> docs/spawner-seats.md
@@ -513,6 +516,20 @@ rust/pg-spawnd/src/review_part_cli.rs -> docs/SPAWNER.md, docs/spawner-reliabili
 rust/worker-core/src/review_part_client.rs -> docs/REVIEW-METHOD.md
 tools/hooks/pre-push -> docs/rust-hooks.md
 tools/ci_commit_gate.py -> docs/rust-hooks.md
+rust/plangraph-cli/tests/fast_checks/plan.rs -> docs/TESTING.md
+rust/plangraph-cli/src/ci_watch/keeper/definition_preview.rs -> docs/KEEPER.md
+rust/plangraph-cli/tests/ci_early_policy.rs -> docs/ci-gate.md
+rust/plangraph-cli/src/fast_check_nextest*.rs -> docs/TESTING.md
+rust/plangraph-cli/tests/fast_checks/nextest.rs -> docs/TESTING.md
+rust/plangraph-cli/src/port_commands.rs -> docs/ci-gate.md, docs/stall-watchdog.md
+rust/plangraph-cli/tests/port_commands.rs -> docs/spawner-sessions.md
+rust/plangraph-cli/src/affected_test_run.rs -> docs/TESTING.md
+rust/plangraph-cli/src/affected_test_run/** -> docs/TESTING.md
+rust/plangraph-cli/tests/affected_test_run.rs -> docs/TESTING.md
+rust/plangraph-cli/tests/affected_test_run/** -> docs/TESTING.md
+rust/plangraph-cli/tests/overflow_placed_base.rs -> docs/spawner-sessions.md
+deploy/bootstrap.ps1 -> deploy/README.md
+deploy/watchdog/watchdog.xml -> docs/stall-watchdog.md
 rust/pg-spawnd/src/windows_ci_commands.rs -> docs/landing-train.md
 rust/pg-spawnd/src/bin/plangraph-spawn.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/run_query_cli.rs -> docs/SPAWNER.md

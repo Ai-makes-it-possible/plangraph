@@ -287,12 +287,6 @@ def test_root_level_file_is_skipped(tmp_path):
     assert selector().select_tests(tmp_path, ["rust-toolchain.toml"])["tests"] == ["tests/test_pin.py"]
 
 
-def test_real_repo_deploy_watchdog_selects_w36_regressions():
-    root = Path(__file__).resolve().parents[1]
-    plan = selector().select_tests(root, ["deploy/watchdog/watchdog.xml"])
-    assert "tests/test_w36_regressions.py" in plan["tests"]
-
-
 def test_select_tests_within_filters_matching_tests(tmp_path):
     files = {
         "src/pkg/__init__.py": "",

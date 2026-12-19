@@ -211,7 +211,7 @@ WINDOWS_TIMEOUT = 3600
 
 def windows_commands(workflow_text):
     """Read cargo test commands from the CI Windows steps using YAML scalar semantics."""
-    return json.loads(run([os.environ.get('PLANGRAPH_TEST_FLEET_SPAWND') or __import__('plangraph.fleet_snapshot', fromlist=['_projection_binary'])._projection_binary(), 'windows-ci-commands'], input=workflow_text).stdout)
+    return json.loads(run([os.environ.get('PLANGRAPH_TEST_FLEET_SPAWND') or plangraph_command(), 'windows-ci-commands'], input=workflow_text).stdout)
 
 
 def windows_needed(paths, full=False):
@@ -585,10 +585,7 @@ def _postgres_test(root, head, path):
 
 def postgres_tests(root, head):
     """The `pytest-postgres` CI job's test set: tests/contract plus the top-level Postgres tests."""
-    root = Path(root)
-    return (["tests/contract"] if (root / "tests/contract").is_dir() else []) + [
-        f"tests/{path.name}" for path in sorted((root / "tests").glob("test_*.py"))
-        if _postgres_test(root, head, f"tests/{path.name}")]
+    return json.loads(subprocess.run([os.environ.get("PLANGRAPH_CI_BIN") or os.environ.get("PLANGRAPH_BIN") or "plangraph", "postgres-tests", head], cwd=root, capture_output=True, check=True, timeout=60).stdout)
 
 
 def _rust_replay_inventory(root, fork, head, paths, inventories):

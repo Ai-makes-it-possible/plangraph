@@ -455,6 +455,10 @@ modules. Prior-CI replay uses the same Cargo test target parser for failure hint
 Shared configuration can request broader coverage. The selector records
 that deferral and keeps the affected plan. Use `plangraph fast-checks --train` on a
 checked-out `batch/*`, `train/*` or `land/train-*` branch for full selection.
+A changed Rust support file under a package's `tests` directory selects unit
+tests only when a source module includes that file through `include!` or
+`#[path]`. Replayed pytest nodes run with `-rfEp`, so the log names each passed,
+failed and errored node; a test step that succeeds without that evidence fails.
 A saved check marked `running` is retried if the writer resumes on that head.
 Hosted checks consume the same affected Rust plan and run the full archives only
 for a merge candidate or a trusted full dispatch. The planner batches test-reference
