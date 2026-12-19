@@ -385,10 +385,19 @@ pub(crate) fn resume_saved(args: Vec<String>) -> Result<(), String> {
     let cwd = Path::new(prior["cwd"].as_str().ok_or("worktree path missing")?);
     pg_worker_core::work_copies::existing_run(id, cwd).map_err(|error| error.to_string())?;
     let placement = cargo_admission(prior.get("cargo_build"), true, &prior)?;
+    let attempt = native_writer::next_resume_number(&prior)?;
+    let previous = super::ledger::resume_receipt(
+        record.parent().ok_or("writer record directory missing")?,
+        &prior,
+        &prior["final_head"],
+    )?;
     let mut resumed = crate::writer_control::take_resume(record)?;
     resumed.as_object().ok_or("invalid saved writer record")?;
     native_writer::clear_ended(&mut resumed, native_writer::SAVED_REOPEN_FIELDS);
     resumed["status"] = json!("running");
+    resumed["resume_number"] = json!(attempt);
+    resumed["resume_from"] = previous;
+    resumed["started"] = json!(pg_worker_core::run::finalize::now());
     resumed["cargo_build"] = json!(placement);
     mark_process(&mut resumed);
     copy_writer_artifacts(&request, &mut resumed);

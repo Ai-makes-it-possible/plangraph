@@ -125,16 +125,11 @@ Native Codex writers and reviews with a `diff_ref` compare ready hosts. A review
 when its explicit cwd names the diff source. An enabled registry worker then checks
 freshness and launches from a disposable checkout at the reviewed head with no Git remotes.
 Native reviews that need a private freshness proof stay on the owning writer's host.
-Each candidate must meet its memory floor and role reservation. Placement prefers an
-eligible host requested in the card. An unavailable preference still allows an admitted
-local launch. Placement considers ready workers before
-`placement_fallback` hosts. The local candidate can be compared using current CPU measurements.
-Candidates with CPU readings are ranked by CPU headroom and pressure. Candidates without
-readings are ranked by free RAM above their memory floor.
-Private repositories retain the bounded local admission queue when memory is low, even when
-the launch would compare local and remote workers for a public repository.
-For a pinned leg, Rust placement evaluates the age of each host's availability
-probe against the timestamp supplied by the launch adapter.
+Placement checks the memory floor and role reservation, prefers an eligible card host, and
+considers ready workers before `placement_fallback` hosts. A refused card host permits local
+admission. Measured candidates, including local, rank by CPU headroom and pressure. Unmeasured
+candidates rank by free RAM above the floor. Private repositories keep the bounded local memory
+queue. Pinned-leg availability uses the probe age at the launch adapter's supplied timestamp.
 A host whose `roles` list no development role, or whose `max_runs` is zero,
 orchestrates: it takes an implement, review, research, judge or check role only
 after every connected worker refuses. That local fallback is recorded with

@@ -23,8 +23,26 @@ pub(super) fn request(card: &Value) -> Result<Option<(&str, &str)>, String> {
 }
 
 impl Host {
-    fn merge_pin(&self) -> String {
-        format!("refs/plangraph/native/{}/merge-other", self.run_id)
+    pub(super) fn merge_pin(&self) -> String {
+        merge_pin(&self.run_id)
+    }
+
+    /// Resolve the original pin and require a completed merge before creating a fresh checkout.
+    pub(super) fn saved_merge_operand(
+        &self,
+        source: &str,
+        head: &str,
+    ) -> Result<Option<String>, String> {
+        if self.merge_other.is_none() {
+            return Ok(None);
+        }
+        let pin = merge_pin(source);
+        let other = self
+            .repo_git(&["rev-parse", "--verify", &format!("{pin}^{{commit}}")])
+            .map_err(|_| "saved merge operand is unavailable")?;
+        self.repo_git(&["merge-base", "--is-ancestor", &other, head])
+            .map_err(|_| "resume head does not include its saved merge operand")?;
+        Ok(Some(other))
     }
 
     /// Fetch both admitted operands into a fresh clone and leave Git's merge index intact.
@@ -104,4 +122,9 @@ impl Host {
         ])
         .map(drop)
     }
+}
+
+/// Name the repository-local pin for one merge run.
+fn merge_pin(run_id: &str) -> String {
+    format!("refs/plangraph/native/{run_id}/merge-other")
 }

@@ -72,13 +72,12 @@ impl Dispatch {
             format!(" Review the full diff using `git --no-replace-objects diff --no-ext-diff --no-textconv {base} {head} --`.")
         });
         let paths = crate::review_citation::diff_paths(&launch.cwd, self.base.as_deref(), head);
-        let contract = if crate::review_test_evidence::keeper_change(
-            paths.iter().map(String::as_str),
-        ) {
-            format!(" Run the tests under `{}` and report their results in TESTS:. If the shell restricts pytest to files, list each test file explicitly in the `pytest -q` command.", crate::review_test_evidence::KEEPER_CONTRACT)
-        } else {
-            String::new()
-        };
+        let contract =
+            if crate::review_test_evidence::keeper_change(paths.iter().map(String::as_str)) {
+                format!(" {}", crate::review_test_evidence::keeper_instruction())
+            } else {
+                String::new()
+            };
         let head_line = if inline_diff {
             format!(" Include a standalone HEAD: {head} line before the verdict.")
         } else {

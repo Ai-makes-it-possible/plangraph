@@ -8,8 +8,6 @@ use pg_worker_core::run::record::run_dir;
 #[cfg(any(unix, test))]
 use serde_json::json;
 use serde_json::Value;
-#[cfg(unix)]
-use std::fs;
 use std::{
     io::{Read, Write},
     path::Path,
@@ -182,21 +180,10 @@ fn reopen(
         }
         None => resume.prompt.clone(),
     };
-    let log_offset = match fs::metadata(directory.join("native.log")) {
-        Ok(log) => log.len(),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
-        Err(error) => return Err(format!("native session log unavailable: {error}")),
-    };
     host.reviews_started = record["reviews"].as_array().map_or(0, Vec::len);
-    record["resume_from"] = json!({
-        "head":head,"status":record["status"],"started":record["started"],
-        "ended":record["ended"],"exit_code":record["exit_code"],"log_offset":log_offset
-    });
-    record["resume_number"] = json!(record["resume_number"]
-        .as_u64()
-        .unwrap_or(0)
-        .checked_add(1)
-        .ok_or("resume number overflow")?);
+    record["resume_from"] =
+        crate::native_writer_host::ledger::resume_receipt(&directory, &record, &json!(head))?;
+    record["resume_number"] = json!(native_writer::next_resume_number(&record)?);
     record["status"] = json!("running");
     record["cargo_build"] = json!(placement);
     record["started"] = json!(chrono::Utc::now().timestamp_millis() as f64 / 1000.0);

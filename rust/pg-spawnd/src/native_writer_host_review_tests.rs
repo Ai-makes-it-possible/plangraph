@@ -625,3 +625,35 @@ fn busy_exit_maps_to_fast_checks_busy_and_other_exits_to_failed() {
     assert!(failed.ends_with("fixture stderr"), "{failed}");
     assert_eq!(error(0), None);
 }
+/// A Keeper review still requires its contract suite with a file-only writer inventory.
+#[test]
+fn keeper_contract_suite_is_separate_from_the_writer_file_inventory() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut host, _, _) = super::sandbox_tests::fixture_host(&dir);
+    let base = host.git(&["rev-parse", "HEAD"]).unwrap();
+    host.git(&["update-ref", &host.base_pin(), &base]).unwrap();
+    let file = "src/plangraph/keeper/changed.rs";
+    fs::create_dir_all(host.cwd.join(file).parent().unwrap()).unwrap();
+    fs::write(host.cwd.join(file), "fixture\n").unwrap();
+    host.git(&["add", file]).unwrap();
+    host.git(&[
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "commit",
+        "-qm",
+        "keeper change",
+    ])
+    .unwrap();
+    let head = host.head().unwrap();
+    host.brief = "Fixture\n\nRequired test files:\n- tests/contract/test_fixture.py\n".into();
+    host.check_writer_test_inventory(&head).unwrap();
+    let prompt = host
+        .review_prompt((&base, &base, &Value::Null), &head, None, &[], "", "")
+        .unwrap();
+    assert!(
+        prompt.contains("Run the tests under `tests/contract`"),
+        "{prompt}"
+    );
+}

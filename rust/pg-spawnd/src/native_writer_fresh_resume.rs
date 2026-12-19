@@ -5,6 +5,9 @@ use pg_worker_core::run::{record::new_run_id, record::run_dir, record_io::atomic
 use serde_json::{json, Value};
 use std::{fs, path::Path};
 
+#[path = "native_writer_resume_artifacts.rs"]
+mod artifacts;
+
 /// Reuse the verified card and session while keeping the source run record immutable.
 pub(super) fn run(state: &Path, source: &str, prompt: Option<&Path>) -> Result<Value, String> {
     let directory = run_dir(state, source).map_err(|_| "unknown run id")?;
@@ -72,7 +75,8 @@ pub(super) fn run(state: &Path, source: &str, prompt: Option<&Path>) -> Result<V
     record["started"] = json!(pg_worker_core::run::finalize::now());
     record["cwd"] = json!(checkout);
     record["cargo_build"] = json!(cargo);
-    record["review_dir"] = json!(checkout.join("reviews"));
+    let reviews = destination.join("reviews");
+    record["review_dir"] = json!(reviews);
     record["base_sha"] = json!(base);
     record["admitted_base_sha"] = json!(base);
     record["base_admitted"] = json!(true);
@@ -82,16 +86,28 @@ pub(super) fn run(state: &Path, source: &str, prompt: Option<&Path>) -> Result<V
     record["item_keys"] = prior["item_keys"].clone();
     record["scope_admissions"] = prior["scope_admissions"].clone();
     pg_spawnd::lane_guard::publish_marker(&request, &mut record);
-    for key in ["writer_status_path", "writer_slices_path"] {
-        record.as_object_mut().unwrap().remove(key);
+    if prior["review"]["verdict"] == "REQUEST_CHANGES"
+        || prior["writer_fix_round"]["status"] == "running"
+    {
+        record["review"] = prior["review"].clone();
+        record["writer_fix_round"] = prior["writer_fix_round"].clone();
     }
+    let previous_brief = artifacts::relocate(
+        &mut request,
+        &mut record,
+        &prior,
+        &checkout,
+        &reviews,
+        &destination,
+    )?;
+    let status = artifacts::status(&prior, &directory)?;
     request["record_path"] = json!(record_path);
     request["record"] = record.clone();
     let mut host = Host::from_request(&request, &record, record_path.clone())?;
     host.configure(&request)?;
-    let brief = prior["manifest"]["brief"].as_str().unwrap_or(&host.brief);
+    let brief = previous_brief.unwrap_or_else(|| host.brief.clone());
     record["effort"] = json!(host.effort);
-    record["manifest"] = native_writer::manifest(&record, brief, 0);
+    record["manifest"] = native_writer::manifest(&record, &brief, 0);
 
     // Inspect the original history before registering or mutating the next worktree.
     let check = |args: &[&str]| {
@@ -101,6 +117,7 @@ pub(super) fn run(state: &Path, source: &str, prompt: Option<&Path>) -> Result<V
         .map_err(|_| "resume head is unavailable")?;
     check(&["merge-base", "--is-ancestor", base, head])
         .map_err(|_| "resume head lacks its admitted base")?;
+    let merge_operand = host.saved_merge_operand(source, head)?;
     host.worktree_free()?
         .require(native_writer::DISK_FLOOR_GB)?;
     #[cfg(target_os = "linux")]
@@ -116,11 +133,20 @@ pub(super) fn run(state: &Path, source: &str, prompt: Option<&Path>) -> Result<V
     })
     .map_err(|error| error.message)?;
     let rounds = continue_rounds(state, &prior, &mut record)?;
-    request["record"] = record.clone();
     fs::create_dir_all(&destination).map_err(|error| error.to_string())?;
     let _owner = crate::writer_control::supervisor_guard(&record_path)?;
+    let _reviews = crate::launch_admission::claim_review_dir(state, &reviews, &id)?;
+    crate::native_steer::inherit(&directory, &destination, &prior, &mut record)?;
+    request["record"] = record.clone();
     host.create_checkout(head)?;
     host.git(&["update-ref", &host.base_pin(), base])?;
+    if let Some(other) = merge_operand {
+        host.git(&["update-ref", &host.merge_pin(), &other])?;
+    }
+    if let Some(status) = status {
+        atomic_write_private(&reviews.join("status.txt"), status.as_bytes())
+            .map_err(|error| format!("cannot inherit writer status: {error}"))?;
+    }
     let request_path = destination.join("native-request.json");
     atomic_write_private(&request_path, request.to_string().as_bytes())
         .map_err(|error| error.to_string())?;
@@ -137,7 +163,7 @@ pub(super) fn run(state: &Path, source: &str, prompt: Option<&Path>) -> Result<V
     let prompt = if session.is_some() {
         prompt
     } else {
-        format!("{}\n\n{prompt}", host.brief)
+        format!("{brief}\n\n{prompt}")
     };
     Ok(native_writer::run_resume(
         &mut host, record, session, &prompt,

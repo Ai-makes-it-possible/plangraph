@@ -191,7 +191,8 @@ directory with the approved provider's credentials and settings. Configure the
 same profile on the dispatch and target hosts. The target refuses a lab request
 when its local profile is disabled.
 Lab turns receive the writer's Cargo settings, admitted item keys and scrub-word
-path through the jail's environment.
+path through the jail's environment. They also receive `PLANGRAPH_OUTPUT_DIR`
+with write access to that directory.
 The jail also passes `PG_WRITER_LANGUAGE_BASE`, the pinned comparison base for
 the commit hook, and `PG_WRITER_LANGUAGE_REFUSAL`, the path to
 `lab-tmp/language-refusal.json` under the run directory. The file lives in the

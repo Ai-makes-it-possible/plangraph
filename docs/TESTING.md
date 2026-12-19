@@ -125,14 +125,19 @@ priority to policy checks, changed tests and direct consumers. A changed package
 initializer selects local tests that explicitly import the package or a changed
 export. Local selection stops at re-export boundaries. The selector reports
 additional files deferred to CI. Workflow-only changes select CI regression
-tests in local preflight and the affected PR tier. The full suite runs for a same-repository pull request targeting the default branch (reusing a verified dispatch when it can and running the suite when it cannot) and for the merge candidate into main (a train head or a `ci-full` pull request).
+tests in local preflight and the affected PR tier. A same-repository PR targeting
+the default branch can reuse a verified full dispatch. If reuse fails, the event
+selector uses affected coverage for ordinary PRs. It requests full coverage for
+`land/train-*` or `ci-full` PRs targeting `main`, excluding `land-part`.
+See [the full-coverage policy](../rust/plangraph-cli/src/ci_select/gate.rs#L17-L27).
 Bounded `plangraph fast-checks` also selects Rust tests that name a changed
 Python input, including the Keeper priority fixture for `store_input.py`.
 Outside file-only local preflight, conftest/shared helpers, config, and deleted or unmapped files can
 select the full suite. AST cannot establish arbitrary runtime, plugin, or filesystem dependencies.
 Request full verification when changing behavior with those dependencies.
 
-CI runs the full suite on the **merge candidate into main** or reuses a verified dispatch for a same-repository default-branch pull request, not routinely in writer loops (docs/ci-gate.md):
+To run the full suite explicitly, use the same runner as the
+[CI gate](ci-gate.md).
 
 ```sh
 python3 tools/affected_tests.py --full --run -n auto --maxfail 10

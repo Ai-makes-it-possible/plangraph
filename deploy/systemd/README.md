@@ -261,8 +261,10 @@ the runner died before recording its exit.
 
 After fast-forwarding the main checkout, run `host-sync --install-release REPO`
 with the host's shared `CARGO_TARGET_DIR` in the environment. If activation
-fails while refreshing the registry projections, the release install log
-includes the [registry field diagnostic](../../docs/fleet-sync.md).
+fails while refreshing the registry projections, the release installer reports
+`host registry projection generation failed`. This path captures the Python
+generator's streams and prints stdout only after a successful invocation.
+[Release projection refresh](../../rust/plangraph-cli/src/host_sync_release/projections.rs#L19-L39).
 On the first
 rollout, build the entry point with
 `cargo build --manifest-path REPO/rust/Cargo.toml --release -p plangraph-cli --bin host-sync`.

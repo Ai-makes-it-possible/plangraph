@@ -136,9 +136,11 @@ The commit hook checks staged source against the run's language policy base and
 gives the writer a Rust port instruction on a Python freeze refusal. If the turn
 ends with an unresolved refusal, the worker records the diagnostic and resumes
 the same session with the port brief up to twice. An older head refused at the
-pre-review gate gets the same recovery. The completed-head language gate checks every commit for Python freeze
-violations. A later commit that reverses a prohibited edit leaves the earlier
-violation in the checked history.
+pre-review gate gets the same recovery. The completed-head language gate
+starts with the net diff from the policy base. For Python additions surviving
+in that diff it finds the originating commits and checks their authorization.
+A prohibited addition removed by a later commit no longer contributes a
+violation. [Completed-head language policy](../rust/pg-policy/src/line_policy.rs#L314-L337).
 
 Put commands intended for the orchestrator in fenced shell blocks in the status
 file. Supply concrete arguments or a named configuration file. The native worker
@@ -450,8 +452,14 @@ On Unix, an explicit prompt file continues an available saved session in its
 linked worktree. A disk stop, a missing checkout or session, or a resume with
 the default continuation prompt starts a fresh linked worktree from the saved
 final head or admitted base. The new run carries the saved Codex session when
-available. It retains the admitted item scope and the original batch brief,
-which keeps item status lines and review-fix class evidence required after the resume.
+available, retains the admitted item scope, and rebinds the brief and card to
+its own status, slice, and output paths. It copies the source status file and
+the steering queue with its delivery receipts. Only pending steering is read
+to the writer on the next turn. A rejected review remains bound to its
+reviewed head and still requires fix-class evidence, including with a
+replacement session. A merge continuation uses the source run's pinned
+operand and requires it to be an ancestor of the saved head before it
+registers a worktree.
 The remote fix-round control route verifies the same worktree and requires the
 current head to match the reviewed head and the
 tracked files to be clean. The run records the review round, input head and
@@ -612,7 +620,8 @@ orchestrator's `parent_session` when supplied.
 
 Each terminal native writer attempt writes an immutable row in
 `runs/<run-id>/ledger.jsonl`. The first row describes the initial run.
-Explicit fix rounds append rows tagged with their `resume_number`.
+Same-record resumes append rows with an incremented `resume_number` and
+account for the session log starting at the new attempt's byte offset.
 Repeated saves of the same row are idempotent; differing rows are refused. Atomic
 private writes and the existing nonblocking lock prevent partial or duplicate rows.
 A failure is printed and retained as `ledger_error` in `record.json`.
@@ -735,7 +744,9 @@ publication. If Cargo preparation or the affected tests time out on a host at
 the load limit, the check reports `host_busy` without a receipt. The writer
 retries the same head once on a different eligible host and records the original
 host in `host_busy_retry_from`. If no replacement qualifies or the retry also
-reports `host_busy`, the run ends blocked with the failure output in its record.
+reports `host_busy`, the supervisor records a capacity wait and retries the same
+head. [Host-busy retry](../rust/pg-spawnd/src/native_writer_checks.rs#L109-L127)
+and [native wait support](../rust/pg-spawnd/src/native_writer_host_driver.rs#L89).
 
 When build capacity forces a retry, the writer records the affected build host
 and the start of the backoff, releasing its writer place while it waits. Its

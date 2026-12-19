@@ -5,6 +5,8 @@
 mod binary;
 #[path = "native_writer_fixture/codex.rs"]
 mod codex_fixture;
+#[path = "native_resume_route/fresh.rs"]
+mod fresh_route;
 #[path = "native_writer_fixture/review_transport.rs"]
 mod review_transport;
 #[path = "../../test_support/python.rs"]
@@ -266,7 +268,23 @@ fn resumes_same_session_inside_admitted_codex_sandbox() {
         .map(|dir| dir.join("codex"))
         .find(|path| path.is_file())
         .expect("installed Codex");
+    assert_sandbox_resume(&Fixture::new(), &codex);
+}
+
+/// Exercise the fixture PATH assertion with a sandbox delegate that prepends a directory.
+#[test]
+fn resumed_sandbox_fixture_accepts_a_managed_path_prefix() {
     let fixture = Fixture::new();
+    let delegate = fixture.root.path().join("bin/fixture-sandbox");
+    write_executable(
+        &delegate,
+        "#!/bin/sh\nset -eu\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nPATH=\"$PWD/managed-bin:$PATH\" exec \"$@\"\n",
+    );
+    assert_sandbox_resume(&fixture, &delegate);
+}
+
+/// Wrap the model while preserving the admitted PATH alongside the delegate's PATH.
+fn assert_sandbox_resume(fixture: &Fixture, codex: &Path) {
     let launcher = fixture.root.path().join("bin/codex");
     let model = launcher.with_file_name("fixture-model");
     fs::rename(&launcher, &model).unwrap();
@@ -286,12 +304,12 @@ case "$1" in
                 sandbox_*) sandbox_args+=(-c "$arg") ;;
             esac
         done
-        exec "$codex" sandbox -c approval_policy=never "${{sandbox_args[@]}}" -- "$model" "$@"
+        exec "$codex" sandbox -c approval_policy=never "${{sandbox_args[@]}}" -- /usr/bin/env "PG_FIXTURE_ADMITTED_PATH=$PATH" "$model" "$@"
         ;;
     *) exec "$model" "$@" ;;
 esac
 "#,
-            quote(&codex),
+            quote(codex),
             quote(&model),
         ),
     );
@@ -299,7 +317,7 @@ esac
     let pins = fixture.request();
     let ack = fixture.resume(&pins);
     assert_eq!(ack["ok"], true, "{ack:#}");
-    assert_resumed(&fixture, &prior);
+    assert_resumed(fixture, &prior);
 }
 
 /// Check that the saved session continued from the worktree's previous head.

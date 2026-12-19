@@ -479,6 +479,10 @@ fn lab_writer_wraps_the_native_command_in_the_worker_jail() {
         let args = command.get_args().collect::<Vec<_>>();
         assert!(args.contains(&std::ffi::OsStr::new("--proc-self")));
         assert!(args.contains(&std::ffi::OsStr::new("--rw")));
+        let output = host.output_directory();
+        assert!(args
+            .windows(2)
+            .any(|pair| { pair[0] == "--rw" && pair[1] == output.as_os_str() }));
         for key in ["PG_WRITER_PLAN_ITEMS", "CARGO_INCREMENTAL"] {
             assert!(
                 args.iter()
@@ -487,6 +491,7 @@ fn lab_writer_wraps_the_native_command_in_the_worker_jail() {
             );
         }
         for setting in [
+            format!("PLANGRAPH_OUTPUT_DIR={}", output.display()),
             format!("PG_WRITER_LANGUAGE_BASE={}", host.base_pin()),
             format!(
                 "PG_WRITER_LANGUAGE_REFUSAL={}",

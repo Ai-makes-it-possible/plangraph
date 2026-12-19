@@ -73,7 +73,13 @@ if 'resume' in sys.argv:
     if 'external fix' in prompt:
         import os
         record = json.loads((pathlib.Path.cwd().parent/'record.json').read_text())
-        assert os.environ['PATH'] == record['tool_path']
+        admitted = os.environ.get('PG_FIXTURE_ADMITTED_PATH')
+        if admitted is None:
+            assert os.environ['PATH'] == record['tool_path']
+        else:
+            assert admitted == record['tool_path']
+            entries = admitted.split(os.pathsep)
+            assert os.environ['PATH'].split(os.pathsep)[-len(entries):] == entries
         assert 'sandbox_mode="workspace-write"' in sys.argv
     else:
         assert 'requests changes' in prompt and 'HIGH writer.txt:1' in prompt, prompt

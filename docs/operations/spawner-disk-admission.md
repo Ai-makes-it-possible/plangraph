@@ -314,7 +314,9 @@ with the diagnostic and the run still releases its target.
 When a slot, target lease, review seat or exact-head CI result is pending, the
 supervisor keeps the current head and waits. The run record's `capacity_wait`
 contains the phase, reason, start time and retry number. The owner remains
-running and cancellable during the wait, retaining its item claims. Feeder
-occupancy includes these active writer records. A
-successful admission records the finished wait. A cooperative
-writer stop interrupts the next retry boundary.
+running and cancellable during the wait, retaining its item claims. Parking
+sets `writer_place_released`, so the feeder excludes the run from writer-place
+occupancy until the wait clears. A successful admission records the finished
+wait. A cooperative writer stop interrupts the next retry boundary.
+[Writer-place record](../../rust/pg-spawnd/src/native_writer_stage.rs#L51-L55)
+and [feeder occupancy](../../rust/plangraph-cli/src/feeder/sources.rs#L256-L262).

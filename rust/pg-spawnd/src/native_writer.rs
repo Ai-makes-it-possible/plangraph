@@ -23,6 +23,7 @@ mod push;
 pub(crate) mod quota;
 #[path = "native_writer_report.rs"]
 mod report;
+pub(crate) use report::status_contents;
 #[path = "native_writer_review_record.rs"]
 pub(crate) mod review_record;
 #[path = "native_writer_round.rs"]
@@ -35,6 +36,9 @@ pub(crate) use review_record::{
 pub(super) mod stage;
 #[path = "native_writer_timing.rs"]
 mod timing;
+#[path = "native_writer_turn_steer.rs"]
+mod turn_steer;
+use turn_steer::resume;
 #[path = "native_writer_wait.rs"]
 pub(crate) mod wait;
 #[cfg(test)]
@@ -307,11 +311,46 @@ pub(crate) fn run_resume<'a>(
     session: impl Into<Option<&'a str>>,
     prompt: &str,
 ) -> Value {
-    let result = retry_publication(driver, &mut record).unwrap_or_else(|| {
-        writer_attempt(driver, &mut record, prompt, session.into(), false)
-            .or_else(|failure| quota_stop(driver, &mut record, failure))
-    });
+    if let Some(result) = retry_publication(driver, &mut record) {
+        return finish(driver, record, result);
+    }
+    let session = session.into();
+    let mut prompt = std::borrow::Cow::Borrowed(prompt);
+    if session.is_none() {
+        let reviewed = if record["review"]["verdict"] == "REQUEST_CHANGES" {
+            record["review"]["head"].as_str()
+        } else if record["writer_fix_round"]["status"] == "running" {
+            record["writer_fix_round"]["reviewed_head"].as_str()
+        } else {
+            None
+        };
+        if let Some(reviewed) = reviewed.map(str::to_owned) {
+            if let Err(error) = verify_round_head(driver, &record, "replacement session", &reviewed)
+            {
+                return finish(driver, record, Err(error));
+            }
+            if record["writer_fix_round"]["status"] != "running" {
+                begin_fix_round(&mut record, "", &reviewed);
+            }
+            if let Some(text) = record["review"]["text"].as_str() {
+                prompt = std::borrow::Cow::Owned(timing::relaunch_findings(
+                    &prompt, &record, text, false,
+                ));
+            }
+        }
+    }
+    let result = writer_attempt(driver, &mut record, &prompt, session, false)
+        .or_else(|failure| quota_stop(driver, &mut record, failure));
     finish(driver, record, result)
+}
+
+/// Sequence the next terminal ledger row for a reopened writer.
+pub(crate) fn next_resume_number(record: &Value) -> Result<u64, String> {
+    record["resume_number"]
+        .as_u64()
+        .unwrap_or(0)
+        .checked_add(1)
+        .ok_or_else(|| "resume number overflow".into())
 }
 
 /// A saved review deferral invalidates pending push authority for its exact head.
@@ -798,48 +837,6 @@ fn push_failure(record: &mut Value, head: &str, failure: &str) -> usize {
     usize::try_from(retries).unwrap_or(usize::MAX)
 }
 
-fn resume(
-    driver: &mut impl Driver,
-    record: &mut Value,
-    session: &str,
-    prompt: &str,
-) -> Result<(), (i32, String)> {
-    let messages = driver.pending_steer(record).map_err(|e| (7, e))?;
-    for entry in &messages {
-        if let Some(admission) = &entry.admission {
-            crate::native_writer_scope::record_admission(record, admission);
-        }
-    }
-    let prompt = if messages.is_empty() {
-        prompt.to_owned()
-    } else {
-        let steer = messages
-            .iter()
-            .map(|entry| match &entry.admission {
-                Some(grant) => format!(
-                    "{}\nAuthorized by {}: {}.",
-                    entry.message,
-                    grant.decision,
-                    grant.add_items.join(", ")
-                ),
-                None => entry.message.clone(),
-            })
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        format!(
-            "Parent steering messages for this run:\n\n{}\n\n{prompt}",
-            prompt_text::quote("STEERING", &steer)
-        )
-    };
-    record["resumes"] = json!(record["resumes"].as_u64().unwrap_or(0) + 1);
-    timing::execute_turn(driver, record, Some(session), &prompt)?;
-    if !messages.is_empty() {
-        record.as_object_mut().unwrap().remove("check_fix_from");
-        crate::native_steer::delivered(record, &messages);
-        driver.save(record).map_err(|e| (6, e))?;
-    }
-    Ok(())
-}
 #[derive(Debug)]
 enum ReviewRound {
     Report(Value),

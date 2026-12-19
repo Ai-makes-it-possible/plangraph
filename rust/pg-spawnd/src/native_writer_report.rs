@@ -104,6 +104,13 @@ fn read_status(record: &Value) -> Result<Option<StatusReport>, (i32, String)> {
     }))
 }
 
+/// Reuse the bounded writer status reader when a fresh owner inherits the report.
+pub(crate) fn status_contents(record: &Value) -> Result<Option<String>, String> {
+    read_status(record)
+        .map(|status| status.map(|status| status.text))
+        .map_err(|(_, reason)| reason)
+}
+
 /// Identify a report revision without retaining its full contents during a writer turn.
 #[derive(PartialEq, Eq)]
 pub(super) struct BlockerSnapshot {

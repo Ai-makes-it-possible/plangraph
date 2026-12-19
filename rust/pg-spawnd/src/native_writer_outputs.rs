@@ -7,12 +7,7 @@ use std::{
 
 /// Read the explicit output directives in the writer brief.
 fn declarations(brief: &str) -> impl Iterator<Item = (&str, &str)> {
-    let fields = brief
-        .rsplit_once("\n# Run values\n")
-        .map_or(brief, |(_, fields)| {
-            fields.split("\n# ").next().unwrap_or(fields)
-        });
-    fields.lines().filter_map(|line| {
+    brief_sections(brief).1.lines().filter_map(|line| {
         let (key, value) = line.trim().split_once(':')?;
         if !matches!(key, "STATUS_FILE" | "SLICES_FILE" | "OUTPUT_DIR") {
             return None;
@@ -26,6 +21,23 @@ fn declarations(brief: &str) -> impl Iterator<Item = (&str, &str)> {
         };
         Some((key, path))
     })
+}
+
+/// Locate the one Run values section interpreted by admission.
+pub(super) fn brief_sections(brief: &str) -> (&str, &str, &str) {
+    let fields = brief
+        .rsplit_once("\n# Run values\n")
+        .map(|(_, fields)| fields)
+        .or_else(|| brief.strip_prefix("# Run values\n"));
+    let Some(fields) = fields else {
+        return ("", brief, "");
+    };
+    let split = fields.find("\n# ").unwrap_or(fields.len());
+    (
+        &brief[..brief.len() - fields.len()],
+        &fields[..split],
+        &fields[split..],
+    )
 }
 
 /// Resolve an existing path or the nearest existing ancestor of a future output.
@@ -154,7 +166,7 @@ impl Host {
 }
 
 /// Keep declared paths inside the granted roots, including after resolving existing links.
-fn validate_output_path(
+pub(super) fn validate_output_path(
     cwd: &Path,
     key: &str,
     path: &str,
@@ -188,6 +200,21 @@ fn validate_output_path(
         return Err(refusal());
     }
     Ok(())
+}
+
+/// Verify that an inherited status path still belongs to the ended run.
+pub(super) fn validate_inherited_status(
+    run: &Path,
+    cwd: &Path,
+    reviews: &Path,
+    status: &str,
+) -> Result<(), String> {
+    let roots = [cwd, reviews, run]
+        .map(physical)
+        .into_iter()
+        .collect::<io::Result<Vec<_>>>()
+        .map_err(|error| format!("writer status roots: {error}"))?;
+    validate_output_path(cwd, "STATUS_FILE", status, &roots)
 }
 
 /// Validate ordinary planner declarations against the actor's checkout before launch.

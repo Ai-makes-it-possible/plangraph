@@ -476,10 +476,12 @@ rust/pg-spawnd/src/native_writer_publication.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_recovery.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_recovery_tests.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_resume.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/src/native_writer_resume_artifacts.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_review_delta.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_review_progress_tests.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_review_route.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_round.rs -> docs/native-writer-progress-admission.md
+rust/pg-spawnd/src/native_writer_turn_steer.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_wait.rs -> docs/operations/spawner-disk-admission.md
 rust/pg-spawnd/src/native_writer_worktree.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/overflow_placement.rs -> docs/SPAWNER.md
@@ -516,6 +518,7 @@ rust/pg-spawnd/tests/ci_merge_policy/draft_lane.rs -> docs/SPAWNER.md
 rust/pg-spawnd/tests/fleet_launch/cpu_placement.rs -> docs/spawner-sessions.md
 rust/pg-spawnd/tests/fleet_launch/remote_mirror.rs -> docs/spawner-sessions.md
 rust/pg-spawnd/tests/native_writer_control.rs -> docs/spawner-ps.md
+rust/pg-spawnd/tests/native_resume_route/fresh.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/tests/native_writer_fixture/review_interpreter_cases.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/tests/native_writer_fixture/review_split_cases.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/tests/native_writer_fixture/review_transport.rs -> docs/native-codex-writer.md

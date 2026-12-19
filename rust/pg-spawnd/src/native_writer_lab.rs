@@ -125,6 +125,7 @@ impl Host {
                     key.to_str(),
                     Some(
                         "PG_WRITER_PLAN_ITEMS"
+                            | "PLANGRAPH_OUTPUT_DIR"
                             | "PLANGRAPH_SCRUB_WORDS"
                             | super::session::LANGUAGE_BASE_ENV
                             | super::session::LANGUAGE_REFUSAL_ENV

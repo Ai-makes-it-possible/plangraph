@@ -36,12 +36,32 @@ fn single_line(value: &str) -> bool {
     !value.trim().is_empty() && !value.chars().any(char::is_control)
 }
 
-/// The parsed versioned batch input of `text`; none for a plain brief.
-fn parse(text: &str) -> Option<Result<BatchInput, String>> {
-    let payload = text.strip_prefix(PREFIX).or_else(|| {
+/// Return the versioned payload, including briefs received with CRLF line endings.
+fn payload(text: &str) -> Option<&str> {
+    text.strip_prefix(PREFIX).or_else(|| {
         text.strip_prefix(PREFIX.trim_end_matches('\n'))?
             .strip_prefix("\r\n")
-    })?;
+    })
+}
+
+/// Rebind a typed batch request without changing its items or admission metadata.
+pub fn relocate_run(text: &str, worktree: &Path, status: &str) -> Result<Option<String>, String> {
+    let Some(payload) = payload(text) else {
+        return Ok(None);
+    };
+    let mut input: serde_json::Value =
+        serde_json::from_str(payload).map_err(|error| error.to_string())?;
+    let run = input["run"]
+        .as_object_mut()
+        .ok_or("invalid batch writer run values")?;
+    run.insert("worktree".into(), serde_json::json!(worktree));
+    run.insert("status_file".into(), serde_json::json!(status));
+    Ok(Some(format!("{PREFIX}{input}")))
+}
+
+/// The parsed versioned batch input of `text`; none for a plain brief.
+fn parse(text: &str) -> Option<Result<BatchInput, String>> {
+    let payload = payload(text)?;
     Some(
         serde_json::from_str::<BatchInput>(payload)
             .map_err(|err| format!("invalid batch writer input: {err}"))

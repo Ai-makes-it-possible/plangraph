@@ -97,7 +97,7 @@ fn quota_tries_replacement(status: u16, alternative: &str, diagnostic: &str, ski
     let attempts = review["attempts"].as_array().unwrap();
     if skips_paid {
         assert_eq!(attempts.len(), 3, "{review}");
-        assert_eq!(attempts[1]["leg"], subq);
+        assert_eq!(attempts[1]["leg"], super::bounded_choice(subq));
         assert_eq!(attempts[1]["skip_reason"], "opencode_go_monthly_limit");
     } else {
         assert_eq!(attempts.len(), 2, "{review}");

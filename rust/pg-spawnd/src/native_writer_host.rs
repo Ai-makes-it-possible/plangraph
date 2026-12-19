@@ -375,7 +375,7 @@ impl Host {
         }
         let output_directory = self.output_directory();
         self.prepare_output_directory(directory, &output_directory)?;
-        command.env("PLANGRAPH_OUTPUT_DIR", output_directory);
+        command.env("PLANGRAPH_OUTPUT_DIR", &output_directory);
         command.env(
             "PG_WRITER_PLAN_ITEMS",
             serde_json::to_string(&context::item_keys(&self.brief)).map_err(|e| e.to_string())?,
@@ -464,6 +464,7 @@ impl Host {
             }
         };
         if self.lab.enabled {
+            roots.push(output_directory);
             return self.lab_writer_command(
                 command,
                 roots,
@@ -476,22 +477,21 @@ impl Host {
         Ok(command)
     }
     /// Scan the actual head diff for cross-language test references.
-    fn tests_for_head(&self, base: &str, head: &str) -> Result<Vec<String>, String> {
+    fn tests_for_head(&self, base: &str, head: &str) -> Result<(Vec<String>, bool), String> {
         let paths = self.committed_paths(base, head)?;
         let paths: Vec<_> = paths.iter().map(String::as_str).collect();
         let record = crate::records::read_record_file(&self.record_path).unwrap_or(Value::Null);
         let python = self.review_python(&record)?;
-        let mut tests = self.named_tests(python.as_ref(), &self.cwd, &paths)?;
-        if crate::review_test_evidence::keeper_change(paths.iter().copied()) {
-            tests.push(crate::review_test_evidence::KEEPER_CONTRACT.into());
-        }
-        Ok(tests)
+        Ok((
+            self.named_tests(python.as_ref(), &self.cwd, &paths)?,
+            crate::review_test_evidence::keeper_change(paths.iter().copied()),
+        ))
     }
 
     /// Refuse omitted tests on branches whose writer brief declares its inventory.
     fn check_writer_test_inventory(&self, head: &str) -> Result<(), String> {
         if pg_spawnd::batch_writer_brief::has_test_inventory(&self.brief) {
-            let required = self.tests_for_head(&self.base_pin(), head)?;
+            let (required, _) = self.tests_for_head(&self.base_pin(), head)?;
             pg_spawnd::batch_writer_brief::include_required_tests(
                 &mut self.brief.clone(),
                 &required,

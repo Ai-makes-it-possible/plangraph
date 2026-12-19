@@ -4,6 +4,11 @@ use serde_json::Value;
 
 pub(crate) const KEEPER_CONTRACT: &str = "tests/contract";
 
+/// Tell review seats to report the Keeper contract suite independently of file inventory.
+pub(crate) fn keeper_instruction() -> String {
+    format!("Run the tests under `{KEEPER_CONTRACT}` and report their results in TESTS:. If the shell restricts pytest to files, list each test file explicitly in the `pytest -q` command.")
+}
+
 /// Keeper implementation changes need the same contract suite on every seat.
 pub(crate) fn keeper_change<'a>(paths: impl IntoIterator<Item = &'a str>) -> bool {
     paths

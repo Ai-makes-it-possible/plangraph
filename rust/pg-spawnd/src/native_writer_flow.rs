@@ -82,7 +82,7 @@ pub(super) fn writer_attempt(
         session.to_owned()
     } else {
         let instructions = timing::fix_class_prompt(record, prompt);
-        let session = timing::execute_turn(
+        let session = super::turn_steer::execute_steered_turn(
             driver,
             record,
             None,

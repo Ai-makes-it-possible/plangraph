@@ -4,7 +4,25 @@ use serde_json::{json, Value};
 use std::{
     fs,
     io::{Read, Seek, SeekFrom},
+    path::Path,
 };
+
+/// Bind the new ledger attempt to the previous head and the unread tail of the session log.
+pub(super) fn resume_receipt(
+    directory: &Path,
+    prior: &Value,
+    head: &Value,
+) -> Result<Value, String> {
+    let offset = match fs::metadata(directory.join("native.log")) {
+        Ok(log) => log.len(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+        Err(error) => return Err(format!("native session log unavailable: {error}")),
+    };
+    Ok(json!({
+        "head":head, "status":prior["status"], "started":prior["started"],
+        "ended":prior["ended"], "exit_code":prior["exit_code"], "log_offset":offset
+    }))
+}
 
 impl Host {
     /// Project the terminal attempt's attribution and measurements into the throughput ledger.
