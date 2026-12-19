@@ -1,0 +1,1 @@
+Keeper now warms deployment diffs, hosted lanes, and forge landings in repository batches during merge refresh. Each generation shares one bounded fleet receipt read across its candidates, and an unavailable receipt still holds the items that require it.

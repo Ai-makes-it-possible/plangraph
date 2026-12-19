@@ -36,6 +36,11 @@ struct Item {
 impl Request {
     /// Export only complete native observations; all other reads retain their established paths.
     pub(super) fn read(self) -> Value {
+        self.observe(true)
+    }
+
+    /// Reuse pinned proofs and optionally compute the standalone lane memo.
+    pub(super) fn observe(self, include_ancestry: bool) -> Value {
         let prior: BTreeMap<_, _> = self
             .previous
             .iter()
@@ -58,6 +63,7 @@ impl Request {
         let mut slugs = BTreeSet::new();
         let mut input = BTreeMap::new();
         let mut records = BTreeMap::new();
+        let mut deployments = BTreeMap::new();
         for (key, item) in &self.items {
             let Some(bare) = item_id(key) else { continue };
             let commits = self.delivery(key, bare);
@@ -75,25 +81,33 @@ impl Request {
                     .lines()
                     .filter_map(|line| line.trim_start().strip_prefix("Merge-Repo:"))
                     .any(|hint| hint.trim() != self.project)
-                || prior.get(key.as_str()).is_some_and(|record| {
-                    !record["changes"].is_null()
-                        && record["text"] == text
-                        && record["commits"]
-                            .as_array()
-                            .is_some_and(|previous| previous.iter().eq(commits.iter().copied()))
-                })
             {
+                continue;
+            }
+            if let Some(record) = prior.get(key.as_str()).filter(|record| {
+                !record["changes"].is_null()
+                    && record["text"] == text
+                    && record["token"]
+                        .as_array()
+                        .is_some_and(|token| token.len() == 3)
+                    && record["commits"]
+                        .as_array()
+                        .is_some_and(|previous| previous.iter().eq(commits.iter().copied()))
+            }) {
+                let mut proof = (*record).clone();
+                proof["token"][0] = json!(head);
+                deployments.insert(key, proof);
                 continue;
             }
             input.insert(key, explicit_hosts(&text));
             records.insert(key, (text, commits));
         }
-        let ancestry = if !self.adapter_fields.contains("_run") && !slugs.is_empty() {
-            lane_ancestry::memo(repo, head, &slugs, lane_time).unwrap_or_default()
-        } else {
-            BTreeMap::new()
-        };
-        let mut deployments = BTreeMap::new();
+        let ancestry =
+            if include_ancestry && !self.adapter_fields.contains("_run") && !slugs.is_empty() {
+                lane_ancestry::memo(repo, head, &slugs, lane_time).unwrap_or_default()
+            } else {
+                BTreeMap::new()
+            };
         if !input.is_empty() {
             let facts: serde_json::Result<deploy_snapshot::Request> =
                 serde_json::from_value(json!({
