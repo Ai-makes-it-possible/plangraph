@@ -73,6 +73,23 @@ fn legacy_head_acceptance(record: &Value, head: &str) -> bool {
         })
 }
 
+/// Retire the previous review's push intent while keeping the admitted lane.
+pub(super) fn retire_intent(record: &mut Value) {
+    if let Some(target) = crate::native_writer_host::admitted_push_ref(record) {
+        record["admitted_push_ref"] = json!(target);
+    }
+    let generation = record["push_publication_generation"].as_u64().unwrap_or(0);
+    record["push_publication_generation"] = json!(generation.wrapping_add(1));
+    let fields = record.as_object_mut().expect("native writer record");
+    for field in [
+        "push_pending",
+        "push_publication_request",
+        "push_publication",
+    ] {
+        fields.remove(field);
+    }
+}
+
 /// Publish the already accepted head and record the outcome of the push stage.
 pub(super) fn accepted(
     driver: &mut impl Driver,

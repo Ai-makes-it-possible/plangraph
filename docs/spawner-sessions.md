@@ -186,8 +186,8 @@ For working directories under `/mnt/<drive>/`, the Rust fleet launcher, local
 seats and native writers set `UV_PROJECT_ENVIRONMENT` to a directory under
 `$HOME/.cache/uv-envs/`. The launcher computes the SHA-256 key from the full
 resolved checkout path. Moving a checkout to another drive or directory gives
-it a different cache directory. A native writer's sandbox can write to its
-resolved environment directory.
+it a different cache directory. The native supervisor prepares the cache path
+under the host home and refuses linked components before granting writes to it.
 
 Use `pg-spawnd uv-guard sync` or `pg-spawnd uv-guard run ...` to check the
 project environment before invoking uv. For a Windows checkout,

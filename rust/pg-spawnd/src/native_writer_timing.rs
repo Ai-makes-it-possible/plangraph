@@ -86,11 +86,12 @@ fn execute_one_turn(
     turns.push(json!({"started": chrono::Utc::now().to_rfc3339()}));
     driver.save(record).map_err(|e| (6, e))?;
     let started = super::stage::now();
-    let prompt_with_memory = session
-        .is_none()
-        .then(|| driver.memory_brief())
-        .flatten()
-        .map(|brief| crate::role_header::with_memory(prompt, &brief));
+    let memory = if session.is_none() {
+        driver.memory_brief()
+    } else {
+        driver.memory_reminder()
+    };
+    let prompt_with_memory = memory.map(|brief| crate::role_header::with_memory(prompt, &brief));
     let result = driver.execute(session, prompt_with_memory.as_deref().unwrap_or(prompt));
     if let Err(failure) = &result {
         if failure.starts_with(crate::gitconfig_guard::turn::FAILURE) {

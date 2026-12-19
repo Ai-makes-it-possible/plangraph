@@ -48,6 +48,33 @@ fn physical(path: &Path) -> io::Result<PathBuf> {
 }
 
 impl Host {
+    /// Prepare the review directory under its enclosing run or checkout when applicable.
+    pub(super) fn prepare_reviews_directory(&self) -> Result<(), String> {
+        let run = self.record_path.parent().ok_or("run directory missing")?;
+        let prepare = || -> io::Result<()> {
+            let reviews = std::path::absolute(&self.reviews)?;
+            let cwd = std::path::absolute(&self.cwd)?;
+            let run = std::path::absolute(run)?;
+            let root = [cwd.as_path(), run.as_path()]
+                .into_iter()
+                .filter(|root| reviews.starts_with(root))
+                .min_by_key(|root| root.components().count());
+            let root = match root {
+                Some(root) => root,
+                None => {
+                    // Only the review directory itself is granted in this supervisor-owned parent.
+                    let parent = reviews
+                        .parent()
+                        .ok_or_else(|| io::Error::other("review directory parent missing"))?;
+                    fs::create_dir_all(parent)?;
+                    parent
+                }
+            };
+            crate::native_writer_sandbox::create_directory(root, &reviews)
+        };
+        prepare().map_err(|error| format!("review directory: {error}"))
+    }
+
     /// Refuse output declarations that resolve outside the roots granted to the run.
     pub(super) fn validate_outputs(&self, card: &Value) -> Result<(), String> {
         let run = self.record_path.parent().ok_or("run directory missing")?;

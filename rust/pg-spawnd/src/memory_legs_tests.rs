@@ -131,7 +131,8 @@ fn failed_or_empty_recall_is_a_banner_never_a_silent_success() {
         assert!(!prompt.contains("facts="));
     }
     let fake = Fake::new(Ok((1, "", "Outage\n")));
-    assert!(block("plangraph", &fake).starts_with("OG-MEMORY RECALL UNAVAILABLE (Outage)"));
+    assert!(block("plangraph", Path::new(SUBMIT_FILE), &fake)
+        .starts_with("OG-MEMORY RECALL UNAVAILABLE (Outage)"));
 }
 #[test]
 fn stream_json_carrier_is_rewritten_and_off_leaves_the_prompt_alone() {

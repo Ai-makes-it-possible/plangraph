@@ -288,7 +288,7 @@ impl Host {
         }
         if let Some(other) = &self.merge_other {
             self.prepare_merge_clone(&admission, base, other)?;
-            fs::create_dir_all(&self.reviews).map_err(|error| error.to_string())?;
+            self.prepare_reviews_directory()?;
         } else {
             self.create_checkout_with(&admission, base)?;
         }
@@ -331,7 +331,7 @@ impl Host {
             )
             .map_err(|error| error.to_string())?;
         }
-        fs::create_dir_all(&self.reviews).map_err(|e| e.to_string())?;
+        self.prepare_reviews_directory()?;
         Ok(())
     }
 }

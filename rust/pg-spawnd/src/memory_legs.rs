@@ -170,17 +170,18 @@ fn reason(text: &str) -> String {
 
 /// The text prepended to a run's prompt. A failed recall says so; it never
 /// looks like an empty, successful one.
-pub(crate) fn block(project: &str, runner: &dyn Runner) -> String {
+pub(crate) fn block(project: &str, file: &Path, runner: &dyn Runner) -> String {
     let recall = match runner.run(&["brief", "--project", project, "--max-bytes", MAX_BYTES]) {
         Ok((0, out, _)) if out.starts_with("OG-MEMORY RECALL ") => out,
         Ok((_, _, err)) => banner(&reason(&err)),
         Err(cause) => banner(&cause),
     };
     format!(
-        "{recall}To remember a durable fact for later runs, append one JSON envelope per line to {SUBMIT_FILE} in the working directory: \
+        "{recall}To remember a durable fact for later runs, append one JSON envelope per line to `{}`: \
 {{\"version\":1,\"project\":\"{project}\",\"kind\":\"Decision|Rule|Convention|Preference\",\"slug\":\"lowercase-with-dashes\",\
 \"content\":\"the fact\",\"source\":{{\"type\":\"run\",\"path\":\"file or item\",\"hash\":\"any nonblank id\"}},\"actor\":\"your model\",\"relations\":[]}}. \
-A later envelope with the same slug supersedes the earlier one. Include public facts only. Keep private project names, paths, hostnames and secrets out of the file. The launcher submits it after the run.\n\n"
+A later envelope with the same slug supersedes the earlier one. Include public facts only. Keep private project names, paths, hostnames and secrets out of the file. The launcher submits it after the run.\n\n",
+        file.display()
     )
 }
 fn banner(cause: &str) -> String {
@@ -202,7 +203,7 @@ pub(crate) fn inject(
     if launch.prompt.is_none() {
         return;
     }
-    let text = block(&project, runner);
+    let text = block(&project, Path::new(SUBMIT_FILE), runner);
     if crate::prompt_prefix::prepend(launch, &text).is_err() {
         launch
             .warnings
@@ -230,16 +231,41 @@ pub(crate) fn after_run(record: &mut RunRecord, runner: &dyn Runner) {
     }
 }
 
-/// Submit a completed turn's public envelopes from its worktree.
-pub(crate) fn submission(project: &str, cwd: &Path, runner: &dyn Runner) -> Option<Value> {
-    let project = public_scope(project)?;
+/// Submit the relative envelope file used by ordinary writer launches.
+fn submission(project: &str, cwd: &Path, runner: &dyn Runner) -> Option<Value> {
     let file = cwd.join(SUBMIT_FILE);
-    if !file.is_file() {
-        return None;
+    file.is_file().then_some(())?;
+    submit_file(project, &file, runner)
+}
+
+/// Hand the CLI a bounded snapshot of the native run's retained envelope file.
+pub(crate) fn native_submission(project: &str, file: &Path, runner: &dyn Runner) -> Option<Value> {
+    const MAX_BYTES: u64 = 1024 * 1024;
+    let input = match pg_spawnd::record_file::open_record(file) {
+        Ok(input) => input,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(_) => return Some(json!({"code":null,"reason":"FileUnreadable"})),
+    };
+    let snapshot = || -> std::io::Result<_> {
+        let mut snapshot = tempfile::NamedTempFile::new()?;
+        let copied = std::io::copy(&mut input.take(MAX_BYTES + 1), snapshot.as_file_mut())?;
+        Ok((snapshot, copied))
+    };
+    match snapshot() {
+        Ok((snapshot, copied)) if copied <= MAX_BYTES => {
+            submit_file(project, snapshot.path(), runner)
+        }
+        Ok(_) => Some(json!({"code":null,"reason":"InputTooLarge"})),
+        Err(_) => Some(json!({"code":null,"reason":"FileUnreadable"})),
     }
-    let path = file.to_string_lossy();
+}
+
+/// Submit public envelopes through the one verified memory writer.
+fn submit_file(project: &str, file: &Path, runner: &dyn Runner) -> Option<Value> {
+    let project = public_scope(project)?;
+    let path = file.to_str()?;
     Some(
-        match runner.run(&["submit", "--project", &project, "--file", &path]) {
+        match runner.run(&["submit", "--project", &project, "--file", path]) {
             Ok((code, out, err)) => json!({"code":code,
             "report":serde_json::from_str::<Value>(out.trim()).unwrap_or(Value::Null),
             "reason":if code == 0 { Value::Null } else { json!(reason(&err)) }}),

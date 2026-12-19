@@ -56,7 +56,7 @@ pub fn project_environment(cwd: &Path, home: &Path) -> Result<Option<PathBuf>, &
     }
     let identity = Sha256::digest(checkout(&cwd).as_os_str().as_encoded_bytes());
     let env = home.join(".cache/uv-envs").join(format!("{identity:x}"));
-    let env = resolved(&env)
+    resolved(&env)
         .filter(|path| !windows_mount(path))
         .ok_or(ENV_REFUSAL)?;
     Ok(Some(env))

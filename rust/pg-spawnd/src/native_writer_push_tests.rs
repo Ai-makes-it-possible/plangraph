@@ -110,6 +110,23 @@ fn deferred_green_head_cannot_publish() {
     assert_eq!(writer.pushed, ["final-head"]);
 }
 
+/// Rechecking an accepted head replaces the queued authority for that head.
+#[test]
+fn review_fix_recheck_discards_same_head_publication_intent() {
+    let mut writer = fake();
+    let mut saved = run(&mut writer, json!({}), "brief");
+    saved["push_pending"] = json!("final-head");
+    saved["push_publication_request"] = json!({"head":"final-head", "retry":true});
+    saved["push_publication"] = json!({
+        "authority":{"head":"final-head","target":"refs/heads/lane/fixture","session":"same-session"},
+        "pending":{"entered_git":true},
+    });
+    let reviewed = run_recheck(&mut writer, saved);
+    assert_eq!(reviewed["exit_code"], 0, "{reviewed}");
+    assert!(reviewed["push_publication"].is_null(), "{reviewed}");
+    assert_eq!(reviewed["admitted_push_ref"], "refs/heads/lane/fixture");
+}
+
 /// Acceptance releases the writer slot and keeps the exact session and checkout for a fix.
 #[test]
 fn accepted_batch_releases_capacity_and_preserves_its_resume_identity() {

@@ -7,7 +7,6 @@ use pg_worker_core::{
 };
 use serde_json::Value;
 use std::{
-    fs,
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
@@ -60,8 +59,10 @@ impl Host {
     ) -> Result<Command, String> {
         let jail = self.lab.jail()?;
         let home = directory.join("lab-home");
-        fs::create_dir_all(tmp).map_err(|e| e.to_string())?;
-        fs::create_dir_all(&home).map_err(|e| e.to_string())?;
+        crate::native_writer_sandbox::create_directory(directory, tmp)
+            .map_err(|error| format!("writer temp directory: {error}"))?;
+        crate::native_writer_sandbox::create_directory(directory, &home)
+            .map_err(|error| format!("lab writer home: {error}"))?;
         let codex_home = self
             .lab
             .writer_home

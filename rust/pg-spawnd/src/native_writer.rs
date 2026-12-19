@@ -73,6 +73,10 @@ pub(crate) trait Driver {
     fn memory_brief(&self) -> Option<String> {
         None
     }
+    /// Repeat the current handoff path when a writer resumes an existing session.
+    fn memory_reminder(&self) -> Option<String> {
+        None
+    }
     /// Submit public envelopes after a completed writer turn and return its receipt report.
     fn submit_memory(&self) -> Option<Value> {
         None
@@ -345,6 +349,7 @@ pub(crate) fn run_recheck(driver: &mut impl Driver, mut record: Value) -> Value 
         );
     }
     review_record::clear_deferred_route(&mut record);
+    push::retire_intent(&mut record);
     let fields = record.as_object_mut().unwrap();
     for name in [
         "review",
@@ -352,7 +357,6 @@ pub(crate) fn run_recheck(driver: &mut impl Driver, mut record: Value) -> Value 
         "review_ready",
         "check_fix_from",
         "accepted_check_fix",
-        "push_pending",
         "review_status",
         "review_causes",
         "review_deferred_reason",

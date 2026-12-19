@@ -8,7 +8,8 @@ pub(crate) use pg_worker_core::host_readiness::{
 };
 use std::{
     ffi::{OsStr, OsString},
-    path::{Path, PathBuf},
+    fs, io,
+    path::{Component, Path, PathBuf},
     process::Command,
 };
 
@@ -112,6 +113,70 @@ fn allowed(name: &OsStr) -> bool {
     })
 }
 
+/// Create a directory beneath an admitted root, opening each component without following links.
+pub(super) fn create_directory(root: &Path, path: &Path) -> io::Result<()> {
+    let relative = path.strip_prefix(root).map_err(io::Error::other)?;
+    let parts = relative.components();
+    if !parts
+        .clone()
+        .all(|part| matches!(part, Component::Normal(_)))
+    {
+        return Err(io::Error::other(
+            "expected a path beneath the writer directory",
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut parent = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(root)?;
+        for part in parts {
+            parent = pg_worker_core::disk_runtime::create_dir_at(&parent, part.as_os_str())?;
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+            FILE_SHARE_READ, FILE_SHARE_WRITE,
+        };
+
+        // Hold the traversed directories without delete sharing until the leaf is open.
+        let open = |directory: &Path| {
+            let file = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(directory)?;
+            let meta = file.metadata()?;
+            if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err(io::Error::other("expected a real writer directory"));
+            }
+            Ok::<_, io::Error>(file)
+        };
+        let mut current = root.to_owned();
+        let mut handles = vec![open(&current)?];
+        for part in parts {
+            current.push(part);
+            match fs::create_dir(&current) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+            handles.push(open(&current)?);
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    return Err(io::Error::other(
+        "writer directory admission requires Unix or Windows",
+    ));
+    #[cfg(any(unix, windows))]
+    Ok(())
+}
+
 /// Keep Windows uv cache and managed interpreter writes under the admitted run directory.
 pub(super) fn windows_uv(command: &mut Command, run: &Path, tmp: &Path) -> Result<(), String> {
     for (variables, directory) in [
@@ -120,10 +185,7 @@ pub(super) fn windows_uv(command: &mut Command, run: &Path, tmp: &Path) -> Resul
         (&["TEMP", "TMP"][..], tmp.to_owned()),
     ] {
         let prepare = || -> std::io::Result<()> {
-            std::fs::create_dir_all(&directory)?;
-            if !std::fs::symlink_metadata(&directory)?.is_dir() {
-                return Err(std::io::Error::other("expected a directory"));
-            }
+            create_directory(run, &directory)?;
             tempfile::NamedTempFile::new_in(&directory)?.close()
         };
         prepare().map_err(|error| format!("preflight_uv: {}: {error}", variables[0]))?;

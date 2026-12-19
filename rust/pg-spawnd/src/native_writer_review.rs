@@ -531,7 +531,7 @@ impl Host {
         }
         self.reviews_started += 1;
         let tag = format!("{}-{}", &head[..8.min(head.len())], self.reviews_started);
-        fs::create_dir_all(&self.reviews).map_err(|e| e.to_string())?;
+        self.prepare_reviews_directory()?;
         let skill = self.skill("review").unwrap_or_default();
         let trusted_python = || self.helper_python(python.as_ref());
         // Every writer family of base..head (trailers, plus the served writer model) is excluded.

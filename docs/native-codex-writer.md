@@ -58,6 +58,9 @@ linked-worktree metadata, Cargo target and managed uv paths under the same
 workspace-write roots as the resumed turn. If a write fails, the host reports
 the affected scope as `preflight_write` before starting the turn.
 
+The supervisor revalidates declared outputs at each turn. Directory creation
+checks each component below the writable root, including between resumes.
+
 When one-minute load exceeds the CPU count, each reservation adds 45 seconds
 up to a 90-second delay. The next launch discards an invalid or out-of-range
 reservation. Stale base refusals show the refresh command
@@ -747,6 +750,10 @@ prevent a resume. Before starting the next turn, the worker saves the run as
 For a review-driven fix, the worker groups findings by the file cited in the
 review and includes the original review for context.
 
+Rechecking a head retires the prior review's publication intent and preserves
+its admitted lane. Fresh acceptance and a green stamp can bind a new intent
+for the same head.
+
 Terminal writer runs hand committed work from completed review fix turns and
 other turns to alpha. The default base is the fetched `origin/alpha` tip. A card that
 pins outside the alpha line supplies `base_reason`.
@@ -770,10 +777,12 @@ holds the connection settings and credentials outside the writer's environment.
 The brief checks Omnigraph health. An explicit contract mismatch queues an alert for routing
 and gives the writer a recall-unavailable banner.
 
-After each successful turn, the host submits public envelopes from
-`.og-memory/remember.jsonl` and stores the submission report in the run
-record. A resume keeps the session's original brief. Graph access and
-promotion use the [memory contract](og-memory-contract.md).
+The prompt supplies the absolute path to `native-memory.jsonl` under the run
+directory, or its `lab-tmp` scratch directory for lab runs. The file stays
+outside the checkout so it never affects Git cleanliness. A resume repeats
+the handoff path. After a successful turn the host submits a bounded snapshot
+and stores the report in the run record. Graph access and promotion use the
+[memory contract](og-memory-contract.md).
 
 ### Review admission deadline
 

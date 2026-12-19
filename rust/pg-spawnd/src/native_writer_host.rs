@@ -158,6 +158,18 @@ impl Host {
         crate::memory_legs::public_scope(&crate::memory_legs::card_project(&card))
     }
 
+    /// Name the run-local envelope file outside the writer's Git checkout.
+    fn memory_handoff(&self) -> Option<PathBuf> {
+        let run = self.record_path.parent()?.canonicalize().ok()?;
+        let cwd = self.cwd.canonicalize().ok()?;
+        let directory = if self.lab.enabled {
+            run.join("lab-tmp")
+        } else {
+            run
+        };
+        (!directory.starts_with(cwd)).then(|| directory.join("native-memory.jsonl"))
+    }
+
     /// Read the private interpreter binding from the writer's saved admission.
     fn review_python(
         &self,
@@ -329,6 +341,12 @@ impl Host {
         windows: bool,
         invocation: WriterInvocation<'_>,
     ) -> Result<Command, String> {
+        use crate::native_writer_sandbox::create_directory;
+        self.validate_outputs(&json!({}))?;
+        let run_root = directory.parent().ok_or("run directory parent missing")?;
+        create_directory(run_root, directory)
+            .map_err(|error| format!("writer temp directory: {error}"))?;
+        self.prepare_reviews_directory()?;
         let pin = self.cargo_build()?;
         let cargo_target = self.prepare_turn_target(&pin)?;
         let git_dirs = crate::native_writer_sandbox::git_dirs(&self.cwd, Some(&self.tool_path))
@@ -356,7 +374,12 @@ impl Host {
             crate::native_writer_sandbox::windows_uv(&mut command, directory, &temporary)?;
         }
         let output_directory = self.output_directory();
-        fs::create_dir_all(&output_directory)
+        let output_root = [self.cwd.as_path(), directory, self.reviews.as_path()]
+            .into_iter()
+            .filter(|root| output_directory.starts_with(root))
+            .min_by_key(|root| root.components().count())
+            .ok_or("output_outside_run: OUTPUT_DIR")?;
+        create_directory(output_root, &output_directory)
             .map_err(|error| format!("output_directory: {error}"))?;
         command.env("PLANGRAPH_OUTPUT_DIR", output_directory);
         command.env(
@@ -364,12 +387,12 @@ impl Host {
             serde_json::to_string(&context::item_keys(&self.brief)).map_err(|e| e.to_string())?,
         );
         if !self.lab.enabled {
-            fs::create_dir_all(&temporary)
+            create_directory(directory, &temporary)
                 .map_err(|error| format!("writer temp directory: {error}"))?;
             command.env("TMPDIR", &temporary);
             let home = std::env::home_dir().unwrap_or_default();
             if let Some(path) = pg_spawnd::uv_guard::project_environment(&self.cwd, &home)? {
-                fs::create_dir_all(&path)
+                create_directory(&home, &path)
                     .map_err(|error| format!("uv project environment: {error}"))?;
                 command.env(pg_spawnd::uv_guard::PROJECT_ENV, &path);
                 roots.push(path);
@@ -655,6 +678,7 @@ impl Host {
             }
             let publication = &saved["push_publication"];
             if publication.is_object()
+                && saved["push_publication_generation"] == record["push_publication_generation"]
                 && publication["authority"]["session"] == record["session_id"]
                 && (publication["authority"]["head"] == record["final_head"]
                     || publication["authority"]["head"] == record["push_pending"])

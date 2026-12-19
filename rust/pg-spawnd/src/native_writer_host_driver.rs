@@ -147,14 +147,31 @@ impl Driver for Host {
         if !crate::memory_legs::configured() {
             return None;
         }
-        self.memory_scope()
-            .map(|project| crate::memory_legs::block(&project, &crate::memory_legs::Cli))
+        Some(crate::memory_legs::block(
+            &self.memory_scope()?,
+            &self.memory_handoff()?,
+            &crate::memory_legs::Cli,
+        ))
+    }
+    fn memory_reminder(&self) -> Option<String> {
+        if !crate::memory_legs::configured() {
+            return None;
+        }
+        self.memory_scope()?;
+        Some(format!(
+            "Append public memory envelopes for this run only to `{}`.\n\n",
+            self.memory_handoff()?.display()
+        ))
     }
     fn submit_memory(&self) -> Option<Value> {
         if !crate::memory_legs::configured() {
             return None;
         }
-        crate::memory_legs::submission(&self.memory_scope()?, &self.cwd, &crate::memory_legs::Cli)
+        crate::memory_legs::native_submission(
+            &self.memory_scope()?,
+            &self.memory_handoff()?,
+            &crate::memory_legs::Cli,
+        )
     }
     fn language_refusal(&self) -> Result<Option<String>, String> {
         session::language_refusal(self)

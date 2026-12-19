@@ -1,5 +1,43 @@
 use super::*;
 
+/// Saving a rechecked run replaces the old intent and preserves the newly bound one.
+#[test]
+fn review_fix_host_preserves_only_current_publication_generation() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = local_base_fixture(directory.path());
+    host.run_id = "run-localbase".into();
+    host.record_path = directory.path().join("runs/run-localbase/record.json");
+    fs::create_dir_all(host.record_path.parent().unwrap()).unwrap();
+    let head = host.prepare().unwrap();
+    let target = "refs/heads/topic/rechecked";
+    host.push_ref = Some(target.to_owned());
+    host.fast_checks(&head).unwrap();
+    let mut fresh = json!({
+        "run_id":host.run_id, "status":"running", "final_head":head, "session_id":"fixture-session",
+        "review":{"head":head, "verdict":"ACCEPT", "run_id":"run-new-review"},
+        "push_publication_request":{"head":head, "may_bind":true, "retry":false},
+    });
+    let mut old = fresh.clone();
+    old["push_publication"] = json!({
+        "authority":{"head":head, "target":target, "session":"fixture-session", "review":"old"},
+        "pending":{"entered_git":true},
+    });
+    host.save(&old).unwrap();
+    fresh["push_publication_generation"] = json!(1);
+    host.save(&fresh).unwrap();
+    let saved = commands::read_record(&host.record_path).unwrap();
+    assert!(saved["push_publication"].is_null(), "{saved}");
+    assert_eq!(saved["admitted_push_ref"], target);
+    assert_eq!(host.push(&head).unwrap().as_deref(), Some(target));
+    host.save(&fresh).unwrap();
+    let saved = commands::read_record(&host.record_path).unwrap();
+    assert_eq!(
+        saved["push_publication"]["authority"]["head"], head,
+        "{saved}"
+    );
+    assert_ne!(saved["push_publication"]["authority"]["review"], "old");
+}
+
 /// The owning host reclaims its admitted cache before pushing the recorded head.
 #[cfg(target_os = "linux")]
 #[test]

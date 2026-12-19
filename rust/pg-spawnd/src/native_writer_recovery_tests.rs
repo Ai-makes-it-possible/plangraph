@@ -1,5 +1,101 @@
 use super::*;
 
+/// Resumed turns refuse linked directories for output and scratch paths.
+#[cfg(unix)]
+#[test]
+fn review_fix_turn_directories_require_real_directories() {
+    use std::os::unix::fs::symlink;
+
+    let directory = tempfile::tempdir().unwrap();
+    let (mut host, _, _) = super::sandbox_tests::fixture_host(&directory);
+    let run = host.record_path.parent().unwrap().to_path_buf();
+    fs::create_dir(&run).unwrap();
+    let real = run.join("real-directory");
+    fs::create_dir(&real).unwrap();
+    fs::create_dir(real.join("reports")).unwrap();
+
+    for (field, path) in [
+        ("output_directory", run.join("output")),
+        ("output_directory", host.cwd.join("reports-alias")),
+        ("writer temp directory", run.join("tmp")),
+    ] {
+        host.brief = if path.starts_with(&host.cwd) {
+            "OUTPUT_DIR: reports-alias/reports".into()
+        } else {
+            "brief".into()
+        };
+        symlink(&real, &path).unwrap();
+        let result = host.writer_command("codex", Some("fixture-session"), &run);
+        assert!(
+            matches!(result, Err(ref error) if error.contains(field)),
+            "{result:?}"
+        );
+        fs::remove_file(path).unwrap();
+    }
+}
+
+/// The memory path named in the first turn can be submitted from a clean checkout.
+#[cfg(unix)]
+#[test]
+fn review_fix_native_memory_handoff_preserves_clean_head() {
+    const CHILD: &str = "PG_TEST_NATIVE_MEMORY_HANDOFF";
+    if std::env::var_os(CHILD).is_none() {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("plangraph");
+        fs::create_dir(&config).unwrap();
+        fs::write(
+            config.join("hosts.json"),
+            r#"{"public_repos":["plangraph"]}"#,
+        )
+        .unwrap();
+        let cli = root.path().join("og-memory");
+        pg_worker_core::executable_test_support::write_private_executable(
+            &cli,
+            "#!/bin/sh\ncase \"$1\" in\n brief) printf 'OG-MEMORY RECALL fixture\\n';;\n submit) test -s \"$5\" && printf '{\"verified\":1}\\n';;\n *) exit 1;;\nesac\n",
+        );
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        pg_worker_core::git_test_support::configure(&mut child, root.path());
+        let output = child
+            .args([
+                "--exact",
+                std::thread::current().name().unwrap(),
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("XDG_CONFIG_HOME", root.path())
+            .env(crate::memory_legs::ENV, "on")
+            .env("PLANGRAPH_OG_MEMORY_BIN", cli)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let (mut host, _, cwd) = super::sandbox_tests::fixture_host(&directory);
+    host.repo = directory.path().join("plangraph");
+    let run = host.record_path.parent().unwrap();
+    fs::create_dir(run).unwrap();
+    let file = run.canonicalize().unwrap().join("native-memory.jsonl");
+    let brief = host.memory_brief().unwrap();
+    assert!(brief.contains(file.to_str().unwrap()), "{brief}");
+    assert!(host
+        .memory_reminder()
+        .unwrap()
+        .contains(file.to_str().unwrap()));
+    fs::write(&file, "{}\n").unwrap();
+    let receipt = host.submit_memory().unwrap();
+    assert_eq!(receipt["report"]["verified"], 1, "{receipt}");
+    assert!(file.is_file());
+    let status = pg_worker_core::git_test_support::command(&cwd)
+        .args(["status", "--porcelain", "--untracked-files=all"])
+        .output()
+        .unwrap();
+    assert!(
+        status.status.success() && status.stdout.is_empty(),
+        "{status:?}"
+    );
+}
+
 #[test]
 fn native_brief_refuses_an_output_declaration_outside_the_run() {
     let directory = tempfile::tempdir().unwrap();

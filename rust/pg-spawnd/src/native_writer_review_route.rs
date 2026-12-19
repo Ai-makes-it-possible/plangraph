@@ -56,7 +56,7 @@ pub(super) fn alpha_command(host: &Host, head: &str) -> Result<Command, String> 
 pub(super) fn detach_alpha(host: &Host, head: &str) -> Result<Value, String> {
     use std::{fs, process::Stdio};
     let mut command = alpha_command(host, head)?;
-    fs::create_dir_all(&host.reviews).map_err(|error| error.to_string())?;
+    host.prepare_reviews_directory()?;
     let path = host.reviews.join(format!("alpha-{head}.log"));
     pg_worker_core::run::record_io::atomic_write_private(&path, b"")
         .map_err(|error| error.to_string())?;

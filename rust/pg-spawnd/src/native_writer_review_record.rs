@@ -157,13 +157,12 @@ pub(crate) fn record_deferral(record: &mut Value, head: &str, cause: &ReviewRout
     record["review_deferred_base"] = record["review_base"].clone();
     record["review_cause"] = json!(cause);
     record["status_line"] = json!("DEFERRED");
+    super::push::retire_intent(record);
     let remove_review = record["review"]["head"] == head || record["review"]["verdict"] == "ACCEPT";
     let fields = record.as_object_mut().expect("native writer record");
     for field in [
         "check_fix_from",
         "accepted_check_fix",
-        "push_pending",
-        "push_publication_request",
         "review_deferred_reason",
         "review_deferred",
         "writer_checks_only",

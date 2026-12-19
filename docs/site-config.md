@@ -188,3 +188,5 @@ the commit hook, and `PG_WRITER_LANGUAGE_REFUSAL`, the path to
 `lab-tmp/language-refusal.json` under the run directory. The file lives in the
 jail's writable scratch directory so the hook can report a Python freeze
 refusal to the supervisor.
+The supervisor requires real directories when preparing lab scratch and home
+paths for each turn.
