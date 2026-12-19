@@ -156,6 +156,14 @@ An unreadable or malformed local record stops cleanup.
 Per-run Cargo targets inside a pool participate in the existing idle sweep.
 A live run, a lease, readable process references or a young target keeps the
 target. The pool's warm slots keep their existing capacity policy.
+Run-end removal of private writer, review and disposable fast-check targets
+checks process references while the target lease excludes a competing build.
+If the inventory shows an open file, a working directory or a Cargo reservation
+in the target, the target stays for the next idle sweep. Recognized legacy
+`fc-*` targets under the Plangraph cache are eligible after 24 hours idle even
+when the disk is above its cleanup floor. Linux preflight and post-run trim
+check references to the admitted shared target, so a build using a different
+target can continue during reclamation.
 
 ### Project protection and removal journal
 

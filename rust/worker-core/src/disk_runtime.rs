@@ -294,13 +294,18 @@ fn reclaim_admitted_target(
     let _mount = crate::cargo_cache::BuildMount::open(pin)?;
     #[cfg(not(target_os = "linux"))]
     pin.revalidate()?;
-    post_run_cargo_using(
-        checkout,
-        &pin.primary,
-        cap,
-        require_cargo_output,
-        process_references,
-    )
+    post_run_cargo_using(checkout, &pin.primary, cap, require_cargo_output, |scope| {
+        #[cfg(target_os = "linux")]
+        {
+            Ok(!crate::cargo_pool_trim::target_has_no_references(scope))
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            process_references().map(|(paths, building)| {
+                building || paths.iter().any(|path| path.starts_with(scope))
+            })
+        }
+    })
 }
 
 /// Bring the admitted target below the push cap in the host namespace before invoking Git.
@@ -339,12 +344,13 @@ fn pre_push_cargo_with_cap(
     )))
 }
 
+/// Run the shared target cap pass with the caller's scoped busy check.
 fn post_run_cargo_using(
     checkout: &Path,
     target: &Path,
     cap: u64,
     require_cargo_output: bool,
-    processes: impl FnMut() -> io::Result<(Vec<std::path::PathBuf>, bool)>,
+    busy: impl FnMut(&Path) -> io::Result<bool>,
 ) -> io::Result<Report> {
     if crate::cleanup_policy::Policy::load()?.protects_repo(checkout)? {
         let mut report = Report::default();
@@ -367,7 +373,7 @@ fn post_run_cargo_using(
         false,
         true,
         &mut report,
-        processes,
+        busy,
     )?;
     Ok(report)
 }
@@ -387,6 +393,7 @@ pub fn shared_cache_capped(
     )
 }
 #[allow(clippy::too_many_arguments)]
+/// Keep the legacy caller's host-wide build flag when it supplies only cwd evidence.
 fn shared_cache_using(
     path: &Path,
     guards: &Guards,
@@ -395,7 +402,7 @@ fn shared_cache_using(
     pressure: bool,
     apply: bool,
     report: &mut Report,
-    process_reader: impl FnMut() -> io::Result<(Vec<std::path::PathBuf>, bool)>,
+    mut process_reader: impl FnMut() -> io::Result<(Vec<std::path::PathBuf>, bool)>,
 ) -> io::Result<()> {
     shared_cache_levels(
         path,
@@ -406,7 +413,10 @@ fn shared_cache_using(
         pressure,
         apply,
         report,
-        process_reader,
+        |scope| {
+            let (paths, building) = process_reader()?;
+            Ok(building || paths.iter().any(|path| path.starts_with(scope)))
+        },
     )
 }
 
@@ -421,7 +431,7 @@ fn shared_cache_levels(
     pressure: bool,
     apply: bool,
     report: &mut Report,
-    mut process_reader: impl FnMut() -> io::Result<(Vec<std::path::PathBuf>, bool)>,
+    mut busy: impl FnMut(&Path) -> io::Result<bool>,
 ) -> io::Result<()> {
     if building {
         return Ok(());
@@ -470,8 +480,7 @@ fn shared_cache_levels(
         ));
         return Ok(());
     }
-    let (cwds, building) = process_reader()?;
-    if building || cwds.iter().any(|p| p.starts_with(&canonical)) {
+    if busy(&canonical)? {
         report.skipped.push(format!(
             "{}: active build or process reference",
             canonical.display()
@@ -511,8 +520,7 @@ fn shared_cache_levels(
         {
             continue;
         }
-        let (cwds, building) = process_reader()?;
-        if building || cwds.iter().any(|p| p.starts_with(&canonical)) {
+        if busy(&canonical)? {
             return Ok(());
         }
         if let Some(credit) = remove_cache_entry(&canonical, &candidate, size, apply, report) {
@@ -534,8 +542,7 @@ fn shared_cache_levels(
             if guards.protects(&profile) || (!apply && report.projected.covers(&profile)) {
                 continue;
             }
-            let (cwds, building) = process_reader()?;
-            if building || cwds.iter().any(|p| p.starts_with(&canonical)) {
+            if busy(&canonical)? {
                 return Ok(());
             }
             if let Some(credit) = remove_cache_entry(&canonical, &profile, size, apply, report) {

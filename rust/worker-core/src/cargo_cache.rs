@@ -304,8 +304,6 @@ pub fn reclaim_finished_review_target_for(
     repo: Option<&Path>,
     state: Option<&Path>,
 ) -> io::Result<bool> {
-    use std::os::unix::fs::MetadataExt;
-
     match target.canonicalize() {
         Ok(path) if path == target && path != boundary && path.starts_with(boundary) => (),
         Ok(_) => return Ok(false),
@@ -320,12 +318,7 @@ pub fn reclaim_finished_review_target_for(
         target,
         true,
         (repo, state, "finished-review-cargo-target"),
-        |path| {
-            path.symlink_metadata().is_ok_and(|current| {
-                current.is_dir()
-                    && (current.dev(), current.ino()) == (original.dev(), original.ino())
-            })
-        },
+        |path| crate::cargo_pool_trim::original_target_is_idle(path, original),
     )
 }
 

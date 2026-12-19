@@ -184,6 +184,36 @@ fn two_runs_get_two_targets_and_a_resume_reuses_its_own() {
     assert!(!path.exists());
 }
 
+/// The terminal run's lease cannot prove that an independent reader has closed its files.
+#[cfg(target_os = "linux")]
+#[test]
+fn terminal_run_keeps_its_target_while_a_file_is_open() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let primary = tmp.path().join("target");
+    let state = tmp.path().join("state");
+    let reclaim = |lease| {
+        pg_worker_core::cargo_run_target::reclaim_run_target_for(lease, None, Some(&state)).unwrap()
+    };
+    let lease = acquire_run_target(&primary, "run-reader", 0).unwrap();
+    let target = lease.path.clone();
+    assert_eq!(
+        fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    fs::create_dir(target.join("debug")).unwrap();
+    fs::write(target.join("debug/.cargo-lock"), []).unwrap();
+    let open = fs::File::create(target.join("build-output")).unwrap();
+    assert!(!reclaim(lease));
+    assert!(target.is_dir());
+    drop(open);
+    let lease = acquire_run_target(&primary, "run-reader", 0).unwrap();
+    assert!(reclaim(lease));
+    assert!(!target.exists());
+}
+
 #[test]
 fn sweep_reclaims_abandoned_seed_copies_and_keeps_the_held_one() {
     let temp = tempfile::tempdir().unwrap();
@@ -191,6 +221,8 @@ fn sweep_reclaims_abandoned_seed_copies_and_keeps_the_held_one() {
     let pool = cargo_pool::pool_root(&primary).unwrap();
     let abandoned = pool.join(".seed-123.tmp");
     let busy = pool.join(".seed-fixture.tmp");
+    pg_worker_core::run::record_io::ensure_private_dir(&abandoned).unwrap();
+    pg_worker_core::run::record_io::ensure_private_dir(&busy).unwrap();
     warm(&abandoned);
     warm(&busy);
     let active = try_exclusive_lease(&busy).unwrap().unwrap();
@@ -374,10 +406,13 @@ fn dead_target_cleanup_journals_actual_removal() {
         let mut report = Report::default();
         sweep_at_for_tests(&primary, Some(&state), apply, now, &mut report).unwrap();
         assert_eq!(target.exists(), !apply);
-        assert!(report
-            .actions
-            .iter()
-            .any(|line| line.contains(target.to_str().unwrap())));
+        assert!(
+            report
+                .actions
+                .iter()
+                .any(|line| line.contains(target.to_str().unwrap())),
+            "{report:?}"
+        );
         assert_eq!(log.exists(), apply);
     }
     let lines = fs::read_to_string(log).unwrap();
