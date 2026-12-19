@@ -131,7 +131,9 @@ fn active_card_is_reused_and_closed_parent_is_reported() {
     assert!(deliver(&mut keeper, &mut task).unwrap());
     assert!(keeper.creates.is_empty());
     keeper.items.clear();
-    keeper.items.insert(PARENT.into(), json!({"state":"done"}));
+    keeper
+        .items
+        .insert(PARENT.into(), json!({"state":"done","kind":"goal"}));
     assert!(deliver(&mut keeper, &mut task)
         .unwrap_err()
         .contains("must be active"));
