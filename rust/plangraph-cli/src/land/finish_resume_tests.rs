@@ -5,6 +5,76 @@ const BRANCH: &str = "land/d7171-go-1347";
 const KEY_A: &str = "plangraph:CI-WAIT-RETURNS-WHEN-CI-ENDS";
 const KEY_B: &str = "plangraph:B";
 
+/// Configure finish for the fixture PR and its two repositories.
+pub(super) fn args(fx: &Fixture, apply: bool) -> Finish {
+    Finish {
+        pr: 1347,
+        previous_main: PREVIOUS.into(),
+        repo: fx.train.clone(),
+        data_repo: fx.data.clone(),
+        deploys: vec![row::deploy_ref("host=build-1,unit=plangraph-keeper.service").unwrap()],
+        note: Some("rollout done, schema 29".into()),
+        by: "written by plangraph land-train finish".into(),
+        project: None,
+        keeper_router: vec!["keeper-router".into()],
+        keeper_l1: vec!["keeper-l1".into()],
+        data_workflow: "router-tests.yml".into(),
+        data_deadline: Duration::from_secs(60),
+        apply,
+    }
+}
+
+/// A merged PR needs positive ancestry evidence before any settlement takes place.
+#[test]
+fn finish_refuses_merge_outside_main_before_settlement() {
+    let fx = fixture();
+    let mut host = Fake::new();
+    for status in ["behind", "diverged", ""] {
+        host.merge_status = status;
+        let error = finish(&args(&fx, true), &mut host).unwrap_err();
+        assert!(error.contains("merge not verified on main"), "{error}");
+        for effect in ["go-row", "POST", "PUT", "evidence", "merge-close"] {
+            assert!(!host.called(&[effect]), "{effect}");
+        }
+    }
+    host.merge_status = "identical";
+    assert!(finish(&args(&fx, false), &mut host).is_ok());
+    host.merge_status = "ahead";
+    assert!(finish(&args(&fx, false), &mut host).is_ok());
+}
+
+/// Data-main and pending data rows are both bound to the merge recorded in the GO cell.
+#[test]
+fn finish_refuses_a_saved_row_for_a_different_merge() {
+    let fx = fixture();
+    let mut first = Fake::new();
+    first.data_checks = Outcome::Red {
+        detail: "red".into(),
+    };
+    assert!(finish(&args(&fx, true), &mut first).is_err());
+    sh_git(&fx.data, &["fetch", "-q", "origin"]);
+    sh_git(
+        &fx.data,
+        &["checkout", "-qb", BRANCH, &format!("origin/{BRANCH}")],
+    );
+    let path = fx.data.join(row::DECISIONS_LOG);
+    let log = fs::read_to_string(&path).unwrap();
+    fs::write(&path, log.replace(MERGE, PREVIOUS)).unwrap();
+    sh_git(&fx.data, &["commit", "-qam", "change saved merge"]);
+    sh_git(&fx.data, &["push", "-q", "origin", BRANCH]);
+    for published in [false, true] {
+        if published {
+            sh_git(&fx.data, &["push", "-q", "origin", "HEAD:main"]);
+        }
+        let mut host = Fake::new();
+        let error = finish(&args(&fx, true), &mut host).unwrap_err();
+        assert!(error.contains("saved GO row merge mismatch"), "{error}");
+        for effect in ["go-row", "POST", "PUT", "evidence", "merge-close"] {
+            assert!(!host.called(&[effect]), "{effect}");
+        }
+    }
+}
+
 /// A project-wide close waits until each train key has its deploy receipt.
 #[test]
 fn review_followup_failed_deploy_evidence_stops_merge_close() {

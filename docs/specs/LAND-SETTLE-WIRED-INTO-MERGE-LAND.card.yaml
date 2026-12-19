@@ -2,17 +2,21 @@
   "project": "plangraph",
   "cards": {
     "LAND-SETTLE-WIRED-INTO-MERGE-LAND": {
-      "outcome": "Resume exact merged-train settlement through the Rust journal and derive Keeper acknowledgment from checked results.",
+      "outcome": "Finish merge-queue pull requests through native GO and Keeper closure bound to the exact merge.",
       "read_set": [
-        "tools/merge_batch_land.py",
-        "tools/merge_batch_build.py",
-        "tools/merge_batch_plan.py",
-        "src/plangraph/keeper/store_merge_locks.py",
         "rust/plangraph-cli/src/land/cli.rs",
-        "rust/plangraph-cli/src/land/finish.rs",
-        "rust/plangraph-cli/tests/landing_settlement.rs"
+        "rust/plangraph-cli/src/land/finish_close.rs",
+        "skills/attended-implementer/references/landing.md"
       ],
-      "write_set": [],
+      "write_set": [
+        "rust/plangraph-cli/src/land/finish.rs",
+        "rust/plangraph-cli/src/land/finish_flow_tests.rs",
+        "rust/plangraph-cli/src/land/finish_resume_tests.rs",
+        "rust/plangraph-cli/src/land/finish_resume.rs",
+        "capabilities.toml",
+        "docs/landing-train.md",
+        "changelog.d/LAND-SETTLE-WIRED-INTO-MERGE-LAND.md"
+      ],
       "exports": [],
       "forbid_paths": [],
       "heldout_check": null,
@@ -21,7 +25,8 @@
         "public-contract",
         "live-step"
       ],
-      "estimate_tokens": 12000
+      "estimate_tokens": 12000,
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib land::finish::flow_tests"
     }
   }
 }

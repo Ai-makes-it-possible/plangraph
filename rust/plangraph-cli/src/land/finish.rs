@@ -1,8 +1,8 @@
 //! `plangraph land-train finish`: close a landed train in one step.
 //!
-//! From the merged train PR it reads the head, the merge commit and the green tests run of the head,
-//! and the `GO-KEYS` from the train commits (the keeper's own `train_trailer_keys`, excluding the
-//! previous main). It writes the GO row (decisions log and changelog line of the router data
+//! It verifies the PR's merge is on main and reads the head's green tests run and `GO-KEYS`
+//! (the keeper's own `train_trailer_keys`, excluding previous main). It writes the GO row
+//! (decisions log and changelog line of the router data
 //! repository, next free `D-<n>`), checks the cell with the keeper's `go-row check`, opens the data
 //! PR from a temporary worktree, waits for its checks and merges it, then writes one deploy
 //! evidence row per `--deploy` and runs the project's automatic merge-close pass.
@@ -154,6 +154,7 @@ struct Landed {
     migration: Option<u32>,
 }
 
+/// Verify the forge's landed merge before reading evidence for the PR head.
 fn read_landed(f: &Finish, host: &mut dyn Host) -> Result<Landed, String> {
     let slug = slug_of(host, &f.repo)?;
     let data_slug = slug_of(host, &f.data_repo)?;
@@ -181,6 +182,20 @@ fn read_landed(f: &Finish, host: &mut dyn Host) -> Result<Landed, String> {
     ) else {
         return Err(format!("PR #{pr}: gh shows no head or merge commit"));
     };
+    if !super::chain::full_sha(head) || !super::chain::full_sha(merge) {
+        return Err(format!(
+            "PR #{pr}: gh shows an invalid head or merge commit"
+        ));
+    }
+    let compare = format!("repos/{slug}/compare/{merge}...{BASE}");
+    let status = host.run(gh(&["api", &compare, "--jq", ".status"]));
+    if !matches!(status.as_deref().map(str::trim), Ok("ahead" | "identical")) {
+        let detail = status.unwrap_or_else(|error| error);
+        return Err(format!(
+            "PR #{pr}: merge not verified on {BASE}: {merge} (compare: {})",
+            detail.trim()
+        ));
+    }
     let run = match host.tests_run(&slug, branch, head)? {
         Some(run) if run.status == "completed" && run.conclusion == "success" => run.id,
         Some(run) => {
@@ -241,9 +256,9 @@ pub fn finish(f: &Finish, host: &mut dyn Host) -> Result<Vec<String>, String> {
     // A rerun continues where an earlier run stopped: never a second row for the same train. A
     // pushed row whose D-id another row took on main meanwhile is written again with a fresh one.
     let mut stale = None;
-    let found = match resume::find_row(&log, f.pr, &landed.head) {
+    let found = match resume::find_row(&log, f.pr, &landed.head, &landed.merge)? {
         Some((decision, cell)) => Some((decision, cell, Stage::Merged)),
-        None => match resume::pushed_row(host, &f.data_repo, f.pr, &landed.head)? {
+        None => match resume::pushed_row(host, &f.data_repo, f.pr, &landed.head, &landed.merge)? {
             Some((decision, _, Stage::Pushed { branch, .. }))
                 if resume::taken(&log, &changelog, decision) =>
             {

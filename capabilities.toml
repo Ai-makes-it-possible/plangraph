@@ -160,6 +160,9 @@ documentation = "docs/writer-feeder.md#scheduled-shadow-decisions"
 ["plangraph land-train waiting --format count"]
 documentation = "docs/writer-feeder.md#independent-admission-limits"
 
+["plangraph land-train finish"]
+documentation = "docs/landing-train.md#close-a-landed-train"
+
 ["plangraph oversight run --due"]
 documentation = "skills/plangraph-oversight/references/detection.md#landing-and-writer-health"
 
