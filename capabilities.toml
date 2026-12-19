@@ -124,6 +124,9 @@ documentation = "docs/host-tools.md#rust-host-tools-disk-hygiene"
 ["plangraph base-fresh --merges-cleanly"]
 documentation = "docs/REVIEW-METHOD.md#review-a-landed-head"
 
+["pg-spawnd base-fresh --merges-cleanly"]
+documentation = "docs/REVIEW-METHOD.md#review-a-landed-head"
+
 ["plangraph host-sync --clear-bad"]
 documentation = "deploy/systemd/README.md#clearing-a-rollout-marker"
 

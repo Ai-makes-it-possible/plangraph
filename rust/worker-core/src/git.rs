@@ -173,3 +173,13 @@ pub fn merges_cleanly(repo: &Path, origin: &str, head: &str, timeout: Duration) 
     )
     .is_ok_and(|output| output.status.success())
 }
+
+/// Check the pinned pair using the time limit supplied by the admission command.
+pub fn merge_probe(repo: &Path, origin: &str, head: &str, seconds: &str) -> bool {
+    let timeout = seconds
+        .parse::<f64>()
+        .ok()
+        .filter(|seconds| *seconds <= f64::from(u32::MAX))
+        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
+    timeout.is_some_and(|timeout| merges_cleanly(repo, origin, head, timeout))
+}

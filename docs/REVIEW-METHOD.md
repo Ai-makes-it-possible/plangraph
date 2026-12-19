@@ -166,10 +166,10 @@ For a branch awaiting landing that is behind main, the CLI checks that the
 pinned head merges cleanly with the observed main tip. A merge conflict
 refuses the review before routing seats.
 
-The Python spawner uses the same Rust check through
-`plangraph base-fresh --merges-cleanly REPO ORIGIN HEAD SECONDS`. Supply the
-full origin commit ID and the reviewed head. Exit status zero confirms a clean
-merge within the deadline.
+The Python spawner uses `pg-spawnd base-fresh --merges-cleanly REPO ORIGIN HEAD
+SECONDS`. The same check is available through `plangraph base-fresh
+--merges-cleanly`. Supply the full origin commit ID and reviewed head. Exit
+status zero confirms a clean merge within the deadline.
 
 The 400-line limit is informed by Cisco and SmartBear's field study of human
 reviews. Magistrate's delegation prompt specifies groups of one to five related

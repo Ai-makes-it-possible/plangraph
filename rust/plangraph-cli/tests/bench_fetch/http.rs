@@ -43,17 +43,15 @@ harness = "codex"
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    for (target, status, body) in [
-        ("/api/v2/language/models?page=1", "403 Forbidden", json!({})),
+    for (target, page) in [
+        ("/api/v2/language/models?page=1", None),
         (
             "/api/v2/language/models/free?page=1",
-            "200 OK",
-            page(1, "first", true),
+            Some(page(1, "first", true)),
         ),
         (
             "/api/v2/language/models/free?page=2",
-            "200 OK",
-            page(2, "second", false),
+            Some(page(2, "second", false)),
         ),
     ] {
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -90,12 +88,7 @@ harness = "codex"
                 .eq_ignore_ascii_case("x-api-key: fixture-key");
         }
         assert!(saw_key);
-        write!(
-            stream,
-            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.to_string().len()
-        )
-        .unwrap();
+        write_page_response(&mut stream, page).unwrap();
     }
     let output = child.wait_with_output().unwrap();
     assert!(
@@ -122,6 +115,32 @@ harness = "codex"
             format!("http://{address}/api/v2/language/models/free"),
             "5".into()
         )
+    );
+}
+
+/// Write the full response. The client may close a 403 as soon as it reads the headers.
+fn write_page_response(stream: &mut impl Write, page: Option<Value>) -> std::io::Result<()> {
+    let Some(page) = page else {
+        return stream.write_all(
+            b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        );
+    };
+    let body = page.to_string();
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(response.as_bytes())
+}
+
+/// A client that closes after reading the 403 headers has received the complete response.
+#[test]
+fn forbidden_fallback_response_ends_at_the_headers() {
+    let mut response = Vec::new();
+    write_page_response(&mut response, None).unwrap();
+    assert_eq!(
+        response,
+        b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
     );
 }
 

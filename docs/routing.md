@@ -160,7 +160,7 @@ Use `--sample-floor N` to show a different threshold.
 `plangraph bench-fetch` uses the Artificial Analysis V2 language models API
 with the `x-api-key` header. The key comes from `ARTIFICIALANALYSIS_API_KEY` or the
 mode-0600 file `~/.config/plangraph/artificialanalysis.key`. It tries the Pro
-endpoint, switches to the free endpoint on an initial HTTP 403, and follows
+endpoint, switches to the free endpoint as soon as it receives an initial HTTP 403, and follows
 `pagination.has_more` until the last page. It records the reported tier and
 index version and stores each model's full JSON record, including nulls, in
 `benchmark_source_models`. It also stores queryable index, pricing and

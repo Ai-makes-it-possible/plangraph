@@ -247,7 +247,12 @@ fn run() -> i32 {
     }
     if let [command, probe, repo, origin, head, seconds] = args.as_slice() {
         if command == "base-fresh" && probe == "--merges-cleanly" {
-            return base_fresh::run_merge_probe(repo, origin, head, seconds);
+            return i32::from(!pg_worker_core::git::merge_probe(
+                std::path::Path::new(repo),
+                origin,
+                head,
+                seconds,
+            ));
         }
     }
     let home = std::env::var_os("HOME")

@@ -93,7 +93,7 @@ def base_fresh(repo, *, default=None, fetch=True, timeout=60, ref='HEAD') -> dic
     return _check(repo, default, fetch, timeout, ref)
 def merges_cleanly(repo, origin, head, timeout=60):
     try:
-        return subprocess.run([os.environ.get('PLANGRAPH_BIN') or 'plangraph', 'base-fresh', '--merges-cleanly', os.fspath(repo), origin if isinstance(origin, str) else '', head if isinstance(head, str) else '', str(timeout)], capture_output=True, timeout=timeout + 2).returncode == 0
+        return subprocess.run([os.environ.get('PLANGRAPH_BIN') or 'pg-spawnd', 'base-fresh', '--merges-cleanly', os.fspath(repo), origin if isinstance(origin, str) else '', head if isinstance(head, str) else '', str(timeout)], capture_output=True, timeout=timeout + 2).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
 

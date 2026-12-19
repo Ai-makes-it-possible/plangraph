@@ -279,6 +279,7 @@ live keeper listeners; run it three times with xdist after fixture changes.
 
 The review freshness fixture makes independent commits from a common base and
 sets a local `origin/main` ref to exercise clean and conflicting merges.
+The overflow fixture uses the Cargo-built spawner and fixed worker memory readings.
 
 ## Writing load-independent tests
 

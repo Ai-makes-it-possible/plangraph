@@ -258,6 +258,19 @@ pub(crate) fn execute(
     if verb.as_deref() == Some("native-writer-policy") {
         return crate::native_writer_policy::execute(&rest, std::io::stdin(), out);
     }
+    if verb.as_deref() == Some("base-fresh") {
+        let [option, repo, origin, head, seconds] = rest.as_slice() else {
+            return Err(
+                "usage: pg-spawnd base-fresh --merges-cleanly REPO ORIGIN HEAD SECONDS".into(),
+            );
+        };
+        if option == "--merges-cleanly"
+            && pg_worker_core::git::merge_probe(std::path::Path::new(repo), origin, head, seconds)
+        {
+            return Ok(());
+        }
+        return Err("review merge check refused".into());
+    }
     if verb.as_deref() == Some("overflow-placed-base") {
         let [head] = rest.as_slice() else {
             return Err("overflow-placed-base requires the pinned checkout head".into());
