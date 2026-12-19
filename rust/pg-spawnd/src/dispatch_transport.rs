@@ -5,17 +5,16 @@ use crate::{
     launch::LaunchSpec,
     placement::Args,
 };
-use pg_worker_core::routing_policy::{
-    executable_transport_skip, CandidateSkip, LegTransportFacts, GATEWAY_TRANSPORT_DISABLED,
-};
+use pg_worker_core::routing_policy::{executable_transport_skip, CandidateSkip, LegTransportFacts};
 use serde_json::Value;
 use std::ffi::OsStr;
 
 /// Preserve the diagnostic and stable reason on the existing spawn refusal surface.
-fn refusal(skip: CandidateSkip) -> ToolError {
+pub(crate) fn refusal(skip: CandidateSkip) -> ToolError {
+    let code = skip.code.unwrap_or("leg_disabled");
     ToolError::Refused {
-        kind: RefusalKind::GatewayTransport,
-        message: format!("{GATEWAY_TRANSPORT_DISABLED}: {}", skip.reason),
+        kind: RefusalKind::LegBinding(code),
+        message: format!("{code}: {}", skip.reason),
         legs: vec![],
     }
 }

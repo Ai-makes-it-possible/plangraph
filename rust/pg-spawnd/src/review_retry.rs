@@ -7,6 +7,10 @@ use pg_worker_core::run::{
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path, time::Duration};
 
+#[cfg(all(test, unix))]
+#[path = "../tests/gateway_transport_admission/launch.rs"]
+mod binding_tests;
+
 /// Finish a review attempt, keeping its checkout through provenance and group cleanup.
 pub(crate) fn hook_with_group(
     args: Args,
@@ -226,13 +230,24 @@ fn retry_transport(
     followup: &mut Option<crate::seat_fallback::Followup>,
 ) -> Option<RunSpec> {
     std::thread::sleep(transport_retry_delay(record.get("attempts"), &leg["id"])?);
-    let prepared = prepare(
+    let (current, prepared) = match prepare(
         record,
         args,
         leg,
         group.as_ref().map(|(i, t, p)| (*i, *t, p.as_slice())),
-    )
-    .ok()?;
+    ) {
+        Ok(prepared) => prepared,
+        Err(
+            error @ crate::errors::ToolError::Refused {
+                kind: crate::errors::RefusalKind::LegBinding(_),
+                ..
+            },
+        ) => {
+            skip(record, leg, error.into_error_data().message);
+            return None;
+        }
+        Err(_) => return None,
+    };
     if record.path().with_file_name("cancelled").exists() {
         return None;
     }
@@ -241,7 +256,7 @@ fn retry_transport(
         args.clone(),
         leg,
         attempt,
-        leg.clone(),
+        current,
         prepared,
         group.clone(),
         None,
@@ -326,12 +341,12 @@ fn next(
             group.as_ref().map(|(i, t, p)| (*i, *t, p.as_slice())),
         ) {
             Ok(_) if record.path().with_file_name("cancelled").exists() => return None,
-            Ok(prepared) => match advance(
+            Ok((current, prepared)) => match advance(
                 record,
                 args.clone(),
                 previous,
                 attempt,
-                leg.clone(),
+                current,
                 prepared,
                 group.clone(),
                 slot,
@@ -367,12 +382,13 @@ type Prepared = (
     Option<crate::cli_review::Dispatch>,
     Option<Value>,
 );
+/// Load an eligible current binding before rendering or booking another attempt.
 fn prepare(
     record: &RunRecord,
     args: &Args,
     leg: &Value,
     group: Option<(usize, usize, &[String])>,
-) -> Result<Prepared, crate::errors::ToolError> {
+) -> Result<(Value, Prepared), crate::errors::ToolError> {
     let value = record.to_value();
     let state = record
         .path()
@@ -381,6 +397,8 @@ fn prepare(
         .and_then(Path::parent)
         .unwrap();
     let run_id = value["run_id"].as_str().unwrap();
+    let current = crate::dispatch_catalog::retry_row(state, args, leg)?;
+    let leg = &current;
     let job_id = new_job_id();
     let cwd = if crate::cli_review::eligible(leg) {
         crate::cli_review::cwd(args, value["cwd"].as_str().unwrap().into())?
@@ -423,10 +441,13 @@ fn prepare(
         }
     }
     Ok((
-        job_id,
-        launch,
-        review,
-        request.get("writer_families").cloned(),
+        current,
+        (
+            job_id,
+            launch,
+            review,
+            request.get("writer_families").cloned(),
+        ),
     ))
 }
 

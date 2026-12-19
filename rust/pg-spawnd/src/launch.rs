@@ -220,7 +220,12 @@ impl LaunchAdapter {
         original: &mut Value,
         timeout: Duration,
     ) -> Result<LaunchSpec, ToolError> {
-        crate::dispatch_transport::leg(&original["leg"])?;
+        let role = original["role"].as_str().unwrap_or("implement");
+        crate::dispatch_catalog::admit_row(
+            &original["leg"],
+            role,
+            pg_worker_core::run::finalize::now(),
+        )?;
         // Resolve the head writers and serialise before any child exists: an error here leaves nothing to reap.
         let mut request = prepare_writers(state, original, &crate::prompt::repos())?;
         if request["role"] == "review" {

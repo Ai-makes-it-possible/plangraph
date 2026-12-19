@@ -1,1 +1,1 @@
-- Refuse direct Meta model selectors and native Muse launches at the Rust admission and worker boundaries.
+- Refuse direct Meta and native Muse transports in Rust routes and launches, and revalidate review bindings on dequeue and retry.

@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 pub(crate) enum RefusalKind {
     Parameter,
     Spawn,
-    GatewayTransport,
+    LegBinding(&'static str),
     Benchmark,
     /// A parameter refusal of the lane guard; the data carries its stable `reason` code
     /// (`lane_unreadable`, `lane_collision`, ...).
@@ -34,19 +34,14 @@ impl ToolError {
                 legs,
             } => {
                 let reason = match &kind {
-                    RefusalKind::Lane(reason) => Some(*reason),
-                    RefusalKind::GatewayTransport => {
-                        Some(pg_worker_core::routing_policy::GATEWAY_TRANSPORT_DISABLED)
-                    }
+                    RefusalKind::Lane(reason) | RefusalKind::LegBinding(reason) => Some(*reason),
                     _ => None,
                 };
                 let (code, name, exit) = match kind {
                     RefusalKind::Parameter | RefusalKind::Lane(_) => {
                         (-32602, "ParameterRefused", 2)
                     }
-                    RefusalKind::Spawn | RefusalKind::GatewayTransport => {
-                        (-32000, "SpawnRefused", 2)
-                    }
+                    RefusalKind::Spawn | RefusalKind::LegBinding(_) => (-32000, "SpawnRefused", 2),
                     RefusalKind::Benchmark => (-32602, "BenchmarkError", 3),
                 };
                 let mut data = json!({"type":name,"exit_code":exit,"legs":legs});

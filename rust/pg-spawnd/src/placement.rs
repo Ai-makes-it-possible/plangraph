@@ -163,9 +163,15 @@ pub(crate) fn route_args(args: &Args) -> Result<Vec<String>, ToolError> {
     argv.push("--json".into());
     Ok(argv)
 }
+/// Apply the Rust transport projection before native review selection and admission.
 pub(crate) fn route(state: &Path, args: &Args) -> Result<String, ToolError> {
     crate::card_sandbox::check(args)?;
-    let args = &crate::leg_ref::admit(&crate::leg_ref::AdapterCatalog::new(state), args)?;
+    let args = crate::leg_ref::admit(&crate::leg_ref::AdapterCatalog::new(state), args)?;
+    route_admitted(state, &args)
+}
+
+/// Plan with selectors already resolved by this request's admission pass.
+pub(crate) fn route_admitted(state: &Path, args: &Args) -> Result<String, ToolError> {
     let mut argv = route_args(args)?;
     let fallback = std::env::current_dir().map_err(|e| ToolError::Internal(e.to_string()))?;
     let repo = args["card"]
@@ -185,7 +191,15 @@ pub(crate) fn route(state: &Path, args: &Args) -> Result<String, ToolError> {
             .and_then(Value::as_str)
             .unwrap_or("implement"),
     );
-    let text = crate::cli_review::select(args, run(state, argv, Duration::from_secs(30), false)?)?;
+    let text = run(state, argv, Duration::from_secs(30), false)?;
+    let mut plan = serde_json::from_str(&text)
+        .map_err(|_| ToolError::Internal("invalid route plan".into()))?;
+    let role = args
+        .get("role")
+        .and_then(Value::as_str)
+        .unwrap_or("implement");
+    crate::dispatch_catalog::project(&mut plan, role, pg_worker_core::run::finalize::now());
+    let text = crate::cli_review::select(args, plan.to_string())?;
     let lab = crate::lab::Lab::load().map_err(parameter)?;
     let text = if lab.enabled {
         let repos = crate::prompt::repos();

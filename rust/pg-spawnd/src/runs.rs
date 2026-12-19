@@ -165,7 +165,11 @@ impl Runs {
         dry: bool,
         part: Option<&crate::review_part_scope::PartDispatch<'_>>,
     ) -> Result<Value, ToolError> {
-        crate::dispatch_transport::leg(leg)?;
+        crate::dispatch_catalog::admit_row(
+            leg,
+            role.as_str().unwrap_or("implement"),
+            pg_worker_core::run::finalize::now(),
+        )?;
         crate::dispatch_transport::rendered(&launch)?;
         let lab = crate::lab::Lab::load_or_warn();
         if lab.enabled {

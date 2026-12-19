@@ -314,8 +314,15 @@ pub(crate) fn spawn(
     admitted.remove(crate::seat_admission::TOKEN_FIELD);
     admitted.remove(crate::seat_fallback::FLAG);
     let args = &admitted;
-    let plan: Value = serde_json::from_str(&placement::route(state, args)?)
+    let plan: Value = serde_json::from_str(&placement::route_admitted(state, args)?)
         .map_err(|_| ToolError::Internal("route adapter returned invalid output".into()))?;
+    if plan["error"] == crate::dispatch_catalog::NO_ELIGIBLE_LEG {
+        return Err(ToolError::Refused {
+            kind: crate::errors::RefusalKind::LegBinding("leg_unavailable"),
+            message: crate::dispatch_catalog::NO_ELIGIBLE_LEG.into(),
+            legs: vec![],
+        });
+    }
     let leg = &plan["first_leg"];
     if !plan["legs"].is_array()
         || !leg.is_object()
@@ -325,7 +332,11 @@ pub(crate) fn spawn(
     {
         return Err(ToolError::Internal("route adapter returned no leg".into()));
     }
-    crate::dispatch_transport::leg(leg)?;
+    crate::dispatch_catalog::admit_row(
+        leg,
+        role.as_str().unwrap_or("implement"),
+        pg_worker_core::run::finalize::now(),
+    )?;
     if role == "review" && args["card"]["review_parts"] == true {
         return crate::review_part_families::dispatch(state, args, host, runs, &plan);
     }

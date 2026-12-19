@@ -37,6 +37,7 @@ pub(crate) fn installed(args: &[OsString], out: &mut dyn Write) -> Option<Result
             Some(compat(args))
         }
         "--version" | "wait" | "status" | "result" | "ps" | "shim" | "serve" => None,
+        "route" => Some(route(args, out)),
         "spawn" => Some(spawn(args, out)),
         _ => Some(compat(args)),
     }
@@ -178,6 +179,70 @@ fn compat(args: &[OsString]) -> Result<i32, String> {
         .status()
         .map(|status| status.code().unwrap_or(1))
         .map_err(|error| error.to_string())
+}
+
+/// Project the installed CLI route while preserving compatibility option parsing.
+fn route(args: &[OsString], out: &mut dyn Write) -> Result<i32, String> {
+    let mut cmd = adapter::command(false).map_err(message)?;
+    cmd.args(args);
+    let (code, stdout, stderr) =
+        adapter::capture(cmd, Duration::from_secs(30), None).map_err(message)?;
+    std::io::stderr()
+        .write_all(&stderr)
+        .map_err(|err| err.to_string())?;
+    let Ok(mut plan) = serde_json::from_slice::<Value>(&stdout) else {
+        out.write_all(&stdout).map_err(|err| err.to_string())?;
+        return Ok(code);
+    };
+    if !plan.is_object() {
+        out.write_all(&stdout).map_err(|err| err.to_string())?;
+        return Ok(code);
+    }
+    let role = route_role(args);
+    crate::dispatch_catalog::project(&mut plan, role, pg_worker_core::run::finalize::now());
+    for line in plan["skipped"].as_array().into_iter().flatten() {
+        if matches!(
+            line["code"].as_str(),
+            Some("gateway_transport_disabled" | "role_ineligible" | "conflicting_binding")
+        ) || line["evidence"]["kind"] == "leg_disabled"
+        {
+            let diagnostic = format!(
+                "skip {}: {}",
+                line["leg"].as_str().unwrap_or_default(),
+                line["reason"].as_str().unwrap_or_default()
+            );
+            let diagnostic = pg_worker_core::redact::redact(&diagnostic);
+            if !String::from_utf8_lossy(&stderr)
+                .lines()
+                .any(|line| line == diagnostic)
+            {
+                eprintln!("{diagnostic}");
+            }
+        }
+    }
+    write_json(out, &plan)?;
+    Ok(
+        if code == 0 && plan["error"] == crate::dispatch_catalog::NO_ELIGIBLE_LEG {
+            2
+        } else {
+            code
+        },
+    )
+}
+
+/// Read the last role selector, including the compatibility parser's unambiguous prefixes.
+fn route_role(args: &[OsString]) -> &str {
+    let mut flags = args.iter().filter_map(|arg| arg.to_str());
+    let mut role = "implement";
+    while let Some(flag) = flags.next() {
+        let (name, value) = flag
+            .split_once('=')
+            .map_or((flag, None), |(name, value)| (name, Some(value)));
+        if matches!(name, "--ro" | "--rol" | "--role") {
+            role = value.or_else(|| flags.next()).unwrap_or(role);
+        }
+    }
+    role
 }
 
 struct SpawnOptions<'a> {

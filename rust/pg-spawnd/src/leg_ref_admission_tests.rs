@@ -237,7 +237,7 @@ esac
     if invalid {
         assert!(calls.is_empty());
     } else {
-        assert_eq!(calls.lines().filter(|l| l.ends_with("catalog")).count(), 1);
+        assert_eq!(calls.lines().filter(|l| l.ends_with("catalog")).count(), 2);
         let route = calls.lines().find(|l| l.contains(" route ")).unwrap();
         assert!(!route.contains("--leg"));
         assert!(!calls.lines().any(|l| l.contains(" spawn ")));

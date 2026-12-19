@@ -99,10 +99,31 @@ pub(crate) fn run_command(
 }
 
 pub(crate) fn run_command_input(
-    mut cmd: Command,
+    cmd: Command,
     timeout: Duration,
     input: Option<&str>,
 ) -> Result<(i32, Vec<u8>, String), ToolError> {
+    let (code, stdout, stderr) = capture(cmd, timeout, input)?;
+    let line = pg_worker_core::redact::redact(
+        String::from_utf8_lossy(&stderr)
+            .lines()
+            // The CLI prints its refusal last; host banners and warnings come first.
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or(""),
+    )
+    .chars()
+    .take(300)
+    .collect();
+    Ok((code, stdout, line))
+}
+
+/// Collect bounded protocol output and diagnostics before projecting a route.
+pub(crate) fn capture(
+    mut cmd: Command,
+    timeout: Duration,
+    input: Option<&str>,
+) -> Result<(i32, Vec<u8>, Vec<u8>), ToolError> {
     {
         cmd.stdin(if input.is_some() {
             Stdio::piped()
@@ -167,18 +188,7 @@ pub(crate) fn run_command_input(
             }
         }
         let status = status.ok_or_else(|| ToolError::Internal("route adapter timed out".into()))?;
-        let line = pg_worker_core::redact::redact(
-            String::from_utf8_lossy(&stderr)
-                .lines()
-                // The CLI prints its refusal last; host banners and warnings come first.
-                .rev()
-                .find(|line| !line.trim().is_empty())
-                .unwrap_or(""),
-        )
-        .chars()
-        .take(300)
-        .collect();
-        Ok((status.code().unwrap_or(-1), stdout, line))
+        Ok((status.code().unwrap_or(-1), stdout, stderr))
     }
 }
 

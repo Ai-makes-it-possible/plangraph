@@ -217,6 +217,14 @@ pub(crate) fn admit_ref(
         Ok(selected)
     };
     let result = resolve();
+    if let Ok(Some(id)) = &result {
+        for leg in catalog
+            .iter()
+            .filter(|leg| &leg.id == id && leg.roles.iter().any(|entry| entry == role))
+        {
+            crate::dispatch_transport::reference(&leg.model)?;
+        }
+    }
     if mode == LegRefMode::Warn {
         if result.is_err() {
             eprintln!("leg_ref: reference refused (observation only)");
@@ -246,25 +254,15 @@ impl<'a> AdapterCatalog<'a> {
     }
 }
 impl LegCatalog for AdapterCatalog<'_> {
+    /// Read exact references from the current adapter catalog for each admission.
     fn legs(&self) -> Result<Vec<LegRef>, crate::errors::ToolError> {
-        use std::sync::Mutex;
-        use std::time::{Duration, Instant};
-        type Cache = Option<(std::path::PathBuf, Instant, Vec<LegRef>)>;
-        static CACHE: Mutex<Cache> = Mutex::new(None);
-        let mut cached = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((path, at, rows)) = &*cached {
-            if path == self.state && at.elapsed() < Duration::from_secs(60) {
-                return Ok(rows.clone());
-            }
-        }
+        use std::time::Duration;
         let (code, bytes, _) = crate::adapter::Adapter(self.state)
             .run(&["catalog".into()], Duration::from_secs(30))?;
-        let rows: Vec<LegRef> = serde_json::from_slice(&bytes)
+        serde_json::from_slice(&bytes)
             .ok()
             .filter(|_| code == 0)
-            .ok_or_else(|| crate::placement::parameter("catalog unavailable"))?;
-        *cached = Some((self.state.into(), Instant::now(), rows.clone()));
-        Ok(rows)
+            .ok_or_else(|| crate::placement::parameter("catalog unavailable"))
     }
 }
 /// Admit exact selectors and enforce permanent transport policy in every reference mode.

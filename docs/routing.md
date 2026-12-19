@@ -42,6 +42,18 @@ executable and model arguments returned by the renderer. After a queued run
 gets a worker, the monitor resolves the executable again before recording a
 launch marker. A refusal there releases the worker through normal run cleanup.
 
+The installed route command and native route tool apply the same Rust projection
+to the current route rows. The projection reports disabled transports and active
+temporary holds in `skipped` and keeps the admitted order and seat references.
+When a review queue refresh changes a previously admitted leg's execution
+identity, it records a `conflicting_binding` skip before taking the next
+permitted seat reservation.
+
+A supervised review retry reads the current review route before rendering the
+saved leg. A missing or rebound leg is skipped, and a permitted successor keeps
+its existing run ID and attempt history. `plangraph review` uses the installed
+`plangraph-spawn` entry when it is available on its search path.
+
 ## Writer and review ordering
 
 The review route policy also carries the [train single-seat rules](spawner-reliability.md#train-part-single-seat-rules).

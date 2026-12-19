@@ -3,6 +3,8 @@
 #[path = "common/binary.rs"]
 mod binary;
 mod common;
+#[path = "gateway_transport_admission/routing.rs"]
+mod routing;
 
 use common::{ChildGuard, McpClient, TempDir};
 use pg_worker_core::executable_test_support::write_executable;

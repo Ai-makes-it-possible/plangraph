@@ -73,6 +73,9 @@ documentation = "docs/spawner-ps.md#owner-projection"
 ["plangraph-spawn spawn"]
 documentation = "docs/routing.md#rust-transport-refusal"
 
+["plangraph-spawn route"]
+documentation = "docs/routing.md#rust-transport-refusal"
+
 ["plangraph_agent_route"]
 documentation = "docs/routing.md#rust-transport-refusal"
 

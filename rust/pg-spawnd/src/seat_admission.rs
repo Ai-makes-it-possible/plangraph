@@ -5,6 +5,10 @@ use crate::errors::ToolError;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path, path::PathBuf, time::Duration};
 
+#[cfg(test)]
+#[path = "../tests/gateway_transport_admission/placement.rs"]
+mod binding_tests;
+
 /// A reservation covers the gap between admission and the run record; past this it is stale.
 const LOCK_NAME: &str = "admission.lock";
 const LOCK_WAIT_WITHOUT_QUEUE: Duration = Duration::from_secs(30);
@@ -48,6 +52,10 @@ pub(crate) trait Ports {
         self.now()
     }
     fn sleep(&mut self, duration: Duration);
+    /// Whether the seat must retain its originally admitted leg.
+    fn pinned(&self) -> bool {
+        false
+    }
 }
 
 /// True for the two refusals that send a review seat to the fallback seats.
@@ -86,6 +94,10 @@ impl Ports for Fixed {
     fn sleep(&mut self, duration: Duration) {
         std::thread::sleep(duration);
     }
+    /// Fixed plans cannot change legs as they wait.
+    fn pinned(&self) -> bool {
+        true
+    }
 }
 
 /// The production ports: the real clock and the route adapter.
@@ -106,6 +118,10 @@ impl Ports for Live<'_> {
     }
     fn sleep(&mut self, duration: Duration) {
         std::thread::sleep(duration);
+    }
+    /// A strict pin keeps the requested identity through queue refreshes.
+    fn pinned(&self) -> bool {
+        self.args.get("no_fallthrough") == Some(&json!(true))
     }
 }
 
@@ -269,9 +285,11 @@ pub(crate) fn admit<P: Ports>(
     ports: &mut P,
 ) -> Result<(Value, Option<Reservation>), ToolError> {
     let began = ports.monotonic();
+    let mut bindings = crate::dispatch_catalog::QueueBindings::new(&plan, ports.pinned());
     let mut queued: Option<(String, Value)> = None;
     loop {
         let leg = plan["first_leg"].clone();
+        crate::dispatch_catalog::admit_row(&leg, "review", ports.now())?;
         let id = leg["id"].as_str().unwrap_or_default().to_owned();
         if let Some((was, harness)) = &queued {
             if *was != id && leg["harness"] == *harness {
@@ -345,6 +363,12 @@ pub(crate) fn admit<P: Ports>(
             }
             Err(error) => return Err(error),
         };
+        bindings.refresh(&mut plan, ports.now())?;
+        if plan["first_leg"].is_null() {
+            return Err(refused(format!(
+                "seat_leg_limited: {id} has no eligible queue binding"
+            )));
+        }
     }
 }
 
