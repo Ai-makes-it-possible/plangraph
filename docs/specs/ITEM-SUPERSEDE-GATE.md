@@ -2,8 +2,8 @@
 
 - plan_source. Keeper item `plangraph:ITEM-SUPERSEDE-GATE`; operator instructions in the brief and experiment rule 3.76 at `plangraph-data:router/DECISIONS.md:140` (D-6747).
 - base commit. c4fac016f53388403c4d5daf184d54ef59524558
-- card SHA-256. a032dffc154417f3d04c65679307faa77fc2439e2f3b769d9bdbf4aad8e8ca31
-- tree SHA-256. 227af12c258b7394f0b2aa53997fa14ef047e0ec9b2752c546e965d3a724c08f
+- card SHA-256. 3b96f06536e075e54464996b9d099b10b37cef679ebaf0b4da4b4cb8bde7fb77
+- tree SHA-256. b275fad972711e41e27b49b406ad19f5e88fe5b9caf644b93ecbe06b044d3e28
 - evidence_after_deploy. Seven UTC days of deduplicated candidate pairs, dispositions and independently found misses. Re-query the historical cohort of 16 ready items and record each current disposition.
 
 ## Objective
@@ -13,13 +13,13 @@ Reject a superseded item at every dispatch door and require a disposition for ea
 ## Decision sources
 
 - The operator brief makes `supersedes` an editable directed item link and exposes its inverse as `superseded_by`. Read the current committed definition, canonical item keys and state. An exact key collision remains the existing validation at `src/plangraph/keeper/store_create.py::_create`. `corrects` is a separate existing relationship; do not repurpose its stored rows.
-- At this base `src/plangraph/keeper/store_context.py::_claim_premise_facts` already folds `superseded_premises` and `superseded_contract` into stale checks. `rust/plangraph-cli/src/feeder/selection.rs::reconcile` already reads both fields. Preserve and prove both production paths. The ordinary stale override at `store_context.py::_stale_override` needs an operator disposition for explicit supersession: DEFAULT require a durable reconfirmation edit by the authorized owner before any later claim; alternative permit a separately scoped audited override.
-- Missing source decision for comparable path sets. DEFAULT make validated repository-relative card `write_set` the optional authoritative list, use title and description when absent, and record which inputs were used. Alternative require every import to supply a structured list and migrate legacy rows. Never infer file paths from prose. `rust/plangraph-cli/src/keeper_define.rs` sends create fields and the store separately normalizes incoming definitions at `store_create.py::_normalise_create`; the brief supplies no guarantee of a path list on all doors.
-- Experiment proposal, pending confirmation: lowercase word tokens from title and description with whole normalized path tokens from the chosen source. Use Jaccard overlap at a DEFAULT threshold of one half, show every qualifying active item ordered by decreasing score then key, and treat the same pair of definition revisions as one observation. After seven days (item brief), count shown pairs, supersedes answers, other dispositions and manually discovered missed pairs. Report counts and misses to the operator for the keep-or-embeddings decision. A proposal threshold is not measured evidence.
+- D-7289 uses the optional card `write_set` as the authoritative file input. Validate repository-relative paths, normalize and deduplicate them, and record the source used. Use title and description when the list is absent. `rust/plangraph-cli/src/keeper_define.rs` sends create fields and the store normalizes incoming definitions at `store_create.py::_normalise_create`.
+- D-7289 runs the one-half overlap threshold and durable reconfirmation together as a rule 3.76 experiment. Use Jaccard overlap on lowercase title and description word tokens and whole normalized path tokens from the optional list. Show all qualifying active items in descending score and then key order. Explicit supersession requires an authorized owner's audited reconfirmation edit before another claim. Preserve the existing premise checks in `store_context.py::_claim_premise_facts` and `feeder/selection.rs::reconcile`.
+- Measure seven UTC days of candidate pairs, deduplicated by both keys and definition revisions. Count shown pairs by input source, supersedes and other dispositions, and independently found missed pairs. Count claims refused for explicit supersession, audited reconfirmations, and later claim outcomes. Re-query the historical cohort of 16 ready items and record each current disposition. Report the measurements for the operator's keep-or-embeddings decision.
 
 ## State and ownership
 
-Keeper owns the forward edge and durable dispositions, scoped to both keys and their definition revisions. Derive the inverse from current edges; no independent inverse writes. `distinct` acknowledges only that pair and revision, `depends_on` records the canonical dependency, and `supersedes` records the canonical edge. Recheck under the store write boundary so a competing definition cannot make a decision stale. Dry-run returns matches and writes nothing; failure leaves definitions, events and leases unchanged. DEFAULT refuse self-edges, cross-project edges and cycles, and stale acknowledgments. Cancellation and reconfirmation remain audited state transitions.
+Keeper owns the forward edge and durable dispositions, scoped to both keys and their definition revisions. Derive the inverse from current edges. `distinct` acknowledges only that pair and revision, `depends_on` records the canonical dependency, and `supersedes` records the canonical edge. Recheck under the store write boundary so a competing definition cannot make a decision stale. Dry-run returns matches and writes nothing. Failure leaves definitions, events and leases unchanged. Refuse self-edges, cross-project edges, cycles and stale acknowledgments. Cancellation and reconfirmation remain audited state transitions.
 
 ## Call paths
 
@@ -41,4 +41,4 @@ Embedding implementation, fuzzy feeder dispatch decisions, changing the `correct
 
 ## Acceptance
 
-Confirm comparable file facts, overlap and override defaults, confirm ownership after any Keeper port that changes these doors (including PR #1483 for batch), and size a closed Rust mutation/claim inventory. This draft authorizes no code paths until those decisions are supplied.
+Run both production-path tests before starting the experiment. The Rust port must cover the shared Keeper mutation and claim boundaries, including any intervening batch port, in the same transaction as the existing definition writes and lease fences. Close that file and caller inventory before implementing the gate.

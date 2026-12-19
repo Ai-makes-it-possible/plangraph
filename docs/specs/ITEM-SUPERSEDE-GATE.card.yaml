@@ -11,7 +11,9 @@
         "rust/plangraph-cli/src/keeper_define.rs",
         "rust/plangraph-cli/src/feeder/selection.rs"
       ],
-      "write_set": [],
+      "write_set": [
+        "changelog.d/ITEM-SUPERSEDE-GATE.md"
+      ],
       "exports": [],
       "forbid_paths": [],
       "heldout_check": null,
