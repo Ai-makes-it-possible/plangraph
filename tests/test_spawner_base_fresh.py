@@ -917,13 +917,16 @@ def test_no_sub_five_second_wall_clock_assertions():
 
     # Each entry is a known flake risk to convert to a deterministic assertion.
     allowed = set('''\
+tests/hooks/test_redact_common.py::test_scans_stay_linear_on_hostile_lines
 tests/test_jev_attempt_thread.py::test_hanging_jev_does_not_delay_production_decisions
 tests/test_keeper_bus_fatal.py::test_fatal_before_on_fatal_wiring_exits_75
 tests/test_keeper_review_jev_shadow.py::test_a_failing_jev_never_changes_the_verdict_result
 tests/test_keeper_seat_clause_tier.py::test_adversarial_length
 tests/test_keeper_snapshot_writer.py::test_show_answers_during_a_fleet_build_of_7000_records
+tests/test_prod_audit_detached.py::test_stalled_log_runtime_count_is_capped
 tests/test_prod_audit_safety.py::test_interpreter_startup_is_inside_deadline
 tests/test_prod_audit_safety.py::test_stalled_audit_is_bounded
+tests/test_spawn_cli.py::test_cli_wait_returns_after_the_dispatcher_died
 '''.splitlines())
     unexpected = [f'{name} at lines {lines}' for name, lines in matches.items()
                   if name not in allowed or len(lines) > 1]

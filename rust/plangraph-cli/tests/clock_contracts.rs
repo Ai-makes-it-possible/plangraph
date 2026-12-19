@@ -2,15 +2,11 @@
 
 mod clock_contracts {
     #[cfg(target_os = "linux")]
-    pub mod audit;
-    #[cfg(unix)]
     pub mod devstack;
     pub mod keeper;
     pub mod planner;
     #[cfg(target_os = "linux")]
     pub mod reap;
-    #[cfg(target_os = "linux")]
-    pub mod spawner;
     pub mod transport;
 }
 
@@ -30,13 +26,21 @@ fn python(test: impl FnOnce(Python<'_>) -> PyResult<()>) {
         let path = sys.getattr("path").unwrap().cast_into::<PyList>().unwrap();
         let source = concat!(env!("CARGO_MANIFEST_DIR"), "/../../src");
         path.insert(0, source).unwrap();
+        let _path = ImportPath(path);
         let result = test(py);
-        path.del_item(0).unwrap();
         if let Err(error) = result {
             error.print(py);
             panic!("clock contract failed");
         }
     });
+}
+
+struct ImportPath<'py>(Bound<'py, PyList>);
+
+impl Drop for ImportPath<'_> {
+    fn drop(&mut self) {
+        self.0.del_item(0).expect("restore Python import path");
+    }
 }
 
 /// Replace a Python fixture dependency and restore it on error or unwind.

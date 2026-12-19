@@ -1,0 +1,1 @@
+The deterministic snapshot fixture starts Keeper's writer and observes multiple builds during a sustained stream of marks. The hooks redactor, HEAD-audit process cap, and dispatcher CLI retain their original coverage until equivalent Rust tests are ready.

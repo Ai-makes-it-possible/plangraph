@@ -2,8 +2,9 @@ use crate::{namespace, python, Clock, Patch};
 use pyo3::{prelude::*, types::*};
 use std::sync::{
     atomic::{AtomicU64, Ordering},
-    Arc, Mutex,
+    mpsc, Arc, Mutex,
 };
+use std::time::Duration;
 
 /// Drive one cold build, three stale reads during refresh, and the rebuilt index.
 #[test]
@@ -67,26 +68,61 @@ fn cold_read_builds_in_the_request_expired_read_serves_the_old_index() {
     });
 }
 
-/// Continuous marks cannot move the deadline past the first mark's maximum age.
+struct RunningWriter<'py>(Bound<'py, PyAny>);
+
+impl Drop for RunningWriter<'_> {
+    fn drop(&mut self) {
+        if let Err(error) = self.0.call_method0("stop") {
+            error.print(self.0.py());
+        }
+    }
+}
+
+/// The live writer builds during a steady stream that never allows a quiet interval.
 #[test]
 fn a_steady_stream_cannot_starve_the_file() {
     python(|py| {
         let module = py.import("plangraph.keeper.snapshot_writer")?;
         let clock = Clock::default();
         let _time = clock.install(&module)?;
+        let lock = py.import("threading")?.getattr("RLock")?.call0()?;
+        let server = namespace(py, &[("lock", &lock), ("system", py.None().bind(py))])?;
         let writer = module
             .getattr("SnapshotWriter")?
-            .call1((py.None(), 0.25, 0.5))?;
-        for milliseconds in 0..=5 {
-            assert_eq!(clock.millis(), milliseconds * 100);
+            .call1((server, 0.2, 0.5))?;
+        let builds = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&builds);
+        let publish_clock = clock.clone();
+        let publish = PyCFunction::new_closure(py, None, None, move |_, _| {
+            recorded.lock().unwrap().push(publish_clock.millis());
+        })?;
+        let _publish = Patch::set(module.as_any(), "write_snapshot", publish.as_any())?;
+        let (waiting, mut sleeps) = mpsc::channel();
+        let condition = writer.getattr("_cond")?;
+        let real_wait = condition.getattr("wait")?.unbind();
+        let wait = PyCFunction::new_closure(py, None, None, move |args, _| -> PyResult<()> {
+            let _ = waiting.send(());
+            real_wait.bind(args.py()).call0()?;
+            Ok(())
+        })?;
+        let _wait = Patch::set(&condition, "wait", wait.as_any())?;
+        let mut await_wait = || {
+            let sleeps = &mut sleeps;
+            py.detach(move || sleeps.recv_timeout(Duration::from_secs(10)))
+                .expect("writer reached its next condition wait");
+        };
+        writer.call_method0("start")?;
+        let _worker = RunningWriter(writer.clone());
+        await_wait();
+        for _ in 0..32 {
             writer.call_method0("mark")?;
-            let due: f64 = writer.call_method0("_due")?.extract()?;
-            assert_eq!(
-                (due * 1000.0).round() as u64,
-                (clock.millis() + 250).min(500)
-            );
-            clock.advance(100);
+            await_wait();
+            clock.advance(50);
         }
+        let observed = builds.lock().unwrap().clone();
+        assert!(observed.len() >= 2, "builds at {observed:?}");
+        assert!(observed[0] <= 500, "builds at {observed:?}");
+        assert!(observed[1] < clock.millis(), "builds at {observed:?}");
         Ok(())
     });
 }

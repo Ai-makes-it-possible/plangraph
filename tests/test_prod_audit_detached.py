@@ -162,6 +162,53 @@ def test_quick_detached_moves_keep_previous_commit(audit_checkout):
         [(second, first), (first, second), (second, first)])
 
 
+def test_stalled_log_runtime_count_is_capped(audit_checkout, tmp_path):
+    from pathlib import Path
+
+    repo, state, git, first = audit_checkout
+    subprocess.run([*git, '-c', 'user.name=Fixture', '-c', 'user.email=f@example.invalid',
+                    'commit', '--allow-empty', '-m', 'two'], check=True, capture_output=True)
+    second = subprocess.check_output([*git, 'rev-parse', 'HEAD'], text=True).strip()
+    from prod_audit_util import wait_for_audit
+    wait_for_audit(state, lambda rows: len(rows) == 1, 'log fixture commit')
+    (state / 'head-moves.jsonl').unlink()
+    os.mkfifo(state / 'head-moves.jsonl')
+    starts = tmp_path / 'starts'
+    script = state / 'head-audit.py'
+    # Disable both deadlines to model runtimes surviving a stuck supervisor.
+    # This is interruptible FIFO I/O, not a reproduction of kernel D state.
+    script.write_text('import os, signal\n'
+                      'signal.setitimer = lambda *args: None\n'
+                      f'fd = os.open({str(starts)!r}, os.O_WRONLY|os.O_CREAT|os.O_APPEND, 0o600)\n'
+                      'os.write(fd, f"{os.getpid()}\\n".encode()); os.close(fd)\n'
+                      + script.read_text())
+    binpath = tmp_path / 'bin'
+    binpath.mkdir()
+    timeout = binpath / 'timeout'
+    timeout.write_text('#!/bin/sh\nshift 3\nexec "$@"\n')
+    timeout.chmod(0o755)
+    env = dict(os.environ, PATH=str(binpath) + os.pathsep + os.defpath)
+    pids = []
+    try:
+        for sha in [first, second] * 8:
+            start = time.monotonic()
+            subprocess.run([*git, 'checkout', '--detach', sha], env=env,
+                           check=True, capture_output=True, timeout=0.5)
+            assert time.monotonic() - start < 0.5
+        time.sleep(0.2)
+        pids = [int(pid) for pid in starts.read_text().splitlines()]
+        assert len(pids) == 4  # All subsequent moves skipped launch.
+        for pid in pids:
+            assert '\nState:\tZ' not in Path(f'/proc/{pid}/status').read_text()
+    finally:
+        if starts.exists():
+            for pid in map(int, starts.read_text().splitlines()):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+
 def test_malformed_snapshot_drops_only_that_ancestor(tmp_path):
     import json
     from plangraph.fleet_sync.head_audit import record

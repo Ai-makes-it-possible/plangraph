@@ -6,6 +6,8 @@ prints one.
 """
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from autoos_refs_support import assert_masked, assert_no_leak
@@ -96,3 +98,13 @@ def test_mask_text_is_the_callers(mask) -> None:
     assert_masked(mask(f"token={SECRET}", "<redacted>"), "token=<redacted>", SECRET)
     assert_masked(mask(f"token={SECRET}"), "token=[redacted]", SECRET)
     assert_masked(mask("sk-" + "live-ZZZZ9999", "XX"), "XX", "ZZZZ9999")
+
+
+def test_scans_stay_linear_on_hostile_lines(mask) -> None:
+    n = 100_000
+    for text in ("a" * n, "key" * (n // 3), "key=" * (n // 4), "a://u:" * (n // 6),
+                 "http://u:" + "p" * n, '"' + "x" * n, "--t a " * (n // 6), "a=" * (n // 2),
+                 '\\"key\\": \\"' * (n // 10), "Bearer " * (n // 7)):
+        start = time.perf_counter()
+        mask(text)
+        assert time.perf_counter() - start < 3.0
