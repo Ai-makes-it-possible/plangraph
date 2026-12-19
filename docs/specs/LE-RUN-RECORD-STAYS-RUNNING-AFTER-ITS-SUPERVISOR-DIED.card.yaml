@@ -22,7 +22,7 @@
       ],
       "write_set": [
         ".docs-map",
-        "capabilities.toml",
+        "capabilities.d/LE-RUN-RECORD-STAYS-RUNNING-AFTER-ITS-SUPERVISOR-DIED.toml",
         "changelog.d/LE-AGENT-PS-REMOTE-HOST-QUERY-FAULTS.md",
         "changelog.d/spawner-dead-run-reap.md",
         "deploy/manifest.toml",

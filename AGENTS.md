@@ -63,6 +63,7 @@ run in parallel and merge automatically when the queue's required checks are gre
   both sides. Each line is an independent mapping. GitHub's hosted merge ignores the union
   attribute (PR #1456 reported `CONFLICTING` when a local merge was clean). Resolve the
   conflict on the pull request branch until mappings live in per-change fragments.
+- A change that declares a capability adds its own `capabilities.d/<ITEM>.toml` fragment.
 - Follow `skills/attended-implementer/references/operating-model.md`, "Integration and landing",
   for landing authority and procedure.
 
