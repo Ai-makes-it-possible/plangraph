@@ -13,35 +13,16 @@ mod clock_contracts {
 use pyo3::{prelude::*, types::*};
 use std::sync::{
     atomic::{AtomicU64, Ordering},
-    Arc, Mutex,
+    Arc,
 };
 
-static PYTHON: Mutex<()> = Mutex::new(());
+#[allow(dead_code)]
+#[path = "../../test_support/python.rs"]
+mod test_python;
 
-/// Scope patches to a single interpreter fixture even when Rust tests run concurrently.
-fn python(test: impl FnOnce(Python<'_>) -> PyResult<()>) {
-    let _guard = PYTHON.lock().unwrap_or_else(|e| e.into_inner());
-    Python::attach(|py| {
-        let sys = py.import("sys").unwrap();
-        let path = sys.getattr("path").unwrap().cast_into::<PyList>().unwrap();
-        let source = concat!(env!("CARGO_MANIFEST_DIR"), "/../../src");
-        path.insert(0, source).unwrap();
-        let _path = ImportPath(path);
-        let result = test(py);
-        if let Err(error) = result {
-            error.print(py);
-            panic!("clock contract failed");
-        }
-    });
-}
+test_python::embedded_python_scope!(crate::test_python::checkout_source);
 
-struct ImportPath<'py>(Bound<'py, PyList>);
-
-impl Drop for ImportPath<'_> {
-    fn drop(&mut self) {
-        self.0.del_item(0).expect("restore Python import path");
-    }
-}
+use embedded_python::with_source as python;
 
 /// Replace a Python fixture dependency and restore it on error or unwind.
 struct Patch<'py>(Bound<'py, PyAny>, &'static str, Bound<'py, PyAny>);

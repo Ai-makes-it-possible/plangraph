@@ -6,6 +6,60 @@ use std::{
 
 #[path = "../../test_support/python.rs"]
 mod test_python;
+
+#[test]
+fn merged_go_scan_skips_completed_work_and_unavailable_projections() {
+    let output = test_python::command()
+        .env("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"))
+        .args(["-c", r#"
+import subprocess
+from types import SimpleNamespace
+from unittest.mock import patch
+from plangraph.keeper.store_runs import RunsMixin
+
+head = 'a' * 40
+item = {'key': 'demo:A', 'project': 'demo'}
+
+class Scan(RunsMixin):
+    decisions = SimpleNamespace(
+        _rows_strict=lambda: {'D-1': ['| D-1 | demo | GO demo:A |']},
+        decisions=lambda: {'D-1'}, fields=lambda did: {})
+    def _ctx(self, item, now):
+        return SimpleNamespace(decisions=self.decisions)
+    def _merge_project(self, item):
+        return item['project']
+    def _go_row_dated(self, decisions, did):
+        return True
+    def _merged_go_proof(self, item, did, now, *, all_work=False):
+        return head, None
+    def _merged_go_part(self, *args):
+        raise AssertionError('the part was checked after the earlier row completed the scan')
+
+scan = Scan()
+complete = {head: {'decision_id': 'D-1'}}
+with patch.object(subprocess, 'run', side_effect=AssertionError('launched after all heads were dated')):
+    scan._merged_scan_go_rows(item, complete, 1)
+for failure in (FileNotFoundError('missing'), subprocess.TimeoutExpired('policy', 10),
+                subprocess.CalledProcessError(2, 'policy')):
+    with patch.object(subprocess, 'run', side_effect=failure) as run:
+        proofs = {head: {}}
+        scan._merged_scan_go_rows(item, proofs, 1)
+        assert proofs == {head: {}}
+        assert run.call_count == 1
+reply = '{"D-1": [true, null], "D-2": [false, [["head"], ["part"]]]}'
+with patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, reply)) as run:
+    proofs = {head: {}}
+    scan._merged_scan_go_rows(item, proofs, 1)
+    assert proofs == complete
+    assert run.call_count == 1
+"#])
+        .output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
 /// Keeper refuses unavailable or invalid parser replies and ignores PATH lookup.
 #[test]
 fn keeper_go_parser_uses_the_configured_binary_and_fails_closed() {

@@ -404,10 +404,8 @@ class RunsMixin:
         its list omits is also covered by a part head the row names (``part``, else ``None``).
         """
         decisions = decisions or self._ctx(item, now).decisions
-        rows = decisions._rows_strict().get(decision_id, ())
-        project = self._merge_project(item)
-        with contextlib.suppress(OSError, ValueError, __import__("subprocess").SubprocessError): return ((part := self._merged_go_part(item, scope[1])) is not None, part) if (scope := json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--scope-proof"], input=json.dumps(dict(rows=rows, project=item["project"], merge_project=project, key=item["key"], require_key=require_key)), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout))[1] is not None else (scope[0], None)
-        return False, None
+        with contextlib.suppress(OSError, ValueError, TypeError, IndexError, __import__("subprocess").SubprocessError): part = None; return ((part := self._merged_go_part(item, scope[1])) is not None, part) if (scope := getattr(decisions, "scoped_go", {}).get(decision_id) or json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--scope-proof"], input=json.dumps(dict(rows=decisions._rows_strict().get(decision_id, ()), project=item["project"], merge_project=self._merge_project(item), key=item["key"], require_key=require_key)), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout))[1] is not None else (scope[0], None)
+        return part is not None, part
 
     def _merged_go_part(self, item, text):
         """Full head of the part a GO row names that lies in its GO-HEAD and carries the item's Plan-Item commit.
@@ -545,9 +543,12 @@ class RunsMixin:
         decisions = self._ctx(item, now).decisions
         dated = {h: self._go_row_dated(decisions, p["decision_id"])
                  for h, p in proofs.items() if "decision_id" in p}
-        for did in (did for did, part in json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--scope-batch"], input=json.dumps(dict(rows=decisions._rows_strict(), project=item["project"], merge_project=self._merge_project(item), key=item["key"], require_key=True)), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout) if part is None or self._merged_go_part(item, part)):
+        with contextlib.suppress(OSError, ValueError, TypeError, __import__("subprocess").SubprocessError): decisions = __import__("types").SimpleNamespace(decisions=(scopes := {}).keys, fields=decisions.fields, _rows_strict=decisions._rows_strict, scoped_go=scopes); scopes.update(json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--scope-batch"], input=json.dumps(dict(rows=decisions._rows_strict(), project=item["project"], merge_project=self._merge_project(item), key=item["key"], require_key=True)), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout)) if not all(dated.get(h) for h in proofs) else None
+        for did in sorted(decisions.decisions()):
             if all(dated.get(h) for h in proofs):
                 break
+            if not self._merged_go_scope_matches(did, item, now, decisions=decisions):
+                continue
             try:
                 other_head, _ = self._merged_go_proof(item, did, now, all_work=True)
             except Refused:

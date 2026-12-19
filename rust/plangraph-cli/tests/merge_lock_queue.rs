@@ -4,8 +4,14 @@ use std::{
     process::{Command, Stdio},
 };
 
-#[path = "support/keeper_python.rs"]
-mod keeper_python;
+#[allow(dead_code)]
+#[path = "../../test_support/python.rs"]
+mod test_python;
+
+test_python::embedded_python_scope!(
+    crate::test_python::checkout_source,
+    "PG_KEEPER_POLICY_BIN" = env!("CARGO_BIN_EXE_plangraph")
+);
 
 /// Use the policy protocol that Keeper runs within a lease transaction.
 fn policy(action: &str, request: Value) -> Value {
@@ -189,7 +195,7 @@ esac
 /// Drive the live Python adapter through the real Rust policy binary.
 fn keeper_transaction() {
     use pyo3::{prelude::*, types::*};
-    keeper_python::with_policy(|py| {
+    embedded_python::with_source(|py| {
         let sqlite = py.import("sqlite3")?;
         let conn = sqlite.call_method1("connect", (":memory:",))?;
         conn.setattr("row_factory", sqlite.getattr("Row")?)?;

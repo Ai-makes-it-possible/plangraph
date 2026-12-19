@@ -2,8 +2,14 @@ use serde_json::{json, Value};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-#[path = "support/keeper_python.rs"]
-mod keeper_python;
+#[allow(dead_code)]
+#[path = "../../test_support/python.rs"]
+mod test_python;
+
+test_python::embedded_python_scope!(
+    crate::test_python::checkout_source,
+    "PG_KEEPER_POLICY_BIN" = env!("CARGO_BIN_EXE_plangraph")
+);
 
 struct Snapshot<'py>(pyo3::Bound<'py, pyo3::PyAny>);
 
@@ -72,7 +78,7 @@ fn scanned_go_rows_return_one_projection_with_part_facts() {
         "D-5":["| D-5 | wrong | GO demo:A |"],
         "D-6":["| D-6 | demo | GO demo:A |", "| D-6 | demo | WAIT |"]
     });
-    assert_eq!(request("--scope-batch", &json!({"rows":rows,"project":"demo","merge_project":"forge","key":"demo:A","require_key":true}).to_string()), json!([["D-2",null],["D-3",[[head],["bbbbbbb"]]]]));
+    assert_eq!(request("--scope-batch", &json!({"rows":rows,"project":"demo","merge_project":"forge","key":"demo:A","require_key":true}).to_string()), json!({"D-2":[true,null],"D-3":[false,[[head],["bbbbbbb"]]]}));
 }
 
 #[test]
@@ -162,7 +168,7 @@ fn live_adapter(first: &str, second: &str) {
         format!("| ID | Project | Decision |\n{first}\n{second}\n````markdown\n```\n| D-43 | demo | Closes: demo:B |\n| 3.37 | 2099-01-01 |\n````\n| D-43 | demo | Closes: demo:A@abcdef0 |\n| 3.37 | 2026-11-15 |\n"),
     )
     .unwrap();
-    keeper_python::with_policy(|py| {
+    embedded_python::with_source(|py| {
         let adapter = py
             .import("plangraph.keeper.evidence_decisions")?
             .getattr("DecisionsAdapter")?

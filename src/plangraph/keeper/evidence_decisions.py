@@ -236,7 +236,7 @@ def _decision_cell(row: str) -> str:
 
 
 def _prose_lines(text: str):
-    """Yield lines outside fenced and indented code blocks."""
+    """Return lines outside fenced and indented code blocks."""
     return __import__("json").loads(subprocess.run([os.path.abspath(os.environ.get("PG_KEEPER_POLICY_BIN", os.path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--prose-lines"], input=text, encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout) if text else []
 
 

@@ -211,15 +211,12 @@ fn scope<'a>(rows: &'a [String], facts: &Scope) -> (bool, Option<&'a str>) {
 
 /// Send only explicit matches and candidates with complete, already parsed part facts.
 fn batch_scope(query: &ScopeBatch) -> Value {
-    let candidates: Vec<_> = query
+    let candidates: BTreeMap<_, _> = query
         .rows
         .iter()
         .filter_map(|(id, rows)| {
             let (matched, proof) = scope_proof(rows, &query.scope);
-            if matched {
-                return Some(json!([id, null]));
-            }
-            proof.map(|proof| json!([id, proof]))
+            (matched || proof.is_some()).then_some((id, (matched, proof)))
         })
         .collect();
     json!(candidates)

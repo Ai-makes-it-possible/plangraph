@@ -298,7 +298,9 @@ answer one real failure.
    unfinished private-key blocks. The `clock_contracts` Rust target drives the
    live Python timer seams with a Rust-owned monotonic clock and deterministic
    transport or thread fixtures. The snapshot fixture starts the actual writer
-   and records its automatic builds before the simulated stream stops. Examples:
+   and bounds its first two automatic builds by their injected-clock deadlines.
+   In-process Python tests share the checkout import and environment scope in
+   `rust/test_support/python.rs`. Examples:
    tests/test_spawner_base_fresh.py `test_probe_budget_counts_routing_time_spent_before_the_run_record`
    (`assert 1.82 < 1.8`, five reruns); `test_admission_timeout_fails_original_run_records`
    (`assert 1 > 1` against a 0.3 s watchdog); pg-spawnd/tests/placement_spawn.rs:132
