@@ -274,6 +274,7 @@ configuration/retired.toml -> docs/ci-gate.md
 rust/worker-core/src/retired_orders.rs -> docs/host-tools.md
 rust/worker-core/tests/retirement_orders.rs -> docs/host-tools.md
 rust/plangraph-cli/src/keeper_deploy.rs -> deploy/systemd/README.md
+rust/plangraph-cli/src/keeper_deploy/** -> deploy/systemd/keeper-deploy.md
 rust/plangraph-cli/src/land/deploy_parts.rs -> docs/landing-train.md
 rust/plangraph-cli/tests/land_train_deploy_attribution.rs -> docs/landing-train.md
 rust/plangraph-cli/tests/keeper_deploy_smoke.rs -> deploy/systemd/README.md
