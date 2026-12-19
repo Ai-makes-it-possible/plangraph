@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::Read;
 
-const OWNER_PREFIX: &str = "pg-fifo:";
+use pg_worker_core::landing_journal::{bind_lease, FIFO_OWNER_PREFIX as OWNER_PREFIX};
 const STATE_PREFIX: &str = "@merge-waits/";
 const DAY: u64 = 86_400;
 
@@ -485,30 +485,6 @@ fn verify_checks(ready: &Ready) -> Result<(), String> {
 /// Keep the legacy repo wire shape and carry the exact queued identity on acquisition.
 pub(super) fn journal_body(input: impl Read) -> Result<Value, String> {
     let mut body: Value = serde_json::from_reader(input).map_err(|_| "invalid landing JSON")?;
-    let Some(context) = body["repo"].as_object() else {
-        return Ok(body);
-    };
-    let repo = context
-        .get("repo")
-        .and_then(Value::as_str)
-        .ok_or("lease context missing repo")?
-        .to_owned();
-    if body["action"] == "acquire" {
-        let ticket: Ticket = serde_json::from_value(
-            context
-                .get("ticket")
-                .cloned()
-                .ok_or("lease context missing ticket")?,
-        )
-        .map_err(|e| e.to_string())?;
-        let owner = body["owner"]
-            .as_str()
-            .ok_or("lease context missing owner")?
-            .to_owned();
-        let encoded =
-            serde_json::to_string(&Encoded { owner, ticket }).map_err(|e| e.to_string())?;
-        body["owner"] = json!(format!("{OWNER_PREFIX}{encoded}"));
-    }
-    body["repo"] = json!(repo);
+    bind_lease(&mut body)?;
     Ok(body)
 }
