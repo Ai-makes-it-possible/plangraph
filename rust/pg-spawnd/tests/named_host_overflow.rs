@@ -96,6 +96,39 @@ fn placed_host_identity_is_scrubbed_by_both_test_entry_points() {
     }
 }
 
+/// Keep the placement helper available when the remote transport owns subprocess dispatch.
+#[test]
+fn overflow_placement_uses_the_staged_local_helper() {
+    let home = tempfile::tempdir().unwrap();
+    let output = test_python::command()
+        .env("HOME", home.path())
+        .env("XDG_STATE_HOME", home.path())
+        .env("PATH", home.path())
+        .env("PLANGRAPH_TEST_FLEET_SPAWND", binary::spawnd())
+        .args([
+            "-c",
+            r#"
+from types import SimpleNamespace
+from unittest.mock import patch
+from plangraph.spawner import host_ready_source, overflow
+
+worker = dict(ssh='worker', ok=True, fresh=True, live_runs=0,
+              mem_available_mb=9000, role_mb=2048, floor_mb=3000)
+local_transport = SimpleNamespace(run=host_ready_source.subprocess.run)
+with patch.object(host_ready_source, 'subprocess', local_transport), \
+     patch.object(overflow.subprocess, 'run', side_effect=AssertionError('remote transport used')):
+    assert overflow.decide(4000, 2048, 3000, {'worker': worker}, True).host == 'worker'
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[test]
 fn named_host_policy_at_overflow_transport() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

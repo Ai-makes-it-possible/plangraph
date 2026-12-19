@@ -130,6 +130,7 @@ considers ready workers before `placement_fallback` hosts. A refused card host p
 admission. Measured candidates, including local, rank by CPU headroom and pressure. Unmeasured
 candidates rank by free RAM above the floor. Private repositories keep the bounded local memory
 queue. Pinned-leg availability uses the probe age at the launch adapter's supplied timestamp.
+The local placement probe uses the staged `PLANGRAPH_TEST_FLEET_SPAWND` executable in CI, even when SSH fixtures replace `PATH`.
 A host whose `roles` list no development role, or whose `max_runs` is zero,
 orchestrates: it takes an implement, review, research, judge or check role only
 after every connected worker refuses. That local fallback is recorded with
