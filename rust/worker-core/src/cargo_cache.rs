@@ -463,19 +463,23 @@ mod tests {
         assert!(journal.contains("\"event\":\"removed\""));
     }
 
-    /// A legacy-only reader can prove the completed seat's target is idle.
+    /// A failed probe retains the target until a complete inventory can prove it idle.
     #[test]
     #[cfg(target_os = "linux")]
-    fn completed_review_target_uses_legacy_reader_when_hygiene_probe_fails() {
+    fn completed_review_target_requires_complete_process_evidence() {
+        use crate::disk_hygiene::HygieneInventory;
         use std::{fs, process::Command};
 
-        const FIXTURE: &str = "PG_REVIEW_LEGACY_READER_FIXTURE";
+        const FIXTURE: &str = "PG_REVIEW_PROCESS_EVIDENCE_FIXTURE";
         if let Some(root) = env::var_os(FIXTURE) {
             let root = PathBuf::from(root);
             let target = root.join("cargo-target");
             let original = target.symlink_metadata().unwrap();
+            let idle_target = root.join("idle-target");
+            let idle_original = idle_target.symlink_metadata().unwrap();
             let state = root.join("state");
             let probe = root.join("reader.json");
+            let hygiene = root.join("reader.hygiene");
             let output = target.join("output");
             let remove = || {
                 reclaim_finished_review_target_for(&root, &target, &original, None, Some(&state))
@@ -490,13 +494,39 @@ mod tests {
             drop(open);
             fs::remove_file(&probe).unwrap();
             assert!(!remove(), "unavailable legacy evidence keeps the target");
-            // Cargo may be running elsewhere, including the test runner itself.
             evidence(&[], true);
             assert!(
-                remove(),
-                "complete idle evidence lets the finished seat reclaim its target"
+                !remove(),
+                "legacy paths cannot rule out an environment reservation"
             );
-            assert!(!target.exists());
+            fs::write(&hygiene, b"invalid inventory").unwrap();
+            assert!(!remove(), "malformed hygiene evidence must keep the target");
+            assert!(!state.join("cleanup.ndjson").exists());
+
+            let active = env::var_os("CARGO_TARGET_DIR").unwrap();
+            assert_eq!(Path::new(&active), target);
+            let mut inventory = HygieneInventory::default();
+            inventory.cargo_targets.insert(active.into_encoded_bytes());
+            fs::write(&hygiene, serde_json::to_vec(&inventory).unwrap()).unwrap();
+            assert!(
+                !remove(),
+                "a known environment reservation keeps the target"
+            );
+
+            fs::write(root.join("reader.retry"), []).unwrap();
+            assert!(
+                reclaim_finished_review_target_for(
+                    &root,
+                    &idle_target,
+                    &idle_original,
+                    None,
+                    Some(&state),
+                )
+                .unwrap(),
+                "a complete follow-up inventory lets the finished seat reclaim its idle target",
+            );
+            assert!(!idle_target.exists());
+            assert!(output.exists());
             return;
         }
 
@@ -505,21 +535,21 @@ mod tests {
                 .unwrap();
         let root = fixture.path().canonicalize().unwrap();
         fs::create_dir(root.join("cargo-target")).unwrap();
+        fs::create_dir(root.join("idle-target")).unwrap();
         fs::write(root.join("cargo-target/output"), b"review output").unwrap();
         let reader = crate::executable_test_support::write_ready_script(
             &root,
             "reader",
-            "#!/bin/sh\ncase \"$1\" in --references) exec cat \"$0.json\";; *) exit 2;; esac\n",
+            "#!/bin/sh\ncase \"$1\" in\n--references) exec cat \"$0.json\";;\n--hygiene-references)\n  if [ -f \"$0.retry\" ]; then rm \"$0.retry\"; exit 2; fi\n  exec cat \"$0.hygiene\";;\n*) exit 2;;\nesac\n",
         );
         let module = module_path!().split_once("::").unwrap().1;
         let output = Command::new(env::current_exe().unwrap())
             .args([
                 "--exact",
-                &format!(
-                    "{module}::completed_review_target_uses_legacy_reader_when_hygiene_probe_fails"
-                ),
+                &format!("{module}::completed_review_target_requires_complete_process_evidence"),
             ])
             .env(FIXTURE, &root)
+            .env("CARGO_TARGET_DIR", root.join("cargo-target"))
             .env("PG_PROCESS_INVENTORY", "reader")
             .env("PG_PROCESS_CWD_READER", reader)
             .output()

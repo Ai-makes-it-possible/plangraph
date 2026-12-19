@@ -11,6 +11,15 @@ use std::{
     time::SystemTime,
 };
 
+#[cfg(target_os = "linux")]
+use {
+    crate::disk_hygiene::HygieneInventory,
+    std::time::{Duration, Instant},
+};
+
+#[cfg(target_os = "linux")]
+const PROCESS_INVENTORY_BUDGET: Duration = Duration::from_secs(5);
+
 fn remove_path(path: &Path) -> io::Result<()> {
     if path.is_symlink() || path.is_file() {
         fs::remove_file(path)
@@ -116,7 +125,8 @@ pub(crate) fn target_has_no_references(path: &Path) -> bool {
 pub(crate) fn no_references_except_lease(path: &Path, lease: &Path) -> bool {
     #[cfg(target_os = "linux")]
     {
-        reference_protection(path, lease).is_ok_and(|reason| reason.is_none())
+        process_inventory(Instant::now() + PROCESS_INVENTORY_BUDGET)
+            .is_ok_and(|inventory| inventory.blocking_reason(path, lease, &[]).is_none())
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -125,27 +135,32 @@ pub(crate) fn no_references_except_lease(path: &Path, lease: &Path) -> bool {
     }
 }
 
-/// Distinguish a failed inventory from an inventory that reports a protected target.
+/// Read process paths and Cargo reservations within the caller's deadline.
 #[cfg(target_os = "linux")]
-fn reference_protection(path: &Path, lease: &Path) -> io::Result<Option<&'static str>> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    use crate::disk_runtime::hygiene_references;
+fn process_inventory(deadline: Instant) -> io::Result<HygieneInventory> {
     #[cfg(any(test, feature = "test-support"))]
-    let rows = crate::disk_runtime::test_support::references(deadline)
-        .unwrap_or_else(|| hygiene_references(deadline));
-    #[cfg(not(any(test, feature = "test-support")))]
-    let rows = hygiene_references(deadline);
-    rows.map(|inventory| inventory.blocking_reason(path, lease, &[]))
+    if let Some(rows) = crate::disk_runtime::test_support::references(deadline) {
+        return rows;
+    }
+    crate::disk_runtime::hygiene_references(deadline)
 }
 
-/// Check a drained review's target under the reclamation lease, with legacy process evidence as a fallback.
+/// Require a complete follow-up inventory when the first probe fails.
 #[cfg(unix)]
 pub(crate) fn finished_review_target_is_idle(path: &Path, original: &fs::Metadata) -> bool {
     #[cfg(target_os = "linux")]
-    let idle = match reference_protection(path, Path::new("")) {
-        Ok(reason) => reason.is_none(),
-        Err(_) => crate::disk_runtime::process_references()
-            .is_ok_and(|(paths, _)| !paths.iter().any(|reference| reference.starts_with(path))),
+    let idle = {
+        let deadline = Instant::now() + PROCESS_INVENTORY_BUDGET;
+        process_inventory(deadline)
+            .or_else(|error| {
+                // A transient failure can only be recovered by another full probe.
+                if Instant::now() < deadline {
+                    process_inventory(deadline).and_then(HygieneInventory::require_complete)
+                } else {
+                    Err(error)
+                }
+            })
+            .is_ok_and(|inventory| !inventory.blocks(path))
     };
     #[cfg(not(target_os = "linux"))]
     let idle = true;
