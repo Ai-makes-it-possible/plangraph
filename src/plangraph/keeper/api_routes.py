@@ -530,7 +530,7 @@ class MergeRefresh:
                     scan._release_project, scan._release_coverage = self._read_release_coverage(scan)
                     published = {field: scan.__dict__[field] for field in self._FIELDS}
                 except Exception:
-                    published = None
+                    published = getattr(self, "_record_scan_failure", lambda *_: None)(generation, started, __import__("sys").exception())
                 with ExitStack() as publication:
                     with counters.stage("publish_wait"):
                         publication.enter_context(self._lock)

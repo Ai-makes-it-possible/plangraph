@@ -1,0 +1,1 @@
+- Scheduled Keeper merge close reports refresh failures with their reasons and retains available failure fields in the unit journal. A continuation waits for the previous state writer and then resumes its pending scan. Deploy the updated CLI and continuation unit, and restart Keeper through the native launcher to expose the scan diagnostics.
