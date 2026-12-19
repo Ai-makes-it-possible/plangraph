@@ -10,10 +10,10 @@ python3 tools/affected_tests.py --base origin/main --local --files-only --run
 The native `plangraph affected-test-run` command accepts a selected test plan
 on stdin. The Python CLI retains its checkout-local execution path. On Linux
 the native runner owns its process scope and records its PID and start tick.
-Its budget is 540 seconds for local plans and 1,500 seconds otherwise.
-`PG_AFFECTED_TIMEOUT_SECONDS` overrides the budget. Normal exit records the
-result. Spawner supervisor reconciliation settles a killed runner after
-verifying its original PID is gone, releasing protection for the run directory.
+`PG_AFFECTED_TIMEOUT_SECONDS` overrides the default budget (540 seconds for local
+plans, 1,500 otherwise). The runner kills the process group, waits for its live
+members to exit, then reaps the leader and records the result. Reconciliation
+verifies a killed runner's original PID is gone before releasing protection for its run directory.
 
 The compatibility selector also uses the bounded checkout hash from
 `plangraph affected-tree-hash ROOT` before classifying a retry as flaky.
