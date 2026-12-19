@@ -34,7 +34,6 @@ def annotate_item(record, card, *, inherit=False):
     members = batch_members(card)
     if members:
         record['item_keys'] = members
-    with __import__("contextlib").suppress(KeyError, TypeError, ValueError, OSError, __import__("subprocess").SubprocessError): record["effort_decision"] = __import__("subprocess").run(["plangraph", "review-effort-annotation", record["role"], card["effort_decision"]], capture_output=True, encoding="utf-8", check=True, timeout=10).stdout.strip()
     if record.get('role') == 'review' and (writer_run := native_writer_review(card)):
         record['native_writer_run'] = writer_run
     if value and record.get('role') == 'review' and not inherit:
