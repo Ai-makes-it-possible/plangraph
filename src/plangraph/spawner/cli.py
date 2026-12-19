@@ -466,7 +466,7 @@ def main(argv=None):
                 served = {leg['id'] for leg in writers['legs']}
                 skipped = {row['leg']: row['reason'] for row in writers['skipped']}
                 rows = get_catalog_models()
-                result['work_mode_writer_legs'] = json.loads(subprocess.run([os.environ.get("PLANGRAPH_LIFECYCLE_PUBLISHER") or __import__("plangraph.fleet_snapshot", fromlist=["_projection_binary"])._projection_binary(), "routing-catalog", "writer-snapshot"], input=json.dumps(dict(legs=DEFAULT_LEGS, rows=rows, served=sorted(served), skipped=skipped), default=__import__("dataclasses").asdict), encoding="utf-8", capture_output=True, check=True, timeout=10).stdout)
+                result['work_mode_writer_legs'] = __import__("plangraph.fleet_snapshot", fromlist=["routing_projection"]).routing_projection("writer-snapshot", dict(legs=[__import__("dataclasses").asdict(leg) for leg in DEFAULT_LEGS], rows=rows, served=sorted(served), skipped=skipped))
         elif args.verb == 'spawn':
             from plangraph.planner.route_policy import refuse_card_sandbox
             try:

@@ -1,0 +1,1 @@
+- Project the checkout CLI writer snapshot with the shared Rust routing library in the same process.

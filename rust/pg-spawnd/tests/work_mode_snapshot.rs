@@ -13,13 +13,15 @@ fn writer_snapshot_preserves_catalog_score_and_planner_quota_filter() {
     let script = r#"
 from types import SimpleNamespace as N
 from unittest.mock import patch
+from dataclasses import asdict
+from plangraph.planner.legs import Leg
 from plangraph.spawner import cli
-strong = N(id='strong', model='strong-model', harness='opencode', roles=['implement'])
-weak = N(id='weak', model='weak-model', harness='opencode', roles=['implement'])
-writer = N(to_dict=lambda: dict(legs=[dict(id=weak.id)], skipped=[dict(leg=strong.id, reason='limited')]))
+strong = Leg('strong', 'paid', 'opencode', 'strong-model', 'mimo', ('128k',), 100000, False, roles=('implement',))
+weak = Leg('weak', 'paid', 'opencode', 'weak-model', 'mimo', ('128k',), 100000, False, roles=('implement',))
+writer = N(to_dict=lambda: dict(legs=[asdict(weak)], skipped=[dict(leg=strong.id, reason='limited')]))
 service = N(route=lambda *a, **kw: writer, _route=lambda *a, **kw: writer)
 rows = [dict(id=strong.model, aa_intelligence=60), dict(id=weak.model, aa_intelligence=40)]
-with patch.object(cli, 'SpawnService', return_value=service), patch('plangraph.planner.legs.DEFAULT_LEGS', [strong, weak]), patch('plangraph.routing_support.resolver.get_catalog_models', return_value=rows):
+with patch.object(cli, 'SpawnService', return_value=service), patch('plangraph.planner.legs.DEFAULT_LEGS', [strong, weak]), patch('plangraph.routing_support.resolver.get_catalog_models', return_value=rows), patch.object(cli.subprocess, 'run', side_effect=AssertionError('catalog projection started a process')):
     cli.main(['route', '--role', 'review', '--exclude-family', 'openai', '--card', '{"estimate_tokens":100}', '--writer-snapshot', '--json'])
 "#;
     let output = test_python::command()
