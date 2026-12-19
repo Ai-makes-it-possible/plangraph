@@ -5,16 +5,18 @@ use pg_worker_core::{host_command, redact::redact};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    io::{self, Read, Seek},
+    io::{self, Read, Seek, Write},
     path::Path,
     process::Command,
     time::Duration,
 };
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Request<C> {
     sha: String,
     config: C,
+    nonce: [u8; 32],
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -62,22 +64,30 @@ pub(super) fn activate(
     home: &Path,
     sha: &str,
     names: &[String],
+    snapshot: &mut Snapshot,
 ) -> Result<Value, Failure> {
     let program = executable("plangraph");
     if !names.contains(&program) {
         // Older custom manifests can install a tool set without the main CLI.
-        return apply(config, home, sha);
+        return apply(config, home, sha, snapshot);
     }
+    let activation_error = |error: &dyn std::fmt::Display| Step::CandidateActivation.failure(error);
+    let mut nonce = [0; 32];
+    getrandom::fill(&mut nonce).map_err(|error| activation_error(&error))?;
+    let bytes = serde_json::to_vec(&Request {
+        config,
+        sha: sha.into(),
+        nonce,
+    })
+    .map_err(|error| activation_error(&error))?;
     let mut request =
         tempfile::tempfile().map_err(|error| Step::CandidateActivation.failure(error))?;
-    serde_json::to_writer(
-        &mut request,
-        &Request {
-            config,
-            sha: sha.into(),
-        },
-    )
-    .map_err(|error| Step::CandidateActivation.failure(error))?;
+    request
+        .write_all(&bytes)
+        .map_err(|error| activation_error(&error))?;
+    snapshot
+        .authorize(&bytes)
+        .map_err(|error| activation_error(&error))?;
     request
         .rewind()
         .map_err(|error| Step::CandidateActivation.failure(error))?;
@@ -111,20 +121,22 @@ pub(super) fn activate(
 }
 
 /// Check the pinned release and run activation operations under the supervisor's journal.
-fn apply(config: &Config, home: &Path, sha: &str) -> Result<Value, Failure> {
+fn apply(
+    config: &Config,
+    home: &Path,
+    sha: &str,
+    snapshot: &mut Snapshot,
+) -> Result<Value, Failure> {
     let repo = &config.repo;
-    let journal = state_path(home).join("rollout-restore.json");
-    let snapshot =
-        Snapshot::load(&journal).map_err(|error| Step::CandidateActivation.failure(error))?;
-    let Some(snapshot) = snapshot.filter(|snapshot| snapshot.matches_release(repo, sha)) else {
+    if !snapshot.matches_release(repo, sha) {
         return Err(Step::CandidateActivation.failure("candidate has no matching rollout journal"));
-    };
+    }
     config
         .validate()
         .map_err(|error| Step::CandidateActivation.failure(error))?;
     let receipt = readback(repo, sha, home, config.with_keeper_backup, true)
         .map_err(|error| Step::Readback.failure(error))?;
-    units::activate(repo, home, sha, &config.units, &snapshot.drop_ins)
+    units::activate(repo, home, sha, &config.units, snapshot)
         .map_err(|error| Step::InstallUnits.failure(error))?;
     let names: Vec<_> = receipt["binaries"]
         .as_object()
@@ -141,21 +153,52 @@ fn apply(config: &Config, home: &Path, sha: &str) -> Result<Value, Failure> {
         health_checks::spawn_health(repo, &config.spawn)
     })
     .map_err(|error| Step::DryRunSpawn.failure(error))?;
+    for timer in units::plan(repo, sha, &config.units)
+        .map_err(|error| Step::InstallUnits.failure(error))?
+        .timers
+    {
+        snapshot
+            .enable_timer(&timer)
+            .map_err(|error| Step::InstallUnits.failure(error))?;
+    }
     Ok(receipt)
 }
 
 /// Receive one private activation request and return a machine-readable outcome.
 pub(super) fn run() -> i32 {
     let result = (|| {
-        let home = Env::from_process()
-            .home
-            .ok_or("HOME is required for candidate activation")?;
-        let request: Request<Config> =
-            serde_json::from_reader(io::stdin().lock().take(1024 * 1024))
-                .map_err(|_| "invalid candidate activation request")?;
-        Ok::<_, &str>(apply(&request.config, &home, &request.sha))
-    })()
-    .unwrap_or_else(|error| Err(Step::CandidateActivation.failure(error)));
+        let home = Env::from_process().home.ok_or_else(|| {
+            Step::CandidateActivation.failure("HOME is required for candidate activation")
+        })?;
+        let state = state_path(&home);
+        let err = |reason: &str| Step::CandidateActivation.failure(reason);
+        let _request_lock = super::cycle_lock(&state.join("candidate-request"))
+            .map_err(|error| err(&error))?
+            .ok_or_else(|| err("another candidate activation is running"))?;
+        if crate::atomic::lock_available(&state.join("host-rollout"))
+            .map_err(|error| Step::CandidateActivation.failure(error))?
+        {
+            return Err(err(
+                "candidate activation requires a live rollout supervisor",
+            ));
+        }
+        let mut bytes = Vec::new();
+        io::stdin()
+            .lock()
+            .take(1024 * 1024 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| Step::CandidateActivation.failure(error))?;
+        if bytes.len() > 1024 * 1024 {
+            return Err(err("candidate activation request is too large"));
+        }
+        let mut snapshot = Snapshot::load(&state.join("rollout-restore.json"))
+            .map_err(|error| err(&error))?
+            .ok_or_else(|| err("candidate has no matching rollout journal"))?;
+        snapshot.consume(&bytes).map_err(|error| err(&error))?;
+        let request: Request<Config> = serde_json::from_slice(&bytes)
+            .map_err(|_| err("invalid candidate activation request"))?;
+        apply(&request.config, &home, &request.sha, &mut snapshot)
+    })();
     match serde_json::to_writer(io::stdout().lock(), &result) {
         Ok(()) => 0,
         Err(_) => 1,

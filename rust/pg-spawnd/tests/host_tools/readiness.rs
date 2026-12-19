@@ -1,5 +1,39 @@
 use std::process::Command;
 
+/// The WSL step-plan route returns the structured probe failure before guest warnings.
+#[cfg(unix)]
+#[test]
+fn wsl_step_plan_keeps_disk_finding_ahead_of_guest_warnings() {
+    use pg_worker_core::executable_test_support::write_executable;
+    use std::{io::Write, process::Stdio};
+    let home = tempfile::tempdir().unwrap();
+    let settings = home.path().join("guest.env");
+    std::fs::write(&settings, "invalid guest line\n").unwrap();
+    write_executable(home.path().join("pg-spawnd"), "#!/bin/sh\n[ \"$*\" = 'host build-target' ] || exit 3\necho 'disk_low: fixture drive unavailable' >&2\nexit 2\n");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+        .env_clear()
+        .env("HOME", home.path())
+        .env("PATH", home.path())
+        .env("PLANGRAPH_ENV_FILE", settings)
+        .arg("steps")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    write!(
+        child.stdin.take().unwrap(),
+        "{}",
+        serde_json::json!({"host_env_defaults": true,
+        "steps": [{"argv": ["pg-spawnd", "host", "build-target"]}]})
+    )
+    .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert_eq!(output.stderr, b"disk_low: fixture drive unavailable\n");
+}
+
 /// A WSL hop can deliver guest diagnostics on stdout with CRLF line endings.
 #[cfg(unix)]
 #[test]

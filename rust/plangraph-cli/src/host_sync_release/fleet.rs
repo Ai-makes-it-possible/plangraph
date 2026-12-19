@@ -15,6 +15,7 @@ use std::{
 };
 
 const FLEET_BUDGET: Duration = Duration::from_secs(12);
+pub(super) const RECEIPT_NAMES_ENV: &str = "PLANGRAPH_RELEASE_RECEIPT_NAMES";
 
 /// Print the fleet readback, preserving unavailable hosts as null entries.
 pub(in crate::host_sync) fn run(args: &[OsString]) -> i32 {
@@ -40,11 +41,17 @@ fn collect(registry: &HostRegistry, deadline: Instant) -> BTreeMap<&str, Option<
         .resolve(&registry.self_host)
         .map(|host| host.id.as_str());
     collect_with(registry, |host, root| {
+        let names = std::iter::once(host.id.as_str())
+            .chain(host.aliases.iter().map(String::as_str))
+            .filter(|name| super::rollout::receipt_name(name))
+            .collect::<Vec<_>>()
+            .join(",");
         let mut command = if local_id == Some(host.id.as_str()) {
             let mut local = Command::new(std::env::current_exe().ok()?);
             local
                 .args(["host-sync", "--check-release", root, "--current"])
-                .env(ARTIFACT_RECEIPT_ENV, "1");
+                .env(ARTIFACT_RECEIPT_ENV, "1")
+                .env(RECEIPT_NAMES_ENV, &names);
             local
         } else {
             let mut remote = host_command::ssh(&host.ssh_route()?).ok()?;
@@ -67,6 +74,7 @@ fn collect(registry: &HostRegistry, deadline: Instant) -> BTreeMap<&str, Option<
             remote.args([
                 "env",
                 &format!("{ARTIFACT_RECEIPT_ENV}=1"),
+                &format!("{RECEIPT_NAMES_ENV}={names}"),
                 "plangraph",
                 "host-sync",
                 "--check-release",
@@ -97,9 +105,13 @@ fn collect(registry: &HostRegistry, deadline: Instant) -> BTreeMap<&str, Option<
             return None;
         }
         let mut report = json!({"revision": revision, "binaries": binaries});
-        for key in ["process_reader_current", "process_reader_artifact_current"] {
-            if let Some(current) = result[key].as_bool() {
-                report[key] = json!(current);
+        for key in [
+            "process_reader_current",
+            "process_reader_artifact_current",
+            "rollout_host",
+        ] {
+            if let Some(value) = result.get(key).filter(|value| !value.is_null()) {
+                report[key] = value.clone();
             }
         }
         Some(report)

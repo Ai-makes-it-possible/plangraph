@@ -294,8 +294,16 @@ pub fn run(plan: &Plan, out: &mut dyn Write) -> i32 {
 
 /// Run the plan and report every executed step, so a caller can bind a receipt to each one.
 pub fn run_collect(plan: &Plan, out: &mut dyn Write) -> RunReport {
+    let build_target = build_target_probe(plan);
+    let mut notices = Vec::new();
     let mut env = if plan.host_env_defaults {
-        match host_env_defaults() {
+        match host_env_defaults(|notice| {
+            if build_target {
+                notices.push(notice);
+            } else {
+                eprintln!("{notice}");
+            }
+        }) {
             Ok(pairs) => pairs,
             Err(error) => {
                 eprintln!("host environment: {error}");
@@ -356,10 +364,24 @@ pub fn run_collect(plan: &Plan, out: &mut dyn Write) -> RunReport {
             }
         }
     }
+    // Readiness interprets exit 2 and a disk_low line as one machine response.
+    // Guest-default warnings must only accompany outcomes outside that contract.
+    if !build_target || first_failure != 2 {
+        for notice in notices {
+            eprintln!("{notice}");
+        }
+    }
     RunReport {
         exit_code: first_failure,
         steps,
     }
+}
+
+/// Recognize the single build-target argv sent by the WSL readiness transport.
+fn build_target_probe(plan: &Plan) -> bool {
+    matches!(plan.steps.as_slice(), [step]
+        if step.argv.as_ref().is_some_and(|argv| argv == &["pg-spawnd", "host", "build-target"])
+            && step.fail_code.is_none() && step.receipt.is_none())
 }
 
 /// Parse a plan from JSON text.

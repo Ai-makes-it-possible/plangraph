@@ -1,6 +1,10 @@
 //! Install release-managed user services from the activated checkout.
-use super::health_checks::command;
+use super::{drop_ins, health_checks::command, restore::Snapshot};
 use crate::atomic;
+use crate::deploy_manifest::{
+    stamp::ReleaseStamp,
+    unit_templates::{self, InstallUnits},
+};
 use std::{
     ffi::OsStr,
     fs, io,
@@ -13,7 +17,7 @@ pub(super) fn activate(
     home: &Path,
     sha: &str,
     names: &[String],
-    drop_ins: &[PathBuf],
+    snapshot: &mut Snapshot,
 ) -> Result<(), String> {
     if names.is_empty() {
         return Ok(());
@@ -26,14 +30,29 @@ pub(super) fn activate(
         atomic::write(path, state.to_string().as_bytes())
             .map_err(|error| format!("plangraph-render.service state: {error}"))?;
     }
-    for name in names {
-        install(repo, name, &target.join(name), render.as_deref())?;
+    let plan = plan(repo, sha, names)?;
+    let python = crate::site::config::SiteConfig::load(home)?.keeper.python;
+    let python = crate::site::host_profile::expand_home(home, &python);
+    for (name, source) in &plan.files {
+        install(
+            repo,
+            sha,
+            source,
+            name,
+            &target.join(name),
+            render.as_deref(),
+            &python,
+        )?;
     }
-    for path in drop_ins {
-        retire_execution_override(path)?;
+    for path in &snapshot.drop_ins {
+        drop_ins::retire(path)?;
     }
     reload(repo)?;
-    control(repo, "restart", names.iter().map(String::as_str))
+    for name in names.iter().filter(|name| name.ends_with(".service")) {
+        snapshot.record_restart(name)?;
+        control(repo, "restart", std::iter::once(name.as_str()))?;
+    }
+    Ok(())
 }
 
 /// The pinned green state consumed by the trusted renderer during rollout.
@@ -47,11 +66,11 @@ pub(super) fn render_state(home: &Path, names: &[String]) -> Option<PathBuf> {
 /// Collect the user drop-ins whose retired checkout settings need a rollback copy.
 pub(super) fn drop_ins(directory: &Path, names: &[String]) -> Result<Vec<PathBuf>, String> {
     let mut paths = std::collections::BTreeSet::new();
-    for name in names.iter().filter(|name| managed(name)) {
+    for name in names.iter().filter(|name| name.ends_with(".service")) {
         let template = name
-            .starts_with("liveness-watchdog@")
-            .then_some("liveness-watchdog@.service");
-        for unit in std::iter::once(name.as_str()).chain(template) {
+            .split_once('@')
+            .map(|(stem, _)| format!("{stem}@.service"));
+        for unit in std::iter::once(name.as_str()).chain(template.as_deref()) {
             let dir = directory.join(format!("{unit}.d"));
             match fs::symlink_metadata(&dir) {
                 Ok(meta) if meta.is_dir() => {}
@@ -77,48 +96,6 @@ pub(super) fn drop_ins(directory: &Path, names: &[String]) -> Result<Vec<PathBuf
     Ok(paths.into_iter().collect())
 }
 
-/// Remove the stale worktree and command overrides while preserving other site settings.
-fn retire_execution_override(path: &Path) -> Result<(), String> {
-    let old = fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let mut service = false;
-    let mut continuation = false;
-    let mut updated = String::new();
-    for line in old.split_inclusive('\n') {
-        let trimmed = line.trim();
-        if trimmed.starts_with('[') && !continuation {
-            service = trimmed == "[Service]";
-        }
-        let checkout_override = service && trimmed.split_once('=').is_some_and(|(key, value)| {
-            matches!(key.trim(), "ExecStart" | "WorkingDirectory")
-                || key.trim() == "Environment" && {
-                    let words = crate::deploy_manifest::scan::systemd_words(value);
-                    matches!(words.as_slice(), [variable] if variable.starts_with("PYTHONPATH="))
-                }
-        });
-        if continuation || checkout_override {
-            continuation = trimmed.ends_with('\\');
-        } else {
-            updated.push_str(line);
-        }
-    }
-    if old != updated {
-        atomic::write_keeping_permissions(path, updated.as_bytes())
-            .map_err(|error| format!("{}: {error}", path.display()))?;
-    }
-    Ok(())
-}
-
-/// The services whose source paths follow the activated checkout.
-fn managed(name: &str) -> bool {
-    matches!(
-        name,
-        "plangraph-keeper.service"
-            | "plangraph-stall-watchdog.service"
-            | "plangraph-md-sync.service"
-            | "plangraph-render.service"
-    ) || name.starts_with("liveness-watchdog@") && name.ends_with(".service")
-}
-
 /// Accept an installed unit name, including an instance, outside the running rollout timer.
 pub(super) fn valid(name: &str) -> bool {
     !name.starts_with(['.', '-'])
@@ -135,52 +112,45 @@ pub(super) fn valid(name: &str) -> bool {
         )
 }
 
-/// Find the tracked template for the configured service or timer instance.
-fn source(name: &str) -> String {
-    match name {
-        "plangraph-stall-watchdog.service" => "deploy/watchdog/watchdog.service".into(),
-        "plangraph-stall-watchdog.timer" => "deploy/watchdog/watchdog.timer".into(),
-        name if name.starts_with("liveness-watchdog@") => {
-            let suffix = if name.ends_with(".service") {
-                "service"
-            } else {
-                "timer"
-            };
-            format!("deploy/liveness/liveness-watchdog@.{suffix}")
-        }
-        _ => format!("deploy/systemd/{name}"),
-    }
+/// Resolve unit definitions against the same committed manifest as the binary receipt.
+pub(super) fn plan(repo: &Path, sha: &str, names: &[String]) -> Result<InstallUnits, String> {
+    let release = ReleaseStamp::from_revision(repo, sha).map_err(|error| error.to_string())?;
+    let manifest = release.manifest(repo).map_err(|error| error.to_string())?;
+    unit_templates::select(&manifest, names)
 }
 
 /// Render the existing release unit paths against the actual checkout and publish the definition.
 fn install(
     repo: &Path,
+    sha: &str,
+    source: &Path,
     name: &str,
     destination: &Path,
     render_state: Option<&Path>,
+    python: &Path,
 ) -> Result<(), String> {
-    let from = repo.join(source(name));
-    let meta = fs::symlink_metadata(&from).map_err(|error| format!("{name}: {error}"))?;
-    if !meta.is_file() {
-        return Err(format!("{name}: candidate unit is not a regular file"));
+    let path = source
+        .to_str()
+        .ok_or_else(|| format!("{name}: manifest path is not UTF-8"))?;
+    let bytes = crate::deploy_manifest::stamp::committed_blob(repo, sha, path)
+        .map_err(|error| format!("{name}: {error}"))?
+        .ok_or_else(|| format!("{name}: source {path} is missing from the release"))?;
+    let content = std::str::from_utf8(&bytes).map_err(|error| format!("{name}: {error}"))?;
+    let is_render = name == "plangraph-render.service";
+    if !is_render
+        && !content.contains("%h/code/plangraph")
+        && !content.contains("@ROOT@")
+        && !content.contains("@PYTHON@")
+    {
+        return atomic::write(destination, &bytes).map_err(|error| format!("{name}: {error}"));
     }
-    let content = fs::read_to_string(&from).map_err(|error| format!("{name}: {error}"))?;
-    if !managed(name) {
-        return atomic::copy(&from, destination).map_err(|error| format!("{name}: {error}"));
-    }
-    let unit_path = |path: &Path| {
-        path.to_str()
-            .filter(|root| !root.contains(['\n', '\r', '\0', '"', '\\', '$']))
-            .map(|path| path.replace('%', "%%"))
-            .ok_or_else(|| format!("{name}: path cannot be represented in a systemd unit"))
-    };
-    let root = unit_path(repo)?;
-    let mut content = content
-        .replace("%h/code/plangraph", &root)
-        .replace("@ROOT@", &root)
-        .replace("@PYTHON@", "/usr/bin/python3");
-    if name == "plangraph-render.service" {
-        let state = unit_path(render_state.ok_or("render activation lacks a pinned state path")?)?;
+    let mut content = unit_templates::render(content, repo, python)
+        .map_err(|error| format!("{name}: {error}"))?;
+    if is_render {
+        let root = unit_templates::unit_path(repo)?;
+        let state = unit_templates::unit_path(
+            render_state.ok_or("render activation lacks a pinned state path")?,
+        )?;
         let launcher = format!(
             "/usr/bin/env \"PLANGRAPH_LIVE_TREE={root}\" \"PLANGRAPH_STATE={state}\" /bin/bash"
         );
@@ -204,7 +174,15 @@ fn install(
 
 /// Refresh systemd's view of installed definitions.
 pub(super) fn reload(repo: &Path) -> Result<(), String> {
-    command(repo, OsStr::new("systemctl"), &["--user", "daemon-reload"]).map(|_| ())
+    systemctl(repo, &["daemon-reload"])
+}
+
+/// Invoke the local user manager without a shell.
+pub(super) fn systemctl(repo: &Path, args: &[&str]) -> Result<(), String> {
+    let argv: Vec<_> = std::iter::once("--user")
+        .chain(args.iter().copied())
+        .collect();
+    command(repo, OsStr::new("systemctl"), &argv).map(|_| ())
 }
 
 /// Restart or stop each selected service under the user manager. Timers keep their schedule.

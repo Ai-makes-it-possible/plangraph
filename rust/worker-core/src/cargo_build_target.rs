@@ -29,7 +29,7 @@ mod probe;
 #[path = "cargo_build_profile.rs"]
 mod profile;
 pub(crate) use probe::BuildMountProbe;
-pub use profile::{preview, resolve, resolve_native};
+pub use profile::{preview, preview_registry, resolve, resolve_native, HOST_REGISTRY};
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Placement {

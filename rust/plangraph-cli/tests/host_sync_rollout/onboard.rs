@@ -1,8 +1,7 @@
 use super::*;
 
-/// Onboard from registry self, preserve legacy units, and keep the reader credential private.
-#[test]
-fn onboard_installs_and_verifies_the_timer_from_registry_self() {
+/// Prepare a registry and host home with an available synthetic build drive.
+fn setup() -> Fixture {
     use std::os::unix::fs::PermissionsExt;
 
     let fixture = Fixture::new();
@@ -14,6 +13,8 @@ fn onboard_installs_and_verifies_the_timer_from_registry_self() {
     }
     let token = fixture.home.join("reader-input");
     fs::write(&token, "fixture secret value").unwrap();
+    let mount = fixture.home.join("build-mount");
+    fs::create_dir(&mount).unwrap();
     fs::set_permissions(&token, fs::Permissions::from_mode(0o600)).unwrap();
     for unit in ["plangraph-host-sync.service", "plangraph-host-sync.timer"] {
         fs::write(deploy.join(unit), format!("tracked {unit}")).unwrap();
@@ -46,7 +47,8 @@ fn onboard_installs_and_verifies_the_timer_from_registry_self() {
             "warmup": {"warmup_s": 1, "ramp_mb": {}}, "roles": ["implement"],
             "env": {"PG_URL": "http://127.0.0.1:9000", "PG_TOKEN_FILE": token,
                 "PLANGRAPH_KEEPER_READER": "fixture-reader", "PLANGRAPH_GITHUB_REPO": "example/fixture",
-                "PLANGRAPH_CARGO_TARGET_DIR": fixture.home.join("target")},
+                "PLANGRAPH_BUILD_MOUNTS": mount,
+                "PLANGRAPH_CARGO_TARGET_DIR": mount.join("plangraph/cargo-target")},
             "repos": {"plangraph": {"root": fixture.repo, "worktrees_root": fixture.home.join("worktrees"),
                 "remote": "origin", "import_roots": [], "cache_env": {}}}
         }]
@@ -55,6 +57,17 @@ fn onboard_installs_and_verifies_the_timer_from_registry_self() {
         local_bin.join("plangraph-host-sync"),
         "#!/bin/sh\n# legacy\n",
     );
+    fixture
+}
+
+/// Onboard from registry self, preserve legacy units, and keep the reader credential private.
+#[test]
+fn onboard_installs_and_verifies_the_timer_from_registry_self() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = setup();
+    let config = fixture.home.join(".config/plangraph");
+    let units = fixture.home.join(".config/systemd/user");
+    let token = fixture.home.join("reader-input");
     fs::set_permissions(&token, fs::Permissions::from_mode(0o644)).unwrap();
     let refused = fixture.command(&["host-sync", "onboard"]);
     assert_eq!(refused.status.code(), Some(1), "{refused:?}");
@@ -89,4 +102,106 @@ fn onboard_installs_and_verifies_the_timer_from_registry_self() {
         fs::read_to_string(units.join("plangraph-host-sync.timer")).unwrap(),
         "tracked plangraph-host-sync.timer"
     );
+}
+
+/// A registry argument supplies the build drive and both generated Cargo variables.
+#[test]
+fn onboarding_resolves_the_selected_registry_and_refuses_target_drift() {
+    let fixture = setup();
+    let config = fixture.home.join(".config/plangraph");
+    fs::create_dir(config.join("hosts")).unwrap();
+    fs::write(
+        config.join("hosts/fixture.toml"),
+        format!(
+            "host='fixture'\n[[drives]]\npath='{}'\nroles=['build']\norder=1\n",
+            fixture.home.join("build-mount").display()
+        ),
+    )
+    .unwrap();
+    let mut registry: Value =
+        serde_json::from_slice(&fs::read(config.join("hosts.json")).unwrap()).unwrap();
+    let alternate = fixture.home.join("alternate.json");
+    registry["hosts"][0]["transport"] = json!("ssh");
+    registry["hosts"][0]["ssh_target"] = json!("fixture-hop");
+    registry["hosts"][0]["wsl_distro"] = json!("Fixture");
+    registry["hosts"][0]["env"]
+        .as_object_mut()
+        .unwrap()
+        .remove("PLANGRAPH_CARGO_TARGET_DIR");
+    fs::write(&alternate, registry.to_string()).unwrap();
+    let mut default = registry.clone();
+    default["self"] = json!("other-fixture");
+    default["hosts"][0]["id"] = json!("other-fixture");
+    default["hosts"][0]["env"]["PLANGRAPH_BUILD_MOUNTS"] = json!("/fixture-offline-build-mount");
+    fs::write(config.join("hosts.json"), default.to_string()).unwrap();
+    let run = || fixture.command(&["host-sync", "onboard", alternate.to_str().unwrap()]);
+    let result = run();
+    assert!(result.status.success(), "{result:?}");
+    let env = fs::read_to_string(config.join("host-sync.env")).unwrap();
+    for key in ["CARGO_TARGET_DIR", "PLANGRAPH_CARGO_TARGET_DIR"] {
+        assert!(
+            env.lines().any(|line| line
+                == format!(
+                    "{key}=\"{}\"",
+                    fixture
+                        .home
+                        .join("build-mount/plangraph/cargo-target")
+                        .display()
+                )),
+            "{env}"
+        );
+    }
+    registry["hosts"][0]["env"]["CARGO_TARGET_DIR"] = json!(fixture.home.join("outside"));
+    fs::write(&alternate, registry.to_string()).unwrap();
+    let refused = run();
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr)
+            .contains("cargo-target-mismatch: CARGO_TARGET_DIR"),
+        "{refused:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(config.join("host-sync.env")).unwrap(),
+        env
+    );
+}
+
+/// Expose release evidence under the registry id even if its good marker uses an alias.
+#[test]
+fn release_receipts_resolve_an_aliased_marker_key() {
+    let fixture = setup();
+    Fixture::git_at(&fixture.repo, &["reset", "--keep", &fixture.base]);
+    let config = fixture.home.join(".config/plangraph");
+    let registry_path = config.join("hosts.json");
+    let mut registry: Value = serde_json::from_slice(&fs::read(&registry_path).unwrap()).unwrap();
+    registry["hosts"][0]["aliases"] = json!(["fixture-alias"]);
+    // Keep this rollout's fake Cargo target and exclude build mounts from readback.
+    registry["hosts"][0]["roles"] = json!([]);
+    registry["hosts"][0]["env"]
+        .as_object_mut()
+        .unwrap()
+        .remove("PLANGRAPH_BUILD_MOUNTS");
+    fs::write(&registry_path, registry.to_string()).unwrap();
+    fs::remove_dir(fixture.home.join("build-mount")).unwrap();
+    // The fixture registry is written after install so it does not trigger projection generation.
+    fs::remove_file(&registry_path).unwrap();
+    fixture.configure("fixture-alias", "fixture-alias");
+    fixture.checks(Some("success"));
+    let installed = fixture.run();
+    assert!(installed.status.success(), "{installed:?}");
+    fs::write(&registry_path, registry.to_string()).unwrap();
+    fs::write(
+        config.join("host-sync.json"),
+        fs::read(&fixture.config).unwrap(),
+    )
+    .unwrap();
+    let result = fixture.command(&[
+        "host-sync",
+        "--release-receipts",
+        registry_path.to_str().unwrap(),
+    ]);
+    assert!(result.status.success(), "{result:?}");
+    let rows: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(rows["fixture"]["revision"], fixture.tip, "{rows}");
+    assert_eq!(rows["fixture"]["rollout_host"], "fixture-alias", "{rows}");
 }

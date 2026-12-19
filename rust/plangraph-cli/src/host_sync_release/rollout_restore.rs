@@ -23,12 +23,25 @@ pub(super) struct Snapshot {
     sha: String,
     files: Vec<FileBackup>,
     reload: bool,
+    #[serde(default, rename = "units_changed", skip_serializing)]
+    legacy_units_changed: bool,
     #[serde(default)]
-    units_changed: bool,
+    restarted: Vec<String>,
+    #[serde(default)]
+    authorized_request: Option<String>,
+    #[serde(default)]
+    scheduled: Vec<TimerState>,
     #[serde(default)]
     pub(super) drop_ins: Vec<PathBuf>,
     #[serde(default)]
     restore_process_reader: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+struct TimerState {
+    name: String,
+    enabled: bool,
+    active: bool,
 }
 
 impl Snapshot {
@@ -47,6 +60,7 @@ impl Snapshot {
         #[cfg(not(target_os = "linux"))]
         let restore_process_reader = false;
         let units = unit_dir(home);
+        let plan = units::plan(&config.repo, sha, &config.units)?;
         let mut snapshot = Self {
             path: path.into(),
             repo: config.repo.canonicalize().map_err(|e| e.to_string())?,
@@ -54,7 +68,10 @@ impl Snapshot {
             sha: sha.into(),
             files: Vec::new(),
             reload: !config.units.is_empty(),
-            units_changed: false,
+            legacy_units_changed: false,
+            restarted: Vec::new(),
+            authorized_request: None,
+            scheduled: Vec::new(),
             drop_ins: units::drop_ins(&units, &config.units)?,
             restore_process_reader,
         };
@@ -67,7 +84,7 @@ impl Snapshot {
         let stamp = stamp_path(&state, config.with_keeper_backup);
         let paths = [stamp.clone(), stamp.with_extension("json")]
             .into_iter()
-            .chain(config.units.iter().map(|name| units.join(name)))
+            .chain(plan.files.keys().map(|name| units.join(name)))
             .chain(snapshot.drop_ins.clone())
             .chain(units::render_state(home, &config.units));
         for path in paths {
@@ -100,6 +117,11 @@ impl Snapshot {
         &self.sha
     }
 
+    /// Re-read changes the candidate persisted while the supervisor was waiting.
+    pub(super) fn latest(&self) -> Result<Self, String> {
+        Self::load(&self.path)?.ok_or_else(|| "rollout restore journal disappeared".into())
+    }
+
     /// Bind the candidate's activation request to the live rollout journal.
     pub(super) fn matches_release(&self, repo: &Path, sha: &str) -> bool {
         self.sha == sha && repo.canonicalize().is_ok_and(|repo| repo == self.repo)
@@ -116,10 +138,38 @@ impl Snapshot {
         self.save()
     }
 
-    /// Record that the candidate may replace and restart the captured units.
-    pub(super) fn prepare_units(&mut self) -> Result<(), String> {
-        self.units_changed = self.reload;
+    /// Bind one invocation to the exact supervisor request, including its random nonce.
+    pub(super) fn authorize(&mut self, request: &[u8]) -> Result<(), String> {
+        self.authorized_request = Some(crate::deploy_manifest::stamp::sha256_bytes(request));
         self.save()
+    }
+
+    /// Consume the authorization before acting on its configuration.
+    pub(super) fn consume(&mut self, request: &[u8]) -> Result<(), String> {
+        let digest = crate::deploy_manifest::stamp::sha256_bytes(request);
+        if self.authorized_request.as_deref() != Some(digest.as_str()) {
+            return Err("candidate activation request is not authorized by the supervisor".into());
+        }
+        self.authorized_request = None;
+        self.save()
+    }
+
+    /// Persist intent before changing one service so recovery can undo an interrupted restart.
+    pub(super) fn record_restart(&mut self, name: &str) -> Result<(), String> {
+        self.restarted.push(name.into());
+        self.save()
+    }
+
+    /// Enable a scheduled companion after health passes and save its previous manager state.
+    pub(super) fn enable_timer(&mut self, name: &str) -> Result<(), String> {
+        let state = TimerState {
+            name: name.into(),
+            enabled: units::systemctl(&self.repo, &["is-enabled", "--quiet", name]).is_ok(),
+            active: units::systemctl(&self.repo, &["is-active", "--quiet", name]).is_ok(),
+        };
+        self.scheduled.push(state);
+        self.save()?;
+        units::systemctl(&self.repo, &["enable", "--now", name])
     }
 
     /// Roll the pinned checkout and each captured file back, keeping the journal on any failure.
@@ -133,19 +183,30 @@ impl Snapshot {
                 .iter()
                 .any(|file| file.target == directory.join(name) && file.copy.is_some())
         };
-        let stopped = if self.units_changed {
+        let restarted = if self.legacy_units_changed {
+            // An interrupted older rollout recorded only the intent to touch all services.
+            units::reload(&self.repo)?;
+            &config.units
+        } else {
+            &self.restarted
+        };
+        let stopped = (|| {
+            for timer in &self.scheduled {
+                if !timer.active {
+                    units::systemctl(&self.repo, &["stop", &timer.name])?;
+                }
+                if !timer.enabled {
+                    units::systemctl(&self.repo, &["disable", &timer.name])?;
+                }
+            }
             units::control(
                 &self.repo,
                 "stop",
-                config
-                    .units
-                    .iter()
-                    .map(String::as_str)
-                    .filter(|name| !existed(name) && directory.join(name).is_file()),
+                restarted.iter().map(String::as_str).filter(|name| {
+                    name.ends_with(".service") && !existed(name) && directory.join(name).is_file()
+                }),
             )
-        } else {
-            Ok(())
-        };
+        })();
         let current = git(&self.repo, &["rev-parse", "HEAD"]).map_err(|e| e.to_string())?;
         if current == self.sha {
             git(&self.repo, &["reset", "--keep", &self.base]).map_err(|e| e.to_string())?;
@@ -168,15 +229,14 @@ impl Snapshot {
         if self.reload {
             units::reload(&self.repo)?;
         }
-        if self.units_changed {
+        if !restarted.is_empty() {
             units::control(
                 &self.repo,
                 "restart",
-                config
-                    .units
+                restarted
                     .iter()
                     .map(String::as_str)
-                    .filter(|name| existed(name)),
+                    .filter(|name| name.ends_with(".service") && existed(name)),
             )?;
         }
         stopped

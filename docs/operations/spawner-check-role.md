@@ -17,6 +17,9 @@ An unknown field in a `pg-spawnd steps` plan causes exit 2 before any step
 runs. The refusal on stderr identifies the unknown field and the runner's
 package version so the operator can match the guest binary to the sender.
 
+The single `pg-spawnd host build-target` plan preserves exit 2 and the
+`disk_low:` diagnostic on stderr without prepending guest environment notices.
+
 When a plan requests `host_env_defaults`, the guest fills missing settings
 from valid lines of its `plangraph.env`. It skips malformed lines and reports
 the source line number and reason on stderr without printing the assignment.

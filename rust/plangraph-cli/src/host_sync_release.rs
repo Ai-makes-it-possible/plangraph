@@ -126,6 +126,14 @@ fn install(repo: &Path, home: &Path, keeper: bool) -> io::Result<()> {
 }
 
 fn release_inputs_clean(repo: &Path) -> io::Result<bool> {
+    if crate::deploy_manifest::stamp::hidden_index_path(
+        repo,
+        &["rust", MANIFEST_PATH, EXCEPTIONS_PATH],
+    )?
+    .is_some()
+    {
+        return Ok(false);
+    }
     git(
         repo,
         &[
@@ -160,7 +168,7 @@ fn install_with(
     let stamp = stamp_path(&state, keeper);
     let release = ReleaseStamp::from_repo(&repo)?;
     let tree = &release.rust_tree;
-    let deployed = binaries::deployed(&repo, home, keeper)?;
+    let deployed = binaries::deployed(&repo, &release, home, keeper)?;
     if let Some(source) =
         source.filter(|source| binaries::check_receipt(&source.receipt, &deployed).is_ok())
     {

@@ -195,7 +195,7 @@ local release checkout. Set these keys in that entry's private `env` table.
 | `PG_TOKEN_FILE` | Absolute or home-relative path to this host's provisioned reader credential. The regular file must have mode `0600`. |
 | `PLANGRAPH_KEEPER_READER` | The Reader principal name that Keeper returns from `whoami`. |
 | `PLANGRAPH_GITHUB_REPO` | GitHub repository in `OWNER/REPO` form. |
-| `PLANGRAPH_CARGO_TARGET_DIR` | Pinned local target. For WSL use the guest work-drive target. If omitted, the receiving host's build profile selects it. |
+| `PLANGRAPH_CARGO_TARGET_DIR` | Optional assertion of the selected build primary. Both Cargo environment variables are derived from the receiving host's profile. |
 | `PLANGRAPH_HOST_SYNC_UNITS` | Optional space-separated release service and timer names. |
 | `PLANGRAPH_HOST_SYNC_LEGACY_SCRIPT` | Optional old rollout script to back up. |
 
@@ -208,13 +208,18 @@ are retained in `host-sync-backup`. The command reads back the generated files a
 checks that the installed user timer is enabled and active.
 
 For a Keeper rollout, include `plangraph-keeper.service`,
-`plangraph-stall-watchdog.service`, `liveness-watchdog@router.service`,
+`plangraph-stall-watchdog.service`, `liveness-watchdog@<name>.service`,
 `plangraph-md-sync.service`, and `plangraph-render.service` as applicable to the
 host. Put `PLANGRAPH_MD_SYNC_QUESTIONS`, `PLANGRAPH_MD_SYNC_ANSWERS`,
 `PLANGRAPH_MD_SYNC_DECISIONS`, `PG_URL`, and `PG_TOKEN_FILE` in `md-sync.env`
 if the host runs the Markdown importer.
+The Markdown sync service fetches the repositories in the Keeper configuration
+before applying changes. Selecting it also installs its tracked timer. A healthy
+activation enables the timer, which repeats the import ten minutes after each run.
 For a rollout-managed render service, the trusted exporter uses the rollout's
 verified SHA and checkout. The rollout restores that pin with the unit on rollback.
+Fleet receipt output uses the registry id. An enrolled host can use a declared
+alias as its rollout key, which appears as `rollout_host` in the report.
 
 ### Fleet tool links
 

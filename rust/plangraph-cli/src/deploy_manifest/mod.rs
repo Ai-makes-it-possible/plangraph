@@ -30,6 +30,9 @@ pub mod stamp;
 #[cfg(test)]
 mod stamp_tests;
 pub mod systemd;
+pub(crate) mod unit_templates;
+mod watchdog;
+pub use watchdog::install as install_linux_watchdog;
 mod validate;
 
 pub use roles::{host_roles, this_host_roles};
@@ -88,7 +91,7 @@ pub struct Installer {
     pub via: String,
     /// The command the script runs, as one fixed statement (`python -m ... install --host linux`).
     pub step: String,
-    /// The unit names the step writes.
+    /// The unit names the step writes, in source-file order followed by generated units.
     pub renders: Vec<String>,
     /// The installed timer (else service) the step enables: one of `renders`, never a source file name.
     pub enable: String,

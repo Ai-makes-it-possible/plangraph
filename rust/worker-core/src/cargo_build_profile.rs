@@ -12,6 +12,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub const HOST_REGISTRY: &str = "PLANGRAPH_BUILD_HOST_REGISTRY";
+
 pub(super) struct BuildConfig {
     host: Option<String>,
     pub(super) mounts: Option<OsString>,
@@ -27,6 +29,22 @@ pub fn resolve(pin: Option<&Placement>) -> io::Result<Placement> {
 /// Read the build placement without advancing the round-robin cursor.
 pub fn preview() -> io::Result<Placement> {
     BuildConfig::local()?.resolve(None, true)
+}
+
+/// Select the primary drive for the local host in an explicit registry.
+pub fn preview_registry(path: &Path, home: &Path) -> io::Result<Placement> {
+    let home = home
+        .to_str()
+        .ok_or_else(|| io::Error::other("host home is not UTF-8"))?;
+    let config = BuildConfig {
+        host: None,
+        mounts: None,
+        policy: None,
+        managed_writer: false,
+    };
+    config
+        .with_registry(path, home, &HostProfile::config_directory(Path::new(home)))?
+        .resolve(None, true)
 }
 
 /// Admit on the receiving host, moving legacy pins onto configured build drives.
@@ -102,24 +120,32 @@ impl BuildConfig {
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
             .or_else(|| (!home.is_empty()).then(|| Path::new(&home).join(".config")));
-        let mut result = Self {
+        let mounts = env::var_os(BUILD_MOUNTS).filter(|value| !value.is_empty());
+        #[cfg(all(target_os = "linux", debug_assertions, feature = "test-support"))]
+        let mounts =
+            mounts.or_else(|| super::probe::test_build_mount().map(PathBuf::into_os_string));
+        let result = Self {
             host: env::var("PLANGRAPH_HOST_NAME").ok(),
-            mounts: env::var_os(BUILD_MOUNTS).filter(|value| !value.is_empty()),
+            mounts,
             policy: env::var_os(BUILD_POLICY).filter(|value| !value.is_empty()),
             managed_writer: false,
         };
-        #[cfg(all(target_os = "linux", debug_assertions, feature = "test-support"))]
-        if result.mounts.is_none() {
-            result.mounts = super::probe::test_build_mount().map(PathBuf::into_os_string);
-        }
-        let Some(config) = config else {
+        let Some(config) = config.map(|root| root.join("plangraph")) else {
             return Ok(result);
         };
-        let Some(registry) = registry(&config.join("plangraph/hosts.json"))? else {
-            return Ok(result);
+        let path = env::var_os(HOST_REGISTRY)
+            .filter(|path| !path.is_empty())
+            .map_or_else(|| config.join("hosts.json"), PathBuf::from);
+        result.with_registry(&path, &home, &config)
+    }
+
+    /// Bind build drive settings to the receiving host named by this registry.
+    fn with_registry(mut self, path: &Path, home: &str, config: &Path) -> io::Result<Self> {
+        let Some(registry) = registry(path)? else {
+            return Ok(self);
         };
         let Some(me) = registry["self"].as_str() else {
-            return Ok(result);
+            return Ok(self);
         };
         let Some(entry) = registry["hosts"].as_array().and_then(|hosts| {
             hosts.iter().find(|host| {
@@ -135,13 +161,13 @@ impl BuildConfig {
                     })
             })
         }) else {
-            return Ok(result);
+            return Ok(self);
         };
         let id = entry["id"]
             .as_str()
             .ok_or_else(|| io::Error::other("local fleet host id missing"))?;
-        result.host = Some(id.to_owned());
-        result.managed_writer = entry["roles"]
+        self.host = Some(id.to_owned());
+        self.managed_writer = entry["roles"]
             .as_array()
             .is_some_and(|roles| roles.iter().any(|role| role == "implement"));
         if let Some(mounts) = entry["env"][BUILD_MOUNTS]
@@ -149,14 +175,14 @@ impl BuildConfig {
             .filter(|value| !value.is_empty())
         {
             let paths =
-                env::split_paths(mounts).map(|path| expand_home(&path.to_string_lossy(), &home));
+                env::split_paths(mounts).map(|path| expand_home(&path.to_string_lossy(), home));
             let mounts = env::join_paths(paths).map_err(io::Error::other)?;
-            if result.mounts.as_ref() != Some(&mounts) {
-                result.policy = None;
+            if self.mounts.as_ref() != Some(&mounts) {
+                self.policy = None;
             }
-            result.mounts = Some(mounts);
+            self.mounts = Some(mounts);
             if let Some(policy) = entry["env"][BUILD_POLICY].as_str() {
-                result.policy = Some(policy.into());
+                self.policy = Some(policy.into());
             }
         }
         if let Some(checkout) = entry["repos"]["plangraph"]["root"].as_str() {
@@ -167,22 +193,21 @@ impl BuildConfig {
             {
                 return Err(io::Error::other("invalid local fleet host id"));
             }
-            let checkout = PathBuf::from(expand_home(checkout, &home));
+            let checkout = PathBuf::from(expand_home(checkout, home));
             if !checkout.is_absolute() {
                 return Err(io::Error::other("local product checkout must be absolute"));
             }
-            let site_dir = config.join("plangraph");
-            if let Some(profile) = HostProfile::for_site(&site_dir, &checkout, id)
+            if let Some(profile) = HostProfile::for_site(config, &checkout, id)
                 .map_err(|error| io::Error::other(format!("disk_low: host {id}: {error}")))?
             {
-                let mut generated = profile.env(&home, 0, &|_| None);
+                let mut generated = profile.env(home, 0, &|_| None);
                 if let Some(mounts) = generated.remove(BUILD_MOUNTS) {
-                    result.mounts = Some(mounts.into());
-                    result.policy = generated.remove(BUILD_POLICY).map(Into::into);
+                    self.mounts = Some(mounts.into());
+                    self.policy = generated.remove(BUILD_POLICY).map(Into::into);
                 }
             }
         }
-        Ok(result)
+        Ok(self)
     }
 
     /// Use the shared policy for profile and legacy mounts, with preview limited to reads.
@@ -242,181 +267,8 @@ impl BuildConfig {
 }
 
 #[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-    use crate::disk_runtime::DiskSpace;
-    use std::cell::Cell;
-
-    const GIB: u64 = 1 << 30;
-
-    struct Drives {
-        paths: [PathBuf; 2],
-        free: Cell<[u64; 2]>,
-    }
-
-    impl MountProbe for Drives {
-        fn mount_points(&self) -> io::Result<Vec<PathBuf>> {
-            Ok(self.paths.to_vec())
-        }
-
-        fn identity(&self, path: &Path) -> io::Result<(u64, u64)> {
-            Ok((u64::from(self.paths.iter().any(|mount| mount == path)), 7))
-        }
-
-        fn writable(&self, _: &Path, _: bool) -> bool {
-            true
-        }
-
-        fn sample(&self, path: &Path) -> io::Result<DiskSpace> {
-            Ok(DiskSpace {
-                free: self.free.get()[usize::from(path == self.paths[1])] * GIB,
-                total: 100 * GIB,
-            })
-        }
-    }
-
-    fn fixture(home: &Path, first: &str, rule: &str) -> (BuildConfig, Drives) {
-        let paths = [home.to_owned(), home.with_extension("other")];
-        fs::create_dir_all(&paths[1]).unwrap();
-        let profile = HostProfile::parse(&format!(
-            "host = 'fixture'\n[selection]\nbuild = '{rule}'\n[[drives]]\npath = '{first}'\nroles = ['build']\norder = 1\nmin_free_gb = 15\n[[drives]]\npath = '{}'\nroles = ['build']\norder = 2\nmin_free_gb = 1",
-            paths[1].display(),
-        )).unwrap();
-        let mut generated = profile.env(home.to_str().unwrap(), 0, &|_| None);
-        (
-            BuildConfig {
-                host: Some(profile.host),
-                mounts: generated.remove(BUILD_MOUNTS).map(Into::into),
-                policy: generated.remove(BUILD_POLICY).map(Into::into),
-                managed_writer: true,
-            },
-            Drives {
-                paths,
-                free: Cell::new([20, 30]),
-            },
-        )
-    }
-
-    fn resolve_profile(
-        config: &BuildConfig,
-        drives: &Drives,
-        advance: bool,
-    ) -> io::Result<PathBuf> {
-        let chosen = config.resolve_with(None, !advance, Some(OsStr::new("10")), drives)?;
-        Ok(chosen.mount.unwrap())
-    }
-
-    #[test]
-    fn fresh_native_pin_rechecks_current_headroom() {
-        let temp = tempfile::tempdir().unwrap();
-        let home = temp.path().canonicalize().unwrap().join("home");
-        fs::create_dir(&home).unwrap();
-        let (config, drives) = fixture(&home, home.to_str().unwrap(), "ordered");
-        let percent = Some(OsStr::new("18"));
-        let pin = config.resolve_with(None, true, percent, &drives).unwrap();
-        let admit = |resume, floor| {
-            resolve_native_with(
-                &config,
-                Some(&pin),
-                resume,
-                "fixture",
-                Some(OsStr::new(floor)),
-                &drives,
-            )
-        };
-        for (free, floor) in [(14, "10"), (17, "18")] {
-            drives.free.set([free, 30]);
-            for resume in [false, true] {
-                let error = admit(resume, floor).unwrap_err();
-                assert!(
-                    error
-                        .to_string()
-                        .contains("pinned build mount below configured floor"),
-                    "{error}"
-                );
-            }
-        }
-        drives.free.set([19, 30]);
-        assert_eq!(admit(false, "18").unwrap(), pin);
-    }
-
-    #[test]
-    fn home_root_drive_paths_expand_before_trimming() {
-        let temp = tempfile::tempdir().unwrap();
-        let home = temp.path().canonicalize().unwrap().join("home");
-        fs::create_dir(&home).unwrap();
-        for alias in ["~/", "$HOME/"] {
-            let (policy, drives) = fixture(&home, alias, "ordered");
-            assert_eq!(resolve_profile(&policy, &drives, false).unwrap(), home);
-        }
-    }
-
-    #[test]
-    fn profile_probes_preserve_round_robin_and_resolve_all_rules() {
-        const FIXTURE: &str = "PG_TEST_ROUND_ROBIN_STATE";
-        if env::var_os(FIXTURE).is_none() {
-            let state = tempfile::tempdir().unwrap();
-            let output = std::process::Command::new(env::current_exe().unwrap())
-                .args(["--exact", "cargo_build_target::profile::tests::profile_probes_preserve_round_robin_and_resolve_all_rules"])
-                .env(FIXTURE, state.path())
-                .env("PLANGRAPH_SPAWN_STATE", state.path())
-                .output().unwrap();
-            assert!(output.status.success(), "{output:?}");
-            return;
-        }
-        let cursor =
-            PathBuf::from(env::var_os(FIXTURE).unwrap()).join("drive-selection/build.cursor");
-        let temp = tempfile::tempdir().unwrap();
-        let home = temp.path().canonicalize().unwrap().join("home");
-        fs::create_dir(&home).unwrap();
-        for (rule, expected) in [
-            ("most-free", 1),
-            ("ordered", 0),
-            ("pinned", 0),
-            ("round-robin", 0),
-        ] {
-            let (policy, drives) = fixture(&home, home.to_str().unwrap(), rule);
-            assert_eq!(
-                resolve_profile(&policy, &drives, false).unwrap(),
-                drives.paths[expected]
-            );
-            assert_eq!(
-                resolve_profile(&policy, &drives, false).unwrap(),
-                drives.paths[expected]
-            );
-            assert!(!cursor.exists());
-            drives.free.set([14, 30]);
-            if rule == "pinned" {
-                assert!(resolve_profile(&policy, &drives, false).is_err());
-            } else {
-                assert_eq!(
-                    resolve_profile(&policy, &drives, false).unwrap(),
-                    drives.paths[1]
-                );
-            }
-            drives.free.set([20, 9]);
-            assert_eq!(
-                resolve_profile(&policy, &drives, false).unwrap(),
-                drives.paths[0]
-            );
-            if rule == "round-robin" {
-                drives.free.set([20, 30]);
-                for (advance, selected) in [(true, 0), (false, 1), (false, 1), (true, 1), (true, 0)]
-                {
-                    assert_eq!(
-                        resolve_profile(&policy, &drives, advance).unwrap(),
-                        drives.paths[selected]
-                    );
-                }
-                drives.free.set([20, 9]);
-                assert_eq!(
-                    resolve_profile(&policy, &drives, true).unwrap(),
-                    drives.paths[0]
-                );
-            }
-        }
-    }
-}
+#[path = "cargo_build_profile_tests.rs"]
+mod tests;
 
 #[cfg(all(test, unix))]
 #[test]

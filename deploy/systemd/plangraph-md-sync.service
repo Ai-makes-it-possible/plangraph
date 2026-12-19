@@ -6,5 +6,6 @@ After=plangraph-keeper.service
 Type=oneshot
 WorkingDirectory=%h/code/plangraph
 EnvironmentFile=%h/.config/plangraph/md-sync.env
+ExecStartPre=-/usr/bin/env python3 tools/fetch_keeper_repos.py "%h/.local/share/plangraph/keeper.json"
 ExecStart=/usr/bin/python3 "%h/code/plangraph/tools/md_sync.py" --questions ${PLANGRAPH_MD_SYNC_QUESTIONS} --answers ${PLANGRAPH_MD_SYNC_ANSWERS} --decisions ${PLANGRAPH_MD_SYNC_DECISIONS} --url ${PG_URL} --token-file ${PG_TOKEN_FILE} --apply --status-file %h/.local/share/plangraph/md-sync.status.json
 UMask=0077

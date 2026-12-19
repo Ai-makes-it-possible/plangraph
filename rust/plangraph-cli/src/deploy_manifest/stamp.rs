@@ -128,6 +128,31 @@ impl ReleaseStamp {
             digest,
         })
     }
+
+    /// Read the manifest bound to this immutable release stamp.
+    pub(crate) fn manifest(&self, repo: &Path) -> io::Result<super::Manifest> {
+        let bytes = committed_blob(repo, &self.head, MANIFEST_PATH)?
+            .filter(|bytes| sha256_bytes(bytes) == self.manifest_sha256)
+            .ok_or_else(|| {
+                io::Error::other("deployment manifest differs from the release stamp")
+            })?;
+        let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
+        super::Manifest::parse(text).map_err(io::Error::other)
+    }
+}
+
+/// Name the first tracked file whose index flags can conceal worktree changes.
+pub(crate) fn hidden_index_path(repo: &Path, paths: &[&str]) -> io::Result<Option<String>> {
+    let mut args = vec!["ls-files", "-v", "-z", "--"];
+    args.extend_from_slice(paths);
+    let entries = git_bytes(repo, &args)?;
+    Ok(entries.split(|byte| *byte == 0).find_map(|entry| {
+        let [flag, b' ', path @ ..] = entry else {
+            return None;
+        };
+        (*flag == b'S' || flag.is_ascii_lowercase())
+            .then(|| String::from_utf8_lossy(path).into_owned())
+    }))
 }
 
 pub(crate) fn sha256_bytes(bytes: &[u8]) -> String {

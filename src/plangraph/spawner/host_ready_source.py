@@ -573,7 +573,6 @@ def probe_host(name, config, state, runner, timeout, *, persist):
                 remote, body = invocation(config, script, steps, **plan)
                 argv = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10',
                         '--', config['ssh'], remote]
-            argv, body = (['pg-spawnd', 'host', 'wsl-build-target', config['ssh'], config['wsl_distro'], config.get('env', {}).get('PATH', ''), config.get('env_file') or ''], None) if runner is subprocess.run and check == 'build-target' and not config.get('local') and config.get('wsl_distro') else (argv, body)
             extra = {} if body is None else {'input': body.decode('utf-8')}
             reply = runner(argv, capture_output=True,
                            text=True, encoding="utf-8", errors="replace", timeout=remaining, **extra)

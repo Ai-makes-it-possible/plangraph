@@ -21,6 +21,10 @@ mod onboard;
 mod release_units;
 #[path = "host_sync_rollout/review.rs"]
 mod review;
+#[path = "host_sync_rollout/review_regressions.rs"]
+mod review_regressions;
+#[path = "host_sync_rollout/watchdog.rs"]
+mod watchdog;
 
 struct Fixture {
     temp: tempfile::TempDir,
@@ -52,7 +56,7 @@ impl Fixture {
         Self::git_at(&repo, &["init", "-qb", "main"]);
         fs::create_dir_all(repo.join("rust")).unwrap();
         fs::create_dir_all(repo.join("deploy/systemd")).unwrap();
-        fs::write(repo.join("deploy/manifest.toml"), "# fixture\n").unwrap();
+        fs::write(repo.join("deploy/manifest.toml"), "[[unit]]\nname='fixture'\nfiles=['fixture.service']\nhosts=['all']\nfirst_run='check'\n").unwrap();
         fs::write(repo.join("rust/source"), "old").unwrap();
         fs::write(repo.join("deploy/systemd/fixture.service"), "old unit").unwrap();
         let commit = |label| {
@@ -181,16 +185,18 @@ fi
 
     /// Run either the release cycle or the inbox in the same isolated home.
     fn command(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_plangraph"))
-            .env_clear()
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+        cmd.env_clear()
             .env("HOME", &self.home)
             .env("CARGO_TARGET_DIR", self.home.join("target"))
             .env("PLANGRAPH_CARGO_TARGET_DIR", self.home.join("target"))
             .env("PATH", &self.tools)
-            .current_dir(self.temp.path())
-            .args(args)
-            .output()
-            .unwrap()
+            .current_dir(self.temp.path());
+        let mount = self.home.join("build-mount");
+        if mount.is_dir() {
+            cmd.env("PG_TEST_BUILD_MOUNT", mount);
+        }
+        cmd.args(args).output().unwrap()
     }
 
     /// Invoke the entry point installed in the timer.

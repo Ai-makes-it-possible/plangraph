@@ -172,3 +172,8 @@ Each completed apply-mode check records the stale count and working-set bytes
 observed before any stops, plus the number of successful stop requests.
 Zero-count samples are retained. Report-only checks update the latest JSON
 without adding an observation to the journal.
+
+On Linux, `plangraph linux-watchdog-install CHECKOUT PYTHON DESTINATION` renders
+the watchdog family from the deployment manifest. The bootstrap command uses
+the same renderer as host-sync. Install the release CLI on PATH or set
+`PLANGRAPH_BIN` before invoking the Python bootstrap entry point.

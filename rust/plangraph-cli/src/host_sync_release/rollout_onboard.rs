@@ -103,26 +103,28 @@ fn onboard(home: &Path, directory: &Path, registry_path: &Path) -> Result<String
         .env
         .get("PLANGRAPH_HOST_SYNC_LEGACY_SCRIPT")
         .map(|value| home_path(value));
-    let target = match host.env.get("PLANGRAPH_CARGO_TARGET_DIR") {
-        Some(value) => home_path(value),
-        None => {
-            pg_worker_core::cargo_build_target::preview()
-                .map_err(|error| format!("Cargo target: {error}"))?
-                .primary
-        }
-    };
-    if host.wsl_distro.is_some() {
-        let (mounts, _) = pg_worker_core::cargo_build_target::inventory();
-        if !mounts
-            .iter()
-            .any(|mount| mount.writable && mount.primary == target)
+    let placement = pg_worker_core::cargo_build_target::preview_registry(&registry_path, home)
+        .map_err(|error| format!("Cargo target: {error}"))?;
+    if host.wsl_distro.is_some() && placement.mount.is_none() {
+        return Err("cargo-target-mismatch: WSL requires a configured build drive".into());
+    }
+    let target = placement.primary;
+    for key in ["CARGO_TARGET_DIR", "PLANGRAPH_CARGO_TARGET_DIR"] {
+        if host
+            .env
+            .get(key)
+            .is_some_and(|value| home_path(value) != target)
         {
-            return Err("WSL Cargo target must use a configured, writable build drive".into());
+            return Err(format!(
+                "cargo-target-mismatch: {key} must match the selected build primary {}",
+                target.display()
+            ));
         }
     }
     let env = unit_environment(
         &target,
         &site_path,
+        &registry_path,
         home,
         host.env.get("PATH").map(String::as_str),
     )?;
@@ -285,6 +287,7 @@ fn path_text(path: &Path) -> Result<&str, String> {
 fn unit_environment(
     target: &Path,
     site: &Path,
+    registry: &Path,
     home: &Path,
     path: Option<&str>,
 ) -> Result<String, String> {
@@ -298,6 +301,10 @@ fn unit_environment(
     for (key, value) in [
         ("CARGO_TARGET_DIR", target),
         ("PLANGRAPH_CARGO_TARGET_DIR", target),
+        (
+            pg_worker_core::cargo_build_target::HOST_REGISTRY,
+            path_text(registry)?,
+        ),
         ("PLANGRAPH_SITE_CONFIG", path_text(site)?),
         ("PATH", path.unwrap_or(&default_path)),
     ] {

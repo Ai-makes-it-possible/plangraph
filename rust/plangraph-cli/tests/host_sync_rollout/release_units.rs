@@ -4,6 +4,8 @@ use super::*;
 #[test]
 fn release_units_restart_during_activation_and_rollback() {
     let mut fixture = first_cycle::known_good_fixture();
+    let instance = "fixture";
+    let liveness_unit = format!("liveness-watchdog@{instance}.service");
     let units = [
         (
             "plangraph-keeper.service",
@@ -11,10 +13,10 @@ fn release_units_restart_during_activation_and_rollback() {
         ),
         (
             "plangraph-stall-watchdog.service",
-            "watchdog/watchdog.service",
+            "relocated/fixture-watchdog.service",
         ),
         (
-            "liveness-watchdog@router.service",
+            liveness_unit.as_str(),
             "liveness/liveness-watchdog@.service",
         ),
         (
@@ -27,6 +29,44 @@ fn release_units_restart_during_activation_and_rollback() {
         ),
     ];
     Fixture::git_at(&fixture.repo, &["reset", "--keep", &fixture.tip]);
+    fs::write(
+        fixture.repo.join("deploy/manifest.toml"),
+        r#"
+[[unit]]
+name='keeper'
+files=['plangraph-keeper.service']
+hosts=['all']
+first_run='check'
+[[unit]]
+name='watchdog'
+dir='relocated'
+files=['fixture-watchdog.service']
+hosts=['all']
+first_run='check'
+[unit.installer]
+via='deploy/bootstrap.sh'
+step='fixture rendering'
+renders=['plangraph-stall-watchdog.service']
+enable='plangraph-stall-watchdog.service'
+[[unit]]
+name='liveness'
+dir='liveness'
+files=['liveness-watchdog@.service']
+hosts=['all']
+first_run='check'
+[[unit]]
+name='md-sync'
+files=['plangraph-md-sync.service']
+hosts=['all']
+first_run='check'
+[[unit]]
+name='render'
+files=['plangraph-render.service']
+hosts=['all']
+first_run='check'
+"#,
+    )
+    .unwrap();
     for (_, source) in units {
         let source = fixture.repo.join("deploy").join(source);
         fs::create_dir_all(source.parent().unwrap()).unwrap();
@@ -70,7 +110,8 @@ fn release_units_restart_during_activation_and_rollback() {
     let drop_in = live.join("plangraph-keeper.service.d/site.conf");
     fs::create_dir_all(drop_in.parent().unwrap()).unwrap();
     let site = "[Service]\nEnvironment=SITE_SETTING=keep\n";
-    let legacy = format!("{site}WorkingDirectory=/fixture-old\nExecStart=\nExecStart=/fixture-old \\\n  --flag\nEnvironment=\"PYTHONPATH=/fixture-old/src\"\n");
+    let kept = "[Service]\nEnvironment=SITE_SETTING=keep\nEnvironment=OTHER=1\nEnvironment=NEXT=2\nEnvironment=OPAQUE=example \\\n  ExecStart=literal\n";
+    let legacy = format!("{site}WorkingDirectory=/fixture-old\nExecStart=\nExecStart=/fixture-old \\\n  --flag\nEnvironment=PYTHONPATH=/fixture-old/src OTHER=1\nEnvironment=\"PYTHONPATH=/fixture-old/src\" \\\n  NEXT=2\nEnvironment=OPAQUE=example \\\n  ExecStart=literal\n");
     fs::write(&drop_in, &legacy).unwrap();
     let render_state = fixture
         .home
@@ -83,7 +124,7 @@ fn release_units_restart_during_activation_and_rollback() {
     .unwrap();
     write_executable(
         fixture.tools.join("systemctl"),
-        "#!/bin/sh\nif [ \"$2\" = restart ]; then\n shift 3\n for unit; do printf '%s ' \"$unit\"; cat \"$HOME/.config/systemd/user/$unit\"; done >> \"$HOME/restarts\"\n cat \"$HOME/.config/systemd/user/plangraph-keeper.service.d/site.conf\" >> \"$HOME/drop-in-reads\"\n cat \"$HOME/.local/state/plangraph/host-sync-render.json\" >> \"$HOME/render-heads\"\n printf '\\n' >> \"$HOME/render-heads\"\nfi\n",
+        "#!/bin/sh\nif [ \"$2\" = restart ]; then\n shift 3\n for unit; do printf '%s ' \"$unit\"; cat \"$HOME/.config/systemd/user/$unit\"; done >> \"$HOME/restarts\"\n if [ \"$1\" = plangraph-keeper.service ]; then\n cat \"$HOME/.config/systemd/user/plangraph-keeper.service.d/site.conf\" >> \"$HOME/drop-in-reads\"\n cat \"$HOME/.local/state/plangraph/host-sync-render.json\" >> \"$HOME/render-heads\"\n printf '\\n' >> \"$HOME/render-heads\"\n fi\nfi\n",
     );
     fs::write(fixture.home.join("broken"), "").unwrap();
 
@@ -103,7 +144,7 @@ fn release_units_restart_during_activation_and_rollback() {
     assert_eq!(render_heads, [fixture.tip.clone(), fixture.base.clone()]);
     assert_eq!(
         fs::read_to_string(fixture.home.join("drop-in-reads")).unwrap(),
-        format!("{site}{legacy}")
+        format!("{kept}{legacy}")
     );
     assert_eq!(
         fs::read_to_string(fixture.home.join("restarts")).unwrap(),

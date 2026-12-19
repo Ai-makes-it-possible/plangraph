@@ -259,6 +259,13 @@ impl Cycle<'_> {
 
 /// Check that a checkout has no staged, unstaged, or unignored local changes.
 fn verify_clean(repo: &Path) -> Result<(), String> {
+    if let Some(path) = crate::deploy_manifest::stamp::hidden_index_path(repo, &[])
+        .map_err(|error| error.to_string())?
+    {
+        return Err(format!(
+            "host checkout has hidden Git index flags on {path}"
+        ));
+    }
     let status = git(
         repo,
         &[

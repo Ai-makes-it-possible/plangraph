@@ -42,10 +42,11 @@ first_run = "the host-sync timer reports an installed SHA or a finding in the at
 
 [[unit]]
 name = "plangraph-md-sync"
-files = ["plangraph-md-sync.service"]
+files = ["plangraph-md-sync.service", "plangraph-md-sync.timer"]
+enable = "plangraph-md-sync.timer"
 hosts = ["keeper"]
 env_files = ["md-sync.env"]
-first_run = "plangraph-md-sync.service completes and writes md-sync.status.json"
+first_run = "plangraph-md-sync.timer is active and its service writes md-sync.status.json after refreshing Keeper repos"
 
 [[unit]]
 name = "liveness-watchdog"
@@ -73,7 +74,8 @@ not_deployed = "service and timer await a host collector that refreshes ~/.local
 [[unit]]
 name = "stall-watchdog"
 dir = "watchdog"
-files = ["watchdog.service", "watchdog.timer"]
+files = ["watchdog.service", "watchdog.timer", "remote-probe.service", "remote-probe.timer"]
+enable = "watchdog.timer"
 hosts = ["all"]
 env_files = ["watchdog.env"]
 first_run = "systemctl --user is-active plangraph-stall-watchdog.timer; the unit files carry @ROOT@ and @PYTHON@ placeholders, so the installer renders them and a verbatim copy would be wrong"

@@ -192,10 +192,10 @@ leg and runs before Cargo admission. The card supplies the spawner's minimum
 positive token estimate because the probe makes no model request. A site-specific
 probe wrapper without the `spawn` subcommand still receives its configured `--dry-run`
 arguments.
-Set `units` to the tracked user services and timers managed by this release. The
-cycle retires legacy checkout overrides and restarts the selected services. Rollback
-restores their previous definitions and overrides. Set the pinned Cargo target in
-`host-sync.env` and use `with_keeper_backup` for the Keeper deployment role.
+Set `units` to the user services and timers declared by the release manifest.
+The candidate consumes a one-use supervisor request and journals each service
+restart. Rollback restores the definitions and the services it changed. Onboarding
+writes the build target in `host-sync.env`. Use `with_keeper_backup` for Keeper.
 
 On the controller, set the optional `build_host` object to the absolute
 `state_dir` and `bin_dir` of a compatible build host, available locally
@@ -209,8 +209,8 @@ receipt permits a local build. An unreadable source or corrupt matching
 release stops the cycle. The controller copies artifacts without invoking
 Cargo when the receipt matches.
 
-Every host fetches `origin/main`, checks for local edits, then verifies the clean
-checkout is at the fetched tip after fast-forwarding and before installation. The canary
+Every host fetches `origin/main` and checks for local edits and Git index flags
+that can hide changes. Installation requires a clean checkout at the fetched tip. The canary
 publishes a shared receipt after health passes. Each failed binary, Keeper
 whoami, or dry-run spawn probe gets one retry after a short pause. The installed
 `pg-spawnd` runs a read-only state-directory probe within the command timeout.

@@ -1,0 +1,7 @@
+[Service]
+Type=oneshot
+WorkingDirectory=@ROOT@
+Environment=PYTHONPATH=src
+Environment="PLANGRAPH_PROBE_ROOT=@ROOT@"
+EnvironmentFile=-%E/plangraph/watchdog.env
+ExecStart="@PYTHON@" -m plangraph.spawner.remote_probe

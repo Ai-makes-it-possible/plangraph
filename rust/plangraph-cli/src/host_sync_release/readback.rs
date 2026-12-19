@@ -44,7 +44,10 @@ pub(super) fn readback(
         ));
     }
     let receipt = ReleaseReceipt::load(&stamp, &release)?;
-    super::binaries::check_receipt(&receipt, &super::binaries::deployed(repo, home, keeper)?)?;
+    super::binaries::check_receipt(
+        &receipt,
+        &super::binaries::deployed(repo, &release, home, keeper)?,
+    )?;
     verify_installed(&binary_dir(home), &receipt)?;
     if git(repo, &["rev-parse", "HEAD"])? != *head {
         return Err(io::Error::other(
@@ -96,7 +99,23 @@ pub(in crate::host_sync) fn check(args: &[OsString]) -> i32 {
         .and_then(|(home, head)| {
             let repo = Path::new(repo);
             if head == "--current" {
-                current_readback(repo, &home, keeper, check_reader)
+                let mut receipt = current_readback(repo, &home, keeper, check_reader)?;
+                if !check_reader {
+                    if let Some(names) = std::env::var_os(super::fleet::RECEIPT_NAMES_ENV) {
+                        let sha = receipt["head"]
+                            .as_str()
+                            .ok_or_else(|| io::Error::other("receipt has no revision"))?;
+                        if let Some(host) = super::rollout::fleet_marker(
+                            repo,
+                            &home,
+                            sha,
+                            &names.to_string_lossy(),
+                        )? {
+                            receipt["rollout_host"] = host.into();
+                        }
+                    }
+                }
+                Ok(receipt)
             } else {
                 readback(repo, head, &home, keeper, check_reader)
             }

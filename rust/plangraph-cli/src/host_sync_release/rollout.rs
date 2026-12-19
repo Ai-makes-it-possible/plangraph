@@ -15,6 +15,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "rollout_drop_ins.rs"]
+mod drop_ins;
 #[path = "rollout_health.rs"]
 mod health_checks;
 #[path = "rollout_restore.rs"]
@@ -37,6 +39,53 @@ mod preview;
 #[path = "rollout_revert.rs"]
 mod revert;
 pub(in crate::host_sync) use cli::run;
+
+/// Check an enrolled host's exact marker against its registry identity and aliases.
+pub(super) fn fleet_marker(
+    repo: &Path,
+    home: &Path,
+    sha: &str,
+    names: &str,
+) -> io::Result<Option<String>> {
+    let env = super::Env::from_process();
+    let config = match cli::read_config(&cli::default_config(&env, home)) {
+        Ok(config) => config,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    config.validate().map_err(io::Error::other)?;
+    if config.repo.canonicalize()? != repo.canonicalize()? {
+        return Err(io::Error::other(
+            "fleet receipt checkout differs from host-sync.json",
+        ));
+    }
+    let mut names: Vec<_> = names.split(',').filter(|name| receipt_name(name)).collect();
+    if !names
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case(&config.host))
+    {
+        return Err(io::Error::other(
+            "rollout host is absent from the registry identity and aliases",
+        ));
+    }
+    names.insert(0, &config.host);
+    let shared = config.shared().map_err(io::Error::other)?;
+    for name in names {
+        if receipt(&shared, sha, name).map_err(io::Error::other)? {
+            return Ok(Some(name.to_owned()));
+        }
+    }
+    Ok(None)
+}
+
+/// Validate a host id before using it as a rollout marker key or remote argument.
+pub(super) fn receipt_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(['.', '-'])
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -71,17 +120,10 @@ impl Config {
             return Err("build_host state_dir and bin_dir must be absolute paths".into());
         }
         let slug_words = self.github_repo.split('/').collect::<Vec<_>>();
-        let safe = |word: &str| {
-            !word.is_empty()
-                && !word.starts_with(['.', '-'])
-                && word
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-        };
-        if !safe(&self.host)
-            || !safe(&self.canary)
+        if !receipt_name(&self.host)
+            || !receipt_name(&self.canary)
             || slug_words.len() != 2
-            || !slug_words.iter().all(|word| safe(word))
+            || !slug_words.iter().all(|word| receipt_name(word))
         {
             return Err("invalid host, canary or GitHub repository identifier".into());
         }
@@ -170,12 +212,12 @@ impl Cycle<'_> {
         .map_err(|e| e.to_string())?;
         drop(source);
         self.step = "candidate-activation";
-        snapshot.prepare_units()?;
-        let release =
-            candidate::activate(config, self.home, &self.sha, &names).map_err(|failure| {
+        let release = candidate::activate(config, self.home, &self.sha, &names, snapshot).map_err(
+            |failure| {
                 self.step = failure.step.label();
                 failure.error
-            })?;
+            },
+        )?;
         self.step = "failed-units-after";
         let failed = failed_units(repo)?;
         let newly_failed = failed
@@ -263,7 +305,9 @@ impl Cycle<'_> {
 
     /// Restore the previous installation and retire its local journal after success.
     fn restore(&self, snapshot: &restore::Snapshot, error: &str) {
-        let restored = snapshot.restore(self.config, self.home);
+        let restored = snapshot
+            .latest()
+            .and_then(|journal| journal.restore(self.config, self.home));
         self.finding(
             "rollback",
             &match &restored {

@@ -1,0 +1,9 @@
+[Unit]
+Description=Periodically import operator questions and answers into Keeper
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=10min
+
+[Install]
+WantedBy=timers.target

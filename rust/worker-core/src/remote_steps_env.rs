@@ -56,7 +56,9 @@ fn owned_entry((key, value): Entry<'_>) -> (String, String) {
 }
 
 /// Fill only missing guest defaults, reporting malformed lines by number and keeping valid lines.
-pub(super) fn host_env_defaults() -> Result<Vec<(String, String)>, String> {
+pub(super) fn host_env_defaults(
+    mut warning: impl FnMut(String),
+) -> Result<Vec<(String, String)>, String> {
     let missing: Vec<_> = [
         "PG_URL",
         "PG_TOKEN_FILE",
@@ -96,10 +98,10 @@ pub(super) fn host_env_defaults() -> Result<Vec<(String, String)>, String> {
                     || (key == "PG_TOKEN_FILE"
                         && !Path::new(&expand_home(value)).is_absolute()) =>
             {
-                eprintln!("guest plangraph.env line {line}: invalid value");
+                warning(format!("guest plangraph.env line {line}: invalid value"));
             }
             Ok(entry) => pairs.push(owned_entry(entry)),
-            Err(error) => eprintln!("guest plangraph.env line {line}: {error}"),
+            Err(error) => warning(format!("guest plangraph.env line {line}: {error}")),
         }
     }
     Ok(pairs)

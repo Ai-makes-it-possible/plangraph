@@ -1,13 +1,18 @@
 //! Select the binaries deployed to the receiving host's roles.
-use super::{executable, plan, ReleaseReceipt};
-use crate::deploy_manifest::{self, Manifest};
+use super::{executable, plan, ReleaseReceipt, ReleaseStamp};
+use crate::deploy_manifest;
 use std::{io, path::Path};
 
 pub(super) type Planner = fn(&serde_json::Value, bool) -> Result<Vec<plan::Binary>, String>;
 
 /// Read the deployment manifest and the receiving host's configured roles.
-pub(super) fn deployed(repo: &Path, home: &Path, keeper: bool) -> io::Result<Vec<plan::Binary>> {
-    let manifest = Manifest::load_from_repo(repo).map_err(io::Error::other)?;
+pub(super) fn deployed(
+    repo: &Path,
+    release: &ReleaseStamp,
+    home: &Path,
+    keeper: bool,
+) -> io::Result<Vec<plan::Binary>> {
+    let manifest = release.manifest(repo)?;
     let config = pg_worker_core::host_profile::HostProfile::config_directory(home);
     let mut roles = deploy_manifest::this_host_roles(&config).map_err(io::Error::other)?;
     if keeper {

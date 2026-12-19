@@ -5,21 +5,30 @@ use serde_json::json;
 #[test]
 fn release_plan_covers_manifest_binaries_for_the_host() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let release = ReleaseStamp::from_repo(&repo).unwrap();
     let manifest = crate::deploy_manifest::Manifest::load_from_repo(&repo).unwrap();
     let metadata = plan::workspace_metadata(&repo, Path::new("cargo")).unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let config = pg_worker_core::host_profile::HostProfile::config_directory(home.path());
+    // An XDG override belongs to the caller. The subprocess fixture tests the
+    // role-file path in a cleared environment as well.
+    let config = if config.starts_with(home.path()) {
+        config
+    } else {
+        home.path().join(".config/plangraph")
+    };
+    fs::create_dir_all(&config).unwrap();
     for role in ["worker", "wsl", "keeper"] {
         let roles = [role.to_owned()].into_iter().collect();
-        let deployed =
-            binaries::deployed(&repo, &repo.join("fixture-home"), role == "keeper").unwrap();
-        let declared: Vec<_> = manifest
+        fs::write(config.join("host-roles"), role).unwrap();
+        let deployed = binaries::deployed(&repo, &release, home.path(), role == "keeper").unwrap();
+        let expected: Vec<_> = manifest
             .binaries_for(&roles)
             .into_iter()
             .map(|(package, bin)| (package.into(), bin.into()))
             .collect();
-        if role == "keeper" {
-            assert!(declared.iter().all(|entry| deployed.contains(entry)));
-        }
-        let (binaries, _) = prepare(&metadata, role == "keeper", plan::plan, &declared).unwrap();
+        assert_eq!(deployed, expected, "{role}");
+        let (binaries, _) = prepare(&metadata, role == "keeper", plan::plan, &deployed).unwrap();
         for (package, bin) in manifest.binaries_for(&roles) {
             assert!(
                 binaries.contains(&(package.into(), bin.into())),

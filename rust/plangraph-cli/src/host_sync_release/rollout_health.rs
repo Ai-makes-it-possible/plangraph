@@ -171,25 +171,67 @@ fn spawn_command(repo: &Path, argv: &[String]) -> Result<Command, String> {
         pythonpath(env::var_os("PYTHONPATH").as_deref())?,
     );
     let wrapper = Path::new(&argv[0]).file_name() == Some(OsStr::new("env"));
-    if let Some((index, path)) = argv[1..]
-        .iter()
-        .enumerate()
-        .find_map(|(index, arg)| {
-            arg.strip_prefix("PYTHONPATH=")
-                .map(|path| (index + 1, path))
-        })
-        .filter(|_| wrapper)
-    {
+    if wrapper {
+        let (offset, inherit_pythonpath) = env_assignments(&argv[1..])?;
+        let start = offset + 1;
+        let end = argv[start..]
+            .iter()
+            .position(|arg| !arg.contains('='))
+            .map_or(argv.len(), |offset| start + offset);
+        let effective = (start..end).rev().find_map(|index| {
+            argv[index]
+                .strip_prefix("PYTHONPATH=")
+                .map(|path| (index, path))
+        });
+        let inherited = inherit_pythonpath
+            .then(|| env::var_os("PYTHONPATH"))
+            .flatten();
+        let (at, old, after) = effective
+            .map_or((end, inherited.as_deref(), end), |(index, path)| {
+                (index, Some(OsStr::new(path)), index + 1)
+            });
         let mut assignment = std::ffi::OsString::from("PYTHONPATH=");
-        assignment.push(pythonpath(Some(OsStr::new(path)))?);
+        assignment.push(pythonpath(old)?);
         command
-            .args(&argv[1..index])
+            .args(&argv[1..at])
             .arg(assignment)
-            .args(&argv[index + 1..]);
+            .args(&argv[after..]);
         return Ok(command);
     }
     command.args(&argv[1..]);
     Ok(command)
+}
+
+/// Locate the assignment prefix after env's switches and their operands.
+fn env_assignments(mut args: &[String]) -> Result<(usize, bool), String> {
+    let total = args.len();
+    let mut inherit_pythonpath = true;
+    while let Some(arg) = args.first() {
+        let width = match arg.as_str() {
+            "--" => return Ok((total - args.len() + 1, inherit_pythonpath)),
+            "-" | "-i" | "--ignore-environment" | "-uPYTHONPATH" | "--unset=PYTHONPATH" => {
+                inherit_pythonpath = false;
+                1
+            }
+            "-u" | "--unset" => {
+                inherit_pythonpath &= args.get(1).is_none_or(|name| name != "PYTHONPATH");
+                2
+            }
+            "-C" | "--chdir" | "-a" | "--argv0" => 2,
+            "--split-string" | "-S" => {
+                return Err("spawn env: split-string obscures the command boundary".into())
+            }
+            _ if arg.starts_with("-S") || arg.starts_with("--split-string=") => {
+                return Err("spawn env: split-string obscures the command boundary".into())
+            }
+            _ if arg.starts_with('-') => 1,
+            _ => break,
+        };
+        args = args
+            .get(width..)
+            .ok_or("spawn env: missing option argument")?;
+    }
+    Ok((total - args.len(), inherit_pythonpath))
 }
 
 /// Capture failed unit names without systemd's optional status glyph.
@@ -218,4 +260,28 @@ pub(super) fn failed_units(repo: &Path) -> Result<BTreeSet<String>, String> {
             Some(unit.to_owned())
         })
         .collect())
+}
+
+#[cfg(test)]
+mod env_assignment_tests {
+    use super::env_assignments;
+
+    #[test]
+    fn env_options_preserve_the_requested_inheritance_and_command_boundary() {
+        for (options, inherit) in [
+            (vec!["-u", "PYTHONPATH"], false),
+            (vec!["--unset=PYTHONPATH"], false),
+            (vec!["-i"], false),
+            (vec!["-u", "OTHER"], true),
+            (vec!["--chdir", "/fixture", "--"], true),
+        ] {
+            let args: Vec<String> = options
+                .iter()
+                .copied()
+                .chain(["X=y", "program", "PYTHONPATH=argument"])
+                .map(String::from)
+                .collect();
+            assert_eq!(env_assignments(&args).unwrap(), (options.len(), inherit));
+        }
+    }
 }

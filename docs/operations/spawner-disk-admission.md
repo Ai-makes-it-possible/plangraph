@@ -5,7 +5,9 @@
 Store private drive declarations in `<config>/plangraph/hosts/<id>.toml`,
 where `<config>` is `$XDG_CONFIG_HOME` or `~/.config`. The receiver checks this
 profile before the checkout profile and uses drives with the `build` role. In a
-WSL guest, name the absolute guest mount for the work drive.
+WSL guest, name the absolute guest mount for the work drive. Onboarding writes
+both Cargo target variables from this selection and records the registry used
+for subsequent builds in `PLANGRAPH_BUILD_HOST_REGISTRY`.
 
 `pg-spawnd host wsl-build-target HOST DISTRO PATH ENV_FILE` runs the read-only
 placement probe over Windows SSH into the guest. An empty PATH or env file
