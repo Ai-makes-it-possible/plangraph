@@ -195,7 +195,8 @@ local release checkout. Set these keys in that entry's private `env` table.
 | `PG_TOKEN_FILE` | Absolute or home-relative path to this host's provisioned reader credential. The regular file must have mode `0600`. |
 | `PLANGRAPH_KEEPER_READER` | The Reader principal name that Keeper returns from `whoami`. |
 | `PLANGRAPH_GITHUB_REPO` | GitHub repository in `OWNER/REPO` form. |
-| `PLANGRAPH_CARGO_TARGET_DIR` | Optional assertion of the selected build primary. Both Cargo environment variables are derived from the receiving host's profile. |
+| `CARGO_TARGET_DIR`, `PLANGRAPH_CARGO_TARGET_DIR` | Optional assertions of the build primary selected by the receiving host's profile. Blank assertions are treated as omitted. |
+| `PATH` | Optional service PATH. When omitted or blank, onboarding uses the local user's `.local/bin` and `.cargo/bin` followed by standard system bin directories. |
 | `PLANGRAPH_HOST_SYNC_UNITS` | Optional space-separated release service and timer names. |
 | `PLANGRAPH_HOST_SYNC_LEGACY_SCRIPT` | Optional old rollout script to back up. |
 

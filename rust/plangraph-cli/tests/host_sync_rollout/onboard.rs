@@ -130,6 +130,37 @@ fn onboard_installs_and_verifies_the_timer_from_registry_self() {
     );
 }
 
+/// Use the same service PATH for empty, whitespace-only, and missing registry values.
+#[test]
+fn onboarding_uses_the_default_path_for_blank_registry_values() {
+    let fixture = setup();
+    let config = fixture.home.join(".config/plangraph");
+    let registry_path = config.join("hosts.json");
+    let mut registry: Value = serde_json::from_slice(&fs::read(&registry_path).unwrap()).unwrap();
+    let onboard_path = || {
+        let result = onboard(&fixture, &[]);
+        assert!(result.status.success(), "{result:?}");
+        fs::read_to_string(config.join("host-sync.env"))
+            .unwrap()
+            .lines()
+            .find_map(|line| line.strip_prefix("PATH="))
+            .unwrap()
+            .to_owned()
+    };
+    let default = onboard_path();
+    assert_ne!(default, "\"\"");
+    let actual = ["", "   "].map(|path| {
+        registry["hosts"][0]["env"]["PATH"] = json!(path);
+        fs::write(&registry_path, registry.to_string()).unwrap();
+        onboard_path()
+    });
+    assert_eq!(actual, [default.clone(), default]);
+
+    registry["hosts"][0]["env"]["PATH"] = json!("/fixture/bin:/usr/bin");
+    fs::write(&registry_path, registry.to_string()).unwrap();
+    assert_eq!(onboard_path(), "\"/fixture/bin:/usr/bin\"");
+}
+
 /// A registry argument supplies the build drive and both generated Cargo variables.
 #[test]
 fn onboarding_resolves_the_selected_registry_and_refuses_target_drift() {
@@ -190,6 +221,29 @@ fn onboarding_resolves_the_selected_registry_and_refuses_target_drift() {
         fs::read_to_string(config.join("host-sync.env")).unwrap(),
         env
     );
+}
+
+/// A blank target assertion leaves both generated Cargo paths on the selected drive.
+#[test]
+fn onboarding_uses_the_selected_target_for_blank_registry_assertions() {
+    let fixture = setup();
+    let config = fixture.home.join(".config/plangraph");
+    let registry_path = config.join("hosts.json");
+    let mut registry: Value = serde_json::from_slice(&fs::read(&registry_path).unwrap()).unwrap();
+    registry["hosts"][0]["env"]["CARGO_TARGET_DIR"] = json!("");
+    registry["hosts"][0]["env"]["PLANGRAPH_CARGO_TARGET_DIR"] = json!("   ");
+    fs::write(&registry_path, registry.to_string()).unwrap();
+    let result = onboard(&fixture, &[]);
+    assert!(result.status.success(), "{result:?}");
+    let env = fs::read_to_string(config.join("host-sync.env")).unwrap();
+    let target = fixture.home.join("build-mount/plangraph/cargo-target");
+    for key in ["CARGO_TARGET_DIR", "PLANGRAPH_CARGO_TARGET_DIR"] {
+        assert!(
+            env.lines()
+                .any(|line| line == format!("{key}=\"{}\"", target.display())),
+            "{env}"
+        );
+    }
 }
 
 /// Expose release evidence under the registry id even if its good marker uses an alias.

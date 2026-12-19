@@ -194,8 +194,9 @@ probe wrapper without the `spawn` subcommand still receives its configured `--dr
 arguments.
 Set `units` to the user services and timers declared by the release manifest.
 The candidate consumes a one-use supervisor request and journals each service
-restart. Rollback restores the definitions and the services it changed. Onboarding
-writes the build target in `host-sync.env`. Use `with_keeper_backup` for Keeper.
+restart. Rollback restores the definitions and the services it changed.
+[Onboarding](../../docs/fleet-sync.md#onboard-a-host) writes the build target and
+service PATH in `host-sync.env`. Use `with_keeper_backup` for Keeper.
 
 On the controller, set the optional `build_host` object to the absolute
 `state_dir` and `bin_dir` of a compatible build host, available locally

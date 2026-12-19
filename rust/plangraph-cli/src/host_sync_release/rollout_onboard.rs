@@ -51,12 +51,9 @@ fn onboard(home: &Path, directory: &Path, registry_path: &Path) -> Result<String
         .repos
         .get("plangraph")
         .ok_or("registry self lacks repos.plangraph")?;
-    let required = |key: &str| {
-        host.env
-            .get(key)
-            .filter(|value| !value.trim().is_empty())
-            .ok_or_else(|| format!("registry self lacks env.{key}"))
-    };
+    let env_value = |key: &str| host.env.get(key).filter(|value| !value.trim().is_empty());
+    let required =
+        |key: &str| env_value(key).ok_or_else(|| format!("registry self lacks env.{key}"));
     let home_path = |value: &str| site::host_profile::expand_home(home, value);
     let repo = home_path(&project.root);
     let token = home_path(required("PG_TOKEN_FILE")?);
@@ -111,11 +108,7 @@ fn onboard(home: &Path, directory: &Path, registry_path: &Path) -> Result<String
     }
     let target = placement.primary;
     for key in ["CARGO_TARGET_DIR", "PLANGRAPH_CARGO_TARGET_DIR"] {
-        if host
-            .env
-            .get(key)
-            .is_some_and(|value| home_path(value) != target)
-        {
+        if env_value(key).is_some_and(|value| home_path(value) != target) {
             return Err(format!(
                 "cargo-target-mismatch: {key} must match the selected build primary {}",
                 target.display()
@@ -127,7 +120,7 @@ fn onboard(home: &Path, directory: &Path, registry_path: &Path) -> Result<String
         &site_path,
         &registry_path,
         home,
-        host.env.get("PATH").map(String::as_str),
+        env_value("PATH").map(String::as_str),
     )?;
     if site_check.keeper.url.as_deref() != Some(url) {
         return Err("site.toml Keeper URL mismatch".into());
