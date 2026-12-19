@@ -59,20 +59,20 @@ When a review queue refresh changes a previously admitted leg's execution
 identity, it records a `conflicting_binding` skip before taking the next
 permitted seat reservation.
 
-Split reviews refresh each selected binding before reserving a new attempt
-and recheck any fixed seat that waits for capacity. A refused binding can
-advance to an eligible leg in the same planned family slot when fallthrough
-is allowed. Restored queue bindings that leave the current route appear in
-the skipped rows without rejoining the candidate order.
+Split reviews reserve capacity before refreshing the selected binding. The
+executor releases its reservation if the binding changed and tries an eligible
+alternate in the same pass when fallthrough is allowed. A zero-wait dispatch
+still gets that first pass. Groups report their first binding refusal in
+dispatch order. Restored bindings that leave the current route appear in the
+skipped rows without rejoining the candidate order.
 
 ## Probe scope
 
 The bundled scheduler applies `pg-spawnd probe-scope` to current leg bindings
 before it checks quota or launches a probe. A writer sweep exercises Hydrogen's
 writer prompt. A named Hydrogen probe uses the review prompt by default.
-Custom adapters receive only admitted named writer legs. Installed reviewer
-sweeps return `gateway_transport_disabled` until the admitted reviewer scope
-can be carried through the launch boundary.
+Custom adapters receive only admitted named writer legs. Reviewer sweeps require
+the bundled scheduler and the [checkout launch guard](operations/spawner-run-queries.md#checkout-launch-admission).
 
 A supervised review retry reads the current review route before rendering the
 saved leg. A missing or rebound leg is skipped, and a permitted successor keeps

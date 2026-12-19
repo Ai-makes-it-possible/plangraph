@@ -359,7 +359,7 @@ def main(argv=None):
     p = commands.add_parser('recheck', help='review and run checks on the native writer’s saved head')
     p.add_argument('run_id')
     args = parser.parse_args(argv)
-    if args.verb in ('resume', 'recheck'): return subprocess.call(['pg-spawnd', 'resume-cli', *(sys.argv[1:] if argv is None else argv)])
+    if args.verb in ('resume', 'recheck'): return subprocess.call([__import__('plangraph.fleet_snapshot', fromlist=['_projection_binary'])._projection_binary(), 'resume-cli', *(sys.argv[1:] if argv is None else argv)])
     if getattr(args, 'parent_session', None):
         # notify.annotate_parent reads it where the record is created, in this process or a supervisor.
         os.environ['PLANGRAPH_SPAWN_PARENT_SESSION'] = args.parent_session

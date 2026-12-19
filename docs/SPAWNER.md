@@ -109,6 +109,9 @@ retains measured slots when restoring order among sibling review legs.
 
 Installed `plangraph-spawn resume` and `recheck` submit native writer rounds
 through the Rust owner protocol. Checkout commands use the same client.
+The checkout CLI resolves `pg-spawnd` through the shared installed-helper
+lookup and retains the checkout state directory rules, including when the
+service's `PATH` omits the install directory.
 The owner rechecks the stored host,
 session, checkout, head and round before acknowledging the request. A native
 refusal exits 2 with its run ID and reason. Local owner communication and

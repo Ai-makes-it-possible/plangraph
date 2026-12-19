@@ -2,6 +2,9 @@ use super::{binary, marker_script, TempDir};
 use serde_json::{json, Value};
 use std::{fs, process::Command};
 
+#[path = "resume_checkout.rs"]
+mod checkout;
+
 #[test]
 fn resume_and_recheck_refuse_invalid_state_prefixes() {
     use std::{ffi::OsString, os::unix::ffi::OsStringExt};

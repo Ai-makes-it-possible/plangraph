@@ -21,53 +21,6 @@ fn plan(legs: &[&str], limit: usize, wait: f64) -> Value {
     })
 }
 
-#[cfg(unix)]
-#[test]
-fn split_reservation_rechecks_the_catalog_when_dequeued() {
-    use pg_worker_core::executable_test_support::write_executable;
-    use std::process::Command;
-    const FIXTURE: &str = "PG_SPLIT_RESERVATION_FIXTURE";
-    if let Some(directory) = std::env::var_os(FIXTURE) {
-        let state = Path::new(&directory);
-        let mut plan = plan(&[HYDROGEN], 1, 1.0);
-        plan["seat_admission"]["poll_seconds"] = json!(0.01);
-        let occupied = reserve_now(state, &plan["first_leg"], &plan["seat_admission"])
-            .unwrap_or_else(|error| panic!("{}", error.into_error_data().message))
-            .expect("reserve the only slot");
-        let args = json!({"role":"review","card":{"estimate_tokens":1000}});
-        let args = args.as_object().unwrap();
-        let error = match admit(state, plan.clone(), &mut Fixed::queued(plan, state, args)) {
-            Ok(_) => panic!("the rebound split leg acquired a slot"),
-            Err(error) => error.into_error_data(),
-        };
-        assert_eq!(
-            error.data.unwrap()["reason"],
-            "gateway_transport_disabled",
-            "{}",
-            error.message
-        );
-        assert!(slot_dir(state, HYDROGEN).join(occupied.token()).is_file());
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let adapter = dir.path().join("adapter");
-    let retired =
-        json!({"id":HYDROGEN,"harness":"opencode","model":"meta/fixture","roles":["review"]});
-    let output = json!({"first_leg":retired,"legs":[retired]});
-    write_executable(&adapter, format!("#!/bin/sh\nprintf '%s' '{output}'\n"));
-    let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", std::thread::current().name().unwrap()])
-        .env(FIXTURE, dir.path())
-        .env("PG_SPAWND_ADAPTER", adapter)
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && stdout.contains("1 passed"),
-        "{stdout}"
-    );
-}
-
 /// A clock that only moves when admission sleeps; `on_sleep` is the rest of the fleet moving on.
 struct Fake<'a> {
     clock: RefCell<f64>,

@@ -13,7 +13,7 @@ const QUERY_USAGE: &str = "usage: plangraph-spawn [--state PATH] wait|status|res
 pub(crate) use crate::dispatch_args::command;
 #[path = "dispatch_resume_cli.rs"]
 mod resume_cli;
-pub(crate) use resume_cli::installed as resume_writer;
+pub(crate) use resume_cli::checkout as resume_writer;
 
 /// Route installed compatibility verbs without intercepting daemon commands.
 pub(crate) fn installed(args: &[OsString], out: &mut dyn Write) -> Option<Result<i32, String>> {

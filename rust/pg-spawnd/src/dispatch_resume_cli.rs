@@ -68,6 +68,35 @@ fn options(args: &[OsString], recheck: bool) -> Option<Options<'_>> {
 
 /// Resume through the owner named by the saved writer receipt.
 pub(crate) fn installed(args: &[OsString], out: &mut dyn Write) -> Result<i32, String> {
+    dispatch(args, out, |flag| {
+        crate::state::resolve_state(flag, |key| std::env::var_os(key))
+    })
+}
+
+/// Match the state directory used by the checkout spawner, including empty environment values.
+pub(crate) fn checkout(args: &[OsString], out: &mut dyn Write) -> Result<i32, String> {
+    dispatch(args, out, |flag| {
+        if let Some(path) = flag
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("PLANGRAPH_SPAWN_STATE").map(PathBuf::from))
+        {
+            return Ok(path);
+        }
+        std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::home_dir().map(|home| home.join(".local/state")))
+            .map(|root| root.join("plangraph"))
+            .ok_or_else(|| "cannot resolve spawner state directory".into())
+    })
+}
+
+/// Validate the wrapper's arguments and send a request using its state directory.
+fn dispatch(
+    args: &[OsString],
+    out: &mut dyn Write,
+    resolve_state: impl FnOnce(Option<&str>) -> Result<PathBuf, String>,
+) -> Result<i32, String> {
     let usage = "usage: plangraph-spawn [--state PATH] resume RUN_ID --prompt-file FILE [--add-item KEY] [--decision D-ID]\n       plangraph-spawn [--state PATH] recheck RUN_ID";
     let (state, command) = crate::dispatch_args::parts(args);
     crate::dispatch_args::require_utf8(&args[..args.len() - command.len()])?;
@@ -83,7 +112,7 @@ pub(crate) fn installed(args: &[OsString], out: &mut dyn Write) -> Result<i32, S
             .map_err(|error| error.to_string());
     }
     let opts = options(args, verb == "recheck").ok_or(usage)?;
-    let state = crate::state::resolve_state(state, |key| std::env::var_os(key))?;
+    let state = resolve_state(state)?;
     let Ok(directory) = pg_worker_core::run::record::run_dir(&state, opts.id) else {
         eprintln!("unknown run id");
         return Ok(1);

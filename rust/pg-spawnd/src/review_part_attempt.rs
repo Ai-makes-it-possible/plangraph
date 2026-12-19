@@ -3,7 +3,7 @@ use crate::review_part_scope::ScopePlan;
 use crate::review_split::{seat_verdict, SeatVerdict};
 use pg_worker_core::review_split::ReviewLimits;
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, path::Path};
+use std::{collections::BTreeSet, path::Path};
 
 /// Reserve configured capacity without waiting. Pinned family slots default to one seat.
 pub(super) fn seat_policy(route: &Value, pinned_families: bool) -> Value {
@@ -108,7 +108,7 @@ pub(super) fn next_leg<'a>(
     latest: Option<&Value>,
     scope: (&ScopePlan, usize),
     allow_fallthrough: bool,
-    denied: &BTreeMap<String, String>,
+    denied: &BTreeSet<String>,
 ) -> Option<&'a Value> {
     let legs = route["legs"].as_array().map_or(&[][..], Vec::as_slice);
     let previous = latest
@@ -123,7 +123,7 @@ pub(super) fn next_leg<'a>(
     let no_review = latest.is_some_and(|record| {
         crate::runs::terminal(record) && seat_verdict(state, record).is_none()
     });
-    let excluded = |leg: &Value| leg["id"].as_str().is_some_and(|id| denied.contains_key(id));
+    let excluded = |leg: &Value| leg["id"].as_str().is_some_and(|id| denied.contains(id));
     if !no_review && !excluded(current) {
         return Some(current);
     }
@@ -189,7 +189,7 @@ mod tests {
                 Some(&latest),
                 (&scopes, 0),
                 true,
-                &BTreeMap::new(),
+                &BTreeSet::new(),
             ),
             Some(&next)
         );
@@ -200,7 +200,7 @@ mod tests {
             Some(&latest),
             (&scopes, 0),
             false,
-            &BTreeMap::new(),
+            &BTreeSet::new(),
         )
         .is_none());
         latest["stdout_tail"] = json!("VERDICT: PASS\n");
@@ -212,11 +212,11 @@ mod tests {
                 Some(&latest),
                 (&scopes, 0),
                 true,
-                &BTreeMap::new(),
+                &BTreeSet::new(),
             ),
             Some(&first)
         );
-        let denied = BTreeMap::from([("mimo-v2.6-pro".into(), "stale_binding".into())]);
+        let denied = BTreeSet::from(["mimo-v2.6-pro".into()]);
         assert_eq!(
             next_leg(
                 state.path(),

@@ -78,37 +78,19 @@ fn clock() -> f64 {
         .map_or(0.0, |d| d.as_secs_f64())
 }
 
-/// A seat that must retain a selected binding through any wait for its slot.
-pub(crate) struct Fixed<'a> {
+/// A fixed route for checking capacity without consulting the route adapter.
+pub(crate) struct Fixed {
     plan: Value,
-    live: Option<Live<'a>>,
 }
-impl<'a> Fixed<'a> {
+impl Fixed {
+    /// Prepare a non-queuing reservation against the selected binding.
     pub(crate) fn immediate(plan: Value) -> Self {
-        Self { plan, live: None }
-    }
-
-    pub(crate) fn queued(plan: Value, state: &'a Path, args: &'a crate::placement::Args) -> Self {
-        Self {
-            plan,
-            live: Some(Live { state, args }),
-        }
+        Self { plan }
     }
 }
-impl Ports for Fixed<'_> {
+impl Ports for Fixed {
     fn route(&mut self) -> Result<Value, ToolError> {
-        let mut plan = self.plan.clone();
-        if let Some(live) = &self.live {
-            let leg = crate::dispatch_catalog::current_row(
-                live.state,
-                live.args,
-                &plan["first_leg"],
-                "review",
-            )?;
-            plan["first_leg"] = leg.clone();
-            plan["legs"] = json!([leg]);
-        }
-        Ok(plan)
+        Ok(self.plan.clone())
     }
     fn now(&self) -> f64 {
         clock()

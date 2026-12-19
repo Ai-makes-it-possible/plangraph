@@ -1,0 +1,1 @@
+Split reviews revalidate only after claiming capacity and try eligible alternates within the same pass. Checkout resume and recheck use the installed-helper resolver and the existing state directory rules.

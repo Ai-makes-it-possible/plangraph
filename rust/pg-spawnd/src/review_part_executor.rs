@@ -4,9 +4,9 @@ use crate::{
     launch::LaunchSpec,
     placement::{parameter, Args},
     review_part_scope::{PartDispatch, ScopePlan},
-    review_split::{admit_group, aggregate_group_seats, save_seat_group, SeatVerdict},
+    review_split::{aggregate_group_seats, save_seat_group, SeatVerdict},
     runs::Runs,
-    seat_admission::{is_queue_refusal, Fixed, TOKEN_FIELD},
+    seat_admission::TOKEN_FIELD,
 };
 use pg_worker_core::{
     lockfile::try_lock,
@@ -16,7 +16,7 @@ use pg_worker_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     path::Path,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -34,6 +34,9 @@ use state_file::Saved;
 #[path = "review_part_launch.rs"]
 mod launch;
 use launch::start;
+#[path = "review_part_reserve.rs"]
+mod reserve;
+use reserve::{Claim, Denied, Request};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Attempt {
@@ -120,7 +123,8 @@ pub(crate) fn run(
     let mut launch_failures = 0;
     let mut records = Vec::new();
     let mut full_legs = BTreeSet::new();
-    let mut denied = BTreeMap::new();
+    let mut denied = Denied::default();
+    let allow_fallthrough = args.get("no_fallthrough") != Some(&json!(true));
     loop {
         full_legs.clear();
         let mut complete = true;
@@ -160,8 +164,8 @@ pub(crate) fn run(
                 leg,
                 latest.as_ref(),
                 (scopes, index),
-                args.get("no_fallthrough") != Some(&json!(true)),
-                &denied,
+                allow_fallthrough,
+                &denied.ids,
             );
             let exhausted =
                 attempts.len() >= scopes.limits.max_attempts_per_part || next_leg.is_none();
@@ -177,39 +181,28 @@ pub(crate) fn run(
             ) {
                 continue;
             }
-            if !first_pass && Instant::now() >= deadline {
-                continue;
-            }
-            let leg_id = next_leg["id"].as_str().unwrap_or_default();
-            let existing = inherited && next_leg["id"] == leg["id"];
-            if full_legs.contains(leg_id) {
-                continue;
-            }
-            let refreshed;
-            let next_leg = if dry {
-                next_leg
-            } else {
-                refreshed = match revalidate(next_leg) {
-                    Ok(current) => current,
-                    Err(
-                        error @ ToolError::Refused {
-                            kind: crate::errors::RefusalKind::LegBinding(_),
-                            ..
-                        },
-                    ) => {
-                        denied.insert(
-                            leg_id.to_owned(),
-                            error.into_error_data().message.into_owned(),
-                        );
-                        continue;
-                    }
-                    Err(error) => return Err(error),
-                };
-                &refreshed
+            let request = Request {
+                state,
+                args,
+                route,
+                initial: leg,
+                latest: latest.as_ref(),
+                scope: (scopes, index),
+                policy: &policy,
+                allow_fallthrough,
+                dry,
+                inherited,
+                deadline: (!first_pass).then_some(deadline),
             };
-            if !first_pass && Instant::now() >= deadline {
+            let Some(Claim {
+                leg: next_leg,
+                child,
+                held: _held,
+                inherited: existing,
+            }) = request.claim(next_leg, &mut full_legs, &mut denied, revalidate)?
+            else {
                 continue;
-            }
+            };
             let mut alternate;
             let route = if next_leg["id"] == leg["id"] {
                 route
@@ -218,38 +211,6 @@ pub(crate) fn run(
                 alternate["first_leg"] = next_leg.clone();
                 alternate["legs"] = json!([next_leg]);
                 &alternate
-            };
-            let mut admission = route.clone();
-            admission["first_leg"] = next_leg.clone();
-            admission["seat_admission"] = policy.clone();
-            let mut slot = Vec::new();
-            let child = match admit_group(
-                state,
-                &admission,
-                if existing { 1 } else { 2 },
-                dry,
-                args,
-                &mut slot,
-                &mut Fixed::queued(admission.clone(), state, args),
-            ) {
-                Ok(child) => child,
-                Err(error) if is_queue_refusal(&error) => {
-                    full_legs.insert(leg_id);
-                    continue;
-                }
-                Err(
-                    error @ ToolError::Refused {
-                        kind: crate::errors::RefusalKind::LegBinding(_),
-                        ..
-                    },
-                ) => {
-                    denied.insert(
-                        leg_id.to_owned(),
-                        error.into_error_data().message.into_owned(),
-                    );
-                    continue;
-                }
-                Err(error) => return Err(error),
             };
             let (id, job) = (new_run_id(), new_job_id());
             saved.attempts[index].push(Attempt {
@@ -270,7 +231,8 @@ pub(crate) fn run(
                 inline: scopes.inline,
             };
             let result = start(
-                runs, state, child, host, role, route, next_leg, cwd, dry, &id, &job, &part, launch,
+                runs, state, child, host, role, route, &next_leg, cwd, dry, &id, &job, &part,
+                launch,
             );
             if existing
                 && (result.is_ok() || crate::records::read_record(state, &json!(id)).is_ok())
@@ -364,7 +326,7 @@ pub(crate) fn run(
                 .flatten()
                 .rev()
                 .find_map(|attempt| attempt.failure.as_deref())
-                .or_else(|| denied.values().next().map(String::as_str))
+                .or(denied.first.as_deref())
                 .unwrap_or(if !full_legs.is_empty() {
                     "review_parts_waiting_for_slots"
                 } else if usable == total {

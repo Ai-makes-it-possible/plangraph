@@ -1,7 +1,9 @@
 path	write	budget	entry points	new or changed
-capabilities.toml	write	30	Rust route and spawn entry points	changed
+capabilities.toml	write	36	Rust route and spawn entry points	changed
 changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-admission.md	write	2	worker binding refresh across native roles	new
+changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-benchmark-reader.md	write	1	record this dispatch cutover part	new
 changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-catalog.md	write	1	native routing catalog projection	new
+changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-checkout-launch.md	write	1	record this dispatch cutover part	new
 changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-guards.md	write	2	round six dispatch refusal fixes	new
 changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-native-review.md	write	2	native writer review entry cutover	new
 changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-owner.md	write	2	remote resume and checkout bridge	new
@@ -9,6 +11,7 @@ changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-phase.md	write	1	Keeper phase as
 changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-probe-scope.md	write	1	record the dispatch cutover change	new
 changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-resume.md	write	2	local resume dispatch changelog	new
 changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-seat-policy.md	write	1	record the dispatch cutover change	new
+changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-slot-resume.md	write	1	record the split reservation and checkout state corrections	new
 changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-split.md	write	2	split reservation binding refresh	new
 changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-stored-card.md	write	1	record the dispatch cutover change	new
 changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-subq.md	write	2	dispatch review corrections	new
@@ -20,6 +23,8 @@ docs-map.d/0498cdbd496661d22664cb5ef9f218a768aee17c156fc5eadba2cacf574dac8b.map	
 docs-map.d/06a863a5da1f0f8ceb724bd4b9f27078808185dd2d048e93d9b7d4854a9ab286.map	write	1	map rust/pg-spawnd/src/dispatch_catalog.rs to docs/routing.md	new
 docs-map.d/0f88445f18114d645c507e72fa76027ff21624ff3c1ad67c987aa27e4e41fbfe.map	write	1	map rust/plangraph-cli/src/routing_policy/keeper.rs to docs/operations/spawner-card-routing.md	new
 docs-map.d/1023967ec9710a0996ceba8599187bc474c8fbc2b0d48eae08e5012c13486ae5.map	write	1	map rust/plangraph-cli/src/feeder/runtime/deadline_tests.rs to docs/routing.md	new
+docs-map.d/10a1839d87ac85d9611e839f2382cedd04f42b48546705596b7d5e51c34c7299.map	write	1	map rust/pg-spawnd/src/review_part_executor_slot_tests.rs to docs/routing.md	new
+docs-map.d/1299e6b01d0c38c590d9b08435d6316aa09bccd27f7d352d27dbb0764194761c.map	write	1	map rust/pg-spawnd/src/review_part_reserve.rs to docs/routing.md	new
 docs-map.d/14028ab6caad8c6c0324dce95492a59d07b8eda049c03788498346a99f0a1d32.map	write	1	map rust/worker-core/src/run/group.rs to docs/routing.md	new
 docs-map.d/1986f833f81b054192a3dd3ba765260e715857ad911c20a2974ad29a2b0a9cad.map	write	1	map rust/pg-spawnd/src/leg_ref.rs to docs/routing.md	new
 docs-map.d/1e2bd0c1ca7be7720c338493ad31eb59745cf7c3d430ae04bfe5fb1add0ea258.map	write	1	map rust/worker-core/src/routing_policy/rank.rs to docs/routing.md	new
@@ -55,12 +60,14 @@ docs-map.d/840025be42b1137eeb986cf9dbd40a7dafeb5a56fdde2904bc70f66f52c8aa6d.map	
 docs-map.d/8dd3cacb15048f71468bf626d20d25dc79f0749bb9643ce50451bd80d7cdbe69.map	write	1	map rust/pg-spawnd/src/spawn.rs to docs/routing.md	new
 docs-map.d/94afb31c4cc95dc629c32fba6ee5e05eec70b759cf003d8b700b9ccdacbf9203.map	write	1	map rust/pg-spawnd/src/native_writer_review_route.rs to docs/operations/spawner-run-queries.md	new
 docs-map.d/965794cb560cd27c50ad61dd8b5199ea3af72e0336a79707fc632f0e614289c3.map	write	1	map rust/plangraph-cli/src/review.rs to docs/routing.md	new
+docs-map.d/98d930c2694f3d87d85e855812d4012e8f61e9c5db05afe83005a06084d14d89.map	write	1	map rust/plangraph-cli/src/routing_policy/benchmark.rs to docs/operations/spawner-card-routing.md	new
 docs-map.d/9956c994ac27a3d2cd2c0ad4350b7140b2f6cabb223e57d579e8f5cc3bcaa21a.map	write	1	map rust/pg-spawnd/src/dispatch_resume.rs to docs/routing.md	new
 docs-map.d/9a3506b33730a1a81450621c8acd01475674c13321111af1b1a72e151fb4f02f.map	write	1	remove the noncanonical mapping for rust/pg-spawnd/src/native_writer_review.rs	changed
 docs-map.d/9cef93f7f468a0f0c913d639e684599f45bbcb164759185794d5066306b12ef3.map	write	1	map rust/pg-spawnd/src/adapter.rs to docs/routing.md	new
 docs-map.d/a0746ffba50793aa5802c33bfe9a08a66f79a126d2f0ec5da9769e8ab6355883.map	write	1	map rust/pg-spawnd/src/dispatch_args.rs to docs/routing.md	new
 docs-map.d/a1d1fd7a48f4774ccbc235a69907bda556ec26b281d7a5b43b6443a2408062d7.map	write	1	map rust/worker-core/src/routing_policy/executable.rs to docs/routing.md	new
 docs-map.d/a3ebde24e1c53bb837b76b703e62abf76e7d28dc7cb356335cc1623e924ded49.map	write	1	map rust/pg-spawnd/src/errors.rs to docs/routing.md	new
+docs-map.d/a5591ed77193b95107406c5571a9652c72ae62e90df2e98951255186a96c1129.map	write	1	map rust/pg-spawnd/tests/gateway_transport_admission/resume_checkout.rs to docs/SPAWNER.md	new
 docs-map.d/a6d8f97e0e710b6140f4919eccfded5754033cc17ae3a9218f38ada955f2dbf4.map	write	1	map rust/pg-spawnd/src/seat_admission.rs to docs/routing.md	new
 docs-map.d/a6eda143f041a919c14239aee66a648a301e3b296f27bc8a0178c4cb28bc3ce9.map	write	1	map rust/plangraph-cli/src/land/delta.rs to docs/routing.md	new
 docs-map.d/a95a803e795482814d61fffdbf675aee11fdf59cddbe79b8f8f4876899554399.map	write	1	map rust/pg-spawnd/src/tools.rs to docs/routing.md	new
@@ -79,12 +86,13 @@ docs-map.d/dd04390a42a257afb6714be824f0aa23b23615c3ecf219594f0d2908b3d5c13a.map	
 docs-map.d/dd3f740a8aaac65f85b3501fedc94706023b6b0c1f70622f546bb66e58253246.map	write	1	map rust/pg-spawnd/src/cli.rs to docs/routing.md	new
 docs-map.d/ddcc0a5bafbe3038946bfb3bc8f7d1a2d0ded7ef0317178c1fa13032ef038720.map	write	1	map rust/pg-spawnd/src/main.rs to docs/routing.md	new
 docs-map.d/unmapped.json	write	62	remove coverage inventory entries together with their activated rules	changed
+docs/KEEPER.md	write	2	document the shared writer-family coverage check	changed
 docs/REVIEW-METHOD.md	write	10	document the routed seat and Keeper coverage commands	changed
-docs/SPAWNER.md	write	33	installed route/spawn doors after current owner read-back	changed
+docs/SPAWNER.md	write	35	installed route/spawn doors after current owner read-back	changed
 docs/TESTING.md	write	6	document candidate dispatcher setup for package-only tests	changed
 docs/native-codex-writer.md	write	10	document the installed review dispatcher and operator override	changed
 docs/operations/spawner-card-routing.md	write	19	document land delta dispatch	changed
-docs/operations/spawner-run-queries.md	write	6	document the native writer review entry and its deferral	changed
+docs/operations/spawner-run-queries.md	write	16	document the native writer review entry and its deferral	changed
 docs/routing.md	write	53	route and transport refusal semantics	changed
 rust/pg-spawnd/src/adapter.rs	write	55	keep command, Adapter::run, Adapter::run_input and scoped execution for remaining diagnostics; delete superseded gateway route and spawn adapter plumbing	changed
 rust/pg-spawnd/src/cli.rs	write	30	keep execute and run owner-query dispatch; port native entry parsing when needed for route and launch	changed
@@ -100,7 +108,7 @@ rust/pg-spawnd/src/dispatch_preview.rs	write	305	read-only preview and render pr
 rust/pg-spawnd/src/dispatch_probe.rs	write	285	probe admission and deadline	new
 rust/pg-spawnd/src/dispatch_probe/scope.rs	write	93	resolve and admit the probe schedule from current bindings	new
 rust/pg-spawnd/src/dispatch_resume.rs	write	235	saved binding revalidation	new
-rust/pg-spawnd/src/dispatch_resume_cli.rs	write	299	send local native resume and recheck through the saved owner protocol	new
+rust/pg-spawnd/src/dispatch_resume_cli.rs	write	316	preserve checkout and installed state selection while sending resume and recheck to the saved owner	new
 rust/pg-spawnd/src/dispatch_resume_remote.rs	write	335	resolve the owner SSH or WSL route and project acknowledged rounds	new
 rust/pg-spawnd/src/dispatch_transport.rs	write	210	request and rendered transport identity	new
 rust/pg-spawnd/src/errors.rs	write	40	port ToolError::into_error_data and refused_record_error to serialize the stable transport refusal without changing the existing refusal fields	changed
@@ -120,9 +128,11 @@ rust/pg-spawnd/src/placement.rs	write	335	port route, route_args, native_spawn, 
 rust/pg-spawnd/src/review_check_receipt_tests.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
 rust/pg-spawnd/src/review_large_input_tests.rs	write	8	supply deterministic binding reads to the large split fixtures	changed
 rust/pg-spawnd/src/review_part_attempt.rs	write	70	choose only eligible saved alternate legs when a split binding is refused	changed
-rust/pg-spawnd/src/review_part_executor.rs	write	80	refresh fixed part bindings before each reservation and collect launch skips	changed
+rust/pg-spawnd/src/review_part_executor.rs	write	80	orchestrate split attempts, refresh only after capacity is claimed, and collect launch skips in dispatch order	changed
+rust/pg-spawnd/src/review_part_executor_slot_tests.rs	write	95	check full capacity, live dequeue and refusal order through the split executor	new
 rust/pg-spawnd/src/review_part_executor_tests.rs	write	75	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
 rust/pg-spawnd/src/review_part_families.rs	write	15	use current route binding facts for each reserved family seat	changed
+rust/pg-spawnd/src/review_part_reserve.rs	write	134	claim split capacity before checking the current binding and retrying alternates	new
 rust/pg-spawnd/src/review_retry.rs	write	55	port prepare, retry_transport, next and advance to re-admit without resetting retry ownership or count; keep hook_with_group and witness	changed
 rust/pg-spawnd/src/review_split_tests.rs	write	8	supply deterministic binding reads to the split executor fixtures	changed
 rust/pg-spawnd/src/run_query_cli.rs	write	290	port installed, spawn_options and spawn to typed native route/spawn/probe/resume dispatch; keep execute, compat for unrelated verbs and JSON result semantics	changed
@@ -147,8 +157,9 @@ rust/pg-spawnd/tests/gateway_transport_admission/catalog.rs	write	186	fixtures f
 rust/pg-spawnd/tests/gateway_transport_admission/launch.rs	write	375	rendering, quota and retry admission parity	new
 rust/pg-spawnd/tests/gateway_transport_admission/lifecycle.rs	write	380	record, notification and owner cleanup parity	new
 rust/pg-spawnd/tests/gateway_transport_admission/placement.rs	write	380	queue, overflow and native placement parity	new
-rust/pg-spawnd/tests/gateway_transport_admission/probe_scope.rs	write	92	verify the bundled and isolated probe scope doors	new
+rust/pg-spawnd/tests/gateway_transport_admission/probe_scope.rs	write	201	verify the bundled and isolated probe scope doors	new
 rust/pg-spawnd/tests/gateway_transport_admission/resume.rs	write	201	cover installed resume and recheck through native acknowledgement	new
+rust/pg-spawnd/tests/gateway_transport_admission/resume_checkout.rs	write	244	exercise non-login helper resolution and WSL resume and recheck receipts	new
 rust/pg-spawnd/tests/gateway_transport_admission/routing.rs	write	350	route policy and ranking parity	new
 rust/pg-spawnd/tests/leg_context.rs	write	28	port the affected adapter fixture setup for 4 inventoried symbol(s); keep assertions	changed
 rust/pg-spawnd/tests/mimo_output_cap.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
@@ -175,7 +186,9 @@ rust/plangraph-cli/src/land/build_delta_tests.rs	write	12	port the affected adap
 rust/plangraph-cli/src/land/cli.rs	write	10	use the installed dispatcher for the land review command	changed
 rust/plangraph-cli/src/land/delta.rs	write	84	port ReviewPacket::dispatch review commands to the installed Rust door; keep scoped joined review	changed
 rust/plangraph-cli/src/review.rs	write	100	port spawner_command, run_route, spawn_one_seat and review_group calls to the installed Rust entry; keep the ordinary CLI review owner and exit behavior	changed
-rust/plangraph-cli/src/routing_policy.rs	write	30	declare keeper and wire stored-card and phase planning through it	changed
+rust/plangraph-cli/src/route_shadow/input.rs	write	7	share preferred-view detection with the installed benchmark reader	changed
+rust/plangraph-cli/src/routing_policy.rs	write	32	declare keeper and wire stored-card and phase planning through it	changed
+rust/plangraph-cli/src/routing_policy/benchmark.rs	write	189	read benchmark catalog views and legacy tables in SQLite read-only mode	new
 rust/plangraph-cli/src/routing_policy/keeper.rs	write	340	stored-card and phase routes	new
 rust/plangraph-cli/tests/central_gateway_cutover.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
 rust/plangraph-cli/tests/gateway_transport_admission.rs	write	360	ordinary CLI and stored-card route parity	new
@@ -349,6 +362,7 @@ tests/test_spawner_probe_host_not_ready.py	write	34	port rollback-safe gateway r
 tests/test_spawner_prompt_argv_limit.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
 tests/test_spawner_queue_drain.py	write	190	port room, queue drain and cancellation cases	changed
 tests/test_spawner_quota_failfast.py	write	60	port rollback-safe gateway regression coverage for 4 inventoried symbol(s); delete replaced setup after parity	changed
+tests/test_spawner_remote_ps.py	write	77	retire both old in-process resume receipt variants after porting them	changed
 tests/test_spawner_resolver_mcp.py	write	21	port rollback-safe gateway regression coverage for 1 inventoried symbol(s); delete replaced setup after parity	changed
 tests/test_spawner_review_empty_diff.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed
 tests/test_spawner_review_tools_inline.py	write	34	port rollback-safe gateway regression coverage for 2 inventoried symbol(s); delete replaced setup after parity	changed

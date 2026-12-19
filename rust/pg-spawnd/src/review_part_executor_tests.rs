@@ -236,7 +236,7 @@ fn split_reservation_rebinding_advances_only_when_fallthrough_is_allowed() {
         json!({"id":"alternate","harness":"opencode","model":"opencode-go/two","family":"muse"});
     let plan = json!({"first_leg":original,"legs":[original,alternate]});
     for allow_fallthrough in [false, true] {
-        let args = json!({"role":"review","prompt":"resolve reviewed scope","wait_seconds":2,
+        let args = json!({"role":"review","prompt":"resolve reviewed scope","wait_seconds":0,
             "no_fallthrough":!allow_fallthrough, "card":{"estimate_tokens":1000}});
         let mut rendered = Vec::new();
         let group = crate::review_part_executor::run(
@@ -282,6 +282,10 @@ fn split_reservation_rebinding_advances_only_when_fallthrough_is_allowed() {
         }
     }
 }
+
+#[cfg(unix)]
+#[path = "review_part_executor_slot_tests.rs"]
+mod slot_tests;
 
 /// A launch path that fails every part stops the group after a few attempts instead of retrying each part.
 #[cfg(unix)]

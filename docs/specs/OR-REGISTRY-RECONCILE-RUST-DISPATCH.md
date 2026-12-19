@@ -2,8 +2,8 @@
 
 - plan_source. Keeper item `plangraph:OR-REGISTRY-RECONCILE-RUST-DISPATCH` and checkpoint 2 of slice 2 in `docs/specs/OR-REGISTRY-RECONCILE.md`.
 - base commit. 9749e0e0c74e0e0c915b77842dc61dbcf18afa0b
-- card SHA-256. d8dc6e96738649f44eb474fca0ab40d9e08be8ea4cc39d6af8b753121f9ce9fe
-- tree SHA-256. f55b5f38382d2d766e5a934f0ce99e907c13a0cfdc4ab7e5e5b8947ef0e0d3de
+- card SHA-256. 6d81ba1115611524b44de5d88b5a3a69726ff89e9b0dcbd3892da10047301c19
+- tree SHA-256. 6c180bc206675a309e60f33add0741176b756205eae01ebee83a2750ac58605e
 - evidence_after_deploy. Capture CLI and API route, explicit pin, dequeue, resume and alternate-attempt results from the same candidate and policy revision.
 
 ## Objective
@@ -132,6 +132,8 @@ Port moves a Python operation or switches a Rust caller to shared admission. Del
 | `rust/worker-core/src/run/group.rs` | preserve `Launcher::launch` process ownership and pass the shared checked executable into the launch |
 | `rust/worker-core/src/routing_policy/executable.rs` | resolve the child executable with platform search directories and feed that same path to refusal checks and launch |
 | `rust/worker-core/src/review_split.rs` | keep `dispatch_review_parts` serialized part dispatch to the admitted Rust owner |
+| `rust/pg-spawnd/src/review_part_reserve.rs` | claim split-review capacity before refreshing the binding and advancing to an eligible alternate |
+| `rust/plangraph-cli/src/routing_policy/benchmark.rs` | load installed SQLite benchmark snapshots for routing without altering the database |
 
 ### Legacy fixture dependencies
 
@@ -255,6 +257,7 @@ Port the listed gateway assertions and setup to the Rust route, admission, launc
 | `tests/test_spawner_base_fresh_worktree.py` | `test_fresh_worktree_does_not_admit_the_stale_caller`, `test_refused_owned_lane_is_reusable_after_origin_advances` |
 | `tests/test_spawner_cancel_cross_process.py` | `test_cancel_from_a_second_service_kills_the_child` |
 | `tests/test_spawner_cli_catalog.py` | `test_missing_legs_registered_for_utility`, `test_writer_snapshot_scores_real_legs_from_seed_catalog` |
+| `tests/test_spawner_remote_ps.py` | `test_remote_resume_ack_clears_previous_outcome` for literal and embedded NUL prompts, plus stale and unreachable WSL owner results |
 | `tests/test_spawner_context_guard.py` | `test_dispatch_spawn_builds_the_pack_once_for_its_legs`, `test_service_spawn_builds_the_pack_once_for_its_legs` |
 | `tests/test_spawner_context_pack.py` | `test_big_named_file_warns_in_spawn_result`, `test_sliced_big_file_no_warning` |
 | `tests/test_spawner_delta.py` | `test_rounds_refused_raises` |
