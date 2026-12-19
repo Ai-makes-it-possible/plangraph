@@ -22,17 +22,18 @@ pub trait SliceKeeper {
     fn show(&mut self, key: &str) -> Result<Option<Value>>;
     fn create_items(&mut self, items: Vec<Value>) -> Result<()>;
     fn edit_definition(&mut self, key: &str, fields: Value) -> Result<()>;
-}
-pub(super) trait Keeper {
-    fn show(&mut self, key: &str) -> Result<Option<Value>>;
-    fn create(&mut self, item: Value) -> CreateResult<()>;
+
+    /// Preserve permanent refusals when the transport can distinguish them.
+    fn create_items_checked(&mut self, items: Vec<Value>) -> CreateResult<()> {
+        self.create_items(items).map_err(Into::into)
+    }
 }
 
 pub(super) type CreateResult<T> = std::result::Result<T, CreateFailure>;
 
 #[derive(Debug)]
-pub(super) struct CreateFailure {
-    message: String,
+pub struct CreateFailure {
+    pub(crate) message: String,
     permanent: bool,
 }
 
@@ -157,14 +158,6 @@ fn cancel_refusal(status: u16, key: &str, body: &Value) -> Option<Cancellation> 
         .then(|| Cancellation::Refused(refusal_message(status, body)))
 }
 
-impl Keeper for Http {
-    fn show(&mut self, key: &str) -> Result<Option<Value>> {
-        SliceKeeper::show(self, key)
-    }
-    fn create(&mut self, item: Value) -> CreateResult<()> {
-        self.create_checked(vec![item])
-    }
-}
 impl SliceKeeper for Http {
     /// Revise a slice through the keeper's existing editable definition fields.
     fn edit_definition(&mut self, key: &str, fields: Value) -> Result<()> {
@@ -209,6 +202,10 @@ impl SliceKeeper for Http {
         self.create_checked(items)
             .map_err(|failure| failure.message)
     }
+
+    fn create_items_checked(&mut self, items: Vec<Value>) -> CreateResult<()> {
+        self.create_checked(items)
+    }
 }
 
 /// Checks the fix task and cancels it when a reason is provided.
@@ -219,7 +216,7 @@ pub(super) fn cancel_for(
 ) -> Result<Cancellation> {
     let mut http = http(env)?;
     // A task whose creation reply was lost may not exist: there is nothing to close then.
-    match Keeper::show(&mut http, key)? {
+    match SliceKeeper::show(&mut http, key)? {
         None => Ok(Cancellation::Closed),
         // Already done or cancelled: nothing left to close.
         Some(item) if terminal(&item)? => Ok(Cancellation::Closed),
@@ -278,7 +275,7 @@ pub(super) fn define_flake(env: &BTreeMap<String, String>, evidence: &Evidence) 
 }
 
 /// A closed lesson still owns its stable key and all later same-test sightings.
-pub(super) fn ensure_flake(keeper: &mut impl Keeper, evidence: &Evidence) -> Result<()> {
+pub(super) fn ensure_flake(keeper: &mut impl SliceKeeper, evidence: &Evidence) -> Result<()> {
     let key = format!("plangraph:{}", evidence.id);
     if keeper.show(&key)?.is_some() {
         return Ok(());
@@ -294,31 +291,54 @@ pub(super) fn ensure_flake(keeper: &mut impl Keeper, evidence: &Evidence) -> Res
         evidence.suite, evidence.runner, evidence.run_id, evidence.attempt, evidence.sha,
         evidence.first_log, evidence.second_log, evidence.artifact_url, evidence.test,
     );
-    keeper.create(serde_json::json!({
+    keeper.create_items_checked(vec![serde_json::json!({
         "project": "plangraph", "id": evidence.id, "kind": "task", "under": LESSONS,
         "priority": 10, "source": "ci-watch:flake-artifact", "title": contract_text(&title, 200),
         "description": contract_text(&description, 2000),
         "done_criteria": "The test passes five same-head runs, including one full-worker run"
-    }))
+    })])
     .map_err(|failure| failure.message)
 }
 
 /// Bootstrap the standing main CI goal before attaching a fix lane to it.
-fn ensure_main_goal(keeper: &mut impl Keeper) -> CreateResult<()> {
-    if keeper.show(PARENT)?.is_none() {
-        keeper.create(serde_json::json!({
-            "project": "plangraph", "id": "MAIN-CI-HEALTH", "kind": "goal",
-            "title": "Keep the main branch tests green",
-            "description": "Why: Failures on main need an owner until CI recovers.\nHow: Attach main CI fix lanes to this goal and close them when main is green.",
-            "done_criteria": "Main CI failures reach their fix lanes and green CI settles those lanes.",
-            "operator": false,
-        }))?;
+fn ensure_main_goal(keeper: &mut impl SliceKeeper) -> CreateResult<()> {
+    ensure_standing_goal(keeper, PARENT, || {
+        serde_json::json!({
+                "project": "plangraph", "id": "MAIN-CI-HEALTH", "kind": "goal",
+                "title": "Keep the main branch tests green",
+                "description": "Why: Failures on main need an owner until CI recovers.\nHow: Attach main CI fix lanes to this goal and close them when main is green.",
+                "done_criteria": "Main CI failures reach their fix lanes and green CI settles those lanes.",
+                "operator": false,
+        })
+    })
+}
+
+/// Register a missing goal and require an active goal before attaching new work.
+pub(crate) fn ensure_standing_goal(
+    keeper: &mut impl SliceKeeper,
+    key: &str,
+    define: impl FnOnce() -> Value,
+) -> CreateResult<()> {
+    let goal = match keeper.show(key)? {
+        Some(goal) => Some(goal),
+        None => {
+            keeper.create_items_checked(vec![define()])?;
+            keeper.show(key)?
+        }
+    };
+    if let Some(goal) = goal {
+        if goal["kind"] == "goal" && !terminal(&goal)? {
+            return Ok(());
+        }
     }
-    active_parent(keeper, PARENT)
+    Err(CreateFailure {
+        message: format!("Keeper parent {key} must be active with kind goal"),
+        permanent: true,
+    })
 }
 
 /// Check the attachment gate before sending a create.
-fn active_parent(keeper: &mut impl Keeper, key: &str) -> CreateResult<()> {
+fn active_parent(keeper: &mut impl SliceKeeper, key: &str) -> CreateResult<()> {
     let message = match keeper.show(key)? {
         Some(parent) if !terminal(&parent)? => return Ok(()),
         Some(_) => format!("keeper parent {key} must be active"),
@@ -344,12 +364,12 @@ pub(super) fn persist_row(path: &std::path::Path, task: &Task) -> Result<()> {
     })
 }
 #[cfg(test)]
-fn deliver(keeper: &mut impl Keeper, task: &mut Task) -> Result<bool> {
+fn deliver(keeper: &mut impl SliceKeeper, task: &mut Task) -> Result<bool> {
     deliver_with(keeper, task, &mut |_| Ok(())).map_err(|failure| failure.message)
 }
 /// `before_create` runs with the row's selected key set, right before the keeper is asked to create it.
 fn deliver_with(
-    keeper: &mut impl Keeper,
+    keeper: &mut impl SliceKeeper,
     task: &mut Task,
     before_create: &mut dyn FnMut(&Task) -> Result<()>,
 ) -> CreateResult<bool> {
@@ -384,7 +404,7 @@ fn deliver_with(
     // the key the sweep has to close.
     task.keeper_key = Some(key.clone());
     before_create(task)?;
-    keeper.create(definition(task, &key))?;
+    keeper.create_items_checked(vec![definition(task, &key)])?;
     Ok(true)
 }
 
