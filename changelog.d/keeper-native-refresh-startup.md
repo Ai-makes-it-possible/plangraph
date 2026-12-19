@@ -1,0 +1,1 @@
+- Keeper rejects an interpreter with a different Python major.minor before embedded startup. The protected host deploy checks the native merge-refresh startup record for the Keeper invocation it restarted before accepting the deployment.

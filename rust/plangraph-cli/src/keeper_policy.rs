@@ -15,6 +15,8 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
+pub(crate) const NATIVE_REFRESH_READY: &str = "keeper: native merge refresh installed";
+
 type Release = (String, BTreeSet<String>, BTreeSet<String>);
 
 #[derive(Deserialize)]

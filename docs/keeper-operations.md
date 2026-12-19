@@ -432,13 +432,16 @@ credential-shaped text redacted.
 
 ## Scheduled Keeper merge close
 
-The Keeper service starts the original daemon through `plangraph keeper-policy
-serve-merge-refresh`. Set `PG_KEEPER_PYTHON` in the service environment when
-Keeper uses a virtualenv. Existing unit overrides that invoke Python directly
-need the new launcher. Keep the daemon's existing PostgreSQL, forge and
-`PG_LANDING_HOSTS` settings.
-The Rust launcher logs `keeper: native merge refresh installed` at startup.
-Verify that record for the restarted invocation before comparing scan counts.
+The Keeper service starts through `plangraph keeper-policy serve-merge-refresh`.
+Update direct-Python unit overrides to use this launcher and retain the existing
+PostgreSQL, forge and `PG_LANDING_HOSTS` settings. Set `PG_KEEPER_PYTHON` for a
+virtualenv or select it with `--python`. Its Python major.minor must match the
+runtime linked into the launcher. `serve-merge-refresh` and `merge-refresh`
+query the selected Python's version in a subprocess. On a mismatch, both exit
+before embedded startup and print
+`python_version_mismatch linked=<major.minor> keeper=<major.minor>` on stderr.
+The deploy smoke requires `keeper: native merge refresh installed` in the journal
+for the restarted invocation. Verify that record before comparing scan counts.
 
 `pg-merge-close.service` calls `plangraph merge-close --keeper-scope` with the
 Keeper system credential. It warms the cursor range outside the writer lock
