@@ -122,7 +122,7 @@ pub(crate) fn binary_dir(home: &Path) -> PathBuf {
 fn install(repo: &Path, home: &Path, keeper: bool) -> io::Result<()> {
     let env = Env::from_process();
     let host = InstallHost::local(home, env.host_name.as_deref().unwrap_or("local"));
-    install_with(repo, &host, keeper, plan::plan, None, |_| Ok(()))
+    install_with(repo, &host, keeper, plan::plan, None, |_| Ok(())).map(|_| ())
 }
 
 fn release_inputs_clean(repo: &Path) -> io::Result<bool> {
@@ -148,15 +148,15 @@ fn release_inputs_clean(repo: &Path) -> io::Result<bool> {
     .map(|status| status.is_empty())
 }
 
-/// Install a planned release, exposing its exact binary names before any publication.
-fn install_with(
+/// Install a planned release and return the binary names and pre-publication observation.
+fn install_with<T>(
     repo: &Path,
     host: &InstallHost<'_>,
     keeper: bool,
     planner: Planner,
     source: Option<&BuildRelease<'_>>,
-    before_install: impl FnOnce(Vec<String>) -> io::Result<()>,
-) -> io::Result<()> {
+    before_install: impl FnOnce(&[String]) -> io::Result<T>,
+) -> io::Result<(Vec<String>, T)> {
     let repo = repo.canonicalize()?;
     let home = host.home;
     let bin = binary_dir(home);
@@ -183,8 +183,8 @@ fn install_with(
         } else {
             deployed.iter().map(|(_, name)| executable(name)).collect()
         };
-        before_install(names.clone())?;
-        return publish_release(
+        let observation = before_install(&names)?;
+        publish_release(
             &repo,
             host,
             &stamp,
@@ -192,14 +192,14 @@ fn install_with(
             source.bin,
             &names,
             Some(&source.receipt),
-        );
+        )?;
+        return Ok((names, observation));
     }
     let cargo = cargo_path(home, env::var_os("PATH").as_deref());
     let metadata = plan::workspace_metadata(&repo, &cargo)?;
     let (binaries, build_args) =
         prepare(&metadata, keeper, planner, &deployed).map_err(io::Error::other)?;
     let names: Vec<_> = binaries.iter().map(|(_, name)| executable(name)).collect();
-    before_install(names.clone())?;
     let reusable = fs::read_to_string(&stamp)
         .ok()
         .filter(|saved| saved.trim() == tree)
@@ -217,6 +217,7 @@ fn install_with(
                 "checkout changed during release verification",
             ));
         }
+        let observation = before_install(&names)?;
         projections::refresh(&repo, home)?;
         if receipt.activated_head() != release.head {
             if ReleaseStamp::from_repo(&repo)? != release {
@@ -229,7 +230,7 @@ fn install_with(
         }
         host.refresh_reader(&repo, &receipt)?;
         println!("SAME release {tree}");
-        return Ok(());
+        return Ok((names, observation));
     }
     if !release_inputs_clean(&repo)? {
         return Err(io::Error::other(
@@ -267,7 +268,9 @@ fn install_with(
     }
     let installed: Vec<_> = binaries.into_iter().map(|(_, name)| name).collect();
     plan::check_installed(&metadata, &installed, keeper).map_err(io::Error::other)?;
-    publish_release(&repo, host, &stamp, &release, &artifacts, &names, None)
+    let observation = before_install(&names)?;
+    publish_release(&repo, host, &stamp, &release, &artifacts, &names, None)?;
+    Ok((names, observation))
 }
 
 /// Resolve and validate the local fallback target without creating or leasing it.

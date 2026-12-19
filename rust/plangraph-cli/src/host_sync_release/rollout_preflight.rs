@@ -4,12 +4,15 @@ use super::super::{
     refresh_main::{fetch_main, verify_current},
     ReleaseStamp,
 };
+use super::health_checks::{command, failed_units};
 use super::{
-    atomic, binary_dir, defer, failed_units, git, markers, preview, readback, receipt,
-    receipt_path, restore, state_path, Cycle, Gh,
+    atomic, binary_dir, defer, git, markers, preview, readback, receipt, receipt_path, restore,
+    state_path, Cycle, Gh,
 };
 use crate::{land::keeper_schema, oversight::release_gate};
-use std::{fs, io, path::Path, process::Command};
+use std::{
+    collections::BTreeSet, ffi::OsStr, fs, io, path::Path, process::Command, time::SystemTime,
+};
 
 impl Cycle<'_> {
     /// Serialize changes to the host and shared release state for the whole cycle.
@@ -208,14 +211,13 @@ impl Cycle<'_> {
             .transpose()
             .map_err(|error| error.to_string())?
             .flatten();
-        // Sample the running system before advancing HEAD or replacing release files.
-        self.step = "failed-units-before";
-        let failed_before = failed_units(repo)?;
-        self.trace(
-            "OK failed-units-before",
-            format!("systemctl --user list-units --state=failed: {failed_before:?}"),
-        );
         if self.dry_run {
+            self.step = "failed-units-before";
+            let failed = failed_units(repo)?;
+            self.trace(
+                "OK failed-units-before",
+                format!("systemctl --user list-units --state=failed: {failed:?}"),
+            );
             self.step = "install-precheck";
             let release =
                 ReleaseStamp::from_revision(repo, &self.sha).map_err(|error| error.to_string())?;
@@ -236,7 +238,7 @@ impl Cycle<'_> {
         self.step = "snapshot";
         let mut snapshot = restore::Snapshot::start(&pending, config, self.home, &base, &self.sha)?;
         let release = self
-            .activate(&mut snapshot, &failed_before, &bin, source)
+            .activate(&mut snapshot, &bin, source)
             .inspect_err(|error| {
                 self.fail_install(&snapshot, &shared, &mut gh, error, prior_good)
             })?;
@@ -286,6 +288,70 @@ fn verify_clean(repo: &Path) -> Result<(), String> {
 pub(super) fn verify_activation_checkout(repo: &Path, expected: &str) -> Result<(), String> {
     verify_current(repo, expected).map_err(|error| error.to_string())?;
     verify_clean(repo)
+}
+
+pub(super) struct UnitBaseline {
+    failed: BTreeSet<String>,
+    cutoff: String,
+}
+
+impl UnitBaseline {
+    /// Capture failed units and the journal cutoff just before publication.
+    pub(super) fn capture(repo: &Path) -> Result<Self, String> {
+        let failed = failed_units(repo)?;
+        let time = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_err(|error| error.to_string())?;
+        let cutoff = format!("--until=@{}.{:06}", time.as_secs(), time.subsec_micros());
+        Ok(Self { failed, cutoff })
+    }
+
+    /// Confirm apparent new failures against results recorded before the install.
+    pub(super) fn newly_failed(
+        &self,
+        repo: &Path,
+        excluded: &[String],
+    ) -> Result<Vec<String>, String> {
+        let failed = failed_units(repo)?;
+        let mut newly_failed = Vec::new();
+        for unit in failed.difference(&self.failed) {
+            if !excluded.contains(unit) && !last_result_failed(repo, unit, &self.cutoff)? {
+                newly_failed.push(unit.clone());
+            }
+        }
+        Ok(newly_failed)
+    }
+}
+
+/// Read the latest completion from the user manager, even if the unit started again.
+fn last_result_failed(repo: &Path, unit: &str, cutoff: &str) -> Result<bool, String> {
+    const UNIT_FAILED: &str = "be02cf6855d2428ba40df7e9d022f03d";
+    const UNIT_SUCCEEDED: &str = "7ad2d189f7e94e70a38c781354912448";
+    const UNIT_STARTED: &str = "39f53479d3a045ac8e11786248231fbf";
+    let result = command(
+        repo,
+        OsStr::new("journalctl"),
+        &[
+            "--user",
+            "--quiet",
+            "--no-pager",
+            "--lines=1",
+            "--output=json",
+            "--output-fields=MESSAGE_ID",
+            cutoff,
+            "_COMM=systemd",
+            &format!("USER_UNIT={unit}"),
+            &format!("MESSAGE_ID={UNIT_FAILED}"),
+            &format!("MESSAGE_ID={UNIT_SUCCEEDED}"),
+            &format!("MESSAGE_ID={UNIT_STARTED}"),
+        ],
+    )?;
+    if result.trim().is_empty() {
+        return Ok(false);
+    }
+    let entry: serde_json::Value = serde_json::from_str(&result)
+        .map_err(|error| format!("invalid completion record for {unit}: {error}"))?;
+    Ok(entry["MESSAGE_ID"] == UNIT_FAILED)
 }
 
 /// Look for a valid receipt from this host, including revisions other than the candidate.

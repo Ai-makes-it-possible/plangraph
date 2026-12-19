@@ -214,8 +214,10 @@ that can hide changes. Installation requires a clean checkout at the fetched tip
 publishes a shared receipt after health passes. Each failed binary, Keeper
 whoami, or dry-run spawn probe gets one retry after a short pause. The installed
 `pg-spawnd` runs a read-only state-directory probe within the command timeout.
-Host-sync compares unit names against the failed units it captured before
-activation and counts only newly failed units.
+Host-sync counts new unit failures using the pre-install failed-unit snapshot
+and the user journal's last completed result before installation.
+`non_release_health_units` defaults to `["plangraph-review-probe.service"]`.
+Oversight still monitors that service's failures. Set `[]` to include all units.
 
 Selecting a user service in the rollout configuration also selects its
 same-name companion timer when the deployment manifest contains one. A

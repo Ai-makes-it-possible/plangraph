@@ -7,27 +7,22 @@ use super::{
 };
 use crate::{atomic, ci_watch::github::Gh, oversight};
 use pg_worker_core::redact;
+use preflight::UnitBaseline;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeSet,
     fs::{self, File},
     io,
     path::{Path, PathBuf},
 };
 
-#[path = "rollout_drop_ins.rs"]
-mod drop_ins;
-#[path = "rollout_health.rs"]
-mod health_checks;
-#[path = "rollout_restore.rs"]
-mod restore;
-#[path = "rollout_units.rs"]
-mod units;
-use health_checks::failed_units;
 #[path = "rollout_candidate.rs"]
 mod candidate;
 #[path = "rollout_cli.rs"]
 mod cli;
+#[path = "rollout_drop_ins.rs"]
+mod drop_ins;
+#[path = "rollout_health.rs"]
+mod health_checks;
 #[path = "rollout_markers.rs"]
 mod markers;
 #[path = "rollout_onboard.rs"]
@@ -36,8 +31,12 @@ mod onboard;
 mod preflight;
 #[path = "rollout_preview.rs"]
 mod preview;
+#[path = "rollout_restore.rs"]
+mod restore;
 #[path = "rollout_revert.rs"]
 mod revert;
+#[path = "rollout_units.rs"]
+mod units;
 pub(in crate::host_sync) use cli::run;
 
 /// Check an enrolled host's exact marker against its registry identity and aliases.
@@ -101,9 +100,16 @@ struct Config {
     spawn: Vec<String>,
     #[serde(default)]
     units: Vec<String>,
+    #[serde(default = "default_non_release_health_units")]
+    non_release_health_units: Vec<String>,
     #[serde(default)]
     with_keeper_backup: bool,
     build_host: Option<BuildHost>,
+}
+
+/// Leave provider liveness failures to the scheduled probe and Oversight.
+fn default_non_release_health_units() -> Vec<String> {
+    vec!["plangraph-review-probe.service".into()]
 }
 
 impl Config {
@@ -183,7 +189,6 @@ impl Cycle<'_> {
     fn activate(
         &mut self,
         snapshot: &mut restore::Snapshot,
-        failed_before: &BTreeSet<String>,
         bin: &Path,
         source: Option<BuildRelease<'_>>,
     ) -> Result<serde_json::Value, String> {
@@ -194,8 +199,7 @@ impl Cycle<'_> {
         self.step = "checkout-freshness";
         preflight::verify_activation_checkout(repo, &self.sha)?;
         self.step = "install";
-        let mut names = Vec::new();
-        install_with(
+        let (names, failed_before) = install_with(
             repo,
             &InstallHost::local(self.home, &config.host),
             config.with_keeper_backup,
@@ -203,10 +207,9 @@ impl Cycle<'_> {
             source.as_ref(),
             |binaries| {
                 snapshot
-                    .capture_binaries(bin, &binaries)
+                    .capture_binaries(bin, binaries)
                     .map_err(io::Error::other)?;
-                names = binaries;
-                Ok(())
+                UnitBaseline::capture(repo).map_err(io::Error::other)
             },
         )
         .map_err(|e| e.to_string())?;
@@ -219,11 +222,7 @@ impl Cycle<'_> {
             },
         )?;
         self.step = "failed-units-after";
-        let failed = failed_units(repo)?;
-        let newly_failed = failed
-            .difference(failed_before)
-            .cloned()
-            .collect::<Vec<_>>();
+        let newly_failed = failed_before.newly_failed(repo, &config.non_release_health_units)?;
         if !newly_failed.is_empty() {
             self.step = "newly-failed-units";
             return Err(format!("units newly failed: {}", newly_failed.join(", ")));

@@ -1,5 +1,5 @@
 //! Enroll the local registry host and install the tracked rollout schedule.
-use super::{health_checks, state_path, Config};
+use super::{default_non_release_health_units, health_checks, state_path, Config};
 use crate::{atomic, deploy_manifest::stamp::committed_blob, site};
 use pg_worker_core::{host_command, hosts::HostRegistry, redact::redact};
 use std::{
@@ -91,6 +91,7 @@ fn onboard(home: &Path, directory: &Path, registry_path: &Path) -> Result<String
             .flat_map(|value| value.split_whitespace())
             .map(str::to_owned)
             .collect(),
+        non_release_health_units: default_non_release_health_units(),
         with_keeper_backup: false,
         build_host: None,
     };
@@ -147,6 +148,7 @@ fn onboard(home: &Path, directory: &Path, registry_path: &Path) -> Result<String
         if !host.env.contains_key("PLANGRAPH_HOST_SYNC_UNITS") {
             config.units = previous.units;
         }
+        config.non_release_health_units = previous.non_release_health_units;
         config.with_keeper_backup = previous.with_keeper_backup;
         config.build_host = previous.build_host;
         config.validate()?;
