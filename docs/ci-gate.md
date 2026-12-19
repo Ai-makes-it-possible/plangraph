@@ -149,9 +149,14 @@ The coverage inventory `docs-map.d/unmapped.json` lists existing unmapped source
 
 ### Preflight compiler admission
 
-`plangraph ci data preflight-bind` resolves the base, candidate, and source ref before
-preflight starts its checks. `plangraph ci data preflight-cargo` runs a managed
-compiler against that binding. Policy builds lease the primary target while writing
+`plangraph ci data preflight-begin` resolves the base, candidate, and source ref
+and creates a private staging directory. `plangraph ci preflight-process` admits
+selected Rust compilers and policy builds against that binding and forwards ordinary
+check commands. `plangraph ci data preflight-train` builds and stages the CLI for
+train checks. Rust checks the
+disk floor and Cargo cache cap before and after compiling and removes the
+staging directory through `plangraph ci data preflight-end`.
+Policy builds lease the primary target while writing
 to their source-keyed cache. The Rust family leases its selected target. The
 policy and train CLI builds stage their executables before releasing their leases.
 Cached policy reads use a read lease. Formatting runs without compiler admission.
@@ -166,8 +171,9 @@ Compare requests on the same host by the hashed physical `target_id`. The
 compiler interval starts at the active row's `at_ns` and ends at the terminal
 row's `child_exit_ns`. Waiting and artifact staging fall outside this interval.
 Moving the bound source ref or cancelling preflight stops the waiting request or
-reaps its running child before the terminal row is written. Cargo output continues
-through preflight's stdout.
+reaps its running child before the terminal row is written. Rust and policy
+compiler output is captured for preflight's stdout. The train command reports
+compiler diagnostics on stderr while returning the staged path.
 
 ## Where CI time goes
 

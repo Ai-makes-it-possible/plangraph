@@ -77,6 +77,9 @@ if [ "$FIXTURE_BLOCK" = "$1" ] || { [ "$FIXTURE_BLOCK" = stage ] && [ "$1" = bui
     while [ ! -f "$FIXTURE_ROOT/$FIXTURE_REQUEST.release" ]; do sleep 0.02; done
 fi
 if [ "$1" = build ]; then
+    if [ "$FIXTURE_BLOCK" = missing ]; then
+        exit 0
+    fi
     case " $* " in
         *" --bin plangraph "*) name=plangraph ;;
         *) name=pg-policy ;;
@@ -86,6 +89,9 @@ if [ "$1" = build ]; then
         mkdir -p "$(dirname "$artifact")"
         printf '#!/bin/sh\n[ "$FIXTURE_REQUEST" = "%s" ]\n' "$FIXTURE_REQUEST" > "$artifact"
         chmod +x "$artifact"
+    fi
+    if [ "$FIXTURE_BLOCK" = cap ]; then
+        dd if=/dev/zero of="$CARGO_TARGET_DIR/cache-growth" bs=1048576 count=2 2>/dev/null
     fi
     printf '{"reason":"compiler-artifact","target":{"name":"%s","kind":["bin"]},"executable":"%s"}\n' "$name" "$artifact"
 fi
@@ -112,6 +118,18 @@ fi
 
     /// Select lane or local mode while retaining the same target and fixture controls.
     pub(super) fn start_mode(&self, name: &str, block: &str, revision: &str, lane: bool) -> Run {
+        self.start_configured(name, block, revision, lane, |_| {})
+    }
+
+    /// Add fixture-specific environment before launching the production preflight entry.
+    pub(super) fn start_configured(
+        &self,
+        name: &str,
+        block: &str,
+        revision: &str,
+        lane: bool,
+        configure: impl FnOnce(&mut Command),
+    ) -> Run {
         let root = self.dir.path();
         let target = self.target();
         let mut command = test_python::command();
@@ -124,7 +142,7 @@ fi
         let path = env::join_paths(std::iter::once(root.join("bin")).chain(env::split_paths(path)))
             .unwrap();
         let interpreter = command.get_program().to_owned();
-        let mut child = command
+        command
             .current_dir(root)
             .process_group(0)
             .arg("tools/preflight.py")
@@ -147,9 +165,9 @@ fi
                 .to_string(),
             )
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
+            .stderr(Stdio::piped());
+        configure(&mut command);
+        let mut child = command.spawn().unwrap();
         let stderr = child.stderr.take().unwrap();
         let stdout = child.stdout.take().unwrap();
         let (sender, rows) = mpsc::channel();

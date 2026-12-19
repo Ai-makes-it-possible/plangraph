@@ -14,6 +14,8 @@ mod inputs;
 mod policy_key;
 mod preflight;
 mod preflight_cargo;
+mod preflight_disk;
+mod preflight_session;
 mod selection;
 
 #[cfg(test)]

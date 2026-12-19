@@ -108,14 +108,6 @@ def test_the_artifact_comes_from_cargo_json_and_is_copied_privately(rig, monkeyp
     assert preflight.policy_artifact("")[0] is None
 
 
-def test_a_build_that_reports_no_executable_fails_explicitly(rig, monkeypatch, capsys):
-    repo, log, seen = rig
-    monkeypatch.setattr(preflight, "run", lambda command, cwd, env: (0, ""))
-    assert preflight.main(["--base", "HEAD", "--fast"], repo) == 1
-    out = capsys.readouterr().out
-    assert "pg-policy build reported no usable executable" in out and "FAIL policy" in out
-
-
 def test_without_the_prebuilt_binary_the_check_falls_back_to_cargo_run(rig, monkeypatch):
     spec = importlib.util.spec_from_file_location("cncl", TOOLS / "check_new_code_lang.py")
     mod = importlib.util.module_from_spec(spec)
