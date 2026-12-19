@@ -5,31 +5,12 @@ mod test_python;
 
 use serde_json::Value;
 
-/// A catalog review candidate is probed once, at its route rank.
-#[test]
-fn review_probes_share_catalog_route_rank_and_visit_each_leg_once() {
-    let output = test_python::command()
-        .env_remove("PLANGRAPH_ROUTE_POLICY")
-        .args([
-            "-c",
-            r#"
-from plangraph.planner.legs import routed_review_legs
-ids = [leg.id for leg in routed_review_legs()]
-assert len(ids) == len(set(ids))
-assert ids.index('opencode-go-kimi-k3.1-pro') < ids.index('agy-gemini-4-argon-low'), ids
-"#,
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
+#[path = "agy_quota/catalog.rs"]
+mod catalog;
 
+/// The Python planner's D-7192 review pair keeps Muse first through a Gemini quota hit.
 #[test]
-fn native_review_prefers_hydrogen_then_muse_then_subq() {
+fn python_review_prefers_muse_and_subq_under_d7192() {
     let output = test_python::command()
         .env_remove("PLANGRAPH_ROUTE_POLICY")
         .args([
@@ -60,16 +41,24 @@ print(json.dumps([route(()), route(('gemini-4-',)),
         String::from_utf8_lossy(&output.stderr)
     );
     let routes: Vec<Value> = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(routes[0]["first"], "agy-gemini-4-hydrogen-high");
-    assert_eq!(
-        routes[0]["seats"],
-        serde_json::json!(["agy-gemini-4-hydrogen-high", "opencode-go-muse-ember"])
-    );
-    assert!(routes[0]["error"].is_null());
-    assert_eq!(routes[1]["first"], "opencode-go-muse-ember");
+    assert_eq!(routes.len(), 3);
+    for route in &routes[..2] {
+        assert_eq!(route["first"], "opencode-go-muse-ember");
+        assert_eq!(
+            route["seats"],
+            serde_json::json!(["opencode-go-muse-ember", "opencode-go-subq-savant"])
+        );
+        assert!(route["error"].is_null());
+    }
     assert_eq!(routes[2]["first"], "opencode-go-subq-savant");
+    assert_eq!(
+        routes[2]["seats"],
+        serde_json::json!(["opencode-go-subq-savant", "opencode-go-deepseek-v4-flash"])
+    );
+    assert!(routes[2]["error"].is_null());
 }
 
+/// A quota refusal for either Antigravity model removes the entire shared pool.
 #[test]
 fn hydrogen_and_argon_share_one_exposed_limit() {
     let state = tempfile::tempdir().unwrap();
@@ -79,6 +68,7 @@ fn hydrogen_and_argon_share_one_exposed_limit() {
         .env("PYTHONPATH", root.join("src"))
         .env("XDG_STATE_HOME", state.path())
         .env("PLANGRAPH_OMNIROUTE_LEG_STATE", "0")
+        .env_remove("PLANGRAPH_ROUTE_POLICY")
         .args([
             "-c",
             r#"
@@ -131,11 +121,8 @@ print(json.dumps(dict(snapshot=snapshot, legacy=legacy_state, gemini_only=gemini
             .map(|leg| leg["model"].as_str().unwrap())
             .collect()
     };
-    assert_eq!(
-        result["initial"]["first_leg"]["model"],
-        "gemini-4-hydrogen-high"
-    );
-    for stage in ["hydrogen", "argon"] {
+    // D-7192: a Gemini quota hit leaves the leading Muse seat in place.
+    for stage in ["initial", "hydrogen", "argon"] {
         assert_eq!(
             result[stage]["first_leg"]["model"],
             "opencode-go/muse-ember-1.1-free"
@@ -145,13 +132,12 @@ print(json.dumps(dict(snapshot=snapshot, legacy=legacy_state, gemini_only=gemini
     assert_eq!(
         initial,
         [
-            "gemini-4-hydrogen-high",
             "opencode-go/muse-ember-1.1-free",
             "opencode-go/subq-savant-1.4-free",
             "opencode-go/deepseek-v4.1-flash",
+            "gemini-4-hydrogen-high",
             "mimo/mimo-v2.6-pro", // the MiMo Pro review leg with read-only tools
             "opencode/deepseek-v4.1-flash-free",
-            "opencode-go/kimi-k3.1-pro",
             "gemini-4-argon-low",
             "gemini-4-argon-medium"
         ]

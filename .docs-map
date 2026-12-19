@@ -488,6 +488,7 @@ rust/pg-spawnd/tests/native_writer_preflight.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/tests/overflow_placement.rs -> docs/SPAWNER.md
 rust/pg-spawnd/tests/placement_tools_fixture/controller.rs -> docs/operations/spawner-placement-shadow.md
 rust/pg-spawnd/tests/plan_start.rs -> docs/operations/spawner-remote-placement.md
+rust/pg-spawnd/tests/agy_quota/catalog.rs -> docs/routing.md
 rust/pg-spawnd/tests/review_catalog_bridge.rs -> docs/spawner-leg-state.md
 rust/pg-spawnd/tests/review_quota.rs -> docs/routing.md
 rust/pg-spawnd/tests/review_quota/muse_receipts.rs -> docs/SPAWNER.md

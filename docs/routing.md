@@ -308,9 +308,10 @@ writer family regardless of the serving subscription. The default route policy
 pauses the native Muse CLI. When the configured policy permits a role and the
 client is installed, the native spawner can offer `muse-ember-1.1` ahead of the
 corresponding OpenCode Muse legs. Authentication and quota refusals can move
-the review to the next eligible leg on the same stamped comparison. The D-6652 / D-7190 review path serves the two
-required OpenCode seats (`opencode-go-muse-ember`, `opencode-go-deepseek-v4-flash`,
-with checkout reads) outside every writer family, with `opencode-meta-muse-ember`
+the review to the next eligible leg on the same stamped comparison. D-7192
+sets Muse Ember and SubQ Savant as the protected review seats outside every
+writer family. `opencode-go-deepseek-v4-flash` can substitute for SubQ.
+`opencode-go-muse-ember` has `opencode-meta-muse-ember`
 (`meta/muse-ember-1.1`) ranked directly after as the Meta API fallback (skipped with
 `missing_key: META_API_KEY` while the key is absent). `opencode-go-subq-savant`
 (`opencode-go/subq-savant-1.4-free`, family `subq`, 4,194,304-token window, `benchmark_optional=True`)
@@ -355,8 +356,12 @@ invalid limit refuses that leg. Launch preparation checks the provider file agai
 passes the bound to the daemon for diff assembly and final prompt admission.
 Sol and Astra declare 1,000,000 tokens, including effort variants and native sessions.
 Smaller spawn routes use 55% of declared leg context. Legs without a bound and keeper budgets use the 55% class share.
-The standard native review order prefers Hydrogen high, Muse Ember, then SubQ.
-Protected reviews keep their required seats. Review probes follow the native catalog rank, including eligible catalog seats ahead of late Argon fallbacks.
+The Rust catalog projection for D-7215 (`REVIEW-ORDER-HYDROGEN-MUSE-SUBQ`)
+ranks Hydrogen high, Muse Ember, then SubQ for ordinary native reviews. The
+projection keeps Muse and SubQ ahead of Hydrogen for protected reviews and
+ranks registered probe candidates such as Kimi K3.1 Pro ahead of late Argon
+fallbacks. The Python planner in this checkout uses the D-7192 Muse-first
+seat order.
 Neon medium is on operator cost hold (D-6957). Repository-required reviews admit OpenCode Go DeepSeek and GLM tools legs, which get checkout reads and scoped test commands.
 A retry clears the previous attempt's reviewer attribution before starting the next leg.
 The retry unit tests cover fallback order, transport retries, and seat reservations.
