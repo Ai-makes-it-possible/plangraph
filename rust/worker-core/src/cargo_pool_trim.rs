@@ -145,26 +145,28 @@ fn process_inventory(deadline: Instant) -> io::Result<HygieneInventory> {
     crate::disk_runtime::hygiene_references(deadline)
 }
 
-/// Require a complete follow-up inventory when the first probe fails.
+/// Require complete evidence, retrying a failed probe within its original deadline.
 #[cfg(unix)]
-pub(crate) fn finished_review_target_is_idle(path: &Path, original: &fs::Metadata) -> bool {
+pub(crate) fn finished_review_target_is_idle(path: &Path) -> bool {
     #[cfg(target_os = "linux")]
-    let idle = {
+    {
         let deadline = Instant::now() + PROCESS_INVENTORY_BUDGET;
         process_inventory(deadline)
             .or_else(|error| {
-                // A transient failure can only be recovered by another full probe.
                 if Instant::now() < deadline {
-                    process_inventory(deadline).and_then(HygieneInventory::require_complete)
+                    process_inventory(deadline)
                 } else {
                     Err(error)
                 }
             })
+            .and_then(HygieneInventory::require_complete)
             .is_ok_and(|inventory| !inventory.blocks(path))
-    };
+    }
     #[cfg(not(target_os = "linux"))]
-    let idle = true;
-    idle && same_target_directory(path, original)
+    {
+        let _ = path;
+        false
+    }
 }
 
 /// Prove that a disposable target keeps its original directory identity and has no references.

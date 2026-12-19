@@ -153,6 +153,15 @@ two hours without writes, including on disks above the cleanup threshold.
 It checks process references again before removing a tree and requires its
 commit to remain reachable from a Git ref.
 
+### Review attempt Cargo cleanup
+
+The native supervisor can reclaim an adapter's private `cargo-target` once it
+records the review exit, reaps the child, and confirms that its process group
+is empty. It captures the original directory before launch and checks the
+directory identity, exclusive lease, mount and cleanup policy at removal.
+This leaves the rest of the review scratch available for diagnosis. Cleanup
+without this supervision evidence requires a complete host process inventory.
+
 ### Fast-checks Cargo pool admission
 
 `plangraph fast-checks` leases an idle secondary slot and uses its persistent

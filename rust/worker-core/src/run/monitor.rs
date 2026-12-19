@@ -57,6 +57,7 @@ fn attempt(
     let mut grouped: Option<Grouped> = None;
     let mut capture = None;
     let mut attempt_usage = None;
+    let mut child_reaped = false;
     let cancelled = || cancel.load(Ordering::SeqCst) || record_dir_cancelled(&rt, &spec.run_id);
     let result = catch_unwind(AssertUnwindSafe(|| {
         if permit.is_none() {
@@ -277,6 +278,7 @@ fn attempt(
             rt.cfg.kill_timeout,
         );
         let exit = exit.or_else(|| g.child.wait().ok());
+        child_reaped = exit.is_some();
         // The owned scope may still expose its final counter after the group is empty.
         metrics.observe(probe());
         let deadline = Instant::now() + rt.cfg.reader_grace;
@@ -309,32 +311,27 @@ fn attempt(
         let _ = record.push_event(json!({"event":"monitor_failed", "error":"panic"}));
         let stop = grouped.as_mut().map_or(StopOutcome::Empty, |g| {
             let s = stop_group(g.group.as_ref(), Duration::ZERO, rt.cfg.kill_timeout);
-            let _ = g.child.wait();
+            child_reaped |= g.child.wait().is_ok();
             s
         });
         (1, false, stop)
     });
     let held = matches!(stop, StopOutcome::Survivors(_));
-    let survivor_cleanup = if held {
-        spec.finish
-            .as_mut()
-            .and_then(FinishHook::take_survivor_cleanup)
-    } else {
+    let survivor_cleanup = spec.finish.as_mut().and_then(|hook| {
+        if held {
+            return hook.take_survivor_cleanup();
+        }
+        hook.set_reaped(child_reaped.then(|| ReapedAttempt(spec.run_id.clone())));
         None
-    };
+    });
     // Cancellation can arrive while stopping the group or draining readers.
     let cancelled =
         cancelled || cancel.load(Ordering::SeqCst) || record_dir_cancelled(&rt, &spec.run_id);
     if let Some(sample) = attempt_usage {
         usage.add_attempt(sample);
     }
-    let next = finish_attempt(
-        record,
-        &mut spec.finish,
-        (code, cancelled, stop),
-        capture.as_deref(),
-        usage,
-    );
+    let outcome = (code, cancelled, stop);
+    let next = finish_attempt(record, &mut spec.finish, outcome, capture.as_deref(), usage);
     if held {
         if let Some(g) = &grouped {
             let mut polls = 0;
@@ -349,7 +346,8 @@ fn attempt(
                 thread::sleep(rt.cfg.held_poll);
             }
             if let Some(cleanup) = survivor_cleanup {
-                if catch_unwind(AssertUnwindSafe(|| cleanup(record))).is_err() {
+                let reaped = child_reaped.then(|| ReapedAttempt(spec.run_id.clone()));
+                if catch_unwind(AssertUnwindSafe(|| cleanup(record, reaped.as_ref()))).is_err() {
                     let _ = record.push_event(json!({"event":"survivor_cleanup_hook_failed"}));
                 }
                 finalize::save(record);
@@ -364,6 +362,7 @@ fn attempt(
     next
 }
 
+/// Publish final attempt usage before the finish hook reads the exit record.
 fn finish_attempt(
     record: &mut RunRecord,
     hook: &mut Option<FinishHook>,

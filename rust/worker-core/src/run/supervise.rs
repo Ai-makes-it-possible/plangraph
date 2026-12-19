@@ -18,13 +18,25 @@ use std::{
     thread::{self, JoinHandle},
     time::Duration,
 };
-type TerminalHook = Box<dyn FnOnce(&mut RunRecord, Status) -> Option<RunSpec> + Send>;
-type SurvivorCleanup = Box<dyn FnOnce(&mut RunRecord) + Send>;
+type TerminalHook =
+    Box<dyn FnOnce(&mut RunRecord, Status, Option<&ReapedAttempt>) -> Option<RunSpec> + Send>;
+type SurvivorCleanup = Box<dyn FnOnce(&mut RunRecord, Option<&ReapedAttempt>) + Send>;
+type GroupCleanup = Box<dyn FnOnce(&mut RunRecord) + Send>;
+/// Evidence from the monitor that it reaped the child and observed an empty group.
+pub struct ReapedAttempt(pub(super) String);
+
+impl ReapedAttempt {
+    /// Identify the run whose attempt has exited.
+    pub fn run_id(&self) -> &str {
+        &self.0
+    }
+}
 
 pub struct FinishHook {
     terminal: TerminalHook,
     survivor_cleanup: Option<SurvivorCleanup>,
-    group_cleanup: Option<SurvivorCleanup>,
+    group_cleanup: Option<GroupCleanup>,
+    reaped: Option<ReapedAttempt>,
 }
 
 impl FinishHook {
@@ -33,21 +45,22 @@ impl FinishHook {
         terminal: impl FnOnce(&mut RunRecord, Status) -> Option<RunSpec> + Send + 'static,
     ) -> Self {
         Self {
-            terminal: Box::new(terminal),
+            terminal: Box::new(move |record, status, _| terminal(record, status)),
             survivor_cleanup: None,
             group_cleanup: None,
+            reaped: None,
         }
     }
 
-    /// Run preparation before the terminal hook while preserving its cleanup callbacks.
+    /// Run preparation before the terminal hook, with reap evidence when the group is empty.
     pub fn before_terminal(
         mut self,
-        prepare: impl FnOnce(&mut RunRecord) + Send + 'static,
+        prepare: impl FnOnce(&mut RunRecord, Option<&ReapedAttempt>) + Send + 'static,
     ) -> Self {
         let terminal = self.terminal;
-        self.terminal = Box::new(move |record, status| {
-            prepare(record);
-            terminal(record, status)
+        self.terminal = Box::new(move |record, status, reaped| {
+            prepare(record, reaped);
+            terminal(record, status, reaped)
         });
         self
     }
@@ -55,7 +68,7 @@ impl FinishHook {
     /// Attach resource cleanup that runs only after a group reported as surviving is empty.
     pub fn with_survivor_cleanup(
         mut self,
-        cleanup: impl FnOnce(&mut RunRecord) + Send + 'static,
+        cleanup: impl FnOnce(&mut RunRecord, Option<&ReapedAttempt>) + Send + 'static,
     ) -> Self {
         self.survivor_cleanup = Some(Box::new(cleanup));
         self
@@ -73,17 +86,23 @@ impl FinishHook {
     /// Transfer both cleanup callbacks to the monitor while a process group is still live.
     pub(super) fn take_survivor_cleanup(&mut self) -> Option<SurvivorCleanup> {
         match (self.survivor_cleanup.take(), self.group_cleanup.take()) {
-            (Some(survivor), Some(group)) => Some(Box::new(move |record| {
-                survivor(record);
+            (Some(survivor), Some(group)) => Some(Box::new(move |record, reaped| {
+                survivor(record, reaped);
                 group(record);
             })),
-            (survivor, group) => survivor.or(group),
+            (None, Some(group)) => Some(Box::new(move |record, _| group(record))),
+            (survivor, None) => survivor,
         }
+    }
+
+    /// Attach the monitor's evidence for the attempt the terminal hook is about to finish.
+    pub(super) fn set_reaped(&mut self, reaped: Option<ReapedAttempt>) {
+        self.reaped = reaped;
     }
 
     /// Finish the attempt and run any cleanup the monitor did not defer to a group drain.
     pub fn run(self, record: &mut RunRecord, status: Status) -> Option<RunSpec> {
-        let next = (self.terminal)(record, status);
+        let next = (self.terminal)(record, status, self.reaped.as_ref());
         if let Some(cleanup) = self.group_cleanup {
             cleanup(record);
         }

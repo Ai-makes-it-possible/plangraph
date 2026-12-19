@@ -9,6 +9,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(unix)]
+#[path = "cargo_review_target.rs"]
+mod review_target;
+#[cfg(unix)]
+pub use review_target::{
+    reclaim_finished_review_target, reclaim_finished_review_target_for, ReviewCargoTarget,
+};
+
 pub fn shared_cache_roots() -> io::Result<Vec<PathBuf>> {
     let home =
         env::var_os("HOME").ok_or_else(|| io::Error::other("HOME required for shared caches"))?;
@@ -284,44 +292,6 @@ pub fn try_shared_lease(target: &Path) -> io::Result<Option<ExclusiveLease>> {
     try_lease(target, libc::LOCK_SH, false)
 }
 
-/// Remove an attempt-owned target after supervision has stopped its processes. The target must
-/// still be the original directory within the run boundary. A held cache lease keeps it intact.
-#[cfg(unix)]
-pub fn reclaim_finished_review_target(
-    boundary: &Path,
-    target: &Path,
-    original: &std::fs::Metadata,
-) -> io::Result<bool> {
-    reclaim_finished_review_target_for(boundary, target, original, None, None)
-}
-
-/// Reclaim a review target with the review's recorded repository and state root.
-#[cfg(unix)]
-pub fn reclaim_finished_review_target_for(
-    boundary: &Path,
-    target: &Path,
-    original: &std::fs::Metadata,
-    repo: Option<&Path>,
-    state: Option<&Path>,
-) -> io::Result<bool> {
-    match target.canonicalize() {
-        Ok(path) if path == target && path != boundary && path.starts_with(boundary) => (),
-        Ok(_) => return Ok(false),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
-        Err(error) => return Err(error),
-    }
-    let Some(_lease) = try_exclusive_lease(target)? else {
-        return Ok(false);
-    };
-    crate::cargo_pool_trim::remove_guarded_if(
-        boundary,
-        target,
-        true,
-        (repo, state, "finished-review-cargo-target"),
-        |path| crate::cargo_pool_trim::finished_review_target_is_idle(path, original),
-    )
-}
-
 /// Guard a writer from start through child exit using the same lease as preflight.
 #[cfg(target_os = "linux")]
 pub fn writer_lease(target: &Path) -> io::Result<CacheLease> {
@@ -475,7 +445,7 @@ mod tests {
             let root = PathBuf::from(root);
             let target = root.join("cargo-target");
             let original = target.symlink_metadata().unwrap();
-            let idle_target = root.join("idle-target");
+            let idle_target = root.join("plangraph-claude-review-idle/cargo-target");
             let idle_original = idle_target.symlink_metadata().unwrap();
             let state = root.join("state");
             let hygiene = root.join("reader.hygiene");
@@ -500,9 +470,11 @@ mod tests {
             drop(open);
             inventory.open_paths.clear();
             fs::remove_file(&hygiene).unwrap();
+            let removed = remove(&idle_target, &idle_original);
+            println!("unavailable hygiene evidence: unproven target removed={removed}");
             assert!(
-                !remove(&idle_target, &idle_original),
-                "unavailable hygiene evidence keeps the otherwise idle target"
+                !removed,
+                "a scratch path does not prove the child was reaped"
             );
 
             let legacy = serde_json::to_vec(&(Vec::<PathBuf>::new(), true)).unwrap();
@@ -553,8 +525,9 @@ mod tests {
                 .unwrap();
         let root = fixture.path().canonicalize().unwrap();
         fs::create_dir(root.join("cargo-target")).unwrap();
-        fs::create_dir(root.join("idle-target")).unwrap();
-        fs::write(root.join("idle-target/output"), b"review output").unwrap();
+        let idle_target = root.join("plangraph-claude-review-idle/cargo-target");
+        fs::create_dir_all(&idle_target).unwrap();
+        fs::write(idle_target.join("output"), b"review output").unwrap();
         let reader = crate::executable_test_support::write_ready_script(
             &root,
             "reader",

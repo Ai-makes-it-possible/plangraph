@@ -494,7 +494,7 @@ numbers. Set `PLANGRAPH_OWN_REPOS` to a comma-separated list of any additional p
 repositories besides the checkout's origin. The check accepts a completed citation to one
 of those repositories. A missing or invalid citation exits 2.
 
-The shared review supervisor records quota and silence separately. A quota
-refusal is available to the router for fallback. Three consecutive terminal
-reviews without a verdict suppress a leg for 24 hours when another eligible
-leg remains.
+The shared review supervisor records quota and silence separately. The router
+can fall back after a quota refusal and suppresses a leg for 24 hours after three
+consecutive terminal reviews without a verdict when another eligible leg remains.
+The supervisor also handles [review attempt Cargo cleanup](operations/spawner-disk-admission.md#review-attempt-cargo-cleanup) before routing to an alternate.
