@@ -1,5 +1,6 @@
 use super::{
     binary_dir, claude_hooks, git, install_with, plan, readback, rollout, state_path, Env,
+    InstallHost,
 };
 use rollout::restore::Snapshot;
 use std::{ffi::OsString, fs, io, path::Path};
@@ -135,7 +136,9 @@ fn activate(
     if git(repo, &["rev-parse", "HEAD"])? != expected {
         return Err(io::Error::other("checkout main differs from origin/main"));
     }
-    install_with(repo, home, keeper, plan::plan, None, |names| {
+    let env = Env::from_process();
+    let host = InstallHost::local(home, env.host_name.as_deref().unwrap_or("local"));
+    install_with(repo, &host, keeper, plan::plan, None, |names| {
         snapshot
             .capture_binaries(&binary_dir(home), &names)
             .map_err(io::Error::other)
