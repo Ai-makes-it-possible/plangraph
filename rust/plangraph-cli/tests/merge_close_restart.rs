@@ -114,3 +114,114 @@ esac
         assert!(stderr.contains(expected), "{stderr}");
     }
 }
+
+/// The unit's stderr, which systemd journals, preserves a failed or invalid refresh reply.
+#[cfg(unix)]
+#[test]
+fn scheduled_unit_reports_refresh_failure_details() {
+    use std::{fs, process::Command};
+
+    let root = tempfile::tempdir().unwrap();
+    let token = root.path().join("token");
+    fs::write(&token, "fixture").unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        root.path().join("curl"),
+        r#"#!/bin/sh
+case "$*" in
+  *'"refresh":"start"'*) printf '{"scan":"running"}\n200' ;;
+  *'"refresh":"status"'*) printf '{"scan":"%s","reason":"forge deadline elapsed","step":"merged_pr_for","key":"demo:A","seconds":181}\n200' "$SCAN" ;;
+  *) exit 22 ;;
+esac
+"#,
+    );
+    for (scan, prefix) in [
+        ("failed", "keeper merge index refresh failed"),
+        ("unexpected", "keeper reply has no valid merge index status"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .args(["merge-close", "--scheduled", "--state"])
+            .arg(root.path().join("state"))
+            .env_clear()
+            .env("HOME", root.path())
+            .env("PATH", root.path())
+            .env("PG_URL", "http://127.0.0.1")
+            .env("PG_TOKEN_FILE", &token)
+            .env("SCAN", scan)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.starts_with(&format!("merge-close: {prefix}")),
+            "{stderr}"
+        );
+        for detail in ["forge deadline elapsed", "merged_pr_for", "demo:A", "181"] {
+            assert!(stderr.contains(detail), "{stderr}");
+        }
+        assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    }
+}
+
+/// A continuation acquires the previous writer's lock before reading its freshly saved streak.
+#[cfg(unix)]
+#[test]
+fn continuation_waits_for_the_state_writer_then_resumes() {
+    use std::{
+        fs,
+        io::{BufRead, BufReader},
+        process::{Command, Stdio},
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("pending.json");
+    let token = root.path().join("token");
+    fs::write(&token, "fixture").unwrap();
+    let held = pg_worker_core::lockfile::try_lock(
+        &plangraph_cli::merge_close_unit::lock_path(&state).unwrap(),
+    )
+    .unwrap()
+    .unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        root.path().join("curl"),
+        r#"#!/bin/sh
+case "$*" in
+  *'"refresh":"resume"'*) printf '{"scan":"running"}\n200' ;;
+  *'"refresh":"status"'*) printf '{"scan":"ready"}\n200' ;;
+  *'"apply":true'*) printf '{"closed":[{"key":"demo:A"}],"merged_not_done":0}\n200' ;;
+  *) exit 22 ;;
+esac
+"#,
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .args(["merge-close", "--scheduled", "--state"])
+        .arg(&state)
+        .args(["--continue", "--project", "demo"])
+        .env_clear()
+        .env("HOME", root.path())
+        .env("PATH", root.path())
+        .env("PG_URL", "http://127.0.0.1")
+        .env("PG_TOKEN_FILE", &token)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut waiting = String::new();
+    stdout.read_line(&mut waiting).unwrap();
+    let at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    fs::write(&state, format!(r#"{{"pending":1,"at":{at}}}"#)).unwrap();
+    drop(held);
+    let lines = stdout.lines().collect::<Result<Vec<_>, _>>().unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(waiting.starts_with("merge_close_waiting\t"), "{waiting}");
+    assert!(output.status.success(), "{output:?}");
+    assert!(lines.contains(&"closed\tdemo:A\t".to_owned()), "{lines:?}");
+    assert_eq!(
+        plangraph_cli::merge_close_unit::read_streak(&state).pending,
+        0
+    );
+}

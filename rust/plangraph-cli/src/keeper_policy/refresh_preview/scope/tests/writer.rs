@@ -64,6 +64,7 @@ pub(super) fn exercise_native_control(py: &Python) {
     let snapshot: serde_json::Value =
         serde_json::from_slice(&std::fs::read(root.path().join("snapshot.json")).unwrap()).unwrap();
     assert_eq!(snapshot["closed"], json!(["demo:NEW", "demo:WAIT"]));
+    run(FAILED_REFRESH);
 }
 
 const BOOTSTRAP: &str = r#"
@@ -160,4 +161,37 @@ assert pages == [None, None, "demo:NEW"], pages
 assert not hasattr(store, "_auto_merge_candidates")
 assert publication.validate_reader.call_count == 2
 assert json.loads((root / "snapshot.json").read_text())["closed"] == report["closed"]
+"#;
+
+const FAILED_REFRESH: &str = r#"
+from time import monotonic
+
+refresh = server.merge_refresh
+with patch.object(refresh, "_read_candidates",
+                  side_effect=Refused("conflict", "candidate snapshot deadline elapsed")):
+    refresh._build(refresh._generation, monotonic())
+failure = request("status")
+assert failure["scan"] == "failed", failure
+assert failure["error"] == "conflict", failure
+assert failure["reason"] == "candidate snapshot deadline elapsed", failure
+assert failure["step"].startswith("Refused at "), failure
+
+with patch.object(api_routes.MergeRefresh, "_read_candidates",
+                  side_effect=Refused("conflict", "candidate snapshot deadline elapsed")):
+    failure = request({"apply": True, "full": True})
+assert failure["scan"] == "failed", failure
+assert failure["reason"] == "candidate snapshot deadline elapsed", failure
+
+# A later generation that runs out of time must report its own failure.
+scan = SimpleNamespace(**{field: {} for field in refresh._FIELDS})
+scan.warm_merge_scan = lambda _: None
+refresh._generation += 1
+with patch.object(refresh, "_read_candidates", return_value=([], scan)), \
+     patch.object(refresh, "_read_release_coverage", return_value=("", {})), \
+     patch.object(refresh, "SCAN_BUDGET_SECONDS", 0):
+    refresh._build(refresh._generation, monotonic())
+    failure = request("status")
+assert failure["scan"] == "failed", failure
+assert failure["error"] == "budget_exceeded", failure
+assert failure["seconds"] == 0, failure
 "#;

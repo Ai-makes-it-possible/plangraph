@@ -50,9 +50,7 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
         Ok(report) => {
             eprintln!(
                 "merge-close: {}",
-                report["reason"]
-                    .as_str()
-                    .unwrap_or("Keeper did not complete native merge refresh")
+                super::refresh::refresh_error("keeper-scope", &report)
             );
             1
         }

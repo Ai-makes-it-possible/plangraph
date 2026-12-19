@@ -106,6 +106,9 @@ documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
 ["plangraph merge-close --keeper-scope"]
 documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
 
+["plangraph merge-close --scheduled"]
+documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
+
 ["plangraph host-sync run --dry-run"]
 documentation = "docs/fleet-sync.md#scheduled-rust-rollout"
 
