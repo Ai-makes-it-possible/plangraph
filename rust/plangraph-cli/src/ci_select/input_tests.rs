@@ -206,6 +206,9 @@ fn ci_select_selection_golden() {
                 | "docs/operations/spawner-disk-admission.md"
                 | "docs/spawner-operations.md"
                 | "src/plangraph/config/improve_protected_paths.json"
+                | "tests/_split_ci_environment.py"
+                | "tests/merge_batch_env.py"
+                | "tests/test_spawner_overflow.py"
                 | "tests/test_fleet_snapshot.py"
                 | "tools/sync-openhands-profiles.py"
         ) {
@@ -358,6 +361,9 @@ fn ci_select_registered_input_cases() {
         ".docs-map",
         "docs/rust-hooks.md",
         "tests/hooks/parity_payloads.json",
+        "tests/_split_ci_environment.py",
+        "tests/merge_batch_env.py",
+        "tests/test_spawner_overflow.py",
         "tools/new_code_allowlist.txt",
         "rust-toolchain.toml",
         "deploy/manifest.toml",

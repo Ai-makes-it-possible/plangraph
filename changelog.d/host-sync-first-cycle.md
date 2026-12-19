@@ -1,0 +1,1 @@
+- **HOST-CODE-SYNC / DEPLOY-LIVE-ROLLOUT** adds a read-only controller rollout preview, verifies the build host's release before copying its binaries, checks a Cargo-free research route, and restores a failed first activation without fencing the release.

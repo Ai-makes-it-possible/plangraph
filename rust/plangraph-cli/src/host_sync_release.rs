@@ -6,7 +6,7 @@ use crate::deploy_manifest::stamp::{
 use crate::deploy_manifest::MANIFEST_PATH;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
@@ -18,6 +18,14 @@ mod claude_hooks;
 pub(super) mod fleet;
 #[path = "host_sync_release/projections.rs"]
 mod projections;
+#[path = "host_sync_release/readback.rs"]
+mod readback;
+use build::target as build_target;
+pub(super) use readback::check;
+use readback::readback;
+#[path = "host_sync_release/rollout_artifacts.rs"]
+mod rollout_artifacts;
+use rollout_artifacts::BuildRelease;
 #[path = "host_sync_release/refresh_main.rs"]
 pub(super) mod refresh_main;
 #[path = "host_sync_release/restart_plan.rs"]
@@ -76,7 +84,7 @@ pub(crate) fn binary_dir(home: &Path) -> PathBuf {
 }
 
 fn install(repo: &Path, home: &Path, keeper: bool) -> io::Result<()> {
-    install_with(repo, home, keeper, plan::plan, |_| Ok(()))?;
+    install_with(repo, home, keeper, plan::plan, None, |_| Ok(()))?;
     super::host_profile::observe_local_release(repo, home, |_| Ok(()))
 }
 
@@ -101,6 +109,7 @@ fn install_with(
     home: &Path,
     keeper: bool,
     planner: Planner,
+    source: Option<&BuildRelease<'_>>,
     before_install: impl FnOnce(Vec<String>) -> io::Result<()>,
 ) -> io::Result<()> {
     let repo = repo.canonicalize()?;
@@ -113,10 +122,30 @@ fn install_with(
     let stamp = stamp_path(&state, keeper);
     let release = ReleaseStamp::from_repo(&repo)?;
     let tree = &release.rust_tree;
+    if let Some(source) = source {
+        source.receipt.verify(&release)?;
+        if source.receipt.activated_head() != release.head || !release_inputs_clean(&repo)? {
+            return Err(io::Error::other(
+                "checkout differs from the build host release",
+            ));
+        }
+        let names: Vec<_> = source.receipt.binaries.keys().cloned().collect();
+        before_install(names.clone())?;
+        return publish_release(
+            &repo,
+            home,
+            &stamp,
+            &release,
+            source.bin,
+            &names,
+            Some(&source.receipt),
+        );
+    }
     let cargo = cargo_path(home, env::var_os("PATH").as_deref());
     let metadata = plan::workspace_metadata(&repo, &cargo)?;
     let (binaries, build_args) = prepare(&metadata, keeper, planner).map_err(io::Error::other)?;
-    before_install(binaries.iter().map(|(_, name)| executable(name)).collect())?;
+    let names: Vec<_> = binaries.iter().map(|(_, name)| executable(name)).collect();
+    before_install(names.clone())?;
     let reusable = fs::read_to_string(&stamp)
         .ok()
         .filter(|saved| saved.trim() == tree)
@@ -152,50 +181,64 @@ fn install_with(
             "checkout has local changes to release inputs",
         ));
     }
-    let digests = build::with_artifacts(&repo, &repo, &cargo, &build_args, |artifacts| {
+    build::with_artifacts(&repo, &repo, &cargo, &build_args, |artifacts| {
         if ReleaseStamp::from_repo(&repo)? != release || !release_inputs_clean(&repo)? {
             return Err(io::Error::other(
                 "checkout release inputs changed during release build",
             ));
         }
         build::verify_artifacts(artifacts, &binaries)?;
-        fs::create_dir_all(&bin)?;
-        let mut installed = Vec::new();
-        let mut digests = BTreeMap::new();
-        for (_, name) in &binaries {
-            let path = executable(name);
-            let out = bin.join(&path);
-            let digest = build::publish(&artifacts.join(&path), &out)?;
-            digests.insert(
-                path,
-                ArtifactRecord {
-                    sha256: digest,
-                    release_stamp: release.digest.clone(),
-                },
-            );
-            println!("RELEASE INSTALLED {}", out.display());
-            installed.push(name.clone());
-        }
-        // No stamp without every marked binary installed, so the next run tries again.
+        let installed: Vec<_> = binaries.iter().map(|(_, name)| name.clone()).collect();
         plan::check_installed(&metadata, &installed, keeper).map_err(io::Error::other)?;
-        Ok(digests)
-    })?;
+        publish_release(&repo, home, &stamp, &release, artifacts, &names, None)
+    })
+}
+
+/// Publish both newly compiled and transferred binaries under the same receipt contract.
+fn publish_release(
+    repo: &Path,
+    home: &Path,
+    stamp: &Path,
+    release: &ReleaseStamp,
+    artifacts: &Path,
+    names: &[String],
+    producer: Option<&ReleaseReceipt>,
+) -> io::Result<()> {
+    let bin = binary_dir(home);
+    fs::create_dir_all(&bin)?;
+    let mut digests = BTreeMap::new();
+    for name in names {
+        let out = bin.join(name);
+        let expected = producer.map(|receipt| receipt.binaries[name].sha256.as_str());
+        let digest = build::publish(&artifacts.join(name), &out, expected)?;
+        digests.insert(
+            name.clone(),
+            ArtifactRecord {
+                sha256: digest,
+                release_stamp: release.digest.clone(),
+            },
+        );
+        println!("RELEASE INSTALLED {}", out.display());
+    }
     projections::refresh(home)?;
-    if ReleaseStamp::from_repo(&repo)? != release || !release_inputs_clean(&repo)? {
+    if ReleaseStamp::from_repo(repo)? != *release || !release_inputs_clean(repo)? {
         return Err(io::Error::other(
             "checkout release inputs changed during publication",
         ));
     }
     let receipt = ReleaseReceipt {
         schema: 2,
-        build_head: release.head.clone(),
+        build_head: producer.map_or_else(
+            || release.head.clone(),
+            |receipt| receipt.build_head.clone(),
+        ),
         activated_head: Some(release.head.clone()),
-        rust_tree: tree.clone(),
+        rust_tree: release.rust_tree.clone(),
         binaries: digests,
     };
-    receipt.save(&stamp)?;
-    let mut staged = tempfile::NamedTempFile::new_in(&state)?;
-    writeln!(staged, "{tree}")?;
+    receipt.save(stamp)?;
+    let mut staged = tempfile::NamedTempFile::new_in(state_path(home))?;
+    writeln!(staged, "{}", release.rust_tree)?;
     staged.as_file().sync_all()?;
     staged.persist(stamp).map_err(|err| err.error)?;
     Ok(())
@@ -221,7 +264,7 @@ pub(super) fn run(args: &[OsString]) -> i32 {
         .and_then(|home| {
             let repo = Path::new(repo);
             let head = git(repo, &["rev-parse", "HEAD"])?;
-            claude_hooks::install(repo, &head, &home, |_| Ok(()))?;
+            claude_hooks::install(repo, &head, &home, None, |_| Ok(()))?;
             install(repo, &home, keeper)
         });
     match result {
@@ -231,7 +274,7 @@ pub(super) fn run(args: &[OsString]) -> i32 {
             if let Some(home) = home {
                 println!(
                     "{}",
-                    super::muse_check(std::env::var_os("PATH").as_deref(), Some(&home))
+                    super::muse_check(env::var_os("PATH").as_deref(), Some(&home))
                 );
                 // The host's Rust build settings come with every release: a fresh host has them
                 // after its first sync, an existing host keeps the keys it set itself.
@@ -271,106 +314,6 @@ fn verify_installed(bin: &Path, receipt: &ReleaseReceipt) -> io::Result<()> {
         }
     }
     Ok(())
-}
-
-fn readback(
-    repo: &Path,
-    expected: &str,
-    home: &Path,
-    keeper: bool,
-) -> io::Result<serde_json::Value> {
-    if !object_id(expected) {
-        return Err(io::Error::other("expected a full checkout commit ID"));
-    }
-    let state = state_path(home);
-    let lock = fs::File::open(state.join("release-install.lock"))?;
-    lock.try_lock_shared()
-        .map_err(|err| io::Error::other(format!("release install lock: {err}")))?;
-    let release = ReleaseStamp::from_repo(repo)?;
-    let head = &release.head;
-    let tree = &release.rust_tree;
-    if head != expected {
-        return Err(io::Error::other(
-            "checkout HEAD differs from the requested commit",
-        ));
-    }
-    let stamp = stamp_path(&state, keeper);
-    let mut stamp_file = fs::File::open(&stamp)?;
-    let mut stamped_tree = String::new();
-    stamp_file.read_to_string(&mut stamped_tree)?;
-    if stamped_tree.trim() != tree {
-        return Err(io::Error::other(
-            "release stamp differs from the checkout Rust tree",
-        ));
-    }
-    let receipt = ReleaseReceipt::load(&stamp, &release)?;
-    verify_installed(&binary_dir(home), &receipt)?;
-    claude_hooks::verify(repo, expected, home)?;
-    if git(repo, &["rev-parse", "HEAD"])? != *head {
-        return Err(io::Error::other(
-            "checkout HEAD moved during release readback",
-        ));
-    }
-    Ok(serde_json::json!({
-        "status": "current",
-        "schema": 1,
-        "head": head,
-        "build_head": receipt.build_head,
-        "activated_head": receipt.activated_head(),
-        "rust_tree": tree,
-        "installed_at_ms": restart_plan::modified_ms(&stamp_file)?,
-        "binaries": receipt.binaries.into_iter().map(|(name, artifact)| (name, artifact.sha256)).collect::<BTreeMap<_, _>>(),
-    }))
-}
-
-pub(super) fn check(args: &[OsString]) -> i32 {
-    let (repo, head, keeper) = match args {
-        [repo, head] => (repo, head, false),
-        [repo, head, flag] if flag == "--with-keeper-backup" => (repo, head, true),
-        _ => {
-            eprintln!(
-                "usage: host-sync --check-release REPO HEAD|--current [--with-keeper-backup]"
-            );
-            return 2;
-        }
-    };
-    let env = Env::from_process();
-    let result = env
-        .home
-        .zip(head.to_str())
-        .ok_or_else(|| io::Error::other("HOME and a full checkout commit ID are required"))
-        .and_then(|(home, head)| {
-            let repo = Path::new(repo);
-            let receipt = if head == "--current" {
-                current_readback(repo, &home, keeper)
-            } else {
-                readback(repo, head, &home, keeper)
-            }?;
-            rollout::check_mirrors(repo, &home, env.xdg_config_home.as_deref())?;
-            Ok(receipt)
-        });
-    match result {
-        Ok(receipt) => {
-            println!("{receipt}");
-            0
-        }
-        Err(error) => {
-            eprintln!("FAIL release readback: {error}");
-            1
-        }
-    }
-}
-
-/// Read back either installed release profile at the current checkout's commit.
-fn current_readback(repo: &Path, home: &Path, keeper: bool) -> io::Result<serde_json::Value> {
-    let head = git(repo, &["rev-parse", "HEAD"])?;
-    readback(repo, &head, home, keeper).or_else(|error| {
-        if keeper {
-            Err(error)
-        } else {
-            readback(repo, &head, home, true)
-        }
-    })
 }
 
 #[cfg(test)]

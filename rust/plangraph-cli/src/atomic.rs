@@ -1,7 +1,7 @@
 //! Same-directory atomic replacement. The caller holds a per-target lock.
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub fn private_options() -> OpenOptions {
     let mut options = OpenOptions::new();
@@ -33,6 +33,29 @@ pub(crate) fn try_lock(path: &Path) -> io::Result<File> {
     lock_within(path, |_| {}, LOCK_WAIT)
 }
 
+/// Observe an existing atomic lock without creating or modifying its file.
+pub(crate) fn lock_available(path: &Path) -> io::Result<bool> {
+    let path = lock_path(path)?;
+    regular(&path)?;
+    match File::open(path) {
+        Ok(file) => match file.try_lock_shared() {
+            Ok(()) => Ok(true),
+            Err(fs::TryLockError::WouldBlock) => Ok(false),
+            Err(fs::TryLockError::Error(error)) => Err(error),
+        },
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
+/// Derive the lock filename from the protected path.
+fn lock_path(path: &Path) -> io::Result<PathBuf> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing target name"))?;
+    Ok(path.with_file_name(format!("{}.plangraph-lock", name.to_string_lossy())))
+}
+
 /// Lock a target whose bounded critical section can take longer than a file replacement.
 pub(crate) fn lock_for(path: &Path, wait: std::time::Duration) -> io::Result<File> {
     lock_within(path, |_| {}, wait)
@@ -53,10 +76,7 @@ fn lock_within(
     after_check: impl FnOnce(&Path),
     wait: std::time::Duration,
 ) -> io::Result<File> {
-    let name = path
-        .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing target name"))?;
-    let lock_path = path.with_file_name(format!("{}.plangraph-lock", name.to_string_lossy()));
+    let lock_path = lock_path(path)?;
     regular(&lock_path)?;
     after_check(&lock_path);
     let mut options = private_options();

@@ -62,6 +62,10 @@ context and the scrubbed exception text.
 Run `plangraph ci select --files PATH...` from the repository root to inspect the Rust
 selector. Its Rust tests check the input registry against the live tree and compare
 the selector against a saved Python decision for each path in the pre-port tree.
+The workflow test that audits Python inputs uses the `plangraph` binary from its Cargo
+build or nextest archive, keeping the audit independent of any Cargo build at runtime.
+Changes to the remote prompt test, its shared CLI fixture, or the pytest deadline hooks
+select Rust CI for the entry test that checks build sharing during pytest setup.
 A change to `catalog/review-leg-limits.json` selects Rust checks because
 `pg-worker-core` embeds that catalog.
 Changes to `deploy/omniroute/README.md` and
@@ -160,6 +164,15 @@ and requires Cargo. Use a trailer per fixed key, including subitems of a parent;
 legacy `Closes:` tokens and merge-only trailers do not count. Named references
 that the PR does not fix can also warn and should be checked by the reviewer.
 
+### Keeper key membership
+
+`pg-policy --known-plan-item-keys BASE HEAD` refuses a final `Plan-Item` or
+`Plan-Item-Part` trailer whose full key is absent from the inventory. It prints
+the commit SHA, trailer name and unknown key. Locally, point
+`PLANGRAPH_KEEPER_SNAPSHOT` at a trusted keeper JSON snapshot. The local
+new-code policy also runs the membership check when an inventory is configured.
+`PLANGRAPH_KEEPER_KEYS` accepts a configured list with one full key per line.
+
 ## Job display names and redundancy audit
 
 Job ids in `tests.yml` stay fixed (`needs`, `tools/ci_select.py` outputs and `tools/dell_ci_jobs.py` use them). The `name:` of each job is what a pull request lists and what the check-run API reports; `ci-gate` keeps its name because branch protection uses that context. `tests/test_ci_job_names.py` fails when a job has no display name, two jobs share one, or `tools/merge_batch_land.py` (`JOB_DISPLAY`, `SHARD_DISPLAY`) disagrees with the workflow. Shard numbers in the names count from 1.
@@ -200,17 +213,57 @@ keeps the native writer's language and Class-Search checks on the same admitted
 range even when the train has moved ahead of public main.
 
 The changed-line check takes effect once the comparison base contains the
-policy (D-7209). From that base it inspects each proposed commit, using the
-automatic-merge comparison for two-parent merges. Both checks classify source
-using its suffix or the interpreter in the committed shebang of a text prefix. The added-file check also
-runs on the range that installs the policy. Deletions pass.
+policy (D-7209). It checks the net diff so a later commit can remove a refused
+addition. Both checks classify source using its suffix or the interpreter in
+the committed shebang of a text prefix. The added-file check also runs on the
+range that installs the policy. Deletions pass.
 
-Adding Python lines requires a `Python-Edit: D-id reason` trailer with an
+### Python port call
+
+Each surviving Python addition is attributed to its originating commit.
+When a rename carries a line from before the comparison base, the commit that
+introduced it at the new path supplies its authorization. Edits from within
+the range still require their own authorization after a rename.
+The commit requires a `Python-Edit: D-id reason` trailer with an
 operator decision from the base, or a `Python-Edit: port capability` trailer on
-a commit that removes more Python lines than it adds and adds only one literal
-`subprocess.run(["plangraph", "capability", ...])` call. Other blocked source
-extensions require net deletions or a matching
-allowlist entry backed by an operator decision from the base.
+a commit that deletes existing Python and adds exactly one Python line calling
+the declared Plangraph subcommand. The command can receive runtime values,
+including names, attribute reads, f-strings and unpacked argument lists. The
+handoff can pass input on stdin, decode JSON from stdout, or use the result
+in the supported placement and cleanup conditions. The language gate checks
+the command, the allowed value reads and transport options, and the enclosing
+statement. The review effort handoff may suppress transport and input errors
+while assigning its optional record field. For two-parent merges, the port
+check measures the resolution against Git's automatic merge.
+
+Other blocked source extensions require net deletions or a matching allowlist
+entry backed by an operator decision from the base.
+
+### Python port cleanup
+
+A Rust port declares each legacy module with a `Ported-From: path/to/module.py`
+commit trailer. The range gate checks the final batch tree, so a follow-up commit
+in the same batch may perform the deletion. It checks tests that directly import
+the module, conventionally named pytest files, and any additional file identified
+with `Ported-Test: path/to/test_file.py`. Declare tests that exercise the capability
+indirectly with `Ported-Test`. Port their coverage to Rust before deleting them.
+
+If existing production callers still need the module, list each retained caller
+with `Port-Caller: path/to/caller.py`. The gate checks those paths against the
+imports at the batch tip. Only production callers qualify for this exception.
+The import scan includes literal calls through `importlib` or `builtins`,
+import aliases, adjacent or added string literals, and relative imports with
+an explicit package. It also resolves imports of a sibling script and relative
+imports of a package initializer. The check infers paths from Python edits in new
+commits marked `Python-Edit: port …` or `Python-Edit: D-7215 …` once their parent
+contains the cleanup policy. The gate rejects a net increase in committed `.py`
+lines once the policy is present at the comparison base.
+
+From `rust/`, run `cargo run -p pg-policy -- --python-ports` to list
+the tracked Rust counterparts declared in `rust/pg-policy/python-port-inventory.tsv`
+and the corresponding Python files still present at HEAD. Where the overlap covers one
+capability in a larger module or test file, finish migrating its other callers
+before deletion.
 
 ## Changed-test replay for the legacy Python batch builder
 

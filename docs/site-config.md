@@ -179,6 +179,11 @@ same profile on the dispatch and target hosts. The target refuses a lab request
 when its local profile is disabled.
 Lab turns receive the writer's Cargo settings, admitted item keys and scrub-word
 path through the jail's environment.
+The jail also passes `PG_WRITER_LANGUAGE_BASE`, the pinned comparison base for
+the commit hook, and `PG_WRITER_LANGUAGE_REFUSAL`, the path to
+`lab-tmp/language-refusal.json` under the run directory. The file lives in the
+jail's writable scratch directory so the hook can report a Python freeze
+refusal to the supervisor.
 
 When the destination host profile has worktree drives, `host-run` uses
 `plangraph work-root` to select the project's `runs` directory. It uses the
