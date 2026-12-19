@@ -156,6 +156,10 @@ to their source-keyed cache. The Rust family leases its selected target. The
 policy and train CLI builds stage their executables before releasing their leases.
 Cached policy reads use a read lease. Formatting runs without compiler admission.
 
+The Rust CLI regression tests hold the real cleanup lease to exercise cache
+contention, probe exclusive ownership during policy staging, and verify that
+an unusable lock leaves independent policy checks runnable.
+
 Each compiler request emits flushed `PREFLIGHT_LEASE` JSON lines on stderr. Join
 the optional `wait` and `active` rows to the `terminal` row by `request_id`.
 Compare requests on the same host by the hashed physical `target_id`. The

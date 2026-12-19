@@ -19,3 +19,6 @@ docs/ci-gate.md	write	-	preflight compiler admission	changed
 docs/TESTING.md	write	-	preflight compiler lease	changed
 docs-map.d/5cec801d871ec30d321a8d8ae642f61e4963f11b7151f21db0e350d2e420bc53.map	write	-	preflight integration fixture documentation mapping	new
 CONTRIBUTING.md	write	-	preflight compiler lease usage	changed
+rust/plangraph-cli/tests/preflight_cargo_admission/fixture.rs	write	400	preflight CLI and artifact fixture	new
+tests/test_preflight_policy_prebuild.py	write	-	retired policy lease cases	deletions only
+docs-map.d/df47bb5ea0fb803b15eb04b80a4212b62c77d05ab3a7e82404e4a0cb430a673b.map	write	-	preflight fixture documentation mapping	new
