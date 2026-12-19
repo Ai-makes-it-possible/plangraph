@@ -425,12 +425,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn completed_review_target_preserves_a_lease_and_refuses_mounts() {
         use crate::reap_journal::with_inventory;
-        use std::os::unix::fs::PermissionsExt;
-
-        let fixture = tempfile::Builder::new()
-            .permissions(std::fs::Permissions::from_mode(0o700))
-            .tempdir()
-            .unwrap();
+        let fixture =
+            crate::run::record_io::private_temp_dir(&env::temp_dir(), "review-test-", "").unwrap();
         let run = fixture.path().canonicalize().unwrap();
         let state = run.join("state");
         let target = run.join("cargo-target");
@@ -439,8 +435,11 @@ mod tests {
         let payload = mount.join("keep");
         std::fs::write(&payload, "fixture").unwrap();
         let original = target.symlink_metadata().unwrap();
-        let reclaim =
-            || reclaim_finished_review_target_for(&run, &target, &original, None, Some(&state));
+        let reclaim = || {
+            crate::disk_runtime::test_support::with_current_process(|| {
+                reclaim_finished_review_target_for(&run, &target, &original, None, Some(&state))
+            })
+        };
 
         let lease = try_shared_lease(&target).unwrap().unwrap();
         assert!(!reclaim().unwrap());

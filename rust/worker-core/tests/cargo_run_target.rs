@@ -4,10 +4,9 @@
 use pg_worker_core::{
     cargo_cache::{try_exclusive_lease, try_shared_lease},
     cargo_pool,
-    cargo_run_target::{
-        acquire_run_target, reclaim_run_target, run_target_path, sweep_at_for_tests,
-    },
+    cargo_run_target::{self, acquire_run_target, run_target_path},
     disk_hygiene::Report,
+    disk_runtime::test_support::with_current_process,
 };
 use std::{
     fs,
@@ -18,6 +17,19 @@ use std::{
 fn warm(slot: &Path) {
     fs::create_dir_all(slot.join("debug/deps")).unwrap();
     fs::write(slot.join("debug/deps/libdep.rlib"), "compiled").unwrap();
+}
+
+/// Sweep the actual targets against the fixture process's cwd and open files.
+fn sweep_at_for_tests(
+    primary: &Path,
+    state: Option<&Path>,
+    apply: bool,
+    now: SystemTime,
+    report: &mut Report,
+) -> std::io::Result<u64> {
+    with_current_process(|| {
+        cargo_run_target::sweep_at_for_tests(primary, state, apply, now, report)
+    })
 }
 
 #[test]
@@ -180,7 +192,7 @@ fn two_runs_get_two_targets_and_a_resume_reuses_its_own() {
         "a fast check finds its run's target as a leased slot"
     );
     assert_eq!(cargo_pool::busy_slots(&primary).unwrap(), 2);
-    assert!(reclaim_run_target(again).unwrap());
+    assert!(with_current_process(|| cargo_run_target::reclaim_run_target(again)).unwrap());
     assert!(!path.exists());
 }
 
@@ -191,11 +203,13 @@ fn terminal_run_keeps_its_target_while_a_file_is_open() {
     use std::os::unix::fs::PermissionsExt;
 
     let tmp = tempfile::tempdir().unwrap();
-    fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700)).unwrap();
-    let primary = tmp.path().join("target");
+    let private = tmp.path().join("private");
+    pg_worker_core::run::record_io::ensure_private_dir(&private).unwrap();
+    let primary = private.join("target");
     let state = tmp.path().join("state");
     let reclaim = |lease| {
-        pg_worker_core::cargo_run_target::reclaim_run_target_for(lease, None, Some(&state)).unwrap()
+        with_current_process(|| cargo_run_target::reclaim_run_target_for(lease, None, Some(&state)))
+            .unwrap()
     };
     let lease = acquire_run_target(&primary, "run-reader", 0).unwrap();
     let target = lease.path.clone();

@@ -163,7 +163,12 @@ in the target, the target stays for the next idle sweep. Recognized legacy
 `fc-*` targets under the Plangraph cache are eligible after 24 hours idle even
 when the disk is above its cleanup floor. The synchronous post-run cap pass
 defers shared-target eviction while any build runs on the host or a process
-references the target. [Shared-cache busy check](../rust/worker-core/src/disk_runtime.rs#L390-L398).
+references the target. [Shared-cache busy check](../rust/worker-core/src/disk_runtime.rs#L394-L402).
+
+`pg-spawnd host startup-writability` reports run-root and Cargo-target
+writability independently of the sampler's build hold. Build placement still
+checks the hold before admitting a Cargo child.
+[Startup probe](../rust/pg-spawnd/src/host_tools.rs#L73-L78).
 
 ### Project protection and removal journal
 

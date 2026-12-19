@@ -616,7 +616,7 @@ pub fn acquire_temporary_check_target(primary: &Path, run_id: &str) -> io::Resul
     if !fs::symlink_metadata(&root)?.is_dir() {
         return Err(io::Error::other("pool root is not a real directory"));
     }
-    let target = crate::cargo_run_target::private_build_tempdir(&root, "run-fast-check-", "")?;
+    let target = crate::run::record_io::private_temp_dir(&root, "run-fast-check-", "")?;
     let lock = try_exclusive_lease(target.path())?
         .ok_or_else(|| io::Error::other("fresh check target unexpectedly leased"))?;
     let mut lease = run_lease(primary, None, target.path(), run_id, lock)?;

@@ -122,14 +122,7 @@ pub fn acquire_at(
                 return Err(io::Error::other("relocated run target disappeared"));
             }
             if !seed(primary, dir, copy_budget) {
-                let mut builder = fs::DirBuilder::new();
-                builder.recursive(false);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::DirBuilderExt;
-                    builder.mode(0o700);
-                }
-                builder.create(dir)?;
+                crate::run::record_io::create_private_dir(dir)?;
             }
         }
         Err(e) => return Err(e),
@@ -216,7 +209,8 @@ fn seed(primary: &Path, dir: &Path, budget: u64) -> bool {
         let Ok(entries) = seed_entries(&source) else {
             continue;
         };
-        let Ok(scratch) = private_build_tempdir(root, SEED_PREFIX, SEED_SUFFIX) else {
+        let Ok(scratch) = crate::run::record_io::private_temp_dir(root, SEED_PREFIX, SEED_SUFFIX)
+        else {
             continue;
         };
         let Ok(Some(copy_lease)) = try_exclusive_lease(scratch.path()) else {
@@ -246,22 +240,6 @@ fn seed(primary: &Path, dir: &Path, budget: u64) -> bool {
         }
     }
     false
-}
-
-/// Create a build-only directory that remains isolated when process evidence is degraded.
-pub(crate) fn private_build_tempdir(
-    root: &Path,
-    prefix: &str,
-    suffix: &str,
-) -> io::Result<tempfile::TempDir> {
-    let mut builder = tempfile::Builder::new();
-    builder.prefix(prefix).suffix(suffix);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        builder.permissions(fs::Permissions::from_mode(0o700));
-    }
-    builder.tempdir_in(root)
 }
 
 /// Find interrupted seed directories, including the older PID-named scratch directories.

@@ -257,6 +257,10 @@ pub use hygiene::{hygiene_references, hygiene_references_direct};
 #[path = "disk_runtime_inventory.rs"]
 mod hygiene;
 
+#[cfg(any(test, feature = "test-support"))]
+#[path = "disk_runtime_test_support.rs"]
+pub mod test_support;
+
 fn vanished(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
 }

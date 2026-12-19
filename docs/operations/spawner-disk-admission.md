@@ -24,12 +24,14 @@ Invocations that allow legacy placement use `PLANGRAPH_CARGO_TARGET_DIR` or
 `~/.cache/plangraph/cargo-target` when the list is empty. Worktree placement
 is independent.
 
-The local pressure hold applies before native admission, profile placement and
-preview. It also applies when a child revalidates an inherited pin. A held
-filesystem returns `disk_low` before drive selection or pin validation. See the
-[native admission check](../../rust/worker-core/src/cargo_build_profile.rs#L32-L43),
-[profile resolver](../../rust/worker-core/src/cargo_build_profile.rs#L194-L202),
-and [inherited pin check](../../rust/worker-core/src/cargo_build_target.rs#L96-L105).
+The local pressure hold applies to native admission, profile placement and
+`host build-target` previews. A held filesystem returns `disk_low` before drive
+selection or inherited pin validation. The startup writability probe resolves
+the target independently of a sampled hold so it can report filesystem access
+while builds are paused. See the
+[profile and native admission checks](../../rust/worker-core/src/cargo_build_profile.rs#L22-L56),
+[child placement](../../rust/worker-core/src/cargo_build_target.rs#L86-L105),
+and [startup writability probe](../../rust/pg-spawnd/src/host_tools.rs#L73-L78).
 
 Each run keeps its admitted primary at `<mount>/plangraph/cargo-target`. Ordinary
 and review slots use the sibling `cargo-target-pool`. A later run may choose a
@@ -228,7 +230,11 @@ reference inside the target. The process probe reads working directories,
 executables, roots and open file paths. The `CARGO_TARGET_DIR` setting inherited
 by preflight's cleanup command does not by itself count as a reference. See the
 [process probe](../../rust/worker-core/src/disk_runtime.rs#L145-L172) and
-[shared-cache busy check](../../rust/worker-core/src/disk_runtime.rs#L390-L398).
+[shared-cache busy check](../../rust/worker-core/src/disk_runtime.rs#L394-L402).
+
+Cleanup tests use the production inventory scanner with the fixture process's
+kernel records so unrelated host processes cannot invalidate the assertions.
+[Fixture process inventory](../../rust/worker-core/src/disk_runtime_test_support.rs).
 
 Pool trimming can keep a shared debug profile and evict a stale build unit
 within it. The timer rechecks the newest unit before removal. A slot total

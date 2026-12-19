@@ -26,7 +26,7 @@ fn temporary_check_target_survives_an_open_artifact() {
     let target = check.path.clone();
     let artifact = target.join("output");
     let _reader = fs::File::create(&artifact).unwrap();
-    drop(check);
+    pg_worker_core::disk_runtime::test_support::with_current_process(|| drop(check));
     assert!(artifact.is_file());
 }
 

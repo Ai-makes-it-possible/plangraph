@@ -116,10 +116,14 @@ pub(crate) fn target_has_no_references(path: &Path) -> bool {
 pub(crate) fn no_references_except_lease(path: &Path, lease: &Path) -> bool {
     #[cfg(target_os = "linux")]
     {
-        crate::disk_runtime::hygiene_references(
-            std::time::Instant::now() + std::time::Duration::from_secs(5),
-        )
-        .is_ok_and(|inventory| inventory.blocking_reason(path, lease, &[]).is_none())
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        use crate::disk_runtime::hygiene_references;
+        #[cfg(any(test, feature = "test-support"))]
+        let rows = crate::disk_runtime::test_support::references(deadline)
+            .unwrap_or_else(|| hygiene_references(deadline));
+        #[cfg(not(any(test, feature = "test-support")))]
+        let rows = hygiene_references(deadline);
+        rows.is_ok_and(|inventory| inventory.blocking_reason(path, lease, &[]).is_none())
     }
     #[cfg(not(target_os = "linux"))]
     {
