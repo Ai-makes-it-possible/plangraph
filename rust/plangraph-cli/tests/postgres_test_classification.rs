@@ -1,6 +1,31 @@
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
+/// The source-only compatibility verb uses the backend predicate without path classification.
+#[test]
+fn legacy_postgres_source_uses_the_backend_predicate() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    for (source, expected) in [("import sys", "true"), ("import sqlite3", "false")] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .arg("postgres-keeper-source")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(source.as_bytes())
+            .unwrap();
+        let result = child.wait_with_output().unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(String::from_utf8(result.stdout).unwrap().trim(), expected);
+    }
+}
+
 /// The native bridge uses the inventory classifier for explicit and inferred test paths.
 #[test]
 fn native_classifier_returns_the_expected_boolean() {

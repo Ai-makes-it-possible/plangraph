@@ -50,11 +50,40 @@ fn remote_spawn_pins_the_checkout_head_without_a_placement_ref() {
     let mut python = test_python::command();
     assert!(test_python::use_cargo_binary(&mut python, "plangraph"));
     let output = python
-        .args([
-            "-c",
-            r#"
+        .args(["-c", PINNED_CHECKOUT])
+        .env("PLANGRAPH_BIN", env!("CARGO_BIN_EXE_plangraph"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// A missing launch binary is an OS error, handled as a per-host refusal by the caller.
+#[test]
+fn missing_placed_base_binary_is_a_host_refusal() {
+    let fixture = tempfile::tempdir().unwrap();
+    let mut python = test_python::command();
+    pg_worker_core::git_test_support::configure(&mut python, fixture.path());
+    let result = python
+        .env("PATH", fixture.path())
+        .env_remove("PLANGRAPH_BIN")
+        .args(["-c", PINNED_CHECKOUT])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success(), "{result:?}");
+    assert!(
+        stderr.contains("FileNotFoundError:") && stderr.contains("pg-spawnd"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("RuntimeError:"), "{stderr}");
+}
+
+const PINNED_CHECKOUT: &str = r#"
 import json
-import os
 import shlex
 import subprocess
 from unittest.mock import patch
@@ -87,7 +116,6 @@ for diff, placement, expected in [
 
     card = {'repo': '/fixture/source', **({'diff_ref': diff} if diff else {})}
     with patch('shutil.which', return_value=None), \
-         patch('plangraph.fleet_snapshot._projection_binary', return_value=os.environ['PG_FIXTURE_PLACEMENT_CLI']), \
          patch.object(overflow, 'native_placement', return_value=placement), \
          patch.object(prompt_input, 'review_transfer_steps', return_value=([], [])), \
          patch.object(prompt_input, 'placement_transfer_steps', return_value=([], [])), \
@@ -95,18 +123,7 @@ for diff, placement, expected in [
         result = overflow.remote_spawn('fixture-host', host, card, 'fixture', [],
                                        automatic=True, checkout_head=head)
         assert result['status'] == 'running', result
-"#,
-        ])
-        .env_remove("PLANGRAPH_BIN")
-        .env("PG_FIXTURE_PLACEMENT_CLI", env!("CARGO_BIN_EXE_plangraph"))
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
+"#;
 
 /// Ship and recover an exact writer checkout through a disposable worker repository.
 #[cfg(unix)]

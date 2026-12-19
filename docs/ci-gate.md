@@ -105,6 +105,9 @@ checks address standalone crates through their own Cargo manifests.
 The native PostgreSQL entry runner reads its test inventory from the pinned Git
 tree and includes the checkout's `tests/contract` directory when present. An empty
 inventory fails selection for that class.
+The `postgres-keeper-source` command in both CLIs reports backend compatibility
+for source on stdin. `plangraph postgres-test-source PATH` also applies the
+inventory's path and Keeper import rules.
 
 The large-review prompt regression runs in the Linux Rust workspace job. It
 uses the checkout-built `plangraph` policy CLI and verifies that a real reviewer
