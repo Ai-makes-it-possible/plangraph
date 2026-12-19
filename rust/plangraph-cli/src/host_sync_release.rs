@@ -1,11 +1,10 @@
 //! Build and publish the host tooling from the synchronized Rust tree.
 use super::{is_executable, plan, Env};
 use crate::deploy_manifest::stamp::{
-    object_id, sha256_file, ArtifactRecord, ReleaseReceipt, ReleaseStamp, EXCEPTIONS_PATH,
+    object_id, sha256_file, ReleaseReceipt, ReleaseStamp, EXCEPTIONS_PATH,
 };
 use crate::deploy_manifest::MANIFEST_PATH;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -21,6 +20,9 @@ pub(super) mod fleet;
 pub(super) mod process_reader;
 #[path = "host_sync_release/projections.rs"]
 mod projections;
+#[path = "host_sync_release/publication.rs"]
+mod publication;
+use publication::{publish_release, InstallHost};
 #[path = "host_sync_release/readback.rs"]
 mod readback;
 pub(super) use readback::check;
@@ -127,8 +129,11 @@ pub(crate) fn binary_dir(home: &Path) -> PathBuf {
     home.join(".local/bin")
 }
 
+/// Build or reuse a local release with the ordinary host installer.
 fn install(repo: &Path, home: &Path, keeper: bool) -> io::Result<()> {
-    install_with(repo, home, keeper, plan::plan, None, |_| Ok(()))
+    let env = Env::from_process();
+    let host = InstallHost::local(home, env.host_name.as_deref().unwrap_or("local"));
+    install_with(repo, &host, keeper, plan::plan, None, |_| Ok(()))
 }
 
 fn release_inputs_clean(repo: &Path) -> io::Result<bool> {
@@ -149,13 +154,14 @@ fn release_inputs_clean(repo: &Path) -> io::Result<bool> {
 /// Install a planned release, exposing its exact binary names before any publication.
 fn install_with(
     repo: &Path,
-    home: &Path,
+    host: &InstallHost<'_>,
     keeper: bool,
     planner: Planner,
     source: Option<&BuildRelease<'_>>,
     before_install: impl FnOnce(Vec<String>) -> io::Result<()>,
 ) -> io::Result<()> {
     let repo = repo.canonicalize()?;
+    let home = host.home;
     let bin = binary_dir(home);
     let state = state_path(home);
     fs::create_dir_all(&state)?;
@@ -176,7 +182,7 @@ fn install_with(
         before_install(names.clone())?;
         return publish_release(
             &repo,
-            home,
+            host,
             &stamp,
             &release,
             source.bin,
@@ -216,8 +222,7 @@ fn install_with(
             receipt.activated_head = Some(release.head.clone());
             receipt.save(&stamp)?;
         }
-        #[cfg(target_os = "linux")]
-        process_reader::refresh(&repo, home, &receipt)?;
+        host.refresh_reader(&repo, &receipt)?;
         println!("SAME release {tree}");
         return Ok(());
     }
@@ -257,59 +262,7 @@ fn install_with(
     }
     let installed: Vec<_> = binaries.into_iter().map(|(_, name)| name).collect();
     plan::check_installed(&metadata, &installed, keeper).map_err(io::Error::other)?;
-    publish_release(&repo, home, &stamp, &release, &artifacts, &names, None)
-}
-
-/// Publish both newly compiled and transferred binaries under the same receipt contract.
-fn publish_release(
-    repo: &Path,
-    home: &Path,
-    stamp: &Path,
-    release: &ReleaseStamp,
-    artifacts: &Path,
-    names: &[String],
-    producer: Option<&ReleaseReceipt>,
-) -> io::Result<()> {
-    let bin = binary_dir(home);
-    fs::create_dir_all(&bin)?;
-    let mut digests = BTreeMap::new();
-    for name in names {
-        let out = bin.join(name);
-        let expected = producer.map(|receipt| receipt.binaries[name].sha256.as_str());
-        let digest = publish(&artifacts.join(name), &out, expected)?;
-        digests.insert(
-            name.clone(),
-            ArtifactRecord {
-                sha256: digest,
-                release_stamp: release.digest.clone(),
-            },
-        );
-        println!("RELEASE INSTALLED {}", out.display());
-    }
-    projections::refresh(repo, home)?;
-    if ReleaseStamp::from_repo(repo)? != *release || !release_inputs_clean(repo)? {
-        return Err(io::Error::other(
-            "checkout release inputs changed during publication",
-        ));
-    }
-    let receipt = ReleaseReceipt {
-        schema: 2,
-        build_head: producer.map_or_else(
-            || release.head.clone(),
-            |receipt| receipt.build_head.clone(),
-        ),
-        activated_head: Some(release.head.clone()),
-        rust_tree: release.rust_tree.clone(),
-        binaries: digests,
-    };
-    receipt.save(stamp)?;
-    let mut staged = tempfile::NamedTempFile::new_in(state_path(home))?;
-    writeln!(staged, "{}", release.rust_tree)?;
-    staged.as_file().sync_all()?;
-    staged.persist(stamp).map_err(|err| err.error)?;
-    #[cfg(target_os = "linux")]
-    process_reader::refresh(repo, home, &receipt)?;
-    Ok(())
+    publish_release(&repo, host, &stamp, &release, &artifacts, &names, None)
 }
 
 /// Resolve and validate the local fallback target without creating or leasing it.
@@ -346,6 +299,7 @@ pub(crate) fn executable(name: &str) -> String {
     format!("{name}{}", env::consts::EXE_SUFFIX)
 }
 
+/// Install a release for the current host and report its outcome to the CLI.
 pub(super) fn run(args: &[OsString]) -> i32 {
     let (repo, keeper) = match args {
         [repo] => (repo, false),
@@ -357,9 +311,9 @@ pub(super) fn run(args: &[OsString]) -> i32 {
     };
     let home = Env::from_process().home;
     let result = home
-        .clone()
+        .as_deref()
         .ok_or_else(|| io::Error::other("HOME is not set"))
-        .and_then(|home| install(Path::new(repo), &home, keeper));
+        .and_then(|home| install(Path::new(repo), home, keeper));
     match result {
         Ok(()) => {
             // Informational: unmanaged site executables show up in every host-sync log; the
