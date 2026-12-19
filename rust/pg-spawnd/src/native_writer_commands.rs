@@ -19,19 +19,18 @@ pub(super) fn read_record(path: &Path) -> Result<Value, String> {
         .map_err(|error| error.into_error_data().message.into_owned())
 }
 
-/// Use the receiver's build configuration for launch and saved-run admission.
-pub(super) fn cargo_admission(
-    value: Option<&Value>,
-    resume: bool,
-    record: &Value,
-) -> Result<Placement, String> {
+pub(super) fn cargo_admission(value: Option<&Value>, resume: bool) -> Result<Placement, String> {
     let pin = value
         .map(|value| serde_json::from_value::<Placement>(value.clone()))
         .transpose()
         .map_err(|_| "disk_low: invalid admitted cargo target")?;
-    let host = record["host"].as_str().unwrap_or("local");
-    cargo_build_target::resolve_native(pin.as_ref(), resume, host)
-        .map_err(|error| error.to_string())
+    match pin {
+        Some(pin) if !resume => {
+            pin.revalidate().map_err(|error| error.to_string())?;
+            Ok(pin)
+        }
+        pin => cargo_build_target::resolve(pin.as_ref()).map_err(|error| error.to_string()),
+    }
 }
 
 /// Record the native writer process as the owner and supervisor of this activation.
@@ -190,10 +189,10 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
         .ok_or("invalid run id")?;
     let default = directory.join("worktree");
     let admission = (|| {
+        let placement = cargo_admission(request.get("cargo_build"), false)?;
         let cwd = pg_worker_core::work_disks::worktree_disk()
             .map_err(|error| error.to_string())?
             .map_or_else(|| default.clone(), |(root, _)| root.join(id));
-        let placement = cargo_admission(request.get("cargo_build"), false, &record)?;
         Ok::<_, String>((cwd, placement))
     })();
     let (cwd, placement) = match admission {
@@ -262,7 +261,7 @@ pub(crate) fn resume_saved(args: Vec<String>) -> Result<(), String> {
     crate::card_sandbox::refuse(&request["card"])?;
     #[cfg(target_os = "linux")]
     super::batch_steps::check_legacy(&prior)?;
-    let placement = cargo_admission(prior.get("cargo_build"), true, &prior)?;
+    let placement = cargo_admission(prior.get("cargo_build"), true)?;
     let mut resumed = crate::writer_control::take_resume(record)?;
     resumed.as_object().ok_or("invalid saved writer record")?;
     native_writer::clear_ended(&mut resumed, native_writer::SAVED_REOPEN_FIELDS);
@@ -467,7 +466,7 @@ fn reopen(state: &Path, id: &str, mode: ResumeMode<'_>) -> Result<Value, String>
     if !cancelled_without_head && record["final_head"] != head {
         return Err("native worktree HEAD differs from the ended run".into());
     }
-    let placement = cargo_admission(record.get("cargo_build"), true, &record)?;
+    let placement = cargo_admission(record.get("cargo_build"), true)?;
     host.worktree_free()?
         .require(native_writer::DISK_FLOOR_GB)?;
     let recheck = match &mode {

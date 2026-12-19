@@ -5,9 +5,7 @@ mod fast_worktrees;
 #[path = "disk_hygiene_plan.rs"]
 mod plan;
 #[cfg(target_os = "linux")]
-pub use crate::disk_finished_runs::{
-    sweep_finished_runs, sweep_finished_runs_in, sweep_finished_runs_with_units,
-};
+pub use crate::disk_finished_runs::{sweep_finished_runs, sweep_finished_runs_in};
 #[cfg(target_os = "linux")]
 pub(crate) use hygiene_report::display_path;
 #[cfg(any(target_os = "linux", windows))]
@@ -121,14 +119,6 @@ mod inventory {
         /// Explicit Cargo allocation roots observed in process environments.
         pub fn cargo_targets(&self) -> impl Iterator<Item = &Path> {
             paths(&self.cargo_targets)
-        }
-
-        /// Require complete process evidence before scheduled removal.
-        pub fn require_complete(self) -> io::Result<Self> {
-            match &self.degraded {
-                Some(reason) => Err(io::Error::other(reason.clone())),
-                None => Ok(self),
-            }
         }
 
         /// Keep a scope with a known reference or unresolved foreign access.

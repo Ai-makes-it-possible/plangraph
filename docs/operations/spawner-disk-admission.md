@@ -14,15 +14,13 @@ canonical Linux mount point on a different device from its parent. Spaces in
 names are preserved. The launcher skips missing, read-only and unsafe mounts.
 It never creates the mount directory.
 
-Legacy mount lists default to the verified filesystem with the most free bytes.
-The first listed mount wins a tie. An eligible legacy filesystem needs at least
-5 GiB and 10 percent free by default. Host profiles supply their build selection
-rule and each drive's `min_free_gb`. Set `PLANGRAPH_DISK_MIN_FREE_PERCENT` to
-apply a percentage floor from 1 through 99. A nonempty list with no eligible
-mounts refuses with `disk_low` and reports the bytes or rejection reason.
-Invocations that allow legacy placement use `PLANGRAPH_CARGO_TARGET_DIR` or
-`~/.cache/plangraph/cargo-target` when the list is empty. Worktree placement
-is independent.
+Admission chooses the verified filesystem with the most free bytes. The first
+listed mount wins a tie. An eligible filesystem must have at least 5 GiB free
+and meet `PLANGRAPH_DISK_MIN_FREE_PERCENT`, which defaults to 10 and accepts
+percentages from 1 through 99. A nonempty list with no eligible mounts refuses
+with `disk_low` and lists the bytes or rejection reason for each configured
+path. Unset or empty lists use `PLANGRAPH_CARGO_TARGET_DIR` or the conventional
+`~/.cache/plangraph/cargo-target` cache. Worktree placement is independent.
 
 Each run keeps its admitted primary at `<mount>/plangraph/cargo-target`. Ordinary
 and review slots use the sibling `cargo-target-pool`. A later run may choose a
@@ -33,8 +31,7 @@ by leases. At 32 GiB per slot, two full three-slot ordinary pools can retain
 about 192 GiB, plus private outputs, review caches and transient overshoot.
 
 Writers record `cargo_build` with the chosen mount, primary and admission
-samples. Fresh admission rechecks current headroom when it keeps a previewed
-mount. A resume retains its placement and rechecks the filesystem identity
+samples. A resume retains its placement and rechecks the filesystem identity
 and admission floor. A running build rechecks identity at managed operations.
 If that identity is lost, it reports `disk_low: pinned work mount unavailable:`
 with the mount path. Keep retired mounts configured until their caches are
@@ -270,20 +267,6 @@ A leased Cargo command samples the pool's busy slots at launch. Each gets the
 effective CPU count divided by the busy slots, with a floor of two for both
 `CARGO_BUILD_JOBS` and `RUST_TEST_THREADS`. Explicit environment values win.
 On Linux the build runs at niceness 10 or lower scheduling priority.
-
-Native writer admission resolves on the receiving host. It looks up the local
-registry's `self` entry and reads that host's build drives from
-`configuration/hosts/<id>.toml` in its registered product checkout. The profile
-takes precedence over the registry's build mount environment and the invocation
-environment. A native writer requires a configured build mount, including when
-it resumes a run that previously used an unmounted Cargo target. A missing
-setting produces a `disk_low` refusal naming the host. The ordinary host probe
-also reads the profile so CLI, MCP and service launches see the same drives.
-
-Build readiness probes leave the round-robin cursor unchanged. The receiving native
-writer advances it when admitting a new build mount. Maintenance inventory
-uses the configured environment mount list if the registry or profile is
-unreadable.
 
 Seeding a run uses a shared lease on the primary target while Cargo's own
 locks protect active build output. The copy is capped at 4 GiB and admission

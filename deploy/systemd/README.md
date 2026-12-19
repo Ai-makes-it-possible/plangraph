@@ -253,14 +253,6 @@ The binary install precheck looks for Cargo on PATH and in the host rustup bin
 directory. Readback invokes `host-sync --check-release` and requires both a
 successful exit and a matching release receipt.
 
-On Linux, initial privileged process reader promotion is an operator step.
-From the installed checkout on the landed release, run
-`host-sync --promote-process-reader "$PWD"` with the host's authorized sudo
-commands available. Later landed installs refresh the privileged reader from
-the release receipt. `host-sync --check-release` includes its protocol readback.
-The controller's `host-sync --release-receipts` verifies the installed release
-artifacts concurrently within the fleet deadline.
-
 A release that changes the push gate goes binary first: stage the approved
 head in a disposable checkout, run `host-sync --install-release` and then
 `host-sync --check-release CHECKOUT HEAD`, and only after that readback

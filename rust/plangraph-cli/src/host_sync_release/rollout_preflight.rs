@@ -186,15 +186,9 @@ impl Cycle<'_> {
         );
         if base == self.sha && receipt(&shared, &self.sha, &config.host)? {
             self.step = "readback";
-            match readback(
-                repo,
-                &self.sha,
-                self.home,
-                config.with_keeper_backup,
-                !self.dry_run,
-            )
-            .map_err(|error| error.to_string())
-            .and_then(|value| tree(&value))
+            match readback(repo, &self.sha, self.home, config.with_keeper_backup)
+                .map_err(|error| error.to_string())
+                .and_then(|value| tree(&value))
             {
                 Ok(release) => {
                     self.trace("OK readback", format!("verified local release {release}"));

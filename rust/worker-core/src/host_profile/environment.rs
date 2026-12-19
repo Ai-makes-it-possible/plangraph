@@ -6,7 +6,7 @@ use super::{
 use std::collections::BTreeMap;
 
 /// Expand the home-relative prefix of a single path.
-pub(crate) fn expand_home(value: &str, home: &str) -> String {
+fn expand_home(value: &str, home: &str) -> String {
     match home_form(value).strip_prefix("$HOME/") {
         Some(rest) => format!("{}/{rest}", home.trim_end_matches(['/', '\\'])),
         None => value.to_owned(),
@@ -47,9 +47,7 @@ impl HostProfile {
                     .iter()
                     .map(|drive| match windows_drive_letter(&drive.path) {
                         Some(letter) => format!("{}:/", char::from(letter)),
-                        None => expand_home(&drive.path, home)
-                            .trim_end_matches('/')
-                            .to_owned(),
+                        None => expand_home(drive.path.trim_end_matches('/'), home),
                     })
                     .collect::<Vec<_>>()
                     .join(if native { ";" } else { ":" });

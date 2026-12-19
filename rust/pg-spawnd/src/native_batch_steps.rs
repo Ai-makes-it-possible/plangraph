@@ -192,7 +192,6 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
             request.get("cargo_build")
         },
         resume,
-        &record,
     )?;
     record["cargo_build"] = json!(placement);
     record["cwd"] = json!(worktree);

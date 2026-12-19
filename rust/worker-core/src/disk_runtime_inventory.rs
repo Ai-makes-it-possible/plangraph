@@ -371,7 +371,6 @@ fn partial_process(
     mut row: HygieneInventory,
     error: io::Error,
 ) -> io::Result<Option<HygieneInventory>> {
-    // Only the start-time check can establish that the process vanished.
     let Some(uid) = degraded_uid.filter(|_| error.kind() == io::ErrorKind::PermissionDenied) else {
         return Err(error);
     };

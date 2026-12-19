@@ -119,19 +119,13 @@ fn absolute(path: &Path) -> PathBuf {
     result
 }
 
-/// Build a checkout-owned executable with the fixture support used by Cargo's test binaries.
 pub(crate) fn build(manifest: &Path, target: &Path, name: &str) -> String {
-    let mut cargo = Command::new(env!("CARGO"));
-    cargo
+    let output = Command::new(env!("CARGO"))
         .args(["build", "--quiet", "--manifest-path"])
         .arg(manifest)
         .arg("--target-dir")
         .arg(target)
-        .args(["--bin", name]);
-    if cfg!(target_os = "linux") && name == "pg-spawnd" {
-        cargo.args(["--features", "pg-worker-core/test-support"]);
-    }
-    let output = cargo
+        .args(["--bin", name])
         .output()
         .expect("build checkout's CLI for integration tests");
     assert!(

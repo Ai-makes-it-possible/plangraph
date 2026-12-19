@@ -126,22 +126,19 @@ emits only the resolved paths. It never starts children.
 reader. The legacy modes return `[absolute_cwd_paths, build_running_boolean]`.
 Host release installs stage the same build of `pg-process-cwds` and
 `pg-disk-hygiene` in the user binary directory, with both artifact digests in
-the release receipt. From an installed checkout on `origin/main`, an operator
-with access to the approved privileged commands can enroll the host by running
-`host-sync --promote-process-reader "$PWD"`. The publisher verifies the release
-receipt, stages the privileged artifact, applies its capability and atomically
-replaces the installed reader. Hosts with a privileged copy refresh it during
-`host-sync --install-release`. Release readback reports `process_reader_current`
-after checking the artifact, ownership, mode, capability and versioned inventory
-response. Verify both legacy modes and the new mode before enabling hygiene. The helper
+the release receipt. The landed deployment for `bin:pg-process-cwds` uses
+the host's approved noninteractive privileged commands to prepare the new
+reader and atomically replace the root-owned copy. Its readback checks the
+artifact, owner, executable mode and capability. Verify both legacy modes
+and the new mode before enabling the updated hygiene service. The helper
 serves as the fallback after denied direct access and is authoritative in
 reader mode. If direct access and the reader fail, hygiene can still use readable
 process evidence for owner-private paths when all unreadable processes lack
 the ability to bypass that privacy. The fallback counts unreadable processes
 owned by the hygiene user in `skipped`. The inventory ignores exited
 processes whose parent has yet to reap their PID. Cleanup still checks readable
-references, leases, run ownership, and age. An incomplete inventory that cannot
-prove a path idle keeps the path. Apply reports a reader fault as a failed invocation
+references, leases, run ownership, and age. An incomplete inventory that cannot prove
+a path idle keeps the path. Apply reports a reader fault as a failed invocation
 and includes the named cause in the report and any associated pressure alert.
 Inspect the dry run after installing the bridge and binary, then enable apply.
 
@@ -162,6 +159,10 @@ target. The pool's warm slots keep their existing capacity policy.
 Add exact repository names and absolute path globs to the JSON array at
 `$XDG_CONFIG_HOME/plangraph/protected-projects.json` (default
 `~/.config/plangraph/protected-projects.json`). This list adds to the built-in
+Seeding a run from the primary Cargo target uses a shared lease, so concurrent
+launches can acquire their leases. Cargo's own locks still exclude a running
+build from the copy. A seed may copy at most 4 GiB of logical file contents and
+must also fit the available space above the writer's start floor.
 project protections. An absolute glob covers its resolved directory prefix as
 well as the configured spelling. A protected Git owner keeps linked worktrees
 at other locations. A protected repository in a run record keeps its per-run
@@ -174,23 +175,17 @@ for unassigned shared caches), `rule`, `time`, and `event`. A
 `removed` or `removal-failed`. A start row without a result marks an
 interrupted or unconfirmed removal.
 
-The disk hygiene timer checks terminal native worktrees in run state and on
-configured worktree mounts. A clean checkout registered to its recorded
-repository can be removed after three idle days if its HEAD is reachable
-from a local origin tracking branch, including a pushed lane. A recorded
-ended or merged work copy can skip the idle window. So can an ended native
-run with no live recorded processes and a tip contained in local
-`origin/main`. A detached native checkout needs a recorded final tip that
-differs from its starting base.
-
-The sweep checks publication and HEAD again before removal. Process and unit
-references, writer locks, nested mounts and pins protect the checkout. It
-resolves unit paths before checking checkout aliases. A failed or incomplete
-process inventory stops the run-worktree sweep. During a work-copy registry
-outage, the sweep reports the error and checks idle legacy run directories
-using local Git, ownership and complete process evidence. Run records and
-refs remain for the approved reaper. Retire the old site-local scheduled reaper
-after verifying the Rust dry run.
+The disk hygiene timer checks terminal native worktrees under the run-state
+directory. A checkout must be clean, idle for three days, and registered to
+its recorded repository. Its HEAD must be reachable from a locally recorded
+`refs/remotes/origin/` branch, including `origin/main` and pushed lanes.
+The timer uses local Git evidence. After scanning files and processes, it
+checks publication and HEAD again before removing the checkout. Mounts, pins,
+process references and writer locks protect it. Run records and refs stay
+available for the separate approved reaper. During a work-copy registry outage it reports the
+error and continues to check idle legacy run directories using local Git, ownership and process evidence. When rolling out this version,
+retire the old site-local scheduled run-worktree reaper after verifying the
+Rust dry run.
 
 Install the service and 30-minute timer under `~/.config/systemd/user/` and the
 binary under `~/.local/bin`. Set `PG_REPO`, `PG_WORKTREES`, `PG_PINS` in

@@ -296,8 +296,7 @@ pub fn run(home: &Path, cfg: &SiteConfig, req: &Request) -> Result<Outcome, Stri
                     host.id
                 )
             })?;
-            let path = home_form(&drive.path);
-            let dir = format!("{}/{tail}", path.trim_end_matches('/'));
+            let dir = format!("{}/{tail}", home_form(drive.path.trim_end_matches('/')));
             match role {
                 Build => effective.target_dir = dir,
                 _ => effective.work_dir = dir,

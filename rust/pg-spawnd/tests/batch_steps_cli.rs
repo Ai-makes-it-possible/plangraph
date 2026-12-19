@@ -62,11 +62,14 @@ fn native_batch_steps_registers_and_honors_the_feeder_hold() {
         .exists());
 }
 
-fn real_batch_steps_command(fixture: &Fixture) -> Command {
+#[test]
+fn native_batch_steps_resumes_interrupted_claim_through_real_entry() {
     use pg_worker_core::{
         cargo_build_target::Placement, executable_test_support::write_private_executable,
         git_test_support,
     };
+    use std::os::unix::process::ExitStatusExt;
+    let fixture = Fixture::new();
     let root = fixture.root();
     let repo = root.join("repo");
     let git = |argv: &[&str]| {
@@ -138,49 +141,20 @@ exit 2
     let daemon = Path::new(env!("CARGO_BIN_EXE_pg-spawnd"))
         .canonicalize()
         .unwrap();
-    let mut command = Command::new(&daemon);
-    command
-        .env_clear()
-        .env("HOME", root)
-        .env("PLANGRAPH_SPAWN_STATE", root)
-        .env("PLANGRAPH_HOST_NAME", "fixture")
-        .env("B27_FIXTURE_DAEMON", &daemon)
-        .env("PATH", &path)
-        .arg("batch-steps")
-        .args(&args);
-    command
-}
-
-#[test]
-fn native_batch_steps_refuses_legacy_target_without_configured_build_drive() {
-    let fixture = Fixture::new();
-    let output = real_batch_steps_command(&fixture).output().unwrap();
-    assert_eq!(output.status.code(), Some(2), "{output:?}");
-    assert!(output.stdout.is_empty(), "{output:?}");
-    assert!(
-        String::from_utf8_lossy(&output.stderr)
-            .contains("disk_low: host fixture: missing build drives in host profile or PLANGRAPH_BUILD_MOUNTS"),
-        "{output:?}"
-    );
-    assert!(!fixture.steps().exists());
-    assert!(!fixture.root().join("repo/fixture-keeper-calls").exists());
-    assert!(!fixture.request().with_file_name("worktree").exists());
-}
-
-#[test]
-fn native_batch_steps_resumes_interrupted_claim_through_real_entry() {
-    use std::os::unix::process::ExitStatusExt;
-
-    let fixture = Fixture::new();
-    let repo = fixture.root().join("repo");
-    let mount = fixture.root().join("build-mount");
-    fs::create_dir(&mount).unwrap();
-    let mut command = real_batch_steps_command(&fixture);
-    command
-        .env("PLANGRAPH_BUILD_MOUNTS", &mount)
-        .env("PG_TEST_BUILD_MOUNT", &mount);
-
-    let interrupted = command.output().unwrap();
+    let command = || {
+        Command::new(&daemon)
+            .env_clear()
+            .env("HOME", root)
+            .env("PLANGRAPH_SPAWN_STATE", root)
+            .env("PLANGRAPH_HOST_NAME", "fixture")
+            .env("B27_FIXTURE_DAEMON", &daemon)
+            .env("PATH", &path)
+            .arg("batch-steps")
+            .args(&args)
+            .output()
+            .unwrap()
+    };
+    let interrupted = command();
     assert_eq!(
         interrupted.status.signal(),
         Some(libc::SIGKILL),
@@ -188,7 +162,7 @@ fn native_batch_steps_resumes_interrupted_claim_through_real_entry() {
     );
     assert!(fixture.steps().is_file());
     assert!(fixture.rows().is_empty());
-    let result = command.output().unwrap();
+    let result = command();
     assert_eq!(result.status.code(), Some(4), "{result:?}");
     let receipt: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(receipt["outcome"], "failed");

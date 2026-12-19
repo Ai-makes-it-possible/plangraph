@@ -12,20 +12,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs};
 
-const ARTIFACT_RECEIPT_ENV: &str = "PLANGRAPH_RELEASE_ARTIFACT_RECEIPT";
-
 #[path = "host_sync_release/fleet.rs"]
 pub(super) mod fleet;
-#[cfg(target_os = "linux")]
-#[path = "host_sync_release/process_reader.rs"]
-pub(super) mod process_reader;
 #[path = "host_sync_release/projections.rs"]
 mod projections;
 #[path = "host_sync_release/readback.rs"]
 mod readback;
 pub(super) use readback::check;
-#[cfg(target_os = "linux")]
-use readback::current_readback;
 use readback::readback;
 #[path = "host_sync_release/rollout_artifacts.rs"]
 mod rollout_artifacts;
@@ -216,8 +209,6 @@ fn install_with(
             receipt.activated_head = Some(release.head.clone());
             receipt.save(&stamp)?;
         }
-        #[cfg(target_os = "linux")]
-        process_reader::refresh(&repo, home, &receipt)?;
         println!("SAME release {tree}");
         return Ok(());
     }
@@ -307,8 +298,6 @@ fn publish_release(
     writeln!(staged, "{}", release.rust_tree)?;
     staged.as_file().sync_all()?;
     staged.persist(stamp).map_err(|err| err.error)?;
-    #[cfg(target_os = "linux")]
-    process_reader::refresh(repo, home, &receipt)?;
     Ok(())
 }
 
@@ -403,18 +392,6 @@ fn verify_installed(bin: &Path, receipt: &ReleaseReceipt) -> io::Result<()> {
         }
     }
     Ok(())
-}
-
-/// Keep artifact identity evidence distinct from a live protocol check.
-fn reader_readback(
-    check_reader: bool,
-    check: impl FnOnce(bool) -> io::Result<Option<bool>>,
-) -> io::Result<(Option<bool>, Option<bool>)> {
-    if check_reader {
-        check(true).map(|current| (current, None))
-    } else {
-        Ok((None, check(false).ok().flatten()))
-    }
 }
 
 #[cfg(test)]

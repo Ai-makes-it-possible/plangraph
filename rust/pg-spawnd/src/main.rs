@@ -1,7 +1,4 @@
 #[cfg(test)]
-#[path = "../../test_support/build_host.rs"]
-mod build_host;
-#[cfg(test)]
 #[path = "../../test_support/python.rs"]
 mod test_python;
 

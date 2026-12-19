@@ -5,7 +5,6 @@ use serde::Deserialize;
 pub(crate) mod drive_policy;
 mod environment;
 pub use drive_policy::{reserve_drive_cursor, BUILD_POLICY, WORKTREE_POLICY};
-pub(crate) use environment::expand_home;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
