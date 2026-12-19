@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{atomic, ci_watch::github::Gh, oversight};
 use pg_worker_core::redact;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
     fs::{self, File},
@@ -19,11 +19,17 @@ use std::{
 mod health_checks;
 #[path = "rollout_restore.rs"]
 mod restore;
-use health_checks::{binary_health, failed_units, health, retry, spawn_health};
+#[path = "rollout_units.rs"]
+mod units;
+use health_checks::failed_units;
+#[path = "rollout_candidate.rs"]
+mod candidate;
 #[path = "rollout_cli.rs"]
 mod cli;
 #[path = "rollout_markers.rs"]
 mod markers;
+#[path = "rollout_onboard.rs"]
+mod onboard;
 #[path = "rollout_preflight.rs"]
 mod preflight;
 #[path = "rollout_preview.rs"]
@@ -32,7 +38,7 @@ mod preview;
 mod revert;
 pub(in crate::host_sync) use cli::run;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
     repo: PathBuf,
@@ -41,6 +47,8 @@ struct Config {
     host: String,
     canary: String,
     whoami: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    keeper_principal: Option<String>,
     spawn: Vec<String>,
     #[serde(default)]
     units: Vec<String>,
@@ -84,12 +92,8 @@ impl Config {
         {
             return Err("health argv must include keeper whoami and spawn --dry-run".into());
         }
-        if self.units.iter().any(|unit| {
-            !safe(unit)
-                || unit.contains("keeper")
-                || !unit.ends_with(".service") && !unit.ends_with(".timer")
-        }) {
-            return Err("rollout units must be release services or timers outside Keeper".into());
+        if self.units.iter().any(|unit| !units::valid(unit)) {
+            return Err("rollout units must be release services or timers".into());
         }
         Ok(())
     }
@@ -145,9 +149,8 @@ impl Cycle<'_> {
         let repo = &config.repo;
         self.step = "advance";
         git(repo, &["merge", "--ff-only", &self.sha]).map_err(|e| e.to_string())?;
-        if git(repo, &["rev-parse", "HEAD"]).map_err(|e| e.to_string())? != self.sha {
-            return Err("checkout HEAD differs from the release".into());
-        }
+        self.step = "checkout-freshness";
+        preflight::verify_activation_checkout(repo, &self.sha)?;
         self.step = "install";
         let mut names = Vec::new();
         install_with(
@@ -166,17 +169,13 @@ impl Cycle<'_> {
         )
         .map_err(|e| e.to_string())?;
         drop(source);
-        self.step = "install-units";
-        snapshot.install_units(config, self.home)?;
-        self.step = "readback";
-        let release = readback(repo, &self.sha, self.home, config.with_keeper_backup, true)
-            .map_err(|e| e.to_string())?;
-        self.step = "binary-health";
-        binary_health(repo, bin, &names)?;
-        self.step = "keeper-whoami";
-        retry(self.step, || health(repo, &config.whoami))?;
-        self.step = "dry-run-spawn";
-        retry(self.step, || spawn_health(repo, &config.spawn))?;
+        self.step = "candidate-activation";
+        snapshot.prepare_units()?;
+        let release =
+            candidate::activate(config, self.home, &self.sha, &names).map_err(|failure| {
+                self.step = failure.step.label();
+                failure.error
+            })?;
         self.step = "failed-units-after";
         let failed = failed_units(repo)?;
         let newly_failed = failed

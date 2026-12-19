@@ -1,6 +1,34 @@
 use super::*;
 use serde_json::json;
 
+/// The host install includes each deployable binary, even without a Cargo metadata mark.
+#[test]
+fn release_plan_covers_manifest_binaries_for_the_host() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let manifest = crate::deploy_manifest::Manifest::load_from_repo(&repo).unwrap();
+    let metadata = plan::workspace_metadata(&repo, Path::new("cargo")).unwrap();
+    for role in ["worker", "wsl", "keeper"] {
+        let roles = [role.to_owned()].into_iter().collect();
+        let deployed =
+            binaries::deployed(&repo, &repo.join("fixture-home"), role == "keeper").unwrap();
+        let declared: Vec<_> = manifest
+            .binaries_for(&roles)
+            .into_iter()
+            .map(|(package, bin)| (package.into(), bin.into()))
+            .collect();
+        if role == "keeper" {
+            assert!(declared.iter().all(|entry| deployed.contains(entry)));
+        }
+        let (binaries, _) = prepare(&metadata, role == "keeper", plan::plan, &declared).unwrap();
+        for (package, bin) in manifest.binaries_for(&roles) {
+            assert!(
+                binaries.contains(&(package.into(), bin.into())),
+                "{role}: {package}/{bin}"
+            );
+        }
+    }
+}
+
 fn metadata() -> serde_json::Value {
     let package = |name: &str, mark: &[&str]| {
         json!({"name": name, "targets": [{"name": name, "kind": ["bin"]}],
@@ -11,7 +39,7 @@ fn metadata() -> serde_json::Value {
 
 #[test]
 fn the_installer_refuses_a_plan_that_leaves_a_marked_binary_out() {
-    let (binaries, args) = prepare(&metadata(), false, plan::plan).unwrap();
+    let (binaries, args) = prepare(&metadata(), false, plan::plan, &[]).unwrap();
     assert_eq!(binaries.len(), 2);
     assert!(args.windows(2).any(|w| w == ["--bin", "pg-telemetry"]));
     // A generator that drops the new crate is caught by the marks, not by itself.
@@ -20,7 +48,7 @@ fn the_installer_refuses_a_plan_that_leaves_a_marked_binary_out() {
         all.retain(|(_, name)| name != "pg-telemetry");
         Ok(all)
     };
-    let error = prepare(&metadata(), false, forgetful).unwrap_err();
+    let error = prepare(&metadata(), false, forgetful, &[]).unwrap_err();
     assert!(error.contains("pg-telemetry"), "{error}");
 }
 
@@ -28,7 +56,7 @@ fn the_installer_refuses_a_plan_that_leaves_a_marked_binary_out() {
 fn the_installer_refuses_a_mark_of_the_wrong_type_before_it_builds() {
     let mut bad = metadata();
     bad["packages"][1]["metadata"]["plangraph"]["host-binaries"] = json!("pg-telemetry");
-    let error = prepare(&bad, false, plan::plan).unwrap_err();
+    let error = prepare(&bad, false, plan::plan, &[]).unwrap_err();
     assert!(error.contains("host-binaries must be a list"), "{error}");
 }
 

@@ -85,7 +85,8 @@ pub fn is_rollout_preview(args: &[OsString]) -> bool {
 
 /// Dispatch host setup, rollout, and release state operations.
 pub fn run_cli(args: &[OsString]) -> i32 {
-    if matches!(args.first(), Some(flag) if flag == "run" || flag == "--clear-bad") {
+    if matches!(args.first(), Some(flag) if flag == "run" || flag == "--clear-bad" || flag == "onboard" || flag == "--activate-candidate")
+    {
         return release::rollout::run(args);
     }
     if matches!(args.first(), Some(flag) if flag == "--install-env") {

@@ -248,7 +248,7 @@ pub fn consumers(repo: &Path, unit_files: &BTreeSet<String>) -> Result<BTreeSet<
 }
 
 /// The env files the tracked unit files read: `(unit key, file name)` of every `EnvironmentFile=` line
-/// the file name relative to `%h/.config/plangraph/` or `/etc/plangraph/` (any other path as written, quotes and
+/// the file name relative to the systemd user or system Plangraph config directories (any other path as written, quotes and
 /// spaces included: systemd does not unquote it), with the leading `-` (optional file) dropped and `%i` kept.
 pub fn unit_env_files(
     repo: &Path,
@@ -271,7 +271,7 @@ pub fn unit_env_files(
             }
             // Outside the two plangraph directories the whole path stays: the manifest holds file names
             // under those directories only, so such a file is reported, never skipped.
-            let name = ["%h/.config/plangraph/", "/etc/plangraph/"]
+            let name = ["%h/.config/plangraph/", "%E/plangraph/", "/etc/plangraph/"]
                 .iter()
                 .find_map(|dir| value.strip_prefix(dir))
                 .unwrap_or(value);

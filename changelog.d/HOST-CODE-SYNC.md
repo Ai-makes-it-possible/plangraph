@@ -1,0 +1,1 @@
+- Validate each rollout checkout against the fetched main tip, run activation and health using the candidate CLI, and install the tracked rollout timer through host onboarding.

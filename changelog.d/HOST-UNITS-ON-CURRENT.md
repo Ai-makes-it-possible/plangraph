@@ -1,0 +1,1 @@
+- Restart tracked release services when their checkout advances and restart the restored service definitions after a failed health probe.

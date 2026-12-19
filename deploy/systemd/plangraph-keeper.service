@@ -4,8 +4,8 @@ After=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=%h/code/plangraph/.claude/worktrees/proposal
-Environment=PYTHONPATH=%h/code/plangraph/.claude/worktrees/proposal/src
+WorkingDirectory=%h/code/plangraph
+Environment=PYTHONPATH=%h/code/plangraph/src
 StateDirectory=plangraph-keeper
 StateDirectoryMode=0700
 ExecStart=%h/.local/bin/plangraph keeper-policy serve-merge-refresh --config %h/.local/share/plangraph/keeper.json --cursor-state %S/plangraph-keeper/merge-close.json

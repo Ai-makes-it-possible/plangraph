@@ -50,17 +50,7 @@ pub(super) fn plan(metadata: &Value, with_optional: bool) -> Result<Vec<Binary>,
         .map_or(&[][..], Vec::as_slice);
     for package in packages {
         let package_name = package["name"].as_str().unwrap_or_default();
-        let built: Vec<&str> = package["targets"]
-            .as_array()
-            .map_or(&[][..], Vec::as_slice)
-            .iter()
-            .filter(|target| {
-                target["kind"]
-                    .as_array()
-                    .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin"))
-            })
-            .filter_map(|target| target["name"].as_str())
-            .collect();
+        let built: Vec<_> = binary_targets(package).collect();
         let marks = &package["metadata"][TABLE];
         if !(marks.is_null() || marks.is_object()) {
             return Err(format!("{package_name}: metadata.{TABLE} must be a table"));
@@ -94,6 +84,29 @@ pub(super) fn plan(metadata: &Value, with_optional: bool) -> Result<Vec<Binary>,
     plan.sort();
     plan.dedup();
     Ok(plan)
+}
+
+/// Read the binary target names from one Cargo metadata package.
+fn binary_targets(package: &Value) -> impl Iterator<Item = &str> {
+    package["targets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|target| {
+            target["kind"]
+                .as_array()
+                .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin"))
+        })
+        .filter_map(|target| target["name"].as_str())
+}
+
+/// Verify a deploy manifest entry names a runnable Cargo binary target.
+pub(super) fn builds(metadata: &Value, package: &str, bin: &str) -> bool {
+    metadata["packages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|entry| entry["name"] == package && binary_targets(entry).any(|target| target == bin))
 }
 
 /// The cargo arguments that build `binaries`: every package and every binary by name.

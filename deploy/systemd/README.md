@@ -192,10 +192,10 @@ leg and runs before Cargo admission. The card supplies the spawner's minimum
 positive token estimate because the probe makes no model request. A site-specific
 probe wrapper without the `spawn` subcommand still receives its configured `--dry-run`
 arguments.
-The optional `units` array names tracked
-user service or timer files to publish. The optional `with_keeper_backup`
-flag includes the Keeper backup binary. Set PATH and the pinned Cargo target
-in `host-sync.env` for the local build fallback.
+Set `units` to the tracked user services and timers managed by this release. The
+cycle retires legacy checkout overrides and restarts the selected services. Rollback
+restores their previous definitions and overrides. Set the pinned Cargo target in
+`host-sync.env` and use `with_keeper_backup` for the Keeper deployment role.
 
 On the controller, set the optional `build_host` object to the absolute
 `state_dir` and `bin_dir` of a compatible build host, available locally
@@ -209,7 +209,8 @@ receipt permits a local build. An unreadable source or corrupt matching
 release stops the cycle. The controller copies artifacts without invoking
 Cargo when the receipt matches.
 
-Only the exact main tip with green required checks can roll out. The canary
+Every host fetches `origin/main`, checks for local edits, then verifies the clean
+checkout is at the fetched tip after fast-forwarding and before installation. The canary
 publishes a shared receipt after health passes. Each failed binary, Keeper
 whoami, or dry-run spawn probe gets one retry after a short pause. The installed
 `pg-spawnd` runs a read-only state-directory probe within the command timeout.
@@ -239,10 +240,9 @@ head. The next scheduled cycle can attempt it again. Keeper schema holds and
 existing revert requests retain their own records.
 
 
-The tracked `plangraph-host-sync.timer` runs `plangraph host-sync run`. Replace
-the hand-placed service and timer together so all scheduled cycles take the CI
-and canary gates. Pending checks, a missing canary receipt, and an occupied
-rollout lock defer the cycle. A successful activation clears prior findings.
+Run [`plangraph host-sync onboard`](../../docs/fleet-sync.md#onboard-a-host) to install
+the tracked service and timer. Pending checks, a missing canary receipt, and an
+occupied rollout lock defer the cycle. A successful activation clears prior findings.
 Before the first controller cycle, run `plangraph host-sync run --dry-run [CONFIG]`.
 It reads the exact remote `refs/heads/main` tip and checks prerequisites without
 updating the checkout, taking a rollout lock, executing candidate probes, or
@@ -257,11 +257,9 @@ After fast-forwarding the main checkout, run `host-sync --install-release REPO`
 with the host's shared `CARGO_TARGET_DIR` in the environment. On the first
 rollout, build the entry point with
 `cargo build --manifest-path REPO/rust/Cargo.toml --release -p plangraph-cli --bin host-sync`.
-The manual installer publishes
-every binary a workspace crate marks in `[package.metadata.plangraph]`
-(`host-binaries`; `optional-host-binaries` for the keeper backup): today
-`pg-spawnd`, `pg-disk-hygiene`, `plangraph`, `turn-budget-hook`, `pg-telemetry` and `pg-ctx`,
-and a new crate ships by marking itself. It writes them to
+The manual installer publishes every binary assigned to the receiving host by
+`deploy/manifest.toml`, including `pg-host-readiness`. Host roles come from
+`PG_HOST_ROLES` or the site's `host-roles` file. It writes the binaries to
 `~/.local/bin` and records the installed Rust tree in
 `${XDG_STATE_HOME:-$HOME/.local/state}/plangraph/release-built-tree`.
 Keep `~/.local/bin` on the landing and pre-push workers' PATH.

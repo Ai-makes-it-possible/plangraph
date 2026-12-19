@@ -1,5 +1,5 @@
 //! Durable restore set for a host release cycle.
-use super::{git, health_checks::command, stamp_path, state_path, Config};
+use super::{git, stamp_path, state_path, units, Config};
 use crate::atomic;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -24,6 +24,10 @@ pub(super) struct Snapshot {
     files: Vec<FileBackup>,
     reload: bool,
     #[serde(default)]
+    units_changed: bool,
+    #[serde(default)]
+    pub(super) drop_ins: Vec<PathBuf>,
+    #[serde(default)]
     restore_process_reader: bool,
 }
 
@@ -42,6 +46,7 @@ impl Snapshot {
                 .is_ok_and(|receipt| receipt["process_reader_current"] == true);
         #[cfg(not(target_os = "linux"))]
         let restore_process_reader = false;
+        let units = unit_dir(home);
         let mut snapshot = Self {
             path: path.into(),
             repo: config.repo.canonicalize().map_err(|e| e.to_string())?,
@@ -49,6 +54,8 @@ impl Snapshot {
             sha: sha.into(),
             files: Vec::new(),
             reload: !config.units.is_empty(),
+            units_changed: false,
+            drop_ins: units::drop_ins(&units, &config.units)?,
             restore_process_reader,
         };
         let dir = snapshot.directory();
@@ -58,10 +65,11 @@ impl Snapshot {
         fs::create_dir(&dir).map_err(|e| e.to_string())?;
         let state = state_path(home);
         let stamp = stamp_path(&state, config.with_keeper_backup);
-        let units = unit_dir(home);
         let paths = [stamp.clone(), stamp.with_extension("json")]
             .into_iter()
-            .chain(config.units.iter().map(|name| units.join(name)));
+            .chain(config.units.iter().map(|name| units.join(name)))
+            .chain(snapshot.drop_ins.clone())
+            .chain(units::render_state(home, &config.units));
         for path in paths {
             snapshot.capture(path)?;
         }
@@ -92,6 +100,11 @@ impl Snapshot {
         &self.sha
     }
 
+    /// Bind the candidate's activation request to the live rollout journal.
+    pub(super) fn matches_release(&self, repo: &Path, sha: &str) -> bool {
+        self.sha == sha && repo.canonicalize().is_ok_and(|repo| repo == self.repo)
+    }
+
     /// Capture every binary the candidate installer can create or replace.
     pub(super) fn capture_binaries(&mut self, bin: &Path, names: &[String]) -> Result<(), String> {
         for name in names {
@@ -103,22 +116,10 @@ impl Snapshot {
         self.save()
     }
 
-    /// Publish tracked unit files through same-directory replacement.
-    pub(super) fn install_units(&self, config: &Config, home: &Path) -> Result<(), String> {
-        if config.units.is_empty() {
-            return Ok(());
-        }
-        let target = unit_dir(home);
-        fs::create_dir_all(&target).map_err(|e| e.to_string())?;
-        for name in &config.units {
-            let from = self.repo.join("deploy/systemd").join(name);
-            let mode = fs::symlink_metadata(&from).map_err(|e| e.to_string())?;
-            if !mode.is_file() || mode.file_type().is_symlink() {
-                return Err(format!("{name}: candidate unit is not a regular file"));
-            }
-            replace(&from, &target.join(name))?;
-        }
-        reload(&self.repo)
+    /// Record that the candidate may replace and restart the captured units.
+    pub(super) fn prepare_units(&mut self) -> Result<(), String> {
+        self.units_changed = self.reload;
+        self.save()
     }
 
     /// Roll the pinned checkout and each captured file back, keeping the journal on any failure.
@@ -126,6 +127,25 @@ impl Snapshot {
         if config.repo.canonicalize().map_err(|e| e.to_string())? != self.repo {
             return Err("restore journal belongs to a different checkout".into());
         }
+        let directory = unit_dir(home);
+        let existed = |name: &str| {
+            self.files
+                .iter()
+                .any(|file| file.target == directory.join(name) && file.copy.is_some())
+        };
+        let stopped = if self.units_changed {
+            units::control(
+                &self.repo,
+                "stop",
+                config
+                    .units
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|name| !existed(name) && directory.join(name).is_file()),
+            )
+        } else {
+            Ok(())
+        };
         let current = git(&self.repo, &["rev-parse", "HEAD"]).map_err(|e| e.to_string())?;
         if current == self.sha {
             git(&self.repo, &["reset", "--keep", &self.base]).map_err(|e| e.to_string())?;
@@ -144,11 +164,22 @@ impl Snapshot {
             super::super::process_reader::promote(&self.repo, home)
                 .map_err(|error| error.to_string())?;
         }
-        if self.reload {
-            reload(&self.repo)?;
-        }
         super::super::projections::refresh(&self.repo, home).map_err(|e| e.to_string())?;
-        Ok(())
+        if self.reload {
+            units::reload(&self.repo)?;
+        }
+        if self.units_changed {
+            units::control(
+                &self.repo,
+                "restart",
+                config
+                    .units
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|name| existed(name)),
+            )?;
+        }
+        stopped
     }
 
     /// Remove the journal before removing the copies it references.
@@ -206,9 +237,4 @@ fn remove(path: &Path) -> Result<(), String> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error.to_string()),
     }
-}
-
-/// Reload unit definitions without restarting a user service.
-fn reload(repo: &Path) -> Result<(), String> {
-    command(repo, OsStr::new("systemctl"), &["--user", "daemon-reload"]).map(|_| ())
 }

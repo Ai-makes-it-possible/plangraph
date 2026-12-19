@@ -1,13 +1,13 @@
 //! Verify and hold a compatible build host's installed release for local publication.
 use super::{object_id, stamp_path, verify_installed, ReleaseReceipt, ReleaseStamp};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
     io,
     path::{Path, PathBuf},
 };
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct BuildHost {
     pub(super) state_dir: PathBuf,

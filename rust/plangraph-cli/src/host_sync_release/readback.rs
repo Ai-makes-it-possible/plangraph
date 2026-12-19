@@ -44,6 +44,7 @@ pub(super) fn readback(
         ));
     }
     let receipt = ReleaseReceipt::load(&stamp, &release)?;
+    super::binaries::check_receipt(&receipt, &super::binaries::deployed(repo, home, keeper)?)?;
     verify_installed(&binary_dir(home), &receipt)?;
     if git(repo, &["rev-parse", "HEAD"])? != *head {
         return Err(io::Error::other(
