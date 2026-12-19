@@ -11,7 +11,10 @@ fn tokens(cell: &str) -> Vec<&str> {
     static QUOTE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r#"`[^`]*`|"[^"]*"|'[^']*'"#).unwrap());
     static DOT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+·\s+").unwrap());
-    let quotes: Vec<_> = QUOTE.find_iter(cell).collect();
+    let quotes: Vec<_> = super::match_after(cell, &QUOTE, |first, before| {
+        first != '\'' || !before.is_some_and(|ch| ch.is_alphanumeric() || ch == '_')
+    })
+    .collect();
     let mut result = Vec::new();
     for clause in CLAUSE.find_iter(cell) {
         let preceding = cell[..clause.start()].chars().next_back();

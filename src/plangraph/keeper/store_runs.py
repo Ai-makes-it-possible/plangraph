@@ -12,7 +12,6 @@ import re
 from . import context_sources, timing
 from .errors import Refused, failure_site
 from .evidence_git import plan_items
-from .evidence_pr import indexed_revision, landed_go_part
 from .evidence_runs import RunRecordAdapter
 from .evidence_types import valid_commit_ref
 from ..review.family import model_family
@@ -33,12 +32,12 @@ _UTC_DATE_RE = re.compile(
 
 def go_key_tokens(statement):
     """The raw tokens of the one ``GO-KEYS [...]`` block, or ``None`` without a single readable block."""
-    return json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--key-tokens"], input=statement or "", encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout)
+    return json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--key-tokens"], input=statement or "", encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout) if statement else None
 
 
 def go_key_scope(statement):
     """Explicit train scope, empty if malformed; None selects the legacy GO grammar."""
-    return set(keys) if (keys := json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--key-scope"], input=statement or "", encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout)) is not None else None
+    return set(keys) if statement and (keys := json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--key-scope"], input=statement or "", encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout)) is not None else None
 
 
 def go_row_check(text, *, delivered=None, deferred=(), plan_key=None, expected_migration=None):
@@ -88,26 +87,7 @@ def go_row_check(text, *, delivered=None, deferred=(), plan_key=None, expected_m
 
 def merged_decision_delivery(indexes, book, key, project):
     """Match a landed revision explicitly scoped to the key in a decision row."""
-    for did in sorted(book["index"].get(key, ()), key=lambda value: int(value[2:]), reverse=True):
-        rows = book["rows"][did]
-        if len(rows) != 1 or did in book["superseded"]:
-            continue
-        cells = [cell.strip() for cell in rows[0].split("|")[1:]]
-        if len(cells) < 3:
-            continue
-        candidates = [index for name, index in indexes.items()
-                      if index and not index.get("origin_stale") and cells[1] in (project, name)]
-        if not candidates:
-            continue
-        if revision := json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--closes"], input=cells[2], encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout).get(key):
-            for index in candidates:
-                sha = indexed_revision(index, revision.lower())
-                commit = index.get("merged_history", {}).get(sha, ((), None))[1]
-                if commit and (commit.get("merge") or {}).get("sha") == sha:
-                    return {**commit, "source": f"Close decision {did}"}
-            return None
-        if (scope := json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--part-scope"], input=json.dumps(dict(cell=cells[2], key=key, project=cells[1])), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout)) and (match := next((proof for tokens in scope[2] for index in candidates for token in tokens if (proof := landed_go_part(index, scope[1], token, scope[0]))), None)): return {**match, "source": f"GO part {did}"}
-    return None
+    return json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--decision-delivery"], input=json.dumps(dict(key=key, project=project, rows=[(did, book["rows"][did]) for did in book["index"][key]], superseded=list(book["superseded"]), indexes=[(name, {field: index[field] for field in ("origin_stale", "revision_order", "merged_history") if field in index}) for name, index in indexes.items() if index])), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout) if book["index"].get(key) else None
 
 
 def _operator_authority(row):
@@ -426,7 +406,7 @@ class RunsMixin:
         decisions = decisions or self._ctx(item, now).decisions
         rows = decisions._rows_strict().get(decision_id, ())
         project = self._merge_project(item)
-        with contextlib.suppress(OSError, ValueError, __import__("subprocess").SubprocessError): return ((part := self._merged_go_part(item, scope[1])) is not None, part) if (scope := json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--scope"], input=json.dumps(dict(rows=rows, project=item["project"], merge_project=project, key=item["key"], require_key=require_key)), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout))[1] is not None else (scope[0], None)
+        with contextlib.suppress(OSError, ValueError, __import__("subprocess").SubprocessError): return ((part := self._merged_go_part(item, scope[1])) is not None, part) if (scope := json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--scope-proof"], input=json.dumps(dict(rows=rows, project=item["project"], merge_project=project, key=item["key"], require_key=require_key)), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout))[1] is not None else (scope[0], None)
         return False, None
 
     def _merged_go_part(self, item, text):
@@ -435,7 +415,7 @@ class RunsMixin:
         Only the heads the row names after ``head``/``heads`` count, never the GO-HEAD itself (it would
         vouch for every key of the train); a commit with the exact trailer must be an ancestor of that part.
         """
-        go_heads, tokens = json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--parts"], input=text, encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout)
+        go_heads, tokens = json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--parts"], input=text, encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout) if isinstance(text, str) else text
         if len(go_heads) != 1 or not tokens:
             return None
         go_head = go_heads.pop()
@@ -565,11 +545,9 @@ class RunsMixin:
         decisions = self._ctx(item, now).decisions
         dated = {h: self._go_row_dated(decisions, p["decision_id"])
                  for h, p in proofs.items() if "decision_id" in p}
-        for did in sorted(decisions.decisions()):
+        for did in (did for did, part in json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--scope-batch"], input=json.dumps(dict(rows=decisions._rows_strict(), project=item["project"], merge_project=self._merge_project(item), key=item["key"], require_key=True)), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout) if part is None or self._merged_go_part(item, part)):
             if all(dated.get(h) for h in proofs):
                 break
-            if not self._merged_go_scope_matches(did, item, now, decisions=decisions):
-                continue
             try:
                 other_head, _ = self._merged_go_proof(item, did, now, all_work=True)
             except Refused:

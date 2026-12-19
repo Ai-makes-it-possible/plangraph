@@ -1,0 +1,1 @@
+Keeper and the offline verifier share Markdown fence handling. GO scope scans and decision delivery use batched Rust projections, and contractions leave valid Closes clauses and quoted examples distinct.

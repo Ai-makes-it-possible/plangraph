@@ -18,6 +18,7 @@ import shutil
 import os
 import subprocess
 from unittest.mock import patch
+from plangraph.keeper.store_runs import go_key_scope
 from plangraph.keeper.store_waiver import _go_statement
 
 with patch.object(shutil, 'which', side_effect=AssertionError('consulted PATH')):
@@ -28,6 +29,7 @@ for failure in [FileNotFoundError('missing'), subprocess.TimeoutExpired('parser'
                 subprocess.CalledProcessError(1, 'parser')]:
     with patch.object(subprocess, 'run', side_effect=failure):
         assert _go_statement('GO #12') is None
+        assert go_key_scope(None) is None
 for invalid in [b'bad-json', b'{}', b'true']:
     with patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, invalid)):
         assert _go_statement('GO #12') is None

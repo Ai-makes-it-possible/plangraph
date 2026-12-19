@@ -2,6 +2,107 @@ use serde_json::{json, Value};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
+#[path = "support/keeper_python.rs"]
+mod keeper_python;
+
+struct Snapshot<'py>(pyo3::Bound<'py, pyo3::PyAny>);
+
+impl Drop for Snapshot<'_> {
+    fn drop(&mut self) {
+        use pyo3::prelude::*;
+        let py = self.0.py();
+        self.0
+            .call_method1("__exit__", (py.None(), py.None(), py.None()))
+            .expect("restore decisions snapshot");
+    }
+}
+
+#[test]
+fn keeper_uses_markdown_fences_and_reconsiders_rejected_token_starts() {
+    let real = "| D-24 | demo | GO demo:A |";
+    let document = format!("````markdown\n```\n| D-21 | demo | GO |\n~~~\n| D-22 | demo | GO |\n```` trailing text\n| D-23 | demo | GO |\n````\n{real}\n");
+    assert_eq!(
+        request("--decision-rows", &document),
+        json!({"D-24":[real]})
+    );
+    let call = |cell: &str, key, require_key| {
+        request("--scope", &json!({"rows":[format!("| D-24 | demo | {cell} |")],"project":"demo","merge_project":"demo","key":key,"require_key":require_key}).to_string())
+    };
+    assert_eq!(
+        call("GO 9ab.c:KEY", "demo:A", false),
+        json!([false, "GO 9ab.c:KEY"])
+    );
+    assert_eq!(call("GO 9a.a.a", "demo:a.a", true), json!([true, null]));
+    assert_eq!(
+        request(
+            "--names-item",
+            &json!({"statement":"GO 9a.a.a","key":"demo:a.a"}).to_string()
+        ),
+        true
+    );
+}
+
+#[test]
+fn close_scopes_distinguish_contractions_from_opening_quotes() {
+    assert_eq!(
+        request("--closes", "don't say 'please note Closes: demo:X' ok"),
+        json!({})
+    );
+    assert_eq!(
+        request("--closes", "don't panic, Closes: demo:A, it's fine"),
+        json!({"demo:A":null})
+    );
+    assert_eq!(
+        request(
+            "--closes",
+            "don't say 'please note Closes: demo:X'; Closes: demo:A"
+        ),
+        json!({"demo:A":null})
+    );
+}
+
+#[test]
+fn scanned_go_rows_return_one_projection_with_part_facts() {
+    let head = "a".repeat(40);
+    let rows = json!({
+        "D-1":["| D-1 | demo | GO #12 |"],
+        "D-2":["| D-2 | demo | GO demo:A |"],
+        "D-3":[format!("| D-3 | demo | GO #12 GO-HEAD {head}; Batch 4, head bbbbbbb |")],
+        "D-4":["| D-4 | demo | GO demo:B; GO-KEYS [demo:B] |"],
+        "D-5":["| D-5 | wrong | GO demo:A |"],
+        "D-6":["| D-6 | demo | GO demo:A |", "| D-6 | demo | WAIT |"]
+    });
+    assert_eq!(request("--scope-batch", &json!({"rows":rows,"project":"demo","merge_project":"forge","key":"demo:A","require_key":true}).to_string()), json!([["D-2",null],["D-3",[[head],["bbbbbbb"]]]]));
+}
+
+#[test]
+fn native_delivery_uses_the_newest_unretired_row_and_exact_introducing_merge() {
+    let head = "a".repeat(40);
+    let part = "b".repeat(40);
+    let merge = json!({"pr":9, "sha":"c".repeat(40)});
+    let rows = json!([
+        [
+            "D-9",
+            [format!(
+                "| D-9 | demo | GO demo PR #9 GO-HEAD {head}; Batch 7, head bbbbbbb, keys demo:A |"
+            )]
+        ],
+        ["D-10", ["| D-10 | demo | Closes: demo:A@ddddddd |"]]
+    ]);
+    let indexes = json!([["demo",{
+        "revision_order":[head,part],
+        "merged_history":{ (head.clone()): [[part], {"sha":head,"merge":merge}], (part.clone()): [[],{"sha":part,"merge":merge}] }
+    }]]);
+    let run = |superseded| {
+        request("--decision-delivery", &json!({"key":"demo:A","project":"demo","rows":rows,"indexes":indexes,"superseded":superseded}).to_string())
+    };
+    assert_eq!(run(Vec::<&str>::new()), Value::Null);
+    assert_eq!(
+        run(vec!["D-10"]),
+        json!({"sha":part,"merge":merge,"source":"GO part D-9"})
+    );
+}
+
 /// Exercise the same stdin and stdout protocol as Keeper's Python bindings.
 fn request(mode: &str, input: &str) -> Value {
     let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"))
@@ -54,24 +155,21 @@ fn decision_document_preserves_duplicate_rows_and_hides_examples() {
 
 /// The live adapter reads native row facts and keeps its per-request snapshot stable.
 fn live_adapter(first: &str, second: &str) {
-    use pyo3::{prelude::*, types::*};
+    use pyo3::prelude::*;
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(
         file.path(),
-        format!("{first}\n{second}\n| D-43 | demo | Closes: demo:A@abcdef0 |\n"),
+        format!("| ID | Project | Decision |\n{first}\n{second}\n````markdown\n```\n| D-43 | demo | Closes: demo:B |\n| 3.37 | 2099-01-01 |\n````\n| D-43 | demo | Closes: demo:A@abcdef0 |\n| 3.37 | 2026-11-15 |\n"),
     )
     .unwrap();
-    Python::attach(|py| -> PyResult<()> {
-        let sys = py.import("sys")?.getattr("path")?.cast_into::<PyList>()?;
-        sys.insert(0, concat!(env!("CARGO_MANIFEST_DIR"), "/../../src"))?;
-        let env = py.import("os")?.getattr("environ")?;
-        env.set_item("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"))?;
+    keeper_python::with_policy(|py| {
         let adapter = py
             .import("plangraph.keeper.evidence_decisions")?
             .getattr("DecisionsAdapter")?
             .call1((file.path().to_str().unwrap(),))?;
         let snapshot = adapter.call_method0("snapshot")?;
         snapshot.call_method0("__enter__")?;
+        let snapshot = Snapshot(snapshot);
         let rows = adapter.call_method0("_rows_strict")?;
         assert_eq!(
             rows.get_item("D-42")?.extract::<Vec<String>>()?,
@@ -80,14 +178,22 @@ fn live_adapter(first: &str, second: &str) {
         std::fs::write(file.path(), "| D-44 | demo | GO demo:B |\n").unwrap();
         let closes = adapter.call_method1("closes_with_commits", ("D-43",))?;
         assert_eq!(closes.get_item("demo:A")?.extract::<String>()?, "abcdef0");
-        snapshot.call_method1("__exit__", (py.None(), py.None(), py.None()))?;
+        let fields = adapter.call_method1("fields", ("D-43",))?;
+        assert_eq!(
+            fields.get_item("decision")?.extract::<String>()?,
+            "Closes: demo:A@abcdef0"
+        );
+        assert_eq!(
+            adapter
+                .call_method0("seat_waiver_cutoff")?
+                .extract::<String>()?,
+            "2026-11-15"
+        );
+        drop(snapshot);
         assert!(adapter.call_method1("has", ("D-44",))?.is_truthy()?);
         assert!(!adapter.call_method1("has", ("D-43",))?.is_truthy()?);
-        sys.del_item(0)?;
-        env.del_item("PG_KEEPER_POLICY_BIN")?;
         Ok(())
-    })
-    .unwrap();
+    });
 }
 
 /// Explicit scope wins, the recorded project binds, and duplicate rows refuse.
@@ -141,6 +247,8 @@ fn part_evidence_is_bound_to_the_go_and_the_named_item() {
         request("--parts", &cell),
         json!([[head], ["fedcba9", "89abcde", "bcdecba"]])
     );
+    let nested = format!("GO #9 GO-HEAD {head}; xBatch 1 (Batch 2, head bbbbbbb), head ccccccc");
+    assert_eq!(request("--parts", &nested), json!([[head], ["bbbbbbb"]]));
     assert_eq!(
         request(
             "--part-scope",

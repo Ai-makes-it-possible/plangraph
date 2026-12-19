@@ -44,7 +44,6 @@ __all__ = ["DecisionsAdapter", "DECISION_LINE_RE"]
 DEFAULT_GO_ROW_READ_TIMEOUT_S = 130
 DECISION_LINE_RE = re.compile(r"^\| D-([0-9]+) \|")
 _ASCII_DIGITS_RE = re.compile(r"[0-9]+\Z")
-_FENCE_RE = re.compile(r"^ {0,3}(?:`{3,}|~{3,})")
 # Match any keyword boundary: a word of letters/hyphens followed by : and then
 # whitespace or end of cell.  Does NOT match project:ID (colon directly
 # followed by non-space).
@@ -238,16 +237,7 @@ def _decision_cell(row: str) -> str:
 
 def _prose_lines(text: str):
     """Yield lines outside fenced and indented code blocks."""
-    fenced = False
-    for line in text.splitlines():
-        if _FENCE_RE.match(line):
-            fenced = not fenced
-            continue
-        if fenced:
-            continue
-        if line.startswith("    ") or line.startswith("\t"):
-            continue
-        yield line
+    return __import__("json").loads(subprocess.run([os.path.abspath(os.environ.get("PG_KEEPER_POLICY_BIN", os.path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--prose-lines"], input=text, encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout) if text else []
 
 
 def parse_rows(text) -> dict[str, list[str]]:

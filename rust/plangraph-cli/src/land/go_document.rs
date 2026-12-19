@@ -19,29 +19,9 @@ pub(super) struct GoRow {
 
 /// Index unique GO rulings in prose decision rows. Duplicate ids cannot bind evidence.
 pub(super) fn rows(document: &str) -> BTreeMap<String, GoRow> {
-    static FENCE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^ {0,3}(`{3,}|~{3,})(.*)$").unwrap());
-    let mut fence: Option<(u8, usize)> = None;
     let mut seen = HashSet::new();
     let mut rows = BTreeMap::new();
-    for line in document_lines(document) {
-        if let Some(marker) = FENCE.captures(line) {
-            let kind = marker[1].as_bytes()[0];
-            let width = marker[1].len();
-            match fence {
-                Some((open, min))
-                    if kind == open && width >= min && marker[2].trim().is_empty() =>
-                {
-                    fence = None;
-                }
-                None if kind != b'`' || !marker[2].contains('`') => fence = Some((kind, width)),
-                _ => {}
-            }
-            continue;
-        }
-        if fence.is_some() {
-            continue;
-        }
+    for line in prose_lines(document) {
         let Some((id, cells)) = decision_row(line) else {
             continue;
         };
@@ -62,8 +42,32 @@ pub(super) fn rows(document: &str) -> BTreeMap<String, GoRow> {
     rows
 }
 
+/// Ignore fenced examples using the same opening and closing rules for every reader.
+pub(super) fn prose_lines(document: &str) -> impl Iterator<Item = &str> {
+    static FENCE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^ {0,3}(`{3,}|~{3,})(.*)$").unwrap());
+    let mut fence: Option<(u8, usize)> = None;
+    document_lines(document).filter(move |line| {
+        if let Some(marker) = FENCE.captures(line) {
+            let kind = marker[1].as_bytes()[0];
+            let width = marker[1].len();
+            match fence {
+                Some((open, min))
+                    if kind == open && width >= min && marker[2].trim().is_empty() =>
+                {
+                    fence = None;
+                }
+                None if kind != b'`' || !marker[2].contains('`') => fence = Some((kind, width)),
+                _ => {}
+            }
+            return false;
+        }
+        fence.is_none() && !line.starts_with("    ") && !line.starts_with('\t')
+    })
+}
+
 /// Split decisions at every line break recognized by the Keeper authority.
-pub(super) fn document_lines(document: &str) -> impl Iterator<Item = &str> {
+fn document_lines(document: &str) -> impl Iterator<Item = &str> {
     document.split([
         '\n', '\r', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
     ])

@@ -295,6 +295,10 @@ with the installed Rust `plangraph` binary at
 to another absolute installation path. An unavailable parser leaves the row
 without a verifiable GO statement. The decisions adapter still supplies the
 authoritative document, and Keeper checks named part heads against Git.
+Merged close submits one scope projection for the decision snapshot. The Rust
+reader returns matching rows and parsed part candidates for the Git checks.
+Keeper's lease transaction also applies the Rust admission result, including
+typed refusals for malformed or unauthorized queue tickets.
 The same installed binary evaluates host-sync deployment proofs. An explicit
 `Deploy-Hosts` list stays authoritative when a host has not reported. With no
 explicit list, Keeper uses the reporting hosts.

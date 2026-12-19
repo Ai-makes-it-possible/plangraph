@@ -10,10 +10,14 @@ use std::{
     sync::LazyLock,
 };
 mod close_scope;
+mod delivery;
 
 pub(super) const MODES: &[&str] = &[
     "--decision-rows",
+    "--prose-lines",
     "--scope",
+    "--scope-batch",
+    "--scope-proof",
     "--parts",
     "--part-scope",
     "--closes",
@@ -26,16 +30,32 @@ pub(super) const MODES: &[&str] = &[
     "--key-tokens",
     "--names-item",
     "--landing-rows",
+    "--decision-delivery",
 ];
 
 #[derive(Deserialize)]
 struct Scope {
-    rows: Vec<String>,
     key: String,
     project: String,
     merge_project: String,
     require_key: bool,
 }
+
+#[derive(Deserialize)]
+struct ScopeQuery {
+    rows: Vec<String>,
+    #[serde(flatten)]
+    scope: Scope,
+}
+
+#[derive(Deserialize)]
+struct ScopeBatch {
+    rows: BTreeMap<String, Vec<String>>,
+    #[serde(flatten)]
+    scope: Scope,
+}
+
+type PartProof<'a> = (Vec<String>, Vec<&'a str>);
 
 #[derive(Deserialize)]
 struct PartScope {
@@ -66,17 +86,10 @@ struct LandingRows {
 
 /// Preserve the live authority's row order and duplicates while ignoring code.
 fn decision_rows(document: &str) -> BTreeMap<String, Vec<&str>> {
-    static FENCE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^ {0,3}(?:`{3,}|~{3,})").unwrap());
-    let mut fenced = false;
     let mut rows = BTreeMap::<_, Vec<_>>::new();
-    for line in go_document::document_lines(document) {
-        if FENCE.is_match(line) {
-            fenced = !fenced;
-        } else if !fenced {
-            if let Some((id, _)) = go_document::decision_row(line) {
-                rows.entry(id).or_default().push(line);
-            }
+    for line in go_document::prose_lines(document) {
+        if let Some((id, _)) = go_document::decision_row(line) {
+            rows.entry(id).or_default().push(line);
         }
     }
     rows
@@ -90,9 +103,10 @@ fn adjacent_name(ch: char) -> bool {
 /// Check a token using the same boundaries for qualified keys and bare names.
 fn names(text: &str, name: &str) -> bool {
     !name.is_empty()
-        && text.match_indices(name).any(|(start, token)| {
+        && text.char_indices().any(|(start, _)| {
             !text[..start].chars().next_back().is_some_and(adjacent_name)
-                && !text[start + token.len()..]
+                && text[start..].starts_with(name)
+                && !text[start + name.len()..]
                     .chars()
                     .next()
                     .is_some_and(adjacent_name)
@@ -164,10 +178,10 @@ fn landing_rows(input: LandingRows) -> Vec<Value> {
 }
 
 /// Match the recorded project before interpreting the decision cell.
-fn scope(facts: &Scope) -> (bool, Option<&str>) {
+fn scope<'a>(rows: &'a [String], facts: &Scope) -> (bool, Option<&'a str>) {
     static KEY: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"[A-Za-z][A-Za-z0-9_.-]*:[A-Za-z0-9_.-]+").unwrap());
-    let [row] = facts.rows.as_slice() else {
+    let [row] = rows else {
         return (false, None);
     };
     let mut cells = row.split('|').skip(2).map(str::trim);
@@ -182,15 +196,8 @@ fn scope(facts: &Scope) -> (bool, Option<&str>) {
     {
         return (keys.contains(&facts.key), None);
     }
-    let mut keys = KEY
-        .find_iter(cell)
-        .filter(|key| {
-            !cell[..key.start()]
-                .chars()
-                .next_back()
-                .is_some_and(adjacent_name)
-        })
-        .peekable();
+    let mut keys =
+        match_after(cell, &KEY, |_, before| !before.is_some_and(adjacent_name)).peekable();
     let has_keys = keys.peek().is_some();
     let bare = facts.key.split_once(':').map_or("", |(_, id)| id);
     let matched = if has_keys {
@@ -202,6 +209,56 @@ fn scope(facts: &Scope) -> (bool, Option<&str>) {
     (matched, (!matched).then_some(cell))
 }
 
+/// Send only explicit matches and candidates with complete, already parsed part facts.
+fn batch_scope(query: &ScopeBatch) -> Value {
+    let candidates: Vec<_> = query
+        .rows
+        .iter()
+        .filter_map(|(id, rows)| {
+            let (matched, proof) = scope_proof(rows, &query.scope);
+            if matched {
+                return Some(json!([id, null]));
+            }
+            proof.map(|proof| json!([id, proof]))
+        })
+        .collect();
+    json!(candidates)
+}
+
+fn scope_proof<'a>(rows: &'a [String], query: &Scope) -> (bool, Option<PartProof<'a>>) {
+    let (matched, cell) = scope(rows, query);
+    let proof = cell
+        .map(part_heads)
+        .filter(|(heads, parts)| heads.len() == 1 && !parts.is_empty());
+    (matched, proof)
+}
+
+/// Resume at the next character after a rejected start, including inside its match.
+fn match_after<'a>(
+    text: &'a str,
+    pattern: &'a Regex,
+    accepts: impl Fn(char, Option<char>) -> bool,
+) -> impl Iterator<Item = regex::Match<'a>> {
+    let mut cursor = 0;
+    std::iter::from_fn(move || loop {
+        let matched = pattern.find_at(text, cursor)?;
+        let first = matched.as_str().chars().next().expect("nonempty pattern");
+        if accepts(first, text[..matched.start()].chars().next_back()) {
+            cursor = matched.end();
+            return Some(matched);
+        }
+        let after = matched.start() + first.len_utf8();
+        let mut before = first;
+        cursor = text[after..matched.end()]
+            .char_indices()
+            .find_map(|(offset, ch)| {
+                let prior = std::mem::replace(&mut before, ch);
+                accepts(ch, Some(prior)).then_some(after + offset)
+            })
+            .unwrap_or(matched.end());
+    })
+}
+
 /// Read part-table entries and reject names that run into a larger word or digest.
 fn parts(statement: &str) -> Vec<(usize, usize, Vec<&str>)> {
     static PART: LazyLock<Regex> = LazyLock::new(|| {
@@ -211,33 +268,28 @@ fn parts(statement: &str) -> Vec<(usize, usize, Vec<&str>)> {
         )).unwrap()
     });
     static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[0-9a-f]{7,40}").unwrap());
-    PART.captures_iter(statement)
-        .filter_map(|row| {
-            let entry = row.get(0)?;
-            if statement[..entry.start()]
+    match_after(statement, &PART, |_, before| {
+        !before.is_some_and(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '-'))
+    })
+    .filter_map(|entry| {
+        let row = PART.captures_at(statement, entry.start())?;
+        let list = row.get(1)?;
+        let tokens = TOKEN
+            .find_iter(list.as_str())
+            .map(|token| token.as_str())
+            .collect();
+        let last = statement.as_bytes().get(list.end().saturating_sub(1));
+        if last != Some(&b'`')
+            && statement[list.end()..]
                 .chars()
-                .next_back()
-                .is_some_and(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '-'))
-            {
-                return None;
-            }
-            let list = row.get(1)?;
-            let tokens = TOKEN
-                .find_iter(list.as_str())
-                .map(|token| token.as_str())
-                .collect();
-            let last = statement.as_bytes().get(list.end().saturating_sub(1));
-            if last != Some(&b'`')
-                && statement[list.end()..]
-                    .chars()
-                    .next()
-                    .is_some_and(|ch| ch.is_alphanumeric() || ch == '_')
-            {
-                return None;
-            }
-            Some((entry.start(), entry.end(), tokens))
-        })
-        .collect()
+                .next()
+                .is_some_and(|ch| ch.is_alphanumeric() || ch == '_')
+        {
+            return None;
+        }
+        Some((entry.start(), entry.end(), tokens))
+    })
+    .collect()
 }
 
 /// Return the unique heads and part tokens from the single affirmative ruling.
@@ -298,7 +350,16 @@ pub(super) fn run(mode: &str) -> i32 {
         io::stdin().lock().read_to_string(&mut input)?;
         Ok(match mode {
             "--decision-rows" => json!(decision_rows(&input)),
-            "--scope" => json!(scope(&serde_json::from_str(&input)?)),
+            "--prose-lines" => json!(go_document::prose_lines(&input).collect::<Vec<_>>()),
+            "--scope" => {
+                let query: ScopeQuery = serde_json::from_str(&input)?;
+                json!(scope(&query.rows, &query.scope))
+            }
+            "--scope-batch" => json!(batch_scope(&serde_json::from_str(&input)?)),
+            "--scope-proof" => {
+                let query: ScopeQuery = serde_json::from_str(&input)?;
+                json!(scope_proof(&query.rows, &query.scope))
+            }
             "--parts" => json!(part_heads(&input)),
             "--part-scope" => json!(scoped_parts(&serde_json::from_str(&input)?)),
             "--closes" => json!(close_scope::closes([input.as_str()])),
@@ -329,6 +390,7 @@ pub(super) fn run(mode: &str) -> i32 {
                 json!(names_item(&query.statement, &query.key))
             }
             "--landing-rows" => json!(landing_rows(serde_json::from_str(&input)?)),
+            "--decision-delivery" => json!(delivery::project(serde_json::from_str(&input)?)),
             _ => unreachable!("validated by go-statement dispatch"),
         })
     })();
