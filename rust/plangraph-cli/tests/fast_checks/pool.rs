@@ -5,6 +5,9 @@ use super::{fast_checks_with_fixture_target, fs, git, write_fixture_selector};
 fn a_busy_pool_exits_75_and_prints_the_holders() {
     use pg_worker_core::{cargo_pool, cargo_run_target, executable_test_support::write_script};
 
+    // The parent fixture and every child use the same pool despite changing host load.
+    let count = 3;
+
     let repo = tempfile::tempdir().unwrap();
     let root = repo.path();
     let fixture = tempfile::tempdir().unwrap();
@@ -70,15 +73,15 @@ fn a_busy_pool_exits_75_and_prints_the_holders() {
         if wait.is_empty() {
             command.env_remove("PG_FAST_CHECK_SLOT_WAIT_S");
         }
-        if one_slot {
-            command.env("PLANGRAPH_POOL_SLOTS", "1");
-        }
+        command.env(
+            cargo_pool::POOL_SLOTS_ENV,
+            if one_slot { 1 } else { count }.to_string(),
+        );
         command.output().unwrap()
     };
     let run = |wait, args: &[&str], leased: Option<&std::path::Path>| {
         run_in(&fixture.path().join("state"), wait, args, leased, false)
     };
-    let count = cargo_pool::configured_slot_count(&primary);
     let held: Vec<_> = (0..count)
         .map(|i| cargo_pool::acquire_slot(&primary, count, &format!("busy-{i}"), None).unwrap())
         .collect();

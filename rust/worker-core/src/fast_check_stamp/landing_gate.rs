@@ -1,7 +1,8 @@
 //! Exact-head evidence for the whole-workspace landing gate.
 
 use super::{
-    fast_check_stamp, git, object_id, receipt_tree, render, text_is_green, BudgetOverrun, Check,
+    fast_check_stamp, full_oid, git, object_id, receipt_tree, render, text_is_green, BudgetOverrun,
+    Check,
 };
 use std::path::{Path, PathBuf};
 
@@ -56,18 +57,28 @@ fn path(repo: &Path, head: &str) -> Result<PathBuf, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Bind an ordered record of the checks and their precise commands to the verified tree.
+/// Bind the command results to the verified tree and the ratchet's pinned base.
 pub fn publish(
     repo: &Path,
     head: &str,
+    base: &str,
     tree: &str,
     checks: &[Check],
     budget: Option<BudgetOverrun>,
 ) -> Result<(), String> {
+    if !full_oid(base) {
+        return Err("lane gate requires a full base commit ID".into());
+    }
     if object_id(repo, &format!("{head}^{{tree}}"))? != tree {
         return Err(format!("receipt tree differs from commit {head}"));
     }
-    let text = render_gate(head, &format!("tree {tree}\n"), checks, COMMANDS, budget);
+    let text = render_gate(
+        head,
+        &format!("tree {tree}\nbase {base}\n"),
+        checks,
+        COMMANDS,
+        budget,
+    );
     write(&path(repo, head)?, &text)
 }
 
@@ -102,15 +113,31 @@ fn write(stamp: &Path, text: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Require all three successful commands and the literal tree of one commit.
-pub fn require_commit_green(repo: &Path, head: &str) -> Result<(), String> {
-    let refusal = || {
-        format!("landing head {head} requires a green lane gate receipt (run fast-checks --lane --owned-worktree)")
-    };
+/// Describe missing or incomplete lane evidence and how to obtain it.
+fn refusal(head: &str) -> String {
+    format!("landing head {head} requires a green lane gate receipt (run fast-checks --lane --owned-worktree)")
+}
+
+/// Require all three successful commands, the literal tree and the exact ratchet base.
+pub fn require_commit_green(repo: &Path, head: &str, base: &str) -> Result<(), String> {
+    let refusal = || refusal(head);
     let text = std::fs::read_to_string(path(repo, head)?).map_err(|_| refusal())?;
     let tree = object_id(repo, &format!("{head}^{{tree}}"))?;
     if !matches_gate(&text, head, &tree, COMMANDS) {
         return Err(refusal());
+    }
+    let mut bases = text.lines().filter_map(|line| line.strip_prefix("base "));
+    let stamped = bases
+        .next()
+        .filter(|value| full_oid(value))
+        .ok_or_else(refusal)?;
+    if bases.next().is_some() {
+        return Err(refusal());
+    }
+    if stamped != base {
+        return Err(format!(
+            "stale lane gate receipt for {head}: base was {stamped}, now {base}"
+        ));
     }
     Ok(())
 }
@@ -137,8 +164,12 @@ fn matches_gate(text: &str, head: &str, tree: &str, expected: &[(&str, &[&str])]
     labels == expected_labels && commands == expected_commands
 }
 
-/// List the commits the head would introduce, oldest first, and always include the requested head.
-pub fn branch_commits(repo: &Path, base: &str, head: &str) -> Result<Vec<String>, String> {
+/// Pin the base and list the introduced commits, oldest first, including the requested head.
+pub fn branch_commits(
+    repo: &Path,
+    base: &str,
+    head: &str,
+) -> Result<(String, Vec<String>), String> {
     let base = object_id(repo, &format!("{base}^{{commit}}"))?;
     let head = object_id(repo, &format!("{head}^{{commit}}"))?;
     let range = format!("{base}..{head}");
@@ -153,20 +184,21 @@ pub fn branch_commits(repo: &Path, base: &str, head: &str) -> Result<Vec<String>
         ],
     )
     .map_err(|error| error.to_string())?;
-    if commits.is_empty() {
-        return Ok(vec![head]);
-    }
-    Ok(commits.lines().map(str::to_owned).collect())
+    let commits = if commits.is_empty() {
+        vec![head]
+    } else {
+        commits.lines().map(str::to_owned).collect()
+    };
+    Ok((base, commits))
 }
 
 /// Refuse landing if any commit introduced relative to the supplied main lacks a green gate record.
 pub fn require_branch_green(repo: &Path, base: &str, head: &str) -> Result<(), String> {
-    require_commit_green(repo, head)?;
-    for commit in branch_commits(repo, base, head)?
-        .into_iter()
-        .filter(|commit| commit != head)
-    {
-        require_commit_green(repo, &commit)?;
+    let (base, commits) =
+        branch_commits(repo, base, head).map_err(|error| format!("{}: {error}", refusal(head)))?;
+    require_commit_green(repo, head, &base)?;
+    for commit in commits.into_iter().filter(|commit| commit != head) {
+        require_commit_green(repo, &commit, &base)?;
     }
     Ok(())
 }
@@ -194,18 +226,18 @@ mod tests {
                 seconds: 0.0,
             })
             .collect();
-        assert!(require_commit_green(root, &head).is_err());
-        publish(root, &head, &tree, &checks, None).unwrap();
-        assert!(require_commit_green(root, &head).is_err());
+        assert!(require_commit_green(root, &head, &head).is_err());
+        publish(root, &head, &head, &tree, &checks, None).unwrap();
+        assert!(require_commit_green(root, &head, &head).is_err());
         let stamp = std::fs::read_to_string(path(root, &head).unwrap()).unwrap();
         for (label, _) in COMMANDS {
             assert!(stamp.contains(&format!("check {label} rc=1")));
         }
         checks.iter_mut().for_each(|check| check.rc = 0);
-        publish(root, &head, &tree, &checks[..2], None).unwrap();
-        assert!(require_commit_green(root, &head).is_err());
-        publish(root, &head, &tree, &checks, None).unwrap();
-        assert!(require_commit_green(root, &head).is_ok());
+        publish(root, &head, &head, &tree, &checks[..2], None).unwrap();
+        assert!(require_commit_green(root, &head, &head).is_err());
+        publish(root, &head, &head, &tree, &checks, None).unwrap();
+        assert!(require_commit_green(root, &head, &head).is_ok());
     }
 
     /// A green landing gate retains the elapsed overrun and each command's timing.
@@ -224,7 +256,7 @@ mod tests {
             .collect();
         let budget = super::super::BudgetOverrun::new(453_000_000_000, 300).unwrap();
         let expected = budget.line();
-        publish(root, &head, &tree, &checks, Some(budget)).unwrap();
+        publish(root, &head, &head, &tree, &checks, Some(budget)).unwrap();
         let text = std::fs::read_to_string(path(root, &head).unwrap()).unwrap();
         assert_eq!(
             super::super::read_budget(&text)
@@ -233,6 +265,6 @@ mod tests {
             Some(expected)
         );
         assert!(text.contains("check gate-clippy rc=0 wall=151.000"));
-        assert!(require_commit_green(root, &head).is_ok());
+        assert!(require_commit_green(root, &head, &head).is_ok());
     }
 }

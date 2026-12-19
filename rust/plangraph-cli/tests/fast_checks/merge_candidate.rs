@@ -73,6 +73,13 @@ esac
     assert_exit(&admit(), 1);
     // The fixture checks file size through the same program name as the lane gate.
     write_executable(repo.home.path().join("bin/python3"), "#!/bin/sh\nexit 0\n");
+    assert_exit(&run(&["--owned-worktree", "--lane", "--base", &base]), 0);
+    let stale_lane = admit();
+    assert_exit(&stale_lane, 1);
+    assert!(
+        String::from_utf8_lossy(&stale_lane.stderr).contains("stale lane gate"),
+        "{stale_lane:?}"
+    );
     assert_exit(&run(&["--owned-worktree", "--lane"]), 0);
     assert_exit(&admit(), 0);
     let receipt = fs::read_to_string(

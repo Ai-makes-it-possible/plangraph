@@ -143,8 +143,8 @@ pub fn resource_slot_limit(cores: Option<usize>, ram_bytes: Option<u64>) -> usiz
     limit.clamp(MIN_POOL_SLOTS, MAX_POOL_SLOTS)
 }
 
-fn total_ram_bytes() -> Option<u64> {
-    let text = fs::read_to_string("/proc/meminfo").ok()?;
+/// Read the host's total memory from the Linux memory counters.
+fn total_ram_bytes(text: &str) -> Option<u64> {
     let kb = text
         .lines()
         .find_map(|line| line.strip_prefix("MemTotal:"))?;
@@ -155,18 +155,29 @@ fn total_ram_bytes() -> Option<u64> {
         .checked_mul(1024)
 }
 
-/// The most slots this host's pool may hold: the configured `PLANGRAPH_POOL_SLOTS`, else the
-/// resource rule over this host's cores and RAM.
+/// The configured override or the resource limit from the host's cores and available RAM.
 pub fn slot_limit() -> usize {
-    if let Some(n) = std::env::var(POOL_SLOTS_ENV)
-        .ok()
+    let configured = std::env::var(POOL_SLOTS_ENV).ok();
+    let cores = std::thread::available_parallelism().ok().map(|n| n.get());
+    let meminfo = fs::read_to_string("/proc/meminfo").ok();
+    slot_limit_for(configured.as_deref(), cores, meminfo.as_deref())
+}
+
+/// Resolve the explicit override and automatic hardware limit through the same policy.
+fn slot_limit_for(configured: Option<&str>, cores: Option<usize>, meminfo: Option<&str>) -> usize {
+    if let Some(n) = configured
         .and_then(|v| v.trim().parse::<usize>().ok())
         .filter(|n| (1..=MAX_POOL_SLOTS).contains(n))
     {
         return n;
     }
-    let cores = std::thread::available_parallelism().ok().map(|n| n.get());
-    resource_slot_limit(cores, total_ram_bytes())
+    let ram = meminfo.and_then(|text| {
+        crate::host_probe::parse_meminfo(text)
+            .ok()
+            .map(|memory| memory.mem_available_mb.saturating_mul(1024 * 1024))
+            .or_else(|| total_ram_bytes(text))
+    });
+    resource_slot_limit(cores, ram)
 }
 
 /// Number of pool slots that fit in free disk, clamped to `[1, default_slots]`.
@@ -713,6 +724,24 @@ fn lease_idle_slot(
 #[cfg(test)]
 mod capacity_tests {
     use super::*;
+
+    /// The configured pool applies free-memory pressure before any consumer enumerates its slots.
+    #[test]
+    fn one_slot_limit_uses_available_memory_and_preserves_the_override() {
+        let meminfo =
+            "MemTotal: 67108864 kB\nMemAvailable: 12582912 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n";
+        let primary = tempfile::tempdir().unwrap();
+        let count = |setting| {
+            configured_slot_count_for(
+                primary.path(),
+                None,
+                slot_limit_for(setting, Some(32), Some(meminfo)),
+            )
+        };
+        assert_eq!(count(None), 2);
+        assert_eq!(count(Some("invalid")), 2);
+        assert_eq!(count(Some(" 5 ")), 5);
+    }
 
     #[test]
     fn legacy_run_targets_do_not_consume_slot_capacity() {

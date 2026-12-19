@@ -306,6 +306,34 @@ fn an_owned_run_refuses_source_hidden_by_the_assume_unchanged_flag() {
     assert!(!fast_check_stamp(&repo.root, &head).unwrap().exists());
 }
 
+/// A caller's worktree override cannot hide an edit to the check's own snapshot.
+#[test]
+fn snapshot_refuses_a_mutation_with_an_inherited_git_work_tree() {
+    let repo = Repo::new();
+    write_executable(
+        repo.root.join(DECLARATION),
+        "#!/bin/sh\nprintf 'mutated\\n' > a.txt\n",
+    );
+    let head = repo.commit("mutating declaration");
+    let output = repo
+        .command(env!("CARGO_BIN_EXE_plangraph"))
+        .args(["fast-checks", "--owned-worktree", "--base", &head])
+        .env("GIT_WORK_TREE", &repo.root)
+        .env(
+            "PLANGRAPH_CARGO_TARGET_DIR",
+            repo.home.path().join("target"),
+        )
+        .output()
+        .unwrap();
+    assert_exit(&output, 1);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("FC-REFUSED") && stderr.contains("a.txt"),
+        "{output:?}"
+    );
+    assert!(!fast_check_stamp(&repo.root, &head).unwrap().exists());
+}
+
 /// A non-login PATH still uses the primary checkout's pytest-capable virtualenv.
 #[test]
 fn an_owned_run_finds_the_main_checkout_pytest() {

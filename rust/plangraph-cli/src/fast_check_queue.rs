@@ -32,25 +32,6 @@ pub(in crate::fast_checks) fn configured_slot_wait(owned: bool) -> Result<Option
     }
 }
 
-/// Further bound automatic check slots by the host's currently available memory.
-fn check_slot_count(primary: &Path) -> usize {
-    let count = cargo_pool::configured_slot_count(primary);
-    if std::env::var(cargo_pool::POOL_SLOTS_ENV)
-        .ok()
-        .and_then(|value| value.trim().parse::<usize>().ok())
-        .is_some_and(|slots| (1..=cargo_pool::MAX_POOL_SLOTS).contains(&slots))
-    {
-        return count;
-    }
-    let memory = std::fs::read_to_string("/proc/meminfo")
-        .ok()
-        .and_then(|text| pg_worker_core::host_probe::parse_meminfo(&text).ok())
-        .map(|info| info.mem_available_mb.saturating_mul(1024 * 1024));
-    memory.map_or(count, |bytes| {
-        count.min(cargo_pool::resource_slot_limit(None, Some(bytes)))
-    })
-}
-
 pub(in crate::fast_checks) fn resolve_cargo_target(
     root: &Path,
     primary: &Path,
@@ -77,7 +58,7 @@ pub(in crate::fast_checks) fn resolve_with_cap(
     #[allow(unused_variables)] guard: &MountGuard,
 ) -> Result<cargo_pool::SlotLease> {
     let worktree = root.canonicalize().map_err(|e| e.to_string())?;
-    let count = check_slot_count(primary);
+    let count = cargo_pool::configured_slot_count(primary);
     let slots = cargo_pool::pool_slots(primary, count).map_err(|e| e.to_string())?;
     // Only the paths the pool creates must be plain directories; an ancestor such as
     // `~/.cache` may legitimately be a symlink onto a work drive.

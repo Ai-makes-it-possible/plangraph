@@ -1,8 +1,11 @@
 //! Run the whole-workspace push gate without selecting or executing test commands.
 
 use super::{owned, step, Result, Step};
-use pg_worker_core::fast_check_stamp::landing_gate::{self, candidate};
-use std::path::Path;
+use pg_worker_core::fast_check_stamp::{
+    landing_gate::{self, candidate},
+    BudgetOverrun, Check,
+};
+use std::{path::Path, process::ExitStatus};
 
 /// The exact formatting, lint and document headroom commands required of the landing head.
 pub(super) fn steps() -> Vec<Step> {
@@ -24,8 +27,9 @@ fn steps_for(commands: &[(&str, &[&str])]) -> Vec<Step> {
 
 /// Run the lane gate on the exact commits introduced by the writer branch.
 pub(super) fn run_history(root: &Path, args: &[String], base: &str, head: &str) -> Result<()> {
-    for commit in landing_gate::branch_commits(root, base, head)? {
-        owned::run_at(root, args, &commit, None)?;
+    let (base, commits) = landing_gate::branch_commits(root, base, head)?;
+    for commit in commits {
+        owned::run_at(root, args, &commit, None, Some(&base))?;
     }
     Ok(())
 }
@@ -37,6 +41,48 @@ pub(super) fn require_candidate(root: &Path, head: &str) -> Result<()> {
         .ok_or("origin has no refs/heads/main for queue admission")?;
     candidate::require_green(root, head, &main)?;
     landing_gate::require_branch_green(root, &main, head)
+}
+
+/// Publish lane evidence for the base supplied to the checked process.
+pub(super) fn settle_lane(
+    root: &Path,
+    head: &str,
+    base: &str,
+    tree: &str,
+    checks: &[Check],
+    budget: Option<BudgetOverrun>,
+    status: ExitStatus,
+) -> Result<()> {
+    landing_gate::publish(root, head, base, tree, checks, budget)?;
+    if status.success() {
+        landing_gate::require_commit_green(root, head, base)
+    } else {
+        Err(format!("lane gate checks failed for {head} ({status})"))
+    }
+}
+
+/// Publish the candidate results after verifying the checkout used its merged tree.
+pub(super) fn settle_candidate(
+    root: &Path,
+    head: &str,
+    candidate: candidate::Candidate,
+    tree: &str,
+    checks: &[Check],
+    budget: Option<BudgetOverrun>,
+    status: ExitStatus,
+) -> Result<()> {
+    if candidate.tree != tree {
+        return Err("FC-REFUSED: checkout tree differs from the merge candidate".into());
+    }
+    candidate.publish(root, checks, budget)?;
+    candidate.require_published_green(root)?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "merge-candidate gate checks failed for {head} ({status})"
+        ))
+    }
 }
 
 #[cfg(test)]

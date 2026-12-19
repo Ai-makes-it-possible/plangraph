@@ -336,7 +336,7 @@ fn execute(args: &[String]) -> Result<()> {
                 Candidate::merge(&root, &head, &tracking_main(&root)?)
             })
             .transpose()?;
-        return owned::run_at(&root, args, &head, merged);
+        return owned::run_at(&root, args, &head, merged, None);
     }
     let (gate, paths) = if lane || candidate {
         (gate::Gate::Selector, Vec::new())

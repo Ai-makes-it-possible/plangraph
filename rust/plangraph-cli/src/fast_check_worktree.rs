@@ -1,6 +1,10 @@
 pub(super) use super::snapshot::verify_checkout;
 use super::{output, Result, POOL_BUSY};
-use pg_worker_core::{cargo_pool, fast_check_stamp as receipt, git::git, worktree};
+use pg_worker_core::{
+    cargo_pool, fast_check_stamp as receipt,
+    git::{git, LocalEnv},
+    worktree,
+};
 use receipt::landing_gate::candidate::Candidate;
 use std::{
     fs,
@@ -116,10 +120,10 @@ pub(super) fn run_at(
     args: &[String],
     head: &str,
     candidate: Option<Candidate>,
+    lane_base: Option<&str>,
 ) -> Result<()> {
     let pin = super::resolve_placement()?;
     let encoded = serde_json::to_string(&pin).map_err(|error| error.to_string())?;
-    let lane = args.iter().any(|arg| arg == "--lane");
     let checkout_head = candidate
         .as_ref()
         .map(|merged| merged.checkout_commit(root))
@@ -138,11 +142,11 @@ pub(super) fn run_at(
     let stamp = worktree::fast_check_stamp(root, head).map_err(|error| error.to_string())?;
     let state = stamp.parent().ok_or("stamp directory missing")?;
     fs::create_dir_all(state).map_err(|error| error.to_string())?;
-    let local_vars =
-        git(root, &["rev-parse", "--local-env-vars"]).map_err(|error| error.to_string())?;
+    let local_env = LocalEnv::discover(root).map_err(|error| error.to_string())?;
     let executable = std::env::current_exe().map_err(|error| error.to_string())?;
     // Only a numbered slot has a persistent checkout.
-    let selector = lane || candidate.is_some() || super::gate::selector_at(root, head)?;
+    let selector =
+        lane_base.is_some() || candidate.is_some() || super::gate::selector_at(root, head)?;
     let lease_started = Instant::now();
     let wait = if selector {
         super::target::configured_slot_wait(true)?
@@ -220,20 +224,20 @@ pub(super) fn run_at(
         .current_dir(&checkout)
         .arg("fast-checks")
         .args(args.iter().filter(|arg| arg.as_str() != "--owned-worktree"));
+    if let Some(base) = lane_base {
+        check.args(["--base", base]);
+    }
     match &lease {
         Some(lease) => check.env(super::LEASED_SLOT_ENV, &lease.path),
         None => check.env_remove(super::LEASED_SLOT_ENV),
     };
-    for variable in local_vars.lines() {
-        check.env_remove(variable);
-    }
-    check.env("GIT_NO_REPLACE_OBJECTS", "1");
+    local_env.scrub(&mut check);
     let checked = (|| {
         let identity = worktree::detached::git_dir(&checkout).map_err(|error| error.to_string())?;
         if identity == source {
             return Err("FC-REFUSED: check shares the source worktree identity".into());
         }
-        verify_checkout(&checkout, &identity, checkout_head, &tree)?;
+        verify_checkout(&local_env, &checkout, &identity, checkout_head, &tree)?;
         check.env(
             PREPARE_MILLIS,
             wait.unwrap_or(super::readiness::DEFAULT_PREPARE_BUDGET)
@@ -242,7 +246,7 @@ pub(super) fn run_at(
                 .to_string(),
         );
         let status = pin.revalidate().and_then(|()| check.status());
-        verify_checkout(&checkout, &identity, checkout_head, &tree)?;
+        verify_checkout(&local_env, &checkout, &identity, checkout_head, &tree)?;
         status.map_err(|error| error.to_string())
     })();
     // A checkout Git could not remove stays registered on disk for disk hygiene.
@@ -261,26 +265,17 @@ pub(super) fn run_at(
         fs::rename(&compiled, stamp.with_extension("compile.json"))
             .map_err(|error| error.to_string())?;
     }
-    if (lane || candidate.is_some()) && status.code() != Some(receipt::BUSY_EXIT) {
-        let (checks, budget) = read_checks(&results)?;
-        let gate = if let Some(candidate) = candidate {
-            if candidate.tree != tree {
-                return Err("FC-REFUSED: checkout tree differs from the merge candidate".into());
-            }
-            candidate.publish(root, &checks, budget)?;
-            candidate.require_published_green(root)?;
-            if status.success() {
-                return Ok(());
-            }
-            "merge-candidate gate"
-        } else {
-            receipt::landing_gate::publish(root, head, &tree, &checks, budget)?;
-            if status.success() {
-                return receipt::landing_gate::require_commit_green(root, head);
-            }
-            "lane gate"
-        };
-        return Err(format!("{gate} checks failed for {head} ({status})"));
+    if status.code() != Some(receipt::BUSY_EXIT) {
+        if let Some(candidate) = candidate {
+            let (checks, budget) = read_checks(&results)?;
+            return super::lane_gate::settle_candidate(
+                root, head, candidate, &tree, &checks, budget, status,
+            );
+        }
+        if let Some(base) = lane_base {
+            let (checks, budget) = read_checks(&results)?;
+            return super::lane_gate::settle_lane(root, head, base, &tree, &checks, budget, status);
+        }
     }
     settle(root, head, Some(&tree), &results, status)
 }

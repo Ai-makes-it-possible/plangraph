@@ -279,7 +279,8 @@ of `cargo fmt --all --check`, workspace Clippy with `-D warnings`, and workspace
 with `--no-fail-fast`. Verify it immediately before offering the pull request to the queue.
 The verifier reads main from origin at admission and refuses stale evidence or a failed
 command. The legacy `land` path calls the same verifier before offering a Plangraph train.
-If main advances, refresh the candidate receipt against the new main SHA.
+If main advances, refresh the candidate and lane receipts against the new main SHA so
+the file-size ratchet uses the current baseline.
 
 ## Changed-test replay for the legacy Python batch builder
 

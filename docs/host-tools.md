@@ -511,8 +511,9 @@ that have sat idle alongside ready work for 15 minutes.
 Owned fast checks wait up to 900 seconds for a check slot by default. The caller
 can set `PG_FAST_CHECK_SLOT_WAIT_S` to a whole number of seconds from 0 to 7200.
 Interactive checks use an isolated temporary target if a warm slot is unavailable
-and the caller has omitted the wait setting. Automatic check capacity uses cores,
-available memory and disk. The admission record names the lock, holder PID and run.
+and the caller has omitted the wait setting. The shared Cargo pool sizes leases,
+holder inventories and checks from cores, available memory and disk. The admission
+record names the lock, holder PID and run.
 The final record includes waited milliseconds. Exit 75 reports busy, so dispatch
 can retry the check on another eligible host. The `cargo.queue`
 oversight check reports a host when an active wait exceeds five minutes, a

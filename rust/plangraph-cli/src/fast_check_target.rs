@@ -30,7 +30,7 @@ fn build_target_refusal_precedes_slot_acquisition() {
             root.join("missing").display()
         );
         assert_eq!(
-            super::owned::run_at(&root, &[], &"a".repeat(40), None).unwrap_err(),
+            super::owned::run_at(&root, &[], &"a".repeat(40), None, None).unwrap_err(),
             expected
         );
         assert!(!root.join("cache").exists() && !root.join("missing").exists());

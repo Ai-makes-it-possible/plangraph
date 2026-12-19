@@ -19,6 +19,8 @@ rust/plangraph-cli/tests/probe_ledger.rs -> skills/routing-registry/references/l
 rust/plangraph-cli/src/fast_check_worktree.rs -> docs/TESTING.md
 rust/plangraph-cli/src/fast_check_target.rs -> docs/TESTING.md
 rust/plangraph-cli/src/fast_check_snapshot.rs -> docs/TESTING.md
+rust/worker-core/src/git.rs -> docs/TESTING.md
+rust/worker-core/src/worktree/detached.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/fast_checks_foreign_repo.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/fast_checks/paths.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/support/fast_check_paths.rs -> docs/TESTING.md
@@ -113,6 +115,7 @@ deploy/systemd/pg-oversight.* -> docs/operations/oversight-inbox.md
 rust/plangraph-cli/src/ci_watch/open_heads.rs -> docs/host-tools.md
 rust/plangraph-cli/tests/oversight_ready.rs -> docs/host-tools.md
 rust/plangraph-cli/src/fast_check_queue.rs -> docs/host-tools.md
+rust/worker-core/src/cargo_pool.rs -> docs/host-tools.md
 rust/plangraph-cli/src/fast_check_dispatch*.rs -> docs/host-tools.md
 rust/plangraph-cli/tests/fast_checks/pool.rs -> docs/host-tools.md
 src/plangraph/config/improve_protected_paths.json -> docs/routing.md

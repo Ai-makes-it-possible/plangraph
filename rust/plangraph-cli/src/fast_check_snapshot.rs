@@ -1,16 +1,20 @@
 //! Verify the filesystem snapshot before and after running the checks.
 
 use super::Result;
-use pg_worker_core::{
-    git::{git_bytes, git_env},
-    worktree,
-};
+use pg_worker_core::{git::LocalEnv, worktree};
 use std::path::Path;
 
 /// Bind the checkout to its Git registration and committed tree at both evidence boundaries.
-pub(super) fn verify_checkout(path: &Path, identity: &Path, head: &str, tree: &str) -> Result<()> {
+pub(super) fn verify_checkout(
+    local: &LocalEnv,
+    path: &Path,
+    identity: &Path,
+    head: &str,
+    tree: &str,
+) -> Result<()> {
     let read = |args: &[&str]| {
-        git_env(path, args, &[("GIT_NO_REPLACE_OBJECTS", "1")])
+        local
+            .read(path, args)
             .map_err(|error| format!("FC-REFUSED: {error}"))
     };
     if worktree::detached::git_dir(path).map_err(|error| format!("FC-REFUSED: {error}"))?
@@ -30,18 +34,10 @@ pub(super) fn verify_checkout(path: &Path, identity: &Path, head: &str, tree: &s
     if !status.is_empty() {
         return Err(format!("FC-REFUSED: checkout changed\n{status}"));
     }
-    // Git status omits paths marked assume-unchanged or skip-worktree, even if their bytes differ.
-    let flags = git_bytes(path, &["ls-files", "-v", "-z"])
-        .map_err(|error| format!("FC-REFUSED: {error}"))?;
-    if let Some(entry) = flags.split(|byte| *byte == 0).find(|entry| {
-        entry
-            .first()
-            .is_some_and(|flag| flag.is_ascii_lowercase() || *flag == b'S')
-    }) {
-        return Err(format!(
-            "FC-REFUSED: checkout index hides {}",
-            String::from_utf8_lossy(&entry[2..])
-        ));
+    if let Some(hidden) = worktree::detached::hidden_index_path(local, path)
+        .map_err(|error| format!("FC-REFUSED: {error}"))?
+    {
+        return Err(format!("FC-REFUSED: checkout index hides {hidden}"));
     }
     Ok(())
 }
