@@ -8,11 +8,9 @@ fn main() -> std::process::ExitCode {
         return print_rows(pg_worker_core::disk_runtime::hygiene_references_direct());
     }
     match args.as_slice() {
-        [] => print_rows(
-            pg_worker_core::disk_runtime::process_cwd_rows().map(|rows| rows.into_legacy()),
-        ),
+        [] => print_rows(pg_worker_core::disk_runtime::processes_direct()),
         [arg] if arg == "--references" => {
-            print_rows(pg_worker_core::disk_runtime::process_reference_rows())
+            print_rows(pg_worker_core::disk_runtime::process_references_direct())
         }
         _ => {
             eprintln!("usage: pg-process-cwds [--references|--hygiene-references]");

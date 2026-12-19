@@ -20,9 +20,12 @@ pub struct HygieneInventory {
     /// Same-user processes with missing evidence in the fallback scan.
     #[serde(skip)]
     pub unreadable_own_processes: usize,
-    /// PIDs omitted by the unprivileged reader.
+    /// Surviving PIDs whose path evidence is incomplete.
     #[serde(default)]
     pub skipped_processes: usize,
+    /// PIDs that exited or were reused before their records could be collected.
+    #[serde(default)]
+    pub vanished_processes: usize,
 }
 
 fn paths(bytes: &BTreeSet<Vec<u8>>) -> impl Iterator<Item = &Path> {
@@ -41,16 +44,19 @@ impl Default for HygieneInventory {
             degraded: None,
             unreadable_own_processes: 0,
             skipped_processes: 0,
+            vanished_processes: 0,
         }
     }
 }
 
 impl HygieneInventory {
+    /// Merge readable paths and the count of processes with incomplete evidence.
     pub(crate) fn merge(&mut self, mut row: Self) {
         self.cwds.append(&mut row.cwds);
         self.open_paths.append(&mut row.open_paths);
         self.cargo_targets.append(&mut row.cargo_targets);
         self.unreadable_own_processes += row.unreadable_own_processes;
+        self.skipped_processes += row.skipped_processes;
     }
 
     /// Decode and validate the path inventory returned by a process reader.
@@ -83,10 +89,21 @@ impl HygieneInventory {
 
     /// Require complete process evidence before scheduled removal.
     pub fn require_complete(self) -> io::Result<Self> {
-        match &self.degraded {
+        let rows = self.require_readable()?;
+        match &rows.degraded {
             Some(reason) => Err(io::Error::other(reason.clone())),
-            None => Ok(self),
+            None => Ok(rows),
         }
+    }
+
+    /// Refuse cleanup when any surviving PID may hold paths the reader could not inspect.
+    pub fn require_readable(self) -> io::Result<Self> {
+        if self.skipped_processes != 0 {
+            return Err(crate::disk_runtime::unreadable_inventory(
+                self.skipped_processes,
+            ));
+        }
+        Ok(self)
     }
 
     /// Keep a scope with a known reference or unresolved foreign access.
@@ -94,12 +111,16 @@ impl HygieneInventory {
         self.blocking_reason(scope, Path::new(""), &[]).is_some()
     }
 
+    /// Explain why this scope cannot be reclaimed with the available process evidence.
     pub(crate) fn blocking_reason(
         &self,
         scope: &Path,
         lease: &Path,
         nested: &[PathBuf],
     ) -> Option<&'static str> {
+        if self.skipped_processes != 0 {
+            return Some("probe_unavailable");
+        }
         let referenced = paths(&self.cwds)
             .chain(self.cargo_targets())
             .chain(paths(&self.open_paths).filter(|path| *path != lease))
@@ -125,4 +146,21 @@ fn isolated_from_other_uids(scope: &Path) -> bool {
             dir.symlink_metadata()
                 .is_ok_and(|meta| meta.is_dir() && meta.uid() == uid && meta.mode() & 0o077 == 0)
         })
+}
+
+/// A count from a reader of unknown process ownership protects even private paths.
+#[test]
+fn skipped_survivors_block_every_hygiene_scope() {
+    let tmp = tempfile::tempdir().unwrap();
+    let rows = HygieneInventory::decode(
+        br#"{"version":1,"cwds":[],"open_paths":[],"cargo_targets":[],"skipped_processes":2}"#,
+    )
+    .unwrap();
+    assert!(rows.blocks(tmp.path()));
+    assert!(rows.blocks(std::path::Path::new("/fixture/other-device")));
+    assert!(rows
+        .require_complete()
+        .unwrap_err()
+        .to_string()
+        .contains("2 unreadable processes"));
 }

@@ -15,82 +15,61 @@ const BUILD_TOOLS: [&str; 11] = [
     "cargo", "rustc", "rustdoc", "cc", "gcc", "clang", "ld", "npm", "make", "cmake", "ninja",
 ];
 
-/// Path references, whether a build was observed, and the number of omitted processes.
-#[derive(serde::Deserialize, serde::Serialize)]
-pub struct ProcessPathRows(pub Vec<PathBuf>, pub bool, #[serde(default)] pub usize);
-
-impl ProcessPathRows {
-    /// Return the original two-field protocol used for cwd-only reads.
-    pub fn into_legacy(self) -> (Vec<PathBuf>, bool) {
-        (self.0, self.1)
-    }
-}
-
-/// Fail closed for every visible process, even when its proc inode has a different owner.
+/// Read cwd references, failing closed if a surviving process cannot be inspected.
 pub fn processes_direct() -> io::Result<(Vec<PathBuf>, bool)> {
     scan_process_paths(Path::new("/proc"), false)
 }
 
-/// Include files and executables even when a process has changed its working directory.
+/// Read cwd, executable, root and descriptor paths with the same completeness requirement.
 pub fn process_references_direct() -> io::Result<(Vec<PathBuf>, bool)> {
     scan_process_paths(Path::new("/proc"), true)
 }
 
-/// Probe the cwd of each visible process, omitting PIDs the reader cannot inspect.
-pub fn process_cwd_rows() -> io::Result<ProcessPathRows> {
-    scan_process_rows(Path::new("/proc"), false, true)
-}
-
-/// Probe cwd, executable, root and open descriptors for the unprivileged reader.
-pub fn process_reference_rows() -> io::Result<ProcessPathRows> {
-    scan_process_rows(Path::new("/proc"), true, true)
-}
-
-/// Preserve permission failures in the direct scan so callers can fall back to the reader.
+/// Keep paths only for processes that survive the scan with the same identity.
 pub(super) fn scan_process_paths(
     root: &Path,
     references: bool,
 ) -> io::Result<(Vec<PathBuf>, bool)> {
-    scan_process_rows(root, references, false).map(ProcessPathRows::into_legacy)
-}
-
-/// Collect complete path rows, discarding any paths already read for an omitted process.
-pub(super) fn scan_process_rows(
-    root: &Path,
-    references: bool,
-    skip_unreadable: bool,
-) -> io::Result<ProcessPathRows> {
-    let mut rows = ProcessPathRows(Vec::new(), false, 0);
+    let mut paths = Vec::new();
+    let mut building = false;
     for pid in process_dirs(root)? {
-        let previous = rows.0.len();
-        if let Err(error) = scan_pid(&pid?, references, &mut rows) {
-            if !(vanished(&error) || skip_unreadable && unreadable_process(&error)) {
-                return Err(error);
-            }
-            rows.0.truncate(previous);
-            rows.2 += 1;
+        let pid = pid?;
+        #[cfg(target_os = "linux")]
+        let Some(start) = start_time(&pid)?
+        else {
+            continue;
+        };
+        let previous = paths.len();
+        let observed = scan_pid(&pid, references, &mut paths);
+        #[cfg(target_os = "linux")]
+        let gone = observed.as_ref().is_err_and(process_exited) || start_time(&pid)? != Some(start);
+        #[cfg(not(target_os = "linux"))]
+        let gone = observed.as_ref().is_err_and(vanished);
+        if gone {
+            paths.truncate(previous);
+            continue;
         }
+        building |= observed?;
     }
-    Ok(rows)
+    Ok((paths, building))
 }
 
-/// Collect the paths of one process and retain its observed build activity.
-fn scan_pid(pid: &Path, references: bool, rows: &mut ProcessPathRows) -> io::Result<()> {
+/// Collect the paths of one process and report whether it is running a build.
+fn scan_pid(pid: &Path, references: bool, paths: &mut Vec<PathBuf>) -> io::Result<bool> {
     let name = fs::read_to_string(pid.join("comm"))?;
-    rows.1 |= BUILD_TOOLS.contains(&name.trim());
-    push_process_path(&pid.join("cwd"), &mut rows.0)?;
+    push_process_path(&pid.join("cwd"), paths)?;
     if references {
-        push_process_path(&pid.join("exe"), &mut rows.0)?;
-        push_process_path(&pid.join("root"), &mut rows.0)?;
+        push_process_path(&pid.join("exe"), paths)?;
+        push_process_path(&pid.join("root"), paths)?;
         for fd in fs::read_dir(pid.join("fd"))? {
             match fd {
-                Ok(fd) => push_process_path(&fd.path(), &mut rows.0)?,
+                Ok(fd) => push_process_path(&fd.path(), paths)?,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error),
             }
         }
     }
-    Ok(())
+    Ok(BUILD_TOOLS.contains(&name.trim()))
 }
 
 /// Yield each numeric proc entry, preserving directory iteration errors.
@@ -118,7 +97,35 @@ fn push_process_path(path: &Path, output: &mut Vec<PathBuf>) -> io::Result<()> {
 
 /// Recognize an exited process or an entry that disappeared while scanning proc.
 pub(super) fn vanished(error: &io::Error) -> bool {
-    error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
+    error.kind() == io::ErrorKind::NotFound || process_exited(error)
+}
+
+/// Recognize an explicit process-exit result from a proc operation.
+pub(super) fn process_exited(error: &io::Error) -> bool {
+    error.raw_os_error() == Some(libc::ESRCH)
+}
+
+/// Identify the live process, treating exited tasks that still have a PID as gone.
+#[cfg(target_os = "linux")]
+pub(super) fn start_time(pid: &Path) -> io::Result<Option<u64>> {
+    let stat = match fs::read(pid.join("stat")) {
+        Ok(stat) => stat,
+        Err(error) if vanished(&error) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let field = stat.rsplit(|b| *b == b')').next().unwrap();
+    let mut fields = std::str::from_utf8(field)
+        .map_err(|_| crate::disk_hygiene::invalid_inventory())?
+        .split_ascii_whitespace();
+    // An unreaped zombie has no cwd, descriptors or environment to protect.
+    if matches!(fields.next(), Some("Z" | "X" | "x")) {
+        return Ok(None);
+    }
+    fields
+        .nth(18)
+        .and_then(|field| field.parse().ok())
+        .map(Some)
+        .ok_or_else(crate::disk_hygiene::invalid_inventory)
 }
 
 /// Linux reports denied access as either EACCES or EPERM.
@@ -155,16 +162,39 @@ fn read_processes(args: &[&str]) -> io::Result<(Vec<PathBuf>, bool)> {
         process_reader_command(&process_reader()?)?.args(args),
         Duration::from_secs(30),
     )?;
-    decode_process_rows(&bytes).map(ProcessPathRows::into_legacy)
+    decode_process_rows(&bytes)
 }
 
-/// Decode either the original two-field tuple or the tuple with an omitted-process count.
-pub(super) fn decode_process_rows(bytes: &[u8]) -> io::Result<ProcessPathRows> {
-    let rows: ProcessPathRows = serde_json::from_slice(bytes).map_err(io::Error::other)?;
-    if rows.0.iter().any(|p| !p.is_absolute()) {
+/// Accept the original pair and fail closed on incomplete transitional tuples.
+fn decode_process_rows(bytes: &[u8]) -> io::Result<(Vec<PathBuf>, bool)> {
+    #[derive(serde::Deserialize)]
+    struct Rows(Vec<PathBuf>, bool, #[serde(default)] usize);
+    let Rows(paths, building, skipped) = serde_json::from_slice(bytes).map_err(io::Error::other)?;
+    if skipped != 0 {
+        return Err(unreadable_inventory(skipped));
+    }
+    if paths.iter().any(|p| !p.is_absolute()) {
         return Err(io::Error::other("invalid process path"));
     }
-    Ok(rows)
+    Ok((paths, building))
+}
+
+/// Transitional tuple replies with missing processes are unsafe for path-only guards.
+#[test]
+fn legacy_cleanup_rejects_incomplete_reference_rows() {
+    let error = decode_process_rows(br#"[["/known"],false,2]"#)
+        .expect_err("incomplete references must fail closed");
+    assert!(error.to_string().contains("2 unreadable processes"));
+    assert!(decode_process_rows(br#"[["/known"],false,0]"#).is_ok());
+    assert!(decode_process_rows(br#"[["/known"],false]"#).is_ok());
+}
+
+/// Report an incomplete process inventory without leaking paths or PIDs.
+pub(crate) fn unreadable_inventory(skipped: usize) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        format!("process inventory incomplete: {skipped} unreadable processes"),
+    )
 }
 
 /// Use the absolute override or the binary installed by the user's host-sync.

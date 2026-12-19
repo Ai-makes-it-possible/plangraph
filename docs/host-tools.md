@@ -121,24 +121,21 @@ binaries. `host-sync --check-release` reports the user reader's protocol
 check in `process_reader_current`. `PG_PROCESS_CWD_READER` can select an
 absolute path to an equivalent reader.
 
-Linux may hide process paths even from the process owner. The reader skips
-processes that deny access or disappear during the scan. Without arguments
-it returns `[cwd_paths, building]`. `--references` returns
-`[reference_paths, building, skipped_processes]`. On Linux,
-`--hygiene-references` returns a version-1 JSON object with `cwds`,
-`open_paths`, `cargo_targets`, and `skipped_processes`. The three path
-fields contain absolute paths as byte arrays. The reader reports the
-resolved paths of the two Cargo target settings and starts no child commands.
+Linux may hide process paths even from the process owner. Without arguments
+the reader returns `[cwd_paths, building]`, and `--references` returns
+`[reference_paths, building]`. Both modes fail if a surviving process cannot
+be inspected. On Linux, `--hygiene-references` reports the readable paths
+in a version-1 JSON object with `cwds`, `open_paths`, and `cargo_targets`.
+The path fields contain absolute paths as byte arrays. `skipped_processes`
+counts unreadable surviving processes. `vanished_processes` counts exited
+or reused PIDs, including unreaped zombies. The reader reports the resolved
+paths of the two Cargo target settings and starts no child commands.
 
 The helper serves as the fallback after denied direct access and is
-authoritative in reader mode. If direct access and the reader fail, hygiene
-can still use readable process evidence for owner-private paths when all unreadable processes lack
-the ability to bypass that privacy. The fallback counts unreadable processes
-owned by the hygiene user in `skipped`. The inventory ignores exited
-processes whose parent has yet to reap their PID. Cleanup still checks readable
-references, leases, run ownership, and age. An incomplete inventory that cannot
-prove a path idle keeps the path. Apply reports a reader fault as a failed invocation
-and includes the named cause in the report and any associated pressure alert.
+authoritative in reader mode. A nonzero `skipped_processes` count stops
+removal and dry-run projections, including for owner-private paths. Exited
+processes do not block cleanup. An apply run with incomplete process evidence
+reports the cause in the hygiene report and any associated pressure alert.
 Inspect the dry run after installing the bridge and binary, then enable apply.
 
 Every invocation with a usable state destination replaces

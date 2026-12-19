@@ -130,9 +130,10 @@ mod process_paths;
 pub use process_paths::read_hygiene_processes;
 #[cfg(test)]
 use process_paths::scan_process_paths;
+#[cfg(target_os = "linux")]
+pub(crate) use process_paths::unreadable_inventory;
 pub use process_paths::{
-    process_cwd_rows, process_reference_rows, process_references, process_references_direct,
-    processes, processes_direct,
+    process_references, process_references_direct, processes, processes_direct,
 };
 
 #[cfg(target_os = "linux")]

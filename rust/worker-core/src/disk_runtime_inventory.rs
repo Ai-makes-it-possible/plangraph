@@ -1,7 +1,7 @@
 //! Bounded process evidence for disk hygiene.
 use super::process_paths::{
-    process_dirs, process_reader, read_cached_hygiene_processes, read_hygiene_processes,
-    reader_only, remaining, unreadable_process, vanished,
+    process_dirs, process_exited, process_reader, read_cached_hygiene_processes,
+    read_hygiene_processes, reader_only, remaining, start_time, unreadable_process, vanished,
 };
 use super::*;
 use crate::disk_hygiene::{file_identity, invalid_inventory, HygieneInventory};
@@ -57,28 +57,6 @@ pub(super) fn resolve_hygiene(
 /// Read the hygiene inventory in the unprivileged helper.
 pub fn hygiene_references_direct() -> io::Result<HygieneInventory> {
     scan_reader_processes(Path::new("/proc"), Instant::now() + Duration::from_secs(30))
-}
-
-/// Identify the live process, treating exited tasks that still have a PID as gone.
-fn start_time(pid: &Path) -> io::Result<Option<u64>> {
-    let stat = match fs::read(pid.join("stat")) {
-        Ok(stat) => stat,
-        Err(error) if vanished(&error) => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    let field = stat.rsplit(|b| *b == b')').next().unwrap();
-    let mut fields = std::str::from_utf8(field)
-        .map_err(|_| invalid_inventory())?
-        .split_ascii_whitespace();
-    // An unreaped zombie has no cwd, descriptors or environment to protect.
-    if matches!(fields.next(), Some("Z" | "X" | "x")) {
-        return Ok(None);
-    }
-    fields
-        .nth(18)
-        .and_then(|field| field.parse().ok())
-        .map(Some)
-        .ok_or_else(invalid_inventory)
 }
 
 /// Mount tables (theirs, ours) of a process in another mount namespace than this one.
@@ -180,7 +158,9 @@ pub(super) fn scan_hygiene_processes(
     root: &Path,
     deadline: Instant,
 ) -> io::Result<HygieneInventory> {
-    scan_hygiene_rows(root, deadline, false, |pid| scan_pid(pid, deadline, None))
+    scan_hygiene_rows(root, deadline, |pid| {
+        scan_pid(pid, deadline, ScanAccess::Strict)
+    })
 }
 
 /// Omit processes the reader cannot inspect and include them in the inventory count.
@@ -188,14 +168,15 @@ pub(super) fn scan_reader_processes(
     root: &Path,
     deadline: Instant,
 ) -> io::Result<HygieneInventory> {
-    scan_hygiene_rows(root, deadline, true, |pid| scan_pid(pid, deadline, None))
+    scan_hygiene_rows(root, deadline, |pid| {
+        scan_pid(pid, deadline, ScanAccess::Reader)
+    })
 }
 
-/// Merge observations once per PID, with an optional count of omitted rows.
-fn scan_hygiene_rows(
+/// Merge observations once per PID and count exits separately from denied access.
+pub(super) fn scan_hygiene_rows(
     root: &Path,
     deadline: Instant,
-    skip_unreadable: bool,
     read_pid: impl Fn(&Path) -> io::Result<Option<HygieneInventory>>,
 ) -> io::Result<HygieneInventory> {
     let mut rows = HygieneInventory::default();
@@ -203,19 +184,20 @@ fn scan_hygiene_rows(
         remaining(deadline)?;
         match read_pid(&pid?) {
             Ok(Some(row)) => rows.merge(row),
-            Ok(None) => rows.skipped_processes += usize::from(skip_unreadable),
-            Err(error)
-                if skip_unreadable
-                    && (unreadable_process(&error)
-                        || error.raw_os_error() == Some(libc::ESRCH)) =>
-            {
-                rows.skipped_processes += 1
-            }
+            Ok(None) => rows.vanished_processes += 1,
+            Err(error) if process_exited(&error) => rows.vanished_processes += 1,
             Err(error) => return Err(error),
         }
     }
     remaining(deadline)?;
     Ok(rows)
+}
+
+#[derive(Clone, Copy)]
+enum ScanAccess {
+    Strict,
+    Reader,
+    Fallback(u32),
 }
 
 enum ProcessAccess {
@@ -264,8 +246,8 @@ pub(super) fn scan_degraded_processes(
     deadline: Instant,
     uid: u32,
 ) -> io::Result<HygieneInventory> {
-    scan_hygiene_rows(root, deadline, false, |pid| {
-        scan_pid(pid, deadline, Some(uid))
+    scan_hygiene_rows(root, deadline, |pid| {
+        scan_pid(pid, deadline, ScanAccess::Fallback(uid))
     })
 }
 
@@ -274,13 +256,13 @@ pub(super) fn scan_degraded_processes(
 fn scan_pid(
     pid: &Path,
     deadline: Instant,
-    degraded_uid: Option<u32>,
+    access: ScanAccess,
 ) -> io::Result<Option<HygieneInventory>> {
     let mut row = HygieneInventory::default();
     let start = match start_time(pid) {
         Ok(Some(start)) => start,
         Ok(None) => return Ok(None),
-        Err(error) => return partial_process(pid, degraded_uid, row, error),
+        Err(error) => return partial_process(pid, access, row, error),
     };
     let scanned = (|| {
         let foreign = foreign_mounts(pid)?;
@@ -315,29 +297,29 @@ fn scan_pid(
     })();
     match (start_time(pid), scanned) {
         (Ok(time), _) if time != Some(start) => Ok(None),
-        (_, Err(error)) | (Err(error), _) => partial_process(pid, degraded_uid, row, error),
+        (_, Err(error)) | (Err(error), _) => partial_process(pid, access, row, error),
         (Ok(_), Ok(())) => Ok(Some(row)),
     }
 }
 
-/// Keep any readable references when the fallback cannot inspect the whole process.
+/// Keep readable evidence from a denied process and record that its paths are incomplete.
 fn partial_process(
     pid: &Path,
-    degraded_uid: Option<u32>,
+    access: ScanAccess,
     mut row: HygieneInventory,
     error: io::Error,
 ) -> io::Result<Option<HygieneInventory>> {
-    // Only the start-time check can establish that the process vanished.
-    let Some(uid) = degraded_uid.filter(|_| error.kind() == io::ErrorKind::PermissionDenied) else {
+    if !unreadable_process(&error) || matches!(access, ScanAccess::Strict) {
         return Err(error);
-    };
-    match process_access(pid, uid)? {
-        Some(ProcessAccess::OwnUser) => {
-            row.unreadable_own_processes = 1;
-            Ok(Some(row))
-        }
-        Some(ProcessAccess::ForeignUser) => Ok(Some(row)),
-        Some(ProcessAccess::Privileged) => Err(error),
-        None => Ok(None),
     }
+    if let ScanAccess::Fallback(uid) = access {
+        match process_access(pid, uid)? {
+            Some(ProcessAccess::OwnUser) => row.unreadable_own_processes = 1,
+            Some(ProcessAccess::ForeignUser) => {}
+            Some(ProcessAccess::Privileged) => return Err(error),
+            None => return Ok(None),
+        }
+    }
+    row.skipped_processes = 1;
+    Ok(Some(row))
 }

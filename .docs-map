@@ -411,6 +411,8 @@ rust/worker-core/src/cleanup_policy_owner_tests.rs -> docs/host-tools.md
 rust/worker-core/src/disk_runtime_windows.rs -> docs/host-tools.md
 rust/worker-core/src/disk_hygiene_inventory.rs -> docs/host-tools.md
 rust/worker-core/src/disk_runtime_paths.rs -> docs/host-tools.md
+rust/worker-core/tests/process_reader_inventory.rs -> docs/host-tools.md
+rust/worker-core/tests/disk_hygiene/process_inventory.rs -> docs/host-tools.md
 rust/worker-core/src/work_disks/windows.rs -> docs/host-tools.md
 rust/worker-core/src/work_disks/inventory.rs -> docs/host-tools.md
 rust/worker-core/src/host_profile/environment.rs -> docs/host-tools.md

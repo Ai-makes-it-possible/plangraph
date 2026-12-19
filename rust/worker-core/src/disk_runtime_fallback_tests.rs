@@ -1,7 +1,8 @@
 use super::hygiene::{
-    place, resolve_hygiene, scan_degraded_processes, scan_hygiene_processes, scan_reader_processes,
+    place, resolve_hygiene, scan_degraded_processes, scan_hygiene_processes, scan_hygiene_rows,
+    scan_reader_processes,
 };
-use super::process_paths::{decode_process_rows, scan_process_rows};
+use super::process_paths::scan_process_paths;
 use crate::{disk_hygiene::HygieneInventory, proc_mounts::Mount};
 use std::{
     fs, io,
@@ -47,21 +48,27 @@ fn unprivileged_inventory_skips_denied_and_vanished_processes() {
 
     let fd = proc.join("200/fd");
     let fd_denied = fs::read_dir(&fd).is_err();
-    let legacy = scan_process_rows(&proc, true, true);
-    let hygiene = scan_reader_processes(&proc, Instant::now() + Duration::from_secs(10));
+    let legacy = scan_process_paths(&proc, true);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let hygiene = scan_reader_processes(&proc, deadline);
     fs::set_permissions(&fd, fs::Permissions::from_mode(0o700)).unwrap();
-    let legacy = serde_json::to_vec(&legacy.unwrap()).unwrap();
+    if fd_denied {
+        assert_eq!(legacy.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    } else {
+        assert!(legacy.unwrap().0.contains(&busy));
+    }
     let hygiene = serde_json::to_vec(&hygiene.unwrap()).unwrap();
-    let count = 1 + usize::from(fd_denied);
-    let paths = decode_process_rows(&legacy).unwrap();
-    assert_eq!(paths.2, count);
-    assert!(paths.0.contains(&busy));
-    assert_eq!(paths.0.contains(&denied), !fd_denied);
-    assert_eq!(decode_process_rows(b"[[],false]").unwrap().2, 0);
     let decoded = HygieneInventory::decode(&hygiene).unwrap();
     assert!(decoded.blocks(&busy));
-    assert_eq!(decoded.blocks(&denied), !fd_denied);
-    assert_eq!(decoded.skipped_processes, count);
+    assert!(decoded.cwds.contains(denied.as_os_str().as_bytes()));
+    assert_eq!(decoded.skipped_processes, usize::from(fd_denied));
+    assert_eq!(decoded.vanished_processes, 1);
+    assert_eq!(decoded.require_complete().is_err(), fd_denied);
+    let exited = scan_hygiene_rows(&proc, deadline, |_| {
+        Err(io::Error::from_raw_os_error(libc::ESRCH))
+    })
+    .unwrap();
+    assert_eq!(exited.require_complete().unwrap().vanished_processes, 3);
 }
 
 /// An exited build can retain its PID and stat entry while losing its references.
@@ -119,7 +126,11 @@ fn reader_fault_retains_readable_foreign_paths_and_names_the_fault() {
     let denied = || Err(io::Error::from(io::ErrorKind::PermissionDenied));
     let rows = resolve_hygiene(denied(), old_helper, fallback).unwrap();
     assert!(rows.blocks(&busy));
-    assert!(!rows.blocks(&idle), "the idle tree is owner-private");
+    assert_eq!(
+        rows.blocks(&idle),
+        uid != 0,
+        "a denied process may hold a private path"
+    );
     assert!(
         rows.cwds.contains(foreign_tree.as_os_str().as_bytes()),
         "readable foreign cwd still protects the tree"
@@ -370,7 +381,7 @@ fn degraded_scan_skips_and_counts_denied_own_process() {
     rows.degraded = Some("reader unavailable".into());
     assert!(rows.blocks(&busy));
     assert!(
-        !rows.blocks(&private),
-        "the count alone must not keep an idle private tree"
+        rows.blocks(&private),
+        "the same UID can access private paths"
     );
 }
