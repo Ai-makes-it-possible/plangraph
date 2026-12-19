@@ -1,0 +1,47 @@
+outcome: "Resume a CLI-owned ordinary review at its recorded successor after a central gateway restart, with one retry budget and one authoritative outcome per original seat."
+read_set:
+  - "docs/specs/OR-REGISTRY-RECONCILE.md"
+  - "rust/worker-core/src/review_run.rs"
+  - "rust/worker-core/src/review_completion.rs"
+  - "rust/worker-core/src/lockfile.rs"
+  - "rust/worker-core/src/run/record.rs"
+  - "rust/worker-core/src/run/record_io.rs"
+  - "rust/worker-core/src/run/monitor.rs"
+  - "rust/pg-spawnd/src/records.rs"
+  - "rust/pg-spawnd/src/review_retry.rs"
+  - "rust/plangraph-cli/tests/review_support/mod.rs"
+write_set:
+  - "rust/plangraph-cli/src/review.rs"
+  - "rust/plangraph-cli/src/review_dispatch.rs"
+  - "rust/plangraph-cli/src/review_fallback.rs"
+  - "rust/plangraph-cli/src/review_outcome.rs"
+  - "rust/plangraph-cli/src/review_seat_completion.rs"
+  - "rust/plangraph-cli/src/review_lineage.rs"
+  - "rust/pg-spawnd/src/dispatch_args.rs"
+  - "rust/pg-spawnd/src/run_query_cli.rs"
+  - "rust/pg-spawnd/src/spawn.rs"
+  - "rust/pg-spawnd/src/runs.rs"
+  - "rust/plangraph-cli/tests/central_gateway_restart.rs"
+  - "docs/REVIEW-METHOD.md"
+  - "docs/SPAWNER.md"
+  - "docs/operations/spawner-run-queries.md"
+  - "docs/routing.md"
+  - "docs-map.d/93c5edb14598daec58c986ee90c01fec153f5587ff8cbde2e1a7ec06fcd88580.map"
+  - "docs-map.d/94d305e2efc7bfe8c5cf8d738b66ca44a8fd59ba08c1683054c6ffdccdf86310.map"
+  - "changelog.d/OR-REGISTRY-RECONCILE-CLI-RESTART.md"
+exports:
+  - "plangraph review --resume-seat --state DIR --run-id ID"
+  - "plangraph review --finish-seat STATE HEAD RUN DEADLINE"
+  - "typed CLI review lineage reference on the native dispatch request"
+forbid_paths:
+  - "src/plangraph/"
+  - "tools/new_code_allowlist.txt"
+  - ".github/workflows/"
+  - "catalog/"
+  - "deploy/"
+smoke_checks:
+  - "git diff --check"
+check_cmd: "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test central_gateway_restart --test review_cmd"
+window_class: 128k
+risk_tags: ["migration","public-contract"]
+estimate_tokens: 58000

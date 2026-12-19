@@ -1,0 +1,45 @@
+outcome: "Allow related phase-one items to share a pull request and its repair approval while binding authorization and delivery evidence to each item."
+read_set:
+  - "docs/specs/TRAIN-SELECTION-MODEL.md"
+  - "docs/specs/PIPELINE-REPAIR-PATH-GUARDS.md"
+  - "docs/ci-gate.md"
+  - "skills/attended-implementer/references/operating-model.md"
+  - "rust/worker-core/src/review_part_hunks.rs"
+  - "rust/plangraph-cli/src/land/finish.rs"
+  - "rust/plangraph-cli/src/land/ci_full.rs"
+  - "rust/plangraph-cli/src/land/main_gh.rs"
+  - "rust/plangraph-cli/src/ci_select/gate.rs"
+write_set:
+  - "rust/pg-train-model/src/repair.rs"
+  - "rust/pg-train-model/src/types.rs"
+  - "rust/pg-train-model/src/lib.rs"
+  - "rust/pg-train-model/src/repair_scope.rs"
+  - "rust/pg-train-model/tests/protocol.rs"
+  - "rust/pg-train-model/tests/protocol_retry.rs"
+  - "rust/pg-train-model/README.md"
+  - "rust/worker-core/src/review_part_git.rs"
+  - "rust/plangraph-cli/Cargo.toml"
+  - "rust/Cargo.lock"
+  - "rust/plangraph-cli/src/ci_select/repair.rs"
+  - "rust/plangraph-cli/src/ci_select/repair_state.rs"
+  - "rust/plangraph-cli/tests/ci_select_entry/repair.rs"
+  - "docs/ci-gate.md"
+  - "docs/landing-train.md"
+  - "docs-map.d/a2df79bfad1152115d18d6ad1eb4d3e70d65242aa3ab753b19920c09f7cedcc8.map"
+  - "docs/REVIEW-METHOD.md"
+  - "changelog.d/PIPELINE-RELATED-ITEMS-PER-PR.md"
+exports:
+  - "validate_repair_group"
+  - "pg_train_model::Model::merge_repair"
+  - "predecessor repair gate with protected per-item scope"
+forbid_paths:
+  - "src/plangraph/"
+  - "tools/new_code_allowlist.txt"
+  - ".github/workflows/"
+  - "deploy/"
+smoke_checks:
+  - "git diff --check"
+check_cmd: "cargo test --manifest-path rust/Cargo.toml -p pg-train-model --test protocol --test protocol_retry && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test ci_select_entry"
+window_class: 128k
+risk_tags: ["auth","public-contract","migration"]
+estimate_tokens: 65000
