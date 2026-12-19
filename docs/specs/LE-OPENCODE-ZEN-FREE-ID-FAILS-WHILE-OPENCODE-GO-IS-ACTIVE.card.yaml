@@ -15,7 +15,9 @@
         "rust/worker-core/src/outcome/markers.rs",
         "catalog/ai-registry.json"
       ],
-      "write_set": [],
+      "write_set": [
+        "changelog.d/LE-OPENCODE-ZEN-FREE-ID-FAILS-WHILE-OPENCODE-GO-IS-ACTIVE.md"
+      ],
       "exports": [],
       "forbid_paths": [],
       "heldout_check": null,

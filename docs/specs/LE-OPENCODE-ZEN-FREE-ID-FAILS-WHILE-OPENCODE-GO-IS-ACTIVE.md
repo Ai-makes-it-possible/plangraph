@@ -2,8 +2,8 @@
 
 - plan_source. Keeper item `plangraph:LE-OPENCODE-ZEN-FREE-ID-FAILS-WHILE-OPENCODE-GO-IS-ACTIVE`; D-7207 and D-4196.
 - base commit. c4fac016f53388403c4d5daf184d54ef59524558
-- card SHA-256. 844fd26201a4e5f2681161ad9e3d26ce9705b86d4fed9644d739f4d81537027c
-- tree SHA-256. 227af12c258b7394f0b2aa53997fa14ef047e0ec9b2752c546e965d3a724c08f
+- card SHA-256. edb15999392be5f2feef0c8651c4cccfe0c47522d292047c154f78aec6ad90ff
+- tree SHA-256. de6241d941c412a5cd260855bf2f94f040463f48c6eeb32d881f7cb72a986057
 - evidence_after_deploy. One SubQ review in the affected pipeline returns a verdict on the final resolved ID. Record requested and served identities and any refusal without account data.
 
 ## Objective
@@ -13,8 +13,7 @@ Use a registered Go twin for an active-Go review driving a Zen free ID, or refus
 ## Decision sources
 
 - Use the effective launch identity and existing registered counterpart, not the model suffix as an authority. Match the OpenCode Zen free provider/model in the admitted catalog and require a Go model bound to the same registered model and allowed for the review role. Preserve the admitted fragment/effort only if the twin supports it, otherwise refuse. Never rewrite an unrelated provider or a paid Zen model.
-- The current account projection takes active values of 1 or null under D-4196. See `src/plangraph/spawner/opencode_isolation.py:46-118`.
-  DEFAULT use the effective child account's supported read-only activation result, with unknown refusing targeted Zen free IDs while allowing eligible non-Zen fallbacks. Alternative use the active database row after checking it against the effective client behavior. Credential bytes remain in the current isolation boundary.
+- D-7289 requires verified status from the effective OpenCode client after Rust dispatch resolves the child account and before it launches the review child. The current projection takes active values of 1 or null under D-4196 (`src/plangraph/spawner/opencode_isolation.py:46-118`). Use the client's supported read-only status in that isolated account context. Refuse an unknown Zen free binding as `leg_unavailable` with subreason `opencode_zen_free_binding_unknown` before launch. Preserve eligible non-Zen fallbacks and keep credential bytes inside the current isolation boundary.
 - Record `leg_unavailable` with a stable subreason for missing Go twin or Go-only provider response. Match the exact diagnostic from the failed child error event or stderr, scoped to the attempt's OpenCode identity. A valid verdict, cancellation, auth or quota preserves normal outcome precedence. Do not match review text.
 
 ## State and ownership
@@ -23,7 +22,7 @@ Read activation once for each real launch attempt and revalidate after alias res
 
 ## Call paths
 
-- Canonical ownership must cover ordinary CLI and API together. `src/plangraph/spawner/launch_spec.py` and `spawner/target.py::resolve_launch_target` already share some model rules with `planner/legs.py`, while the legacy runner reaches that helper independently. DEFAULT attach the single Rust resolver at OR-REGISTRY-RECONCILE-RUST-DISPATCH's model/launch boundary when it lands. Alternative first land the isolated Go-reader and model resolver with all Python production callers moved in that same checkpoint. D-7207 requires the port and deletion of any replaced Python, preserving the D-4196 isolation contract.
+- Attach the shared resolver to the Rust model/launch boundary delivered by OR-REGISTRY-RECONCILE-RUST-DISPATCH. Cover ordinary CLI and API together. `src/plangraph/spawner/launch_spec.py` and `spawner/target.py::resolve_launch_target` share model rules with `planner/legs.py`, and the legacy runner reaches that helper independently. Switch all of those production callers and delete replaced Python under D-7207 while preserving D-4196 isolation.
 - Participate in `rust/pg-spawnd/src/launch.rs::LaunchAdapter::request_for_launch`, supervisor `review_retry.rs::hook_with_group` and ordinary CLI `rust/plangraph-cli/src/review_fallback.rs::recover`. Route the typed signal through `rust/worker-core/src/outcome/markers.rs` and the existing fallback path before no-verdict classification. Shared restart/outcome files must be sequenced with the supervisor item.
 
 ## Reuse
@@ -41,4 +40,4 @@ Changing subscription activation, provider credentials, review ordering or live 
 
 ## Acceptance
 
-Confirm the activation authority and dependency checkpoint above, then finalize the closed Rust/legacy deletion inventory and target `opencode_go_review_admission`. Keep prerequisite checks and real OpenCode deployment in the owning run.
+After Rust dispatch lands, close the Rust/legacy deletion inventory and run `opencode_go_review_admission`. Record the effective client status and verify the named refusal makes no child. Keep real OpenCode deployment in the owning run.
