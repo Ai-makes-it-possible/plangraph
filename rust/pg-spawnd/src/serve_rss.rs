@@ -1,7 +1,7 @@
 //! Sample the serving instance and let its user service manager replace it once idle.
 use pg_worker_core::{
     run::spawnd_rss::{Instance, Sample, DEFAULT_CAP_BYTES, RESTART_FILE, SAMPLE_FILE},
-    run::{record_io::atomic_write_private, supervisor::Supervisor},
+    run::{record_io::atomic_write_private_in_existing_dir, supervisor::Supervisor},
 };
 use std::{
     path::{Path, PathBuf},
@@ -102,8 +102,11 @@ impl Watch {
             || supervisor.is_idle() && crate::records::idle_for_restart(&self.state),
             |id| manager_can_replace(proc_root, id),
         );
-        if let Err(error) = self.publish(SAMPLE_FILE, &sample) {
-            eprintln!("pg-spawnd RSS health: {error}");
+        match self.publish(SAMPLE_FILE, &sample) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                eprintln!("pg-spawnd RSS health: {error}");
+            }
+            _ => {}
         }
         if let Ok(mut last) = self.sample.lock() {
             *last = Some(sample);
@@ -157,9 +160,9 @@ impl Watch {
         "restart_requested"
     }
 
-    /// Atomically publish a private sample, never a partially written health file.
+    /// Atomically publish a private sample in the existing state directory.
     fn publish(&self, name: &str, sample: &Sample) -> std::io::Result<()> {
-        atomic_write_private(&self.state.join(name), &serde_json::to_vec(sample)?)
+        atomic_write_private_in_existing_dir(&self.state.join(name), &serde_json::to_vec(sample)?)
     }
 }
 

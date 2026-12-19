@@ -591,9 +591,9 @@ expressed as a fraction. Equal scores are ordered by load, then pressure.
 
 ### Spawnd resident memory
 
-Linux `pg-spawnd serve` includes `rss` in `plangraph_agent_health` and writes the same
-sample to `spawnd-rss.json` in its normal state directory. It reads VmRSS from the
-serving process and binds the sample to the boot, PID and process start time. The local
+Linux `pg-spawnd serve` includes `rss` and `rss_over_cap` in `plangraph_agent_health`.
+It writes the sample to `spawnd-rss.json` when the state directory exists. It reads VmRSS
+from the serving process and binds the sample to the boot, PID and process start time. The local
 `host.memory` oversight check reports a cap crossing from a fresh sample of that instance.
 
 Set `PG_SPAWND_RSS_CAP_BYTES` in the service environment to the observed steady-state

@@ -170,7 +170,7 @@ fn vmrss_kib(status: &std::path::Path) -> u64 {
     fields[1].parse().unwrap()
 }
 
-/// Sample a live PID and refuse both a replaced identity and an invalid unit.
+/// Sample a live PID and reject invalid, overflowing or stale observations.
 #[cfg(target_os = "linux")]
 #[test]
 fn spawnd_rss_reads_live_proc_kib_and_requires_matching_instance() {
@@ -204,12 +204,32 @@ fn spawnd_rss_reads_live_proc_kib_and_requires_matching_instance() {
     std::fs::create_dir(&fixture_pid).unwrap();
     std::fs::create_dir_all(boot_id.parent().unwrap()).unwrap();
     std::fs::copy(live.join("stat"), fixture_pid.join("stat")).unwrap();
-    std::fs::write(boot_id, &instance.boot_id).unwrap();
+    std::fs::write(&boot_id, &instance.boot_id).unwrap();
     assert_eq!(Instance::read(fixture.path(), pid), Some(instance.clone()));
     std::fs::write(fixture_pid.join("status"), format!("VmRSS: {kib} bytes\n")).unwrap();
     assert_eq!(
         instance.rss_bytes(fixture.path()),
         None,
         "reject a non-kB unit"
+    );
+
+    std::fs::write(
+        fixture_pid.join("status"),
+        format!("VmRSS: {} kB\n", u64::MAX),
+    )
+    .unwrap();
+    assert_eq!(
+        instance.rss_bytes(fixture.path()),
+        None,
+        "reject a KiB value that cannot be represented in bytes"
+    );
+
+    std::fs::write(fixture_pid.join("status"), format!("VmRSS: {kib} kB\n")).unwrap();
+    assert_eq!(instance.rss_bytes(fixture.path()), Some(kib * 1024));
+    std::fs::write(boot_id, "replacement-boot").unwrap();
+    assert_eq!(
+        instance.rss_bytes(fixture.path()),
+        None,
+        "reject a valid sample after the process identity changes"
     );
 }
