@@ -23,8 +23,6 @@ mod release_units;
 mod review;
 #[path = "host_sync_rollout/review_regressions.rs"]
 mod review_regressions;
-#[path = "host_sync_rollout/watchdog.rs"]
-mod watchdog;
 
 struct Fixture {
     temp: tempfile::TempDir,

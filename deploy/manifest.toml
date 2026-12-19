@@ -74,7 +74,7 @@ not_deployed = "service and timer await a host collector that refreshes ~/.local
 [[unit]]
 name = "stall-watchdog"
 dir = "watchdog"
-files = ["watchdog.service", "watchdog.timer", "remote-probe.service", "remote-probe.timer"]
+files = ["watchdog.service", "watchdog.timer"]
 enable = "watchdog.timer"
 hosts = ["all"]
 env_files = ["watchdog.env"]
@@ -83,7 +83,7 @@ first_run = "systemctl --user is-active plangraph-stall-watchdog.timer; the unit
 [unit.installer]
 via = "deploy/bootstrap.sh"
 step = "python -m plangraph.spawner.stall_watchdog install --host linux"
-renders = ["plangraph-stall-watchdog.service", "plangraph-stall-watchdog.timer", "plangraph-remote-probe.service", "plangraph-remote-probe.timer"]
+renders = ["plangraph-stall-watchdog.service", "plangraph-stall-watchdog.timer"]
 enable = "plangraph-stall-watchdog.timer"
 
 [[unit]]

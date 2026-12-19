@@ -41,13 +41,6 @@ pub(super) fn dispatch(args: &[String]) -> Option<i32> {
             Ok(decision.to_owned())
         }
         ("windows-ci-commands", []) => pg_worker_core::windows_ci_commands::run(),
-        ("linux-watchdog-install", [root, python, destination]) => {
-            plangraph_cli::deploy_manifest::install_linux_watchdog(
-                root.as_ref(),
-                python.as_ref(),
-                destination.as_ref(),
-            )
-        }
         ("windows-watchdog-install", [flag]) if flag == "--help" => {
             println!(
                 "plangraph windows-watchdog-install CHECKOUT PYTHON [DESTINATION enabled|disabled]"

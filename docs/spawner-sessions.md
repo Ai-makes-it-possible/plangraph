@@ -168,6 +168,8 @@ The overflow caller passes the pinned commit and optional transferred ref to
 `PLANGRAPH_BIN` when configured and resolves `plangraph` on PATH otherwise.
 
 Host bootstrap checks cover both Linux systemd scheduling and Windows task
-registration. The Windows watchdog bridge uses the CLI selected by bootstrap,
+registration. Linux bootstrap requires a checkout path without whitespace and
+writes the user systemd units before invoking the scheduler. The Windows
+watchdog bridge uses the CLI selected by bootstrap,
 even when that executable is outside PATH. The native installer writes the task
 XML and reports Task Scheduler diagnostics when registration fails.

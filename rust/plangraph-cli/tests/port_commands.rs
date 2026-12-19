@@ -69,6 +69,13 @@ for host in ("linux", "windows"):
     calls[host] = []
     install(host, fixture / host, python=sys.executable,
             run=lambda args, **kw: calls[host].append(list(map(str, args))))
+try:
+    install("linux", fixture / "invalid", root=fixture / "with space",
+            run=lambda *args, **kw: sys.exit("unexpected scheduler call"))
+except ValueError as error:
+    assert "whitespace" in str(error), error
+else:
+    raise AssertionError("invalid checkout path accepted")
 print(json.dumps(calls))
 "#,
         ])
@@ -81,7 +88,9 @@ print(json.dumps(calls))
     let read = |name| std::fs::read_to_string(linux.join(name)).unwrap();
     let service = read("plangraph-stall-watchdog.service");
     assert!(service.contains("plangraph.spawner.stall_watchdog"));
-    assert!(service.contains(&checkout.display().to_string()));
+    assert!(service
+        .lines()
+        .any(|line| line == format!("WorkingDirectory={}", checkout.display())));
     assert!(!service.contains(&checkout.join("src/src").display().to_string()));
     assert!(read("plangraph-stall-watchdog.timer").contains("OnUnitActiveSec=120"));
     let remote = read("plangraph-remote-probe.service");

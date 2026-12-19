@@ -31,8 +31,6 @@ pub mod stamp;
 mod stamp_tests;
 pub mod systemd;
 pub(crate) mod unit_templates;
-mod watchdog;
-pub use watchdog::install as install_linux_watchdog;
 mod validate;
 
 pub use roles::{host_roles, this_host_roles};

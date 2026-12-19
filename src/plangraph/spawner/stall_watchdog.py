@@ -409,8 +409,40 @@ def install(host, destination, *, python=None, root=None, run=subprocess.run, di
     root = Path(root or Path(__file__).resolve().parents[3]).resolve()
     destination = Path(destination)
     destination.mkdir(parents=True, exist_ok=True)
+    templates = root / 'deploy/watchdog'
     if host == 'linux':
-        run([os.environ.get("PLANGRAPH_BIN") or "plangraph", "linux-watchdog-install", root, python, destination], check=True, timeout=180)
+        if any(char.isspace() for char in str(root)):
+            raise ValueError('Linux watchdog root must not contain whitespace')
+        for name in ('service', 'timer'):
+            text = (templates / ('watchdog.' + name)).read_text()
+            text = text.replace('@PYTHON@', python).replace('@ROOT@', str(root))
+            (destination / ('plangraph-stall-watchdog.' + name)).write_text(text)
+        config = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'plangraph/watchdog.env'
+        (destination / 'plangraph-remote-probe.service').write_text(
+            '[Service]\nType=oneshot\nWorkingDirectory=' + str(root) + '\nEnvironment=PYTHONPATH=src\n'
+            'Environment="PLANGRAPH_PROBE_ROOT=' + str(root) + '"\n'
+            'EnvironmentFile=-"' + str(config) + '"\n'
+            'ExecStart=' + python + ' -m plangraph.spawner.remote_probe\n')
+        (destination / 'plangraph-remote-probe.timer').write_text(
+            '[Timer]\nOnBootSec=2min\nOnUnitActiveSec=2min\n[Install]\nWantedBy=timers.target\n')
+        run(['systemctl', '--user', 'daemon-reload'], check=True)
+        configured = {}
+        try:
+            for line in config.read_text().splitlines():
+                line = line.strip()
+                if not line or line.startswith(('#', ';')) or '=' not in line:
+                    continue
+                key, value = line.split('=', 1)
+                value = value.strip()
+                if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+                    value = value[1:-1]
+                configured[key.strip()] = value
+        except (OSError, UnicodeError):
+            pass
+        if not all(configured.get(k, '').strip()
+                   for k in ('PLANGRAPH_PROBE_HOSTS', 'PLANGRAPH_PROBE_NOTIFY_CMD')):
+            run(['systemctl', '--user', 'disable', '--now', 'plangraph-remote-probe.timer'], check=True)
+        run(['systemctl', '--user', 'enable', '--now', 'plangraph-stall-watchdog.timer'], check=True)
     elif host == 'windows':
         run([os.environ.get("PLANGRAPH_BIN") or "plangraph", "windows-watchdog-install", root, python, destination, ("enabled", "disabled")[disabled]], check=True, timeout=60)
     else:

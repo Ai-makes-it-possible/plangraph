@@ -259,6 +259,38 @@ def test_tick_cli_persists_status_and_delivers_w12(tmp_path, monkeypatch, capsys
     assert capsys.readouterr().out.startswith('! stall ')
 
 
+@pytest.mark.parametrize('config_text', ['', 'PLANGRAPH_PROBE_HOSTS=fixture',
+    'PLANGRAPH_PROBE_HOSTS=fixture\nPLANGRAPH_PROBE_NOTIFY_CMD=notify --json',
+    '# comment\nbare-token\nPLANGRAPH_PROBE_HOSTS=fixture\nPLANGRAPH_PROBE_NOTIFY_CMD=notify --json=a',
+    'PLANGRAPH_PROBE_HOSTS=fixture\nPLANGRAPH_PROBE_NOTIFY_CMD="notify --json"'])
+def test_probe_timer_requires_service_config(tmp_path, monkeypatch, config_text):
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path))
+    monkeypatch.delenv('PLANGRAPH_PROBE_HOSTS', raising=False)
+    monkeypatch.delenv('PLANGRAPH_PROBE_NOTIFY_CMD', raising=False)
+    config = tmp_path / 'plangraph/watchdog.env'
+    config.parent.mkdir()
+    config.write_text(config_text)
+    calls = []
+    w.install('linux', tmp_path, run=lambda args, **kw: calls.append(args))
+    disabled = ['systemctl', '--user', 'disable', '--now', 'plangraph-remote-probe.timer']
+    assert (disabled in calls) == ('PLANGRAPH_PROBE_NOTIFY_CMD' not in config_text)
+
+
+@pytest.mark.parametrize('config_text', [None, 'PLANGRAPH_PROBE_HOSTS=fixture',
+    'PLANGRAPH_PROBE_NOTIFY_CMD=""'])
+def test_probe_timer_environment_fallback(tmp_path, monkeypatch, config_text):
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path))
+    monkeypatch.setenv('PLANGRAPH_PROBE_HOSTS', 'fixture')
+    monkeypatch.setenv('PLANGRAPH_PROBE_NOTIFY_CMD', 'notify')
+    if config_text is not None:
+        config = tmp_path / 'plangraph/watchdog.env'
+        config.parent.mkdir()
+        config.write_text(config_text)
+    calls = []
+    w.install('linux', tmp_path, run=lambda args, **kw: calls.append(args))
+    assert any('disable' in call for call in calls)
+
+
 def test_findings_without_bridge_report_unconfigured(tmp_path, monkeypatch):
     monkeypatch.setenv('PLANGRAPH_SPAWN_STATE', str(tmp_path))
     monkeypatch.delenv('PLANGRAPH_WATCHDOG_DELIVERY', raising=False)
