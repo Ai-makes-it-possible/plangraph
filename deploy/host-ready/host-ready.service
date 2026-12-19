@@ -7,6 +7,6 @@ WorkingDirectory=%h/code/plangraph
 Environment=PYTHONPATH=%h/code/plangraph/src
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 EnvironmentFile=-%h/.config/plangraph/plangraph.env
-ExecStart=/usr/bin/python3 -m plangraph.spawner.host_ready
+ExecStart=%h/.local/bin/pg-spawnd host readiness-sweep
 TimeoutStartSec=135s
 UMask=0077

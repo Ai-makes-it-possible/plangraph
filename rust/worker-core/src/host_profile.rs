@@ -104,6 +104,8 @@ pub struct HostProfile {
     pub host: String,
     /// Directory of the python environment the test tools live in (`bin/python` inside).
     pub python_env: Option<String>,
+    /// Directory containing the Codex executable used by the readiness service.
+    pub codex_bin_dir: Option<String>,
     /// Configured writer cap, independent of the hardware.
     pub max_writers: Option<u32>,
     /// Fleet limit, taking precedence over the legacy profile key.
@@ -136,13 +138,6 @@ pub struct RustBuildOverride {
     pub incremental: Option<bool>,
     pub min_jobs: Option<usize>,
     pub debug_info: Option<String>,
-}
-
-fn valid_host(id: &str) -> bool {
-    let mut chars = id.chars();
-    chars.next().is_some_and(|c| c.is_ascii_lowercase())
-        && id.len() <= 32
-        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
 /// A path with no quoting or substitution characters; `$HOME/` may lead it and is the only `$`.
@@ -393,5 +388,7 @@ impl HostProfile {
     }
 }
 
+mod local;
+use local::valid_host;
 #[cfg(test)]
 mod tests;

@@ -52,7 +52,7 @@ fn readiness_followup_unit_runs_readiness_for_registry_hosts() {
     let service = read("deploy/host-ready/host-ready.service");
     assert!(service
         .lines()
-        .any(|line| line == "ExecStart=/usr/bin/python3 -m plangraph.spawner.host_ready"));
+        .any(|line| line == "ExecStart=%h/.local/bin/pg-spawnd host readiness-sweep"));
     let timer = read("deploy/host-ready/host-ready.timer");
     let seconds = |text: &str, prefix: &str, suffix: &str| -> u32 {
         text.lines()

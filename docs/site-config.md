@@ -95,8 +95,9 @@ incremental compilation and uses the host sccache service when configured.
 Host-run commands on Unix are non-interactive. If the client disconnects, the
 remote build step stops its process group and releases the Cargo lease. The
 remote shell cleans up the disposable worktree and any uploaded bundle.
-When the product checkout holds `configuration/hosts/<host>.toml`
-the host's profile applies: the checkout is the profile's `[checkouts]` entry for the repository the
+The host profile comes from `$XDG_CONFIG_HOME/plangraph/hosts/<host>.toml`
+(`~/.config/plangraph/hosts/<host>.toml` by default) or the checkout's
+`configuration/hosts/<host>.toml`. The checkout is the profile's `[checkouts]` entry for the repository the
 local checkout's `origin` names (a head of another repository no longer runs in the default clone),
 the profile's `python_env/bin` leads `PATH`, and the cargo target and work directory sit on the
 build and worktree drive the profile's selection rule picks from the free space measured on the host
@@ -112,7 +113,7 @@ a read or write failure before launching work.
 `host-run` advances the persisted cursor for a role when its selection rule is
 `round-robin`. For native writer launches and resumes, the receiving host uses
 its registry `self` entry to locate the product checkout and read the build
-drives in `configuration/hosts/<id>.toml`. When the profile supplies no build
+drives in the site's profile first. When the profile supplies no build
 drives, admission uses `PLANGRAPH_BUILD_MOUNTS` from the host registry or the
 launch environment. The Cargo target is `<mount>/plangraph/cargo-target`.
 Native writer admission refuses the home-cache fallback. A missing build mount

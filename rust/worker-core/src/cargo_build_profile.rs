@@ -171,15 +171,10 @@ impl BuildConfig {
             if !checkout.is_absolute() {
                 return Err(io::Error::other("local product checkout must be absolute"));
             }
-            let path = HostProfile::path_in(&checkout, id);
-            if path.try_exists()? {
-                let profile = HostProfile::load(&path)
-                    .map_err(|error| io::Error::other(format!("disk_low: host {id}: {error}")))?;
-                if profile.host != id {
-                    return Err(io::Error::other(format!(
-                        "disk_low: host {id}: host profile id differs"
-                    )));
-                }
+            let site_dir = config.join("plangraph");
+            if let Some(profile) = HostProfile::for_site(&site_dir, &checkout, id)
+                .map_err(|error| io::Error::other(format!("disk_low: host {id}: {error}")))?
+            {
                 let mut generated = profile.env(&home, 0, &|_| None);
                 if let Some(mounts) = generated.remove(BUILD_MOUNTS) {
                     result.mounts = Some(mounts.into());
