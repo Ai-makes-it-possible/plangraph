@@ -38,19 +38,14 @@ fn docs_map_has_one_inbox_watermark_destination() {
 /// Each source pattern lists its alternative documents in a single rule.
 #[test]
 fn docs_map_has_one_rule_per_source_pattern() {
-    let map = read(".docs-map");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let rules = pg_worker_core::writer_docs_map::checkout_rules(&root).unwrap();
+    assert!(!rules.is_empty(), "expected docs-map rules");
     let mut sources = BTreeSet::new();
     let mut duplicates = BTreeSet::new();
-    for rule in map
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.starts_with('#'))
-    {
-        if let Some((source, _)) = rule.split_once(" -> ") {
-            let source = source.trim();
-            if !sources.insert(source) {
-                duplicates.insert(source);
-            }
+    for (source, _) in &rules {
+        if !sources.insert(source) {
+            duplicates.insert(source);
         }
     }
     assert!(
