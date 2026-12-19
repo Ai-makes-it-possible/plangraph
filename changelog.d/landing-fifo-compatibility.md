@@ -1,0 +1,1 @@
+Landing readiness works with the gh 2.45 check format. Keeper runs lease admission through the Rust policy in the existing database transaction and returns structured refusals for invalid or unauthorized FIFO requests.

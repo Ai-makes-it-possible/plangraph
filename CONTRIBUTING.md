@@ -92,6 +92,9 @@ For keeper-backed landing, give `merge_batch.py build --review-runs FILE` the it
 for each PR. Build and push both check review bindings, keeper dependencies, the base, and the
 schema change before publishing a train. See [landing trains](docs/landing-train.md).
 
+The Keeper-backed land command checks the saved PR and exact head before it
+requests a FIFO lease. Its check reader accepts the piped format from gh 2.45.
+
 `tools/merge_batch.py push` also waits without an overall deadline and forwards
 git and hook output to stderr while the hook enforces its per-step bounds.
 Preflight, the affected-test runner and `plangraph fast-checks` put rustup's bin directory (`$CARGO_HOME/bin`, else `~/.cargo/bin`) first on their children's `PATH` when it is missing, so they find cargo from a non-login shell. An owned receipt run waits for a cargo pool check slot (`<target>-pool/slot-N`, with slot zero reserved for writers) for `PG_FAST_CHECK_SLOT_WAIT_S` seconds, default 900. A timeout or a one-slot pool exits 75 busy before any check runs. Affected mode lints the crates whose sources changed and tests those crates and their dependents. The Rust step resolves `protoc` (`PROTOC`, then `~/.local/bin/protoc`, then `PATH`) before cargo when a target pulls a protobuf build script, and refuses within a second with a named message when it is missing. The shared subprocess runner kills the process group on a caller-supplied

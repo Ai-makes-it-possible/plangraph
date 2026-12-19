@@ -4,6 +4,9 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[path = "support/keeper_python.rs"]
+mod keeper_python;
+
 /// Use the policy protocol that Keeper runs within a lease transaction.
 fn policy(action: &str, request: Value) -> Value {
     let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"))
@@ -90,28 +93,34 @@ case "$1 $2" in
     printf '{"state":"OPEN","isDraft":false,"headRefOid":"%s"}\n' "$head"
     ;;
   'pr checks')
+    case " $* " in *' --json '*) exit 1 ;; esac
     : > "$FIXTURE_CHECKED"
-    printf '[{"name":"ci","bucket":"pass"}]\n'
+    printf '%s\t%s\t%s\t%s\t%s\n' "$FIXTURE_CHECK_NAME" "$FIXTURE_BUCKET" 0 'https://example.invalid/run' ''
     ;;
   *) exit 23 ;;
 esac
 "#,
     );
     let head = "a".repeat(40);
-    let run = |flip| {
+    let run = |flip, batch_status: &str, name, bucket, checks: Option<&str>| {
         let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"))
             .args(["landing", "ready-lease"])
             .env("PATH", dir.path())
             .env("FIXTURE_HEAD", &head)
             .env("FIXTURE_OTHER", "b".repeat(40))
             .env("FIXTURE_FLIP", flip)
-            .env("FIXTURE_CHECKED", dir.path().join(flip))
+            .env("FIXTURE_CHECK_NAME", name)
+            .env("FIXTURE_BUCKET", bucket)
+            .env(
+                "FIXTURE_CHECKED",
+                dir.path().join(format!("{flip}-{batch_status}")),
+            )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        let request = json!({"repo":"fixture/project","pr":12,"head":head,"batch_key":"stable"});
+        let request = json!([{"repo":"fixture/project","pr":12,"head":(batch_status == "pushed").then_some(&head),"name":"batch","plan":"stable","status":batch_status},12,checks]);
         child
             .stdin
             .take()
@@ -120,7 +129,7 @@ esac
             .unwrap();
         child.wait_with_output().unwrap()
     };
-    let good = run("no");
+    let good = run("no", "pushed", "ci", "pass", None);
     assert!(
         good.status.success(),
         "{}",
@@ -131,19 +140,56 @@ esac
         ready["ticket"],
         json!({"batch_key":"stable","head":head,"ready":true})
     );
-    let changed = run("yes");
+    let changed = run("yes", "pushed", "ci", "pass", None);
     assert!(!changed.status.success());
     assert!(String::from_utf8_lossy(&changed.stderr).contains("changed while reading its checks"));
+    let mut journal = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .args(["landing", "journal-body"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    journal
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(
+            json!({"action":"acquire","repo":ready,"owner":"0".repeat(32)})
+                .to_string()
+                .as_bytes(),
+        )
+        .unwrap();
+    let journal = journal.wait_with_output().unwrap();
+    assert!(journal.status.success());
+    let wire: Value = serde_json::from_slice(&journal.stdout).unwrap();
+    assert_eq!(wire["repo"], "fixture/project");
+    let ticket: Value = serde_json::from_str(
+        wire["owner"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("pg-fifo:")
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(ticket["ticket"], ready["ticket"]);
+    let built = run("no", "built", "ci", "pass", None);
+    assert!(!built.status.success());
+    assert!(String::from_utf8_lossy(&built.stderr).contains("push it first"));
+    assert!(!dir.path().join("no-built").exists());
+    assert!(!run("no", "pushed", "ci\tpass", "fail", Some("ci"))
+        .status
+        .success());
+    assert!(
+        run("no", "pushed", "ci\textra", "skipping", Some("ci\textra"))
+            .status
+            .success()
+    );
 }
 
 /// Drive the live Python adapter through the real Rust policy binary.
 fn keeper_transaction() {
     use pyo3::{prelude::*, types::*};
-    Python::attach(|py| -> PyResult<()> {
-        let path = py.import("sys")?.getattr("path")?.cast_into::<PyList>()?;
-        path.insert(0, concat!(env!("CARGO_MANIFEST_DIR"), "/../../src"))?;
-        let env = py.import("os")?.getattr("environ")?;
-        env.set_item("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"))?;
+    keeper_python::with_policy(|py| {
         let sqlite = py.import("sqlite3")?;
         let conn = sqlite.call_method1("connect", (":memory:",))?;
         conn.setattr("row_factory", sqlite.getattr("Row")?)?;
@@ -155,34 +201,81 @@ fn keeper_transaction() {
         let principal = types.call((), Some(&identity))?;
         let fields = PyDict::new(py);
         let connection = conn.clone().unbind();
-        let write = PyCFunction::new_closure(py, None, None, move |args, _| connection.clone_ref(args.py()))?;
+        let write = PyCFunction::new_closure(py, None, None, move |args, _| {
+            connection.clone_ref(args.py())
+        })?;
         let role = PyCFunction::new_closure(py, None, None, |_, _| ())?;
         fields.set_item("conn", conn)?;
         fields.set_item("_write", write)?;
         fields.set_item("_require_role", role)?;
         let store = types.call((), Some(&fields))?;
-        let mixin = py.import("plangraph.keeper.store_merge_locks")?.getattr("MergeLocksMixin")?;
+        let mixin = py
+            .import("plangraph.keeper.store_merge_locks")?
+            .getattr("MergeLocksMixin")?;
         let json = py.import("json")?;
         let body = |value: Value| json.call_method1("loads", (value.to_string(),));
         let repo = "fixture/project";
         let acquire = |owner: &str, now| -> PyResult<Bound<'_, PyAny>> {
-            mixin.call_method1("_lock_acquire", (&store, &principal, repo, body(json!({"owner":owner,"ttl_s":60}))?, now))
+            mixin.call_method1(
+                "_lock_acquire",
+                (
+                    &store,
+                    &principal,
+                    repo,
+                    body(json!({"owner":owner,"ttl_s":60}))?,
+                    now,
+                ),
+            )
         };
         let release = |fence: &Bound<'_, PyAny>, now| -> PyResult<()> {
             mixin.call_method1("_lock_release", (&store, &principal, repo, fence, now))?;
             Ok(())
         };
         let ticket = |batch_key: &str, nonce: char| {
-            format!("pg-fifo:{}", json!({
-                "owner":nonce.to_string().repeat(32),
-                "ticket":{"head":"a".repeat(40),"batch_key":batch_key,"ready":true}
-            }))
+            format!(
+                "pg-fifo:{}",
+                json!({
+                    "owner":nonce.to_string().repeat(32),
+                    "ticket":{"head":"a".repeat(40),"batch_key":batch_key,"ready":true}
+                })
+            )
         };
         let active = acquire("legacy", 99)?;
         let first = ticket("first", 'a');
         let second = ticket("second", 'b');
+        let refused = |principal: &Bound<'_, PyAny>, repo, owner, expected: &str| -> PyResult<()> {
+            let result = mixin.call_method1(
+                "_lock_acquire",
+                (
+                    &store,
+                    principal,
+                    repo,
+                    body(json!({"owner":owner,"ttl_s":60}))?,
+                    99,
+                ),
+            );
+            let error = result.unwrap_err();
+            assert_eq!(
+                error.value(py).getattr("code")?.extract::<String>()?,
+                expected
+            );
+            Ok(())
+        };
+        let worker = types.call((), Some(&identity))?;
+        worker.setattr("role", "worker")?;
+        refused(&worker, repo, first.as_str(), "forbidden")?;
+        refused(&principal, repo, "pg-fifo:{}", "validation")?;
+        refused(
+            &principal,
+            "@merge-waits/fixture/project",
+            "normal",
+            "validation",
+        )?;
         let position = |response: Bound<'_, PyAny>| -> PyResult<u64> {
-            response.get_item("waiting")?.get_item("position")?.extract()
+            response
+                .get_item("waiting")?
+                .get_item("position")?
+                .extract()
         };
         assert_eq!(position(acquire(&first, 100)?)?, 1);
         assert_eq!(position(acquire(&second, 101)?)?, 2);
@@ -191,11 +284,20 @@ fn keeper_transaction() {
         let first = acquire(&first, 104)?;
         assert_eq!(first.get_item("token")?.extract::<u64>()?, 2);
         release(&first, 105)?;
-        assert_eq!(acquire(&second, 106)?.get_item("token")?.extract::<u64>()?, 3);
-        let report = mixin.call_method1("_land", (&store, &principal, body(json!({"action":"lock-waits","repo":repo}))?, 107))?;
+        assert_eq!(
+            acquire(&second, 106)?.get_item("token")?.extract::<u64>()?,
+            3
+        );
+        let report = mixin.call_method1(
+            "_land",
+            (
+                &store,
+                &principal,
+                body(json!({"action":"lock-waits","repo":repo}))?,
+                107,
+            ),
+        )?;
         assert_eq!(report.get_item("longest_wait_s")?.extract::<u64>()?, 5);
-        path.del_item(0)?;
-        env.del_item("PG_KEEPER_POLICY_BIN")?;
         Ok(())
-    }).unwrap();
+    });
 }

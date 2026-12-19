@@ -57,9 +57,7 @@ fn execute(env: &Env, args: &[String]) -> Result<Value, String> {
     };
     match args {
         [command] if command == "journal" => {
-            let mut body =
-                serde_json::from_reader(io::stdin().lock()).map_err(|_| "invalid landing JSON")?;
-            queue::bind_journal(&mut body)?;
+            let body = queue::journal_body(io::stdin().lock())?;
             let answer = keeper.call("land", Some(body))?;
             if let Some(wait) = answer["waiting"].as_object() {
                 return Err(format!(
@@ -69,6 +67,7 @@ fn execute(env: &Env, args: &[String]) -> Result<Value, String> {
             }
             Ok(answer)
         }
+        [command] if command == "journal-body" => queue::journal_body(io::stdin().lock()),
         [command] if command == "ready-lease" => queue::ready_lease(io::stdin().lock()),
         [command, repo] if command == "lock-waits" => keeper.call(
             "land",
@@ -78,6 +77,6 @@ fn execute(env: &Env, args: &[String]) -> Result<Value, String> {
         [command, rest @ ..] if command == "verify-hosts" => crate::landing_hosts::run(env, rest),
         [command] if command == "host-agent" => crate::landing_hosts::agent(),
         [command, rest @ ..] if command == "report" => crate::landing_report::run(&keeper, rest),
-        _ => Err("usage: plangraph landing journal|ci-import".into()),
+        _ => Err("usage: plangraph landing journal|journal-body|ready-lease|lock-waits|ci-import|verify-hosts|host-agent|report".into()),
     }
 }
