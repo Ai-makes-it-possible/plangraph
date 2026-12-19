@@ -20,8 +20,7 @@ fn split_socket(fixture: &Fixture) -> (PathBuf, PathBuf) {
     mode(fixture, "split");
     let runtime = fixture.root.path().join("runtime");
     let socket_dir = runtime.join("plangraph");
-    fs::create_dir_all(&socket_dir).unwrap();
-    fs::set_permissions(&socket_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    pg_worker_core::run::record_io::ensure_private_dir(&socket_dir).unwrap();
     let socket = socket_dir.join("spawnd.sock");
     fs::write(
         fixture

@@ -51,7 +51,7 @@ fn muse_refusal_moves_the_review_to_the_next_leg() {
             "card":{"estimate_tokens":1000,"diff_ref":{"repo":repo.path(),"base":base,"head":head}}
         })));
         assert_eq!(result["attempts"][0]["skip_reason"], refusal, "{result}");
-        assert_eq!(result["chosen_leg"], next, "{result}");
+        assert_eq!(result["chosen_leg"], bounded_choice(next), "{result}");
         assert_eq!(result["status"], "completed", "{result}");
     }
 }
@@ -121,7 +121,7 @@ fn review_quota_falls_through_without_waiting_and_names_served_model() {
             1
         );
         if !no_fallthrough {
-            assert_eq!(r["chosen_leg"], next);
+            assert_eq!(r["chosen_leg"], bounded_choice(next));
             assert_eq!(r["served_model"], "claude-sonnet-5-5");
             assert_eq!(r["served_family"], "anthropic");
             assert_eq!(r["attempts"][1]["status"], "skipped");
@@ -142,6 +142,12 @@ fn review_quota_falls_through_without_waiting_and_names_served_model() {
         }
     }
 }
+/// The native supervisor records the catalog's default limits on each chosen review leg.
+fn bounded_choice(mut leg: serde_json::Value) -> serde_json::Value {
+    leg["review_limits"] = json!({"max_changed_lines":400, "wall_clock_seconds":2700});
+    leg
+}
+
 fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
@@ -270,7 +276,7 @@ fn review_diff_only_accept_consumes_an_attempt() {
         result["attempts"][0]["skip_reason"],
         "no_verdict: files_read_missing"
     );
-    assert_eq!(result["chosen_leg"], next);
+    assert_eq!(result["chosen_leg"], bounded_choice(next));
 }
 
 #[test]

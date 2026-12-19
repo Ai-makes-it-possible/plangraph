@@ -78,7 +78,11 @@ fn quota_tries_replacement(status: u16, alternative: &str, diagnostic: &str, ski
         "role":"review","writer_families":["openai"],"wait_seconds":120,"verbose":true}),
     ));
     assert_eq!(review["status"], "completed", "{review}");
-    assert_eq!(review["chosen_leg"], replacement, "{review}");
+    assert_eq!(
+        review["chosen_leg"],
+        super::bounded_choice(replacement),
+        "{review}"
+    );
     let page = pg_worker_core::run::lifecycle::page(fixture.state.path(), 0).unwrap();
     assert!(
         page["rows"].as_array().unwrap().iter().any(|row| {

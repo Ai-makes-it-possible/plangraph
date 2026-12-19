@@ -79,9 +79,12 @@ fn native_write_probe_checks_the_writers_temporary_directory() {
             assert_eq!(env(&probe, "TMP"), expected);
         }
         let args: Vec<_> = probe.get_args().collect();
-        assert!(args.contains(&std::ffi::OsStr::new(
-            "sandbox_workspace_write.exclude_slash_tmp=true"
-        )));
+        for setting in [
+            "sandbox_workspace_write.exclude_slash_tmp=true",
+            "sandbox_workspace_write.exclude_tmpdir_env_var=true",
+        ] {
+            assert!(args.contains(&std::ffi::OsStr::new(setting)), "{setting}");
+        }
         let start = args
             .iter()
             .position(|arg| *arg == "--child-check-writes")

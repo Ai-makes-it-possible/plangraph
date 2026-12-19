@@ -92,7 +92,11 @@ fn muse_incomplete_exit_and_first_output_timeout_fall_through() {
         install_plan(&fixture, repo.path(), &next, "");
         let record = dispatch(&mut fixture, repo.path(), &base, &head, false);
         assert_eq!(record["attempts"][0]["skip_reason"], reason, "{record}");
-        assert_eq!(record["chosen_leg"], next, "{record}");
+        assert_eq!(
+            record["chosen_leg"],
+            super::bounded_choice(next),
+            "{record}"
+        );
         assert_eq!(record["status"], "completed", "{record}");
     }
 }

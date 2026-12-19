@@ -42,6 +42,19 @@ fn registered_checkout_compares_unnamed_builds_and_requested_hosts() {
     assert_eq!(compare("research", false, false), false);
 }
 
+#[test]
+fn a_private_repository_keeps_its_local_admission_queue() {
+    let mut request = json!({"compare_local":true,"public":false});
+    let may_queue = |request| placement_request("--overflow-queue", request);
+    assert_eq!(may_queue(request.clone()), true);
+    request["public"] = json!(true);
+    assert_eq!(may_queue(request.clone()), false);
+    request["retry_native_disk"] = json!(true);
+    assert_eq!(may_queue(request.clone()), true);
+    request["sandbox_blocked"] = json!(true);
+    assert_eq!(may_queue(request), false);
+}
+
 #[cfg(unix)]
 #[test]
 fn unavailable_placement_command_returns_a_refusal() {
@@ -100,8 +113,10 @@ fn legacy_overflow_dispatches_an_admitted_local_fallback() {
     let lookup = home.join("bin");
     let config = home.join("config/plangraph");
     let repo = home.join("repo");
+    let mount = home.join("build-mount");
     std::fs::create_dir(&lookup).unwrap();
     std::fs::create_dir(&repo).unwrap();
+    std::fs::create_dir(&mount).unwrap();
     std::fs::create_dir_all(&config).unwrap();
     let card = home.join("card.json");
     let prompt = home.join("prompt");
@@ -126,6 +141,8 @@ fn legacy_overflow_dispatches_an_admitted_local_fallback() {
         let output = pg_worker_core::host_command::capture(
             placement_python(home, &lookup)
                 .env("PLANGRAPH_DISK_FLOOR_GB", "0")
+                .env("PLANGRAPH_BUILD_MOUNTS", &mount)
+                .env("PG_TEST_BUILD_MOUNT", &mount)
                 .args(["-m", "plangraph.spawner.overflow", "spawn", "--repo"])
                 .arg(&repo)
                 .arg("--card")

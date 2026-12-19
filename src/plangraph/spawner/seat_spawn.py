@@ -428,7 +428,7 @@ def admit(service, options, *, card=None, preview=False):
     health = local_health(disk)
     sandbox_blocked = health and health.startswith(overflow.SANDBOX_UNAVAILABLE)
     retry_native_disk = native and disk and disk.startswith(('disk_low:', 'cargo_target_cap:'))
-    may_queue = not (remote_first or preview or sandbox_blocked) and (retry_native_disk or not (placed or compare_local))
+    may_queue = (queue_policy[1] is True) if (queue_policy := __import__("plangraph.planner.jev_shadow", fromlist=["guarded"]).guarded(lambda: json.loads(overflow.subprocess.check_output([__import__("plangraph.spawner.host_ready_source", fromlist=["build_target_binary"]).build_target_binary(), "place", "--overflow-queue"], input=json.dumps(dict(remote_first=bool(remote_first), preview=bool(preview), sandbox_blocked=bool(sandbox_blocked), retry_native_disk=bool(retry_native_disk), placed=bool(placed), compare_local=bool(compare_local), public=bool(public))).encode(), stderr=overflow.subprocess.DEVNULL, timeout=15)), 16))[0] == "ok" else not (remote_first or preview or sandbox_blocked) and (retry_native_disk or not (placed or compare_local))
     queued, window = options.get('_writer_queue'), admission_window() if may_queue else 0
     target_refusal = None
     attempted_remote = False

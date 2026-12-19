@@ -512,6 +512,8 @@ attempt and prefers the same upstream model at another admitted provider.
 An OpenCode Go monthly cap also makes the admitted free Muse or SubQ variant
 eligible for priority. Further attempts skip the capped Go subscription
 models and use the remaining admitted legs in route order.
+The chosen leg records the effective catalog ceilings in `review_limits`, even
+when a quota refusal sent the run to a fallback.
 The journal records the start of an attempt even when it exits on the first poll.
 
 ## Planner pack order

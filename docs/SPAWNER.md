@@ -131,6 +131,8 @@ local launch. Placement considers ready workers before
 `placement_fallback` hosts. The local candidate can be compared using current CPU measurements.
 Candidates with CPU readings are ranked by CPU headroom and pressure. Candidates without
 readings are ranked by free RAM above their memory floor.
+Private repositories retain the bounded local admission queue when memory is low, even when
+the launch would compare local and remote workers for a public repository.
 For a pinned leg, Rust placement evaluates the age of each host's availability
 probe against the timestamp supplied by the launch adapter.
 A host whose `roles` list no development role, or whose `max_runs` is zero,
@@ -353,7 +355,9 @@ Writer trailer leaves the part eligible for another attempt.
 The group ends with the launch error after three consecutive launch failures
 outside parameter validation. Adapter exits report the last line of the first
 8 KiB of stderr. Joint integration scopes honor requested paths, with one
-90-second budget for index, text and dependency lookups.
+90-second budget for index, text and dependency lookups. With no discovered
+contract edges, these scopes bind the changed files so each integration review
+can provide file citations for its exact scope.
 Concurrent dispatches wait for a contended leg lock within the seat admission
 budget. Routes with seat queueing disabled allow 30 seconds for the lock.
 Binary files and files above the inline byte limit receive their own

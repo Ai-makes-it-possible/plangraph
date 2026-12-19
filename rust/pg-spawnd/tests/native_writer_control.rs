@@ -10,42 +10,6 @@ use std::{
     process::{Command, Stdio},
 };
 
-/// The Rust fleet listing preserves the owner row and emits one row for its mirrored receipt.
-#[test]
-fn ps_lists_a_mirrored_native_writer_once() {
-    let state = TempDir::new();
-    let adapter = state.path().join("adapter");
-    let rows = json!({"runs":[
-        {"run_id":"run-native","host":"worker","status":"queued","origin_receipt":true,"item_keys":["demo:ITEM"],"writer_place_released":true},
-        {"run_id":"run-other","host":"origin","status":"completed"},
-        {"run_id":"run-native","host":"worker","status":"running","pid":123},
-        {"host":"unknown-worker","status":"unknown"}
-    ]});
-    pg_worker_core::executable_test_support::write_private_executable(
-        &adapter,
-        format!("#!/bin/sh\nprintf '%s' '{rows}'\n"),
-    );
-    let output = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
-        .args(["ps", "--state"])
-        .arg(state.path())
-        .env("PG_SPAWND_ADAPTER", &adapter)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let runs = result["runs"].as_array().unwrap();
-    assert_eq!(runs.len(), 3);
-    assert_eq!(runs[0]["status"], "running");
-    assert_eq!(runs[0]["item_keys"], json!(["demo:ITEM"]));
-    assert_eq!(runs[0]["writer_place_released"], true);
-    assert_eq!(runs[1]["run_id"], "run-other");
-    assert_eq!(runs[2]["status"], "unknown");
-}
-
 /// The owner-local CLI must wait for both the writer and its child before reporting cancellation.
 #[cfg(target_os = "linux")]
 #[test]

@@ -200,6 +200,9 @@ pub(crate) fn execute(
         if rest == ["--overflow-compare"] {
             return crate::overflow_placement::compare(std::io::stdin().lock(), out);
         }
+        if rest == ["--overflow-queue"] {
+            return crate::overflow_placement::local_queue(std::io::stdin().lock(), out);
+        }
         return crate::place::execute(&rest, out);
     }
     #[cfg(target_os = "linux")]

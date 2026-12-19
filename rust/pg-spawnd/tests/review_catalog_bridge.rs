@@ -39,39 +39,42 @@ fn explicit_codex_probe_keeps_ids_and_ranks_in_sync() {
     }
 }
 
-/// A dead helper leaves both installed projections available to the planner.
+/// A missing or corrupt on-disk projection falls back to the packaged catalog.
 #[test]
 fn review_projection_transport_failure_keeps_packaged_data() {
-    let output = test_python::command()
-        .args([
-            "-c",
-            r#"
-import subprocess
-from unittest.mock import patch
+    let root = tempfile::tempdir().unwrap();
+    let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let catalog = checkout.join("catalog/ai-registry.json");
+    let load = |file: &std::path::Path| projection(&["--load"], file, &["gpt-6.2-sol-medium"]);
+    let packaged = load(&checkout.join("src/plangraph/config/spawner-review-order.json"));
+    assert_eq!(packaged["native"]["ids"][0], "agy-gemini-4-hydrogen-high");
+    let catalog = projection(&["--catalog"], &catalog, &[]);
+    assert!(catalog["models"]
+        .as_object()
+        .is_some_and(|models| !models.is_empty()));
+    assert!(
+        catalog["policy"]["spawner_seats"]["opencode-go-kimi-k3.1-pro"]["roles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|role| role == "review")
+    );
+    let path = root.path().join("projection.json");
+    assert_eq!(load(&path), packaged);
+    std::fs::write(&path, "invalid JSON").unwrap();
+    assert_eq!(load(&path), packaged);
+}
 
-for exception in (subprocess.TimeoutExpired, FileNotFoundError):
-    real_run = subprocess.run
-    failure = exception(['pg-spawnd'], 10) if exception is subprocess.TimeoutExpired else exception()
-    def run(argv, *args, **kwargs):
-        if 'render-review-order' in argv:
-            raise failure
-        return real_run(argv, *args, **kwargs)
-    with patch.object(subprocess, 'run', run):
-        from plangraph.planner import legs
-        legs._catalog_registry.cache_clear()
-        legs._review_order_projection.cache_clear()
-        assert legs._catalog_registry()['models']
-        assert legs.review_order()[0] == legs.REVIEW_HYDROGEN
-        assert any(leg.id == 'opencode-go-kimi-k3.1-pro' for leg in legs.routed_review_legs())
-"#,
-        ])
+fn projection(before: &[&str], file: &std::path::Path, after: &[&str]) -> Value {
+    let result = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+        .arg("render-review-order")
+        .args(before)
+        .arg(file)
+        .args(after)
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(result.status.success(), "{result:?}");
+    serde_json::from_slice(&result.stdout).unwrap()
 }
 
 /// Run the Python planner against a fixed credential policy and disposable state.
@@ -79,15 +82,16 @@ fn planner_fixture(script: &str) -> Value {
     let root = tempfile::tempdir().unwrap();
     let mut command = test_python::command();
     assert!(test_python::use_cargo_binary(&mut command, "plangraph"));
-    let output = command
+    command
         .env("XDG_CONFIG_HOME", root.path())
         .env("XDG_STATE_HOME", root.path())
         .env("PLANGRAPH_CATALOG_DB", root.path().join("catalog.sqlite"))
         .env_remove("PLANGRAPH_ROUTE_POLICY")
         .args(["-c", &format!("{PLANNER_FIXTURE}\n{script}")])
-        .arg(root.path())
-        .output()
-        .unwrap();
+        .arg(root.path());
+    let output =
+        pg_worker_core::host_command::capture(&mut command, std::time::Duration::from_secs(60))
+            .unwrap();
     assert!(
         output.status.success(),
         "{}",
@@ -119,14 +123,14 @@ def ids(plan):
     return [leg.id for leg in plan.legs]
 "#;
 
-const NATIVE_LEAD: &[&str] = &[
-    "agy-gemini-4-hydrogen-high",
+const PLANNER_LEAD: &[&str] = &[
     "opencode-go-muse-ember",
     "opencode-go-subq-savant",
     "opencode-go-deepseek-v4-flash",
+    "agy-gemini-4-hydrogen-high",
 ];
 
-/// All available probes follow the native route ranks, including the catalog candidate.
+/// Compare Python probes with the legacy route and native probes with the catalog ranks.
 #[test]
 fn test_review_probe_coverage_equals_review_route() {
     let result = planner_fixture(
@@ -138,7 +142,7 @@ print(json.dumps({
     'route': ids(plan),
     'eligible_probes': [leg.id for leg in rows if leg.family not in {'gpt', 'claude'}],
     'all_probes': [leg.id for leg in rows],
-    'probe_policy': [leg for leg in legs._review_order_projection()['probe']['ids']
+    'probe_policy': [leg for leg in legs.REVIEW_ORDER
                      if leg not in unconfigured],
 }))
 "#,
@@ -147,13 +151,45 @@ print(json.dumps({
     assert_eq!(result["all_probes"], result["probe_policy"]);
     let route = result["route"].as_array().unwrap();
     assert_eq!(
-        &route[..NATIVE_LEAD.len()],
-        serde_json::json!(NATIVE_LEAD).as_array().unwrap()
+        &route[..PLANNER_LEAD.len()],
+        serde_json::json!(PLANNER_LEAD).as_array().unwrap()
     );
-    assert!(route.iter().any(|id| id == "opencode-go-kimi-k3.1-pro"));
+    let output = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+        .args(["render-review-order", "--probe", "gpt-6.2-sol-medium"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let native: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let ids = native["ids"].as_array().unwrap();
+    let ranks = native["ranks"].as_object().unwrap();
+    assert_eq!(ids.len(), ranks.len());
+    assert!(ids
+        .iter()
+        .all(|id| ranks.contains_key(id.as_str().unwrap())));
+    assert_eq!(
+        &ids[..5],
+        serde_json::json!([
+            "agy-gemini-4-hydrogen-high",
+            "opencode-go-muse-ember",
+            "opencode-meta-muse-ember",
+            "opencode-go-subq-savant",
+            "opencode-go-deepseek-v4-flash",
+        ])
+        .as_array()
+        .unwrap()
+    );
+    let kimi = ids
+        .iter()
+        .position(|id| id == "opencode-go-kimi-k3.1-pro")
+        .unwrap();
+    let argon = ids
+        .iter()
+        .position(|id| id == "agy-gemini-4-argon-low")
+        .unwrap();
+    assert!(kimi < argon);
 }
 
-/// Preserve protected ordering while applying the native order to ordinary review plans.
+/// Pin the D-7192 order used by the Python planner, including its family exclusions.
 #[test]
 fn test_review_order_rule_350_mimo_pro_then_flash_then_326() {
     let result = planner_fixture(
@@ -190,14 +226,13 @@ print(json.dumps({'required': legs.REVIEW_ORDER, 'openai': ids(openai),
     assert_eq!(
         result["openai"],
         serde_json::json!([
-            "agy-gemini-4-hydrogen-high",
             "opencode-go-muse-ember",
             "opencode-go-subq-savant",
             "opencode-go-deepseek-v4-flash",
+            "agy-gemini-4-hydrogen-high",
             "mimo-v2.6-pro",
             "opencode-deepseek-v4.1-flash-free",
             "mimo-v2.6-flash",
-            "opencode-go-kimi-k3.1-pro",
             "agy-gemini-4-argon-low",
             "agy-gemini-4-argon-medium"
         ])
@@ -214,7 +249,6 @@ print(json.dumps({'required': legs.REVIEW_ORDER, 'openai': ids(openai),
             "mimo-v2.6-flash",
             "cx-gpt-6-luna",
             "agy-gpt-oss-120b",
-            "opencode-go-kimi-k3.1-pro"
         ])
     );
     assert_eq!(
@@ -232,7 +266,7 @@ import asyncio
 import shutil
 from types import SimpleNamespace
 from plangraph.routing_support import leg_state
-from plangraph.spawner import leg_probe
+from plangraph.spawner import host_ready_source, leg_probe
 from plangraph.spawner.service import SpawnService
 
 store = leg_state.LegStateStore(root / 'probes.sqlite')
@@ -256,6 +290,12 @@ class Runner:
         pass
 
 runner = Runner()
+async def inline_io(function, *args, **kwargs):
+    return function(*args, **kwargs)
+patch.object(asyncio, 'to_thread', new=inline_io).start()
+patch.object(host_ready_source, 'build_target', return_value={'schema': 1, 'mount': None,
+             'primary': str(root / 'cargo')}).start()
+patch.object(leg_probe, 'caller_heads', return_value={'cwd': 'fixture-head'}).start()
 patch.object(shutil, 'which', side_effect=lambda name, **kwargs:
              None if name == 'pg-spawnd' else '/bin/' + name).start()
 patch.object(leg_probe, 'resolve_harness_client', return_value=('/fixture/client', ())).start()
@@ -302,8 +342,8 @@ print(json.dumps({
     for key in ["plan", "before", "after"] {
         let ids = result[key].as_array().unwrap();
         assert_eq!(
-            &ids[..NATIVE_LEAD.len()],
-            serde_json::json!(NATIVE_LEAD).as_array().unwrap()
+            &ids[..PLANNER_LEAD.len()],
+            serde_json::json!(PLANNER_LEAD).as_array().unwrap()
         );
         for argon in ["agy-gemini-4-argon-low", "agy-gemini-4-argon-medium"] {
             assert_eq!(

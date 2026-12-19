@@ -84,14 +84,11 @@ fn batch_fix_joint_review_preserves_requested_paths() {
         &[serde_json::json!({"tool_mode":"tools"})],
     )
     .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
-    let paths: Vec<_> = plan
-        .plan
-        .manifest
-        .parts
-        .iter()
-        .flat_map(|part| &part.paths)
-        .collect();
-    assert_eq!(paths, ["selected"]);
+    let parts = &plan.plan.manifest.parts;
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0].paths, ["selected"]);
+    assert_eq!(parts[1].name.as_deref(), Some("integration"));
+    assert_eq!(parts[1].paths, ["selected"]);
     std::fs::remove_dir_all(root).unwrap();
 }
 

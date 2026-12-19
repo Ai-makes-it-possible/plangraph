@@ -96,6 +96,26 @@ pub(crate) fn compare(input: impl Read, out: &mut dyn Write) -> Result<(), Strin
     writeln!(out, "{compare}").map_err(|error| error.to_string())
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct LocalQueue {
+    remote_first: bool,
+    preview: bool,
+    sandbox_blocked: bool,
+    retry_native_disk: bool,
+    placed: bool,
+    compare_local: bool,
+    public: bool,
+}
+
+/// Keep a bounded local queue when a repository cannot use remote workers.
+pub(crate) fn local_queue(input: impl Read, out: &mut dyn Write) -> Result<(), String> {
+    let queue: LocalQueue = read_request(input)?;
+    let wait = !(queue.remote_first || queue.preview || queue.sandbox_blocked)
+        && (queue.retry_native_disk || !(queue.placed || queue.compare_local && queue.public));
+    writeln!(out, "{wait}").map_err(|error| error.to_string())
+}
+
 /// Read an adapter message without allowing unbounded allocation.
 fn read_request<T: serde::de::DeserializeOwned>(input: impl Read) -> Result<T, String> {
     let mut bytes = Vec::new();

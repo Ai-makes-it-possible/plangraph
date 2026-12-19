@@ -152,6 +152,52 @@ fn publish(state: &Path, record: &Value) {
     lifecycle::publish(state, &path, record).unwrap();
 }
 
+/// Project a mirrored native writer from the owner's lifecycle page exactly once.
+#[test]
+fn ps_lists_a_mirrored_native_writer_once() {
+    let fleet = Fleet::new();
+    publish(
+        &fleet.state,
+        &json!({"run_id":RUN,"host":"owner-fixture","role":"implement","run_kind":"native-codex",
+                "status":"queued","started":1,"origin_receipt":true,"item_keys":["demo:ITEM"],
+                "writer_place_released":true}),
+    );
+    publish(
+        &fleet.state,
+        &json!({"run_id":"run-other","host":"dispatcher","status":"completed","started":2,"ended":4}),
+    );
+    publish(
+        &fleet.owner,
+        &json!({"run_id":RUN,"host":"owner-fixture","role":"implement","run_kind":"native-codex",
+                "status":"running","started":3,"pid":123}),
+    );
+    let page = lifecycle::page(&fleet.owner, 0).unwrap();
+    fs::write(
+        &fleet.response,
+        json!({"hosts":{
+            "owner-fixture":page, "unknown-worker":{"error":"host query failed"}
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let output = fleet
+        .command(env!("CARGO_BIN_EXE_pg-spawnd"))
+        .arg("ps")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let runs = result["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 3);
+    assert_eq!(runs[0]["run_id"], RUN);
+    assert_eq!(runs[0]["status"], "running");
+    assert_eq!(runs[0]["item_keys"], json!(["demo:ITEM"]));
+    assert_eq!(runs[0]["writer_place_released"], true);
+    assert_eq!(runs[1]["run_id"], "run-other");
+    assert_eq!(runs[2]["host"], "unknown-worker");
+    assert_eq!(runs[2]["status"], "unknown");
+}
+
 /// Keep the admitted owner while a synthetic gap or outage hides its newer snapshot.
 #[test]
 fn owner_gap_outage_and_reordered_native_round() {

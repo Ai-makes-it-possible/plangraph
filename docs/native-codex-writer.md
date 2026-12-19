@@ -299,8 +299,10 @@ seat is admitted, normal verdict retries apply. On push retry, a legacy marker
 without a deferred head can be cleared when the saved review and acceptance
 receipt both bind the seat's ACCEPT to the exact checked head.
 
-Native split reviews allow two attempts per part and family slot. Exhausted
-parts or two exact-head no-verdict results from unsplit reviews bind the same
+Native split reviews allow two attempts per part and family slot. If the patch
+has no discovered integration edges, the integration seats cite the changed
+files in their allowed scope. Exhausted parts or two exact-head no-verdict
+results from unsplit reviews bind the same
 deferred head with the seat details in `review_causes`. Exact-head checks
 and final gates precede publication to a managed lane and `status_line: DEFERRED`.
 

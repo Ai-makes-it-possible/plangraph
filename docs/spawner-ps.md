@@ -57,6 +57,8 @@ advance this cursor only with a complete page. A failed or discontinuous page
 keeps its last bookmark, and a later read tries again. Remote origin receipts
 remain visible as `unknown` with `owner_freshness: quarantined` until the owner
 answers for the run. A verified terminal owner row removes the active entry.
+The installed `ps` command overlays the owner's live fields on the dispatcher's
+receipt and emits one row per run ID. The receipt keeps the assigned item keys.
 The same refresh supplies installed `wait`, `status` and metadata `result`, as
 well as MCP status and bounded spawn waits. Concurrent readers retry the short
 publication lock within the query budget. A live observation from the same

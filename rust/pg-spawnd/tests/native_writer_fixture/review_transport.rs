@@ -11,7 +11,6 @@ use std::{
 /// Install a managed interpreter that exercises Python argv and import-environment selection.
 #[cfg(test)]
 pub(super) fn install(root: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     static BINARY: OnceLock<Vec<u8>> = OnceLock::new();
     let bytes = BINARY.get_or_init(|| {
         let directory = tempfile::tempdir().unwrap();
@@ -32,8 +31,7 @@ pub(super) fn install(root: &Path) -> PathBuf {
     let program = venv.join("bin/python");
     fs::create_dir_all(program.parent().unwrap()).unwrap();
     fs::write(venv.join("pyvenv.cfg"), "").unwrap();
-    fs::write(&program, bytes).unwrap();
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    pg_worker_core::executable_test_support::write_private_executable(&program, bytes);
     program
 }
 
