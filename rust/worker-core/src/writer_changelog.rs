@@ -1,21 +1,11 @@
-//! Changelog-entry rule for S1b; the adjacent writer_docs_map module owns S1c.
-use crate::workspace_resolver::git_command;
+//! Changelog entries, release ledger edits, and writer status notes.
+use crate::changelog_docs::{diff, git, merge_base, path_list, text_lines, Report};
+use crate::writer_docs_map::is_policy_path;
 use regex::Regex;
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
 };
-
-fn git(root: &Path, args: &[&str]) -> Result<String, String> {
-    let out = git_command(root)
-        .args(args)
-        .output()
-        .map_err(|_| "git unavailable".to_string())?;
-    if !out.status.success() {
-        return Err(format!("git {} failed", args[0]));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-}
 
 fn is_doc_path(path: &str) -> bool {
     let path = path.replace('\\', "/");
@@ -23,20 +13,12 @@ fn is_doc_path(path: &str) -> bool {
         || path == "docs"
         || path.starts_with("docs/")
         || path == "LICENSE"
-        || path == ".docs-map"
-}
-
-fn lines(text: &str) -> impl Iterator<Item = &str> {
-    // Python str.splitlines(), including Unicode line boundaries.
-    text.split([
-        '\n', '\r', '\u{b}', '\u{c}', '\u{1c}', '\u{1d}', '\u{1e}', '\u{85}', '\u{2028}',
-        '\u{2029}',
-    ])
+        || is_policy_path(&path)
 }
 
 fn entries(text: &str) -> HashMap<String, usize> {
     let mut found = HashMap::new();
-    for raw in lines(text) {
+    for raw in text_lines(text) {
         let line = raw.trim();
         if !line.is_empty() && !line.starts_with('#') {
             *found.entry(line.to_owned()).or_default() += 1;
@@ -45,22 +27,31 @@ fn entries(text: &str) -> HashMap<String, usize> {
     found
 }
 
-fn entry_added(root: &Path, base: &str, head: &str, path: &str) -> bool {
-    let read = |rev| git(root, &["show", &format!("{rev}:{path}")]).unwrap_or_default();
-    let before = entries(&read(base));
-    entries(&read(head))
+/// Read an existing changelog fragment or ledger as committed at one revision.
+fn committed_text(root: &Path, rev: &str, path: &str) -> Result<Option<String>, String> {
+    let listed = git(root, &["ls-tree", "-z", "--name-only", rev, "--", path])?;
+    if listed.split_terminator('\0').any(|listed| listed == path) {
+        git(root, &["show", &format!("{rev}:{path}")]).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+/// Check whether a fragment gained a non-heading entry compared with the merge base.
+fn entry_added(root: &Path, base: &str, head: &str, path: &str) -> Result<bool, String> {
+    let Some(after) = committed_text(root, head, path)? else {
+        return Ok(false);
+    };
+    let before = entries(&committed_text(root, base, path)?.unwrap_or_default());
+    Ok(entries(&after)
         .iter()
-        .any(|(line, count)| *count > before.get(line).copied().unwrap_or_default())
+        .any(|(line, count)| *count > before.get(line).copied().unwrap_or_default()))
 }
 
 fn changelog_lines(root: &Path, rev: &str) -> Result<HashMap<String, usize>, String> {
-    if git(root, &["ls-tree", "--name-only", rev, "--", "CHANGELOG.md"])?
-        .trim()
-        .is_empty()
-    {
+    let Some(text) = committed_text(root, rev, "CHANGELOG.md")? else {
         return Ok(HashMap::new());
-    }
-    let text = git(root, &["show", &format!("{rev}:CHANGELOG.md")])?;
+    };
     let mut found = HashMap::new();
     for line in text.split('\n') {
         *found.entry(line.to_owned()).or_default() += 1;
@@ -124,98 +115,177 @@ fn changelog_edited(root: &Path, sha: &str) -> Result<bool, String> {
     Ok(false)
 }
 
-fn check_release_edits(root: &Path, base: &str, head: &str) -> Result<(), String> {
-    let release = Regex::new(r"(?im)^Release:[ \t]*\S.*$").unwrap();
-    let commits = git(root, &["rev-list", &format!("{base}..{head}")])?;
-    for sha in commits.split_whitespace() {
-        if changelog_edited(root, sha)? {
-            let trailers = git(
-                root,
-                &["log", "-1", "--format=%(trailers:only,unfold)", sha],
-            )?;
-            if !release.is_match(&trailers) {
-                return Err(format!(
-                    "commit {} edits CHANGELOG.md outside a release; use changelog.d/<ITEM>.md",
-                    &sha[..8]
-                ));
+/// Identify the maximal trailing run of paragraphs made of trailer-shaped lines.
+fn trailers(message: &str) -> Vec<&str> {
+    let shape = Regex::new(r"^[A-Za-z][A-Za-z0-9-]*: \S").unwrap();
+    let mut all = Vec::new();
+    let mut paragraph = Vec::new();
+    for line in text_lines(message).chain(std::iter::once("")) {
+        if line.trim().is_empty() {
+            if !paragraph.is_empty() {
+                all.push(std::mem::take(&mut paragraph));
             }
+        } else {
+            paragraph.push(line);
+        }
+    }
+    let count = all
+        .iter()
+        .rev()
+        .take_while(|p| p.iter().all(|line| shape.is_match(line)))
+        .count();
+    all.drain(all.len() - count..).flatten().collect()
+}
+
+/// Read the message as authored so blank-separated attribution retains policy trailers.
+fn message(root: &Path, sha: &str) -> Result<String, String> {
+    git(root, &["log", "-1", "--format=%B", sha])
+}
+
+/// Apply the release requirement, including ledger edits introduced by a merge resolution.
+fn check_release_edits(root: &Path, range: &str, report: &mut Report) -> Result<(), String> {
+    let release = Regex::new(r"(?i)^Release:[ \t]*\S.*$").unwrap();
+    for sha in git(root, &["rev-list", range])?.split_whitespace() {
+        if changelog_edited(root, sha)?
+            && !trailers(&message(root, sha)?)
+                .iter()
+                .any(|line| release.is_match(line))
+        {
+            report.problems.push(format!(
+                "commit {} edits CHANGELOG.md outside a release; write changelog.d/<ITEM>.md or use a nonempty Release: trailer",
+                &sha[..8],
+            ));
         }
     }
     Ok(())
 }
 
-pub(super) fn check(root: &Path, base: &str, head: &str) -> Result<(), String> {
-    let base = git(root, &["merge-base", base, head])?;
-    let base = base.trim();
-    check_release_edits(root, base, head)?;
-    let paths = git(
-        root,
-        &["diff", "--name-only", "--no-renames", "-z", base, head],
-    )?;
-    let paths: Vec<_> = paths.split('\0').filter(|p| !p.is_empty()).collect();
-    let commits = git(
-        root,
-        &[
-            "rev-list",
-            "--no-merges",
-            "--reverse",
-            &format!("{base}..{head}"),
-        ],
-    )?;
+/// Recognize discarded writer status notes regardless of their location or quoting.
+fn status_note(path: &str) -> bool {
+    path.rsplit('/')
+        .next()
+        .is_some_and(|name| name.starts_with("STATUS-") && name.ends_with(".txt"))
+}
+
+/// Enforce release and changelog entries on the writer's committed range.
+pub(crate) fn check(root: &Path, base: &str, head: &str) -> Result<(), String> {
+    let base = merge_base(root, base, head)?;
+    let changed = diff(root, &base, head, false)?;
+    let added = diff(root, &base, head, true)?;
+    let mut report = Report::default();
+    evaluate(root, &base, head, &changed, &added, &mut report)?;
+    if report.problems.is_empty() {
+        Ok(())
+    } else {
+        Err(report.problems.join("; "))
+    }
+}
+
+/// Collect changelog results while preserving all violations and individual skip reasons.
+pub(super) fn evaluate(
+    root: &Path,
+    base: &str,
+    head: &str,
+    changed: &[String],
+    added: &[String],
+    report: &mut Report,
+) -> Result<(), String> {
+    let range = format!("{base}..{head}");
+    for path in added.iter().filter(|path| status_note(path)) {
+        report
+            .problems
+            .push(format!("writer status file must not be committed: {path}"));
+    }
+    check_release_edits(root, &range, report)?;
+    let commits = git(root, &["rev-list", "--no-merges", "--reverse", &range])?;
     let skip = Regex::new(r"(?i)^\s*changelog\s*:\s*skip(?:\s*\((.*?)\))?\s*$").unwrap();
-    let mut skipped = false;
-    let mut uncovered = false;
+    let mut uncovered = Vec::new();
     for sha in commits.split_whitespace() {
-        let trailers = git(
-            root,
-            &["log", "-1", "--format=%(trailers:only,unfold)", sha],
-        )?;
-        let mut reason = false;
-        let mut empty_reason = false;
-        for line in lines(&trailers) {
-            if let Some(capture) = skip.captures(line) {
-                if capture
-                    .get(1)
-                    .is_some_and(|m| !m.as_str().trim().is_empty())
-                {
-                    reason = true;
-                } else {
-                    empty_reason = true;
+        let inspect =
+            |args: &[&str]| git(root, args).map_err(|err| format!("{err} (commit {})", &sha[..8]));
+        let paths = [
+            "diff-tree",
+            "--root",
+            "--no-commit-id",
+            "--name-only",
+            "-r",
+            "--no-renames",
+            "-z",
+        ];
+        let mut added = paths.to_vec();
+        added.extend(["--diff-filter=A", sha]);
+        for path in path_list(&inspect(&added)?)
+            .iter()
+            .filter(|path| status_note(path))
+        {
+            report.problems.push(format!(
+                "commit {}: writer status file must not be committed: {path}",
+                &sha[..8]
+            ));
+        }
+        let mut any = paths.to_vec();
+        any.push(sha);
+        if path_list(&inspect(&any)?)
+            .iter()
+            .all(|path| is_doc_path(path))
+        {
+            continue;
+        }
+        let message = message(root, sha).map_err(|err| format!("{err} (commit {})", &sha[..8]))?;
+        let mut reason = None;
+        for capture in trailers(&message)
+            .into_iter()
+            .filter_map(|line| skip.captures(line))
+        {
+            match capture
+                .get(1)
+                .filter(|text| !text.as_str().trim().is_empty())
+            {
+                Some(text) => {
+                    reason.get_or_insert(text.as_str().trim());
                 }
+                None => report.problems.push(format!(
+                    "commit {} has 'Changelog: skip' trailer with empty reason",
+                    &sha[..8]
+                )),
             }
         }
-        let changed = git(
-            root,
-            &[
-                "diff-tree",
-                "--root",
-                "--no-commit-id",
-                "--name-only",
-                "-r",
-                "--no-renames",
-                "-z",
-                sha,
-            ],
-        )?;
-        if changed
-            .split('\0')
-            .filter(|p| !p.is_empty())
-            .any(|p| !is_doc_path(p))
-        {
-            if empty_reason {
-                return Err(format!("commit {} has skip with empty reason", &sha[..8]));
-            }
-            skipped |= reason;
-            uncovered |= !reason;
+        if let Some(reason) = reason {
+            report
+                .notes
+                .push(format!("changelog: skip used by {} ({reason})", &sha[..8]));
+        } else {
+            uncovered.push(&sha[..8]);
         }
     }
-    let fragment = paths.iter().any(|path| {
+    let mut fragment = false;
+    for path in changed.iter().filter(|path| {
         path.strip_prefix("changelog.d/").is_some_and(|name| {
             !name.contains('/') && name.ends_with(".md") && !name.eq_ignore_ascii_case("readme.md")
-        }) && entry_added(root, base, head, path)
-    });
-    if paths.iter().any(|p| !is_doc_path(p)) && !fragment && !(skipped && !uncovered) {
-        return Err("non-doc change needs an entry or per-commit skip reason".into());
+        })
+    }) {
+        if entry_added(root, base, head, path)? {
+            fragment = true;
+            break;
+        }
+    }
+    let non_docs = changed.iter().any(|path| !is_doc_path(path));
+    report.changelog = if fragment {
+        "yes"
+    } else if non_docs && !report.notes.is_empty() && uncovered.is_empty() {
+        "skip"
+    } else {
+        "no"
+    };
+    if non_docs && report.changelog == "no" {
+        let mut problem = "non-doc change requires an entry in changelog.d/<ITEM>.md, or a 'Changelog: skip (<reason>)' trailer on every such commit".to_owned();
+        if !uncovered.is_empty() {
+            problem.push_str(&format!(
+                " (commits without their own skip: {})",
+                uncovered.join(", ")
+            ));
+        }
+        report.problems.push(problem);
     }
     Ok(())
 }

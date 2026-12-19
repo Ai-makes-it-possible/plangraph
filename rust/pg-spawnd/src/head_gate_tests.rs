@@ -128,6 +128,11 @@ fn head_gate_runs_checkout_policy_without_bootstrapping_the_ci_cli() {
     })
     .to_string();
     let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    fs::write(
+        cwd.join("tools/check_changelog_docs.py"),
+        include_str!("../../../tools/check_changelog_docs.py"),
+    )
+    .unwrap();
     let pythonpath = std::env::join_paths([sources.join("tools"), sources.join("src")]).unwrap();
     let leases = Cell::new(0);
     let (log, checks) = run_with(
@@ -172,7 +177,10 @@ fn head_gate_runs_checkout_policy_without_bootstrapping_the_ci_cli() {
         "{log}"
     );
     assert_eq!(leases.get(), 1);
-    assert_eq!(checks[0].label, "check-new-code-lang");
+    assert_eq!(checks[0].label, "check-changelog-docs");
+    assert_eq!(checks[1].label, "check-new-code-lang");
+    let docs_command = format!("--check-changelog-docs --base {base} --head {base}");
+    assert!(log.lines().any(|line| line == docs_command), "{log}");
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -264,6 +272,17 @@ fn head_gate_cli_writes_record_and_returns_nonzero() {
 /// The admitted base retains docs obligations even when the default ref has advanced.
 #[test]
 fn head_gate_checks_stale_docs_map_at_the_admitted_base() {
+    let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let built;
+    let policy = crate::test_python::cargo_binary("pg-policy");
+    let policy = match policy.as_deref() {
+        Some(policy) => policy,
+        None => {
+            built = policy_binary::build(&mut Command::new(env!("CARGO")), &sources)
+                .expect("build pg-policy for the temporary repository");
+            built.as_ref()
+        }
+    };
     let dir = tempfile::tempdir().unwrap();
     let cwd = dir.path();
     let write = |path, contents| std::fs::write(cwd.join(path), contents).unwrap();
@@ -299,10 +318,9 @@ fn head_gate_checks_stale_docs_map_at_the_admitted_base() {
             |program| {
                 if matches!(program, "python3" | "python") {
                     let mut command = crate::test_python::command();
-                    command.env_remove("CHANGELOG_BASE").env(
-                        "PYTHONPATH",
-                        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools"),
-                    );
+                    command
+                        .env_remove("CHANGELOG_BASE")
+                        .env("PG_POLICY_BIN", policy);
                     command
                 } else {
                     Command::new(program)

@@ -57,6 +57,8 @@ whole workspace. Historical bases retain separate Windows jobs for
 
 Skill text (`skills/**/*.md` and `skills/<name>/evals/evals.json`) selects only `pytest`, whose affected run picks the skill tests; the skills that Rust embeds keep their Rust jobs, and a skill eval file beside any non-text path runs the full suite. A push to `main` of a merge commit whose first-parent diff (renames split into delete and add) is only skill text and Markdown that no Rust, worker, unit or CI check reads runs the fast jobs only and reports `tested=true` with evidence `text-only merge`; any other path runs the affected selection (D-7122).
 
+Changes to `.mcp.json` or the batch-writer procedures select Rust CI. The `pg-policy` configuration tests read both files.
+
 A rerun replaces the general Python shard telemetry and PostgreSQL fixture
 artifacts so downstream jobs can download them by the published names.
 
@@ -126,6 +128,15 @@ The `new-code-lang` job runs the base-pinned commit trailer check on pull
 requests and pushes beside the suites. Full pull requests also check migration
 declarations there. The required gate retains its policy checks for runs that
 did not complete early policy, including the title and description check.
+
+## Changelog and documentation policy
+
+The `changelog-docs` job builds `pg-policy` from the checked-out revision and checks `merge-base(base, head)..head`. It validates committed `docs-map.d/` fragments at both ends, enforces the earlier date, and checks every matching rule independently. An undated legacy map enforces immediately. An updated shared Cargo manifest or lock uses the head rules. Added per-item area docs still satisfy their corresponding shared references. Merge queue checks validate the combined candidate. The shadow merge gate collects the required jobs and protected-path matcher from Rust before its offline decision. A change to `.docs-map` or `docs-map.d/` fails the protected-path check even when the required jobs are green.
+
+Preflight uses the Rust policy cache key for `pg-policy`. It incorporates workspace and Cargo configuration files, shared checker sources, and the policy crate. If preflight cannot resolve the key, it reports a named policy build failure and runs the independent checks. The cache fixture publishes an old executable with the shared fixture writer and checks that preflight stops selecting it when a build input changes.
+
+The coverage inventory `docs-map.d/unmapped.json` lists existing unmapped source paths. New coverage gaps fail with the source path, and the summary shows the remaining inventory count. The Rust writer commit gate checks the proposed commit tree and the pre-push compatibility entry point forwards to the same checker.
+
 ## Where CI time goes
 
 Measured from the 485 runs of `tests.yml` created 2026-11-21 00:07Z to 2026-11-28 03:15Z (GitHub API runs 44841710542 to 46101977982, job rows per run; wall = run start to last update). Every job ran on a GitHub-hosted runner (`ubuntu-24.04` 7196 jobs, `windows-latest` 459): the repository variables `CI_SELF_HOSTED`, `CI_SELF_HOSTED_WIN` and `LAND_CREATOR_ID` are unset on 2026-11-28 (only the two `*_LABELS` variables exist), so the self-hosted paragraph below and the `tested-ff` push shortcut in `ci_select.py` do not apply today.
@@ -216,7 +227,7 @@ Audit of what a full run executes (no job was merged or re-wired; that needs a r
 | `scrub` | Public scrub: no private names or secrets | scrub tool | none |
 | `file-size` | File size limit (1,000 lines) | `tools/check_file_size.py` | none |
 | `new-code-lang` | New code is Rust | `tools/check_new_code_lang.py` | none |
-| `changelog-docs` | Changelog fragment and docs | `tools/check_changelog_docs.py`, commit gate | none |
+| `changelog-docs` | Changelog fragment and docs | `pg-policy --check-changelog-docs` | none |
 | `pytest` | Python tests, general (shard N of M) | General Python tests across four full-run shards. Browser and keeper storage tests have separate jobs. | none |
 | `pytest-postgres` | Python tests, Postgres keeper: contract and storage (shard N of M) | Keeper contracts and storage tests, including `test_keeper_pg_*`, `test_projector_ddl` and `test_worker_claim`, on PostgreSQL. | none |
 | `browser` | UI tests in headless Chromium | `tests/browser` (excluded from `pytest`) | none |

@@ -4,22 +4,11 @@ use super::*;
 
 const LEDGER: &str = "CHANGELOG.md";
 
-fn assert_python_parity(f: &Fixture, passes: bool) {
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/check_changelog_docs.py");
-    let python = test_python::command()
-        .arg(script)
-        .args(["--cwd", f.tree.to_str().unwrap(), "--base"])
-        .arg(f.ws.base_sha.as_ref().unwrap())
-        .args(["--head", "HEAD"])
-        .output()
-        .unwrap();
-    assert_eq!(
-        python.status.success(),
-        passes,
-        "{}{}",
-        String::from_utf8_lossy(&python.stdout),
-        String::from_utf8_lossy(&python.stderr)
-    );
+fn assert_range_parity(f: &Fixture, passes: bool) {
+    let report =
+        crate::changelog_docs::check(&f.tree, f.ws.base_sha.as_ref().unwrap(), "HEAD", None)
+            .unwrap();
+    assert_eq!(report.problems.is_empty(), passes, "{:?}", report.problems);
     let rust = check_result(&f.repo, &f.tree, &f.ws);
     if passes {
         assert!(rust.is_ok(), "{rust:?}");
@@ -33,7 +22,7 @@ fn parity_doc_only_and_empty_commit_skip_without_reason_pass() {
     for files in [vec![("README.md", "docs")], vec![]] {
         let f = Fixture::new();
         record(&f, &files, "Changelog: skip");
-        assert_python_parity(&f, true);
+        assert_range_parity(&f, true);
     }
 }
 
@@ -62,7 +51,7 @@ fn parity_indented_and_irregular_section_heading_hold() {
             ],
             "",
         );
-        assert_python_parity(&f, false);
+        assert_range_parity(&f, false);
     }
 }
 
@@ -74,7 +63,7 @@ fn parity_heading_only_fragment_and_dated_unreleased_hold() {
     ] {
         let f = Fixture::new();
         record(&f, &[("code.rs", "x"), (path, text)], "");
-        assert_python_parity(&f, false);
+        assert_range_parity(&f, false);
     }
 }
 
@@ -94,7 +83,7 @@ fn parity_skip_reason_forms() {
     ] {
         let f = Fixture::new();
         record(&f, &[("code.rs", "x")], trailer);
-        assert_python_parity(&f, passes);
+        assert_range_parity(&f, passes);
     }
 }
 
@@ -226,7 +215,7 @@ fn parity_direct_changelog_requires_release_and_code_still_needs_fragment() {
             files.push(("changelog.d/entry.md", "- entry"));
         }
         record(&f, &files, trailer);
-        assert_python_parity(&f, passes);
+        assert_range_parity(&f, passes);
     }
 }
 
@@ -252,7 +241,7 @@ fn parity_release_fold_commit_passes() {
         .success());
     git(&f.tree, &["add", "-A"]).unwrap();
     f.commit("fold release\n\nRelease: 1.2.3\nWriter: test");
-    assert_python_parity(&f, true);
+    assert_range_parity(&f, true);
 }
 
 #[test]
@@ -260,7 +249,7 @@ fn parity_later_release_does_not_excuse_ordinary_edit() {
     let f = Fixture::new();
     record(&f, &[("CHANGELOG.md", "- ordinary edit")], "");
     record(&f, &[("CHANGELOG.md", "- folded release")], "Release: 1.0");
-    assert_python_parity(&f, false);
+    assert_range_parity(&f, false);
 }
 
 #[test]
@@ -269,7 +258,7 @@ fn parity_release_text_in_body_does_not_qualify() {
     std::fs::write(f.tree.join(LEDGER), "- edit").unwrap();
     git(&f.tree, &["add", "."]).unwrap();
     f.commit("fixture\n\nRelease: 1.0\n\nBody prose follows.\n\nWriter: test");
-    assert_python_parity(&f, false);
+    assert_range_parity(&f, false);
 }
 
 #[test]
@@ -281,7 +270,7 @@ fn parity_merge_resolution_cannot_bypass_release_rule() {
     record(&f, &[("docs/b.md", "b")], "");
     git(&f.tree, &["merge", "--no-ff", "--no-commit", "feature"]).unwrap();
     record(&f, &[("CHANGELOG.md", "- sneaked into merge")], "");
-    assert_python_parity(&f, false);
+    assert_range_parity(&f, false);
 }
 
 #[test]
@@ -352,6 +341,6 @@ fn parity_merge_inherits_release_lines_but_cannot_discard_them() {
         } else {
             "merge\n\nWriter: test"
         });
-        assert_python_parity(&f, passes);
+        assert_range_parity(&f, passes);
     }
 }

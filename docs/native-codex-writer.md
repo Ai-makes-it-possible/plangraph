@@ -1,5 +1,7 @@
 # Native Codex writer runs
 
+The native head gate builds and stages one checkout-matched `pg-policy` executable for its changelog/docs and new-code checks. Both validators receive the admitted range.
+
 `plangraph review --previous-head REV` resolves the previous and requested
 heads before fetching. An empty follow-up range returns `NO-NEW-COMMITS`.
 

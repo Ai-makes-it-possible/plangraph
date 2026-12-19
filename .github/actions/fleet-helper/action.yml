@@ -1,5 +1,5 @@
 name: Fleet projection helper
-description: Expose the release pg-spawnd and plangraph binaries for this exact tree, building them locally when the shared artifact is unavailable
+description: Expose the release pg-spawnd, plangraph and pg-policy binaries for this exact tree, building them locally when the shared artifact is unavailable
 inputs:
   shared:
     description: "true when the full run's helper job builds the binaries"
@@ -40,10 +40,10 @@ runs:
       shell: bash
       run: |
         dir="$RUNNER_TEMP/fleet-helper"
-        if [ -s "$dir/pg-spawnd" ] && [ -s "$dir/plangraph" ] && [ -s "$dir/tree" ]; then
+        if [ -s "$dir/pg-spawnd" ] && [ -s "$dir/plangraph" ] && [ -s "$dir/pg-policy" ] && [ -s "$dir/tree" ]; then
           if [ "$(cat "$dir/tree")" = "$(git rev-parse 'HEAD^{tree}')" ]; then
-            chmod +x "$dir/pg-spawnd" "$dir/plangraph"
-            if "$dir/pg-spawnd" --help >/dev/null && "$dir/plangraph" --version >/dev/null; then
+            chmod +x "$dir/pg-spawnd" "$dir/plangraph" "$dir/pg-policy"
+            if "$dir/pg-spawnd" --help >/dev/null && "$dir/plangraph" --version >/dev/null && "$dir/pg-policy" --check-changelog-docs --help >/dev/null; then
               echo "ready=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
@@ -70,7 +70,7 @@ runs:
       uses: ./.github/actions/bounded-step
       with:
         seconds: 465
-        command: cargo build -j 2 --release -p pg-spawnd -p plangraph-cli --bin pg-spawnd --bin plangraph --manifest-path rust/Cargo.toml
+        command: cargo build -j 2 --release -p pg-spawnd -p plangraph-cli -p pg-policy --bin pg-spawnd --bin plangraph --bin pg-policy --manifest-path rust/Cargo.toml
 
     - name: Expose the fleet helper
       shell: bash
@@ -85,6 +85,8 @@ runs:
         fi
         test -x "$dir/pg-spawnd"
         test -x "$dir/plangraph"
+        test -x "$dir/pg-policy"
+        echo "PG_CHANGELOG_DOCS_BIN=$dir/pg-policy" >> "$GITHUB_ENV"
         echo "PLANGRAPH_TEST_FLEET_SPAWND=$dir/pg-spawnd" >> "$GITHUB_ENV"
         echo "PG_KEEPER_POLICY_BIN=$dir/plangraph" >> "$GITHUB_ENV"
         echo "PLANGRAPH_BIN=$dir/plangraph" >> "$GITHUB_ENV"
