@@ -96,6 +96,11 @@ named probe commands resolve explicit pins before passing them to the
 compatibility adapter. A pin on a retired transport exits 2 with
 `gateway_transport_disabled`, including when its credentials are present.
 
+Installed `plangraph-spawn resume` and `recheck` submit local native writer
+rounds to the Rust owner protocol on Unix. The owner rechecks the stored host,
+session, checkout, head and round before acknowledging the request. A native
+refusal returns its run ID and reason without reopening the ended record.
+
 Denied-tool OpenCode reviews exiting 1 preserve exact final verdicts from pending text without a stop frame, but not after an explicit non-stop finish; other transport-completion checks remain strict.
 Isolated OpenCode Go reviews accept credential rows with `active = 1` (legacy)
 or `active IS NULL` (v2 in use), never `active = 0`. Only the most recently updated

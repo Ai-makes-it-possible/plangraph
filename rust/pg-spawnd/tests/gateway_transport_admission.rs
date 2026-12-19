@@ -3,6 +3,8 @@
 #[path = "common/binary.rs"]
 mod binary;
 mod common;
+#[path = "gateway_transport_admission/resume.rs"]
+mod resume;
 #[path = "gateway_transport_admission/routing.rs"]
 mod routing;
 

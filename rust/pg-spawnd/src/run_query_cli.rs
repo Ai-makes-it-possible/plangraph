@@ -11,6 +11,9 @@ use std::{ffi::OsString, io::Write, time::Duration};
 const QUERY_USAGE: &str = "usage: plangraph-spawn [--state PATH] wait|status|result RUN_ID [--timeout SECONDS] [--local] [--verbose]\n       plangraph-spawn [--state PATH] ps [--local|--all-hosts] [--active]";
 
 pub(crate) use crate::dispatch_args::command;
+#[cfg(unix)]
+#[path = "dispatch_resume_cli.rs"]
+mod resume_cli;
 
 /// Route installed compatibility verbs without intercepting daemon commands.
 pub(crate) fn installed(args: &[OsString], out: &mut dyn Write) -> Option<Result<i32, String>> {
@@ -38,6 +41,8 @@ pub(crate) fn installed(args: &[OsString], out: &mut dyn Write) -> Option<Result
         "route" => Some(route(args, out)),
         "spawn" => Some(spawn(args, out)),
         "probe" => Some(dispatch_args::probe_pins(args).and_then(|()| compat(args))),
+        #[cfg(unix)]
+        "resume" | "recheck" => resume_cli::installed(args, out).or_else(|| Some(compat(args))),
         _ => Some(compat(args)),
     }
 }
