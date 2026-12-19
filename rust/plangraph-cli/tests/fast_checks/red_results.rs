@@ -44,6 +44,8 @@ esac
         "cargo",
         r#"#!/bin/sh
 case "$1" in
+nextest) echo '{"rust-suites":{}}';;
+metadata) printf '{"packages":[{"name":"case","manifest_path":"%s/case/Cargo.toml"}]}\n' "$PWD";;
 clippy) test -z "$FAIL_CLIPPY";;
 test)
     case " $* " in *' --no-fail-fast '*) ;; *) exit 4;; esac

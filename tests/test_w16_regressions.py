@@ -15,17 +15,6 @@ def validate_model(model):
     return validate(model)
 
 
-@pytest.mark.parametrize('host', ['linux', 'windows'])
-def test_bootstrap_watchdog_default_root(tmp_path, host):
-    w.install(host, tmp_path, run=lambda *a, **k: None)
-    root = Path(__file__).resolve().parents[1]
-    text = ''.join(p.read_text(encoding='utf-16' if host == 'windows' else 'utf-8') for p in tmp_path.iterdir())
-    assert str(root) in text
-    assert str(root / 'src/src') not in text
-    bootstrap = (root / 'deploy' / ('bootstrap.sh' if host == 'linux' else 'bootstrap.ps1')).read_text()
-    assert 'plangraph.spawner.stall_watchdog' in bootstrap
-
-
 def test_watchdog_ack_does_not_reset_realert_interval(tmp_path):
     event = dict(kind='alert', recipient='routing')
     w.deliver_event(tmp_path, event, now=100, interval=1000)

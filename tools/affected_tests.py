@@ -81,23 +81,8 @@ def read_record_file(path):
 
 def tree_hash(root):
     """Hash of tracked changes plus untracked, non-ignored files; None when git cannot say."""
-    import hashlib
     try:
-        # The HEAD commit is part of the identity: a run that commits a change moves it.
-        digest = hashlib.sha256(subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=root, stderr=subprocess.DEVNULL))
-        digest.update(subprocess.check_output(
-            ["git", "diff", "--binary", "HEAD"], cwd=root, stderr=subprocess.DEVNULL))
-        listed = subprocess.check_output(
-            ["git", "ls-files", "-z", "-o", "--exclude-standard"], cwd=root,
-            stderr=subprocess.DEVNULL)
-        for name in sorted(item for item in listed.split(b"\0") if item):
-            digest.update(name + b"\0")
-            try:
-                digest.update((Path(root) / os.fsdecode(name)).read_bytes())
-            except OSError:
-                digest.update(b"<unreadable>")
-        return digest.hexdigest()
+        return subprocess.check_output([os.environ.get("PLANGRAPH_BIN") or shutil.which("plangraph") or Path(__file__).resolve().parents[1] / "rust/target/debug" / ("plangraph.exe" if os.name == "nt" else "plangraph"), "affected-tree-hash", os.fspath(root)], stderr=subprocess.DEVNULL, timeout=12, text=True).strip()
     except (OSError, subprocess.SubprocessError):
         return None
 

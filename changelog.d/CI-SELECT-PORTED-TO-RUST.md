@@ -3,3 +3,4 @@
 - Move part-entry planning, readiness, cost and Cargo timeout policy to the Rust CI command used by local and worker callers.
 - Require Windows legs only for transitional runs still judged by the historical Python base gate. Linux results alone can prove the full Rust CI matrix.
 - Preserve the Cargo test deadline when CPU count is unavailable and use the online host CPU count on Unix.
+- Select Postgres entry tests from the requested Git tree with the shared Rust classifier, and check build mount admission before creating owned fast-check state.

@@ -107,8 +107,44 @@ function Invoke-PlangraphBootstrap {
     $watchdogArgs = @("-m", "plangraph.spawner.stall_watchdog", "install", "--host", "windows")
     if ($DryRun) { Write-Host "[DRY-RUN] Would execute: $pythonCommand $($watchdogArgs -join ' ')" }
     else {
-        & $pythonCommand @watchdogArgs
-        if ($LASTEXITCODE -ne 0) { throw "Watchdog installation failed" }
+        $watchdogName = if ($env:PLANGRAPH_BIN) { $env:PLANGRAPH_BIN } else { "plangraph" }
+        $installed = Get-Command $watchdogName -CommandType Application -ErrorAction SilentlyContinue
+        $watchdogCommand = if ($installed) { $installed.Source }
+        $supported = $false
+        if ($watchdogCommand -and (Test-Path -LiteralPath $watchdogCommand -PathType Leaf)) {
+            $previousPreference = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                & $watchdogCommand windows-watchdog-install --help *> $null
+                $supported = $LASTEXITCODE -eq 0
+            } finally {
+                $ErrorActionPreference = $previousPreference
+            }
+        }
+        if (-not $supported) {
+            $cargo = Get-Command cargo -CommandType Application -ErrorAction SilentlyContinue
+            if (-not $cargo) { throw "Watchdog installation needs the current plangraph or Cargo" }
+            $checkout = Split-Path -Parent $PSScriptRoot
+            Push-Location (Join-Path $checkout "rust")
+            try {
+                # Read the executable path from Cargo so custom target directories work.
+                $watchdogCommand = & $cargo.Source build --locked -p plangraph-cli --bin plangraph --message-format=json-render-diagnostics |
+                    ForEach-Object { ConvertFrom-Json -InputObject $_ } |
+                    Where-Object { $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'plangraph' -and $_.executable } |
+                    Select-Object -ExpandProperty executable
+                if ($LASTEXITCODE -ne 0 -or -not $watchdogCommand) { throw "Watchdog installer build failed" }
+            } finally {
+                Pop-Location
+            }
+        }
+        $previousBin = $env:PLANGRAPH_BIN
+        try {
+            $env:PLANGRAPH_BIN = $watchdogCommand
+            & $pythonCommand @watchdogArgs
+            if ($LASTEXITCODE -ne 0) { throw "Watchdog installation failed" }
+        } finally {
+            $env:PLANGRAPH_BIN = $previousBin
+        }
     }
 
     # Omnigraph: site config, cache client, session environment, health verification.

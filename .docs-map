@@ -436,6 +436,20 @@ rust/worker-core/src/writer_prompt.rs -> docs/rust-hooks.md
 rust/worker-core/src/host_projection_cli.rs -> docs/fleet-sync.md
 rust/test_support/python.rs -> docs/TESTING.md
 rust/worker-core/tests/push_shared_target.rs -> docs/TESTING.md
+rust/plangraph-cli/tests/fast_checks/plan.rs -> docs/TESTING.md
+rust/plangraph-cli/src/ci_watch/keeper/definition_preview.rs -> docs/KEEPER.md
+rust/plangraph-cli/tests/ci_early_policy.rs -> docs/ci-gate.md
+rust/plangraph-cli/src/fast_check_nextest*.rs -> docs/TESTING.md
+rust/plangraph-cli/tests/fast_checks/nextest.rs -> docs/TESTING.md
+rust/plangraph-cli/src/port_commands.rs -> docs/ci-gate.md, docs/stall-watchdog.md
+rust/plangraph-cli/tests/port_commands.rs -> docs/spawner-sessions.md
+rust/plangraph-cli/src/affected_test_run.rs -> docs/TESTING.md
+rust/plangraph-cli/src/affected_test_run/** -> docs/TESTING.md
+rust/plangraph-cli/tests/affected_test_run.rs -> docs/TESTING.md
+rust/plangraph-cli/tests/affected_test_run/** -> docs/TESTING.md
+rust/plangraph-cli/tests/overflow_placed_base.rs -> docs/spawner-sessions.md
+deploy/bootstrap.ps1 -> deploy/README.md
+deploy/watchdog/watchdog.xml -> docs/stall-watchdog.md
 rust/pg-spawnd/src/windows_ci_commands.rs -> docs/landing-train.md
 rust/pg-spawnd/src/bin/plangraph-spawn.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/run_query_cli.rs -> docs/SPAWNER.md

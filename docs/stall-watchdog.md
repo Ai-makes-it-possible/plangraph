@@ -142,7 +142,33 @@ API has no target. This holds whether keeper transport is configured or absent.
 
 ### Windows watchdog scope
 
-The scheduled Windows watchdog action runs the stall tick. The Windows
-work-copy reaper requires readable working directories for processes in its
-session. When that evidence is incomplete, the reaper retains the checkout
-and records the reason.
+The scheduled Windows watchdog runs the stall tick. The Windows work-copy
+reaper requires readable working directories for processes in its session.
+When that evidence is incomplete, it retains the checkout and records the reason.
+
+### Orphaned shell keepalives on Windows
+
+The x64 Windows task also runs `plangraph orphan-keepalives --apply` after its stall tick.
+`plangraph windows-watchdog-install CHECKOUT PYTHON` reads the checkout template,
+registers the UTF-16 task, and pins the installer executable or the path in
+`PLANGRAPH_BIN`. Pass `DESTINATION disabled` to write the task XML in a specific directory
+and leave the task disabled. The Windows bootstrap invokes the installer through the watchdog CLI. A bare
+`PLANGRAPH_BIN` command resolves on PATH. A failed task registration reports
+both diagnostic streams.
+`windows-watchdog-render CHECKOUT PYTHON OUTPUT` writes the XML for inspection.
+The renderer escapes supplied paths for XML. The two actions share a
+two-minute execution limit. The command checks for exact `tail -f /dev/null`
+and `sleep infinity` invocations at least 12 hours old whose parent is gone and
+whose CPU time stays flat during the sample. A process with unavailable ownership
+information or a protected checkout is ineligible. The check uses the same process
+handle for sampling and termination.
+
+Run `plangraph orphan-keepalives` for a report-only sample. In the Plangraph state
+directory, `watchdog/orphan-keepalives.json` reports the stale count, working-set
+bytes observed before termination, and each PID, age, command and stop outcome.
+`watchdog/orphan-keepalives.ndjson` records stop requests and their outcomes.
+Use its timestamped `sample` records to check the seven-day observation window.
+Each completed apply-mode check records the stale count and working-set bytes
+observed before any stops, plus the number of successful stop requests.
+Zero-count samples are retained. Report-only checks update the latest JSON
+without adding an observation to the journal.

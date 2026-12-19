@@ -163,10 +163,7 @@ pub(super) fn prepare(
         }
         Err(error) if error.kind() == io::ErrorKind::TimedOut => {
             phase("compile", "timed_out", started, slot, step, Value::Null);
-            eprintln!(
-                "{}",
-                json!({"reason": "host_busy", "stage": "cargo_prepare", "tests_started": 0})
-            );
+            eprintln!("{}", preparation_busy_reason());
             Err(format!(
                 "{}: preparation timed out for {label}",
                 super::POOL_BUSY
@@ -174,6 +171,19 @@ pub(super) fn prepare(
         }
         Err(error) => Err(format!("Cargo preparation for {label}: {error}")),
     }
+}
+
+/// A preparation timeout consumed no test time and may be retried regardless of host load.
+fn preparation_busy_reason() -> Value {
+    json!({"reason": "host_busy", "stage": "cargo_prepare", "tests_started": 0})
+}
+
+#[test]
+fn preparation_timeout_has_the_zero_test_busy_contract() {
+    assert_eq!(
+        preparation_busy_reason(),
+        json!({"reason": "host_busy", "stage": "cargo_prepare", "tests_started": 0})
+    );
 }
 
 /// Read the harness label printed by Cargo before libtest starts.
