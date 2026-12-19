@@ -23,16 +23,28 @@ pub(in crate::host_sync) fn run(args: &[OsString]) -> i32 {
         eprintln!("usage: host-sync --release-receipts REGISTRY");
         return 2;
     };
-    let registry = match HostRegistry::load(Path::new(path)) {
-        Ok(registry) => registry,
+    let gathered = match read(Path::new(path), FLEET_BUDGET) {
+        Ok(gathered) => gathered,
         Err(error) => {
             eprintln!("release host registry: {error}");
             return 1;
         }
     };
-    let gathered = collect(&registry, Instant::now() + FLEET_BUDGET);
     println!("{}", json!(gathered));
     0
+}
+
+/// Verify one current receipt per registered checkout under one shared deadline.
+pub(crate) fn read(
+    path: &Path,
+    allowance: Duration,
+) -> Result<BTreeMap<String, Option<Value>>, String> {
+    let deadline = Instant::now() + allowance.min(FLEET_BUDGET);
+    let registry = HostRegistry::load(path).map_err(|error| error.to_string())?;
+    Ok(collect(&registry, deadline)
+        .into_iter()
+        .map(|(host, report)| (host.to_owned(), report))
+        .collect())
 }
 
 /// Read each registered checkout through the same host-sync verification command.

@@ -10,7 +10,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-const FAILED: &str = "merged_default_ref_refresh_failed";
+pub(super) const FAILED: &str = "merged_default_ref_refresh_failed";
+pub(super) const INDEX_DEADLINE: &str = "merge_index_budget_exceeded";
 const MAX_FETCH_BUDGET: Duration = Duration::from_secs(20);
 
 #[derive(Deserialize)]
@@ -145,13 +146,16 @@ pub(super) struct CloseScan {
 }
 
 impl CloseScan {
-    /// Retain ordered candidates, omitting failed fetches only for unrelated projects.
+    /// Retain the item's own project even if its default ref or index deadline failed.
     pub(super) fn projects(self) -> Vec<String> {
         self.projects
             .into_iter()
             .filter(|project| {
                 project == &self.home
-                    || self.scan_errors.get(project).map(String::as_str) != Some(FAILED)
+                    || !matches!(
+                        self.scan_errors.get(project).map(String::as_str),
+                        Some(FAILED | INDEX_DEADLINE)
+                    )
             })
             .collect()
     }

@@ -268,10 +268,13 @@ the last 7 days.
 ## Merge refresh readback
 
 Keeper uses `plangraph keeper-policy refresh-merged-default-ref` to fetch
-the configured remote branch before indexing a repository. Keeper visits
-repositories in the adapter's scan order. Each fetch uses the caller's
-remaining I/O allowance, up to 20 seconds. An exhausted allowance records
-a per-repository failure before Git starts.
+the configured remote branch before indexing a repository. The daemon
+refreshes all default refs first, with Plangraph first and aliases sharing
+one result. The fetch phase is capped at 45 seconds. Each fetch uses at most
+20 seconds, with time apportioned across remaining repositories and unspent
+time carried forward. Indexing and candidate evidence use bounded windows
+afterward. A default-ref failure or an exhausted index deadline skips that
+repository while Keeper publishes the verified indexes for its peers.
 
 The Keeper journal records `merged_default_ref_refreshed` or
 `merged_default_ref_refresh_failed` with the project, Git exit code and
@@ -283,6 +286,8 @@ subprocess call and the total within the Rust policy. Rows with the same
 `fetch_pid` in one invocation can represent aliases of the same fetch.
 A failed fetch leaves that repository unavailable to the close pass. Items
 whose own or explicitly named repository failed retain the per-project refusal.
+The `deploy_snapshot_ms` counter measures deployment history and diff reads.
+It sums overlapping worker intervals and can exceed the refresh wall time.
 
 Keeper parses GO rows with the installed Rust `plangraph` binary at
 `~/.local/bin/plangraph`. Service deployments can set `PG_KEEPER_POLICY_BIN`
@@ -465,10 +470,9 @@ On a controller still using `merge-close --scheduled`, the continuation waits
 up to 420 seconds for the shared state lock and reads the pending streak after
 it acquires the lock. The scheduled process waits up to 150 seconds by default.
 A scan that is still running can continue within Keeper's 180-second budget.
-This scan uses the same batched deploy and forge
-observations as the scoped service. On a cold Keeper, the batches avoid
-repeated deployment reads that can exhaust the scan before it reaches later
-repositories' default refs.
+Both scheduled modes refresh the default refs before warming candidate
+evidence. After repository warming, Keeper uses a reserved window for one
+concurrent fleet receipt read and index publication.
 
 The journal's `refresh_ready` and `refresh_pending` lines name the close or
 refresh step and show the scan or wait budget. On a failed generation,
