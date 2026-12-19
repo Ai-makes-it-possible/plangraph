@@ -127,6 +127,9 @@ documentation = "docs/fleet-sync.md#scheduled-rust-rollout"
 ["plangraph host-sync onboard"]
 documentation = "docs/fleet-sync.md#onboard-a-host"
 
+["plangraph linux-watchdog-install"]
+documentation = "docs/stall-watchdog.md"
+
 ["pg-spawnd host readiness-sweep"]
 documentation = "docs/host-tools.md#three-host-writer-and-review-rollout"
 
