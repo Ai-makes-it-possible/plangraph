@@ -1,20 +1,5 @@
 use super::*;
 
-/// A result writer blocked in the filesystem cannot hold up the CI verdict.
-#[test]
-fn a_stalled_result_writer_exhausts_only_the_publication_grace() {
-    let (release, stalled) = mpsc::channel::<()>();
-    let result = write_ci_record(Deadline::after(Duration::ZERO), move || {
-        let _ = stalled.recv();
-        Ok(PathBuf::from("late.json"))
-    });
-    drop(release);
-    assert_eq!(
-        result.unwrap_err(),
-        "result file: publication exceeded the CI deadline"
-    );
-}
-
 #[test]
 fn every_wait_leaves_a_result_file_a_successor_can_read() {
     let dir = tempfile::tempdir().unwrap();

@@ -318,8 +318,7 @@ fn a_failed_gh_names_its_first_error_line() {
         "-c",
         "echo 'Unknown JSON field: \"attempt\"' >&2; echo 'Available fields:' >&2; exit 1",
     ]);
-    let (status, _, stderr) =
-        run_limited(failing, Deadline::after(Duration::from_secs(20))).unwrap();
+    let (status, _, stderr) = run_limited(&mut failing, Duration::from_secs(20)).unwrap();
     assert!(!status.success());
     assert_eq!(
         gh_failure(&stderr),

@@ -1,7 +1,7 @@
 //! `plangraph wait ci`: wait on the newest run of a head, within one deadline that also bounds every `gh` call.
-use crate::wait::{Deadline, Options, Outcome, DEFAULT_DEADLINE, DEFAULT_POLL};
+use crate::wait::{Options, Outcome, DEFAULT_DEADLINE, DEFAULT_POLL};
 use serde_json::Value;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[path = "wait_ci_non_test.rs"]
 mod non_test;
@@ -11,8 +11,7 @@ mod gh_process;
 pub(crate) use gh_process::{gh, GH_TIMED_OUT};
 #[cfg(test)]
 use {
-    crate::wait::nap,
-    gh_process::{gh_failure, run_limited},
+    gh_process::{gh_failure, nap, run_limited},
     std::process::Command,
 };
 #[path = "wait_ci_rollup.rs"]
@@ -213,37 +212,28 @@ fn run_list_args(options: &Options, branch: &str) -> Vec<String> {
 }
 
 /// The second source: the newest test run of `sha` and its check runs, read through the REST API.
-fn head_rollup(options: &Options, sha: &str, deadline: Deadline) -> Result<Rollup, String> {
+fn head_rollup(options: &Options, sha: &str, budget: Duration) -> Result<Rollup, String> {
+    let start = Instant::now();
     let repo = options.repo.as_deref().unwrap_or("{owner}/{repo}");
     rollup::rest_verdict(&options.workflow, sha, |endpoint| {
         let args = ["api".to_string(), format!("repos/{repo}/{endpoint}")];
-        let raw = gh(&args, deadline)?;
+        let raw = gh(&args, budget.saturating_sub(start.elapsed()))?;
         serde_json::from_str(&raw).map_err(|_| "invalid gh REST JSON".to_string())
     })
 }
 
-/// Fetch the latest eligible run and any job witnesses within the same deadline.
 pub(crate) fn latest_run(
     options: &Options,
     branch: &str,
     sha: &str,
     budget: Duration,
 ) -> Result<Option<Run>, String> {
-    latest_run_until(options, branch, sha, Deadline::after(budget))
-}
-
-/// Read the runs and their witnesses using the caller's shared deadline.
-fn latest_run_until(
-    options: &Options,
-    branch: &str,
-    sha: &str,
-    deadline: Deadline,
-) -> Result<Option<Run>, String> {
-    let text = gh(&run_list_args(options, branch), deadline)?;
+    let start = Instant::now();
+    let text = gh(&run_list_args(options, branch), budget)?;
     let repo = options.repo.as_deref().unwrap_or("{owner}/{repo}");
     newest_workflow_run(&text, sha, |endpoint| {
         let args = ["api".into(), format!("repos/{repo}/{endpoint}")];
-        let raw = gh(&args, deadline)?;
+        let raw = gh(&args, budget.saturating_sub(start.elapsed()))?;
         serde_json::from_str(&raw).map_err(|_| "invalid gh jobs JSON".into())
     })
 }
@@ -260,7 +250,7 @@ pub(crate) fn repo_args(options: &Options) -> Vec<String> {
 pub(crate) fn pr_head(
     options: &Options,
     pr: &str,
-    deadline: Deadline,
+    budget: Duration,
 ) -> Result<(String, String), String> {
     let mut args = vec![
         "pr".into(),
@@ -271,7 +261,7 @@ pub(crate) fn pr_head(
     ];
     args.extend(repo_args(options));
     let value: Value =
-        serde_json::from_str(&gh(&args, deadline)?).map_err(|_| "invalid gh JSON".to_string())?;
+        serde_json::from_str(&gh(&args, budget)?).map_err(|_| "invalid gh JSON".to_string())?;
     match (value["headRefName"].as_str(), value["headRefOid"].as_str()) {
         (Some(branch), Some(sha)) => Ok((branch.to_owned(), sha.to_owned())),
         _ => Err("pull request has no head".into()),
@@ -279,7 +269,7 @@ pub(crate) fn pr_head(
 }
 
 /// The commit a branch points at now: a `--branch` wait never accepts a run of an older commit.
-fn branch_tip(options: &Options, branch: &str, deadline: Deadline) -> Result<String, String> {
+fn branch_tip(options: &Options, branch: &str, budget: Duration) -> Result<String, String> {
     let repo = options.repo.as_deref().unwrap_or("{owner}/{repo}");
     let args = [
         "api".to_string(),
@@ -287,7 +277,7 @@ fn branch_tip(options: &Options, branch: &str, deadline: Deadline) -> Result<Str
         "--jq".into(),
         ".sha".into(),
     ];
-    let sha = gh(&args, deadline)?.trim().to_owned();
+    let sha = gh(&args, budget)?.trim().to_owned();
     if sha.is_empty() {
         return Err("branch has no tip".into());
     }
@@ -296,18 +286,9 @@ fn branch_tip(options: &Options, branch: &str, deadline: Deadline) -> Result<Str
 
 /// One deadline starts here, before any lookup, and bounds the lookups, every poll and every sleep.
 pub(crate) fn run_ci(options: &Options) -> Result<(Outcome, String, Duration), String> {
-    run_ci_until(
-        options,
-        Deadline::after(options.deadline.unwrap_or(DEFAULT_DEADLINE)),
-    )
-}
-
-/// Poll CI through the caller's deadline, shared with the CLI result writer.
-pub(crate) fn run_ci_until(
-    options: &Options,
-    deadline: Deadline,
-) -> Result<(Outcome, String, Duration), String> {
-    let limit = deadline.limit();
+    let start = Instant::now();
+    let deadline = options.deadline.unwrap_or(DEFAULT_DEADLINE);
+    let left = || deadline.saturating_sub(start.elapsed());
     let name = |branch: &str| {
         format!(
             "ci-{}",
@@ -318,40 +299,40 @@ pub(crate) fn run_ci_until(
         )
     };
     let lookup = match (&options.pr, &options.branch) {
-        (Some(pr), None) => pr_head(options, pr, deadline).map(|(branch, sha)| {
+        (Some(pr), None) => pr_head(options, pr, left()).map(|(branch, sha)| {
             let sha = options.sha.clone().unwrap_or(sha);
             (branch, sha)
         }),
         (None, Some(branch)) => match &options.sha {
             Some(sha) => Ok((branch.clone(), sha.clone())),
-            None => branch_tip(options, branch, deadline).map(|sha| (branch.clone(), sha)),
+            None => branch_tip(options, branch, left()).map(|sha| (branch.clone(), sha)),
         },
         _ => return Err("wait ci needs exactly one of --pr and --branch".into()),
     };
     let (branch, sha) = match lookup {
         Ok(found) => found,
-        Err(error) if error == GH_TIMED_OUT || deadline.remaining().is_zero() => {
+        Err(error) if error == GH_TIMED_OUT || left().is_zero() => {
             let branch = options.branch.clone().unwrap_or_default();
             return Ok((
-                timeout(limit, &format!("head lookup: {error}")),
+                timeout(deadline, &format!("head lookup: {error}")),
                 name(&branch),
-                deadline.elapsed(),
+                start.elapsed(),
             ));
         }
         Err(error) => return Err(error),
     };
     let outcome = wait_ci_with_rollup(
-        &mut |_| {
-            latest_run_until(options, &branch, &sha, deadline).map(|run| run.into_iter().collect())
+        &mut |budget| {
+            latest_run(options, &branch, &sha, budget).map(|run| run.into_iter().collect())
         },
-        &mut |_| head_rollup(options, &sha, deadline),
-        &mut |pause| deadline.cap(pause).sleep(),
-        &mut || deadline.elapsed(),
-        limit,
+        &mut |budget| head_rollup(options, &sha, budget),
+        &mut std::thread::sleep,
+        &mut || start.elapsed(),
+        deadline,
         options.poll.unwrap_or(DEFAULT_POLL),
         Some(&sha),
     );
-    Ok((outcome, name(&branch), deadline.elapsed()))
+    Ok((outcome, name(&branch), start.elapsed()))
 }
 
 #[cfg(test)]
