@@ -1,0 +1,92 @@
+path	disposition	budget	entry points	new or changed
+capabilities.toml	write	15	E1 E2 E3 S1	changed
+changelog.d/le-remote-review-seat-evidence-not-readable-where-the-go-row-is-written.md	write	15	E1 E2 E3 S1	new
+changelog.d/planner-declared-output.md	write	12	E3 S1	new
+deploy/manifest.toml	write	25	E1 E3 S1	changed
+docs/SPAWNER.md	write	48	E1 E2 E3 S1	changed
+docs/native-codex-writer.md	write	12	E2 E3 S1	changed
+rust/pg-spawnd/src/adapter.rs	write	60	E1 E3 S1	changed
+rust/pg-spawnd/src/checked_run_result.rs	write	280	E1 E2 E3 S1	new
+rust/pg-spawnd/src/cli.rs	write	75	E1 E2 E3 S1	changed
+rust/pg-spawnd/src/cli_review.rs	write	42	E2 S1	changed
+rust/pg-spawnd/src/launch.rs	write	50	E1 E3 S1	changed
+rust/pg-spawnd/src/legacy_research_result.rs	write	175	E3 S1	new
+rust/pg-spawnd/src/lib.rs	write	15	E1 S1	changed
+rust/pg-spawnd/src/lifecycle_cli.rs	write	80	E2 E3 S1	changed
+rust/pg-spawnd/src/main.rs	write	30	E1 E2 E3 S1	changed
+rust/pg-spawnd/src/native_writer_host.rs	write	150	E2 E3 S1 native verification checkout and push	changed
+rust/pg-spawnd/src/native_writer_outputs.rs	write	170	E3 S1	new
+rust/pg-spawnd/src/native_writer_push.rs	write	85	E2 S1 persist verified publication	changed
+rust/pg-spawnd/src/records.rs	write	70	E1 E2 S1	changed
+rust/pg-spawnd/src/research_artifact.rs	write	275	E1 E3 S1	new
+rust/pg-spawnd/src/result_access.rs	write	265	E1 E2 E3 S1	new
+rust/pg-spawnd/src/result_owner.rs	write	260	E1 E2 E3 S1	new
+rust/pg-spawnd/src/review_artifacts.rs	write	85	E2 S1	changed
+rust/pg-spawnd/src/review_part_attempt.rs	write	22	E2 S1	changed
+rust/pg-spawnd/src/review_retry.rs	write	70	E2 S1	changed
+rust/pg-spawnd/src/runs.rs	write	115	E1 E2 E3 S1	changed
+rust/pg-spawnd/src/runs_output_tests.rs	write	95	E3 S1	new
+rust/pg-spawnd/src/serve.rs	write	95	E1 E3 S1	changed
+rust/pg-spawnd/src/session/mod.rs	write	65	E1 S1	changed
+rust/pg-spawnd/src/shim.rs	write	90	E1 S1	changed
+rust/pg-spawnd/src/spawn.rs	write	65	E1 E3 S1	changed
+rust/pg-spawnd/src/tools.rs	write	95	E1 E3 S1	changed
+rust/pg-spawnd/src/transport_unix.rs	write	65	E1 S1	changed
+rust/pg-spawnd/src/transport_windows.rs	write	90	E1 S1	changed
+rust/pg-spawnd/tests/checked_run_result.rs	write	305	E1 E2 E3 S1 result entry points and native fixture registration	new
+rust/pg-spawnd/tests/checked_run_result/research.rs	write	255	E1 E3 S1	new
+rust/pg-spawnd/tests/checked_run_result/writer.rs	write	200	E1 E2 S1 actual native branch and lane publication through result	new
+rust/pg-spawnd/tests/fixtures/b17-research-terminals.json	write	70	E3 S1	new
+rust/worker-core/src/fast_check_stamp.rs	write	6	E2 S1 expose shared push-endpoint advertisement reader	changed
+rust/worker-core/src/fast_check_stamp/lane.rs	write	145	E2 S1 exact advertisement from approved push endpoint	changed
+rust/worker-core/src/run/finalize.rs	write	55	E2 E3 S1	changed
+rust/worker-core/src/workspace_launch.rs	write	90	E2 S1 owned exact-head verification checkout	changed
+rust/pg-spawnd/src/run_query_cli.rs	write	95	S1 installed result request and metadata-only queries	changed
+rust/pg-spawnd/src/run_owner_client.rs	write	75	S1 reuse admission projection and owner identity	changed
+rust/pg-spawnd/src/worker_liveness.rs	write	55	S1 registered owner transport adapter	changed
+rust/pg-spawnd/src/session/restart/lifecycle.rs	write	50	S1 renew enrolled launch scope on restart	changed
+docs/operations/spawner-run-queries.md	write	60	S1 result artifact and metadata-only verbs	changed
+rust/pg-spawnd/src/native_writer_review.rs	write	80	S2 ordinary native verdict checks on verified answer	changed
+rust/pg-spawnd/src/native_writer_review_group.rs	write	64	S2 group seat resolution	changed
+rust/pg-spawnd/src/native_writer_review_part_join.rs	write	64	S2 exact split-seat input	changed
+rust/pg-spawnd/src/late_review.rs	write	70	S2 recovered per-head review result	changed
+rust/pg-spawnd/src/review_part_keeper.rs	write	45	S2 bind checked join projection in anchor	changed
+rust/pg-spawnd/src/review_part_families.rs	write	70	S2 history and reuse hydration	changed
+rust/worker-core/src/review_part_receipt.rs	write	60	S2 preserve result identity in compact receipts	changed
+rust/worker-core/src/review_part_acceptance.rs	write	170	S2 consume checked review inputs	changed
+rust/worker-core/src/review_part_client.rs	write	72	S2 shared result IPC for join and router	changed
+rust/plangraph-cli/src/review_join.rs	write	80	S2 checked join CLI	changed
+rust/plangraph-cli/src/router_batch.rs	write	120	S2 GO author fetch by exact run and head	changed
+rust/plangraph-cli/src/router_batch_tests.rs	write	125	S2 checked GO row and legacy evidence cases	changed
+rust/pg-spawnd/tests/bound_review_result.rs	write	330	S2 verified native, split and late vote tests	new
+rust/plangraph-cli/tests/remote_go_evidence.rs	write	270	S2/S3 GO author and Keeper preview/apply tests	new
+rust/plangraph-cli/src/land/delta.rs	write	110	S3 bound seat verifier for replay	changed
+rust/plangraph-cli/src/land/merge_body.rs	write	110	S3 bound seat verifier for merge body	changed
+rust/pg-keeper-evidence/Cargo.toml	write	45	S3 Rust ABI3 extension configuration	new
+rust/pg-keeper-evidence/src/lib.rs	write	280	S3 existing module and class import boundary	new
+rust/pg-keeper-evidence/src/checked_seats.rs	write	325	S3 review admission and seat projection	new
+rust/pg-keeper-evidence/src/record_adapter.rs	write	270	S3 port current owner, local record and evidence methods	new
+rust/pg-keeper-evidence/tests/keeper_evidence.rs	write	295	S3 installed/source Keeper parity and fault cases	new
+rust/Cargo.toml	write	4	S3 register extension workspace member	changed
+rust/Cargo.lock	write	35	S3 locked extension dependencies	changed
+src/plangraph/keeper/evidence_spawner.py	write	365	S3 delete replaced Python adapter	changed
+pyproject.toml	write	20	S3 package built version-matched module	changed
+rust/plangraph-cli/src/host_sync_release/rollout_artifacts.rs	write	95	S3 stage and read back extension with release	changed
+rust/plangraph-cli/src/host_sync_release/refresh_main.rs	write	60	S3 source checkout extension install	changed
+rust/plangraph-cli/src/host_sync_release/rollout_restore.rs	write	75	S3 restore prior extension on rollback	changed
+rust/plangraph-cli/src/keeper_deploy/startup.rs	write	75	S3 verify matching import before restart	changed
+rust/plangraph-cli/src/ci_select/inputs.rs	write	38	S3 extend CI selection to evidence and packaging	changed
+.github/workflows/tests.yml	write	55	S3 prepare extension for SQLite/Postgres and Rust fixture suites	changed
+docs/KEEPER.md	write	28	S3 exact-run evidence adapter and rollback	changed
+docs/routing.md	write	15	S2 exact-head GO evidence	changed
+docs-map.d/unmapped.json	write	22	remove retired Python adapter or newly mapped existing sources	changed
+docs-map.d/b2b46c8e0274a6a83bbb7c22da96f5cad1ed89eb86252031fd67582cdce54102.map	write	1	S1 shared checked result source mapping	new
+docs-map.d/6d837f8f337703e8e7e39c0c8382f9a6cf492170d33a66bd541f9535c2d484e9.map	write	1	S1 research artifact source mapping	new
+docs-map.d/96ae2c1fcac559bd4aec5c74e71403e91c48ad849987bced9f7384dea5fba91c.map	write	1	S1 legacy research source mapping	new
+docs-map.d/c7ec1df4325f8026e8760e80cdb48ff466dedd0083b0f09084c1f3bf8c81df80.map	write	1	S1 output declarations source mapping	new
+docs-map.d/dd1251fba74b1962b30116c402594214efebf4aeb041b3d096e2c12182421d24.map	write	1	S1 declared output test mapping	new
+docs-map.d/c3e69ca28e7f57c5bcdc80fab581e3c82ed545cd64fe9fd903852d76ac557fb9.map	write	1	S1 owner access and transport source mapping	new
+docs-map.d/8aacaf79f78909223a659b3d5f8a5ad3e3348144e3b3fd22107345e0c251b122.map	write	1	S1 checked result integration mapping	new
+docs-map.d/6aca1e178b31e30da8790ad065a0470115125f751d4b5168e0ab730f738a7ece.map	write	1	S2 bound review integration mapping	new
+docs-map.d/de7aaf7931d5fcbead861a5beb57d5bad1937bd922b812fb1c17eaa064d0c47f.map	write	1	S2/S3 caller GO evidence test mapping	new
+docs-map.d/6df6986e5bc52b6b6089b19f4e6c0045530a40bd4e144c700d11de751e017203.map	write	1	S3 Keeper evidence crate mapping	new
