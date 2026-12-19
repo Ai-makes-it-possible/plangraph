@@ -338,6 +338,8 @@ pub(super) fn data(args: &[String]) -> Result<(), String> {
         "running-test-binary" => json!(host_facts::running(&input)),
         "nextest-hangs" => json!(host_facts::hangs(&input)),
         "preflight-failure" => json!(preflight::failure(&input)),
+        "preflight-bind" => super::preflight_cargo::bind(input)?,
+        "preflight-cargo" => super::preflight_cargo::run(input)?,
         "merge-path-policy" => json!([
             preflight::shadow_required_policy(&input)?,
             preflight::merge_path_policy()

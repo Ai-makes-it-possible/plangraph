@@ -2,8 +2,8 @@
 
 - plan_source. Controller item `plangraph:LE-CHECK-TARGET-LEASE-DOES-NOT-WAIT-ON-WAITER`, C64, batches B3 and B15.
 - base commit. b8ad837be3d79e4bb41a7edc2548ef80a4538d60
-- card SHA-256. 8c9dd1684d355e1a80824da305146599b31d5edb3fed644d7589757564d19d9f
-- tree SHA-256. caae5f701f29772477daf217dfb94c39dc1b0d5d2f675b12bd18ad993cae360a
+- card SHA-256. 2521fc315cfe95c1d803fdec858073f549b274db4b4901003e6c70d4c6d50b3e
+- tree SHA-256. 013e377d0a0ccebf184104961bc97fe677091f5d6beea086d516794dc405e97d
 - evidence_after_deploy. Retain the first authorized build-host preflight receipt with the bound commit and observed outcome.
 
 ## Objective
@@ -27,6 +27,8 @@ Use the common admission scope for `tools/preflight.py::build_policy` and `tools
 Review r1 MED-2. Treat the five overlapping preflight scopes as one writer batch under `rust/plangraph-cli/src/feeder/selection.rs::pick_batch`. At the pinned base `tools/preflight.py` is 798 lines. The integrated file ceiling is 973 final lines. Before compiler admission, measure the combined committed file and each helper with `FILESIZE_REQUIRE_BASE=<base> python3 tools/check_file_size.py --head <candidate>` using the resolved commit IDs. Keep the helper bodies in the listed write paths. Land the shared reservation first within the batch so lock admission and baseline replay can reuse it. If the work must run in separate batches, finish the exact-proof reservation slice before either caller. If the final files would exceed their size limits, split and review the proposed extraction before continuing implementation.
 
 Use the target and lock identity, platform handling, retry deadline and lease lifetime from `src/plangraph/spawner/host_ready.py::_cargo_lease_for` and `src/plangraph/spawner/host_ready_source.py::_try_cargo_lock`. Keep cancellation-aware exclusive retries in `host_ready.py::_cargo_lease_for`. Own the preflight lifecycle and JSON serialization beside `LeaseWait` in `src/plangraph/spawner/probe_cleanup.py`. Use the existing `tools/pgtest.py::run_test_process` to observe child start and reap on cancellation, preserving the existing process-tree cleanup. The final file caps are 815 lines for `host_ready.py`, 326 for `probe_cleanup.py` and 629 for `pgtest.py` across the batch.
+
+For the Rust port authorized in batch lck-1089, managed preflights call `plangraph ci data preflight-cargo`. It owns exclusive retries, lifecycle receipts and child staging. The command uses the shared Cargo cache lock and the existing Rust process supervisor. The Python read lease still covers cached policy artifact reads, and the legacy Python bounded runner still covers affected tests.
 
 ### Lease evidence
 

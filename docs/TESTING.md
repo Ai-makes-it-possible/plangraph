@@ -256,8 +256,9 @@ the value is invalid, preflight prints `rust: shared CARGO_TARGET_DIR (...)` and
 uses the shared target instead; this never fails the push. With sccache,
 `RUSTC_WRAPPER` is set only when not already set, and `SCCACHE_CACHE_SIZE` comes
 from `PLANGRAPH_SCCACHE_CACHE_SIZE`, else an inherited `SCCACHE_CACHE_SIZE`,
-else 20G. The shared-target lease taken around each cargo command is a shared
-(non-exclusive) flock, so concurrent runs do not block each other.
+else 20G. Preflight takes an exclusive cleanup lease around each managed Cargo
+compiler invocation. Requests sharing a target wait for the current compiler
+and any executable staging to finish before starting.
 
 ## Isolation
 

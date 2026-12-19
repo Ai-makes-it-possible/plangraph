@@ -147,6 +147,24 @@ Preflight uses the Rust policy cache key for `pg-policy`. It incorporates worksp
 
 The coverage inventory `docs-map.d/unmapped.json` lists existing unmapped source paths. New coverage gaps fail with the source path, and the summary shows the remaining inventory count. The Rust writer commit gate checks the proposed commit tree and the pre-push compatibility entry point forwards to the same checker.
 
+### Preflight compiler admission
+
+`plangraph ci data preflight-bind` resolves the base, candidate, and source ref before
+preflight starts its checks. `plangraph ci data preflight-cargo` runs a managed
+compiler against that binding. Policy builds lease the primary target while writing
+to their source-keyed cache. The Rust family leases its selected target. The
+policy and train CLI builds stage their executables before releasing their leases.
+Cached policy reads use a read lease. Formatting runs without compiler admission.
+
+Each compiler request emits flushed `PREFLIGHT_LEASE` JSON lines on stderr. Join
+the optional `wait` and `active` rows to the `terminal` row by `request_id`.
+Compare requests on the same host by the hashed physical `target_id`. The
+compiler interval starts at the active row's `at_ns` and ends at the terminal
+row's `child_exit_ns`. Waiting and artifact staging fall outside this interval.
+Moving the bound source ref or cancelling preflight stops the waiting request or
+reaps its running child before the terminal row is written. Cargo output continues
+through preflight's stdout.
+
 ## Where CI time goes
 
 Measured from the 485 runs of `tests.yml` created 2026-11-21 00:07Z to 2026-11-28 03:15Z (GitHub API runs 44841710542 to 46101977982, job rows per run; wall = run start to last update). Every job ran on a GitHub-hosted runner (`ubuntu-24.04` 7196 jobs, `windows-latest` 459): the repository variables `CI_SELF_HOSTED`, `CI_SELF_HOSTED_WIN` and `LAND_CREATOR_ID` are unset on 2026-11-28 (only the two `*_LABELS` variables exist), so the self-hosted paragraph below and the `tested-ff` push shortcut in `ci_select.py` do not apply today.
