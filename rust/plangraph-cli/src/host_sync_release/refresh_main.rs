@@ -143,7 +143,7 @@ fn activate(
     super::super::host_profile::observe_local_release(repo, home, |paths| {
         snapshot.capture_profile(paths).map_err(io::Error::other)
     })?;
-    let receipt = readback(repo, expected, home, keeper)?;
+    let receipt = readback(repo, expected, home, keeper, true)?;
     verify_current(repo, expected)?;
     let tree = receipt["rust_tree"]
         .as_str()

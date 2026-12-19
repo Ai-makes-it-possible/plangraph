@@ -9,7 +9,9 @@ use super::config::{expand, SiteConfig};
 
 mod script;
 use pg_worker_core::host_profile::{
-    home_form, reserve_drive_cursor, Drive, DriveRole::Build, HostProfile, Selection,
+    home_form, reserve_drive_cursor, Drive,
+    DriveRole::{Build, Worktree},
+    HostProfile, Selection,
 };
 use pg_worker_core::hosts::{HostEntry, HostRegistry, Transport};
 use pg_worker_core::run::record::new_run_id;
@@ -219,6 +221,13 @@ fn remote_free_gb(prefix: &[String], path: &str) -> Option<u64> {
     Some(kib >> 20)
 }
 
+/// Reserve the next round-robin index for a drive role on this host.
+fn next_cursor(home: &Path, host: &str, role: &str) -> Result<u64, String> {
+    let dir = crate::paths::state(home).join("host-profile-cursor");
+    let file = dir.join(format!("{host}-{role}"));
+    reserve_drive_cursor(&file).map_err(|error| format!("{host} {role} drive cursor: {error}"))
+}
+
 pub struct Outcome {
     pub host: String,
     pub head: String,
@@ -264,32 +273,6 @@ pub fn run(home: &Path, cfg: &SiteConfig, req: &Request) -> Result<Outcome, Stri
     };
     let prefix = route(host)?;
     let root = home_form(&root);
-    let mut effective = cfg.host_run.clone();
-    if let Some(profile) = &profile {
-        if let Some(bin) = profile.python_bin() {
-            effective.path_prepend.insert(0, home_form(&bin));
-        }
-        // Each role takes the profile's rule over the drives as they measure on that host now.
-        let free = |drive: &Drive| remote_free_gb(&prefix, &drive.path);
-        if !profile.drives_for(Build).is_empty() {
-            let cursor = if profile.rule(Build) == Selection::RoundRobin {
-                let path = crate::paths::state(home)
-                    .join("host-profile-cursor")
-                    .join(format!("{}-{}", host.id, Build.name()));
-                reserve_drive_cursor(&path)
-                    .map_err(|error| format!("host profile drive cursor: {error}"))?
-            } else {
-                0
-            };
-            let drive = profile
-                .pick(Build, cursor, &free)
-                .ok_or_else(|| format!("host profile: no build drive with room on {}", host.id))?;
-            effective.target_dir = format!(
-                "{}/plangraph/cargo-target",
-                home_form(drive.path.trim_end_matches('/'))
-            );
-        }
-    }
     let env = profile
         .as_ref()
         .map(|profile| profile.env("$HOME", 0, &|_| None));
@@ -300,6 +283,37 @@ pub fn run(home: &Path, cfg: &SiteConfig, req: &Request) -> Result<Outcome, Stri
     let managed = env
         .as_ref()
         .and_then(|env| ManagedRoot::from_env(project, env));
+    let mut effective = cfg.host_run.clone();
+    if let Some(profile) = &profile {
+        if let Some(bin) = profile.python_bin() {
+            effective.path_prepend.insert(0, home_form(&bin));
+        }
+        // Each role takes the profile's rule over the drives as they measure on that host now.
+        let free = |drive: &Drive| remote_free_gb(&prefix, &drive.path);
+        for (role, tail) in [(Build, "plangraph/cargo-target"), (Worktree, "plangraph")] {
+            if (role == Worktree && managed.is_some()) || profile.drives_for(role).is_empty() {
+                continue;
+            }
+            let cursor = if profile.rule(role) == Selection::RoundRobin {
+                next_cursor(home, &host.id, role.name())?
+            } else {
+                0
+            };
+            let drive = profile.pick(role, cursor, &free).ok_or_else(|| {
+                format!(
+                    "host profile: no {} drive with room on {}",
+                    role.name(),
+                    host.id
+                )
+            })?;
+            let path = home_form(&drive.path);
+            let dir = format!("{}/{tail}", path.trim_end_matches('/'));
+            match role {
+                Build => effective.target_dir = dir,
+                _ => effective.work_dir = dir,
+            }
+        }
+    }
     let head = git(&req.checkout, &["rev-parse", "HEAD"])?;
     if !head.status.success() {
         return Err("checkout has no HEAD commit".into());

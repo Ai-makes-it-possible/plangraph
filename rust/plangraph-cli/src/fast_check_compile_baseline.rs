@@ -84,10 +84,12 @@ fn replay(
         worktree::Detached::add(root, base, "compile-base").map_err(|e| e.to_string())?;
     let path = checkout.path();
     let result = (|| {
+        let local = pg_worker_core::git::LocalEnv::discover(root).map_err(|e| e.to_string())?;
         let identity = worktree::detached::git_dir(path).map_err(|e| e.to_string())?;
-        let tree =
-            git(root, &["rev-parse", &format!("{base}^{{tree}}")]).map_err(|e| e.to_string())?;
-        owned::verify_checkout(path, &identity, base, &tree)?;
+        let tree = local
+            .read(root, &["rev-parse", &format!("{base}^{{tree}}")])
+            .map_err(|e| e.to_string())?;
+        owned::verify_checkout(&local, path, &identity, base, &tree)?;
         let cache = tempfile::Builder::new()
             .prefix("compile-base-")
             .tempdir_in(&target.path)
@@ -105,8 +107,9 @@ fn replay(
         baseline
             .env("CARGO_TARGET_DIR", cache.path())
             .env("CARGO_BUILD_BUILD_DIR", cache.path());
+        local.scrub(&mut baseline);
         let output = readiness::compile(&baseline, deadline, target);
-        owned::verify_checkout(path, &identity, base, &tree)?;
+        owned::verify_checkout(&local, path, &identity, base, &tree)?;
         let output = output.map_err(|e| e.to_string())?;
         Ok((output.status.success(), diagnostics(&output.stdout, path)))
     })();

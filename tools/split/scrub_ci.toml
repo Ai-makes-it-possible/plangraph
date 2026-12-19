@@ -8,6 +8,12 @@
 [scrub]
 
 [[scrub.allow_value]]
+path = "rust/plangraph-cli/tests/keeper_merge_refresh/read_only.rs"
+rule = "email"
+value_sha256 = "3de132cd98be7bf26b6f08e81c31c799a891bc32046b61f0b6fe3671ca2e44b5"
+why = "Public SSH transport user and host in a synthetic forge repository URL"
+
+[[scrub.allow_value]]
 path = "rust/worker-core/Cargo.toml"
 rule = "high-entropy"
 value_sha256 = "bb3b3d7638b28268a58bc889b43bceccab8873e479c262f6e537857c30751760"

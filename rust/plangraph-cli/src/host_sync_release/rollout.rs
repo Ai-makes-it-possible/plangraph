@@ -98,7 +98,7 @@ impl Cycle<'_> {
         self.step = "install-units";
         snapshot.install_units(config, self.home)?;
         self.step = "readback";
-        let release = readback(repo, &self.sha, self.home, config.with_keeper_backup)
+        let release = readback(repo, &self.sha, self.home, config.with_keeper_backup, true)
             .map_err(|e| e.to_string())?;
         self.step = "binary-health";
         binary_health(repo, bin, &names)?;

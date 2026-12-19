@@ -52,13 +52,14 @@ unverified host.
 | pg-host-link.service + .timer | Tailscale link to the coordinator | worker host |
 | pg-host-ssh-link@.service + @.timer | SSH link and outage evidence for each configured worker | coordinator |
 | pg-ci-watch.service + .timer | Rust CI failure scan and keeper fix tasks every 5 min; see [CI watch](../../docs/ci-watch.md) | CI watcher host |
-| pg-merge-close.service + .timer, pg-merge-close-continue.service + .timer | `plangraph merge-close --scheduled`: a pending keeper scan is a `refresh_pending` line (exit 0, with a warning from the third consecutive pending pass; the continue timer retries it within 240 s); close every open, claimed or in-review keeper item a merge into main names by `Plan-Item`, every 10 min (the land step calls it too); needs `PG_URL` and a `PG_TOKEN_FILE` of role `system`; `plangraph merge-close --count` prints the merged-but-not-done count; see [Keeper](../../docs/KEEPER.md) | keeper host |
+| pg-merge-close.service + .timer | `plangraph merge-close --keeper-scope` applies eligible merged items every ten minutes through Keeper. The first explicit full run seeds the durable cursors. The service uses `PG_URL` and a system `PG_TOKEN_FILE`. See [scheduled Keeper merge close](../../docs/keeper-operations.md#scheduled-keeper-merge-close). | keeper host |
+| pg-merge-close-continue.service + .timer | Continues an outstanding pass from the legacy `--scheduled` command within its freshness window. | keeper host |
 | pg-reconcile-merged.service + .timer | Hourly proposal-only dry run using a system Keeper token. Routing reads the `reconcile-merged` batch line from the service journal and the latest `watch.json` in the unit's state directory. | keeper host |
 | pg-route-shadow.service + .timer | daily `plangraph route-shadow --days 14 --out-dir` at 00:20 UTC: one `route-shadow-YYYY-MM-DD.json` in `~/.local/state/plangraph/route-shadow` with the static-versus-utility rows, the pinned share and the failure rate per group; needs `PG_URL` and `PG_TELEMETRY_TOKEN_FILE` (a token file path) in `plangraph.env`; see [routing](../../docs/routing.md#route-shadow-comparison) | keeper host |
 | pg-throughput-ready.service + .timer | Read live Keeper readiness every minute for the [throughput report](../../docs/throughput-telemetry.md) | keeper host |
 | pg-five-numbers.service + .timer | Publish the [weekly landing metrics](../../docs/weekly-five-numbers.md) to telemetry and the evidence directory on Mondays | keeper host |
 | pg-lane-cleanup.service + .timer | daily `plangraph lane-cleanup --apply` (delete merged, in-main-by-patch and recorded-superseded `lane/*` heads) and `close-probes`; needs `lane-cleanup.env` (`PG_GH_REPO`, `PG_LANE_STATE`, `PG_LANE_DELETE_REMOTE`) and the land App remote; see [lane lifetime](../../docs/lane-lifetime.md) | land host |
-| plangraph-keeper.service | persistent keeper daemon | keeper host |
+| plangraph-keeper.service | Persistent daemon launched by `plangraph keeper-policy serve-merge-refresh`. Set `PG_KEEPER_PYTHON` for a virtualenv. | keeper host |
 | pg-keeper-backup.service + .timer | daily keeper schema dump (newest 14 verified kept, ledger, restore test); see [keeper backup](../../docs/keeper-backup.md); needs `~/.config/plangraph/keeper-backup.env` (mode 0600, template `keeper-backup.env.example`) | keeper host |
 | plangraph-projector.service | continuous projector run loop (30 s poll): attempts reach the keeper | keeper host |
 | plangraph-projector-reconcile.service | one nightly run: reconcile open Temporal workflows vs keeper state | keeper host |
@@ -293,6 +294,14 @@ Keep `~/.local/bin` on the landing and pre-push workers' PATH.
 The binary install precheck looks for Cargo on PATH and in the host rustup bin
 directory. Readback invokes `host-sync --check-release` and requires both a
 successful exit and a matching release receipt.
+
+On Linux, initial privileged process reader promotion is an operator step.
+From the installed checkout on the landed release, run
+`host-sync --promote-process-reader "$PWD"` with the host's authorized sudo
+commands available. Later landed installs refresh the privileged reader from
+the release receipt. `host-sync --check-release` includes its protocol readback.
+The controller's `host-sync --release-receipts` verifies the installed release
+artifacts concurrently within the fleet deadline.
 
 A release that changes the push gate goes binary first: stage the approved
 head in a disposable checkout, run `host-sync --install-release` and then

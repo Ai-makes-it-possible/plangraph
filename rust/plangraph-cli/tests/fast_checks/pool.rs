@@ -1,9 +1,104 @@
-use super::{fast_checks_with_fixture_target, fs, git, write_fixture_selector};
+#[cfg(unix)]
+use super::write_fixture_selector;
+use super::{fast_checks_with_fixture_target, fixture_pytest, fs, git, replay};
+
+#[test]
+fn owned_fast_checks_removes_checkout_and_keeps_exact_head_stamp() {
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    let cache = tempfile::tempdir().unwrap();
+    let pytest = fixture_pytest::install_pytest_fixture(cache.path());
+    git(root, &["init", "-q"]);
+    fs::write(root.join(".gitignore"), "/generated\n").unwrap();
+    replay::install_policy_fixture(root);
+    let tools = root.join("tools");
+    fs::create_dir_all(tools.join("split")).unwrap();
+    for name in [
+        "split/scrub_check.py",
+        "check_file_size.py",
+        "check_new_code_lang.py",
+        "check_changelog_docs.py",
+        "ci_commit_gate.py",
+    ] {
+        fs::write(tools.join(name), "pass\n").unwrap();
+    }
+    fs::write(tools.join("ci_select.py"), "print('pytest=true')\n").unwrap();
+    fs::write(tools.join("affected_tests.py"),
+        "import os, pathlib, sys\nassert pathlib.Path.cwd() != pathlib.Path(os.environ['ORIGINAL_CHECKOUT'])\npathlib.Path('generated').write_text('test output')\nprint('fixture-owned-stdout')\nprint('fixture-owned-stderr', file=sys.stderr)\nsys.exit(int(os.environ.get('FIXTURE_FAIL', '0')))\n").unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "base"]);
+    let base = git(root, &["rev-parse", "HEAD"]);
+    // A host with a data drive configures the one setting; the home cache is never created.
+    let home = tempfile::tempdir().unwrap();
+    let run = |fail: &str| {
+        fast_checks_with_fixture_target(&cache.path().join("cargo"))
+            .current_dir(root)
+            .args(["fast-checks", "--owned-worktree", "--base", &base])
+            .env("PLANGRAPH_PYTHON", &pytest)
+            .env("HOME", home.path())
+            .env("ORIGINAL_CHECKOUT", root)
+            .env("FIXTURE_FAIL", fail)
+            .output()
+            .unwrap()
+    };
+    let before = git(root, &["worktree", "list", "--porcelain"]);
+    for fail in ["0", "1"] {
+        git(root, &["commit", "--allow-empty", "-qm", fail]);
+        let commit = git(root, &["rev-parse", "HEAD"]);
+        let output = run(fail);
+        assert_eq!(output.status.success(), fail == "0", "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .any(|line| line == "fixture-owned-stdout"));
+        assert!(String::from_utf8_lossy(&output.stderr)
+            .lines()
+            .any(|line| line == "fixture-owned-stderr"));
+        // Completed checks leave a receipt for the head, green only when they pass.
+        let receipt =
+            fs::read_to_string(root.join(".git/plangraph-state/fast-checks").join(&commit))
+                .unwrap();
+        let verdict = if fail == "0" { "green" } else { "red" };
+        assert!(
+            receipt.starts_with(&format!("head {commit}\nresult {verdict}\n")),
+            "{receipt}"
+        );
+        assert!(
+            receipt.contains(&format!("check affected-tests rc={fail} wall=")),
+            "{receipt}"
+        );
+        // The receipt also travels as one parentless commit holding only that receipt.
+        let local = format!("refs/plangraph/receipts/{commit}");
+        assert_eq!(
+            git(root, &["show", &format!("{local}:{commit}")]),
+            receipt.trim()
+        );
+        assert_eq!(git(root, &["rev-list", "--count", &local]), "1");
+        // Nothing disposable stays; the leased slot keeps its own checkout, moved to this head.
+        let listed = git(root, &["worktree", "list", "--porcelain"]);
+        let (kept, others): (Vec<_>, Vec<_>) = listed
+            .split("\n\n")
+            .partition(|block| block.lines().next().is_some_and(|l| l.ends_with(".src")));
+        assert_eq!(others.join("\n\n").replace(&commit, &base), before);
+        assert_eq!(kept.len(), 1, "{listed}");
+        assert!(kept[0].contains(&format!("HEAD {commit}")), "{listed}");
+        assert!(!root.join("generated").exists());
+    }
+    assert!(!home.path().join(".cache/plangraph").exists());
+    // A check leases its own pool slot of that cache, never the writers' primary.
+    assert!(cache
+        .path()
+        .join("cargo-pool/slot-1.plangraph-lock")
+        .exists());
+    assert!(!cache.path().join("cargo.lease.json").exists());
+}
 
 #[cfg(unix)]
 #[test]
 fn a_busy_pool_exits_75_and_prints_the_holders() {
     use pg_worker_core::{cargo_pool, cargo_run_target, executable_test_support::write_script};
+
+    // The parent fixture and every child use the same pool despite changing host load.
+    let count = 3;
 
     let repo = tempfile::tempdir().unwrap();
     let root = repo.path();
@@ -70,15 +165,15 @@ fn a_busy_pool_exits_75_and_prints_the_holders() {
         if wait.is_empty() {
             command.env_remove("PG_FAST_CHECK_SLOT_WAIT_S");
         }
-        if one_slot {
-            command.env("PLANGRAPH_POOL_SLOTS", "1");
-        }
+        command.env(
+            cargo_pool::POOL_SLOTS_ENV,
+            if one_slot { 1 } else { count }.to_string(),
+        );
         command.output().unwrap()
     };
     let run = |wait, args: &[&str], leased: Option<&std::path::Path>| {
         run_in(&fixture.path().join("state"), wait, args, leased, false)
     };
-    let count = cargo_pool::configured_slot_count(&primary);
     let held: Vec<_> = (0..count)
         .map(|i| cargo_pool::acquire_slot(&primary, count, &format!("busy-{i}"), None).unwrap())
         .collect();
@@ -130,7 +225,7 @@ fn a_busy_pool_exits_75_and_prints_the_holders() {
         let isolated = run_in(
             &fixture.path().join("state"),
             "",
-            &["--owned-worktree"],
+            &[],
             Some(&writer.path),
             one_slot,
         );

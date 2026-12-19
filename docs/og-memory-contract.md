@@ -380,21 +380,21 @@ compatibility error goes to the [routing alert outbox](omnigraph/operations.md).
 
 ## Read-only outage copy
 
-On configured Linux hosts, `plangraph bootstrap-memory-copy` installs `og-memory-copy.timer`.
-The timer runs `og-memory snapshot-pull` every fifteen minutes. The pull sends
-`POST changes/baseline` to the `plangraph` graph with Omnigraph HTTP 0.13 and an export grant.
-It streams records at one commit and ends with the commit ID. The pull has a three-minute
-budget. Interactive requests retain their ten-second budget.
-The client requires the terminal record and a complete response before
-atomically replacing the 0600 copy under `$XDG_STATE_HOME/og-memory` (default
-`~/.local/state/og-memory`). A failed pull keeps the previous copy. The pull
-respects the host disk alarm floor and caps the copy at 64 MiB. Run
-`og-memory snapshot-pull --dry-run` for a plan without network or file writes.
+On Linux, `plangraph bootstrap-memory-copy` installs `og-memory-copy.timer`
+to run `og-memory snapshot-pull` every fifteen minutes.
+Pulls have three minutes and interactive requests have ten seconds.
+Configure `OG_MEMORY_BASE_URL` and `OG_MEMORY_TOKEN_FILE` with the graph's export grant.
+The pull sends `POST changes/baseline` to the `plangraph` graph using Omnigraph HTTP 0.13.
+The response streams records at a single commit. The client requires a complete
+response ending with the commit ID before atomically replacing the 0600 copy
+under `$XDG_STATE_HOME/og-memory` (default `~/.local/state/og-memory`). A failed pull
+keeps the previous copy. The pull caps the copy at 64 MiB and uses the host disk alarm
+floor by default. `OG_MEMORY_SNAPSHOT_MIN_FREE_BYTES` sets a positive reserve in bytes.
+Run `og-memory snapshot-pull --dry-run` to plan without network or file writes.
 
 `og-memory recall` tries central access first. During an outage, the CLI can
 give results from the copy, with a `stale` line stating its commit and age in
 seconds. An authorization refusal stays an error. The MCP keeps using the
 central graph. `og-memory doctor` reports the local copy's commit and age.
-A CLI `remember` that encounters an outage fails and retains the validated input
-in the private `unsynced` directory, where it stays until an operator chooses
-whether to submit it after recovery.
+During an outage, CLI `remember` fails and retains the validated input in the
+private `unsynced` directory for the operator to submit after recovery.

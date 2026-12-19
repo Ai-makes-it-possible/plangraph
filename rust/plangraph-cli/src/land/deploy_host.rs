@@ -28,9 +28,17 @@ impl Sys for RealSys {
     /// Run host commands, using the bundled host-sync when no standalone command is installed.
     fn run(&self, argv: &[&str]) -> Result<(bool, String), String> {
         let (cmd, args) = argv.split_first().ok_or("empty command")?;
-        let out = std::process::Command::new(cmd)
-            .args(args)
-            .output()
+        let mut command = std::process::Command::new(cmd);
+        command.args(args);
+        #[cfg(target_os = "linux")]
+        let output = if args == ["--hygiene-references"] {
+            pg_worker_core::host_command::capture(&mut command, std::time::Duration::from_secs(30))
+        } else {
+            command.output()
+        };
+        #[cfg(not(target_os = "linux"))]
+        let output = command.output();
+        let out = output
             .or_else(|error| {
                 if *cmd != "host-sync" || error.kind() != std::io::ErrorKind::NotFound {
                     return Err(error);
@@ -224,8 +232,13 @@ impl Step<'_> {
                 return Err(format!("host-sync --install-release failed for {bin}"));
             }
             #[cfg(target_os = "linux")]
-            if bin == "pg-process-cwds" {
-                super::deploy_process_reader::install(self.sys)?;
+            if bin == "pg-process-cwds"
+                && !self
+                    .sys
+                    .run(&["host-sync", "--promote-process-reader", &repo])?
+                    .0
+            {
+                return Err("host-sync --promote-process-reader failed".into());
             }
             return Ok(None);
         }
