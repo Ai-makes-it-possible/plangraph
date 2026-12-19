@@ -48,6 +48,105 @@ fn remote_and_mirror(root: &Path) -> (PathBuf, PathBuf) {
     (source, mirror)
 }
 
+#[test]
+fn keeper_merge_scope_reads_seven_merges_including_side_commits() {
+    let repo = tempfile::tempdir().unwrap();
+    let repo = repo.path();
+    git(repo, &["init", "-qb", "main"]);
+    git(
+        repo,
+        &[
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "old work",
+            "-m",
+            "Plan-Item: demo:BACKLOG",
+        ],
+    );
+    let cursor = git(repo, &["rev-parse", "HEAD"]);
+    let mut reverted = String::new();
+    for (number, message) in [
+        "Plan-Item: demo:A",
+        "Plan-Item: demo:B",
+        "Plan-Item: demo:A",
+        "Plan-Item: demo:CANCELLED",
+        "Plan-Item-Part: demo:PARTIAL",
+        "Plan-Item: D",
+        "Plan-Item: demo:BODY\n\nthis is not a trailer paragraph",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let branch = format!("part-{number}");
+        git(repo, &["checkout", "-qb", &branch]);
+        git(
+            repo,
+            &["commit", "--allow-empty", "-qm", "delivery", "-m", message],
+        );
+        git(repo, &["checkout", "-q", "main"]);
+        git(
+            repo,
+            &[
+                "merge",
+                "--no-ff",
+                "-qm",
+                &format!(
+                    "Merge (#{})\n\nPlan-Item: demo:MERGE-BODY\n\nDelivery explanation.",
+                    number + 1
+                ),
+                &branch,
+            ],
+        );
+        if number == 3 {
+            reverted = git(repo, &["rev-parse", "HEAD"]);
+        }
+    }
+    git(
+        repo,
+        &[
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "Revert delivery",
+            "-m",
+            &format!("This reverts commit {reverted}."),
+        ],
+    );
+    let run = |reference: &str| {
+        policy(
+            "merge-scope",
+            json!({
+                "repo": repo, "reference": reference, "cursor": cursor, "project": "demo",
+                "active_keys": ["demo:A", "demo:B", "demo:D", "demo:CANCELLED", "demo:BODY",
+                                "demo:MERGE-BODY", "demo:PARTIAL", "demo:BACKLOG", "demo:DELAYED"],
+                "unresolved": ["demo:DELAYED", "demo:CLOSED"],
+            }),
+        )
+    };
+    let output = run("main");
+    assert!(output.status.success(), "{output:?}");
+    let output: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(output["cursor"], cursor);
+    assert_eq!(output["tip"], git(repo, &["rev-parse", "HEAD"]));
+    assert_eq!(
+        output["keys"],
+        json!([
+            "demo:A",
+            "demo:B",
+            "demo:D",
+            "demo:DELAYED",
+            "demo:MERGE-BODY"
+        ])
+    );
+    git(repo, &["checkout", "-q", "--orphan", "rewritten"]);
+    git(
+        repo,
+        &["commit", "--allow-empty", "-qm", "rewritten history"],
+    );
+    assert!(!run("rewritten").status.success());
+}
+
 /// An unreadable remote has its own diagnostic, and a healthy one still advances.
 #[test]
 fn merge_refresh_records_the_failed_fetch_and_advances_a_healthy_ref() {
@@ -280,3 +379,9 @@ fn merge_refresh_prioritizes_plangraph_without_reordering_peers() {
         );
     }
 }
+
+#[path = "keeper_merge_refresh/deploy_snapshot.rs"]
+mod deploy_snapshot;
+
+#[path = "keeper_merge_refresh/read_only.rs"]
+mod read_only;

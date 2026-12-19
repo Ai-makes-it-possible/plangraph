@@ -345,7 +345,7 @@ fn execute_with(
         }
     }
     if usable.get() && (budget.clock)() < end {
-        let (maintenance, freed) = disk_hygiene::sweep_finished_runs_in(
+        let (maintenance, freed) = disk_hygiene::sweep_finished_runs_with_units(
             state,
             &pins,
             SystemTime::now(),
@@ -353,6 +353,14 @@ fn execute_with(
             apply,
             inventory,
             &managed,
+            |tree| {
+                let (_, units) = load()?;
+                Ok(Guards {
+                    pinned: units,
+                    live: vec![],
+                }
+                .pin_protects(tree))
+            },
         )?;
         if maintenance.freed_bytes != 0 {
             for (id, bytes) in freed {

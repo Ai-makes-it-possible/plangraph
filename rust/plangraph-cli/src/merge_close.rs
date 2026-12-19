@@ -13,6 +13,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
+mod daemon;
+
 /// Keep a bound on each keeper call, including a page of close results.
 const MAX_TIME_SECS: u32 = 300;
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(95);
@@ -208,6 +210,16 @@ fn deployment_text(text: &mut String, row: &Value) {
     );
 }
 
+fn part_text(text: &mut String, row: &Value) {
+    let _ = writeln!(
+        text,
+        "merged-part\t{}\t{}\t{}",
+        row["key"].as_str().unwrap_or("?"),
+        row["pr"],
+        row["merge_sha"].as_str().unwrap_or("?")
+    );
+}
+
 fn page_text(text: &mut String, result: &Value) {
     let rows = |name: &str| result[name].as_array().into_iter().flatten();
     for (label, name) in [("closed", "closed"), ("would-close", "would_close")] {
@@ -228,13 +240,7 @@ fn page_text(text: &mut String, result: &Value) {
         }
     }
     for row in rows("parts") {
-        let _ = writeln!(
-            text,
-            "merged-part\t{}\t{}\t{}",
-            row["key"].as_str().unwrap_or("?"),
-            row["pr"],
-            row["merge_sha"].as_str().unwrap_or("?")
-        );
+        part_text(text, row);
     }
     for row in rows("listed") {
         let _ = writeln!(
@@ -557,6 +563,12 @@ pub fn run_once(env: &Env, project: Option<&str>) -> Result<Outcome, String> {
 /// `merge-close [--count | --repos | --deploy-status] [--project NAME]`.
 /// The flags only report counts, repositories, or unproven deployments.
 pub fn run(env: &Env, args: &[String]) -> i32 {
+    if args
+        .first()
+        .is_some_and(|action| action == "--keeper-scope")
+    {
+        return daemon::run(env, &args[1..]);
+    }
     let mut count = false;
     let mut repos = false;
     let mut deploy_status = false;

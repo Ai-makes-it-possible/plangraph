@@ -31,3 +31,18 @@ fn the_installer_refuses_a_mark_of_the_wrong_type_before_it_builds() {
     let error = prepare(&bad, false, plan::plan).unwrap_err();
     assert!(error.contains("host-binaries must be a list"), "{error}");
 }
+
+#[test]
+fn fleet_artifact_receipt_does_not_probe_process_inventory() {
+    let result = reader_readback(false, |live| {
+        assert!(!live, "fleet receipt must not scan /proc");
+        Ok(Some(true))
+    })
+    .unwrap();
+    assert_eq!(result, (None, Some(true)));
+    let result = reader_readback(true, |live| Ok(Some(live))).unwrap();
+    assert_eq!(result, (Some(true), None));
+    let unavailable = |_| Err(io::Error::other("capability readback unavailable"));
+    assert_eq!(reader_readback(false, unavailable).unwrap(), (None, None));
+    assert!(reader_readback(true, unavailable).is_err());
+}

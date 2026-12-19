@@ -19,6 +19,11 @@ mod queue;
 use queue::{acquire_slot_with_wait, refuse_without_check_slot, resolve_with_cap, slot_wait};
 pub(super) use queue::{configured_slot_wait, resolve_cargo_target};
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../test_support/build_host.rs"]
+mod build_host;
+
+/// A selector-bearing head with an unavailable build mount leaves no check state.
 #[cfg(target_os = "linux")]
 #[test]
 fn build_target_refusal_precedes_slot_acquisition() {
@@ -29,7 +34,11 @@ fn build_target_refusal_precedes_slot_acquisition() {
             "disk_low: no work mount meets 5 GiB and 10% free ({}: work mount unavailable)",
             root.join("missing").display()
         );
-        assert_eq!(super::owned::run(&root, &[]).unwrap_err(), expected);
+        let head = pg_worker_core::git::git(&root, &["rev-parse", "HEAD"]).unwrap();
+        assert_eq!(
+            super::owned::run_at(&root, &[], &head, None, None).unwrap_err(),
+            expected
+        );
         assert!(!root.join("cache").exists() && !root.join("missing").exists());
         assert!(!pg_worker_core::worktree::fast_check_state_dir(&root)
             .unwrap()
@@ -52,7 +61,9 @@ fn build_target_refusal_precedes_slot_acquisition() {
             .unwrap();
         assert!(output.status.success(), "{output:?}");
     }
-    let output = Command::new(std::env::current_exe().unwrap())
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    build_host::configure(&mut command, temp.path(), "refusal-fixture", None);
+    let output = command
         .args([
             "--exact",
             "fast_checks::target::build_target_refusal_precedes_slot_acquisition",
@@ -60,8 +71,7 @@ fn build_target_refusal_precedes_slot_acquisition() {
         .env(ROOT, temp.path())
         .env("PLANGRAPH_BUILD_MOUNTS", temp.path().join("missing"))
         .env_remove(pg_worker_core::host_profile::BUILD_POLICY)
-        .env_remove("PLANGRAPH_DISK_MIN_FREE_PERCENT")
-        .env_remove("PLANGRAPH_ADMITTED_CARGO_TARGET")
+        .env_remove(cargo_build_target::PIN_ENV)
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");

@@ -1,4 +1,6 @@
 //! Shared placement scenarios for the binary and integration test entry points.
+use crate::build_host;
+use pg_worker_core::cargo_build_target::{Placement, PIN_ENV};
 use serde_json::json;
 use std::{env, path::Path, process::Command};
 
@@ -11,12 +13,26 @@ pub(super) fn check(mut command: Command, root: &Path) {
         format!("{test_name}::emit_hardware"),
         "--nocapture"
     ]);
+    let host = tempfile::tempdir().unwrap();
+    let mount = host.path().join("mount");
+    let mounted = cfg!(all(target_os = "linux", debug_assertions));
+    build_host::configure(
+        &mut command,
+        host.path(),
+        "primary",
+        mounted.then_some(mount.as_path()),
+    );
+    if !mounted {
+        let pin = Placement::legacy(host.path().canonicalize().unwrap().join("cargo-target"));
+        command.env(PIN_ENV, serde_json::to_string(&pin).unwrap());
+    }
     let output = command
         .current_dir(root)
+        .env("HOME", host.path())
         .env("PYTHONPATH", root.join("src"))
         // Preview a new placement even when the parent writer was already placed.
-        .env("PLANGRAPH_HOST_NAME", "primary")
         .env_remove("PLANGRAPH_PLACED_HOST")
+        .env_remove("PG_JAIL_BIN")
         .env("FIXTURE_HARDWARE_CMD", hardware_command.to_string())
         .env("PG_TEST_PLACEMENT_HARDWARE", "1")
         .args(["-c", SCENARIOS])

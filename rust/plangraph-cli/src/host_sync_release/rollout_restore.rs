@@ -23,6 +23,8 @@ pub(super) struct Snapshot {
     sha: String,
     files: Vec<FileBackup>,
     reload: bool,
+    #[serde(default)]
+    restore_process_reader: bool,
 }
 
 impl Snapshot {
@@ -34,6 +36,12 @@ impl Snapshot {
         base: &str,
         sha: &str,
     ) -> Result<Self, String> {
+        #[cfg(target_os = "linux")]
+        let restore_process_reader =
+            super::super::readback(&config.repo, base, home, config.with_keeper_backup, true)
+                .is_ok_and(|receipt| receipt["process_reader_current"] == true);
+        #[cfg(not(target_os = "linux"))]
+        let restore_process_reader = false;
         let mut snapshot = Self {
             path: path.into(),
             repo: config.repo.canonicalize().map_err(|e| e.to_string())?,
@@ -41,6 +49,7 @@ impl Snapshot {
             sha: sha.into(),
             files: Vec::new(),
             reload: !config.units.is_empty(),
+            restore_process_reader,
         };
         let dir = snapshot.directory();
         if dir.exists() {
@@ -130,6 +139,11 @@ impl Snapshot {
                 remove(&backup.target)?;
             }
         }
+        #[cfg(target_os = "linux")]
+        if self.restore_process_reader {
+            super::super::process_reader::promote(&self.repo, home)
+                .map_err(|error| error.to_string())?;
+        }
         if self.reload {
             reload(&self.repo)?;
         }
@@ -173,7 +187,7 @@ impl Snapshot {
 }
 
 /// Resolve the user service directory under the same XDG root systemd reads.
-fn unit_dir(home: &Path) -> PathBuf {
+pub(super) fn unit_dir(home: &Path) -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
         .filter(|path| !path.is_empty())
         .map_or_else(|| home.join(".config"), PathBuf::from)

@@ -50,13 +50,14 @@ unverified host.
 | pg-host-link.service + .timer | Tailscale link to the coordinator | worker host |
 | pg-host-ssh-link@.service + @.timer | SSH link and outage evidence for each configured worker | coordinator |
 | pg-ci-watch.service + .timer | Rust CI failure scan and keeper fix tasks every 5 min; see [CI watch](../../docs/ci-watch.md) | CI watcher host |
-| pg-merge-close.service + .timer, pg-merge-close-continue.service + .timer | `plangraph merge-close --scheduled`: a pending keeper scan is a `refresh_pending` line (exit 0, with a warning from the third consecutive pending pass; the continue timer retries it within 240 s); close every open, claimed or in-review keeper item a merge into main names by `Plan-Item`, every 10 min (the land step calls it too); needs `PG_URL` and a `PG_TOKEN_FILE` of role `system`; `plangraph merge-close --count` prints the merged-but-not-done count; see [Keeper](../../docs/KEEPER.md) | keeper host |
+| pg-merge-close.service + .timer | `plangraph merge-close --keeper-scope` applies eligible merged items every ten minutes through Keeper. The first explicit full run seeds the durable cursors. The service uses `PG_URL` and a system `PG_TOKEN_FILE`. See [scheduled Keeper merge close](../../docs/keeper-operations.md#scheduled-keeper-merge-close). | keeper host |
+| pg-merge-close-continue.service + .timer | Continues an outstanding pass from the legacy `--scheduled` command within its freshness window. | keeper host |
 | pg-reconcile-merged.service + .timer | Hourly proposal-only dry run using a system Keeper token. Routing reads the `reconcile-merged` batch line from the service journal and the latest `watch.json` in the unit's state directory. | keeper host |
 | pg-route-shadow.service + .timer | daily `plangraph route-shadow --days 14 --out-dir` at 00:20 UTC: one `route-shadow-YYYY-MM-DD.json` in `~/.local/state/plangraph/route-shadow` with the static-versus-utility rows, the pinned share and the failure rate per group; needs `PG_URL` and `PG_TELEMETRY_TOKEN_FILE` (a token file path) in `plangraph.env`; see [routing](../../docs/routing.md#route-shadow-comparison) | keeper host |
 | pg-throughput-ready.service + .timer | Read live Keeper readiness every minute for the [throughput report](../../docs/throughput-telemetry.md) | keeper host |
 | pg-five-numbers.service + .timer | Publish the [weekly landing metrics](../../docs/weekly-five-numbers.md) to telemetry and the evidence directory on Mondays | keeper host |
 | pg-lane-cleanup.service + .timer | daily `plangraph lane-cleanup --apply` (delete merged, in-main-by-patch and recorded-superseded `lane/*` heads) and `close-probes`; needs `lane-cleanup.env` (`PG_GH_REPO`, `PG_LANE_STATE`, `PG_LANE_DELETE_REMOTE`) and the land App remote; see [lane lifetime](../../docs/lane-lifetime.md) | land host |
-| plangraph-keeper.service | persistent keeper daemon | keeper host |
+| plangraph-keeper.service | Persistent daemon launched by `plangraph keeper-policy serve-merge-refresh`. Set `PG_KEEPER_PYTHON` for a virtualenv. | keeper host |
 | pg-keeper-backup.service + .timer | daily keeper schema dump (newest 14 verified kept, ledger, restore test); see [keeper backup](../../docs/keeper-backup.md); needs `~/.config/plangraph/keeper-backup.env` (mode 0600, template `keeper-backup.env.example`) | keeper host |
 | plangraph-projector.service | continuous projector run loop (30 s poll): attempts reach the keeper | keeper host |
 | plangraph-projector-reconcile.service | one nightly run: reconcile open Temporal workflows vs keeper state | keeper host |
@@ -183,16 +184,37 @@ the selected SSH route has a confirmed outage.
 Configure `host-sync.json` in the Plangraph configuration directory with the
 absolute `repo` checkout path, the `github_repo` slug, this `host` ID, the
 `canary` ID, and the absolute `shared_state` directory mounted on every
-host. Set `whoami` and `spawn` to argv arrays for the read-only Keeper
-identity check and a dry-run spawn. The optional `units` array names tracked
+host. Set `whoami` and `spawn` to argv arrays for the Keeper identity check
+and the spawner health check. For a spawner CLI invocation containing
+`spawn --dry-run`, host-sync uses the configured CLI and its global
+arguments to route a research card. The route must return an eligible local
+leg and runs before Cargo admission. The card supplies the spawner's minimum
+positive token estimate because the probe makes no model request. A site-specific
+probe wrapper without the `spawn` subcommand still receives its configured `--dry-run`
+arguments.
+The optional `units` array names tracked
 user service or timer files to publish. The optional `with_keeper_backup`
 flag includes the Keeper backup binary. Set PATH and the pinned Cargo target
-in `host-sync.env`.
+in `host-sync.env` for the local build fallback.
+
+On the controller, set the optional `build_host` object to the absolute
+`state_dir` and `bin_dir` of a compatible build host, available locally
+through a trusted mount. Point `state_dir` at the host's Plangraph state
+directory and `bin_dir` at its installed release binaries. The build host
+runs `host-sync --install-release` for the candidate SHA and the same
+Keeper backup profile before the controller cycle. The controller reads the
+producer's receipt under its shared release lock and verifies the exact
+activated SHA, release inputs and executable checksums. An absent or older
+receipt permits a local build. An unreadable source or corrupt matching
+release stops the cycle. The controller copies artifacts without invoking
+Cargo when the receipt matches.
 
 Only the exact main tip with green required checks can roll out. The canary
 publishes a shared receipt after health passes. Local activation errors restore
-the previous files and checkout for retry. A failed health probe also marks the
-SHA bad and requests a revert pull request. After an unconfirmed request, a later
+the previous files and checkout for retry. A failed health probe restores the
+previous release and records a finding. Once this host has a valid good receipt,
+a probe failure also marks the SHA bad and requests a revert pull request.
+After an unconfirmed request, a later
 cycle checks open and closed pull requests back to the original merge before
 retrying.
 A Keeper schema change holds the release
@@ -205,6 +227,11 @@ The tracked `plangraph-host-sync.timer` runs `plangraph host-sync run`. Replace
 the hand-placed service and timer together so all scheduled cycles take the CI
 and canary gates. Pending checks, a missing canary receipt, and an occupied
 rollout lock defer the cycle. A successful activation clears prior findings.
+Before the first controller cycle, run `plangraph host-sync run --dry-run [CONFIG]`.
+It reads the exact remote `refs/heads/main` tip and checks prerequisites without
+updating the checkout, taking a rollout lock, executing candidate probes, or
+writing rollout state. Fetch the candidate commit separately if the preview
+reports that the object is missing.
 The timer reports a verified cycle as `at <main> installed <release>`. If main
 advances during activation, the cycle exits nonzero and reports the newer tip.
 The host keeps the healthy activation and its receipt for the revision it installed.
@@ -225,6 +252,14 @@ Keep `~/.local/bin` on the landing and pre-push workers' PATH.
 The binary install precheck looks for Cargo on PATH and in the host rustup bin
 directory. Readback invokes `host-sync --check-release` and requires both a
 successful exit and a matching release receipt.
+
+On Linux, initial privileged process reader promotion is an operator step.
+From the installed checkout on the landed release, run
+`host-sync --promote-process-reader "$PWD"` with the host's authorized sudo
+commands available. Later landed installs refresh the privileged reader from
+the release receipt. `host-sync --check-release` includes its protocol readback.
+The controller's `host-sync --release-receipts` verifies the installed release
+artifacts concurrently within the fleet deadline.
 
 A release that changes the push gate goes binary first: stage the approved
 head in a disposable checkout, run `host-sync --install-release` and then

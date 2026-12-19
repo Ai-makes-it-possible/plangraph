@@ -97,7 +97,7 @@ fn run() -> io::Result<bool> {
             ))
         }
     };
-    let build = cargo_build_target::resolve(None);
+    let build = cargo_build_target::preview();
     let worktree = pg_worker_core::work_disks::worktree_disk();
     let hook_allowlist = env::var_os("XDG_CONFIG_HOME")
         .filter(|path| !path.is_empty())

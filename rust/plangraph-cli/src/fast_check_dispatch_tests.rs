@@ -208,6 +208,32 @@ fn host_busy_retries_once_on_another_eligible_host() {
     assert_eq!(verdicts, [Verdict::HostBusy, Verdict::Pass]);
 }
 
+/// A slot timeout has its own exit status before any check ran, so it can be retried elsewhere.
+#[test]
+fn a_busy_cargo_pool_retries_without_a_red_check() {
+    let hosts = [host("a", 1), host("b", 1)];
+    let mut fleet = Fixture::new(
+        &[
+            ("a", sample(10_000, 8, Some(0.1))),
+            ("b", sample(10_000, 8, Some(2.0))),
+        ],
+        &[
+            (
+                "a",
+                vec![out(
+                    pg_worker_core::fast_check_stamp::BUSY_EXIT,
+                    "cargo pool busy",
+                )],
+            ),
+            ("b", vec![out(0, "ok")]),
+        ],
+    );
+    let done = dispatch(&mut fleet, &hosts).unwrap();
+    assert_eq!(fleet.ran, ["a", "b"]);
+    assert_eq!(done.attempts[0].verdict, Verdict::HostBusy);
+    assert_eq!(done.verdict, Verdict::Pass);
+}
+
 #[test]
 fn a_second_host_busy_is_terminal_and_the_third_host_is_not_tried() {
     let hosts = [host("a", 1), host("b", 1), host("c", 1)];
