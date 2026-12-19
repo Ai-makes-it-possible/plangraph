@@ -160,8 +160,9 @@ fn workflow_selects_with_rust_and_gates_from_base() {
         .unwrap();
     let select = select["run"].as_str().unwrap();
     assert!(
-        select.contains(r#"ci select --event "${{ github.event_name }}""#),
-        "selection must receive the event that triggered the workflow"
+        select.contains(r#"args=(--event "${{ github.event_name }}""#)
+            && select.contains(r#"-- ci select "${args[@]}""#),
+        "event-based selection must receive the event that triggered the workflow"
     );
     assert!(select.contains("ci reuse-full"));
     for job in ["rust-windows", "rust-windows-core"] {
@@ -184,6 +185,10 @@ fn workflow_selects_with_rust_and_gates_from_base() {
         .as_str()
         .unwrap()
         .contains("git archive \"$BASE_SHA\""));
+    assert!(base["env"]["BASE_SHA"]
+        .as_str()
+        .unwrap()
+        .contains("merge_group.base_sha"));
     let verdict = gate.iter().find(|step| step["name"] == "Gate").unwrap();
     assert!(verdict["run"]
         .as_str()
