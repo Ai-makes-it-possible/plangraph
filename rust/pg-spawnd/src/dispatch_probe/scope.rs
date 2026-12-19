@@ -24,6 +24,8 @@ struct Scope {
     reviewers: Vec<Leg>,
     ids: BTreeSet<String>,
     all_writers: bool,
+    #[serde(default)]
+    all_reviewers: bool,
     role: Option<String>,
     dual_role: String,
     now: Option<f64>,
@@ -33,6 +35,7 @@ struct Scope {
 struct Selection {
     selected: Vec<usize>,
     review_ids: Vec<String>,
+    scheduled: bool,
 }
 
 impl Leg {
@@ -55,7 +58,10 @@ impl Leg {
 impl Scope {
     /// Keep registered writer and pin order, then append the routed reviewers once per ID.
     fn select(self, now: f64) -> Result<Selection, String> {
-        let mut selection = Selection::default();
+        let mut selection = Selection {
+            scheduled: self.all_reviewers && !self.all_writers && self.ids.is_empty(),
+            ..Selection::default()
+        };
         let mut seen = BTreeSet::new();
         for (index, (leg, default)) in self.registered.iter().enumerate() {
             let explicit = self.ids.contains(&leg.id);

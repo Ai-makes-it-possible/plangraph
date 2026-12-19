@@ -619,7 +619,7 @@ async def probe_many(runner, legs=(), all_writers=False, timeout=None, *, all_re
     if unknown:
         raise ParameterRefused('unknown legs: ' + ', '.join(sorted(unknown)))
     timeout = seconds('PLANGRAPH_LEG_PROBE_TIMEOUT_S', 180, timeout, positive=True, parameter='--timeout')
-    selected, review_ids = list(map((SPAWNABLE_LEGS + (reviewers := tuple(routed_review_legs()) if all_reviewers else ())).__getitem__, (scope := json.loads(subprocess.run([os.environ.get("PLANGRAPH_LIFECYCLE_PUBLISHER") or __import__("plangraph.fleet_snapshot", fromlist=["_projection_binary"])._projection_binary(), "probe-scope"], input=json.dumps(dict(registered=[(leg, leg in DEFAULT_LEGS) for leg in SPAWNABLE_LEGS], reviewers=reviewers, ids=sorted(ids), all_writers=all_writers, role=role, dual_role=REVIEW_HYDROGEN, now=time.time()), default=vars), encoding="utf-8", stdout=subprocess.PIPE, check=True, timeout=10).stdout))["selected"])), set(scope["review_ids"])
+    selected, review_ids, scheduled = list(map((SPAWNABLE_LEGS + (reviewers := tuple(routed_review_legs()) if all_reviewers else ())).__getitem__, (scope := json.loads(subprocess.run([os.environ.get("PLANGRAPH_LIFECYCLE_PUBLISHER") or __import__("plangraph.fleet_snapshot", fromlist=["_projection_binary"])._projection_binary(), "probe-scope"], input=json.dumps(dict(registered=[(leg, leg in DEFAULT_LEGS) for leg in SPAWNABLE_LEGS], reviewers=reviewers, ids=sorted(ids), all_writers=all_writers, all_reviewers=all_reviewers, role=role, dual_role=REVIEW_HYDROGEN, now=time.time()), default=vars), encoding="utf-8", stdout=subprocess.PIPE, check=True, timeout=10).stdout))["selected"])), set(scope["review_ids"]), scope["scheduled"]
     executables = {harness: resolve_harness_client(harness) for harness in {leg.harness for leg in selected}}
     if selected and not any(executable for executable, _ in executables.values()):
         return dict(ok=False, probes=[dict(id=leg.id, **_missing_harness(leg.harness, executables[leg.harness][1]))
@@ -629,7 +629,6 @@ async def probe_many(runner, legs=(), all_writers=False, timeout=None, *, all_re
     results = []
     state = _store_for(runner)
     state = state.store if getattr(state, 'enabled', False) else state
-    scheduled = all_reviewers and not all_writers and not ids
     reprobed = set()
     for leg in selected:
         model = key(leg)

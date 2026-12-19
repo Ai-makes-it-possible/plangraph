@@ -1,0 +1,1 @@
+- Derive scheduled reviewer probe mode from the Rust scope before checking quota or recording recovery.

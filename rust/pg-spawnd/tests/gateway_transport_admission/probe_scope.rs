@@ -120,9 +120,10 @@ fn probe_scope_resolves_roles_and_refuses_retired_bindings() {
         "harness":"agy","roles":["review","implement"]});
     let retired = json!({"id":"other","model":"meta/fixture","harness":"opencode","roles":["review","implement"]});
     let healthy = json!({"id":"healthy-review","model":"opencode-go/fixture","harness":"opencode","roles":["review"]});
-    let run = |ids: &[&str], all_writers, reviewers: &[Value]| {
+    let run = |ids: &[&str], all_writers, all_reviewers, reviewers: &[Value]| {
         let input = json!({"registered":[[hydrogen, true],[retired, true]], "reviewers":reviewers,
-            "ids":ids,"all_writers":all_writers,"role":null,"dual_role":"agy-gemini-4-hydrogen-high"});
+            "ids":ids,"all_writers":all_writers,"all_reviewers":all_reviewers,
+            "role":null,"dual_role":"agy-gemini-4-hydrogen-high"});
         let mut child = Command::new(binary::spawnd())
             .arg("probe-scope")
             .stdin(Stdio::piped())
@@ -133,21 +134,28 @@ fn probe_scope_resolves_roles_and_refuses_retired_bindings() {
         serde_json::to_writer(child.stdin.take().unwrap(), &input).unwrap();
         child.wait_with_output().unwrap()
     };
-    let named = run(&["agy-gemini-4-hydrogen-high"], false, &[]);
+    let named = run(&["agy-gemini-4-hydrogen-high"], false, false, &[]);
     assert!(named.status.success(), "{named:?}");
     let response: Value = serde_json::from_slice(&named.stdout).unwrap();
     assert_eq!(
         response,
-        json!({"selected":[0],"review_ids":["agy-gemini-4-hydrogen-high"]})
+        json!({"selected":[0],"review_ids":["agy-gemini-4-hydrogen-high"],"scheduled":false})
     );
-    let scheduled = run(&[], true, &[retired.clone(), healthy]);
+    let mixed = run(&[], true, true, &[retired.clone(), healthy]);
+    assert!(mixed.status.success(), "{mixed:?}");
+    let response: Value = serde_json::from_slice(&mixed.stdout).unwrap();
+    assert_eq!(
+        response,
+        json!({"selected":[0,3],"review_ids":["healthy-review"],"scheduled":false})
+    );
+    let scheduled = run(&[], false, true, std::slice::from_ref(&retired));
     assert!(scheduled.status.success(), "{scheduled:?}");
     let response: Value = serde_json::from_slice(&scheduled.stdout).unwrap();
     assert_eq!(
         response,
-        json!({"selected":[0,3],"review_ids":["healthy-review"]})
+        json!({"selected":[],"review_ids":[],"scheduled":true})
     );
-    let refused = run(&["other"], false, &[]);
+    let refused = run(&["other"], false, false, &[]);
     assert_eq!(refused.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&refused.stderr).contains("gateway_transport_disabled"));
 }
