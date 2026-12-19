@@ -79,8 +79,17 @@ documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
 ["plangraph merge-close --keeper-scope"]
 documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
 
+["plangraph merge-close --scheduled"]
+documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
+
 ["plangraph host-sync run --dry-run"]
 documentation = "docs/fleet-sync.md#scheduled-rust-rollout"
+
+["plangraph host-sync --clear-bad"]
+documentation = "deploy/systemd/README.md#clearing-a-rollout-marker"
+
+["pg-spawnd health probe"]
+documentation = "docs/spawner-reliability.md#rl19-read-only-research-reports"
 
 ["plangraph ci executable --spawnd"]
 documentation = "docs/TESTING.md"

@@ -162,10 +162,10 @@ impl Cycle<'_> {
         );
         if prior_good {
             self.trace(
-                "PLAN fence on health failure",
+                "PLAN record failed health cycle",
                 format!(
-                    "write {}.bad alongside the receipts and reconcile the revert request in {}",
-                    self.sha, config.github_repo
+                    "write {}.pending on the first cycle and fence and request a revert in {} on the second",
+                    self.sha, config.github_repo,
                 ),
             );
         }

@@ -12,9 +12,10 @@ except for a change under `src/plangraph/spawner/`, `planner/` or `routing_suppo
 test that reaches it (the pre-push hook keeps the bound with `--keep-local-bound`).
 The Rust workflow test replays both pytest shard commands with a fixture runner to verify
 affected selection and the general and PostgreSQL test partition.
-It also checks that push, merge queue, and manual dispatch trigger the workflow,
-that `plangraph ci select` receives the triggering event name, and that the
-verdict runs the policy from the comparison base. These jobs install the pinned
+The workflow tests cover push, merge queue, and manual dispatch triggers. They
+replay the selector to verify that merge groups use `plangraph ci select --full`
+and check that the queue gate rejects affected-only results after the
+comparison-base policy accepts the job rollup. These jobs install the pinned
 Rust toolchain without loading compiler-cache settings from the PR checkout.
 The CI dependency test checks that both Linux Rust jobs use the shared hashed lockfile when
 running the fast-check integration tests.
@@ -121,7 +122,9 @@ priority to policy checks, changed tests and direct consumers. A changed package
 initializer selects local tests that explicitly import the package or a changed
 export. Local selection stops at re-export boundaries. The selector reports
 additional files deferred to CI. Workflow-only changes select CI regression
-tests in local preflight and the affected PR tier. The full suite runs for a same-repository pull request targeting the default branch (reusing a verified dispatch when it can and running the suite when it cannot) and for the merge candidate into main (a train head or a `ci-full` pull request).
+tests in local preflight and the affected PR tier. GitHub merge groups always run
+the full suite on the queue candidate. Train and `ci-full` pull requests
+targeting main can also run full CI or reuse a verified dispatch.
 Bounded `plangraph fast-checks` also selects Rust tests that name a changed
 Python input, including the Keeper priority fixture for `store_input.py`.
 The `ci_workflow_rules` suite uses the checkout-built selector to verify that
@@ -131,7 +134,8 @@ Outside file-only local preflight, conftest/shared helpers, config, and deleted 
 select the full suite. AST cannot establish arbitrary runtime, plugin, or filesystem dependencies.
 Request full verification when changing behavior with those dependencies.
 
-CI runs the full suite on the **merge candidate into main** or reuses a verified dispatch for a same-repository default-branch pull request, not routinely in writer loops (docs/ci-gate.md):
+The full CI jobs on the **merge candidate into main** use the full runner
+invocation described in [CI gate](ci-gate.md).
 
 ```sh
 python3 tools/affected_tests.py --full --run -n auto --maxfail 10

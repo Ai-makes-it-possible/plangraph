@@ -5,15 +5,16 @@
 //! The job prints one line per closed item and one line per key the keeper refused or
 //! flagged, with the reason, so routing sees every merged key that stayed open.
 //! A timer runs it every ten minutes, and the batch land step calls [`run_once`].
-use crate::feeder::{
-    request_limit, Env, SlowKeeper, Transport, KEEPER_TIMEOUT, MERGE_INDEX_EXPIRED,
-};
+use crate::feeder::{request_limit, Env, SlowKeeper, Transport, MERGE_INDEX_EXPIRED};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 mod daemon;
+mod refresh;
+
+use refresh::refresh_index;
 
 /// Keep a bound on each keeper call, including a page of close results.
 const MAX_TIME_SECS: u32 = 300;
@@ -494,64 +495,6 @@ pub(crate) fn refresh_wait(env: &Env, default: Duration) -> Result<Duration, Str
             .parse::<u64>()
             .map(Duration::from_secs)
             .map_err(|_| format!("{WAIT_SWITCH} must be whole seconds")),
-    }
-}
-
-/// Retry timed-out refresh control requests within the current wait budget.
-fn refresh_call(control: &dyn Transport, action: &str, deadline: Instant) -> Result<Value, String> {
-    let mut backoff = Duration::from_millis(250);
-    loop {
-        match control.call("close_merged_auto", Some(json!({"refresh": action}))) {
-            Err(error) if error == KEEPER_TIMEOUT => {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                if backoff >= remaining {
-                    return Err(error);
-                }
-                std::thread::sleep(backoff);
-                backoff = (backoff * 2).min(Duration::from_secs(2));
-            }
-            result => return result,
-        }
-    }
-}
-
-/// Wait for the keeper scan, resuming it if a replacement keeper has lost its refresh state.
-fn refresh_index(
-    control: &dyn Transport,
-    timeout: Duration,
-    resume: bool,
-) -> Result<Refresh, String> {
-    let begun = Instant::now();
-    let deadline = begun + timeout;
-    let verb = if resume { "resume" } else { "start" };
-    let started = refresh_call(control, verb, deadline)?;
-    let mut running = started["scan"].as_str() == Some("running");
-    let mut action = "status";
-    loop {
-        let reply = match refresh_call(control, action, deadline) {
-            Err(error) if running && error == KEEPER_TIMEOUT => {
-                return Ok(Refresh::Pending {
-                    waited_secs: begun.elapsed().as_secs(),
-                });
-            }
-            result => result?,
-        };
-        match reply["scan"].as_str() {
-            Some("ready") => return Ok(Refresh::Ready),
-            Some(scan @ ("running" | "idle")) => {
-                running = true;
-                action = if scan == "idle" { "resume" } else { "status" };
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() {
-                    return Ok(Refresh::Pending {
-                        waited_secs: begun.elapsed().as_secs(),
-                    });
-                }
-                std::thread::sleep(remaining.min(Duration::from_secs(1)));
-            }
-            Some("failed") => return Err("keeper merge index refresh failed".into()),
-            _ => return Err("keeper reply has no valid merge index status".into()),
-        }
     }
 }
 

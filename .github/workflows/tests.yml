@@ -11,11 +11,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# The full suite runs exactly once, on the merge candidate into main: a train head (land/train-*) or a pull
-# request labelled ci-full at merge time, or a manual dispatch on a train ref. Every other event runs the affected selection
-# (plangraph ci select): batch/* heads, parts (label land-part), lanes, the merge queue and the
-# push to main, which selects from the pushed-over sha to the pushed sha. Rust jobs then test only the changed
-# crates and the crates that depend on them (select output rust-packages; empty means the whole workspace).
+# The merge queue always runs the full suite on its candidate. PRs, main pushes and manual dispatches
+# use the event-based selector, which can also select full CI for train or ci-full PRs and eligible
+# dispatches. Affected Rust jobs test the changed crates and their dependents (select output
+# rust-packages; empty means the whole workspace).
 # An ordinary draft lane pull request gets a literal ci-gate and its no-test step. Suites stay skipped
 # (part admission is review, fast gates and affected tests on the writer host; D-6773).
 # A base edit evaluates the normal gate and suites against the changed base.
@@ -133,9 +132,14 @@ jobs:
                 --land-creator-id "$LAND_CREATOR_ID")
             fi
           fi
-          env -u GH_TOKEN cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci select --event "${{ github.event_name }}" \
-            --base-ref "$PR_BASE_REF" --head-ref "$PR_HEAD_REF" --labels "$PR_LABELS" \
-            --base "$BASE_SHA" --head "$HEAD_SHA" "${extra[@]}"
+          if [ "${{ github.event_name }}" = merge_group ]; then
+            args=(--full)
+          else
+            args=(--event "${{ github.event_name }}"
+              --base-ref "$PR_BASE_REF" --head-ref "$PR_HEAD_REF" --labels "$PR_LABELS"
+              --base "$BASE_SHA" --head "$HEAD_SHA" "${extra[@]}")
+          fi
+          env -u GH_TOKEN cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci select "${args[@]}"
           echo "base=$BASE_SHA" >> "$GITHUB_OUTPUT"
       # Resolve the source once so every shard uses the same weights even if another train lands mid-run.
       - name: Select timings from the latest green full run landed on main
@@ -1723,6 +1727,11 @@ jobs:
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          SELECT_FULL: ${{ needs.select.outputs.full }}
+          SELECT_AFFECTED: ${{ needs.select.outputs.affected }}
+          SELECT_TESTED: ${{ needs.select.outputs.tested }}
+          SELECT_DUPLICATE: ${{ needs.select.outputs.duplicate }}
+          SELECT_RUST_PACKAGES: ${{ needs.select.outputs.rust-packages }}
         run: |
           set -euo pipefail
           args=(--needs "$NEEDS_JSON" --event "$EVENT"
@@ -1734,6 +1743,12 @@ jobs:
           else
             git show "$BASE_SHA:tools/ci_select.py" > "$RUNNER_TEMP/ci_select_base.py"
             python3 -I "$RUNNER_TEMP/ci_select_base.py" gate "${args[@]}"
+          fi
+          if [[ "$EVENT" == merge_group ]] &&
+            [[ "$SELECT_FULL" != true || -n "$SELECT_AFFECTED$SELECT_TESTED$SELECT_DUPLICATE$SELECT_RUST_PACKAGES" ]]; then
+            printf 'Wrong CI tier for %s: full=%s affected=%s tested=%s duplicate=%s rust-packages=%s\n' \
+              "$EVENT" "$SELECT_FULL" "$SELECT_AFFECTED" "$SELECT_TESTED" "$SELECT_DUPLICATE" "$SELECT_RUST_PACKAGES" >&2
+            exit 1
           fi
       # Supplementary jobs must have succeeded whenever their own `if` holds. A missing or
       # skipped one fails here. deploy/ci-watch/matrix.toml names them for the computed GO as well.
