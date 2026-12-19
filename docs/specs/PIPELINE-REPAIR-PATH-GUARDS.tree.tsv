@@ -1,0 +1,18 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/ci_select/gate.rs	write	145	protected deployed matrix and original attempt validation	changed
+rust/plangraph-cli/src/ci_select/mod.rs	write	24	repair evaluator registration	changed
+rust/plangraph-cli/src/ci_select/command.rs	write	55	repair-gate command and protected queue/group dispatch	changed
+rust/plangraph-cli/src/ci_select/repair.rs	write	390	exact member scope, queue admission and group proof evaluator	new
+rust/plangraph-cli/src/ci_select/repair_state.rs	write	395	campaign lock, enqueue intent, legacy reconciliation and retirement	new
+rust/plangraph-cli/src/land/main_gh.rs	write	95	trusted forge status, approval and conditional queue API	changed
+rust/plangraph-cli/src/land/go_collect.rs	write	95	reuse trusted attempt/job reader with a typed merge-group identity	changed
+rust/plangraph-cli/src/land/mod.rs	write	15	internal reader and full matrix verifier facade	changed
+rust/plangraph-cli/src/land/finish.rs	write	28	share merged-object read-back with the protected queue stage	changed
+.github/workflows/tests.yml	write	65	protected repair merge-group hook with existing required check	changed
+rust/plangraph-cli/tests/ci_select_entry/repair.rs	write	445	admission status, queue replay and complete CI fixtures	new
+rust/plangraph-cli/tests/ci_select_entry/repair_catchup.rs	write	230	frozen alpha and staging read-back and tranche reconciliation fixtures	new
+rust/plangraph-cli/tests/ci_select_entry.rs	write	12	integration fixture registration	changed
+docs/landing-train.md	write	85	temporary queue admission, retained legacy inventory and replay	changed
+docs/ci-gate.md	write	70	protected check workflow and evidence identity	changed
+changelog.d/PIPELINE-REPAIR-PATH-GUARDS.md	write	10	temporary refusal guards	new
+capabilities.toml	write	10	register repair-gate and its documentation	changed
