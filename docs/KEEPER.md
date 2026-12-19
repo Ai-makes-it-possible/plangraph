@@ -664,7 +664,9 @@ plangraph implementation target.
 Use `plangraph keeper define --check --file FILE` to validate a create batch
 before submission. The native, role-scoped, and standalone `pg define --check`
 commands use the guarded Rust request. Standalone previews require an executable
-`plangraph`. Set `PLANGRAPH_KEEPER_PARSER` to select a specific build. Use
+`plangraph`. The compatibility supervisor invokes the absolute native parser
+and forwards the preview options and its exit status. Set
+`PLANGRAPH_KEEPER_PARSER` to select a specific build. Use
 `--file -` to read the definition from standard input.
 Keeper reports row errors and validates the candidate graph in preview mode.
 The Rust client interprets

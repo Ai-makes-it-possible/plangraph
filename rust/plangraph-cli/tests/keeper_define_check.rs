@@ -167,32 +167,58 @@ fn pg_cli() -> Command {
 /// The compatibility entry forwards through the installed native supervisor.
 #[test]
 fn pg_define_check_bypasses_path_wrappers() {
-    let output = test_python::command()
-        .env("PLANGRAPH_BIN", env!("CARGO_BIN_EXE_plangraph"))
-        .args([
-            "-c",
-            r#"
-from types import SimpleNamespace
-from unittest.mock import patch
-import os
-import subprocess
-from plangraph.keeper.cli_output_verbs import cmd_define
+    let fixture = tempfile::tempdir().unwrap();
+    let source = fixture.path().join("parser.rs");
+    let parser = fixture
+        .path()
+        .join(format!("preview-parser{}", std::env::consts::EXE_SUFFIX));
+    std::fs::write(
+        &source,
+        r#"fn main() {
+    for arg in std::env::args().skip(1) {
+        println!("{arg}");
+    }
+    std::process::exit(2);
+}"#,
+    )
+    .unwrap();
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let compiled = Command::new(rustc)
+        .arg(&source)
+        .arg("-o")
+        .arg(&parser)
+        .output()
+        .unwrap();
+    assert!(compiled.status.success(), "{compiled:?}");
 
-args = SimpleNamespace(check=True, edit=False, file='fixture.json', tier='high')
-session = SimpleNamespace(_url='http://127.0.0.1:1', json_mode=True)
-with patch.object(subprocess, 'run', return_value=SimpleNamespace(returncode=2)) as run:
-    assert cmd_define(args, session) == 2
-argv, = run.call_args.args
-assert argv == [os.environ['PLANGRAPH_BIN'], 'keeper', 'define', '--compat-preview',
-                '--file=fixture.json', '--tier=high', '--url=' + session._url, '--json']
-"#,
+    let output = pg_json_cli()
+        .env("PATH", fixture.path())
+        .env("PLANGRAPH_KEEPER_PARSER", parser)
+        .args([
+            "--check",
+            "--file=fixture.json",
+            "--tier=high",
+            "--url=http://127.0.0.1:1",
         ])
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let args: Vec<_> = std::str::from_utf8(&output.stdout)
+        .unwrap()
+        .lines()
+        .collect();
+    assert_eq!(
+        args,
+        [
+            "keeper",
+            "define",
+            "--check",
+            "--file=fixture.json",
+            "--tier=high",
+            "--url=http://127.0.0.1:1",
+            "--json",
+        ]
     );
 }
 /// A missing or relative parser is a usage refusal at the Python compatibility entry point.
