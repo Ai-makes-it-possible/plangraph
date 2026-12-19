@@ -16,7 +16,8 @@ use std::{
 struct Request<C> {
     sha: String,
     config: C,
-    nonce: [u8; 32],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    nonce: Option<[u8; 32]>,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -77,7 +78,7 @@ pub(super) fn activate(
     let bytes = serde_json::to_vec(&Request {
         config,
         sha: sha.into(),
-        nonce,
+        nonce: Some(nonce),
     })
     .map_err(|error| activation_error(&error))?;
     let mut request =
@@ -153,13 +154,15 @@ fn apply(
         health_checks::spawn_health(repo, &config.spawn)
     })
     .map_err(|error| Step::DryRunSpawn.failure(error))?;
-    for timer in units::plan(repo, sha, &config.units)
-        .map_err(|error| Step::InstallUnits.failure(error))?
-        .timers
-    {
-        snapshot
-            .enable_timer(&timer)
-            .map_err(|error| Step::InstallUnits.failure(error))?;
+    if !snapshot.legacy() {
+        for timer in units::plan(repo, sha, &config.units)
+            .map_err(|error| Step::InstallUnits.failure(error))?
+            .timers
+        {
+            snapshot
+                .enable_timer(&timer)
+                .map_err(|error| Step::InstallUnits.failure(error))?;
+        }
     }
     Ok(receipt)
 }
@@ -194,9 +197,26 @@ pub(super) fn run() -> i32 {
         let mut snapshot = Snapshot::load(&state.join("rollout-restore.json"))
             .map_err(|error| err(&error))?
             .ok_or_else(|| err("candidate has no matching rollout journal"))?;
-        snapshot.consume(&bytes).map_err(|error| err(&error))?;
         let request: Request<Config> = serde_json::from_slice(&bytes)
             .map_err(|_| err("invalid candidate activation request"))?;
+        match request.nonce {
+            Some(_) => snapshot.consume(&bytes).map_err(|error| err(&error))?,
+            #[cfg(target_os = "linux")]
+            None => {
+                if !snapshot.matches_release(&request.config.repo, &request.sha) {
+                    return Err(err("candidate has no matching rollout journal"));
+                }
+                snapshot
+                    .consume_legacy(&binary_dir(&home).join(executable("plangraph")))
+                    .map_err(|error| err(&error))?;
+            }
+            #[cfg(not(target_os = "linux"))]
+            None => {
+                return Err(err(
+                    "candidate activation request is not authorized by the supervisor",
+                ))
+            }
+        }
         apply(&request.config, &home, &request.sha, &mut snapshot)
     })();
     match serde_json::to_writer(io::stdout().lock(), &result) {

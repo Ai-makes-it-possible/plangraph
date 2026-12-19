@@ -4,24 +4,39 @@ use serde_json::json;
 /// The host install includes each deployable binary, even without a Cargo metadata mark.
 #[test]
 fn release_plan_covers_manifest_binaries_for_the_host() {
+    const FIXTURE_HOME: &str = "PG_TEST_RELEASE_PLAN_HOME";
+    let Some(home) = std::env::var_os(FIXTURE_HOME) else {
+        let fixture = tempfile::tempdir().unwrap();
+        let module = module_path!().split_once("::").unwrap().1;
+        let result = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                &format!("{module}::release_plan_covers_manifest_binaries_for_the_host"),
+                "--nocapture",
+            ])
+            .env(FIXTURE_HOME, fixture.path().join("home"))
+            .env("XDG_CONFIG_HOME", fixture.path().join("config"))
+            .env_remove("PG_HOST_ROLES")
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stdout).contains("1 passed"),
+            "{result:?}"
+        );
+        return;
+    };
+    let home = Path::new(&home);
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let release = ReleaseStamp::from_repo(&repo).unwrap();
     let manifest = crate::deploy_manifest::Manifest::load_from_repo(&repo).unwrap();
     let metadata = plan::workspace_metadata(&repo, Path::new("cargo")).unwrap();
-    let home = tempfile::tempdir().unwrap();
-    let config = pg_worker_core::host_profile::HostProfile::config_directory(home.path());
-    // An XDG override belongs to the caller. The subprocess fixture tests the
-    // role-file path in a cleared environment as well.
-    let config = if config.starts_with(home.path()) {
-        config
-    } else {
-        home.path().join(".config/plangraph")
-    };
+    let config = pg_worker_core::host_profile::HostProfile::config_directory(home);
     fs::create_dir_all(&config).unwrap();
     for role in ["worker", "wsl", "keeper"] {
         let roles = [role.to_owned()].into_iter().collect();
         fs::write(config.join("host-roles"), role).unwrap();
-        let deployed = binaries::deployed(&repo, &release, home.path(), role == "keeper").unwrap();
+        let deployed = binaries::deployed(&repo, &release, home, role == "keeper").unwrap();
         let expected: Vec<_> = manifest
             .binaries_for(&roles)
             .into_iter()

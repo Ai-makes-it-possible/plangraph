@@ -34,6 +34,9 @@ pub(super) fn activate(
     let python = crate::site::config::SiteConfig::load(home)?.keeper.python;
     let python = crate::site::host_profile::expand_home(home, &python);
     for (name, source) in &plan.files {
+        if snapshot.legacy() && !names.contains(name) {
+            continue;
+        }
         install(
             repo,
             sha,
@@ -136,6 +139,11 @@ fn install(
         .map_err(|error| format!("{name}: {error}"))?
         .ok_or_else(|| format!("{name}: source {path} is missing from the release"))?;
     let content = std::str::from_utf8(&bytes).map_err(|error| format!("{name}: {error}"))?;
+    if let Some(token) = crate::deploy_manifest::scan::unit_placeholders(content)
+        .find(|token| !matches!(*token, "@ROOT@" | "@PYTHON@"))
+    {
+        return Err(format!("{name}: no rollout substitution for {token}"));
+    }
     let is_render = name == "plangraph-render.service";
     if !is_render
         && !content.contains("%h/code/plangraph")

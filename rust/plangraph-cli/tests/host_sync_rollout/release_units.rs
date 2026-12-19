@@ -1,5 +1,92 @@
 use super::*;
 
+/// A service instance installs and enables the corresponding instance of its companion.
+#[test]
+fn release_units_enable_the_companion_timer_instance() {
+    let instance = "fixture";
+    let service = format!("pg-host-ssh-link@{instance}.service");
+    let timer = format!("pg-host-ssh-link@{instance}.timer");
+    let fixture = manifest_unit_fixture(
+        &service,
+        r#"
+[[unit]]
+name='ssh-link'
+files=['pg-host-ssh-link@.service', 'pg-host-ssh-link@.timer']
+enable='pg-host-ssh-link@.timer'
+hosts=['all']
+first_run='check'
+"#,
+        &[
+            (
+                "pg-host-ssh-link@.service",
+                "[Service]\nExecStart=/bin/true\n",
+            ),
+            ("pg-host-ssh-link@.timer", "[Timer]\nOnBootSec=1min\n"),
+        ],
+    );
+    write_executable(
+        fixture.tools.join("systemctl"),
+        format!("#!/bin/sh\nif [ \"$2\" = enable ]; then\n  [ \"$4\" = '{timer}' ] || exit 1\n  printf '%s' \"$4\" > \"$HOME/enabled\"\nfi\n"),
+    );
+    let result = fixture.run();
+    assert!(result.status.success(), "{result:?}");
+    let units = fixture.home.join(".config/systemd/user");
+    assert!(units.join(&timer).is_file());
+    assert!(!units.join("pg-host-ssh-link@.timer").exists());
+    assert_eq!(
+        fs::read_to_string(fixture.home.join("enabled")).unwrap(),
+        timer
+    );
+}
+
+/// Refuse unsupported placeholders in both otherwise verbatim and rendered units.
+#[test]
+fn release_units_refuse_unresolved_installer_placeholders() {
+    for working_dir in ["", "WorkingDirectory=@ROOT@\n"] {
+        let fixture = manifest_unit_fixture(
+            "ctx-watchdog.service",
+            r#"
+[[unit]]
+name='ctx-watchdog'
+files=['ctx-watchdog.service.in']
+hosts=['all']
+first_run='check'
+"#,
+            &[(
+                "ctx-watchdog.service.in",
+                &format!("[Service]\n{working_dir}ExecStart=@ROUTER_DIR@/bin/ctx-watchdog\n"),
+            )],
+        );
+        let result = fixture.run();
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(!result.status.success(), "{result:?}");
+        assert!(
+            stderr.contains("ctx-watchdog.service") && stderr.contains("@ROUTER_DIR@"),
+            "{stderr}"
+        );
+        assert!(!fixture
+            .home
+            .join(".config/systemd/user/ctx-watchdog.service")
+            .exists());
+    }
+}
+
+/// Publish manifest inputs on the candidate commit and configure the requested rollout unit.
+fn manifest_unit_fixture(unit: &str, manifest: &str, sources: &[(&str, &str)]) -> Fixture {
+    let mut fixture = Fixture::new();
+    review_regressions::amend(&mut fixture, |repo| {
+        fs::write(repo.join("deploy/manifest.toml"), manifest).unwrap();
+        for (name, text) in sources {
+            fs::write(repo.join("deploy/systemd").join(name), text).unwrap();
+        }
+    });
+    let mut config: Value = serde_json::from_slice(&fs::read(&fixture.config).unwrap()).unwrap();
+    config["units"] = json!([unit]);
+    fs::write(&fixture.config, config.to_string()).unwrap();
+    fixture.checks(Some("success"));
+    fixture
+}
+
 /// Apply the new units before health checks and restart their restored counterparts on failure.
 #[test]
 fn release_units_restart_during_activation_and_rollback() {

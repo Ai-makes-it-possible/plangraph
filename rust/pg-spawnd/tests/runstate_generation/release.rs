@@ -21,9 +21,22 @@ pub(super) fn install_release(home: &Path) -> PathBuf {
     };
     let source = Path::new(env!("CARGO_MANIFEST_DIR"));
     let manifest = source.join("../../deploy/manifest.toml");
+    // The fixture Cargo command builds only the owner daemon and its launcher.
     fs::write(
         repo.join("deploy/manifest.toml"),
-        fs::read(&manifest).unwrap(),
+        r#"
+[[binary]]
+package = "pg-spawnd"
+bin = "pg-spawnd"
+hosts = ["all"]
+first_run = "pg-spawnd --version"
+
+[[binary]]
+package = "pg-spawnd"
+bin = "plangraph-spawn"
+hosts = ["all"]
+first_run = "plangraph-spawn --version"
+"#,
     )
     .unwrap();
     let deployment = plangraph_cli::deploy_manifest::Manifest::load(&manifest).unwrap();

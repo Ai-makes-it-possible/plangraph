@@ -23,8 +23,12 @@ pub(super) struct Snapshot {
     sha: String,
     files: Vec<FileBackup>,
     reload: bool,
-    #[serde(default, rename = "units_changed", skip_serializing)]
-    legacy_units_changed: bool,
+    #[serde(
+        default,
+        rename = "units_changed",
+        skip_serializing_if = "Option::is_none"
+    )]
+    legacy_units_changed: Option<bool>,
     #[serde(default)]
     restarted: Vec<String>,
     #[serde(default)]
@@ -68,7 +72,7 @@ impl Snapshot {
             sha: sha.into(),
             files: Vec::new(),
             reload: !config.units.is_empty(),
-            legacy_units_changed: false,
+            legacy_units_changed: None,
             restarted: Vec::new(),
             authorized_request: None,
             scheduled: Vec::new(),
@@ -154,6 +158,37 @@ impl Snapshot {
         self.save()
     }
 
+    /// Admit the previous Linux supervisor once, using its backed-up executable as identity.
+    #[cfg(target_os = "linux")]
+    pub(super) fn consume_legacy(&mut self, cli: &Path) -> Result<(), String> {
+        use crate::deploy_manifest::stamp::sha256_file;
+        let refused = "legacy candidate activation request is not authorized by the supervisor";
+        if self.legacy_units_changed != Some(false) || self.authorized_request.is_some() {
+            return Err(refused.into());
+        }
+        let previous = self
+            .files
+            .iter()
+            .find(|file| file.target == cli)
+            .and_then(|file| file.copy.as_deref())
+            .ok_or(refused)?;
+        // SAFETY: getppid takes no pointers and returns the calling process's parent ID.
+        let parent = unsafe { libc::getppid() };
+        let running = PathBuf::from(format!("/proc/{parent}/exe"));
+        let previous = sha256_file(previous).map_err(|_| refused)?;
+        if sha256_file(&running).as_deref() != Ok(previous.as_str()) {
+            return Err(refused.into());
+        }
+        // The previous supervisor uses this field to restore and restart its original units.
+        self.legacy_units_changed = Some(true);
+        self.save()
+    }
+
+    /// Older supervisors journal only the configured units and cannot restore timer schedules.
+    pub(super) fn legacy(&self) -> bool {
+        self.legacy_units_changed.is_some()
+    }
+
     /// Persist intent before changing one service so recovery can undo an interrupted restart.
     pub(super) fn record_restart(&mut self, name: &str) -> Result<(), String> {
         self.restarted.push(name.into());
@@ -183,7 +218,7 @@ impl Snapshot {
                 .iter()
                 .any(|file| file.target == directory.join(name) && file.copy.is_some())
         };
-        let restarted = if self.legacy_units_changed {
+        let restarted = if self.legacy_units_changed == Some(true) {
             // An interrupted older rollout recorded only the intent to touch all services.
             units::reload(&self.repo)?;
             &config.units

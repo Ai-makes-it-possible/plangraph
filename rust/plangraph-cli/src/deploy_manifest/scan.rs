@@ -344,6 +344,13 @@ pub fn needs_rendering(repo: &Path, key: &str) -> Result<bool, String> {
     }
     let path = repo.join("deploy").join(key);
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let placeholder = regex::Regex::new(r"@[A-Z][A-Z0-9_]*@").map_err(|e| e.to_string())?;
-    Ok(placeholder.is_match(&text))
+    let has_placeholder = unit_placeholders(&text).next().is_some();
+    Ok(has_placeholder)
+}
+
+/// Find substitution tokens used by deployment templates.
+pub(crate) fn unit_placeholders(text: &str) -> impl Iterator<Item = &str> {
+    static PLACEHOLDER: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"@[A-Z][A-Z0-9_]*@").unwrap());
+    PLACEHOLDER.find_iter(text).map(|token| token.as_str())
 }

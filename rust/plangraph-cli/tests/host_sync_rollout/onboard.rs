@@ -1,5 +1,31 @@
 use super::*;
 
+/// Call the real host-sync command with the test-only mount probe linked into this harness.
+fn onboard(fixture: &Fixture, args: &[&str]) -> Output {
+    Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "onboard::fixture_onboard", "--nocapture"])
+        .env_clear()
+        .env("HOME", &fixture.home)
+        .env("PATH", &fixture.tools)
+        .env("PG_TEST_BUILD_MOUNT", fixture.home.join("build-mount"))
+        .env("PG_TEST_ONBOARD_ARGS", json!(args).to_string())
+        .current_dir(fixture.temp.path())
+        .output()
+        .unwrap()
+}
+
+/// Run onboarding in the isolated child with its own host and mount configuration.
+#[test]
+fn fixture_onboard() {
+    if let Ok(args) = std::env::var("PG_TEST_ONBOARD_ARGS") {
+        let args: Vec<String> = serde_json::from_str(&args).unwrap();
+        let argv = std::iter::once("onboard".into())
+            .chain(args.into_iter().map(std::ffi::OsString::from))
+            .collect::<Vec<_>>();
+        std::process::exit(plangraph_cli::host_sync::run_cli(&argv));
+    }
+}
+
 /// Prepare a registry and host home with an available synthetic build drive.
 fn setup() -> Fixture {
     use std::os::unix::fs::PermissionsExt;
@@ -69,12 +95,12 @@ fn onboard_installs_and_verifies_the_timer_from_registry_self() {
     let units = fixture.home.join(".config/systemd/user");
     let token = fixture.home.join("reader-input");
     fs::set_permissions(&token, fs::Permissions::from_mode(0o644)).unwrap();
-    let refused = fixture.command(&["host-sync", "onboard"]);
+    let refused = onboard(&fixture, &[]);
     assert_eq!(refused.status.code(), Some(1), "{refused:?}");
     assert!(String::from_utf8_lossy(&refused.stderr).contains("mode 0600"));
     assert!(!config.join("host-sync.json").exists());
     fs::set_permissions(&token, fs::Permissions::from_mode(0o600)).unwrap();
-    let result = fixture.command(&["host-sync", "onboard"]);
+    let result = onboard(&fixture, &[]);
     assert!(result.status.success(), "{result:?}");
     assert!(!String::from_utf8_lossy(&result.stdout).contains("fixture secret value"));
     assert!(!String::from_utf8_lossy(&result.stderr).contains("fixture secret value"));
@@ -134,7 +160,7 @@ fn onboarding_resolves_the_selected_registry_and_refuses_target_drift() {
     default["hosts"][0]["id"] = json!("other-fixture");
     default["hosts"][0]["env"]["PLANGRAPH_BUILD_MOUNTS"] = json!("/fixture-offline-build-mount");
     fs::write(config.join("hosts.json"), default.to_string()).unwrap();
-    let run = || fixture.command(&["host-sync", "onboard", alternate.to_str().unwrap()]);
+    let run = || onboard(&fixture, &[alternate.to_str().unwrap()]);
     let result = run();
     assert!(result.status.success(), "{result:?}");
     let env = fs::read_to_string(config.join("host-sync.env")).unwrap();

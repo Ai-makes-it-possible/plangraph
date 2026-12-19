@@ -28,11 +28,15 @@ pub(crate) fn select(manifest: &Manifest, names: &[String]) -> Result<InstallUni
             if timer.ends_with(".timer") {
                 let source = source_name(unit, timer)
                     .ok_or_else(|| format!("{timer}: no source in the deployment manifest"))?;
-                plan.files.insert(
-                    timer.to_owned(),
-                    PathBuf::from(unit.source_dir()).join(source),
-                );
-                plan.timers.insert(timer.to_owned());
+                let timer = match (timer.split_once("@."), instance_name(name)) {
+                    (Some((stem, suffix)), Some((_, instance, _))) => {
+                        format!("{stem}@{instance}.{suffix}")
+                    }
+                    _ => timer.to_owned(),
+                };
+                plan.files
+                    .insert(timer.clone(), PathBuf::from(unit.source_dir()).join(source));
+                plan.timers.insert(timer);
             }
         }
     }
@@ -54,13 +58,17 @@ fn source_name<'a>(unit: &'a super::UnitEntry, name: &str) -> Option<&'a str> {
 fn matches_name(source: &str, name: &str) -> bool {
     source == name
         || source.split_once("@.").is_some_and(|(stem, suffix)| {
-            name.strip_prefix(stem)
-                .and_then(|rest| rest.strip_prefix('@'))
-                .and_then(|rest| rest.rsplit_once('.'))
-                .is_some_and(|(instance, unit_suffix)| {
-                    !instance.is_empty() && unit_suffix == suffix
-                })
+            instance_name(name).is_some_and(|(name_stem, _, name_suffix)| {
+                (stem, suffix) == (name_stem, name_suffix)
+            })
         })
+}
+
+/// Split a concrete unit instance without changing its systemd escaping.
+fn instance_name(name: &str) -> Option<(&str, &str, &str)> {
+    let (stem, rest) = name.split_once('@')?;
+    let (instance, suffix) = rest.rsplit_once('.')?;
+    (!instance.is_empty()).then_some((stem, instance, suffix))
 }
 
 /// Encode a path used by both systemd's scalar directives and unquoted argv words.

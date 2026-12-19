@@ -207,31 +207,86 @@ fn env_assignments(mut args: &[String]) -> Result<(usize, bool), String> {
     let total = args.len();
     let mut inherit_pythonpath = true;
     while let Some(arg) = args.first() {
-        let width = match arg.as_str() {
-            "--" => return Ok((total - args.len() + 1, inherit_pythonpath)),
-            "-" | "-i" | "--ignore-environment" | "-uPYTHONPATH" | "--unset=PYTHONPATH" => {
-                inherit_pythonpath = false;
-                1
-            }
-            "-u" | "--unset" => {
-                inherit_pythonpath &= args.get(1).is_none_or(|name| name != "PYTHONPATH");
-                2
-            }
-            "-C" | "--chdir" | "-a" | "--argv0" => 2,
-            "--split-string" | "-S" => {
-                return Err("spawn env: split-string obscures the command boundary".into())
-            }
-            _ if arg.starts_with("-S") || arg.starts_with("--split-string=") => {
-                return Err("spawn env: split-string obscures the command boundary".into())
-            }
-            _ if arg.starts_with('-') => 1,
-            _ => break,
-        };
-        args = args
-            .get(width..)
-            .ok_or("spawn env: missing option argument")?;
+        if arg == "--" {
+            args = &args[1..];
+            break;
+        }
+        if arg == "-" || !arg.starts_with('-') {
+            break;
+        }
+        let (width, inherits) = env_switches(arg, args.get(1).map(String::as_str))?;
+        args = &args[width..];
+        inherit_pythonpath &= inherits;
+    }
+    // GNU env treats a lone dash after the options as an empty environment.
+    if args.first().is_some_and(|arg| arg == "-") {
+        args = &args[1..];
+        inherit_pythonpath = false;
     }
     Ok((total - args.len(), inherit_pythonpath))
+}
+
+/// Walk a short option cluster or a single long option, consuming one required operand.
+fn env_switches(arg: &str, following: Option<&str>) -> Result<(usize, bool), String> {
+    let (long, short) = if let Some(option) = arg.strip_prefix("--") {
+        let (name, value) = option
+            .split_once('=')
+            .map_or((option, None), |(name, value)| (name, Some(value)));
+        (Some((env_long_option(name)?, value)), "")
+    } else {
+        (None, &arg[1..])
+    };
+    let mut inherit_pythonpath = true;
+    let options = long
+        .into_iter()
+        .chain(short.char_indices().map(|(index, flag)| {
+            let rest = &short[index + flag.len_utf8()..];
+            (flag, (!rest.is_empty()).then_some(rest))
+        }));
+    for (flag, value) in options {
+        match flag {
+            'S' => return Err("spawn env: split-string obscures the command boundary".into()),
+            'i' => inherit_pythonpath = false,
+            'u' | 'C' | 'a' => {
+                let operand = value
+                    .or(following)
+                    .ok_or("spawn env: missing option argument")?;
+                inherit_pythonpath &= flag != 'u' || operand != "PYTHONPATH";
+                return Ok((if value.is_some() { 1 } else { 2 }, inherit_pythonpath));
+            }
+            '0' | 'v' | 's' => {}
+            _ => return Err(format!("spawn env: unsupported option {arg}")),
+        }
+    }
+    Ok((1, inherit_pythonpath))
+}
+
+/// Resolve GNU env's unambiguous long option prefixes.
+fn env_long_option(name: &str) -> Result<char, String> {
+    let options = [
+        ("argv0", 'a'),
+        ("block-signal", 's'),
+        ("chdir", 'C'),
+        ("debug", 'v'),
+        ("default-signal", 's'),
+        ("help", 'h'),
+        ("ignore-environment", 'i'),
+        ("ignore-signal", 's'),
+        ("list-signal-handling", 's'),
+        ("null", '0'),
+        ("split-string", 'S'),
+        ("unset", 'u'),
+        ("version", 'V'),
+    ];
+    let mut prefixes = options
+        .iter()
+        .filter(|(option, _)| option.starts_with(name));
+    if let Some(&(option, flag)) = prefixes.next() {
+        if option == name || prefixes.next().is_none() {
+            return Ok(flag);
+        }
+    }
+    Err(format!("spawn env: unknown or ambiguous option --{name}"))
 }
 
 /// Capture failed unit names without systemd's optional status glyph.
@@ -266,6 +321,7 @@ pub(super) fn failed_units(repo: &Path) -> Result<BTreeSet<String>, String> {
 mod env_assignment_tests {
     use super::env_assignments;
 
+    /// Env options end before assignments even when options are clustered or abbreviated.
     #[test]
     fn env_options_preserve_the_requested_inheritance_and_command_boundary() {
         for (options, inherit) in [
@@ -274,6 +330,12 @@ mod env_assignment_tests {
             (vec!["-i"], false),
             (vec!["-u", "OTHER"], true),
             (vec!["--chdir", "/fixture", "--"], true),
+            (vec!["-iu", "PYTHONPATH"], false),
+            (vec!["-vuPYTHONPATH"], false),
+            (vec!["--unse", "PYTHONPATH"], false),
+            (vec!["--chd=/fixture"], true),
+            (vec!["--ignore-s", "--"], true),
+            (vec!["--", "-"], false),
         ] {
             let args: Vec<String> = options
                 .iter()
@@ -282,6 +344,15 @@ mod env_assignment_tests {
                 .map(String::from)
                 .collect();
             assert_eq!(env_assignments(&args).unwrap(), (options.len(), inherit));
+        }
+    }
+
+    /// Split strings hide the argument boundary in both the short and long option forms.
+    #[test]
+    fn env_rejects_split_strings_in_clusters_and_long_prefixes() {
+        for option in ["-iSprogram", "-vS", "--split=program", "--s"] {
+            let error = env_assignments(&[option.into(), "program".into()]).unwrap_err();
+            assert!(error.contains("split-string"), "{option}: {error}");
         }
     }
 }

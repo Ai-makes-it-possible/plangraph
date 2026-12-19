@@ -3,7 +3,7 @@ use std::io::Write;
 use std::process::Stdio;
 
 /// Land a fixture revision and return the receiving checkout to its prior release.
-fn amend(fixture: &mut Fixture, edit: impl FnOnce(&Path)) {
+pub(super) fn amend(fixture: &mut Fixture, edit: impl FnOnce(&Path)) {
     Fixture::git_at(&fixture.repo, &["reset", "--keep", &fixture.tip]);
     edit(&fixture.repo);
     Fixture::git_at(&fixture.repo, &["add", "."]);
@@ -182,6 +182,67 @@ fn receipt_validation_uses_each_host_role_file() {
             "{result:?}"
         );
     }
+}
+
+/// The previous supervisor can activate its first upgraded candidate with its legacy request.
+#[cfg(target_os = "linux")]
+#[test]
+fn candidate_accepts_the_previous_supervisors_request_once() {
+    use std::io::Seek;
+
+    let fixture = Fixture::new();
+    fixture.checks(Some("success"));
+    assert!(fixture.run().status.success());
+    let state = fixture.home.join(".local/state/plangraph");
+    let journal = state.join("rollout-restore.json");
+    let lock = fs::File::open(state.join("host-rollout.plangraph-lock")).unwrap();
+    lock.lock().unwrap();
+    let backup = state.join("previous-cli");
+    let supervisor = std::env::current_exe().unwrap();
+    pg_worker_core::executable_test_support::write_private_executable(
+        &backup,
+        fs::read(&supervisor).unwrap(),
+    );
+    let unit = fixture.home.join(".config/systemd/user/fixture.service");
+    fs::write(
+        &journal,
+        json!({
+            "path": journal, "repo": fixture.repo.canonicalize().unwrap(),
+            "base": fixture.base, "sha": fixture.tip, "reload": true, "units_changed": false,
+            "files": [
+                {"target": fixture.home.join(".local/bin/plangraph"), "copy": backup},
+                {"target": unit, "copy": null}
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let config: Value = serde_json::from_slice(&fs::read(&fixture.config).unwrap()).unwrap();
+    let request = json!({"sha": fixture.tip, "config": config});
+    let activate = || {
+        let mut stdin = tempfile::tempfile().unwrap();
+        write!(stdin, "{request}").unwrap();
+        stdin.rewind().unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .args(["host-sync", "--activate-candidate"])
+            .env_clear()
+            .env("HOME", &fixture.home)
+            .env("PATH", &fixture.tools)
+            .current_dir(&fixture.repo)
+            .stdin(stdin)
+            .output()
+            .unwrap();
+        serde_json::from_slice::<Value>(&result.stdout).unwrap()
+    };
+    let reply = activate();
+    assert_eq!(reply["Ok"]["head"], fixture.tip, "{reply}");
+    let saved: Value = serde_json::from_slice(&fs::read(journal).unwrap()).unwrap();
+    assert_eq!(
+        saved["units_changed"], true,
+        "legacy supervisor needs restart intent"
+    );
+    let replay = activate();
+    assert_eq!(replay["Err"]["step"], "candidate-activation", "{replay}");
 }
 
 /// A public stdin invocation alone cannot authorize another unit activation.
