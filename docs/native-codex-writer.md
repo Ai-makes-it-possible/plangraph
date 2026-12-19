@@ -305,8 +305,10 @@ An empty route records `review_status: deferred_to_batch_seat`, the
 `evidence.reset_at` when a quota reset time is available. With matching route
 evidence, passing checks and a fresh verification of the exact head, the worker
 records the head and check acceptance time in `writer_checks_only` and uses the
-normal lane push gates. Once a
-seat is admitted, normal verdict retries apply. On push retry, a legacy marker
+normal lane push gates. After a checks-only push, the run ends with
+`status: review_unseated` and keeps `review_status: deferred_to_batch_seat` and
+its exact-head evidence for landing. Once a seat is admitted, normal verdict
+retries apply. On push retry, a legacy marker
 without a deferred head can be cleared when the saved review and acceptance
 receipt both bind the seat's ACCEPT to the exact checked head.
 

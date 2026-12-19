@@ -329,6 +329,7 @@ impl StepActions for Actions {
                             &mut self.host,
                             &mut self.record,
                             &head,
+                            false,
                         );
                     }
                     match outcome {

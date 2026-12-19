@@ -6,26 +6,44 @@ use pg_worker_core::{
     work_disks::CheckoutKind,
 };
 
-/// Keep the checkout alive until the finish hook has checked provenance and
-/// prepared any quota fallthrough. Dropping it also cleans up failed launches.
-pub(crate) fn isolate(
+/// Bind a dispatched review to its exact head in a disposable, remote-free checkout.
+///
+/// The launch runs in the clone while its record retains the source checkout for retries.
+pub(crate) fn prepare_checkout(
     launch: &mut LaunchSpec,
     leg: &Value,
-    head: Option<&str>,
+    card: &Value,
+    metadata: &mut Value,
+    pinned_head: Option<&str>,
     run_id: Option<&str>,
-    item_keys: &[String],
 ) -> Result<Option<Disposable>, ToolError> {
-    let muse = crate::muse::is_muse(leg);
-    let Some(head) = head.filter(|_| muse || leg["harness"] == "agy") else {
+    let agy = leg["harness"] == "agy";
+    let head = pinned_head.or_else(|| {
+        (agy || crate::muse::is_muse(leg))
+            .then(|| metadata["head_sha"].as_str())
+            .flatten()
+    });
+    let Some(head) = head else {
         return Ok(None);
     };
-    let clone = pinned_clone(&launch.cwd, head, run_id, item_keys)?;
-    if muse {
-        launch.cwd = clone.path().into();
-        return Ok(Some(clone));
+    if !pg_worker_core::lane_delete::valid_sha(head) {
+        return Err(parameter("review seat requires a pinned HEAD"));
     }
-    // D-6054: headless permission globs cannot reliably constrain commands.
-    // Allow commands only after switching to a remote-free disposable clone.
+    let item_key = card["item_key"].as_str().map(str::to_owned);
+    let clone = pinned_clone(&launch.cwd, head, run_id, item_key.as_slice())?;
+    if agy {
+        allow_agy_commands(launch)?;
+    }
+    launch.cwd = clone.path().into();
+    metadata["review_checkout"] = json!(clone.path());
+    if let Some(head) = pinned_head {
+        metadata["head_sha"] = json!(head);
+    }
+    Ok(Some(clone))
+}
+
+/// Allow headless agy commands only for the isolated checkout with no source add-dir.
+fn allow_agy_commands(launch: &mut LaunchSpec) -> Result<(), ToolError> {
     let settings = launch
         .argv
         .iter()
@@ -36,7 +54,6 @@ pub(crate) fn isolate(
         "command(*)", "read_file(*)", "list_dir(*)", "grep_search(*)", "find_by_name(*)"
     ]}})
     .to_string();
-    // Do not grant the child access to the original checkout via add-dir.
     let mut argv = launch.argv.drain(..);
     let mut isolated = Vec::new();
     while let Some(arg) = argv.next() {
@@ -48,12 +65,11 @@ pub(crate) fn isolate(
     }
     drop(argv);
     launch.argv = isolated;
-    launch.cwd = clone.path().into();
-    Ok(Some(clone))
+    Ok(())
 }
 
 /// Materialize a pinned review head without an origin remote or a shared worktree.
-pub(crate) fn pinned_clone(
+fn pinned_clone(
     source: &Path,
     head: &str,
     run_id: Option<&str>,

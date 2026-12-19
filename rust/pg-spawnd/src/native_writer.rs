@@ -453,7 +453,7 @@ fn finish(
         }
         record["final_head"] = json!(head);
         if exit == REVIEW_UNSEATED_EXIT {
-            if record["review_cause"].is_null() {
+            if record["review_cause"].is_null() && record["review_status"] != REVIEW_DEFERRED {
                 record["review_status"] = json!(REVIEW_UNSEATED);
             }
             record["review_alert"] = json!({"head":head,"reason":reason});
@@ -465,7 +465,7 @@ fn finish(
         if reason.as_deref() != Some("uncommitted_edits")
             && !(exit == REVIEW_UNSEATED_EXIT && !record["review_cause"].is_null())
         {
-            collect_terminal_head(driver, &mut record, &head);
+            collect_terminal_head(driver, &mut record, &head, exit == REVIEW_UNSEATED_EXIT);
         }
     }
     record["exit_code"] = json!(exit);
@@ -540,7 +540,12 @@ pub(super) fn preserve_dirty_terminal(
 }
 
 /// Send only commits made beyond the original writer base to alpha.
-pub(super) fn collect_terminal_head(driver: &mut impl Driver, record: &mut Value, head: &str) {
+pub(super) fn collect_terminal_head(
+    driver: &mut impl Driver,
+    record: &mut Value,
+    head: &str,
+    unseated: bool,
+) {
     if record["writer_fix_round"]["status"] == "running"
         || record["gitconfig_gate_failure"].is_string()
     {
@@ -554,7 +559,7 @@ pub(super) fn collect_terminal_head(driver: &mut impl Driver, record: &mut Value
     };
     match driver.has_commits_beyond(base, head).and_then(|changed| {
         if changed {
-            if record["review_status"] == REVIEW_UNSEATED {
+            if unseated {
                 driver.defer_alpha(head)
             } else {
                 driver.collect_alpha(head)
@@ -746,6 +751,7 @@ pub(crate) fn clear_ended(record: &mut Value, fields: &[&str]) {
             let review_binding = matches!(
                 *key,
                 "review_status"
+                    | "review_causes"
                     | "review_deferred"
                     | "review_deferred_head"
                     | "review_deferred_reason"

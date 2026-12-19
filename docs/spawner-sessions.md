@@ -141,6 +141,8 @@ output descriptor cannot extend the command's wait.
 The Rust cancellation bridge prints a boolean stating whether the review
 cleanup task owns completion. The overflow bridge takes a JSON string or
 `null` on stdin and prints the transferred ref or the pinned checkout head.
+Item annotation records the item key, batch roster, and review request identity.
+The review launch records effort evidence separately.
 
 ## Watchdog writer identity
 

@@ -293,39 +293,29 @@ impl Runs {
             review.apply(&mut base);
         }
         let pre_isolate_cwd = launch.cwd.clone();
-        let item_keys: Vec<_> = args["card"]["item_key"]
-            .as_str()
-            .map(str::to_owned)
-            .into_iter()
-            .collect();
-        let checkout = if !dry
+        let pinned_head = if !dry
             && role == "review"
             && args.get("seats") == Some(&json!(true))
             && !crate::cli_review::eligible(leg)
         {
             let reference = &args["card"]["diff_ref"];
-            let head = reference["head_sha"]
-                .as_str()
-                .or_else(|| reference["head"].as_str())
-                .filter(|head| pg_worker_core::lane_delete::valid_sha(head))
-                .ok_or_else(|| internal("review seat requires a pinned HEAD"))?;
-            let checkout =
-                crate::cli_review::pinned_clone(&launch.cwd, head, Some(run_id), &item_keys)?;
-            base["head_sha"] = json!(head);
-            launch.cwd = checkout.path().into();
-            Some(checkout)
+            Some(
+                reference["head_sha"]
+                    .as_str()
+                    .or_else(|| reference["head"].as_str())
+                    .ok_or_else(|| internal("review seat requires a pinned HEAD"))?,
+            )
         } else {
-            crate::cli_review::isolate(
-                &mut launch,
-                leg,
-                base["head_sha"].as_str(),
-                (!dry).then_some(run_id),
-                &item_keys,
-            )?
+            None
         };
-        if checkout.is_some() {
-            base["review_checkout"] = json!(launch.cwd);
-        }
+        let checkout = crate::cli_review::prepare_checkout(
+            &mut launch,
+            leg,
+            &args["card"],
+            &mut base,
+            pinned_head,
+            (!dry).then_some(run_id),
+        )?;
         if let Some(part) = part {
             crate::review_part_scope::attach(part, &mut launch, leg, run_id, dry)?;
         }

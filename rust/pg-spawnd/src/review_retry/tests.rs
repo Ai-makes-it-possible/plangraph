@@ -98,6 +98,90 @@ fn fixround_missing_verdict_applies_only_to_review_runs() {
     }
 }
 
+/// Both same-leg callers re-enter advance with the fallback leg and its saved checkout.
+#[test]
+fn repeated_pinned_fallback_reclones_the_exact_head_and_rejects_dirty_output() {
+    let repo = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let output = pg_worker_core::git_test_support::command(repo.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    git(&["commit", "--allow-empty", "-qm", "reviewed"]);
+    let head = git(&["rev-parse", "HEAD"]);
+    git(&["commit", "--allow-empty", "-qm", "new source head"]);
+    let source_tip = git(&["rev-parse", "HEAD"]);
+
+    let state = tempfile::tempdir().unwrap();
+    let muse = crate::muse::leg();
+    let leg = json!({"id":"fixture-fallback","family":"anthropic","harness":"opencode"});
+    let mut record = runs::create(
+        state.path(),
+        &new_run_id(),
+        "fixture",
+        json!({"role":"review","cwd":repo.path(),"head_sha":head,
+            "attempts":[{"leg":muse,"status":"failed"}]}),
+        Status::Running,
+    )
+    .ok()
+    .unwrap();
+    let args = json!({"role":"review","card":{"item_key":"demo:ONE"},"no_fallthrough":true});
+    let start = |record: &mut RunRecord, previous, attempt| {
+        let launch = crate::launch::LaunchSpec {
+            max_request_tokens: None,
+            split_inline_diff: false,
+            argv: vec!["fixture".into()],
+            cwd: repo.path().into(),
+            env: Default::default(),
+            stdin: Some("review".into()),
+            prompt: Some("review".into()),
+            warnings: None,
+            events: None,
+        };
+        advance(
+            record,
+            args.as_object().unwrap().clone(),
+            previous,
+            attempt,
+            leg.clone(),
+            (new_job_id(), launch, None, None),
+            None,
+            None,
+            &mut None,
+        )
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message))
+    };
+    let fallback = start(&mut record, muse, 1);
+    let previous_checkout = fallback.cwd.clone();
+    assert_ne!(previous_checkout, repo.path());
+    let retry = start(&mut record, &leg, 2);
+    assert_ne!(retry.cwd, repo.path(), "the retry must stay isolated");
+    assert_ne!(retry.cwd, previous_checkout);
+    assert_eq!(record.get("cwd"), Some(&json!(repo.path())));
+    assert_eq!(record.get("review_checkout"), Some(&json!(retry.cwd)));
+    drop(fallback);
+    assert!(!previous_checkout.exists());
+    assert!(pg_worker_core::seat_pool::verify_review_head(&retry.cwd, &head).is_ok());
+    std::fs::write(retry.cwd.join("untracked.txt"), "dirty").unwrap();
+    record.set("exit_code", json!(0));
+    assert!(retry
+        .finish
+        .unwrap()
+        .run(&mut record, Status::Completed)
+        .is_none());
+    assert_eq!(
+        record.get("reason"),
+        Some(&json!("review_checkout_verification_failed"))
+    );
+    assert!(record.get("completion").is_none_or(Value::is_null));
+    assert_eq!(git(&["rev-parse", "HEAD"]), source_tip);
+    assert!(git(&["status", "--porcelain"]).is_empty());
+}
+
 #[test]
 fn non_cli_fallthrough_clears_previous_diff_binding() {
     let state = tempfile::tempdir().unwrap();

@@ -37,10 +37,15 @@ fn alpha_regression_push_retry_does_not_promote_a_deferred_head() {
         push_error: Some("cargo push preflight: fixture lease held"),
         ..fake()
     };
-    let blocked = run(&mut driver, json!({}), "brief");
+    let mut blocked = run(&mut driver, json!({}), "brief");
     assert_eq!(blocked["push_pending"], "final-head");
+    let causes = blocked["review_causes"].clone();
+    assert!(causes.as_array().is_some_and(|causes| !causes.is_empty()));
+    clear_ended(&mut blocked, SAVED_REOPEN_FIELDS);
     let resumed = run_resume(&mut driver, blocked, "same-session", "retry");
     assert_eq!(resumed["status"], "review_unseated");
+    assert_eq!(resumed["review_status"], REVIEW_DEFERRED);
+    assert_eq!(resumed["review_causes"], causes);
     assert_eq!(resumed["writer_checks_only"]["head"], "final-head");
     assert_eq!(resumed["pushed"], "refs/heads/lane/fixture");
     assert_eq!(driver.reviews.len(), 1);

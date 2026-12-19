@@ -155,7 +155,7 @@ fn native_defers_when_the_host_offers_no_repository_review_seat() {
     let record = run(&mut driver, json!({}), "brief");
     assert_eq!(record["exit_code"], REVIEW_UNSEATED_EXIT);
     assert_eq!(record["status"], "review_unseated");
-    assert_eq!(record["review_status"], "review_unseated");
+    assert_eq!(record["review_status"], REVIEW_DEFERRED);
     assert_eq!(record["final_head"], "final-head");
     assert_eq!(record["review_deferred_head"], record["final_head"]);
     assert_eq!(
@@ -183,7 +183,7 @@ fn native_defers_when_no_repository_seat_remains_after_requested_changes() {
     let record = run(&mut driver, json!({}), "brief");
     assert_eq!(record["exit_code"], REVIEW_UNSEATED_EXIT);
     assert_eq!(record["status"], "review_unseated");
-    assert_eq!(record["review_status"], "review_unseated");
+    assert_eq!(record["review_status"], REVIEW_DEFERRED);
     assert_eq!(record["final_head"], "final-head-2");
     assert_eq!(record["review_rounds"], 1);
     assert_eq!(record["review"]["verdict"], "REQUEST_CHANGES");
@@ -200,7 +200,7 @@ fn native_defers_on_a_retry_after_a_review_error() {
     };
     let record = run(&mut driver, json!({}), "brief");
     assert_eq!(record["status"], "review_unseated");
-    assert_eq!(record["review_status"], "review_unseated");
+    assert_eq!(record["review_status"], REVIEW_DEFERRED);
     assert_eq!(record["review_rounds"], 0);
     assert_eq!(driver.reviews.len(), 2);
     assert_eq!(driver.pushed, ["final-head"]);

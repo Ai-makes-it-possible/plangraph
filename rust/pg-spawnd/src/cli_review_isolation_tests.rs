@@ -202,10 +202,19 @@ fn cli_completion_refuses_mutated_seats_without_a_diff_binding() {
             .ok()
             .flatten()
             .unwrap();
-        let checkout = isolate(&mut launch, &leg, Some(&head), Some("run-test"), &[])
-            .ok()
-            .flatten()
-            .unwrap();
+        let mut metadata = json!({"role":"review","attempts":[{"leg":leg,"status":"running"}]});
+        dispatch.apply(&mut metadata);
+        let checkout = prepare_checkout(
+            &mut launch,
+            &leg,
+            &args["card"],
+            &mut metadata,
+            None,
+            Some("run-test"),
+        )
+        .ok()
+        .flatten()
+        .unwrap();
         match mutation {
             "untracked" => std::fs::write(checkout.path().join("untracked.rs"), "changed").unwrap(),
             "tracked" => std::fs::write(checkout.path().join("caller.rs"), "changed").unwrap(),
@@ -216,9 +225,7 @@ fn cli_completion_refuses_mutated_seats_without_a_diff_binding() {
             }
             _ => {}
         }
-        let mut metadata = json!({"role":"review","cwd":checkout.path(),"review_checkout":checkout.path(),
-            "attempts":[{"leg":leg,"status":"running"}]});
-        dispatch.apply(&mut metadata);
+        metadata["cwd"] = json!(checkout.path());
         assert!(metadata["review_binding"].is_null());
         let id = pg_worker_core::run::record::new_run_id();
         let mut record =
@@ -319,12 +326,14 @@ fn agy_review_commands_run_in_remote_free_clone_at_stamped_detached_head() {
         .map(|review| review.head),
         Some(detached.clone())
     );
-    let checkout = isolate(
+    let mut metadata = json!({"head_sha":detached});
+    let checkout = prepare_checkout(
         &mut launch,
         &json!({"harness":"agy"}),
-        Some(&detached),
+        &args["card"],
+        &mut metadata,
+        None,
         Some(&run_id),
-        &[],
     )
     .ok()
     .unwrap();

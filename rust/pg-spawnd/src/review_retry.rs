@@ -600,7 +600,7 @@ fn advance(
         .unwrap();
     let run_id = value["run_id"].as_str().unwrap();
     let (job_id, mut launch, review, writers) = prepared;
-    let mut metadata = json!({"cwd":launch.cwd});
+    let mut metadata = json!({"cwd":launch.cwd,"review_checkout":null});
     let mut plan = value["plan"].clone();
     if crate::seat_fallback::bind_coverage(&mut plan, &value["seat_group"], &leg)? {
         metadata["plan"] = plan;
@@ -615,38 +615,29 @@ fn advance(
         metadata["review_base"] = Value::Null;
     }
     let pre_isolate_cwd = launch.cwd.clone();
-    let item_keys: Vec<_> = args["card"]["item_key"]
-        .as_str()
-        .map(str::to_owned)
-        .into_iter()
-        .collect();
-    let checkout = if value["role"] == "review"
-        && !crate::cli_review::eligible(&leg)
-        && (crate::muse::is_muse(previous) || args.get("seats") == Some(&json!(true)))
+    let pinned_head = if value["role"] == "review"
+        && (value["review_checkout"].is_string()
+            || (!crate::cli_review::eligible(&leg)
+                && (crate::muse::is_muse(previous) || args.get("seats") == Some(&json!(true)))))
     {
         let head = value["head_sha"]
             .as_str()
             .ok_or_else(|| crate::placement::parameter("review fallback has no pinned head"))?;
-        let checkout =
-            crate::cli_review::pinned_clone(&launch.cwd, head, Some(run_id), &item_keys)?;
-        metadata["head_sha"] = json!(head);
-        metadata["review_base"] = value["review_base"].clone();
-        launch.cwd = checkout.path().into();
-        Some(checkout)
+        if metadata["review_base"].is_null() {
+            metadata["review_base"] = value["review_base"].clone();
+        }
+        Some(head)
     } else {
-        crate::cli_review::isolate(
-            &mut launch,
-            &leg,
-            metadata["head_sha"].as_str(),
-            Some(run_id),
-            &item_keys,
-        )?
+        None
     };
-    metadata["review_checkout"] = if checkout.is_some() {
-        json!(launch.cwd)
-    } else {
-        Value::Null
-    };
+    let checkout = crate::cli_review::prepare_checkout(
+        &mut launch,
+        &leg,
+        &args["card"],
+        &mut metadata,
+        pinned_head,
+        Some(run_id),
+    )?;
     let receipt = crate::review_check_receipt::Attempt {
         requested: args["card"].get("expected_test"),
         previous: Some(&value),

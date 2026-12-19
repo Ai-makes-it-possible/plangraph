@@ -520,6 +520,9 @@ eligible for priority. Further attempts skip the capped Go subscription
 models and use the remaining admitted legs in route order.
 The chosen leg records the effective catalog ceilings in `review_limits`, even
 when a quota refusal sent the run to a fallback.
+A review already bound to an isolated checkout keeps its pinned head across
+fallbacks and same-leg retries. Each attempt gets a fresh clone from the
+source checkout and completion verifies the attempt's clone.
 The journal records the start of an attempt even when it exits on the first poll.
 
 ## Planner pack order
