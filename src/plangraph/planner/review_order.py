@@ -12,7 +12,7 @@ def catalog_tiers(legs, rows):
     """Project explicit catalog costs, never admission or writer permissions."""
     from dataclasses import replace
     from .legs import TIERS
-    tiers = __import__("json").loads(__import__("subprocess").run([__import__("os").environ.get("PLANGRAPH_LIFECYCLE_PUBLISHER") or __import__("plangraph.fleet_snapshot", fromlist=["_projection_binary"])._projection_binary(), "routing-catalog", "tiers"], input=__import__("json").dumps(list(rows)), encoding="utf-8", capture_output=True, check=True, timeout=10).stdout)
+    tiers = __import__("plangraph.fleet_snapshot", fromlist=["routing_projection"]).routing_projection("tiers", list(rows))
     # Harness-local model names resolve through their catalog provider prefix.
     def tier(leg):
         catalog_id = leg.model if '/' in leg.model else f'{leg.harness}/{leg.model}'

@@ -2,8 +2,8 @@
 
 - plan_source. Keeper item `plangraph:OR-REGISTRY-RECONCILE-RUST-DISPATCH` and checkpoint 2 of slice 2 in `docs/specs/OR-REGISTRY-RECONCILE.md`.
 - base commit. 9749e0e0c74e0e0c915b77842dc61dbcf18afa0b
-- card SHA-256. 6d81ba1115611524b44de5d88b5a3a69726ff89e9b0dcbd3892da10047301c19
-- tree SHA-256. 6c180bc206675a309e60f33add0741176b756205eae01ebee83a2750ac58605e
+- card SHA-256. a6183166367749c1082a62d1fd9082c4fc3bdda8561ecf631853250ce1a203f1
+- tree SHA-256. 5cc906138b913823759753d394d4227ef539918cd05327257ad4f4440aef2dc5
 - evidence_after_deploy. Capture CLI and API route, explicit pin, dequeue, resume and alternate-attempt results from the same candidate and policy revision.
 
 ## Objective
@@ -134,6 +134,8 @@ Port moves a Python operation or switches a Rust caller to shared admission. Del
 | `rust/worker-core/src/review_split.rs` | keep `dispatch_review_parts` serialized part dispatch to the admitted Rust owner |
 | `rust/pg-spawnd/src/review_part_reserve.rs` | claim split-review capacity before refreshing the binding and advancing to an eligible alternate |
 | `rust/plangraph-cli/src/routing_policy/benchmark.rs` | load installed SQLite benchmark snapshots for routing without altering the database |
+
+The checkout tier, route-card, ordering and review seat callers use the same Rust projectors as the standalone commands through `routing_ffi.rs::pg_routing_projection`. Host sync and candidate CI artifacts publish that library with the dispatcher. The work-mode writer snapshot uses the same direct projection. The bundled probe scope supplies the scheduled-sweep classification used by quota recovery. Keep `tests/test_leg_state_flip.py` at its original no-subprocess boundary.
 
 ### Legacy fixture dependencies
 

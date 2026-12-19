@@ -109,7 +109,7 @@ fn prepare(
     planner: Planner,
 ) -> Result<(Vec<plan::Binary>, Vec<String>), String> {
     let binaries = planner(metadata, keeper)?;
-    let args = plan::build_args(&binaries);
+    let args = plan::build_args(metadata, &binaries);
     plan::check_build(metadata, &args, keeper)?;
     Ok((binaries, args))
 }
@@ -194,16 +194,19 @@ fn install_with<T>(
     let cargo = cargo_path(home, env::var_os("PATH").as_deref());
     let metadata = plan::workspace_metadata(&repo, &cargo)?;
     let (binaries, build_args) = prepare(&metadata, keeper, planner).map_err(io::Error::other)?;
-    let names: Vec<_> = binaries.iter().map(|(_, name)| executable(name)).collect();
+    let library = plan::routing_library(&metadata);
+    let names: Vec<_> = binaries
+        .iter()
+        .map(|(_, name)| executable(name))
+        .chain(library.iter().cloned())
+        .collect();
     let reusable = fs::read_to_string(&stamp)
         .ok()
         .filter(|saved| saved.trim() == tree)
         .and_then(|_| ReleaseReceipt::load(&stamp, &release).ok())
         .filter(|receipt| {
-            receipt.binaries.len() == binaries.len()
-                && binaries
-                    .iter()
-                    .all(|(_, name)| receipt.binaries.contains_key(&executable(name)))
+            receipt.binaries.len() == names.len()
+                && names.iter().all(|name| receipt.binaries.contains_key(name))
                 && verify_installed(&bin, receipt).is_ok()
         });
     if let Some(mut receipt) = reusable {
@@ -252,9 +255,9 @@ fn install_with<T>(
             "checkout release inputs changed during release build",
         ));
     }
-    for (_, name) in &binaries {
-        let path = artifacts.join(executable(name));
-        if !is_executable(&path) {
+    for name in &names {
+        let path = artifacts.join(name);
+        if !path.is_file() || (library.as_ref() != Some(name) && !is_executable(&path)) {
             return Err(io::Error::other(format!(
                 "missing build artifact {}",
                 path.display()

@@ -1,13 +1,17 @@
 path	write	budget	entry points	new or changed
+.github/actions/fleet-helper/action.yml	write	25	package and expose the candidate routing library for Python integration	changed
+.github/workflows/tests.yml	write	30	stage the same-tree routing library for integration and Rust archives	changed
 capabilities.toml	write	36	Rust route and spawn entry points	changed
 changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-admission.md	write	2	worker binding refresh across native roles	new
 changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-benchmark-reader.md	write	1	record this dispatch cutover part	new
 changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-catalog.md	write	1	native routing catalog projection	new
 changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-checkout-launch.md	write	1	record this dispatch cutover part	new
 changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-guards.md	write	2	round six dispatch refusal fixes	new
+changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-in-process.md	write	1	record the subprocess-free planning bridge	new
 changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-native-review.md	write	2	native writer review entry cutover	new
 changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-owner.md	write	2	remote resume and checkout bridge	new
 changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-phase.md	write	1	Keeper phase assembly	new
+changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-probe-schedule.md	write	1	record the Rust scheduled probe classification	new
 changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-probe-scope.md	write	1	record the dispatch cutover change	new
 changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-resume.md	write	2	local resume dispatch changelog	new
 changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-seat-policy.md	write	1	record the dispatch cutover change	new
@@ -17,7 +21,9 @@ changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-stored-card.md	write	1	record th
 changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-subq.md	write	2	dispatch review corrections	new
 changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-sweep.md	write	1	round eight review fixes	new
 changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-train.md	write	2	landing train dispatcher cutover	new
+changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH-writer-projection.md	write	1	record the in-process writer snapshot	new
 changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH.md	write	3	dispatch cutover changelog	new
+deploy/systemd/README.md	write	10	document routing library release readback	changed
 docs-map.d/03f120200bb21336c668e80a58884280d11e32a8bee6891c12c0da76b8a04c45.map	write	1	map rust/pg-spawnd/src/native_writer_review.rs to docs/operations/spawner-run-queries.md	new
 docs-map.d/0498cdbd496661d22664cb5ef9f218a768aee17c156fc5eadba2cacf574dac8b.map	write	1	remove the noncanonical mapping for rust/pg-spawnd/src/native_writer_review_route.rs	changed
 docs-map.d/06a863a5da1f0f8ceb724bd4b9f27078808185dd2d048e93d9b7d4854a9ab286.map	write	1	map rust/pg-spawnd/src/dispatch_catalog.rs to docs/routing.md	new
@@ -27,6 +33,7 @@ docs-map.d/10a1839d87ac85d9611e839f2382cedd04f42b48546705596b7d5e51c34c7299.map	
 docs-map.d/1299e6b01d0c38c590d9b08435d6316aa09bccd27f7d352d27dbb0764194761c.map	write	1	map rust/pg-spawnd/src/review_part_reserve.rs to docs/routing.md	new
 docs-map.d/14028ab6caad8c6c0324dce95492a59d07b8eda049c03788498346a99f0a1d32.map	write	1	map rust/worker-core/src/run/group.rs to docs/routing.md	new
 docs-map.d/1986f833f81b054192a3dd3ba765260e715857ad911c20a2974ad29a2b0a9cad.map	write	1	map rust/pg-spawnd/src/leg_ref.rs to docs/routing.md	new
+docs-map.d/1db27d93186e46d3b441ece35801b244db8ee144ff1405ca27a163bfe878957f.map	write	1	map .github/workflows/tests.yml to docs/ci-gate.md	new
 docs-map.d/1e2bd0c1ca7be7720c338493ad31eb59745cf7c3d430ae04bfe5fb1add0ea258.map	write	1	map rust/worker-core/src/routing_policy/rank.rs to docs/routing.md	new
 docs-map.d/1ed4f760c3acad1cd813561c779a4237691b18f6590c9d91eebcbde68593b166.map	write	1	map rust/worker-core/src/lib.rs to docs/routing.md	new
 docs-map.d/207e68f59d89a415305738741935828fb6260e1f5d89650c15b2debad9bec4eb.map	write	1	map rust/pg-spawnd/src/review_retry.rs to docs/routing.md	new
@@ -40,6 +47,8 @@ docs-map.d/3d178c220311bbb5c7abd3604ab91ed4c05216eeb1c2a0a307b0cb26216d499a.map	
 docs-map.d/3e616ed545ec613d54831c3bcdece49eb645433ccadedfd98786e0a5818947aa.map	write	1	map rust/plangraph-cli/src/feeder/adapters.rs to docs/routing.md	new
 docs-map.d/3eef691ac691e44ce550f596a801e07e038026394c88ce9bc766e96853100843.map	write	1	map rust/pg-spawnd/src/leg_ref_admission_tests.rs to docs/routing.md	new
 docs-map.d/42b90c97f7d36d01613e381837d0d2cb5d2bd8c92fd8ae31849a570aa5876660.map	write	1	map rust/pg-spawnd/tests/gateway_transport_admission/catalog.rs to docs/SPAWNER.md	new
+docs-map.d/446b0415732efbc58ef1d6c22128f6a9026f27f0801af5ed6aac38738a17d897.map	write	1	map rust/.config/nextest.toml to docs/ci-gate.md	new
+docs-map.d/44b358e556cdbeb635e77c453f9c5c76bd4d21c60cd66e19b2563ee5f45e37b8.map	write	1	map rust/pg-spawnd/Cargo.toml to docs/routing.md	new
 docs-map.d/540d59d2f43eb96a85367ea50e0ed851388aede486dacb2abd6eca421d636ce7.map	write	1	map rust/pg-spawnd/tests/gateway_transport_admission/placement.rs to docs/routing.md	new
 docs-map.d/54629ff3a7c60f11a571d9db780ec0f28c139283c1cec6b2981909fa8413dda4.map	write	1	map rust/worker-core/src/routing_policy/catalog.rs to docs/routing.md	new
 docs-map.d/57314e629fb937b3942ae4a787bf2b4f2002547c19f08dc1d13cf9371744bb4c.map	write	1	map rust/worker-core/src/routing_policy/plan.rs to docs/routing.md	new
@@ -57,6 +66,7 @@ docs-map.d/7dcd16c4f4f369db032caf6862e0d8c9eb2a65d9e29ef6864665390601074933.map	
 docs-map.d/8056e858cf5370c216eef31cb3da5125ea2b5fd8160cfaa464043b61b3659f62.map	write	1	map rust/pg-spawnd/src/dispatch_resume_remote.rs to docs/SPAWNER.md	new
 docs-map.d/81523be378761fe5702b777db72867d9b9d0b69daff64a9dfdd5816d21e024dd.map	write	1	map rust/pg-spawnd/src/native_writer_placement_tests.rs to docs/routing.md	new
 docs-map.d/840025be42b1137eeb986cf9dbd40a7dafeb5a56fdde2904bc70f66f52c8aa6d.map	write	1	map rust/pg-spawnd/src/dispatch_placement.rs to docs/routing.md	new
+docs-map.d/8b1b936c639490223b9b53dc126aad71b20cb27424bfe4f1ba3160f50c9c853c.map	write	1	map rust/pg-spawnd/src/routing_ffi.rs to docs/routing.md	new
 docs-map.d/8dd3cacb15048f71468bf626d20d25dc79f0749bb9643ce50451bd80d7cdbe69.map	write	1	map rust/pg-spawnd/src/spawn.rs to docs/routing.md	new
 docs-map.d/94afb31c4cc95dc629c32fba6ee5e05eec70b759cf003d8b700b9ccdacbf9203.map	write	1	map rust/pg-spawnd/src/native_writer_review_route.rs to docs/operations/spawner-run-queries.md	new
 docs-map.d/965794cb560cd27c50ad61dd8b5199ea3af72e0336a79707fc632f0e614289c3.map	write	1	map rust/plangraph-cli/src/review.rs to docs/routing.md	new
@@ -76,24 +86,35 @@ docs-map.d/aae30a67fd24c09a7f65c030feda01ccf15dbdf9b9e5faf8bc1cf048c9cefb0c.map	
 docs-map.d/ae570a3ca646b4160c33b98e0c16e1be5bcc4827a29247e922d04a3727c6fb5d.map	write	1	map rust/pg-spawnd/tests/gateway_transport_admission/resume.rs to docs/SPAWNER.md	new
 docs-map.d/af16e03ab7ef8b354d24f371d00dd525fdc9e004df8ab2d8eef6c8e7e91d0cba.map	write	1	map rust/pg-spawnd/tests/gateway_transport_admission/launch.rs to docs/routing.md	new
 docs-map.d/b0f43de037eff4bc6be16608f596d03dcd698f7d17d710e8ff82c8c03cc3dcb1.map	write	1	map rust/plangraph-cli/tests/gateway_transport_admission/seats.rs to docs/REVIEW-METHOD.md	new
+docs-map.d/b37fc3ae423e186e39c8a54dc945db8176d992653c35346c3b48990664d18bdf.map	write	1	map .github/actions/fleet-helper/action.yml to docs/ci-gate.md	new
 docs-map.d/b4265feab257875228d76224574c480945bd03ffe8b2d0e00d6290dc41d520e8.map	write	1	map rust/pg-spawnd/src/runs.rs to docs/routing.md	new
 docs-map.d/b4ad053e8226b7592d386d34775673ba63e821ae294125db4a86b305d59c48b3.map	write	1	map rust/pg-spawnd/src/dispatch_transport.rs to docs/routing.md	new
 docs-map.d/b65751156e19365e63e43acf7ed4f90e8b6756a82fa7783abc1ed07b83c3b5c6.map	write	1	map rust/pg-spawnd/tests/gateway_transport_admission/routing.rs to docs/routing.md	new
 docs-map.d/bbb2e473201bf6d30f4a0cc615280972d222ce26d609e8c99657ef6cbb17c9ba.map	write	1	map rust/worker-core/src/run/supervise.rs to docs/routing.md	new
 docs-map.d/be02bfb85d34c0222b9c0faca4a19975c1a6fc2ef0d0fd27dc363a87815287e2.map	write	1	map rust/plangraph-cli/tests/gateway_transport_admission/keeper.rs to docs/operations/spawner-card-routing.md	new
 docs-map.d/cdb011b745e1c8474c550bb40111afbc38f7161e36575fb7928e2abc638a28a5.map	write	1	map rust/pg-spawnd/src/runs_claim_tests.rs to docs/routing.md	new
+docs-map.d/d40b2244eb9db8aec53d1f228e8d4c76312b4b8d9e427d5e804c7fb7a767bb08.map	write	1	map src/plangraph/fleet_snapshot.py to docs/routing.md	new
 docs-map.d/dd04390a42a257afb6714be824f0aa23b23615c3ecf219594f0d2908b3d5c13a.map	write	1	map rust/pg-spawnd/src/launch.rs to docs/routing.md	new
 docs-map.d/dd3f740a8aaac65f85b3501fedc94706023b6b0c1f70622f546bb66e58253246.map	write	1	map rust/pg-spawnd/src/cli.rs to docs/routing.md	new
 docs-map.d/ddcc0a5bafbe3038946bfb3bc8f7d1a2d0ded7ef0317178c1fa13032ef038720.map	write	1	map rust/pg-spawnd/src/main.rs to docs/routing.md	new
+docs-map.d/ecf0ea19aa7b31e2d39eaaffd01feecf37c5bf103e2d1e26be8a8d1ffbb1a586.map	write	1	map rust/plangraph-cli/src/host_sync_release.rs to docs/host-tools.md	new
+docs-map.d/f3654f5dfbf619c89b55b13ea07c51f8f6315583c1d52dfee89a0e8ace72f13d.map	write	1	map rust/plangraph-cli/src/host_sync_plan.rs to docs/host-tools.md	new
 docs-map.d/unmapped.json	write	62	remove coverage inventory entries together with their activated rules	changed
 docs/KEEPER.md	write	2	document the shared writer-family coverage check	changed
 docs/REVIEW-METHOD.md	write	10	document the routed seat and Keeper coverage commands	changed
 docs/SPAWNER.md	write	35	installed route/spawn doors after current owner read-back	changed
-docs/TESTING.md	write	6	document candidate dispatcher setup for package-only tests	changed
+docs/TESTING.md	write	9	document candidate dispatcher setup for package-only tests	changed
+docs/ci-gate.md	write	20	document the routing library in integration artifacts	changed
+docs/host-tools.md	write	15	document routing library release receipts and install	changed
 docs/native-codex-writer.md	write	10	document the installed review dispatcher and operator override	changed
 docs/operations/spawner-card-routing.md	write	19	document land delta dispatch	changed
 docs/operations/spawner-run-queries.md	write	16	document the native writer review entry and its deferral	changed
-docs/routing.md	write	53	route and transport refusal semantics	changed
+docs/routing.md	write	56	route and transport refusal semantics	changed
+docs/specs/OR-REGISTRY-RECONCILE-RUST-DISPATCH.card.yaml	write	468	maintain the complete dispatch card write set	changed
+docs/specs/OR-REGISTRY-RECONCILE-RUST-DISPATCH.md	write	377	maintain dispatch caller inventory and decision evidence	changed
+docs/specs/OR-REGISTRY-RECONCILE-RUST-DISPATCH.tree.tsv	write	434	maintain path budgets and dispatch entry points	changed
+rust/.config/nextest.toml	write	15	carry the library in CI test archives	changed
+rust/pg-spawnd/Cargo.toml	write	8	build the Rust capability as a shared library and rlib	changed
 rust/pg-spawnd/src/adapter.rs	write	55	keep command, Adapter::run, Adapter::run_input and scoped execution for remaining diagnostics; delete superseded gateway route and spawn adapter plumbing	changed
 rust/pg-spawnd/src/cli.rs	write	30	keep execute and run owner-query dispatch; port native entry parsing when needed for route and launch	changed
 rust/pg-spawnd/src/cli_review_isolation_tests.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
@@ -106,7 +127,7 @@ rust/pg-spawnd/src/dispatch_catalog_input/order.rs	write	170	final role, sibling
 rust/pg-spawnd/src/dispatch_placement.rs	write	370	native and checkout admission	new
 rust/pg-spawnd/src/dispatch_preview.rs	write	305	read-only preview and render preparation	new
 rust/pg-spawnd/src/dispatch_probe.rs	write	285	probe admission and deadline	new
-rust/pg-spawnd/src/dispatch_probe/scope.rs	write	93	resolve and admit the probe schedule from current bindings	new
+rust/pg-spawnd/src/dispatch_probe/scope.rs	write	99	resolve and admit the probe schedule from current bindings	new
 rust/pg-spawnd/src/dispatch_resume.rs	write	235	saved binding revalidation	new
 rust/pg-spawnd/src/dispatch_resume_cli.rs	write	316	preserve checkout and installed state selection while sending resume and recheck to the saved owner	new
 rust/pg-spawnd/src/dispatch_resume_remote.rs	write	335	resolve the owner SSH or WSL route and project acknowledged rounds	new
@@ -117,6 +138,7 @@ rust/pg-spawnd/src/launch_io.rs	write	65	keep capture and its subprocess limits;
 rust/pg-spawnd/src/launch_tests.rs	write	72	port the affected adapter fixture setup for 2 inventoried symbol(s); keep assertions	changed
 rust/pg-spawnd/src/leg_ref.rs	write	120	port admit and AdapterCatalog::legs to fresh installed rows, including binding facts for pins; keep resolve_leg, mode, role rules and exact alias handling	changed
 rust/pg-spawnd/src/leg_ref_admission_tests.rs	write	21	port the affected adapter fixture setup for 3 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/src/lib.rs	write	10	export the checkout Rust routing ABI from the dispatcher library	changed
 rust/pg-spawnd/src/main.rs	write	15	keep main installed dispatch; register new internal route and launch modules	changed
 rust/pg-spawnd/src/native_writer_placement_tests.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
 rust/pg-spawnd/src/native_writer_remote_resume.rs	write	20	keep the owner protocol and share request validation with the installed client	changed
@@ -135,6 +157,7 @@ rust/pg-spawnd/src/review_part_families.rs	write	15	use current route binding fa
 rust/pg-spawnd/src/review_part_reserve.rs	write	134	claim split capacity before checking the current binding and retrying alternates	new
 rust/pg-spawnd/src/review_retry.rs	write	55	port prepare, retry_transport, next and advance to re-admit without resetting retry ownership or count; keep hook_with_group and witness	changed
 rust/pg-spawnd/src/review_split_tests.rs	write	8	supply deterministic binding reads to the split executor fixtures	changed
+rust/pg-spawnd/src/routing_ffi.rs	write	115	checkout C ABI for direct Rust catalog and review projections	new
 rust/pg-spawnd/src/run_query_cli.rs	write	290	port installed, spawn_options and spawn to typed native route/spawn/probe/resume dispatch; keep execute, compat for unrelated verbs and JSON result semantics	changed
 rust/pg-spawnd/src/runs.rs	write	35	port Runs::spawn_using and Runs::start_prepared to check selected and rendered facts before prompt or checkout creation and preserve binding identity in RunSpec	changed
 rust/pg-spawnd/src/runs_claim_tests.rs	write	120	exercise non-review worker binding and keep claim/refusal tests	changed
@@ -157,7 +180,7 @@ rust/pg-spawnd/tests/gateway_transport_admission/catalog.rs	write	186	fixtures f
 rust/pg-spawnd/tests/gateway_transport_admission/launch.rs	write	375	rendering, quota and retry admission parity	new
 rust/pg-spawnd/tests/gateway_transport_admission/lifecycle.rs	write	380	record, notification and owner cleanup parity	new
 rust/pg-spawnd/tests/gateway_transport_admission/placement.rs	write	380	queue, overflow and native placement parity	new
-rust/pg-spawnd/tests/gateway_transport_admission/probe_scope.rs	write	201	verify the bundled and isolated probe scope doors	new
+rust/pg-spawnd/tests/gateway_transport_admission/probe_scope.rs	write	209	verify the bundled and isolated probe scope doors	new
 rust/pg-spawnd/tests/gateway_transport_admission/resume.rs	write	201	cover installed resume and recheck through native acknowledgement	new
 rust/pg-spawnd/tests/gateway_transport_admission/resume_checkout.rs	write	244	exercise non-login helper resolution and WSL resume and recheck receipts	new
 rust/pg-spawnd/tests/gateway_transport_admission/routing.rs	write	350	route policy and ranking parity	new
@@ -179,15 +202,19 @@ rust/pg-spawnd/tests/runstate_generation/replay.rs	write	14	port the affected ad
 rust/pg-spawnd/tests/serve_cli.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
 rust/pg-spawnd/tests/steps_cli.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
 rust/pg-spawnd/tests/witness_job_identity.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/pg-spawnd/tests/work_mode_snapshot.rs	write	22	exercise the writer snapshot without a child process	changed
 rust/plangraph-cli/src/feeder/adapters.rs	write	120	port Adapters::launch to the installed Rust entry; keep spawner_listing read-only behavior	changed
 rust/plangraph-cli/src/feeder/runtime/deadline_tests.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
 rust/plangraph-cli/src/feeder/runtime/live_tests.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
+rust/plangraph-cli/src/host_sync_plan.rs	write	62	require the library in the host release build	changed
+rust/plangraph-cli/src/host_sync_release.rs	write	32	install and track the library with the dispatcher	changed
+rust/plangraph-cli/src/host_sync_release/rollout_health.rs	write	15	verify library through the receipt with executable health checks	changed
 rust/plangraph-cli/src/land/build_delta_tests.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
 rust/plangraph-cli/src/land/cli.rs	write	10	use the installed dispatcher for the land review command	changed
 rust/plangraph-cli/src/land/delta.rs	write	84	port ReviewPacket::dispatch review commands to the installed Rust door; keep scoped joined review	changed
 rust/plangraph-cli/src/review.rs	write	100	port spawner_command, run_route, spawn_one_seat and review_group calls to the installed Rust entry; keep the ordinary CLI review owner and exit behavior	changed
 rust/plangraph-cli/src/route_shadow/input.rs	write	7	share preferred-view detection with the installed benchmark reader	changed
-rust/plangraph-cli/src/routing_policy.rs	write	32	declare keeper and wire stored-card and phase planning through it	changed
+rust/plangraph-cli/src/routing_policy.rs	write	53	declare keeper and wire stored-card and phase planning through it	changed
 rust/plangraph-cli/src/routing_policy/benchmark.rs	write	189	read benchmark catalog views and legacy tables in SQLite read-only mode	new
 rust/plangraph-cli/src/routing_policy/keeper.rs	write	340	stored-card and phase routes	new
 rust/plangraph-cli/tests/central_gateway_cutover.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
@@ -198,17 +225,18 @@ rust/plangraph-cli/tests/host_sync_rollout/first_cycle.rs	write	12	port the affe
 rust/plangraph-cli/tests/loaded_catalog_seed.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
 rust/plangraph-cli/tests/overflow_placed_base.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
 rust/plangraph-cli/tests/review_part.rs	write	12	port the affected adapter fixture setup for 1 inventoried symbol(s); keep assertions	changed
-rust/test_support/python.rs	write	32	keep candidate dispatcher discovery and build in the shared test helper	changed
+rust/test_support/python.rs	write	46	keep candidate dispatcher discovery and build in the shared test helper	changed
 rust/worker-core/src/lib.rs	write	8	keep module registration and register new planner or binding modules	changed
 rust/worker-core/src/routing_policy.rs	write	160	port launch-time admission with project_candidates and CandidateProjection::require_binding; keep one permanent eligibility predicate	changed
 rust/worker-core/src/routing_policy/catalog.rs	write	325	typed catalog rows and identity	new
 rust/worker-core/src/routing_policy/executable.rs	write	230	shared platform resolver and checked executable identity	new
 rust/worker-core/src/routing_policy/plan.rs	write	385	native route plan	new
 rust/worker-core/src/routing_policy/rank.rs	write	345	risk, context and benchmark order	new
-rust/worker-core/src/routing_policy/review.rs	write	275	writer-family and review seat policy	new
+rust/worker-core/src/routing_policy/review.rs	write	302	writer-family and review seat policy	new
 rust/worker-core/src/run/group.rs	write	75	keep Launcher::launch process ownership, extending its typed denial only if used by the monitor	changed
 rust/worker-core/src/run/monitor.rs	write	75	port monitor and attempt to revalidate after permit acquisition before writing a launch marker	changed
 rust/worker-core/src/run/supervise.rs	write	35	port RunSpec, validate, launch_error and start as needed to carry the typed denial and preserve record shape	changed
+src/plangraph/fleet_snapshot.py	write	4	direct Rust routing library call using the checkout resolver	changed
 src/plangraph/keeper/api_routes.py	write	30	port _phase_plan at the existing authorized API endpoint and retain its role and repository checks	changed
 src/plangraph/keeper/coverage.py	write	15	route verdict coverage through the shared Rust algorithm	changed
 src/plangraph/planner/__init__.py	write	24	delete replaced route_card, route_for_card, pack_for_card and gate_card exports, imports and transitive exports of retired route helpers; keep independent planner exports	changed

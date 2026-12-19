@@ -40,7 +40,7 @@ runs:
       shell: bash
       run: |
         dir="$RUNNER_TEMP/fleet-helper"
-        if [ -s "$dir/pg-spawnd" ] && [ -s "$dir/plangraph" ] && [ -s "$dir/pg-policy" ] && [ -s "$dir/tree" ]; then
+        if [ -s "$dir/pg-spawnd" ] && [ -s "$dir/plangraph" ] && [ -s "$dir/pg-policy" ] && [ -s "$dir/libpg_spawnd.so" ] && [ -s "$dir/tree" ]; then
           if [ "$(cat "$dir/tree")" = "$(git rev-parse 'HEAD^{tree}')" ]; then
             chmod +x "$dir/pg-spawnd" "$dir/plangraph" "$dir/pg-policy"
             if "$dir/pg-spawnd" --help >/dev/null && "$dir/plangraph" --version >/dev/null && "$dir/pg-policy" --check-changelog-docs --help >/dev/null; then
@@ -70,7 +70,7 @@ runs:
       uses: ./.github/actions/bounded-step
       with:
         seconds: 465
-        command: cargo build -j 2 --release -p pg-spawnd -p plangraph-cli -p pg-policy --bin pg-spawnd --bin plangraph --bin pg-policy --manifest-path rust/Cargo.toml
+        command: cargo build -j 2 --release -p pg-spawnd -p plangraph-cli -p pg-policy --lib --bin pg-spawnd --bin plangraph --bin pg-policy --manifest-path rust/Cargo.toml
 
     - name: Expose the fleet helper
       shell: bash
@@ -86,6 +86,8 @@ runs:
         test -x "$dir/pg-spawnd"
         test -x "$dir/plangraph"
         test -x "$dir/pg-policy"
+        test -s "$dir/libpg_spawnd.so"
+        echo "PLANGRAPH_ROUTING_LIB=$dir/libpg_spawnd.so" >> "$GITHUB_ENV"
         echo "PG_CHANGELOG_DOCS_BIN=$dir/pg-policy" >> "$GITHUB_ENV"
         echo "PLANGRAPH_TEST_FLEET_SPAWND=$dir/pg-spawnd" >> "$GITHUB_ENV"
         echo "PG_KEEPER_POLICY_BIN=$dir/plangraph" >> "$GITHUB_ENV"

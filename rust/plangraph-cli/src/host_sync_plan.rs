@@ -15,6 +15,14 @@ const TABLE: &str = "plangraph";
 const ALWAYS: &str = "host-binaries";
 const OPTIONAL: &str = "optional-host-binaries";
 
+pub(super) fn routing_library_filename() -> String {
+    format!(
+        "{}pg_spawnd{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    )
+}
+
 /// Follow the supplied PATH before falling back to the host's rustup installation.
 pub(crate) fn cargo_path(home: &Path, path: Option<&OsStr>) -> PathBuf {
     super::resolve_on_path("cargo", path).unwrap_or_else(|| {
@@ -97,7 +105,7 @@ pub(super) fn plan(metadata: &Value, with_optional: bool) -> Result<Vec<Binary>,
 }
 
 /// The cargo arguments that build `binaries`: every package and every binary by name.
-pub(super) fn build_args(binaries: &[Binary]) -> Vec<String> {
+pub(super) fn build_args(metadata: &Value, binaries: &[Binary]) -> Vec<String> {
     let mut args: Vec<String> = ["build", "--release", "--locked"]
         .map(str::to_owned)
         .to_vec();
@@ -109,7 +117,26 @@ pub(super) fn build_args(binaries: &[Binary]) -> Vec<String> {
     for (_, name) in binaries {
         args.extend(["--bin".to_owned(), name.clone()]);
     }
+    if routing_library(metadata).is_some() {
+        args.push("--lib".into());
+    }
     args
+}
+
+pub(super) fn routing_library(metadata: &Value) -> Option<String> {
+    metadata["packages"]
+        .as_array()?
+        .iter()
+        .find(|package| package["name"] == "pg-spawnd")?["targets"]
+        .as_array()?
+        .iter()
+        .any(|target| {
+            target["name"] == "pg_spawnd"
+                && target["crate_types"]
+                    .as_array()
+                    .is_some_and(|kinds| kinds.iter().any(|kind| kind == "cdylib"))
+        })
+        .then(routing_library_filename)
 }
 
 fn missing(
@@ -141,6 +168,9 @@ pub(super) fn check_build(
             .any(|pair| pair[0] == flag && pair[1] == value)
     };
     let expected = plan(metadata, with_optional)?;
+    if routing_library(metadata).is_some() && !args.iter().any(|arg| arg == "--lib") {
+        return Err("the routing library is missing from the release build".into());
+    }
     let wanted = expected
         .iter()
         .flat_map(|(package, name)| [format!("-p {package}"), format!("--bin {name}")])
@@ -228,12 +258,12 @@ mod tests {
     fn the_build_check_reads_the_arguments_and_fails_on_a_marked_binary_left_out() {
         let metadata = fixture();
         let binaries = plan(&metadata, false).unwrap();
-        let args = build_args(&binaries);
+        let args = build_args(&metadata, &binaries);
         check_build(&metadata, &args, false).unwrap();
         // An omission by the generator itself still fails: the check is against the marks.
         let mut short = binaries.clone();
         short.retain(|(_, name)| name != "plangraph");
-        let error = check_build(&metadata, &build_args(&short), false).unwrap_err();
+        let error = check_build(&metadata, &build_args(&metadata, &short), false).unwrap_err();
         assert!(error.contains("--bin plangraph"), "{error}");
         // Naming the binary without its package, or the package alone, is not enough.
         let bin_only: Vec<String> = args
@@ -242,6 +272,25 @@ mod tests {
             .cloned()
             .collect();
         assert!(check_build(&metadata, &bin_only, false).is_err());
+    }
+
+    #[test]
+    fn checkout_routing_library_is_required_in_the_host_build() {
+        let mut metadata = fixture();
+        metadata["packages"][0]["targets"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "name": "pg_spawnd", "kind": ["rlib", "cdylib"], "crate_types": ["rlib", "cdylib"]
+            }));
+        let mut args = build_args(&metadata, &plan(&metadata, false).unwrap());
+        assert_eq!(args.pop().as_deref(), Some("--lib"));
+        assert!(check_build(&metadata, &args, false)
+            .unwrap_err()
+            .contains("routing library"));
+        args.push("--lib".into());
+        check_build(&metadata, &args, false).unwrap();
+        assert_eq!(routing_library(&metadata), Some(routing_library_filename()));
     }
 
     #[test]
@@ -311,10 +360,10 @@ mod tests {
                 "{name} not marked"
             );
         }
-        check_build(&metadata, &build_args(&regular), false).unwrap();
+        check_build(&metadata, &build_args(&metadata, &regular), false).unwrap();
 
         let with_keeper = plan(&metadata, true).unwrap();
         assert!(with_keeper.iter().any(|(_, bin)| bin == "pg-keeper-backup"));
-        check_build(&metadata, &build_args(&with_keeper), true).unwrap();
+        check_build(&metadata, &build_args(&metadata, &with_keeper), true).unwrap();
     }
 }

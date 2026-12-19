@@ -1,0 +1,1 @@
+- Run checkout routing projections in-process with the Rust library shipped alongside the dispatcher.

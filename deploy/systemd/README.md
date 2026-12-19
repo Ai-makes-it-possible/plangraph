@@ -270,6 +270,8 @@ Keep `~/.local/bin` on the landing and pre-push workers' PATH.
 The binary install precheck looks for Cargo on PATH and in the host rustup bin
 directory. Readback invokes `host-sync --check-release` and requires both a
 successful exit and a matching release receipt.
+The receipt also covers the routing library used by checkout planners. The
+health check validates its installed digest without executing it as a binary.
 
 On Linux, initial privileged process reader promotion is an operator step.
 From the installed checkout on the landed release, run

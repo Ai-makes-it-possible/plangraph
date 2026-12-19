@@ -6,6 +6,7 @@ mod test_python;
 pub mod batch_steps_cli;
 pub mod batch_writer_brief;
 pub mod brief_gate_paths;
+pub mod dispatch_catalog_input;
 #[cfg(target_os = "linux")]
 pub mod external_run;
 pub mod head_gate;
@@ -17,6 +18,7 @@ pub mod lane_launch;
 pub mod pyjson;
 pub mod record_file;
 pub mod role_header;
+mod routing_ffi;
 #[cfg(target_os = "linux")]
 pub mod session;
 pub mod state;

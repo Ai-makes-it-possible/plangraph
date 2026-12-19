@@ -390,9 +390,10 @@ environment.
 The clean README container imports the candidate directly from its checkout
 after installing the same locked dependencies.
 
-The Python integration jobs use `pg-spawnd` and `plangraph` from the workflow's
-exact-tree helper artifact. If the artifact is unavailable, each job builds
-both binaries from its checkout before running pytest.
+The Python integration jobs use the dispatcher, planner and policy binaries
+and the shared routing library from the workflow's exact-tree helper artifact.
+If the artifact is unavailable, each job builds the same files from its checkout
+before running pytest.
 
 ### Retirement rules
 

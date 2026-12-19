@@ -224,6 +224,7 @@ fn split_executor_does_not_retry_parameter_errors() {
     assert_eq!(launches, scopes.plan.manifest.parts.len());
 }
 
+#[cfg(unix)]
 #[test]
 fn split_reservation_rebinding_advances_only_when_fallthrough_is_allowed() {
     let work = tempfile::tempdir().unwrap();

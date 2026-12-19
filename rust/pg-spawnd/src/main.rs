@@ -70,7 +70,6 @@ mod prompt_prefix;
 use pg_spawnd::{pyjson, role_header};
 mod dispatch_args;
 mod dispatch_catalog;
-mod dispatch_catalog_input;
 mod dispatch_probe;
 mod dispatch_transport;
 mod reconcile;

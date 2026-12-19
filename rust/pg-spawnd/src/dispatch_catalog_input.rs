@@ -90,55 +90,54 @@ fn score<'a>(leg: &Leg, current: &BTreeMap<String, &'a Row>) -> &'a Value {
     resolved.unwrap_or(&Value::Null)
 }
 
+/// Print the catalog or planner projection for a checkout caller.
+pub fn execute(args: &[String], input: impl Read, out: &mut dyn Write) -> Result<(), String> {
+    let [mode] = args else {
+        return Err("routing-catalog requires one projection".into());
+    };
+    writeln!(out, "{}", project(mode, input)?).map_err(|error| error.to_string())
+}
+
 /// Produce role-compatible routing facts without reading or changing the supplying catalog.
-pub(crate) fn execute(
-    args: &[String],
-    input: impl Read,
-    out: &mut dyn Write,
-) -> Result<(), String> {
-    if args == ["route-card"] {
+pub(crate) fn project(mode: &str, input: impl Read) -> Result<Value, String> {
+    if mode == "route-card" {
         let request: keeper::CardRoute =
             serde_json::from_reader(input).map_err(|error| error.to_string())?;
-        serde_json::to_writer(&mut *out, &request.rank()?).map_err(|error| error.to_string())?;
-        return writeln!(out).map_err(|error| error.to_string());
+        return request.rank().map(|plan| json!(plan));
     }
-    if args == ["final-order"] {
+    if mode == "final-order" {
         let request: keeper::FinalOrder =
             serde_json::from_reader(input).map_err(|error| error.to_string())?;
-        return writeln!(out, "{}", json!(request.rank()?)).map_err(|error| error.to_string());
+        return request.rank().map(|plan| json!(plan));
     }
-    let mode = match args {
-        [mode] if matches!(mode.as_str(), "tiers" | "scores" | "writer-snapshot") => mode,
-        _ => return Err(
-            "routing-catalog requires tiers, scores, writer-snapshot, route-card or final-order"
-                .into(),
-        ),
-    };
-    let result = if mode == "tiers" {
+    if mode == "tiers" {
         let rows: Vec<Row> = serde_json::from_reader(input).map_err(|error| error.to_string())?;
-        Value::Object(
+        return Ok(Value::Object(
             bindings(&rows)
                 .into_iter()
                 .map(|(key, row)| (key, row.tier.clone()))
                 .collect(),
+        ));
+    }
+    if !matches!(mode, "scores" | "writer-snapshot") {
+        return Err(
+            "routing-catalog requires tiers, scores, writer-snapshot, route-card or final-order"
+                .into(),
+        );
+    }
+    let snapshot: Snapshot = serde_json::from_reader(input).map_err(|error| error.to_string())?;
+    let current = bindings(&snapshot.rows);
+    Ok(if mode == "scores" {
+        Value::Object(
+            snapshot
+                .legs
+                .iter()
+                .map(|leg| (leg.id.clone(), score(leg, &current).clone()))
+                .collect(),
         )
     } else {
-        let snapshot: Snapshot =
-            serde_json::from_reader(input).map_err(|error| error.to_string())?;
-        let current = bindings(&snapshot.rows);
-        if mode == "scores" {
-            Value::Object(
-                snapshot
-                    .legs
-                    .iter()
-                    .map(|leg| (leg.id.clone(), score(leg, &current).clone()))
-                    .collect(),
-            )
-        } else {
-            Value::Array(writer_snapshot(&snapshot, &current))
-        }
-    };
-    writeln!(out, "{result}").map_err(|error| error.to_string())
+        Value::Array(writer_snapshot(&snapshot, &current))
+    })
 }
 
 fn writer_snapshot(snapshot: &Snapshot, current: &BTreeMap<String, &Row>) -> Vec<Value> {

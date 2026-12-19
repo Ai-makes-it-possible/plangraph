@@ -20,11 +20,11 @@ def smart_review_legs():
 
 def complete_weak_review_pair(legs):
     """Return both required seats, each from its slot leg or substitute (D-7192), or no pair."""
-    return tuple(map(legs.__getitem__, __import__("json").loads(__import__("subprocess").run([os.environ.get("PLANGRAPH_BIN") or "plangraph", "routing-policy", "review-weak-pair"], input=__import__("json").dumps(dict(legs=[leg.id for leg in legs], weak_slots=[(primary, *alternates) for primary, alternates in __import__("plangraph.planner.legs", fromlist=["REVIEW_SEAT_SUBSTITUTES"]).REVIEW_SEAT_SUBSTITUTES.items()])), encoding="utf-8", capture_output=True, check=True, timeout=5).stdout)))
+    return tuple(map(legs.__getitem__, __import__("plangraph.fleet_snapshot", fromlist=["routing_projection"]).routing_projection("review-weak-pair", dict(legs=[leg.id for leg in legs], weak_slots=[(primary, *alternates) for primary, alternates in __import__("plangraph.planner.legs", fromlist=["REVIEW_SEAT_SUBSTITUTES"]).REVIEW_SEAT_SUBSTITUTES.items()]))))
 
 
 def required_review_pair(legs, skipped, writers):
-    seats = list(map((ordered := legs).__getitem__, __import__("json").loads(__import__("subprocess").run([os.environ.get("PLANGRAPH_BIN") or "plangraph", "routing-policy", "required-seats"], input=__import__("json").dumps({"families": [leg.family for leg in ordered], "writers": sorted(writers)}), encoding="utf-8", capture_output=True, check=True, timeout=5).stdout)))
+    seats = list(map((ordered := legs).__getitem__, __import__("plangraph.fleet_snapshot", fromlist=["routing_projection"]).routing_projection("required-seats", dict(families=[leg.family for leg in ordered], writers=sorted(writers), canonical={name: seat_family(name) for name in [*writers, *(leg.family for leg in ordered)]}))))
     coverage = tuple({'leg': seat.id, 'covers': sorted(writers)} for seat in seats)
     return ordered, seats, coverage
 
@@ -39,7 +39,7 @@ def pick_native_review_seats(ordered, writers, *, high, smart_first):
     """Select the (f10) smart seat or pair after route admission has fenced the writers."""
     from .legs import CLAUDE_FALLBACKS, REVIEW_HYDROGEN
 
-    return list(map(ordered.__getitem__, (plan := __import__("json").loads(__import__("subprocess").run([os.environ.get("PLANGRAPH_BIN") or "plangraph", "routing-policy", "review-seats"], input=__import__("json").dumps(dict(legs=[(leg.id, leg.family) for leg in ordered], writers=list(writers), canonical={name: seat_family(name) for name in [*writers, *(leg.family for leg in ordered)]}, high=high, native=dict(smart_first=smart_first, preferred_anthropic_writer=REVIEW_HYDROGEN, claude_priority=CLAUDE_FALLBACKS, smart_order=smart_review_legs(), weak_slots=[(primary, *alternates) for primary, alternates in __import__("plangraph.planner.legs", fromlist=["REVIEW_SEAT_SUBSTITUTES"]).REVIEW_SEAT_SUBSTITUTES.items()]))), encoding="utf-8", capture_output=True, check=True, timeout=5).stdout))["order"])), list(map(ordered.__getitem__, plan["seats"])), tuple(plan["coverage"]), plan["open_parts"], plan["policy"]
+    return list(map(ordered.__getitem__, (plan := __import__("plangraph.fleet_snapshot", fromlist=["routing_projection"]).routing_projection("review-seats", dict(legs=[(leg.id, leg.family) for leg in ordered], writers=list(writers), canonical={name: seat_family(name) for name in [*writers, *(leg.family for leg in ordered)]}, high=high, native=dict(smart_first=smart_first, preferred_anthropic_writer=REVIEW_HYDROGEN, claude_priority=CLAUDE_FALLBACKS, smart_order=smart_review_legs(), weak_slots=[(primary, *alternates) for primary, alternates in __import__("plangraph.planner.legs", fromlist=["REVIEW_SEAT_SUBSTITUTES"]).REVIEW_SEAT_SUBSTITUTES.items()]))))["order"])), list(map(ordered.__getitem__, plan["seats"])), tuple(plan["coverage"]), plan["open_parts"], plan["policy"]
 
 def _valid_diff_path(path):
     """Repo-relative diff pathspec with no option injection or traversal."""
@@ -106,7 +106,7 @@ def pick_seats(ordered, writer_families, *, high):
     help cover an open part; at least two families are always picked.  Returns
     ``(seats, coverage, open_parts)``.
     """
-    return list(map(ordered.__getitem__, (plan := __import__("json").loads(__import__("subprocess").run([os.environ.get("PLANGRAPH_BIN") or "plangraph", "routing-policy", "review-seats"], input=__import__("json").dumps(dict(legs=[(leg.id, leg.family) for leg in ordered], writers=(parts := list(writer_families)), canonical={name: seat_family(name) for name in [*parts, *(leg.family for leg in ordered)]}, high=high)), encoding="utf-8", capture_output=True, check=True, timeout=5).stdout))["seats"])), tuple(plan["coverage"]), plan["open_parts"]
+    return list(map(ordered.__getitem__, (plan := __import__("plangraph.fleet_snapshot", fromlist=["routing_projection"]).routing_projection("review-seats", dict(legs=[(leg.id, leg.family) for leg in ordered], writers=(parts := list(writer_families)), canonical={name: seat_family(name) for name in [*parts, *(leg.family for leg in ordered)]}, high=high)))["seats"])), tuple(plan["coverage"]), plan["open_parts"]
 
 
 def head_writer_families(card):

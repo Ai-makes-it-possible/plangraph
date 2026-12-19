@@ -32,14 +32,15 @@ replay the selector to verify that merge groups use `plangraph ci select --full`
 and check that the queue gate rejects affected-only results after the
 comparison-base policy accepts the job rollup. These jobs install the pinned
 Rust toolchain without loading compiler-cache settings from the PR checkout.
-The shared-helper test stages `pg-spawnd`, `plangraph`, and `pg-policy` from the configured
-release target. The exposure test verifies that the Python jobs receive the staged
+The shared-helper test stages `pg-spawnd`, `plangraph`, `pg-policy` and the routing
+library from the configured release target. The exposure test verifies that the Python jobs receive the staged
 `plangraph` and `pg-policy` paths. The B15 priority replay checks stable batch selection
 and compile admission against saved records.
 
 The ordinary review and feeder fixtures use an existing candidate `pg-spawnd`
 or build it in the inherited Cargo target when a package-only test run has
-no candidate binary.
+no candidate binary. Test subprocesses use the routing library staged with the
+candidate build or extracted archive.
 
 ### PostgreSQL selection
 

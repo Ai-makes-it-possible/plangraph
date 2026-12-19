@@ -1,7 +1,40 @@
 //! Select review seats from admitted legs and account for coverage by family.
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+/// Select two independent canonical families in the admitted route order.
+pub fn required_seats(
+    families: &[String],
+    writers: &[String],
+    canonical: &HashMap<String, String>,
+) -> Result<Vec<usize>, String> {
+    if families
+        .iter()
+        .chain(writers)
+        .any(|name| !canonical.contains_key(name))
+    {
+        return Err("refused: incomplete keeper family table".into());
+    }
+    let mut seen: HashSet<&str> = writers
+        .iter()
+        .map(|name| canonical[name].as_str())
+        .collect();
+    let picked: Vec<_> = families
+        .iter()
+        .enumerate()
+        .filter_map(|(index, name)| {
+            let family = canonical[name].as_str();
+            (!matches!(family, "" | "unknown") && seen.insert(family)).then_some(index)
+        })
+        .take(2)
+        .collect();
+    Ok(if picked.len() == 2 {
+        picked
+    } else {
+        Vec::new()
+    })
+}
 
 #[derive(Deserialize)]
 pub struct CoverageRequest {

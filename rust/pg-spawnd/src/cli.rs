@@ -164,7 +164,7 @@ pub(crate) fn execute(
     let verb = first;
     let rest: Vec<String> = args.collect();
     if verb.as_deref() == Some("routing-catalog") {
-        return crate::dispatch_catalog_input::execute(&rest, std::io::stdin().lock(), out);
+        return pg_spawnd::dispatch_catalog_input::execute(&rest, std::io::stdin().lock(), out);
     }
     if verb.as_deref() == Some("probe-scope") && rest.is_empty() {
         return crate::dispatch_probe::select_scope(std::io::stdin().lock(), out);

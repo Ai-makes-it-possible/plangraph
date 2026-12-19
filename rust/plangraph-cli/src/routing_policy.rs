@@ -4,12 +4,12 @@ pub(crate) mod benchmark;
 mod keeper;
 
 use pg_worker_core::routing_policy::review::{
-    uncovered, weak_pair, CoverageRequest, ReviewRequest, WeakPair,
+    required_seats, uncovered, weak_pair, CoverageRequest, ReviewRequest, WeakPair,
 };
 use pg_worker_core::writer_families::{keeper_families, python_command};
 use serde::Deserialize;
 use serde_json::json;
-use std::{collections::HashSet, io, path::Path};
+use std::{io, path::Path};
 
 #[derive(Deserialize)]
 struct Agy {
@@ -72,24 +72,7 @@ pub(crate) fn selected_seats(
 ) -> Result<Vec<usize>, String> {
     let names = [families, excluded].concat();
     let canonical = keeper_families(&names, &|| python_command(repo_root))?;
-    if names.iter().any(|name| !canonical.contains_key(name)) {
-        return Err("refused: incomplete keeper family table".into());
-    }
-    let mut seen: HashSet<&str> = excluded
-        .iter()
-        .map(|name| canonical[name].as_str())
-        .collect();
-    let mut selected = Vec::new();
-    for (index, name) in families.iter().enumerate() {
-        let family = canonical[name].as_str();
-        if !matches!(family, "" | "unknown") && seen.insert(family) {
-            selected.push(index);
-            if selected.len() == 2 {
-                return Ok(selected);
-            }
-        }
-    }
-    Ok(Vec::new())
+    required_seats(families, excluded, &canonical)
 }
 
 #[derive(Deserialize)]

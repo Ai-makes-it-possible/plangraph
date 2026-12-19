@@ -33,6 +33,14 @@ a permanent `gateway_transport_disabled` skip with `leg_disabled` evidence.
 Ordinary disables expire at their timestamp. The planner replay checks stable
 candidate order ahead of Rust dispatch.
 
+Checkout planning calls the bundled Rust routing library directly for catalog
+tiers, ranking and review seat selection. The library and command-line entry
+points use the same projections. Planning over supplied facts starts no child
+process. Local builds of the checkout helper include `cargo build -p pg-spawnd
+--lib --bin pg-spawnd` so the library is available beside the executable.
+The installed route's checkout adapter uses the same library for the writer
+intelligence and availability snapshot.
+
 ### Rust transport refusal
 
 Explicit model and leg selectors for the disabled transports receive
@@ -69,7 +77,9 @@ skipped rows without rejoining the candidate order.
 ## Probe scope
 
 The bundled scheduler applies `pg-spawnd probe-scope` to current leg bindings
-before it checks quota or launches a probe. A writer sweep exercises Hydrogen's
+before it checks quota or launches a probe. The scope marks a reviewer-only
+sweep as scheduled even when no reviewer is eligible. Named pins and mixed
+writer and reviewer sweeps use manual recovery rules. A writer sweep exercises Hydrogen's
 writer prompt. A named Hydrogen probe uses the review prompt by default.
 Custom adapters receive only admitted named writer legs. Reviewer sweeps require
 the bundled scheduler and the [checkout launch guard](operations/spawner-run-queries.md#checkout-launch-admission).

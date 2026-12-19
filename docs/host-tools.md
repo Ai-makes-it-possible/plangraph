@@ -52,6 +52,10 @@ On approved x86-64 Linux and WSL hosts, install the pinned sccache 0.21.0 with
 release archive and the executable before replacing `~/.local/bin/sccache`.
 Inspect the installed binary with `plangraph setup check --component sccache`.
 
+Host release installs publish the shared routing library beside `pg-spawnd`.
+The release receipt records its digest and rollback restores it with the
+dispatcher. Checkout Python planners use that library in their own process.
+
 On managed Linux hosts, host sync installs `plangraph-sccache.service` from the
 deploy manifest. The host profile projects the selected build drive's
 `plangraph/sccache` directory as `SCCACHE_DIR` into `plangraph.env`. Provision

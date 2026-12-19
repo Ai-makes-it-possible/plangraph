@@ -48,7 +48,12 @@ pub(super) fn binary_health(repo: &Path, bin: &Path, names: &[String]) -> Result
     let isolated = retry("binary-health setup", || {
         tempfile::tempdir().map_err(|e| e.to_string())
     })?;
+    let routing_library = super::plan::routing_library_filename();
     for name in names {
+        // The receipt verifies the projection library alongside the executable binaries.
+        if *name == routing_library {
+            continue;
+        }
         retry("binary-health", || {
             binary_probe(repo, &bin.join(name), isolated.path(), name)
         })?;

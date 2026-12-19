@@ -56,6 +56,20 @@ pub fn command() -> Command {
     if use_venv {
         command.env("VIRTUAL_ENV", venv);
     }
+    let library = format!(
+        "{}pg_spawnd{}",
+        env::consts::DLL_PREFIX,
+        env::consts::DLL_SUFFIX
+    );
+    if let Some(library) = env::current_exe().ok().and_then(|test_exe| {
+        test_exe
+            .ancestors()
+            .skip(1)
+            .map(|dir| dir.join(&library))
+            .find(|path| path.is_file())
+    }) {
+        command.env("PLANGRAPH_ROUTING_LIB", library);
+    }
     command
 }
 
@@ -87,7 +101,15 @@ pub fn spawnd_binary() -> std::path::PathBuf {
                     .find(|dir| dir.join("pg-spawnd/Cargo.toml").is_file())
                     .expect("locate the Rust workspace");
                 let status = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
-                    .args(["build", "--locked", "-p", "pg-spawnd", "--bin", "pg-spawnd"])
+                    .args([
+                        "build",
+                        "--locked",
+                        "-p",
+                        "pg-spawnd",
+                        "--lib",
+                        "--bin",
+                        "pg-spawnd",
+                    ])
                     .current_dir(workspace)
                     .status()
                     .expect("build the candidate pg-spawnd");

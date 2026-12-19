@@ -36,6 +36,7 @@ def _projection_binary():
     raise RuntimeError(f'{PG_SPAWND_MISSING}: tried pg-spawnd on PATH ({path}), {tried}')
 
 
+def routing_projection(operation, payload, load=__import__("functools").lru_cache(maxsize=4)(__import__("ctypes").CDLL)): return __import__("json").loads(__import__("ctypes").CFUNCTYPE(__import__("ctypes").c_char_p, __import__("ctypes").c_char_p, __import__("ctypes").c_char_p)(("pg_routing_projection", load(os.environ.get("PLANGRAPH_ROUTING_LIB") or str(Path(os.environ.get("PLANGRAPH_LIFECYCLE_PUBLISHER") or _projection_binary()).resolve().with_name({"win32": "pg_spawnd.dll", "darwin": "libpg_spawnd.dylib"}.get(__import__("sys").platform, "libpg_spawnd.so"))))))(operation.encode(), __import__("json").dumps(payload).encode()))["result"]
 def build_fleet(registry, samples=None, runs=None):
     """Project persisted inputs through the spawner's private Rust subcommand."""
     import json
