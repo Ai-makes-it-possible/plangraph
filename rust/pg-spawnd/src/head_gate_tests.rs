@@ -75,6 +75,61 @@ fn resumed_push_checks_new_trailers_above_the_remote_destination() {
         .contains("Plan-Item outside writer brief: demo:NEW-OTHER"));
 }
 
+/// Destination refs cannot exclude commits outside the verified commit range.
+#[test]
+fn head_gate_preserves_commit_coverage_when_the_destination_moves() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    git(cwd, &["init", "-q"]);
+    git(cwd, &["remote", "add", "origin", "."]);
+    let commit = |key| {
+        let message = format!("fixture\n\nPlan-Item: {key}");
+        git(cwd, &["commit", "--allow-empty", "-qm", &message]);
+        git(cwd, &["rev-parse", "HEAD"])
+    };
+    let base = commit("demo:ASSIGNED");
+    let floor = commit("demo:ASSIGNED");
+    let rejected = commit("demo:OTHER");
+    let head = commit("demo:ASSIGNED");
+    let tree = git(cwd, &["rev-parse", "HEAD^{tree}"]);
+    let diverged = git(
+        cwd,
+        &["commit-tree", &tree, "-p", &rejected, "-m", "diverged"],
+    );
+    let ahead = git(cwd, &["commit-tree", &tree, "-p", &head, "-m", "ahead"]);
+    let target = "refs/heads/lane/fixture";
+    let keys = ["demo:ASSIGNED".to_owned()];
+    let gate = Gate {
+        cwd,
+        base: &base,
+        head: &head,
+        keys: &keys,
+        words: None,
+    };
+    for (tip, commit_floor) in [
+        (&diverged, None),
+        (&ahead, None),
+        (&rejected, Some(floor.as_str())),
+    ] {
+        git(cwd, &["update-ref", target, tip]);
+        let result = run_with_commit_floor(
+            &gate,
+            Some(target),
+            commit_floor,
+            |program| {
+                assert_eq!(program, "git");
+                git_test_support::command(cwd)
+            },
+            |_| Ok(None),
+        );
+        assert!(
+            result.is_err_and(|error| error.contains(&rejected)
+                && error.contains("Plan-Item outside writer brief: demo:OTHER")),
+            "commit gate missed {rejected} with destination {tip} and floor {commit_floor:?}"
+        );
+    }
+}
+
 /// The policy gate can run even when the Python wrapper cannot use the installed CI CLI.
 #[cfg(unix)]
 #[test]

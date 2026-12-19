@@ -2,10 +2,11 @@
 use super::git;
 use std::{path::Path, process::Command};
 
-/// Read the advertised push tip and fetch its object from that same endpoint when needed.
-pub(super) fn remote_head(
+/// Read the push tip from its endpoint and verify its ancestry before using it as a base.
+pub(super) fn remote_ancestor(
     cwd: &Path,
     target: &str,
+    head: &str,
     command: &impl Fn(&str) -> Command,
 ) -> Result<Option<String>, String> {
     git(cwd, &["check-ref-format", target])?;
@@ -31,7 +32,7 @@ pub(super) fn remote_head(
         .lines()
         .filter(|line| line.split_once('\t').is_none_or(|(_, name)| name == target))
         .collect();
-    let head = match rows.as_slice() {
+    let tip = match rows.as_slice() {
         [] => return Ok(None),
         [line] => line
             .strip_suffix(&format!("\t{target}"))
@@ -41,7 +42,7 @@ pub(super) fn remote_head(
             .ok_or("head gate received an invalid origin tip")?,
         _ => return Err("head gate received multiple origin tips".into()),
     };
-    let exists = || git(cwd, &["cat-file", "-e", &format!("{head}^{{commit}}")]);
+    let exists = || git(cwd, &["cat-file", "-e", &format!("{tip}^{{commit}}")]);
     if exists().is_err() {
         output(&[
             "fetch",
@@ -53,5 +54,16 @@ pub(super) fn remote_head(
         ])?;
         exists()?;
     }
-    Ok(Some(head.into()))
+    let is_ancestor = git(
+        cwd,
+        &[
+            "--no-replace-objects",
+            "merge-base",
+            "--is-ancestor",
+            tip,
+            head,
+        ],
+    )
+    .is_ok();
+    Ok(is_ancestor.then(|| tip.to_owned()))
 }

@@ -105,10 +105,13 @@ branch or tag refs. The worker pins both refs and starts an uncommitted merge
 in a fresh checkout, including when the base is behind main. The writer receives
 Git's unmerged index. Review requires a committed head containing both source-pinned operands.
 
-A card may name an allowed effort other than `high` only
-together with `effort_decision: "D-<n>"`; any other effort refuses with
-`effort_invalid` or `effort_needs_decision` before Codex starts, and the manifest
-and ledger row record the effort used. The worker leases a private Cargo target
+A card that requests an allowed effort other than `high` must supply
+`effort_decision: "D-<n>"`. Before Codex starts, an unsupported or malformed
+effort returns `effort_invalid`, a supported effort outside `allowed_efforts`
+returns `effort_not_allowed`, and a non-default allowed effort without a valid
+decision returns `effort_needs_decision`. A missing model ladder or an allowlist
+with an unsupported value returns `effort_config_invalid`. The manifest and
+ledger row record the effort used. The worker leases a private Cargo target
 for the run. Before every writer turn it ensures that directory exists on the
 host, then uses it as both the Cargo target and build directory in the sandbox.
 Owned fast checks reuse the target. Pool cleanup and disk hygiene protect the
@@ -438,8 +441,8 @@ binary target exercise uv paths and a commit in a writer clone.
 Run records retain host, pushed base ref and resolved SHA, worktree, session ID,
 final head, resume count, fast-check result, every review round, the last review
 path/text/verdict/run ID, pushed ref and exit code. Exits are 0 accepted, 3 review
-changes at the round stop, 4 no verdict, 5 base or card refusal (stale or unpushed base, `effort_invalid`,
-`effort_not_allowed`, a `push_ref` outside `refs/heads/`), 6 writer failure,
+changes at the round stop, 4 no verdict, 5 base or card refusal (stale or unpushed base,
+an [effort refusal](#native-writer-effort), or a `push_ref` outside `refs/heads/`), 6 writer failure,
 7 final gate failure, 8 start disk refusal. Worktrees and logs remain for recovery.
 Exit 9 reports `result: BLOCKED` when writer relaunches are exhausted or their
 disk/base preparation fails. Exit 11 reports `result: QUOTA` when a turn hits the Codex
@@ -665,8 +668,10 @@ Changelog and docs-map admission uses the admitted base and the completed
 head for the write set. A mapping retired on the default branch still applies
 if the admitted merge base carries it. A new item fragment in the mapped
 documentation area satisfies the reference-document requirement.
-Commit gates can start at the recorded upstream main when it descends from the
-admitted base and the writer head contains that main commit.
+Commit gates prefer the recorded upstream main when it descends from the
+admitted base and the writer head contains that main commit. Otherwise they use
+the advertised push destination tip if it is an ancestor of the writer head,
+or the admitted base when no such destination tip is available.
 
 Fast checks select affected Python files, named Rust integration targets, and unit
 tests. Ordinary targeted pytest steps use pytest's exit status. Replayed pytest
@@ -746,12 +751,18 @@ Selection checks available memory, CPU load and disk space. The writer's host
 is the fallback when no host qualifies. The selected host starts the check
 with an idle warm Cargo slot or an isolated temporary target. Remote checks run through `plangraph host-run`
 and the writer imports the validated green receipt for the exact head before
-publication. If Cargo preparation or the affected tests time out on a host at
-the load limit, the check reports `host_busy` without a receipt. The writer
-retries the same head once on a different eligible host and records the original
-host in `host_busy_retry_from`. If no replacement qualifies or the retry also
-reports `host_busy`, the supervisor records a capacity wait and retries the same
-head. [Host-busy retry](../rust/pg-spawnd/src/native_writer_checks.rs#L109-L127)
+publication. A Cargo preparation timeout reports `host_busy` with
+`stage: cargo_prepare` and `tests_started: 0` regardless of load. It exits
+`BUSY` (75), which the native writer treats as `fast_checks_busy`. When the
+remote check returns that no checks ran and no receipt exists, the writer
+retries the same head on its own host and records the remote in `fallback_from`.
+
+An affected-tests timeout at the load limit exits `HOST_BUSY` (76) without a
+receipt. The writer retries the same head once on a different eligible host and
+records the original host in `host_busy_retry_from`. If no replacement qualifies
+or the retry also reports `host_busy`, the supervisor waits for capacity before
+retrying the same head when it can park the run. Otherwise the checks end as
+unavailable. [Host-busy retry](../rust/pg-spawnd/src/native_writer_checks.rs#L109-L127)
 and [native wait support](../rust/pg-spawnd/src/native_writer_host_driver.rs#L89).
 
 When build capacity forces a retry, the writer records the affected build host
@@ -778,9 +789,16 @@ Rechecking a head retires the prior review's publication intent and preserves
 its admitted lane. Fresh acceptance and a green stamp can bind a new intent
 for the same head.
 
-Terminal writer runs hand committed work from completed review fix turns and
-other turns to alpha. The default base is the fetched `origin/alpha` tip. A card that
-pins outside the alpha line supplies `base_reason`.
+Under [the branch policy](../AGENTS.md#branches-and-landing), `alpha` and `beta`
+collect nothing. New work lands through pull requests to `main`, and the D-7266
+tranche pull requests carry the existing work on `alpha`.
+
+The native writer still has a legacy alpha intake path. Eligible terminal runs
+with commits beyond their admitted base invoke `land-train alpha --publish yes`,
+and unseated reviews queue that invocation. This is a known gap with the branch
+policy. The legacy code still defaults to the fetched `origin/alpha` tip when a
+card omits its base. Ordinary cards that explicitly pin a base outside the alpha
+line require `base_reason`.
 Batch completion reads item dispositions from the same status path published
 in the run record. For an admitted run it uses the lane's recorded membership,
 so headings in the brief body cannot add work to the batch.
@@ -817,5 +835,6 @@ The native writer shares one deadline across route and seat attempts, receipt
 locks and remote refreshes. Set `PLANGRAPH_NATIVE_REVIEW_SECONDS` on the writer
 host to override the 1800-second default. A deadline or admission refusal ends the
 writer as `review_unseated`. The record retains the head and the review
-diagnostic. Alpha intake runs separately, and any subsequent review can use
-the recorded head without reserving the original writer place.
+diagnostic. Any subsequent review can use the recorded head without reserving
+the original writer place. See the known legacy intake gap in
+[Resume a fix round](#resume-a-fix-round).

@@ -11,7 +11,7 @@ use std::{
 mod policy_binary;
 #[path = "head_gate_remote.rs"]
 mod remote;
-use remote::remote_head;
+use remote::remote_ancestor;
 
 /// The inputs pinned by the writer's run record.
 pub struct Gate<'a> {
@@ -122,7 +122,7 @@ pub fn run_with(
     run_for_push_with(gate, None, command, prepare_policy)
 }
 
-/// Scope the commit checks to an admitted push branch's advertised tip.
+/// Scope commit checks to the destination tip when it is an ancestor of the head.
 pub fn run_for_push_with(
     gate: &Gate<'_>,
     target: Option<&str>,
@@ -155,11 +155,11 @@ pub fn run_with_commit_floor(
     if git(gate.cwd, &["rev-parse", "HEAD"])? != gate.head {
         return Err(format!("worktree is not at {}", gate.head));
     }
-    let commit_base = match target {
-        Some(target) => remote_head(gate.cwd, target, &command)?,
+    let remote_base = match target {
+        Some(target) => remote_ancestor(gate.cwd, target, gate.head, &command)?,
         None => None,
     };
-    let commit_base = commit_base.as_deref().or(commit_floor).unwrap_or(gate.base);
+    let commit_base = commit_floor.or(remote_base.as_deref()).unwrap_or(gate.base);
     check_item_trailers(gate, commit_base)?;
     let range = |base, extra: &[&str]| -> Vec<String> {
         extra
