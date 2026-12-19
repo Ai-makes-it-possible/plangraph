@@ -65,12 +65,10 @@ pub(crate) fn cwd(
     let Some(requested) = requested else {
         return Ok(fallback);
     };
-    let path = requested
-        .as_str()
-        .map(std::path::PathBuf::from)
-        .filter(|p| p.is_absolute() && p.is_dir())
-        .ok_or_else(|| parameter("CLI review cwd must be an existing absolute checkout"))?;
-    Ok(path)
+    crate::placement::existing_absolute_checkout(
+        requested,
+        "CLI review cwd must be an existing absolute checkout",
+    )
 }
 
 pub(crate) fn git(cwd: &Path, args: &[&str]) -> Result<String, ToolError> {

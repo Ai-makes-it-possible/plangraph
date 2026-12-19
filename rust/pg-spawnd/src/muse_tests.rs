@@ -27,33 +27,29 @@ const SUBQ: &str = "opencode-go-subq-savant";
 const DEEPSEEK: &str = "opencode-go-deepseek-v4-flash";
 const OPENCODE_MUSE: &str = "opencode-go-muse-ember";
 
+/// Null fields fall through to the next checkout in request precedence.
 #[test]
 fn muse_writer_null_cwd_uses_the_card_checkout() {
+    let root = tempfile::tempdir().unwrap();
+    let checkout = |name| {
+        let path = root.path().join(name);
+        std::fs::create_dir(&path).unwrap();
+        path
+    };
+    let card_cwd = checkout("card");
+    let repo = checkout("repo");
+    let explicit = checkout("explicit");
+    let daemon = checkout("daemon");
     for (cwd, card, expected) in [
-        (
-            json!(null),
-            json!({"cwd":"card-checkout","repo":"repo-checkout"}),
-            "card-checkout",
-        ),
-        (
-            json!(null),
-            json!({"cwd":null,"repo":"repo-checkout"}),
-            "repo-checkout",
-        ),
-        (
-            json!("explicit-checkout"),
-            json!({"cwd":"card-checkout"}),
-            "explicit-checkout",
-        ),
+        (json!(null), json!({"cwd":card_cwd,"repo":repo}), &card_cwd),
+        (json!(null), json!({"cwd":null,"repo":repo}), &repo),
+        (json!(explicit), json!({"cwd":card_cwd}), &explicit),
+        (json!(null), json!({}), &daemon),
     ] {
         let args = json!({"cwd":cwd,"card":card});
-        assert_eq!(
-            crate::runs::muse_writer_checkout(
-                args.as_object().unwrap(),
-                PathBuf::from("daemon-checkout")
-            ),
-            PathBuf::from(expected)
-        );
+        let actual = crate::runs::muse_writer_checkout(args.as_object().unwrap(), daemon.clone())
+            .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+        assert_eq!(&actual, expected);
     }
 }
 

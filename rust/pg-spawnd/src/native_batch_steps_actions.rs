@@ -191,22 +191,7 @@ impl Actions {
     fn review_run(&mut self, head: &str, stamp: &str) -> Result<Value, String> {
         let deadline = native_writer::flow::phase_review_deadline(&mut self.record, head);
         self.host.save(&self.record)?;
-        let expired = || pg_worker_core::run::finalize::now() >= deadline;
-        let defer = || {
-            super::review_route::deferred(
-                head,
-                ReviewRouteCause::new(
-                    ReviewRouteKind::RoutingInfrastructure,
-                    ReviewRouteStage::SeatLaunch,
-                    "review_deadline",
-                ),
-            )
-        };
-        let result = self.review_on_admission(head);
-        let mut run = match result {
-            Err(error) if expired() && error.starts_with("review_deadline:") => return Ok(defer()),
-            result => result?,
-        };
+        let mut run = review_attempt_result(self.review_on_admission(head), head, deadline)?;
         for _ in 1..native_writer::REVIEW_TRIES {
             if run["status"] != "base_stale" {
                 return Ok(run);
@@ -217,12 +202,7 @@ impl Actions {
                 return Err("base_stale retry moved the fast-check stamp".into());
             }
             self.stamp(head, Some(stamp))?;
-            run = match self.review_on_admission(head) {
-                Err(error) if expired() && error.starts_with("review_deadline:") => {
-                    return Ok(defer())
-                }
-                result => result?,
-            };
+            run = review_attempt_result(self.review_on_admission(head), head, deadline)?;
         }
         if run["status"] == "base_stale" {
             self.record["review_base_retry"] = run.clone();
@@ -262,6 +242,57 @@ impl Actions {
         self.host
             .activate_batch(&mut self.record, &self.steps, &self.services.base, deferral)
     }
+}
+
+/// Convert a phase timeout into a deferral for the checked head.
+fn review_attempt_result(
+    result: Result<Value, String>,
+    head: &str,
+    deadline: f64,
+) -> Result<Value, String> {
+    match result {
+        Err(error)
+            if pg_worker_core::run::finalize::now() >= deadline
+                && pg_worker_core::review_split::dispatch_deadline(&error) =>
+        {
+            Ok(super::review_route::deferred(
+                head,
+                ReviewRouteCause::new(
+                    ReviewRouteKind::RoutingInfrastructure,
+                    ReviewRouteStage::SeatLaunch,
+                    "review_deadline",
+                ),
+            ))
+        }
+        result => result,
+    }
+}
+
+/// A transport timeout defers this attempt once the saved phase budget expires.
+#[test]
+fn prefixed_supervisor_deadline_defers_the_batch_review_attempt() {
+    let expired = pg_worker_core::run::finalize::now() - 1.0;
+    let deadline = "review_deadline: split review family coverage still outstanding";
+    let prefixed = format!("split review supervisor: {deadline}");
+    let run = review_attempt_result(Err(prefixed.clone()), "head", expired).unwrap();
+    assert_eq!(run["head"], "head");
+    assert_eq!(run["status"], "deferred_to_batch_seat");
+    assert_eq!(run["cause"]["reason"], "review_deadline");
+    assert_eq!(run["cause"]["stage"], "seat_launch");
+    assert_eq!(
+        review_attempt_result(Err(deadline.into()), "head", expired).unwrap(),
+        run
+    );
+    let future = expired + 60.0;
+    assert_eq!(
+        review_attempt_result(Err(prefixed.clone()), "head", future).unwrap_err(),
+        prefixed
+    );
+    let unrelated = "split review supervisor: rejected review_deadline: text";
+    assert_eq!(
+        review_attempt_result(Err(unrelated.into()), "head", expired).unwrap_err(),
+        unrelated
+    );
 }
 
 impl StepActions for Actions {

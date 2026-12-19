@@ -88,7 +88,7 @@ impl Runs {
         {
             crate::cli_review::cwd(args, cwd)?
         } else if crate::muse::is_muse(&leg) {
-            muse_writer_checkout(args, cwd)
+            muse_writer_checkout(args, cwd)?
         } else {
             cwd
         };
@@ -470,13 +470,23 @@ impl Runs {
     }
 }
 
-/// Resolve the writer's explicit checkout before launching Muse.
-pub(crate) fn muse_writer_checkout(args: &Args, fallback: PathBuf) -> PathBuf {
-    args.get("cwd")
-        .and_then(Value::as_str)
-        .or_else(|| args["card"]["cwd"].as_str())
-        .or_else(|| args["card"]["repo"].as_str())
-        .map_or(fallback, PathBuf::from)
+/// Validate the first specified checkout before launching a Muse writer.
+pub(crate) fn muse_writer_checkout(args: &Args, fallback: PathBuf) -> Result<PathBuf, ToolError> {
+    let requested = [
+        args.get("cwd"),
+        args["card"].get("cwd"),
+        args["card"].get("repo"),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|path| !path.is_null());
+    match requested {
+        Some(path) => crate::placement::existing_absolute_checkout(
+            path,
+            "Muse writer cwd must be an existing absolute checkout",
+        ),
+        None => Ok(fallback),
+    }
 }
 
 /// Use the referenced checkout for review SHAs when the card names one.

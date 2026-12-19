@@ -14,6 +14,17 @@ pub(crate) fn pinned(args: &Args) -> bool {
         || (args.get("leg").is_none_or(Value::is_null) && args.get("model") == Some(&LEG["model"]))
 }
 
+/// Recognize the registered Muse identity in a family name or Writer trailer model.
+fn muse_writer_identity(name: &str) -> bool {
+    let name = name.trim();
+    let model = name.rsplit_once('/').map_or(name, |(_, model)| model);
+    ["family", "harness", "id", "model"].into_iter().any(|key| {
+        LEG[key]
+            .as_str()
+            .is_some_and(|identity| model.eq_ignore_ascii_case(identity))
+    })
+}
+
 /// Add the host-local leg while keeping the legacy route's other seats and order.
 pub(crate) fn extend_route(plan: &mut Value, args: &Args, installed: bool) {
     let role = args
@@ -49,7 +60,7 @@ pub(crate) fn extend_route(plan: &mut Value, args: &Args, installed: bool) {
                 .flatten(),
         )
         .filter_map(Value::as_str)
-        .any(|family| family.eq_ignore_ascii_case("muse") || family.eq_ignore_ascii_case("meta"));
+        .any(muse_writer_identity);
     let reason = if !installed {
         "client_missing"
     } else if role == "review" && excluded {

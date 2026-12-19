@@ -283,6 +283,22 @@ fn a_registered_repository_review_adds_the_head_writer_trailer_families() {
     assert_eq!(ok(with_head_writers(&out, &repos)), out);
 }
 
+/// A pinned head whose Writer trailer names the Muse model excludes its native seat.
+#[test]
+fn registered_muse_model_writer_excludes_the_muse_seat() {
+    let (_dir, repos, request) = repo_with_writer_trailer(Some("muse-ember-1.1 run-1 (writer)"));
+    let request = ok(with_head_writers(&request, &repos));
+    let other = json!({"id":"fixture-subq","family":"subq","harness":"opencode"});
+    let mut plan = json!({"first_leg":other,"legs":[other],"review_seats":[other]});
+    crate::muse::extend_route(&mut plan, request.as_object().unwrap(), true);
+    assert_eq!(plan["legs"], json!([other]));
+    assert_eq!(plan["review_seats"], json!([other]));
+    assert_eq!(
+        plan["skipped"],
+        json!([{"leg":crate::muse::leg()["id"],"reason":"excluded_family"}])
+    );
+}
+
 #[test]
 fn a_head_without_trailer_or_a_card_without_registered_ref_is_unchanged() {
     let (_dir, repos, request) = repo_with_writer_trailer(None);

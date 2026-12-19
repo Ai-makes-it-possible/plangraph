@@ -155,9 +155,10 @@ in those blocks. The run record names the line and problem before review starts.
 Once the batch is written, the worker runs the repository's seconds-fast gates,
 including formatting and Clippy for the changed crates, file size, code and docs
 policy, item trailers and private scrub.
-The per-commit gates start at the push branch's current tip on origin. A branch
-absent on origin uses the saved commit floor when available, with the admitted
-run base as the fallback. Class-search checks use the per-commit base.
+The per-commit gates prefer the saved upstream-main floor. When that floor is
+unavailable, they use the push branch's current tip on origin if it is an
+ancestor of the completed head, or the admitted run base otherwise.
+Class-search checks use the per-commit base.
 New-code policy keeps the admitted run base, and review uses the admitted
 review comparison.
 Pre-review Cargo lints use the writer's reserved target and the shared Rust

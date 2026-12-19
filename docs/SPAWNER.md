@@ -329,9 +329,9 @@ saves attempt identities before launch and keeps a usable verdict for each part.
 The Unix fixture verifies that `pg-spawnd review-route` calls `plangraph_agent_route` through a private socket under `XDG_RUNTIME_DIR/plangraph` and returns the supervisor's route.
 Ordinary paired native launches use the compatibility slot allocator. Each slot owns its spare families and records a refusal if it exhausts them.
 The receipt records the current leg and canonical family after a retry and preserves both slots' family reservations and the peer's run and outcome.
-The shared split-review client sends its pinned request to `pg-spawnd review-parts`
-on standard input and passes the supervisor diagnostic to the caller.
-It reads patch entries in one Git diff and keeps each rename with both paths.
+The shared split-review client sends its pinned request to `pg-spawnd review-parts` on standard input and returns supervisor diagnostics.
+An expired supervisor deadline defers the native batch review. The client reads patch entries in one Git diff and keeps both paths for each rename.
+Native Muse routing excludes its registered model ID from reviewer eligibility when it appears in a Writer trailer. An explicit Muse writer checkout must be an existing absolute directory.
 Dry runs plan the manifest locally from the requested commits and configured
 limits, without requiring a checkout of the reviewed head or preparing seats.
 Live dispatch uses the selected legs' limits. Each seat receives its assigned

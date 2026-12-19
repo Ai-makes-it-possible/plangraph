@@ -226,6 +226,8 @@ against the pinned code.
 For a native writer, a seat admission refusal or the writer's review deadline
 ends its attached wait as `review_unseated`. The committed head remains the
 unit of review and goes to alpha intake independently of the writer place.
+In a native batch, an expired supervisor deadline defers the same checked head
+and preserves its review checkpoint for a restart.
 
 A join requires authenticated serving witnesses. The current Rust launcher
 does not attach a response-side witness for the configured OpenCode Go legs.

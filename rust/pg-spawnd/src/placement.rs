@@ -3,7 +3,10 @@ use crate::{
     errors::{RefusalKind, ToolError},
 };
 use serde_json::{Map, Value};
-use std::{path::Path, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 #[path = "muse_placement.rs"]
 mod muse_placement;
 pub(crate) use muse_placement::probe;
@@ -24,6 +27,18 @@ pub(crate) fn parameter(message: impl Into<String>) -> ToolError {
         legs: vec![],
     }
 }
+/// Resolve a selected checkout only when it names an existing absolute directory.
+pub(crate) fn existing_absolute_checkout(
+    requested: &Value,
+    invalid: &'static str,
+) -> Result<PathBuf, ToolError> {
+    requested
+        .as_str()
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute() && path.is_dir())
+        .ok_or_else(|| parameter(invalid))
+}
+
 fn strings(args: &Args, key: &str, flag: &str, out: &mut Vec<String>) -> Result<(), ToolError> {
     if let Some(value) = args.get(key) {
         let values = value

@@ -8,6 +8,8 @@ use std::{
     process::{Command, Stdio},
 };
 
+const SUPERVISOR_ERROR_PREFIX: &str = "split review supervisor: ";
+
 /// Load review part policy next to the other reviewer reliability settings.
 pub fn configured_review_parts() -> Value {
     let root = std::env::var_os("XDG_CONFIG_HOME")
@@ -134,17 +136,27 @@ pub fn dispatch_review_seats(
 fn dispatch(args: &Value) -> Result<Value, ReviewPartsError> {
     let response = request("review-parts", args)?;
     if response["supervisor_unavailable"] == true {
-        return Err(ReviewPartsError::Command(
-            "split review supervisor: review prelaunch: supervisor unavailable".into(),
-        ));
+        return Err(ReviewPartsError::Command(format!(
+            "{SUPERVISOR_ERROR_PREFIX}review prelaunch: supervisor unavailable"
+        )));
     }
     Ok(response)
 }
 
 /// Check whether dispatch failed before a request could reach the supervisor.
 pub fn dispatch_prelaunch(error: &str) -> bool {
-    error.starts_with("split review supervisor: review prelaunch: ")
+    error
+        .strip_prefix(SUPERVISOR_ERROR_PREFIX)
+        .is_some_and(|reason| reason.starts_with("review prelaunch: "))
         || error.starts_with("could not reach split review supervisor: ")
+}
+
+/// Identify the phase deadline in either a local or supervisor client diagnostic.
+pub fn dispatch_deadline(error: &str) -> bool {
+    error
+        .strip_prefix(SUPERVISOR_ERROR_PREFIX)
+        .unwrap_or(error)
+        .starts_with("review_deadline:")
 }
 
 /// Use the installed client to preserve the local supervisor's ownership of seats.
@@ -166,7 +178,7 @@ fn request(verb: &str, args: &Value) -> Result<Value, ReviewPartsError> {
     sent.map_err(|error| command(error.to_string()))?;
     if !result.status.success() {
         return Err(command(format!(
-            "split review supervisor: {}",
+            "{SUPERVISOR_ERROR_PREFIX}{}",
             String::from_utf8_lossy(&result.stderr).trim()
         )));
     }
