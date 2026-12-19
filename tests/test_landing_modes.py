@@ -75,9 +75,9 @@ from plangraph.keeper.evidence_spawner import SpawnerRecordAdapter
 from plangraph.keeper.store import Store
 
 args = sys.argv[1:]
-if args == ['landing', 'ready-lease']: sys.exit(subprocess.call([os.environ['PLANGRAPH_CI_BIN'], *args]))
+if args in (['landing', 'ready-lease'], ['landing', 'journal']): (lambda body: sys.exit(print(body, end='')) if args[1] == 'ready-lease' else setattr(sys, 'stdin', __import__('io').StringIO(body)))(subprocess.check_output([os.environ.setdefault('PG_KEEPER_POLICY_BIN', os.environ['PLANGRAPH_CI_BIN']), 'landing', 'ready-lease' if args[1] == 'ready-lease' else 'journal-body'], text=True))
 if args == ['landing', 'journal']:
-    body = json.loads(subprocess.check_output([os.environ.setdefault('PG_KEEPER_POLICY_BIN', os.environ['PLANGRAPH_CI_BIN']), 'landing', 'journal-body'], input=sys.stdin.read(), text=True))
+    body = json.load(sys.stdin)
     if body['action'] == 'prepare':
         main = subprocess.check_output(['git', 'ls-remote', 'origin', 'refs/heads/main'],
                                        text=True).split()[0]

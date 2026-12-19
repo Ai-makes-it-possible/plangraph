@@ -352,6 +352,8 @@ The batch commands use the installed `plangraph` on PATH for Keeper and rollout 
 unavailable and prints a warning. Keeper-backed settlement still requires the journal.
 The journal launch reports a missing landing CLI before interpreting the Keeper
 reply. Base freshness and migration checks still run in that case.
+The journal-backed fixture uses the checkout-built Rust command for both
+readiness and journal request framing.
 
 The lander checks the exact PR head on the forge before requesting its Keeper
 lease. A ready batch keeps its first wait across retries on the same head.
