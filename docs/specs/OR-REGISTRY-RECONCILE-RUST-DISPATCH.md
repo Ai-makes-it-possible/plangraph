@@ -2,13 +2,13 @@
 
 - plan_source. Keeper item `plangraph:OR-REGISTRY-RECONCILE-RUST-DISPATCH` and checkpoint 2 of slice 2 in `docs/specs/OR-REGISTRY-RECONCILE.md`.
 - base commit. c4fac016f53388403c4d5daf184d54ef59524558
-- card SHA-256. 15243adffcd66bf9bdf0fd5264dc269bc9ab8b85bab7dbd4d3cc228a7a5259b6
-- tree SHA-256. 227af12c258b7394f0b2aa53997fa14ef047e0ec9b2752c546e965d3a724c08f
+- card SHA-256. 9ab737842d9193e66baf43cb93e654f9e61c20fb4b5274c3fd62444e56c52642
+- tree SHA-256. 16a08894afe9207af2d617a99abe840ff03d6672e5c5c2e4aeb40e643fc915cf
 - evidence_after_deploy. Capture CLI and API route, explicit pin, dequeue, resume and alternate-attempt results from the same candidate and policy revision.
 
 ## Objective
 
-Apply the Rust planner to CLI and API routing and admission, then revalidate the executable transport before each real launch. The prerequisite is OR-REGISTRY-RECONCILE-RUST-PLANNER following the merged OR-REGISTRY-RECONCILE slice 1 (D-7262). Hold this draft until the planner interface and deletion inventory are closed.
+Apply the Rust planner to CLI and API routing and admission, then revalidate the executable transport before each real launch. The prerequisite is OR-REGISTRY-RECONCILE-RUST-PLANNER following the merged OR-REGISTRY-RECONCILE slice 1 (D-7262).
 
 ## Decision sources
 
@@ -24,9 +24,21 @@ Route and dry-run are read-only. The launch owner refuses already-stale or incon
 
 - Rust native destinations are `rust/pg-spawnd/src/tools.rs::dispatch`, `placement.rs::route`, `::native_spawn` and `::checkout_spawn`. Ordinary review uses `rust/plangraph-cli/src/review.rs::run_route` and `::spawn_one_seat`. At base these still dispatch legacy route or launch preparation through adapters in `rust/pg-spawnd/src/adapter.rs`.
 - Cover raw explicit model and harness, explicit leg, selected row, stale queue and restored run, alternate leg and same-leg retry. Check `leg_ref.rs::admit`, `launch.rs::LaunchAdapter::request_for_launch`, `runs.rs::Runs::start_prepared`, `review_retry.rs::prepare` and `::retry_transport`, and the `run/monitor.rs` process boundary. A saved allow decision carries identity so it can be compared but every launch uses current facts.
-- Under D-7207 switch each production caller and delete its replaced Python body. The deletion inventory starts at `src/plangraph/planner/legs.py::leg_active` and `routing.py::route_card` and `::plan_spawn`, plus `spawner/service.py::SpawnService._route` and `::_spawn`, `spawner/seat_spawn.py:921`, `spawner/target.py::admit_leg`, `spawner/runner.py::SpawnerRunner.spawn` and `spawner/cli.py::main` route/spawn cases.
-- The base also calls these functions in the planner API and shadow path (`src/plangraph/planner/service.py:115`, `:174` and `planner/shadow.py:199`), routing liveness (`routing_support/leg_state_flag.py:53` and `:63`), direct launch spec (`spawner/launch_spec.py:219`), and probe/overflow (`spawner/leg_probe.py:439`, `:633` and `spawner/overflow.py:369`). Include those consumers when locating the last live caller of each Python body. Keep unrelated adapter rendering and diagnostics.
-- The parent requires these production paths in one bounded checkpoint. The base adapter catalog still lacks full data and the Python callable inventory spans liveness, rank and role helpers. DEFAULT is to land a dependency-closed Rust route/CLI/API swap before the launch/queue port, with both retaining current admission until the final switch. Alternative is an operator-approved larger checkpoint if it can pass the protected size gate. Close the file list at the planner head before attaching an implementation card. Any `docs/SPAWNER.md` write waits for its current owning PR read-back.
+- D-7289 ships route, admission, launch revalidation and legacy deletions in one checkpoint. A split requires a named order dependency. File or PR size alone does not split the checkpoint. Recheck and close the inventory below at the Rust planner head before attaching the implementation write set.
+
+### Legacy calls and deletions to close at the planner head
+
+| Legacy body in `src/plangraph/` | Live callers to move before deleting the body |
+| --- | --- |
+| `planner/legs.py::leg_active` | `legs.py` review-leg selection, `planner/routing.py::route_card` and `::plan_spawn`, `spawner/service.py` live-leg filtering, `spawner/target.py::admit_leg`, and the probe and overflow selectors in `spawner/leg_probe.py` and `spawner/overflow.py`. |
+| `planner/routing.py::route_card` | Its pinned and ordered calls inside `plan_spawn`, `planner/service.py` (request and stored-card routes), `planner/shadow.py::route_with_shadow` (called by `planner/phase.py`), and the `planner/__init__.py` re-export. |
+| `planner/routing.py::plan_spawn` | `routing_support/leg_state_flag.py` (both leg-reader paths) and `spawner/service.py` (explicit review planning). |
+| `spawner/service.py::SpawnService._route` and route preparation in `seat_spawn.py::SeatSpawnMixin._spawn_seats` | Ordinary CLI route including writer comparison, service review routes and no-plan spawn paths, seat admission, and the `runner.py::spawn_service` route wrapper and fallback calls. |
+| `spawner/service.py::SpawnService._spawn` and `seat_spawn.py::SeatSpawnMixin.spawn` | `spawner/mcp.py`, `spawner/base_fresh.py::admitted_spawn`, ordinary foreground CLI spawn, split-seat launches in `spawner/seat_artifact.py`, recursive seat dispatch and the `runner.py::spawn_service` wrapper. |
+| `spawner/target.py::admit_leg` | Explicit and installed-leg resolution within `target.py`, and `spawner/launch_spec.py` direct rendering. |
+| `spawner/runner.py::SpawnerRunner.spawn` and `spawner/cli.py::main` route/spawn cases | Rust compatibility placement via `pg-spawnd/src/adapter.rs` and `run_query_cli.rs`, MCP, `service.py` fixer launch, `seat_spawn.py` worker launch, and direct launches from `launch_spec.py` and `leg_probe.py`. Preserve runner operations unrelated to route or launch. |
+
+Include module exports, imports, adapter command entry points and legacy tests of each body in the final deletion inventory. Retain adapter rendering and diagnostics that still have independent callers. Move their admission checks to the shared Rust boundary. Coordinate any `docs/SPAWNER.md` write with its owner.
 
 ## Reuse
 
@@ -43,4 +55,4 @@ Registry rendering, central rollout, retry backoff and new supervisor/CLI lineag
 
 ## Acceptance
 
-Once all door owners and the deletion set are confirmed, run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test gateway_transport_admission`. Build the candidate CLI beforehand for the end-to-end fixture. This draft carries no implementation write authorization pending the checkpoint sizing decision.
+After the Rust planner prerequisite, verify the final call and deletion list against its head. Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test gateway_transport_admission` with the candidate CLI for the end-to-end fixture. Exercise ordinary and native doors in the same checkpoint and verify no live caller reaches a retired Python admission body.

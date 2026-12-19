@@ -27,7 +27,9 @@
         "src/plangraph/spawner/seat_spawn.py",
         "rust/pg-spawnd/src/adapter.rs"
       ],
-      "write_set": [],
+      "write_set": [
+        "changelog.d/OR-REGISTRY-RECONCILE-RUST-DISPATCH.md"
+      ],
       "exports": [],
       "forbid_paths": [],
       "heldout_check": null,
