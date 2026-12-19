@@ -273,7 +273,10 @@ On Linux, initial privileged process reader promotion is an operator step.
 From the installed checkout on the landed release, run
 `host-sync --promote-process-reader "$PWD"` with the host's authorized sudo
 commands available. Later landed installs refresh the privileged reader from
-the release receipt. `host-sync --check-release` includes its protocol readback.
+the release receipt. If a privileged staging step fails, the release can
+activate with the existing root reader and an oversight finding for the owner.
+`host-sync --check-release` includes the privileged reader's protocol readback
+in `process_reader_current`.
 The controller's `host-sync --release-receipts` verifies the installed release
 artifacts concurrently within the fleet deadline.
 

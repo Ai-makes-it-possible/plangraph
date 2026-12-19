@@ -85,6 +85,9 @@ documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
 ["plangraph host-sync run --dry-run"]
 documentation = "docs/fleet-sync.md#scheduled-rust-rollout"
 
+["plangraph host-sync --install-release REPO"]
+documentation = "docs/host-tools.md#rust-host-tools-disk-hygiene"
+
 ["plangraph host-sync --clear-bad"]
 documentation = "deploy/systemd/README.md#clearing-a-rollout-marker"
 

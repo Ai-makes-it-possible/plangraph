@@ -131,9 +131,16 @@ with access to the approved privileged commands can enroll the host by running
 `host-sync --promote-process-reader "$PWD"`. The publisher verifies the release
 receipt, stages the privileged artifact, applies its capability and atomically
 replaces the installed reader. Hosts with a privileged copy refresh it during
-`host-sync --install-release`. Release readback reports `process_reader_current`
+`host-sync --install-release`. If a privileged staging step fails before the
+swap, the release activates with the existing reader. Host-sync logs
+`RELEASE STAGED process reader head=<sha> awaiting owner promotion` and opens
+one oversight finding for the host. Run `host-sync --promote-process-reader "$PWD"`
+from the landed checkout to finish promotion. Host-sync clears the finding
+when it verifies the promoted reader. Swap and post-swap verification failures still
+fail the install. Release readback reports `process_reader_current`
 after checking the artifact, ownership, mode, capability and versioned inventory
-response. Verify both legacy modes and the new mode before enabling hygiene. The helper
+response. A staged reader reports `false` while the user binaries remain current.
+Verify both legacy modes and the new mode before enabling hygiene. The helper
 serves as the fallback after denied direct access and is authoritative in
 reader mode. If direct access and the reader fail, hygiene can still use readable
 process evidence for owner-private paths when all unreadable processes lack

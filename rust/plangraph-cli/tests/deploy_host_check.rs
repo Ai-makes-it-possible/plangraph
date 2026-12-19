@@ -50,6 +50,55 @@ fn deploy_host(repo: &Path, home: &Path, operation: &str, unit: &str) -> Output 
         .unwrap()
 }
 
+/// The release artifact can be installed and read back while the privileged copy is staged.
+#[cfg(target_os = "linux")]
+#[test]
+fn staged_process_reader_does_not_block_host_binary_deployment() {
+    let (repo, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (repo, home) = (repo.path(), home.path());
+    manifest(
+        repo,
+        &BINARY.replace("bin = \"fixture\"", "bin = \"pg-process-cwds\""),
+    );
+    fs::create_dir(home.join("tools")).unwrap();
+    fs::create_dir_all(home.join(".local/bin")).unwrap();
+    fs::create_dir_all(home.join("artifacts/release")).unwrap();
+    for name in ["cargo", "cmp"] {
+        write_executable(home.join("tools").join(name), "#!/bin/sh\nexit 1\n");
+    }
+    write_executable(
+        home.join(".local/bin/pg-process-cwds"),
+        "#!/bin/sh\nexit 0\n",
+    );
+    write_executable(
+        home.join("artifacts/release/pg-process-cwds"),
+        "#!/bin/sh\nexit 0\n",
+    );
+    write_executable(
+        home.join("tools/git"),
+        "#!/bin/sh\nif [ \"$3\" = rev-parse ]; then echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; fi\n",
+    );
+    write_executable(
+        home.join("tools/host-sync"),
+        r#"#!/bin/sh
+case "$1" in
+  --install-release) exit 0 ;;
+  --check-release) printf '%s\n' '{"schema":1,"head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","binaries":{"pg-process-cwds":"fixture"},"process_reader_current":false}' ;;
+  *) exit 1 ;;
+esac
+"#,
+    );
+    let unit = "bin:pg-process-cwds";
+    let preflight = check(repo, home, unit);
+    assert!(preflight.status.success(), "{preflight:?}");
+    let install = deploy_host(repo, home, "install", unit);
+    assert!(install.status.success(), "{install:?}");
+    let read = deploy_host(repo, home, "read", unit);
+    assert!(read.status.success(), "{read:?}");
+    let receipt: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();
+    assert_eq!(receipt["is_active"], "installed");
+}
+
 #[test]
 fn the_host_install_dry_run_checks_environment_keys_and_paths() {
     let (repo, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
