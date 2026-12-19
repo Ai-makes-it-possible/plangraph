@@ -19,6 +19,19 @@ check excludes the `meta/` leg from other roles and refuses its pins. Verify
 review, implement, research and orchestrate routes plus pin refusals on every
 host. Keep the separate OpenRouter policy in force.
 
+### Rust candidate projection
+
+The worker-core projector takes resolved default, installed and restored leg
+facts, the requested role and a single Unix timestamp. Installed rows replace
+default rows with the same ID in place. Restored-only rows supply skip reasons.
+An explicit binding must match the eligible current row's launch identity.
+
+Native Muse CLI and direct Meta API identities (including `console-meta`,
+`meta_api` and `meta-api`) produce a permanent `gateway_transport_disabled`
+skip with `leg_disabled` evidence. An ordinary disabled row becomes eligible
+at its expiry. The projection preserves candidate order for ranking. The
+planner replay covers this boundary ahead of the Rust dispatch checkpoint.
+
 ## Writer and review ordering
 
 The review route policy also carries the [train single-seat rules](spawner-reliability.md#train-part-single-seat-rules).
