@@ -1,0 +1,1 @@
+deploy/systemd/pg-merge-close.service -> docs/keeper-operations.md

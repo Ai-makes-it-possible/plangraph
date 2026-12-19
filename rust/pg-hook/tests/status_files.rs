@@ -1,8 +1,5 @@
 #![cfg(unix)]
 //! Exercise the every-PR gate and repository ignore rules through real Git diffs.
-#[cfg(test)]
-#[path = "../../test_support/python.rs"]
-mod test_python;
 
 use std::path::Path;
 use std::process::Output;
@@ -51,16 +48,12 @@ fn ignored_notes_and_forced_or_renamed_additions() {
                 .status
                 .success()
         );
-        let result = test_python::command()
-            .arg(source.join("tools/check_changelog_docs.py"))
-            .args(["--base", "base", "--cwd", root.to_str().unwrap()])
-            .output()
-            .unwrap();
-        assert!(!result.status.success(), "{result:?}");
-        let stdout = String::from_utf8_lossy(&result.stdout);
+        let result = pg_worker_core::changelog_docs::check(root, "base", "HEAD", None).unwrap();
         assert!(
-            stdout.contains(&format!("writer status file must not be committed: {name}")),
-            "{stdout}"
+            result.problems.iter().any(|problem| problem
+                .contains(&format!("writer status file must not be committed: {name}"))),
+            "{:?}",
+            result.problems
         );
         assert!(git(root, &["rm", name]).status.success());
         assert!(git(
@@ -69,20 +62,11 @@ fn ignored_notes_and_forced_or_renamed_additions() {
         )
         .status
         .success());
-        let result = test_python::command()
-            .arg(source.join("tools/check_changelog_docs.py"))
-            .args(["--base", "HEAD~1", "--cwd", root.to_str().unwrap()])
-            .output()
-            .unwrap();
-        assert!(result.status.success(), "{result:?}");
-        let full_range = test_python::command()
-            .arg(source.join("tools/check_changelog_docs.py"))
-            .args(["--base", "base", "--cwd", root.to_str().unwrap()])
-            .output()
-            .unwrap();
-        assert!(!full_range.status.success());
-        assert!(String::from_utf8_lossy(&full_range.stdout)
-            .contains(&format!("writer status file must not be committed: {name}")));
+        let result = pg_worker_core::changelog_docs::check(root, "HEAD~1", "HEAD", None).unwrap();
+        assert!(result.problems.is_empty(), "{:?}", result.problems);
+        let full_range = pg_worker_core::changelog_docs::check(root, "base", "HEAD", None).unwrap();
+        assert!(full_range.problems.iter().any(|problem| problem
+            .contains(&format!("writer status file must not be committed: {name}"))));
     }
 }
 
@@ -102,7 +86,6 @@ fn dispatch_changelog_checks_the_whole_lane() {
             "github.event.before || github.event.merge_group.base_sha || '' }}"
         )));
 
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for has_fragment in [true, false] {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -129,15 +112,19 @@ fn dispatch_changelog_checks_the_whole_lane() {
         run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
         run(&["switch", "lane"]);
         assert_eq!(run(&["merge-base", "HEAD", "origin/main"]), base);
-        let result = test_python::command()
-            .arg(source.join("tools/check_changelog_docs.py"))
-            .current_dir(root)
-            .env_remove("CHANGELOG_BASE")
-            .output()
-            .unwrap();
-        assert_eq!(result.status.success(), has_fragment, "{result:?}");
+        let result =
+            pg_worker_core::changelog_docs::check(root, "origin/main", "HEAD", None).unwrap();
+        assert_eq!(
+            result.problems.is_empty(),
+            has_fragment,
+            "{:?}",
+            result.problems
+        );
         if !has_fragment {
-            assert!(String::from_utf8_lossy(&result.stdout).contains("changelog.d"));
+            assert!(result
+                .problems
+                .iter()
+                .any(|problem| problem.contains("changelog.d")));
         }
     }
 }

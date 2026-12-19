@@ -210,7 +210,14 @@ pub(super) fn plan(
         ),
         step(
             "changelog-docs",
-            &["python3", "tools/check_changelog_docs.py"],
+            &[
+                "python3",
+                "tools/check_changelog_docs.py",
+                "--base",
+                base,
+                "--head",
+                "HEAD",
+            ],
         ),
         step(
             "commit-gate",

@@ -1,0 +1,1 @@
+tests/test_keeper_mcp_snapshot.py -> docs/keeper/mcp-rust.md

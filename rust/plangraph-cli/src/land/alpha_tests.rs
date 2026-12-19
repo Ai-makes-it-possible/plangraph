@@ -106,3 +106,83 @@ fn review_regression_resolver_failure_aborts_merge() {
     assert_eq!(g(repo, &["status", "--porcelain"]), "");
     assert!(!repo.join(".git/MERGE_HEAD").exists());
 }
+
+/// Links independently valid branch changes can still leave a missing target in the merge.
+#[test]
+fn alpha_refuses_a_clean_merge_with_a_missing_mapping_target() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path();
+    g(repo, &["init", "-q", "-b", "main"]);
+    std::fs::create_dir(repo.join("docs-map.d")).unwrap();
+    std::fs::write(
+        repo.join("docs-map.d/policy"),
+        "# enforce-after: 2026-11-08\n",
+    )
+    .unwrap();
+    std::fs::write(repo.join("guide.md"), "Guide\n").unwrap();
+    std::fs::write(repo.join("source"), "source\n").unwrap();
+    g(repo, &["add", "."]);
+    g(repo, &["commit", "-qm", "base"]);
+    let base = g(repo, &["rev-parse", "HEAD"]);
+
+    g(repo, &["checkout", "-q", "--detach", &base]);
+    g(repo, &["rm", "guide.md"]);
+    g(repo, &["commit", "-qm", "remove unused guide"]);
+    let deleting_head = g(repo, &["rev-parse", "HEAD"]);
+    integrate(repo, &deleting_head).unwrap();
+    let alpha = g(repo, &["rev-parse", "alpha"]);
+
+    g(repo, &["checkout", "-q", "--detach", &base]);
+    let fragment =
+        "docs-map.d/41cf6794ba4200b839c53531555f0f3998df4cbb01a4d5cb0b94e3ca5e23947d.map";
+    std::fs::write(repo.join(fragment), "source -> guide.md\n").unwrap();
+    g(repo, &["add", fragment]);
+    g(repo, &["commit", "-qm", "map existing guide"]);
+    let writer = g(repo, &["rev-parse", "HEAD"]);
+    let error = integrate(repo, &writer).unwrap_err();
+    assert!(error.contains("missing target blob 'guide.md'"), "{error}");
+    assert_eq!(g(repo, &["rev-parse", "alpha"]), alpha);
+}
+
+/// Distinct rules merge cleanly and competing destinations for one fragment stay a conflict.
+#[test]
+fn alpha_merges_distinct_fragments_and_conflicts_on_the_same_source() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path();
+    g(repo, &["init", "-q", "-b", "main"]);
+    std::fs::create_dir(repo.join("docs-map.d")).unwrap();
+    for (path, text) in [
+        ("docs-map.d/policy", "# enforce-after: 2026-11-08\n"),
+        ("a", "a"),
+        ("b", "b"),
+        ("one.md", "one"),
+        ("two.md", "two"),
+    ] {
+        std::fs::write(repo.join(path), text).unwrap();
+    }
+    g(repo, &["add", "."]);
+    g(repo, &["commit", "-qm", "base"]);
+    let base = g(repo, &["rev-parse", "HEAD"]);
+    let write = |source: &str, doc: &str| {
+        g(repo, &["checkout", "-q", "--detach", &base]);
+        let path = pg_worker_core::writer_docs_map::fragment_path(source);
+        std::fs::write(repo.join(&path), format!("{source} -> {doc}\n")).unwrap();
+        g(repo, &["add", &path]);
+        g(repo, &["commit", "-qm", "mapping"]);
+        g(repo, &["rev-parse", "HEAD"])
+    };
+    let first = write("a", "one.md");
+    let second = write("b", "two.md");
+    let collision = write("a", "two.md");
+    integrate(repo, &first).unwrap();
+    integrate(repo, &second).unwrap();
+    let alpha = g(repo, &["rev-parse", "alpha"]);
+    let rendered = pg_worker_core::writer_docs_map::render(repo, &alpha).unwrap();
+    assert!(
+        rendered.ends_with("a -> one.md\nb -> two.md\n"),
+        "{rendered}"
+    );
+    let result = integrate(repo, &collision).unwrap().join("\n");
+    assert!(result.contains("\"state\":\"conflict\""), "{result}");
+    assert_eq!(g(repo, &["rev-parse", "alpha"]), alpha);
+}
