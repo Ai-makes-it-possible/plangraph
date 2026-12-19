@@ -70,13 +70,17 @@ second = dict(id='guest', aliases=['shared'], ssh_target='shared-target',
 (root / 'hosts.json').write_text(json.dumps({'hosts': [first, second]}))
 
 with patch.object(fleet_snapshot, '_projection_binary', return_value=cli):
+    rejected = subprocess.run([cli, 'genconfig', 'generate'], input='{"hosts": false}',
+                              encoding='utf-8', capture_output=True, timeout=30)
+    assert rejected.returncode == 1, rejected
+    assert 'invalid registry field hosts' in rejected.stderr, rejected.stderr
+    assert rejected.stdout == '', rejected.stdout
     try:
         genconfig.generate({'hosts': False})
-    except ValueError as exc:
-        assert isinstance(exc.__cause__, subprocess.CalledProcessError)
-        assert exc.__cause__.returncode == 1
+    except ValueError:
+        pass
     else:
-        raise AssertionError('projection failure did not retain its exit status')
+        raise AssertionError('failed projection was accepted by the caller')
     names, targets = registry_sources(root)
     assert names['shared'] is None
     assert names['build']['src'] == '/srv/worker/src'
