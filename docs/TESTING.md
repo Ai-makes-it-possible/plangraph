@@ -247,6 +247,7 @@ colon-separated list of absolute guest directories.
 
 `plangraph postgres-test-source PATH` reads a test's source from stdin and
 returns the same Boolean classification used for committed Postgres inventories.
+The Rust CLI test passes SQLite and keeper import cases as stdin fixtures.
 
 `tools/preflight.py` runs its Rust family with a private `CARGO_TARGET_DIR`
 (`preflight-cargo-*` under `PLANGRAPH_PREFLIGHT_RUN_DIR`, default the parent of

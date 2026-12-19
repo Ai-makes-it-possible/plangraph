@@ -1,5 +1,5 @@
-#[path = "../../test_support/python.rs"]
-mod test_python;
+#[path = "support/fast_check_paths.rs"]
+mod cli_paths;
 
 /// The source-only compatibility verb uses the backend predicate without path classification.
 #[test]
@@ -8,7 +8,7 @@ fn legacy_postgres_source_uses_the_backend_predicate() {
     use std::process::{Command, Stdio};
 
     for (source, expected) in [("import sys", "true"), ("import sqlite3", "false")] {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        let mut child = Command::new(cli_paths::plangraph_binary())
             .arg("postgres-keeper-source")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -40,17 +40,34 @@ fn native_classifier_returns_the_expected_boolean() {
         ),
         (
             "tests/test_fixture.py",
+            "import sqlite3\nfrom plangraph.keeper import db",
+            "false",
+        ),
+        (
+            "tests/test_fixture.py",
             "import sqlite3\nimport keeper_util",
             "false",
         ),
+        (
+            "tests/test_fixture.py",
+            "import sqlite3\nimport door_util",
+            "false",
+        ),
+        (
+            "tests/test_fixture.py",
+            "from plangraph import keeper\nimport sqlite3",
+            "false",
+        ),
+        ("tests/test_fixture.py", "import sys", "false"),
         ("tests/contract/test_fixture.py", "import sqlite3", "true"),
+        ("tests/test_keeper_explicit.py", "import sqlite3", "true"),
         (
             "nested/tests/test_fixture.py",
             "import keeper_util",
             "false",
         ),
     ] {
-        let mut child = Command::new(test_python::cargo_binary("plangraph").unwrap())
+        let mut child = Command::new(cli_paths::plangraph_binary())
             .args(["postgres-test-source", path])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -66,57 +83,4 @@ fn native_classifier_returns_the_expected_boolean() {
         assert!(result.status.success(), "{result:?}");
         assert_eq!(String::from_utf8(result.stdout).unwrap().trim(), expected);
     }
-}
-
-/// Check both selectors where an import-based match should stay SQLite-only.
-#[test]
-fn sqlite_import_heuristic_does_not_send_tests_to_postgres() {
-    let mut python = test_python::command();
-    assert!(test_python::use_cargo_binary(&mut python, "plangraph"));
-    let output = python
-        .env(
-            "PLANGRAPH_TEST_FLEET_SPAWND",
-            test_python::cargo_binary("plangraph").unwrap(),
-        )
-        .current_dir(test_python::cargo_manifest::manifest_dir())
-        .args([
-            "-c",
-            r#"
-import sys
-from pathlib import Path
-from tempfile import TemporaryDirectory
-from unittest.mock import patch
-sys.path.insert(0, '../../tools')
-from pgtest import keeper_postgres_files, postgres_test_source
-import merge_batch_plan
-
-path = 'tests/test_fixture.py'
-with TemporaryDirectory() as root:
-    fixture = Path(root, path)
-    fixture.parent.mkdir()
-    for source, expected in [
-        ('import sqlite3\nfrom plangraph.keeper import db', False),
-        ('import sqlite3\nimport keeper_util', False),
-        ('import sqlite3\nimport door_util', False),
-        ('from plangraph import keeper\nimport sqlite3', False),
-        ('from plangraph.keeper import db', True),
-        ('import sys', False),
-    ]:
-        fixture.write_text(source, encoding='utf-8')
-        assert keeper_postgres_files(root, [path]) == ([path] if expected else []), source
-        with patch.object(merge_batch_plan, 'git') as git:
-            git.return_value.stdout = source
-            assert merge_batch_plan._postgres_test(root, 'head', path) == expected, source
-assert postgres_test_source('tests/contract/test_fixture.py', 'import sqlite3')
-assert postgres_test_source('tests/test_keeper_explicit.py', 'import sqlite3')
-assert not postgres_test_source('nested/tests/test_fixture.py', 'import keeper_util')
-"#,
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
