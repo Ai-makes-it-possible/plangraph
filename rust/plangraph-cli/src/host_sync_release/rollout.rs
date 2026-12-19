@@ -1,12 +1,11 @@
 //! Gate and activate the exact landed release on one host.
-use super::refresh_main::{fetch_main, verify_current};
-use super::{binary_dir, git, install_with, plan, readback, stamp_path, state_path};
-use crate::{
-    atomic,
-    ci_watch::github::Gh,
-    land::keeper_schema,
-    oversight::{self, release_gate},
+use super::refresh_main::verify_current;
+use super::{
+    binary_dir, git, install_with, plan, readback,
+    rollout_artifacts::{BuildHost, BuildRelease},
+    stamp_path, state_path,
 };
+use crate::{atomic, ci_watch::github::Gh, oversight};
 use pg_worker_core::redact;
 use serde::Deserialize;
 use std::{
@@ -14,16 +13,19 @@ use std::{
     fs::{self, File},
     io,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 #[path = "rollout_health.rs"]
 mod health_checks;
 #[path = "rollout_restore.rs"]
 mod restore;
-use health_checks::{binary_health, failed_units, health};
+use health_checks::{binary_health, failed_units, health, spawn_health};
 #[path = "rollout_cli.rs"]
 mod cli;
+#[path = "rollout_preflight.rs"]
+mod preflight;
+#[path = "rollout_preview.rs"]
+mod preview;
 #[path = "rollout_revert.rs"]
 mod revert;
 pub(in crate::host_sync) use cli::run;
@@ -42,6 +44,7 @@ struct Config {
     units: Vec<String>,
     #[serde(default)]
     with_keeper_backup: bool,
+    build_host: Option<BuildHost>,
 }
 
 impl Config {
@@ -49,6 +52,13 @@ impl Config {
     fn validate(&self) -> Result<(), String> {
         if !self.repo.is_absolute() || !self.shared_state.is_absolute() {
             return Err("repo and shared_state must be absolute paths".into());
+        }
+        if self
+            .build_host
+            .as_ref()
+            .is_some_and(|host| !host.state_dir.is_absolute() || !host.bin_dir.is_absolute())
+        {
+            return Err("build_host state_dir and bin_dir must be absolute paths".into());
         }
         let slug_words = self.github_repo.split('/').collect::<Vec<_>>();
         let safe = |word: &str| {
@@ -88,137 +98,21 @@ struct Cycle<'a> {
     home: &'a Path,
     sha: String,
     step: &'static str,
+    dry_run: bool,
 }
 
 impl Cycle<'_> {
-    /// Serialize changes to the host and shared release state for the whole cycle.
-    fn run(&mut self) -> Result<Option<String>, String> {
-        self.config.validate()?;
-        let config = self.config;
-        let repo = &config.repo;
-        let state = state_path(self.home);
-        fs::create_dir_all(&state).map_err(|e| e.to_string())?;
-        self.step = "lock";
-        let Some(_local) = cycle_lock(&state.join("host-rollout"))? else {
-            return defer("another local rollout is running");
-        };
-        let mut gh = Gh {
-            repo: config.github_repo.clone(),
-        };
-        let shared = config
-            .shared_state
-            .join(config.github_repo.replace('/', "~"));
-        self.step = "shared-state";
-        if !config.shared_state.is_dir() {
-            return Err("the configured shared_state directory is unavailable".into());
-        }
-        fs::create_dir_all(&shared).map_err(|e| e.to_string())?;
-        let Some(_fleet) = cycle_lock(&shared.join("rollout"))? else {
-            return defer("another fleet rollout is running");
-        };
-
-        self.step = "checkout";
-        if git(repo, &["symbolic-ref", "--quiet", "HEAD"]).map_err(|e| e.to_string())?
-            != "refs/heads/main"
-        {
-            return Err("host checkout must be on main".into());
-        }
-        let pending = state.join("rollout-restore.json");
-        self.recover(&pending, &shared)?;
-        self.step = "fetch";
-        self.sha = fetch_main(repo).map_err(|e| e.to_string())?;
-        if !super::object_id(&self.sha) {
-            return Err("origin/main has no full revision".into());
-        }
-        let prefix = shared.join(&self.sha);
-        self.step = "bad-release";
-        match fs::read_to_string(prefix.with_extension("bad")) {
-            Ok(reason) if reason == "held for Keeper schema change" => {
-                return Err("fleet has held this Keeper schema change".into());
-            }
-            Ok(_) => {
-                self.request_revert(&shared, &mut gh);
-                return Err("fleet has marked this release bad".into());
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.to_string()),
-        }
-        if prefix
-            .with_extension("held")
-            .try_exists()
-            .map_err(|e| e.to_string())?
-        {
-            return Err("fleet has held this Keeper schema change".into());
-        }
-        self.step = "checks";
-        if !release_gate(&mut gh, &self.sha)? {
-            return defer("required checks are pending");
-        }
-        self.step = "canary";
-        if config.host != config.canary && !receipt(&shared, &self.sha, &config.canary)? {
-            return defer(&format!(
-                "waiting for the canary receipt from {}",
-                config.canary
-            ));
-        }
-        self.step = "checkout";
-        let base = git(repo, &["rev-parse", "HEAD"]).map_err(|e| e.to_string())?;
-        if !git(repo, &["status", "--porcelain", "--untracked-files=no"])
-            .map_err(|e| e.to_string())?
-            .is_empty()
-        {
-            return Err("host checkout has tracked local changes".into());
-        }
-        git(repo, &["merge-base", "--is-ancestor", &base, &self.sha])
-            .map_err(|_| "origin/main is not a fast-forward of the host checkout")?;
-        self.step = "schema";
-        let python = || Command::new(if cfg!(windows) { "python" } else { "python3" });
-        let before = keeper_schema::at(repo, &base, &python)?;
-        let after = keeper_schema::at(repo, &self.sha, &python)?;
-        if before != after {
-            atomic::write(
-                &prefix.with_extension("held"),
-                b"held for Keeper schema change",
-            )
-            .map_err(|e| e.to_string())?;
-            return Err(format!(
-                "held release with Keeper schema change {before} to {after}"
-            ));
-        }
-        let bin = binary_dir(self.home);
-        let local_receipt = receipt_path(&shared, &self.sha, &config.host);
-        if base == self.sha && receipt(&shared, &self.sha, &config.host)? {
-            self.step = "readback";
-            if let Ok(release) =
-                readback(repo, &self.sha, self.home, config.with_keeper_backup, true)
-                    .map_err(|error| error.to_string())
-                    .and_then(|value| tree(&value))
-            {
-                return self.finish_cycle(release);
-            }
-            fs::remove_file(&local_receipt).map_err(|error| error.to_string())?;
-        }
-
-        self.step = "failed-units-before";
-        let failed_before = failed_units(repo)?;
-        self.step = "snapshot";
-        let mut snapshot = restore::Snapshot::start(&pending, config, self.home, &base, &self.sha)?;
-        let release = self
-            .activate(&mut snapshot, &failed_before, &bin)
-            .inspect_err(|error| self.fail_install(&snapshot, &shared, &mut gh, error))?;
-        self.step = "publish-receipt";
-        if let Err(error) = atomic::write(&local_receipt, self.sha.as_bytes()) {
-            let error = error.to_string();
-            self.fail_install(&snapshot, &shared, &mut gh, &error);
-            return Err(error);
-        }
-        snapshot.finish()?;
-        self.finish_cycle(release)
-    }
-
     /// Check freshness after publishing the healthy activation receipt.
     fn finish_cycle(&mut self, release: String) -> Result<Option<String>, String> {
         self.step = "freshness";
+        if self.dry_run {
+            self.trace(
+                "PLAN freshness",
+                format!("verify HEAD and refreshed origin/main match {}", self.sha),
+            );
+            self.trace("PLAN clear-findings", &self.config.host);
+            return Ok(None);
+        }
         verify_current(&self.config.repo, &self.sha).map_err(|e| e.to_string())?;
         if let Err(error) = oversight::release_recovered(self.home, &self.config.host) {
             eprintln!("FAIL host-sync inbox: {error}");
@@ -232,6 +126,7 @@ impl Cycle<'_> {
         snapshot: &mut restore::Snapshot,
         failed_before: &BTreeSet<String>,
         bin: &Path,
+        source: Option<BuildRelease<'_>>,
     ) -> Result<String, String> {
         let config = self.config;
         let repo = &config.repo;
@@ -247,6 +142,7 @@ impl Cycle<'_> {
             self.home,
             config.with_keeper_backup,
             plan::plan,
+            source.as_ref(),
             |binaries| {
                 snapshot
                     .capture_binaries(bin, &binaries)
@@ -256,6 +152,7 @@ impl Cycle<'_> {
             },
         )
         .map_err(|e| e.to_string())?;
+        drop(source);
         self.step = "install-units";
         snapshot.install_units(config, self.home)?;
         self.step = "readback";
@@ -266,7 +163,7 @@ impl Cycle<'_> {
         self.step = "keeper-whoami";
         health(repo, &config.whoami)?;
         self.step = "dry-run-spawn";
-        health(repo, &config.spawn)?;
+        spawn_health(repo, &config.spawn)?;
         self.step = "failed-units-after";
         let failed = failed_units(repo)?;
         let newly_failed = failed
@@ -284,24 +181,52 @@ impl Cycle<'_> {
     fn recover(&mut self, pending: &Path, shared: &Path) -> Result<(), String> {
         self.step = "recovery";
         let Some(snapshot) = restore::Snapshot::load(pending)? else {
+            self.trace(
+                "OK recovery",
+                format!("no journal at {}", pending.display()),
+            );
             return Ok(());
         };
         self.sha = snapshot.sha().into();
         if receipt(shared, &self.sha, &self.config.host)? {
-            return snapshot.finish();
+            return if self.dry_run {
+                self.trace(
+                    "PLAN recovery",
+                    format!("retire published journal {}", pending.display()),
+                );
+                Ok(())
+            } else {
+                snapshot.finish()
+            };
         }
         let error = "previous rollout stopped before publishing a receipt";
-        self.restore(&snapshot, error);
+        if self.dry_run {
+            self.trace(
+                "PLAN recovery",
+                format!("restore checkout and files in {}", pending.display()),
+            );
+        } else {
+            self.restore(&snapshot, error);
+        }
         Err(error.into())
     }
 
     /// Fence a release only after a failed health probe.
-    fn fail_install(&self, snapshot: &restore::Snapshot, shared: &Path, gh: &mut Gh, error: &str) {
+    fn fail_install(
+        &self,
+        snapshot: &restore::Snapshot,
+        shared: &Path,
+        gh: &mut Gh,
+        error: &str,
+        prior_good: bool,
+    ) {
         let mut fenced = false;
-        if matches!(
-            self.step,
-            "binary-health" | "keeper-whoami" | "dry-run-spawn" | "newly-failed-units"
-        ) {
+        if prior_good
+            && matches!(
+                self.step,
+                "binary-health" | "keeper-whoami" | "dry-run-spawn" | "newly-failed-units"
+            )
+        {
             let bad = shared.join(format!("{}.bad", self.sha));
             match atomic::write(&bad, redact::redact(error).as_bytes()) {
                 Ok(()) => fenced = true,

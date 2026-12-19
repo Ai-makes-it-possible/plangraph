@@ -10,6 +10,40 @@ use std::{
     time::Duration,
 };
 
+pub(super) const LANGUAGE_BASE_ENV: &str = "PG_WRITER_LANGUAGE_BASE";
+pub(super) const LANGUAGE_REFUSAL_ENV: &str = "PG_WRITER_LANGUAGE_REFUSAL";
+
+/// Put the hook's record in the turn's writable directory, including under the lab jail.
+fn language_refusal_path(host: &Host, directory: &Path) -> std::path::PathBuf {
+    let path = if host.lab.enabled {
+        "lab-tmp/language-refusal.json"
+    } else {
+        "language-refusal.json"
+    };
+    directory.join(path)
+}
+
+/// Supply the pinned base and the owned refusal record after filtering inherited variables.
+pub(super) fn language_env(host: &Host, command: &mut Command, directory: &Path) {
+    command
+        .env(LANGUAGE_BASE_ENV, host.base_pin())
+        .env(LANGUAGE_REFUSAL_ENV, language_refusal_path(host, directory));
+}
+
+/// Retrieve the refusal left by the commit hook during the completed turn.
+pub(super) fn language_refusal(host: &Host) -> Result<Option<String>, String> {
+    use pg_spawnd::record_file::{read_json, ReadError};
+    let directory = host
+        .record_path
+        .parent()
+        .ok_or("record directory missing")?;
+    match read_json(&language_refusal_path(host, directory)) {
+        Ok(Value::String(refusal)) if !refusal.is_empty() => Ok(Some(refusal)),
+        Err(ReadError::Missing) => Ok(None),
+        _ => Err("invalid writer language refusal record".into()),
+    }
+}
+
 fn follow_up_payload(
     host: &Host,
     directory: &Path,
@@ -56,6 +90,11 @@ pub(super) fn execute_with_disk_guard(
         .record_path
         .parent()
         .ok_or("record directory missing")?;
+    match fs::remove_file(language_refusal_path(host, directory)) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("clear writer language refusal: {error}")),
+    }
     let log_path = directory.join("native.log");
     let log = fs::OpenOptions::new()
         .create(true)

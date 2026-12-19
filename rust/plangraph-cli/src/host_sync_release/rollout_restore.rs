@@ -187,7 +187,7 @@ impl Snapshot {
 }
 
 /// Resolve the user service directory under the same XDG root systemd reads.
-fn unit_dir(home: &Path) -> PathBuf {
+pub(super) fn unit_dir(home: &Path) -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
         .filter(|path| !path.is_empty())
         .map_or_else(|| home.join(".config"), PathBuf::from)
