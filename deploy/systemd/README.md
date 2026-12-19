@@ -288,8 +288,9 @@ Host sync reads the candidate's `.claude/settings.json` and deploy manifest
 before moving main. It copies the hooks when the verified build-host receipt
 covers them all and builds them locally from the pinned candidate otherwise.
 It installs them at their manifest paths before advancing the checkout.
-`--install-release` also installs the hooks for the supplied checkout, and
-`--check-release` checks their executability.
+`--install-release` installs the hooks for the supplied checkout and applies
+`configuration/hosts/<self>.toml` when the registered local profile exists.
+`--check-release` checks that the hooks are executable.
 Declare every command hook's destination in the manifest for all roles.
 Use a literal executable path or the `sh -c '…; exec "$1" MODE' _ "$HOME/…"`
 form in the settings so host sync can resolve the path without executing the hook.

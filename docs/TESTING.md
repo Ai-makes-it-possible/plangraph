@@ -277,6 +277,9 @@ requiring per-worker database creation privileges. Supply PG_DSN for live PG che
 `tests/test_parallel_isolation.py` pins directory/schema separation and simultaneous
 live keeper listeners; run it three times with xdist after fixture changes.
 
+The review freshness fixture makes independent commits from a common base and
+sets a local `origin/main` ref to exercise clean and conflicting merges.
+
 ## Writing load-independent tests
 
 Use the [profiling skill](../skills/profiling/SKILL.md) to compare heavy code on

@@ -1,6 +1,6 @@
 //! Thin wrapper over the `git` CLI.
 
-use std::{path::Path, process::Command};
+use std::{path::Path, process::Command, time::Duration};
 
 #[derive(Debug, thiserror::Error)]
 pub enum GitError {
@@ -155,4 +155,21 @@ pub fn git_stdin(dir: &Path, args: &[&str], input: &str) -> Result<String, GitEr
 pub fn git(dir: &Path, args: &[&str]) -> Result<String, GitError> {
     let b = git_bytes(dir, args)?;
     Ok(String::from_utf8_lossy(&b).trim().to_string())
+}
+
+/// Check whether the head merges cleanly into the pinned origin commit within the deadline.
+pub fn merges_cleanly(repo: &Path, origin: &str, head: &str, timeout: Duration) -> bool {
+    if !matches!(origin.len(), 40 | 64)
+        || !origin
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        || check_rev(head).is_err()
+    {
+        return false;
+    }
+    crate::host_command::capture(
+        command(repo).args(["merge-tree", "--write-tree", "--no-messages", origin, head]),
+        timeout,
+    )
+    .is_ok_and(|output| output.status.success())
 }

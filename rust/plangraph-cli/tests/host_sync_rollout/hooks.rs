@@ -87,6 +87,57 @@ fn candidate_hook_is_installed_before_rollout_advances_main() {
     );
 }
 
+/// The direct installer publishes the registered hook and projects the local host profile.
+#[test]
+fn direct_release_install_publishes_hook_and_profile() {
+    let fixture = candidate("fixture-bin");
+    Fixture::git_at(&fixture.repo, &["merge", "--ff-only", &fixture.tip]);
+    let config = fixture.home.join(".config/plangraph");
+    fs::create_dir_all(&config).unwrap();
+    let registry = include_str!("../../../../docs/schemas/examples/hosts.example.json");
+    fs::write(config.join("hosts.json"), registry).unwrap();
+    let registry: Value = serde_json::from_str(registry).unwrap();
+    let host = registry["self"].as_str().unwrap();
+    let profile = fixture.repo.join("configuration/hosts");
+    fs::create_dir_all(&profile).unwrap();
+    fs::write(
+        profile.join(format!("{host}.toml")),
+        format!("host = {host:?}\nwriter_places = 4\n"),
+    )
+    .unwrap();
+    write_executable(
+        fixture.tools.join("systemctl"),
+        "#!/bin/sh\nif [ \"$2\" = show ]; then printf 'LoadState=loaded\\nMainPID=0\\n'; fi\n",
+    );
+
+    let pin = pg_worker_core::cargo_build_target::Placement::legacy(fixture.home.join("target"));
+    let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .env_clear()
+        .env("HOME", &fixture.home)
+        .env("PATH", &fixture.tools)
+        .envs(pg_worker_core::cargo_build_target::pinned_environment(&pin).unwrap())
+        .args(["host-sync", "--install-release"])
+        .arg(&fixture.repo)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let hook = fs::read_to_string(fixture.home.join(PATH)).ok();
+    let profile = fs::read_to_string(config.join("host-profile.env")).unwrap_or_default();
+    assert_eq!(
+        (
+            hook.as_deref(),
+            profile
+                .lines()
+                .find(|line| line.starts_with("PLANGRAPH_WRITER_PLACES=")),
+        ),
+        (
+            Some("#!/bin/sh\n# candidate\nexit 0\n"),
+            Some("PLANGRAPH_WRITER_PLACES=\"4\"")
+        ),
+        "{output:?}",
+    );
+}
+
 /// A verified build host supplies the candidate hook before checkout advancement.
 #[test]
 fn build_host_hook_is_installed_before_rollout_without_local_cargo() {

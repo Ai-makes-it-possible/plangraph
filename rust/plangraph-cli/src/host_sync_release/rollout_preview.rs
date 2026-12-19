@@ -208,7 +208,7 @@ impl Cycle<'_> {
             ));
         }
         let (_, target) =
-            super::super::build_target(&self.config.repo).map_err(|error| error.to_string())?;
+            super::super::build::target(&self.config.repo).map_err(|error| error.to_string())?;
         Ok((cargo, target))
     }
 }

@@ -245,6 +245,11 @@ fn run() -> i32 {
             return base_fresh::run(repo);
         }
     }
+    if let [command, probe, repo, origin, head, seconds] = args.as_slice() {
+        if command == "base-fresh" && probe == "--merges-cleanly" {
+            return base_fresh::run_merge_probe(repo, origin, head, seconds);
+        }
+    }
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from);

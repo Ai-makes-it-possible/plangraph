@@ -27,7 +27,7 @@ mod publication;
 use publication::{publish_release, InstallHost};
 #[path = "host_sync_release/readback.rs"]
 mod readback;
-use build::{publish, target as build_target};
+use build::publish;
 pub(super) use readback::check;
 #[cfg(target_os = "linux")]
 use readback::current_readback;

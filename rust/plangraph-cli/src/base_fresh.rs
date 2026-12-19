@@ -2,6 +2,7 @@
 use serde_json::Value;
 use std::path::Path;
 use std::process::Stdio;
+use std::time::Duration;
 
 // Invoke the canonical helper once so review ancestry uses the same observed
 // origin tip as the freshness decision.
@@ -76,6 +77,18 @@ pub fn run(repo: &str) -> i32 {
             1
         }
     }
+}
+
+/// Expose the shared Git merge check to the Python admission caller.
+pub fn run_merge_probe(repo: &str, origin: &str, head: &str, seconds: &str) -> i32 {
+    let timeout = seconds
+        .parse::<f64>()
+        .ok()
+        .filter(|seconds| *seconds <= f64::from(u32::MAX))
+        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
+    i32::from(!timeout.is_some_and(|timeout| {
+        pg_worker_core::git::merges_cleanly(Path::new(repo), origin, head, timeout)
+    }))
 }
 
 /// Lag acceptance pins the measured head and rejects unrelated failures.
