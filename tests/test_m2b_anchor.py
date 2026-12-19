@@ -470,22 +470,6 @@ def test_reaper_anchors_under_the_server_lock_after_its_writes(tmp_path):
     assert sum(o[0] == "snapshot" for o in order) == 1
 
 
-def test_silent_service_times_out_quickly(tmp_path, short_socket_dir):
-    """A service that accepts but never answers costs <= ~1 s under the lock, then raises."""
-    import time as _t
-    path = str(short_socket_dir / "silent.sock")
-    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    srv.bind(path)
-    srv.listen(1)
-    try:
-        start = _t.monotonic()
-        with pytest.raises(anchor.AnchorError):
-            anchor.submit({"anchor_socket": path, "anchor_log": str(tmp_path / "x")}, rec(1))
-        assert _t.monotonic() - start < 3
-    finally:
-        srv.close()
-
-
 def test_anchor_tag_pushes_only_its_own_tag(tmp_path):
     sys.path.insert(0, str(ROOT / "tools"))
     import anchor_tag

@@ -86,16 +86,6 @@ def test_a_burst_of_writes_is_one_rebuild(fake, request):
     assert len(fake.builds) == 1
 
 
-def test_a_steady_stream_cannot_starve_the_file(fake, request):
-    w = _writer(fake, debounce=0.2, max_delay=0.5, request=request)
-    t0 = time.monotonic()
-    while time.monotonic() - t0 < 1.6:      # a mark every 50 ms: never quiet for 200 ms
-        _mark(w)
-        time.sleep(0.05)
-    assert len(fake.builds) >= 2, fake.builds
-    assert fake.builds[0] - t0 < 0.5 + 0.3   # first rebuild by max_delay (+ scheduling slack)
-
-
 def test_flush_levels_the_file_before_returning(fake, request):
     w = _writer(fake, debounce=30, max_delay=60, request=request)
     _mark(w)

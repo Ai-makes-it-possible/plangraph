@@ -367,35 +367,6 @@ def test_override_and_unknown_review(tmp_path):
     asyncio.run(run())
 
 
-def test_cli_wait_returns_after_the_dispatcher_died(tmp_path):
-    """Q21/M14: `wait` must return once the supervisor that owned the run is
-    gone (its child may ignore SIGTERM and hold its group), not spin on 'running'."""
-    run_id = 'run-' + uuid.uuid4().hex
-    log = tmp_path / ('supervisor-' + uuid.uuid4().hex + '.stderr.log')
-    child = subprocess.Popen([sys.executable, '-c',
-        'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)'],
-        start_new_session=True)
-    try:
-        dead = subprocess.Popen([sys.executable, '-c', 'pass'])
-        dead.wait()
-        (tmp_path / (log.name + '.pid')).write_text(str(dead.pid))
-        spawn_service(state=tmp_path)._save(dict(
-            run_id=run_id, status='running', started=time.time(), ended=None, attempts=[],
-            job_id='j-' + run_id, pid=child.pid, supervisor_stderr_path=str(log)))
-        started = time.monotonic()
-        src = str(Path(__file__).resolve().parents[1] / 'src')   # the CLI child imports this checkout
-        out = subprocess.run([sys.executable, '-m', 'plangraph.spawner.cli', '--state',
-                              str(tmp_path), 'wait', run_id],
-                             capture_output=True, text=True, timeout=8,
-                             env={**os.environ, 'PYTHONPATH': os.pathsep.join(filter(None, [src, os.environ.get('PYTHONPATH')]))})
-        assert time.monotonic() - started < 3
-        final = json.loads(out.stdout)
-        assert final['status'] != 'running' and final['ended'] is not None
-    finally:
-        child.kill()
-        child.wait()
-
-
 def test_route_and_refusal(tmp_path, capsys):
     from test_route_free_first import test_route_and_refusal as check
     check(tmp_path, capsys)

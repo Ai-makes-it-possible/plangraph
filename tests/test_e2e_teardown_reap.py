@@ -65,18 +65,6 @@ def test_detached_child(tmp_path, children):
         p.wait(timeout=2)
 
 
-def test_term_ignorer(tmp_path, children):
-    p = child(tmp_path, children, ignore=True)
-    try:
-        start = time.monotonic()
-        assert u.reap_recorded(tmp_path, grace_s=.1) == [p.pid]
-        assert time.monotonic() - start < 2.1
-        assert not alive(p.pid)
-    finally:
-        p.kill() if alive(p.pid) else None
-        p.wait(timeout=2)
-
-
 def test_stale_and_missing(tmp_path, children):
     p = subprocess.Popen(["sleep", "60"])
     children.append(p.pid)

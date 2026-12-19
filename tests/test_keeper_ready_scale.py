@@ -91,33 +91,6 @@ def _patch_index(monkeypatch, gate):
     return built
 
 
-def test_cold_read_builds_in_the_request_expired_read_serves_the_old_index(monkeypatch):
-    gate, git = threading.Event(), FakeGit()
-    gate.set()
-    built = _patch_index(monkeypatch, gate)
-    assert src.work_index_cached(git, "demo")["built"] == 1
-    assert len(built) == 1 and built[0] == threading.current_thread().name
-    assert src.work_index_cached(git, "demo")["built"] == 1        # fresh: no rebuild
-    assert len(built) == 1
-
-    gate.clear()
-    stamp, result = git._context_work_index[("repo", "ref")]
-    git._context_work_index[("repo", "ref")] = (stamp - 3600, result)
-    started = time.monotonic()
-    answers = [src.work_index_cached(git, "demo")["built"] for _ in range(3)]
-    assert time.monotonic() - started < 2           # not blocked on the rebuild
-    assert answers == [1, 1, 1]                     # the last built index
-    deadline = time.monotonic() + 5
-    while len(built) < 2 and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert len(built) == 2 and built[1] == "work-index-refresh"   # ONE refresh
-    gate.set()
-    deadline = time.monotonic() + 5
-    while src._REFRESHING and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert src.work_index_cached(git, "demo")["built"] == 2        # new index served
-
-
 # ------------------------------------------------------------ the client
 @pytest.mark.parametrize("verb", ["ready", "blocked", "waves"])
 def test_slow_reads_use_the_slow_client_timeout(monkeypatch, verb):

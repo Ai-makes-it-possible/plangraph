@@ -533,20 +533,6 @@ class _Drip(BaseHTTPRequestHandler):
             pass
 
 
-def test_slow_drip_response_hits_total_budget():
-    import time
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), _Drip)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    try:
-        t0 = time.monotonic()
-        with pytest.raises(kg.KgError, match="too slow"):
-            kg.OmnigraphClient(f"http://127.0.0.1:{srv.server_address[1]}", TOKEN, timeout=0.3)("g", "kg_x", "q")
-        assert time.monotonic() - t0 < 3.0
-    finally:
-        srv.shutdown()
-        srv.server_close()
-
-
 def test_very_long_chain_does_not_recurse():
     n = 3000
     sup = [{"a.slug": f"d{i + 1}", "b.slug": f"d{i}"} for i in range(n)]

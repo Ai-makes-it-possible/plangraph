@@ -917,26 +917,13 @@ def test_no_sub_five_second_wall_clock_assertions():
 
     # Each entry is a known flake risk to convert to a deterministic assertion.
     allowed = set('''\
-tests/test_devstack_sh.py::test_dying_start_dev_child_fails_fast
-tests/test_e2e_teardown_reap.py::test_term_ignorer
-tests/test_fleet_msg.py::test_prober_answers_unreachable_peers_within_budget
 tests/test_jev_attempt_thread.py::test_hanging_jev_does_not_delay_production_decisions
-tests/test_jev_client.py::test_timeout_is_recorded_and_bounded
 tests/test_keeper_bus_fatal.py::test_fatal_before_on_fatal_wiring_exits_75
-tests/test_keeper_ready_scale.py::test_cold_read_builds_in_the_request_expired_read_serves_the_old_index
 tests/test_keeper_review_jev_shadow.py::test_a_failing_jev_never_changes_the_verdict_result
 tests/test_keeper_seat_clause_tier.py::test_adversarial_length
-tests/test_keeper_snapshot_writer.py::test_a_steady_stream_cannot_starve_the_file
 tests/test_keeper_snapshot_writer.py::test_show_answers_during_a_fleet_build_of_7000_records
-tests/test_kg_export.py::test_slow_drip_response_hits_total_budget
-tests/test_m2b_anchor.py::test_silent_service_times_out_quickly
-tests/test_planner_jev_shadow.py::test_guarded_ok_timeout_and_error
-tests/test_planner_jev_shadow.py::test_timeout_is_bounded_and_reported_for_every_kind
-tests/test_prod_audit_detached.py::test_stalled_log_runtime_count_is_capped
 tests/test_prod_audit_safety.py::test_interpreter_startup_is_inside_deadline
 tests/test_prod_audit_safety.py::test_stalled_audit_is_bounded
-tests/test_review_jev_hook.py::test_a_bad_jev_never_blocks_plan_actions_or_changes_the_plan
-tests/test_spawn_cli.py::test_cli_wait_returns_after_the_dispatcher_died
 '''.splitlines())
     unexpected = [f'{name} at lines {lines}' for name, lines in matches.items()
                   if name not in allowed or len(lines) > 1]

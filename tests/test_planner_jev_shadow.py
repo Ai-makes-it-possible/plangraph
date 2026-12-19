@@ -192,16 +192,6 @@ def test_decision_is_unchanged(monkeypatch, variant):
 
 
 # ------------------------------------------------------------------- guarded
-def test_guarded_ok_timeout_and_error():
-    assert jev_shadow.guarded(lambda: 5, 1.0) == ("ok", 5, "")
-    started = time.monotonic()
-    status, value, reason = jev_shadow.guarded(lambda: time.sleep(5), 0.1)
-    assert status == "timeout" and value is None
-    assert reason == "no answer within 0.1s"
-    assert time.monotonic() - started < 2.0
-    assert jev_shadow.guarded(raise_error, 1.0) == ("error", None, "RuntimeError")
-
-
 def test_a_non_positive_timeout_is_a_tiny_positive_wait():
     # `join(0)` would report an immediate timeout; the contract is a tiny positive
     # value instead, so the wait used is deterministic regardless of thread startup.
@@ -228,18 +218,6 @@ def test_ask_guarded_wait_capped_at_max_timeout_plus_grace(monkeypatch):
     cfg_normal = jev_client.JevConfig(mode="stub", timeout_s=2.0)
     jev_shadow._ask_guarded("state", {}, cfg_normal, env={})
     assert waits == [2.5]
-
-
-def test_timeout_is_bounded_and_reported_for_every_kind(monkeypatch):
-    monkeypatch.setattr(jev_client, "ask", slow_ask)
-    c = card()
-    route = route_for(c)
-    started = time.monotonic()
-    rows = jev_shadow.shadow_routing(c, route, cfg=api_cfg(timeout_s=0.2), env={})
-    assert time.monotonic() - started < 2.0
-    assert [r["status"] for r in rows] == ["timeout"] * 4
-    assert all(r["reason"].startswith("no answer within") for r in rows)
-    assert all(r["jev_answer"] is None for r in rows)
 
 
 def test_error_is_swallowed_without_the_message(monkeypatch):

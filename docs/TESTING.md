@@ -295,7 +295,9 @@ answer one real failure.
 3. No fixed sleeps and no wall-clock upper bounds. Wait on a condition with a
    generous deadline, inject the clock, or assert the work the scanner performs.
    Rust redaction tests count examined input bytes for long near matches and
-   unfinished private-key blocks. Examples:
+   unfinished private-key blocks. The `clock_contracts` Rust target drives the
+   live Python timer seams with a Rust-owned monotonic clock and deterministic
+   transport or thread fixtures. Examples:
    tests/test_spawner_base_fresh.py `test_probe_budget_counts_routing_time_spent_before_the_run_record`
    (`assert 1.82 < 1.8`, five reruns); `test_admission_timeout_fails_original_run_records`
    (`assert 1 > 1` against a 0.3 s watchdog); pg-spawnd/tests/placement_spawn.rs:132

@@ -198,35 +198,6 @@ def test_qc_shadow_is_off_by_default(monkeypatch):
     assert calls == []
 
 
-@pytest.mark.parametrize("variant", ["timeout", "unavailable"])
-def test_a_bad_jev_never_blocks_plan_actions_or_changes_the_plan(
-        w, monkeypatch, variant):
-    key, = seed(w, [("A", [])])
-    router = w.p("router")
-    monkeypatch.delenv("PLANGRAPH_JEV", raising=False)
-    baseline = plan_actions(FIX, "P1", key=key, store=w.store, principal=router)
-    assert baseline == FIX_PLAN
-    assert w.store.jev_rows(key) == []         # off: nothing asked, nothing recorded
-
-    monkeypatch.setattr(jev_client, "ask",
-                        slow_ask if variant == "timeout" else unavailable_ask)
-    monkeypatch.setenv("PLANGRAPH_JEV", "api")
-    monkeypatch.setenv("PLANGRAPH_JEV_TIMEOUT_S", "0.2")
-
-    started = time.monotonic()
-    got = plan_actions(FIX, "P1", key=key, store=w.store, principal=router)
-    elapsed = time.monotonic() - started
-
-    assert elapsed < 2.0                       # bounded by the guarded ask
-    assert got == baseline                     # the plan is unchanged
-    rows = w.store.jev_rows(key)
-    assert [r["kind"] for r in rows] == ["qc_accept"]
-    assert rows[0]["status"] == variant
-    assert rows[0]["jev_answer"] is None
-    if variant == "timeout":
-        assert rows[0]["reason"].startswith("no answer within")
-
-
 def test_a_broken_hook_cannot_change_the_plan(monkeypatch):
     def boom(verdict, phase, key):
         raise RuntimeError("hook boom")
