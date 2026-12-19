@@ -2,6 +2,9 @@ use super::*;
 use serde_json::json;
 use std::path::Path;
 
+#[path = "health_probe_tests.rs"]
+mod probe;
+
 #[test]
 fn health_json_and_report_flags_help() {
     for args in [vec!["--help"], vec!["report", "--help"]] {

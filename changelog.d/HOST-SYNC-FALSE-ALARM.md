@@ -1,0 +1,1 @@
+- **HOST-CODE-SYNC** retries transient rollout probes, checks only newly failed units, and requests a revert after two failed health cycles on the same head. The spawner rollout probe skips historical scans, and operators can clear rollout markers with an audited reason.

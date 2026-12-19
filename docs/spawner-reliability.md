@@ -84,6 +84,10 @@ per monitor kill, and later-attempt OK recovery per classified non-OK attempt.
 Each exposes count, denominator and fraction (null for an empty denominator).
 Recovery and sibling searches use full corrected history, including outside the window.
 
+`pg-spawnd health probe [--state PATH] --json` checks access to the spawner's
+run directory without reading any historical records. An uninitialized run
+directory is valid. Host rollout uses this probe within its per-command timeout.
+
 `pg-spawnd health --state PATH --json` reads available history. `health report`
 requires explicit RFC3339 `--since` and `--until`, selecting [since, until).
 `--json` suppresses the human summary. `--baseline` atomically stores a private
