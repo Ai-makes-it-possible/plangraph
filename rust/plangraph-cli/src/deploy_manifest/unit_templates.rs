@@ -8,10 +8,11 @@ use std::{
 #[derive(Default)]
 pub(crate) struct InstallUnits {
     pub files: BTreeMap<String, PathBuf>,
-    pub timers: BTreeSet<String>,
+    pub services_to_restart: Vec<String>,
+    pub timers_to_enable: BTreeSet<String>,
 }
 
-/// Select each configured unit and any same-name companion timer from the manifest.
+/// Select configured units and companion files, honoring the manifest's activation policy.
 pub(crate) fn select(manifest: &Manifest, names: &[String]) -> Result<InstallUnits, String> {
     let mut plan = InstallUnits::default();
     for name in names {
@@ -23,13 +24,25 @@ pub(crate) fn select(manifest: &Manifest, names: &[String]) -> Result<InstallUni
             .ok_or_else(|| format!("{name}: no source in the deployment manifest"))?;
         let directory = PathBuf::from(unit.source_dir());
         plan.files.insert(name.clone(), directory.join(source));
-        if name.ends_with(".timer") {
-            plan.timers.insert(name.clone());
+        let timer = if name.ends_with(".timer") {
+            name.clone()
         } else if let Some(stem) = name.strip_suffix(".service") {
+            if unit.enable_on_install != Some(false) {
+                plan.services_to_restart.push(name.clone());
+            }
             let timer = format!("{stem}.timer");
-            if let Some(source) = source_name(unit, &timer) {
-                plan.files.insert(timer.clone(), directory.join(source));
-                plan.timers.insert(timer);
+            let Some(source) = source_name(unit, &timer) else {
+                continue;
+            };
+            plan.files.insert(timer.clone(), directory.join(source));
+            timer
+        } else {
+            continue;
+        };
+        if unit.enable_on_install == Some(true) {
+            let enabled = unit.installed_enable_unit()?;
+            if matches_name(enabled.strip_suffix(".in").unwrap_or(enabled), &timer) {
+                plan.timers_to_enable.insert(timer);
             }
         }
     }
@@ -92,7 +105,7 @@ mod tests {
     use super::*;
     use crate::deploy_manifest::Scope;
 
-    /// Every manifest timer uses its tracked source and the selected service's instance.
+    /// Every manifest timer is installed for its service instance and enabled only by opt-in.
     #[test]
     fn manifest_timer_families_follow_the_selected_service() {
         let manifest = Manifest::parse(include_str!("../../../../deploy/manifest.toml")).unwrap();
@@ -113,7 +126,7 @@ mod tests {
                 );
                 let service = format!("{stem}.service");
                 let timer = format!("{stem}.timer");
-                let selection = select(&manifest, &[service]);
+                let selection = select(&manifest, std::slice::from_ref(&service));
                 if unit.scope == Scope::System || unit.not_deployed.is_some() {
                     assert!(selection.is_err(), "{}: {timer}", unit.name);
                 } else {
@@ -122,8 +135,22 @@ mod tests {
                     assert_eq!(plan.files.get(&timer), Some(&expected), "{}", unit.name);
                     let explicit = select(&manifest, std::slice::from_ref(&timer)).unwrap();
                     assert_eq!(explicit.files, BTreeMap::from([(timer.clone(), expected)]));
-                    assert_eq!(explicit.timers, plan.timers);
-                    assert_eq!(plan.timers, BTreeSet::from([timer]), "{}", unit.name);
+                    let scheduled = unit.enable_on_install == Some(true)
+                        && unit
+                            .installed_enable_unit()
+                            .unwrap()
+                            .trim_end_matches(".in")
+                            == installed;
+                    let expected_timers: BTreeSet<_> =
+                        scheduled.then_some(timer).into_iter().collect();
+                    assert_eq!(plan.timers_to_enable, expected_timers, "{}", unit.name);
+                    assert_eq!(explicit.timers_to_enable, expected_timers, "{}", unit.name);
+                    let expected_restarts: Vec<_> = (unit.enable_on_install != Some(false))
+                        .then_some(service)
+                        .into_iter()
+                        .collect();
+                    assert_eq!(plan.services_to_restart, expected_restarts, "{}", unit.name);
+                    assert!(explicit.services_to_restart.is_empty(), "{}", unit.name);
                 }
             }
         }

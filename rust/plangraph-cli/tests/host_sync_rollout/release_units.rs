@@ -4,24 +4,22 @@ use super::*;
 #[test]
 fn release_units_enable_the_companion_timer_instance() {
     let instance = "fixture";
-    let service = format!("pg-host-ssh-link@{instance}.service");
-    let timer = format!("pg-host-ssh-link@{instance}.timer");
+    let service = format!("fixture@{instance}.service");
+    let timer = format!("fixture@{instance}.timer");
     let fixture = manifest_unit_fixture(
         &service,
         r#"
 [[unit]]
-name='ssh-link'
-files=['pg-host-ssh-link@.service', 'pg-host-ssh-link@.timer']
-enable='pg-host-ssh-link@.timer'
+name='fixture'
+files=['fixture@.service', 'fixture@.timer']
+enable='fixture@.timer'
+enable_on_install=true
 hosts=['all']
 first_run='check'
 "#,
         &[
-            (
-                "pg-host-ssh-link@.service",
-                "[Service]\nExecStart=/bin/true\n",
-            ),
-            ("pg-host-ssh-link@.timer", "[Timer]\nOnBootSec=1min\n"),
+            ("fixture@.service", "[Service]\nExecStart=/bin/true\n"),
+            ("fixture@.timer", "[Timer]\nOnBootSec=1min\n"),
         ],
     );
     write_executable(
@@ -32,11 +30,58 @@ first_run='check'
     assert!(result.status.success(), "{result:?}");
     let units = fixture.home.join(".config/systemd/user");
     assert!(units.join(&timer).is_file());
-    assert!(!units.join("pg-host-ssh-link@.timer").exists());
+    assert!(!units.join("fixture@.timer").exists());
     assert_eq!(
         fs::read_to_string(fixture.home.join("enabled")).unwrap(),
         timer
     );
+}
+
+/// Rollout can publish train units before the operator activates either one.
+#[test]
+fn release_units_install_train_tick_without_activating_it() {
+    let service = "pg-land-train-tick.service";
+    let timer = "pg-land-train-tick.timer";
+    let mut manifest: toml::Table = include_str!("../../../../deploy/manifest.toml")
+        .parse()
+        .unwrap();
+    manifest.remove("binary");
+    manifest
+        .get_mut("unit")
+        .unwrap()
+        .as_array_mut()
+        .unwrap()
+        .retain(|unit| unit["name"].as_str() == Some("pg-land-train-tick"));
+    let manifest = toml::to_string(&manifest).unwrap();
+    for selected in [service, timer] {
+        let fixture = manifest_unit_fixture(
+            selected,
+            &manifest,
+            &[
+                (
+                    service,
+                    include_str!("../../../../deploy/systemd/pg-land-train-tick.service"),
+                ),
+                (
+                    timer,
+                    include_str!("../../../../deploy/systemd/pg-land-train-tick.timer"),
+                ),
+            ],
+        );
+        write_executable(
+            fixture.tools.join("systemctl"),
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$HOME/systemctl.log\"\n",
+        );
+        let result = fixture.run();
+        assert!(result.status.success(), "{selected}: {result:?}");
+        let units = fixture.home.join(".config/systemd/user");
+        assert!(units.join(selected).is_file());
+        assert!(units.join(timer).is_file());
+        let calls = fs::read_to_string(fixture.home.join("systemctl.log")).unwrap();
+        assert!(!calls.contains("--user enable"), "{selected}: {calls}");
+        assert!(!calls.contains("--user restart"), "{selected}: {calls}");
+        assert!(!calls.contains("--user start"), "{selected}: {calls}");
+    }
 }
 
 /// Refuse unsupported placeholders in both otherwise verbatim and rendered units.

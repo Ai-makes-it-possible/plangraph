@@ -8,6 +8,8 @@
 # dir names the directory under deploy/ that holds the unit files when it is not deploy/systemd ("." is deploy/ itself).
 # installer names the script and step that render a template unit (*.in, or @ROOT@ placeholders) into the installed
 # units, the unit names it writes (renders) and the one it enables (enable); the files above are sources, not installed names.
+# enable_on_install controls host rollout: true enables the selected timer after health checks,
+# false publishes the unit files for separate activation, and omission allows selected service restarts.
 # install_paths on a binary lists every path a consumer runs it from, each with the roles it applies to;
 # no list means only ~/.local/bin/<bin>, and a binary used from two places lists both.
 # env_files are file names under ~/.config/plangraph (or /etc/plangraph for system units), never values;
@@ -44,6 +46,7 @@ first_run = "the host-sync timer reports an installed SHA or a finding in the at
 name = "plangraph-md-sync"
 files = ["plangraph-md-sync.service", "plangraph-md-sync.timer"]
 enable = "plangraph-md-sync.timer"
+enable_on_install = true
 hosts = ["keeper"]
 env_files = ["md-sync.env"]
 first_run = "plangraph-md-sync.timer is active and its service writes md-sync.status.json after refreshing Keeper repos"
@@ -52,6 +55,7 @@ first_run = "plangraph-md-sync.timer is active and its service writes md-sync.st
 name = "liveness-watchdog"
 dir = "liveness"
 files = ["liveness-watchdog@.service", "liveness-watchdog@.timer"]
+enable_on_install = false
 hosts = ["all"]
 first_run = "enable one instance per config under ~/.config/plangraph/liveness; its timer then drives one pass every 10 minutes"
 
@@ -76,6 +80,7 @@ name = "stall-watchdog"
 dir = "watchdog"
 files = ["watchdog.service", "watchdog.timer"]
 enable = "watchdog.timer"
+enable_on_install = true
 hosts = ["all"]
 env_files = ["watchdog.env"]
 first_run = "systemctl --user is-active plangraph-stall-watchdog.timer; the unit files carry @ROOT@ and @PYTHON@ placeholders, so the installer renders them and a verbatim copy would be wrong"
@@ -103,6 +108,7 @@ enable = "ctx-watchdog.timer"
 [[unit]]
 name = "pg-feeder"
 files = ["pg-feeder.service", "pg-feeder.timer"]
+enable_on_install = false
 hosts = ["keeper"]
 env_files = ["plangraph.env"]
 first_run = "systemctl --user start pg-feeder.service exits 0; journalctl --user -u pg-feeder shows a feed pass"
@@ -196,6 +202,7 @@ first_run = "Keeper answers health with the landing host registry in its service
 [[unit]]
 name = "pg-keeper-backup"
 files = ["pg-keeper-backup.service", "pg-keeper-backup.timer"]
+enable_on_install = false
 hosts = ["keeper"]
 env_files = ["keeper-backup.env"]
 first_run = "systemctl --user start pg-keeper-backup.service exits 0: dump written, verified, restore test passed"
@@ -223,6 +230,7 @@ not_deployed = "docs/lane-lifetime.md: activation requires the land App installa
 [[unit]]
 name = "pg-land-train-tick"
 files = ["pg-land-train-tick.service", "pg-land-train-tick.timer"]
+enable_on_install = false
 hosts = ["keeper"]
 env_files = ["land-train-tick.env"]
 first_run = "not enabled by install (a tick opens pull requests): after PG_LAND_TICK_REPO and PG_LAND_TICK_CONFIG are set in land-train-tick.env, the operator runs systemctl --user enable --now pg-land-train-tick.timer"

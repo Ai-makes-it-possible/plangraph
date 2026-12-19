@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Publish tracked definitions and restart their services before checking their health.
+/// Publish tracked definitions and restart the services scheduled by the manifest plan.
 pub(super) fn activate(
     repo: &Path,
     home: &Path,
@@ -51,7 +51,7 @@ pub(super) fn activate(
         drop_ins::retire(path)?;
     }
     reload(repo)?;
-    for name in names.iter().filter(|name| name.ends_with(".service")) {
+    for name in &plan.services_to_restart {
         snapshot.record_restart(name)?;
         control(repo, "restart", std::iter::once(name.as_str()))?;
     }

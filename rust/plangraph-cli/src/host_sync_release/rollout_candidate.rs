@@ -157,7 +157,7 @@ fn apply(
     if !snapshot.legacy() {
         for timer in units::plan(repo, sha, &config.units)
             .map_err(|error| Step::InstallUnits.failure(error))?
-            .timers
+            .timers_to_enable
         {
             snapshot
                 .enable_timer(&timer)

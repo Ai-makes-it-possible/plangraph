@@ -35,7 +35,7 @@ fn md_sync_rollout_installs_its_periodic_trigger_and_fetches_repos() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/systemd");
     amend(&mut fixture, |repo| {
         let deploy = repo.join("deploy");
-        fs::write(deploy.join("manifest.toml"), "[[unit]]\nname='md-sync'\nfiles=['plangraph-md-sync.service','plangraph-md-sync.timer']\nenable='plangraph-md-sync.timer'\nhosts=['keeper']\nfirst_run='check'\n").unwrap();
+        fs::write(deploy.join("manifest.toml"), "[[unit]]\nname='md-sync'\nfiles=['plangraph-md-sync.service','plangraph-md-sync.timer']\nenable='plangraph-md-sync.timer'\nenable_on_install=true\nhosts=['keeper']\nfirst_run='check'\n").unwrap();
         for name in ["plangraph-md-sync.service", "plangraph-md-sync.timer"] {
             fs::write(
                 deploy.join("systemd").join(name),

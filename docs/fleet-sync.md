@@ -217,8 +217,11 @@ The Markdown sync service fetches the repositories in the Keeper configuration
 before applying changes. Selecting it also installs its tracked timer. A healthy
 activation enables the timer, which repeats the import ten minutes after each run.
 For an instantiated service with a companion timer template, the rollout installs
-and enables the timer for the same instance. Configure units that need additional
-installer substitutions, such as the context watchdog, through their installers.
+the timer for the same instance. The manifest's `enable_on_install = true`
+opts a family into timer activation after health checks. A family marked
+`enable_on_install = false` installs its selected files for separate operator
+activation. Configure units that need additional installer substitutions, such
+as the context watchdog, through their installers.
 When a previous Linux supervisor sends an activation request for its first
 upgrade, the candidate checks the calling executable against the rollback copy
 and records that it consumed the request. The previous supervisor's journal

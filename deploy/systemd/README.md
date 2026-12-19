@@ -220,7 +220,11 @@ activation and counts only newly failed units.
 Selecting a user service in the rollout configuration also selects its
 same-name companion timer when the deployment manifest contains one. A
 template service and its timer use the same instance. After health checks pass,
-the rollout enables selected timers and journals their previous state for rollback.
+the rollout enables a selected timer when its family declares
+`enable_on_install = true` and journals the previous state for rollback.
+`enable_on_install = false` publishes the unit files for separate activation.
+With the flag omitted, rollout restarts selected services and leaves timer
+activation to the operator.
 
 Local activation errors restore the previous files and checkout for retry.
 Once a host has a valid good receipt, the first health failure for a release

@@ -65,6 +65,9 @@ pub struct UnitEntry {
     pub installer: Option<Installer>,
     /// The unit that is enabled and must be active: the timer of a timer family, else the service.
     pub enable: Option<String>,
+    /// During host rollout, true permits enabling the configured timer and false installs files
+    /// without starting the family. An absent value permits configured service restarts only.
+    pub enable_on_install: Option<bool>,
     #[serde(default)]
     pub scope: Scope,
     #[serde(default)]
