@@ -2,6 +2,9 @@
 
 mod keeper;
 
+use pg_worker_core::routing_policy::review::{
+    uncovered, weak_pair, CoverageRequest, ReviewRequest, WeakPair,
+};
 use pg_worker_core::writer_families::{keeper_families, python_command};
 use serde::Deserialize;
 use serde_json::json;
@@ -121,8 +124,25 @@ pub fn run(args: &[String]) -> i32 {
             .map_err(|error| error.to_string()),
         Some("phase-plan") => keeper::phase_plan(input),
         Some("phase-startable") => keeper::phase_startable(input),
+        Some("review-seats") => serde_json::from_reader::<_, ReviewRequest>(input)
+            .map_err(|error| error.to_string())
+            .and_then(|request| request.select())
+            .map(|selection| json!(selection)),
+        Some("review-weak-pair") => serde_json::from_reader::<_, WeakPair>(input)
+            .map(|request| json!(weak_pair(&request.legs, &request.weak_slots)))
+            .map_err(|error| error.to_string()),
+        Some("review-uncovered") => serde_json::from_reader::<_, CoverageRequest>(input)
+            .map(|request| {
+                json!(uncovered(
+                    &request.writers,
+                    &request.seats,
+                    request.need,
+                    request.sensitive
+                ))
+            })
+            .map_err(|error| error.to_string()),
         _ => {
-            eprintln!("usage: plangraph routing-policy agy-argv|required-seats|agy-quota-leg|phase-plan|phase-startable");
+            eprintln!("usage: plangraph routing-policy <agy-argv|required-seats|agy-quota-leg|phase-plan|phase-startable|review-seats|review-weak-pair|review-uncovered>");
             return 2;
         }
     };

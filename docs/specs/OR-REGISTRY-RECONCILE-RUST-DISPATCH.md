@@ -2,8 +2,8 @@
 
 - plan_source. Keeper item `plangraph:OR-REGISTRY-RECONCILE-RUST-DISPATCH` and checkpoint 2 of slice 2 in `docs/specs/OR-REGISTRY-RECONCILE.md`.
 - base commit. 9749e0e0c74e0e0c915b77842dc61dbcf18afa0b
-- card SHA-256. d8c52f2bf60be3e62f512d510f1e94fd0144e61773eb618be6eb257cbaaf8b2b
-- tree SHA-256. 7f582b6770cbc7ad3a7272de0468abdc0c9db9f0a7ab3b54dbe60b984957e71c
+- card SHA-256. d8dc6e96738649f44eb474fca0ab40d9e08be8ea4cc39d6af8b753121f9ce9fe
+- tree SHA-256. f55b5f38382d2d766e5a934f0ce99e907c13a0cfdc4ab7e5e5b8947ef0e0d3de
 - evidence_after_deploy. Capture CLI and API route, explicit pin, dequeue, resume and alternate-attempt results from the same candidate and policy revision.
 
 ## Objective
@@ -47,6 +47,7 @@ Port moves a Python operation or switches a Rust caller to shared admission. Del
 | `src/plangraph/planner/__init__.py` | delete replaced `route_card`, `route_for_card`, `pack_for_card` and `gate_card` exports, imports and transitive exports of retired route helpers; keep independent planner exports |
 | `src/plangraph/keeper/api_routes.py` | port `_phase_plan` at the existing authorized API endpoint and retain its role and repository checks |
 | `src/plangraph/planner/seats.py` | port plan-side `pick_seats`, writer/context exclusions and alternate selection used by `plan_spawn`; keep independent identity and diagnostic readers |
+| `src/plangraph/keeper/coverage.py` | port `uncovered` to the shared seat coverage policy and keep the `writer_families` evidence reader |
 | `src/plangraph/planner/route_policy.py` | port the planner-side policy reads and candidate rules, including role, pinned review policy and effort resolution; keep independent role/reporting readers through the shared policy implementation |
 | `src/plangraph/routing_support/leg_state_flag.py` | delete `service_plan` after both reader paths move; port fallback provenance and `HungBoundary.rank` use; keep reader setup for retained diagnostics |
 | `src/plangraph/routing_support/liveness.py` | port routing `credential_skip_reason`, `read_leg_model`, `unavailable`, `require_available` integration; keep non-admission telemetry |
@@ -76,6 +77,9 @@ Port moves a Python operation or switches a Rust caller to shared admission. Del
 | `tools/plangraph-spawn.py` | keep `main` import as the source launcher entry while the compatibility call line owns dispatch |
 | `rust/pg-spawnd/src/tools.rs` | keep `dispatch` as the MCP owner; route its route/spawn/probe calls through the ported boundaries |
 | `rust/pg-spawnd/src/dispatch_catalog_input.rs` | project explicit and inferred catalog bindings into live tier, score and writer-snapshot inputs |
+| `rust/pg-spawnd/src/dispatch_catalog_input/keeper.rs` | rank supplied current candidates for authorized stored cards and spawn plans under the card's context, risk and capability rules |
+| `rust/pg-spawnd/src/dispatch_catalog_input/order.rs` | apply the final role, sibling and native review order after the benchmark pass |
+| `rust/pg-spawnd/src/dispatch_probe/scope.rs` | select named, bundled writer and scheduled review probe targets from current bindings |
 | `rust/pg-spawnd/src/placement.rs` | port `route`, `route_args`, `native_spawn`, `checkout_spawn`, `probe`; delete `spawn_adapter` and `native_call` after checkout and native admission ports; keep independent `owner_control` |
 | `rust/pg-spawnd/src/adapter.rs` | keep `command`, `Adapter::run`, `Adapter::run_input` and scoped execution for remaining diagnostics; delete superseded gateway route and spawn adapter plumbing |
 | `rust/pg-spawnd/src/run_query_cli.rs` | port `installed`, `spawn_options` and `spawn` to typed native route/spawn/probe/resume dispatch; keep `execute`, `compat` for unrelated verbs and JSON result semantics |

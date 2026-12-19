@@ -2,6 +2,8 @@
 
 #[path = "gateway_transport_admission/keeper.rs"]
 mod keeper;
+#[path = "gateway_transport_admission/seats.rs"]
+mod seats;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 

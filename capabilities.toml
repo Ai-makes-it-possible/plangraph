@@ -82,6 +82,24 @@ documentation = "docs/routing.md#rust-transport-refusal"
 ["plangraph_agent_spawn"]
 documentation = "docs/routing.md#rust-transport-refusal"
 
+["plangraph routing-policy review-seats"]
+documentation = "docs/REVIEW-METHOD.md#routed-seat-coverage"
+
+["plangraph routing-policy review-weak-pair"]
+documentation = "docs/REVIEW-METHOD.md#routed-seat-coverage"
+
+["plangraph routing-policy review-uncovered"]
+documentation = "docs/REVIEW-METHOD.md#routed-seat-coverage"
+
+["pg-spawnd routing-catalog route-card"]
+documentation = "docs/SPAWNER.md#installed-run-queries"
+
+["pg-spawnd routing-catalog final-order"]
+documentation = "docs/SPAWNER.md#installed-run-queries"
+
+["pg-spawnd probe-scope"]
+documentation = "docs/routing.md#probe-scope"
+
 ["plangraph_agent_spawn wait_seconds"]
 documentation = "docs/spawner-ps.md#owner-projection"
 

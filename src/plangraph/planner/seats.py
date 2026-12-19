@@ -18,33 +18,15 @@ def smart_review_legs():
     return REVIEW_HYDROGEN, REVIEW_ARGON, REVIEW_ARGON_LOW, REVIEW_NEON, *CLAUDE_FALLBACKS
 
 
-def weak_review_slots(legs):
-    """Each required family slot, with its allowed legs in preference order."""
-    from .legs import REVIEW_REQUIRED, REVIEW_SEAT_SUBSTITUTES
-
-    by_id = {leg.id: leg for leg in legs}
-    return tuple(tuple(by_id[i] for i in (primary, *REVIEW_SEAT_SUBSTITUTES[primary]) if i in by_id)
-                 for primary in REVIEW_REQUIRED)
-
-
 def complete_weak_review_pair(legs):
     """Return both required seats, each from its slot leg or substitute (D-7192), or no pair."""
-    slots = weak_review_slots(legs)
-    return tuple(slot[0] for slot in slots) if all(slots) else ()
+    return tuple(map(legs.__getitem__, __import__("json").loads(__import__("subprocess").run([os.environ.get("PLANGRAPH_BIN") or "plangraph", "routing-policy", "review-weak-pair"], input=__import__("json").dumps(dict(legs=[leg.id for leg in legs], weak_slots=[(primary, *alternates) for primary, alternates in __import__("plangraph.planner.legs", fromlist=["REVIEW_SEAT_SUBSTITUTES"]).REVIEW_SEAT_SUBSTITUTES.items()])), encoding="utf-8", capture_output=True, check=True, timeout=5).stdout)))
 
 
 def required_review_pair(legs, skipped, writers):
     seats = list(map((ordered := legs).__getitem__, __import__("json").loads(__import__("subprocess").run([os.environ.get("PLANGRAPH_BIN") or "plangraph", "routing-policy", "required-seats"], input=__import__("json").dumps({"families": [leg.family for leg in ordered], "writers": sorted(writers)}), encoding="utf-8", capture_output=True, check=True, timeout=5).stdout)))
     coverage = tuple({'leg': seat.id, 'covers': sorted(writers)} for seat in seats)
     return ordered, seats, coverage
-
-
-def muse_seat(legs):
-    """The Muse seat of a review path (go leg, Meta leg as fallback), or none when no Muse leg is routed (D-7192)."""
-    from .legs import REVIEW_MUSE, REVIEW_SEAT_SUBSTITUTES
-
-    by_id = {leg.id: leg for leg in legs}
-    return tuple(by_id[i] for i in (REVIEW_MUSE, *REVIEW_SEAT_SUBSTITUTES[REVIEW_MUSE]) if i in by_id)[:1]
 
 
 def uses_smart_review(card, writers, *, protected):
@@ -57,26 +39,7 @@ def pick_native_review_seats(ordered, writers, *, high, smart_first):
     """Select the (f10) smart seat or pair after route admission has fenced the writers."""
     from .legs import CLAUDE_FALLBACKS, REVIEW_HYDROGEN
 
-    if smart_first:
-        by_id = {leg.id: leg for leg in ordered}
-        primary = (REVIEW_HYDROGEN if "anthropic" in writers
-                   else next((i for i in CLAUDE_FALLBACKS if i in by_id), CLAUDE_FALLBACKS[0]))
-        smart = tuple(by_id[i] for i in dict.fromkeys((primary, *smart_review_legs())) if i in by_id)
-        pair = complete_weak_review_pair(ordered)
-        selected = (smart[:1] + muse_seat(ordered) if smart else ()) if primary in by_id or not pair else pair
-        if selected:
-            order = tuple(dict.fromkeys(leg.id for leg in (*selected, *smart, *ordered)))
-            coverage = tuple({"leg": leg.id, "covers": sorted(writers)} for leg in selected)
-            return [by_id[i] for i in order], list(selected), coverage, (), (
-                "smart_review_weak_pair" if selected == pair
-                else "smart_review_seat" if len(selected) == 1 else "smart_review_muse_seat")
-
-    seats, coverage, open_parts = pick_seats(ordered, writers, high=high)
-    required = {leg.id for leg in complete_weak_review_pair(ordered)}
-    missing = [leg for leg in ordered if leg.id in required and leg not in seats
-               and seat_family(leg.family) not in {seat_family(s.family) for s in seats}]
-    return ordered, [*seats, *missing], (*coverage, *(
-        {"leg": leg.id, "covers": sorted(writers - {seat_family(leg.family)})} for leg in missing)), open_parts, None
+    return list(map(ordered.__getitem__, (plan := __import__("json").loads(__import__("subprocess").run([os.environ.get("PLANGRAPH_BIN") or "plangraph", "routing-policy", "review-seats"], input=__import__("json").dumps(dict(legs=[(leg.id, leg.family) for leg in ordered], writers=list(writers), canonical={name: seat_family(name) for name in [*writers, *(leg.family for leg in ordered)]}, high=high, native=dict(smart_first=smart_first, preferred_anthropic_writer=REVIEW_HYDROGEN, claude_priority=CLAUDE_FALLBACKS, smart_order=smart_review_legs(), weak_slots=[(primary, *alternates) for primary, alternates in __import__("plangraph.planner.legs", fromlist=["REVIEW_SEAT_SUBSTITUTES"]).REVIEW_SEAT_SUBSTITUTES.items()]))), encoding="utf-8", capture_output=True, check=True, timeout=5).stdout))["order"])), list(map(ordered.__getitem__, plan["seats"])), tuple(plan["coverage"]), plan["open_parts"], plan["policy"]
 
 def _valid_diff_path(path):
     """Repo-relative diff pathspec with no option injection or traversal."""
@@ -143,24 +106,7 @@ def pick_seats(ordered, writer_families, *, high):
     help cover an open part; at least two families are always picked.  Returns
     ``(seats, coverage, open_parts)``.
     """
-    from plangraph.keeper.coverage import uncovered
-    writers = sorted({seat_family(w) for w in writer_families if w})
-    need = 2 if high else 1
-    seats, families = [], []
-    for leg in ordered:
-        fam = seat_family(leg.family)
-        if fam in families or (writers and all(fam == w for w in writers)):
-            continue
-        open_parts = uncovered(writers, families, need=need, sensitive=high)
-        if len(families) >= 2 and not any(fam != w for w in open_parts):
-            continue
-        seats.append(leg)
-        families.append(fam)
-        if len(families) >= 2 and not uncovered(writers, families, need=need, sensitive=high):
-            break
-    coverage = tuple({"leg": leg.id, "covers": [w for w in writers if w != seat_family(leg.family)]}
-                     for leg in seats)
-    return seats, coverage, uncovered(writers, families, need=need, sensitive=high)
+    return list(map(ordered.__getitem__, (plan := __import__("json").loads(__import__("subprocess").run([os.environ.get("PLANGRAPH_BIN") or "plangraph", "routing-policy", "review-seats"], input=__import__("json").dumps(dict(legs=[(leg.id, leg.family) for leg in ordered], writers=(parts := list(writer_families)), canonical={name: seat_family(name) for name in [*parts, *(leg.family for leg in ordered)]}, high=high)), encoding="utf-8", capture_output=True, check=True, timeout=5).stdout))["seats"])), tuple(plan["coverage"]), plan["open_parts"]
 
 
 def head_writer_families(card):

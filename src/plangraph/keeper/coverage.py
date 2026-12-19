@@ -37,20 +37,7 @@ def uncovered(writers, seats, need=2, sensitive=False):
     ``need`` distinct other families and, when *sensitive*, by at least one
     non-anthropic family that is not the writer itself.
     """
-    writer_set = sorted({str(w).strip().lower() for w in writers
-                         if str(w).strip()})
-    seat_families = {str(seat).strip().lower() for seat in seats
-                     if str(seat).strip()}
-    missing = []
-    for writer in writer_set:
-        others = {family for family in seat_families if family != writer}
-        covered = len(others) >= need
-        if covered and sensitive:
-            covered = any(family != "anthropic" and family != writer
-                          for family in seat_families)
-        if not covered:
-            missing.append(writer)
-    return sorted(missing)
+    return __import__("json").loads(__import__("subprocess").run([__import__("os").environ.get("PLANGRAPH_BIN") or "plangraph", "routing-policy", "review-uncovered"], input=__import__("json").dumps(dict(writers=list(map(str, writers)), seats=list(map(str, seats)), need=need, sensitive=sensitive)), encoding="utf-8", capture_output=True, check=True, timeout=5).stdout)
 
 
 def writer_families(store, item, ctx):

@@ -88,6 +88,16 @@ Only per-fixer refusal and fixer threshold are enforced.
 (published in plan, not enforced): they do not configure routing seats, enforce family diversity,
 limit rounds, or trigger replanning. No seat-count admission API is provided.
 The sample `max_rounds` override above changes displayed policy only.
+
+## Routed seat coverage
+
+The planner calls `plangraph routing-policy review-seats` with the admitted
+leg order and the Keeper's canonical family names. Rust selects distinct
+families, applies the smart primary and weak-pair rules, and returns coverage
+for each writer part. `plangraph routing-policy review-weak-pair` supplies the
+same slot choices to the review artifact reader. Keeper verdict admission applies the same coverage test
+through `plangraph routing-policy review-uncovered`.
+
 Interim (D-2905): opencode free seat legs with every tool denied count by their request-side session-store model (witness_kind request-side-opencode-store); a response-side source (gateway logs) replaces this when it exists.
 
 Batch ONE-review is an advisory plan-time orchestration convention, not an admission
