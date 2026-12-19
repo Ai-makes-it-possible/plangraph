@@ -167,15 +167,13 @@ fn ci_select_rust_repository_inputs_are_selected() {
         .all(|path| select(std::slice::from_ref(path))[2]));
 }
 
-/// Compare all paths in the pre-port tree with the Python selector's saved decisions.
+/// Compare the saved Python decisions without requiring the pre-port Git history.
 #[test]
 fn ci_select_selection_golden() {
     #[derive(Deserialize)]
     struct Golden {
         paths: Vec<(String, [bool; 7])>,
     }
-    // Snapshot selection for every Git path before the port. Bundle it so shallow CI
-    // checkouts and archived test binaries do not need the historical commit.
     let archive = include_bytes!("selection-golden.zip");
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(archive)).unwrap();
     let fixture: Golden =
@@ -189,6 +187,7 @@ fn ci_select_selection_golden() {
                 | "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv"
                 | "AGENTS.md"
                 | "skills/fleet-handoff/SKILL.md"
+                | "skills/batch-writer/references/procedures.md"
                 | "tools/affected_tests.py"
                 | "tools/merge_batch_plan.py"
                 | ".github/actions/fleet-helper/action.yml"
@@ -207,6 +206,7 @@ fn ci_select_selection_golden() {
                 | "tests/merge_batch_env.py"
                 | "tests/test_spawner_overflow.py"
                 | "tests/test_fleet_snapshot.py"
+                | "tests/fixtures/go_row_prefixes.json"
                 | "tools/sync-openhands-profiles.py"
         ) {
             // Checkout-relative test assets gain Rust coverage.

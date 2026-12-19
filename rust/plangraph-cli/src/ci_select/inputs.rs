@@ -18,6 +18,7 @@ const RUST_INPUTS: &[&str] = &[
     "tools/hooks/context_guard.py",
     "src/plangraph/routing_errors.py",
     ".claude/settings.json", // pg-hook runs the SendMessage hook commands it registers.
+    ".mcp.json",             // pg-policy checks enabled MCP server definitions.
     ".plangraph/work-mode.json", // pg-spawnd placement_tools reads the work-mode setting.
     "deploy/feeder/**",
     "deploy/ci-watch/**", // rust/plangraph-cli embeds the job matrix (land::main_gh).
@@ -96,6 +97,7 @@ const RUST_INPUTS: &[&str] = &[
     "docs/spawner-reliability.md",
     "docs/workspace-resolver.md",
     "skills/batch-writer/SKILL.md", // The Claude writer launcher embeds the skill.
+    "skills/batch-writer/references/procedures.md", // pg-policy checks the base failure trailer.
     "skills/review/SKILL.md",       // Native writer review composition fixture.
     "skills/structured-memory/SKILL.md", // og-memory pins the skill text (tests/skill.rs).
     "tools/hooks/install_hooks.sh", // The lesson Stop hook tests its installer.
