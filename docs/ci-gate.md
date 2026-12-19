@@ -29,7 +29,27 @@ policy, and Class-Search validation for the supplied range.
 
 The `select` job (`plangraph ci select`) maps changed paths to the suites `pytest`, `pytest-postgres`, `rust`, `rust-worker`, `rust-spike` and `browser`; `scrub`, `file-size`, `new-code-lang` and `changelog-docs` run on every change. The hosted workflow runs Windows legs only for historical bases whose Python gate requires them. Unknown paths, or a change under `.github/`, `requirements-ci.txt`, or the legacy selector path, run every suite; a docs-only change runs only those four fast jobs and `ci-gate`, except a Rust input under `docs/` (`RUST_INPUTS`, for example `docs/flow-watchdog.md`), which also selects `rust`. A change only under `.github/workflows/` selects `pytest` and `rust`. An explicit `--full` selects every suite even with an event such as `workflow_dispatch`. The CI Rust command owns the repository input list. A draft `lane/*` pull request, and a title or body edit, skip `select` through the `if:` at `tests.yml:36`.
 
-For a same-repository pull request targeting the default branch, `select` first tries to reuse a verified `workflow_dispatch` full run on the exact head and workflow blob (D-7162; it records the run, attempt and blob for `ci-gate`). When that proof is missing or stale, the pull request runs the full suite itself. A manual dispatch is that full run. Outside this reuse scope the full suite runs exactly once, on the merge candidate into `main` (`full_run_required`): a `land/train-*` head or a pull request labelled `ci-full` at merge time (not a `land-part` part), both targeting `main`. Every other event runs the affected selection of its own diff: `batch/*` heads, parts, lanes, the merge queue, and the push to `main`, which selects from `github.event.before` to `github.sha`. The Python jobs then run `tools/affected_tests.py --base <select base>`; `rust-lint` applies Clippy to the packages named by `rust-packages`. The `rust` job replays affected tests or builds the full-run nextest archive. Omit the package list to use the whole workspace. The historical Windows matrix has separate jobs for `pg-spawnd` and `pg-worker-core`. `land` accepts a green `workflow_dispatch` full run on the exact head in place of the pull request run's jobs, and records the dispatch's rerun attempts like a pull request run's.
+GitHub merge groups select the full suite with `plangraph ci select --full`
+against the queue candidate. The required `ci-gate` verifies the job rollup
+with the comparison-base policy and requires a fresh, full-workspace
+selection for the merge group. The [queue CI spec](specs/CI-RUNS-ONCE-PER-TREE.md)
+describes the selector outputs and acceptance checks.
+
+For a same-repository pull request targeting the default branch, `select`
+first tries to reuse a verified `workflow_dispatch` full run on the exact
+head and workflow blob (D-7162). It records the run, attempt and blob for
+`ci-gate`. When proof is missing or stale, the regular event selector applies.
+It selects full CI for a `land/train-*` head or a PR labelled `ci-full`
+targeting `main`, with `land-part` taking precedence. Manual dispatches use
+the same event selector and request the full tier on train and batch refs.
+`land` accepts a verified dispatch on the exact head and records its attempts.
+The affected tier uses the PR diff or the push to `main` from
+`github.event.before` to `github.sha`. The Python jobs run
+`tools/affected_tests.py --base <select base>`, and `rust-lint` applies Clippy
+to the packages named by `rust-packages`. The `rust` job replays affected
+tests or builds the full-run nextest archive. An empty package list uses the
+whole workspace. Historical bases retain separate Windows jobs for
+`pg-spawnd` and `pg-worker-core`.
 
 Skill text (`skills/**/*.md` and `skills/<name>/evals/evals.json`) selects only `pytest`, whose affected run picks the skill tests; the skills that Rust embeds keep their Rust jobs, and a skill eval file beside any non-text path runs the full suite. A push to `main` of a merge commit whose first-parent diff (renames split into delete and add) is only skill text and Markdown that no Rust, worker, unit or CI check reads runs the fast jobs only and reports `tested=true` with evidence `text-only merge`; any other path runs the affected selection (D-7122).
 
