@@ -926,6 +926,8 @@ tests/test_keeper_snapshot_writer.py::test_show_answers_during_a_fleet_build_of_
 tests/test_prod_audit_detached.py::test_stalled_log_runtime_count_is_capped
 tests/test_prod_audit_safety.py::test_interpreter_startup_is_inside_deadline
 tests/test_prod_audit_safety.py::test_stalled_audit_is_bounded
+tests/test_redact_output_rules.py::test_unterminated_pem_scan_is_linear
+tests/test_review_jev_hook.py::test_a_bad_jev_never_blocks_plan_actions_or_changes_the_plan
 tests/test_spawn_cli.py::test_cli_wait_returns_after_the_dispatcher_died
 '''.splitlines())
     unexpected = [f'{name} at lines {lines}' for name, lines in matches.items()

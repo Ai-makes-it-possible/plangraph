@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import json
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -160,6 +161,16 @@ def test_empty_source_span_at_prompt_boundary_fails_closed(monkeypatch, tmp_path
     offset = len(text) if at_end else 0
     prompt = env_redact._SourcePrompt(text, ((offset, offset),))
     assert capture(monkeypatch, tmp_path, prompt) == '[autoos:redaction failed; output withheld]\n'
+
+
+@pytest.mark.parametrize('scrub', [env_redact.redact, env_redact.redact_source, env_redact.redact_output])
+def test_unterminated_pem_scan_is_linear(scrub):
+    line = '-----BEGIN ' + 'X PRIVATE KEY-----\n' + 'filler ' * 17 + '\n'
+    text = (line * 2000).ljust(300_000, 'x')
+    assert len(text) == 300_000
+    start = time.perf_counter()
+    assert scrub(text) == '[REDACTED]'
+    assert time.perf_counter() - start < 2
 
 
 @pytest.mark.parametrize('newline', ['\n', '\r\n'])

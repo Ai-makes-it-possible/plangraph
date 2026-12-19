@@ -122,7 +122,7 @@ fn a_steady_stream_cannot_starve_the_file() {
         let observed = builds.lock().unwrap().clone();
         assert!(observed.len() >= 2, "builds at {observed:?}");
         assert!(observed[0] <= 500, "builds at {observed:?}");
-        assert!(observed[1] < clock.millis(), "builds at {observed:?}");
+        assert!(observed[1] <= 1050, "builds at {observed:?}");
         Ok(())
     });
 }
