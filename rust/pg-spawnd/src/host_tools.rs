@@ -43,6 +43,9 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
             serde_json::to_string(&placement).map_err(|e| e.to_string())?
         }
         ["review-cargo-env"] => pg_worker_core::cargo_review_env::project(io::stdin().lock())?,
+        ["review-cargo-env", "--launch"] => {
+            pg_worker_core::cargo_review_env::project_launch(io::stdin().lock())?
+        }
         ["startup-writability"] => startup_writability(None),
         ["startup-writability", "--state", state] => startup_writability(Some(state)),
         ["build-target", "--inventory"] => {

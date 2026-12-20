@@ -1,13 +1,30 @@
-//! Environment projection for a review launch without managed Cargo placement.
-use crate::cargo_build_target;
+//! Cargo environment and lease routing for spawner launches.
+use crate::cargo_build_target::{self, Placement};
 use serde::Deserialize;
-use std::{collections::BTreeMap, io, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    io,
+    path::{Path, PathBuf},
+};
+
+type Environment = BTreeMap<String, String>;
 
 #[derive(Deserialize)]
 struct ReviewCargoRequest {
-    env: BTreeMap<String, String>,
+    env: Environment,
     target: Option<PathBuf>,
     scratch: Option<PathBuf>,
+}
+
+#[derive(Deserialize)]
+struct LaunchCargoRequest {
+    #[serde(flatten)]
+    review: ReviewCargoRequest,
+    role: String,
+    probe_owned: bool,
+    harness: String,
+    work_dir: PathBuf,
+    pin: Option<Placement>,
 }
 
 /// Strip managed Cargo placement and keep an isolated test target supplied by the runner.
@@ -15,16 +32,57 @@ pub fn project(input: impl io::Read) -> Result<String, String> {
     project_with(input, &|key| std::env::var(key).ok())
 }
 
+/// Return the child environment and a path only when the launch skips the shared Cargo lease.
+pub fn project_launch(input: impl io::Read) -> Result<String, String> {
+    let LaunchCargoRequest {
+        mut review,
+        role,
+        probe_owned,
+        harness,
+        work_dir,
+        pin,
+    } = serde_json::from_reader(input).map_err(|_| "invalid Cargo launch environment")?;
+    let host = |key: &str| std::env::var(key).ok();
+    let (env, review_target) = if role == "review" && !probe_owned {
+        if harness != "claude" {
+            review.scratch = None;
+        }
+        let (env, target) = project_review(review, &host)?;
+        let target = match target {
+            Some(path) => path,
+            None => std::path::absolute(work_dir)
+                .map_err(|error| error.to_string())?
+                .join("target"),
+        };
+        (env, Some(target))
+    } else {
+        review.target = review.target.filter(|_| role == "review");
+        (project_shared(review, pin, &harness, &host)?, None)
+    };
+    serde_json::to_string(&(env, review_target)).map_err(|error| error.to_string())
+}
+
 /// Use the executing host's build preferences without sampling a build mount.
 fn project_with(
     input: impl io::Read,
     host: &dyn Fn(&str) -> Option<String>,
 ) -> Result<String, String> {
+    let request =
+        serde_json::from_reader(input).map_err(|_| "invalid review launch environment")?;
+    let (env, _) = project_review(request, host)?;
+    serde_json::to_string(&env).map_err(|error| error.to_string())
+}
+
+/// Clean managed target settings and project the review harness's optional test target.
+fn project_review(
+    request: ReviewCargoRequest,
+    host: &dyn Fn(&str) -> Option<String>,
+) -> Result<(Environment, Option<PathBuf>), String> {
     let ReviewCargoRequest {
         mut env,
         target,
         scratch,
-    } = serde_json::from_reader(input).map_err(|_| "invalid review launch environment")?;
+    } = request;
     let target_keys = [
         "CARGO_TARGET_DIR",
         "CARGO_BUILD_BUILD_DIR",
@@ -34,15 +92,78 @@ fn project_with(
     ];
     env.retain(|name, _| !target_keys.iter().any(|key| name.eq_ignore_ascii_case(key)));
     let sandboxed = scratch.is_some();
-    if let Some(target) = target.or_else(|| scratch.map(|path| path.join("cargo-target"))) {
-        let target = target.to_str().ok_or("review test target is not UTF-8")?;
-        for key in ["CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"] {
-            env.insert(key.into(), target.into());
-        }
+    let target = target
+        .filter(|path| !path.as_os_str().is_empty())
+        .or_else(|| scratch.map(|path| path.join("cargo-target")));
+    if let Some(target) = target.as_deref() {
+        let target = set_target(&mut env, target)?;
         if sandboxed {
             env.insert("PLANGRAPH_CARGO_TARGET_DIR".into(), target.into());
         }
     }
+    configure_compiler(&mut env, None, host);
+    Ok((env, target))
+}
+
+/// Render the admitted target for writers and probes using the existing placement resolver.
+fn project_shared(
+    request: ReviewCargoRequest,
+    pin: Option<Placement>,
+    harness: &str,
+    host: &dyn Fn(&str) -> Option<String>,
+) -> Result<Environment, String> {
+    let mut env = request.env;
+    let primary = match (request.target, pin) {
+        (Some(target), _) => target,
+        (None, Some(pin)) => {
+            pin.revalidate().map_err(|error| error.to_string())?;
+            env.insert(
+                cargo_build_target::PIN_ENV.into(),
+                serde_json::to_string(&pin).map_err(|error| error.to_string())?,
+            );
+            pin.primary
+        }
+        (None, None) => {
+            cargo_build_target::preview_child()
+                .map_err(|error| error.to_string())?
+                .primary
+        }
+    };
+    set_target(&mut env, &primary)?;
+    // Claude's child allowlist includes incremental mode, but excludes resource settings.
+    configure_compiler(&mut env, (harness != "claude").then_some(&primary), host);
+    for key in [
+        "RUSTC_WRAPPER",
+        "SCCACHE_CACHE_SIZE",
+        "SCCACHE_DIR",
+        "CARGO_HOME",
+        "PIP_CACHE_DIR",
+        "npm_config_cache",
+        "UV_CACHE_DIR",
+        "TMPDIR",
+    ] {
+        if let Some(value) = host(key).filter(|value| !value.is_empty()) {
+            env.insert(key.into(), value);
+        }
+    }
+    Ok(env)
+}
+
+/// Keep the Cargo target and build directory aligned.
+fn set_target<'a>(env: &mut Environment, target: &'a Path) -> Result<&'a str, String> {
+    let target = target.to_str().ok_or("Cargo target is not UTF-8")?;
+    for key in ["CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"] {
+        env.insert(key.into(), target.into());
+    }
+    Ok(target)
+}
+
+/// Apply the host compiler policy with resource settings for an admitted Cargo pool.
+fn configure_compiler(
+    env: &mut Environment,
+    primary: Option<&Path>,
+    host: &dyn Fn(&str) -> Option<String>,
+) {
     let home = host("HOME")
         .or_else(|| host("USERPROFILE"))
         .or_else(|| env.get("HOME").cloned())
@@ -54,9 +175,16 @@ fn project_with(
     let build = crate::rust_build::RustBuild::resolve(settings.as_deref(), &|key| {
         env.get(key).cloned().or_else(|| host(key))
     });
-    env.insert("CARGO_INCREMENTAL".into(), build.incremental_flag().into());
-    crate::compiler_cache::configure_launch(&mut env, home.as_deref(), host);
-    serde_json::to_string(&env).map_err(|error| error.to_string())
+    if primary.is_some() {
+        for line in build.env_lines(primary) {
+            if let Some((name, value)) = line.split_once('=') {
+                env.insert(name.into(), value.into());
+            }
+        }
+    } else {
+        env.insert("CARGO_INCREMENTAL".into(), build.incremental_flag().into());
+    }
+    crate::compiler_cache::configure_launch(env, home.as_deref(), host);
 }
 
 #[cfg(test)]

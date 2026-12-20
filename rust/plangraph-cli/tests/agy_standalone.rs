@@ -35,6 +35,119 @@ fn review_cargo_environment_cli_projects_scratch_target() {
     assert!(env.get("PLANGRAPH_ADMITTED_CARGO_TARGET").is_none());
 }
 
+/// The runner receives a real isolated path for reviews and null for shared leases.
+#[test]
+fn review_cargo_launch_cli_routes_shared_leases() {
+    use serde_json::{json, Value};
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let temp = tempfile::tempdir().unwrap();
+    let work = temp.path().join("review-workspace");
+    let isolated = temp.path().join("isolated");
+    let scratch = temp.path().join("scratch");
+    let shared = temp.path().join("shared");
+    let project = |role, probe_owned, target, scratch| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .args(["host", "review-cargo-env", "--launch"])
+            .env("HOME", temp.path())
+            .env("XDG_CONFIG_HOME", temp.path())
+            .env("PLANGRAPH_CARGO_TARGET_DIR", &shared)
+            .env_remove("PLANGRAPH_BUILD_MOUNTS")
+            .env_remove("PLANGRAPH_ADMITTED_CARGO_TARGET")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let request = json!({
+            "env": {"CARGO_TARGET_DIR": "/fixture/ambient", "FIXTURE_OTHER": "kept"},
+            "role": role, "probe_owned": probe_owned, "harness": "claude",
+            "work_dir": work, "target": target, "scratch": scratch,
+        });
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(request.to_string().as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<(Value, Value)>(&output.stdout).unwrap()
+    };
+
+    let (env, path) = project("review", false, None, None);
+    assert_eq!(path, json!(work.join("target")));
+    assert!(env.get("CARGO_TARGET_DIR").is_none());
+    let (env, path) = project("review", false, Some(&isolated), None);
+    assert_eq!(path, json!(isolated));
+    assert_eq!(env["CARGO_TARGET_DIR"], path);
+    let (env, path) = project("review", false, None, Some(&scratch));
+    assert_eq!(path, json!(scratch.join("cargo-target")));
+    assert_eq!(env["PLANGRAPH_CARGO_TARGET_DIR"], path);
+    for (role, owned, target, expected) in [
+        ("review", true, None, &shared),
+        ("review", true, Some(&isolated), &isolated),
+        ("implement", false, Some(&isolated), &shared),
+    ] {
+        let (env, path) = project(role, owned, target, None);
+        assert!(path.is_null());
+        assert_eq!(env["CARGO_TARGET_DIR"], json!(expected));
+        assert_eq!(env["CARGO_BUILD_BUILD_DIR"], env["CARGO_TARGET_DIR"]);
+        assert_eq!(env["FIXTURE_OTHER"], "kept");
+        assert!(env.get("CARGO_BUILD_JOBS").is_none());
+    }
+}
+
+/// Failure to invoke the helper leaves the runner's prepared review environment intact.
+#[test]
+fn review_launch_keeps_its_prepared_environment_on_helper_failure() {
+    let temp = tempfile::tempdir().unwrap();
+    let output = test_python::command()
+        .current_dir(temp.path())
+        .env("HOME", temp.path())
+        .env_remove("PLANGRAPH_BUILD_MOUNTS")
+        .args([
+            "-c",
+            r#"
+import asyncio, os, subprocess
+from unittest.mock import patch
+from plangraph.spawner.launch_spec import _LaunchOwned
+from plangraph.spawner.runner import SpawnerRunner
+
+async def launch_without_projection():
+    runner = SpawnerRunner(default_cwd=os.getcwd())
+    runner._child_envs = _LaunchOwned()
+    job = await runner.spawn('Review the fixture', 'claude-haiku-5-5', client='claude',
+                             role='review', prepare_launch=True, dry_run=True, gateway_online=False,
+                             extra_env={'CARGO_TARGET_DIR': '/fixture/isolated'})
+    assert job.status == 'dry_run', job.status
+    assert runner._child_envs[job.job_id].get('CARGO_TARGET_DIR') == '/fixture/isolated'
+
+with patch('plangraph.fleet_snapshot._projection_binary', side_effect=RuntimeError('missing')):
+    asyncio.run(launch_without_projection())
+for error in (FileNotFoundError(), subprocess.CalledProcessError(2, 'pg-spawnd'),
+              subprocess.TimeoutExpired('pg-spawnd', 15)):
+    with patch('plangraph.fleet_snapshot._projection_binary', return_value='pg-spawnd'), \
+         patch('subprocess.check_output', side_effect=error) as call:
+        asyncio.run(launch_without_projection())
+        assert any(args[0][1:4] == ['host', 'review-cargo-env', '--launch']
+                   for args, _ in call.call_args_list)
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// Review, implementation, and research fallbacks can use their headless tools.
 #[test]
 fn standalone_agy_carries_role_specific_permissions() {
@@ -127,14 +240,17 @@ fn write_remote_prompt_helpers(
     let source_dir = serde_json::json!(source);
     let module = serde_json::json!(source.join("plangraph/spawner/overflow.py"));
     let python_path = serde_json::json!(python);
+    let cli = serde_json::json!(env!("CARGO_BIN_EXE_plangraph"));
     write_private_executable(
         bin.join("pg-spawnd"),
         format!(
             r#"#!{python} -S
-import json, sys
+import json, os, sys
 if sys.argv[1:3] == ['host', 'build-target']:
     print(json.dumps(dict(schema=1, primary={target}, skipped=[], mount=None,
         device=1, inode=1, samples=[], free_bytes=1 << 40, total_bytes=1 << 40)))
+elif sys.argv[1:4] == ['host', 'review-cargo-env', '--launch']:
+    os.execv({cli}, [{cli}, *sys.argv[1:]])
 else:
     sys.exit(2)
 "#

@@ -273,7 +273,7 @@ class SpawnerRunner:
         )
 
         child_env = build_child_env(extra_env, headers=envelope_headers)
-        from .host_ready import cargo_child_env, harness_path
+        from .host_ready import harness_path
         child_env["PATH"] = harness_path(child_env)
         review_target = (extra_env or {}).get('CARGO_TARGET_DIR') if role == 'review' else None
         # D-3505: harnesses take their project dir from an inherited $PWD over the
@@ -361,7 +361,7 @@ class SpawnerRunner:
                 tools_event = configure_review_tests(
                     cmd, child_env, leg, role, self._ocdata_dirs, job_id,
                     worktree=work_dir, review_target=review_target)
-            child_env, review_target = (json.loads(__import__('subprocess').check_output([os.environ.get('PLANGRAPH_BIN') or (__import__('shutil').which('plangraph') if not os.environ.get('PG_JAIL_BIN') else None) or __import__('plangraph.spawner.host_ready_source', fromlist=['build_target_binary']).build_target_binary(), 'host', 'review-cargo-env'], input=json.dumps(dict(env=child_env, target=review_target, scratch=self._ocdata_dirs.get(job_id) if cmd[0] == 'claude' else None), default=str), text=True, encoding='utf-8', errors='replace', timeout=15)), True) if role == 'review' and __import__('plangraph.spawner.probe_cleanup', fromlist=['OWNED']).OWNED.get() is None else (cargo_child_env(child_env, pin_configured=True, target=review_target), review_target)
+            with __import__('contextlib').suppress(OSError, RuntimeError, ValueError, env_redact.subprocess.SubprocessError): child_env, review_target = json.loads(env_redact.subprocess.check_output([__import__('plangraph.fleet_snapshot', fromlist=['_projection_binary'])._projection_binary(), 'host', 'review-cargo-env', '--launch'], input=json.dumps(dict(env=child_env, role=role, probe_owned=__import__('plangraph.spawner.probe_cleanup', fromlist=['OWNED']).OWNED.get() is not None, pin=__import__('plangraph.spawner.host_ready_source', fromlist=['CARGO_BUILD']).CARGO_BUILD.get(), target=review_target, harness=cmd[0], scratch=self._ocdata_dirs.get(job_id), work_dir=work_dir), default=str), timeout=15, text=True, encoding="utf-8", errors="replace", stderr=env_redact.subprocess.DEVNULL))
             if render_reason is None:
                 self._child_envs[job_id] = child_env
 

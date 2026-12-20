@@ -26,6 +26,10 @@ pub(super) fn dispatch(args: &[String]) -> Option<i32> {
             pg_worker_core::cargo_review_env::project(std::io::stdin().lock())
                 .map_err(|error| format!("{verb}: {error}"))
         }
+        ("host", [verb, mode]) if verb == "review-cargo-env" && mode == "--launch" => {
+            pg_worker_core::cargo_review_env::project_launch(std::io::stdin().lock())
+                .map_err(|error| format!("{verb}: {error}"))
+        }
         ("postgres-keeper-source", []) => {
             pytest_postgres::read_postgres_support(std::io::stdin().lock())
                 .map(|selects| selects.to_string())

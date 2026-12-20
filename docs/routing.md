@@ -192,8 +192,8 @@ recorded live and utility-ranked leg orders per role.
 Standalone Antigravity launches use role-specific headless permissions. A
 review can use the plan-mode model's read tools, while an implementation
 receives the write permission needed for its workspace.
-The installed CLI shares the review Cargo environment projection with the
-spawner, including the isolated target supplied by a review sandbox.
+`plangraph host review-cargo-env --launch` returns the same environment and
+lease-routing target as the spawner, including paths supplied by a review sandbox.
 
 ## DeepSeek review identity (D-5641, D-5643)
 

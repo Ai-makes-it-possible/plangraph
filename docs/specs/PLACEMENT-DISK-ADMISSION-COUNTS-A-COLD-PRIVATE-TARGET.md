@@ -2,8 +2,8 @@
 
 - plan_source. D-7341 in pipeline-plan-1095, the 2026-12-20 incident in the implementation brief, and the original keeper digest preserved in the December 4 spec.
 - base commit. 1d565231e3fac7a495063e288ea4d698a4f6bcb5
-- card SHA-256. 3e14a1c4db04e0f927f398ff946fc0244b3c137b3030f9be712a6dedf0f0a82b
-- tree SHA-256. 5eb429ee75c7dcdb9cf0586e8f1e39e6370103c6df7ced3b5b891368ededac37
+- card SHA-256. cc0e7ffc43198fc40c62c196ed3260b62f2e50a7001907e40119cd0dc0bffaaf
+- tree SHA-256. 06ce8c7708eae64de5e02c50fea3adec52143bb6eccfb2ae18c57522d8d8f9a3
 - evidence_after_deploy. Record an admitted review-seat dry run on a worker with configured build mounts, with the absence of a managed target and without starting a seat.
 
 ## Objective
@@ -16,11 +16,15 @@ D-7341 updates the December 4 specification for the review-seat incident. The la
 
 ## State and ownership
 
-A review launch neither selects a managed Cargo placement nor acquires a managed Cargo lease. Strip ambient target and pin variables during review environment preparation. The review harness may provide the isolated target attached to an explicitly test-enabled review (`src/plangraph/routing_support/claude_seat.py::configure_review_tests`). The existing harness owns that directory and its cleanup. Use the existing mount placement and lease lifetimes for implement launches (`rust/pg-spawnd/src/native_writer_commands.rs::execute`, `src/plangraph/spawner/runner.py::SpawnerRunner.spawn`).
+A normal review strips ambient Cargo placement and skips the shared lease. Rust returns the explicit or sandbox scratch target when provided by the harness (`src/plangraph/routing_support/claude_seat.py::configure_review_tests`). Otherwise it returns the review workspace's default `target` path and leaves the Cargo target variables unset. The existing harness owns any scratch directory and its cleanup. A probe-owned launch or non-review launch returns a null lease-routing target, so the existing Python guard acquires the shared lease before dispatch. Writers retain the admitted Cargo target in the child environment (`rust/pg-spawnd/src/native_writer_commands.rs::execute`, `src/plangraph/spawner/runner.py::SpawnerRunner.spawn`).
 
 ## Call paths
 
-Remove the mount admission from Rust launch-adapter review preparation, including the adapter reused for retry. Send the review environment and optional isolated test target as JSON on stdin to `host review-cargo-env` and read its UTF-8 JSON response. `pg-spawnd` and `plangraph` expose the same projection (`rust/worker-core/src/cargo_review_env.rs::project`). Use the configured `PLANGRAPH_BIN`, a `plangraph` on PATH, or the paired spawner helper. Preserve the lease path for liveness probes identified by `src/plangraph/spawner/probe_cleanup.py::OWNED` and for non-review runs.
+Rust launch-adapter review preparation and retry skip managed mount admission. The runner resolves `pg-spawnd` through `_projection_binary` and sends the launch variables to `host review-cargo-env --launch` as JSON on stdin. The UTF-8 response is a pair containing the child environment and the path or null consumed by the existing lease guard. Both `pg-spawnd` and `plangraph` dispatch to the same Rust code.
+
+Review r1: answered, the placement fixture in `tests/conftest.py` remains scoped to `host build-target`. The fleet helper exposes the Rust command at the checkout path `_projection_binary` already searches, including when a test replaces PATH and HOME.
+
+Review r1: answered, a missing, stale, or slow projection helper leaves `child_env` and `review_target` as computed before the call. The runner continues through its existing harness and dispatch checks.
 
 ## Reuse
 
@@ -30,7 +34,8 @@ Keep native writer admission on `cargo_build_target::resolve_native` and its exi
 
 - `review_request_skips_cargo_admission_with_configured_mount` records the environment received by the adapter. The configured mount list is inherited, and the adapter receives no injected pin or target.
 - `review_launch_without_a_cargo_pin` drives `SpawnerRunner.spawn` with a configured mount, no pin, and inherited target overrides. It replaces `tests/test_claude_child_env.py::test_spawn_path_child_env_is_exactly_the_allowlist`. The dry Claude launch preserves the expected environment, including inherited cache settings, and strips Cargo placement and fields outside the allowlist.
-- `cargo_review_env::tests` covers inherited target removal, explicit and scratch-derived targets, compiler wrapper discovery, cache configuration, unavailable wrappers, and the `CARGO_INCREMENTAL` build and CI policies. `review_cargo_environment_cli_projects_scratch_target` exercises the installed `plangraph` command.
+- `cargo_review_env::tests` covers inherited target removal, explicit and scratch-derived targets, compiler wrapper discovery, cache configuration, unavailable wrappers, and the `CARGO_INCREMENTAL` build and CI policies. `review_cargo_environment_cli_projects_scratch_target` and `review_cargo_launch_cli_routes_shared_leases` exercise the installed `plangraph` command and the runner's path-or-null reply.
+- `review_launch_keeps_its_prepared_environment_on_helper_failure` drives the runner with unavailable, stale, and slow helpers and verifies its prepared target reaches the launch spec.
 - `native_implement_admits_a_build_mount_with_136_gib_free` drives native admission with a writable, separate filesystem fixture and the incident's free-space reading. It verifies the admitted placement and a refusal after headroom drops below the configured floor.
 
 ## Non-goals

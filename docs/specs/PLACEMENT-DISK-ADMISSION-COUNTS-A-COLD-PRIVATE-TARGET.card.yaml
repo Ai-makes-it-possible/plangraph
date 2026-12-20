@@ -12,6 +12,7 @@
         "rust/worker-core/src/cargo_build_target.rs"
       ],
       "write_set": [
+        ".github/actions/fleet-helper/action.yml",
         "src/plangraph/spawner/runner.py",
         "rust/pg-spawnd/src/launch.rs",
         "rust/pg-spawnd/src/launch_io.rs",

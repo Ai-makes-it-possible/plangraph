@@ -87,6 +87,12 @@ runs:
         test -x "$dir/plangraph"
         test -x "$dir/pg-policy"
         test -s "$dir/libpg_spawnd.so"
+        # Launch tests can override PATH and HOME. The resolver also searches the checkout.
+        checkout_release="$GITHUB_WORKSPACE/rust/target/release"
+        mkdir -p "$checkout_release"
+        if [ "$(realpath "$dir")" != "$(realpath "$checkout_release")" ]; then
+          install -m 755 "$dir/pg-spawnd" "$checkout_release/pg-spawnd"
+        fi
         echo "PLANGRAPH_ROUTING_LIB=$dir/libpg_spawnd.so" >> "$GITHUB_ENV"
         echo "PG_CHANGELOG_DOCS_BIN=$dir/pg-policy" >> "$GITHUB_ENV"
         echo "PLANGRAPH_TEST_FLEET_SPAWND=$dir/pg-spawnd" >> "$GITHUB_ENV"

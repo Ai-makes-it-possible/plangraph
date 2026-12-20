@@ -96,11 +96,13 @@ profiles. Over-cap busy hosts refuse a building role with
 `cargo_target_cap`, which names the measured cache path. If a conflicting lease
 blocks native push preflight, the receipt identifies the holder PIDs visible to
 the Linux worker. The receipt reports when the worker cannot verify a PID.
-Review seats launch without a managed Cargo target or a shared Cargo lease.
-The `host review-cargo-env` command uses the same Rust projection through both
-`pg-spawnd` and `plangraph`. It removes inherited target paths and placement pins.
-A test-enabled review can supply the isolated target owned by its test harness.
-Review liveness probes still pass through the probe's pre-dispatch Cargo lease.
+Normal review seats launch without a managed Cargo target or a shared Cargo lease.
+The `host review-cargo-env --launch` command uses the same Rust projection through
+`pg-spawnd` and `plangraph`. It removes inherited target paths and pins for normal
+reviews. The reply returns the harness's isolated target or the review workspace's
+default target path so the runner skips the shared lease. A missing, stale, or slow
+helper leaves the prepared environment and target in place.
+Review liveness probes return a null routing target and acquire the shared lease before dispatch.
 A lease timeout records a host-local fault. Cancellation closes the dispatch gate.
 Checkout and supervisor disk floors still apply.
 Idle hosts clear the shared cache before
