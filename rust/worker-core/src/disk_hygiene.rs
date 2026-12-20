@@ -68,6 +68,9 @@ mod inventory {
         /// Reader fault when process evidence may be incomplete.
         #[serde(skip)]
         pub degraded: Option<String>,
+        /// Advisory when the inventory covers the configured own-user cleanup scope.
+        #[serde(skip)]
+        pub reader_notice: Option<String>,
         /// Same-user processes with missing evidence in the fallback scan.
         #[serde(skip)]
         pub unreadable_own_processes: usize,
@@ -87,6 +90,7 @@ mod inventory {
                 open_paths: BTreeSet::new(),
                 cargo_targets: BTreeSet::new(),
                 degraded: None,
+                reader_notice: None,
                 unreadable_own_processes: 0,
             }
         }
@@ -128,7 +132,7 @@ mod inventory {
             paths(&self.cargo_targets)
         }
 
-        /// Require complete process evidence before scheduled removal.
+        /// Require complete evidence for the configured cleanup scope.
         pub fn require_complete(self) -> io::Result<Self> {
             match &self.degraded {
                 Some(reason) => Err(io::Error::other(reason.clone())),

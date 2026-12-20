@@ -163,6 +163,9 @@ documentation = "docs/TESTING.md"
 ["pg-disk-hygiene affected-test scratch"]
 documentation = "docs/host-tools.md"
 
+["pg-disk-hygiene own-user process inventory"]
+documentation = "docs/host-tools.md#single-user-process-inventory"
+
 ["plangraph land-train drive"]
 documentation = "docs/landing-train.md#drive-observed-parallel-trains"
 
