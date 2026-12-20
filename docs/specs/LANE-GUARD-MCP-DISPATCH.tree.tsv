@@ -1,0 +1,15 @@
+path	disposition	budget	entry points	new or changed
+rust/pg-spawnd/src/lane_reservation.rs	write	230	same-host multi-key reservation, compare-owner release and replacement	new
+rust/pg-spawnd/src/lane_register.rs	write	225	private destination queue and launch registration	new
+rust/pg-spawnd/src/lane_admit.rs	write	35	reuse validated admission at final registration	changed
+rust/pg-spawnd/src/cli.rs	write	10	register internal lane-register command	changed
+rust/pg-spawnd/src/main.rs	write	5	add registration modules	changed
+rust/pg-spawnd/src/records.rs	write	35	common admitted record persistence	changed
+src/plangraph/spawner/overflow.py	write	18	one private Rust final registration call	changed
+src/plangraph/spawner/seat_spawn.py	write	14	one Rust guarded local queue publication call	changed
+rust/pg-spawnd/tests/native_writer_mcp.rs	write	120	simultaneous destination MCP and queue registrations	changed
+rust/pg-spawnd/tests/lane_reservation.rs	write	170	crash, expiry and guard release fixtures	new
+docs/SPAWNER.md	write	28	lane ownership and accounting	changed
+capabilities.toml	write	10	local lane reservation contract	changed
+.docs-map	write	6	register reservation docs mapping	new
+changelog.d/LANE-GUARD-MCP-DISPATCH.md	write	6	record the implementation outcome	new

@@ -1,0 +1,46 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "KEEPER-SNAPSHOT-SERVE-IMPORT-BROKEN": {
+      "outcome": "Serve signed Keeper snapshots from the production checkout so the reader pull succeeds and oversight reports when the verified local copy stops refreshing.",
+      "read_set": [
+        "src/plangraph/keeper/snapshot_serve_path.py",
+        "src/plangraph/keeper/snapshot_serve.py",
+        "src/plangraph/keeper/snapshot_pull.py",
+        "deploy/systemd/pg-snapshot-pull.service",
+        "deploy/systemd/pg-snapshot-pull.timer",
+        "rust/plangraph-cli/src/oversight/timers.toml"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/snapshot_pull_health.rs",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/oversight/checks/operational.rs",
+        "rust/plangraph-cli/src/oversight/checks/operational_tests.rs",
+        "rust/plangraph-cli/tests/snapshot_pull_health.rs",
+        "docs/SNAPSHOT-SERVE-PATH.md",
+        "docs/keeper-snapshot-staleness.md",
+        "capabilities.toml",
+        ".docs-map",
+        "changelog.d/KEEPER-SNAPSHOT-SERVE-IMPORT-BROKEN.md"
+      ],
+      "exports": [
+        "plangraph snapshot-pull health --config FILE"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test snapshot_pull_health && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib oversight::checks::operational",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 10000
+    }
+  }
+}

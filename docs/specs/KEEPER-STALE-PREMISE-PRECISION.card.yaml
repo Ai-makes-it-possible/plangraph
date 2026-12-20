@@ -1,0 +1,42 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "KEEPER-STALE-PREMISE-PRECISION": {
+      "outcome": "Allow the decision that defines or orders an item to coexist with its claim while keeping later premise changes visible and reconfirmable.",
+      "read_set": [
+        "src/plangraph/keeper/store_context.py",
+        "src/plangraph/keeper/store_verbs.py",
+        "src/plangraph/keeper/cli_verbs.py",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/events.py"
+      ],
+      "write_set": [
+        "src/plangraph/keeper/evidence_decisions.py",
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "rust/plangraph-cli/src/keeper_policy/premise_index.rs",
+        "rust/plangraph-cli/tests/keeper_premise_precision.rs",
+        "docs/KEEPER.md",
+        "capabilities.toml",
+        ".docs-map",
+        "changelog.d/KEEPER-STALE-PREMISE-PRECISION.md"
+      ],
+      "exports": [
+        "keeper-policy premise-index",
+        "keeper reconfirm KEY DECISION"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_premise_precision",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 12500
+    }
+  }
+}

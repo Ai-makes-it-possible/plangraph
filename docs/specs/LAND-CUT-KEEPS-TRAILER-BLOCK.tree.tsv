@@ -1,0 +1,4 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/tests/land_cut_contract.rs	write	175	cross-command acceptance with a producer-issued fixture grant	new
+docs/landing-train.md	write	12	plain and authorized cut acceptance references	changed
+changelog.d/LAND-CUT-KEEPS-TRAILER-BLOCK.md	write	6	record the implementation outcome	new

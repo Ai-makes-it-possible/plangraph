@@ -1,0 +1,51 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-AGY-WRITERS-START-ON-CODING-VM": {
+      "outcome": "Launch plan-order agy, native Codex and Claude writers through one repository command that admits an eligible worker before considering the controller.",
+      "read_set": [
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/placement_admission.rs",
+        "rust/pg-spawnd/src/session/placement.rs",
+        "rust/worker-core/src/package_placement.rs",
+        "src/plangraph/spawner/cli.py",
+        "src/plangraph/spawner/service.py"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/writer_launch.rs",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/writer_placement.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "src/plangraph/spawner/overflow.py",
+        "src/plangraph/spawner/seat_spawn.py",
+        "rust/plangraph-cli/tests/writer_launch.rs",
+        "rust/pg-spawnd/tests/named_host_overflow.rs",
+        "rust/plangraph-cli/tests/writer_launch_live.rs",
+        "docs/SPAWNER.md",
+        "capabilities.toml",
+        ".docs-map",
+        "changelog.d/LE-AGY-WRITERS-START-ON-CODING-VM.md"
+      ],
+      "exports": [
+        "plangraph spawn-writer --card FILE --prompt-file FILE",
+        "worker-first writer placement receipt"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test writer_launch && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test named_host_overflow",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 21000
+    }
+  }
+}

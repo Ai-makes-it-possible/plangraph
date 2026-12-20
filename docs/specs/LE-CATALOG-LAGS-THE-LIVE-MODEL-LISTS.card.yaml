@@ -1,0 +1,62 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-CATALOG-LAGS-THE-LIVE-MODEL-LISTS": {
+      "outcome": "Keep a per-host review catalog current with the live OpenCode, agy and OmniRoute lists and verified serving status.",
+      "read_set": [
+        "catalog/ai-registry.json",
+        "catalog/ai-registry.schema.json",
+        "src/plangraph/spawner/leg_probe.py",
+        "src/plangraph/routing_support/resolver.py",
+        "src/plangraph/spawner/host_ready_source.py",
+        "src/plangraph/spawner/overflow.py",
+        "deploy/host-ready/host-ready.service",
+        "rust/plangraph-cli/src/probe_ledger.rs",
+        "skills/routing-registry/SKILL.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/catalog_reconcile.rs",
+        "rust/plangraph-cli/src/catalog_reconcile/providers.rs",
+        "rust/plangraph-cli/src/catalog_reconcile/store.rs",
+        "src/plangraph/planner/legs.py",
+        "src/plangraph/planner/routing.py",
+        "src/plangraph/spawner/leg_probe.py",
+        "rust/pg-spawnd/src/leg_ref.rs",
+        "rust/plangraph-cli/src/oversight/checks/mod.rs",
+        "rust/plangraph-cli/src/oversight/checks/model_catalog.rs",
+        "deploy/systemd/pg-model-catalog.service",
+        "deploy/systemd/pg-model-catalog.timer",
+        "deploy/manifest.toml",
+        "rust/plangraph-cli/tests/catalog_reconcile.rs",
+        "rust/pg-spawnd/tests/opencode_catalog.rs",
+        "docs/routing.md",
+        "docs/SPAWNER.md",
+        "capabilities.toml",
+        ".docs-map",
+        "changelog.d/LE-CATALOG-LAGS-THE-LIVE-MODEL-LISTS.md"
+      ],
+      "exports": [
+        "plangraph catalog reconcile --once",
+        "plangraph catalog snapshot",
+        "model catalog observation v1"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test catalog_reconcile && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test opencode_catalog",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "money",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 23000
+    }
+  }
+}
