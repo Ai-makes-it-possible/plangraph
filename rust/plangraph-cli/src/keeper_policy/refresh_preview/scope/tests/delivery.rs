@@ -3,15 +3,18 @@ use super::{json, Object, Python};
 use serde_json::Value;
 use std::{fs, path::Path};
 
+/// Run fixture Git with an isolated identity and config.
+fn git(repo: &Path, args: &[&str]) {
+    let output = pg_worker_core::git_test_support::command(repo)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{args:?}: {output:?}");
+}
+
 /// A mixed PR can carry a code commit without an item trailer and still deliver the item.
 fn landings(repo: &Path) {
-    let git = |args: &[&str]| {
-        let output = pg_worker_core::git_test_support::command(repo)
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{args:?}: {output:?}");
-    };
+    let git = |args: &[&str]| git(repo, args);
     git(&["init", "-qb", "main"]);
     git(&["commit", "--allow-empty", "-qm", "base"]);
     for (number, name, paths, trailers) in [
@@ -59,10 +62,69 @@ fn landings(repo: &Path) {
     }
 }
 
+/// Land thirteen independent keys in one PR and a refresh-only delivery in another.
+fn batch_landings(repo: &Path) -> (Vec<String>, Vec<String>) {
+    let git = |args: &[&str]| git(repo, args);
+    let spec_keys: Vec<_> = (1..=6).map(|i| format!("SPEC-{i}")).collect();
+    let code_keys: Vec<_> = (1..=7).map(|i| format!("CODE-{i}")).collect();
+    git(&["checkout", "-qb", "batch"]);
+    for (directory, keys) in [("docs/specs", &spec_keys), ("src", &code_keys)] {
+        for key in keys {
+            let path = format!("{directory}/{key}.rs");
+            fs::write(repo.join(&path), "delivery\n").unwrap();
+            git(&["add", &path]);
+            git(&[
+                "commit",
+                "-qm",
+                &format!("deliver {key}\n\nPlan-Item: demo:{key}"),
+            ]);
+        }
+    }
+    git(&["checkout", "-q", "main"]);
+    git(&[
+        "merge",
+        "--no-ff",
+        "-qm",
+        "Merge pull request #4 from fixture/batch",
+        "batch",
+    ]);
+    git(&["checkout", "-qb", "refresh"]);
+    fs::write(repo.join("docs/specs/refresh.md"), "specification\n").unwrap();
+    git(&["add", "docs/specs/refresh.md"]);
+    git(&[
+        "commit",
+        "-qm",
+        "specify refresh\n\nPlan-Item: demo:REFRESH",
+    ]);
+    git(&["checkout", "-q", "main"]);
+    fs::write(repo.join("src/upstream.rs"), "// upstream\n").unwrap();
+    git(&["add", "src/upstream.rs"]);
+    git(&["commit", "-qm", "upstream change"]);
+    git(&["checkout", "-q", "refresh"]);
+    git(&["merge", "--no-ff", "--no-commit", "main"]);
+    fs::write(repo.join("src/upstream.rs"), "// merge resolution\n").unwrap();
+    git(&["add", "src/upstream.rs"]);
+    git(&[
+        "commit",
+        "-qm",
+        "Merge main into refresh\n\nPlan-Item: demo:REFRESH",
+    ]);
+    git(&["checkout", "-q", "main"]);
+    git(&[
+        "merge",
+        "--no-ff",
+        "-qm",
+        "Merge pull request #5 from fixture/refresh",
+        "refresh",
+    ]);
+    (spec_keys, code_keys)
+}
+
 /// Refuse a spec PR on the initial pass and on a later pass after an item reopens.
 pub(super) fn exercise_spec_only_landings<'py>(py: &'py Python) {
     let repo = tempfile::tempdir().unwrap();
     landings(repo.path());
+    let (mut spec_keys, code_keys) = batch_landings(repo.path());
     let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
     let stub = |value: &Object<'py>| mock.call(&[], &[("return_value", value)]).unwrap();
     let builtins = py.module("builtins").unwrap();
@@ -227,8 +289,7 @@ pub(super) fn exercise_spec_only_landings<'py>(py: &'py Python) {
             .decode_json()
             .unwrap()
     };
-    let listed =
-        |key| json!([{"key":key,"state":"open","reason":"evidence_unverified: spec_only_landing"}]);
+    let listed = |key: &str| json!([{"key":key,"state":"open","reason":"evidence_unverified: spec_only_landing"}]);
     let preview = pass(&items, false);
     assert_eq!(preview["listed"], listed("demo:SPEC"), "{preview}");
     let report = pass(&items, true);
@@ -250,4 +311,28 @@ pub(super) fn exercise_spec_only_landings<'py>(py: &'py Python) {
             .unwrap(),
         2
     );
+    spec_keys.push("REFRESH".into());
+    let batch = spec_keys
+        .iter()
+        .chain(&code_keys)
+        .map(|key| item(key, "open", 1))
+        .collect::<Vec<_>>();
+    let report = pass(&batch, true);
+    assert_eq!(
+        report["closed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|close| close["key"].as_str().unwrap().to_owned())
+            .collect::<std::collections::BTreeSet<_>>(),
+        code_keys.iter().map(|key| format!("demo:{key}")).collect(),
+        "{report}"
+    );
+    for key in spec_keys {
+        let expected = listed(&format!("demo:{key}"));
+        assert!(
+            report["listed"].as_array().unwrap().contains(&expected[0]),
+            "{report}"
+        );
+    }
 }

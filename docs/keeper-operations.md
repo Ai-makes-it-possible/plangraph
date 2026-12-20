@@ -448,10 +448,10 @@ It warms the range before locking, closes in pages, and publishes or queues the 
 A complete apply advances the private state directory's cursors for successful repositories and retains pending keys.
 Failed repositories retain their cursors. The journal reports partial deliveries as `merged-part`.
 
-A landing whose changed paths are all under `docs/specs/`, `changelog.d/`,
-or `docs-map.d/*.map` supplies no delivery evidence. Keeper reports
-`spec_only_landing` in `listed` when every landing for the item is spec-only.
-A landing that also changes code can close the item through the usual gates.
+Keeper reports `spec_only_landing` when an item has no landing commits that touch
+paths outside `docs/specs/`, `changelog.d/` and `docs-map.d/*.map`. Multi-item
+landings require the item's own `Plan-Item` on each contributing commit. Untagged
+commits count for a single-item landing. Merges of main supply no changed paths.
 
 Run `plangraph merge-close --keeper-scope --full` once to rebuild the historical
 index, apply eligible items, and seed the cursors. The same explicit command
