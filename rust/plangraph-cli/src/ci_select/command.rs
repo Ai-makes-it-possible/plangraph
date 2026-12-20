@@ -110,7 +110,8 @@ fn select(root: &Path, argv: &[String]) -> Result<(), String> {
     )?;
     let candidate = args.candidate()?;
     let (full, affected) = selection_mode(&args, candidate);
-    let (base, head) = (args.get("base"), args.get("head"));
+    let base = dispatch::comparison_base(root, &args)?;
+    let (base, head) = (base.as_str(), args.get("head"));
     let changed = if full {
         None
     } else if !base.is_empty() && !head.is_empty() {
@@ -180,7 +181,10 @@ fn select(root: &Path, argv: &[String]) -> Result<(), String> {
     } else {
         selection::packages(root, changed.as_deref().unwrap_or_default(), &selected)
     };
-    let result = write_selection(selected, affected, &packages, proof.as_deref(), duplicate);
+    let mut result = write_selection(selected, affected, &packages, proof.as_deref(), duplicate);
+    if !base.is_empty() {
+        result.push_str(&format!("base={base}\n"));
+    }
     print!("{result}");
     if env::var_os("GITHUB_OUTPUT").is_some_and(|path| !path.is_empty()) {
         append("GITHUB_OUTPUT", &result)?;

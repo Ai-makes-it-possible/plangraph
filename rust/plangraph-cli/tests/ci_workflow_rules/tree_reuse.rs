@@ -313,6 +313,7 @@ fn exact_tree_reuse_or_full_ci() {
         env() {
           [[ "$*" == '-u GH_TOKEN cargo run '*'ci select --event pull_request '* ]] || return 25
           echo fresh=true >> "$GITHUB_OUTPUT"
+          echo "base=$BASE_SHA" >> "$GITHUB_OUTPUT"
         }
     "#;
     for (reuse, proof, archive, expected) in [

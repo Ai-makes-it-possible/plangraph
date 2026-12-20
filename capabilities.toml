@@ -7,6 +7,9 @@ documentation = "docs/ci-gate.md#docs-only-workflow-selection"
 ["CI full pull request result reuse"]
 documentation = "docs/ci-gate.md#event-based-suite-selection"
 
+["CI dispatch on main"]
+documentation = "docs/ci-gate.md#event-based-suite-selection"
+
 ["plangraph affected-test-run"]
 documentation = "docs/TESTING.md#fast-writer-l2-and-pr-checks"
 
