@@ -1,0 +1,28 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CODEX-AGY-ACP-SPIKE-D6310": {
+      "outcome": "Select a verified native transport per harness from a measured protocol spike.",
+      "read_set": [
+        "rust/pg-spawnd/src/tools_list.json",
+        "rust/worker-core/src/events/agy.rs",
+        "docs/SPAWNER.md"
+      ],
+      "write_set": [],
+      "exports": [],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "jq -e '([.runs[].candidate] | sort) == [\"agy-omniroute-acp\",\"codex-acp\",\"codex-app-server\"] and all(.runs[]; (.disposition | length) > 0 and (if .disposition == \"verified\" then (.served_model|length)>0 and (.quota_scope|length)>0 and (.first_event_ms>=0) and (.completion_ms>=.first_event_ms) and (.terminal_events==1) and .steer_verified else (.reason|length)>0 end)) and (.decisions | keys) == [\"agy\",\"codex\"]' \"$ACP_PROBE_EVIDENCE\"",
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 14000,
+      "window_class": null,
+      "check_kind": "regression"
+    }
+  }
+}

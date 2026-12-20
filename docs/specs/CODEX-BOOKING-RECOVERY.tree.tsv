@@ -1,0 +1,11 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/main.rs	write	9	Codex booking compatibility dispatch	changed
+rust/plangraph-cli/src/codex_booking.rs	write	260	SQLite status, reserve and settle	new
+rust/plangraph-cli/src/codex_booking/probe.rs	write	190	scheduled Codex proof and result shaping	new
+rust/plangraph-cli/tests/codex_booking.rs	write	290	command, transaction and scheduling parity	new
+src/plangraph/routing_support/leg_state.py	write	20	Codex status call and deletions	changed
+src/plangraph/spawner/leg_probe.py	write	45	scheduled Codex call and obsolete branches	changed
+tests/test_spawner_leg_state.py	write	95	delete only cases ported to Rust	changed
+tests/test_leg_probe_w1.py	write	95	delete only cases ported to Rust	changed
+docs/SPAWNER.md	write	22	quota probe and booking contract	new
+changelog.d/codex-booking-recovery.md	write	6	release entry	new

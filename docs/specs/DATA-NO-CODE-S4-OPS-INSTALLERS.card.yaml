@@ -1,0 +1,44 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "DATA-NO-CODE-S4-OPS-INSTALLERS": {
+      "outcome": "Serve active data-checkout installer behaviors from the shared Rust host installer.",
+      "read_set": [
+        "docs/setup.md",
+        "deploy/earlyoom/prefer.regex",
+        "deploy/earlyoom/avoid.regex",
+        "rust/plangraph-cli/src/host_sync.rs"
+      ],
+      "write_set": [
+        "setup/manifest.toml",
+        "rust/plangraph-cli/src/setup.rs",
+        "rust/plangraph-cli/src/setup/host_ops.rs",
+        "rust/plangraph-cli/src/setup/oom.rs",
+        "rust/plangraph-cli/src/setup/mcp.rs",
+        "rust/plangraph-cli/src/setup/delegation.rs",
+        "rust/plangraph-cli/tests/setup_contract.rs",
+        "rust/plangraph-cli/tests/setup_host_ops.rs",
+        "deploy/manifest.toml",
+        "docs/setup.md",
+        "changelog.d/DATA-NO-CODE-S4-OPS-INSTALLERS.md"
+      ],
+      "exports": [
+        "plangraph setup apply/check --component",
+        "paired legacy installer disposition inventory"
+      ],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test setup_contract --test setup_host_ops",
+      "risk_tags": [
+        "migration",
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 55000,
+      "window_class": null
+    }
+  }
+}

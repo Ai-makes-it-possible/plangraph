@@ -1,0 +1,56 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "DATA-RULES-DECISIONS-LESSONS-IN-OMNIGRAPH": {
+      "outcome": "Switch routine knowledge readers to the verified Omnigraph projection with keeper decision authority.",
+      "read_set": [
+        "docs/og-memory-contract.md",
+        "rust/og-memory/src/import.rs",
+        "rust/og-memory/src/readback.rs",
+        "rust/og-memory/src/http_recall.rs",
+        "src/plangraph/keeper/evidence.py"
+      ],
+      "write_set": [
+        "rust/og-memory/src/lib.rs",
+        "rust/og-memory/src/approved_schema.rs",
+        "rust/og-memory/src/commands.rs",
+        "rust/og-memory/src/main.rs",
+        "rust/og-memory/src/router_ledger.rs",
+        "rust/og-memory/src/router_projection.rs",
+        "rust/og-memory/tests/router_ledger.rs",
+        "rust/og-memory/tests/fixtures/memory-v1-approved.pg",
+        "rust/pg-ctx/src/nav/build.rs",
+        "rust/pg-ctx/src/nav/markdown.rs",
+        "rust/pg-ctx/tests/navigation.rs",
+        "rust/pg-ctx/README.md",
+        "src/plangraph/keeper/evidence_decisions.py",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/repos.rs",
+        "rust/plangraph-cli/tests/decision_projection.rs",
+        "skills/router-core/SKILL.md",
+        "skills/route-question/SKILL.md",
+        "skills/spec-creation/SKILL.md",
+        "skills/attended-implementer/SKILL.md",
+        "AGENTS.md",
+        "docs/og-memory-contract.md",
+        "changelog.d/DATA-RULES-DECISIONS-LESSONS-IN-OMNIGRAPH.md"
+      ],
+      "exports": [
+        "og-memory router-ledger plan/apply",
+        "og-memory router-projection get/search/bundle"
+      ],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p og-memory --test router_ledger && cargo test --locked --manifest-path rust/Cargo.toml -p pg-ctx --test navigation && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test decision_projection",
+      "risk_tags": [
+        "migration",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 65000,
+      "window_class": null
+    }
+  }
+}
