@@ -3,10 +3,26 @@ rust/plangraph-cli/src/claim_heartbeat.rs	write	240	command, authenticated claim
 rust/plangraph-cli/src/claim_heartbeat_roster.rs	write	240	owner roster, fleet and PR liveness reader	new
 rust/plangraph-cli/src/keeper_events.rs	write	30	Client fenced JSON POST	changed
 rust/plangraph-cli/src/lib.rs	write	4	register claim-heartbeat module	changed
-rust/plangraph-cli/src/port_commands.rs	write	12	claim-heartbeat CLI dispatch	changed
 rust/plangraph-cli/tests/claim_heartbeat.rs	write	340	CLI roster and Keeper wire tests	new
 docs/KEEPER.md	write	20	live roster renewal command	changed
 capabilities.toml	write	7	orchestrator claim heartbeat	changed
 changelog.d/ORCH-CLAIM-HEARTBEAT-LIVE-ROSTER.md	write	3	item-level renewal reporting	new
 docs-map.d/1d026fde0b6fb3d20612d16fe38f7f06d58c6246493d9c1d138730eabf1db7cd.map	write	1	claim heartbeat Rust mapping	new
 docs-map.d/1b23b41ba6f4bb0d515850540cad380cb3a4ddabfa280062a1607a91273158a9.map	write	1	claim heartbeat integration test mapping	new
+rust/plangraph-cli/src/main.rs	write	8	dispatch after loading effective Keeper environment	changed
+rust/pg-spawnd/src/main.rs	write	3	register exact claim liveness probe module	changed
+rust/pg-spawnd/src/cli.rs	write	12	claim-writer-live host-local read-only verb	changed
+rust/pg-spawnd/src/claim_writer_live.rs	write	255	proof from guarded native record or current Claude launch	new
+rust/pg-spawnd/src/worker_liveness.rs	write	22	share canonical self-host and native records state path	changed
+rust/pg-spawnd/src/session/mod.rs	write	6	share Claude process proof helper with the owner probe	changed
+rust/pg-spawnd/src/session/restart.rs	write	6	re-export bounded daemon worker and PID proof	changed
+rust/pg-spawnd/src/session/restart/cli.rs	write	38	extract reusable live Claude proof from Machine	changed
+rust/pg-spawnd/tests/claim_writer_live.rs	write	290	owner verb tests with real process and fixture agent roster	new
+rust/plangraph-cli/tests/fixtures/claim-heartbeat/batch-roster.json	write	70	owner roster, current and superseded membership fixture	new
+rust/plangraph-cli/tests/fixtures/claim-heartbeat/writer-live.json	write	65	native and Claude owner command transcript	new
+rust/plangraph-cli/tests/fixtures/claim-heartbeat/github-prs.json	write	50	open, closed and stale-head forge fixtures	new
+rust/pg-spawnd/tests/fixtures/claim-heartbeat/claude-launch.json	write	45	current and superseded launch/run bindings	new
+rust/pg-spawnd/tests/fixtures/claim-heartbeat/claude-agents.json	write	55	current, stale and ambiguous runtime identities	new
+docs/spawner-sessions.md	write	12	exact claim liveness subprocess and scope	changed
+docs-map.d/8464d09371ac558f4185cbca8fd4405f2b1e3b8e8a0c0c9a53f152449f241c9a.map	write	1	map source pattern rust/pg-spawnd/src/claim_writer_live.rs to docs/spawner-sessions.md	new
+docs-map.d/84342769eb9f5f371d322d844e5aab6fd1bb5e39965a1964ef08a79d6358970a.map	write	1	map source pattern rust/pg-spawnd/tests/claim_writer_live.rs to docs/spawner-sessions.md	new

@@ -21,3 +21,7 @@ docs/routing.md	write	7	launch monitor reservation boundary	changed
 docs-map.d/30ef2736f82fd70c55084151fe83c87bc663a88579e8c7bdac057026cbfd9682.map	write	1	durable execution-group mapping	new
 docs-map.d/27af93cb7fbe4fb5f049af0a548ef27fc9252082f56638b5ebd5fb6b77c3eddf.map	write	1	group submit mapping	new
 docs-map.d/0d167eff7f25b3bc72bae266b887e8796e95e8860e5bc488a6a0864f7e46c84c.map	write	1	group integration test mapping	new
+rust/worker-core/src/run/slot_bind/execution_group_test_hooks.rs	write	140	test-only before-bind and exec barrier callbacks	new
+rust/pg-spawnd/Cargo.toml	write	6	execution-group-test-hooks feature forwards worker-core test support	changed
+rust/pg-spawnd/src/serve.rs	write	28	install test-only barrier hook from disposable daemon state	changed
+docs-map.d/1911ed13877542f3cacb97d315286252cc8a1c52e26b1ab2f630aea24388ae79.map	write	1	map source pattern rust/worker-core/src/run/slot_bind/execution_group_test_hooks.rs to docs/SPAWNER.md	new

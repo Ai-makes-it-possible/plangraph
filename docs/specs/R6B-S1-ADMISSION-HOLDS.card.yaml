@@ -9,7 +9,8 @@
         "rust/worker-core/src/run/record.rs",
         "rust/worker-core/src/run/lifecycle.rs",
         "rust/pg-spawnd/src/seat_admission.rs",
-        "rust/pg-spawnd/src/serve.rs"
+        "rust/pg-spawnd/src/run_query_cli.rs",
+        "rust/worker-core/Cargo.toml"
       ],
       "write_set": [
         "rust/worker-core/src/run/supervisor.rs",
@@ -33,7 +34,11 @@
         "docs/routing.md",
         "docs-map.d/30ef2736f82fd70c55084151fe83c87bc663a88579e8c7bdac057026cbfd9682.map",
         "docs-map.d/27af93cb7fbe4fb5f049af0a548ef27fc9252082f56638b5ebd5fb6b77c3eddf.map",
-        "docs-map.d/0d167eff7f25b3bc72bae266b887e8796e95e8860e5bc488a6a0864f7e46c84c.map"
+        "docs-map.d/0d167eff7f25b3bc72bae266b887e8796e95e8860e5bc488a6a0864f7e46c84c.map",
+        "rust/worker-core/src/run/slot_bind/execution_group_test_hooks.rs",
+        "rust/pg-spawnd/Cargo.toml",
+        "rust/pg-spawnd/src/serve.rs",
+        "docs-map.d/1911ed13877542f3cacb97d315286252cc8a1c52e26b1ab2f630aea24388ae79.map"
       ],
       "exports": [
         "Supervisor::start_group",
@@ -47,7 +52,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --lib && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test execution_group_holds --test reconcile_serve",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --lib && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --features execution-group-test-hooks --test execution_group_holds --test reconcile_serve",
       "window_class": "128k",
       "risk_tags": [
         "public-contract"
