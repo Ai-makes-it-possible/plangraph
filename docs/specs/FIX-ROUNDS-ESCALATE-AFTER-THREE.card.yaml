@@ -12,12 +12,15 @@ cards:
       - "rust/pg-spawnd/src/native_batch_steps_actions.rs"
       - "rust/pg-spawnd/src/native_writer_commands.rs"
       - "docs/specs/FIX-ROUND-RESUME-THROUGH-SPAWNER.md"
+      - "src/plangraph/settings.py"
+      - "tests/test_review_method.py"
     write_set:
       - "rust/pg-spawnd/src/round_progress.rs"
       - "rust/pg-spawnd/src/round_progress_history.rs"
+      - "rust/pg-spawnd/src/round_progress_verdict.rs"
+      - "rust/pg-spawnd/src/round_progress_tests.rs"
       - "rust/pg-spawnd/src/round_progress_batch_tests.rs"
       - "rust/pg-spawnd/src/round_replan.rs"
-      - "rust/pg-spawnd/src/round_replan_ports.rs"
       - "rust/pg-spawnd/src/round_replan_report.rs"
       - "rust/pg-spawnd/src/round_replan_tests.rs"
       - "rust/pg-spawnd/src/native_writer.rs"
@@ -26,9 +29,16 @@ cards:
       - "rust/pg-spawnd/src/native_batch_steps_actions.rs"
       - "rust/pg-spawnd/src/native_writer_commands.rs"
       - "rust/pg-spawnd/src/native_writer_stop_tests.rs"
+      - "rust/pg-spawnd/src/native_writer_tests.rs"
+      - "rust/pg-spawnd/src/batch_writer_brief.rs"
+      - "rust/pg-spawnd/src/batch_writer_brief_tests.rs"
+      - "rust/pg-spawnd/src/runs.rs"
+      - "rust/pg-spawnd/src/runs_progress_tests.rs"
+      - "skills/batch-writer/SKILL.md"
       - "skills/unattended-orchestration/cards/batch.md"
       - "docs/skills/rule-disposition.md"
       - "docs/spawner-operations.md"
+      - "docs/native-writer-progress-admission.md"
       - "changelog.d/FIX-ROUNDS-ESCALATE-AFTER-THREE.md"
     exports:
       - "round_progress::admit"
@@ -41,9 +51,24 @@ cards:
     smoke_checks:
       - "git diff --check"
     check_cmd: >-
-      cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd fix_round_policy
+      bash -o pipefail -c 'cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd
+      --bin pg-spawnd fix_round_policy | awk '"'"'{print} /^test .* \.\.\. ok$/ {
+      sub(/^.*::/, "", $2); passed[$2]=1 } END {
+      n=split("counts_mixed_causes_once_on_resume two_misses_routes_once_and_retains_writer five_unresolved_rounds_return_original_claims legacy_missing_evidence_never_records_progress docs_share_the_native_stop_rule", cases, " ");
+      for (i=1; i<=n; i++) if (!passed["fix_round_policy_" cases[i]]) exit 1
+      }'"'"''
     heldout_check: null
     window_class: 256k
     risk_tags:
       - "public-contract"
     estimate_tokens: 75000
+ops:
+  - op: add_dep
+    key: plangraph:FIX-ROUNDS-ESCALATE-AFTER-THREE
+    dep: plangraph:LE-LANE-REBASE-AFTER-TRAIN-BY-HAND
+  - op: add_dep
+    key: plangraph:FIX-ROUNDS-ESCALATE-AFTER-THREE
+    dep: plangraph:FIX-ROUNDS-S2-REPLAN-PLANNER-USES-FAILURE-EVIDENCE
+  - op: add_dep
+    key: plangraph:FIX-ROUNDS-ESCALATE-AFTER-THREE
+    dep: plangraph:FIX-ROUNDS-S3-NATIVE-CODEX-IN-THE-LEDGER

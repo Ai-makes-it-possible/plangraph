@@ -2,8 +2,8 @@
 
 - plan_source: Supplied Keeper digest for `plangraph:LE-LANE-REBASE-AFTER-TRAIN-BY-HAND`; D-6806, rule 3.124, D-7171 and D-7267.
 - base commit: `e75569ca387213a86155c6c1a8727b4f225d4b9a`
-- card SHA-256: 61a7646d18415d84aad562879ab0a88392393de729550a5a54855255394841d7
-- tree SHA-256: e82c6bf64b699b55a007bbd86643100c2e0191675458f8f63a502d5e7a0a9fe7
+- card SHA-256: fc238dcf19e031ffa67a8bac9b234516e6fd9f10a02f5e8ab87cac4a238b3393
+- tree SHA-256: c19626070a6af44e0863e4114e5ef5c0641edc5ce9ff68b287aaf1994087ca3d
 - evidence_after_deploy: Capture two independently owned pull requests after a real main advance. Record each original head, current base, merge probe result and review disposition, and confirm neither PR acquired the other batch’s commits.
 
 ## Objective
@@ -17,7 +17,7 @@ Keep review admission moving after main advances while preserving each batch’s
 
 ## State and ownership
 
-The active native run owns its existing run-private pin and its worktree. Resolve the exact source head from that run's local branch record and the exact default ref from its registered remote. Fetch with explicit destination and `--no-write-fetch-head`. Use the run identifier in the pin namespace and the existing supervisor lock. Before retrying, recapture the source head and its expected stamp. A changed source head or stamp follows the normal check and review path. A fetch or merge probe error records the existing refusal and leaves the PR and the lane branch untouched. Retain the previous review binding in the run record. Resume must refresh the base and recompute any outstanding retry against the same lane.
+The active native run owns its run-private pin and worktree. Resolve the exact source head from its local branch record and the exact default ref from its registered remote. Fetch into an explicit destination with `--no-write-fetch-head`, under the existing supervisor lock and run namespace. Before retrying, recapture the source head and its expected stamp. A changed stamp keeps the refusal from `native_batch_steps_actions.rs::review_run`, including the `base_stale retry moved the fast-check stamp` detail. Save the stale response and terminate that admitted retry before any new seat call. On a later normal admission, the owner supplies a fresh exact-head stamp and matching review basis. A changed head likewise requires fresh admission. A fetch or merge probe failure records the refusal and leaves the PR and lane branch untouched. Resume refreshes the base and recomputes any outstanding retry against the same lane.
 
 ## Call paths
 
@@ -29,9 +29,9 @@ Use `native_writer_base.rs::pin_ref`, `prepare_review_base`, `probe_review_merge
 
 ## Tests
 
-- `main_move_lane_retries_from_its_isolated_pin` drives the production native review retry with two independently owned fixture heads and two main updates, one after the first seat preparation. Interleave ref updates. Assert each retry prepares against its own source and refreshed main and leaves both original lane trees and refs intact.
-- `main_move_lane_reuses_evidence_only_for_unchanged_review_scope` drives that caller twice, first with matching provenance and unchanged scope, then with a changed scoped blob or absent provenance. Assert reuse in the first case and exactly one scoped review request in the second. Use a fake seat transport and real Git.
-- `main_move_lane_refuses_conflict_or_foreign_head_after_resume` drives the resumed native retry, checks the refusal detail and confirms no seat or branch mutation. Include a dropped fetch, a foreign commit and a dirtied worktree.
+- `main_move_lane_reuses_evidence_only_for_unchanged_review_scope` drives `Actions::review_run` with a basis move that leaves the reviewed scope and provenance unchanged. The base invokes the seat again. The failing assertion is zero additional seat calls and retention of the prior receipt in this case. A changed scoped blob or absent provenance is the regression control and requests one scoped review. Use the fake seat transport and real Git.
+- `main_move_lane_retries_from_its_isolated_pin` extends the existing baseline control `native_writer_moving_main_tests.rs::native_writer_reviews_and_publishes_when_main_moves` with two independently owned heads and two main updates interleaved between preparations. Assert each retry preserves the lane tree and reads its own source and refreshed base.
+- `main_move_lane_refuses_conflict_or_foreign_head_after_resume` is a negative regression control through the resumed native retry. Check failed fetch, conflict and unowned or dirty source head. A changed-stamp subcase must return the existing error and leave the seat call count unchanged.
 
 ## Non-goals
 
@@ -39,4 +39,4 @@ The GitHub merge queue owns candidate integration. The batch writer owns any con
 
 ## Acceptance
 
-Run the named Rust cases in the card and confirm all three execute. In the deployed witness retain both branch identities and the review receipt or exact refusal. The normal queue path owns integration with main.
+Run the three named Rust cases. Land this item before `FIX-ROUNDS-ESCALATE-AFTER-THREE`. Its card declares the Keeper prerequisite for their shared edits to `native_writer_flow.rs`, `native_batch_steps_actions.rs` and `docs/spawner-operations.md`. In the deployed witness retain both branch identities and the review receipt or exact refusal.

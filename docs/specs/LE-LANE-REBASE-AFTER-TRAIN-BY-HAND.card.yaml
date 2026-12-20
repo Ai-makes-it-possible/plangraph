@@ -9,11 +9,13 @@ cards:
       - "rust/pg-spawnd/src/native_writer_review.rs"
       - "rust/pg-spawnd/src/native_batch_steps_actions.rs"
       - "rust/pg-spawnd/src/native_writer_flow.rs"
+      - "rust/pg-spawnd/src/native_writer_moving_main_tests.rs"
     write_set:
       - "rust/pg-spawnd/src/native_writer_base.rs"
       - "rust/pg-spawnd/src/native_batch_steps_actions.rs"
       - "rust/pg-spawnd/src/native_writer_flow.rs"
       - "rust/pg-spawnd/src/native_writer_base_tests.rs"
+      - "rust/pg-spawnd/src/native_writer_moving_main_tests.rs"
       - "docs/spawner-operations.md"
       - "changelog.d/LE-LANE-REBASE-AFTER-TRAIN-BY-HAND.md"
     exports:
@@ -25,7 +27,12 @@ cards:
     smoke_checks:
       - "git diff --check"
     check_cmd: >-
-      cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd main_move_lane
+      bash -o pipefail -c 'cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd
+      --bin pg-spawnd main_move_lane | awk '"'"'{print} /^test .* \.\.\. ok$/ {
+      sub(/^.*::/, "", $2); passed[$2]=1 } END {
+      n=split("reuses_evidence_only_for_unchanged_review_scope retries_from_its_isolated_pin refuses_conflict_or_foreign_head_after_resume", cases, " ");
+      for (i=1; i<=n; i++) if (!passed["main_move_lane_" cases[i]]) exit 1
+      }'"'"''
     heldout_check: null
     window_class: 128k
     risk_tags:

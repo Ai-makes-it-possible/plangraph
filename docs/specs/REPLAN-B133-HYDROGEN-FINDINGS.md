@@ -2,8 +2,8 @@
 
 - plan_source: Supplied Keeper digest for `plangraph:REPLAN-B133-HYDROGEN-FINDINGS`; retained batch133 7c5a055b, b172 disposition D-6860, dependency D-7088, D-7207 and D-7267.
 - base commit: `e75569ca387213a86155c6c1a8727b4f225d4b9a`
-- card SHA-256: 0b8d93241fac51955dbed7190f25842925877111e3005ff58a23355f10391b48
-- tree SHA-256: f9d567fde6ccef625466244fcdc62d2c2e571e76bffd843a985d1f6c73f35794
+- card SHA-256: 4fe188afdc46fac3b13b39b31a2616c8f0ec62958e62adafa90f076bd59f80e5
+- tree SHA-256: ba47e339a5c42bab6bf17eae4e715e3eba0f3b7cb2c7cc8acfeceb3c87cdad56
 - evidence_after_deploy: Record a dispatched part’s exact reviewer binding and Keeper merge-close result, plus a two-key valid positive control and a headless-witness refusal. Retain the delta review and each original finding's delivery SHA or verification receipt.
 
 ## Objective
@@ -24,21 +24,32 @@ The retained branch at `7c5a055b` and historical spec at `a3e6d88f3` document th
 
 ## State and ownership
 
-The spawner remains owner of the finished run record; the Keeper owns authenticated record custody and item/seat accounting. Reuse the existing secure local/mirrored record lookup and file trust checks. The Rust policy sees already-read records and caller expectations and returns a typed proof or refusal. Build the expected heads and item binding from existing Keeper arguments. A missing completion, absent head, scalar or null is a refusal before any membership/equivalence decision. Treat origin receipts and writer records as non-review inputs, reject ambiguous local/mirrored records, and apply the existing exact scope and protected seat requirements. This read-only policy adds no lock, lease, record mutation or scope grant.
+The spawner owns the finished record. Keeper owns custody and accounting, including trusted local/mirrored lookup, ref validation and item/run/host identity checks. The native request has `expected_heads: Vec<CommitSha>` in every case, even for a single head. Normalize the single-head string from `require_train_review` and the list from `_merged_backfill` into the same array at the bridge. Reject null, empty, duplicate, non-string or malformed heads before validation. Pass the expected diff and smart-verdict bindings and caller booleans independently. A scalar, null or missing completion or head refuses before any completion field lookup or membership test.
 
 ## Call paths
 
-`store_waiver.py::_merged_backfill`, the journal verification in `store_merge_locks.py`, and `counted_at_head` and `smart_verdict_leg` all consume the same adapter. Leave capture of trusted records with the adapter. Replace the Python validation/seat-projection block with one Rust call line under D-7250, removing the replaced logic and helpers only when they have no remaining caller. Round-trip the existing seat model, run ID, exact head, optional smart leg and refusal fields. Malformed native output or tool failure maps to the current evidence-unverified behavior. For historical recorded-harness cases accept only the caller's authorized evidence mode with all original passing checks, including file-read and executed-test proof where already required. Preserve family, plan-pin, verdict and scope exclusions. Reuse Rust verdict readers for existing grammars and preserve compatibility with historical accepted texts.
+`store_waiver.py::_merged_backfill`, `store_merge_locks.py::require_train_review`, `counted_at_head` and `smart_verdict_leg` continue through the same adapter. Replace the validation and projection block within the trusted-record loop with one call-and-append line. Success exits 0 and writes exactly one JSON seat object with `model`, `verdict`, `run_id`, `head` and the optional `smart_leg`. A policy refusal exits 1, malformed input or an internal policy error exits 2. Both write empty stdout and bounded stderr with a reason code. The bridge decodes stdout using `json.loads` with subprocess checking omitted. An empty or malformed stdout raises `JSONDecodeError` (a `ValueError`), which `_merged_backfill` and the `require_train_review` callers already translate to the existing evidence refusal. Spawn I/O errors follow their caught `OSError` path. Bound inputs and consume an internal deadline in Rust so timeout returns empty stdout and exit 2. Validate native output shape at the Rust boundary before emission.
+
+`rust/pg-policy/src/line_policy/port_invocation.rs::validate` currently requires a pre-existing input value and accepts `return json.loads(...)`, while this bridge assembles a fixed JSON object and appends the decoded seat. Obtain a Gate-Edit decision for the two exact Keeper port envelopes before dispatch. Under that grant add a capability-specific grammar case for the literal `keeper-policy review-seat` command, the fixed payload keys below, and the single append/decode envelope. The second case is the exact deployment-inventory handoff specified by its dependent card. Keep generic bridge rules intact. Tests in `rust/pg-policy/tests/language_gate.rs` must prove that both allowlisted envelopes pass and a changed argv, subprocess control option, additional Python statement or caller-defined payload code refuses. Record the ports in `rust/pg-policy/python-port-inventory.tsv` when each Python call actually lands.
 
 ## Reuse
 
-Use `evidence_spawner.py::record` for the trusted read boundary, `review_binding` and the existing completed attempt facts for exact binding, the Rust review evidence model in `worker-core/src/review_part_acceptance.rs` for matching where equivalent, and `land_train_merge_body` for real Keeper record fixtures. No alternate GO, trailer, lane-merge proof or D-id interpretation is needed.
+Use `evidence_spawner.py::record` for custody and `worker-core/src/review_part_acceptance.rs` for existing binding checks where equivalent. The stdin payload carries only `record`, `expected_heads`, `expected_review_binding`, `allow_cli_reported`, `require_diff_head`, `require_explicit_accept`, `train_delta`, `verdict_binding`, `family`, `required_leg_ids`, `smart_leg_ids` and `sonnet_leg_id`. Resolve these former Python helper dependencies as follows.
+
+| Current helper | Retained owner at the boundary |
+| --- | --- |
+| `review/family.py::model_family` | Pass the trusted `family` projection, using the existing typed served-model check. Rust compares it with the record's asserted served family. |
+| `evidence_spawner.py::_passing_review` and `review/verdict.py::has_files_read` | Share `worker-core/src/review_split.rs::parse_verdict_text`, `parse_test_gaming_text` and `has_files_read`. Add the existing Keeper-specific suffix/order profile in that module, preserving accepted legacy wording and rejecting fences, conflicting verdicts, duplicated gaming and trailing prose. |
+| `evidence_spawner.py::_quota_refusal` and `_one_serving_attempt` | Reuse provider-shape detection in `worker-core/src/run/review_quota.rs::reason`. Preserve the Keeper's accepted subset and the legacy sole empty-attempt placeholder. Keep eligibility separate from producer telemetry. |
+| `evidence_spawner.py::_required_seat` | Pass `planner/legs.py::REVIEW_SEAT_LEGS` as `required_leg_ids`. Rust checks the record's exact chosen leg ID and file-read proof. |
+| `evidence_spawner.py::_smart_verdict_leg` | Pass `planner/seats.py::smart_review_legs` as `smart_leg_ids` and `planner/legs.py::REVIEW_SONNET` as `sonnet_leg_id`. Rust preserves the chosen/served attempt match, Sonnet effort requirement, request binding and file-read condition. |
 
 ## Tests
 
 - `keeper_review_seat_missing_completion_head_is_an_evidence_refusal` drives the actual Keeper close path from a Rust harness against empty, null, numeric, or mismatched completion head. Include an allowed CLI-reported record with a nonempty list as the completion object to reproduce the remaining base crash. Assert a typed refusal and absence of seat credit or mutation, then complete the same setup with a valid success.
 - `keeper_review_seat_secondary_item_requires_exact_binding` uses the real close fixture including normal and special seat scope, two bound items, an unbound third, a foreign head, and conflicting attempts. Confirm the accepted coverage is exactly the intended part and key.
 - `keeper_review_seat_legacy_resolution_regressions` drives the frozen Keeper path for PR-less proof with and without a valid lane decision and the zero-padded D-id pair. Run the named pg-policy and merge-body tests in the card for the other resolved findings.
+- `keeper_evidence_ports_accept_only_the_named_bridge_envelopes` drives the real `pg-policy --base` port gate with both permitted call shapes and malformed alternatives. In the Keeper integration also exercise a scalar caller head, a part-head list, and both nonzero native exits as caught `ValueError`.
 
 ## Non-goals
 
@@ -46,4 +57,4 @@ Use `evidence_spawner.py::record` for the trusted read boundary, `review_binding
 
 ## Acceptance
 
-Execute all three Rust commands, identify the cases that were already fixed on main, and attach an other-family delta review for the residual port. Coordinate the shared `keeper_policy.rs` registry and `docs/keeper-operations.md` edits with `TRAIN-DEPLOYMENT-EVIDENCE-GO-ENFORCEMENT` before assigning either writer.
+Run the card's Rust commands and identify the regressions already fixed on main. Attach an other-family delta review and the Gate-Edit decision for the bridge allowance. Land this port first. The deployment-inventory card names it as the prerequisite for `keeper_policy.rs`, `docs/keeper-operations.md`, `capabilities.toml` and the shared port declaration work.

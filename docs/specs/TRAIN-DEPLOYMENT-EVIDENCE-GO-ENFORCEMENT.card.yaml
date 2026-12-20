@@ -4,21 +4,26 @@ cards:
     outcome: "Expose a read-only Keeper inventory of unresolved deployment evidence for default-branch landings, including completed items."
     read_set:
       - "src/plangraph/keeper/api_routes.py"
+      - "src/plangraph/keeper/api.py"
+      - "src/plangraph/keeper/context_sources.py"
       - "src/plangraph/keeper/store_close.py"
       - "src/plangraph/keeper/store_context.py"
       - "src/plangraph/keeper/store_support.py"
       - "src/plangraph/keeper/store_runs.py"
       - "src/plangraph/keeper/evidence.py"
       - "rust/plangraph-cli/src/keeper_policy/deploy_snapshot.rs"
+      - "rust/plangraph-cli/src/keeper_policy/deploy_snapshot/objects.rs"
       - "rust/plangraph-cli/src/keeper_policy/refresh_observations.rs"
     write_set:
       - "src/plangraph/keeper/api_routes.py"
       - "rust/plangraph-cli/src/keeper_policy.rs"
       - "rust/plangraph-cli/src/keeper_policy/deploy_snapshot.rs"
+      - "rust/plangraph-cli/src/keeper_policy/deploy_snapshot/objects.rs"
       - "rust/plangraph-cli/src/keeper_policy/deployment_inventory.rs"
       - "rust/plangraph-cli/tests/keeper_deployment_inventory.rs"
       - "docs/keeper-operations.md"
       - "capabilities.toml"
+      - "rust/pg-policy/python-port-inventory.tsv"
       - "changelog.d/TRAIN-DEPLOYMENT-EVIDENCE-GO-ENFORCEMENT.md"
     exports:
       - "keeper close_merged_auto inventory mode"
@@ -38,3 +43,7 @@ cards:
       - "public-contract"
       - "live-step"
     estimate_tokens: 57000
+ops:
+  - op: add_dep
+    key: plangraph:TRAIN-DEPLOYMENT-EVIDENCE-GO-ENFORCEMENT
+    dep: plangraph:REPLAN-B133-HYDROGEN-FINDINGS

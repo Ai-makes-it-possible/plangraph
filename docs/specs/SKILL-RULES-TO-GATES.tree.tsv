@@ -1,6 +1,7 @@
 path	disposition	budget	entry points	new or changed
 docs/skills/rule-disposition.md	write	40	set 1 index and links to subsequent dispositions	changed
-docs/skills/rule-disposition-s5.tsv	write	300	S5 scoped inventory and disposition records	new
+docs/skills/skill-rule-audit-s5.tsv	write	2454	approved sets 2–5 audit rows and header	new
+docs/skills/rule-disposition-s5.tsv	write	2454	one disposition and evidence reference per approved rule	new
 rust/pg-policy/src/main.rs	write	12	skill-rule inventory check dispatch	changed
 rust/pg-policy/src/skill_disposition.rs	write	245	rule coverage and citation validation	new
 rust/pg-policy/tests/skill_disposition.rs	write	210	policy command fixture tests	new
