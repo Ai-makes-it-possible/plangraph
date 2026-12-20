@@ -1,10 +1,10 @@
 //! Cache-only reclamation for terminal runs, sharing the automatic reaper's unlink path.
 use crate::{
-    automatic_reap::{hand_writer_roots, has_checkout_target, keep, with_cleanup, Cleanup, Mode},
+    automatic_reap::{has_checkout_target, keep, with_cleanup, Cleanup},
     cargo_cache, cargo_run_target,
     disk_finished_runs::{checkout, owner},
     disk_hygiene::Report,
-    reap_journal, reap_run_dirs, sweep_facts,
+    reap_journal, reap_run_dirs,
 };
 use std::{
     fs, io,
@@ -16,7 +16,7 @@ use std::{
 #[path = "finished_targets_tests.rs"]
 mod tests;
 
-/// Reclaim only reproducible targets when a release needs disk headroom.
+/// Reclaim reproducible targets of verified inactive runs when a release needs disk headroom.
 pub fn reap_finished_targets() -> io::Result<Report> {
     with_cleanup(Duration::from_secs(90), |cleanup, report| {
         let (builds, _) = crate::cargo_build_target::inventory();
@@ -29,12 +29,6 @@ pub fn reap_finished_targets() -> io::Result<Report> {
         primaries.dedup();
         let managed: Vec<_> = crate::work_disks::configured_roots().collect();
         reap_run_targets(cleanup, &managed, &primaries, report);
-        cleanup.hand_writers(
-            &hand_writer_roots(),
-            Mode::TargetsOnly,
-            &sweep_facts::origin_branch_pulls,
-            report,
-        );
     })
 }
 

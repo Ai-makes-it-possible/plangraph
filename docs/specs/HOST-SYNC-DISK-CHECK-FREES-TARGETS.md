@@ -1,9 +1,9 @@
 # Recheck release disk admission after reclaiming finished targets
 
-plan_source: batch b4r-1093, operator order 2026-12-20 and D-7318
+plan_source: batch b4r-1093, operator order 2026-12-20, D-7318 and D-7336
 base commit: a1261dee0b455560305f7285e19146c4c019211d
-card SHA-256: f973ae9da81414bfd7fe85e6d21b65d94a8082107f62dbcd268419c5e7cd4e90
-tree SHA-256: 2121ee37b5ddd6f35d3a2847b9e71a1502fceed765e282c50f4b5cca0a98c47b
+card SHA-256: e53957a1cc02346b64b076b35bf10f3051469b048fb7a1154929580edb6978c1
+tree SHA-256: 15835a83359f5da8cf08231945e82259dbaef18e8c9e5e63f9cf8c269e8cd06b
 evidence_after_deploy: Observe a pressured host-sync cycle reporting its reclamation and second mount sample without depending on the installed disk-hygiene binary.
 
 ## Objective
@@ -13,7 +13,7 @@ Give a local release build one bounded cache reclamation pass before refusing it
 ## Decision sources
 
 - The common release build path retries the same Cargo placement admission when it reports that no configured mount meets the floor or that the pinned build mount is below the floor. Other admission errors propagate. Check-only previews use their non-mutating placement check. [rust/plangraph-cli/src/host_sync_release/build.rs::target; rust/plangraph-cli/src/host_sync_release/rollout_preview.rs::local_build_target; rust/worker-core/src/cargo_build_target.rs::resolve_with_policy; rust/worker-core/src/work_disks.rs::select_with_policy]
-- Depend on HAND-WRITER-CLONE-REAPER for closed or merged pull evidence and shared cache-only removal. A run target needs terminal ownership from the existing run record or private Cargo pool ownership reader. Reuse the managed and state checkout layouts, the writer lock for in-checkout targets, and the Cargo lease for both layouts. [rust/worker-core/src/disk_finished_runs.rs::checkout; rust/worker-core/src/disk_finished_runs.rs::owner; rust/worker-core/src/sweep_runs.rs::target_run_ownership; rust/worker-core/src/cargo_run_target.rs::run_targets]
+- Reclaim only verified inactive run targets. A target needs terminal ownership from the existing run record or private Cargo pool ownership reader. Reuse the managed and state checkout layouts, the writer lock for in-checkout targets, and the Cargo lease where applicable. Keep targets with active or unknown owners, insufficient process evidence, live references, or protected contents. [rust/worker-core/src/disk_finished_runs.rs::checkout; rust/worker-core/src/disk_finished_runs.rs::owner; rust/worker-core/src/sweep_runs.rs::target_run_ownership; rust/worker-core/src/cargo_run_target.rs::run_targets; rust/worker-core/src/reaper/automatic.rs::Cleanup::target]
 
 ## State and ownership
 
@@ -21,11 +21,11 @@ One shared automatic cleanup lock serializes passes. Remove the private Cargo ta
 
 ## Call paths
 
-The timed rollout and explicit release installer reach the wrapper through the shared local build path, including the candidate hook build. Host-sync loads the same hand-writer root settings as the timer. [rust/plangraph-cli/src/host_sync_release.rs::install_with; rust/plangraph-cli/src/host_sync_release/claude_hooks.rs::install; deploy/systemd/plangraph-host-sync.service:7–9]
+The timed rollout and explicit release installer reach the wrapper through the shared local build path, including the candidate hook build. The pass inspects run worktrees and private run pools. [rust/plangraph-cli/src/host_sync_release.rs::install_with; rust/plangraph-cli/src/host_sync_release/claude_hooks.rs::install; rust/worker-core/src/reaper/finished_targets.rs::reap_run_targets]
 
 ## Reuse
 
-Call the reaper in-process without requiring an installed disk-hygiene executable. Reuse run and pool lookup and the same cache-removal path used by timer cleanup. [rust/worker-core/src/disk_finished_runs.rs::checkout; rust/worker-core/src/cargo_run_target.rs::run_targets; rust/worker-core/src/cargo_pool_trim.rs::remove_guarded_if]
+Call the reaper in-process without requiring an installed disk-hygiene executable. Reuse run and pool lookup, the Cargo target markers and the guarded cache-removal path. [rust/worker-core/src/disk_finished_runs.rs::checkout; rust/worker-core/src/cargo_run_target.rs::run_targets; rust/worker-core/src/private_targets.rs::has_cache_tag; rust/worker-core/src/cargo_pool_trim.rs::remove_guarded_if]
 
 ## Tests
 
@@ -35,6 +35,8 @@ Call the reaper in-process without requiring an installed disk-hygiene executabl
 ## Non-goals
 
 Keep the configured disk floor, inherited pin semantics, read-only previews, and installed release activation rules. Live deployment is separate from this batch. [rust/worker-core/src/cargo_build_target.rs::resolve_child; rust/plangraph-cli/src/host_sync_release/rollout_preview.rs::local_build_target]
+
+Later step under D-7336. Consider Cargo targets in hand-writer checkouts after the standalone reaper lands.
 
 ## Acceptance
 
