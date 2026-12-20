@@ -106,6 +106,9 @@ documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
 ["plangraph merge-close --keeper-scope"]
 documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
 
+["merge-close spec-only landing refusal"]
+documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
+
 ["pg-policy --check-changelog-docs"]
 documentation = "docs/ci-gate.md#changelog-and-documentation-policy"
 
