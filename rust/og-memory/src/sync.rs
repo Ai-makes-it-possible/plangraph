@@ -100,14 +100,10 @@ impl State {
             .map(|(k, b)| (k.clone(), b.reason.clone()))
             .collect()
     }
-    /// Drop unresolved inputs absent from a directory we have successfully scanned.
-    fn prune_directory(&mut self, prefix: &str, seen: &BTreeSet<&str>) {
-        let keep = |key: &str| {
-            key.strip_prefix(prefix)
-                .is_none_or(|name| seen.contains(name))
-        };
-        self.blocked.retain(|key, _| keep(key));
-        self.pending.retain(|key, _| keep(key));
+    /// Drop unresolved inputs absent from a successful scan of the projects root.
+    fn prune_missing(&mut self, seen: &BTreeSet<String>) {
+        self.blocked.retain(|key, _| seen.contains(key));
+        self.pending.retain(|key, _| seen.contains(key));
     }
     fn record(
         &mut self,
@@ -195,18 +191,18 @@ pub fn run<T: Transport>(
     // Directories without transcripts cannot name their project; `project-map.json`
     // ({"<Claude project dir>": "<slug>"}) names it explicitly.
     let map: BTreeMap<String, String> = read_json(&cfg.state.join(PROJECT_MAP))?;
+    let mut seen = BTreeSet::new();
     for mut dir in memory_dirs(&cfg.root, &cfg.home)? {
         if let Some(slug) = map.get(&dir.dir_name) {
             dir.project = Some(slug.clone());
         }
         let (files, excluded) = memory_files(&dir.path)?;
         let prefix = format!("{}:", dir.dir_name);
-        let seen = files.iter().map(|(name, _)| name.as_str()).collect();
-        state.prune_directory(&prefix, &seen);
         let mut keys = Vec::new();
         let mut changed = Vec::new();
         for (name, bytes) in files {
             let key = format!("{prefix}{name}");
+            seen.insert(key.clone());
             let hash = content_hash(&bytes);
             if state.checkpoint.get(&key) == Some(&hash) || state.exhausted(&key, &hash) {
                 continue;
@@ -228,6 +224,7 @@ pub fn run<T: Transport>(
             excluded,
         });
     }
+    state.prune_missing(&seen);
     let finished = now();
     manifest.finish(finished);
     state.save(&cfg.state)?;

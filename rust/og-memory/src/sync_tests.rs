@@ -139,8 +139,19 @@ fn outage_keeps_the_checkpoint_shows_lag_and_recovers() {
     assert!(state.pending.is_empty() && state.blocked.is_empty());
 }
 #[test]
-/// A deleted input disappears from retained recall and the persisted lag report.
+/// Deleting a blocked file, its memory directory, or its project clears its review state.
 fn deleting_a_blocked_input_clears_recall_and_pending_age() {
+    for remove in [
+        |dir: &Path| fs::remove_file(dir.join("a.md")),
+        |dir: &Path| fs::remove_dir_all(dir),
+        |dir: &Path| fs::remove_dir_all(dir.parent().unwrap()),
+    ] {
+        assert_deleted_input_is_cleared(remove);
+    }
+}
+
+/// Verify recall and lag after removing one input at a selected directory level.
+fn assert_deleted_input_is_cleared(remove: impl FnOnce(&Path) -> io::Result<()>) {
     let f = fixture(true);
     let mut m = Memory::new(MockTransport::default());
     m.transport.outage = true;
@@ -150,7 +161,7 @@ fn deleting_a_blocked_input_clears_recall_and_pending_age() {
     assert_eq!(state.retained("plangraph").len(), 1);
     assert_eq!(state.pending.len(), 1);
 
-    fs::remove_file(f.memory_dir.join("a.md")).unwrap();
+    remove(&f.memory_dir).unwrap();
     let outcome = run(&mut m, &caps(), &f.cfg, &now).unwrap();
     assert!(matches!(outcome, Outcome::Ran { lag_seconds: 0, .. }));
     let state = State::load(&f.cfg.state).unwrap();

@@ -93,13 +93,15 @@ pub struct MemoryDir {
 
 /// Every `<root>/<project dir>/memory` directory, sorted by project directory name.
 /// A symlinked project directory or `memory` directory is never traversed.
+/// Metadata errors other than disappearance abort discovery so callers can trust the inventory.
 pub fn memory_dirs(root: &Path, home: &str) -> io::Result<Vec<MemoryDir>> {
     let mut dirs = Vec::new();
     for entry in fs::read_dir(root)? {
         let project_dir = entry?.path();
         let project_meta = match fs::symlink_metadata(&project_dir) {
             Ok(meta) => meta,
-            Err(_) => continue,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
         };
         if !project_meta.is_dir() || project_meta.file_type().is_symlink() {
             continue;
@@ -107,7 +109,8 @@ pub fn memory_dirs(root: &Path, home: &str) -> io::Result<Vec<MemoryDir>> {
         let memory = project_dir.join("memory");
         let memory_meta = match fs::symlink_metadata(&memory) {
             Ok(meta) => meta,
-            Err(_) => continue,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
         };
         if !memory_meta.is_dir() || memory_meta.file_type().is_symlink() {
             continue;
@@ -143,10 +146,11 @@ pub fn memory_files(dir: &Path) -> io::Result<Files> {
             .unwrap_or_default();
         let metadata = match fs::symlink_metadata(&path) {
             Ok(metadata) => metadata,
-            Err(_) => {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 excluded.push(name);
                 continue;
             }
+            Err(error) => return Err(error),
         };
         if name == INDEX_FILE
             || !name.ends_with(".md")

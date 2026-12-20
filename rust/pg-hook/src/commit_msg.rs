@@ -8,17 +8,17 @@ use std::process::{Command, ExitCode, Stdio};
 const GATE_SNAPSHOT: &str = ".commit-msg-gate";
 const TRAILER_POLICY_ERROR: &str = "cannot read commit trailer policy";
 
-/// Install when absent or when the existing binary contains the original install markers.
-fn should_install_pre_commit(path: &Path) -> std::io::Result<bool> {
+/// Recognize managed binaries by their markers or by a match with the installed commit hook.
+fn should_install_pre_commit(path: &Path, commit_msg: &Path) -> std::io::Result<bool> {
     match std::fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_file() => {
             let contents = std::fs::read(path)?;
             Ok(contents.contains(&0)
-                && [GATE_SNAPSHOT, TRAILER_POLICY_ERROR].iter().all(|marker| {
+                && ([GATE_SNAPSHOT, TRAILER_POLICY_ERROR].iter().all(|marker| {
                     contents
                         .windows(marker.len())
                         .any(|window| window == marker.as_bytes())
-                }))
+                }) || (commit_msg.is_file() && contents == std::fs::read(commit_msg)?)))
         }
         Ok(_) => Ok(false),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
@@ -33,14 +33,14 @@ fn install(root: &Path) -> Result<i32, Box<dyn std::error::Error>> {
     if !root.join("tools/ci_commit_gate.py").is_file() {
         return Err("checkout has no commit gate".into());
     }
-    std::fs::copy(
-        root.join("tools/ci_commit_gate.py"),
-        hooks.join(GATE_SNAPSHOT),
+    pg_worker_core::run::record_io::atomic_write_private(
+        &hooks.join(GATE_SNAPSHOT),
+        &std::fs::read(root.join("tools/ci_commit_gate.py"))?,
     )?;
     let executable = std::env::current_exe()?;
     let destination = hooks.join("commit-msg");
     let pre_commit = hooks.join("pre-commit");
-    let install_pre_commit = should_install_pre_commit(&pre_commit)?;
+    let install_pre_commit = should_install_pre_commit(&pre_commit, &destination)?;
     if destination.canonicalize().ok().as_ref() != Some(&executable) {
         std::fs::copy(&executable, &destination)?;
     }

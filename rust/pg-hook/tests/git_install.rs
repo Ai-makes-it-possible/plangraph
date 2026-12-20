@@ -199,8 +199,9 @@ fn reinstall_refreshes_a_stale_pre_commit_and_preserves_a_custom_hook() {
     assert!(git(root, &["init", "-b", "main"]).status.success());
     let hooks = root.join("tools/hooks");
     std::fs::create_dir_all(&hooks).unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     std::fs::copy(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/ci_commit_gate.py"),
+        source.join("tools/ci_commit_gate.py"),
         root.join("tools/ci_commit_gate.py"),
     )
     .unwrap();
@@ -218,12 +219,19 @@ fn reinstall_refreshes_a_stale_pre_commit_and_preserves_a_custom_hook() {
     let current = std::fs::read(hooks.join("commit-msg")).unwrap();
     let mut stale = current.clone();
     stale.extend_from_slice(b"previous build");
-    std::fs::write(&pre_commit, stale).unwrap();
+    pg_worker_core::executable_test_support::write_executable(&pre_commit, stale);
+    install();
+    assert!(std::fs::read(&pre_commit).unwrap() == current);
+
+    let legacy = b"\0older managed build";
+    for name in ["commit-msg", "pre-commit"] {
+        pg_worker_core::executable_test_support::write_executable(hooks.join(name), legacy);
+    }
     install();
     assert!(std::fs::read(&pre_commit).unwrap() == current);
 
     let custom = b"#!/bin/sh\nexit 0\n";
-    std::fs::write(&pre_commit, custom).unwrap();
+    pg_worker_core::executable_test_support::write_executable(&pre_commit, custom);
     install();
     assert_eq!(std::fs::read(&pre_commit).unwrap(), custom);
 }
