@@ -13,6 +13,11 @@ pub(super) const BINDING: &str = "PLANGRAPH_PREFLIGHT_BINDING";
 
 pub(super) type Environment = BTreeMap<String, String>;
 
+/// Resolve a home consistently for artifacts, settings and telemetry.
+pub(super) fn home<T>(get: impl Fn(&str) -> Option<T>) -> Option<T> {
+    get("HOME").or_else(|| get("USERPROFILE"))
+}
+
 /// Record the checked revision without acquiring any cleanup resources.
 pub(super) fn begin(input: Value) -> Result<Value, String> {
     let (root, base, head, mut environment): (PathBuf, String, String, Environment) =
@@ -51,8 +56,8 @@ pub(super) struct BindRequest {
 #[derive(Serialize, Deserialize)]
 pub(super) struct Binding {
     pub(super) root: PathBuf,
-    pub(super) base: String,
-    pub(super) head: String,
+    pub(super) base: Option<String>,
+    pub(super) head: Option<String>,
     pub(super) source: Option<(String, String)>,
     pub(super) checkout: Option<String>,
 }
@@ -65,14 +70,14 @@ impl Binding {
             .canonicalize()
             .map_err(|error| error.to_string())?;
         let repo = repository(&root)?;
-        let spec = revision(&repo, &input.head)?;
+        // The check families decide whether they can use a missing comparison.
+        let spec = revision(&repo, &input.head).ok();
         let head = spec
-            .single()
-            .ok_or("preflight head must identify one commit")?
-            .to_string();
+            .as_ref()
+            .and_then(|spec| spec.single())
+            .map(|id| id.to_string());
         let source = spec
-            .into_references()
-            .0
+            .and_then(|spec| spec.into_references().0)
             .map(|mut reference| {
                 let name = reference.name().as_bstr().to_string();
                 reference
@@ -82,9 +87,9 @@ impl Binding {
             .transpose()
             .map_err(|error| error.to_string())?;
         Ok(Self {
-            base: commit(&repo, &input.base)?,
+            base: commit(&repo, &input.base).ok(),
             head,
-            checkout: Some(commit(&repo, "HEAD")?),
+            checkout: commit(&repo, "HEAD").ok(),
             root,
             source,
         })
@@ -102,8 +107,8 @@ impl Binding {
         }
         Ok(Self {
             root,
-            base: String::new(),
-            head: String::new(),
+            base: None,
+            head: None,
             source: None,
             checkout: None,
         })

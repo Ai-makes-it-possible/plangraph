@@ -18,7 +18,7 @@ use std::{
 
 use super::{
     policy_key, preflight_disk,
-    preflight_session::{commit, repository, Binding, Environment, BINDING},
+    preflight_session::{commit, home, repository, Binding, Environment, BINDING},
 };
 
 const RETRY: Duration = Duration::from_millis(100);
@@ -151,28 +151,22 @@ fn placement(
     if request.env.contains_key(BINDING) {
         return Err("preflight-cargo requires admitted Cargo placement".into());
     }
-    if request
-        .env
-        .get(cargo_build_target::BUILD_MOUNTS)
-        .is_some_and(|value| !value.is_empty())
-    {
-        let pin = cargo_build_target::resolve_child().map_err(|error| error.to_string())?;
-        if pin.mount.is_none() {
-            return Err(
-                "preflight-cargo requires admitted Cargo placement on a build mount".into(),
-            );
-        }
-        return Ok(pin);
+    let get = |key: &str| {
+        request
+            .env
+            .get(key)
+            .filter(|value| !value.is_empty())
+            .map(String::as_str)
+    };
+    if let Some(mounts) = get(cargo_build_target::BUILD_MOUNTS) {
+        return cargo_build_target::resolve_requested_mounts(mounts, get)
+            .map_err(|error| error.to_string());
     }
     let configured = request
         .env
         .get("PLANGRAPH_CARGO_TARGET_DIR")
         .or_else(|| request.env.get("CARGO_TARGET_DIR"));
-    let home = request
-        .env
-        .get("HOME")
-        .or_else(|| request.env.get("USERPROFILE"))
-        .map_or(binding.root.as_path(), Path::new);
+    let home = home(get).map_or(binding.root.as_path(), Path::new);
     let primary =
         cargo_cache::shared_target_from(configured.map(std::ffi::OsStr::new), home, &request.cwd)
             .map_err(|error| error.to_string())?;
@@ -191,9 +185,12 @@ fn physical_name(path: &Path) -> Vec<u8> {
 impl Admission {
     /// Keep stdout reserved for command output and flush every lifecycle row.
     fn emit(&self, phase: &str, reason: &str, pid: Option<u32>) {
+        let (Some(base), Some(head)) = (&self.binding.base, &self.binding.head) else {
+            return;
+        };
         let row = json!({
-            "version": 1, "request_id": self.request_id, "base": self.binding.base,
-            "head": self.binding.head, "target_id": self.target_id, "target_class": self.target_class,
+            "version": 1, "request_id": self.request_id, "base": base,
+            "head": head, "target_id": self.target_id, "target_class": self.target_class,
             "step": self.step, "phase": phase, "reason": reason, "at_ns": platform::now(),
             "pid": pid, "child_exit_ns": self.exit.map(|exit| exit.0),
             "exit_code": self.exit.and_then(|exit| exit.1),
@@ -288,6 +285,15 @@ impl Admission {
         command
             .env("CARGO_TARGET_DIR", target)
             .env("CARGO_BUILD_BUILD_DIR", target);
+        if !self.request.env.contains_key("RUSTUP_TOOLCHAIN") {
+            match pg_worker_core::env_check::pinned_channel(&self.binding.root) {
+                Ok(Some(channel)) => {
+                    command.env("RUSTUP_TOOLCHAIN", channel);
+                }
+                Ok(None) => (),
+                Err(error) => return failure("admission_failed", error),
+            }
+        }
         let keydir = if matches!(self.step, Step::PolicyBuild) {
             match policy_key::target(&self.binding.root, target) {
                 Ok(path) => {

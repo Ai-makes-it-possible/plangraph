@@ -227,6 +227,9 @@ and the spike's replay test when selected. Ordinary preflight also runs workspac
 doctests through Cargo. Preflight prints `HUNG <binary>::<test>` for a nextest
 `TIMEOUT` and fails the Rust check. The repository and preflight require a
 nonempty `# reason:` comment above any nextest timeout override.
+The Rust CLI preflight fixtures exercise the real target lease with a stub Cargo.
+They check the inherited build settings, checkout toolchain pin, and train CLI
+staging before affected tests start.
 
 The hosted `rust-test` jobs reuse the archive's `pg-spawnd` executable once the
 test helper verifies that the namespace target is the current shard's private

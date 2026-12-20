@@ -256,8 +256,7 @@ pub(super) fn record_cost(argv: &[String]) -> Result<(), String> {
         .map(PathBuf::from)
         .or_else(|| env::var_os("PLANGRAPH_TELEMETRY_DIR").map(PathBuf::from))
         .or_else(|| {
-            env::var_os("HOME")
-                .or_else(|| env::var_os("USERPROFILE"))
+            super::preflight_session::home(|key| env::var_os(key).filter(|value| !value.is_empty()))
                 .map(|home| PathBuf::from(home).join(".local/share/plangraph/telemetry"))
         })
         .ok_or("missing telemetry directory")?;
@@ -343,7 +342,11 @@ pub(super) fn data(args: &[String]) -> Result<(), String> {
         "preflight-caller-timeout" => super::preflight_cargo::caller_timeout(input)?,
         "preflight-policy" => super::preflight_cargo::policy(input)?,
         "preflight-policy-command" => {
-            super::preflight_cargo::policy_command(Path::new(input.as_str().unwrap_or_default()))
+            let root = input
+                .as_str()
+                .filter(|root| !root.is_empty())
+                .ok_or("preflight-policy-command requires a checkout path")?;
+            super::preflight_cargo::policy_command(Path::new(root))
         }
         "preflight-train" => super::preflight_cargo::train(input)?,
         "merge-path-policy" => json!([

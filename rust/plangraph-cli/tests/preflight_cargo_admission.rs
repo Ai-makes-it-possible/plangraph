@@ -9,6 +9,9 @@ mod fixture;
 #[path = "preflight_cargo_admission/regressions.rs"]
 mod regressions;
 
+#[path = "preflight_cargo_admission/command_cases.rs"]
+mod command_cases;
+
 use fixture::{script, Fixture};
 use pg_worker_core::cargo_cache;
 use std::{
@@ -286,7 +289,7 @@ fn stale_preflight_releases_admission_with_terminal_receipt() {
 
 /// A local train test receives a staged CLI and the build uses the primary lease.
 #[test]
-fn train_fixture_build_uses_the_preflight_admission() {
+fn test_preflight_builds_train_cli_once_before_affected_tests() {
     let fixture = Fixture::new();
     let root = fixture.dir.path();
     fs::create_dir(root.join("tests")).unwrap();
@@ -294,14 +297,21 @@ fn train_fixture_build_uses_the_preflight_admission() {
     fs::write(
         root.join("tools/checks/affected_tests.py"),
         r#"import json, os, subprocess, sys
+from pathlib import Path
 if "--run" in sys.argv:
-    raise SystemExit(subprocess.call([os.environ["PLANGRAPH_TEST_CLI"]]))
+    cli = Path(os.environ["PLANGRAPH_TEST_CLI"])
+    assert cli.is_file() and not cli.is_relative_to(Path(os.environ["CARGO_TARGET_DIR"]))
+    trace = Path(os.environ["FIXTURE_TRACE"]).read_text().splitlines()
+    assert sum("--bin plangraph" in line for line in trace) == 1, trace
+    raise SystemExit(subprocess.call([cli]))
 print(json.dumps({"tests": ["tests/test_hooks_prepush_paths.py"]}))
 "#,
     )
     .unwrap();
     let (status, rows, detail) = fixture
-        .start_mode("local", "", &fixture.head, false)
+        .start_configured("local", "", &fixture.head, false, |command| {
+            command.env("FIXTURE_TRACE", root.join("train-builds"));
+        })
         .finish();
     assert!(status.success(), "{detail}");
     let train = rows

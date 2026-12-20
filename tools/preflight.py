@@ -692,7 +692,7 @@ def _main(argv, root, cleanup):
                 ("rust", None), ("tests", [] if args.fast or args.lane else [tests])]
     summary, exit_code, stopped, scrub_bad = [], 0, False, False
     try:
-        reuse_without_build = (args.lane and policy_build_command(root) is not None
+        reuse_without_build = (args.lane
                                and not changed_rust_paths(root, args.scrub_base or args.base, args.head))
     except (SkipFamily, OSError, subprocess.TimeoutExpired):
         reuse_without_build = False

@@ -145,6 +145,48 @@ fn manifest_only_preflight_does_not_inherit_a_checkout_binding() {
     assert!(!result.status.success(), "{result:?}");
 }
 
+#[test]
+fn preflight_comparison_can_leave_either_ref_unresolved() {
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    git(root, &["init", "-qb", "main"]);
+    let head = commit(root, "file", "text\n");
+    for (base, candidate) in [("missing", "HEAD"), ("HEAD", "missing")] {
+        let result = ci_data("preflight-begin", json!([root, base, candidate, {}]));
+        assert!(result.status.success(), "{result:?}");
+        let env: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        let binding: serde_json::Value =
+            serde_json::from_str(env["PLANGRAPH_PREFLIGHT_BINDING"].as_str().unwrap()).unwrap();
+        let resolved = |name| {
+            if name == "HEAD" {
+                json!(head)
+            } else {
+                serde_json::Value::Null
+            }
+        };
+        assert_eq!(binding["base"], resolved(base));
+        assert_eq!(binding["head"], resolved(candidate));
+        assert_eq!(binding["checkout"], head);
+    }
+}
+
+#[test]
+fn policy_command_rejects_missing_or_nonstrings_without_probing_the_cwd() {
+    for input in [
+        serde_json::Value::Null,
+        json!(""),
+        json!({"root": "."}),
+        json!(42),
+    ] {
+        let result = ci_data("preflight-policy-command", input);
+        assert!(
+            !result.status.success() && result.stdout.is_empty(),
+            "{result:?}"
+        );
+        assert!(String::from_utf8_lossy(&result.stderr).contains("requires a checkout path"));
+    }
+}
+
 #[cfg(windows)]
 #[test]
 fn ordinary_forwarder_kills_the_windows_check_tree_when_its_caller_times_out() {

@@ -9,7 +9,7 @@ use pg_worker_core::{
     cargo_build_target::Placement, cargo_pool::cap_bytes_from, disk_runtime::disk_usage,
 };
 
-use super::preflight_session::Environment;
+use super::preflight_session::{home, Environment};
 
 const GIB: u64 = 1 << 30;
 
@@ -41,7 +41,7 @@ fn measure(root: &Path, target: &Path, env: &Environment) -> io::Result<Result<(
         .get("XDG_CONFIG_HOME")
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
-        .or_else(|| home(env).map(|home| home.join(".config")));
+        .or_else(|| home_path(env).map(|home| home.join(".config")));
     let file_cap =
         config.and_then(|path| fs::read_to_string(path.join("plangraph/cargo-target-cap-gb")).ok());
     let cap = cap_bytes_from(
@@ -90,13 +90,8 @@ fn worktree_root(root: &Path, env: &Environment) -> io::Result<Option<PathBuf>> 
     }
 }
 
-fn home(env: &Environment) -> Option<&Path> {
-    let keys = if cfg!(windows) {
-        ["USERPROFILE", "HOME"]
-    } else {
-        ["HOME", "USERPROFILE"]
-    };
-    keys.into_iter().find_map(|key| {
+fn home_path(env: &Environment) -> Option<&Path> {
+    home(|key| {
         env.get(key)
             .filter(|value| !value.is_empty())
             .map(Path::new)
@@ -106,7 +101,7 @@ fn home(env: &Environment) -> Option<&Path> {
 fn expand_home(path: &str, env: &Environment) -> io::Result<PathBuf> {
     let path = Path::new(path);
     match path.strip_prefix("~") {
-        Ok(relative) => home(env)
+        Ok(relative) => home_path(env)
             .map(|home| {
                 if relative.as_os_str().is_empty() {
                     home.to_owned()

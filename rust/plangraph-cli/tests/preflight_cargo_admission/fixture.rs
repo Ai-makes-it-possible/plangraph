@@ -1,14 +1,11 @@
 //! Disposable checkout and subprocess controls for the preflight CLI tests.
 use super::test_python;
-use pg_worker_core::git_test_support;
+use pg_worker_core::{executable_test_support, git_test_support};
 use serde_json::{json, Value};
 use std::{
     env, fs,
     io::{BufRead, BufReader, Write},
-    os::unix::{
-        fs::{symlink, PermissionsExt},
-        process::CommandExt,
-    },
+    os::unix::{fs::symlink, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
     sync::mpsc::{self, Receiver},
@@ -31,11 +28,10 @@ impl Fixture {
         for subdir in ["bin", "rust", "tools/checks/split"] {
             fs::create_dir_all(root.join(subdir)).unwrap();
         }
-        fs::copy(
-            checkout.join("tools/preflight.py"),
+        executable_test_support::write_executable(
             root.join("tools/preflight.py"),
-        )
-        .unwrap();
+            fs::read(checkout.join("tools/preflight.py")).unwrap(),
+        );
         symlink(
             checkout.join("tools/pgtest.py"),
             root.join("tools/pgtest.py"),
@@ -48,14 +44,14 @@ impl Fixture {
             "check_changelog_docs.py",
             "ci_commit_gate.py",
             "skill-rules.py",
+            "affected_tests.py",
         ] {
             fs::write(root.join("tools/checks").join(tool), "").unwrap();
         }
-        fs::copy(
-            checkout.join("tools/check_new_code_lang.py"),
+        executable_test_support::write_executable(
             root.join("tools/checks/check_new_code_lang.py"),
-        )
-        .unwrap();
+            fs::read(checkout.join("tools/check_new_code_lang.py")).unwrap(),
+        );
         script(
             &root.join("bin/pg-spawnd"),
             r#"
@@ -69,10 +65,13 @@ fi
             r#"
 case "$1" in
     fmt) exit 0 ;;
-    build|clippy|test) ;;
+    build|clippy|test|nextest) ;;
     *) exit 99 ;;
 esac
 printf '%s\n' "$$" >> "$FIXTURE_ROOT/$FIXTURE_REQUEST.children"
+if [ -n "${FIXTURE_TRACE:-}" ]; then
+    printf '%s|%s|%s|%s|%s\n' "$*" "$CARGO_TARGET_DIR" "${CARGO_INCREMENTAL:-}" "${CARGO_BUILD_JOBS:-}" "${RUSTUP_TOOLCHAIN:-}" >> "$FIXTURE_TRACE"
+fi
 if [ "$FIXTURE_BLOCK" = clippy ] && [ "$1" = clippy ]; then
     sleep 30 &
     compiler_child=$!
@@ -183,22 +182,32 @@ fi
 
     /// Send a protocol request directly to the CLI with the fixture's Cargo on PATH.
     pub(super) fn native(&self, args: &[&str], input: impl FnOnce(Value) -> Value) -> Run {
+        self.native_configured(args, |_| {}, input)
+    }
+
+    pub(super) fn native_configured(
+        &self,
+        args: &[&str],
+        configure: impl FnOnce(&mut Command),
+        input: impl FnOnce(Value) -> Value,
+    ) -> Run {
         let root = self.dir.path();
         let path = env::join_paths(
             std::iter::once(root.join("bin"))
                 .chain(env::split_paths(&env::var_os("PATH").unwrap())),
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+        command
             .args(["ci"])
             .args(args)
             .current_dir(root)
             .process_group(0)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
+            .stderr(Stdio::piped());
+        configure(&mut command);
+        let mut child = command.spawn().unwrap();
         let environment = json!({"PATH": path.to_string_lossy(), "HOME": root,
             "PLANGRAPH_CARGO_TARGET_DIR": self.target(), "FIXTURE_ROOT": root,
             "FIXTURE_REQUEST": "native", "FIXTURE_BLOCK": "clippy"});
@@ -266,8 +275,7 @@ impl Run {
 
 /// Install a fixture executable.
 pub(super) fn script(path: &Path, body: &str) {
-    fs::write(path, format!("#!/bin/sh\nset -eu\n{body}")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    executable_test_support::write_executable(path, format!("#!/bin/sh\nset -eu\n{body}"));
 }
 
 /// Run a fixture Git command with production hooks isolated.

@@ -2,8 +2,8 @@
 
 - plan_source. Controller item `plangraph:LE-CHECK-TARGET-LEASE-DOES-NOT-WAIT-ON-WAITER`, C64, batches B3 and B15.
 - base commit. b8ad837be3d79e4bb41a7edc2548ef80a4538d60
-- card SHA-256. a77ec419af6f3af9485a0f930cb027a502e4322c11eb782e13f2b6a928f4383b
-- tree SHA-256. 421511bb060bc4b54f5914849e787fa4d0995a9745a5f8de3eaad179ed9b5c7d
+- card SHA-256. 6e47f3fbc29e0072298a9a7be7cc4d22886bfdb69eb1b8c329c0271e3953d808
+- tree SHA-256. a97aba41cfd133df86b5259e3c260b694fb4d8dd19f4e4c8112a6a5d7519a844
 - evidence_after_deploy. Retain the first authorized build-host preflight receipt with the bound commit and observed outcome.
 
 ## Objective
@@ -33,6 +33,8 @@ For the Rust port authorized in batch lck-1089, managed preflights call `plangra
 ### Lease evidence
 
 Review r1 MED-3. Write each record as a flushed UTF-8 stderr line with prefix `PREFLIGHT_LEASE ` followed by one JSON object. The preflight owner writes this channel. Keep Cargo output in the captured command output printed to stdout by `tools/preflight.py::run` and `_main`. The exact-proof child inherits stderr and emits its own records. The build runner retains stderr with the result.
+
+Emit rows only for a resolved Git comparison. A manifest-only checkout or an unavailable comparison still uses compiler admission and reaping. An unavailable comparison reaches each family's existing validation.
 
 Each row has `version` (integer 1), `request_id` (a distinct opaque string per managed compiler admission), `base` and `head` (resolved full commit IDs), `target_id` (hex SHA-256 of the normalized physical lease path), `target_class` (`shared`, `private`, or `policy`), `step` (`policy_build`, `train_cli_build`, or `rust`), `phase` (`wait`, `active`, or `terminal`), `reason`, `at_ns` (nonnegative host monotonic nanoseconds), `pid`, `child_exit_ns` and `exit_code`. Omit raw target and lock paths. A policy target uses the primary lease identity even when its output directory is keyed by source. Use the same physical path for the hash and lock lookup, including platform case normalization where applicable.
 

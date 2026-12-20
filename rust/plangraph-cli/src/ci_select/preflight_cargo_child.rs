@@ -237,15 +237,9 @@ fn stage(executable: &Path, root: &Path) -> io::Result<PathBuf> {
     let name = executable
         .file_name()
         .ok_or_else(|| io::Error::other("invalid Cargo executable"))?;
-    let mut options = fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        options.mode(0o700);
-    }
-    options.create(root)?;
+    pg_worker_core::run::record_io::create_private_dir(root)?;
     let binary = root.join(name);
-    fs::copy(executable, &binary)?;
+    crate::atomic::copy(executable, &binary)?;
     Ok(binary)
 }
 

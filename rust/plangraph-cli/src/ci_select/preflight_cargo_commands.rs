@@ -11,27 +11,14 @@ use std::{
 
 use super::{admit, Environment, Request, Step};
 
-/// Both the caller's deadline choice and the runner use this compilation dispatch.
-fn compiles(command: &[String]) -> bool {
-    let Some(name) = command.first().and_then(|arg| Path::new(arg).file_name()) else {
-        return false;
-    };
-    let cargo = name.eq_ignore_ascii_case("cargo") || name.eq_ignore_ascii_case("cargo.exe");
-    let first = command.iter().skip(1).find(|arg| !arg.starts_with('+'));
-    cargo
-        && first.is_some_and(|verb| {
-            !matches!(
-                verb.as_str(),
-                "fmt" | "metadata" | "--version" | "-V" | "--help" | "-h" | "help"
-            )
-        })
-}
+#[path = "preflight_cargo_argv.rs"]
+mod argv;
 
 /// Cargo has one deadline owner. The existing caller still bounds ordinary commands.
 pub(crate) fn caller_timeout(input: Value) -> Result<Value, String> {
     let (command, seconds): (Vec<String>, f64) =
         serde_json::from_value(input).map_err(|error| error.to_string())?;
-    Ok(if compiles(&command) {
+    Ok(if argv::compiler(&command).is_some() {
         Value::Null
     } else {
         json!(seconds)
@@ -42,7 +29,7 @@ pub(crate) fn caller_timeout(input: Value) -> Result<Value, String> {
 pub(crate) fn process(command: &[String]) -> i32 {
     let started = Instant::now();
     let result = serde_json::from_reader::<_, (PathBuf, Environment, f64, u32)>(io::stdin().lock());
-    let (cwd, env, seconds, owner) = match result {
+    let (cwd, mut env, seconds, owner) = match result {
         Ok(input) => input,
         Err(error) => {
             eprintln!("preflight-process: {error}");
@@ -61,15 +48,31 @@ pub(crate) fn process(command: &[String]) -> i32 {
         eprintln!("preflight-process requires a command");
         return 1;
     }
+    let compiler = argv::compiler(command);
+    let inner = if let Some((cargo, prefix)) = compiler {
+        for assignment in prefix {
+            let Some((name, value)) = assignment
+                .split_once('=')
+                .filter(|(name, _)| !name.is_empty() && !name.starts_with('-'))
+            else {
+                eprintln!("preflight-process: Cargo env wrapper supports assignments only");
+                return 1;
+            };
+            env.insert(name.to_owned(), value.to_owned());
+        }
+        cargo
+    } else {
+        command
+    };
     let request = Request {
-        command: command.to_vec(),
+        command: inner.to_vec(),
         cwd,
         env,
         stage: None,
         owner,
         deadline,
     };
-    if compiles(command) {
+    if compiler.is_some() {
         let (_, code, output, _) = admit(request, Step::Rust);
         print!("{output}");
         return process_code(code);
@@ -109,7 +112,9 @@ fn forward(mut command: Command, deadline: Instant) -> io::Result<i32> {
     // The compatibility caller has the ordinary-check deadline and reads partial output.
     let status = stall::status_until_with(
         &mut command,
-        deadline + Duration::from_secs(1),
+        deadline
+            .checked_add(Duration::from_secs(1))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid deadline"))?,
         Instant::now,
         std::thread::sleep,
     )?;
@@ -179,18 +184,31 @@ pub(crate) fn policy_command(root: &Path) -> Value {
     if !manifest.is_file() {
         return Value::Null;
     }
-    let standalone_other_package = std::fs::read_to_string(manifest)
+    let standalone_only = std::fs::read_to_string(manifest)
         .ok()
         .and_then(|text| toml::from_str::<toml::Table>(&text).ok())
         .is_some_and(|table| {
-            !table.contains_key("workspace")
-                && table
-                    .get("package")
-                    .and_then(|package| package.get("name"))
-                    .and_then(toml::Value::as_str)
-                    .is_some_and(|name| name != "pg-policy")
+            let workspace = table.get("workspace");
+            let exclusion_only = workspace.is_some_and(|workspace| {
+                workspace
+                    .get("exclude")
+                    .and_then(toml::Value::as_array)
+                    .is_some_and(|exclude| !exclude.is_empty())
+                    && workspace
+                        .get("members")
+                        .and_then(toml::Value::as_array)
+                        .is_none_or(Vec::is_empty)
+                    && !table.contains_key("package")
+            });
+            exclusion_only
+                || (workspace.is_none()
+                    && table
+                        .get("package")
+                        .and_then(|package| package.get("name"))
+                        .and_then(toml::Value::as_str)
+                        .is_some_and(|name| name != "pg-policy"))
         });
-    if standalone_other_package {
+    if standalone_only {
         Value::Null
     } else {
         json!(build_command(Step::PolicyBuild))
@@ -238,7 +256,9 @@ fn run_policy_check(root: &Path, base: &str, owner: u32, extra: &[String]) -> io
     let stage = tempfile::tempdir()?;
     let request = build_request(
         root.to_owned(),
-        std::env::vars().collect(),
+        std::env::vars_os()
+            .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+            .collect(),
         stage.path().join("artifact"),
         owner,
         Step::PolicyBuild,
