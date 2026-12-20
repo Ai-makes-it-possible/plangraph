@@ -178,26 +178,6 @@ def test_refusal_mid_batch_reports_resume_from(world, srv, token_file,
     assert state_of(world, "demo:B") == "done"
 
 
-def test_dry_run_makes_no_calls_and_checks_shape(world, srv, token_file,
-                                                 tmp_path):
-    batch_path = write_batch(tmp_path, name="dry")
-    rc, out, errtxt = run(batch_path, srv.base_url, token_file,
-                          extra=["--dry-run"])
-    assert rc == 0, out + errtxt
-    assert "plan 5 close_on_decision demo:B" in out
-    assert "plan 6 cancel demo:GOAL" in out
-    assert "dry run:" in out
-    assert item_count(world) == 0
-
-    bad = write_batch(tmp_path, name="bad",
-                      ops=[{"op": "edit", "key": "novote",
-                            "fields": {"title": "x"}}])
-    rc2, out2, _ = run(bad, srv.base_url, token_file, extra=["--dry-run"])
-    assert rc2 == 1
-    assert "project:ID" in out2 + _
-    assert item_count(world) == 0
-
-
 def test_from_skips_earlier_ops(world, srv, token_file, tmp_path):
     world.store.create_items(world.p("router"), [
         defn("B", [], evidence_kinds=["decision"], review_tier="none"),
@@ -256,15 +236,6 @@ def test_from_out_of_range_refused_without_calls(world, srv, token_file,
         assert rc == 2, (flag, out, errtxt)
         assert "--from" in errtxt
         assert "ok " not in out
-    assert item_count(world) == 0
-
-
-def test_dry_run_sha_mismatch_refused(world, srv, token_file, tmp_path):
-    batch_path = write_batch(tmp_path, name="drytamper", tamper=True)
-    rc, out, errtxt = run(batch_path, srv.base_url, token_file,
-                          extra=["--dry-run"])
-    assert rc == 1
-    assert "sha256 mismatch" in out
     assert item_count(world) == 0
 
 
@@ -363,35 +334,6 @@ def test_missing_token_file_exits_2(world, srv, tmp_path):
     assert item_count(world) == 0
 
 
-def test_dry_run_bad_op_uses_resume_format(world, srv, token_file, tmp_path):
-    bad = write_batch(tmp_path, name="drybad",
-                      ops=[{"op": "edit", "key": "novote",
-                            "fields": {"title": "x"}}])
-    rc, out, errtxt = run(bad, srv.base_url, token_file,
-                          extra=["--dry-run"])
-    assert rc == 1
-    assert "op 1 edit novote: error" in out
-    assert "resume with --from 1" in out
-    assert item_count(world) == 0
-
-
-def test_one_refused_entry_of_three_applies_nothing_and_lists_every_refused_entry(
-        world, srv, token_file, tmp_path):
-    ops = [{"op": "create", "item": [dict(LANE_B)]},
-           {"op": "edit", "key": "novote", "fields": {"title": "x"}},
-           {"op": "cancel", "key": "demo:B"},
-           {"op": "nonsense", "key": "demo:B"}]
-    for extra in ((), ("--dry-run",)):
-        rc, out, errtxt = run(write_batch(tmp_path, name="three", ops=ops),
-                              srv.base_url, token_file, extra=extra)
-        assert rc == 1, out + errtxt
-        assert "op 2 edit novote: error" in out
-        assert "op 4 nonsense demo:B: error" in out
-        assert "refused 2 of 4 entries; nothing applied" in out
-        assert "resume with --from 2" in out
-        assert item_count(world) == 0
-
-
 def test_keeper_refusal_of_one_entry_in_atomic_mode_applies_nothing(
         world, srv, token_file, tmp_path):
     ops = [{"op": "create", "item": [dict(LANE_B)]},
@@ -416,12 +358,6 @@ def test_summary_reports_applied_and_skipped(world, srv, token_file,
     assert "skipped 1 (before --from)" in out
 def test_whoami_401_fails_closed(world,srv,tmp_path):
     bad=tmp_path/"w401.token";sec="SECRETTOKEN0123456789abcdef";bad.write_text(sec);rc,out,err=run(write_batch(tmp_path,name="w401"),srv.base_url,str(bad));assert rc==2;assert "op 1" not in out;assert "whoami" in err.lower();assert item_count(world)==0;assert sec not in out+err
-def test_ref_type_refused(world,srv,token_file,tmp_path):
-    for ref in ("s",7):
-        ops=[{"op":"add_evidence","key":"demo:B","kind":"decision","ref":ref}]
-        for x in ([],["--dry-run"]):
-            rc,out,err=run(write_batch(tmp_path,ops=ops),srv.base_url,token_file,extra=x);assert rc==1,(ref,x,out+err);assert "op 1 add_evidence demo:B: error" in out;assert "resume with --from 1" in out
-    assert item_count(world)==0
 def test_unhashable_key(world,srv,token_file,tmp_path):
     p=tmp_path/"plan";p.mkdir(parents=True,exist_ok=True);s=p/"uh.md";s.write_text("x\n");d=hashlib.sha256(s.read_bytes()).hexdigest();(p/"uh.yaml").write_text(f"batch: X\nprincipal: router\nsource: {s}\nsource_sha256: {d}\nops:\n- op: edit\n  key: demo:B\n  fields:\n    ? [1, 2]\n    : x\n")
     rc,out,err=run(p/"uh.yaml",srv.base_url,token_file);assert rc==1;assert "invalid mapping key" in out+err;assert "Traceback" not in out+err;assert item_count(world)==0
@@ -431,36 +367,3 @@ def test_date_field_refused(world,srv,token_file,tmp_path):
 def test_symlink_batch_resolves_beside_real(world,srv,token_file,tmp_path):
     r=tmp_path/"plan"/"real";r.mkdir(parents=True,exist_ok=True);(r/"s.md").write_text("recorded plan batch\n");d=hashlib.sha256((r/"s.md").read_bytes()).hexdigest();(r/"b.yaml").write_text(yaml.safe_dump({"batch":"X","principal":"router","source":"s.md","source_sha256":d,"ops":ops_for()}));L=tmp_path/"link.yaml";L.exists() or L.symlink_to(r/"b.yaml")
     rc,out,err=run(str(L),srv.base_url,token_file);assert rc==0,out+err;assert "applied 6 of 6" in out
-
-
-def test_criteria_amendments_report_all_invalid_fields_during_apply_and_dry_run(
-        world, srv, token_file, tmp_path):
-    """The stateful preview and the atomic apply use the same keeper validation."""
-    world.store.create_items(world.p("router"), [dict(LANE_B), dict(GOAL)])
-    changed = {"done_criteria": "By test: the retry succeeds after a transient failure."}
-    ops = [
-        {"op": "edit", "key": "demo:B", "fields": changed},
-        {"op": "edit", "key": "demo:B", "fields": {"unknown_edit_field": "value"}},
-    ]
-    rejected = write_batch(tmp_path, name="criteria-invalid", ops=ops)
-
-    def criteria():
-        return world.conn.execute("SELECT done_criteria FROM items WHERE key='demo:B'").fetchone()[0]
-
-    for extra in ((), ("--dry-run",)):
-        rc, out, err = run(rejected, srv.base_url, token_file, extra=extra)
-        assert rc == 1, out + err
-        line = next(line for line in out.splitlines() if line.startswith("op 1 edit demo:B:"))
-        assert all(field in line for field in ("criteria_reason", "criteria_evidence")), out
-        assert any(line.startswith("op 2 edit demo:B:") and "unknown_edit_field" in line
-                   for line in out.splitlines()), out
-        assert criteria() == LANE_B["done_criteria"]
-
-    changed.update(criteria_reason="Cover retries", criteria_evidence="D-123")
-    accepted = write_batch(tmp_path, name="criteria-valid", ops=ops[:1])
-    rc, out, err = run(accepted, srv.base_url, token_file, extra=("--dry-run",))
-    assert rc == 0 and "nothing applied" in out, out + err
-    assert criteria() == LANE_B["done_criteria"]
-    rc, out, err = run(accepted, srv.base_url, token_file)
-    assert rc == 0, out + err
-    assert criteria() == changed["done_criteria"]

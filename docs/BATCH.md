@@ -118,3 +118,8 @@ item unreachable) is reported as `op - validate: <code> <message>`, with
 op at all. An unparseable or short 2xx reply from the keeper exits non-zero
 (`error: unreadable or short keeper reply ...`): the applier never prints
 `applied N of N` on a guess.
+
+The Rust batch dry-run fixtures clone a private origin with a fixed main branch.
+The freshness regression advances its private origin to exercise exit 4.
+The stateful cases use a temporary Keeper database or the database selected by
+`PLANGRAPH_TEST_PG_DSN`, with a separate schema for each test.
