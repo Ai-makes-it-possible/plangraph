@@ -1,0 +1,17 @@
+path	write	budget	entry points	new or changed
+rust/pg-spawnd/src/native_batch_admission.rs	write	275	Shared pre-placement batch reservation	changed
+rust/pg-spawnd/src/lane_admit.rs	write	95	Verify owner ticket at local admission	changed
+rust/pg-spawnd/src/placement.rs	write	175	Fence placement and route native cancel	changed
+rust/pg-spawnd/src/native_writer_commands.rs	write	135	Validate owner and release after confirmed exit	changed
+rust/pg-spawnd/src/jobs.rs	write	65	MCP cancellation through owner routing	changed
+rust/pg-spawnd/src/writer_control.rs	write	155	Owner-local native process-tree stop	changed
+rust/pg-spawnd/src/cli.rs	write	75	Rust native cancel and shared list dispatch	changed
+rust/pg-spawnd/src/records_ps.rs	write	75	Validate canonical owner view	changed
+src/plangraph/spawner/cli.py	write	95	Bridge native operational verbs to Rust	changed
+rust/pg-spawnd/tests/native_batch_exclusive.rs	write	310	Cross-dispatch race, cancel and list	new
+docs/native-writer-progress-admission.md	write	65	Ownership and cancellation recovery	changed
+changelog.d/native-batch-owner-fence.md	write	5	Release note	new
+docs/SPAWNER.md	write	55	Document changed behavior at the mapped entry point	changed
+docs/spawner-ps.md	write	55	Document changed behavior at the mapped entry point	changed
+docs/writer-feeder.md	write	55	Document changed behavior at the mapped entry point	changed
+docs-map.d/a3aed0890fe81ec942f8a69b48eb0265ed576f7f7306349d7b200cdef516273d.map	write	1	rust/pg-spawnd/tests/native_batch_exclusive.rs -> docs/native-writer-progress-admission.md	new

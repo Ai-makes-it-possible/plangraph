@@ -1,0 +1,6 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/keeper_deploy.rs	write	145	Run release readback canary and report conditions	changed
+rust/plangraph-cli/tests/keeper_deploy_smoke.rs	write	160	Exercise deployed entry and simulated stale backend	changed
+docs/KEEPER.md	write	35	Document supported evidence path and canary	changed
+changelog.d/keeper-open-deploy-canary.md	write	5	Release note	new
+deploy/systemd/README.md	write	55	Document changed behavior at the mapped entry point	changed
