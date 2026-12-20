@@ -126,18 +126,18 @@
     }
   },
   "models": {
-    "gpt-6.1-sol": {
-      "$comment": "AO-CX-GPT61-SOL: cx/gpt-6.1-sol only (D-2038, D-2148). Codex CLI 0.163.0 model catalog fetched 2026-10-22T12:31Z: context_window 500000, effective_context_window_percent 95, usable 475000. output_max 128000 is unsourced, conservative: no readable published output maximum. Gateway GET /api/models 2026-10-22 advertises supportsVision true and separate effort-suffixed ids low, medium, high, xhigh, max, ultra; these are not reasoningEffort settings on this bare id. Live probe 2026-10-22 served gpt-6.1-sol HTTP 200; tool calls and image input remain unproven. Prices 0 represent flat Codex subscription, not a per-token price.",
-      "id": "gpt-6.1-sol",
+    "gpt-6.2-sol": {
+      "$comment": "D-6310 retires gpt-6.1-sol. The shipped OpenCode provider declares the 1M context and 128000 output limit for cx/gpt-6.2-sol. The 950000 usable window is a conservative default. Prices 0 represent the flat Codex subscription. Tool calls and image input remain unproven in this catalog.",
+      "id": "gpt-6.2-sol",
       "family": "openai",
-      "context_advertised": 500000,
-      "context_usable": { "source": "default", "tokens": 475000 },
+      "context_advertised": 1000000,
+      "context_usable": { "source": "default", "tokens": 950000 },
       "output_max": 128000,
       "reasoning": true,
       "effort_ladder": [],
       "tool_calls": "unproven",
       "capabilities": {
-        "text": "proven",
+        "text": "unproven",
         "image_in": "unproven"
       },
       "price_in": 0,
@@ -2772,9 +2772,9 @@
       },
       {
         "client": "opencode",
-        "model": "omniroute/cx-gpt-6.1-sol",
+        "model": "omniroute/cx-gpt-6.2-sol",
         "family": "openai",
-        "leg": "cx/gpt-6.1-sol",
+        "leg": "cx/gpt-6.2-sol",
         "paid": false,
         "source": "operator D-2148"
       },
@@ -2927,9 +2927,9 @@
       "order": [
         {
           "client": "opencode",
-          "model": "omniroute/cx-gpt-6.1-sol",
+          "model": "omniroute/cx-gpt-6.2-sol",
           "family": "openai",
-          "leg": "cx/gpt-6.1-sol",
+          "leg": "cx/gpt-6.2-sol",
           "source": "operator D-2148"
         },
         {
@@ -2962,9 +2962,9 @@
       "R2": [
         {
           "client": "opencode",
-          "model": "omniroute/cx-gpt-6.1-sol",
+          "model": "omniroute/cx-gpt-6.2-sol",
           "family": "openai",
-          "leg": "cx/gpt-6.1-sol",
+          "leg": "cx/gpt-6.2-sol",
           "paid": false,
           "source": "operator D-2148"
         },
@@ -2984,7 +2984,7 @@
   },
   "providers": {
     "cx": {
-      "$comment": "AO-CX-GPT61-SOL: Codex subscription via OmniRoute cx. Gateway GET /api/models 2026-10-22: provider cx, gpt-6.1-sol available true, supportsVision true; separate effort ids gpt-6.1-sol-{low,medium,high,xhigh,max,ultra}. Live probe 2026-10-22 served gpt-6.1-sol, HTTP 200. Flat subscription, no per-token price. Conservative trains_on_prompts:true follows the existing cxa subscription row. D-2148: newest sol only; D-2038: one provider path and one family per row. Cheaper and smarter is operator-asserted (D-2148), not measured here. Separately served effort suffixes are allowed only for the current version. The codex client is the OmniRoute provider cx: client codex (clients.codex) sends every model to provider cx, and the newest-only policy (newest_only/current) lives in providers.cx.model_policy on this same entry.",
+      "$comment": "D-2038 and D-2148 keep one Codex subscription path through OmniRoute cx and allow effort suffixes only for the current Sol version. D-6310 retires gpt-6.1-sol. The shipped OpenCode provider defines cx/gpt-6.2-sol. This subscription has no per-token price and keeps the conservative trains_on_prompts policy.",
       "id": "cx",
       "api_base": null,
       "provider_data": null,
@@ -2996,7 +2996,7 @@
       "available": true,
       "model_policy": {
         "newest_only": true,
-        "current": "gpt-6.1-sol",
+        "current": "gpt-6.2-sol",
         "source": "D-2148"
       }
     },

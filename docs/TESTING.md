@@ -248,6 +248,8 @@ colon-separated list of absolute guest directories.
 `plangraph postgres-test-source PATH` reads a test's source from stdin and
 returns the same Boolean classification used for committed Postgres inventories.
 The Rust CLI test passes SQLite and keeper import cases as stdin fixtures.
+Landing replay uses `plangraph postgres-test-source REV PATH` to classify the
+blob at the pinned revision. Explicit keeper and contract paths skip that read.
 
 The spawner's missing-role regression covers implicit routing and an explicit
 leg through the Python admission path. Each refusal allows one registry

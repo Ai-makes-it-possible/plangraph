@@ -130,8 +130,7 @@ Dry-run prints the Omnigraph plan and skips the configuration helper and copy ti
 No npm/curl diagnostics or private values are printed. A failed health check
 reports only its status; an unconfirmed path is skipped without another request.
 
-On Linux, bootstrap also calls `plangraph bootstrap-memory-copy` with the
-checkout and dry-run mode. On a host with `og-memory.env`, the Rust command
-installs the outage-copy timer through the deploy manifest. A dry run shows
-the planned timer without reading the checkout or writing user configuration.
+On Linux, applying bootstrap also calls `plangraph bootstrap-memory-copy` with
+the checkout. On a host with `og-memory.env`, the Rust command installs the
+outage-copy timer through the deploy manifest.
 See [outage copy](../docs/og-memory-contract.md#read-only-outage-copy).

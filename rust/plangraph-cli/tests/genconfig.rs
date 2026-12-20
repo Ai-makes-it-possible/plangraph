@@ -3,6 +3,77 @@ use std::{fs, process::Command};
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
+/// The wrapper resolves a service's off-PATH helper and rejects malformed replies.
+#[cfg(unix)]
+#[test]
+fn remote_sources_wrapper_preserves_discovery_and_rejects_wrong_shapes() {
+    use pg_worker_core::executable_test_support::write_private_executable;
+    use serde_json::{json, Value};
+
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    let path = root.join("path");
+    let installed = root.join(".local/bin");
+    let release = root.join("rust/target/release");
+    for dir in [&path, &installed, &release] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let registry = root.join("hosts.json");
+    fs::write(&registry, "{}").unwrap();
+    let publisher = root.join("publisher");
+    let run = |override_: Option<&std::path::Path>| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+        cmd.env("PATH", &path)
+            .env("HOME", root)
+            .env_remove("PLANGRAPH_LIFECYCLE_PUBLISHER");
+        if let Some(publisher) = override_ {
+            cmd.env("PLANGRAPH_LIFECYCLE_PUBLISHER", publisher);
+        }
+        let result = cmd
+            .args(["genconfig", "sources-or-empty", "--checkout"])
+            .arg(root)
+            .arg("--registry")
+            .arg(&registry)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        serde_json::from_slice::<Value>(&result.stdout).unwrap()
+    };
+    for (script, name) in [
+        (&publisher, "publisher"),
+        (&path.join("pg-spawnd"), "path"),
+        (&installed.join("pg-spawnd"), "installed"),
+        (&release.join("pg-spawnd"), "release"),
+    ] {
+        write_private_executable(
+            script,
+            format!("#!/bin/sh\nprintf '%s\\n' '[{{\"{name}\":{{}}}},{{}}]'\n"),
+        );
+    }
+    assert_eq!(run(Some(&publisher)), json!([{"publisher":{}}, {}]));
+    for (dir, name) in [
+        (&path, "path"),
+        (&installed, "installed"),
+        (&release, "release"),
+    ] {
+        assert_eq!(run(None), json!([{(name):{}}, {}]));
+        fs::remove_file(dir.join("pg-spawnd")).unwrap();
+    }
+    assert_eq!(run(None), json!([{}, {}]));
+    for invalid in [
+        r#"{"names":{},"targets":{}}"#,
+        r#""ab""#,
+        r#"[{},[]]"#,
+        r#"[{}, {"bad":["not a route"]}]"#,
+    ] {
+        write_private_executable(
+            &publisher,
+            format!("#!/bin/sh\nprintf '%s\\n' '{invalid}'\n"),
+        );
+        assert_eq!(run(Some(&publisher)), json!([{}, {}]));
+    }
+}
+
 /// A missing role refuses both routed and explicit requests after only the registry read.
 #[cfg(unix)]
 #[test]
@@ -85,8 +156,9 @@ with (patch.object(asyncio, 'to_thread', same_thread),
         assert record['role'] is None and record['status'] == 'failed', record
 
     req = dict(run_id='run-' + 'c' * 32, job_id='test', role=None, dry_run=False,
-               leg='mimo-v2.6-flash', prompt='\x0b', card={},
+               leg={'id': 'mimo-v2.6-flash'}, prompt='\x0b', card={},
                cwd=str(root), state=str(root / 'spec-state'))
+    launch_spec._validate(dict(req, role='implement'))
     try:
         launch_spec.build(req)
     except launch_spec.InvalidRequest as error:
@@ -169,6 +241,7 @@ from plangraph import fleet_snapshot
 from plangraph.spawner.remote_ps import registry_sources, _registry_entry
 
 root, cli = Path(sys.argv[1]), sys.argv[2]
+os.environ['PATH'] = os.pathsep.join([str(Path(cli).parent), *os.get_exec_path()])
 first = dict(id='worker', aliases=['build', 'BUILD', 'shared'], ssh_target='shared-target',
              os='linux', transport='ssh', repos={'plangraph': {'root': '/srv/worker'}},
              caps={'mem_floor_mb': 4096})
@@ -196,13 +269,30 @@ with (patch.object(fleet_snapshot, '_projection_binary', return_value=cli),
     assert len(targets['shared-target']) == 2
     assert _registry_entry({'target': 'shared-target', 'wsl_distro': 'Fixture'},
                            (names, targets))['src'] == '/srv/guest/src'
-    with patch.object(subprocess, 'run', side_effect=AssertionError('called doctor runner')):
+    with patch.object(subprocess, 'Popen', wraps=subprocess.Popen) as popen:
         assert registry_sources(root) == (names, targets)
+        popen.assert_called_once()
+        argv = popen.call_args.args[0]
+        assert Path(argv[0]).samefile(cli), argv
+        assert argv[1:4] == ['genconfig', 'sources-or-empty', '--checkout'], argv
+        assert argv[-2:] == ['--registry', root.resolve() / 'hosts.json'], argv
+    if os.name == 'posix':
+        installed = root / '.local/bin'
+        installed.mkdir(parents=True)
+        for name in ('plangraph', 'pg-spawnd'):
+            (installed / name).symlink_to(Path(cli).resolve())
+        with patch.dict(os.environ, HOME=str(root), PATH=str(root / 'empty-path')):
+            os.environ.pop('PLANGRAPH_LIFECYCLE_PUBLISHER')
+            assert registry_sources(root) == (names, targets)
     (root / 'hosts.json').write_text('{')
     assert registry_sources(root) == ({}, {})
     (root / 'hosts.json').unlink()
-    assert registry_sources(root) == ({}, {})
+    with patch.object(subprocess, 'Popen', side_effect=AssertionError('no registry to project')):
+        assert registry_sources(root) == ({}, {})
+(root / 'hosts.json').write_text(json.dumps({'hosts': [first, second]}))
 with patch.dict(os.environ, PLANGRAPH_LIFECYCLE_PUBLISHER=str(root / 'missing-helper')):
+    assert registry_sources(root) == ({}, {})
+with patch('shutil.which', return_value=None):
     assert registry_sources(root) == ({}, {})
 "#,
         ])

@@ -21,7 +21,7 @@ Windows entries use `win_src`, for example `C:/source space/plangraph/src`;
 the command normalizes path separators for cmd.exe, groups the source guard
 so an existing directory reaches Python, and runs
 `python -m plangraph.spawner.remote_ps` with that PYTHONPATH.
-A host's checkout path and optional `state_dir` come from `pg-spawnd genconfig sources`,
+A host's checkout path and optional `state_dir` come from `pg-spawnd genconfig sources-or-empty`,
 which indexes `hosts.json` by ID, alias and SSH target. If the projection is unavailable,
 the configured path stays in use. The query sets `PLANGRAPH_SPAWN_STATE` to the selected
 `state_dir`, so runs launched into a nondefault state directory are listed.

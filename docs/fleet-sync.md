@@ -85,13 +85,16 @@ registry field, the command prints its path and bounded value on one error
 line before writing either projection. Release installation uses the same
 generator and includes the diagnostic in its failure log.
 `plangraph genconfig sources --registry PATH` emits checkout routes by host
-name, alias, and SSH target. The spawner calls `pg-spawnd genconfig
-sources-or-empty --registry PATH` for remote `ps`. It returns the name and
-target maps, with two empty maps when the optional registry is unavailable,
-rejected, or exceeds the 30-second lookup budget. The configured remote query
-paths stay in use in that case. The installed launcher supplies its native
-binary. Standalone remote `ps` resolves `pg-spawnd` on `PATH`. A rejected placement projection disables
-registry-derived overflow placement.
+name, alias, and SSH target. The Python `ps` collector finds the `plangraph`
+wrapper on `PATH`, in the user installation, or in the checkout release directory. It runs
+`pg-spawnd genconfig sources-or-empty --registry PATH` and validates the two
+route maps. It resolves the lifecycle publisher, then `pg-spawnd` on `PATH`,
+then the user installation and checkout release directories. The configured
+remote query paths stay in use when the helper or registry is unavailable,
+the reply is rejected, or the command exceeds 30 seconds. An unavailable or
+rejected placement projection disables registry-derived overflow placement.
+When `hosts.json` is absent, the collector keeps the configured routes without
+starting the wrapper.
 Overflow uses the transferred checkout ref when one exists. For a registered
 writer checkout that needs no bundle, it creates a worker placement ref at
 the pinned commit. Other launches can keep the original checkout commit.

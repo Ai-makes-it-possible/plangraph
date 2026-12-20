@@ -100,16 +100,21 @@ pub fn inventory(root: &Path, head: &str) -> Result<Vec<String>, GitError> {
         })
     });
     for path in top_level {
-        if selects(Path::new(path), "")
-            || selects(
-                Path::new(path),
-                &String::from_utf8_lossy(&git_bytes(root, &["show", &format!("{head}:{path}")])?),
-            )
-        {
+        if selects_at(root, head, path)? {
             paths.push(path.to_owned());
         }
     }
     Ok(paths)
+}
+
+/// Classify a pinned test blob, skipping Git for explicitly selected paths.
+pub fn selects_at(root: &Path, head: &str, path: &str) -> Result<bool, GitError> {
+    if selects(Path::new(path), "") {
+        return Ok(true);
+    }
+    check_rev(head)?;
+    let source = git_bytes(root, &["show", &format!("{head}:{path}")])?;
+    Ok(selects(Path::new(path), &String::from_utf8_lossy(&source)))
 }
 
 /// Classify the source supplied by the CLI against the test path.

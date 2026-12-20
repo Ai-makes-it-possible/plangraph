@@ -47,7 +47,8 @@ interpreter imports `psycopg` and runs `SELECT 1` before pytest. Missing optiona
 prerequisites and batches with no executed tests report `keeper-postgres: SKIPPED`.
 `KEEPER_POSTGRES` records the outcome with the exact clean checkout SHA or `workspace`.
 The landing and affected-test runners use the `plangraph postgres-test-source`
-classifier. Its import heuristic leaves SQLite-only tests in the general suite.
+classifier. Landing replay passes the pinned revision and path so the working
+tree cannot change the result. SQLite-only tests stay in the general suite.
 
 Keeper tests insert many rows with `World.execute_many`; `tests/test_keeper_tests_lint.py` refuses `w.conn.executemany`.
 

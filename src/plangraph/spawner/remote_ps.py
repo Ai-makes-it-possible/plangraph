@@ -276,7 +276,7 @@ def registry_sources(directory):
     registry gives empty maps and the configured paths stand.
     """
     try:
-        return tuple(json.loads(subprocess.Popen([os.environ.get('PLANGRAPH_LIFECYCLE_PUBLISHER') or 'pg-spawnd', 'genconfig', 'sources-or-empty', '--registry', directory / 'hosts.json'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).communicate()[0]))
+        return tuple(json.loads(subprocess.Popen([__import__('shutil').which('plangraph', path=os.pathsep.join([*os.get_exec_path(), os.path.expanduser('~/.local/bin'), str(Path(__file__).resolve().parents[3] / 'rust/target/release')])), 'genconfig', 'sources-or-empty', '--checkout', Path(__file__).resolve().parents[3], '--registry', (directory / 'hosts.json').resolve(strict=True)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).communicate()[0]))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}, {}
 

@@ -32,6 +32,12 @@ pub(super) fn dispatch(args: &[String]) -> Option<i32> {
                 .map(|selects| selects.to_string())
                 .map_err(|error| format!("{command}: {error}"))
         }
+        ("postgres-test-source", [head, path]) => std::env::current_dir()
+            .map_err(|error| error.to_string())
+            .and_then(|root| {
+                pytest_postgres::selects_at(&root, head, path).map_err(|error| error.to_string())
+            })
+            .map(|selected| selected.to_string()),
         ("postgres-tests", [head]) => std::env::current_dir()
             .map_err(|error| error.to_string())
             .and_then(|root| {

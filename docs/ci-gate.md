@@ -119,7 +119,8 @@ tree and includes the checkout's `tests/contract` directory when present. An emp
 inventory fails selection for that class.
 The `postgres-keeper-source` command in both CLIs reports backend compatibility
 for source on stdin. `plangraph postgres-test-source PATH` also applies the
-inventory's path and Keeper import rules.
+inventory's path and Keeper import rules. Replay passes `REV PATH` to apply
+those rules to a single committed file.
 
 The large-review prompt regression runs in the Linux Rust workspace job. It
 uses the checkout-built `plangraph` policy CLI and verifies that a real reviewer
