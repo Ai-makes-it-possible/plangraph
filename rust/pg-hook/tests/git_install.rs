@@ -9,6 +9,7 @@ use std::process::{Command, Output};
 fn git(root: &Path, args: &[&str]) -> Output {
     pg_worker_core::git_test_support::command(root)
         .args(args)
+        .env_remove("PG_WRITER_PLAN_ITEMS")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_AUTHOR_NAME", "Test")
@@ -17,6 +18,59 @@ fn git(root: &Path, args: &[&str]) -> Output {
         .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
         .output()
         .unwrap()
+}
+
+/// A mapping in the worktree cannot satisfy docs-map coverage for staged source.
+#[test]
+fn commit_refuses_missing_staged_docs_mapping() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    assert!(git(root, &["init", "-b", "main"]).status.success());
+    for directory in ["tools/hooks", "docs-map.d", "changelog.d", "rust", "docs"] {
+        std::fs::create_dir_all(root.join(directory)).unwrap();
+    }
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/ci_commit_gate.py"),
+        root.join("tools/ci_commit_gate.py"),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("docs-map.d/policy"),
+        "# enforce-after: 2000-01-01\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("docs-map.d/unmapped.json"), "[]\n").unwrap();
+    assert!(git(root, &["add", "docs-map.d"]).status.success());
+    let install = Command::new(env!("CARGO_BIN_EXE_commit-msg"))
+        .arg("--install")
+        .arg(root)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(install.status.success(), "{install:?}");
+    let base = git(root, &["commit", "-m", "base\n\nWriter: codex"]);
+    assert!(base.status.success(), "{base:?}");
+    let map = pg_worker_core::writer_docs_map::fragment_path("rust/example.rs");
+    for (path, contents) in [
+        ("rust/example.rs", "fn main() {}\n"),
+        ("changelog.d/EXAMPLE.md", "- Add an example.\n"),
+        ("docs/example.md", "# Example\n"),
+        (&map, "rust/example.rs -> docs/example.md\n"),
+    ] {
+        std::fs::write(root.join(path), contents).unwrap();
+    }
+    assert!(git(root, &["add", "rust", "changelog.d"]).status.success());
+    let commit = ["commit", "-m", "example\n\nWriter: codex"];
+    let refused = git(root, &commit);
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("unmapped source: rust/example.rs"),
+        "{refused:?}"
+    );
+    assert!(git(root, &["add", &map, "docs"]).status.success());
+    let accepted = git(root, &commit);
+    assert!(accepted.status.success(), "{accepted:?}");
 }
 
 #[test]

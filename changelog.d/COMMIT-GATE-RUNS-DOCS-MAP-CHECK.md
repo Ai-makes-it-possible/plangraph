@@ -1,0 +1,1 @@
+- The local Rust commit hook refuses staged docs-map violations using the same policy as hosted CI.

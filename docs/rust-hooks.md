@@ -85,8 +85,8 @@ so its changelog check can run without a nested Cargo build.
 
 The `rust/pg-hook/**` rule maps the hook crate to this doc. The shared workspace
 manifest and lock file remain unmapped under the docs map's shared-file policy.
-The writer commit hook checks documentation against its proposed commit tree
-through the shared Rust checker.
+The commit hook checks the staged tree through the same Rust docs-map policy as CI.
+The writer gate also verifies the proposed commit's changelog.
 Merge policy tests retain the unique crate-local mapping and its existing doc,
 and preserve all workspace members in main's path order, including `pg-reap`.
 Hook ports, property tests, 14-day zero-diff observation, rollback canary and settings
@@ -192,7 +192,7 @@ into the checkout's `tools/hooks`, and sets worktree-scoped `core.hooksPath` to 
 (including its existing pre-push). Re-run after changing the Rust entry point or validator.
 The installer snapshots `tools/ci_commit_gate.py` into the ignored
 `tools/hooks/.commit-msg-gate`; the binary calls that installed validator: both CI and Git use `message_violations` for Writer, strict Hand-Edit,
-and `Changelog: skip (<reason>)` validation. An active merge (`MERGE_HEAD`) bypasses the hook.
+and `Changelog: skip (<reason>)` validation. An active merge (`MERGE_HEAD`) bypasses trailer checks and still runs the staged docs-map check.
 Missing files, interpreters, and failed Git probes refuse the commit.
 Git editor comments are stripped for validation with `git stripspace --strip-comments`
 (respecting `core.commentChar` and `core.commentString`); the original message file stays intact.

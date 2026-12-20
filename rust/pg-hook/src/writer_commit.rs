@@ -4,6 +4,8 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use pg_worker_core::git::GitError;
+
 pub const ITEMS: &str = "PG_WRITER_PLAN_ITEMS";
 const LANGUAGE_BASE: &str = "PG_WRITER_LANGUAGE_BASE";
 const LANGUAGE_REFUSAL: &str = "PG_WRITER_LANGUAGE_REFUSAL";
@@ -112,7 +114,9 @@ pub fn check(
     let head = staged_tip(&tree, Some(&base), message)?;
     check_language(&head)?;
     python(root, gate, ["check", "--base", &base, "--head", &head])?;
-    check_docs(root, &base, &head)?;
+    if uses_docs_policy(Some(&base), &head)? {
+        check_docs(root, &base, &head, true)?;
+    }
     if let Some(words) = std::env::var_os("PLANGRAPH_SCRUB_WORDS") {
         public_scrub(root, &base, &head, Path::new(&words))?;
     }
@@ -138,8 +142,27 @@ pub fn check(
     Ok(())
 }
 
-/// Validate documentation using the policy committed in the base and proposed tree.
-fn check_docs(root: &Path, base: &str, head: &str) -> Result<(), String> {
+/// Apply CI's documentation map to the index even without a native writer brief.
+pub fn check_staged_docs(root: &Path) -> Result<(), String> {
+    let tree = git(&["write-tree"])?;
+    let base = match pg_worker_core::git::git(root, &["rev-parse", "--verify", "--quiet", "HEAD"]) {
+        Ok(head) => Some(head),
+        Err(GitError::Failed { code: Some(1), .. }) => None,
+        Err(error) => return Err(error.to_string()),
+    };
+    if !uses_docs_policy(base.as_deref(), &tree)? {
+        return Ok(());
+    }
+    let base = match base {
+        Some(base) => base,
+        None => staged_tip(&git(&["mktree"])?, None, b"empty docs-map base\n")?,
+    };
+    let head = staged_tip(&tree, Some(&base), b"staged docs-map check\n")?;
+    check_docs(root, &base, &head, false)
+}
+
+/// Detect documentation policy at either endpoint, including staged policy removals.
+fn uses_docs_policy(base: Option<&str>, head: &str) -> Result<bool, String> {
     let docs_inputs = |revision| {
         git(&[
             "ls-tree",
@@ -152,20 +175,29 @@ fn check_docs(root: &Path, base: &str, head: &str) -> Result<(), String> {
             "docs-map.d",
         ])
     };
-    if !docs_inputs(head)?.is_empty() || !docs_inputs(base)?.is_empty() {
-        let report = pg_worker_core::changelog_docs::check(root, base, head, None)?;
-        for warning in &report.docs_warnings {
-            eprintln!("warning: {warning}");
-        }
-        let problems = report
-            .problems
-            .iter()
-            .chain(&report.docs_errors)
-            .map(String::as_str)
-            .collect::<Vec<_>>();
-        if !problems.is_empty() {
-            return Err(format!("check-changelog-docs: {}", problems.join("; ")));
-        }
+    if !docs_inputs(head)?.is_empty() {
+        return Ok(true);
+    }
+    base.map_or(Ok(false), |base| {
+        docs_inputs(base).map(|paths| !paths.is_empty())
+    })
+}
+
+/// Validate documentation and optionally the writer's changelog using the CI range evaluator.
+fn check_docs(root: &Path, base: &str, head: &str, require_changelog: bool) -> Result<(), String> {
+    let report = pg_worker_core::changelog_docs::check(root, base, head, None)?;
+    for warning in &report.docs_warnings {
+        eprintln!("warning: {warning}");
+    }
+    let problems = report
+        .problems
+        .iter()
+        .filter(|_| require_changelog)
+        .chain(&report.docs_errors)
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    if !problems.is_empty() {
+        return Err(format!("check-changelog-docs: {}", problems.join("; ")));
     }
     Ok(())
 }

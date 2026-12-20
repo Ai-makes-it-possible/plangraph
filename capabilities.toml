@@ -139,6 +139,9 @@ documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
 ["pg-policy --check-changelog-docs"]
 documentation = "docs/ci-gate.md#changelog-and-documentation-policy"
 
+["Git commit docs-map check"]
+documentation = "docs/rust-hooks.md#git-commit-messages"
+
 ["pg-policy --render-docs-map"]
 documentation = "CONTRIBUTING.md#changelog-and-documentation"
 
