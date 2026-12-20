@@ -1,10 +1,8 @@
 //! Plan merge lease changes under the existing Keeper transaction.
 
 use super::{decide, owner, Encoded, Request, DAY, OWNER_PREFIX, STATE_PREFIX};
-use regex::Regex;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::sync::LazyLock;
 
 #[derive(Deserialize)]
 struct LockRow(String, u64, String, u64);
@@ -111,32 +109,9 @@ pub(super) fn acquire(request: Acquire) -> Result<Value, (&'static str, String)>
 
 /// Keep legacy owner validation and the credential diagnostics safe to audit.
 fn credential_refusal(wire: &str) -> Option<String> {
-    static WORD: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)credential|password|passwd|pwd|login").unwrap());
-    static SHAPE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"[\p{L}\p{N}_]+/[\p{L}\p{N}_]{6,}").unwrap());
-    static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\s,;]+").unwrap());
-    static PATH: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^[\p{L}\p{N}_./-]+\.[A-Za-z0-9]{1,5}$").unwrap());
+    let hit =
+        crate::credential_shape::matches(wire, crate::credential_shape::Paths::Exempt).next()?;
     let offset = |index| wire[..index].chars().count();
-    let hit = SHAPE.find_iter(wire).find(|shape| {
-        let near = WORD.find_iter(wire).any(|word| {
-            offset(word.start()) <= offset(shape.end()) + 120
-                && offset(shape.start()) <= offset(word.end()) + 120
-        });
-        near && !TOKEN.find_iter(wire).any(|token| {
-            if token.start() > shape.start() || token.end() < shape.end() {
-                return false;
-            }
-            let token = token
-                .as_str()
-                .trim_start_matches(['"', '\'', '`', '(', ')', '[', ']', '{', '}', '<', '>'])
-                .trim_end_matches([
-                    '"', '\'', '`', '(', ')', '[', ']', '{', '}', '<', '>', '.', ',', ';', ':',
-                ]);
-            token.matches('/').count() >= 2 && PATH.is_match(token)
-        })
-    })?;
     let prefix: String = hit.as_str().chars().take(2).collect();
     let (start, end) = (offset(hit.start()), offset(hit.end()));
     Some(format!(

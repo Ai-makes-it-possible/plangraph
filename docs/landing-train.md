@@ -361,7 +361,9 @@ lease. A ready batch keeps its first wait across retries on the same head.
 Keeper expires stale tickets and grants the oldest ready one after the current
 lease clears. The Rust lease policy validates the authenticated owner's role
 and returns one statement for both the wait record and lease row. Keeper
-executes it under its existing transaction lock.
+executes it under its existing transaction lock. Owner validation and CI Watch
+use the same credential-shape detector. Owner validation honors the path
+exemption and CI Watch masks credential-shaped excerpts.
 `plangraph landing lock-waits OWNER/REPO` reports pending
 tickets, grant waits and the longest recorded wait in the last 24 hours.
 

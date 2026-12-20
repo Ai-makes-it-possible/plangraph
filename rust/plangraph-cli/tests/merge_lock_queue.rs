@@ -45,7 +45,11 @@ fn native_acquire_maps_refusals_and_plans_one_statement() {
     );
     assert_eq!(refusal["refusal"][0], "validation");
     assert!(!refusal.to_string().contains(&placeholder));
-    let allowed = acquire(json!("login docs/team/guide.md"), "router", json!([]));
+    let allowed = acquire(
+        json!(format!("login docs/{placeholder}/guide.md")),
+        "router",
+        json!([]),
+    );
     assert!(allowed["statement"].is_array());
     assert_eq!(
         acquire(json!(ticket), "router", json!([]))["statement"][1]

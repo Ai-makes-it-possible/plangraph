@@ -3,7 +3,6 @@ mod incident;
 pub(crate) use incident::incident_count;
 
 use super::{flake_artifact::Evidence, logs, Result, Task};
-use regex::Regex;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -412,29 +411,11 @@ fn deliver_with(
 // Masking extra path-like matches is safe; the complete ID and excerpt stay local.
 fn contract_text(text: &str, cap: usize) -> String {
     let mut text: String = logs::scrub(text).chars().take(cap).collect();
-    let word = Regex::new(r"(?i)credential|password|passwd|pwd|login").unwrap();
-    let shape = Regex::new(r"\w+/\w{6,}").unwrap();
     loop {
-        let words: Vec<_> = word
-            .find_iter(&text)
-            .map(|m| {
-                (
-                    text[..m.start()].chars().count(),
-                    text[..m.end()].chars().count(),
-                )
-            })
-            .collect();
-        let matches: Vec<_> = shape
-            .find_iter(&text)
-            .filter(|m| {
-                let start = text[..m.start()].chars().count();
-                let end = text[..m.end()].chars().count();
-                words
-                    .iter()
-                    .any(|(a, b)| *a <= end + 120 && *b + 120 >= start)
-            })
-            .map(|m| m.range())
-            .collect();
+        let matches: Vec<_> =
+            crate::credential_shape::matches(&text, crate::credential_shape::Paths::Include)
+                .map(|shape| shape.range())
+                .collect();
         if matches.is_empty() {
             break;
         }
