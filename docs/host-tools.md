@@ -202,6 +202,10 @@ using local Git, ownership and complete process evidence. Run records and
 refs remain for the approved reaper. Retire the old site-local scheduled reaper
 after verifying the Rust dry run.
 
+When release-build admission measures a disk shortage, host-sync reuses
+the run ownership checks to reclaim tagged Cargo targets from terminal
+worktrees and private run pools. The pass preserves the checkouts and records.
+
 Install the service and 30-minute timer under `~/.config/systemd/user/` and the
 binary under `~/.local/bin`. Set `PG_REPO`, `PG_WORKTREES`, `PG_PINS` in
 `~/.config/plangraph/disk-hygiene.env`. Review dry-run output before enabling.
@@ -220,8 +224,8 @@ stopping at 2 GiB free. The spawner owns admission and runtime stopping;
 this timer reports pressure and reclaims idle rebuildable state.
 Live deployment is separate from repository validation.
 
-The separate daily `pg-worktree-sweep.timer` invokes the report-only
-`pg-worktree-sweep --reap`.
+The separate daily `pg-worktree-sweep.timer` runs automatic hand-writer cleanup
+and invokes `pg-worktree-sweep --reap` in approval-report mode.
 Install its service and timer, the binary, mint a mode-0600 unscoped `sweep`
 token at `~/.config/plangraph/sweep.token`, run `deploy/bootstrap.sh` to create
 `~/.config/plangraph/disk-hygiene.env` (with `PG_SWEEP_CLAIMS_READER`, `PG_URL`,

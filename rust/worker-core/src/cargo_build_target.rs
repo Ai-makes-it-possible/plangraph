@@ -264,10 +264,13 @@ fn resolve_with_policy(
                     .sample(mount)?
                     .meets_floor(policy.floor(i), minimum_percent(percent, true)?)
                 {
-                    return Err(io::Error::other(format!(
-                        "disk_low: pinned build mount below configured floor: {}",
-                        mount.display()
-                    )));
+                    return Err(io::Error::new(
+                        io::ErrorKind::StorageFull,
+                        format!(
+                            "disk_low: pinned build mount below configured floor: {}",
+                            mount.display()
+                        ),
+                    ));
                 }
             } else {
                 disks::select_with(&[mount], minimum_percent(percent, false)?, |path| {

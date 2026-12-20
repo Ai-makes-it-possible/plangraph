@@ -199,6 +199,14 @@ user service or timer files to publish. The optional `with_keeper_backup`
 flag includes the Keeper backup binary. Set PATH and the pinned Cargo target
 in `host-sync.env` for the local build fallback.
 
+If a configured build mount is below the disk floor, a local release build
+runs one cache-only reaper pass and then samples the mounts again. The pass
+can remove Cargo targets owned by terminal runs and finished hand-writer
+clones. It uses the same `hand-writer-reaper.env` settings as the sweep timer.
+A remaining refusal reports the fresh measurements, reclaimed paths and
+bytes, and why candidate targets were retained. Dry-run planning only samples.
+See [scheduled hand-writer cleanup](../../docs/pg-reap.md#scheduled-hand-writer-cleanup).
+
 On the controller, set the optional `build_host` object to the absolute
 `state_dir` and `bin_dir` of a compatible build host, available locally
 through a trusted mount. Point `state_dir` at the host's Plangraph state

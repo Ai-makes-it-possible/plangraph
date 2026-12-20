@@ -2,12 +2,17 @@
 #[path = "disk_fast_worktrees.rs"]
 mod fast_worktrees;
 #[cfg(target_os = "linux")]
+#[path = "reaper/finished_targets.rs"]
+mod finished_targets;
+#[cfg(target_os = "linux")]
 #[path = "disk_hygiene_plan.rs"]
 mod plan;
 #[cfg(target_os = "linux")]
 pub use crate::disk_finished_runs::{
     sweep_finished_runs, sweep_finished_runs_in, sweep_finished_runs_with_units,
 };
+#[cfg(target_os = "linux")]
+pub use finished_targets::reap_finished_targets;
 #[cfg(target_os = "linux")]
 pub(crate) use hygiene_report::display_path;
 #[cfg(any(target_os = "linux", windows))]

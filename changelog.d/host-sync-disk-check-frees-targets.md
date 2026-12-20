@@ -1,0 +1,1 @@
+Host-sync tries to reclaim eligible Cargo targets from finished hand-writer clones and runs before refusing a low-disk release build. It then rechecks the floor and reports reclamation and remaining blockers.
