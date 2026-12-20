@@ -1,0 +1,16 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/tests/apply_batch_dry_run.rs	write	400	apply-batch-dry-run and apply_batch.py	changed
+rust/plangraph-cli/tests/apply_batch_freshness.rs	write	400	checkout_behind_refuses_unless_allowed	changed
+rust/plangraph-cli/tests/apply_batch_support/mod.rs	write	400	fixed_checkout	changed
+rust/plangraph-cli/tests/apply_batch_support/offline.rs	write	400	offline batch tests	new
+rust/plangraph-cli/tests/apply_batch_support/stateful.rs	write	400	Keeper batch transaction tests	new
+tests/test_apply_batch.py	write	-	dry-run and mixed apply scenarios	changed
+tests/test_apply_batch_precondition.py	write	-	dependency preview case	changed
+tests/test_apply_batch_queue.py	write	-	dry-run queue case	changed
+tests/test_apply_batch_timeout.py	write	-	offline guards, size advice and standalone script	changed
+tests/test_fix_d.py	write	-	invalid keys and malformed operation cases	changed
+tests/test_keeper_audit_meta.py	write	-	generated skeleton preview case	changed
+tests/test_keeper_followups.py	write	-	priority validation case	changed
+rust/plangraph-cli/tests/apply_batch_support/stateful/keeper.rs	write	400	Keeper test fixture	new
+docs/BATCH.md	write	-	batch test fixture requirements	changed
+changelog.d/LE-BATCH-DRY-RUN-TESTS-FAIL-WHEN-MAIN-MOVES.md	write	-	hermetic batch dry-run tests	new
