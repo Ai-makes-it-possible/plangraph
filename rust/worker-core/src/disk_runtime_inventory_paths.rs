@@ -141,11 +141,23 @@ mod tests {
     use super::*;
     use std::os::unix::fs::{symlink, PermissionsExt};
 
+    struct RestorePermissions<'a> {
+        path: &'a Path,
+        permissions: fs::Permissions,
+    }
+
+    impl Drop for RestorePermissions<'_> {
+        /// Let the enclosing tempdir remove the fixture even if a probe panics.
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(self.path, self.permissions.clone());
+        }
+    }
+
     /// Readable names remain protective when metadata is denied or the path has been deleted.
     #[test]
     fn foreign_reference_preserves_deleted_names_and_host_aliases() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
+        let root = temp.path().canonicalize().unwrap();
         let physical = root.join("physical");
         fs::create_dir(&physical).unwrap();
         let alias = root.join("alias");
@@ -155,6 +167,10 @@ mod tests {
         let mut paths = BTreeSet::new();
         // SAFETY: geteuid has no preconditions.
         if unsafe { libc::geteuid() } != 0 {
+            let _permissions = RestorePermissions {
+                path: &physical,
+                permissions: physical.metadata().unwrap().permissions(),
+            };
             fs::set_permissions(&physical, fs::Permissions::from_mode(0o000)).unwrap();
             assert_eq!(
                 fs::metadata(&link).unwrap_err().kind(),
@@ -163,8 +179,6 @@ mod tests {
             insert_link(&link, &mut paths, None, true).unwrap();
             assert!(paths.contains(alias.join("artifact").as_os_str().as_bytes()));
             assert!(paths.contains(physical.join("artifact").as_os_str().as_bytes()));
-            fs::remove_dir(&physical).unwrap();
-            crate::run::record_io::create_private_dir(&physical).unwrap();
         }
         // The link resolves to a real file, but its synthetic mount table cannot place it.
         fs::write(physical.join("artifact (deleted)"), b"held").unwrap();

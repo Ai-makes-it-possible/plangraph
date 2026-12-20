@@ -176,6 +176,10 @@ fn single_user_inventory_service_setting_controls_fallback() {
             .env("PG_PROCESS_INVENTORY", mode)
             .env("PG_PROCESS_CWD_READER", temp.path().join("missing-reader"))
             .output().unwrap();
-        assert!(output.status.success(), "{output:?}");
+        assert!(
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"),
+            "{output:?}"
+        );
     }
 }
