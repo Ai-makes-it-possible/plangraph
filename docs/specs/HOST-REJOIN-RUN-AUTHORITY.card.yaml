@@ -1,0 +1,48 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "HOST-REJOIN-RUN-AUTHORITY": {
+      "outcome": "Settle every affected run using its proven run, Keeper claim and lane ownership before rejoin accepts its receipt.",
+      "read_set": [
+        "rust/pg-spawnd/src/external_run.rs",
+        "rust/pg-spawnd/src/reconcile_attach.rs",
+        "rust/pg-spawnd/src/reconcile_scope_proof.rs",
+        "rust/pg-spawnd/src/native_batch_services.rs",
+        "rust/pg-spawnd/src/lane_guard.rs",
+        "rust/worker-core/src/run/record.rs",
+        "src/plangraph/keeper/store_verbs.py"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/lib.rs",
+        "rust/pg-spawnd/src/rejoin_runs.rs",
+        "rust/pg-spawnd/src/rejoin_runs/journal.rs",
+        "rust/pg-spawnd/src/rejoin_runs/owner.rs",
+        "rust/pg-spawnd/src/session/external_run.rs",
+        "rust/pg-spawnd/src/session/remote.rs",
+        "rust/pg-spawnd/src/worker_liveness.rs",
+        "rust/pg-spawnd/src/lane_guard.rs",
+        "rust/pg-spawnd/src/native_batch_services.rs",
+        "rust/pg-spawnd/tests/rejoin_runs.rs",
+        "docs/host-tools.md"
+      ],
+      "exports": [
+        "pg-spawnd rejoin-runs",
+        "PG_REJOIN_RUN_RECONCILER"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test rejoin_runs",
+      "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib native_batch_claim_replays_and_releases_only_acknowledged_epochs",
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 31000
+    }
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "ITEM-CATEGORY-RANKED": {
+      "outcome": "Rank eligible Keeper items by each project's configured category order across ready, feeder and the web table.",
+      "read_set": [
+        "src/plangraph/views.py",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/keeper/store_create.py",
+        "src/plangraph/web/page_table_model.js",
+        "src/plangraph/web/page_table_ctl.js",
+        "src/plangraph/render.py",
+        "rust/plangraph-cli/src/feeder/selection.rs",
+        "docs/contract/keeper-contract-v1.json"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/native_migrations.rs",
+        "rust/plangraph-cli/src/keeper_policy/category.rs",
+        "rust/plangraph-cli/src/keeper_policy/category/ready.rs",
+        "rust/plangraph-cli/src/keeper_policy/category/experiment.rs",
+        "src/plangraph/views.py",
+        "src/plangraph/keeper/store_create.py",
+        "rust/plangraph-cli/src/feeder/mod.rs",
+        "rust/plangraph-cli/src/feeder/selection.rs",
+        "rust/plangraph-cli/src/oversight/timers.toml",
+        "rust/plangraph-cli/src/main.rs",
+        "rust/item-category-web/Cargo.toml",
+        "rust/item-category-web/src/lib.rs",
+        "rust/item-category-web/src/model.rs",
+        "rust/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust/plangraph-cli/src/render_category_page.rs",
+        "rust/item-category-web/src/browser.rs",
+        "src/plangraph/render.py",
+        "src/plangraph/web/page_template.html",
+        "docs/contract/keeper-contract-v1.json",
+        "rust/plangraph-cli/tests/item_categories.rs",
+        "docs/KEEPER.md"
+      ],
+      "exports": [
+        "category-add",
+        "category-order",
+        "category-set",
+        "category-report"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test item_categories && cargo test --locked --manifest-path rust/Cargo.toml -p item-category-web",
+      "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib feeder::selection",
+      "window_class": "256k",
+      "risk_tags": [
+        "auth",
+        "migration",
+        "public-contract"
+      ],
+      "estimate_tokens": 47000
+    }
+  }
+}

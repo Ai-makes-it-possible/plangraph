@@ -1,0 +1,48 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "HOST-REJOIN-ONBOARDING": {
+      "outcome": "Hold a returning worker out of placement after an outage exceeding ten minutes until its coordinator records successful onboarding.",
+      "read_set": [
+        "rust/pg-spawnd/src/worker_liveness.rs",
+        "rust/worker-core/src/worker_host_liveness.rs",
+        "rust/pg-spawnd/src/install_check.rs",
+        "rust/plangraph-cli/src/host_sync_release/readback.rs",
+        "deploy/systemd/plangraph-host-sync.service",
+        "deploy/systemd/pg-worktree-sweep.service"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/lib.rs",
+        "rust/pg-spawnd/src/worker_rejoin.rs",
+        "rust/pg-spawnd/src/worker_rejoin_checks.rs",
+        "rust/pg-spawnd/src/worker_liveness.rs",
+        "rust/worker-core/src/worker_host.rs",
+        "rust/worker-core/src/worker_host_liveness.rs",
+        "rust/worker-core/src/worker_host_rejoin.rs",
+        "rust/pg-spawnd/src/session/placement.rs",
+        "rust/pg-spawnd/src/session/remote.rs",
+        "rust/pg-spawnd/tests/worker_rejoin.rs",
+        "rust/worker-core/tests/worker_host_liveness.rs",
+        "docs/host-tools.md"
+      ],
+      "exports": [
+        "pg-spawnd rejoin HOST",
+        "PG_REJOIN_RUN_RECONCILER",
+        "worker_host::placement_refusal"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test worker_host_liveness && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test worker_rejoin",
+      "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test host_launch",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 28000
+    }
+  }
+}
