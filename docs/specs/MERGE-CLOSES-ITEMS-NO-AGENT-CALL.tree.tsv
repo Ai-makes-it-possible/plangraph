@@ -1,16 +1,20 @@
 path	disposition	budget	entry_points	label
 rust/plangraph-cli/src/keeper_policy/merged_pr_batch.rs	write	60	Request::read and existing forge custody	changed
-rust/plangraph-cli/src/keeper_policy/merged_pr_batch/queue.rs	write	265	candidate binding and required-check observations	new
+rust/plangraph-cli/src/keeper_policy/merged_pr_batch/queue.rs	write	310	exact merge-group evidence and bounded branch protection read	new
 rust/plangraph-cli/src/keeper_policy/refresh_observations.rs	write	60	freeze queue observations with landing evidence	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/landing.rs	write	245	landing evidence assembler	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/landing.rs	write	120	bind frozen Store landing evidence	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	12	register the landing evidence binding	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	35	native scoped landing-evidence assembly	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview.rs	write	35	register and install the shared landing assembler	changed
-rust/plangraph-cli/src/merge_close/daemon.rs	write	55	render landing flags	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	105	read native queue policy, bind scoped apply and carry landing flags	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview.rs	write	60	native preview policy and page-scoped landing assembler	changed
+rust/plangraph-cli/src/merge_close/daemon.rs	write	70	render per-item landing-flags from native scoped reply	changed
 rust/plangraph-cli/tests/keeper_queue_close.rs	write	360	native scoped queue close, legacy and refusal fixtures	new
 docs/KEEPER.md	write	35	landing object, queue checks and historical GO	changed
 docs/keeper-operations.md	write	24	scheduled closure and journal gaps	changed
 capabilities.toml	write	8	merge-close protected queue settlement	changed
 changelog.d/keeper-queue-merge-close.md	write	4	release note	new
 docs-map.d/keeper-queue-merge-close.map	write	5	new Rust source and test mappings	new
+rust/plangraph-cli/src/oversight/checks/ready_gate.rs	write	100	generalized required status query and shared parser	changed
+rust/plangraph-cli/src/oversight/checks/ready.rs	write	10	export shared branch protection evidence helper	changed
+rust/plangraph-cli/src/oversight/mod.rs	write	8	re-export required-check reader for native queue	changed
+rust/plangraph-cli/tests/keeper_queue_close/fixture.rs	write	330	production Keeper HTTP and fixture forge for queue evidence	new

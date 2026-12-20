@@ -4,7 +4,6 @@
     "ITEMS-CLOSE-BY-THEMSELVES-AFTER-HOST-SYNC": {
       "outcome": "Close merged items automatically after verified host activation and any required live witness.",
       "read_set": [
-        "rust/plangraph-cli/src/host_sync_release.rs",
         "rust/plangraph-cli/src/host_sync_release/publication.rs",
         "rust/plangraph-cli/src/keeper_policy.rs",
         "src/plangraph/keeper/evidence.py",
@@ -13,7 +12,14 @@
         "src/plangraph/keeper/store_close.py",
         "src/plangraph/keeper/store_verbs.py",
         "src/plangraph/keeper/events.py",
-        "deploy/systemd/pg-live-probe.service"
+        "deploy/systemd/pg-live-probe.service",
+        "rust/worker-core/src/bin/pg-live-probe.rs",
+        "deploy/systemd/pg-live-probe.timer",
+        "deploy/manifest.toml",
+        "deploy/systemd/plangraph-host-sync.service",
+        "deploy/systemd/plangraph-host-sync.timer",
+        "src/plangraph/keeper/store.py",
+        "rust/plangraph-cli/src/deploy_manifest/stamp.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs",
@@ -28,25 +34,25 @@
         "rust/plangraph-cli/src/host_sync_release/fleet.rs",
         "rust/plangraph-cli/src/host_sync_release/readback.rs",
         "rust/worker-core/src/live_probe.rs",
-        "rust/worker-core/src/bin/pg-live-probe.rs",
         "rust/worker-core/tests/live_probe.rs",
         "rust/plangraph-cli/tests/keeper_host_sync_close.rs",
         "rust/plangraph-cli/tests/keeper_host_sync_close/fixtures.rs",
-        "deploy/systemd/pg-live-probe.timer",
-        "deploy/systemd/pg-live-probe.service",
-        "deploy/manifest.toml",
         "docs/KEEPER.md",
         "docs/keeper-operations.md",
         "docs/live-probes.md",
         "capabilities.toml",
         "changelog.d/keeper-host-sync-live-close.md",
-        "docs-map.d/keeper-host-sync-live-close.map"
+        "docs-map.d/keeper-host-sync-live-close.map",
+        "rust/plangraph-cli/src/host_sync_release.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs",
+        "rust/plangraph-cli/src/host_sync_release/live_probes.rs"
       ],
       "exports": [
         "close_merged_auto",
         "host-sync release receipt",
-        "pg-live-probe run and gate",
-        "merged-not-live"
+        "merged-not-live",
+        "host-sync verified per-host probe snapshot"
       ],
       "forbid_paths": [
         "src/plangraph/keeper/store_reopen.py",
@@ -65,7 +71,7 @@
         "public-contract",
         "live-step"
       ],
-      "estimate_tokens": 90000
+      "estimate_tokens": 110000
     }
   }
 }

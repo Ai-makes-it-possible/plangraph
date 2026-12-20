@@ -1,26 +1,26 @@
 path	disposition	budget	entry_points	label
-rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs	write	85	snapshot, requires_receipt and already_recorded	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/release_live.rs	write	260	release and trusted live-probe decision	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs	write	100	frozen fleet data and native auto-close hook registration and restoration	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/release_live.rs	write	340	native held-item transaction, evidence and guarded note update	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/release_watch.rs	write	275	monitored delivery selection and guarded state transition	new
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/release.rs	write	100	bind the native live and evidence policy	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	60	apply monitored deliveries and persist incremental bootstrap	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/release.rs	write	160	bind native_auto_close_one and shared Rust Store primitives	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	130	apply native monitor and settle bootstrap checkpoints	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview.rs	write	12	register release integration modules	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/scope.rs	write	55	settle_full and durable upgrade bootstrap	changed
-rust/plangraph-cli/src/keeper_policy/merge_scope/cursor.rs	write	115	Ledger monitors and bootstrap marker	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/scope.rs	write	175	per-repository paged bootstrap and bounded resume	changed
+rust/plangraph-cli/src/keeper_policy/merge_scope/cursor.rs	write	165	v1 migration and v2 per-repository bootstrap and watch checkpoint	changed
 rust/plangraph-cli/src/merge_close/daemon.rs	write	22	merge debt reason output	changed
-rust/plangraph-cli/src/host_sync_release/fleet.rs	write	18	collect and activation-time forwarding	changed
-rust/plangraph-cli/src/host_sync_release/readback.rs	write	15	readback activation identity and timestamp	changed
+rust/plangraph-cli/src/host_sync_release/fleet.rs	write	38	collect verified bound observations from every host	changed
+rust/plangraph-cli/src/host_sync_release/readback.rs	write	35	publish optional current bound probe snapshot with fleet readback	changed
 rust/worker-core/src/live_probe.rs	write	100	Spec, ResultRecord, close_gate, run	changed
-rust/worker-core/src/bin/pg-live-probe.rs	write	120	legacy and bound runs, selective execution and journal read	changed
 rust/worker-core/tests/live_probe.rs	write	100	bound_probe_runner_records_only_the_observed_revision_and_named_host	changed
 rust/plangraph-cli/tests/keeper_host_sync_close.rs	write	360	scoped close transport and restart fixtures	new
 rust/plangraph-cli/tests/keeper_host_sync_close/fixtures.rs	write	255	temporary Keeper, Git, roster and probe fixtures	new
-deploy/systemd/pg-live-probe.timer	write	18	bound witness schedule and daily backstop	changed
-deploy/systemd/pg-live-probe.service	write	10	bounded due-only probe invocation	changed
-deploy/manifest.toml	write	15	existing probe timer adoption and readiness proof	changed
 docs/KEEPER.md	write	45	release and Live settlement	changed
 docs/keeper-operations.md	write	36	bootstrap, backlog and dispositions	changed
 docs/live-probes.md	write	45	trusted envelope and result contract	changed
 capabilities.toml	write	12	probe and close behavior	changed
 changelog.d/keeper-host-sync-live-close.md	write	4	release and deployment note	new
 docs-map.d/keeper-host-sync-live-close.map	write	6	new Rust source and test mappings	new
+rust/plangraph-cli/src/host_sync_release.rs	write	14	register native host probe helper	changed
+rust/plangraph-cli/src/host_sync_release/rollout.rs	write	50	produce bound probes in healthy finish_cycle and invalidate before install	changed
+rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs	write	22	distinguish newly activated and already-current finishes	changed
+rust/plangraph-cli/src/host_sync_release/live_probes.rs	write	340	atomically produce per-host bindings and due observations	new

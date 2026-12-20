@@ -10,7 +10,11 @@
         "deploy/systemd/pg-reconcile-merged.service",
         "deploy/systemd/pg-merge-close.timer",
         "deploy/systemd/pg-reconcile-merged.timer",
-        "rust/plangraph-cli/tests/merge_close_restart.rs"
+        "rust/plangraph-cli/tests/merge_close_restart.rs",
+        "deploy/systemd/plangraph-keeper.service",
+        "rust/plangraph-cli/src/deploy_manifest/systemd.rs",
+        "rust/plangraph-cli/src/deploy_manifest/mod.rs",
+        "rust/plangraph-cli/src/land/deploy_host.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/merge_close.rs",
@@ -23,7 +27,9 @@
         "docs/keeper-operations.md",
         "capabilities.toml",
         "changelog.d/keeper-timers-restart-refresh.md",
-        "docs-map.d/keeper-timers-restart-refresh.map"
+        "docs-map.d/keeper-timers-restart-refresh.map",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/tests/merge_close_timer_entry/fixture.rs"
       ],
       "exports": [
         "plangraph merge-close --keeper-scope --scheduled",

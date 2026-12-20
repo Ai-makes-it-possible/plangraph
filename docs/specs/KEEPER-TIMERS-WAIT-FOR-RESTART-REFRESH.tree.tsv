@@ -1,12 +1,14 @@
 path	disposition	budget	entry_points	label
 rust/plangraph-cli/src/merge_close.rs	write	48	reconcile, reconcile_with, run	changed
-rust/plangraph-cli/src/merge_close/refresh.rs	write	110	refresh_index and shared bounded restart preflight	changed
+rust/plangraph-cli/src/merge_close/refresh.rs	write	140	refresh_index, systemd invocation and shared bounded restart preflight	changed
 rust/plangraph-cli/src/merge_close/daemon.rs	write	70	run and scoped pending disposition	changed
 rust/plangraph-cli/src/merge_close_unit.rs	write	30	run_unit	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	35	control and run_pass pending reply	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	105	scheduled request and pre-page pending or apply failure response	changed
 deploy/systemd/pg-merge-close.service	write	4	scheduled invocation	changed
-rust/plangraph-cli/tests/merge_close_timer_entry.rs	write	240	deployed_timers_defer_a_confirmed_restart_then_resume, deployed_timers_keep_real_failures_visible	new
+rust/plangraph-cli/tests/merge_close_timer_entry.rs	write	280	production CLI restart outcomes and fake systemctl seam	new
 docs/keeper-operations.md	write	22	Scheduled Keeper merge close	changed
 capabilities.toml	write	10	scheduled scoped and reconcile merge jobs	changed
 changelog.d/keeper-timers-restart-refresh.md	write	4	release and deployment note	new
 docs-map.d/keeper-timers-restart-refresh.map	write	4	new timer entry test mapping	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	65	typed status and generation while reading refresh state under lock	changed
+rust/plangraph-cli/tests/merge_close_timer_entry/fixture.rs	write	250	scripted Keeper transport and Rust systemctl helper	new

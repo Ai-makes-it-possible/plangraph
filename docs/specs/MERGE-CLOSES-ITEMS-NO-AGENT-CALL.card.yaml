@@ -15,7 +15,8 @@
         "src/plangraph/keeper/evidence_pr.py",
         "src/plangraph/keeper/evidence_ci.py",
         "rust/plangraph-cli/src/land/finish_close.rs",
-        "deploy/systemd/pg-merge-close.service"
+        "deploy/systemd/pg-merge-close.service",
+        "src/plangraph/keeper/config.py"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/merged_pr_batch.rs",
@@ -32,12 +33,17 @@
         "docs/keeper-operations.md",
         "capabilities.toml",
         "changelog.d/keeper-queue-merge-close.md",
-        "docs-map.d/keeper-queue-merge-close.map"
+        "docs-map.d/keeper-queue-merge-close.map",
+        "rust/plangraph-cli/src/oversight/checks/ready_gate.rs",
+        "rust/plangraph-cli/src/oversight/checks/ready.rs",
+        "rust/plangraph-cli/src/oversight/mod.rs",
+        "rust/plangraph-cli/tests/keeper_queue_close/fixture.rs"
       ],
       "exports": [
         "close_merged_auto",
         "plangraph merge-close --keeper-scope",
-        "landing.queue and landing_flags"
+        "landing.queue and landing_flags",
+        "merge_close_queue_projects and scoped landing_flags"
       ],
       "forbid_paths": [
         ".github/workflows/tests.yml",
