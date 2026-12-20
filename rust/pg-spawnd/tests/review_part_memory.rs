@@ -41,8 +41,8 @@ fn rss(pid: u32) -> (u64, u64) {
 
 /// Start a private server whose adapters cannot call a reviewer.
 fn serve(state: &Path, root: &Path) -> (ChildGuard, McpClient) {
-    let legs = REQUIRED_LEGS.map(|(ids, families)| {
-        json!({"id":ids[0], "family":families[0], "model":"fixture",
+    let legs = [&REQUIRED_LEGS[0], &REQUIRED_LEGS[1]].map(|seat| {
+        json!({"id":seat.id, "family":seat.family, "model":"fixture",
             "harness":"opencode", "tool_mode":"tools"})
     });
     let route = state.join("route");
@@ -123,7 +123,7 @@ fn large_split_daemon_reuses_one_prior_manifest() {
             seats.push(json!({
                 "run_id":format!("run-{:032x}", seats.len()+1),
                 "status":"completed", "role":"review", "exit_code":0, "head_sha":previous,
-                "served_family":family,"served_model":"fixture","chosen_leg":{"family":family},
+                "served_family":family,"served_model":"fixture","chosen_leg":{"id":REQUIRED_LEGS.iter().find(|seat| seat.family == family).unwrap().id,"family":family},
                 "witness_kind":"response-side-gateway-call-log",
                 "review_group":{"head":previous,"manifest_digest":digest,"patch_digest":part.digest,
                     "index":index+1,"paths":part.paths,"total":old.manifest.parts.len()},

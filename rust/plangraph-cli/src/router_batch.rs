@@ -34,13 +34,7 @@ pub struct Part {
     pub seats: Vec<Seat>,
 }
 
-/// Seats every part needs (D-6652, rule 3.66 (f)).
-const REQUIRED_SEATS: usize = 2;
-/// The two required review slots (`REVIEW_REQUIRED` and `REVIEW_SEAT_SUBSTITUTES` in
-/// `plangraph.planner.legs`, D-7192): a part is covered by one seat of family muse (Go leg or its
-/// Meta fallback) plus one seat of family subq or deepseek. A slot is waived only when the writer
-/// family is every family it accepts (a writer never reviews its own work).
-pub(crate) use pg_worker_core::review_split::REQUIRED_LEGS;
+use pg_worker_core::review_split::{required_review_leg, REQUIRED_LEGS, REQUIRED_SEATS};
 
 #[derive(Debug, Deserialize)]
 pub struct GoInput {
@@ -173,16 +167,11 @@ pub fn go_row(
                 .any(|b| a.review_file == b.review_file)
         }) {
             Some("review seats share a review file")
-        } else if REQUIRED_LEGS.iter().any(|(leg, families)| {
-            !families
-                .iter()
-                .all(|name| family(name) == family(&part.writer_family))
-                && !part
-                    .seats
-                    .iter()
-                    .any(|seat| leg.contains(&seat.leg.as_str()))
+        } else if part.seats.iter().any(|seat| {
+            required_review_leg(&seat.leg)
+                .is_none_or(|leg| family(leg.family) != family(&seat.reviewer_family))
         }) {
-            Some("required review seat missing (muse, and subq or deepseek)")
+            Some("required review seat missing or serving family differs from its leg")
         } else {
             None
         };
@@ -294,7 +283,7 @@ fn keeper_family_table(
 ) -> Result<std::collections::HashMap<String, String>, String> {
     let mut names: Vec<String> = REQUIRED_LEGS
         .iter()
-        .flat_map(|(_, families)| families.iter().map(|name| name.to_string()))
+        .map(|leg| leg.family.to_owned())
         .chain(input.parts.iter().flat_map(|p| {
             std::iter::once(p.writer_family.clone())
                 .chain(p.seats.iter().map(|s| s.reviewer_family.clone()))

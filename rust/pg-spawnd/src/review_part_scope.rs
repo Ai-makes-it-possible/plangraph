@@ -21,6 +21,7 @@ pub(crate) struct ScopePlan {
     pub policy: Value,
     pub inline: bool,
     pub reused: Vec<Value>,
+    pub covered: std::collections::BTreeSet<usize>,
 }
 
 pub(crate) struct PartDispatch<'a> {
@@ -220,6 +221,7 @@ pub(crate) fn plan(
             policy,
             inline,
             reused: vec![],
+            covered: Default::default(),
         }),
     )
 }
@@ -244,6 +246,7 @@ pub(crate) fn joint_plan(args: &Args, legs: &[Value]) -> Result<ScopePlan, ToolE
         policy,
         inline: false,
         reused: vec![],
+        covered: Default::default(),
     })
 }
 

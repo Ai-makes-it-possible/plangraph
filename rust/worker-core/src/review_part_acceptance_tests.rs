@@ -56,7 +56,7 @@ fn witness(manifest: &ReviewManifest, index: usize, family: &str, id: usize) -> 
     serde_json::json!({
         "run_id":format!("run-{id:032x}"), "status":"completed", "role":"review", "exit_code":0,
         "head_sha":manifest.head, "served_model":format!("{family}-reviewer"), "served_family":family,
-        "chosen_leg":{"family":family}, "witness_kind":"response-side-gateway-call-log",
+        "chosen_leg":{"id":REQUIRED_LEGS.iter().find(|seat| seat.family == family).unwrap().id,"family":family}, "witness_kind":"response-side-gateway-call-log",
         "review_group":{"head":manifest.head,"manifest_digest":manifest.digest(),
             "patch_digest":manifest.parts[index].digest,"index":index+1},
         "stdout_tail":format!("HEAD: {}\nFILES READ: {path}\nTEST-GAMING: no\nVERDICT: ACCEPT\n", manifest.head),
@@ -64,7 +64,7 @@ fn witness(manifest: &ReviewManifest, index: usize, family: &str, id: usize) -> 
 }
 
 #[test]
-fn split_join_accepts_the_routed_subq_substitute_only_in_its_slot() {
+fn split_join_accepts_later_chain_families_without_muse() {
     let manifest = ReviewManifest {
         criteria_digest: String::new(),
         base: "base".into(),
@@ -84,9 +84,16 @@ fn split_join_accepts_the_routed_subq_substitute_only_in_its_slot() {
     };
     let mut seats = Vec::new();
     for index in 0..manifest.parts.len() {
-        seats.push(witness(&manifest, index, "muse", 2 * index + 1));
+        seats.push(witness(&manifest, index, "subq", 2 * index + 1));
         let mut alternate = witness(&manifest, index, "deepseek", 2 * index + 2);
-        alternate["chosen_leg"]["id"] = serde_json::json!("opencode-go-deepseek-v4-flash");
+        if index == 1 {
+            alternate["chosen_leg"] = serde_json::json!({
+                "id":"claude-sonnet-5-5-high","family":"claude","harness":"claude"
+            });
+            alternate["served_family"] = "anthropic".into();
+            alternate["served_model"] = "claude-sonnet-5-5".into();
+            alternate["witness_kind"] = "cli_reported".into();
+        }
         seats.push(alternate);
     }
     let mut group = serde_json::json!({
@@ -110,6 +117,10 @@ fn split_join_accepts_the_routed_subq_substitute_only_in_its_slot() {
     assert!(read_review_join(state.path(), &manifest.head)
         .unwrap()
         .is_some());
+    assert!(validate_review_join(&group, &manifest.head, &["claude".into()]).is_err());
+    group["seats"][3]["served_model"] = serde_json::json!("claude-opus-5-5");
+    assert!(validate_review_join(&group, &manifest.head, &[]).is_err());
+    group["seats"][3]["served_model"] = serde_json::json!("claude-sonnet-5-5");
     group["seats"][1]["chosen_leg"]["id"] = serde_json::json!("other-deepseek");
     assert!(validate_review_join(&group, &manifest.head, &[]).is_err());
 }

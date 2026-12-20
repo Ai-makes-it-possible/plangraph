@@ -172,6 +172,7 @@ mod tests {
             policy: Value::Null,
             inline: true,
             reused: vec![],
+            covered: Default::default(),
         };
         let first = json!({"id":"mimo-v2.6-pro"});
         let next = json!({"id":"next"});

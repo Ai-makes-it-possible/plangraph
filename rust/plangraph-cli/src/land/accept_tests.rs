@@ -209,7 +209,9 @@ fn review_regression_invalid_join_keeps_standalone_pass() {
 /// A joined review counts in the filter used by replayed train parts.
 #[test]
 fn review_regression_counts_valid_joined_review_in_selection() {
-    use pg_worker_core::review_split::{ReviewManifest, ReviewPart, REQUIRED_PART_FAMILIES};
+    use pg_worker_core::review_split::{
+        ReviewManifest, ReviewPart, REQUIRED_LEGS, REQUIRED_PART_FAMILIES,
+    };
     use serde_json::json;
 
     let dir = tempfile::tempdir().unwrap();
@@ -236,7 +238,7 @@ fn review_regression_counts_valid_joined_review_in_selection() {
         .enumerate()
         .map(|(index, (part, family))| json!({
             "run_id": format!("run-{}", index + 1), "role": "review", "status": "completed",
-            "exit_code": 0, "head_sha": HEAD, "chosen_leg": {"family": family},
+            "exit_code": 0, "head_sha": HEAD, "chosen_leg": {"id": REQUIRED_LEGS.iter().find(|seat| seat.family == family).unwrap().id, "family": family},
             "served_model": "fixture-reviewer", "served_family": family,
             "witness_kind": "response-side-gateway-call-log",
             "review_group": {"head": HEAD, "index": part + 1, "manifest_digest": manifest.digest(),

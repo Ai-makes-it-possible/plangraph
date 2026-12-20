@@ -5,20 +5,60 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The required review slots, with primary legs first and their permitted substitutes next.
-pub const REQUIRED_LEGS: [(&[&str], &[&str]); 2] = [
-    (
-        &["opencode-go-muse-ember", "opencode-meta-muse-ember"],
-        &["muse"],
-    ),
-    (
-        &["opencode-go-subq-savant", "opencode-go-deepseek-v4-flash"],
-        &["subq", "deepseek"],
-    ),
+/// One required-review candidate and its serving family and effort.
+#[derive(Debug)]
+pub struct ReviewSeat {
+    pub id: &'static str,
+    pub family: &'static str,
+    pub effort: Option<&'static str>,
+}
+
+/// D-7340 review seat chain. Two distinct eligible families cover each scope.
+pub const REQUIRED_LEGS: [ReviewSeat; 4] = [
+    ReviewSeat {
+        id: "opencode-go-muse-ember",
+        family: "muse",
+        effort: Some("max"),
+    },
+    ReviewSeat {
+        id: "opencode-go-subq-savant",
+        family: "subq",
+        effort: Some("max"),
+    },
+    ReviewSeat {
+        id: "opencode-go-deepseek-v4-flash",
+        family: "deepseek",
+        effort: None,
+    },
+    ReviewSeat {
+        id: "claude-sonnet-5-5-high",
+        family: "anthropic",
+        effort: Some("high"),
+    },
 ];
 
-/// Primary family names identify the two slots in the joined review matrix.
-pub const REQUIRED_PART_FAMILIES: [&str; 2] = [REQUIRED_LEGS[0].1[0], REQUIRED_LEGS[1].1[0]];
+/// Number of independently served families required for one scope.
+pub const REQUIRED_SEATS: usize = 2;
+
+/// First two families of the chain, used by fixtures with all legs available.
+pub const REQUIRED_PART_FAMILIES: [&str; REQUIRED_SEATS] =
+    [REQUIRED_LEGS[0].family, REQUIRED_LEGS[1].family];
+
+/// Resolve a review leg against the ordered chain.
+pub fn required_review_leg(id: &str) -> Option<&'static ReviewSeat> {
+    REQUIRED_LEGS.iter().find(|leg| leg.id == id)
+}
+
+impl ReviewSeat {
+    /// Match both planner and keeper spellings of this serving family.
+    pub fn matches_family(&self, family: &str) -> bool {
+        self.family == family
+            || matches!(
+                (self.family, family),
+                ("anthropic", "claude") | ("muse", "meta")
+            )
+    }
+}
 
 /// Scope identity for one witnessed seat in a joined review.
 #[derive(Clone, Debug)]
@@ -58,11 +98,23 @@ pub fn joined_part_verdict<'a>(
     votes: impl IntoIterator<Item = PartVote<'a>>,
 ) -> Result<SeatVerdict, String> {
     let families: BTreeSet<_> = required.iter().copied().collect();
-    if expected_head != manifest.head
-        || manifest.parts.len() < 2
-        || families.len() != required.len()
-        || families.len() < 2
-    {
+    if families.len() != required.len() || families.len() < REQUIRED_SEATS {
+        return Err("invalid split review range or required families".into());
+    }
+    join_votes(manifest, expected_head, families.len(), votes, |family| {
+        families.contains(family)
+    })
+}
+
+/// Require enough distinct eligible families on every individual scope.
+fn join_votes<'a>(
+    manifest: &ReviewManifest,
+    expected_head: &str,
+    required: usize,
+    votes: impl IntoIterator<Item = PartVote<'a>>,
+    eligible: impl Fn(&str) -> bool,
+) -> Result<SeatVerdict, String> {
+    if expected_head != manifest.head || manifest.parts.len() < 2 {
         return Err("invalid split review range or required families".into());
     }
     let digest = manifest.digest();
@@ -71,7 +123,7 @@ pub fn joined_part_verdict<'a>(
     for vote in votes {
         if vote.head != manifest.head
             || vote.manifest_digest != digest
-            || !families.contains(vote.family)
+            || !eligible(vote.family)
             || !valid_run_id(vote.run)
             || !runs.insert(vote.run)
             || !manifest
@@ -91,7 +143,11 @@ pub fn joined_part_verdict<'a>(
     {
         return Ok(SeatVerdict::RequestChanges);
     }
-    if matrix.len() != families.len() * manifest.parts.len() {
+    let mut coverage = vec![0; manifest.parts.len()];
+    for (_, index) in matrix.keys() {
+        coverage[*index] += 1;
+    }
+    if coverage.iter().any(|&count| count < required) {
         return Ok(SeatVerdict::Pending);
     }
     if matrix.values().all(|verdict| *verdict == SeatVerdict::Pass) {
@@ -154,6 +210,14 @@ pub fn validate_review_join_with_families(
         {
             continue;
         }
+        if record["verdict"].as_str().is_some_and(|verdict| {
+            matches!(
+                verdict.to_ascii_lowercase().as_str(),
+                "fail" | "halt" | "no_verdict"
+            )
+        }) {
+            continue;
+        }
         let text = crate::review_text::record_answer(record).unwrap_or_default();
         let Some(verdict) = super::parse_verdict_text(&text) else {
             continue;
@@ -164,13 +228,27 @@ pub fn validate_review_join_with_families(
         let seen = record["head_sha"]
             .as_str()
             .ok_or("split review has no witnessed head")?;
-        if writers.iter().any(|writer| writer == family)
-            || record["chosen_leg"]["family"] != family
+        let leg = record["chosen_leg"]["id"]
+            .as_str()
+            .and_then(required_review_leg)
+            .ok_or("split review serving leg is outside the required chain")?;
+        let witnessed = record["witness_kind"] == "response-side-gateway-call-log"
+            || (leg.family == "anthropic"
+                && record["chosen_leg"]["harness"] == "claude"
+                && record["witness_kind"] == "cli_reported"
+                && record["served_model"].as_str().is_some_and(|model| {
+                    model == "claude-sonnet-5-5" || model.starts_with("claude-sonnet-5-5-")
+                }));
+        if writers.iter().any(|writer| leg.matches_family(writer))
+            || !leg.matches_family(family)
+            || !record["chosen_leg"]["family"]
+                .as_str()
+                .is_some_and(|family| leg.matches_family(family))
             || record["served_model_mismatch"] == true
             || !record["served_model"]
                 .as_str()
                 .is_some_and(|model| !model.is_empty() && model != "unwitnessed")
-            || record["witness_kind"] != "response-side-gateway-call-log"
+            || !witnessed
         {
             return Err("split review serving witness is invalid".into());
         }
@@ -181,15 +259,7 @@ pub fn validate_review_join_with_families(
         {
             return Err("split review accepted without exact-head review evidence".into());
         }
-        let slot = REQUIRED_LEGS
-            .iter()
-            .find_map(|(legs, families)| {
-                (families[0] == family
-                    || (families.get(1) == Some(&family) && record["chosen_leg"]["id"] == legs[1]))
-                    .then_some(families[0])
-            })
-            .ok_or("split review serving family has no required slot")?;
-        let mut vote = PartVote::from_record(record, slot, verdict)
+        let mut vote = PartVote::from_record(record, leg.family, verdict)
             .ok_or("split review scope binding missing")?;
         if vote.head != seen {
             return Err("split review scope and witness heads differ".into());
@@ -238,72 +308,16 @@ pub fn validate_review_join_with_families(
         }
         votes.push(vote);
     }
-    let verdict = joined_part_verdict(&manifest, head, &REQUIRED_PART_FAMILIES, votes)?;
+    let verdict = join_votes(&manifest, head, REQUIRED_SEATS, votes, |_| true)?;
     Ok((verdict, passing_families))
-}
-
-/// Persist an exact-head acceptance after verifying reviewer independence from the writers.
-pub fn publish_review_join(
-    state: &std::path::Path,
-    group: &Value,
-    head: &str,
-    writers: &[String],
-) -> Result<(), String> {
-    if validate_review_join(group, head, writers)? != SeatVerdict::Pass {
-        return Err("split review lacks independent acceptance".into());
-    }
-    let path = receipt_path(state, head)?;
-    let bytes = serde_json::to_vec(&compact_receipt(group)).map_err(|error| error.to_string())?;
-    crate::run::record_io::atomic_write_private(&path, &bytes).map_err(|error| error.to_string())
-}
-
-/// Reload, but never implicitly approve, the compact receipt for a reviewed head.
-pub fn read_review_join(state: &std::path::Path, head: &str) -> Result<Option<Value>, String> {
-    let path = receipt_path(state, head)?;
-    match std::fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .map(Some)
-            .map_err(|error| error.to_string()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.to_string()),
-    }
-}
-
-/// Save immutable evidence from a fix round even when one part requested changes.
-pub fn save_review_history(
-    state: &std::path::Path,
-    group: &Value,
-    head: &str,
-) -> Result<(), String> {
-    let path = receipt_path(state, head)?.with_extension("history.json");
-    let bytes = serde_json::to_vec(&compact_receipt(group)).map_err(|error| error.to_string())?;
-    crate::run::record_io::atomic_write_private(&path, &bytes).map_err(|error| error.to_string())
-}
-
-/// Read earlier scoped witnesses for comparison with the new manifest.
-pub fn read_review_history(state: &std::path::Path, head: &str) -> Result<Option<Value>, String> {
-    let path = receipt_path(state, head)?.with_extension("history.json");
-    match std::fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .map(Some)
-            .map_err(|error| error.to_string()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.to_string()),
-    }
-}
-
-fn receipt_path(state: &std::path::Path, head: &str) -> Result<std::path::PathBuf, String> {
-    if !crate::lane_delete::valid_sha(head) {
-        return Err("invalid split review head".into());
-    }
-    Ok(state
-        .join("review-parts")
-        .join(format!("joined-{head}.json")))
 }
 
 #[path = "review_part_receipt.rs"]
 mod receipt;
-pub use receipt::compact_receipt;
+pub use receipt::{
+    compact_receipt, publish_review_join, read_review_history, read_review_join,
+    save_review_history,
+};
 
 /// Find compatible witnesses. The caller carries the prior manifest once for the whole join.
 pub fn reusable_part_receipts(current: &ReviewManifest, prior: &Value) -> Vec<Value> {

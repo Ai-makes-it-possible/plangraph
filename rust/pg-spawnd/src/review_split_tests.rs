@@ -33,6 +33,7 @@ fn fixture_scopes() -> crate::review_part_scope::ScopePlan {
         policy: Value::Null,
         inline: true,
         reused: vec![],
+        covered: Default::default(),
     }
 }
 use serde_json::json;

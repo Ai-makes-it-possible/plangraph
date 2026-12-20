@@ -102,7 +102,7 @@ pub(crate) fn run(
     let reused: Vec<_> = scopes
         .reused
         .iter()
-        .filter(|proof| proof["record"]["served_family"] == leg["family"])
+        .filter(|proof| proof["record"]["chosen_leg"]["id"] == leg["id"])
         .collect();
     let reused_at = |index| {
         reused
@@ -111,6 +111,7 @@ pub(crate) fn run(
             .map(|proof| &proof["record"])
     };
     let total = manifest.parts.len();
+    let target_count = total - scopes.covered.len();
     let mut saved = Saved::load(&path, total)?;
     let deadline = Instant::now() + crate::runs::wait_duration(args.get("wait_seconds"));
     let policy = attempt::seat_policy(route, args["card"]["review_parts"] == true);
@@ -119,10 +120,14 @@ pub(crate) fn run(
     let mut launch_failures = 0;
     let mut records = Vec::new();
     let mut full_legs = BTreeSet::new();
+    let mut unavailable = BTreeSet::new();
     loop {
         full_legs.clear();
         let mut complete = true;
         for index in 0..total {
+            if scopes.covered.contains(&index) {
+                continue;
+            }
             if let Some(record) = reused_at(index) {
                 if dry {
                     records.push(record.clone());
@@ -160,7 +165,12 @@ pub(crate) fn run(
                 scopes,
                 index,
                 args.get("no_fallthrough") != Some(&json!(true)),
-            );
+            )
+            .filter(|leg| {
+                leg["id"]
+                    .as_str()
+                    .is_none_or(|id| !unavailable.contains(id))
+            });
             let exhausted =
                 attempts.len() >= scopes.limits.max_attempts_per_part || next_leg.is_none();
             complete &= exhausted && active.is_none();
@@ -206,6 +216,11 @@ pub(crate) fn run(
             ) {
                 Ok(child) => child,
                 Err(error) if is_queue_refusal(&error) => {
+                    if args["card"]["review_parts"] == true
+                        && crate::seat_admission::is_rate_limited(&error)
+                    {
+                        unavailable.insert(leg_id.to_owned());
+                    }
                     full_legs.insert(leg_id);
                     continue;
                 }
@@ -242,6 +257,11 @@ pub(crate) fn run(
                 records.push(crate::records::read_record(state, &json!(id))?);
                 saved.save(&path)?;
             } else if let Err(error) = result {
+                if args["card"]["review_parts"] == true
+                    && crate::seat_fallback::is_unavailable(&error)
+                {
+                    unavailable.insert(leg_id.to_owned());
+                }
                 let error = error.into_error_data();
                 let message = error.message.into_owned();
                 eprintln!("review part {} attempt {id}: {message}", index + 1);
@@ -276,6 +296,9 @@ pub(crate) fn run(
             .iter()
             .enumerate()
             .filter_map(|(index, attempts)| {
+                if scopes.covered.contains(&index) {
+                    return None;
+                }
                 if let Some(record) = reused_at(index) {
                     usable += 1;
                     return Some(record.clone());
@@ -307,14 +330,14 @@ pub(crate) fn run(
     // Only a consumer that joins every independently served family may accept this head.
     if !dry {
         envelope["passed"] = json!(false);
-        if usable != total || envelope["verdict"] == "PASS" {
+        if usable != target_count || envelope["verdict"] == "PASS" {
             if envelope["verdict"] != "REQUEST_CHANGES" && envelope["verdict"] != "NOREVIEW" {
                 envelope["verdict"] = json!("FAIL");
             }
-            if usable != total {
+            if usable != target_count {
                 envelope["incomplete"] = json!(true);
-                envelope["unstarted_groups"] = json!(total - records.len());
-                if records.len() < total {
+                envelope["unstarted_groups"] = json!(target_count - records.len());
+                if records.len() < target_count {
                     envelope["status"] = json!("failed");
                 }
             }

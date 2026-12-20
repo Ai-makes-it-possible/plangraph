@@ -347,7 +347,12 @@ print(json.dumps(results))
             continue;
         }
         let without_muse = picks == ["opencode-go-subq-savant", "opencode-go-deepseek-v4-flash"];
-        picked_controls[0] |= without_muse && case["unavailable"] == json!(REQUIRED_LEGS[0].0);
+        picked_controls[0] |= without_muse
+            && case["unavailable"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|leg| leg == REQUIRED_LEGS[0].id);
         picked_controls[1] |= picks == ["agy-gemini-4-hydrogen-high", "mimo-v2.6-pro"]
             && case["unavailable"].as_array().unwrap().len() == 4;
         let seats: Vec<_> = chosen
@@ -375,15 +380,12 @@ print(json.dumps(results))
                 .args(["router", "go-row", "go.json"])
                 .output()
                 .unwrap();
-            let expected = REQUIRED_LEGS.iter().all(|(legs, families)| {
-                families.iter().all(|family| writer == family)
-                    || picks.iter().any(|leg| legs.contains(leg))
-            });
+            let expected = picks
+                .iter()
+                .all(|id| REQUIRED_LEGS.iter().any(|leg| leg.id == *id));
             assert_eq!(go.status.success(), expected, "{case}: {go:?}");
             go_controls[0] |= expected;
-            let missing_slot =
-                String::from_utf8_lossy(&go.stderr).contains("required review seat missing");
-            go_controls[1] |= without_muse && !expected && missing_slot;
+            go_controls[1] |= without_muse && expected && go.status.success();
         }
     }
     assert_eq!(picked_controls, [true; 2]);

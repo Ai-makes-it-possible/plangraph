@@ -1,15 +1,15 @@
 //! Bind a train part to a counted review answer and a uniquely owned launcher run.
 use super::{accept_policy::SingleSeats, train::PartIn};
-use crate::router_batch::REQUIRED_LEGS;
+use pg_worker_core::review_split::{required_review_leg, REQUIRED_LEGS};
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 #[cfg(test)]
 pub(crate) const DEFAULT_SINGLE_SEAT: &str = "agy-gemini-4-hydrogen-high";
-/// The first leg of each required review slot (Muse Ember, then SubQ Savant).
+/// The first pair when both review families are available.
 #[cfg(test)]
-pub(super) const REQUIRED_PAIR: [&str; 2] = [REQUIRED_LEGS[0].0[0], REQUIRED_LEGS[1].0[0]];
+pub(super) const REQUIRED_PAIR: [&str; 2] = [REQUIRED_LEGS[0].id, REQUIRED_LEGS[1].id];
 const MAX_ANSWER_BYTES: u64 = 1024 * 1024;
 
 #[derive(Clone, Debug)]
@@ -276,15 +276,15 @@ fn counting_rule<'a>(
     gate.single_seat
         .admitting(&answer.leg, run, &answer.head)
         .or_else(|| {
-            (REQUIRED_LEGS
-                .iter()
-                .any(|(legs, _)| legs.contains(&answer.leg.as_str()))
-                && REQUIRED_LEGS.iter().all(|(legs, _)| {
-                    accepted.values().any(|(_, review)| {
-                        review.head == answer.head && legs.contains(&review.leg.as_str())
-                    })
-                }))
-            .then_some("required-seat-pair")
+            let seat = required_review_leg(&answer.leg)?;
+            accepted
+                .values()
+                .any(|(_, review)| {
+                    review.head == answer.head
+                        && required_review_leg(&review.leg)
+                            .is_some_and(|other| other.family != seat.family)
+                })
+                .then_some("required-seat-pair")
         })
 }
 

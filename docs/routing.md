@@ -341,11 +341,7 @@ When both are unavailable, Antigravity Sonnet and Opus precede the direct Claude
 subscription. For hard implementation cards, the direct subscription tries
 Sonnet xhigh before Sonnet high. A booked Codex quota remains visible as
 `codex_limited` when a Claude writer enters the plan. Reviews exclude every
-writer family regardless of the serving subscription. The D-6652 / D-7190 review path serves the two
-required OpenCode seats (`opencode-go-muse-ember`, `opencode-go-deepseek-v4-flash`,
-with checkout reads) outside every writer family, with `opencode-meta-muse-ember`
-(`meta/muse-ember-1.1`) ranked directly after as the Meta API fallback (skipped with
-`missing_key: META_API_KEY` while the key is absent). `opencode-go-subq-savant`
+writer family regardless of the serving subscription. `opencode-go-subq-savant`
 (`opencode-go/subq-savant-1.4-free`, family `subq`, 4,194,304-token window, `benchmark_optional=True`)
 routes `research` and `review` only (never `implement` or `REVIEW_REQUIRED`); cards whose
 estimate exceeds the `1m` window class prefer it first while smaller cards do not. Rule 3.66(f10), D-6738 and D-6787,
@@ -456,10 +452,18 @@ components). When an inline diff exceeds the leg limit, `pg-spawnd` and
 `plangraph review` split changed files by top-level directory into path-group seats
 over the same `base` and `head`, passing each group in `diff_ref.paths` and
 failing the review if any group returns `REQUEST_CHANGES` or a single file exceeds
-the leg cap. With `--seats`, each part gets the configured Muse and SubQ review
-slots. A capped or timed-out SubQ seat can use the configured DeepSeek substitute.
-The review requires two distinct families for every part. Native writer review
-rounds use the same slots. OpenCode seats receive the part's diff in the prompt.
+the leg cap.
+
+### Required review seat chain
+
+The Rust split-review and fallback dispatchers select the first two admitted
+families in D-7340 order. OpenCode Go Muse Ember 1.1 and SubQ Savant use max
+effort, followed by OpenCode Go DeepSeek V4.1 Flash and Claude Sonnet 5.5 at high
+effort. When an earlier family is unavailable, dispatch considers the remaining
+families in order. Split review fills each uncovered scope, including integration,
+with two distinct eligible families. Candidate admission still supplies the
+available legs and enforces the writer-family and host fences. The order lives in
+`rust/worker-core/src/review_part_acceptance.rs::REQUIRED_LEGS`.
 
 
 A review route also reads the `Writer` trailer of the `diff_ref` head commit

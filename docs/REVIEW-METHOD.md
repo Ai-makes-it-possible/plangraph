@@ -179,6 +179,10 @@ These sources inform the planning defaults. They give no runtime measurement
 for this implementation.
 [Cisco and SmartBear case study](https://static0.smartbear.co/support/media/resources/cc/book/code-review-cisco-case-study.pdf), [Magistrate, Appendix B](https://openreview.net/attachment?id=V9pJJy2uRc&name=pdf), [Context Length Alone Hurts LLM Performance Despite Perfect Retrieval](https://aclanthology.org/2025.findings-emnlp.1264/)
 
+Counted split review requires two distinct serving families on each exact
+manifest scope. Different scopes may receive different pairs from the
+[required review seat chain](routing.md#required-review-seat-chain).
+
 Use `plangraph review --report` to read wall time, the slowest part, reviewer
 families, findings by severity and part, and repeated seats. Select a head with
 `--head SHA` or a run directory with `--state PATH`. A comparison receipt can

@@ -52,8 +52,15 @@ pub(crate) trait Ports {
 
 /// True for the two refusals that send a review seat to the fallback seats.
 pub(crate) fn is_queue_refusal(error: &ToolError) -> bool {
+    is_rate_limited(error)
+        || matches!(error, ToolError::Refused { message, .. }
+        if message.starts_with("seat_queue_timeout:"))
+}
+
+/// Distinguish a rate limit from a transient full seat reservation.
+pub(crate) fn is_rate_limited(error: &ToolError) -> bool {
     matches!(error, ToolError::Refused { message, .. }
-        if message.starts_with("seat_queue_timeout:") || message.starts_with("seat_leg_limited:"))
+        if message.starts_with("seat_leg_limited:"))
 }
 
 fn monotonic_clock() -> f64 {

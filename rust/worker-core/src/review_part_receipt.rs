@@ -1,4 +1,4 @@
-use super::SeatVerdict;
+use super::{validate_review_join, SeatVerdict};
 use crate::review_split;
 use serde_json::Value;
 
@@ -13,6 +13,7 @@ pub fn compact_receipt(group: &Value) -> Value {
         serde_json::json!({
             "run_id": seat["run_id"], "head_sha": seat["head_sha"], "host":seat["host"],
             "role": seat["role"], "status":seat["status"], "exit_code":seat["exit_code"],
+            "verdict": seat["verdict"],
             "review_group":seat["review_group"], "chosen_leg":seat["chosen_leg"],
             "served_family":seat["served_family"], "served_model":seat["served_model"],
             "served_model_mismatch":seat["served_model_mismatch"],
@@ -36,4 +37,62 @@ pub fn compact_receipt(group: &Value) -> Value {
         }
     }
     receipt
+}
+/// Persist an exact-head acceptance after verifying reviewer independence from the writers.
+pub fn publish_review_join(
+    state: &std::path::Path,
+    group: &Value,
+    head: &str,
+    writers: &[String],
+) -> Result<(), String> {
+    if validate_review_join(group, head, writers)? != SeatVerdict::Pass {
+        return Err("split review lacks independent acceptance".into());
+    }
+    let path = receipt_path(state, head)?;
+    let bytes = serde_json::to_vec(&compact_receipt(group)).map_err(|error| error.to_string())?;
+    crate::run::record_io::atomic_write_private(&path, &bytes).map_err(|error| error.to_string())
+}
+
+/// Reload, but never implicitly approve, the compact receipt for a reviewed head.
+pub fn read_review_join(state: &std::path::Path, head: &str) -> Result<Option<Value>, String> {
+    let path = receipt_path(state, head)?;
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|error| error.to_string()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Save immutable evidence from a fix round even when one part requested changes.
+pub fn save_review_history(
+    state: &std::path::Path,
+    group: &Value,
+    head: &str,
+) -> Result<(), String> {
+    let path = receipt_path(state, head)?.with_extension("history.json");
+    let bytes = serde_json::to_vec(&compact_receipt(group)).map_err(|error| error.to_string())?;
+    crate::run::record_io::atomic_write_private(&path, &bytes).map_err(|error| error.to_string())
+}
+
+/// Read earlier scoped witnesses for comparison with the new manifest.
+pub fn read_review_history(state: &std::path::Path, head: &str) -> Result<Option<Value>, String> {
+    let path = receipt_path(state, head)?.with_extension("history.json");
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|error| error.to_string()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn receipt_path(state: &std::path::Path, head: &str) -> Result<std::path::PathBuf, String> {
+    if !crate::lane_delete::valid_sha(head) {
+        return Err("invalid split review head".into());
+    }
+    Ok(state
+        .join("review-parts")
+        .join(format!("joined-{head}.json")))
 }
