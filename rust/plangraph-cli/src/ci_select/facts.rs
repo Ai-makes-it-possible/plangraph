@@ -339,16 +339,26 @@ pub(super) fn data(args: &[String]) -> Result<(), String> {
         "nextest-hangs" => json!(host_facts::hangs(&input)),
         "preflight-failure" => json!(preflight::failure(&input)),
         "preflight-begin" => super::preflight_session::begin(input)?,
-        "preflight-end" => super::preflight_session::end(input)?,
+        "preflight-stage" => super::preflight_session::stage(),
+        "preflight-caller-timeout" => super::preflight_cargo::caller_timeout(input)?,
+        "preflight-policy" => super::preflight_cargo::policy(input)?,
+        "preflight-policy-command" => {
+            super::preflight_cargo::policy_command(Path::new(input.as_str().unwrap_or_default()))
+        }
         "preflight-train" => super::preflight_cargo::train(input)?,
         "merge-path-policy" => json!([
             preflight::shadow_required_policy(&input)?,
             preflight::merge_path_policy()
         ]),
-        "policy-target" => json!(super::policy_key::target(
-            Path::new(text("root")),
-            Path::new(text("target"))
-        )?),
+        "policy-target" => {
+            match super::policy_key::target(Path::new(text("root")), Path::new(text("target"))) {
+                Ok(target) => json!(target),
+                Err(error) => {
+                    eprintln!("pg-policy cache key unavailable: {error}");
+                    Value::Null
+                }
+            }
+        }
         "preflight-scrub-base" => {
             let base = preflight::scrub_base(Path::new(text("root")), text("base"), text("head"))?;
             eprintln!("preflight scrub base {base}");

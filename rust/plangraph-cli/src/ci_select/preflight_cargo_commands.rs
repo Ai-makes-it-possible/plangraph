@@ -1,18 +1,61 @@
-//! Compatibility command interfaces for the remaining preflight callers.
+//! Command interfaces for the remaining preflight callers.
+use pg_worker_core::stall::{self, Opts};
 use serde_json::{json, Value};
-use std::{io, path::PathBuf, process::Command};
+use std::{
+    ffi::OsStr,
+    io,
+    path::{Path, PathBuf},
+    process::Command,
+    time::{Duration, Instant},
+};
 
-use super::{admit, Environment, Request, Step, BINDING};
+use super::{admit, Environment, Request, Step};
 
-/// Run Cargo inside the current preflight admission, or forward an ordinary check.
+/// Both the caller's deadline choice and the runner use this compilation dispatch.
+fn compiles(command: &[String]) -> bool {
+    let Some(name) = command.first().and_then(|arg| Path::new(arg).file_name()) else {
+        return false;
+    };
+    let cargo = name.eq_ignore_ascii_case("cargo") || name.eq_ignore_ascii_case("cargo.exe");
+    let first = command.iter().skip(1).find(|arg| !arg.starts_with('+'));
+    cargo
+        && first.is_some_and(|verb| {
+            !matches!(
+                verb.as_str(),
+                "fmt" | "metadata" | "--version" | "-V" | "--help" | "-h" | "help"
+            )
+        })
+}
+
+/// Cargo has one deadline owner. The existing caller still bounds ordinary commands.
+pub(crate) fn caller_timeout(input: Value) -> Result<Value, String> {
+    let (command, seconds): (Vec<String>, f64) =
+        serde_json::from_value(input).map_err(|error| error.to_string())?;
+    Ok(if compiles(&command) {
+        Value::Null
+    } else {
+        json!(seconds)
+    })
+}
+
+/// Run Cargo through target admission and preserve the ordinary check compatibility path.
 pub(crate) fn process(command: &[String]) -> i32 {
-    let result = serde_json::from_reader::<_, (PathBuf, Environment)>(io::stdin().lock());
-    let (cwd, env) = match result {
+    let started = Instant::now();
+    let result = serde_json::from_reader::<_, (PathBuf, Environment, f64, u32)>(io::stdin().lock());
+    let (cwd, env, seconds, owner) = match result {
         Ok(input) => input,
         Err(error) => {
             eprintln!("preflight-process: {error}");
             return 1;
         }
+    };
+    let Ok(timeout) = Duration::try_from_secs_f64(seconds) else {
+        eprintln!("preflight-process: invalid timeout");
+        return 1;
+    };
+    let Some(deadline) = started.checked_add(timeout) else {
+        eprintln!("preflight-process: invalid deadline");
+        return 1;
     };
     if command.is_empty() {
         eprintln!("preflight-process requires a command");
@@ -22,31 +65,16 @@ pub(crate) fn process(command: &[String]) -> i32 {
         command: command.to_vec(),
         cwd,
         env,
+        stage: None,
+        owner,
+        deadline,
     };
-    if request.env.contains_key(BINDING)
-        && matches!(command, [cargo, verb, ..]
-        if cargo == "cargo" && matches!(verb.as_str(), "build" | "check" | "clippy" | "test" | "nextest"))
-    {
-        let step = if command[1] == "build"
-            && command.windows(2).any(|pair| pair == ["-p", "pg-policy"])
-            && command.iter().any(|arg| arg == "--message-format=json")
-        {
-            Step::PolicyBuild
-        } else {
-            Step::Rust
-        };
-        let (_, code, output, artifact) = admit(request, step);
+    if compiles(command) {
+        let (_, code, output, _) = admit(request, Step::Rust);
         print!("{output}");
-        if let Some(binary) = artifact {
-            println!(
-                "{}",
-                json!({"reason": "compiler-artifact", "executable": binary,
-                "target": {"name": "pg-policy", "kind": ["bin"]}})
-            );
-        }
-        return if code < 0 { 128 - code } else { code };
+        return process_code(code);
     }
-    match forward(request.process()) {
+    match forward(request.process(), request.deadline) {
         Ok(code) => code,
         Err(error) => {
             println!("check: FAIL: {}: {error}", command[0]);
@@ -57,7 +85,7 @@ pub(crate) fn process(command: &[String]) -> i32 {
 
 /// Preserve the legacy combined command stream and its timeout owner.
 #[cfg(unix)]
-fn forward(mut command: Command) -> io::Result<i32> {
+fn forward(mut command: Command, _deadline: Instant) -> io::Result<i32> {
     use std::os::{
         fd::{FromRawFd, OwnedFd},
         unix::process::CommandExt,
@@ -72,44 +100,192 @@ fn forward(mut command: Command) -> io::Result<i32> {
     Err(command.exec())
 }
 
-/// Preserve the legacy combined command stream on Windows.
+/// The worker supervisor's kill-on-close job owns the entire Windows check tree.
 #[cfg(windows)]
-fn forward(mut command: Command) -> io::Result<i32> {
+fn forward(mut command: Command, deadline: Instant) -> io::Result<i32> {
     use std::os::windows::io::{AsHandle, OwnedHandle};
     let stdout: OwnedHandle = io::stdout().as_handle().try_clone_to_owned()?;
     command.stderr(stdout);
-    Ok(command.status()?.code().unwrap_or(1))
+    // The compatibility caller has the ordinary-check deadline and reads partial output.
+    let status = stall::status_until_with(
+        &mut command,
+        deadline + Duration::from_secs(1),
+        Instant::now,
+        std::thread::sleep,
+    )?;
+    Ok(status.code().unwrap_or(1))
 }
 
-/// Stage the CLI that the train tests need before their affected-test deadline starts.
-pub(crate) fn train(input: Value) -> Result<Value, String> {
-    let (root, env): (PathBuf, Environment) =
+fn process_code(code: i32) -> i32 {
+    if code < 0 {
+        128 - code
+    } else {
+        code
+    }
+}
+
+/// Take the staging path supplied by the caller's existing cleanup scope.
+fn build_input(input: Value, step: Step) -> Result<Request, String> {
+    let (root, env, stage, owner): (PathBuf, Environment, PathBuf, u32) =
         serde_json::from_value(input).map_err(|error| error.to_string())?;
-    let command = [
+    Ok(build_request(root, env, stage, owner, step))
+}
+
+/// Both compiler consumers use the same command, target admission and staging.
+fn build_request(
+    root: PathBuf,
+    env: Environment,
+    stage: PathBuf,
+    owner: u32,
+    step: Step,
+) -> Request {
+    Request {
+        command: build_command(step),
+        cwd: root,
+        env,
+        stage: Some(stage),
+        owner,
+        deadline: Instant::now() + Duration::from_secs(600),
+    }
+}
+
+fn build_command(step: Step) -> Vec<String> {
+    let package = match step {
+        Step::PolicyBuild => ["--quiet", "-p", "pg-policy"].as_slice(),
+        _ => ["-p", "plangraph-cli", "--bin", "plangraph"].as_slice(),
+    };
+    [
         "cargo",
         "build",
         "--locked",
         "--manifest-path",
         "rust/Cargo.toml",
-        "-p",
-        "plangraph-cli",
-        "--bin",
-        "plangraph",
-        "--message-format=json",
     ]
     .into_iter()
     .map(str::to_owned)
-    .collect();
-    let (_, _, text, binary) = admit(
-        Request {
-            command,
-            cwd: root,
-            env,
-        },
-        Step::TrainCliBuild,
-    );
+    .chain(
+        package
+            .iter()
+            .copied()
+            .chain(["--message-format=json"])
+            .map(str::to_owned),
+    )
+    .collect()
+}
+
+/// A standalone Cargo package need not build the workspace policy crate.
+pub(crate) fn policy_command(root: &Path) -> Value {
+    let manifest = root.join("rust/Cargo.toml");
+    if !manifest.is_file() {
+        return Value::Null;
+    }
+    let standalone_other_package = std::fs::read_to_string(manifest)
+        .ok()
+        .and_then(|text| toml::from_str::<toml::Table>(&text).ok())
+        .is_some_and(|table| {
+            !table.contains_key("workspace")
+                && table
+                    .get("package")
+                    .and_then(|package| package.get("name"))
+                    .and_then(toml::Value::as_str)
+                    .is_some_and(|name| name != "pg-policy")
+        });
+    if standalone_other_package {
+        Value::Null
+    } else {
+        json!(build_command(Step::PolicyBuild))
+    }
+}
+
+/// Return one complete policy result. Cargo output cannot supply an unstaged executable.
+pub(crate) fn policy(input: Value) -> Result<Value, String> {
+    let request = build_input(input, Step::PolicyBuild)?;
+    let (_, code, text, binary) = admit(request, Step::PolicyBuild);
+    Ok(json!([process_code(code), text, binary]))
+}
+
+/// Stage the CLI before the affected-test deadline starts.
+pub(crate) fn train(input: Value) -> Result<Value, String> {
+    let request = build_input(input, Step::TrainCliBuild)?;
+    let (_, _, text, binary) = admit(request, Step::TrainCliBuild);
     eprint!("{text}");
     binary
         .map(|binary| json!(binary))
         .ok_or_else(|| "plangraph-cli build did not produce PLANGRAPH_TEST_CLI".into())
+}
+
+/// A standalone class-search gate uses the same admission and owns its staged copy.
+pub(crate) fn policy_check(args: &[String]) -> i32 {
+    let [root, base, owner, extra @ ..] = args else {
+        eprintln!("preflight-policy-check requires a root, base and caller pid");
+        return 1;
+    };
+    let Ok(owner) = owner.parse() else {
+        eprintln!("preflight-policy-check requires a caller pid");
+        return 1;
+    };
+    let result = run_policy_check(Path::new(root), base, owner, extra);
+    match result {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("pg-policy: {error}");
+            1
+        }
+    }
+}
+
+fn run_policy_check(root: &Path, base: &str, owner: u32, extra: &[String]) -> io::Result<i32> {
+    let stage = tempfile::tempdir()?;
+    let request = build_request(
+        root.to_owned(),
+        std::env::vars().collect(),
+        stage.path().join("artifact"),
+        owner,
+        Step::PolicyBuild,
+    );
+    let (_, code, text, binary) = admit(request, Step::PolicyBuild);
+    print!("{text}");
+    let Some(binary) = binary else {
+        return Ok(process_code(code));
+    };
+    let stages = if extra.is_empty()
+        && root
+            .join("rust/plangraph-cli/src/ci_select/mod.rs")
+            .is_file()
+    {
+        vec![vec![
+            OsStr::new("--fast-check"),
+            OsStr::new("--base"),
+            OsStr::new(base),
+        ]]
+    } else {
+        vec![
+            vec![OsStr::new("--test-sources"), root.as_os_str()],
+            extra.iter().map(OsStr::new).collect(),
+            vec![
+                OsStr::new("--class-search"),
+                OsStr::new("--range"),
+                OsStr::new(base),
+            ],
+        ]
+    };
+    let parent = super::platform::Owner::watch(owner)?;
+    for args in stages {
+        let mut command = Command::new(&binary);
+        command.args(args).current_dir(root);
+        let result = stall::supervise_with_cancel(
+            command,
+            &Opts {
+                timeout: Some(Duration::from_secs(60)),
+                ..Opts::default()
+            },
+            &|| parent.cancelled(),
+        )?;
+        print!("{}", String::from_utf8_lossy(&result.output));
+        let code = result.code.unwrap_or(1);
+        if code != 0 || result.timed_out || result.cancelled {
+            return Ok(if code == 0 { 1 } else { code });
+        }
+    }
+    Ok(0)
 }

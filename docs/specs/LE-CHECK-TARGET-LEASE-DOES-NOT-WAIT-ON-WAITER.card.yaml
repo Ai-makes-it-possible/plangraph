@@ -38,7 +38,14 @@
         "rust/plangraph-cli/src/ci_select/command.rs",
         "rust/plangraph-cli/src/ci_select/preflight_cargo_commands.rs",
         "rust/plangraph-cli/src/ci_select/preflight_disk.rs",
-        "rust/plangraph-cli/src/ci_select/preflight_session.rs"
+        "rust/plangraph-cli/src/ci_select/preflight_session.rs",
+        "tools/check_new_code_lang.py",
+        "tests/test_preflight.py",
+        "tests/test_preflight_lane.py",
+        "rust/plangraph-cli/tests/docsmap_policy_adapters.rs",
+        "rust/plangraph-cli/tests/preflight_failures.rs",
+        "rust/plangraph-cli/tests/preflight_cargo_admission/regressions.rs",
+        "docs-map.d/6c8dd7df6deace33ffc7ec340db14f5fc50898c96a7ae096de98023a9cbe8dff.map"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"

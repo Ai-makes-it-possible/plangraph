@@ -98,14 +98,6 @@ def test_the_artifact_comes_from_cargo_json_and_is_copied_privately(rig, monkeyp
     assert str(Path(staged).parent) in cleanup
     built.write_text("replaced by another checkout")
     assert Path(staged).read_text() == "x"
-    out = "\n".join([
-        '{"reason":"compiler-message","message":{"rendered":"warning: noise\\n"}}',
-        '{"reason":"compiler-artifact","target":{"name":"dep","kind":["lib"]},"executable":null}',
-        '{"reason":"compiler-artifact","target":{"name":"pg-policy","kind":["bin"]},"executable":"/x/pg-policy"}',
-        "plain line"])
-    executable, text = preflight.policy_artifact(out)
-    assert executable == "/x/pg-policy" and "warning: noise" in text and "plain line" in text
-    assert preflight.policy_artifact("")[0] is None
 
 
 def test_without_the_prebuilt_binary_the_check_falls_back_to_cargo_run(rig, monkeypatch):
@@ -161,25 +153,6 @@ def test_the_policy_target_is_keyed_by_the_sources_not_the_checkout_path(rig, tm
     assert preflight.policy_target(a) != preflight.policy_target(b)
 
 
-def test_an_interleaved_build_of_another_checkout_cannot_replace_the_staged_artifact(rig, tmp_path, monkeypatch):
-    """B builds different sources between A's build and A's copy: A still stages A's binary."""
-    repo, log, seen = rig
-    a = checkout_with_policy(tmp_path, "a", "A-SOURCES")
-    b = checkout_with_policy(tmp_path, "b", "B-SOURCES")
-    env = dict(os.environ, CARGO_TARGET_DIR=str(shared_target(repo)))
-    real_stage, cleanup_b = preflight.stage_policy_binary, []
-
-    def interleave(executable, cleanup):
-        monkeypatch.setattr(preflight, "stage_policy_binary", real_stage)   # once
-        assert preflight.build_policy(b, env, cleanup_b)[0] == 0
-        return real_stage(executable, cleanup)
-
-    monkeypatch.setattr(preflight, "stage_policy_binary", interleave)
-    code, text, staged_a = preflight.build_policy(a, env, [])
-    assert code == 0
-    assert "A-SOURCES" in Path(staged_a).read_text() and "B-SOURCES" not in Path(staged_a).read_text()
-
-
 def test_sources_are_hashed_even_when_the_checkout_lives_under_a_target_directory(rig, tmp_path):
     a = checkout_with_policy(tmp_path / "target", "a", "A-SOURCES")
     b = checkout_with_policy(tmp_path / "target", "b", "B-SOURCES")
@@ -194,24 +167,6 @@ def test_build_output_inside_the_crate_does_not_change_the_key(rig, tmp_path):
     (a / "rust/pg-policy/target/debug").mkdir(parents=True)
     (a / "rust/pg-policy/target/debug/artifact").write_text("built")
     assert preflight.policy_target(a) == before
-
-
-def test_interleaved_builds_stay_apart_under_a_target_ancestor(rig, tmp_path, monkeypatch):
-    repo, log, seen = rig
-    a = checkout_with_policy(tmp_path / "target", "a", "A-SOURCES")
-    b = checkout_with_policy(tmp_path / "target", "b", "B-SOURCES")
-    env = dict(os.environ, CARGO_TARGET_DIR=str(shared_target(repo)))
-    real_stage = preflight.stage_policy_binary
-
-    def interleave(executable, cleanup):
-        monkeypatch.setattr(preflight, "stage_policy_binary", real_stage)   # once
-        assert preflight.build_policy(b, env, [])[0] == 0
-        return real_stage(executable, cleanup)
-
-    monkeypatch.setattr(preflight, "stage_policy_binary", interleave)
-    code, text, staged_a = preflight.build_policy(a, env, [])
-    assert code == 0
-    assert "A-SOURCES" in Path(staged_a).read_text() and "B-SOURCES" not in Path(staged_a).read_text()
 
 
 def test_cargo_target_cap_counts_allocated_blocks_once_per_inode(tmp_path):

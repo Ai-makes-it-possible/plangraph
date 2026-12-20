@@ -26,3 +26,10 @@ rust/plangraph-cli/src/ci_select/command.rs	write	400	preflight process dispatch
 rust/plangraph-cli/src/ci_select/preflight_cargo_commands.rs	write	400	preflight process and artifact commands	new
 rust/plangraph-cli/src/ci_select/preflight_disk.rs	write	400	runtime disk admission	new
 rust/plangraph-cli/src/ci_select/preflight_session.rs	write	400	session environment and staging cleanup	new
+tools/check_new_code_lang.py	write	-	standalone policy-check call	changed
+tests/test_preflight.py	write	-	retired mocks and Rust-replaced cases	deletions only
+tests/test_preflight_lane.py	write	-	retired disk mock	deletions only
+rust/plangraph-cli/tests/docsmap_policy_adapters.rs	write	-	replaced mock key-failure test	changed
+rust/plangraph-cli/tests/preflight_failures.rs	write	-	Windows check tree timeout	changed
+rust/plangraph-cli/tests/preflight_cargo_admission/regressions.rs	write	-	lifecycle review regressions	new
+docs-map.d/6c8dd7df6deace33ffc7ec340db14f5fc50898c96a7ae096de98023a9cbe8dff.map	write	-	review regression documentation mapping	new

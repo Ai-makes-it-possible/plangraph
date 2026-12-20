@@ -1,71 +1,131 @@
-//! The native side of preflight's per-run environment and staging directory.
-use std::{collections::BTreeMap, env, fs, io, path::PathBuf};
+//! Bind a preflight to its revision and allocate private executable staging.
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    path::{Path, PathBuf},
+};
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
-use super::preflight_cargo::{BindRequest, Binding, BINDING};
+use serde::{Deserialize, Serialize};
+
+pub(super) const BINDING: &str = "PLANGRAPH_PREFLIGHT_BINDING";
 
 pub(super) type Environment = BTreeMap<String, String>;
 
-/// Resolve the checked revision once and create private storage for staged executables.
+/// Record the checked revision without acquiring any cleanup resources.
 pub(super) fn begin(input: Value) -> Result<Value, String> {
-    let (root, base, head, owner, token, mut environment): (
-        PathBuf,
-        String,
-        String,
-        u32,
-        u64,
-        Environment,
-    ) = serde_json::from_value(input).map_err(|error| error.to_string())?;
-    let stage = directory(owner, token);
-    let mut options = fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        options.mode(0o700);
-    }
-    let binding = Binding::resolve(BindRequest { root, base, head }, stage.clone());
-    let encoded = serde_json::to_string(&binding).map_err(|error| error.to_string())?;
-    options
-        .create(&stage)
-        .map_err(|error| format!("preflight staging: {error}"))?;
-    environment.insert(BINDING.into(), encoded);
-    serde_json::to_value(environment).map_err(|error| error.to_string())
-}
-
-/// Remove the staging directory owned by this Python preflight invocation.
-pub(super) fn end(input: Value) -> Result<Value, String> {
-    let (owner, token): (u32, u64) =
+    let (root, base, head, mut environment): (PathBuf, String, String, Environment) =
         serde_json::from_value(input).map_err(|error| error.to_string())?;
-    let stage = directory(owner, token);
-    match fs::symlink_metadata(&stage) {
-        Ok(metadata) if private_directory(&metadata) => {
-            fs::remove_dir_all(stage)
-                .map_err(|error| format!("preflight staging cleanup: {error}"))?;
+    environment.remove(BINDING);
+    if has_repository(&root)? {
+        let binding = Binding::resolve(BindRequest { root, base, head })?;
+        let encoded = serde_json::to_string(&binding).map_err(|error| error.to_string())?;
+        environment.insert(BINDING.into(), encoded);
+    }
+    Ok(json!(environment))
+}
+
+/// Open only local metadata. A manifest-only root has no revision to bind.
+fn has_repository(root: &Path) -> Result<bool, String> {
+    match fs::symlink_metadata(root.join(".git")) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Reserve a name for the caller's cleanup list. The build creates it under its lease.
+pub(super) fn stage() -> Value {
+    let id = pg_worker_core::run::record::new_run_id();
+    json!(std::env::temp_dir().join(format!("preflight-build-{id}")))
+}
+
+#[derive(Deserialize)]
+pub(super) struct BindRequest {
+    pub(super) root: PathBuf,
+    pub(super) base: String,
+    pub(super) head: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct Binding {
+    pub(super) root: PathBuf,
+    pub(super) base: String,
+    pub(super) head: String,
+    pub(super) source: Option<(String, String)>,
+    pub(super) checkout: Option<String>,
+}
+
+impl Binding {
+    /// Read refs directly so a compiler does not depend on the test tool's PATH.
+    pub(super) fn resolve(input: BindRequest) -> Result<Self, String> {
+        let root = input
+            .root
+            .canonicalize()
+            .map_err(|error| error.to_string())?;
+        let repo = repository(&root)?;
+        let spec = revision(&repo, &input.head)?;
+        let head = spec
+            .single()
+            .ok_or("preflight head must identify one commit")?
+            .to_string();
+        let source = spec
+            .into_references()
+            .0
+            .map(|mut reference| {
+                let name = reference.name().as_bstr().to_string();
+                reference
+                    .peel_to_commit()
+                    .map(|tip| (name, tip.id.to_string()))
+            })
+            .transpose()
+            .map_err(|error| error.to_string())?;
+        Ok(Self {
+            base: commit(&repo, &input.base)?,
+            head,
+            checkout: Some(commit(&repo, "HEAD")?),
+            root,
+            source,
+        })
+    }
+
+    /// Standalone manifests need the same target admission, even outside a Git checkout.
+    pub(super) fn standalone(root: &Path) -> Result<Self, String> {
+        let root = root.canonicalize().map_err(|error| error.to_string())?;
+        if has_repository(&root)? {
+            return Self::resolve(BindRequest {
+                root,
+                base: "HEAD".into(),
+                head: "HEAD".into(),
+            });
         }
-        Ok(_) => return Err("preflight staging is no longer a private directory".into()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-        Err(error) => return Err(format!("preflight staging cleanup: {error}")),
+        Ok(Self {
+            root,
+            base: String::new(),
+            head: String::new(),
+            source: None,
+            checkout: None,
+        })
     }
-    Ok(Value::Null)
 }
 
-/// Keep independent controller processes and nested runs in distinct directories.
-fn directory(owner: u32, token: u64) -> PathBuf {
-    env::temp_dir().join(format!("preflight-build-{owner}-{token:x}"))
+/// Open the admitted repository independently of a pre-push hook's Git environment.
+pub(super) fn repository(root: &Path) -> Result<gix::Repository, String> {
+    gix::open_opts(root, gix::open::Options::isolated()).map_err(|error| error.to_string())
 }
 
-/// Refuse redirected or foreign staging roots.
-fn private_directory(metadata: &fs::Metadata) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        // SAFETY: geteuid reads the current process identity.
-        let uid = unsafe { libc::geteuid() };
-        metadata.is_dir() && metadata.uid() == uid && metadata.mode() & 0o077 == 0
-    }
-    #[cfg(not(unix))]
-    {
-        metadata.is_dir() && !metadata.file_type().is_symlink()
-    }
+/// Resolve a single commit revision, including annotated tags and relative expressions.
+fn revision<'a>(repo: &'a gix::Repository, input: &str) -> Result<gix::revision::Spec<'a>, String> {
+    let expr = format!("{input}^{{commit}}");
+    repo.rev_parse(expr.as_str())
+        .map_err(|error| format!("preflight could not resolve {input}: {error}"))
+}
+
+/// Read the commit ID used for a revision comparison.
+pub(super) fn commit(repo: &gix::Repository, input: &str) -> Result<String, String> {
+    revision(repo, input)?
+        .single()
+        .map(|id| id.to_string())
+        .ok_or_else(|| format!("preflight revision {input} must identify one commit"))
 }

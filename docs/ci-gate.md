@@ -150,16 +150,25 @@ The coverage inventory `docs-map.d/unmapped.json` lists existing unmapped source
 ### Preflight compiler admission
 
 `plangraph ci data preflight-begin` resolves the base, candidate, and source ref
-and creates a private staging directory. `plangraph ci preflight-process` admits
-selected Rust compilers and policy builds against that binding and forwards ordinary
-check commands. `plangraph ci data preflight-train` builds and stages the CLI for
-train checks. Rust checks the
-disk floor and Cargo cache cap before and after compiling and removes the
-staging directory through `plangraph ci data preflight-end`.
-Policy builds lease the primary target while writing
-to their source-keyed cache. The Rust family leases its selected target. The
-policy and train CLI builds stage their executables before releasing their leases.
-Cached policy reads use a read lease. Formatting runs without compiler admission.
+from the checkout's local Git metadata. Manifest-only roots keep their own
+environment without inheriting another checkout's binding.
+`plangraph ci preflight-process` admits Cargo compilers and forwards ordinary
+check commands. `plangraph ci data preflight-caller-timeout` gives ordinary
+checks their caller timeout and leaves Cargo deadlines to Rust. Cargo's deadline
+starts at lifecycle launch and includes target contention. The supervisor reaps
+the compiler group before releasing the lease on deadline or caller exit.
+
+`plangraph ci data preflight-policy-command` plans the policy build for a
+workspace that can supply it. `plangraph ci data preflight-policy` and
+`plangraph ci data preflight-train`
+check the disk floor and cache cap, then stage build products under the target
+lease. `plangraph ci data preflight-stage` supplies a scratch path for the
+caller's existing cleanup list. The native build creates that directory only
+when it has an executable to stage. `plangraph ci preflight-policy-check` uses
+the same source-keyed build and cleans up its own staged executable after
+running the standalone checks. Cached policy reads use a read lease. Formatting
+runs without compiler admission. Ordinary Windows checks run in a job that
+terminates the tree when its supervisor exits.
 
 The Rust CLI regression tests hold the real cleanup lease to exercise cache
 contention, probe exclusive ownership during policy staging, and verify that
