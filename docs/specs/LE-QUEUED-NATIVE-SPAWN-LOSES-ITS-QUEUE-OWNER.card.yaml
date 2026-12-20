@@ -1,0 +1,51 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-QUEUED-NATIVE-SPAWN-LOSES-ITS-QUEUE-OWNER": {
+      "outcome": "Keep an admitted native writer request queued under pg-spawnd until capacity, cancellation, or a recorded terminal refusal resolves it.",
+      "read_set": [
+        "src/plangraph/spawner/seat_spawn.py",
+        "src/plangraph/spawner/overflow.py",
+        "src/plangraph/spawner/stall_watchdog.py",
+        "rust/worker-core/src/run/supervisor.rs",
+        "rust/pg-spawnd/src/lane_launch.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/serve.rs",
+        "rust/pg-spawnd/src/tools.rs",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/native_queue.rs",
+        "rust/pg-spawnd/src/native_queue_dispatch.rs",
+        "rust/pg-spawnd/src/lane_admit.rs",
+        "rust/pg-spawnd/tests/native_queue.rs",
+        "src/plangraph/spawner/seat_spawn.py",
+        "docs/SPAWNER.md",
+        "capabilities.toml",
+        "rust/pg-spawnd/tests/native_writer.rs",
+        "changelog.d/LE-QUEUED-NATIVE-SPAWN-LOSES-ITS-QUEUE-OWNER.md",
+        "src/plangraph/spawner/overflow.py",
+        "rust/pg-spawnd/src/records.rs",
+        "rust/pg-spawnd/src/records_ps.rs",
+        "rust/pg-spawnd/src/jobs.rs"
+      ],
+      "exports": [
+        "pg-spawnd native-queue submit",
+        "pg-spawnd native-queue cancel"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test native_queue",
+      "window_class": null,
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 59000
+    }
+  }
+}
