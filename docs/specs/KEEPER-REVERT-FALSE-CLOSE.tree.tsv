@@ -4,11 +4,12 @@ rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	8	Re
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs	write	28	Share per-item observation with recovery	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/revert_close.rs	write	325	Authenticated route, proof and history transaction	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs	write	4	Embedded route fixture registration	changed
-rust/plangraph-cli/tests/keeper_revert_false_close.rs	write	220	Exercise authenticated handler and store replay	new
+rust/plangraph-cli/tests/keeper_events/contract.rs	write	220	Exercise authenticated handler and store replay	changed
 rust/plangraph-cli/src/site/mod.rs	write	12	Role-scoped command dispatch	changed
 rust/plangraph-cli/src/site/keeper_as.rs	write	35	Shared profile resolution	changed
 rust/plangraph-cli/src/site/keeper_as/router_write.rs	write	125	Route command with the router profile	new
 docs/keeper-operations.md	write	18	False close recovery command	changed
 capabilities.toml	write	6	Router recovery capability	changed
 changelog.d/KEEPER-REVERT-FALSE-CLOSE.md	write	1	Release note	new
-src/plangraph/keeper/schema_pg.py	write	1	Protected migration registration pending authorization	changed
+rust/plangraph-cli/src/keeper_restart.rs	write	25	Protected keeper migration entry point	changed
+rust/plangraph-cli/src/keeper_restart/false_close.rs	write	250	Versioned up and down migration	new

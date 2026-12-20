@@ -126,3 +126,61 @@ fn keeper_event_chain_and_attribution_verify_from_postgres_export() {
     assert_eq!(result[5][0], 2);
     assert!(result[5][1].as_str().unwrap().contains("hash_mismatch"));
 }
+
+/// Check the backend-independent replay and terminal lookup of the frozen store.
+#[test]
+#[ignore = "needs plangraph:KEEPER-EVENT-FOLD-AND-TERMINAL-LOCK-IN-RUST or the owner's Python exception"]
+fn false_close_reverted_legacy_store_contract() {
+    use pyo3::prelude::*;
+    use pyo3::types::{PyDict, PyList};
+    use std::path::PathBuf;
+
+    Python::attach(|py| -> PyResult<()> {
+        let source = std::env::var_os("CLP_KEEPER_SOURCE").map_or_else(
+            || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../src"),
+            PathBuf::from,
+        );
+        py.import("sys")?.getattr("path")?.call_method1("insert", (0, source.to_str().unwrap()))?;
+        let key = "demo:A";
+        let json = py.import("json")?;
+        let rows = json.call_method1("loads", (r#"[
+            {"seq":1,"key":"demo:A","type":"item_created"},
+            {"seq":2,"key":"demo:A","type":"review_passed","actor":"system","payload":{"released":true}},
+            {"seq":3,"key":"demo:A","type":"false_close_reverted","actor":"router","role":"router",
+             "payload":{"close_seq":2,"decision_id":"D-1","cause":"spec_only_landing","prior_state":"open"}}
+        ]"#,))?;
+        let unknown = PyList::empty(py);
+        let events = py.import("plangraph.keeper.events")?;
+        let fold = events.call_method1("fold", (&rows, &unknown))?;
+        let replayed = fold.get_item(key)?.get_item("state")?.extract::<String>()?;
+        let unknown = json.call_method1("dumps", (unknown,))?.extract::<String>()?;
+
+        let conn = py.import("sqlite3")?.call_method1("connect", (":memory:",))?;
+        conn.call_method1("execute", ("CREATE TABLE events (seq INTEGER, key TEXT, type TEXT, role TEXT, payload TEXT)",))?;
+        let store = py.import("plangraph.keeper.store")?.getattr("Store")?.call1((&conn,))?;
+        let restored = PyDict::new(py);
+        restored.set_item("key", key)?;
+        restored.set_item("state", "open")?;
+        store.call_method1("_assert_unlocked", (&restored,))?;
+        for row in rows.try_iter()? {
+            let row = row?;
+            conn.call_method1("execute", (
+                "INSERT INTO events(seq,key,type,role,payload) VALUES(?,?,?,?,?)",
+                (
+                    row.get_item("seq")?,
+                    row.get_item("key")?,
+                    row.get_item("type")?,
+                    row.call_method1("get", ("role", ""))?,
+                    json.call_method1("dumps", (row.call_method1("get", ("payload",))?,))?,
+                ),
+            ))?;
+        }
+        let locked = store.call_method1("_assert_unlocked", (&restored,)).err();
+        conn.call_method0("close")?;
+        assert!(
+            replayed == "open" && unknown == "[]" && locked.is_none(),
+            "prior=open, replayed={replayed}, unknown={unknown}, guard={locked:?}"
+        );
+        Ok(())
+    }).expect("read the existing Python Keeper checks");
+}
