@@ -34,6 +34,23 @@ pub(super) fn contains(path: &str) -> bool {
         || (path.starts_with("deploy/") && crate::deploy_manifest::scan::is_unit_name(path))
 }
 
+/// Check the glob syntax shared with the build-free Bash matcher.
+#[cfg(test)]
+fn registry_pattern_valid(path: &str, worker: bool) -> bool {
+    let glob_valid = if worker {
+        !path.contains('*')
+    } else if let Some(prefix) = path.strip_suffix("/**") {
+        !prefix.contains('*')
+    } else {
+        path.bytes().filter(|&byte| byte == b'*').count() <= 1
+    };
+    !path.is_empty()
+        && path
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._/-*@".contains(&byte))
+        && glob_valid
+}
+
 /// Guard the glob syntax shared with the build-free Bash matcher.
 #[test]
 fn ci_select_registry_uses_only_portable_path_patterns() {
@@ -41,18 +58,16 @@ fn ci_select_registry_uses_only_portable_path_patterns() {
         let (path, worker) = entry
             .strip_prefix("worker ")
             .map_or((entry, false), |path| (path, true));
-        assert!(
-            !path.is_empty()
-                && path
-                    .bytes()
-                    .all(|byte| { byte.is_ascii_alphanumeric() || b"._/-*@".contains(&byte) }),
-            "{entry}"
-        );
-        let stars = path.bytes().filter(|&byte| byte == b'*').count();
-        assert!(
-            stars <= 1 || (stars == 2 && path.ends_with("/**")),
-            "{entry}"
-        );
-        assert!(!worker || stars == 0, "{entry}");
+        assert!(registry_pattern_valid(path, worker), "{entry}");
     }
+}
+
+/// A recursive glob requires a literal directory prefix.
+#[test]
+fn ci_select_registry_rejects_wildcards_before_recursive_globs() {
+    assert!(registry_pattern_valid("a/**", false));
+    assert!(registry_pattern_valid("a/*.md", false));
+    assert!(!registry_pattern_valid("a/*/**", false));
+    assert!(!registry_pattern_valid("a/**/**", false));
+    assert!(!registry_pattern_valid("a/**", true));
 }

@@ -59,6 +59,8 @@ The base must contain the shared file rules and `rust-inputs.txt` registry
 before the shortcut is available. The workflow reads the registry that the
 Rust selector embeds. The Rust input inventory test requires registration
 for files embedded by Rust sources.
+Registry entries can be literal paths, use one `*`, or end in `/**` after a
+literal directory prefix. Entries prefixed with `worker ` use literal paths.
 The base-pinned Rust gate receives the event's base and head as `--base` and
 `--head`, recomputes the classification, and checks the selector's recorded
 coordinates and the docs job's result. PR commit trailers are still checked
