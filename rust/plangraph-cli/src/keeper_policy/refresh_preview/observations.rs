@@ -1,56 +1,142 @@
 //! Supply native batch observations to the existing Keeper warming and evidence policy.
-use super::{Object, Python, Result};
+use super::{lanes, scan::with_budget, Object, Python, Result};
 use crate::keeper_policy::{merged_pr_batch, refresh_observations};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 
-/// Prepare disposable observations, then invoke Keeper's original candidate warmer.
+/// Warm the pinned repository once and publish only completed evidence.
 pub(super) fn warm<'py>(
     py: &'py Python,
     scan: &Object<'py>,
-    original: &Object<'py>,
-    args: &Object<'py>,
-) -> Result<Option<Object<'py>>> {
-    let git = args.tuple_at(0)?;
-    let project = args.tuple_at(1)?;
-    let index = args.tuple_at(2)?;
-    let candidates = args.tuple_at(3)?;
-    let previous = args.tuple_at(4)?;
-    if !candidates.truth()? {
-        return original
-            .call_preserving_error(&[&git, &project, &index, &candidates, &previous], || Ok(()));
+    git: &Object<'py>,
+    project: &Object<'py>,
+    index: &Object<'py>,
+    candidates: &Object<'py>,
+    previous: &Object<'py>,
+) -> Result<()> {
+    let keys: Vec<(String, String)> = candidates.decode_json()?;
+    let deliveries = timed(py, "delivery_lookup", true, || deliveries(py, index, keys))?;
+    if deliveries.is_empty() {
+        return Ok(());
     }
-    let prepared = timed(py, "deploy_snapshot", || {
-        deployment(py, scan, &git, &project, &index, &previous)
-    });
-    let prepared = match &prepared {
-        Ok(prepared) => prepared,
-        Err(error) => {
-            eprintln!("keeper-policy: native deployment observations unavailable: {error}");
-            &previous
-        }
-    };
-    let ci = scan.method("_adapter", &[&py.text("ci")?])?;
-    let forge = timed(py, "landing_warm", || {
-        timed(py, "merged_pr_for", || {
-            pull_requests(py, scan, &ci, &git, &project, &index, &candidates)
+    let ready = timed(py, "deploy_snapshot", true, || {
+        with_budget(py, timeout(py, 10.)?, || {
+            deployment(py, scan, git, project, index, previous)
         })
+    })
+    .unwrap_or_else(|error| {
+        eprintln!("keeper-policy: native deployment observations unavailable: {error}");
+        BTreeSet::new()
+    });
+    let slugs = deliveries
+        .iter()
+        .filter_map(|(key, _)| refresh_observations::item_id(key))
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let landing = timed(py, "landing_warm", true, || {
+        with_budget(py, timeout(py, 8.)?, || {
+            warm_landings(py, scan, git, project, index, candidates, &deliveries)
+        })
+    });
+    let lane = timed(py, "open_lanes", true, || {
+        with_budget(py, timeout(py, 6.)?, || {
+            lanes::warm(py, scan, git, project, index, &slugs)
+        })
+    });
+    // Named revisions and uncertain indexed graphs still need Keeper's established proof.
+    // Cap their combined work and leave unfinished proofs unavailable to the close.
+    timed(py, "deploy_snapshot", false, || {
+        with_budget(py, timeout(py, 4.)?, || {
+            let mut deferred = 0;
+            for (key, commits) in deliveries {
+                if ready.contains(&key) {
+                    continue;
+                }
+                if timeout(py, 1.)? <= 0. {
+                    deferred += 1;
+                    continue;
+                }
+                let key = py.text(&key)?;
+                let identity = py.arguments(&[project, &key])?;
+                let prior = previous.method("get", &[&identity])?;
+                scan.method("_snapshot_deploy", &[&key, project, &commits, &prior])?;
+            }
+            if deferred > 0 {
+                eprintln!(
+                    "keeper: deployment proofs deferred project={} count={deferred}",
+                    py.decode(project)?
+                );
+            }
+            Ok(())
+        })
+    })?;
+    landing.and(lane)
+}
+
+/// Select delivery facts from the pinned in-memory index with Keeper's key semantics.
+fn deliveries<'py>(
+    py: &'py Python,
+    index: &Object<'py>,
+    candidates: Vec<(String, String)>,
+) -> Result<Vec<(String, Object<'py>)>> {
+    let indexed = py
+        .module("plangraph.keeper.context_sources")?
+        .attr("indexed_work")?;
+    let none = py.module("builtins")?.attr("None")?;
+    let commits_key = py.text("commits")?;
+    let mut deliveries = Vec::new();
+    for (key, _) in candidates {
+        let result = indexed.call(&[index, &py.text(&key)?], &[("limit", &none)])?;
+        let commits = result.method("__getitem__", &[&commits_key])?;
+        if commits.truth()? {
+            deliveries.push((key, commits));
+        }
+    }
+    Ok(deliveries)
+}
+
+/// Warm all distinct landing SHAs with one call and keep Keeper's generation cache in use.
+fn warm_landings<'py>(
+    py: &'py Python,
+    scan: &Object<'py>,
+    git: &Object<'py>,
+    project: &Object<'py>,
+    index: &Object<'py>,
+    candidates: &Object<'py>,
+    deliveries: &[(String, Object<'py>)],
+) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    let mut commits = Vec::new();
+    for (_, work) in deliveries {
+        for commit in work.decode_json::<Vec<Value>>()? {
+            let sha = commit["merge"]["sha"]
+                .as_str()
+                .or_else(|| commit["sha"].as_str());
+            if sha.is_some_and(|sha| seen.insert(sha.to_owned())) {
+                commits.push(commit);
+            }
+        }
+    }
+    let commits = py.json(&commits)?;
+    let ci = scan.method("_adapter", &[&py.text("ci")?])?;
+    let forge = timed(py, "merged_pr_for", false, || {
+        pull_requests(py, scan, &ci, git, project, index, candidates)
     })
     .unwrap_or_else(|error| {
         eprintln!("keeper-policy: native forge observations unavailable: {error}");
         None
     });
     let Some(lookup) = forge else {
-        return original
-            .call_preserving_error(&[&git, &project, &index, &candidates, prepared], || Ok(()));
+        scan.method("_warm_landings", &[project, &commits])?;
+        return Ok(());
     };
     ci.set("merged_pr_for", &lookup)?;
-    // The batch only overlays the class method. Keeper joins every reader before removing it.
-    original.call_preserving_error(&[&git, &project, &index, &candidates, prepared], || {
-        ci.delete("merged_pr_for")
-    })
+    let result = scan.method("_warm_landings", &[project, &commits]);
+    ci.delete("merged_pr_for")?;
+    result.map(|_| ())
 }
 
-/// Seed exact immutable answers using the baseline Keeper cache and prior-record formats.
+/// Publish batch proofs directly in Keeper's frozen format, including reusable proofs.
 fn deployment<'py>(
     py: &'py Python,
     scan: &Object<'py>,
@@ -58,7 +144,7 @@ fn deployment<'py>(
     project: &Object<'py>,
     index: &Object<'py>,
     previous: &Object<'py>,
-) -> Result<Object<'py>> {
+) -> Result<BTreeSet<String>> {
     let (adapter, adapter_fields) = adapter_shape(py, git)?;
     let repo = git.method("repo_path", &[project])?;
     let project_name = py.decode(project)?;
@@ -74,45 +160,24 @@ fn deployment<'py>(
         "order": fields("order")?.decode_json::<Value>()?,
         "items": encode_sets(py, &scan.attr("_deploy_inputs")?)?,
         "previous": pairs(py, previous)?,
-        "timeout_seconds": timeout(py, 180)?,
+        "timeout_seconds": timeout(py, 15.)?,
     }))?;
-    let result = py.native(|| request.read());
-    if let Some(ancestry) = result["ancestry"]
-        .as_object()
-        .filter(|answers| !answers.is_empty())
-    {
-        let cache = py
-            .module("plangraph.keeper.context_sources")?
-            .method("_pure_cache", &[git])?;
-        for (identity, answer) in ancestry {
-            let Some((path, command)) = identity.split_once('\0') else {
-                continue;
-            };
-            let arguments = command
-                .split('\0')
-                .map(|part| py.text(part))
-                .collect::<Result<Vec<_>>>()?;
-            let arguments = py.arguments(&arguments.iter().collect::<Vec<_>>())?;
-            let key = py.arguments(&[&py.text(path)?, &arguments])?;
-            let answer = parse(py, answer)?;
-            let tuple = py.module("builtins")?.method("tuple", &[&answer])?;
-            cache.method("__setitem__", &[&key, &tuple])?;
-            cache.method("move_to_end", &[&key])?;
-        }
-        let size: usize = cache.method("__len__", &[])?.decode_json()?;
-        let no = py.module("builtins")?.attr("False")?;
-        for _ in 40_000..size {
-            cache.attr("popitem")?.call(&[], &[("last", &no)])?;
-        }
-    }
-    let seeded = previous.method("copy", &[])?;
+    let result = py.native(|| request.observe(false));
+    let mut ready = BTreeSet::new();
     if let Some(deployments) = result["deployments"].as_object() {
+        let warmed = scan.attr("_deploy_warm")?;
+        let named = scan.attr("_named_landings")?;
+        let tip = fields("target")?;
+        let none = py.module("builtins")?.attr("None")?;
         for (key, answer) in deployments {
-            let key = py.arguments(&[project, &py.text(key)?])?;
-            seeded.method("__setitem__", &[&key, &parse(py, answer)?])?;
+            let item = py.text(key)?;
+            let identity = py.arguments(&[project, &item])?;
+            warmed.method("__setitem__", &[&identity, &parse(py, answer)?])?;
+            named.method("__setitem__", &[&py.arguments(&[&item, &tip])?, &none])?;
+            ready.insert(key.to_owned());
         }
     }
-    Ok(seeded)
+    Ok(ready)
 }
 
 /// Bind the forge cache to the exact project, merge SHA and default ref.
@@ -143,7 +208,7 @@ fn pull_requests<'py>(
         "cached": pairs(py, &scan.attr("_landings")?)?,
         "now": scan.method("now", &[])?.decode_json::<Value>()?,
         "miss_seconds": scan.attr("_LANDING_MISS_S")?.decode_json::<Value>()?,
-        "timeout_seconds": timeout(py, 30)?,
+        "timeout_seconds": timeout(py, 10.)?,
     }))?;
     let report = py.native(|| request.read());
     let Some(observations) = report["observations"]
@@ -172,24 +237,29 @@ fn adapter_shape(py: &Python, adapter: &Object<'_>) -> Result<(String, Value)> {
     Ok((name, builtins.method("list", &[&fields])?.decode_json()?))
 }
 
-fn timed<T>(py: &Python, name: &str, read: impl FnOnce() -> Result<T>) -> Result<T> {
+/// Record a native observation in the active generation when called by the builder.
+pub(super) fn timed<T>(
+    py: &Python,
+    name: &str,
+    attempt: bool,
+    read: impl FnOnce() -> Result<T>,
+) -> Result<T> {
     let refresh = py
         .module("plangraph.keeper.timing")?
         .method("merge_refresh_timing", &[])?;
-    let builtins = py.module("builtins")?;
-    let none = builtins.attr("None")?;
+    if !refresh.truth()? {
+        return read();
+    }
     let stage = refresh
         .attr("stage")?
-        .call(&[&py.text(name)?], &[("attempt", &builtins.attr("False")?)])?;
-    stage.method("__enter__", &[])?;
-    let result = read();
-    stage.method("__exit__", &[&none, &none, &none])?;
-    result
+        .call(&[&py.text(name)?], &[("attempt", &py.json(&attempt)?)])?;
+    py.with(&stage, |_| read())
 }
 
-fn timeout(py: &Python, seconds: std::ffi::c_long) -> Result<f64> {
+/// Sample the current Keeper I/O deadline without extending an outer budget.
+pub(super) fn timeout(py: &Python, seconds: f64) -> Result<f64> {
     py.module("plangraph.keeper.timing")?
-        .method("io_timeout", &[&py.int(seconds)?])?
+        .method("io_timeout", &[&py.json(&seconds)?])?
         .decode_json()
 }
 

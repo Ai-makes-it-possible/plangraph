@@ -190,6 +190,60 @@ fn fixture_config(root: &std::path::Path) -> std::path::PathBuf {
     config
 }
 
+/// Both launchers refuse a different Python minor before loading its library.
+#[cfg(unix)]
+#[test]
+fn keeper_launchers_refuse_mismatched_python_before_loading_its_library() {
+    use pg_worker_core::executable_test_support::write_executable;
+    use std::ffi::CStr;
+
+    let root = tempfile::tempdir().unwrap();
+    let config = fixture_config(root.path());
+    let python = root.path().join("fixture-python");
+    // Eager initialization of the linked runtime would fail with this Python home.
+    let python_home = root.path().join("missing-python-home");
+    // The fixture supplies a version and intentionally has no loadable library.
+    write_executable(
+        &python,
+        "#!/bin/sh\n[ \"$*\" = '-m sysconfig' ] || exit 2\nprintf '%s\\n' \"py_version_short = '3.99'\" \"LIBDIR = '.'\" \"INSTSONAME = 'fixture-must-not-load.so'\"\n",
+    );
+    // Py_GetVersion reads the linked runtime's version without initializing it.
+    let linked = unsafe { CStr::from_ptr(pyo3::ffi::Py_GetVersion()) }
+        .to_str()
+        .unwrap()
+        .split('.')
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(".");
+    let expected = format!("python_version_mismatch linked={linked} keeper=3.99");
+
+    let serve = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .args(["keeper-policy", "serve-merge-refresh", "--config"])
+        .arg(&config)
+        .arg("--cursor-state")
+        .arg(root.path().join("cursor.json"))
+        .env("PG_KEEPER_PYTHON", &python)
+        .env("PYTHONHOME", &python_home)
+        .current_dir(root.path())
+        .output()
+        .unwrap();
+    let preview = preview_with_fixture(&config)
+        .arg("--python")
+        .arg(&python)
+        .env("PYTHONHOME", &python_home)
+        .current_dir(root.path())
+        .output()
+        .unwrap();
+    for result in [serve, preview] {
+        assert_eq!(result.status.code(), Some(1), "{result:?}");
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            stderr.lines().any(|line| line.ends_with(&expected)),
+            "{stderr}"
+        );
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn dry_refresh_reports_the_swallowed_scan_exception_and_marks_budget_false() {

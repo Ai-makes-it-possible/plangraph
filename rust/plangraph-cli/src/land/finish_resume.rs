@@ -1,8 +1,9 @@
 //! Where an earlier `land-train finish` of the same train stopped: a GO row already on the data
 //! repository's main, a pushed row branch whose PR did not merge, or keys already closed. A rerun
 //! continues from there and never writes a second row or decision id for the train.
-use super::{git, keeper, Finish, Host, BASE};
+use super::{git, keeper, Finish, Host, Landed, BASE};
 use crate::land::finish_row::DECISIONS_LOG;
+use crate::land::go_statement;
 use regex::Regex;
 use std::path::Path;
 
@@ -35,26 +36,34 @@ impl Stage {
     }
 }
 
-/// Read the saved decision for this PR head and require the same merge identity.
+/// Prefer a literal GO over a mapped GO and require proof of the verified merge.
 pub(super) fn find_row(
     log: &str,
     pr: u64,
-    head: &str,
-    merge: &str,
+    landed: &Landed,
 ) -> Result<Option<(u64, String)>, String> {
-    let marker = format!("GO #{pr} GO-HEAD {head} ");
-    let row = log
-        .lines()
-        .filter(|line| line.starts_with("| D-") && line.contains(&marker))
-        .find_map(|line| {
-            let cells: Vec<&str> = line.split('|').map(str::trim).collect();
-            let id = cells.get(1)?.strip_prefix("D-")?.parse().ok()?;
-            let cell = *cells.get(3)?;
-            let (_, proof) = cell.split_once(&marker)?;
-            Some((id, cell, proof))
-        });
-    row.map(|(id, cell, proof)| {
-        if !proof.starts_with(&format!("merged as {merge} (CI ")) {
+    let row =
+        log.lines()
+            .filter_map(|line| {
+                let mut cells = line.strip_prefix("| D-")?.split('|').map(str::trim);
+                let id = cells.next()?.parse().ok()?;
+                let scope = cells.next()?;
+                if scope != landed.project && scope != landed.slug {
+                    return None;
+                }
+                let cell = cells.next()?;
+                let statement = go_statement::statement(cell)?;
+                let (recorded_pr, recorded_head) = go_statement::binding(statement, &landed.slug)?;
+                (recorded_pr == pr && landed.aliases.same(&recorded_head, &landed.head))
+                    .then_some((id, cell, statement, recorded_head != landed.head))
+            })
+            .min_by_key(|&(_, _, _, mapped)| mapped);
+    row.map(|(id, cell, statement, _)| {
+        let merge = &landed.merge;
+        if !statement
+            .split_once(" merged as ")
+            .is_some_and(|(_, proof)| proof.starts_with(&format!("{merge} (CI ")))
+        {
             return Err(format!(
                 "PR #{pr}: saved GO row merge mismatch in D-{id} (expected {merge})"
             ));
@@ -70,8 +79,7 @@ pub(super) fn pushed_row(
     host: &mut dyn Host,
     data_repo: &Path,
     pr: u64,
-    head: &str,
-    merge: &str,
+    landed: &Landed,
 ) -> Result<Option<(u64, String, Stage)>, String> {
     let refs = host.run(git(data_repo, &["ls-remote", "--heads", "origin"]))?;
     let name = Regex::new(&format!(r"^refs/heads/(land/d(\d+)-go-{pr})$")).expect("static regex");
@@ -92,8 +100,11 @@ pub(super) fn pushed_row(
     };
     host.run(git(data_repo, &["fetch", "-q", "origin", &branch]))?;
     let log = host.run(git(data_repo, &["show", &format!("{sha}:{DECISIONS_LOG}")]))?;
-    let (decision, cell) = find_row(&log, pr, head, merge)?.ok_or_else(|| {
-        format!("{branch} carries no GO row for #{pr} at {head}: remove it or finish by hand")
+    let (decision, cell) = find_row(&log, pr, landed)?.ok_or_else(|| {
+        format!(
+            "{branch} carries no GO row for #{pr} at {}: remove it or finish by hand",
+            landed.head
+        )
     })?;
     Ok(Some((decision, cell, Stage::Pushed { branch, head: sha })))
 }

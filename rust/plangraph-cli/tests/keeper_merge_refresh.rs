@@ -189,7 +189,7 @@ fn merge_refresh_records_the_failed_fetch_and_advances_a_healthy_ref() {
 /// The failed project stays eligible for its own refusal, without blocking other projects.
 #[test]
 fn merge_refresh_excludes_only_failed_unrelated_fetches() {
-    let select = |home, projects| {
+    let select = |home, projects: &[&str]| {
         let result = policy(
             "close-scan-projects",
             json!({
@@ -197,6 +197,7 @@ fn merge_refresh_excludes_only_failed_unrelated_fetches() {
                 "projects": projects,
                 "scan_errors": {
                     "unavailable": "merged_default_ref_refresh_failed",
+                    "exhausted": "merge_index_budget_exceeded",
                     "untrusted": "merge_index_stale",
                 },
             }),
@@ -205,12 +206,19 @@ fn merge_refresh_excludes_only_failed_unrelated_fetches() {
         serde_json::from_slice::<Value>(&result.stdout).unwrap()
     };
     assert_eq!(
-        select("healthy", ["healthy", "unavailable", "untrusted"]),
+        select(
+            "healthy",
+            &["healthy", "unavailable", "exhausted", "untrusted"]
+        ),
         json!(["healthy", "untrusted"])
     );
     assert_eq!(
-        select("unavailable", ["unavailable", "healthy", "untrusted"]),
+        select("unavailable", &["unavailable", "healthy", "untrusted"]),
         json!(["unavailable", "healthy", "untrusted"])
+    );
+    assert_eq!(
+        select("exhausted", &["exhausted", "healthy", "unavailable"]),
+        json!(["exhausted", "healthy"])
     );
 }
 

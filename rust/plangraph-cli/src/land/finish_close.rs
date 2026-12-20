@@ -1,6 +1,74 @@
-//! Record rollout evidence, then run the Keeper close job for the project.
-use super::{keeper, resume, Finish, Host};
+//! Check the GO, record rollout evidence and run the Keeper close job for the project.
+use super::{gh, keeper, resume, Finish, Host, Landed, BASE};
+use crate::land::go_statement;
 use std::process::Command;
+
+/// Require positive forge evidence that the exact merge is on the protected base.
+pub(super) fn verify_merge(
+    host: &mut dyn Host,
+    slug: &str,
+    pr: &str,
+    head: &str,
+    merge: &str,
+) -> Result<(), String> {
+    if !crate::land::chain::full_sha(head) || !crate::land::chain::full_sha(merge) {
+        return Err(format!(
+            "PR #{pr}: gh shows an invalid head or merge commit"
+        ));
+    }
+    let compare = format!("repos/{slug}/compare/{merge}...{BASE}");
+    let status = host.run(gh(&["api", &compare, "--jq", ".status"]));
+    if matches!(status.as_deref().map(str::trim), Ok("ahead" | "identical")) {
+        return Ok(());
+    }
+    let detail = status.unwrap_or_else(|error| error);
+    Err(format!(
+        "PR #{pr}: merge not verified on {BASE}: {merge} (compare: {})",
+        detail.trim()
+    ))
+}
+
+/// Require a literal Keeper head before publishing evidence, then check the row against Git.
+pub(super) fn check_go(
+    f: &Finish,
+    host: &mut dyn Host,
+    landed: &Landed,
+    decision: u64,
+    cell: &str,
+) -> Result<Option<&'static str>, String> {
+    let recorded = go_statement::statement(cell)
+        .and_then(|statement| go_statement::binding(statement, &landed.slug));
+    let blocked = (landed.repo_head != landed.head
+        || recorded.is_some_and(|(_, head)| head != landed.head))
+    .then_some("Keeper closure requires a literal GO head matching the forge and local history");
+    if let Some(reason) = blocked.filter(|_| f.apply) {
+        return Err(format!("D-{decision}: {reason}"));
+    }
+    let answer = host
+        .run(keeper(
+            &f.keeper_router,
+            &[
+                "go-row",
+                "check",
+                "--repo",
+                &f.repo.to_string_lossy(),
+                "--head",
+                &landed.repo_head,
+                "--exclude",
+                &landed.previous_main,
+                "--row",
+                cell,
+            ],
+        ))
+        .unwrap_or_else(|refusal| refusal);
+    if answer.trim() != "accept" {
+        return Err(format!(
+            "go-row check refused D-{decision}: {}",
+            answer.trim()
+        ));
+    }
+    Ok(blocked)
+}
 
 /// Attach deploy evidence to the open train keys and run a single automatic close pass.
 pub(super) fn record_and_close(

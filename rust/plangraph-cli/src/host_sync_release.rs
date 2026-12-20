@@ -14,7 +14,7 @@ use std::{env, fs};
 const ARTIFACT_RECEIPT_ENV: &str = "PLANGRAPH_RELEASE_ARTIFACT_RECEIPT";
 
 #[path = "host_sync_release/fleet.rs"]
-pub(super) mod fleet;
+pub(crate) mod fleet;
 #[cfg(target_os = "linux")]
 #[path = "host_sync_release/process_reader.rs"]
 pub(super) mod process_reader;

@@ -1,5 +1,6 @@
 mod release;
 mod trace;
+mod warming;
 mod writer;
 
 use super::*;
@@ -138,18 +139,14 @@ fn scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch() {
         .unwrap());
 
     let scan = namespace.call(&[], &[]).unwrap();
-    let original = py
-        .module("unittest.mock")
-        .unwrap()
-        .method("Mock", &[])
-        .unwrap();
-    scan.set("_warm_merge_candidates", &original).unwrap();
-    exercise_batch_observations(&py, &scan, &original);
+    exercise_batch_observations(&py, &scan);
     prepare_and_settle_real_refs(&py, &session, &namespace.call(&[], &[]).unwrap());
     release::exercise_host_sync_close(&py);
+    release::exercise_legacy_frozen_close(&py);
     trace::exercise_caught_worker_trace(&py);
     writer::exercise_native_control(&py);
     super::super::python::budget_test::exercise_cold_scheduled_refresh(&py);
+    warming::repository_reads_are_shared_by_twenty_four_candidates(&py);
 }
 
 fn prepare_and_settle_real_refs(py: &Python, session: &Session<'_>, scan: &Object<'_>) {
@@ -306,8 +303,8 @@ fn prepare_and_settle_real_refs(py: &Python, session: &Session<'_>, scan: &Objec
     assert!(changed.verify(session).is_err());
 }
 
-/// Verify that a detached generation can seed a batch of deployment observations.
-fn exercise_batch_observations(py: &Python, scan: &Object<'_>, original: &Object<'_>) {
+/// Verify that a detached generation can publish a batch of deployment observations.
+fn exercise_batch_observations(py: &Python, scan: &Object<'_>) {
     let root = tempfile::tempdir().unwrap();
     let git = |args: &[&str]| {
         let output = pg_worker_core::git_test_support::command(root.path())
@@ -335,7 +332,17 @@ fn exercise_batch_observations(py: &Python, scan: &Object<'_>, original: &Object
         .method("CIAdapter", &[&ci_cfg])
         .unwrap();
     scan.set("_adapter", &py.select_page(&ci).unwrap()).unwrap();
-    scan.set("_landings", &py.dict().unwrap()).unwrap();
+    for name in ["_landings", "_deploy_warm", "_named_landings", "_lanes"] {
+        scan.set(name, &py.dict().unwrap()).unwrap();
+    }
+    scan.set(
+        "_warm_landings",
+        &py.module("unittest.mock")
+            .unwrap()
+            .method("Mock", &[])
+            .unwrap(),
+    )
+    .unwrap();
     scan.set("_LANDING_MISS_S", &py.int(600).unwrap()).unwrap();
     scan.set("now", &py.select_page(&py.int(1).unwrap()).unwrap())
         .unwrap();
@@ -348,7 +355,7 @@ fn exercise_batch_observations(py: &Python, scan: &Object<'_>, original: &Object
     let item = json!({"sha":head,"subject":"work"});
     let index = py
         .json(&json!({"target":head,"merged_history":{&head:[[],&item]},
-        "trailed":{&head:["demo:A"]},"commits":{"demo:A":[&item]},"order":{&head:0}}))
+        "trailed":{&head:["demo:A"]},"commits":{"demo:A":[&item]},"order":{&head:0},"branches":[],"prs":{}}))
         .unwrap();
     let candidates = py.json(&json!([["demo:A", "demo"]])).unwrap();
     let project = py.text("demo").unwrap();
@@ -363,23 +370,18 @@ fn exercise_batch_observations(py: &Python, scan: &Object<'_>, original: &Object
         .unwrap();
     let active = timing.method("active", &[]).unwrap();
     py.with(&active, |_| {
-        let empty = py.module("builtins")?.method("list", &[])?;
-        let snapshot = py.snapshot(&[&empty, scan])?;
-        py.batch_snapshot(&snapshot)?.call(&[], &[])?;
-        scan.attr("_warm_merge_candidates")?.call(
-            &[
-                &git_adapter,
-                &project,
-                &index,
-                &candidates,
-                &py.dict().unwrap(),
-            ],
-            &[],
+        super::super::observations::warm(
+            py,
+            scan,
+            &git_adapter,
+            &project,
+            &index,
+            &candidates,
+            &py.dict()?,
         )
     })
     .unwrap();
-    let args = original.attr("call_args").unwrap().tuple_at(0).unwrap();
-    let prior = args.tuple_at(4).unwrap();
+    let prior = scan.attr("_deploy_warm").unwrap();
     let key = py
         .arguments(&[&project, &py.text("demo:A").unwrap()])
         .unwrap();

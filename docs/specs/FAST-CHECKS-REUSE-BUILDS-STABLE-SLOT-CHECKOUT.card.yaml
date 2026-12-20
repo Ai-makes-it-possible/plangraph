@@ -1,0 +1,45 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "FAST-CHECKS-REUSE-BUILDS-STABLE-SLOT-CHECKOUT": {
+      "outcome": "Demonstrate that consecutive Rust checks reuse one admitted slot and preserve its warm build outputs under routine cleanup.",
+      "read_set": [
+        "rust/plangraph-cli/src/fast_checks.rs",
+        "rust/plangraph-cli/src/fast_check_worktree.rs",
+        "rust/plangraph-cli/src/fast_check_target.rs",
+        "rust/plangraph-cli/src/fast_check_queue.rs",
+        "rust/worker-core/src/worktree/detached.rs",
+        "rust/worker-core/src/cargo_pool.rs",
+        "rust/worker-core/src/cargo_pool_trim.rs",
+        "rust/worker-core/src/rust_build.rs",
+        "rust/worker-core/src/compiler_cache.rs",
+        "rust/pg-spawnd/src/native_writer_cargo.rs",
+        "rust/Cargo.toml"
+      ],
+      "write_set": [
+        "rust/worker-core/src/disk_runtime.rs",
+        "rust/worker-core/src/disk_runtime_tests.rs",
+        "rust/plangraph-cli/tests/stable_slot_build_reuse.rs",
+        "docs/TESTING.md",
+        "changelog.d/FAST-CHECKS-REUSE-BUILDS-STABLE-SLOT-CHECKOUT.md"
+      ],
+      "exports": [
+        "pg_worker_core::disk_runtime::post_run_cargo",
+        "plangraph fast-checks --owned-worktree"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core disk_runtime && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test stable_slot_build_reuse",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 29000
+    }
+  }
+}

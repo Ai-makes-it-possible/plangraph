@@ -1,0 +1,43 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-CI-TRAIN-CACHE-PARTITION-ARTIFACT": {
+      "outcome": "Supply both Python matrices with one verified attempt-bound timing snapshot and durable fallback pins on the existing shared Rust build path.",
+      "read_set": [
+        "docs/specs/LE-CI-DURATIONS-PIN-AND-EVIDENCE.md",
+        "tests/_split_ci_environment.py",
+        "deploy/ci-watch/matrix.toml",
+        "rust/plangraph-cli/src/ci_watch/timing/mod.rs",
+        "rust/plangraph-cli/src/ci_select/dispatch.rs",
+        "rust/plangraph-cli/src/ci_select/gate.rs"
+      ],
+      "write_set": [
+        ".github/workflows/tests.yml",
+        "rust/plangraph-cli/src/ci_select/mod.rs",
+        "rust/plangraph-cli/src/ci_select/command.rs",
+        "rust/plangraph-cli/src/ci_select/pytest_timing_pins.rs",
+        "rust/plangraph-cli/tests/ci_pytest_timing_pins.rs",
+        "docs/ci-gate.md",
+        "changelog.d/LE-CI-TRAIN-CACHE-PARTITION-ARTIFACT.md"
+      ],
+      "exports": [
+        "plangraph ci pytest-timing-pins",
+        "PYTEST_SHARD_DURATIONS_FILE"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test ci_pytest_timing_pins",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 27000
+    }
+  }
+}
