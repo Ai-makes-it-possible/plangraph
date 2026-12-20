@@ -283,6 +283,7 @@ At serve startup, on `ps` and before local admission counts, Rust checks local p
 
 Installed `spawn --wait` refreshes admitted writers together within one deadline. Compatibility queue acknowledgements return immediately.
 Supervised MCP spawns with a wait budget read the saved run while it is queued. Review admission retains the wait budget for seat replacement.
+Review launch preparation does not need a build mount or an admitted Cargo pin.
 A group consisting only of queued seats exits with failure. Negative spawn waits submit immediately. A negative explicit `wait --timeout`
 returns a value error with exit 1. Native and checkout MCP spawns validate the
 adapter duration before admission and use the requested budget after admission.

@@ -1,0 +1,18 @@
+path	access	budget	entry_points	file_status
+src/plangraph/spawner/runner.py	write	existing file-size ratchet	SpawnerRunner.spawn	changed
+rust/pg-spawnd/src/launch.rs	write	existing file-size ratchet	LaunchAdapter::request_for_launch	changed
+rust/pg-spawnd/src/launch_io.rs	write	existing file-size ratchet	launch adapter fixtures	changed
+rust/pg-spawnd/src/native_writer_review.rs	write	existing file-size ratchet	review_prompt	changed
+rust/pg-spawnd/src/host_tools.rs	write	existing file-size ratchet	host_tools::execute	changed
+rust/pg-spawnd/tests/host_tools.rs	write	existing file-size ratchet	Python launch boundary fixture	changed
+tests/test_claude_child_env.py	write	deletions only	Claude launch environment assertions moved into the Rust fixture	changed
+rust/worker-core/src/cargo_build_profile.rs	write	existing file-size ratchet	resolve_native_with	changed
+rust/worker-core/src/cargo_build_profile_tests.rs	write	400 lines	native mount admission fixtures	new
+docs-map.d/0c058e85c5c71c47e664e36acb777c6097c91acbb74d923a11a0ca6fe23fbda1.map	write	one mapping	Cargo profile test documentation	new
+docs/SPAWNER.md	write	existing file-size ratchet	review launch preparation	changed
+docs/operations/spawner-disk-admission.md	write	existing file-size ratchet	review launch environments	changed
+capabilities.toml	write	existing file-size ratchet	host command documentation	changed
+changelog.d/PLACEMENT-DISK-ADMISSION-COUNTS-A-COLD-PRIVATE-TARGET.md	write	400 lines	release fragment	new
+docs/specs/PLACEMENT-DISK-ADMISSION-COUNTS-A-COLD-PRIVATE-TARGET.md	write	400 lines	task contract	new
+docs/specs/PLACEMENT-DISK-ADMISSION-COUNTS-A-COLD-PRIVATE-TARGET.card.yaml	write	400 lines	execution card	new
+docs/specs/PLACEMENT-DISK-ADMISSION-COUNTS-A-COLD-PRIVATE-TARGET.tree.tsv	write	400 lines	write scope	new

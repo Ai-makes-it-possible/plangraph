@@ -1,0 +1,43 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PLACEMENT-DISK-ADMISSION-COUNTS-A-COLD-PRIVATE-TARGET": {
+      "outcome": "Prepare review launches without a managed Cargo target and admit implement builds on an eligible mount.",
+      "read_set": [
+        "src/plangraph/spawner/launch_spec.py",
+        "src/plangraph/spawner/host_ready.py",
+        "src/plangraph/spawner/host_ready_source.py",
+        "src/plangraph/routing_support/claude_seat.py",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/worker-core/src/cargo_build_target.rs"
+      ],
+      "write_set": [
+        "src/plangraph/spawner/runner.py",
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/pg-spawnd/src/launch_io.rs",
+        "rust/pg-spawnd/src/native_writer_review.rs",
+        "rust/pg-spawnd/src/host_tools.rs",
+        "rust/pg-spawnd/tests/host_tools.rs",
+        "tests/test_claude_child_env.py",
+        "rust/worker-core/src/cargo_build_profile.rs",
+        "rust/worker-core/src/cargo_build_profile_tests.rs",
+        "docs-map.d/0c058e85c5c71c47e664e36acb777c6097c91acbb74d923a11a0ca6fe23fbda1.map",
+        "docs/SPAWNER.md",
+        "docs/operations/spawner-disk-admission.md",
+        "capabilities.toml",
+        "changelog.d/PLACEMENT-DISK-ADMISSION-COUNTS-A-COLD-PRIVATE-TARGET.md",
+        "docs/specs/PLACEMENT-DISK-ADMISSION-COUNTS-A-COLD-PRIVATE-TARGET.md",
+        "docs/specs/PLACEMENT-DISK-ADMISSION-COUNTS-A-COLD-PRIVATE-TARGET.card.yaml",
+        "docs/specs/PLACEMENT-DISK-ADMISSION-COUNTS-A-COLD-PRIVATE-TARGET.tree.tsv"
+      ],
+      "exports": ["pg-spawnd host review-cargo-env"],
+      "forbid_paths": ["tools/new_code_allowlist.txt"],
+      "smoke_checks": ["git diff --check"],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd review_request_skips_cargo_admission_with_configured_mount && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test host_tools review_launch_without_a_cargo_pin && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib native_implement_admits_a_build_mount_with_136_gib_free",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 16000
+    }
+  }
+}

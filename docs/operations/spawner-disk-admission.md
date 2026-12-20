@@ -24,8 +24,8 @@ Invocations that allow legacy placement use `PLANGRAPH_CARGO_TARGET_DIR` or
 `~/.cache/plangraph/cargo-target` when the list is empty. Worktree placement
 is independent.
 
-Each run keeps its admitted primary at `<mount>/plangraph/cargo-target`. Ordinary
-and review slots use the sibling `cargo-target-pool`. A later run may choose a
+Each build run keeps its admitted primary at `<mount>/plangraph/cargo-target`.
+Build slots use the sibling `cargo-target-pool`. A later build may choose a
 different disk and use the idle or empty cache already there. Disk hygiene
 discovers all configured, present build pools, including disks below the build
 admission floor. It reports offline or read-only roots and keeps paths protected
@@ -96,9 +96,11 @@ profiles. Over-cap busy hosts refuse a building role with
 `cargo_target_cap`, which names the measured cache path. If a conflicting lease
 blocks native push preflight, the receipt identifies the holder PIDs visible to
 the Linux worker. The receipt reports when the worker cannot verify a PID.
-Native writer reviews use
-a disposable Cargo target alongside the exact-head checkout on a worker. The
-free-space floor applies to reviews, which are exempt from the shared cap. Idle hosts clear the shared cache before
+Review seats launch without a managed Cargo target or a shared Cargo lease.
+The launch adapter uses `pg-spawnd host review-cargo-env` to remove inherited
+target paths and placement pins. A test-enabled review can supply the isolated
+target owned by its test harness. Checkout and supervisor disk floors still apply.
+Idle hosts clear the shared cache before
 checking free space. A run keeps the
 host busy only while a recorded child or supervisor pid is alive (or it has survivors): ended,
 `timed_out`, `stalled` and `queued` records, and `running` records whose recorded pids are all gone, do

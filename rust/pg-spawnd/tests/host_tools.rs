@@ -51,6 +51,92 @@ fn readiness_rejects_a_cargo_target_blocked_by_a_file() {
 mod test_python;
 
 #[cfg(unix)]
+#[path = "common/spawnd_env.rs"]
+mod spawnd_env;
+
+/// The Python review runner prepares an actual launch environment without Cargo admission.
+#[cfg(unix)]
+#[test]
+fn review_launch_without_a_cargo_pin() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut command = test_python::command();
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src");
+    command
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("PYTHONPATH", source);
+    spawnd_env::expose_spawnd(&mut command);
+    let output = command
+        .current_dir(temp.path())
+        .env("HOME", temp.path())
+        .env("XDG_CONFIG_HOME", temp.path().join("config"))
+        .env("CLAUDE_CONFIG_DIR", temp.path().join("claude"))
+        .env("RUSTC_WRAPPER", "sccache")
+        .env("SCCACHE_CACHE_SIZE", "12G")
+        .env("TEST_UNLISTED", "fixture")
+        .env("PLANGRAPH_BUILD_MOUNTS", temp.path())
+        .env("cargo_target_dir", temp.path().join("ambient"))
+        .env("CARGO_BUILD_BUILD_DIR", temp.path().join("ambient-build"))
+        .env("PLANGRAPH_CARGO_TARGET_DIR", temp.path().join("ambient-pg"))
+        .args([
+            "-c",
+            r#"
+import asyncio, json, os
+from plangraph.spawner.launch_spec import _LaunchOwned
+from plangraph.spawner.runner import SpawnerRunner
+os.environ.pop('LC_CTYPE', None)
+async def prepare():
+    runner = SpawnerRunner(default_cwd=os.getcwd())
+    runner._child_envs = _LaunchOwned()
+    job = await runner.spawn("Review the fixture", "claude-haiku-5-5", client="claude",
+                             role="review", dry_run=True, prepare_launch=True, gateway_online=False)
+    env = runner._child_envs[job.job_id]
+    return dict(status=job.status, fields=list(env), values_ok=all(
+        env.get(k) == os.environ[k] for k in ('HOME', 'CLAUDE_CONFIG_DIR', 'XDG_CONFIG_HOME',
+                                                 'RUSTC_WRAPPER', 'SCCACHE_CACHE_SIZE'))
+        and env['PWD'] == os.getcwd() and env.get('SCCACHE_DIR') == os.environ.get('SCCACHE_DIR'))
+rows = []
+for cache in (None, "", "fixture-cache"):
+    if cache is None:
+        os.environ.pop('SCCACHE_DIR', None)
+    else:
+        os.environ['SCCACHE_DIR'] = cache
+    rows.append(asyncio.run(prepare()))
+print(json.dumps(rows))
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let results: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(results.len(), 3);
+    let mut fields = vec![
+        "CLAUDE_CODE_SHELL",
+        "CLAUDE_CONFIG_DIR",
+        "HOME",
+        "PATH",
+        "PWD",
+        "RUSTC_WRAPPER",
+        "SCCACHE_CACHE_SIZE",
+        "XDG_CONFIG_HOME",
+    ];
+    for (index, result) in results.iter().enumerate() {
+        if index == 1 {
+            fields.push("SCCACHE_DIR");
+        }
+        fields.sort_unstable();
+        assert_eq!(
+            result,
+            &serde_json::json!({"status":"dry_run", "fields":fields, "values_ok":true})
+        );
+    }
+}
+
+#[cfg(unix)]
 #[test]
 fn python_build_target_agrees_with_rust() {
     let temp = tempfile::tempdir().unwrap();

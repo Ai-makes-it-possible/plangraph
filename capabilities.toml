@@ -7,6 +7,9 @@ documentation = "docs/ci-gate.md#docs-only-workflow-selection"
 ["plangraph affected-test-run"]
 documentation = "docs/TESTING.md#fast-writer-l2-and-pr-checks"
 
+["pg-spawnd host review-cargo-env"]
+documentation = "docs/operations/spawner-disk-admission.md"
+
 ["plangraph affected-tree-hash"]
 documentation = "docs/TESTING.md#fast-writer-l2-and-pr-checks"
 

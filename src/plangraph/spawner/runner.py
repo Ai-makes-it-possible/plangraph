@@ -281,7 +281,6 @@ class SpawnerRunner:
         child_env['PWD'] = _abspath(work_dir)
         if cmd[0] == 'claude':   # D-3605: subscription login only; D-3649: an allowlisted env, never a scrubbed copy
             child_env = with_agent_shell(claude_child_env(child_env)) | claude_seat.writer_identity(extra_env)
-        child_env = cargo_child_env(child_env, pin_configured=True, target=review_target)
         render_reason = None
         tools_event = None
         if cmd[0] == 'opencode':
@@ -362,6 +361,7 @@ class SpawnerRunner:
                 tools_event = configure_review_tests(
                     cmd, child_env, leg, role, self._ocdata_dirs, job_id,
                     worktree=work_dir, review_target=review_target)
+            child_env, review_target = (json.loads(__import__('subprocess').check_output([bundled if (bundled := Path(os.environ.get('PLANGRAPH_BIN') or 'plangraph').with_name('pg-spawnd.exe' if _is_nt() else 'pg-spawnd')).is_absolute() and os.access(bundled, os.X_OK) else __import__('plangraph.spawner.host_ready_source', fromlist=['build_target_binary']).build_target_binary(), 'host', 'review-cargo-env'], input=json.dumps(dict(env=child_env, target=review_target, scratch=self._ocdata_dirs.get(job_id) if cmd[0] == 'claude' else None), default=str), text=True, timeout=15)), True) if role == 'review' else (cargo_child_env(child_env, pin_configured=True), None)
             if render_reason is None:
                 self._child_envs[job_id] = child_env
 
