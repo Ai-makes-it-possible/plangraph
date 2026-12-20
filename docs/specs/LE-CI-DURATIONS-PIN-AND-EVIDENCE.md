@@ -2,7 +2,7 @@
 
 - plan_source. Controller item `plangraph:LE-CI-DURATIONS-PIN-AND-EVIDENCE`, plan-order-0847, and D-7289.
 - base commit. 2446a4e361a83fc0e3b630b50490ec8d083d2776
-- card SHA-256. c51ec760e1a559167ca503c36a1a1988be1b8d296d1f9f2934d47308c8d1fc2e
+- card SHA-256. ee651cc3ab727418e8131f9bde2560010415604d35959c6e4143f69352308fa4
 - tree SHA-256. 14a9de7dd5661bfd73bd22909d414fbbcae5343fa3e11fd597312c8c0fabdea1
 - evidence_after_deploy. Ten matched pairs with timing source per suite, shard durations, helper build inventory and elapsed time to ci-gate.
 
@@ -24,12 +24,13 @@ The full pytest jobs feed `PYTEST_SHARD_DURATIONS_FILE` into the existing shard 
 
 ## Reuse
 
-Reuse the workflow's per-attempt validation and existing group-aware shard assignment. The reviewed verifier at this spec's base commit documents the historical artifact and pin paths. Its replacement uses the current workflow and needs the independently captured run and artifact records.
+Reuse the workflow's per-attempt validation and group-aware shard assignment. This item's evidence writer owns the pin and cohort replay against the current workflow. `plangraph:LE-CI-TRAIN-CACHE-PARTITION-ARTIFACT` owns the subsequent Rust dynamic selector, pair validation and fallback tests. That item depends on these pins. The historical verifier below documents the earlier workflow.
 
 ## Tests
 
-- `duration_pin_verifies_same_attempt_and_current_paths` confirms the dynamic path takes precedence and both fallback files match the same verified source attempt. Reject incomplete or overlapping shards, invalid durations, and mismatched attempts or hashes.
-- `duration_evidence_matches_weight_source_and_cohorts` rejects a report with a mislabeled weight source, an omitted shard or helper build, an unmatched or duplicate run, a spread above 120 seconds, or an after median of 600 seconds or more.
+- Run `tests/test_conftest_env.py::test_pytest_shards_balance_recorded_durations` for the current sharder. The card's `jq` check validates both fallback files as nonempty maps of finite nonnegative durations.
+- For pin publication, the evidence writer records the `gh api`, `gh run download`, `jq`, `sha256sum` and `cmp` replay commands and their results in the evidence report. Replay from independently captured attempt, job and artifact records. Check provenance and shard completeness before rebuilding each map. Require both rebuilt maps to match the proposed pins and reject overlap, invalid times, and mismatched attempts or hashes.
+- For cohort acceptance, the same writer records the `jq` filters that join the independent run and job captures, select the pairs by the rules below and compute the shard spread and after median. The reviewer reruns the recorded commands and checks the reported weight source against the consumer setup evidence for each suite. An omitted shard or build, duplicate or unmatched run, or breached threshold fails acceptance.
 
 ## Non-goals
 

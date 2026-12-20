@@ -21,7 +21,10 @@
         "tests/_split_ci_environment.py",
         "tools/ci_select.py"
       ],
-      "smoke_checks": [],
+      "smoke_checks": [
+        "python3 -m pytest -q tests/test_conftest_env.py::test_pytest_shards_balance_recorded_durations"
+      ],
+      "check_cmd": "jq -e -s 'length == 2 and all(.[]; type == \"object\" and length > 0 and all(.[]; type == \"number\" and isfinite and . >= 0))' deploy/ci-watch/pytest-durations-general.json deploy/ci-watch/pytest-durations-postgres.json",
       "window_class": "256k",
       "risk_tags": [],
       "estimate_tokens": 89686

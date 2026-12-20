@@ -48,7 +48,7 @@ impl Watch {
     }
 
     /// Retrieve the observation from this server alone.
-    pub(super) fn sample(&self) -> Option<Sample> {
+    fn sample(&self) -> Option<Sample> {
         self.sample.lock().ok()?.clone()
     }
 
@@ -208,11 +208,12 @@ fn manager_matches(show: &str, pid: u32) -> bool {
 pub(crate) fn health(
     state: &std::path::Path,
     runs: Option<&crate::runs::Runs>,
-    rss: Option<&pg_worker_core::run::spawnd_rss::Sample>,
+    watch: Option<&Watch>,
 ) -> rmcp::model::CallToolResult {
     let (total, running) = runs
         .map(|runs| runs.health_counts(state))
         .unwrap_or_default();
+    let rss = watch.and_then(Watch::sample);
     let payload = serde_json::json!({
         "status": "healthy",
         "daemon": "pg-spawnd",
@@ -223,7 +224,7 @@ pub(crate) fn health(
         "catalog_models_count": 0,
         "gateway_default_url": "",
         "rss": rss,
-        "rss_over_cap": rss.is_some_and(|sample| sample.over_cap())
+        "rss_over_cap": rss.as_ref().is_some_and(Sample::over_cap)
     });
     rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(payload.to_string())])
 }

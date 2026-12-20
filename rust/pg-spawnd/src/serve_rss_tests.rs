@@ -37,9 +37,31 @@ pub(crate) fn sample(rss: Option<u64>) -> Sample {
 #[test]
 fn spawnd_rss_health_reports_sample_and_cap_crossing() {
     let state = tempfile::tempdir().unwrap();
+    let watch = Watch::new(state.path(), DEFAULT_CAP_BYTES, true);
+    let request = rmcp::model::CallToolRequestParams::new("plangraph_agent_health");
+    let health = crate::tools::dispatch(&request, state.path(), "fixture", None, None).unwrap();
+    assert_eq!(health.is_error, Some(false));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&health.content[0].as_text().unwrap().text)
+            .unwrap(),
+        serde_json::json!({
+            "status": "healthy",
+            "daemon": "pg-spawnd",
+            "spawner_version": format!("pg-spawnd {}", env!("CARGO_PKG_VERSION")),
+            "placement": "off",
+            "runner_jobs_total": 0,
+            "active_jobs_count": 0,
+            "catalog_models_count": 0,
+            "gateway_default_url": "",
+            "rss": null,
+            "rss_over_cap": false,
+        })
+    );
     for (bytes, over_cap) in [(DEFAULT_CAP_BYTES, false), (DEFAULT_CAP_BYTES + 1, true)] {
         let report = sample(Some(bytes));
-        let health = health(state.path(), None, Some(&report));
+        *watch.sample.lock().unwrap() = Some(report.clone());
+        let health =
+            crate::tools::dispatch(&request, state.path(), "fixture", None, Some(&watch)).unwrap();
         let payload: serde_json::Value =
             serde_json::from_str(&health.content[0].as_text().unwrap().text).unwrap();
         assert_eq!(payload["rss"], serde_json::to_value(&report).unwrap());
@@ -140,6 +162,7 @@ fn spawnd_rss_missing_state_refuses_restart_without_creating_state() {
     assert!(!state.exists());
 }
 
+/// Durable records must prove both an end and release of ownership.
 #[test]
 fn spawnd_rss_local_work_requires_a_terminal_record() {
     let state = tempfile::tempdir().unwrap();
@@ -168,8 +191,37 @@ fn spawnd_rss_local_work_requires_a_terminal_record() {
             r#"{"run_id":"run-fixture","status":"completed","ended":23}"#,
             true,
         ),
+        (r#"{"run_id":"run-fixture","status":"dry_run"}"#, true),
+        (
+            r#"{"run_id":"run-fixture","status":"failed","ended":23,"survivors":[42]}"#,
+            false,
+        ),
+        (
+            r#"{"run_id":"run-fixture","status":"failed","ended":23,"survivors":[]}"#,
+            true,
+        ),
+        (
+            r#"{"run_id":"run-fixture","status":"failed","ended":23,"survivors":"unknown"}"#,
+            false,
+        ),
+        (
+            r#"{"run_id":"run-fixture","status":"failed","ended":23,"reason":"uncommitted_edits"}"#,
+            false,
+        ),
+        (
+            r#"{"run_id":"run-fixture","status":"failed","ended":23,"reason":"uncommitted_edits","recovery_discarded":true}"#,
+            true,
+        ),
+        (
+            r#"{"run_id":"run-fixture","status":"orphaned","ended":23}"#,
+            false,
+        ),
     ] {
         std::fs::write(&record, row).unwrap();
-        assert_eq!(crate::records::idle_for_restart(state.path()), idle);
+        assert_eq!(
+            crate::records::idle_for_restart(state.path()),
+            idle,
+            "{row}"
+        );
     }
 }

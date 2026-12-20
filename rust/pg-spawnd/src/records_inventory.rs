@@ -48,7 +48,7 @@ pub(crate) fn checked_runs(state: &Path) -> Result<Vec<Value>, String> {
     listed_runs(state, true)
 }
 
-/// Prove persisted work is idle without collecting records or reconciling them.
+/// Require a recorded end and release of worktree and process ownership before restart.
 pub(crate) fn idle_for_restart(state: &Path) -> bool {
     use pg_spawnd::record_file::{read_json, ReadError};
     ownership_paths(state).is_ok_and(|mut paths| {
@@ -59,6 +59,7 @@ pub(crate) fn idle_for_restart(state: &Path) -> bool {
                     row["run_id"].as_str().is_some_and(|id| {
                         valid_run_id(id) && directory == Some(std::ffi::OsStr::new(id))
                     }) && crate::run_owner_client::settled(&row)
+                        && pg_worker_core::run_finished(&row).unwrap_or(false)
                 }
                 Err(ReadError::Missing) => true,
                 Err(_) => false,

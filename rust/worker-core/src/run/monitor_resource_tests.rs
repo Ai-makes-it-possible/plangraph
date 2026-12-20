@@ -203,7 +203,10 @@ fn spawnd_rss_reads_live_proc_kib_and_requires_matching_instance() {
     let boot_id = fixture.path().join("sys/kernel/random/boot_id");
     std::fs::create_dir(&fixture_pid).unwrap();
     std::fs::create_dir_all(boot_id.parent().unwrap()).unwrap();
-    std::fs::copy(live.join("stat"), fixture_pid.join("stat")).unwrap();
+    crate::executable_test_support::write_executable(
+        fixture_pid.join("stat"),
+        std::fs::read(live.join("stat")).unwrap(),
+    );
     std::fs::write(&boot_id, &instance.boot_id).unwrap();
     assert_eq!(Instance::read(fixture.path(), pid), Some(instance.clone()));
     std::fs::write(fixture_pid.join("status"), format!("VmRSS: {kib} bytes\n")).unwrap();

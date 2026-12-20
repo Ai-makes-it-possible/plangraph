@@ -35,6 +35,7 @@ impl ServerHandler for SpawndServer {
         std::future::ready(Ok(crate::tools::list_tools()))
     }
 
+    /// Hold admission while the dispatcher handles a request for this server.
     fn call_tool(
         &self,
         request: CallToolRequestParams,
@@ -49,10 +50,7 @@ impl ServerHandler for SpawndServer {
                 let _admission = rss.enter().ok_or_else(|| {
                     McpError::internal_error("daemon is checking idle RSS restart", None)
                 })?;
-                if request.name == "plangraph_agent_health" {
-                    return Ok(rss::health(&state, Some(&runs), rss.sample().as_ref()));
-                }
-                crate::tools::dispatch(&request, &state, &host, Some(&runs))
+                crate::tools::dispatch(&request, &state, &host, Some(&runs), Some(&rss))
             })
             .await
             .map_err(|_| McpError::internal_error("tool task failed", None))?

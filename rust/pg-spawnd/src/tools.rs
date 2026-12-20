@@ -61,20 +61,22 @@ pub(crate) fn call_tool(
     call_tool_with_host(request, state, "local")
 }
 
+/// Dispatch a standalone fixture request for the given host.
 #[cfg(test)]
 pub(crate) fn call_tool_with_host(
     request: &CallToolRequestParams,
     state: &std::path::Path,
     host: &str,
 ) -> Result<CallToolResult, McpError> {
-    dispatch(request, state, host, None)
+    dispatch(request, state, host, None, None)
 }
-/// Dispatch MCP commands with the same owner reads as the installed CLI.
+/// Dispatch MCP commands, including health from the attached daemon watch when present.
 pub(crate) fn dispatch(
     request: &CallToolRequestParams,
     state: &std::path::Path,
     host: &str,
     runs: Option<&crate::runs::Runs>,
+    rss: Option<&crate::serve::rss::Watch>,
 ) -> Result<CallToolResult, McpError> {
     let name = request.name.as_ref();
     let verbose = request
@@ -215,7 +217,7 @@ pub(crate) fn dispatch(
         return Ok(CallToolResult::success(vec![ContentBlock::text(text)]));
     }
     match name {
-        "plangraph_agent_health" => Ok(crate::serve::rss::health(state, runs, None)),
+        "plangraph_agent_health" => Ok(crate::serve::rss::health(state, runs, rss)),
         other if tool_names().contains(other) => {
             Ok(CallToolResult::error(vec![ContentBlock::text(format!(
                 "not implemented in pg-spawnd yet ({})",
@@ -306,6 +308,7 @@ fn python_repr(value: &serde_json::Value) -> String {
 mod tests {
     use super::*;
 
+    /// Route native steering by run ID without requiring a daemon registry.
     #[test]
     fn native_steer_mcp_queues_for_a_running_run_by_run_id() {
         let state = tempfile::tempdir().unwrap();
@@ -321,12 +324,13 @@ mod tests {
             "arguments":{"run_id":"run-fixture","message":"remove the sample item"}
         }))
         .unwrap();
-        assert!(dispatch(&request, state.path(), "fixture", None).is_ok());
+        assert!(dispatch(&request, state.path(), "fixture", None, None).is_ok());
         assert!(std::fs::read_to_string(run.join("steer.json"))
             .unwrap()
             .contains("remove the sample item"));
     }
 
+    /// Reject job-oriented operations when standalone dispatch has no registry.
     #[test]
     fn job_tools_require_registry() {
         for verb in ["cancel", "steer", "status"] {
@@ -334,7 +338,8 @@ mod tests {
                 "name":format!("plangraph_agent_{verb}"), "arguments":{}
             }))
             .unwrap();
-            let error = dispatch(&request, std::path::Path::new("."), "local", None).unwrap_err();
+            let error =
+                dispatch(&request, std::path::Path::new("."), "local", None, None).unwrap_err();
             assert_eq!(error.message, "no run registry attached");
             assert_eq!(error.code, rmcp::model::ErrorCode::INTERNAL_ERROR);
         }
@@ -423,33 +428,6 @@ mod tests {
     fn tool_names_are_cached() {
         assert!(std::ptr::eq(tool_names(), tool_names()));
         assert_eq!(tool_names().len(), tools().len());
-    }
-
-    #[test]
-    fn health_payload_shape() {
-        let result = call_tool(
-            &request("plangraph_agent_health"),
-            std::path::Path::new("unused"),
-        )
-        .expect("health");
-        assert_eq!(result.is_error, Some(false));
-        let text = result.content[0].as_text().expect("text").text.clone();
-        let payload: serde_json::Value = serde_json::from_str(&text).expect("payload");
-        assert_eq!(payload["status"], "healthy");
-        assert_eq!(payload["daemon"], "pg-spawnd");
-        assert_eq!(
-            payload["spawner_version"],
-            format!("pg-spawnd {}", env!("CARGO_PKG_VERSION"))
-        );
-        assert_eq!(payload["placement"], "off");
-        for key in [
-            "runner_jobs_total",
-            "active_jobs_count",
-            "catalog_models_count",
-        ] {
-            assert_eq!(payload[key], 0, "{key}");
-        }
-        assert_eq!(payload["gateway_default_url"], "");
     }
 
     #[test]
