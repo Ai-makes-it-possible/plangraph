@@ -1,0 +1,32 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PHASE-BATCH-TRIAL": {
+      "outcome": "Measure whether sustained file-cluster writers and integrated checkpoint PRs reduce delivery overhead on the current merge-queue path.",
+      "read_set": [
+        "AGENTS.md",
+        "skills/phase-batch-orchestration/SKILL.md",
+        "skills/attended-implementer/references/operating-model.md",
+        "docs/checkpoints/checkpoint-size.md",
+        "rust/pg-hook/src/checkpoint_size.rs",
+        "rust/pg-hook/tests/checkpoint_size.rs"
+      ],
+      "write_set": [],
+      "exports": [
+        "one trial evidence record per checkpoint",
+        "checkpoint-size BASE HEAD"
+      ],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test checkpoint_size",
+      "window_class": null,
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 12500
+    }
+  }
+}

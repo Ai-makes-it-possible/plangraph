@@ -1,0 +1,31 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PG-SPAWND-INSTALL-CURRENT": {
+      "outcome": "Verify that the controller uses the protected-main pg-spawnd artifact and that its fleet snapshot command works.",
+      "read_set": [
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/fleet_snapshot.rs",
+        "deploy/manifest.toml",
+        "rust/plangraph-cli/src/host_sync_release/readback.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout.rs"
+      ],
+      "write_set": [],
+      "exports": [
+        "pg-spawnd fleet-snapshot",
+        "host-sync --check-release"
+      ],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "host-sync --check-release \"$RELEASE_CHECKOUT\" \"$RELEASE_HEAD\"",
+      "window_class": null,
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 12000
+    }
+  }
+}

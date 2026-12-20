@@ -1,0 +1,57 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "OVERSIGHT-CHECK-RUNS-FROM-MAIN-AND-ALARMS-THE-ATTENDED-SESSION": {
+      "outcome": "Run the half-hour Keeper digest from the installed Rust release and deliver findings and timer-health failures to the attended session and routing.",
+      "read_set": [
+        "src/plangraph/keeper/cli_oversight.py",
+        "src/plangraph/keeper/oversight.py",
+        "src/plangraph/keeper/oversight_operator.py",
+        "tests/test_oversight_checks.py",
+        "tests/test_oversight_units.py",
+        "tests/test_oversight_operator.py",
+        "tests/test_oversight_audit.py",
+        "deploy/systemd/plangraph-oversight-check.service",
+        "deploy/systemd/plangraph-oversight-check.timer",
+        "deploy/manifest.toml",
+        "rust/plangraph-cli/src/oversight/checks/units/oversight.rs",
+        "rust/plangraph-cli/src/deploy_manifest/install.rs",
+        "rust/plangraph-cli/src/land/keeper_schema.rs"
+      ],
+      "write_set": [
+        "deploy/systemd/plangraph-oversight-check.service",
+        "rust/plangraph-cli/src/oversight/mod.rs",
+        "rust/plangraph-cli/src/oversight/keeper_digest.rs",
+        "rust/plangraph-cli/src/oversight/keeper_digest/rules.rs",
+        "rust/plangraph-cli/src/oversight/keeper_digest/store.rs",
+        "rust/plangraph-cli/src/oversight/keeper_digest/audit.rs",
+        "src/plangraph/keeper/cli_oversight.py",
+        "src/plangraph/keeper/oversight.py",
+        "src/plangraph/keeper/oversight_operator.py",
+        "tests/test_oversight_checks.py",
+        "tests/test_oversight_units.py",
+        "tests/test_oversight_operator.py",
+        "tests/test_oversight_audit.py",
+        "rust/plangraph-cli/tests/oversight_keeper_digest.rs"
+      ],
+      "exports": [
+        "plangraph oversight keeper-digest",
+        "digest.pair.json",
+        "projector_alarms oversight rows"
+      ],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight_keeper_digest",
+      "window_class": null,
+      "risk_tags": [
+        "migration",
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 39000
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PRIORITY-INHERIT-EFFECTIVE": {
+      "outcome": "Verify the landed effective-priority projection across Keeper ready and snapshot, feeder selection, web display and daily telemetry.",
+      "read_set": [
+        "src/plangraph/views.py",
+        "src/plangraph/keeper/store_context.py",
+        "src/plangraph/keeper/snapshot_filter.py",
+        "src/plangraph/keeper/store_reap.py",
+        "src/plangraph/web/page_model.js",
+        "src/plangraph/web/page_table_view.js",
+        "src/plangraph/web/page_table_url.js",
+        "rust/plangraph-cli/src/feeder/selection.rs",
+        "rust/plangraph-cli/tests/feeder_contracts.rs",
+        "tests/test_views_effective_priority.py",
+        "tests/test_keeper_effective_priority.py"
+      ],
+      "write_set": [],
+      "exports": [
+        "effective_priority",
+        "priority_via",
+        "priority_inherit_raised",
+        "priority_inherit_longest_chain"
+      ],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_contracts feeder_orders_by_effective_priority",
+      "window_class": null,
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 12000
+    }
+  }
+}

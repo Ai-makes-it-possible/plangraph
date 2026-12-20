@@ -1,0 +1,40 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PIPELINE-ROLLOUT-BINARY-DIGEST-READBACK": {
+      "outcome": "Require matching run-time controller CLI artifact evidence on every rollout target before publishing success.",
+      "read_set": [
+        "rust/plangraph-cli/src/host_sync_release.rs",
+        "rust/plangraph-cli/src/host_sync_release/readback.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_health.rs",
+        "rust/plangraph-cli/src/host_sync_plan.rs",
+        "rust/plangraph-cli/src/routing_policy.rs",
+        "rust/plangraph-cli/tests/routing_policy.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/review.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/host_sync_release/readback.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_health.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/review.rs"
+      ],
+      "exports": [
+        "host-sync --check-release",
+        "host-sync run"
+      ],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout controller_cli",
+      "window_class": null,
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 12000
+    }
+  }
+}

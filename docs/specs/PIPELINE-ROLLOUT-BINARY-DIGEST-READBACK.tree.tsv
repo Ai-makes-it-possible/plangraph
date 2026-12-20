@@ -1,0 +1,5 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/host_sync_release/readback.rs	write	75	mandatory controller artifact identity and response	changed
+rust/plangraph-cli/src/host_sync_release/rollout.rs	write	50	readback before consumer health and publication	changed
+rust/plangraph-cli/src/host_sync_release/rollout_health.rs	write	80	resolved controller probe executable	changed
+rust/plangraph-cli/tests/host_sync_rollout/review.rs	write	165	rollout and check-release regression fixtures	changed

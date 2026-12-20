@@ -1,0 +1,18 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/flow_snapshot/live.rs	write	75	collector call, source coverage, fleet cache	changed
+rust/plangraph-cli/src/flow_snapshot/mod.rs	write	8	pool collection module registration	changed
+rust/plangraph-cli/src/flow_snapshot/pool_use.rs	write	260	quota, review cards, active runs and slot joins	new
+rust/plangraph-cli/src/feeder/pool.rs	write	35	use the same pace predicate	changed
+rust/plangraph-cli/tests/flow_snapshot.rs	write	130	real collector fixture	changed
+rust/worker-core/src/lib.rs	write	4	shared pool contract registration	changed
+rust/worker-core/src/pool_use.rs	write	110	typed pool data and pace predicate	new
+rust/worker-core/src/bin/flow-watchdog.rs	write	56	typed pool block and hook outcome	changed
+rust/worker-core/src/bin/flow_watchdog_pool/mod.rs	write	220	alert, event generation and delivery lifecycle	new
+rust/worker-core/tests/flow_watchdog_pool.rs	write	180	condition, replay and hook fixtures	new
+rust/pg-spawnd/src/cli.rs	write	25	pool-fill subcommand dispatch	changed
+rust/pg-spawnd/src/main.rs	write	6	pool dispatcher module registration	changed
+rust/pg-spawnd/src/pool_fill.rs	write	250	revalidate and dispatch scoped review requests	new
+rust/pg-spawnd/tests/pool_fill.rs	write	235	native admission and retry contract	new
+deploy/watchdog/flow-watchdog.service	write	10	installed snapshot collector before watchdog tick	changed
+deploy/manifest.toml	write	12	declare controller installation and first-run proof	changed
+docs/flow-watchdog.md	write	80	schema, activation and readback	changed

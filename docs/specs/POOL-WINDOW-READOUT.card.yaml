@@ -1,0 +1,31 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "POOL-WINDOW-READOUT": {
+      "outcome": "Verify that the existing quota command reports current observed ChatGPT pool usage and pace by window.",
+      "read_set": [
+        "rust/plangraph-cli/src/feeder/quota.rs",
+        "rust/plangraph-cli/src/feeder/pool.rs",
+        "rust/plangraph-cli/tests/quota_pool.rs",
+        "rust/plangraph-cli/tests/quota_pool_time.rs",
+        "rust/plangraph-cli/tests/quota_status.rs"
+      ],
+      "write_set": [],
+      "exports": [
+        "plangraph quota",
+        "plangraph quota pool --json"
+      ],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test quota_pool --test quota_pool_time --test quota_status",
+      "window_class": null,
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 12000
+    }
+  }
+}
