@@ -1,0 +1,31 @@
+path	disposition	budget	entry points	status
+changelog.d/throughput-telemetry.md	write	8	additional telemetry outcome	changed
+docs/KEEPER.md	write	45	contract and evidence	changed
+docs/throughput-telemetry.md	write	45	contract and evidence	changed
+capabilities.toml	write	45	throughput commands and live ready projection	changed
+docs-map.d/throughput-verified-sources.map	write	15	new native files and tests	new
+rust/plangraph-cli/src/feeder/adapters.rs	write	8	crate visibility for quota_snapshot_history	changed
+rust/plangraph-cli/src/feeder/mod.rs	write	6	re-export the existing history reader to throughput	changed
+rust/plangraph-cli/src/feeder/quota.rs	write	8	reuse timestamp decoder	changed
+rust/plangraph-cli/src/keeper_policy/merged_pr_batch.rs	write	35	shared exact PR association query	changed
+rust/plangraph-cli/src/keeper_policy.rs	write	12	share the bounded landing association	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview.rs	write	18	register ready observation witness	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	15	bind authenticated observation	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	15	read-only ready binding registration	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/ready_observation.rs	write	335	pinned census and source versions	new
+rust/plangraph-cli/src/throughput.rs	write	90	collection, membership import and quota export entry points	changed
+rust/plangraph-cli/src/throughput/database.rs	write	105	transactional exact membership and read compatibility	changed
+rust/plangraph-cli/src/throughput/landings.rs	write	350	queue and historical membership and batch attribution	new
+rust/plangraph-cli/src/throughput/landing_receipts.rs	write	330	existing proof validation and Rust import	new
+rust/plangraph-cli/src/throughput/review_sources.rs	write	350	terminal review and exact acceptance producer import	new
+rust/plangraph-cli/src/throughput/readiness.rs	write	95	complete observation and same-epoch intervals	changed
+rust/plangraph-cli/src/throughput/runs.rs	write	90	shared acceptance and writer sources	changed
+rust/plangraph-cli/src/throughput/subscriptions.rs	write	310	quota history and paired report	new
+rust/plangraph-cli/src/throughput/report.rs	write	100	hourly and daily distinct merge/live counts and coverage	changed
+rust/plangraph-cli/tests/feeder_specs.rs	write	45	stock JSON card and admitted file list	changed
+rust/plangraph-cli/tests/throughput.rs	write	75	stock baseline and collect/tick/report	changed
+rust/plangraph-cli/tests/throughput_trains.rs	write	22	register revised compatibility fixtures	changed
+rust/plangraph-cli/tests/throughput_attribution.rs	write	380	exact landing and review fixtures	new
+rust/plangraph-cli/tests/throughput_attribution/fixture.rs	write	315	Git, receipt and forge fixture builders	new
+rust/plangraph-cli/tests/throughput_observations.rs	write	370	ready and quota cases	new
+rust/plangraph-cli/tests/throughput_observations/fixture.rs	write	305	native Keeper and quota history fixtures	new

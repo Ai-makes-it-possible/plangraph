@@ -1,0 +1,30 @@
+path	disposition	budget	entry points	new or changed
+rust/og-memory/src/lib.rs	write	45	typed Rule Decision and Lesson contracts	new
+rust/og-memory/src/approved_schema.rs	write	70	approved schema enum and projection bindings	new
+rust/og-memory/src/commands.rs	write	90	import and typed reader command dispatch	new
+rust/og-memory/src/main.rs	write	45	offline and graph mode dispatch	new
+rust/og-memory/src/router_ledger.rs	write	360	validate inputs and import through writer	new
+rust/og-memory/src/router_projection.rs	write	290	exact revision, lookup and coverage	new
+rust/og-memory/tests/router_ledger.rs	write	330	migration, overwrite and reconciliation parity	new
+rust/og-memory/tests/fixtures/memory-v1-approved.pg	write	40	approved schema fixture	new
+rust/pg-ctx/src/nav/build.rs	write	70	versioned graph bundle indexing	new
+rust/pg-ctx/src/nav/markdown.rs	write	40	rule source locators	new
+rust/pg-ctx/tests/navigation.rs	write	110	navigation without legacy checkout	new
+rust/pg-ctx/README.md	write	35	projection inputs	new
+src/plangraph/keeper/evidence_decisions.py	write	100	deletions and one Rust resolver caller	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/repos.rs	write	45	reader transition and provenance	changed
+rust/plangraph-cli/tests/decision_projection.rs	write	180	keeper decision resolver verification	new
+skills/router-core/SKILL.md	write	20	current rule source command	changed
+skills/route-question/SKILL.md	write	20	decision and rule reader	changed
+skills/spec-creation/SKILL.md	write	12	rule lookup point	changed
+skills/attended-implementer/SKILL.md	write	12	rules lookup and authority	changed
+AGENTS.md	write	15	source order	changed
+docs/og-memory-contract.md	write	45	projection, provenance and archive evidence	new
+changelog.d/DATA-RULES-DECISIONS-LESSONS-IN-OMNIGRAPH.md	write	6	release entry	new
+rust/plangraph-cli/src/port_commands.rs	write	10	register decision-document compatibility command	changed
+rust/plangraph-cli/src/lib.rs	write	5	expose verified decision document transport	changed
+rust/plangraph-cli/src/decision_document.rs	write	175	verified legacy view and origin failure contract	new
+rust/plangraph-cli/src/omniroute_go.rs	write	45	D-id lookup through the shared verified resolver	changed
+rust/plangraph-cli/tests/omniroute_go_gate.rs	write	55	D-id proof and independent source controls	changed
+tests/test_keeper_decisions_origin.py	write	100	delete retired Git transport tests after Rust parity and authorization	changed
+skills/router-heartbeat/SKILL.md	write	20	projected rule and decision source	changed

@@ -1,0 +1,46 @@
+project: plangraph
+cards:
+  ALPHA-RANGE-REVIEW-FINDINGS-FIXED:
+    outcome: "Reconcile all archived HIGH and MED findings for the pinned alpha range to verified fixes or authorized dispositions on their main-targeted tranches."
+    read_set:
+      - "AGENTS.md"
+      - "skills/attended-implementer/references/operating-model.md"
+      - "docs/specs/COMBINED-RANGE-REVIEW-GATE-ON-ALPHA.md"
+      - "docs/keeper/t9-t10-merged-open-audit.md"
+    write_set: []
+    exports: []
+    forbid_paths: []
+    smoke_checks:
+      - "git diff --check"
+    check_cmd: >-
+      git merge-base --is-ancestor 1b339e3f1 HEAD && git merge-base --is-ancestor 342e808ed HEAD &&
+      git merge-base --is-ancestor f23e983a HEAD &&
+      test -s "${ALPHA_FINDING_SOURCE:?}" && test -s "${ALPHA_FINDING_INVENTORY:?}" &&
+      printf '%s  %s\n' "${ALPHA_FINDING_SOURCE_SHA256:?}" "$ALPHA_FINDING_SOURCE" | sha256sum -c - &&
+      awk -F '\t' '
+      FNR == 1 {
+        header = FILENAME == ARGV[1] ? "source_id\tseverity\tpart_head" :
+          "source_id\tseverity\tpart_head\ttranche_key\towner\ttranche_head\tdisposition\tevidence";
+        if ($0 != header) bad=1; next
+      }
+      FILENAME == ARGV[1] {
+        if (NF != 3 || $1 == "" || seen[$1]++ || length($3) != 40 || $3 !~ /^[0-9a-f]+$/) bad=1;
+        if (!parts[$3]++) part_count++;
+        if ($2 == "HIGH" || $2 == "MED") { scope[$1]=$2 FS $3; blockers++ }
+        else if ($2 == "LOW") lows++; else bad=1;
+        next
+      }
+      {
+        if (NF != 8 || !($1 in scope) || scope[$1] != $2 FS $3 || covered[$1]++ ||
+            $4 !~ /^plangraph:[A-Za-z0-9_-]+$/ || $5 == "" || length($6) != 40 || $6 !~ /^[0-9a-f]+$/ ||
+            ($7 != "fixed" && $7 != "rejected") || $8 == "") bad=1;
+        count++
+      }
+      END { if (bad || part_count != 21 || blockers != 33 || lows != 21 || count != 33) exit 1;
+            print "Alpha archived findings: 33 HIGH/MED dispositions verified" }
+      ' "$ALPHA_FINDING_SOURCE" "$ALPHA_FINDING_INVENTORY"
+    heldout_check: null
+    window_class: 128k
+    risk_tags: []
+    estimate_tokens: 14000
+    check_kind: regression

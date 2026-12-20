@@ -1,0 +1,25 @@
+path	disposition	budget	entry points	status
+rust/pg-spawnd/src/review_part_families.rs	write	110	protected final outcomes and anchor ordering	changed
+rust/pg-spawnd/src/review_part_credit.rs	write	275	dispatch proof and replay triggers	new
+rust/plangraph-cli/src/keeper_outbox/mod.rs	write	95	durable queue lock, deduplication and reconciliation	changed
+rust/plangraph-cli/src/keeper_outbox/transport.rs	write	90	authenticated part-credit replay	changed
+rust/plangraph-cli/src/keeper_outbox/tests.rs	write	85	stable delivery and refusal tests	changed
+rust/plangraph-cli/tests/keeper_events.rs	write	10	register protected sink fixture	changed
+rust/plangraph-cli/tests/keeper_events/part_credit.rs	write	330	authenticated per-item credit tests	new
+rust/plangraph-cli/tests/keeper_events/part_credit_fixture.rs	write	260	launch production G0b service and drive authenticated HTTP replay	new
+docs/KEEPER.md	write	45	contract and evidence	changed
+docs/SPAWNER.md	write	45	contract and evidence	changed
+docs/REVIEW-METHOD.md	write	45	contract and evidence	changed
+capabilities.toml	write	45	part-credit entry and receipt contract	changed
+changelog.d/PART-REVIEWS-POST-PER-ITEM-KEEPER-VERDICTS.md	write	10	release note	new
+docs-map.d/part-review-keeper-credit.map	write	15	new native files and tests	new
+rust/pg-spawnd/src/main.rs	write	10	register split credit dispatch	changed
+rust/pg-spawnd/src/review_part_scope.rs	write	125	protected measured admission	changed
+rust/worker-core/src/review_part_git.rs	write	140	measured owner mapping and ambiguities	changed
+rust/worker-core/src/review_split.rs	write	35	shared measured provenance exports	changed
+rust/pg-spawnd/src/review_acceptance.rs	write	110	real source-run attribution	changed
+rust/worker-core/src/review_part_receipt.rs	write	85	protected compact locator and digest	changed
+rust/worker-core/src/review_part_acceptance.rs	write	160	immutable history publication and replay	changed
+rust/worker-core/src/review_part_acceptance_tests.rs	write	100	generation-specific replay parity	changed
+rust/worker-core/src/review_part_integration.rs	write	100	integration provenance extraction	changed
+rust/worker-core/src/review_part_integration_tests.rs	write	100	changed contract ownership cases	changed

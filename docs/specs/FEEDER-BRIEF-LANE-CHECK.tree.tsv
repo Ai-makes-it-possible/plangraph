@@ -1,0 +1,8 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/feeder/adapters.rs	write	110	bounded guard and typed reply	changed
+rust/plangraph-cli/src/feeder/mod.rs	write	65	policy and single-item admission	changed
+rust/plangraph-cli/src/feeder/workflow.rs	write	115	shared pre-claim filtering and typed brief	changed
+rust/plangraph-cli/tests/feeder_batches.rs	write	145	live and dry entry behavior	changed
+rust/plangraph-cli/tests/feeder_transport.rs	write	65	guard protocol and failure coverage	changed
+docs/writer-feeder.md	write	23	pre-claim check and override	new
+changelog.d/LE-SAME-ITEM-WRITTEN-IN-TWO-LANES.md	write	6	release entry	changed

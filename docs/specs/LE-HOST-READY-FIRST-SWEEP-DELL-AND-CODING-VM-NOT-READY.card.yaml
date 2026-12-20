@@ -1,0 +1,58 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-HOST-READY-FIRST-SWEEP-DELL-AND-CODING-VM-NOT-READY": {
+      "outcome": "Publish accurate build-host readiness and attribute every first-sweep failure to a measured check or roster exclusion.",
+      "read_set": [
+        "rust/worker-core/src/hosts.rs",
+        "rust/worker-core/src/bin/pg-host-readiness.rs",
+        "rust/pg-spawnd/src/placement_admission.rs",
+        "src/plangraph/spawner/overflow.py",
+        "src/plangraph/spawner/leg_probe.py",
+        "tools/hooks/pre-push",
+        "deploy/host-ready/host-ready.timer",
+        "src/plangraph/fleet_sync/genconfig.py"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/host_tools.rs",
+        "rust/pg-spawnd/src/host_ready.rs",
+        "rust/pg-spawnd/src/host_ready/probe.rs",
+        "rust/pg-spawnd/src/host_ready/transport.rs",
+        "rust/pg-spawnd/src/host_ready/test_tools.rs",
+        "rust/pg-spawnd/src/host_ready/readout.rs",
+        "deploy/host-ready/host-ready.service",
+        "src/plangraph/spawner/host_ready.py",
+        "src/plangraph/spawner/host_ready_source.py",
+        "tests/test_host_ready.py",
+        "rust/pg-spawnd/tests/host_ready.rs",
+        "rust/pg-spawnd/tests/host_ready/fixtures.rs",
+        "rust/pg-spawnd/tests/host_ready/parity.rs",
+        "rust/pg-spawnd/tests/host_ready/tools.rs",
+        "rust/pg-spawnd/tests/host_ready/records.rs",
+        "docs/host-readiness-sweep.md",
+        "changelog.d/LE-HOST-READY-FIRST-SWEEP-DELL-AND-CODING-VM-NOT-READY.md"
+      ],
+      "exports": [
+        "rust/pg-spawnd/src/host_tools.rs:execute",
+        "rust/pg-spawnd/src/host_ready.rs:diagnose",
+        "rust/pg-spawnd/src/host_ready/test_tools.rs:report"
+      ],
+      "forbid_paths": [
+        "rust/worker-core/src/host_readiness.rs",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test host_ready --test placement_admission",
+      "window_class": "256k",
+      "risk_tags": [
+        "live-step",
+        "migration",
+        "public-contract"
+      ],
+      "estimate_tokens": 42000,
+      "heldout_check": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test host_tools --test native_writer"
+    }
+  }
+}

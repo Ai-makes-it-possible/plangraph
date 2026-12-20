@@ -1,0 +1,67 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "MERGE-CLOSES-ITEMS-NO-AGENT-CALL": {
+      "outcome": "Settle Keeper items from their protected default-branch PR landing without a per-item GO or agent call.",
+      "read_set": [
+        "AGENTS.md",
+        "skills/attended-implementer/references/landing.md",
+        "rust/plangraph-cli/src/keeper_policy/merge_scope.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope.rs",
+        "src/plangraph/keeper/store_context.py",
+        "src/plangraph/keeper/store_review.py",
+        "src/plangraph/keeper/store_close.py",
+        "src/plangraph/keeper/store_waiver.py",
+        "src/plangraph/keeper/evidence_pr.py",
+        "src/plangraph/keeper/evidence_ci.py",
+        "rust/plangraph-cli/src/land/finish_close.rs",
+        "deploy/systemd/pg-merge-close.service",
+        "src/plangraph/keeper/config.py"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/merged_pr_batch.rs",
+        "rust/plangraph-cli/src/keeper_policy/merged_pr_batch/queue.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_observations.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/landing.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/landing.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview.rs",
+        "rust/plangraph-cli/src/merge_close/daemon.rs",
+        "rust/plangraph-cli/tests/keeper_queue_close.rs",
+        "docs/KEEPER.md",
+        "docs/keeper-operations.md",
+        "capabilities.toml",
+        "changelog.d/keeper-queue-merge-close.md",
+        "docs-map.d/keeper-queue-merge-close.map",
+        "rust/plangraph-cli/src/oversight/checks/ready_gate.rs",
+        "rust/plangraph-cli/src/oversight/checks/ready.rs",
+        "rust/plangraph-cli/src/oversight/mod.rs",
+        "rust/plangraph-cli/tests/keeper_queue_close/fixture.rs"
+      ],
+      "exports": [
+        "close_merged_auto",
+        "plangraph merge-close --keeper-scope",
+        "landing.queue and landing_flags",
+        "merge_close_queue_projects and scoped landing_flags"
+      ],
+      "forbid_paths": [
+        ".github/workflows/tests.yml",
+        "rust/plangraph-cli/src/land/go_verify.rs",
+        "rust/worker-core/src/host_command.rs",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "sh -ec 'result=$(cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_queue_close -- --list); printf \"%s\\n\" \"$result\"; for name in scoped_queue_close_records_candidate_checks_and_releases_active_items scoped_close_preserves_partial_sensitive_and_unproven_deliveries scheduled_close_renders_queue_evidence_gaps; do printf \"%s\\n\" \"$result\" | rg -Fx \"$name: test\"; done; cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_queue_close'",
+      "heldout_check": null,
+      "window_class": "256k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 54000
+    }
+  }
+}
