@@ -1,5 +1,16 @@
 //! Protection policy and bounded probe fixtures for automatic cleanup.
 use super::*;
+use std::process::{Command, Output};
+
+/// Require the exact child to run a fixture and expose any failure.
+fn assert_child(output: Output) {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("test result: ok. 1 passed;"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
 
 /// A source cleanup must still be authorized after its last process inspection.
 #[test]
@@ -34,8 +45,8 @@ fn hand_writer_rechecks_publication_and_pr_at_unlink() {
             },
         };
         let mut report = Report::default();
-        cleanup.hand_writers(
-            &fixture.roots,
+        fixture.inspect(
+            &cleanup,
             Mode::ClonesAndTargets,
             &|_, _| {
                 let mut rows = closed();
@@ -65,18 +76,16 @@ fn hand_writer_keeps_configured_projects_nested_under_a_candidate() {
             b"[\"fixture-project\"]",
         )
         .unwrap();
-        let output = std::process::Command::new(env::current_exe().unwrap())
+        let output = Command::new(env::current_exe().unwrap())
             .args(["--exact", "automatic_reap::tests::authority_cases::hand_writer_keeps_configured_projects_nested_under_a_candidate", "--nocapture"])
             .env(CHILD, "1").env("XDG_CONFIG_HOME", temp.path()).output().unwrap();
-        assert!(
-            output.status.success()
-                && String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"),
-            "{}",
-            String::from_utf8_lossy(&output.stdout)
-        );
+        assert_child(output);
         return;
     }
-    let fixture = Fixture::new();
+    let mut fixture = Fixture::new();
+    fixture.config = crate::cargo_pool::cap_config_file()
+        .unwrap()
+        .with_file_name("protected-projects.json");
     let source = fixture.clone("one");
     let cached = fixture.clone("two");
     let artifacts = fixture.clone("three");
@@ -105,13 +114,7 @@ fn hand_writer_expected_root_skips_are_nonfatal() {
     let missing = fixture.tmp.path().join("missing");
     let protected = fixture.tmp.path().join("basic-analysis");
     fs::create_dir(&protected).unwrap();
-    let cleanup = Cleanup {
-        state: &fixture.state,
-        guards: Guards::default(),
-        units: vec![],
-        end: Instant::now() + Duration::from_secs(30),
-        in_use: &|_, _| panic!("must skip before probing processes"),
-    };
+    let cleanup = fixture.cleanup(&|_, _| panic!("must skip before probing processes"));
     let mut report = Report::default();
     cleanup.hand_writers(
         &[missing.clone(), protected.clone()],
@@ -148,20 +151,15 @@ fn hand_writer_targets_only_checks_pr_at_unlink() {
     let clone = fixture.clone("one");
     let target = cache(&clone);
     let reopened = std::cell::Cell::new(false);
-    let cleanup = Cleanup {
-        state: &fixture.state,
-        guards: Guards::default(),
-        units: vec![],
-        end: Instant::now() + Duration::from_secs(30),
-        in_use: &|path, _| {
-            assert_eq!(path, target);
-            reopened.set(true);
-            Ok(false)
-        },
+    let in_use = |path: &Path, _| {
+        assert_eq!(path, target);
+        reopened.set(true);
+        Ok(false)
     };
+    let cleanup = fixture.cleanup(&in_use);
     let mut report = Report::default();
-    cleanup.hand_writers(
-        &fixture.roots,
+    fixture.inspect(
+        &cleanup,
         Mode::TargetsOnly,
         &|_, _| {
             let mut rows = closed();
@@ -178,22 +176,16 @@ fn hand_writer_targets_only_checks_pr_at_unlink() {
 
 /// An empty checkout must not take a PR query from a cache-bearing checkout.
 #[test]
-fn hand_writer_targets_only_probes_once_and_skips_targetless_clones() {
+fn hand_writer_targets_only_queries_initial_and_unlink_and_skips_targetless_clones() {
     let fixture = Fixture::new();
     let empty = fixture.clone("one");
     let cached = fixture.clone("two");
     let target = cache(&cached);
     let calls = std::cell::RefCell::new(Vec::new());
-    let cleanup = Cleanup {
-        state: &fixture.state,
-        guards: Guards::default(),
-        units: vec![],
-        end: Instant::now() + Duration::from_secs(30),
-        in_use: &|_, _| Ok(false),
-    };
+    let cleanup = fixture.cleanup(&|_, _| Ok(false));
     let mut report = Report::default();
-    cleanup.hand_writers(
-        &fixture.roots,
+    fixture.inspect(
+        &cleanup,
         Mode::TargetsOnly,
         &|path, _| {
             calls.borrow_mut().push(path.to_path_buf());
@@ -201,9 +193,203 @@ fn hand_writer_targets_only_probes_once_and_skips_targetless_clones() {
         },
         &mut report,
     );
-    assert_eq!(calls.borrow().as_slice(), std::slice::from_ref(&cached));
+    assert_eq!(calls.into_inner(), [cached.clone(), cached.clone()]);
     assert!(
         empty.exists() && cached.exists() && !target.exists(),
         "{report:?}"
     );
+}
+
+/// The cache path cannot even inspect processes if the pull reader has no authority.
+#[test]
+fn hand_writer_gate_pr_refuses_error_and_empty_before_processes() {
+    for empty in [false, true] {
+        let fixture = Fixture::new();
+        let clone = fixture.clone("one");
+        let target = cache(&clone);
+        let probes = std::cell::Cell::new(0);
+        let in_use = |_: &Path, _| {
+            probes.set(probes.get() + 1);
+            Ok(false)
+        };
+        let cleanup = fixture.cleanup(&in_use);
+        let mut report = Report::default();
+        fixture.inspect(
+            &cleanup,
+            Mode::TargetsOnly,
+            &|_, _| {
+                if empty {
+                    Ok(vec![])
+                } else {
+                    Err(io::Error::other("pull reader failed"))
+                }
+            },
+            &mut report,
+        );
+        assert!(target.exists(), "{report:?}");
+        assert_eq!(probes.get(), 0, "{report:?}");
+        kept(
+            &report,
+            &clone,
+            if empty {
+                "no merged or closed PR"
+            } else {
+                "PR lookup unavailable"
+            },
+        );
+    }
+}
+
+/// A cache needs readable and clean source status, including non-cache ignored files.
+#[test]
+fn hand_writer_gate_clean_refuses_bad_index_and_local_files() {
+    for name in [
+        "untracked",
+        "bad-index",
+        "ignored",
+        "assume-unchanged",
+        "skip-worktree",
+    ] {
+        let fixture = Fixture::new();
+        let clone = fixture.clone(name);
+        let target = cache(&clone);
+        match name {
+            "bad-index" => fs::write(clone.join(".git/index"), "unreadable index").unwrap(),
+            "untracked" => fs::write(clone.join("local"), "untracked source").unwrap(),
+            "ignored" => {
+                fs::write(clone.join(".git/info/exclude"), "local\n").unwrap();
+                fs::write(clone.join("local"), "ignored source").unwrap();
+            }
+            flag => {
+                git(&clone, &["update-index", &format!("--{flag}"), "source"]);
+                fs::write(clone.join("source"), "hidden local changes").unwrap();
+            }
+        }
+        let report = fixture.reap(Mode::TargetsOnly, None);
+        assert!(target.exists(), "{name}: {report:?}");
+        kept(
+            &report,
+            &target,
+            if name == "bad-index" {
+                "checkout status unavailable"
+            } else {
+                "dirty checkout"
+            },
+        );
+    }
+}
+
+/// Empty or unreadable origin advertisements keep caches as well as source.
+#[test]
+fn hand_writer_gate_publication_refuses_error_and_empty() {
+    for empty in [false, true] {
+        let fixture = Fixture::new();
+        let clone = fixture.clone("one");
+        let target = cache(&clone);
+        let remote = fixture.tmp.path().join("new-origin");
+        if empty {
+            fs::create_dir(&remote).unwrap();
+            git(&remote, &["init", "--bare"]);
+        }
+        git(
+            &clone,
+            &["remote", "set-url", "origin", remote.to_str().unwrap()],
+        );
+        let report = fixture.reap(Mode::TargetsOnly, None);
+        assert!(target.exists(), "{report:?}");
+        kept(
+            &report,
+            &target,
+            if empty {
+                "no advertised origin refs"
+            } else {
+                "remote publication unavailable"
+            },
+        );
+    }
+}
+
+/// Missing and malformed site project lists fail closed after the PR check.
+#[test]
+fn hand_writer_gate_protection_refuses_error_and_empty() {
+    const CHILD: &str = "PG_TEST_HAND_WRITER_POLICY_ERRORS";
+    if env::var_os(CHILD).is_none() {
+        let temp = tempfile::tempdir().unwrap();
+        for evidence in ["missing", "empty", "malformed"] {
+            let output = Command::new(env::current_exe().unwrap())
+                .args(["--exact", "automatic_reap::tests::authority_cases::hand_writer_gate_protection_refuses_error_and_empty", "--nocapture"])
+                .env(CHILD, evidence)
+                .env("XDG_CONFIG_HOME", temp.path())
+                .output().unwrap();
+            assert_child(output);
+        }
+        return;
+    }
+    let mut fixture = Fixture::new();
+    let clone = fixture.clone("one");
+    let target = cache(&clone);
+    let file = crate::cargo_pool::cap_config_file()
+        .unwrap()
+        .with_file_name("protected-projects.json");
+    fixture.config = file.clone();
+    match env::var(CHILD).unwrap().as_str() {
+        "missing" => (),
+        evidence => {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, if evidence == "empty" { "" } else { "invalid" }).unwrap();
+        }
+    }
+    let report = fixture.reap(Mode::TargetsOnly, None);
+    assert!(target.exists(), "{report:?}");
+    kept(&report, &target, "project protection unavailable");
+}
+
+/// The production process reader must provide a usable inventory before a cache is measured.
+#[test]
+fn hand_writer_gate_process_refuses_error_and_empty() {
+    const CHILD: &str = "PG_TEST_HAND_WRITER_PROCESS_ERRORS";
+    if env::var_os(CHILD).is_none() {
+        let temp = tempfile::tempdir().unwrap();
+        let reader = temp.path().join("reader");
+        for evidence in [
+            "#!/bin/sh\nexit 1\n",
+            "#!/bin/sh\nprintf '%s' '{\"version\":1,\"cwds\":[],\"open_paths\":[],\"cargo_targets\":[]}'\n",
+        ] {
+            crate::executable_test_support::write_executable(&reader, evidence);
+            let output = Command::new(env::current_exe().unwrap())
+                .args(["--exact", "automatic_reap::tests::authority_cases::hand_writer_gate_process_refuses_error_and_empty", "--nocapture"])
+                .env(CHILD, "1")
+                .env("PLANGRAPH_HAND_WRITER_APPLY", "1")
+                .env("PG_PROCESS_INVENTORY", "reader")
+                .env("PG_PROCESS_CWD_READER", &reader)
+                .env("PLANGRAPH_SPAWN_STATE", temp.path())
+                .env("PG_PINS", temp.path().join("pins.json"))
+                .env("XDG_CONFIG_HOME", temp.path())
+                .output().unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success() && stdout.contains("test result: ok. 1 passed;"),
+                "{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
+        }
+        return;
+    }
+    fs::write(env::var_os("PG_PINS").unwrap(), "[]").unwrap();
+    let config = crate::cargo_pool::cap_config_file()
+        .unwrap()
+        .with_file_name("protected-projects.json");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    fs::write(config, "[]").unwrap();
+    let fixture = Fixture::new();
+    let clone = fixture.clone("one");
+    let target = cache(&clone);
+    let report = with_cleanup(Duration::from_secs(30), |cleanup, report| {
+        cleanup.hand_writers(
+            &fixture.roots,
+            Mode::TargetsOnly,
+            &|_, _| Ok(closed()),
+            report,
+        );
+    })
+    .unwrap();
+    assert!(target.exists(), "{report:?}");
+    kept(&report, &target, "process inventory unavailable");
 }

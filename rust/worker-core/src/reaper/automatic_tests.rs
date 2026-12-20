@@ -7,6 +7,7 @@ struct Fixture {
     roots: Vec<PathBuf>,
     state: PathBuf,
     seed: PathBuf,
+    config: PathBuf,
 }
 
 /// Run Git against the temporary repositories without using the host's Git configuration.
@@ -30,8 +31,11 @@ impl Fixture {
         fs::write(seed.join("source"), "original\n").unwrap();
         git(&seed, &["add", "."]);
         git(&seed, &["commit", "-m", "base"]);
+        let config = state.join("protected-projects.json");
+        fs::write(&config, "[]").unwrap();
         Self {
             tmp,
+            config,
             roots: vec![root],
             state,
             seed,
@@ -57,18 +61,44 @@ impl Fixture {
         checkout
     }
 
-    /// Drive the scheduled pass with local authority fixtures and actual Git commands.
-    fn reap(&self, mode: Mode, busy: Option<&Path>) -> Report {
-        let cleanup = Cleanup {
+    /// Seed idle and unpinned cleanup evidence for a fixture.
+    fn cleanup<'a>(
+        &'a self,
+        in_use: &'a dyn Fn(&Path, Instant) -> io::Result<bool>,
+    ) -> Cleanup<'a> {
+        Cleanup {
             state: &self.state,
             guards: Guards::default(),
             units: vec![],
             end: Instant::now() + Duration::from_secs(30),
-            in_use: &|path, _| Ok(busy.is_some_and(|reference| reference.starts_with(path))),
-        };
+            in_use,
+        }
+    }
+
+    /// Inspect using this fixture's explicit project policy.
+    fn inspect(
+        &self,
+        cleanup: &Cleanup<'_>,
+        mode: Mode,
+        pulls: &PullReader<'_>,
+        report: &mut Report,
+    ) {
+        hand_writer::Pass {
+            cleanup,
+            pulls,
+            config: Some(&self.config),
+            apply: true,
+        }
+        .inspect(&self.roots, mode, report);
+    }
+
+    /// Drive the scheduled pass with local authority fixtures and actual Git commands.
+    fn reap(&self, mode: Mode, busy: Option<&Path>) -> Report {
+        let in_use = |path: &Path, _| Ok(busy.is_some_and(|reference| reference.starts_with(path)));
+        let cleanup = self.cleanup(&in_use);
         let mut report = Report::default();
-        cleanup.hand_writers(
-            &self.roots,
+        self.inspect(
+            &cleanup,
             mode,
             &|_, branch| {
                 let state = match branch {
@@ -138,7 +168,7 @@ fn hand_writer_reaps_finished_clones_and_preserves_source_with_work() {
         "{report:?}"
     );
     assert!(targets[1].exists() && targets[4].exists(), "{report:?}");
-    assert!(!targets[2].exists() && !targets[3].exists(), "{report:?}");
+    assert!(targets[2].exists() && targets[3].exists(), "{report:?}");
     assert!(
         dirty.exists() && unpushed.exists() && stale.exists(),
         "{report:?}"
@@ -195,6 +225,30 @@ fn hand_writer_targets_only_keeps_source() {
     assert_eq!(report.actions.len(), 1, "{report:?}");
 }
 
+/// Report-only mode projects eligible caches and clones without a removal receipt.
+#[test]
+fn hand_writer_report_only_preserves_authorized_paths() {
+    let fixture = Fixture::new();
+    let clone = fixture.clone("one");
+    let target = cache(&clone);
+    let cleanup = fixture.cleanup(&|_, _| Ok(false));
+    let mut report = Report::default();
+    hand_writer::Pass {
+        cleanup: &cleanup,
+        pulls: &|_, _| Ok(closed()),
+        config: Some(&fixture.config),
+        apply: false,
+    }
+    .inspect(&fixture.roots, Mode::ClonesAndTargets, &mut report);
+    assert_eq!(report.actions.len(), 2, "{report:?}");
+    for (row, path) in report.actions.iter().zip([&target, &clone]) {
+        assert!(row.starts_with(&format!("would remove {} bytes=", path.display())));
+        assert!(path.exists());
+    }
+    assert_eq!(report.freed_bytes, 0);
+    assert!(!fixture.state.join("cleanup.ndjson").exists());
+}
+
 /// Assert the reason belongs to this path, independent of the fixture name.
 fn kept(report: &Report, path: &Path, reason: &str) {
     let prefix = format!("{}: ", path.display());
@@ -241,8 +295,8 @@ fn hand_writer_fails_closed_without_authority() {
         },
     };
     let mut report = Report::default();
-    cleanup.hand_writers(
-        &fixture.roots,
+    fixture.inspect(
+        &cleanup,
         Mode::ClonesAndTargets,
         &|_, branch| match branch {
             "topic-one" => Err(io::Error::other("reader offline")),
@@ -286,8 +340,8 @@ fn hand_writer_respects_pins_and_unit_references() {
         in_use: &|_, _| Ok(false),
     };
     let mut report = Report::default();
-    cleanup.hand_writers(
-        &fixture.roots,
+    fixture.inspect(
+        &cleanup,
         Mode::ClonesAndTargets,
         &|_, _| Ok(closed()),
         &mut report,
@@ -323,8 +377,8 @@ fn hand_writer_preserves_branch_and_head_changes_at_unlink() {
         },
     };
     let mut report = Report::default();
-    cleanup.hand_writers(
-        &fixture.roots,
+    fixture.inspect(
+        &cleanup,
         Mode::ClonesAndTargets,
         &|_, _| Ok(closed()),
         &mut report,

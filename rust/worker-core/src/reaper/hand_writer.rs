@@ -1,42 +1,172 @@
-//! Git and pull-request evidence for hand-launched writer clones.
-use super::{has_checkout_target, keep, root_io, unavailable, Cleanup, Mode, PullReader};
+//! Safety proofs for removing hand-launched writer clones and their Cargo caches.
+use super::{
+    checkout_target_paths, hand_writer_roots, has_checkout_target, keep, target_lease, unavailable,
+    with_cleanup, Cleanup, CleanupBusy, Mode, PullReader, CARGO_TARGETS,
+};
 use crate::{
+    cleanup_policy::Policy,
     disk_hygiene::Report,
-    main_target::{git_file, git_status, git_until},
-    merged_sweep, reap_journal,
+    main_target::{
+        advertised_origin_tips, checked_branch, git_status, git_until, ignored_target,
+        index_exposes_changes, standalone_checkout, valid_oid,
+    },
+    merged_sweep, private_targets, reap_journal, sweep_facts,
 };
 use std::{
-    fs,
-    io::{self, BufRead, BufReader, Seek, Write},
-    path::Path,
-    time::Instant,
+    cell::Cell,
+    env, fs, io,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
-/// Check out-of-band writer clones without making eligibility depend on a run record.
-pub(super) fn reap_clone(
-    cleanup: &Cleanup<'_>,
-    root: &Path,
-    clone: &Path,
-    mode: Mode,
-    pulls: &PullReader<'_>,
-    report: &mut Report,
-) -> io::Result<()> {
-    if mode == Mode::TargetsOnly
-        && (!clone.symlink_metadata()?.is_dir() || !has_checkout_target(clone))
-    {
-        return Ok(());
+/// Require explicit per-host opt-in for both hand-writer cleanup modes.
+pub fn hand_writer_apply() -> bool {
+    env::var_os("PLANGRAPH_HAND_WRITER_APPLY").is_some_and(|value| value == "1")
+}
+
+/// Inspect configured roots and report or apply the authorized removals.
+pub fn reap_hand_writers(mode: Mode) -> io::Result<Report> {
+    let roots = hand_writer_roots();
+    let dry_run = !hand_writer_apply();
+    if roots.is_empty() {
+        return Ok(Report {
+            dry_run,
+            ..Report::default()
+        });
     }
-    let meta = cleanup.directory(root, clone)?;
-    if !clone.join(".git").symlink_metadata()?.is_dir() {
-        return Err(io::Error::other("not a standalone clone"));
+    match with_cleanup(Duration::from_secs(600), |cleanup, report| {
+        report.dry_run = dry_run;
+        cleanup.hand_writers(&roots, mode, &sweep_facts::origin_branch_pulls, report);
+    }) {
+        Err(error)
+            if error
+                .get_ref()
+                .is_some_and(|cause| cause.is::<CleanupBusy>()) =>
+        {
+            Ok(Report {
+                dry_run,
+                skipped: vec![error.to_string()],
+                ..Report::default()
+            })
+        }
+        result => result,
     }
-    let branch = checked_branch(clone, cleanup.end)?;
-    if matches!(branch.as_str(), "main" | "master") {
-        return Err(io::Error::other("default branch"));
+}
+
+impl Cleanup<'_> {
+    /// Run the hand-writer policy for a scheduled or pressure-triggered pass.
+    pub(crate) fn hand_writers(
+        &self,
+        roots: &[PathBuf],
+        mode: Mode,
+        pulls: &PullReader<'_>,
+        report: &mut Report,
+    ) {
+        let config = crate::cargo_pool::cap_config_file()
+            .map(|path| path.with_file_name("protected-projects.json"));
+        Pass {
+            cleanup: self,
+            pulls,
+            config: config.as_deref(),
+            apply: hand_writer_apply(),
+        }
+        .inspect(roots, mode, report);
     }
-    let finished = || -> io::Result<()> {
-        let rows =
-            pulls(clone, &branch).map_err(|error| unavailable("PR lookup unavailable", error))?;
+}
+
+pub(super) struct Pass<'a> {
+    pub(super) cleanup: &'a Cleanup<'a>,
+    pub(super) pulls: &'a PullReader<'a>,
+    pub(super) config: Option<&'a Path>,
+    pub(super) apply: bool,
+}
+
+impl Pass<'_> {
+    /// Discover direct children, retaining each root and candidate failure.
+    pub(super) fn inspect(&self, roots: &[PathBuf], mode: Mode, report: &mut Report) {
+        for root in roots {
+            if let Err(error) = self.inspect_root(root, mode, report) {
+                keep(report, root, error);
+            }
+        }
+    }
+
+    /// Enumerate names without entering any checkout before its pull lookup.
+    fn inspect_root(&self, root: &Path, mode: Mode, report: &mut Report) -> io::Result<()> {
+        self.cleanup.discovery_root(root).map_err(root_io)?;
+        for entry in fs::read_dir(root).map_err(root_io)? {
+            self.cleanup.check_time()?;
+            let clone = entry.map_err(root_io)?.path();
+            if let Err(error) = self.reap_clone(root, &clone, mode, report) {
+                keep(report, &clone, error);
+            }
+        }
+        Ok(())
+    }
+
+    /// Bind terminal PR evidence to this standalone checkout's branch, HEAD and origin.
+    fn reap_clone(
+        &self,
+        root: &Path,
+        clone: &Path,
+        mode: Mode,
+        report: &mut Report,
+    ) -> io::Result<()> {
+        let meta = fs::symlink_metadata(clone)?;
+        if !meta.is_dir() || clone.canonicalize()? != clone {
+            return Err(io::Error::other(
+                "not a plain directory within the cleanup root",
+            ));
+        }
+        if mode == Mode::TargetsOnly && !has_checkout_target(clone) {
+            return Ok(());
+        }
+        if !clone.join(".git").symlink_metadata()?.is_dir() {
+            return Err(io::Error::other("not a standalone clone"));
+        }
+        let end = self.cleanup.end;
+        let branch = checked_branch(clone, end)?;
+        if matches!(branch.as_str(), "main" | "master") {
+            return Err(io::Error::other("default branch"));
+        }
+        let proof = CloneProof {
+            pass: self,
+            root,
+            clone,
+            branch,
+            head: head(clone, end)?,
+            origin: origin(clone, end)?,
+            initial_publication: Cell::new(false),
+        };
+        proof.finished()?;
+        for (relative, target) in checkout_target_paths(clone) {
+            if let Err(error) = proof.reap(&target, Some(relative), report) {
+                keep(report, &target, error);
+            }
+        }
+        if mode == Mode::ClonesAndTargets {
+            proof.reap(clone, None, report)?;
+        }
+        Ok(())
+    }
+}
+
+struct CloneProof<'a> {
+    pass: &'a Pass<'a>,
+    root: &'a Path,
+    clone: &'a Path,
+    branch: String,
+    head: Vec<u8>,
+    origin: Vec<u8>,
+    initial_publication: Cell<bool>,
+}
+
+impl CloneProof<'_> {
+    /// Require a completed pull, with open pulls taking precedence.
+    fn finished(&self) -> io::Result<()> {
+        self.pass.cleanup.check_time()?;
+        let rows = (self.pass.pulls)(self.clone, &self.branch)
+            .map_err(|error| unavailable("PR lookup unavailable", error))?;
         if rows.iter().any(|row| row.state == "OPEN") {
             return Err(io::Error::other("open PR"));
         }
@@ -47,104 +177,189 @@ pub(super) fn reap_clone(
             return Ok(());
         }
         Err(io::Error::other("no merged or closed PR"))
-    };
-    if mode == Mode::ClonesAndTargets {
-        finished()?;
     }
-    let original_head = git_until(clone, &["rev-parse", "HEAD"], cleanup.end)?;
-    let unchanged = || {
-        if checked_branch(clone, cleanup.end)? != branch
-            || git_until(clone, &["rev-parse", "HEAD"], cleanup.end)? != original_head
+
+    /// Apply the required site list and built-in project names.
+    fn policy(&self, path: &Path) -> io::Result<Policy> {
+        let policy = self
+            .pass
+            .config
+            .ok_or_else(|| io::Error::other("site config directory unavailable"))
+            .and_then(Policy::load_required)
+            .map_err(|error| unavailable("project protection unavailable", error))?;
+        policy.check(path, Some(self.clone))?;
+        Ok(policy)
+    }
+
+    /// Require a real, tagged target which Git considers entirely ignored output.
+    fn cache(&self, relative: &str) -> io::Result<()> {
+        let path = self.clone.join(relative);
+        reap_journal::directory(&path)?;
+        if !private_targets::has_cache_tag(&path) {
+            return Err(io::Error::other("missing or invalid Cargo cache tag"));
+        }
+        if !ignored_target(self.clone, relative, self.pass.cleanup.end)
+            .map_err(|error| unavailable("checkout status unavailable", error))?
         {
-            return Err(io::Error::other("branch or HEAD changed"));
+            return Err(io::Error::other(
+                "target contains tracked or non-ignored files",
+            ));
         }
         Ok(())
-    };
-    cleanup.checkout_targets(
-        clone,
-        clone,
-        || {
-            finished()?;
-            unchanged()
-        },
-        report,
-    );
-    if mode == Mode::TargetsOnly {
-        return Ok(());
     }
 
-    cleanup.check_use(clone)?;
-    if !crate::sweep_facts::clean_status(clone)? {
-        return Err(io::Error::other("dirty checkout"));
-    }
-    if merged_sweep::inventory(clone)?.len() != 1
-        || decode_line(git_until(
-            clone,
-            &["rev-parse", "--absolute-git-dir"],
-            cleanup.end,
-        )?)? != clone.join(".git").as_os_str().to_string_lossy()
-    {
-        return Err(io::Error::other("clone owns or uses another checkout"));
-    }
-    let bytes = cleanup.measure(clone, Some(&clone.join(".git")))?;
-    cleanup.remove(
-        root,
-        clone,
-        clone,
-        &meta,
-        bytes,
-        "finished-hand-writer-clone",
-        || {
-            unchanged()?;
-            finished()?;
-            published(clone, cleanup.end)?;
-            if !crate::sweep_facts::clean_status(clone)?
-                || merged_sweep::inventory(clone)?.len() != 1
-                || !reap_journal::directory(&clone.join(".git")).is_ok_and(|meta| meta.is_dir())
-            {
-                return Err(io::Error::other("dirty or changed checkout"));
+    /// Confirm Git's own checkout identity and refuse local work outside verified Cargo caches.
+    fn clean(&self, target: Option<&str>) -> io::Result<()> {
+        let end = self.pass.cleanup.end;
+        if !standalone_checkout(self.clone, end)
+            .map_err(|error| unavailable("checkout identity unavailable", error))?
+            || (target.is_none()
+                && merged_sweep::inventory(self.clone)
+                    .map_err(|error| unavailable("checkout inventory unavailable", error))?
+                    .len()
+                    != 1)
+        {
+            return Err(io::Error::other("clone owns or uses another checkout"));
+        }
+        let status = sweep_facts::checkout_status(self.clone, end)
+            .map_err(|error| unavailable("checkout status unavailable", error))?;
+        if !index_exposes_changes(self.clone, end)
+            .map_err(|error| unavailable("checkout status unavailable", error))?
+        {
+            return Err(io::Error::other(
+                "dirty checkout: index hides local changes",
+            ));
+        }
+        if let Some(relative) = target {
+            self.cache(relative)?;
+        }
+        let mut proven = target.into_iter().collect::<Vec<_>>();
+        for row in status
+            .split(|&byte| byte == 0)
+            .filter(|row| !row.is_empty())
+        {
+            let relative = row
+                .strip_prefix(b"!! ")
+                .and_then(|ignored| {
+                    CARGO_TARGETS.iter().copied().find(|relative| {
+                        ignored
+                            .strip_prefix(relative.as_bytes())
+                            .is_some_and(|suffix| suffix.starts_with(b"/"))
+                    })
+                })
+                .ok_or_else(|| io::Error::other("dirty checkout"))?;
+            if !proven.contains(&relative) {
+                self.cache(relative)?;
+                proven.push(relative);
             }
-            unchanged()
-        },
-        report,
-    )?;
-    Ok(())
-}
+        }
+        Ok(())
+    }
 
-/// Distinguish detached HEAD from an unavailable Git probe.
-fn checked_branch(clone: &Path, deadline: Instant) -> io::Result<String> {
-    let output = git_status(
-        clone,
-        &["symbolic-ref", "--quiet", "--short", "HEAD"],
-        deadline,
-        None,
-    )?;
-    match output.status.code() {
-        Some(0) => decode_line(output.stdout),
-        Some(1) => Err(io::Error::other("no checked-out branch")),
-        _ => Err(io::Error::other(format!(
-            "git symbolic-ref: {}",
-            output.status
-        ))),
+    /// Require the same branch, HEAD and fetch origin used for the pull and publication checks.
+    fn unchanged(&self) -> io::Result<()> {
+        let end = self.pass.cleanup.end;
+        if checked_branch(self.clone, end)? != self.branch || head(self.clone, end)? != self.head {
+            return Err(io::Error::other("branch or HEAD changed"));
+        }
+        if origin(self.clone, end)? != self.origin {
+            return Err(io::Error::other("origin changed"));
+        }
+        Ok(())
+    }
+
+    /// Refuse to delete a clone over a cache kept by a separate guard.
+    fn caches_cleared(&self, target: Option<&str>, projected: &[&str]) -> io::Result<()> {
+        if target.is_none()
+            && checkout_target_paths(self.clone).any(|(relative, _)| !projected.contains(&relative))
+        {
+            return Err(io::Error::other("Cargo cache retained"));
+        }
+        Ok(())
+    }
+
+    /// Run the ordered gates before measuring, then refresh authority beside unlink.
+    fn reap(&self, path: &Path, target: Option<&str>, report: &mut Report) -> io::Result<()> {
+        let cleanup = self.pass.cleanup;
+        let meta = cleanup.directory_metadata(self.root, path)?;
+        let git = self.clone.join(".git");
+        let own_git = target.is_none().then_some(git.as_path());
+        let policy = self.policy(path)?;
+        cleanup.walk(path, own_git, &policy, false)?;
+        self.clean(target)?;
+        self.unchanged()?;
+        if !self.initial_publication.get() {
+            published(self.clone, cleanup.end)?;
+            self.initial_publication.set(true);
+        }
+        let projected: Vec<_> = CARGO_TARGETS
+            .iter()
+            .copied()
+            .filter(|relative| report.projected.covers(&self.clone.join(relative)))
+            .collect();
+        self.caches_cleared(target, &projected)?;
+        cleanup.check_use(path)?;
+        let _lease = target.map(|_| target_lease(path, false)).transpose()?;
+        let bytes = cleanup.walk(path, own_git, &policy, true)?;
+        let rule = if target.is_some() {
+            "finished-cargo-target"
+        } else {
+            "finished-hand-writer-clone"
+        };
+        cleanup.remove(
+            self.root,
+            path,
+            self.clone,
+            &meta,
+            bytes,
+            rule,
+            self.pass.apply,
+            || {
+                self.finished()?;
+                cleanup.walk(path, own_git, &self.policy(path)?, false)?;
+                self.clean(target)?;
+                self.caches_cleared(target, &projected)?;
+                published(self.clone, cleanup.end)?;
+                self.unchanged()
+            },
+            report,
+        )?;
+        Ok(())
     }
 }
 
-/// Decode a Git path or branch without trimming significant spaces.
-fn decode_line(bytes: Vec<u8>) -> io::Result<String> {
-    let line = String::from_utf8(bytes).map_err(io::Error::other)?;
-    Ok(line.trim_end_matches(['\n', '\r']).to_owned())
+/// Require a valid full object ID for the checked-out commit.
+fn head(clone: &Path, end: Instant) -> io::Result<Vec<u8>> {
+    let read = || {
+        let oid = git_until(clone, &["rev-parse", "--verify", "HEAD^{commit}"], end)?;
+        if !valid_oid(oid.strip_suffix(b"\n").unwrap_or(&oid)) {
+            return Err(io::Error::other("missing or invalid checkout object id"));
+        }
+        Ok(oid)
+    };
+    read().map_err(|error| unavailable("checkout HEAD unavailable", error))
 }
 
-/// Exclude only commits advertised by origin now, so stale tracking refs cannot authorize deletion.
+/// Pin the fetch origin to which the pull and publication evidence applies.
+fn origin(clone: &Path, end: Instant) -> io::Result<Vec<u8>> {
+    let url = git_until(clone, &["remote", "get-url", "origin"], end)
+        .map_err(|error| unavailable("PR origin unavailable", error))?;
+    if url.iter().all(u8::is_ascii_whitespace) {
+        return Err(unavailable(
+            "PR origin unavailable",
+            io::Error::other("empty origin URL"),
+        ));
+    }
+    Ok(url)
+}
+
+/// Exclude only currently advertised commits, so stale tracking refs cannot release a clone.
 fn published(clone: &Path, end: Instant) -> io::Result<()> {
-    let mut tips = tempfile::tempfile()?;
-    let mut count = 0;
-    git_file(clone, &["ls-remote", "origin"], end, |advertised| {
-        count = advertised_tips(BufReader::new(advertised), &mut tips, end)?;
-        Ok(())
-    })
-    .map_err(|error| unavailable("remote publication unavailable", error))?;
-    tips.rewind()?;
+    let tips = advertised_origin_tips(clone, end)
+        .map_err(|error| unavailable("remote publication unavailable", error))?;
+    let Some(tips) = tips else {
+        return Err(io::Error::other("no advertised origin refs"));
+    };
     let args = [
         "--no-replace-objects",
         "rev-list",
@@ -156,12 +371,13 @@ fn published(clone: &Path, end: Instant) -> io::Result<()> {
         "--glob=refs/stash",
         "--stdin",
     ];
-    if count == 0 {
-        return Err(io::Error::other("unpushed commits"));
-    }
-    let proof = git_status(clone, &args, end, Some(tips))?;
+    let proof = git_status(clone, &args, end, Some(tips))
+        .map_err(|error| unavailable("publication proof unavailable", error))?;
     if !proof.status.success() {
-        return Err(io::Error::other(format!("git rev-list: {}", proof.status)));
+        return Err(unavailable(
+            "publication proof unavailable",
+            io::Error::other(format!("git rev-list: {}", proof.status)),
+        ));
     }
     if !proof.stdout.is_empty() {
         return Err(io::Error::other("unpushed commits"));
@@ -169,117 +385,13 @@ fn published(clone: &Path, end: Instant) -> io::Result<()> {
     Ok(())
 }
 
-/// Stream validated negative tips to Git's stdin without a stdout or argument-size ceiling.
-fn advertised_tips(
-    mut advertised: impl BufRead,
-    tips: &mut impl Write,
-    end: Instant,
-) -> io::Result<usize> {
-    let mut count = 0;
-    let mut row = Vec::new();
-    while advertised.read_until(b'\n', &mut row)? != 0 {
-        if Instant::now() >= end {
-            return Err(io::ErrorKind::TimedOut.into());
-        }
-        let record = row.strip_suffix(b"\n").unwrap_or(&row);
-        let tab = record
-            .iter()
-            .position(|&byte| byte == b'\t')
-            .ok_or_else(|| io::Error::other("invalid remote ref"))?;
-        let sha = &record[..tab];
-        if !matches!(sha.len(), 40 | 64) || !sha.iter().all(u8::is_ascii_hexdigit) {
-            return Err(io::Error::other("invalid remote object id"));
-        }
-        if tab + 1 == record.len() {
-            return Err(io::Error::other("invalid remote ref"));
-        }
-        tips.write_all(b"^")?;
-        tips.write_all(sha)?;
-        tips.write_all(b"\n")?;
-        count += 1;
-        row.clear();
-    }
-    Ok(count)
-}
-
-/// Inspect each immediate child without traversing a symlinked root.
-pub(super) fn inspect_root(
-    cleanup: &Cleanup<'_>,
-    root: &Path,
-    mode: Mode,
-    pulls: &PullReader<'_>,
-    report: &mut Report,
-) -> io::Result<()> {
-    cleanup.root(root)?;
-    let mut clones = fs::read_dir(root)
-        .map_err(root_io)?
-        .map(|entry| entry.map(|entry| entry.path()))
-        .collect::<io::Result<Vec<_>>>()
-        .map_err(root_io)?;
-    clones.sort_unstable();
-    for clone in clones {
-        if let Err(error) = reap_clone(cleanup, root, &clone, mode, pulls, report) {
-            keep(report, &clone, error);
-        }
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::Duration;
-
-    /// Stream advertisements larger than the normal Git capture limit, refusing invalid IDs.
-    #[test]
-    fn hand_writer_remote_advertisements_validate_each_id() {
-        let end = Instant::now() + Duration::from_secs(10);
-        let mut tips = Vec::new();
-        let row = format!("{}\trefs/pull/1/head\n", "a".repeat(40));
-        let advertised = row.repeat(25_000);
-        assert!(advertised.len() > 1 << 20);
-        assert_eq!(
-            advertised_tips(advertised.as_bytes(), &mut tips, end).unwrap(),
-            25_000
-        );
-        assert_eq!(advertised_tips(b"".as_slice(), &mut tips, end).unwrap(), 0);
-        let mut raw_ref = format!("{}\trefs/heads/", "b".repeat(40)).into_bytes();
-        raw_ref.extend_from_slice(b"\xff\n");
-        let mut negative = Vec::new();
-        assert_eq!(
-            advertised_tips(raw_ref.as_slice(), &mut negative, end).unwrap(),
-            1
-        );
-        assert_eq!(negative, format!("^{}\n", "b".repeat(40)).as_bytes());
-        let error =
-            advertised_tips(b"invalid\trefs/heads/main\n".as_slice(), &mut tips, end).unwrap_err();
-        assert_eq!(error.to_string(), "invalid remote object id");
-    }
-
-    /// Only a detached HEAD maps to the no-branch diagnostic.
-    #[test]
-    fn hand_writer_branch_probe_preserves_tool_errors() {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path();
-        let timeout = checked_branch(path, Instant::now()).unwrap_err();
-        assert_eq!(timeout.kind(), io::ErrorKind::TimedOut);
-        let error = checked_branch(path, Instant::now() + Duration::from_secs(5)).unwrap_err();
-        assert!(
-            error.to_string().starts_with("git symbolic-ref:"),
-            "{error}"
-        );
-        for args in [
-            &["init", "-b", "main"][..],
-            &["commit", "--allow-empty", "-m", "seed"],
-            &["checkout", "--detach"],
-        ] {
-            let output = crate::git_test_support::command(path)
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "{args:?}: {output:?}");
-        }
-        let detached = checked_branch(path, Instant::now() + Duration::from_secs(5)).unwrap_err();
-        assert_eq!(detached.to_string(), "no checked-out branch");
+/// Only filesystem errors other than missing roots can hide candidates.
+fn root_io(error: io::Error) -> io::Error {
+    if error.kind() == io::ErrorKind::NotFound {
+        io::Error::new(io::ErrorKind::NotFound, "cleanup root is absent")
+    } else if error.raw_os_error().is_none() {
+        error
+    } else {
+        unavailable("cleanup root unavailable", error)
     }
 }

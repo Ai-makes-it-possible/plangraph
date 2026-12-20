@@ -1,9 +1,9 @@
 # Reap finished hand-writer clones
 
-plan_source: batch b4r-1093, operator order 2026-12-20 and D-7318
+plan_source: batch b4r-1093, D-7318 and the Round 5 safety pass in D-7336
 base commit: a1261dee0b455560305f7285e19146c4c019211d
-card SHA-256: c968ce4d16cad42d243d6f5480fae0eddb40d742bab6ba8be088bfed3b6c8067
-tree SHA-256: d2524c7d36dd7c35954ffd0ff0311fd2fe597186b66cc61c473d014843921a0c
+card SHA-256: e71510d1bfddd1a82d95584e9ddca939932188e5598cf05c7d92ba65e378ea72
+tree SHA-256: b2a0369deafe7989aeac7f244c6d6aac7a4d598582d5be3c14ae8ac63b92ee87
 evidence_after_deploy: Verify a journal summary on each configured Linux host and compare work-mount free bytes before and after the timer.
 
 ## Objective
@@ -14,16 +14,18 @@ Automatically reclaim finished hand-writer checkouts from configured host roots.
 
 - The timer and host-sync read the same optional systemd environment file, with a path list in `PLANGRAPH_HAND_WRITER_ROOTS` using the platform separator already used for mount lists. Only direct descendants of canonical absolute roots are candidates. Reject symlinks, mount crossings and non-clones. [deploy/systemd/pg-worktree-sweep.service:5–6; rust/worker-core/src/work_disks.rs::configured_list; rust/worker-core/src/reap_journal.rs::check_mounts_below]
 - Read the symbolic branch and the origin repository's same-repository pull rows. An open pull wins over any closed row. A completed pull is MERGED or CLOSED. Missing, truncated or unavailable evidence keeps the clone. Confirm that HEAD and local branch and tag refs are contained by currently advertised origin refs that can be resolved locally. [rust/worker-core/src/sweep_facts.rs::pull_inventory; rust/worker-core/src/work_copies/reap.rs::source_retains_refs]
-- Check source status including ignored and untracked files after cache cleanup. Standard target directories are eligible independently of working changes or publication only when marked by a valid Cargo cache tag and Git proves their contents ignored and untracked. [rust/worker-core/src/sweep_facts.rs::clean_status; rust/worker-core/src/main_target.rs::ignored_rust_target; rust/worker-core/src/shared_target.rs::CACHEDIR_SIGNATURE]
-- Apply the site protection policy to the candidate and its project ancestors. Refuse recursive removal when the tree contains a directory with a configured project name, a nested repository, or any path containing a reserved default project substring. An ordinary file can share an exact configured name. Load pin, live-run and unit references and refresh the existing process inventory at removal, including cwd, open descriptors and explicitly assigned Cargo targets. Missing evidence keeps the candidate. [rust/worker-core/src/cleanup_policy.rs::Policy; rust/worker-core/src/disk_hygiene.rs::Guards; rust/worker-core/src/disk_runtime_inventory.rs::hygiene_references; rust/worker-core/src/reap_run_dirs.rs::reject_nested_checkouts]
+- After direct-child discovery and terminal PR evidence, verify project protection, source cleanliness, publication and idle processes in order for each source or cache. Measure after these gates. PR and publication checks are shared across the initial checks of a clone's targets, with fresh evidence at each removal. [rust/worker-core/src/reaper/hand_writer.rs::CloneProof]
+- Read the site project list from `protected-projects.json`. An explicit empty JSON array selects the built-in names alone. Refuse a protected configured root, project ancestor or nested directory, a nested repository, or a reserved project substring. An ordinary file can share an exact configured project name. Site-wide protection of enclosing projects also applies when a cleanup root is inside one. [rust/worker-core/src/cleanup_policy.rs::Policy; rust/worker-core/src/reaper/automatic.rs::Cleanup::walk]
+- Require clean status and publication for both source and caches. Status includes ignored and untracked files. It allows the standard Cargo caches only with a valid tag and Git evidence that the contents are ignored and untracked. A retained cache also retains its enclosing clone. [rust/worker-core/src/sweep_facts.rs::checkout_status; rust/worker-core/src/main_target_git.rs::ignored_target; rust/worker-core/src/shared_target.rs::CACHEDIR_SIGNATURE]
+- Check pins, live runs and user units and require a complete process inventory covering cwd, open descriptors and explicit Cargo targets. Errors and empty process inventories keep the candidate. [rust/worker-core/src/disk_hygiene.rs::Guards; rust/worker-core/src/disk_runtime_inventory.rs::hygiene_references]
 
 ## State and ownership
 
-Use one nonblocking state lock across automatic passes and the existing Cargo target lease during target inspection and removal. Recheck directory identity and authorization just before unlink, including pull state and source publication, and journal through the existing cleanup journal. Interrupted or refused paths remain subject to the next scan. Report removed paths, kept paths and reasons, and estimated bytes reclaimed in one JSON line. Unavailable safety authority fails the scheduled command. Missing or protected roots, exhausted budgets and lock contention are skips. [rust/worker-core/src/cargo_cache.rs::try_exclusive_lease; rust/worker-core/src/cargo_pool_trim.rs::remove_guarded_if; rust/worker-core/src/cleanup_policy.rs::remove]
+Use one nonblocking state lock across automatic passes and the builder lease for in-checkout targets when present. Recheck directory identity, process references, PR, policy, status, publication, branch and HEAD at the unlink boundary. The cleanup journal records applied removals. A pass reports proposed removals, applied removals, kept reasons, and estimated reclaimed bytes in one JSON line. Unavailable safety authority fails the scheduled command. Missing or protected roots, exhausted budgets and lock contention are skips. [rust/worker-core/src/cargo_cache.rs::try_mounted_lease; rust/worker-core/src/cargo_pool_trim.rs::remove_guarded_if; rust/worker-core/src/cleanup_policy.rs::remove]
 
 ## Call paths
 
-The tracked timer invokes the explicit automatic mode of `pg-worktree-sweep` using a service pre-start command. The automatic implementation exposes a targets-only mode for the dependent item. [deploy/systemd/pg-worktree-sweep.service:9; rust/worker-core/src/bin/pg-worktree-sweep.rs::run]
+The timer invokes `pg-worktree-sweep --reap-hand-writers` as a service pre-start command. A pre-start authority failure stops the worktree approval report for that run. Scheduled and targets-only hand-writer passes start in report-only mode. The operator reviews the first pass on each host and sets `PLANGRAPH_HAND_WRITER_APPLY=1` to enable deletion. [deploy/systemd/pg-worktree-sweep.service; deploy/systemd/hand-writer-reaper.env.example; rust/worker-core/src/bin/pg-worktree-sweep.rs::run]
 
 ## Reuse
 
@@ -31,10 +33,11 @@ Extend the sweep's GitHub pull reader and use the existing protected-path, check
 
 ## Tests
 
-- `hand_writer_reaps_finished_clones_and_preserves_source_with_work` drives the shared pass with local Git remotes and controlled pull/process evidence. It checks merged, closed, open, dirty, unpushed and remote-ref removal cases, plus separately reclaimable and tracked targets.
+- `hand_writer_reaps_finished_clones_and_preserves_source_with_work` drives the shared pass with local Git remotes and controlled pull and process evidence. It checks merged, closed, open, dirty, unpushed and remote-ref cases and retained tracked targets.
 - `hand_writer_preserves_active_and_protected_paths` covers live process references and symlink boundaries. `hand_writer_fails_closed_without_authority` covers missing pull, publication and process evidence. The protected-descendant fixture distinguishes directories from artifacts with the same configured name.
 - `hand_writer_rechecks_publication_and_pr_at_unlink` covers reopened pulls and remote or local ref changes. `hand_writer_targets_only_checks_pr_at_unlink` exercises reopened pulls in cache-only mode shared with host-sync.
-- The service fixture checks pre-start ordering. The root and lock fixtures distinguish expected skips from unavailable authority.
+- The gate fixtures exercise PR reader errors and empty rows, absent and invalid project config, invalid status and ignored or untracked changes, empty and failed remote advertisements, and empty and failed process inventories.
+- The report-only fixture verifies that source, cache and journal paths stay in place. Scheduled tests cover JSON mode, pre-start ordering and the difference between lock contention and unavailable authority.
 
 ## Non-goals
 

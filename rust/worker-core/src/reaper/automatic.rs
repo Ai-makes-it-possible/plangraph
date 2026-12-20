@@ -47,22 +47,11 @@ pub enum Mode {
     TargetsOnly,
 }
 
-/// Reap hand writer data under configured roots and report each decision.
-pub fn reap_hand_writers(mode: Mode) -> io::Result<Report> {
-    let roots = hand_writer_roots();
-    if roots.is_empty() {
-        return Ok(Report::default());
-    }
-    match with_cleanup(Duration::from_secs(600), |cleanup, report| {
-        cleanup.hand_writers(&roots, mode, &sweep_facts::origin_branch_pulls, report);
-    }) {
-        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(Report {
-            skipped: vec![error.to_string()],
-            ..Report::default()
-        }),
-        result => result,
-    }
-}
+pub use hand_writer::{hand_writer_apply, reap_hand_writers};
+
+#[derive(Debug, thiserror::Error)]
+#[error("another automatic cleanup is running")]
+struct CleanupBusy;
 
 /// Read the same site root list for maintenance and disk-pressure passes.
 pub(crate) fn hand_writer_roots() -> Vec<PathBuf> {
@@ -79,12 +68,7 @@ pub(crate) fn with_cleanup(
     crate::run::record_io::ensure_private_dir(&state)?;
     let _lock = crate::lockfile::try_lock(&state.join("automatic-reap.lock"))
         .map_err(io::Error::other)?
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::WouldBlock,
-                "another automatic cleanup is running",
-            )
-        })?;
+        .ok_or_else(|| io::Error::new(io::ErrorKind::WouldBlock, CleanupBusy))?;
     let home = env::var_os("HOME")
         .map(PathBuf::from)
         .ok_or_else(|| io::Error::other("HOME unset"))?;
@@ -98,9 +82,13 @@ pub(crate) fn with_cleanup(
         units: sweep_facts::unit_file_refs(&sweep_facts::systemd_user_dir()?, &home)?,
         end,
         in_use: &|path, end| {
-            Ok(disk_runtime::hygiene_references(end)?
-                .require_complete()?
-                .blocks(path))
+            let inventory = disk_runtime::hygiene_references(end)?.require_complete()?;
+            if inventory.cwds.is_empty() {
+                return Err(io::Error::other(
+                    "empty process inventory (no working directories)",
+                ));
+            }
+            Ok(inventory.blocks(path))
         },
     };
     let mut report = Report::default();
@@ -117,36 +105,27 @@ pub(crate) struct Cleanup<'a> {
 }
 
 impl Cleanup<'_> {
-    /// Keep the outcome of each configured root, even if another root cannot be inspected.
-    pub(crate) fn hand_writers(
-        &self,
-        roots: &[PathBuf],
-        mode: Mode,
-        pulls: &PullReader<'_>,
-        report: &mut Report,
-    ) {
-        for root in roots {
-            if let Err(error) = hand_writer::inspect_root(self, root, mode, pulls, report) {
-                keep(report, root, error);
-            }
-        }
-    }
-
     /// Accept an explicitly configured canonical root, never a filesystem root.
     pub(crate) fn root(&self, path: &Path) -> io::Result<()> {
+        self.discovery_root(path)?;
+        if load_policy()?.protects_path(path) {
+            return Err(cleanup_policy::protected());
+        }
+        Ok(())
+    }
+
+    /// Establish the direct-child discovery boundary without entering a candidate tree.
+    fn discovery_root(&self, path: &Path) -> io::Result<()> {
         self.check_time()?;
         reject_protected(path)?;
         if !path.is_absolute() || path.parent().is_none() {
             return Err(io::Error::other("invalid cleanup root"));
         }
-        if load_policy()?.protects_path(path) {
-            return Err(cleanup_policy::protected());
-        }
-        reap_journal::directory(path).map(drop).map_err(root_io)
+        reap_journal::directory(path).map(drop)
     }
 
-    /// Check the owned, real directory and reject mounts anywhere in the deletion scope.
-    fn directory(&self, root: &Path, path: &Path) -> io::Result<fs::Metadata> {
+    /// Validate a directory's identity, ownership and mount boundary without traversing it.
+    fn directory_metadata(&self, root: &Path, path: &Path) -> io::Result<fs::Metadata> {
         self.check_time()?;
         reject_protected(path)?;
         let meta = fs::symlink_metadata(path)?;
@@ -162,7 +141,6 @@ impl Cleanup<'_> {
             ));
         }
         cargo_pool_trim::mount_guard(root, path)?;
-        load_policy()?.check(path, None)?;
         Ok(meta)
     }
 
@@ -195,21 +173,28 @@ impl Cleanup<'_> {
         self.check_time()
     }
 
-    /// Walk without following symlinks, refusing protected descendants and nested repositories.
-    fn measure(&self, path: &Path, own_git: Option<&Path>) -> io::Result<u64> {
-        let policy = load_policy()?;
+    /// Check descendants without following links, counting blocks only for authorized paths.
+    fn walk(
+        &self,
+        path: &Path,
+        own_git: Option<&Path>,
+        policy: &cleanup_policy::Policy,
+        measure: bool,
+    ) -> io::Result<u64> {
         let mut pending = vec![path.to_path_buf()];
         let mut bytes = 0u64;
         while let Some(directory) = pending.pop() {
             let mut markers = GitMarkers::default();
-            for entry in fs::read_dir(&directory)? {
+            self.check_time()?;
+            let unreadable = |error| unavailable("cleanup tree unavailable", error);
+            for entry in fs::read_dir(&directory).map_err(unreadable)? {
                 self.check_time()?;
-                let entry = entry?;
+                let entry = entry.map_err(unreadable)?;
                 let path = entry.path();
                 let name = entry.file_name();
-                let meta = fs::symlink_metadata(&path)?;
+                let kind = entry.file_type().map_err(unreadable)?;
                 if cleanup_policy::Policy::contains_reserved_project_name(&name.to_string_lossy())
-                    || (meta.is_dir()
+                    || (kind.is_dir()
                         && name
                             .to_str()
                             .is_some_and(|name| policy.protects_project_name(name)))
@@ -217,12 +202,15 @@ impl Cleanup<'_> {
                     return Err(cleanup_policy::protected());
                 }
                 if own_git != Some(&path) {
-                    markers.observe(&name, meta.file_type());
+                    markers.observe(&name, kind);
                 }
-                if meta.is_dir() {
+                if kind.is_dir() {
                     pending.push(path);
-                } else if meta.is_file() && meta.nlink() == 1 {
-                    bytes = bytes.saturating_add(meta.blocks().saturating_mul(512));
+                } else if measure && kind.is_file() {
+                    let meta = fs::symlink_metadata(&path).map_err(unreadable)?;
+                    if meta.is_file() && meta.nlink() == 1 {
+                        bytes = bytes.saturating_add(meta.blocks().saturating_mul(512));
+                    }
                 }
             }
             if own_git != Some(directory.as_path()) && markers.is_repository() {
@@ -266,18 +254,15 @@ impl Cleanup<'_> {
         authorize: impl Fn() -> io::Result<()>,
         report: &mut Report,
     ) -> io::Result<()> {
-        let meta = self.directory(root, path)?;
+        let meta = self.directory_metadata(root, path)?;
+        let policy = load_policy()?;
+        policy.check(path, None)?;
         if !crate::private_targets::has_cache_tag(path) {
             return Err(io::Error::other("missing or invalid Cargo cache tag"));
         }
-        let _lease = match cargo_cache::lease_lock_path(path)?.symlink_metadata() {
-            Err(error) if error.kind() == io::ErrorKind::NotFound && receipt.is_none() => None,
-            _ => Some(
-                cargo_cache::try_mounted_lease(path, true)?
-                    .ok_or_else(|| io::Error::other("Cargo target is leased"))?,
-            ),
-        };
-        let bytes = self.measure(path, None)?;
+        authorize()?;
+        let _lease = target_lease(path, receipt.is_some())?;
+        let bytes = self.walk(path, None, &policy, true)?;
         let removed = self.remove(
             root,
             path,
@@ -285,6 +270,7 @@ impl Cleanup<'_> {
             &meta,
             bytes,
             "finished-cargo-target",
+            true,
             || {
                 if !crate::private_targets::has_cache_tag(path) {
                     return Err(io::Error::other("Cargo cache marker changed"));
@@ -313,6 +299,7 @@ impl Cleanup<'_> {
         meta: &fs::Metadata,
         bytes: u64,
         rule: &str,
+        apply: bool,
         confirm: impl FnOnce() -> io::Result<()>,
         report: &mut Report,
     ) -> io::Result<bool> {
@@ -320,18 +307,23 @@ impl Cleanup<'_> {
         let removed = cargo_pool_trim::remove_guarded_if(
             root,
             path,
-            true,
+            apply,
             (Some(repo), Some(self.state), rule),
             |resolved| {
                 proof = (|| {
                     if resolved != path
-                        || crate::main_target::file_identity(&self.directory(root, path)?)
+                        || crate::main_target::file_identity(&self.directory_metadata(root, path)?)
                             != crate::main_target::file_identity(meta)
                     {
                         return Err(io::Error::other("cleanup directory changed"));
                     }
                     self.check_use(path)?;
                     confirm()?;
+                    if crate::main_target::file_identity(&self.directory_metadata(root, path)?)
+                        != crate::main_target::file_identity(meta)
+                    {
+                        return Err(io::Error::other("cleanup directory changed"));
+                    }
                     self.check_time()
                 })();
                 proof.is_ok()
@@ -339,12 +331,29 @@ impl Cleanup<'_> {
         )?;
         proof?;
         if removed {
+            let (verb, credit) = if apply {
+                report.freed_bytes = report.freed_bytes.saturating_add(bytes);
+                ("removed", bytes)
+            } else {
+                ("would remove", report.projected.project(path, bytes))
+            };
             report
                 .actions
-                .push(format!("removed {} bytes={bytes}", path.display()));
-            report.freed_bytes = report.freed_bytes.saturating_add(bytes);
+                .push(format!("{verb} {} bytes={credit}", path.display()));
         }
         Ok(removed)
+    }
+}
+
+/// Share the builders' lease for configured and managed cache directories.
+fn target_lease(path: &Path, required: bool) -> io::Result<Option<cargo_cache::CacheLease>> {
+    match cargo_cache::lease_lock_path(path)?.symlink_metadata() {
+        Err(error) if error.kind() == io::ErrorKind::NotFound && !required => Ok(None),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(Some(
+            cargo_cache::try_mounted_lease(path, true)?
+                .ok_or_else(|| io::Error::other("Cargo target is leased"))?,
+        )),
     }
 }
 
@@ -354,15 +363,6 @@ fn reject_protected(path: &Path) -> io::Result<()> {
         return Err(cleanup_policy::protected());
     }
     Ok(())
-}
-
-/// Only filesystem errors other than missing roots can hide candidates.
-fn root_io(error: io::Error) -> io::Error {
-    if error.kind() == io::ErrorKind::NotFound || error.raw_os_error().is_none() {
-        error
-    } else {
-        unavailable("cleanup root unavailable", error)
-    }
 }
 
 /// An unreadable project configuration is unavailable safety authority.

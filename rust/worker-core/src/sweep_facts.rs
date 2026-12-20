@@ -315,19 +315,71 @@ pub fn facts(
     })
 }
 
-pub(crate) fn clean_status(path: &Path) -> io::Result<bool> {
-    Ok(git(
+/// Read NUL-delimited status, requiring a branch header as evidence Git inspected a tree.
+pub(crate) fn checkout_status(path: &Path, end: std::time::Instant) -> io::Result<Vec<u8>> {
+    let status = crate::main_target::git_until(
         path,
         &[
+            "-c",
+            "core.fsmonitor=false",
             "--no-optional-locks",
             "status",
             "--porcelain=v1",
+            "--branch",
+            "-z",
             "--untracked-files=all",
-            "--ignored",
+            "--ignored=matching",
+            "--ignore-submodules=none",
         ],
-    )?
-    .trim()
-    .is_empty())
+        end,
+    )?;
+    match status.iter().position(|&byte| byte == 0) {
+        Some(end) if end > 3 && status.starts_with(b"## ") && status.ends_with(&[0]) => {
+            Ok(status[end + 1..].to_vec())
+        }
+        _ => Err(io::Error::other("missing Git status header")),
+    }
+}
+
+/// Treat tracked, untracked and ignored changes as a dirty approved worktree.
+pub(crate) fn clean_status(path: &Path) -> io::Result<bool> {
+    Ok(checkout_status(path, std::time::Instant::now() + Duration::from_secs(30))?.is_empty())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod status_tests {
+    use super::*;
+
+    /// A successful Git command with no status evidence must keep the checkout.
+    #[test]
+    fn hand_writer_empty_git_status_is_not_clean_evidence() {
+        const CHILD: &str = "PG_TEST_EMPTY_CHECKOUT_STATUS";
+        if std::env::var_os(CHILD).is_none() {
+            let fixture = tempfile::tempdir().unwrap();
+            crate::executable_test_support::write_executable(
+                fixture.path().join("git"),
+                "#!/bin/sh\nexit 0\n",
+            );
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "sweep_facts::status_tests::hand_writer_empty_git_status_is_not_clean_evidence",
+                ])
+                .env("PATH", fixture.path())
+                .env(CHILD, fixture.path())
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("test result: ok. 1 passed;"),
+                "{stdout}"
+            );
+            return;
+        }
+        let fixture = std::env::var_os(CHILD).unwrap();
+        let error = clean_status(Path::new(&fixture)).unwrap_err();
+        assert_eq!(error.to_string(), "missing Git status header");
+    }
 }
 
 /// Age uses the newest HEAD/index mtime, including detached HEADs.

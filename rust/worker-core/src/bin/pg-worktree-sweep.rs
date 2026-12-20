@@ -26,17 +26,26 @@ fn run() -> io::Result<()> {
         .skip(1)
         .eq([std::ffi::OsStr::new("--reap-hand-writers")])
     {
-        use pg_worker_core::automatic_reap::{reap_hand_writers, Mode};
+        use pg_worker_core::automatic_reap::{hand_writer_apply, reap_hand_writers, Mode};
         let report = reap_hand_writers(Mode::ClonesAndTargets).unwrap_or_else(|error| {
             pg_worker_core::disk_hygiene::Report {
                 error: Some(error.to_string()),
+                dry_run: !hand_writer_apply(),
                 ..Default::default()
             }
         });
+        let empty = Vec::new();
+        let (removed, would_remove) = if report.dry_run {
+            (&empty, &report.actions)
+        } else {
+            (&report.actions, &empty)
+        };
         println!(
             "hand-writer-reap {}",
             serde_json::json!({
-                "removed": report.actions,
+                "report_only": report.dry_run,
+                "removed": removed,
+                "would_remove": would_remove,
                 "kept": report.skipped,
                 "freed_bytes": report.freed_bytes,
                 "error": report.error,

@@ -196,6 +196,9 @@ well as the configured spelling. A protected Git owner keeps linked worktrees
 at other locations. A protected repository in a run record keeps its per-run
 Cargo target after the run ends. Invalid site protection data blocks cleanup.
 
+The hand-writer reaper requires the site list for both clones and Cargo
+caches. See [scheduled hand-writer cleanup](pg-reap.md#scheduled-hand-writer-cleanup).
+
 Dry runs report eligible paths. Actual filesystem removals write to
 `cleanup.ndjson` in Plangraph state. Records contain `path`, `repo` (null
 for unassigned shared caches), `rule`, `time`, and `event`. A

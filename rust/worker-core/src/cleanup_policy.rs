@@ -48,14 +48,19 @@ impl Policy {
     pub fn load() -> io::Result<Self> {
         let config = crate::cargo_pool::cap_config_file()
             .map(|path| path.with_file_name("protected-projects.json"));
-        let extra = match config.as_deref().map(fs::read).transpose() {
-            Ok(Some(bytes)) => serde_json::from_slice::<Vec<String>>(&bytes)
-                .map_err(|_| io::Error::other("invalid protected-projects.json"))?,
-            Ok(None) => vec![],
-            Err(error) if error.kind() == io::ErrorKind::NotFound => vec![],
-            Err(error) => return Err(error),
-        };
-        Self::from_entries(extra)
+        match config.as_deref().map(Self::load_required).transpose() {
+            Ok(Some(policy)) => Ok(policy),
+            Ok(None) => Self::from_entries(vec![]),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Self::from_entries(vec![]),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Read an explicit site list for cleanup callers that require one.
+    pub(crate) fn load_required(path: &Path) -> io::Result<Self> {
+        let entries = serde_json::from_slice(&fs::read(path)?)
+            .map_err(|_| io::Error::other("invalid protected-projects.json"))?;
+        Self::from_entries(entries)
     }
 
     /// Compile absolute path globs and exact repository names.

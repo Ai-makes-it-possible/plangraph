@@ -56,3 +56,26 @@ fn scheduled_hand_writer_cleanup_is_a_service_pre_start() {
         "{commands:?}"
     );
 }
+
+/// Initial scheduled passes advertise report-only mode until explicitly enabled.
+#[test]
+fn scheduled_hand_writer_sweep_defaults_to_report_only() {
+    for apply in [None, Some("yes"), Some("1")] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_pg-worktree-sweep"));
+        command
+            .env_remove("PLANGRAPH_HAND_WRITER_ROOTS")
+            .env_remove("PLANGRAPH_HAND_WRITER_APPLY")
+            .arg("--reap-hand-writers");
+        if let Some(value) = apply {
+            command.env("PLANGRAPH_HAND_WRITER_APPLY", value);
+        }
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let summary = String::from_utf8(output.stdout).unwrap();
+        let row: serde_json::Value =
+            serde_json::from_str(summary.trim().strip_prefix("hand-writer-reap ").unwrap())
+                .unwrap();
+        assert_eq!(row["report_only"], apply != Some("1"), "{row}");
+        assert_eq!(row["would_remove"], serde_json::json!([]), "{row}");
+    }
+}
