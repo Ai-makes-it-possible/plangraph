@@ -1,0 +1,15 @@
+path	write	budget	entry points	new or changed
+rust/pg-spawnd/src/session/storage.rs	write	150	Register, persist and recover parent links	changed
+rust/pg-spawnd/src/session/mod.rs	write	55	Fleet launch and child inventory dispatch	changed
+rust/pg-spawnd/src/session/children.rs	write	350	Inventory, unit registration, card and orphan tests	new
+rust/pg-spawnd/src/session/restart/cli.rs	write	55	Handoff check and stall entry	changed
+rust/pg-spawnd/src/session/restart/successor.rs	write	55	Pre-retirement revalidation	changed
+rust/plangraph-cli/src/site/resume.rs	write	80	Render carried child rows	changed
+rust/plangraph-cli/src/site/mod.rs	write	45	Digest inventory call	changed
+rust/pg-spawnd/tests/fleet_child_handoff.rs	write	240	Launch and handoff integration	new
+rust/plangraph-cli/tests/site_resume_cli.rs	write	90	Successor digest acceptance	changed
+docs/spawner-sessions.md	write	65	Operator launcher and in-flight table	changed
+changelog.d/child-handoff-role.md	write	4	Release note	new
+docs/site-config.md	write	55	Document changed behavior at the mapped entry point	changed
+docs-map.d/581a9ae8b79fbf2b9af15aed89b104cf98796a53c23c6131f940c0287e967008.map	write	1	rust/pg-spawnd/src/session/children.rs -> docs/spawner-sessions.md	new
+docs-map.d/976f40fc16c4ed432a605f9d4dd6c0109b4603c0d801c99cd44c95aec93de72e.map	write	1	rust/pg-spawnd/tests/fleet_child_handoff.rs -> docs/spawner-sessions.md	new

@@ -1,4 +1,5 @@
-path	disposition	budget	entry_points	status
-.github/pytest-durations-postgres.json	write	generated artifact	pytest-postgres collection and verify_source	new
-.github/pytest-durations-sqlite.json	write	generated artifact	pytest collection and verify_source	new
-docs/evidence/LE-CI-DURATIONS-PIN-AND-EVIDENCE.md	write	one measurement report	train CI job history and verify_report	new
+path	write	budget	entry points	new or changed
+deploy/ci-watch/pytest-durations-general.json	write	generated artifact	general pytest shard fallback	new
+deploy/ci-watch/pytest-durations-postgres.json	write	generated artifact	Postgres pytest shard fallback	new
+docs/evidence/LE-CI-DURATIONS-PIN-AND-EVIDENCE.md	write	one measurement report	current workflow run and artifact history	new
+changelog.d/LE-CI-DURATIONS-PIN-AND-EVIDENCE.md	write	5	record the decision in the changelog	new

@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{fs, os::unix::fs::symlink};
 
@@ -19,8 +19,20 @@ pub fn git(cwd: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
+/// Clone a private main branch so a dry run can fetch without consulting the real origin.
+pub fn fixed_checkout(root: &Path) -> PathBuf {
+    let origin = root.join("origin");
+    fs::create_dir(&origin).unwrap();
+    git(&origin, &["init", "-b", "main"]);
+    git(&origin, &["commit", "--allow-empty", "-m", "initial"]);
+    git(root, &["clone", "origin", "checkout"]);
+    let checkout = root.join("checkout");
+    attach_policy(&checkout);
+    checkout
+}
+
 /// Attach the actual Keeper policy and install the batch script in the test checkout.
-pub fn attach_policy(checkout: &Path) {
+fn attach_policy(checkout: &Path) {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()

@@ -1,0 +1,14 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/main.rs	write	5	dispatch snapshot-pull health	changed
+rust/plangraph-cli/src/snapshot_pull_health.rs	write	105	one configured copy freshness observation and exit status	new
+rust/plangraph-cli/src/lib.rs	write	3	register health module	changed
+rust/plangraph-cli/src/oversight/checks/operational.rs	write	25	read and deliver stale copy observations	changed
+rust/plangraph-cli/src/oversight/checks/operational_tests.rs	write	40	fresh, stale, unknown and recovery transitions	changed
+rust/plangraph-cli/tests/snapshot_pull_health.rs	write	115	clean environment pull contract and timed freshness	new
+docs/SNAPSHOT-SERVE-PATH.md	write	25	attended forced-command setup and rehearsal	changed
+docs/keeper-snapshot-staleness.md	write	20	reader alert contract and recovery	changed
+capabilities.toml	write	12	snapshot freshness operator entry	changed
+.docs-map	write	4	snapshot health mapping	new
+rust/plangraph-cli/src/oversight/checks/mod.rs	write	10	register and dispatch snapshot.pull-stale in CHECK_IDS	changed
+rust/plangraph-cli/src/oversight/checks.toml	write	12	schedule snapshot.pull-stale for enrolled readers	changed
+changelog.d/KEEPER-SNAPSHOT-SERVE-IMPORT-BROKEN.md	write	6	record the implementation outcome	new

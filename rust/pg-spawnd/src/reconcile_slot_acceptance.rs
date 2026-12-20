@@ -38,14 +38,6 @@ fn seed_running(root: &Path, run: &str, pid: u32, started: u64, group: Option<&P
     .unwrap();
 }
 
-fn guard() -> Guard {
-    Guard {
-        stop: Arc::new(AtomicBool::new(false)),
-        thread: None,
-        _owner: None,
-    }
-}
-
 fn active(root: &Path) -> Vec<slots::ActiveSlot> {
     slots::with_table(root, Duration::from_secs(2), |table| table.active.clone()).unwrap()
 }
@@ -55,7 +47,7 @@ fn startup_reclaims_a_gone_no_scope_run() {
     let state = StateDir::new();
     let run = new_run_id();
     seed_running(&state.0, &run, i32::MAX as u32, 42, None);
-    start(&state.0, &mut guard()).unwrap();
+    start(&state.0, &mut guard(&state.0)).unwrap();
     let record = RunRecord::read(&state.0, &run).unwrap();
     assert_eq!(record.status(), Some(Status::Orphaned));
     assert_eq!(record.get("attempts").unwrap()[0]["how"], "gone");
@@ -83,7 +75,7 @@ fn startup_frees_the_slot_of_a_settled_orphan_whose_group_is_gone() {
     let temp = state.0.join("slots.json.tmp");
     std::fs::create_dir(&temp).unwrap();
     assert!(matches!(
-        start(&state.0, &mut guard()),
+        start(&state.0, &mut guard(&state.0)),
         Err(ReconcileError::Io)
     ));
     assert_eq!(
@@ -92,12 +84,15 @@ fn startup_frees_the_slot_of_a_settled_orphan_whose_group_is_gone() {
     );
     assert_eq!(active(&state.0)[0].run_id, run);
     std::fs::remove_dir(temp).unwrap();
-    start(&state.0, &mut guard()).unwrap();
+    start(&state.0, &mut guard(&state.0)).unwrap();
     assert!(active(&state.0).is_empty());
 }
 
+/// Keep replacement fenced while a terminal adopted run still needs a slot release.
 #[test]
 fn the_watcher_releases_the_slot_of_an_adopted_run_that_ends() {
+    use crate::serve::rss::tests::sample;
+    use pg_worker_core::run::spawnd_rss::{DEFAULT_CAP_BYTES, RESTART_FILE};
     use std::process::{Child, Command, Stdio};
     struct Reap(Child);
     impl Drop for Reap {
@@ -123,7 +118,8 @@ fn the_watcher_releases_the_slot_of_an_adopted_run_that_ends() {
         pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), pid).unwrap();
     seed_running(&state.0, &run, pid, started, None);
     let (send, attempts) = std::sync::mpsc::channel();
-    let mut guard = guard();
+    let mut guard = guard(&state.0);
+    let rss = guard.rss.clone();
     start_releasing(&state.0, &mut guard, move |root, pending| {
         let result = bindings::release_watched(root, pending);
         if !pending.is_empty() {
@@ -142,6 +138,11 @@ fn the_watcher_releases_the_slot_of_an_adopted_run_that_ends() {
         Some(Status::Orphaned)
     );
     assert_eq!(active(&state.0)[0].run_id, run);
+    let mut report = sample(Some(DEFAULT_CAP_BYTES + 1));
+    assert!(!rss.check_restart(&mut report, || true, |_| true));
+    assert_eq!(report.action, "busy");
+    assert!(!state.0.join(RESTART_FILE).exists());
+
     std::fs::remove_dir(temp).unwrap();
     let stop = std::time::Instant::now() + Duration::from_secs(8);
     while !attempts
@@ -149,4 +150,7 @@ fn the_watcher_releases_the_slot_of_an_adopted_run_that_ends() {
         .unwrap()
     {}
     assert!(active(&state.0).is_empty());
+    drop(guard);
+    assert!(rss.check_restart(&mut report, || true, |_| true));
+    assert!(state.0.join(RESTART_FILE).is_file());
 }

@@ -3,12 +3,18 @@
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    env, fs,
+    fs,
     path::Path,
     process::{Command, Output},
 };
 
 mod apply_batch_support;
+#[path = "../../test_support/keeper_postgres.rs"]
+mod keeper_postgres;
+#[path = "apply_batch_support/offline.rs"]
+mod offline;
+#[path = "apply_batch_support/stateful.rs"]
+mod stateful;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
@@ -25,36 +31,26 @@ fn run_prepared(
     prepare: impl FnOnce(&Path),
 ) -> Output {
     let fixture = tempfile::tempdir().unwrap();
-    apply_batch_support::git(fixture.path(), &["init", "-b", "main"]);
-    apply_batch_support::git(
-        fixture.path(),
-        &["commit", "--allow-empty", "-m", "fixture"],
-    );
-    apply_batch_support::attach_policy(fixture.path());
+    let checkout = apply_batch_support::fixed_checkout(fixture.path());
     let source = b"synthetic batch source\n";
-    fs::write(fixture.path().join("source.txt"), source).unwrap();
-    fs::write(fixture.path().join("token"), "fixture\n").unwrap();
+    fs::write(checkout.join("source.txt"), source).unwrap();
+    fs::write(checkout.join("token"), "fixture\n").unwrap();
     let batch = json!({
         "batch": "fixture", "principal": "router", "source": "source.txt",
         "source_sha256": format!("{:x}", Sha256::digest(source)), "ops": ops,
     });
-    fs::write(fixture.path().join("batch.yaml"), batch.to_string()).unwrap();
-    prepare(fixture.path());
+    fs::write(checkout.join("batch.yaml"), batch.to_string()).unwrap();
+    prepare(&checkout);
     let binary = Path::new(env!("CARGO_BIN_EXE_plangraph"));
     let mut command = if let Some(dry_flag) = wrapper {
         let mut python = test_python::command();
-        let path = env::var_os("PATH").unwrap_or_default();
-        let path = env::join_paths(
-            std::iter::once(binary.parent().unwrap().to_path_buf()).chain(env::split_paths(&path)),
-        )
-        .unwrap();
+        assert!(test_python::use_cargo_binary(&mut python, "plangraph"));
         let shadow = fixture.path().join("shadow/plangraph");
         fs::create_dir_all(&shadow).unwrap();
-        fs::write(shadow.join("__init__.py"), "").unwrap();
+        fs::write(shadow.join("__init__.py"), b"\0").unwrap();
         python
-            .arg(fixture.path().join("tools/apply_batch.py"))
+            .arg(checkout.join("tools/apply_batch.py"))
             .arg(dry_flag)
-            .env("PATH", path)
             .env("PYTHONPATH", shadow.parent().unwrap())
             .current_dir(fixture.path());
         python
@@ -62,20 +58,31 @@ fn run_prepared(
         let mut native = Command::new(binary);
         native
             .args(["apply-batch-dry-run", "--checkout"])
-            .arg(fixture.path());
+            .arg(&checkout);
         native
     };
     if extra.contains(&"--") {
-        command.current_dir(fixture.path());
+        command.current_dir(&checkout);
     } else {
-        command.arg(fixture.path().join("batch.yaml"));
+        command.arg(checkout.join("batch.yaml"));
     }
     command
         .args(["--url", "http://127.0.0.1:0", "--token-file"])
-        .arg(fixture.path().join("token"))
+        .arg(checkout.join("token"))
         .args(extra)
         .output()
         .unwrap()
+}
+
+/// The standalone wrapper isolates checkout policy from a conflicting Python package.
+#[test]
+fn standalone_dry_run_loads_guards_from_this_checkout() {
+    let output = dry_run(
+        vec![json!({"op": "create", "item": offline::lane()})],
+        Some("--dry-run"),
+        &[],
+    );
+    offline::report(&output, 0, &["behind origin/main: 0", "no calls made"]);
 }
 
 /// Only a large atomic batch is exposed to the single-call proxy deadline.
@@ -126,7 +133,9 @@ fn dry_run_keeps_existing_definition_guards() {
     }
     let output = dry_run(vec![create(1, json!({}))], None, &[]);
     assert!(output.status.success(), "{output:?}");
-    assert!(String::from_utf8_lossy(&output.stdout).contains("no calls made"));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("no calls made"), "{output:?}");
+    assert!(stdout.contains("behind origin/main: 0"), "{output:?}");
 }
 
 /// Assign the given definition fields to the numbered create operation.

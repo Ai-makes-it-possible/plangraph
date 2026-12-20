@@ -36,31 +36,45 @@ impl Stage {
     }
 }
 
-/// Prefer a literal GO for this project and PR, with mapped rows available for rehearsal.
-pub(super) fn find_row(log: &str, pr: u64, landed: &Landed) -> Option<(u64, String)> {
-    log.lines()
-        .filter_map(|line| {
-            let mut cells = line.strip_prefix("| D-")?.split('|').map(str::trim);
-            let id = cells.next()?.parse().ok()?;
-            let scope = cells.next()?;
-            if scope != landed.project && scope != landed.slug {
-                return None;
-            }
-            let cell = cells.next()?;
-            let (recorded_pr, recorded_head) =
-                go_statement::binding(go_statement::statement(cell)?, &landed.slug)?;
-            (recorded_pr == pr && landed.aliases.same(&recorded_head, &landed.head)).then_some((
-                id,
-                cell,
-                recorded_head != landed.head,
-            ))
-        })
-        .min_by_key(|&(_, _, mapped)| mapped)
-        .map(|(id, cell, _)| (id, cell.to_owned()))
+/// Prefer a literal GO over a mapped GO and require proof of the verified merge.
+pub(super) fn find_row(
+    log: &str,
+    pr: u64,
+    landed: &Landed,
+) -> Result<Option<(u64, String)>, String> {
+    let row =
+        log.lines()
+            .filter_map(|line| {
+                let mut cells = line.strip_prefix("| D-")?.split('|').map(str::trim);
+                let id = cells.next()?.parse().ok()?;
+                let scope = cells.next()?;
+                if scope != landed.project && scope != landed.slug {
+                    return None;
+                }
+                let cell = cells.next()?;
+                let statement = go_statement::statement(cell)?;
+                let (recorded_pr, recorded_head) = go_statement::binding(statement, &landed.slug)?;
+                (recorded_pr == pr && landed.aliases.same(&recorded_head, &landed.head))
+                    .then_some((id, cell, statement, recorded_head != landed.head))
+            })
+            .min_by_key(|&(_, _, _, mapped)| mapped);
+    row.map(|(id, cell, statement, _)| {
+        let merge = &landed.merge;
+        if !statement
+            .split_once(" merged as ")
+            .is_some_and(|(_, proof)| proof.starts_with(&format!("{merge} (CI ")))
+        {
+            return Err(format!(
+                "PR #{pr}: saved GO row merge mismatch in D-{id} (expected {merge})"
+            ));
+        }
+        Ok((id, cell.to_owned()))
+    })
+    .transpose()
 }
 
 /// The newest `land/d<n>-go-<pr>` branch on the data repository's origin and its commit, with the
-/// row it carries for `head`.
+/// row it carries for the exact PR head and merge.
 pub(super) fn pushed_row(
     host: &mut dyn Host,
     data_repo: &Path,
@@ -86,7 +100,7 @@ pub(super) fn pushed_row(
     };
     host.run(git(data_repo, &["fetch", "-q", "origin", &branch]))?;
     let log = host.run(git(data_repo, &["show", &format!("{sha}:{DECISIONS_LOG}")]))?;
-    let (decision, cell) = find_row(&log, pr, landed).ok_or_else(|| {
+    let (decision, cell) = find_row(&log, pr, landed)?.ok_or_else(|| {
         format!(
             "{branch} carries no GO row for #{pr} at {}: remove it or finish by hand",
             landed.head

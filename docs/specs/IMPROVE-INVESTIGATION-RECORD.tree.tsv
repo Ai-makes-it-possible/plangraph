@@ -1,0 +1,15 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/keeper_policy.rs	write	650	Keeper migration and investigation CLI dispatch	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	760	installed Keeper native callback registration	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	650	authenticated server callback bridge	changed
+rust/plangraph-cli/src/keeper_policy/native_migrations.rs	write	460	native upgrade registry and version checks	new
+rust/plangraph-cli/src/land/keeper_schema.rs	write	430	protected migration version readback	changed
+rust/plangraph-cli/src/keeper_policy/investigation.rs	write	710	typed transaction and auth	new
+rust/plangraph-cli/src/keeper_policy/investigation/storage.rs	write	530	Keeper migration and immutable state	new
+rust/plangraph-cli/src/oversight/mod.rs	write	800	existing oversight command integration	changed
+rust/plangraph-cli/src/oversight/investigation.rs	write	575	loop and evaluator invocations	new
+rust/plangraph-cli/src/evidence/front_matter.rs	write	500	structured investigation link	changed
+rust/plangraph-cli/tests/keeper_investigation.rs	write	750	server, migration and replay tests	new
+docs/keeper-operations.md	write	950	authority and rollout procedure	changed
+src/plangraph/keeper/db_pg.py	write	800	replace migration transaction with one native runner call	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	620	pre-serve callback registration	changed

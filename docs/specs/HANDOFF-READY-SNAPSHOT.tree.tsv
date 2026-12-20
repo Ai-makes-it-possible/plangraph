@@ -1,0 +1,14 @@
+path	write	budget	entry points	new or changed
+rust/pg-spawnd/src/session/restart/successor.rs	write	-	direct successor and shared pair verification	changed
+rust/pg-spawnd/src/session/restart/card.rs	write	-	verified snapshot before original discovery	changed
+rust/pg-spawnd/src/session/restart/lifecycle.rs	write	-	locked launch and explicit marker input	changed
+rust/pg-spawnd/src/session/restart/cli.rs	write	-	watchdog verification and launch entry	changed
+rust/pg-spawnd/src/session/restart/lifecycle_tests.rs	write	-	watchdog and successor snapshot fixtures	changed
+rust/pg-spawnd/tests/fleet_launch/restart.rs	write	-	snapshot recycle parity	changed
+rust/plangraph-cli/src/site/mod.rs	write	-	resume digest marker CLI argument	changed
+rust/plangraph-cli/src/site/resume.rs	write	-	native digest and sidecar consumption	changed
+rust/plangraph-cli/tests/handoff_ready_fixture.rs	write	-	guard producer to digest fixture	changed
+deploy/ctx-watchdog/ctx-watchdog.service.in	write	-	native watchdog verification dependency	changed
+docs/SESSION-LIFECYCLE.md	write	-	snapshot and sidecar file contract	changed
+changelog.d/HANDOFF-READY-SNAPSHOT.md	write	-	Document implementation effect	new
+rust/plangraph-cli/tests/site_resume_cli.rs	write	-	digest marker identity and late-note visibility	changed

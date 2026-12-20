@@ -1,0 +1,60 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "KEEPER-COMMIT-REMAP-AFTER-HISTORY-REWRITE": {
+      "outcome": "Translate historical commit references consistently when Keeper evaluates evidence after an approved repository rewrite.",
+      "read_set": [
+        "rust/plangraph-cli/src/keeper_commit_map.rs",
+        "rust/plangraph-cli/src/keeper_commit_map/storage.rs",
+        "rust/plangraph-cli/src/land/finish.rs",
+        "rust/plangraph-cli/src/land/go_collect_cli.rs",
+        "src/plangraph/keeper/evidence_git.py",
+        "src/plangraph/keeper/evidence_floor.py",
+        "src/plangraph/keeper/evidence_pr.py",
+        "src/plangraph/keeper/schema_pg_baseline.py",
+        "src/plangraph/keeper/evidence.py",
+        "src/plangraph/keeper/cli_check.py",
+        "src/plangraph/planner/phase_finish.py"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/native_migrations.rs",
+        "rust/plangraph-cli/src/keeper_commit_map.rs",
+        "rust/plangraph-cli/src/keeper_commit_map/storage.rs",
+        "rust/plangraph-cli/src/keeper_commit_map/import.rs",
+        "rust/plangraph-cli/src/keeper_commit_map/evidence.rs",
+        "src/plangraph/keeper/evidence_git.py",
+        "rust/plangraph-cli/tests/keeper_commit_remap.rs",
+        "docs/keeper-operations.md",
+        "rust/plangraph-cli/src/keeper_commit_map/python_adapter.rs",
+        "rust/plangraph-cli/src/keeper_commit_map/evidence/operations.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/keeper-git-adapter/Cargo.toml",
+        "rust/keeper-git-adapter/src/lib.rs",
+        "rust/Cargo.toml",
+        "rust/Cargo.lock",
+        "src/plangraph/keeper/cli_check.py",
+        "src/plangraph/planner/phase_finish.py"
+      ],
+      "exports": [
+        "keeper-policy commit-map",
+        "Aliases::resolve"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_commit_remap",
+      "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib land::go_collect",
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "migration",
+        "public-contract"
+      ],
+      "estimate_tokens": 32000
+    }
+  }
+}

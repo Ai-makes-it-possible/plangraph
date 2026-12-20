@@ -1,0 +1,57 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LANE-GUARD-MCP-DISPATCH": {
+      "outcome": "Allow only one concurrent native launch or queue registration to own a canonical item key on a destination host.",
+      "read_set": [
+        "rust/pg-spawnd/src/lane_guard.rs",
+        "rust/pg-spawnd/src/lane_launch.rs",
+        "rust/pg-spawnd/src/lane_keeper.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/src/native_batch_steps.rs",
+        "rust/worker-core/src/lockfile.rs",
+        "src/plangraph/spawner/service.py",
+        "src/plangraph/spawner/seat_spawn.py",
+        "docs/specs/LANE-GUARD-SPAWNER-NATIVE-CLI.md",
+        "rust/plangraph-cli/src/feeder/workflow.rs",
+        "rust/worker-core/src/run/lifecycle.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/lane_reservation.rs",
+        "rust/pg-spawnd/src/lane_register.rs",
+        "rust/pg-spawnd/src/lane_admit.rs",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "src/plangraph/spawner/overflow.py",
+        "rust/pg-spawnd/tests/native_writer_mcp.rs",
+        "rust/pg-spawnd/tests/lane_reservation.rs",
+        "docs/SPAWNER.md",
+        "capabilities.toml",
+        ".docs-map",
+        "src/plangraph/spawner/remote_ps.py",
+        "rust/pg-spawnd/src/lifecycle_cli.rs",
+        "changelog.d/LANE-GUARD-MCP-DISPATCH.md"
+      ],
+      "exports": [
+        "pg-spawnd lane-register",
+        "pg-spawnd record-publish",
+        "lane_collision",
+        "lane_unreadable"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test native_writer_mcp --test lane_reservation --test lane_admit",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 17000
+    }
+  }
+}

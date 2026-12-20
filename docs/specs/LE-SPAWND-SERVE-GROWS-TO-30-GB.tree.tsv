@@ -1,0 +1,21 @@
+path	write	budget	entry points	new or changed
+rust/pg-spawnd/src/serve.rs	write	80	serve session admission and idle watch	changed
+rust/pg-spawnd/src/serve_tests.rs	write	20	health regressions with no serving instance	changed
+rust/pg-spawnd/src/tools.rs	write	50	serve health includes instance RSS	changed
+rust/pg-spawnd/src/records.rs	write	5	expose local idle ownership check	changed
+rust/pg-spawnd/src/records_inventory.rs	write	30	stream and verify local run ownership before restart	changed
+rust/pg-spawnd/src/serve_rss.rs	write	260	daemon watch, admission fence and user service readback	new
+rust/pg-spawnd/src/serve_rss_tests.rs	write	150	idle and current instance regressions	new
+rust/worker-core/src/run/mod.rs	write	2	register RSS evidence	changed
+rust/worker-core/src/run/supervisor.rs	write	15	prove supervisor has no active or finishing handles	changed
+rust/worker-core/src/run/spawnd_rss.rs	write	100	instance identity, RSS observation and freshness	new
+rust/plangraph-cli/src/oversight/checks/memory.rs	write	30	local daemon health signal	changed
+rust/plangraph-cli/src/oversight/checks/memory_tests.rs	write	45	stale and replaced local RSS samples	changed
+docs/host-tools.md	write	24	per-host cap and replacement readback	changed
+changelog.d/LE-SPAWND-SERVE-RSS-RESTART.md	write	5	daemon RSS and idle-only replacement	new
+docs-map.d/27da474be7569b50d1651c41bfa46f5227524947d6244fe7e649336cd5bf99d0.map	write	1	map RSS implementation and regressions to host tools	new
+docs-map.d/068fc3990b66619cea8a6a119b97eb2da7d7beedbd3157ab1c595e97251796a6.map	write	1	map RSS implementation and regressions to host tools	new
+docs-map.d/b90b4f7dd47c207f91c1193b3bbe52e0d16e4c2c7cfdd6e65b74dbdadbcd41e1.map	write	1	map RSS implementation and regressions to host tools	new
+rust/pg-spawnd/src/round_replan_ports.rs	write	20	guard background replan commands during the idle fence	changed
+rust/pg-spawnd/src/round_replan_ports_tests.rs	write	5	check daemon bootstrap uses the same restart fence	changed
+docs/spawner-ps.md	write	7	local ownership proof for daemon restart	changed
