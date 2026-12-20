@@ -3,7 +3,32 @@ use super::Scope;
 use std::collections::BTreeMap;
 use std::process::Command;
 
-const SHOW_PROPERTIES: &str = "LoadState,ActiveState,NeedDaemonReload,FragmentPath,InvocationID,Result,ExecMainStatus,ExecMainStartTimestampMonotonic,ExecMainExitTimestampMonotonic";
+const SHOW_PROPERTIES: &str = "LoadState,ActiveState,UnitFileState,NeedDaemonReload,FragmentPath,InvocationID,Result,ExecMainStatus,ExecMainStartTimestampMonotonic,ExecMainExitTimestampMonotonic";
+
+/// Persistent and runtime enablement both authorize a unit's automatic activation.
+pub(crate) fn enabled(state: &str) -> bool {
+    matches!(state, "enabled" | "enabled-runtime")
+}
+
+/// Evidence that a held unit has neither automatic activation nor activity.
+pub(crate) fn held_inactive(file_state: Option<&str>, activity: Option<&str>) -> bool {
+    activity == Some("inactive")
+        && file_state.is_some_and(|state| {
+            matches!(
+                state,
+                "disabled"
+                    | "masked"
+                    | "masked-runtime"
+                    | "static"
+                    | "alias"
+                    | "linked"
+                    | "linked-runtime"
+                    | "indirect"
+                    | "generated"
+                    | "transient"
+            )
+        })
+}
 
 pub trait Systemctl {
     /// Read the properties of one installed unit from its manager.

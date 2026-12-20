@@ -1,0 +1,52 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-WS-DISK-FULL-STALE-WORKTREES-AND-CAP-REFUSALS": {
+      "outcome": "Reclaim eligible stale worker artifacts under existing safety rules and report a native launch cap refusal as a refusal with its reason.",
+      "read_set": [
+        "rust/worker-core/src/disk_hygiene.rs",
+        "rust/worker-core/src/disk_runtime.rs",
+        "src/plangraph/spawner/cli.py",
+        "docs/specs/WORKTREE-REAPER.md",
+        "rust/plangraph-cli/src/fast_check_target.rs",
+        "rust/plangraph-cli/src/fast_check_queue.rs",
+        "rust/worker-core/src/private_targets.rs",
+        "rust/pg-spawnd/src/run_owner_client.rs"
+      ],
+      "write_set": [
+        "rust/worker-core/src/disk_hygiene_plan_discovery.rs",
+        "rust/worker-core/src/bin/pg-disk-hygiene.rs",
+        "rust/worker-core/src/reaper.rs",
+        "rust/worker-core/src/cargo_pool_trim.rs",
+        "rust/worker-core/src/cargo_build_target.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/worker-core/tests/disk_hygiene.rs",
+        "rust/worker-core/tests/reaper.rs",
+        "rust/worker-core/tests/cargo_pool.rs",
+        "rust/pg-spawnd/tests/placement_spawn.rs",
+        "rust/worker-core/src/cargo_build_profile.rs",
+        "changelog.d/LE-WS-DISK-FULL-STALE-WORKTREES-AND-CAP-REFUSALS.md",
+        "rust/pg-reap/src/lib.rs",
+        "rust/worker-core/src/sweep_facts.rs"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".filesize-allow",
+        ".filesize-baseline"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --test disk_hygiene --test reaper --test cargo_pool && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_spawn",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 43000
+    }
+  }
+}

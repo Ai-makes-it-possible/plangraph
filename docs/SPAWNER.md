@@ -171,7 +171,7 @@ An implement run can place an explicit cwd on a ready registry worker when the c
 
 ### Installed run queries
 
-See [installed spawner run queries](operations/spawner-run-queries.md) for the launcher, owner receipts, and bounded waits.
+See [installed spawner run queries](operations/spawner-run-queries.md) for the launcher, owner receipts, bounded waits, and the release fixture.
 
 A queued admission is rechecked for cancellation before placement, removed when a host accepts it, and finalized as failed if admission raises an exception. A native writer waiting for a build host records each worker refusal in its queue entry.
 An acceptance needs a `FILES READ:` line naming an opened repository file. Missing file evidence advances to the next leg in the same run, as do quota refusals, including zero-exit CLI refusals. `--no-fallthrough` stops after the failed leg and retains its reason. See [review quota fallthrough](review-quota-fallthrough.md).

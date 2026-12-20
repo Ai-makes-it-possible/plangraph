@@ -1,0 +1,9 @@
+path	disposition	budget	entry points	new or changed
+src/plangraph/keeper/evidence_decisions.py	write	12	one Rust invocation at decision-book index construction	changed
+rust/plangraph-cli/src/keeper_policy.rs	write	15	register premise-index action	changed
+rust/plangraph-cli/src/keeper_policy/premise_index.rs	write	140	typed exact-key relation filtering	new
+rust/plangraph-cli/tests/keeper_premise_precision.rs	write	180	production Keeper CLI/API and book projection fixtures	new
+docs/KEEPER.md	write	25	relation input and reconfirm contract	changed
+capabilities.toml	write	10	premise source authority	changed
+.docs-map	write	4	premise index mapping	new
+changelog.d/KEEPER-STALE-PREMISE-PRECISION.md	write	6	record the implementation outcome	new

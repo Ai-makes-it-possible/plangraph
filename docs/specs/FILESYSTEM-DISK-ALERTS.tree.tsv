@@ -1,0 +1,6 @@
+path	write	budget	entry points	new or changed
+rust/worker-core/src/bin/flow_watchdog_hosts/mod.rs	write	-	Host::validate and retention	changed
+rust/worker-core/src/bin/flow_watchdog_hosts/disks.rs	write	-	Sample validation and groups	changed
+rust/worker-core/tests/flow_watchdog_hosts.rs	write	-	watchdog binary regressions	changed
+docs/flow-watchdog.md	write	-	keyed snapshot and legacy coverage	changed
+changelog.d/FILESYSTEM-DISK-ALERTS.md	write	-	Document implementation effect	new

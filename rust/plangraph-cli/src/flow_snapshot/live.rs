@@ -193,17 +193,14 @@ fn host_code(env: &Env, root: &Path, tip: &str, started: u64) -> Reading {
     Ok(json!([row]))
 }
 
+/// Observe deployed units using the shared manifest role precedence.
 fn units(env: &Env, root: &Path) -> Reading {
     let config = config_dir(env)?;
-    let roles_text = match fs::read_to_string(config.join("host-roles")) {
-        Ok(text) => Some(text),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(format!("unit roles unavailable: {error}")),
-    };
-    let roles = deploy_manifest::host_roles(
+    let roles = deploy_manifest::roles::resolve_host_roles(
+        &config,
         env.get("PG_HOST_ROLES").map(String::as_str),
-        roles_text.as_deref(),
-    )?;
+    )
+    .map_err(|error| format!("unit roles unavailable: {error}"))?;
     let manifest = Manifest::load_from_repo(root)?;
     let user_dir =
         pg_worker_core::unit_refs::systemd_user_dir().map_err(|error| error.to_string())?;

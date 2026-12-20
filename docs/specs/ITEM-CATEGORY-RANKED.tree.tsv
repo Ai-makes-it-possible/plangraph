@@ -1,0 +1,25 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/keeper_policy.rs	write	750	category CLI and request dispatch	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	800	live category and read projection callback	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	800	typed Keeper auth and ready callback	changed
+rust/plangraph-cli/src/keeper_policy/native_migrations.rs	write	750	extend registry from IMPROVE-INVESTIGATION-RECORD	changed
+rust/plangraph-cli/src/keeper_policy/category.rs	write	630	category commands and transactions	new
+rust/plangraph-cli/src/keeper_policy/category/ready.rs	write	600	shared ready comparator and eligibility port	new
+rust/plangraph-cli/src/keeper_policy/category/experiment.rs	write	610	backfill and daily experiment reports	new
+src/plangraph/keeper/store_create.py	write	880	definition port deletion and single native delegation	changed
+rust/plangraph-cli/src/feeder/mod.rs	write	800	typed task fields	changed
+rust/plangraph-cli/src/feeder/selection.rs	write	800	shared category precedence	changed
+rust/plangraph-cli/src/oversight/timers.toml	write	800	observe existing periodic category data	changed
+rust/plangraph-cli/src/main.rs	write	800	category tooling dispatch	changed
+rust/item-category-web/Cargo.toml	write	150	Rust web module	new
+rust/item-category-web/src/lib.rs	write	550	table category and drag ordering	new
+rust/item-category-web/src/model.rs	write	420	typed rank, filter and reorder state	new
+rust/Cargo.toml	write	800	workspace member	changed
+rust/Cargo.lock	write	8500	web bindings dependencies	changed
+rust/plangraph-cli/src/render_category_page.rs	write	500	inline artifact and template projection	new
+rust/item-category-web/src/browser.rs	write	620	DOM mounting and authorized updates	new
+src/plangraph/render.py	write	450	delete replaced assembly and add one Rust call	changed
+src/plangraph/web/page_template.html	write	800	category panel mounting and generated loader	changed
+docs/contract/keeper-contract-v1.json	write	800	compatible category fields and order commands	changed
+rust/plangraph-cli/tests/item_categories.rs	write	750	service, feeder, UI projection and experiment fixtures	new
+docs/KEEPER.md	write	1100	category and experiment procedure	changed

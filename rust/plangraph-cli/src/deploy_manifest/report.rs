@@ -1,7 +1,7 @@
 //! Sample local deployment evidence and report the pinned fleet snapshot.
 use super::fleet_view::directory_count;
 use super::ledger::{Ledger, Pins, Row};
-use super::live::{read_live, HostFacts, Live, UnitProof};
+use super::live::{read_live, HostFacts, UnitProof};
 use super::stamp::{git, sha256_bytes, sha256_file, ArtifactRecord, ReleaseReceipt, ReleaseStamp};
 use super::systemd::HostSystemctl;
 use super::{Manifest, Scope, MANIFEST_PATH};
@@ -96,12 +96,9 @@ impl HostFacts for LocalFacts<'_> {
     }
 }
 
+/// Resolve the deployment config directory from the process environment.
 pub(crate) fn config(home: &Path) -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".config"))
-        .join("plangraph")
+    pg_worker_core::host_projection::config_dir(home)
 }
 
 pub(crate) fn ledger_dir(home: &Path) -> PathBuf {
@@ -112,7 +109,8 @@ fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
 
-fn manifest(repo: &Path, release: &ReleaseStamp) -> Result<Manifest, String> {
+/// Read the manifest only when its bytes match the pinned release.
+pub(crate) fn manifest(repo: &Path, release: &ReleaseStamp) -> Result<Manifest, String> {
     let path = repo.join(MANIFEST_PATH);
     let bytes = fs::read(&path).map_err(|error| format!("{MANIFEST_PATH}: {error}"))?;
     if sha256_bytes(&bytes) != release.manifest_sha256 {
@@ -174,7 +172,7 @@ fn sample(repo: &Path, home: &Path, config: &Path) -> Result<(Pins, Vec<Row>), S
         .into_iter()
         .map(|entry| Row {
             landed_at: landed.get(entry.key.as_str()).copied(),
-            not_live_since: (entry.state != Live::Live).then_some(timestamp),
+            not_live_since: entry.state.pending().then_some(timestamp),
             entry,
         })
         .collect();
@@ -285,7 +283,7 @@ pub fn run(home: &Path, args: &[String]) -> i32 {
                     ledger
                         .rows
                         .iter()
-                        .filter(|row| row.entry.state != Live::Live)
+                        .filter(|row| row.entry.state.pending())
                         .count()
                 }))
             );

@@ -1,0 +1,30 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PRIORITY-INHERIT-FROM-BLOCKED": {
+      "outcome": "Close the operator's priority inheritance outcome using a single end-to-end proof that lower-priority blockers inherit priority from the work they unblock.",
+      "read_set": [
+        "src/plangraph/views.py",
+        "src/plangraph/keeper/store_context.py",
+        "src/plangraph/keeper/store_reap.py",
+        "src/plangraph/web/page_table_view.js",
+        "rust/plangraph-cli/tests/feeder_contracts.rs"
+      ],
+      "write_set": [],
+      "exports": [
+        "umbrella priority inheritance evidence for PH-ORCH-SETUP-B"
+      ],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_contracts feeder_orders_by_effective_priority",
+      "window_class": null,
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 12000
+    }
+  }
+}

@@ -1,0 +1,13 @@
+path	disposition	budget	entry points	status
+rust/plangraph-cli/src/feeder/batch_admission.rs	write	400	E1	changed
+rust/pg-spawnd/src/lane_launch.rs	write	400	E1 E2	changed
+rust/pg-spawnd/src/lane_admit.rs	write	400	E2	changed
+rust/pg-spawnd/src/session/external_run.rs	write	400	E2	changed
+rust/pg-spawnd/src/tools.rs	write	400	E2	changed
+rust/pg-spawnd/tests/lane_reservation.rs	write	400	E2 E3	new
+rust/plangraph-cli/tests/batch_lane_admission.rs	write	400	E1	new
+docs/SPAWNER.md	write	400	E1 E2 E3	changed
+capabilities.toml	write	400	E2	changed
+changelog.d/LE-SAME-ITEM-WRITTEN-IN-TWO-LANES.md	write	12	Acceptance	changed
+rust/pg-spawnd/src/native_batch_admission.rs	write	400	E1 E2	changed
+rust/pg-spawnd/src/native_writer_policy.rs	write	400	E1	changed

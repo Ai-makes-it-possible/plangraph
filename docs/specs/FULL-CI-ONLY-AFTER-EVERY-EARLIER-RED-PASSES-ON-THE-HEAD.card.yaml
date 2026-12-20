@@ -1,0 +1,51 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "FULL-CI-ONLY-AFTER-EVERY-EARLIER-RED-PASSES-ON-THE-HEAD": {
+      "outcome": "Require each unresolved earlier failed check to pass on the candidate head before a new full Tests run or merge-queue entry.",
+      "read_set": [
+        "rust/plangraph-cli/src/land/beta_push.rs",
+        "rust/plangraph-cli/src/land/chain.rs",
+        "rust/plangraph-cli/src/land/tick_forge.rs",
+        "rust/plangraph-cli/src/land/mod.rs",
+        "rust/pg-hook/src/pre_push.rs",
+        ".github/workflows/tests.yml",
+        "rust/plangraph-cli/src/land/prior_ci.rs",
+        "rust/plangraph-cli/src/land/prior_ci/replay.rs",
+        "rust/plangraph-cli/src/land/prior_ci_tests.rs",
+        "docs/landing-train.md",
+        "rust/plangraph-cli/src/land/cli.rs",
+        "skills/attended-implementer/references/operating-model.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/land/prior_ci.rs",
+        "rust/plangraph-cli/src/land/prior_ci/replay.rs",
+        "rust/plangraph-cli/src/land/prior_ci_tests.rs",
+        "docs/landing-train.md",
+        "changelog.d/FULL-CI-ONLY-AFTER-EVERY-EARLIER-RED-PASSES-ON-THE-HEAD.md",
+        "rust/plangraph-cli/src/land/cli.rs",
+        "rust/plangraph-cli/src/land/tick_forge.rs",
+        "skills/attended-implementer/references/operating-model.md"
+      ],
+      "exports": [
+        "plangraph land-train replay-prior-ci --repo DIR --branch NAME --head SHA",
+        "land::prior_ci::require",
+        "plangraph land-train enqueue --repo DIR --pr NUMBER --head SHA"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib land::prior_ci && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib land::beta_push",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 26000
+    }
+  }
+}

@@ -1,5 +1,5 @@
 //! Observe rollout prerequisites and describe the effects that require a live cycle.
-use super::{atomic, cycle_lock, git, health_checks, redact, restore, BuildRelease, Cycle};
+use super::{atomic, cycle_lock, git, health_checks, redact, BuildRelease, Cycle};
 use std::{
     fmt::Display,
     fs,
@@ -100,7 +100,6 @@ impl Cycle<'_> {
                 "no matching release; select local Cargo fallback",
             );
             let (cargo, target) = self.local_build_target("local fallback")?;
-            self.trace("OK cargo-target", target.display());
             format!(
                 "use {} and target {}; resolve marked binaries from candidate Cargo metadata and install to {} (Keeper backup = {})",
                 cargo.display(), target.display(), bin.display(), config.with_keeper_backup
@@ -109,7 +108,7 @@ impl Cycle<'_> {
         self.trace(
             "PLAN snapshot",
             format!(
-                "save {base}, release stamp, installed binaries and configured units to {}",
+                "save {base}, release stamp, installed binaries and affected units to {}",
                 pending.display()
             ),
         );
@@ -127,20 +126,16 @@ impl Cycle<'_> {
             "PLAN projections",
             "refresh generated host registry projections if configured",
         );
-        if !config.units.is_empty() {
-            self.trace(
-                "PLAN install-units",
-                format!(
-                    "copy {:?} from deploy/systemd to {} and run systemctl --user daemon-reload",
-                    config.units,
-                    restore::unit_dir(self.home).display()
-                ),
-            );
+        for action in
+            super::super::unit_plan::preview(&config.repo, &self.sha, self.home, &config.units)
+                .map_err(|error| error.to_string())?
+        {
+            self.trace("PLAN install-units", action);
         }
         self.trace(
             "PLAN readback",
             format!(
-                "verify {} checkout, stamp and installed binary checksums",
+                "verify {} checkout, stamp, installed binary checksums and unit states",
                 self.sha
             ),
         );
@@ -207,8 +202,27 @@ impl Cycle<'_> {
                 cargo.display()
             ));
         }
-        let (_, target) =
-            super::super::build::target(&self.config.repo).map_err(|error| error.to_string())?;
+        let repo = &self.config.repo;
+        let target = match super::super::build::target(repo) {
+            Ok((_, target)) => {
+                self.trace("OK cargo-target", target.display());
+                target
+            }
+            #[cfg(target_os = "linux")]
+            Err(error) if error.kind() == std::io::ErrorKind::StorageFull => {
+                let configured =
+                    super::super::explicit_target(repo).map_err(|error| error.to_string())?;
+                self.trace(
+                    "PLAN disk reclaim",
+                    format!(
+                        "{purpose} measured {error}. Live admission will reclaim finished targets, remeasure and validate {} before building.",
+                        configured.display()
+                    ),
+                );
+                configured
+            }
+            Err(error) => return Err(error.to_string()),
+        };
         Ok((cargo, target))
     }
 }

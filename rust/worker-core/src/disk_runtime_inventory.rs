@@ -1,16 +1,20 @@
 //! Bounded process evidence for disk hygiene.
 use super::*;
-use crate::disk_hygiene::{file_identity, invalid_inventory, HygieneInventory};
-use crate::private_targets::{process_cargo_path, resolve_deleted_path};
-use crate::proc_mounts::Mount;
-use std::path::PathBuf;
+use crate::disk_hygiene::{invalid_inventory, HygieneInventory};
+use crate::private_targets::process_cargo_path;
 use std::{
-    collections::BTreeSet,
     ffi::OsStr,
     os::unix::ffi::OsStrExt,
     time::{Duration, Instant},
 };
 
+#[path = "disk_runtime_inventory_paths.rs"]
+mod paths;
+#[cfg(test)]
+pub(super) use paths::place;
+use paths::{foreign_mounts, insert_link};
+
+/// Bound each operation by the cleanup pass deadline.
 fn remaining(deadline: Instant) -> io::Result<Duration> {
     deadline
         .checked_duration_since(Instant::now())
@@ -20,6 +24,27 @@ fn remaining(deadline: Instant) -> io::Result<Duration> {
 /// Obtain hygiene evidence from proc or the authoritative reader. If the reader fails,
 /// preserve readable references and flag any resulting inventory as degraded.
 pub fn hygiene_references(deadline: Instant) -> io::Result<HygieneInventory> {
+    read_inventory(Path::new("/proc"), deadline, false)
+}
+
+/// Read disk hygiene evidence under the scope configured for the cleanup service.
+pub fn hygiene_cleanup_references(deadline: Instant) -> io::Result<HygieneInventory> {
+    hygiene_cleanup_references_from(Path::new("/proc"), deadline)
+}
+
+/// Resolve the service setting before scanning the supplied proc filesystem.
+fn hygiene_cleanup_references_from(root: &Path, deadline: Instant) -> io::Result<HygieneInventory> {
+    let single_user =
+        std::env::var_os("PG_PROCESS_INVENTORY").is_some_and(|value| value == "own-user");
+    read_inventory(root, deadline, single_user)
+}
+
+/// Prefer complete evidence, using the service's local fallback only after a reader failure.
+fn read_inventory(
+    root: &Path,
+    deadline: Instant,
+    single_user: bool,
+) -> io::Result<HygieneInventory> {
     static READER_FAULT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     if reader_only() {
         return read_hygiene_processes(&process_reader(), deadline);
@@ -28,9 +53,15 @@ pub fn hygiene_references(deadline: Instant) -> io::Result<HygieneInventory> {
     // SAFETY: geteuid has no preconditions.
     let uid = unsafe { libc::geteuid() };
     resolve_hygiene(
-        scan_hygiene_processes(Path::new("/proc"), deadline),
+        scan_hygiene_processes(root, deadline),
         || read_cached_hygiene_processes(&process_reader(), deadline, &READER_FAULT),
-        || scan_degraded_processes(Path::new("/proc"), deadline, uid),
+        || {
+            if single_user {
+                scan_single_user_processes(root, deadline, uid)
+            } else {
+                scan_degraded_processes(root, deadline, uid)
+            }
+        },
     )
 }
 
@@ -48,9 +79,13 @@ pub(super) fn resolve_hygiene(
                     format!("process reader unavailable: {fault}; fallback: {error}"),
                 )
             })?;
-            rows.degraded = Some(format!(
-                "process reader incompatible: {fault}; inventory may omit unreadable process references"
-            ));
+            if let Some(notice) = &mut rows.reader_notice {
+                *notice = format!("{notice}; process reader unavailable: {fault}");
+            } else {
+                rows.degraded = Some(format!(
+                    "process reader incompatible: {fault}; inventory may omit unreadable process references"
+                ));
+            }
             Ok(rows)
         })
     })
@@ -147,108 +182,16 @@ fn start_time(pid: &Path) -> io::Result<Option<u64>> {
         .ok_or_else(invalid_inventory)
 }
 
-/// Mount tables (theirs, ours) of a process in another mount namespace than this one.
-pub(super) type Foreign = (Vec<Mount>, Vec<Mount>);
-
-fn foreign_mounts(pid: &Path) -> io::Result<Option<Foreign>> {
-    let theirs = match fs::read_link(pid.join("ns/mnt")) {
-        Ok(namespace) => namespace,
-        Err(error) if vanished(&error) => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    if fs::read_link("/proc/self/ns/mnt")? == theirs {
-        return Ok(None);
-    }
-    let ours = crate::proc_mounts::read(Path::new("/proc/self"))?;
-    Ok(Some((crate::proc_mounts::read(pid)?, ours)))
-}
-
-fn insert_link(
-    link: &Path,
-    paths: &mut BTreeSet<Vec<u8>>,
-    foreign: Option<&Foreign>,
-) -> io::Result<()> {
-    let name = match fs::read_link(link) {
-        Ok(name) if name.is_absolute() => name,
-        Ok(_) => return Ok(()),
-        Err(error) if vanished(&error) => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    let meta = match fs::metadata(link) {
-        Err(error) if !vanished(&error) => return Err(error),
-        result => result.ok(),
-    };
-    paths.extend(place(&name, meta.as_ref(), foreign)?);
-    Ok(())
-}
-
-/// The paths in this namespace that a process reference `name` (target metadata `meta`)
-/// protects. A name from another mount namespace maps through both mount tables; an object
-/// on a device this namespace does not mount is unreachable here and protects nothing.
-pub(super) fn place(
-    name: &Path,
-    meta: Option<&fs::Metadata>,
-    foreign: Option<&Foreign>,
-) -> io::Result<Vec<Vec<u8>>> {
-    let bytes = name.as_os_str().as_bytes();
-    let deleted = bytes.strip_suffix(b" (deleted)");
-    if deleted.is_some_and(|base| {
-        base.starts_with(b"/memfd:") || base.starts_with(b"/SYSV") && !base[1..].contains(&b'/')
-    }) {
-        return Ok(vec![]);
-    }
-    let encode = |path: PathBuf| path.into_os_string().into_encoded_bytes();
-    if let Some((theirs, ours)) = foreign {
-        let base = deleted.map_or(name, |base| Path::new(OsStr::from_bytes(base)));
-        let Some(actual) = meta else {
-            return Ok(vec![]);
-        };
-        let Some(hosts) =
-            crate::proc_mounts::host_paths(base, file_identity(actual).0, theirs, ours)
-        else {
-            return Ok(vec![]);
-        };
-        if hosts.is_empty() {
-            return Err(invalid_inventory());
-        }
-        if deleted.is_some() {
-            // A deleted inode may have no verifiable host name. Keep all possible former paths.
-            return Ok(hosts.into_iter().map(encode).collect());
-        }
-        let mut verified = Vec::new();
-        for host in hosts {
-            if fs::metadata(&host).is_ok_and(|m| file_identity(&m) == file_identity(actual)) {
-                verified.push(encode(fs::canonicalize(host)?));
-            }
-        }
-        if verified.is_empty() {
-            return Err(invalid_inventory());
-        }
-        return Ok(verified);
-    }
-    if let (Some(actual), Ok(named)) = (meta, fs::canonicalize(name)) {
-        if file_identity(actual) == file_identity(&fs::metadata(&named)?) {
-            return Ok(vec![encode(named)]);
-        }
-    }
-    if let Some(base) = deleted {
-        let base = Path::new(OsStr::from_bytes(base));
-        let base = resolve_deleted_path(base, meta.map(file_identity))?;
-        return Ok(vec![bytes.to_vec(), encode(base)]);
-    } else if meta.is_some() {
-        return Err(invalid_inventory());
-    }
-    Ok(vec![])
-}
-
-pub(super) fn scan_hygiene_processes(
+/// Collect process paths with the same bounded walk for both readers and all fallbacks.
+fn scan_processes(
     root: &Path,
     deadline: Instant,
+    scope: ScanScope,
 ) -> io::Result<HygieneInventory> {
     let mut rows = HygieneInventory::default();
     for pid in process_dirs(root)? {
         remaining(deadline)?;
-        if let Some(row) = scan_pid(&pid?, deadline, None)? {
+        if let Some(row) = scan_pid(&pid?, deadline, scope)? {
             rows.merge(row);
         }
     }
@@ -256,10 +199,24 @@ pub(super) fn scan_hygiene_processes(
     Ok(rows)
 }
 
-enum ProcessAccess {
-    OwnUser,
-    Privileged,
-    ForeignUser,
+/// Require evidence for every visible process.
+pub(super) fn scan_hygiene_processes(
+    root: &Path,
+    deadline: Instant,
+) -> io::Result<HygieneInventory> {
+    scan_processes(root, deadline, ScanScope::Complete)
+}
+
+#[derive(Clone, Copy)]
+enum ScanScope {
+    Complete,
+    Conservative(u32),
+    SingleUser(u32),
+}
+
+struct ProcessAccess {
+    owned: bool,
+    can_bypass_privacy: bool,
 }
 
 /// Determine how missing evidence from this process affects cleanup protections.
@@ -284,15 +241,10 @@ fn process_access(pid: &Path, uid: u32) -> io::Result<Option<ProcessAccess>> {
         .ok_or_else(invalid_inventory)?;
     let override_access = (1 << 1) | (1 << 2); // CAP_DAC_OVERRIDE and CAP_DAC_READ_SEARCH.
     let setuid = 1 << 7; // CAP_SETUID.
-    Ok(Some(
-        if uids.contains(&0) || permitted & (override_access | setuid) != 0 {
-            ProcessAccess::Privileged
-        } else if uids.contains(&uid) {
-            ProcessAccess::OwnUser
-        } else {
-            ProcessAccess::ForeignUser
-        },
-    ))
+    Ok(Some(ProcessAccess {
+        owned: uids.contains(&uid),
+        can_bypass_privacy: uids.contains(&0) || permitted & (override_access | setuid) != 0,
+    }))
 }
 
 /// Retain readable foreign references, even when a later read of that PID is denied.
@@ -302,15 +254,32 @@ pub(super) fn scan_degraded_processes(
     deadline: Instant,
     uid: u32,
 ) -> io::Result<HygieneInventory> {
-    let mut rows = HygieneInventory::default();
-    for pid in process_dirs(root)? {
-        remaining(deadline)?;
-        if let Some(row) = scan_pid(&pid?, deadline, Some(uid))? {
-            rows.merge(row);
-        }
-    }
-    remaining(deadline)?;
+    scan_processes(root, deadline, ScanScope::Conservative(uid))
+}
+
+/// Require all own-UID paths and keep any readable foreign references on a single-user host.
+fn scan_single_user_processes(
+    root: &Path,
+    deadline: Instant,
+    uid: u32,
+) -> io::Result<HygieneInventory> {
+    let mut rows = scan_processes(root, deadline, ScanScope::SingleUser(uid))?;
+    rows.reader_notice =
+        Some("using own-user process inventory; foreign references may be unreadable".into());
     Ok(rows)
+}
+
+/// Continue probing a foreign process when this part of its evidence is inaccessible.
+fn visible<T>(result: io::Result<T>, partial_foreign: bool) -> io::Result<Option<T>> {
+    match result {
+        Err(error)
+            if partial_foreign
+                && (error.kind() == io::ErrorKind::PermissionDenied || vanished(&error)) =>
+        {
+            Ok(None)
+        }
+        result => result.map(Some),
+    }
 }
 
 /// One process's cwd, open files, root, executable and Cargo target settings; `None` when
@@ -318,48 +287,65 @@ pub(super) fn scan_degraded_processes(
 fn scan_pid(
     pid: &Path,
     deadline: Instant,
-    degraded_uid: Option<u32>,
+    scope: ScanScope,
 ) -> io::Result<Option<HygieneInventory>> {
     let mut row = HygieneInventory::default();
     let start = match start_time(pid) {
         Ok(Some(start)) => start,
         Ok(None) => return Ok(None),
-        Err(error) => return partial_process(pid, degraded_uid, row, error),
+        Err(error) => return partial_process(pid, scope, row, error),
+    };
+    let partial_foreign = match scope {
+        ScanScope::SingleUser(uid) => match process_access(pid, uid)? {
+            Some(access) => !access.owned,
+            None => return Ok(None),
+        },
+        _ => false,
     };
     let scanned = (|| {
-        let foreign = foreign_mounts(pid)?;
+        let foreign = visible(foreign_mounts(pid), partial_foreign)?.flatten();
         let foreign = foreign.as_ref();
-        insert_link(&pid.join("cwd"), &mut row.cwds, foreign)?;
+        let link = |path: &Path, paths: &mut _| {
+            visible(
+                insert_link(path, paths, foreign, partial_foreign),
+                partial_foreign,
+            )
+            .map(drop)
+        };
+        link(&pid.join("cwd"), &mut row.cwds)?;
         for name in ["root", "exe"] {
-            insert_link(&pid.join(name), &mut row.open_paths, foreign)?;
+            link(&pid.join(name), &mut row.open_paths)?;
         }
-        for fd in fs::read_dir(pid.join("fd"))? {
-            remaining(deadline)?;
-            match fd {
-                Ok(fd) => insert_link(&fd.path(), &mut row.open_paths, foreign)?,
-                Err(error) if vanished(&error) => continue,
-                Err(error) => return Err(error),
+        if let Some(fds) = visible(fs::read_dir(pid.join("fd")), partial_foreign)? {
+            for fd in fds {
+                remaining(deadline)?;
+                match fd {
+                    Ok(fd) => link(&fd.path(), &mut row.open_paths)?,
+                    Err(error) if vanished(&error) => continue,
+                    Err(error) => return Err(error),
+                }
             }
         }
-        for field in fs::read(pid.join("environ"))?.split(|byte| *byte == 0) {
+        let environ = visible(fs::read(pid.join("environ")), partial_foreign)?.unwrap_or_default();
+        for field in environ.split(|byte| *byte == 0) {
             remaining(deadline)?;
             if let Some(value) = field
                 .strip_prefix(b"CARGO_TARGET_DIR=")
                 .or_else(|| field.strip_prefix(b"CARGO_BUILD_TARGET_DIR="))
                 .filter(|value| !value.is_empty())
             {
-                row.cargo_targets.insert(
-                    process_cargo_path(pid, Path::new(OsStr::from_bytes(value)))?
-                        .into_os_string()
-                        .into_encoded_bytes(),
-                );
+                let target = process_cargo_path(pid, Path::new(OsStr::from_bytes(value)));
+                if let Some(target) = visible(target, partial_foreign)? {
+                    row.cargo_targets
+                        .insert(target.into_os_string().into_encoded_bytes());
+                }
             }
         }
         Ok(())
     })();
     match (start_time(pid), scanned) {
         (Ok(time), _) if time != Some(start) => Ok(None),
-        (_, Err(error)) | (Err(error), _) => partial_process(pid, degraded_uid, row, error),
+        (_, Err(error)) | (Err(error), _) => partial_process(pid, scope, row, error),
         (Ok(_), Ok(())) => Ok(Some(row)),
     }
 }
@@ -367,21 +353,27 @@ fn scan_pid(
 /// Keep any readable references when the fallback cannot inspect the whole process.
 fn partial_process(
     pid: &Path,
-    degraded_uid: Option<u32>,
+    scope: ScanScope,
     mut row: HygieneInventory,
     error: io::Error,
 ) -> io::Result<Option<HygieneInventory>> {
     // Only the start-time check can establish that the process vanished.
-    let Some(uid) = degraded_uid.filter(|_| error.kind() == io::ErrorKind::PermissionDenied) else {
+    let ScanScope::Conservative(uid) = scope else {
         return Err(error);
     };
+    if error.kind() != io::ErrorKind::PermissionDenied {
+        return Err(error);
+    }
     match process_access(pid, uid)? {
-        Some(ProcessAccess::OwnUser) => {
-            row.unreadable_own_processes = 1;
+        Some(access) if access.can_bypass_privacy => Err(error),
+        Some(access) => {
+            row.unreadable_own_processes = usize::from(access.owned);
             Ok(Some(row))
         }
-        Some(ProcessAccess::ForeignUser) => Ok(Some(row)),
-        Some(ProcessAccess::Privileged) => Err(error),
         None => Ok(None),
     }
 }
+
+#[cfg(test)]
+#[path = "disk_runtime_uid_tests.rs"]
+mod uid_tests;

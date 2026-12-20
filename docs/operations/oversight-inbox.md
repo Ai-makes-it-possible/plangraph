@@ -9,6 +9,12 @@ The user service allows up to 90 seconds for each invocation. The oversight
 CLI tests launch the Cargo-built binary in a temporary home with an isolated
 environment.
 
+Oversight resolves deploy roles from `PG_HOST_ROLES`, then `host-roles`, then
+the local entry in `hosts.json`. Both files are under
+`${XDG_CONFIG_HOME:-$HOME/.config}/plangraph`, which also supplies the remote
+inventory. A malformed registry or invalid role found during role resolution
+refuses the run before updating its heartbeat.
+
 The service uses the standard checkout under `~/code/plangraph` for Git-backed
 checks. Set the service working directory for installations with another
 checkout location.

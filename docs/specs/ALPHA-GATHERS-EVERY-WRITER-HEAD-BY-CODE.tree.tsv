@@ -1,0 +1,14 @@
+path	write	budget	entry points	new or changed
+rust/pg-spawnd/src/native_writer.rs	write	210	recoverable terminal head and delivery state	changed
+rust/pg-spawnd/src/native_writer_commands.rs	write	135	main baseline for fresh writers	changed
+rust/pg-spawnd/src/native_writer_host.rs	write	170	private head pin and destination validation	changed
+rust/pg-spawnd/src/native_writer_alpha_tests.rs	write	200	historical intake and independent batch fixtures	changed
+rust/plangraph-cli/src/feeder/workflow.rs	write	100	batch branch and source binding	changed
+rust/plangraph-cli/src/oversight/checks/alpha.rs	write	220	batch delivery and idle findings	changed
+rust/plangraph-cli/src/oversight/checks/alpha_tests.rs	write	200	delivery and capacity fixtures	changed
+rust/plangraph-cli/src/oversight/checks.toml	write	35	delivery finding policy	changed
+rust/pg-spawnd/src/native_writer_test_driver.rs	write	75	fake writer head preservation	changed
+rust/pg-spawnd/src/native_writer_crash_fixture.rs	write	45	retry and recovery callback delegation	changed
+rust/pg-spawnd/src/native_writer_tests.rs	write	65	ordinary completion fixture	changed
+rust/pg-spawnd/src/native_writer_quota_tests.rs	write	35	held writer head fixture	changed
+changelog.d/ALPHA-GATHERS-EVERY-WRITER-HEAD-BY-CODE.md	write	10	release fragment	changed

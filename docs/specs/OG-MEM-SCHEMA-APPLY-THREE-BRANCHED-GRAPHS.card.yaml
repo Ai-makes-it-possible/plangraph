@@ -1,0 +1,36 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "OG-MEM-SCHEMA-APPLY-THREE-BRANCHED-GRAPHS": {
+      "outcome": "Apply and verify the approved memory schema on each of the three deferred graphs after its branch inventory shows only main.",
+      "read_set": [
+        "docs/omnigraph/runbook.md",
+        "docs/omnigraph/operations.md",
+        "docs/omnigraph/schema.md",
+        "docs/og-memory-contract.md",
+        "rust/og-memory/src/approved_schema.rs",
+        "rust/og-memory/tests/fixtures/memory-v1-approved.pg",
+        "docs/specs/OG-IMPORT-BRANCHES-MERGE-OR-ARCHIVE.md"
+      ],
+      "write_set": [],
+      "exports": [
+        "memory-schema-apply evidence v1",
+        "OG_BRANCH_EVIDENCE_SHA256",
+        "OG_SCHEMA_APPROVED_SHA256"
+      ],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "test -n \"${OG_BRANCH_EVIDENCE_SHA256:?verified predecessor digest required}\" &&\ntest -n \"${OG_SCHEMA_APPROVED_SHA256:?approved D-6754 schema digest required}\" &&\nbranch_sha=$(sha256sum < \"${OG_BRANCH_EVIDENCE:?predecessor file required}\") &&\nschema_sha=$(sha256sum < \"${OG_SCHEMA_SOURCE:?approved schema file required}\") &&\nview_sha=$(sha256sum < \"${OG_SCHEMA_EXPECTED_VIEW:?staged canonical schema view required}\") &&\ntest \"${branch_sha%% *}\" = \"$OG_BRANCH_EVIDENCE_SHA256\" &&\ntest \"${schema_sha%% *}\" = \"$OG_SCHEMA_APPROVED_SHA256\" &&\njq -e --arg predecessor \"$OG_BRANCH_EVIDENCE_SHA256\" --arg source \"$OG_SCHEMA_APPROVED_SHA256\" \\\n  --arg view \"${view_sha%% *}\" --slurpfile branch \"$OG_BRANCH_EVIDENCE\" '\n  .version == 1 and (.branch_resolution_ref | length > 0) and\n  .branch_resolution_sha256 == $predecessor and .approved_schema_digest == $source and\n  ($branch | length == 1 and .[0].version == 1) and\n  ($branch[0].graphs | length == 3 and all(.[]; .remaining_refs == [\"main\"])) and\n  .copy_removed_after_all_verified == true and\n  (.graphs | length == 3 and (map(.graph) | unique | length == 3)) and\n  (([.graphs[].graph] | sort) == ([$branch[0].graphs[].graph] | sort)) and\n  all(.graphs[];\n    .refs_before == [\"main\"] and .refs_after == [\"main\"] and\n    (.backup_ref | length > 0) and (.schema_readback_ref | length > 0) and\n    .applied_digest == $source and .schema_readback_sha256 == $view and\n    ((.types_verified | unique) == [\"MemoryRecord\",\"MemorySavedState\"]) and\n    .data_counts_before == .data_counts_after and .verified == true)\n' \"$OG_SCHEMA_EVIDENCE\" &&\ngraph_ids=$(jq -er '.graphs[].graph | select(test(\"^[a-zA-Z0-9][a-zA-Z0-9_-]*$\"))' \"$OG_SCHEMA_EVIDENCE\") &&\ntest \"$(printf '%s\\n' \"$graph_ids\" | wc -l)\" -eq 3 &&\nfor graph in $graph_ids; do\n  cmp -s \"$OG_SCHEMA_EXPECTED_VIEW\" \"${OG_SCHEMA_READBACK_DIR:?schema read-back directory required}/$graph.pg\" || exit 1\ndone",
+      "window_class": null,
+      "risk_tags": [
+        "migration",
+        "live-step"
+      ],
+      "estimate_tokens": 9500,
+      "check_kind": "regression"
+    }
+  }
+}

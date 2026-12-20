@@ -11,8 +11,8 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# The merge queue always runs the full suite on its candidate. PRs, main pushes and manual dispatches
-# use the event-based selector, which can also select full CI for train or ci-full PRs and eligible
+# The merge queue runs the full suite unless the candidate changes only policy documentation.
+# PRs, main pushes and manual dispatches use the event-based selector, which can select full CI for train or ci-full PRs and eligible
 # dispatches. Affected Rust jobs test the changed crates and their dependents (select output
 # rust-packages; empty means the whole workspace).
 # An ordinary draft lane pull request gets a literal ci-gate and its no-test step. Suites stay skipped
@@ -49,7 +49,8 @@ jobs:
       tested: ${{ steps.sel.outputs.tested }}
       evidence: ${{ steps.sel.outputs.evidence }}
       rust-packages: ${{ steps.sel.outputs.rust-packages }}
-      base: ${{ steps.sel.outputs.base }}
+      base: ${{ steps.docs-only.outputs.base || steps.sel.outputs.base }}
+      docs-only-head: ${{ steps.docs-only.outputs.head }}
       pytest-durations: ${{ steps.durations.outputs.artifact }}
     permissions:
       actions: read
@@ -58,17 +59,52 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0, persist-credentials: false}
-      - &ci-policy-toolchain
-        uses: ./.github/actions/setup-rust
-        if: *run-suites
-        with:
-          configure-cache: 'false'
-      - &base-ci-policy
-        name: Build the base CI policy
-        if: *run-suites
+      - id: docs-only
+        name: Classify docs-only changes
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         run: |
+          set -euo pipefail
+          # Both policy inputs must exist on the base before using its docs-only gate.
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 0
+          policy=$(git show "$BASE_SHA:rust/plangraph-cli/src/ci_select/docs-only.patterns" 2>/dev/null) || exit 0
+          registry=$(git show "$BASE_SHA:rust/plangraph-cli/src/ci_select/rust-inputs.txt" 2>/dev/null) || exit 0
+          mapfile -t patterns <<< "$policy"
+          mapfile -t inputs <<< "$registry"
+          range="$BASE_SHA..$HEAD_SHA"
+          if [ "$EVENT" = pull_request ]; then range="$BASE_SHA...$HEAD_SHA"; fi
+          docs_only_paths() {
+            local path input changed=
+            while IFS= read -r -d '' path; do
+              [[ "$path" != *[[:cntrl:]]* && "$path" =~ ${patterns[0]} && ! "$path" =~ ${patterns[1]} ]] || return 1
+              for input in "${inputs[@]}"; do
+                [[ -z "$input" || "$input" == \#* ]] && continue
+                # Registry globs use only stars, which span slashes in this comparison.
+                # shellcheck disable=SC2053
+                [[ "$path" != ${input#worker } ]] || return 1
+              done
+              changed=true
+            done
+            [ "$changed" = true ]
+          }
+          export LC_ALL=C
+          if git diff --name-only -z --no-ext-diff --ignore-submodules=none --no-renames "$range" -- |
+            iconv -f UTF-8 -t UTF-8 | docs_only_paths; then
+            printf 'base=%s\nhead=%s\n' "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+            printf 'Docs-only changes at %s against %s\n' "$HEAD_SHA" "$BASE_SHA"
+          fi
+      - uses: ./.github/actions/setup-rust
+        if: steps.docs-only.outputs.head == ''
+        with: &ci-policy-toolchain
+          configure-cache: 'false'
+      - name: Build the base CI policy
+        if: steps.docs-only.outputs.head == ''
+        env: &base-ci-policy-env
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: &base-ci-policy |
           set -euo pipefail
           if [ -n "$BASE_SHA" ] && git cat-file -e "$BASE_SHA:rust/plangraph-cli/src/ci_select/mod.rs"; then
             source=$(mktemp -d "$RUNNER_TEMP/ci-base.XXXXXX")
@@ -82,6 +118,7 @@ jobs:
       # The diff base: the pull request base, the merge queue base, or the sha a push to main moved from.
       - id: sel
         name: Select test suites
+        if: steps.docs-only.outputs.head == ''
         env:
           GH_TOKEN: ${{ github.token }}
           LAND_CREATOR_ID: ${{ vars.LAND_CREATOR_ID }}
@@ -197,7 +234,7 @@ jobs:
           retention-days: 1
 
   # D-1751: public-pattern scrub over the whole tree. No --words and no private rules:
-  # the private word list never enters CI; output is path:line:rule only. Runs on every change.
+  # the private word list never enters CI; output is path:line:rule only.
   scrub:
     name: 'Public scrub: no private names or secrets'
     needs: select
@@ -307,18 +344,20 @@ jobs:
         run: git fetch origin main:refs/remotes/origin/main
       - env:
           CHANGELOG_BASE: ${{ github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before || github.event.merge_group.base_sha || '' }}
+          DOCS_ONLY_BASE: ${{ needs.select.outputs.docs-only-head != '' && needs.select.outputs.base || '' }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]; then
             echo "Dispatch head is current main. No changelog range."
             exit 0
           fi
-          cargo run --locked --quiet --manifest-path rust/Cargo.toml -p pg-policy -- --check-changelog-docs
+          CHANGELOG_BASE="${DOCS_ONLY_BASE:-$CHANGELOG_BASE}" cargo run --locked --quiet --manifest-path rust/Cargo.toml -p pg-policy -- --check-changelog-docs
 
   # The gate and landing do not wait for this external container and PyPI smoke test.
   readme-clean:
     name: 'Clean container: README 15-minute path'
     continue-on-error: true
-    if: *run-suites
+    needs: select
+    if: ${{ !cancelled() && needs.select.result != 'skipped' && needs.select.outputs.docs-only-head == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -1723,8 +1762,13 @@ jobs:
       - uses: actions/checkout@v4
         if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && !github.event.changes.base) || (github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) }}
         with: {fetch-depth: 0, persist-credentials: false}
-      - *ci-policy-toolchain
-      - *base-ci-policy
+      - uses: ./.github/actions/setup-rust
+        if: *run-suites
+        with: *ci-policy-toolchain
+      - name: Build the base CI policy
+        if: *run-suites
+        env: *base-ci-policy-env
+        run: *base-ci-policy
       - name: Reuse completed full PR gate
         if: ${{ needs.select.outputs.duplicate != '' }}
         run: printf '%s\n' 'Full PR checks already ran on this merge commit.'
@@ -1734,6 +1778,7 @@ jobs:
           NEEDS_JSON: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
@@ -1742,10 +1787,19 @@ jobs:
           SELECT_TESTED: ${{ needs.select.outputs.tested }}
           SELECT_DUPLICATE: ${{ needs.select.outputs.duplicate }}
           SELECT_RUST_PACKAGES: ${{ needs.select.outputs.rust-packages }}
+          SELECT_DOCS_ONLY_HEAD: ${{ needs.select.outputs.docs-only-head }}
         run: |
           set -euo pipefail
           args=(--needs "$NEEDS_JSON" --event "$EVENT"
             --base-ref "$PR_BASE_REF" --head-ref "$PR_HEAD_REF" --labels "$PR_LABELS")
+          if [ -n "${SELECT_DOCS_ONLY_HEAD:-}" ]; then
+            if [ -z "${CI_BASE_POLICY:-}" ]; then
+              echo 'ci-gate: docs-only selection requires the base CI policy' >&2
+              exit 1
+            fi
+            "$CI_BASE_POLICY" ci gate "${args[@]}" --base "$BASE_SHA" --head "$HEAD_SHA"
+            exit 0
+          fi
           if [ -n "${CI_BASE_POLICY:-}" ]; then
             "$CI_BASE_POLICY" ci gate "${args[@]}"
           elif [ "$EVENT" = workflow_dispatch ] || [[ "$BASE_SHA" =~ ^0+$ ]]; then
