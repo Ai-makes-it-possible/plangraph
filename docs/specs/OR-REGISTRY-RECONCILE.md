@@ -152,7 +152,7 @@ order.
 ### Checkpoints at the current base
 
 Slice 1 landed in PR #1441, recorded under D-7262
-(`plangraph-data:router/docs/decisions-log.md:7030`). The checkpoint specs
+(router data `router/docs/decisions-log.md:7030`). The checkpoint specs
 below were prepared at `c4fac016f53388403c4d5daf184d54ef59524558`.
 The parent card still describes the reviewed slice 1 artifact.
 

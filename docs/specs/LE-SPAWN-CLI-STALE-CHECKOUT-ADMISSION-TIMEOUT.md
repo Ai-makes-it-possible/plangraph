@@ -1,6 +1,6 @@
 # LE-SPAWN-CLI-STALE-CHECKOUT-ADMISSION-TIMEOUT
 
-- plan_source. Keeper item `plangraph:LE-SPAWN-CLI-STALE-CHECKOUT-ADMISSION-TIMEOUT`; D-5864 in `plangraph-data:router/docs/decisions-log.md:1328`.
+- plan_source. Keeper item `plangraph:LE-SPAWN-CLI-STALE-CHECKOUT-ADMISSION-TIMEOUT`; D-5864 in router data `router/docs/decisions-log.md:1328`.
 - base commit. c4fac016f53388403c4d5daf184d54ef59524558
 - card SHA-256. 25017c34613bcf7fece9387a3b11b75d8cdb44da0e65eec26e9caf3d3c197ee0
 - tree SHA-256. c1c7d3890a1d36fba467d8cce52cb1c92f175d9c7845234e7cde500801ad185b

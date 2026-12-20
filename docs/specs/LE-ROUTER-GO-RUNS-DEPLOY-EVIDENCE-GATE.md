@@ -1,6 +1,6 @@
 # LE-ROUTER-GO-RUNS-DEPLOY-EVIDENCE-GATE
 
-- plan_source. Keeper item `plangraph:LE-ROUTER-GO-RUNS-DEPLOY-EVIDENCE-GATE`; D-7149 in `plangraph-data:router/docs/decisions-log.md:94`.
+- plan_source. Keeper item `plangraph:LE-ROUTER-GO-RUNS-DEPLOY-EVIDENCE-GATE`; D-7149 in router data `router/docs/decisions-log.md:94`.
 - base commit. c4fac016f53388403c4d5daf184d54ef59524558
 - card SHA-256. ff3a67e253c501e002c1b3ca692d76487c1adf4a3a370ccb55912491f9b804d4
 - tree SHA-256. 227af12c258b7394f0b2aa53997fa14ef047e0ec9b2752c546e965d3a724c08f
@@ -12,7 +12,7 @@ Bind a deployment report and exception evaluation to the active GO decision befo
 
 ## Decision sources
 
-- D-7149 removed `plangraph-data:router/bin/go-row-gate` before data base `33476bb8`. At the pinned Plangraph base `land/finish.rs::finish` publishes a GO row after a verified merge, and `land/go_verify.rs::verify` validates a different train evidence input. Applying a deployment refusal to the finish path would withhold a close record after merge and requires a separate authority decision.
+- D-7149 removed router data `router/bin/go-row-gate` before data base `33476bb8`. At the pinned Plangraph base `land/finish.rs::finish` publishes a GO row after a verified merge, and `land/go_verify.rs::verify` validates a different train evidence input. Applying a deployment refusal to the finish path would withhold a close record after merge and requires a separate authority decision.
 - Prerequisite TRAIN-DEPLOYMENT-EVIDENCE-GO-ENFORCEMENT is visible on historical commit `5761fb36e` at `docs/deploy-evidence.md`. Its deploy-evidence report/gate and inventory setting are absent from the pinned main. That document is historical evidence, not a base interface. It describes a 24-hour pending-age threshold and dated exceptions of at most 14 days. Carry those thresholds only if the prerequisite lands with the same contract; use the landed gate's rules directly.
 - DEFAULT retire the legacy router integration or fold the invariant into the present deployment policy after the prerequisite is merged. Alternatives are an approved pre-merge phase for blocking publication or an explicit post-merge policy specifying when GO recording and closure can be withheld.
 

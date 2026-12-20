@@ -1,6 +1,6 @@
 # ITEM-SUPERSEDE-GATE
 
-- plan_source. Keeper item `plangraph:ITEM-SUPERSEDE-GATE`; operator instructions in the brief and experiment rule 3.76 at `plangraph-data:router/DECISIONS.md:140` (D-6747).
+- plan_source. Keeper item `plangraph:ITEM-SUPERSEDE-GATE`; operator instructions in the brief and experiment rule 3.76 at router data `router/DECISIONS.md:140` (D-6747).
 - base commit. c4fac016f53388403c4d5daf184d54ef59524558
 - card SHA-256. 3b96f06536e075e54464996b9d099b10b37cef679ebaf0b4da4b4cb8bde7fb77
 - tree SHA-256. b275fad972711e41e27b49b406ad19f5e88fe5b9caf644b93ecbe06b044d3e28

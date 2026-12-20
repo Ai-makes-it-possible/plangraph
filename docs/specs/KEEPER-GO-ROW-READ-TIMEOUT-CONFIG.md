@@ -1,6 +1,6 @@
 # KEEPER-GO-ROW-READ-TIMEOUT-CONFIG
 
-- plan_source. Keeper item `plangraph:KEEPER-GO-ROW-READ-TIMEOUT-CONFIG`; D-7149 in `plangraph-data:router/docs/decisions-log.md:94`.
+- plan_source. Keeper item `plangraph:KEEPER-GO-ROW-READ-TIMEOUT-CONFIG`; D-7149 in router data `router/docs/decisions-log.md:94`.
 - base commit. c4fac016f53388403c4d5daf184d54ef59524558
 - card SHA-256. 1d3db2b05ee0ce7e97b1bc521bbc0d2faae886bc2defc50a05c4fc99ab1361ad
 - tree SHA-256. 227af12c258b7394f0b2aa53997fa14ef047e0ec9b2752c546e965d3a724c08f
@@ -8,7 +8,7 @@
 
 ## Objective
 
-Configure the Keeper read deadline for the real GO gate. The brief identifies `plangraph-data:router/bin/go-row-gate`, which D-7149 removed under rule 3.124(5) before the pinned data main. Data base is commit `33476bb8`.
+Configure the Keeper read deadline for the real GO gate. The brief identifies router data `router/bin/go-row-gate`, which D-7149 removed under rule 3.124(5) before the pinned data main. Data base is commit `33476bb8`.
 
 ## Decision sources
 
@@ -20,7 +20,7 @@ Use a single monotonic start before attempt one, per-attempt enforcement and exa
 
 ## Call paths
 
-The historical router shell gate in data is gone. If retargeted, drive `plangraph land-train finish` through `rust/plangraph-cli/src/land/cli.rs::run`, `finish.rs::finish` and its confirmed read. Router configuration remains data-owned, `plangraph-data:router/config`; the reader and test would live in plangraph.
+The historical router shell gate in data is gone. If retargeted, drive `plangraph land-train finish` through `rust/plangraph-cli/src/land/cli.rs::run`, `finish.rs::finish` and its confirmed read. Router configuration remains data-owned, router data `router/config`; the reader and test would live in plangraph.
 
 ## Reuse
 

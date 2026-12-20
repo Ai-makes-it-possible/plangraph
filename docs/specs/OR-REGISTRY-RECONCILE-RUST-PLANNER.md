@@ -8,7 +8,7 @@
 
 ## Objective
 
-Implement the Rust candidate projection used before route ranking. Slice 1 of OR-REGISTRY-RECONCILE landed in PR #1441 (D-7262 in `plangraph-data:router/docs/decisions-log.md:7030`). This checkpoint supplies the typed input to the downstream Rust dispatch and exercises it with replay data while the fleet uses slice 1.
+Implement the Rust candidate projection used before route ranking. Slice 1 of OR-REGISTRY-RECONCILE landed in PR #1441 (D-7262 in router data `router/docs/decisions-log.md:7030`). This checkpoint supplies the typed input to the downstream Rust dispatch and exercises it with replay data while the fleet uses slice 1.
 
 ## Decision sources
 
