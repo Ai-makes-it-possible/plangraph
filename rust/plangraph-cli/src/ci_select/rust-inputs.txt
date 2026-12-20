@@ -118,7 +118,6 @@ src/plangraph/config/improve_protected_paths.json
 docs/schemas/**
 docs/flow-watchdog.md
 docs/native-codex-writer.md
-docs/operations/spawner-routing-algorithm.md
 # rust/plangraph-cli/tests/site_config.rs parses its example.
 docs/site-config.md
 docs/placement-rules.md
@@ -213,12 +212,9 @@ tools/changelog_fold.py
 tools/check_changelog_docs.py
 tools/check_file_size.py
 tools/check_new_code_lang.py
-configuration/native_writer_efforts.json
 deploy/watchdog/watchdog.xml
 skills/plangraph-planning/references/task-contract.md
-src/plangraph/config/spawner-review-order.json
 src/plangraph/review/writer_brief.md
-tools/ci_select.py
 tools/claude_usage_policy.json
 tools/ci_commit_gate.py
 tools/check_push_gate.py
@@ -236,4 +232,3 @@ tools/preflight_private_scrub.py
 deploy/omniroute/lib/invoke-go-gate.ps1
 deploy/omniroute/clients/*.jsonc
 deploy/omniroute/clients/models.md
-# Inputs for the pg-policy repository configuration tests.
