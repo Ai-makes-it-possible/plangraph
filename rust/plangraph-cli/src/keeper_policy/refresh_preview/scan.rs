@@ -105,6 +105,8 @@ pub(super) fn warm_scan(py: &Python, scan: &Object<'_>, candidates: &Object<'_>)
             );
             match read_index(py, &read, &git, name, &yes, budget)? {
                 Ok(index) => {
+                    // Classification belongs to this generation, not the adapter's shared index.
+                    let index = index.method("copy", &[])?;
                     warmed.method("__setitem__", &[name, &index])?;
                     ready.push((project, name, index));
                 }
