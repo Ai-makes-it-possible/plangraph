@@ -1,0 +1,45 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-FRICTION-WITHOUT-A-GATE-REPORTED-EACH-PASS": {
+      "outcome": "Make each pass account for untracked friction from every configured source and block handoff on unresolved or unverified findings.",
+      "read_set": [
+        "rust/plangraph-cli/src/oversight/checks/friction.rs",
+        "rust/plangraph-cli/src/oversight/collect.rs",
+        "rust/plangraph-cli/src/oversight/mod.rs",
+        "rust/pg-spawnd/src/session/restart/cli.rs",
+        "deploy/systemd/plangraph-oversight-check.service",
+        "deploy/manifest.toml"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/oversight/checks/friction.rs",
+        "rust/plangraph-cli/src/oversight/collect.rs",
+        "rust/plangraph-cli/src/oversight/mod.rs",
+        "rust/plangraph-cli/tests/oversight.rs",
+        "rust/plangraph-cli/tests/site_resume_cli.rs",
+        "docs/SESSION-LIFECYCLE.md",
+        "changelog.d/oversight-friction-coverage.md",
+        "docs/host-tools.md",
+        "docs/operations/oversight-inbox.md"
+      ],
+      "exports": [
+        "friction.untracked",
+        "plangraph oversight handoff-check",
+        "plangraph resume-digest --role ROLE"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight friction && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test site_resume_cli friction",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 31000
+    }
+  }
+}

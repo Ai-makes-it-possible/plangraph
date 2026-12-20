@@ -1,0 +1,16 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/land/deploy_guard.rs	write	145	Expose typed queue preflight receipt	changed
+rust/plangraph-cli/src/land/cli.rs	write	85	Bind deployed-base verdict to exact queue candidate	changed
+rust/plangraph-cli/src/deploy_manifest/report.rs	write	95	Shared operator deployment summary	changed
+rust/plangraph-cli/src/watchers.rs	write	35	Daily line uses shared deployment summary	changed
+rust/plangraph-cli/src/site/resume.rs	write	65	Digest renders shared deployment summary	changed
+rust/plangraph-cli/src/site/mod.rs	write	35	Call deployment summary for orchestration roles	changed
+rust/plangraph-cli/tests/deploy_guard_core.rs	write	180	Production guard and queue boundary fixtures	changed
+rust/plangraph-cli/tests/deploy_status.rs	write	145	Fleet status and daily presentation fixtures	changed
+rust/plangraph-cli/tests/site_resume_cli.rs	write	55	Resume digest deployment debt fixture	changed
+rust/plangraph-cli/tests/keeper_deploy_live_close.rs	write	190	Live close contract through Keeper HTTP	new
+skills/attended-implementer/references/operating-model.md	write	35	Require preflight in attended queue admission	changed
+docs/landing-train.md	write	45	Queue preflight and debt readback	changed
+changelog.d/deploy-guard-queue-proof.md	write	5	Release note	new
+docs/site-config.md	write	55	Document changed behavior at the mapped entry point	changed
+docs-map.d/f5eb77ba0a9ff73129ce44826af2ab28787132876b6811e4155846c3d6f0097c.map	write	1	rust/plangraph-cli/tests/keeper_deploy_live_close.rs -> docs/landing-train.md	new

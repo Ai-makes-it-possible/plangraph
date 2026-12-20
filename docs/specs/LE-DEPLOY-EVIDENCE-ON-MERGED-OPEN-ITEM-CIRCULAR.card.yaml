@@ -1,0 +1,41 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-DEPLOY-EVIDENCE-ON-MERGED-OPEN-ITEM-CIRCULAR": {
+      "outcome": "Demonstrate on the deployed Keeper that an authorized role can attach deploy evidence to a merged open item without a claim.",
+      "read_set": [
+        "src/plangraph/keeper/store_verbs.py",
+        "tests/test_keeper_merged_open_deploy_evidence.py",
+        "rust/plangraph-cli/src/keeper_deploy.rs",
+        "rust/plangraph-cli/tests/keeper_deploy_smoke.rs",
+        "rust/plangraph-cli/src/site/keeper_as.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_deploy.rs",
+        "rust/plangraph-cli/tests/keeper_deploy_smoke.rs",
+        "docs/KEEPER.md",
+        "changelog.d/keeper-open-deploy-canary.md",
+        "deploy/systemd/README.md"
+      ],
+      "exports": [
+        "Keeper add_evidence kind deploy",
+        "Keeper add_evidence_router",
+        "Keeper deployment canary readback"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_deploy_smoke open_merged_deploy",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "live-step"
+      ],
+      "estimate_tokens": 22000
+    }
+  }
+}
