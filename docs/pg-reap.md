@@ -196,16 +196,23 @@ of canonical absolute directories in the user configuration file
 `plangraph/hand-writer-reaper.env`. Each root contains the writer clones as
 immediate children. With the setting absent, the scheduled pass has no candidates.
 See [the environment example](../deploy/systemd/hand-writer-reaper.env.example).
-The worktree sweep timer invokes `pg-worktree-sweep --reap-hand-writers`
-after its approval report. The automatic pass uses GitHub authentication for
-each clone's origin and the existing privileged process reader where needed.
+The worktree sweep timer runs `pg-worktree-sweep --reap-hand-writers` as a
+service pre-start command. Cleanup gets its inspection window before the
+approval report starts. It uses GitHub authentication for each clone's origin
+and the existing privileged process reader where needed.
 
 A merged or closed pull request releases ignored Cargo targets with a valid
 `CACHEDIR.TAG` at `target`, `rust/target`, or `rust/worker/target`. A clean
 clone can also be removed when its HEAD and local branch and tag commits are
-reachable from origin. Open pulls, unavailable evidence, tracked or untracked
-work, protected projects (including named projects nested in any candidate),
-and in-use paths keep the applicable directory. The
-journal summary lists removed paths, retained paths with reasons, and estimated
+reachable from origin. The unlink check refreshes pull state and, for a source
+clone, publication before checking the checkout again. Open pulls, unavailable
+evidence, local work, protected projects and in-use paths keep the applicable
+directory. The site policy protects existing project ancestors and nested
+directories with a configured project name, while files may share that name.
+The reserved default substrings still protect any path containing them.
+
+The summary lists removed paths, retained paths with reasons, and estimated
 allocated bytes reclaimed. Missing safety authority also writes an error to
-the summary and fails the unit. The existing cleanup journal records mutations.
+the summary and fails the unit. Missing roots, protection refusals, exhausted
+inspection budgets, and concurrent cleanup are reported as skips. The existing
+cleanup journal records mutations.

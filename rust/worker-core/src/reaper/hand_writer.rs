@@ -1,5 +1,5 @@
 //! Git and pull-request evidence for hand-launched writer clones.
-use super::{has_checkout_target, keep, unavailable, Cleanup, Mode, PullReader};
+use super::{has_checkout_target, keep, root_io, unavailable, Cleanup, Mode, PullReader};
 use crate::{
     disk_hygiene::Report,
     main_target::{git_file, git_status, git_until},
@@ -48,7 +48,9 @@ pub(super) fn reap_clone(
         }
         Err(io::Error::other("no merged or closed PR"))
     };
-    finished()?;
+    if mode == Mode::ClonesAndTargets {
+        finished()?;
+    }
     let original_head = git_until(clone, &["rev-parse", "HEAD"], cleanup.end)?;
     let unchanged = || {
         if checked_branch(clone, cleanup.end)? != branch
@@ -58,7 +60,15 @@ pub(super) fn reap_clone(
         }
         Ok(())
     };
-    cleanup.checkout_targets(clone, clone, unchanged, report);
+    cleanup.checkout_targets(
+        clone,
+        clone,
+        || {
+            finished()?;
+            unchanged()
+        },
+        report,
+    );
     if mode == Mode::TargetsOnly {
         return Ok(());
     }
@@ -77,10 +87,6 @@ pub(super) fn reap_clone(
         return Err(io::Error::other("clone owns or uses another checkout"));
     }
     let bytes = cleanup.measure(clone, Some(&clone.join(".git")))?;
-    unchanged()?;
-    finished()?;
-    published(clone, cleanup.end)?;
-    // Repository and mount checks run again at the shared unlink boundary.
     cleanup.remove(
         root,
         clone,
@@ -89,15 +95,17 @@ pub(super) fn reap_clone(
         bytes,
         "finished-hand-writer-clone",
         || {
+            unchanged()?;
+            finished()?;
+            published(clone, cleanup.end)?;
             if !crate::sweep_facts::clean_status(clone)?
                 || merged_sweep::inventory(clone)?.len() != 1
                 || !reap_journal::directory(&clone.join(".git")).is_ok_and(|meta| meta.is_dir())
             {
                 return Err(io::Error::other("dirty or changed checkout"));
             }
-            Ok(())
+            unchanged()
         },
-        unchanged,
         report,
     )?;
     Ok(())
@@ -163,27 +171,33 @@ fn published(clone: &Path, end: Instant) -> io::Result<()> {
 
 /// Stream validated negative tips to Git's stdin without a stdout or argument-size ceiling.
 fn advertised_tips(
-    advertised: impl BufRead,
+    mut advertised: impl BufRead,
     tips: &mut impl Write,
     end: Instant,
 ) -> io::Result<usize> {
     let mut count = 0;
-    for row in advertised.lines() {
+    let mut row = Vec::new();
+    while advertised.read_until(b'\n', &mut row)? != 0 {
         if Instant::now() >= end {
             return Err(io::ErrorKind::TimedOut.into());
         }
-        let row = row?;
-        let (sha, reference) = row
-            .split_once('\t')
+        let record = row.strip_suffix(b"\n").unwrap_or(&row);
+        let tab = record
+            .iter()
+            .position(|&byte| byte == b'\t')
             .ok_or_else(|| io::Error::other("invalid remote ref"))?;
-        if !matches!(sha.len(), 40 | 64) || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        let sha = &record[..tab];
+        if !matches!(sha.len(), 40 | 64) || !sha.iter().all(u8::is_ascii_hexdigit) {
             return Err(io::Error::other("invalid remote object id"));
         }
-        if reference.is_empty() {
+        if tab + 1 == record.len() {
             return Err(io::Error::other("invalid remote ref"));
         }
-        writeln!(tips, "^{sha}")?;
+        tips.write_all(b"^")?;
+        tips.write_all(sha)?;
+        tips.write_all(b"\n")?;
         count += 1;
+        row.clear();
     }
     Ok(count)
 }
@@ -196,13 +210,15 @@ pub(super) fn inspect_root(
     pulls: &PullReader<'_>,
     report: &mut Report,
 ) -> io::Result<()> {
-    let root = cleanup.root(root)?;
-    let mut clones = fs::read_dir(&root)?
+    cleanup.root(root)?;
+    let mut clones = fs::read_dir(root)
+        .map_err(root_io)?
         .map(|entry| entry.map(|entry| entry.path()))
-        .collect::<io::Result<Vec<_>>>()?;
+        .collect::<io::Result<Vec<_>>>()
+        .map_err(root_io)?;
     clones.sort_unstable();
     for clone in clones {
-        if let Err(error) = reap_clone(cleanup, &root, &clone, mode, pulls, report) {
+        if let Err(error) = reap_clone(cleanup, root, &clone, mode, pulls, report) {
             keep(report, &clone, error);
         }
     }
@@ -227,6 +243,14 @@ mod tests {
             25_000
         );
         assert_eq!(advertised_tips(b"".as_slice(), &mut tips, end).unwrap(), 0);
+        let mut raw_ref = format!("{}\trefs/heads/", "b".repeat(40)).into_bytes();
+        raw_ref.extend_from_slice(b"\xff\n");
+        let mut negative = Vec::new();
+        assert_eq!(
+            advertised_tips(raw_ref.as_slice(), &mut negative, end).unwrap(),
+            1
+        );
+        assert_eq!(negative, format!("^{}\n", "b".repeat(40)).as_bytes());
         let error =
             advertised_tips(b"invalid\trefs/heads/main\n".as_slice(), &mut tips, end).unwrap_err();
         assert_eq!(error.to_string(), "invalid remote object id");
@@ -244,5 +268,18 @@ mod tests {
             error.to_string().starts_with("git symbolic-ref:"),
             "{error}"
         );
+        for args in [
+            &["init", "-b", "main"][..],
+            &["commit", "--allow-empty", "-m", "seed"],
+            &["checkout", "--detach"],
+        ] {
+            let output = crate::git_test_support::command(path)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{args:?}: {output:?}");
+        }
+        let detached = checked_branch(path, Instant::now() + Duration::from_secs(5)).unwrap_err();
+        assert_eq!(detached.to_string(), "no checked-out branch");
     }
 }

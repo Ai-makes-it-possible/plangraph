@@ -416,24 +416,6 @@ fn approved_reaper_keeps_a_worktree_of_a_protected_repository() {
     assert!(tree.exists());
 }
 
-/// An unavailable cleanup lock is reported and fails the scheduled command.
 #[cfg(target_os = "linux")]
-#[test]
-fn scheduled_hand_writer_sweep_reports_and_fails_on_unavailable_lock() {
-    let temp = tempfile::tempdir().unwrap();
-    let state = temp.path();
-    let _held = pg_worker_core::lockfile::try_lock(&state.join("automatic-reap.lock"))
-        .unwrap()
-        .unwrap();
-    let result = std::process::Command::new(env!("CARGO_BIN_EXE_pg-worktree-sweep"))
-        .env("PLANGRAPH_SPAWN_STATE", state)
-        .env("PLANGRAPH_HAND_WRITER_ROOTS", state)
-        .arg("--reap-hand-writers")
-        .output()
-        .unwrap();
-    assert!(!result.status.success(), "{result:?}");
-    let summary = String::from_utf8(result.stdout).unwrap();
-    let row: serde_json::Value =
-        serde_json::from_str(summary.trim().strip_prefix("hand-writer-reap ").unwrap()).unwrap();
-    assert_eq!(row["error"], "another automatic cleanup is running");
-}
+#[path = "reaper/scheduled.rs"]
+mod scheduled;

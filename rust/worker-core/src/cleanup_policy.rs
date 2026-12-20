@@ -123,11 +123,10 @@ impl Policy {
             .contains(lower.strip_suffix(".git").unwrap_or(&lower))
     }
 
-    /// Apply the exact site names and the reserved default substrings during an automatic reap.
-    pub(crate) fn protects_reap_name(&self, name: &str) -> bool {
+    /// Recognize the default names even when embedded in arbitrary cleanup paths.
+    pub(crate) fn contains_reserved_project_name(name: &str) -> bool {
         let lower = name.to_ascii_lowercase();
-        self.protects_project_name(&lower)
-            || DEFAULT_PROJECTS.iter().any(|name| lower.contains(name))
+        DEFAULT_PROJECTS.iter().any(|name| lower.contains(name))
     }
 
     /// Refuse a verified push destination that names a protected owner.

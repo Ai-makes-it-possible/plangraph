@@ -32,11 +32,14 @@ pub(crate) fn git_status(
 
 /// Run a bounded Git probe and refuse unsuccessful status.
 pub(crate) fn git_until(tree: &Path, args: &[&str], deadline: Instant) -> io::Result<Vec<u8>> {
+    let command = args
+        .first()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing Git subcommand"))?;
     let output = git_status(tree, args, deadline, None)?;
     if !output.status.success() {
         return Err(io::Error::other(format!(
-            "git {}: {}",
-            args[0], output.status
+            "git {command}: {}",
+            output.status
         )));
     }
     Ok(output.stdout)
@@ -86,4 +89,18 @@ pub(crate) fn ignored_target(tree: &Path, relative: &str, deadline: Instant) -> 
             &relative,
         ])?
         .is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An empty invocation returns an input error instead of panicking.
+    #[test]
+    fn git_until_rejects_empty_arguments() {
+        let temp = tempfile::tempdir().unwrap();
+        let error =
+            git_until(temp.path(), &[], Instant::now() + Duration::from_secs(5)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    }
 }
