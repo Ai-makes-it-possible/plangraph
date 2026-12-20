@@ -1,0 +1,10 @@
+path	disposition	budget	entry points	status
+rust/pg-spawnd/src/session/restart/lifecycle.rs	write	400	E1 E2	changed
+rust/pg-spawnd/src/session/restart/cli.rs	write	400	E2	changed
+rust/pg-spawnd/src/session/restart/prompt.rs	write	400	E1 E2	new
+rust/pg-spawnd/src/session/restart.rs	write	400	E1 E2	changed
+rust/pg-spawnd/src/session/restart/lifecycle_tests.rs	write	400	E1	changed
+rust/pg-spawnd/tests/session_lifecycle.rs	write	400	E2	changed
+docs/SPAWNER.md	write	400	E1 E2	changed
+capabilities.toml	write	400	E2	changed
+changelog.d/LE-RESTART-PROMPT-STACKS-RESTART-LINES.md	write	12	Acceptance	new

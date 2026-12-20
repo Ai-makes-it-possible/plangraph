@@ -1,0 +1,39 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-RESTART-PROMPT-STACKS-RESTART-LINES": {
+      "outcome": "Build every recycled session prompt with exactly one current restart directive through a shared Rust renderer.",
+      "read_set": [
+        "rust/pg-spawnd/src/session/restart/successor.rs",
+        "rust/pg-spawnd/src/session/restart/stalled.rs",
+        "docs/site-scripts-inventory.md"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/session/restart/lifecycle.rs",
+        "rust/pg-spawnd/src/session/restart/cli.rs",
+        "rust/pg-spawnd/src/session/restart/prompt.rs",
+        "rust/pg-spawnd/src/session/restart.rs",
+        "rust/pg-spawnd/src/session/restart/lifecycle_tests.rs",
+        "rust/pg-spawnd/tests/session_lifecycle.rs",
+        "docs/SPAWNER.md",
+        "capabilities.toml",
+        "changelog.d/LE-RESTART-PROMPT-STACKS-RESTART-LINES.md"
+      ],
+      "exports": [
+        "pg-spawnd session-lifecycle restart-prompt"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --bin pg-spawnd restart_prompt && cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test session_lifecycle restart_prompt",
+      "window_class": null,
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 24000
+    }
+  }
+}

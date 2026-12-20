@@ -1,0 +1,48 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-PARALLEL-LANDERS-VOID-EACH-OTHERS-GO-UNDER-STRICT-PROTECTION": {
+      "outcome": "Admit independently reviewed PR heads to the protected GitHub merge queue without invalidating their authorization when main advances.",
+      "read_set": [
+        "AGENTS.md",
+        "skills/attended-implementer/references/operating-model.md",
+        ".github/workflows/tests.yml",
+        "rust/plangraph-cli/src/land/go_verify.rs",
+        "rust/plangraph-cli/src/land/finish.rs",
+        "rust/plangraph-cli/src/land/go_land.rs",
+        "rust/plangraph-cli/src/land/prior_ci.rs",
+        "rust/plangraph-cli/src/land/main_state.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/land/mod.rs",
+        "rust/plangraph-cli/src/land/cli.rs",
+        "rust/plangraph-cli/src/land/queue_admission.rs",
+        "rust/plangraph-cli/src/land/queue_admission_tests.rs",
+        "rust/plangraph-cli/src/land/main_gh.rs",
+        "skills/attended-implementer/references/operating-model.md",
+        "docs/landing-train.md",
+        "capabilities.toml",
+        "rust/plangraph-cli/src/land/finish.rs",
+        "rust/plangraph-cli/src/land/finish_resume_tests.rs",
+        "changelog.d/LE-PARALLEL-LANDERS-VOID-EACH-OTHERS-GO-UNDER-STRICT-PROTECTION.md"
+      ],
+      "exports": [
+        "plangraph land-train queue-admit"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml --locked -p plangraph-cli --lib queue_admission",
+      "window_class": null,
+      "risk_tags": [
+        "auth",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 51000
+    }
+  }
+}

@@ -1,0 +1,12 @@
+path	disposition	budget	entry points	status
+rust/plangraph-cli/src/land/mod.rs	write	400	E1	changed
+rust/plangraph-cli/src/land/cli.rs	write	400	E1	changed
+rust/plangraph-cli/src/land/queue_admission.rs	write	400	E1 E2	new
+rust/plangraph-cli/src/land/queue_admission_tests.rs	write	400	E1 E2	new
+rust/plangraph-cli/src/land/main_gh.rs	write	400	E1	changed
+skills/attended-implementer/references/operating-model.md	write	400	E2	changed
+docs/landing-train.md	write	400	E1 E2	changed
+capabilities.toml	write	400	E1	changed
+rust/plangraph-cli/src/land/finish.rs	write	400	E2	changed
+rust/plangraph-cli/src/land/finish_resume_tests.rs	write	400	E2	changed
+changelog.d/LE-PARALLEL-LANDERS-VOID-EACH-OTHERS-GO-UNDER-STRICT-PROTECTION.md	write	12	Acceptance	new

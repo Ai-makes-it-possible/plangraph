@@ -1,0 +1,45 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-ORCHESTRATOR-CLAIMS-LAPSE-WITHOUT-HEARTBEAT": {
+      "outcome": "Renew each orchestrator\u2019s held claims automatically while their associated lanes have verified live work.",
+      "read_set": [
+        "src/plangraph/keeper/store_verbs.py",
+        "src/plangraph/keeper/api.py",
+        "rust/plangraph-cli/src/feeder/lanes.rs",
+        "rust/plangraph-cli/src/feeder/adapters.rs",
+        "docs/site-scripts-inventory.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/claim_heartbeat.rs",
+        "rust/plangraph-cli/src/claim_heartbeat_tests.rs",
+        "deploy/manifest.toml",
+        "deploy/systemd/plangraph-claim-heartbeat.service",
+        "deploy/systemd/plangraph-claim-heartbeat.timer",
+        "docs/keeper-operations.md",
+        "capabilities.toml",
+        "rust/plangraph-cli/src/feeder/mod.rs",
+        "rust/plangraph-cli/src/feeder/lanes.rs",
+        "rust/plangraph-cli/src/feeder/adapters.rs",
+        "changelog.d/LE-ORCHESTRATOR-CLAIMS-LAPSE-WITHOUT-HEARTBEAT.md"
+      ],
+      "exports": [
+        "plangraph claim-heartbeat --once"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml --locked -p plangraph-cli --bin plangraph claim_heartbeat",
+      "window_class": null,
+      "risk_tags": [
+        "auth",
+        "live-step"
+      ],
+      "estimate_tokens": 43000
+    }
+  }
+}

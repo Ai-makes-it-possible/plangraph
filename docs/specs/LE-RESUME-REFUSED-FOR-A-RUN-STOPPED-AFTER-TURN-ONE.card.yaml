@@ -1,0 +1,45 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-RESUME-REFUSED-FOR-A-RUN-STOPPED-AFTER-TURN-ONE": {
+      "outcome": "Resume a safely ended native writer on its recorded host from the recorded head, with its prior session when available.",
+      "read_set": [
+        "docs/specs/FIX-ROUND-RESUME-THROUGH-SPAWNER.md",
+        "rust/pg-spawnd/src/native_writer_session.rs",
+        "rust/pg-spawnd/src/native_writer_scope.rs",
+        "rust/pg-spawnd/src/writer_control.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/src/native_writer_remote_resume.rs",
+        "rust/pg-spawnd/src/native_writer_resume_recovery.rs",
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/pg-spawnd/src/native_writer_flow.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/tests/native_resume_route.rs",
+        "src/plangraph/spawner/cli.py",
+        "src/plangraph/spawner/remote_ps.py",
+        "docs/SPAWNER.md",
+        "tests/test_spawner_remote_ps.py",
+        "capabilities.toml",
+        "changelog.d/LE-RESUME-REFUSED-FOR-A-RUN-STOPPED-AFTER-TURN-ONE.md"
+      ],
+      "exports": [
+        "pg-spawnd resume RUN_ID",
+        "pg-spawnd resume-local RUN_ID"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test native_resume_route",
+      "window_class": null,
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 52000
+    }
+  }
+}

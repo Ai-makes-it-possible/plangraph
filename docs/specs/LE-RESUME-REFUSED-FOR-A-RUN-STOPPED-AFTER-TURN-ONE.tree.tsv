@@ -1,0 +1,14 @@
+path	disposition	budget	entry points	status
+rust/pg-spawnd/src/native_writer_commands.rs	write	400	E1 E2	changed
+rust/pg-spawnd/src/native_writer_remote_resume.rs	write	400	E1 E2	changed
+rust/pg-spawnd/src/native_writer_resume_recovery.rs	write	400	E1 E2	new
+rust/pg-spawnd/src/native_writer_host.rs	write	400	E2	changed
+rust/pg-spawnd/src/native_writer_flow.rs	write	400	E2	changed
+rust/pg-spawnd/src/main.rs	write	400	E1 E2	changed
+rust/pg-spawnd/tests/native_resume_route.rs	write	400	E1 E2	changed
+src/plangraph/spawner/cli.py	write	400	E1	changed
+src/plangraph/spawner/remote_ps.py	write	400	E1	changed
+docs/SPAWNER.md	write	400	E1 E2	changed
+tests/test_spawner_remote_ps.py	write	400	E1	changed
+capabilities.toml	write	400	E1 E2	changed
+changelog.d/LE-RESUME-REFUSED-FOR-A-RUN-STOPPED-AFTER-TURN-ONE.md	write	12	Acceptance	new

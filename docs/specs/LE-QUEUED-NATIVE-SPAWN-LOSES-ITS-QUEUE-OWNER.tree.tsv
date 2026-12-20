@@ -1,0 +1,16 @@
+path	disposition	budget	entry points	status
+rust/pg-spawnd/src/serve.rs	write	400	E1 E2	changed
+rust/pg-spawnd/src/tools.rs	write	400	E1 E2	changed
+rust/pg-spawnd/src/cli.rs	write	400	E1 E2	changed
+rust/pg-spawnd/src/main.rs	write	400	E1 E2	changed
+rust/pg-spawnd/src/native_queue.rs	write	400	E1 E2	new
+rust/pg-spawnd/src/native_queue_dispatch.rs	write	400	E2	new
+rust/pg-spawnd/src/lane_admit.rs	write	400	E1 E2	changed
+rust/pg-spawnd/tests/native_queue.rs	write	400	E1 E2	new
+src/plangraph/spawner/seat_spawn.py	write	400	E1	changed
+docs/SPAWNER.md	write	400	E1 E2	changed
+capabilities.toml	write	400	E1 E2	changed
+src/plangraph/spawner/overflow.py	write	400	E1 E2	changed
+rust/pg-spawnd/tests/native_writer.rs	write	400	E1 E2	changed
+tests/test_spawner_queue_drain.py	write	400	E1 E2	changed
+changelog.d/LE-QUEUED-NATIVE-SPAWN-LOSES-ITS-QUEUE-OWNER.md	write	12	Acceptance	new
