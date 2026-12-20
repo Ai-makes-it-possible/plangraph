@@ -27,9 +27,9 @@ except for a change under `src/plangraph/spawner/`, `planner/` or `routing_suppo
 test that reaches it (the pre-push hook keeps the bound with `--keep-local-bound`).
 The Rust workflow test replays both pytest shard commands with a fixture runner to verify
 affected selection and the general and PostgreSQL test partition.
-The workflow tests cover push, merge queue, and manual dispatch triggers. They
-replay the selector to verify full selection for merge groups with ineligible paths
-and check that the queue gate rejects affected-only results after the
+The workflow tests cover push, merge queue, and manual dispatch triggers. The
+shared replay uses real Git commits to verify fresh full selection for ordinary
+merge groups. The queue gate test rejects affected-only results after the
 comparison-base policy accepts the job rollup. These jobs install the pinned
 Rust toolchain without loading compiler-cache settings from the PR checkout.
 The shared-helper test stages `pg-spawnd`, `plangraph`, and `pg-policy` from the configured

@@ -1,16 +1,12 @@
 //! Exercise the workflow's exact-tree reuse, merge-group selection, and required gate.
 use super::{json, step_named, steps, workflow, Value};
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::process::Command;
 
-const SUITES: [&str; 6] = [
-    "pytest",
-    "pytest-postgres",
-    "rust",
-    "rust-worker",
-    "rust-spike",
-    "browser",
-];
+#[path = "../../../test_support/ci_workflow_selection.rs"]
+mod selector_replay;
+use selector_replay::SUITES;
 const TIER_OUTPUTS: [(&str, &str); 5] = [
     ("full", "SELECT_FULL"),
     ("affected", "SELECT_AFFECTED"),
@@ -22,24 +18,10 @@ const TIER_OUTPUTS: [(&str, &str); 5] = [
 /// Replay the workflow with the real CLI and a token-free Cargo shim.
 #[test]
 fn only_the_queue_forces_full_selection() {
-    let workflow = workflow();
-    let selector = steps(&workflow["jobs"]["select"])
-        .into_iter()
-        .find(|step| step["id"] == "sel")
-        .unwrap()["run"]
-        .as_str()
-        .unwrap();
-    let fixture = tempfile::tempdir().unwrap();
-    let output = fixture.path().join("github-output");
-    let shim = r#"
-        env() {
-          [[ "$1 $2 $3" = "-u GH_TOKEN cargo" ]] || return 22
-          shift 3
-          while [[ $# -gt 0 && "$1" != -- ]]; do shift; done
-          shift
-          command env -u GH_TOKEN "$POLICY" "$@"
-        }
-    "#;
+    let source =
+        std::fs::read_to_string(super::root().join(".github/workflows/tests.yml")).unwrap();
+    let selector = selector_replay::selector(&source);
+    let cli = Path::new(env!("CARGO_BIN_EXE_plangraph"));
     for (event, head_ref, full) in [
         ("merge_group", "queue/fixture", "true"),
         ("pull_request", "feature/fixture", "false"),
@@ -48,47 +30,10 @@ fn only_the_queue_forces_full_selection() {
         ("workflow_dispatch", "main", "false"),
         ("push", "main", "false"),
     ] {
-        let script = selector
-            .replace("${{ github.event_name }}", event)
-            .replace("${{ github.repository }}", "owner/repo")
-            .replace("${{ github.sha }}", "head");
-        std::fs::write(&output, "").unwrap();
-        let result = Command::new("bash")
-            .args(["-e", "-o", "pipefail", "-c", &format!("{shim}\n{script}")])
-            .current_dir(fixture.path())
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("POLICY", env!("CARGO_BIN_EXE_plangraph"))
-            .env("CI_BASE_POLICY", env!("CARGO_BIN_EXE_plangraph"))
-            .env("GITHUB_OUTPUT", &output)
-            .env("BASE_SHA", "base")
-            .env("HEAD_SHA", "head")
-            .env("PR_BASE_REF", "main")
-            .env("PR_HEAD_REF", head_ref)
-            .env("PR_LABELS", "[]")
-            .env("PR_ACTION", "synchronize")
-            .env("REUSE_FULL", "false")
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "{event} {head_ref}: {}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        let recorded = std::fs::read_to_string(&output).unwrap();
-        let outputs: BTreeMap<_, _> = recorded
-            .lines()
-            .map(|line| line.split_once('=').unwrap())
-            .collect();
-        assert_eq!(outputs["base"], "base", "{event}");
-        assert_eq!(outputs["full"], full, "{event} {head_ref}: {recorded}");
+        let outputs = selector_replay::replay(&selector, cli, event, head_ref);
+        assert_eq!(outputs["full"], full, "{event} {head_ref}: {outputs:?}");
         if event == "merge_group" {
-            for suite in SUITES {
-                assert_eq!(outputs[suite], "true", "{suite}: {recorded}");
-            }
-            for (output, _) in TIER_OUTPUTS.into_iter().skip(1) {
-                assert!(!outputs.contains_key(output), "{recorded}");
-            }
+            selector_replay::assert_fresh_full(&outputs);
         }
     }
 }
