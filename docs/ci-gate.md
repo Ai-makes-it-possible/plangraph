@@ -151,7 +151,8 @@ The coverage inventory `docs-map.d/unmapped.json` lists existing unmapped source
 
 `plangraph ci data preflight-begin` resolves the base, candidate, and source ref
 from the checkout's local Git metadata. Manifest-only roots keep their own
-environment without inheriting another checkout's binding.
+environment without inheriting another checkout's binding. An unavailable
+comparison reaches family selection so the Rust family can report `SKIP`.
 `plangraph ci preflight-process` admits Cargo compilers and forwards ordinary
 check commands. `plangraph ci data preflight-caller-timeout` gives ordinary
 checks their caller timeout and leaves Cargo deadlines to Rust. Cargo's deadline
@@ -166,15 +167,20 @@ lease. `plangraph ci data preflight-stage` supplies a scratch path for the
 caller's existing cleanup list. The native build creates that directory only
 when it has an executable to stage. `plangraph ci preflight-policy-check` uses
 the same source-keyed build and cleans up its own staged executable after
-running the standalone checks. Cached policy reads use a read lease. Formatting
-runs without compiler admission. Ordinary Windows checks run in a job that
+running the standalone checks. A workspace used only to exclude standalone
+crates skips the policy prebuild. Cached policy reads use a read lease. Cargo
+formatting and inspection run without compiler admission even with global Cargo
+options. Managed compilers use the checkout's Rust toolchain pin when the caller
+has no override. Ordinary Windows checks run in a job that
 terminates the tree when its supervisor exits.
 
 The Rust CLI regression tests hold the real cleanup lease to exercise cache
 contention, probe exclusive ownership during policy staging, and verify that
 an unusable lock leaves independent policy checks runnable.
 
-Each compiler request emits flushed `PREFLIGHT_LEASE` JSON lines on stderr. Join
+Each compiler request with a resolved Git comparison emits flushed
+`PREFLIGHT_LEASE` JSON lines on stderr. A standalone request without a comparison
+still takes the target lease. Join
 the optional `wait` and `active` rows to the `terminal` row by `request_id`.
 Compare requests on the same host by the hashed physical `target_id`. The
 compiler interval starts at the active row's `at_ns` and ends at the terminal

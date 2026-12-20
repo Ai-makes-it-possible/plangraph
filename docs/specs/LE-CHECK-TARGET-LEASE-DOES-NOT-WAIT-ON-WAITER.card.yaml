@@ -45,7 +45,20 @@
         "rust/plangraph-cli/tests/docsmap_policy_adapters.rs",
         "rust/plangraph-cli/tests/preflight_failures.rs",
         "rust/plangraph-cli/tests/preflight_cargo_admission/regressions.rs",
-        "docs-map.d/6c8dd7df6deace33ffc7ec340db14f5fc50898c96a7ae096de98023a9cbe8dff.map"
+        "docs-map.d/6c8dd7df6deace33ffc7ec340db14f5fc50898c96a7ae096de98023a9cbe8dff.map",
+        "rust/plangraph-cli/src/ci_select/preflight_cargo_argv.rs",
+        "rust/plangraph-cli/tests/preflight_cargo_admission/command_cases.rs",
+        "rust/worker-core/src/cargo_build_target.rs",
+        "rust/worker-core/src/run/record_io.rs",
+        "rust/worker-core/tests/push_shared_target.rs",
+        "src/plangraph/spawner/host_ready_source.py",
+        "tests/test_hooks_prepush_paths.py",
+        "tests/test_split_ci_test_preflight.py",
+        "docs/SPAWNER.md",
+        "docs-map.d/unmapped.json",
+        "docs-map.d/ef696c9a614c95f192bec2bfd211a37a55663d69c17994ec4069eca315bf7cbd.map",
+        "docs-map.d/49ace7f9e41de83da881fc9d7c31b780073344e6585e7d1580d45242b0d97773.map",
+        "docs-map.d/a9fe680fb204c9b152edacb8d692e356608b220a844c3821844cdbf3c13ce805.map"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"

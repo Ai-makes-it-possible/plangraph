@@ -12,12 +12,14 @@ pub(super) fn install() -> io::Result<()> {
 
 /// Watch the original caller across launcher indirection and compiler admission.
 pub(super) struct Owner {
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     pid: libc::pid_t,
     #[cfg(target_os = "linux")]
     start: Option<u64>,
     #[cfg(windows)]
     process: std::os::windows::io::OwnedHandle,
+    #[cfg(all(unix, not(target_os = "linux")))]
+    process: unix_owner::Process,
 }
 
 impl Owner {
@@ -28,13 +30,16 @@ impl Owner {
                 "invalid preflight caller pid",
             ));
         }
-        #[cfg(unix)]
+        #[cfg(target_os = "linux")]
         {
             Ok(Self {
                 pid: pid as libc::pid_t,
-                #[cfg(target_os = "linux")]
                 start: linux_start(pid),
             })
+        }
+        #[cfg(all(unix, not(target_os = "linux")))]
+        {
+            unix_owner::Process::watch(pid).map(|process| Self { process })
         }
         #[cfg(windows)]
         {
@@ -53,14 +58,144 @@ impl Owner {
 
     #[cfg(all(unix, not(target_os = "linux")))]
     fn exited(&self) -> bool {
-        // SAFETY: a positive pid and signal zero only test process existence.
-        let missing = unsafe { libc::kill(self.pid, 0) < 0 };
-        missing && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        self.process.exited()
     }
 
     #[cfg(windows)]
     fn exited(&self) -> bool {
         windows::exited(&self.process)
+    }
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+mod unix_owner {
+    use std::io;
+
+    #[cfg(any(
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    ))]
+    pub(super) use kqueue::Process;
+
+    #[cfg(any(
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    ))]
+    mod kqueue {
+        use super::io;
+        use std::{
+            cell::Cell,
+            os::fd::{AsRawFd, FromRawFd, OwnedFd},
+            ptr,
+        };
+
+        pub(in super::super) struct Process {
+            queue: Option<OwnedFd>,
+            exited: Cell<bool>,
+        }
+
+        impl Process {
+            pub(in super::super) fn watch(pid: u32) -> io::Result<Self> {
+                // SAFETY: kqueue has no arguments and returns a newly owned descriptor.
+                let fd = unsafe { libc::kqueue() };
+                if fd < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                // SAFETY: the descriptor is owned, with its lifetime guarded from here on.
+                let queue = unsafe { OwnedFd::from_raw_fd(fd) };
+                // SAFETY: setting FD_CLOEXEC on our open descriptor needs no pointer.
+                if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                // SAFETY: zero is valid for the unused kevent fields on the supported BSD ABIs.
+                let mut watch: libc::kevent = unsafe { std::mem::zeroed() };
+                watch.ident = pid as _;
+                watch.filter = libc::EVFILT_PROC;
+                watch.flags = libc::EV_ADD | libc::EV_ONESHOT;
+                watch.fflags = libc::NOTE_EXIT;
+                // SAFETY: watch contains one registration and the output list is empty.
+                let status =
+                    unsafe { libc::kevent(fd, &watch, 1, ptr::null_mut(), 0, ptr::null()) };
+                if status < 0 {
+                    let error = io::Error::last_os_error();
+                    if error.raw_os_error() != Some(libc::ESRCH) {
+                        return Err(error);
+                    }
+                    return Ok(Self {
+                        queue: None,
+                        exited: Cell::new(true),
+                    });
+                }
+                Ok(Self {
+                    queue: Some(queue),
+                    exited: Cell::new(false),
+                })
+            }
+
+            pub(in super::super) fn exited(&self) -> bool {
+                if self.exited.get() {
+                    return true;
+                }
+                let Some(queue) = &self.queue else {
+                    return true;
+                };
+                let timeout = libc::timespec {
+                    tv_sec: 0,
+                    tv_nsec: 0,
+                };
+                let mut event = std::mem::MaybeUninit::<libc::kevent>::uninit();
+                // SAFETY: the kernel can write one event; timeout is a zero-duration poll.
+                let status = unsafe {
+                    libc::kevent(
+                        queue.as_raw_fd(),
+                        ptr::null(),
+                        0,
+                        event.as_mut_ptr(),
+                        1,
+                        &timeout,
+                    )
+                };
+                let exited = status > 0
+                    || (status < 0
+                        && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted);
+                self.exited.set(exited);
+                exited
+            }
+        }
+    }
+
+    #[cfg(not(any(
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    )))]
+    pub(super) struct Process;
+
+    #[cfg(not(any(
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    )))]
+    impl Process {
+        pub(super) fn watch(_: u32) -> io::Result<Self> {
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "preflight cannot watch a caller on this host",
+            ))
+        }
+        pub(super) fn exited(&self) -> bool {
+            true
+        }
     }
 }
 
@@ -169,7 +304,7 @@ mod tests {
     use std::process::Command;
 
     #[test]
-    fn owner_watch_cancels_after_the_same_process_exits() {
+    fn owner_watch_cancels_before_the_same_process_is_reaped() {
         #[cfg(unix)]
         let mut command = Command::new("sleep");
         #[cfg(unix)]
@@ -182,7 +317,11 @@ mod tests {
         let owner = Owner::watch(child.id()).unwrap();
         assert!(!owner.cancelled());
         child.kill().unwrap();
-        child.wait().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while !owner.cancelled() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         assert!(owner.cancelled());
+        child.wait().unwrap();
     }
 }

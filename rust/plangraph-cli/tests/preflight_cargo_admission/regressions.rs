@@ -136,7 +136,7 @@ fn stale_policy_discards_early_artifact_even_when_the_ref_returns() {
     assert!(!detail.contains("compiler-artifact"), "{detail}");
 }
 
-fn wait_for_file(path: &Path) {
+pub(super) fn wait_for_file(path: &Path) {
     for _ in 0..300 {
         if path.is_file() {
             return;
@@ -188,15 +188,15 @@ fn standalone_policy_build_leases_and_returns_its_own_copy() {
             env["FIXTURE_REQUEST"] = json!(name);
             json!([root, env, stage.path().join("artifact"), process::id()])
         });
-        let spawned = run.row("active", "spawned");
+        wait_for_file(&fixture.dir.path().join(format!("{name}.children")));
         assert!(cargo_cache::try_exclusive_lease(&target).unwrap().is_none());
         fixture.release(name);
-        assert_eq!(
-            run.row("terminal", "completed")["request_id"],
-            spawned["request_id"]
-        );
-        let (status, _, detail) = run.finish();
+        let (status, receipts, detail) = run.finish();
         assert!(status.success(), "{detail}");
+        assert!(
+            receipts.is_empty(),
+            "a manifest-only build has no Git comparison: {detail}"
+        );
         let result: Value = serde_json::from_str(detail.lines().next().unwrap()).unwrap();
         assert_eq!(result[0], 0, "{detail}");
         let copy = Path::new(result[2].as_str().unwrap());
