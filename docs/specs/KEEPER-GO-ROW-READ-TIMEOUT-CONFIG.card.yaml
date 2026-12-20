@@ -1,0 +1,20 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "KEEPER-GO-ROW-READ-TIMEOUT-CONFIG": {
+      "outcome": "Bind a configurable read timeout to the active GO owner with one timeout retry and measured stop output.",
+      "read_set": [
+        "rust/plangraph-cli/src/land/finish.rs",
+        "rust/plangraph-cli/src/land/finish_resume.rs",
+        "rust/plangraph-cli/src/land/finish_tests.rs"
+      ],
+      "write_set": [],
+      "exports": [],
+      "forbid_paths": [],
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 12000
+    }
+  }
+}

@@ -25,6 +25,25 @@ pub(super) struct Fixture {
     pub(super) origin: PathBuf,
 }
 
+/// Configure finish for the fixture PR and its two repositories.
+pub(super) fn args(fx: &Fixture, apply: bool) -> Finish {
+    Finish {
+        pr: 1347,
+        previous_main: PREVIOUS.into(),
+        repo: fx.train.clone(),
+        data_repo: fx.data.clone(),
+        deploys: vec![row::deploy_ref("host=build-1,unit=plangraph-keeper.service").unwrap()],
+        note: Some("rollout done, schema 29".into()),
+        by: "written by plangraph land-train finish".into(),
+        project: None,
+        keeper_router: vec!["keeper-router".into()],
+        keeper_l1: vec!["keeper-l1".into()],
+        data_workflow: "router-tests.yml".into(),
+        data_deadline: Duration::from_secs(60),
+        apply,
+    }
+}
+
 /// A train checkout whose origin names `o/plangraph`, and a data clone of a bare `o/router-data`.
 pub(super) fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();

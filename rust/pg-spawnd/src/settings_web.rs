@@ -137,7 +137,7 @@ fn rpc(bytes: &[u8], repo: &Path, state: &Path) -> Value {
         args.insert("repo".into(), json!(repo));
         let params: CallToolRequestParams = serde_json::from_value(request["params"].clone())
             .map_err(|_| "invalid tool request")?;
-        crate::tools::dispatch(&params, state, "local", None)
+        crate::tools::dispatch(&params, state, "local", None, None)
             .map_err(|_| "work mode request failed")
     })();
     match result {

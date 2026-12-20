@@ -20,7 +20,7 @@ struct Entry {
     mode: u16,
 }
 
-pub(super) struct Objects {
+pub(in crate::keeper_policy) struct Objects {
     repo: gix::Repository,
     commits: HashMap<String, ObjectId>,
     trees: HashMap<ObjectId, Rc<Tree>>,
@@ -32,7 +32,7 @@ pub(super) struct Objects {
 
 impl Objects {
     /// Open the object store without inheriting repository redirects or running Git.
-    pub(super) fn open(path: &Path, deadline: Instant) -> Read<Self> {
+    pub(in crate::keeper_policy) fn open(path: &Path, deadline: Instant) -> Read<Self> {
         check(deadline)?;
         let mut repo = gix::open_opts(path, gix::open::Options::isolated())
             .map_err(|_| "cannot open deploy repository")?;
@@ -83,6 +83,20 @@ impl Objects {
         let diff = Rc::new(changes);
         self.diffs.insert((before, after), Rc::clone(&diff));
         Ok(diff)
+    }
+
+    /// Read the net changes a landing introduced on the default ref.
+    pub(in crate::keeper_policy) fn first_parent_diff(&mut self, sha: &str) -> Read<Diff> {
+        check(self.deadline)?;
+        let id = ObjectId::from_hex(sha.as_bytes()).map_err(|_| "invalid landing commit")?;
+        let parent = self
+            .repo
+            .find_commit(id)
+            .map_err(|_| "missing landing commit")?
+            .parent_ids()
+            .next()
+            .map(|parent| parent.to_string());
+        self.diff(parent.as_deref(), sha)
     }
 
     /// Count distinct tree pairs compared in this repository invocation.

@@ -632,6 +632,23 @@ capacity counters and keeps the last complete directory sample and its time.
 Host comparison uses the larger of one-minute CPU load per core and CPU pressure
 expressed as a fraction. Equal scores are ordered by load, then pressure.
 
+### Spawnd resident memory
+
+Linux `pg-spawnd serve` includes `rss` and `rss_over_cap` in `plangraph_agent_health`.
+It writes the sample to `spawnd-rss.json` when the state directory exists. It reads VmRSS
+from the serving process and binds the sample to the boot, PID and process start time. The local
+`host.memory` oversight check reports a cap crossing from a fresh sample of that instance.
+
+Set `PG_SPAWND_RSS_CAP_BYTES` in the service environment to the observed steady-state
+byte count when it exceeds the 1,000,000,000-byte default. Set
+`PG_SPAWND_RSS_RESTART=on` on the selected host to opt in. Above the cap, the daemon
+closes admission only after tool calls, supervisor handles and adopted-run slot releases
+settle and durable records release ownership. Surviving processes and pending Git recovery
+block replacement. The daemon verifies its user service manager, saves the decision in
+`spawnd-rss-restart.json` and exits for the manager to restart it. Busy or unverifiable
+instances continue serving and report the reason. On the first enabled host, read back a
+healthy new instance and compare it with the persisted restart decision before enabling another host.
+
 ### Host work root
 
 `plangraph work-root --project PROJECT --kind runs|clones|trains|review` prints

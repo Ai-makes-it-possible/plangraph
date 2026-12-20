@@ -81,7 +81,7 @@ fn windows_run_binds_slots_when_reconcile_is_on() {
     }
     let state = tempfile::tempdir().unwrap();
     let cfg = super::SupervisorCfg::new(pg_worker_core::run::supervise::Config::default());
-    let (guard, supervisor) = super::prepare_supervisor(state.path(), cfg).unwrap();
+    let (guard, supervisor, _rss) = super::prepare_supervisor(state.path(), cfg).unwrap();
     assert!(guard.owns_reconciliation());
     let run = pg_worker_core::run::record::new_run_id();
     supervisor.claim_run(&run).unwrap();
@@ -132,4 +132,14 @@ fn startup_reconciles_reused_supervisor_pids_and_saved_exits() {
             assert_eq!(row["exit_code"], code);
         }
     }
+}
+/// A call outside serve has no daemon RSS sample.
+#[test]
+fn spawnd_rss_health_is_instance_bound() {
+    let request: super::CallToolRequestParams =
+        serde_json::from_value(serde_json::json!({"name":"plangraph_agent_health"})).unwrap();
+    let result = crate::tools::call_tool(&request, std::path::Path::new("unused")).unwrap();
+    let payload: serde_json::Value =
+        serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap();
+    assert_eq!(payload.get("rss"), Some(&serde_json::Value::Null));
 }

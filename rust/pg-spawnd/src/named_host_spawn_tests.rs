@@ -72,7 +72,7 @@ fn check_admission(state: &Path) {
         let request =
             serde_json::from_value(json!({"name":"plangraph_agent_spawn","arguments":arguments}))
                 .unwrap();
-        crate::tools::dispatch(&request, state, "fixture-host", Some(&runs))
+        crate::tools::dispatch(&request, state, "fixture-host", Some(&runs), None)
     };
     for (policy, accepted) in policy::host_policy_cases() {
         std::fs::write(state.join("host-policy.json"), policy.to_string()).unwrap();

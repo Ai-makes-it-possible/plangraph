@@ -27,13 +27,46 @@ Cargo tracks changes in local dependencies, including retirement rules in
 worker-core. The command runs the test-source guard, language and retirement
 policy, and Class-Search validation for the supplied range.
 
-The `select` job (`plangraph ci select`) maps changed paths to the suites `pytest`, `pytest-postgres`, `rust`, `rust-worker`, `rust-spike` and `browser`; `scrub`, `file-size`, `new-code-lang` and `changelog-docs` run on every change. The hosted workflow runs Windows legs only for historical bases whose Python gate requires them. Unknown paths, or a change under `.github/`, `requirements-ci.txt`, or the legacy selector path, run every suite; a docs-only change runs only those four fast jobs and `ci-gate`, except a Rust input under `docs/` (`RUST_INPUTS`, for example `docs/flow-watchdog.md`), which also selects `rust`. A change only under `.github/workflows/` selects `pytest` and `rust`. An explicit `--full` selects every suite even with an event such as `workflow_dispatch`. The CI Rust command owns the repository input list. A draft `lane/*` pull request, and a title or body edit, skip `select` through the `if:` at `tests.yml:36`.
+The `select` job normally uses `plangraph ci select` to map changed paths to
+`pytest`, `pytest-postgres`, `rust`, `rust-worker`, `rust-spike` and `browser`.
+The normal affected tier also runs `scrub`, `file-size`, `new-code-lang` and
+`changelog-docs`. The hosted workflow runs Windows legs only for historical
+bases whose Python gate requires them. Unknown paths and shared CI inputs
+can select every suite. In the affected tier, edits to documentation select
+none of the suites unless they touch a registered Rust input such as
+`docs/flow-watchdog.md`. Changes confined to `.github/workflows/` select
+`pytest` and `rust`. An explicit `--full` selects every suite even with an
+event such as `workflow_dispatch`. A draft `lane/*` pull request or a title
+or body edit skips `select`.
 
-GitHub merge groups select the full suite with `plangraph ci select --full`
-against the queue candidate. The required `ci-gate` verifies the job rollup
-with the comparison-base policy and requires a fresh, full-workspace
-selection for the merge group. The [queue CI spec](specs/CI-RUNS-ONCE-PER-TREE.md)
+GitHub merge groups outside the docs-only path select the full suite with
+`plangraph ci select --full` against the queue candidate. The required
+`ci-gate` verifies the job rollup with the comparison-base policy and
+requires a fresh, full-workspace selection. The [queue CI spec](specs/CI-RUNS-ONCE-PER-TREE.md)
 describes the selector outputs and acceptance checks.
+
+### Docs-only workflow selection
+
+A nonempty PR or merge-group diff confined to `.md`, `.tsv` and `.card.yaml`
+files under `docs/specs/` and direct Markdown fragments under `changelog.d/`
+runs `scrub`, `file-size`, `new-code-lang`, `changelog-docs` and `ci-gate`.
+`changelog.d/README.md` falls outside the fragment class. Registered Rust
+inputs, including `.docs-map` and `docs-map.d/`, take the regular suite path.
+The selector uses Git before setting up Rust,
+comparing the PR merge base to the PR head or the queue base to the group
+head. Rename detection is disabled so both the old and new paths count.
+The base must contain the shared file rules and `rust-inputs.txt` registry
+before the shortcut is available. The workflow reads the registry that the
+Rust selector embeds. The Rust input inventory test requires registration
+for files embedded by Rust sources.
+Registry entries can be literal paths, use one `*`, or end in `/**` after a
+literal directory prefix. Entries prefixed with `worker ` use literal paths.
+The base-pinned Rust gate receives the event's base and head as `--base` and
+`--head`, recomputes the classification, and checks the selector's recorded
+coordinates and the always-on policy results. PR commit trailers are checked
+in `new-code-lang` with a fallback in `ci-gate`.
+
+### Event-based suite selection
 
 For a same-repository pull request targeting the default branch, `select`
 first tries to reuse a verified `workflow_dispatch` full run on the exact
@@ -192,6 +225,9 @@ formatting and inspection run without compiler admission even with global Cargo
 options. Managed compilers use the checkout's Rust toolchain pin when the caller
 has no override. Ordinary Windows checks run in a job that
 terminates the tree when its supervisor exits.
+Private records are written atomically through the worker-core record helper. A
+caller that manages its own state directory, such as the spawner daemon's RSS
+samples, writes into that existing directory without recreating it.
 
 The Rust CLI regression tests hold the real cleanup lease to exercise cache
 contention, probe exclusive ownership during policy staging, and verify that
@@ -243,7 +279,7 @@ Duplicate and wasted work:
 - Repeat runs: 356 distinct pull request head shas, 37 of them with more than one run (46 extra runs, 11 percent); 255 branches averaged 1.58 runs, 26 branches ran three or more.
 - Failed runs: 118 of 402 pull request runs (29 percent); `ci-gate` is the failing job in 130 job rows, behind it the Postgres shards (55), Rust Linux (48), Windows (41) and the SQLite shards (97).
 
-Selection check (`python3 tools/ci_select.py select --files ...`): `docs/` and `*.md` select nothing, except the Rust inputs in `RUST_INPUTS` (`docs/flow-watchdog.md` selects `rust`); `skills/*/SKILL.md` selects `pytest`, plus `rust` for a skill that Rust embeds (`skills/batch-writer/SKILL.md`); `skills/*/evals/evals.json` alone selects `pytest`, and every suite with `full=true` beside a non-text path (D-7122); `tools/ci_select.py` selects every suite; `rust/plangraph-cli/**` selects `pytest`, `pytest-postgres` and `rust` (and Windows); `src/plangraph/**` or `tests/**` selects `pytest` and `pytest-postgres`.
+Selection check (`python3 tools/ci_select.py select --files ...`): `docs/` and `*.md` select nothing, except registered Rust inputs (`docs/flow-watchdog.md` selects `rust`); `skills/*/SKILL.md` selects `pytest`, plus `rust` for a skill that Rust embeds (`skills/batch-writer/SKILL.md`); `skills/*/evals/evals.json` alone selects `pytest`, and every suite with `full=true` beside a non-text path (D-7122); `tools/ci_select.py` selects every suite; `rust/plangraph-cli/**` selects `pytest`, `pytest-postgres` and `rust` (and Windows); `src/plangraph/**` or `tests/**` selects `pytest` and `pytest-postgres`.
 
 The Rust input inventory includes the MCP configuration and the batch writer
 procedures that the repository configuration tests embed. Editing the

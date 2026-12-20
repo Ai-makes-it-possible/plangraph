@@ -175,6 +175,12 @@ fn run_gate(gate: &Value, event: &str, outputs: &Value, archive: &str) -> std::p
     command.output().unwrap()
 }
 
+/// Replay the build-free probe and the base-pinned verdict against real event commits.
+#[test]
+fn change_class_selects_docs_and_rejects_unverified_claims() {
+    super::docs_only::replay();
+}
+
 /// Reuse needs both a proof from the base policy and a passing archive check.
 #[test]
 fn exact_tree_reuse_or_full_ci() {

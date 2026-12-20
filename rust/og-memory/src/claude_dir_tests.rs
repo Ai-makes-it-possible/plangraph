@@ -131,3 +131,36 @@ fn oversized_files_are_read_only_past_the_limit() {
     let (files, _) = memory_files(&dir.join("memory")).unwrap();
     assert_eq!(files[0].1.len(), MAX_FILE_BYTES + 1);
 }
+
+/// Inspect healthy projects even when another project's memory metadata is inaccessible.
+#[cfg(unix)]
+#[test]
+fn discovery_records_permission_errors_for_the_affected_project() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = TempDir::new("unreadable");
+    let locked = project(&root.0, "/srv/code/locked", &[]);
+    project(&root.0, "/srv/code/ready", &[]);
+    let original = fs::metadata(&locked).unwrap().permissions();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let metadata = fs::symlink_metadata(locked.join("memory"));
+    let inventory = discover_memory_dirs(&root.0, "/srv");
+    fs::set_permissions(&locked, original).unwrap();
+
+    let inventory = inventory.unwrap();
+    assert!(inventory
+        .dirs
+        .iter()
+        .any(|dir| dir.project.as_deref() == Some("ready")));
+    match metadata {
+        Ok(_) => assert!(inventory.unreadable.is_empty()), // A privileged runner can read both.
+        Err(error) => {
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+            assert_eq!(inventory.unreadable.len(), 1);
+            assert_eq!(
+                inventory.unreadable["-srv-code-locked"].kind(),
+                error.kind()
+            );
+        }
+    }
+}

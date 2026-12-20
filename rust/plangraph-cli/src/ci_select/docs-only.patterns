@@ -1,0 +1,2 @@
+^(docs/specs/.*\.(md|tsv|card\.yaml)|changelog\.d/[^/]+\.md)$
+^changelog\.d/README\.md$

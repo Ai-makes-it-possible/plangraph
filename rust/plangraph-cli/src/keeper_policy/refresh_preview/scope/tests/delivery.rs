@@ -1,0 +1,253 @@
+//! Exercise spec and code landings through Keeper's frozen automatic close pass.
+use super::{json, Object, Python};
+use serde_json::Value;
+use std::{fs, path::Path};
+
+/// A mixed PR can carry a code commit without an item trailer and still deliver the item.
+fn landings(repo: &Path) {
+    let git = |args: &[&str]| {
+        let output = pg_worker_core::git_test_support::command(repo)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    };
+    git(&["init", "-qb", "main"]);
+    git(&["commit", "--allow-empty", "-qm", "base"]);
+    for (number, name, paths, trailers) in [
+        (
+            1,
+            "spec",
+            &[
+                "docs/specs/design.md",
+                "changelog.d/design.md",
+                "docs-map.d/design.map",
+            ][..],
+            "Plan-Item: demo:SPEC\nPlan-Item: demo:REOPENED\nPlan-Item: demo:CODE",
+        ),
+        (
+            2,
+            "mixed",
+            &["docs/specs/mixed.md"][..],
+            "Plan-Item: demo:MIXED",
+        ),
+        (3, "code", &["src/delivery.rs"][..], "Plan-Item: demo:CODE"),
+    ] {
+        git(&["checkout", "-qb", name]);
+        for path in paths {
+            let path = repo.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "delivery\n").unwrap();
+        }
+        git(&["add", "."]);
+        git(&["commit", "-qm", &format!("deliver {name}\n\n{trailers}")]);
+        if name == "mixed" {
+            fs::create_dir_all(repo.join("src")).unwrap();
+            fs::write(repo.join("src/mixed.rs"), "// mixed delivery\n").unwrap();
+            git(&["add", "src/mixed.rs"]);
+            git(&["commit", "-qm", "implement the spec"]);
+        }
+        git(&["checkout", "-q", "main"]);
+        git(&[
+            "merge",
+            "--no-ff",
+            "-qm",
+            &format!("Merge pull request #{number} from fixture/{name}"),
+            name,
+        ]);
+        git(&["branch", "-D", name]);
+    }
+}
+
+/// Refuse a spec PR on the initial pass and on a later pass after an item reopens.
+pub(super) fn exercise_spec_only_landings<'py>(py: &'py Python) {
+    let repo = tempfile::tempdir().unwrap();
+    landings(repo.path());
+    let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
+    let stub = |value: &Object<'py>| mock.call(&[], &[("return_value", value)]).unwrap();
+    let builtins = py.module("builtins").unwrap();
+    let none = builtins.attr("None").unwrap();
+    let no = builtins.attr("False").unwrap();
+    let git = py
+        .module("plangraph.keeper.evidence_git")
+        .unwrap()
+        .method(
+            "GitAdapter",
+            &[&py.json(&json!({"demo":repo.path()})).unwrap()],
+        )
+        .unwrap();
+    let ctx = py.dict().unwrap();
+    ctx.method("__setitem__", &[&py.text("git").unwrap(), &git])
+        .unwrap();
+    let store = py
+        .module("plangraph.keeper.store")
+        .unwrap()
+        .attr("Store")
+        .unwrap()
+        .call(&[&mock.call(&[], &[]).unwrap()], &[("ctx", &ctx)])
+        .unwrap();
+    let item = |name, state, epoch| {
+        json!({
+            "key":format!("demo:{name}"), "project":"demo", "state":state, "epoch":epoch,
+            "kind":"lane", "review_tier":"none"
+        })
+    };
+    let spec = item("SPEC", "open", 1);
+    let mut items = vec![
+        item("CODE", "open", 1),
+        item("MIXED", "open", 1),
+        item("REOPENED", "done", 1),
+        spec,
+    ];
+    let candidates = mock.call(&[], &[]).unwrap();
+    let fresh = mock.call(&[], &[]).unwrap();
+    store.set("_auto_merge_candidates", &candidates).unwrap();
+    store.set("_get_or_refuse", &fresh).unwrap();
+    let closed = stub(&py.json(&json!({"state":"done"})).unwrap());
+    for (name, value) in [
+        ("_check_principal", stub(&none)),
+        ("_assert_unlocked", stub(&none)),
+        ("_audit", stub(&none)),
+        ("_card_requires_non_anthropic_seats", stub(&no)),
+        ("_close_pending_reasons", builtins.attr("dict").unwrap()),
+        ("_warm_landings", stub(&none)),
+        ("_live_status", stub(&none)),
+        ("_landing_floor", stub(&none)),
+        ("_deploy_pending", stub(&py.json(&json!([])).unwrap())),
+        (
+            "_landing_evidence",
+            stub(&py.json(&json!({"flags":{}})).unwrap()),
+        ),
+        ("_land_merged", closed.owned()),
+    ] {
+        store.set(name, &value).unwrap();
+    }
+    let server = py
+        .module("types")
+        .unwrap()
+        .attr("SimpleNamespace")
+        .unwrap()
+        .call(&[], &[("store", &store)])
+        .unwrap();
+    let refresh = py
+        .module("plangraph.keeper.api_routes")
+        .unwrap()
+        .method("MergeRefresh", &[&server])
+        .unwrap();
+    server.set("merge_refresh", &refresh).unwrap();
+    py.daemon_ready(&py.dict().unwrap())
+        .unwrap()
+        .call(&[&server], &[])
+        .unwrap();
+    let class = py
+        .module("plangraph.keeper.api")
+        .unwrap()
+        .attr("KeeperHandler")
+        .unwrap();
+    let handler = builtins
+        .attr("object")
+        .unwrap()
+        .method("__new__", &[&class])
+        .unwrap();
+    handler.set("server", &server).unwrap();
+    let principal = py
+        .module("plangraph.keeper.auth")
+        .unwrap()
+        .method(
+            "Principal",
+            &[
+                &py.text("system").unwrap(),
+                &py.text("system").unwrap(),
+                &py.json(&json!([])).unwrap(),
+                &none,
+            ],
+        )
+        .unwrap();
+    let project = py.text("demo").unwrap();
+    let pass = |items: &[Value], apply| -> Value {
+        let live = items
+            .iter()
+            .filter(|item| item["state"] == "open")
+            .collect::<Vec<_>>();
+        candidates
+            .set("return_value", &py.json(&live).unwrap())
+            .unwrap();
+        let rows = items
+            .iter()
+            .map(|item| (item["key"].as_str().unwrap(), item))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        fresh
+            .set(
+                "side_effect",
+                &py.json(&rows).unwrap().attr("__getitem__").unwrap(),
+            )
+            .unwrap();
+        store
+            .set("_deploy_inputs", &py.json(&rows).unwrap())
+            .unwrap();
+        let active = live
+            .iter()
+            .map(|item| [&item["key"], &item["project"]])
+            .collect::<Vec<_>>();
+        let index = py
+            .module("plangraph.keeper.context_sources")
+            .unwrap()
+            .method("work_index", &[&git, &project])
+            .unwrap();
+        let warmed = py.dict().unwrap();
+        warmed.method("__setitem__", &[&project, &index]).unwrap();
+        store.set("_warmed", &warmed).unwrap();
+        for field in ["_deploy_warm", "_lanes"] {
+            store.set(field, &py.dict().unwrap()).unwrap();
+        }
+        super::super::super::observations::warm(
+            py,
+            &store,
+            &git,
+            &project,
+            &index,
+            &py.json(&active).unwrap(),
+            &py.dict().unwrap(),
+        )
+        .unwrap();
+        refresh.set("state", &py.text("ready").unwrap()).unwrap();
+        refresh
+            .set("expires_at", &py.int(i64::MAX).unwrap())
+            .unwrap();
+        handler
+            .method(
+                "_write",
+                &[
+                    &py.text("close_merged_auto").unwrap(),
+                    &py.json(&json!({"apply":apply})).unwrap(),
+                    &principal,
+                ],
+            )
+            .unwrap()
+            .decode_json()
+            .unwrap()
+    };
+    let listed =
+        |key| json!([{"key":key,"state":"open","reason":"evidence_unverified: spec_only_landing"}]);
+    let preview = pass(&items, false);
+    assert_eq!(preview["listed"], listed("demo:SPEC"), "{preview}");
+    let report = pass(&items, true);
+    assert_eq!(report["closed"][0]["key"], "demo:CODE", "{report}");
+    let code_proofs = report["closed"][0]["prs"].as_array().unwrap();
+    assert_eq!(code_proofs.len(), 1);
+    assert_eq!(code_proofs[0]["pr"], 3);
+    assert_eq!(report["closed"][1]["key"], "demo:MIXED", "{report}");
+    assert_eq!(report["listed"], listed("demo:SPEC"));
+    items = vec![item("REOPENED", "open", 2)];
+    let reopened = pass(&items, true);
+    assert_eq!(reopened["listed"], listed("demo:REOPENED"));
+    assert_eq!(reopened["closed"], json!([]));
+    assert_eq!(
+        closed
+            .attr("call_count")
+            .unwrap()
+            .decode_json::<u32>()
+            .unwrap(),
+        2
+    );
+}
