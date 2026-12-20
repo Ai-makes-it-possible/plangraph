@@ -1,0 +1,8 @@
+rust/plangraph-cli/src/land/main_gh.rs	write	-	main-state --expected-tip and --attempt-local-ledger	changed
+rust/plangraph-cli/src/land/cli.rs	write	-	runner trial verifier dispatch	changed
+rust/plangraph-cli/src/land/runner_trial.rs	write	-	verify protected full trial and variable-change coordinates	new
+.github/workflows/tests.yml	write	-	final base-pinned admission; hosted selector and all Linux and Windows runner consumers	changed
+docs/ci-parallel.md	write	-	non-main runner trial recipe and D-row evidence	changed
+docs/ci-gate.md	write	-	merge queue freeze and current authority	changed
+rust/plangraph-cli/tests/main_queue_freeze.rs	write	-	required workflow gate and trial verifier with scripted forge	new
+changelog.d/LAND-FREEZE-ON-RED-MAIN.md	write	-	native merge-queue freeze and runner trial proof	new

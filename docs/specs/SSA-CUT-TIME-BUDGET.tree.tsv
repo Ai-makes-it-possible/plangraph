@@ -1,0 +1,14 @@
+path	disposition	budget	entry_points	label
+rust/pg-session-cutover-model/src/lib.rs	write	25	export calibration checks and reports	changed
+rust/pg-session-cutover-model/src/params.rs	write	130	validate measured class budgets and scan cadence	changed
+rust/pg-session-cutover-model/src/calibration.rs	write	350	shadow timing replay, coverage and takeover rates	new
+rust/pg-session-cutover-model/tests/scenarios_timing.rs	write	160	class profile and boundary scenarios	changed
+rust/pg-session-cutover-model/tests/shadow_calibration.rs	write	330	synthetic replay and coverage rejection cases	new
+rust/pg-session-cutover-model/supervisor/tests/conformance.rs	write	100	calibrated profile with existing supervised replay	changed
+rust/plangraph-cli/src/state_shadow/mod.rs	write	120	shadow scan cadence behind existing shadow policy	changed
+rust/plangraph-cli/src/state_shadow/calibration.rs	write	300	read-only calibration report command	new
+rust/plangraph-cli/tests/state_shadow_calibration.rs	write	260	shadow report CLI and settings wiring	new
+docs/session-cutover-model.md	write	170	evidence, class schedule and timing contract	changed
+changelog.d/SSA-CUT-TIME-BUDGET.md	write	12	shadow calibration report	changed
+rust/plangraph-cli/Cargo.toml	write	10	link the existing cutover model	changed
+rust/Cargo.lock	write	15	update workspace dependency graph	changed

@@ -1,0 +1,73 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "ORCH-CLAIM-HEARTBEAT-LIVE-ROSTER": {
+      "outcome": "Renew the orchestrator's current claim epochs for the items still held by a live batch, and report the outcome for each held key.",
+      "read_set": [
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/store_verbs.py",
+        "rust/pg-spawnd/src/batch_writer_brief.rs",
+        "rust/pg-spawnd/src/agent_view.rs",
+        "rust/pg-spawnd/src/run_owner_client.rs",
+        "rust/plangraph-cli/src/ci_watch/batch_failure.rs",
+        "rust/plangraph-cli/src/env.rs",
+        "rust/plangraph-cli/src/paths.rs",
+        "rust/pg-spawnd/src/agent_view_projection.rs",
+        "rust/pg-spawnd/src/records.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/src/session/paths.rs",
+        "rust/pg-spawnd/src/session/storage.rs",
+        "rust/pg-spawnd/src/session/restart/lifecycle.rs",
+        "rust/worker-core/src/host_command.rs",
+        "rust/worker-core/src/run/record_io.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/claim_heartbeat.rs",
+        "rust/plangraph-cli/src/claim_heartbeat_roster.rs",
+        "rust/plangraph-cli/src/keeper_events.rs",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/tests/claim_heartbeat.rs",
+        "docs/KEEPER.md",
+        "capabilities.toml",
+        "changelog.d/ORCH-CLAIM-HEARTBEAT-LIVE-ROSTER.md",
+        "docs-map.d/1d026fde0b6fb3d20612d16fe38f7f06d58c6246493d9c1d138730eabf1db7cd.map",
+        "docs-map.d/1b23b41ba6f4bb0d515850540cad380cb3a4ddabfa280062a1607a91273158a9.map",
+        "rust/plangraph-cli/src/main.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/claim_writer_live.rs",
+        "rust/pg-spawnd/src/worker_liveness.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/session/restart.rs",
+        "rust/pg-spawnd/src/session/restart/cli.rs",
+        "rust/pg-spawnd/tests/claim_writer_live.rs",
+        "rust/plangraph-cli/tests/fixtures/claim-heartbeat/batch-roster.json",
+        "rust/plangraph-cli/tests/fixtures/claim-heartbeat/writer-live.json",
+        "rust/plangraph-cli/tests/fixtures/claim-heartbeat/github-prs.json",
+        "rust/pg-spawnd/tests/fixtures/claim-heartbeat/claude-launch.json",
+        "rust/pg-spawnd/tests/fixtures/claim-heartbeat/claude-agents.json",
+        "docs/spawner-sessions.md",
+        "docs-map.d/8464d09371ac558f4185cbca8fd4405f2b1e3b8e8a0c0c9a53f152449f241c9a.map",
+        "docs-map.d/84342769eb9f5f371d322d844e5aab6fd1bb5e39965a1964ef08a79d6358970a.map"
+      ],
+      "exports": [
+        "plangraph claim-heartbeat",
+        "v1/heartbeat_batch",
+        "pg-spawnd claim-writer-live",
+        "batch-roster.json version 1"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test claim_heartbeat && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test claim_writer_live",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 29000
+    }
+  }
+}

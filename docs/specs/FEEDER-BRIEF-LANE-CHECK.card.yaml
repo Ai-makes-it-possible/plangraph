@@ -1,0 +1,41 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "FEEDER-BRIEF-LANE-CHECK": {
+      "outcome": "Check live-lane ownership before feeder claims or emits a runnable brief.",
+      "read_set": [
+        "docs/specs/LANE-GUARD-SPAWNER-NATIVE-CLI.md",
+        "rust/pg-spawnd/src/lane_admit.rs",
+        "rust/pg-spawnd/src/batch_writer_brief.rs",
+        "rust/plangraph-cli/src/feeder/runtime.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/feeder/adapters.rs",
+        "rust/plangraph-cli/src/feeder/mod.rs",
+        "rust/plangraph-cli/src/feeder/workflow.rs",
+        "rust/plangraph-cli/tests/feeder_batches.rs",
+        "rust/plangraph-cli/tests/feeder_transport.rs",
+        "docs/writer-feeder.md",
+        "changelog.d/LE-SAME-ITEM-WRITTEN-IN-TWO-LANES.md"
+      ],
+      "exports": [
+        "Policy.lane_override",
+        "Launch::lane_holder",
+        "card.lane_override_reason",
+        "typed run.lane_override"
+      ],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib feeder && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_batches --test feeder_transport",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 22000,
+      "window_class": null
+    }
+  }
+}

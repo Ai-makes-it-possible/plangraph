@@ -1,0 +1,49 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CODEX-BOOKING-RECOVERY": {
+      "outcome": "Recover a verified Codex usage-limit booking in one scoped SQLite transaction.",
+      "read_set": [
+        "src/plangraph/spawner/exit_outcome.py",
+        "deploy/systemd/plangraph-review-probe.timer",
+        "rust/worker-core/src/host_command.rs",
+        "rust/pg-spawnd/src/native_writer_session.rs",
+        "src/plangraph/routing_support/clients.py",
+        "src/plangraph/spawner/probe_cleanup.py"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/codex_booking.rs",
+        "rust/plangraph-cli/src/codex_booking/probe.rs",
+        "rust/plangraph-cli/tests/codex_booking.rs",
+        "src/plangraph/routing_support/leg_state.py",
+        "src/plangraph/spawner/leg_probe.py",
+        "tests/test_spawner_leg_state.py",
+        "tests/test_leg_probe_w1.py",
+        "docs/SPAWNER.md",
+        "changelog.d/codex-booking-recovery.md",
+        "rust/worker-core/src/review_text.rs",
+        "rust/worker-core/src/codex_quota.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/pg-spawnd/src/native_writer_quota.rs"
+      ],
+      "exports": [
+        "plangraph codex-booking status | scheduled-recovery",
+        "leg_events booking status and attempt provenance"
+      ],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test codex_booking && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib codex_quota && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_writer_quota",
+      "risk_tags": [
+        "migration",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 40000,
+      "window_class": null
+    }
+  }
+}

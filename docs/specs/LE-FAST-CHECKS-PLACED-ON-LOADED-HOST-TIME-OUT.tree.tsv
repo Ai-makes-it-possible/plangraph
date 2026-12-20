@@ -1,0 +1,6 @@
+rust/plangraph-cli/src/fast_check_dispatch.rs	write	-	rejection; host_busy_timeout; verified timeout disposition	changed
+rust/plangraph-cli/src/fast_check_dispatch_tests.rs	write	-	scripted timeout samples, retry and terminal red controls	changed
+rust/plangraph-cli/src/fast_check_fleet.rs	write	-	Machines::run threshold argv and direct registry resolution	changed
+rust/plangraph-cli/src/fast_check_fleet_tests.rs	write	-	local, SSH and WSL argv construction	changed
+rust/plangraph-cli/src/fast_checks.rs	write	-	execute override parser, fixture entry and affected-tests disposition	changed
+changelog.d/LE-FAST-CHECKS-PLACED-ON-LOADED-HOST-TIME-OUT.md	write	-	one load threshold for admission and timeout	new

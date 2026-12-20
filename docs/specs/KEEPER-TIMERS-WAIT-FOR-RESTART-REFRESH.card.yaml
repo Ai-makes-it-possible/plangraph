@@ -1,0 +1,57 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "KEEPER-TIMERS-WAIT-FOR-RESTART-REFRESH": {
+      "outcome": "Defer both scheduled merge jobs while Keeper refreshes after a restart and resume on a later tick.",
+      "read_set": [
+        "rust/plangraph-cli/src/keeper_restart.rs",
+        "rust/plangraph-cli/src/feeder/adapters.rs",
+        "src/plangraph/keeper/api_routes.py",
+        "deploy/systemd/pg-reconcile-merged.service",
+        "deploy/systemd/pg-merge-close.timer",
+        "deploy/systemd/pg-reconcile-merged.timer",
+        "rust/plangraph-cli/tests/merge_close_restart.rs",
+        "deploy/systemd/plangraph-keeper.service",
+        "rust/plangraph-cli/src/deploy_manifest/systemd.rs",
+        "rust/plangraph-cli/src/deploy_manifest/mod.rs",
+        "rust/plangraph-cli/src/land/deploy_host.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/merge_close.rs",
+        "rust/plangraph-cli/src/merge_close/refresh.rs",
+        "rust/plangraph-cli/src/merge_close/daemon.rs",
+        "rust/plangraph-cli/src/merge_close_unit.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "deploy/systemd/pg-merge-close.service",
+        "rust/plangraph-cli/tests/merge_close_timer_entry.rs",
+        "docs/keeper-operations.md",
+        "capabilities.toml",
+        "changelog.d/keeper-timers-restart-refresh.md",
+        "docs-map.d/keeper-timers-restart-refresh.map",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/tests/merge_close_timer_entry/fixture.rs"
+      ],
+      "exports": [
+        "plangraph merge-close --keeper-scope --scheduled",
+        "plangraph reconcile-merged --dry-run --state PATH",
+        "refresh_pending disposition"
+      ],
+      "forbid_paths": [
+        ".github/workflows/tests.yml",
+        "deploy/systemd/pg-merge-close.timer",
+        "deploy/systemd/pg-reconcile-merged.timer",
+        "src/plangraph/keeper/api_routes.py"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "sh -ec 'result=$(cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test merge_close_timer_entry -- --list); printf \"%s\\n\" \"$result\"; for name in deployed_timers_defer_a_confirmed_restart_then_resume deployed_timers_keep_real_failures_visible; do printf \"%s\\n\" \"$result\" | rg -Fx \"$name: test\"; done; cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test merge_close_timer_entry'",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 18000
+    }
+  }
+}

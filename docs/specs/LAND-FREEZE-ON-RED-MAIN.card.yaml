@@ -1,0 +1,48 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LAND-FREEZE-ON-RED-MAIN": {
+      "outcome": "Refuse ordinary merge-queue landing while the shared state reader cannot prove the current main tip green, and enforce branch-only runner trials.",
+      "read_set": [
+        "docs/landing-train.md",
+        "deploy/ci-watch/matrix.toml",
+        "rust/plangraph-cli/src/land/main_state.rs",
+        "rust/plangraph-cli/src/land/train.rs",
+        "rust/plangraph-cli/src/land/go_land.rs",
+        "tools/merge_batch_land.py",
+        "src/plangraph/planner/phase_finish.py",
+        "skills/attended-implementer/references/operating-model.md",
+        "skills/unattended-orchestration/SKILL.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/land/main_gh.rs",
+        "rust/plangraph-cli/src/land/cli.rs",
+        "rust/plangraph-cli/src/land/runner_trial.rs",
+        ".github/workflows/tests.yml",
+        "docs/ci-parallel.md",
+        "docs/ci-gate.md",
+        "rust/plangraph-cli/tests/main_queue_freeze.rs",
+        "changelog.d/LAND-FREEZE-ON-RED-MAIN.md"
+      ],
+      "exports": [
+        "plangraph main-state --admit --expected-tip SHA --attempt-local-ledger",
+        "plangraph land-train verify-runner-trial"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test main_state_ref_bracket && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test main_queue_freeze && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib land::main_state",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 39000
+    }
+  }
+}
