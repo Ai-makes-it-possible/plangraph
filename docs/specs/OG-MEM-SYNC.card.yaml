@@ -1,0 +1,33 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "OG-MEM-SYNC": {
+      "outcome": "Verify that the scheduled Rust scanner saves later memory files and edits through the verified import writer.",
+      "read_set": [
+        "rust/og-memory/src/sync.rs",
+        "rust/og-memory/src/sync_tests.rs",
+        "rust/og-memory/src/import.rs",
+        "rust/og-memory/src/main.rs",
+        "deploy/systemd/og-memory-sync.service",
+        "deploy/systemd/og-memory-sync.timer",
+        "deploy/manifest.toml"
+      ],
+      "write_set": [],
+      "exports": [
+        "og-memory sync",
+        "og-memory sync-status"
+      ],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p og-memory sync",
+      "window_class": null,
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 12000
+    }
+  }
+}
