@@ -10,6 +10,7 @@ pub(super) fn read_fleet(home: &Path, roster: &Path) -> serde_json::Value {
         .env_clear()
         .env("HOME", home)
         .env("PATH", "/usr/bin:/bin")
+        .env("FIXTURE_RELEASE_CLI", env!("CARGO_BIN_EXE_plangraph"))
         .args(["host-sync", "--release-receipts"])
         .arg(roster)
         .output()
