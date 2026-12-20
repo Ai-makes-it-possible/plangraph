@@ -89,6 +89,7 @@ const RUST_INPUTS: &[&str] = &[
     "docs/operations/spawner-card-routing.md",
     "docs/operations/spawner-disk-admission.md",
     "docs/spawner-operations.md",
+    "docs/omniroute-workstation-retirement.md", // gateway_retirement.rs reads the retirement runbook.
     // Rust routing fixtures compare these checked-in policy and registry inputs.
     "catalog/ai-registry.json",
     "catalog/ai-registry.schema.json",

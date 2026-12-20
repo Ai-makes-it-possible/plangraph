@@ -101,11 +101,7 @@ fn copy_is_not_an_executable(path: &str, statement: &str) -> bool {
         // Production installers and mirrors.
         "pg-hook/src/commit_msg.rs" => matches!(
             args,
-            (
-                r#"root.join("tools/ci_commit_gate.py")"#,
-                r#"hooks.join(".commit-msg-gate")"#
-            ) | ("&executable", "&destination")
-                | ("&executable", "&pre_commit")
+            ("&executable", "&destination") | ("&executable", "&pre_commit")
         ),
         // The copied file is the checkout's git index, data the recovery check reads.
         "pg-repo-sync/src/preserve.rs" => args == ("&path", "&alternate"),
@@ -160,6 +156,23 @@ fn copy_is_not_an_executable(path: &str, statement: &str) -> bool {
         ),
         _ => false,
     }
+}
+
+/// Only copies of the installed executable are exempt in the production hook installer.
+#[test]
+fn the_hook_installer_gate_snapshot_must_use_the_record_writer() {
+    let path = "pg-hook/src/commit_msg.rs";
+    assert!(!unapproved_copy(
+        path,
+        &["fs::copy(&executable, &destination)?;"]
+    ));
+    assert!(!unapproved_copy(
+        path,
+        &["fs::copy(&executable, &pre_commit)?;"]
+    ));
+    let snapshot =
+        r#"fs::copy(root.join("tools/ci_commit_gate.py"), hooks.join(".commit-msg-gate"))?;"#;
+    assert!(unapproved_copy(path, &[snapshot]));
 }
 
 /// Match the production copy by its source and destination.

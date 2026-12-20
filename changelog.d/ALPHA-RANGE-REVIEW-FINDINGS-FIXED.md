@@ -1,0 +1,1 @@
+- Clear deleted memory inputs from sync lag and retained recall, preserve unreadable project state, and refresh older managed pre-commit binaries during reinstall.

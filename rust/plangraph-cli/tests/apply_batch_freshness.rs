@@ -9,7 +9,7 @@ use std::process::{Command, Output};
 use std::time::Duration;
 
 mod apply_batch_support;
-use apply_batch_support::{attach_policy, git};
+use apply_batch_support::{fixed_checkout, git};
 
 struct Fixture {
     root: tempfile::TempDir,
@@ -22,12 +22,7 @@ impl Fixture {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let origin = root.path().join("origin");
-        let checkout = root.path().join("checkout");
-        std::fs::create_dir(&origin).unwrap();
-        git(&origin, &["init", "-b", "main"]);
-        git(&origin, &["commit", "--allow-empty", "-m", "initial"]);
-        git(root.path(), &["clone", "origin", "checkout"]);
-        attach_policy(&checkout);
+        let checkout = fixed_checkout(root.path());
         let payload = b"fixture batch\n";
         std::fs::write(root.path().join("note"), payload).unwrap();
         std::fs::write(root.path().join("token"), "fixture\n").unwrap();
