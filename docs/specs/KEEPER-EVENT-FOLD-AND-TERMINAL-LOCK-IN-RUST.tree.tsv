@@ -1,0 +1,22 @@
+path	disposition	budget	entry points	new or changed
+src/plangraph/keeper/events.py	write	245	fold and replay-only helpers	changed
+src/plangraph/keeper/store.py	write	10	Store._assert_unlocked	changed
+tests/test_keeper_fold_unknown_type.py	write	36	Remove superseded AST guard after Rust coverage	changed
+tests/test_keeper_exec_ownership.py	write	23	Remove superseded AST check after behavior coverage	changed
+rust/Cargo.toml	write	2	Workspace member	changed
+rust/Cargo.lock	write	10	Workspace dependency lock	changed
+rust/pg-keeper-state/Cargo.toml	write	15	Native library and extension artifact	new
+rust/pg-keeper-state/src/lib.rs	write	75	Importable PyO3 state binding	new
+rust/pg-keeper-state/src/fold.rs	write	320	Event replay and event coverage	new
+rust/pg-keeper-state/src/lock.rs	write	55	Caller-connection terminal lookup	new
+rust/plangraph-cli/src/keeper_state_artifact.rs	write	55	Stage and verify matching extension	new
+rust/plangraph-cli/src/lib.rs	write	2	Expose shared artifact preflight	changed
+rust/plangraph-cli/src/host_sync_release/build.rs	write	18	Build and verify the extension	changed
+rust/plangraph-cli/src/host_sync_release/publication.rs	write	22	Publish the pinned extension digest	changed
+rust/plangraph-cli/src/keeper_deploy.rs	write	10	Preflight staged extension before restart	changed
+rust/plangraph-cli/src/keeper_restart.rs	write	10	Direct restart extension preflight	changed
+rust/plangraph-cli/src/fast_check_python.rs	write	8	Stage the extension for Python checks	changed
+rust/plangraph-cli/tests/keeper_state.rs	write	295	Fixture lock, install and offline parity coverage	new
+docs/keeper-operations.md	write	16	Native artifact and offline snapshot procedure	changed
+changelog.d/KEEPER-EVENT-FOLD-AND-TERMINAL-LOCK-IN-RUST.md	write	1	Release note	new
+docs-map.d/KEEPER-EVENT-FOLD-AND-TERMINAL-LOCK-IN-RUST.map	write	10	Link the implementation to its operations doc	new
