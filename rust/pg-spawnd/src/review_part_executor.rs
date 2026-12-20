@@ -16,14 +16,13 @@ use pg_worker_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::Path,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const HEDGE_SECONDS: u64 = 25 * 60;
-/// Consecutive launch failures after which a group stops dispatching: a broken launch path fails every
-/// part the same way, and retrying each part of a large manifest floods the host with launch processes.
+/// Stop dispatch after repeated hard launch failures to avoid flooding the host.
 const LAUNCH_FAILURE_LIMIT: usize = 3;
 #[path = "review_part_attempt.rs"]
 mod attempt;
@@ -135,7 +134,7 @@ pub(crate) fn run(
     let mut records = Vec::new();
     let mut full_legs = BTreeSet::new();
     let mut unavailable = BTreeSet::new();
-    let mut spare_refusal = None;
+    let mut spare_refusals = BTreeMap::new();
     loop {
         full_legs.clear();
         let mut complete = true;
@@ -152,6 +151,7 @@ pub(crate) fn run(
             let attempts = &mut saved.attempts[index];
             let (accepted, active, latest) = inspect(state, attempts);
             if let Some((verdict, record)) = accepted {
+                spare_refusals.remove(&index);
                 complete &= active.is_none() || verdict != SeatVerdict::Pass;
                 if dry {
                     records.push(record);
@@ -232,7 +232,7 @@ pub(crate) fn run(
                 Ok(child) => child,
                 Err(error) if is_queue_refusal(&error) => {
                     if scopes.spare {
-                        spare_refusal.get_or_insert_with(|| {
+                        spare_refusals.entry(index).or_insert_with(|| {
                             crate::spawn::route_skip(
                                 &next_leg["id"],
                                 &error.clone().into_error_data().message,
@@ -288,9 +288,10 @@ pub(crate) fn run(
                     if !unavailable_here {
                         return Err(error);
                     }
-                    spare_refusal.get_or_insert_with(|| {
-                        crate::spawn::route_skip(&next_leg["id"], &data.message, Value::Null)
-                    });
+                    spare_refusals.insert(
+                        index,
+                        crate::spawn::route_skip(&next_leg["id"], &data.message, Value::Null),
+                    );
                 }
                 if args["card"]["review_parts"] == true && unavailable_here {
                     unavailable.insert(leg_id.to_owned());
@@ -300,6 +301,7 @@ pub(crate) fn run(
                     break;
                 }
             } else {
+                spare_refusals.remove(&index);
                 launch_failures = next_launch_failures(launch_failures, None);
             }
         }
@@ -348,8 +350,8 @@ pub(crate) fn run(
     envelope["manifest"] = json!(manifest);
     envelope["manifest_digest"] = json!(manifest_digest);
     envelope["part_attempts"] = json!(saved.attempts);
-    if let Some(refusal) = spare_refusal {
-        envelope["spare_refusals"] = json!([refusal]);
+    if !spare_refusals.is_empty() {
+        envelope["spare_refusals"] = Value::Array(spare_refusals.into_values().collect());
     }
     envelope["reused"] = Value::Array(
         reused
@@ -374,8 +376,10 @@ pub(crate) fn run(
             let reason = saved
                 .attempts
                 .iter()
-                .flatten()
+                .enumerate()
                 .rev()
+                .filter(|(index, _)| !scopes.covered.contains(index))
+                .filter_map(|(_, attempts)| attempts.last())
                 .find_map(|attempt| attempt.failure.as_deref())
                 .unwrap_or(if !full_legs.is_empty() {
                     "review_parts_waiting_for_slots"

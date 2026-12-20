@@ -321,11 +321,15 @@ fn review_part_s7_no_verdict_differs_from_partial_coverage() {
     let pass = seat(SUBQ, "run-pass", 1, "completed");
     let mut no_verdict = seat(MUSE, "run-muse", 1, "completed");
     no_verdict["stdout_tail"] = "Findings without a verdict".into();
-    let mut groups = [json!({"verdict":"PASS","seats":[no_verdict]})];
-    let review = evaluate_groups(&manifest, &groups, &Value::Null, &[]).unwrap();
-    assert_eq!(joined_verdict(&review), "NOREVIEW");
-    groups[0]["verdict"] = "NOREVIEW".into();
-    groups[0]["seats"].as_array_mut().unwrap().push(pass);
-    let review = evaluate_groups(&manifest, &groups, &Value::Null, &[]).unwrap();
-    assert_eq!(joined_verdict(&review), "PENDING");
+    for (seats, expected) in [
+        (vec![no_verdict.clone()], "NOREVIEW"),
+        (vec![no_verdict, pass], "PENDING"),
+    ] {
+        for summary in [Value::Null, json!("PASS"), json!("NOREVIEW")] {
+            let groups = [json!({"verdict":summary,"seats":seats})];
+            let review = evaluate_groups(&manifest, &groups, &Value::Null, &[]).unwrap();
+            assert_eq!(joined_verdict(&review), expected, "summary {summary}");
+            assert!(review.covered.is_empty());
+        }
+    }
 }

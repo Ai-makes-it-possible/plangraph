@@ -133,8 +133,13 @@ fn review_part_s1_pass_covers_its_scope() {
 #[test]
 fn review_part_s2_request_changes_blocks_two_passes() {
     let (manifest, mut group) = join_with_third_seat();
-    group["seats"][4]["stdout_tail"] = "VERDICT: REQUEST_CHANGES\n".into();
-    assert_join(&manifest, &group, SeatVerdict::RequestChanges);
+    for answer in [
+        "VERDICT: REQUEST_CHANGES\n",
+        "FINDING: The runner said \"could not read the diff\" after opening it.\nVERDICT: REQUEST_CHANGES\n",
+    ] {
+        group["seats"][4]["stdout_tail"] = answer.into();
+        assert_join(&manifest, &group, SeatVerdict::RequestChanges);
+    }
 }
 
 /// S3. A witnessed FAIL blocks two passes and can decide a join by itself.
@@ -212,12 +217,20 @@ fn review_part_s10_pending_seat_defers_approval() {
 /// S14. Failed and interrupted records never contribute a vote.
 #[test]
 fn review_part_s14_failed_run_has_no_vote() {
-    let (manifest, mut group) = join_with_third_seat();
-    group["seats"][4]["stdout_tail"] = "VERDICT: FAIL\n".into();
-    for (status, code) in [("failed", 1), ("cancelled", 1), ("completed", 1)] {
-        group["seats"][4]["status"] = status.into();
-        group["seats"][4]["exit_code"] = code.into();
-        assert_join(&manifest, &group, SeatVerdict::Pass);
+    for verdict in ["ACCEPT", "FAIL"] {
+        let (manifest, mut group) = join_with_third_seat();
+        let seats = group["seats"].as_array_mut().unwrap();
+        seats.remove(0);
+        seats[3]["stdout_tail"] = seats[3]["stdout_tail"]
+            .as_str()
+            .unwrap()
+            .replace("VERDICT: ACCEPT", &format!("VERDICT: {verdict}"))
+            .into();
+        for (status, code) in [("failed", 1), ("cancelled", 1), ("completed", 1)] {
+            group["seats"][3]["status"] = status.into();
+            group["seats"][3]["exit_code"] = code.into();
+            assert_join(&manifest, &group, SeatVerdict::Pending);
+        }
     }
 }
 

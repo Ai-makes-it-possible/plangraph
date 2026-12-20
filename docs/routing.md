@@ -468,7 +468,8 @@ Selected and fallback review dispatch share the same host and queue refusal
 checks when advancing to another leg.
 
 The Rust review route drops retired Antigravity Argon low and medium legs from
-the adapter's route, score candidates, and fallback slots. Historical Gemini
+the adapter's route, score candidates, and fallback slots. If that leaves no
+admitted leg, the route is refused before launch. Historical Gemini
 quota bookings still apply. Legacy direct Antigravity command rendering keeps
 its restricted plan mode.
 

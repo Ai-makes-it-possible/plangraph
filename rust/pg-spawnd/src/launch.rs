@@ -229,8 +229,7 @@ impl LaunchAdapter {
         self.request_for_launch(state, &mut request.clone(), timeout)
     }
 
-    /// Render one launch spec and retain the exact writer exclusions used for the request.
-    /// Ask the trusted adapter for a launch after checking the applicable Rust review exclusions.
+    /// Enforce review exclusions, render a launch spec and retain its writer exclusions.
     pub(crate) fn request_for_launch(
         &self,
         state: &Path,

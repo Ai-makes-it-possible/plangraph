@@ -5,36 +5,24 @@ use crate::{
     placement::{parameter, Args},
 };
 use pg_worker_core::run::record::{RunRecord, Status};
-use pg_worker_core::{review_split::SeatVerdict, review_text::answer_verdict};
+use pg_worker_core::{
+    review_split::{unquoted_lines, SeatVerdict},
+    review_text::{answer_verdict, is_diagnostic_review, last_verdict_line},
+};
 use serde_json::{json, Value};
 use std::{path::Path, time::Duration};
 
 #[path = "cli_review_binding.rs"]
 mod binding;
 pub(crate) use binding::{completed as binding_completed, Dispatch};
-const NEON_MEDIUM: &str = "gemini-4-neon-medium";
-pub(crate) const SONNET_HIGH_MODEL: &str = "claude-sonnet-5-5-high";
 
 /// Join the review owner after its monitor stops. When cancellation races
 /// with exit or timeout, the dispatch marker must fence another leg.
 pub(crate) use pg_worker_core::review_completion::cleanup_owner_can_finish;
 
-pub(crate) fn kind(args: &Args) -> Option<&str> {
-    args.get("leg")
-        .and_then(Value::as_str)
-        .filter(|s| ["agy-cli", "claude-cli"].contains(s))
-}
-/// Admit supported native review models after removing retired Argon seats.
-pub(crate) fn eligible(leg: &Value) -> bool {
-    matches!(
-        (leg["harness"].as_str(), leg["model"].as_str()),
-        (Some("agy"), Some("gemini-4-hydrogen-high" | NEON_MEDIUM))
-            | (Some("agy" | "claude"), Some(SONNET_HIGH_MODEL))
-    )
-}
 #[path = "review_route.rs"]
 mod route;
-pub(crate) use route::{select, NO_LEG};
+pub(crate) use route::{eligible, kind, select, NO_LEG, SONNET_HIGH_MODEL};
 pub(crate) fn cwd(
     args: &Args,
     fallback: std::path::PathBuf,
@@ -259,7 +247,7 @@ pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, card: 
         return;
     };
     let text = crate::review_artifacts::review_text(&state, &value).unwrap_or_default();
-    let unavailable = leg["harness"] == "agy" && text.starts_with("Agy review unavailable:");
+    let unavailable = leg["harness"] == "agy" && is_diagnostic_review(&text);
     if unavailable {
         record.set("verdict", json!("fail"));
         record.set("findings", json!(text));
@@ -271,7 +259,7 @@ pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, card: 
     if unavailable
         || status != Status::Completed
         || text.is_empty()
-        || text.contains("VERDICT: HALT")
+        || last_verdict_line(&text).map(str::trim) == Some("VERDICT: HALT")
     {
         if let Some(argv) = quota_args(record, leg, card) {
             if !matches!(
@@ -328,8 +316,7 @@ pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, card: 
     } else {
         None
     };
-    let verdicts: Vec<_> = text
-        .lines()
+    let verdicts: Vec<_> = unquoted_lines(&text)
         .filter_map(|l| l.strip_prefix("VERDICT: "))
         .collect();
     let verdict = match (verdicts.as_slice(), answer_verdict(&value, &text)) {

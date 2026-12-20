@@ -84,7 +84,7 @@ fn review_part_s13_spare_executor_persists_hard_launch_errors() {
     assert_eq!(saved["attempts"][0][0]["failure"], "launch adapter failed");
 }
 
-/// S12. An availability refusal reaches the family dispatcher from inside the executor.
+/// S12. Admission and launch refusals both reach the family dispatcher.
 #[cfg(unix)]
 #[test]
 fn review_part_s12_spare_executor_reports_capacity_refusal() {
@@ -92,37 +92,49 @@ fn review_part_s12_spare_executor_reports_capacity_refusal() {
     let runs = fixture_runs(state.path());
     let mut scopes = fixture_scopes();
     scopes.spare = true;
+    scopes.covered.insert(0);
     let args = json!({"card":{"review_parts":true},"prompt":"review"})
         .as_object()
         .unwrap()
         .clone();
     let leg = json!({"id":"opencode-go-deepseek-v4-flash"});
-    let route = json!({"first_leg":leg,"legs":[leg]});
-    let result = crate::review_part_executor::run(
-        &runs,
-        state.path(),
-        &args,
-        "local",
-        &json!("review"),
-        &route,
-        &leg,
-        state.path(),
-        false,
-        &scopes,
-        &mut |_, _| {
-            Err(crate::errors::ToolError::Refused {
-                kind: crate::errors::RefusalKind::Spawn,
-                message: "seat_leg_limited: fixture capacity".into(),
-                legs: vec![],
-            })
-        },
-    )
-    .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
-    assert_eq!(result["spare_refusals"][0]["leg"], leg["id"]);
-    assert_eq!(
-        result["spare_refusals"][0]["reason"],
-        "seat_leg_limited: fixture capacity"
-    );
+    let policy = json!({"legs":{(leg["id"].as_str().unwrap()):1}});
+    let route = json!({"first_leg":leg,"legs":[leg],"seat_admission":policy});
+    let slot = crate::seat_admission::reserve_now(state.path(), &leg, &policy)
+        .ok()
+        .flatten()
+        .unwrap();
+    for held in [Some(slot), None] {
+        let result = crate::review_part_executor::run(
+            &runs,
+            state.path(),
+            &args,
+            "local",
+            &json!("review"),
+            &route,
+            &leg,
+            state.path(),
+            false,
+            &scopes,
+            &mut |_, _| {
+                assert!(held.is_none(), "queued scope reached the launch adapter");
+                Err(crate::errors::ToolError::Refused {
+                    kind: crate::errors::RefusalKind::Spawn,
+                    message: "seat_leg_limited: fixture capacity".into(),
+                    legs: vec![],
+                })
+            },
+        )
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+        let refusal = &result["spare_refusals"][0];
+        assert_eq!(refusal["leg"], leg["id"]);
+        let reason = refusal["reason"].as_str().unwrap();
+        if held.is_some() {
+            assert!(reason.starts_with("seat_queue_timeout:"), "{reason}");
+        } else {
+            assert_eq!(reason, "seat_leg_limited: fixture capacity");
+        }
+    }
 }
 
 /// Exercise the cards issued by the executor, including integration without Git paths.
@@ -384,16 +396,4 @@ fn split_executor_stops_after_repeated_launch_failures() {
     assert_eq!(launches, 3);
     assert_eq!(result["reason"], "launch adapter failed (exit 1)");
     assert_eq!(result["passed"], false);
-}
-
-#[cfg(unix)]
-fn fixture_runs(state: &Path) -> crate::runs::Runs {
-    use pg_worker_core::run::{group::Confinement, supervise::Config, supervisor::SupervisorCfg};
-    let supervisor = pg_worker_core::run::supervisor::Supervisor::new(SupervisorCfg::new(Config {
-        state_dir: state.to_owned(),
-        confinement: Confinement::Plain,
-        ..Config::default()
-    }))
-    .unwrap();
-    crate::runs::Runs::new(std::sync::Arc::new(supervisor))
 }

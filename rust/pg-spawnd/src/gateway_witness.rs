@@ -201,10 +201,10 @@ fn tag_headers(block: &mut Map<String, Value>, tag: &str) -> Result<(), &'static
     Ok(())
 }
 
-use rows::{finish_from_log, normalized_model, served_model};
+use rows::{finish_from_log, latest_tagged_row, normalized_model, served_model};
 
 impl Attempt {
-    /// Allow three bounded reads for the gateway's asynchronously written call log.
+    /// Allow three bounded reads for transport hiccups and late terminal call-log rows.
     fn observe(&self) -> Result<Served, &'static str> {
         let binding = self.binding.as_ref().map_err(|reason| *reason)?;
         let mut query = binding.call_logs.clone();
@@ -212,8 +212,19 @@ impl Attempt {
             .query_pairs_mut()
             .append_pair("sessionTag", &binding.tag)
             .append_pair("limit", "200");
+        let mut observed = None;
+        let mut fetch_error = NO_ROWS;
         for retry in 0..3 {
-            let response = (self.fetch)(&query)?;
+            if retry > 0 {
+                std::thread::sleep(self.delay);
+            }
+            let response = match (self.fetch)(&query) {
+                Ok(response) => response,
+                Err(error) => {
+                    fetch_error = error;
+                    continue;
+                }
+            };
             let rows = response
                 .as_array()
                 .ok_or("gateway call log response is not a row list")?;
@@ -224,18 +235,25 @@ impl Attempt {
             if models.len() > 1 {
                 return Err("ambiguous: call log rows name multiple served models");
             }
-            if let Some(model) = models.into_iter().next() {
-                if model != binding.requested {
-                    return Err(MODEL_MISMATCH);
-                }
-                let finish = finish_from_log(binding, rows, self.fetch);
+            if models.iter().any(|model| model != &binding.requested) {
+                return Err(MODEL_MISMATCH);
+            }
+            let Some(row) = latest_tagged_row(rows, &binding.tag) else {
+                observed = Some(Err(NO_ROWS));
+                continue;
+            };
+            let Some(model) = served_model(row, &binding.tag) else {
+                observed = Some(Err("latest gateway call-log row has no successful model"));
+                continue;
+            };
+            let finish = finish_from_log(binding, row, self.fetch);
+            if matches!(finish.as_deref(), Some(reason) if !matches!(reason, "tool_calls" | "tool-calls"))
+            {
                 return Ok(Served { model, finish });
             }
-            if retry < 2 {
-                std::thread::sleep(self.delay);
-            }
+            observed = Some(Ok(Served { model, finish }));
         }
-        Err(NO_ROWS)
+        observed.unwrap_or(Err(fetch_error))
     }
 
     /// Set the terminal serving fields before the executor copies them into its attempt record.

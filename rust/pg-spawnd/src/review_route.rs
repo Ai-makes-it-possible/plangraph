@@ -1,11 +1,29 @@
 //! Filter native review routes and resolve CLI harness selectors.
-use super::{eligible, kind, NEON_MEDIUM};
 use crate::{
     errors::ToolError,
     placement::{parameter, Args},
 };
 use pg_worker_core::review_split::retired_argon_review;
 use serde_json::{json, Value};
+
+const NEON_MEDIUM: &str = "gemini-4-neon-medium";
+pub(crate) const SONNET_HIGH_MODEL: &str = "claude-sonnet-5-5-high";
+
+/// Read a native CLI review harness selector from the requested leg.
+pub(crate) fn kind(args: &Args) -> Option<&str> {
+    args.get("leg")
+        .and_then(Value::as_str)
+        .filter(|s| ["agy-cli", "claude-cli"].contains(s))
+}
+
+/// Admit supported native review models after removing retired Argon seats.
+pub(crate) fn eligible(leg: &Value) -> bool {
+    matches!(
+        (leg["harness"].as_str(), leg["model"].as_str()),
+        (Some("agy"), Some("gemini-4-hydrogen-high" | NEON_MEDIUM))
+            | (Some("agy" | "claude"), Some(SONNET_HIGH_MODEL))
+    )
+}
 
 /// The refusal of `select` when the route has no leg of the selector's harness.
 pub(crate) const NO_LEG: &str = "no admitted CLI review leg";
@@ -24,8 +42,16 @@ pub(crate) fn select(args: &Args, text: String) -> Result<String, ToolError> {
     }
     let mut plan: Value =
         serde_json::from_str(&text).map_err(|_| parameter("invalid review route"))?;
+    let had_leg = !plan["first_leg"].is_null()
+        || plan["legs"].as_array().is_some_and(|legs| !legs.is_empty());
     remove_retired_review_legs(&mut plan);
     let Some(kind) = kind else {
+        if had_leg
+            && plan["first_leg"].is_null()
+            && plan["legs"].as_array().is_none_or(Vec::is_empty)
+        {
+            return Err(parameter("no admitted review leg"));
+        }
         return Ok(plan.to_string());
     };
     let harness = if kind == "agy-cli" { "agy" } else { "claude" };
@@ -87,5 +113,48 @@ fn remove_retired_review_legs(plan: &mut Value) {
         .and_then(Value::as_object_mut)
     {
         limits.retain(|leg, _| !retired_argon_review(leg));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A route consisting solely of retired seats has no admitted leg.
+    #[test]
+    fn all_argon_review_route_is_refused() {
+        let args = json!({"role":"review"});
+        let leg = json!({"id":"agy-gemini-4-argon-low","harness":"agy"});
+        let plan = json!({"first_leg":leg,"legs":[leg]});
+        let result = select(args.as_object().unwrap(), plan.to_string());
+        assert_eq!(
+            result
+                .expect_err("all legs are retired")
+                .into_error_data()
+                .message,
+            "no admitted review leg"
+        );
+    }
+
+    /// Direct launches can name an Argon leg by id or model.
+    #[test]
+    fn request_for_launch_refuses_retired_argon_review_legs() {
+        let adapter = crate::launch::LaunchAdapter::from_lookup(&|_| None);
+        let state = tempfile::tempdir().unwrap();
+        for leg in [
+            json!({"id":"agy-gemini-4-argon-low"}),
+            json!({"model":"gemini-4-argon-medium"}),
+        ] {
+            let mut request = json!({"role":"review","leg":leg});
+            let result =
+                adapter.request_for_launch(state.path(), &mut request, std::time::Duration::ZERO);
+            let Err(error) = result else {
+                panic!("retired review leg reached launch");
+            };
+            assert_eq!(
+                error.into_error_data().message,
+                "Argon is retired from the review route"
+            );
+        }
     }
 }

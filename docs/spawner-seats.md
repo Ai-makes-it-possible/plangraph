@@ -100,6 +100,10 @@ in the review state directory. Two distinct runs with the same normalized cause
 within 30 minutes produce a `no_verdict_repeat` incident in `alerts.jsonl`.
 The deferred finisher books terminal outcomes for seats that started pending,
 and a repeated booking preserves the seat's original terminal time.
+A completed seat with an effective review verdict stays out of this journal
+even if its exit code is nonzero. Booking uses the run's verdict guards and
+the rendered answer, so a diagnostic reporting unavailable scope can still
+be booked as a no-verdict outcome.
 
 Back: [SPAWNER.md](SPAWNER.md).
 

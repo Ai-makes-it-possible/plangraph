@@ -183,8 +183,11 @@ Counted split review requires two distinct serving families on each exact
 manifest scope. Different scopes may receive different pairs from the
 [required review seat chain](routing.md#required-review-seat-chain).
 A witnessed negative verdict still blocks a scope with two passes. Guard
-rejections block approval without family credit. A reviewer who could not see
-the diff or run tools leaves that scope open for a spare. The [split review
+rejections block approval without family credit. A standalone scope
+diagnostic at the start of the answer or an explicit status in its preamble
+leaves that scope open for a spare. Findings can quote diagnostics and retain
+their verdicts. A spare's queue refusal is cleared if the scope later starts.
+The [split review
 invariants](specs/MUSE-EMBER-REQUIRED-REVIEW-SEAT-OPENCODE-GO-FIRST.md#split-review-invariants)
 define the join and fallback outcomes.
 
@@ -221,6 +224,11 @@ Live split approvals retain independent acceptance for every patch and
 integration scope, including on large ranges. The gate counts the serving families in
 `approval-<head>.joined.json` after validating the join against the text
 approval's head, base and writer families.
+
+The gateway call-log witness makes up to three reads to allow for HTTP
+failures and late terminal rows. A successful row for the bound session
+must establish the admitted model. When its latest row is a failed call,
+the attempt remains unwitnessed.
 
 The gate counts at most 300 changed lines (`--max-fix-lines`) across the commits
 after the review and outside `--base`. For a two-parent merge, it counts changes

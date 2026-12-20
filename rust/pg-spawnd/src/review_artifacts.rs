@@ -3,7 +3,7 @@ use crate::evidence::{regular, EvidenceError};
 use pg_worker_core::review_run;
 use pg_worker_core::review_split::SeatVerdict;
 use pg_worker_core::review_text::{
-    answer_verdict, is_diagnostic_review, record_answer, render_review,
+    answer_verdict, is_diagnostic_review, last_verdict_line, record_answer, render_review,
 };
 use pg_worker_core::run::{
     record::{run_dir, RunRecord, Status},
@@ -212,11 +212,7 @@ pub(crate) fn write_review_artifacts_with_allowlist(
         && (record["test_gaming"] == false || record["test_gaming"] == "no");
     // Only exact canonical lines can authorize PASS; a later verdict-like line
     // invalidates an earlier decision rather than falling back to it.
-    let accepts = review
-        .lines()
-        .rev()
-        .find(|line| line.to_ascii_lowercase().contains("verdict"))
-        == Some("VERDICT: PASS")
+    let accepts = last_verdict_line(review) == Some("VERDICT: PASS")
         && answer_verdict(record, review) == Some(SeatVerdict::Pass);
     let tests_missing =
         crate::review_test_evidence::required(&record["chosen_leg"]) && evidence["tested"] != true;

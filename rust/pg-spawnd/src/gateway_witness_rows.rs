@@ -56,7 +56,7 @@ pub(super) fn served_model(row: &Value, tag: &str) -> Option<String> {
     )
 }
 
-/// Sort tagged rows by the gateway timestamp, then row id and input order.
+/// Read the gateway timestamp in milliseconds for ordering tagged rows.
 fn row_time(row: &Value) -> i64 {
     let Some(value) = ["createdAt", "created_at", "timestamp"]
         .iter()
@@ -112,16 +112,17 @@ fn finish_reason(row: &Value) -> Option<String> {
         })
 }
 
-/// Read a matching detail row only when the final call-list row omits its stop reason.
-pub(super) fn finish_from_log(binding: &Binding, rows: &[Value], fetch: Fetch) -> Option<String> {
-    let (_, row) = rows
-        .iter()
+/// Select the latest tagged row by timestamp, then row id and input order.
+pub(super) fn latest_tagged_row<'a>(rows: &'a [Value], tag: &str) -> Option<&'a Value> {
+    rows.iter()
         .enumerate()
-        .filter(|(_, row)| row["sessionTag"] == binding.tag)
-        .max_by_key(|(index, row)| (row_time(row), integer(&row["id"]).unwrap_or(0), *index))?;
-    if served_model(row, &binding.tag).as_deref() != Some(&binding.requested) {
-        return None;
-    }
+        .filter(|(_, row)| row["sessionTag"] == tag)
+        .max_by_key(|(index, row)| (row_time(row), integer(&row["id"]).unwrap_or(0), *index))
+        .map(|(_, row)| row)
+}
+
+/// Read a matching detail row only when the latest successful row omits its stop reason.
+pub(super) fn finish_from_log(binding: &Binding, row: &Value, fetch: Fetch) -> Option<String> {
     finish_reason(row).or_else(|| {
         let id = &row["id"];
         let segment = id

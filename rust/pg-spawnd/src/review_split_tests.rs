@@ -328,5 +328,18 @@ fn a_fallback_seat_gets_one_transition_and_fails_its_group_with_its_started_ids(
     assert_eq!(answer["passed"], false);
 }
 
+/// Build an isolated supervisor for the split executor fixtures.
+#[cfg(unix)]
+fn fixture_runs(state: &Path) -> crate::runs::Runs {
+    use pg_worker_core::run::{group::Confinement, supervise::Config, supervisor::SupervisorCfg};
+    let supervisor = pg_worker_core::run::supervisor::Supervisor::new(SupervisorCfg::new(Config {
+        state_dir: state.to_owned(),
+        confinement: Confinement::Plain,
+        ..Config::default()
+    }))
+    .unwrap();
+    crate::runs::Runs::new(std::sync::Arc::new(supervisor))
+}
+
 #[path = "review_part_executor_tests.rs"]
 mod executor_tests;
