@@ -186,8 +186,10 @@ printf '%s' "$PLANGRAPH_ADMITTED_CARGO_TARGET" > "${0%/*}/received"
 printf '{"argv":["true"],"cwd":"%s","stdin":null,"env":{"CARGO_TARGET_DIR":"%s","PLANGRAPH_ADMITTED_CARGO_TARGET":"adapter-only"}}\n' "${0%/*}" "$CARGO_TARGET_DIR"
 "#,
                 );
-                let adapter = LaunchAdapter::from_lookup(&|key| {
-                    (key == "PG_SPAWND_PYTHON").then(|| python.clone().into_os_string())
+                let adapter = LaunchAdapter::from_lookup(&|key| match key {
+                    "PG_SPAWND_PYTHON" => Some(python.clone().into_os_string()),
+                    BUILD_MOUNTS => env::var_os(key),
+                    _ => None,
                 });
                 for dry_run in [false, true] {
                     let run_id = pg_worker_core::run::record::new_run_id();
@@ -195,7 +197,7 @@ printf '{"argv":["true"],"cwd":"%s","stdin":null,"env":{"CARGO_TARGET_DIR":"%s",
                     let launch = adapter
                         .request(mount, &request, Duration::from_secs(5))
                         .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
-                    let target = Path::new(&launch.env["CARGO_TARGET_DIR"]);
+                    let target = PathBuf::from(&launch.spec.env["CARGO_TARGET_DIR"]);
                     let pin: Placement =
                         serde_json::from_slice(&fs::read(mount.join("received")).unwrap()).unwrap();
                     assert_eq!(pin, Placement::legacy(target.to_path_buf()));
@@ -205,7 +207,9 @@ printf '{"argv":["true"],"cwd":"%s","stdin":null,"env":{"CARGO_TARGET_DIR":"%s",
                         mount.canonicalize().unwrap().join("launch").join(run_id)
                     );
                     assert_eq!(target.exists(), !dry_run);
-                    assert!(!launch.env.contains_key(PIN_ENV));
+                    assert!(!launch.spec.env.contains_key(PIN_ENV));
+                    drop(launch);
+                    assert!(!target.exists());
                 }
             },
         );
@@ -231,6 +235,65 @@ printf '{"argv":["true"],"cwd":"%s","stdin":null,"env":{"CARGO_TARGET_DIR":"%s",
                     .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
             },
         );
+    }
+
+    /// Older adapters may leave Cargo placement to the child.
+    #[test]
+    fn review_request_accepts_an_adapter_reply_without_cargo_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let python = dir.path().join("python");
+        pg_worker_core::executable_test_support::write_private_executable(
+            &python,
+            r#"#!/bin/sh
+set -eu
+cat >/dev/null
+test -d "$CARGO_TARGET_DIR"
+printf '%s' "$CARGO_TARGET_DIR" > "${0%/*}/received"
+printf '{"argv":["true"],"cwd":"%s","stdin":null,"env":{}}\n' "${0%/*}"
+"#,
+        );
+        let adapter = LaunchAdapter::from_lookup(&|key| match key {
+            "PG_SPAWND_PYTHON" => Some(python.clone().into_os_string()),
+            BUILD_MOUNTS => Some(dir.path().as_os_str().to_owned()),
+            _ => None,
+        });
+        let request = json!({"role":"review", "run_id":"run-fixture"});
+        let launch = adapter
+            .request(dir.path(), &request, Duration::from_secs(5))
+            .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+        assert!(launch.spec.env.is_empty());
+        let target = fs::read_to_string(dir.path().join("received")).unwrap();
+        assert!(!Path::new(&target).exists());
+    }
+
+    /// A host without build mounts leaves a review on its existing warm Cargo target.
+    #[test]
+    fn review_request_without_build_mounts_keeps_the_adapter_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let python = dir.path().join("python");
+        pg_worker_core::executable_test_support::write_private_executable(
+            &python,
+            r#"#!/bin/sh
+set -eu
+cat >/dev/null
+printf '{"argv":["true"],"cwd":"%s","stdin":null,"env":{"CARGO_TARGET_DIR":"%s/warm-target"}}\n' "${0%/*}" "${0%/*}"
+"#,
+        );
+        let adapter = LaunchAdapter::from_lookup(&|key| {
+            (key == "PG_SPAWND_PYTHON").then(|| python.clone().into_os_string())
+        });
+        let launch = adapter
+            .request(
+                dir.path(),
+                &json!({"role":"review", "run_id":"run-fixture"}),
+                Duration::from_secs(5),
+            )
+            .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+        assert_eq!(
+            Path::new(&launch.spec.env["CARGO_TARGET_DIR"]),
+            dir.path().join("warm-target")
+        );
+        assert!(!dir.path().join("launch").exists());
     }
 
     /// An escaped descendant can keep its pipe ends, but the adapter must release ours.

@@ -1,6 +1,7 @@
 //! Operator-owned harness construction. Environments cross pipes only, never records.
 #![allow(dead_code)] // Wired into spawn in the third stacked commit.
 use crate::errors::{RefusalKind, ToolError};
+pub(crate) use crate::review_cargo::PreparedLaunch;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -29,6 +30,8 @@ use writers::{with_head_writers, RepoMap};
 pub(crate) struct LaunchAdapter {
     program: Option<std::ffi::OsString>,
     python: std::ffi::OsString,
+    #[cfg(unix)]
+    build_mounts_configured: bool,
 }
 #[cfg(all(test, unix))]
 #[path = "launch_tests.rs"]
@@ -48,6 +51,7 @@ pub(crate) struct LaunchSpec {
     #[serde(default)]
     pub split_inline_diff: bool,
 }
+
 fn internal(message: &str) -> ToolError {
     ToolError::Internal(message.into())
 }
@@ -183,6 +187,9 @@ impl LaunchAdapter {
             program: lookup("PG_SPAWND_LAUNCH_CMD").filter(|s| !s.is_empty()),
             python: lookup("PG_SPAWND_PYTHON")
                 .unwrap_or_else(|| if cfg!(windows) { "python" } else { "python3" }.into()),
+            #[cfg(unix)]
+            build_mounts_configured: lookup(pg_worker_core::cargo_build_target::BUILD_MOUNTS)
+                .is_some_and(|mounts| !mounts.is_empty()),
         }
     }
     /// Exercise the adapter directly without retaining the resolved launch inputs.
@@ -192,7 +199,7 @@ impl LaunchAdapter {
         state: &Path,
         request: &Value,
         timeout: Duration,
-    ) -> Result<LaunchSpec, ToolError> {
+    ) -> Result<PreparedLaunch, ToolError> {
         self.request_for_launch(state, &mut request.clone(), timeout)
     }
 
@@ -202,7 +209,7 @@ impl LaunchAdapter {
         state: &Path,
         original: &mut Value,
         timeout: Duration,
-    ) -> Result<LaunchSpec, ToolError> {
+    ) -> Result<PreparedLaunch, ToolError> {
         // Resolve the head writers and serialise before any child exists: an error here leaves nothing to reap.
         let mut request = prepare_writers(state, original, &crate::prompt::repos())?;
         if request["role"] == "review" {
@@ -236,7 +243,10 @@ impl LaunchAdapter {
             cmd
         };
         #[cfg(unix)]
-        let review_target = if self.program.is_none() && request["role"] == "review" {
+        let review_target = if self.program.is_none()
+            && self.build_mounts_configured
+            && request["role"] == "review"
+        {
             let run_id = request["run_id"]
                 .as_str()
                 .ok_or_else(|| internal("missing review run ID"))?;
@@ -277,14 +287,14 @@ impl LaunchAdapter {
         match code {
             0 if stdout.len() <= MAX_ADAPTER_BYTES => {
                 #[allow(unused_mut)]
-                let mut launch = parse(&stdout)?;
+                let mut launch = PreparedLaunch::from(parse(&stdout)?);
                 #[cfg(unix)]
                 if let Some((run_id, scratch)) = review_target {
-                    crate::review_cargo::handoff(
+                    launch.cargo_target = crate::review_cargo::handoff(
                         state,
                         run_id,
                         scratch,
-                        &mut launch.env,
+                        &mut launch.spec.env,
                         request["dry_run"] == true,
                     )
                     .map_err(|error| {

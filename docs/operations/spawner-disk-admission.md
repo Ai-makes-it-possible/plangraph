@@ -96,12 +96,15 @@ profiles. Over-cap busy hosts refuse a building role with
 `cargo_target_cap`, which names the measured cache path. If a conflicting lease
 blocks native push preflight, the receipt identifies the holder PIDs visible to
 the Linux worker. The receipt reports when the worker cannot verify a PID.
-The Unix review launch adapter gives the existing Cargo environment builder a
-private `cargo-target` under that run's `state/launch` directory. A Claude test
-sandbox can supply its own target within the same run directory. The supervisor
-reclaims the selected target after the review process group exits, using the
-existing directory-identity and lease checks. Compatibility launches and review
-liveness probes keep the existing Cargo admission and lease paths.
+On Unix hosts with `PLANGRAPH_BUILD_MOUNTS` configured, the review launch adapter
+gives the existing Cargo environment builder a private `cargo-target` inside the
+run's `state/launch` directory. Without configured build mounts, review
+preparation keeps the adapter's existing target. A Claude test sandbox can supply
+its own target within the same run directory. Discarded launches release their
+private targets before dispatch or on start failure. The supervisor reclaims the
+selected target after the review process group exits, using the existing
+directory-identity and lease checks. Compatibility launches and review liveness
+probes keep the existing Cargo admission and lease paths.
 A lease timeout records a host-local fault. Cancellation closes the dispatch gate.
 Checkout and supervisor disk floors still apply.
 Idle hosts clear the shared cache before

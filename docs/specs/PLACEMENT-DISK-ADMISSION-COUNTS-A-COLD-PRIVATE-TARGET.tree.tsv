@@ -9,8 +9,15 @@ docs/specs/PLACEMENT-DISK-ADMISSION-COUNTS-A-COLD-PRIVATE-TARGET.tree.tsv	write	
 rust/pg-spawnd/src/launch.rs	write	yes	E1	changed
 rust/pg-spawnd/src/launch_io.rs	write	yes	E1	changed
 rust/pg-spawnd/src/native_writer_review.rs	write	yes	E1	changed
-rust/pg-spawnd/src/review_cargo.rs	write	yes	E1 E2	changed
-rust/pg-spawnd/src/runs_review_cargo_tests.rs	write	yes	E2	changed
+rust/pg-spawnd/src/review_cargo.rs	write	yes	E1 E2 E4	changed
+rust/pg-spawnd/src/review_part_executor.rs	write	yes	E4	changed
+rust/pg-spawnd/src/review_part_executor_tests.rs	write	yes	E1 E4	changed
+rust/pg-spawnd/src/review_part_launch.rs	write	yes	E4	changed
+rust/pg-spawnd/src/review_retry.rs	write	yes	E4	changed
+rust/pg-spawnd/src/review_retry_cargo_tests.rs	write	yes	E2 E4	changed
+rust/pg-spawnd/src/runs.rs	write	yes	E4	changed
+rust/pg-spawnd/src/runs_progress_tests.rs	write	yes	E4	changed
+rust/pg-spawnd/src/runs_review_cargo_tests.rs	write	yes	E2 E4	changed
 rust/pg-spawnd/tests/review_prompt_argv_limit.rs	write	yes	E1 E2	changed
 rust/worker-core/src/cargo_build_target.rs	read	yes	E1	preserved
 rust/worker-core/src/cargo_cache.rs	read	yes	E2	preserved

@@ -1,3 +1,4 @@
+use crate::launch::LaunchSpec;
 use pg_worker_core::run::supervise::FinishHook;
 use std::{collections::BTreeMap, path::Path};
 
@@ -8,6 +9,73 @@ use std::{fs, io, path::PathBuf, process::Command};
 const SCRATCH_PREFIX: &str = "plangraph-claude-review-";
 #[cfg(unix)]
 const TARGET: &str = "CARGO_TARGET_DIR";
+
+/// A launch reply and any private Cargo target it owns before supervision.
+pub(crate) struct PreparedLaunch {
+    pub spec: LaunchSpec,
+    pub cargo_target: Option<PendingTarget>,
+}
+
+impl From<LaunchSpec> for PreparedLaunch {
+    /// Ordinary launch replies have no private Cargo target to transfer.
+    fn from(spec: LaunchSpec) -> Self {
+        Self {
+            spec,
+            cargo_target: None,
+        }
+    }
+}
+
+/// Reclaim a prepared target if its launch is discarded before supervision.
+pub(crate) struct PendingTarget {
+    #[cfg(unix)]
+    owned: Option<OwnedTarget>,
+}
+
+impl Drop for PendingTarget {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        if let Some(owned) = &self.owned {
+            if !matches!(owned.reclaim(None), Ok(true)) {
+                eprintln!("review Cargo target reclaim skipped after discarded launch");
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[derive(Clone)]
+struct OwnedTarget {
+    state: PathBuf,
+    boundary: PathBuf,
+    target: PathBuf,
+    original: fs::Metadata,
+}
+
+#[cfg(unix)]
+impl OwnedTarget {
+    /// Capture the verified directory identity before handing the attempt to the supervisor.
+    fn from_env(state: &Path, run_id: &str, env: &BTreeMap<String, String>) -> Option<Self> {
+        let (boundary, target, original) = private_target(state, run_id, env)?;
+        Some(Self {
+            state: state.into(),
+            boundary,
+            target,
+            original,
+        })
+    }
+
+    /// Run the same boundary and lease checks for discarded and finished attempts.
+    fn reclaim(&self, repo: Option<&Path>) -> io::Result<bool> {
+        pg_worker_core::cargo_cache::reclaim_finished_review_target_for(
+            &self.boundary,
+            &self.target,
+            &self.original,
+            repo,
+            Some(&self.state),
+        )
+    }
+}
 
 /// Reserve an isolated target and pass it through the adapter's existing placement protocol.
 #[cfg(unix)]
@@ -46,7 +114,7 @@ pub(crate) fn prepare(
     Ok(scratch)
 }
 
-/// Keep the rendered target for the live supervisor and release unused or dry-run targets.
+/// Track the rendered target until supervision begins, dropping unused and dry-run targets.
 #[cfg(unix)]
 pub(crate) fn handoff(
     state: &Path,
@@ -54,29 +122,28 @@ pub(crate) fn handoff(
     scratch: tempfile::TempDir,
     env: &mut BTreeMap<String, String>,
     dry_run: bool,
-) -> io::Result<()> {
-    let (boundary, target, owned) = private_target(state, run_id, env).ok_or_else(|| {
+) -> io::Result<Option<PendingTarget>> {
+    env.remove(pg_worker_core::cargo_build_target::PIN_ENV);
+    if !env.contains_key(TARGET) {
+        return Ok(None);
+    }
+    let owned = OwnedTarget::from_env(state, run_id, env).ok_or_else(|| {
         io::Error::other("review Cargo target is outside launch scratch or unavailable")
     })?;
-    env.remove(pg_worker_core::cargo_build_target::PIN_ENV);
-    if target == scratch.path().join("cargo-target") {
-        if !dry_run {
-            let _ = scratch.keep();
+    let reserved = owned.target == scratch.path().join("cargo-target");
+    if dry_run {
+        if !reserved && !owned.reclaim(None)? {
+            return Err(io::Error::other(
+                "dry-run review Cargo target could not be reclaimed",
+            ));
         }
-    } else if dry_run
-        && !pg_worker_core::cargo_cache::reclaim_finished_review_target_for(
-            &boundary,
-            &target,
-            &owned,
-            None,
-            Some(state),
-        )?
-    {
-        return Err(io::Error::other(
-            "dry-run review Cargo target could not be reclaimed",
-        ));
+        return Ok(None);
     }
-    Ok(())
+    if reserved {
+        // From here the pending guard, rather than TempDir, owns checked removal.
+        let _ = scratch.keep();
+    }
+    Ok(Some(PendingTarget { owned: Some(owned) }))
 }
 
 /// Reclaim only the adapter-owned Cargo target, leaving launch inputs and shared caches intact.
@@ -84,11 +151,15 @@ pub(crate) fn finishing(
     state: &Path,
     run_id: &str,
     env: &BTreeMap<String, String>,
+    pending: Option<PendingTarget>,
     hook: FinishHook,
 ) -> FinishHook {
     #[cfg(unix)]
-    if let Some((boundary, target, owned)) = private_target(state, run_id, env) {
-        let state = state.to_path_buf();
+    if let Some(owned) = pending
+        .as_ref()
+        .and_then(|target| target.owned.clone())
+        .or_else(|| OwnedTarget::from_env(state, run_id, env))
+    {
         let cleanup = move |record: &mut pg_worker_core::run::record::RunRecord, survivors| {
             let reason = if survivors {
                 Some("survivors")
@@ -97,13 +168,7 @@ pub(crate) fn finishing(
                     .get("repo")
                     .and_then(serde_json::Value::as_str)
                     .map(Path::new);
-                match pg_worker_core::cargo_cache::reclaim_finished_review_target_for(
-                    &boundary,
-                    &target,
-                    &owned,
-                    repo,
-                    Some(&state),
-                ) {
+                match owned.reclaim(repo) {
                     Ok(true) => None,
                     Ok(false) => Some("leased_or_changed"),
                     Err(_) => Some("guard_or_removal_failed"),
@@ -120,6 +185,11 @@ pub(crate) fn finishing(
         let finish_cleanup = cleanup.clone();
         return hook
             .before_terminal(move |record| {
+                // A dropped RunSpec still reclaims on start failure. Once the monitor reaches
+                // terminal processing it owns cleanup, including groups with surviving children.
+                if let Some(mut target) = pending {
+                    target.owned = None;
+                }
                 let survivors = record
                     .get("survivors")
                     .is_some_and(|value| !value.is_null());
@@ -134,7 +204,7 @@ pub(crate) fn finishing(
             });
     }
     #[cfg(not(unix))]
-    let _ = (state, run_id, env);
+    let _ = (state, run_id, env, pending);
     hook
 }
 

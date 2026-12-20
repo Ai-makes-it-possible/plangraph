@@ -1,4 +1,5 @@
 use super::*;
+use crate::launch::PreparedLaunch;
 
 /// Exercise the cards issued by the executor, including integration without Git paths.
 #[cfg(unix)]
@@ -210,7 +211,7 @@ fn split_executor_does_not_retry_parameter_errors() {
             &scopes,
             &mut |_, _| {
                 launches += 1;
-                Err(crate::placement::parameter("invalid fixture diff_ref"))
+                Err::<PreparedLaunch, _>(crate::placement::parameter("invalid fixture diff_ref"))
             },
         )
         .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
@@ -250,7 +251,7 @@ fn split_executor_stops_after_repeated_launch_failures() {
         &scopes,
         &mut |_, _| {
             launches += 1;
-            Err(crate::errors::ToolError::Internal(
+            Err::<PreparedLaunch, _>(crate::errors::ToolError::Internal(
                 "launch adapter failed (exit 1)".into(),
             ))
         },

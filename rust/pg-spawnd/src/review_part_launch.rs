@@ -1,6 +1,6 @@
 //! Prepare one seat from the pinned evidence without passing the whole manifest to the adapter.
 use crate::{
-    errors::ToolError, launch::LaunchSpec, placement::Args, review_part_scope::PartDispatch,
+    errors::ToolError, launch::PreparedLaunch, placement::Args, review_part_scope::PartDispatch,
     runs::Runs,
 };
 use serde_json::{json, Value};
@@ -8,7 +8,7 @@ use std::path::Path;
 
 /// Pin the child card to its manifest before preparing and starting the assigned seat.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn start(
+pub(super) fn start<L: Into<PreparedLaunch>>(
     runs: &Runs,
     state: &Path,
     mut child: Args,
@@ -21,7 +21,7 @@ pub(super) fn start(
     id: &str,
     job: &str,
     part: &PartDispatch<'_>,
-    launch: &mut impl FnMut(&Path, &mut Value) -> Result<LaunchSpec, ToolError>,
+    launch: &mut impl FnMut(&Path, &mut Value) -> Result<L, ToolError>,
 ) -> Result<Value, ToolError> {
     child.insert("no_fallthrough".into(), json!(true));
     let reference = &mut child["card"]["diff_ref"];
@@ -46,8 +46,8 @@ pub(super) fn start(
             "review_of":child.get("review_of"), "prompt":child["prompt"],
             "card":child["card"], "cwd":cwd, "state":state, "defer_inline_diff":true
     });
-    let mut spec = launch(state, &mut request)?;
-    let dispatch = crate::prompt::prepare_part_launch(&child, leg, &mut spec, dry)?;
+    let mut launch = launch(state, &mut request)?.into();
+    let dispatch = crate::prompt::prepare_part_launch(&child, leg, &mut launch.spec, dry)?;
     crate::launch::verify_review_head(&request, dispatch.as_ref())?;
     child.insert("writer_families".into(), request["writer_families"].clone());
     runs.start_prepared(
@@ -59,7 +59,7 @@ pub(super) fn start(
         leg,
         id,
         job,
-        spec,
+        launch,
         dispatch.as_ref(),
         &json!({}),
         dry,
