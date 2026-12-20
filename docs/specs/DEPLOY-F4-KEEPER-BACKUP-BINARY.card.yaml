@@ -1,0 +1,31 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "DEPLOY-F4-KEEPER-BACKUP-BINARY": {
+      "outcome": "Prove main installs a verified keeper backup binary with its required environment.",
+      "read_set": [
+        "deploy/manifest.toml",
+        "deploy/systemd/pg-keeper-backup.service",
+        "rust/plangraph-cli/src/host_sync_plan.rs",
+        "rust/plangraph-cli/src/host_sync_env.rs",
+        "rust/plangraph-cli/src/host_sync_release/readback.rs",
+        "docs/keeper-backup.md"
+      ],
+      "write_set": [],
+      "exports": [],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-keeper-backup && jq -e '.role==\"keeper\" and (.main_revision|length)==40 and .installed_revision==.main_revision and .host_sync_exit==0 and .env_owner_ok and .env_regular_file and .env_mode==\"0600\" and .backup_exit==0 and .verified and .restore_verified and .dry_run==\"READY\"' \"$KEEPER_BACKUP_EVIDENCE\"",
+      "risk_tags": [
+        "live-step",
+        "secrets"
+      ],
+      "estimate_tokens": 11000,
+      "window_class": null,
+      "check_kind": "regression"
+    }
+  }
+}

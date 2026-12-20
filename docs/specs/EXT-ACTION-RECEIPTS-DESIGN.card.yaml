@@ -1,0 +1,28 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "EXT-ACTION-RECEIPTS-DESIGN": {
+      "outcome": "Verify all external-action adopters against one receipt and reconciliation model.",
+      "read_set": [
+        "docs/ext-action-receipts-adopters.md",
+        "rust/pg-receipts/src/ledger.rs",
+        "rust/pg-receipts/src/transition.rs",
+        "rust/pg-receipts/tests/transitions.rs"
+      ],
+      "write_set": [],
+      "exports": [],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-receipts && jq -e '([.adopters[].item] | sort) == ([\"KEEPER-WRITE-RECEIPTS\",\"SEAT-VERDICT-BINDING\",\"PR-WRITES-NO-BLIND-RESEND\",\"LAND-ONE-MERGE-AUTHORITY\",\"LAND-ROLLOUT-SHADOW-CUTOVER\",\"SPAWN-LAUNCH-RECOVERY-DESIGN\",\"SPAWN-IDEMPOTENCY-KEY\",\"PLACEMENT-R7B-BROKER\"] | sort) and all(.adopters[]; .passed and (.evidence_ref|length)>0 and (.revision|length)==40 and .epoch>=0)' \"$RECEIPT_ADOPTION_EVIDENCE\"",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 13000,
+      "window_class": null,
+      "check_kind": "regression"
+    }
+  }
+}
