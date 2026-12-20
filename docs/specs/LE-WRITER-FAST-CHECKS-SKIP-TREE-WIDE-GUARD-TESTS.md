@@ -2,8 +2,8 @@
 
 - plan_source. Keeper item and C1 of the accepted 2026-12-17 pipeline plan, imported with its plan/design review corrections from `worktree-pipeline-plan-1074` at `83867374a`.
 - base commit. `e75569ca387213a86155c6c1a8727b4f225d4b9a`.
-- card SHA-256. `ac9e9cccae474348c0805e5eb6567b8ca22c30a7ad05ada6e27523de257def83`.
-- tree SHA-256. `2f7b0ae14513a576f7c3704feee712e73603175935a3ad64c1fc19467db54653`.
+- card SHA-256. `40dcf6e854f315e39a0619a362118078d6c1b41722df3bf4fa2c9dd7b831f902`.
+- tree SHA-256. `d8100d755fdf71404d1f70a345a313d8b45eaa018680f6e0c2997187dd416ddf`.
 - evidence_after_deploy. Archive sanitized expected and observed node IDs with exact event base/head, plus a replay of the original omission fixture and successful affected PR and full merge-group receipts.
 
 ## Objective
@@ -24,7 +24,9 @@ Run explicit node arguments with a fresh JUnit XML report, no sharding, inherite
 
 ## Call paths
 
-On an affected code PR and each full merge_group, general pytest shard zero runs and verifies the guard set with the workflow Python and the fleet-helper binary on the exact tested Git object. For PRs use the actual candidate checked out by the job, never a different source-head object; take merge-group base/head from the event. Each regular shard reads the same IDs and applies exact `--deselect=NODE_ID` options only to its own invocation. Preserve all sibling tests and Postgres separation. A guard-only affected selection can pass with the verified shard-zero receipt. Upload only the verified receipt. Keep existing full selection and trusted reuse policy intact. The base-pinned aggregate independently requires a passing general-pytest job for the eligible event even if selector outputs are false or absent. Preserve mandatory full queue coverage.
+On an affected code PR and each full merge_group, general pytest shard zero runs and verifies the guard set with the workflow Python and fleet-helper binary on the exact tested commit. Use the actual candidate checkout for PRs and the event's base and head for merge groups. Each regular shard applies exact `--deselect=NODE_ID` options only to its own invocation. Preserve siblings and Postgres separation. A guard-only affected selection can pass with the verified shard-zero receipt. Upload only that receipt.
+
+Use `needs.select.outputs.tree-guard-mode` in the existing `--needs` JSON. The Rust selection producer emits `required` for merge_group and an affected PR with a changed path outside `ci_select::selection::is_text`. A rename checks both sides and an uncertain comparison requires guards. Emit `text-only` only for a proved all-text affected PR, `reused` only when current trusted full-run reuse succeeds, and `off` for other existing routes. For merge_group, the workflow forces `required` with the existing full selection; no reuse or affected tier. The workflow enables general pytest for `required` and rejects missing/unknown mode or a guarded route without selector `pytest=true` before invoking the comparison-base binary. Affected PRs classify the same pinned diff in select and gate preparation so a missing/backward-incompatible selection cannot opt out. Keep the comparison-base `ci gate --needs ... --event ...` invocation signature exactly as at .github/workflows/tests.yml:1744. The existing base enforces the forced pytest output. After promotion, rust/plangraph-cli/src/ci_select/gate.rs::problems also requires `needs.pytest.result == "success"` for `required` even if a direct needs fixture contains false or missing pytest output. Accept `reused` only through the pre-existing trusted reuse checks. Absent mode remains compatible for older callers and golden events that do not use the new workflow. Text-only and true reuse retain their existing job expectations.
 
 ## Reuse
 
@@ -36,6 +38,8 @@ Use rust/plangraph-cli/src/ci_select/command.rs::run, the worker's bounded subpr
 - `tree_guard_rejects_nonexecuted_duplicate_failed_and_wrong_head` drives the runner and receipt verifier with collection-only, empty, skipped, duplicate, unexpected and failed reports and a same-set wrong-head receipt. Exercise mismatch before execution as well.
 - `tree_guard_zero_suite_needs_pytest_result` drives compiled selection and gate with an affected code PR with no selected suites and missing or false pytest output. It also drives a full queue event. Missing or skipped general pytest fails both guarded routes even with all other jobs passing. Exercise the text-only control.
 - `tree_guard_keeps_full_and_affected_invocations_distinct` uses installed pytest and the real affected wrapper in a synthetic checkout with a guard and sibling. Assert one observed guard, sibling preservation, guard-only pass and full queue staying full. Keep the existing workflow argv and Postgres controls.
+
+Add golden rows for each tree-guard mode. Assert required with a skipped or missing general pytest job fails even when pytest is false. Run the unmodified base CLI with the existing gate arguments against needs JSON carrying the new field and forced pytest output. Preserve all older golden expectations and prove the tested-reuse job handling.
 
 ## Non-goals
 

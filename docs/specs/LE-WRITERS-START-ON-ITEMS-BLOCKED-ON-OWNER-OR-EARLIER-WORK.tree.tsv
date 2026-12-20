@@ -9,3 +9,5 @@ rust/pg-spawnd/src/native_writer_idle_tests.rs	write	-	finish blocked reply with
 rust/plangraph-cli/src/feeder/runtime/live_tests.rs	write	-	ready and explicit admission state transitions	changed
 rust/plangraph-cli/src/feeder/form.rs	write	-	emit parked rows in batch proposals	changed
 changelog.d/LE-WRITERS-START-ON-ITEMS-BLOCKED-ON-OWNER-OR-EARLIER-WORK.md	write	-	release note	new
+rust/plangraph-cli/src/feeder/adapters/http.rs	write	-	strict no-content response for Keeper park only	changed
+rust/pg-spawnd/src/native_writer.rs	write	-	terminal blocked_no_diff result and durable finish	changed

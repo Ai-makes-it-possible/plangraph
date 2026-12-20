@@ -12,3 +12,5 @@ rust/worker-core/tests/cargo_pool.rs	write	-	cap admission and leased targets	ch
 rust/pg-spawnd/tests/placement_spawn.rs	write	-	typed native refusal and status exit	changed
 rust/worker-core/src/cargo_build_profile.rs	write	-	native placement cap recheck	changed
 changelog.d/LE-WS-DISK-FULL-STALE-WORKTREES-AND-CAP-REFUSALS.md	write	-	release note	changed
+rust/pg-reap/src/lib.rs	write	-	approved exact-upstream classification using existing live protections	changed
+rust/worker-core/src/sweep_facts.rs	write	-	fresh exact upstream proof for approved pushed job	changed

@@ -26,7 +26,8 @@
         "rust/plangraph-cli/tests/ci_select_entry/selection.rs",
         "docs/ci-gate.md",
         "docs/TESTING.md",
-        "changelog.d/LE-WRITER-FAST-CHECKS-SKIP-TREE-WIDE-GUARD-TESTS.md"
+        "changelog.d/LE-WRITER-FAST-CHECKS-SKIP-TREE-WIDE-GUARD-TESTS.md",
+        "rust/plangraph-cli/src/ci_select/gate-golden.json"
       ],
       "exports": [
         "plangraph ci run-tree-guards --base REV --head REV --python PATH --receipt FILE",

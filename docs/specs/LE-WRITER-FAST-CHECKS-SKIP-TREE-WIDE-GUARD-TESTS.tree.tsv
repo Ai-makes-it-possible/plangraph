@@ -10,3 +10,4 @@ rust/plangraph-cli/tests/ci_select_entry/selection.rs	write	-	compiled guard com
 docs/ci-gate.md	write	-	required observation	changed
 docs/TESTING.md	write	-	guard fixture and reproduction	changed
 changelog.d/LE-WRITER-FAST-CHECKS-SKIP-TREE-WIDE-GUARD-TESTS.md	write	-	release note	new
+rust/plangraph-cli/src/ci_select/gate-golden.json	write	-	required, skipped, text-only and tested-reuse gate cases	changed

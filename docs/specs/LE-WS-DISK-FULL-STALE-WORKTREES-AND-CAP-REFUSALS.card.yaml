@@ -7,7 +7,11 @@
         "rust/worker-core/src/disk_hygiene.rs",
         "rust/worker-core/src/disk_runtime.rs",
         "src/plangraph/spawner/cli.py",
-        "docs/specs/WORKTREE-REAPER.md"
+        "docs/specs/WORKTREE-REAPER.md",
+        "rust/plangraph-cli/src/fast_check_target.rs",
+        "rust/plangraph-cli/src/fast_check_queue.rs",
+        "rust/worker-core/src/private_targets.rs",
+        "rust/pg-spawnd/src/run_owner_client.rs"
       ],
       "write_set": [
         "rust/worker-core/src/disk_hygiene_plan_discovery.rs",
@@ -22,7 +26,9 @@
         "rust/worker-core/tests/cargo_pool.rs",
         "rust/pg-spawnd/tests/placement_spawn.rs",
         "rust/worker-core/src/cargo_build_profile.rs",
-        "changelog.d/LE-WS-DISK-FULL-STALE-WORKTREES-AND-CAP-REFUSALS.md"
+        "changelog.d/LE-WS-DISK-FULL-STALE-WORKTREES-AND-CAP-REFUSALS.md",
+        "rust/pg-reap/src/lib.rs",
+        "rust/worker-core/src/sweep_facts.rs"
       ],
       "exports": [],
       "forbid_paths": [

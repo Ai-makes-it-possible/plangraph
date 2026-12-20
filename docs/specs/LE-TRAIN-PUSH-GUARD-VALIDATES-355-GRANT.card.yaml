@@ -8,7 +8,6 @@
         "tools/hooks/bash_guard_rules.py",
         "tools/ci_commit_gate.py",
         "AGENTS.md",
-        "rust/plangraph-cli/src/state_shadow/local.rs",
         "rust/plangraph-cli/Cargo.toml"
       ],
       "write_set": [
@@ -16,7 +15,10 @@
         "rust/plangraph-cli/tests/push_grant.rs",
         "rust/pg-hook/src/lib.rs",
         "rust/pg-hook/src/push_grant.rs",
-        "changelog.d/scoped-push-grants.md"
+        "changelog.d/scoped-push-grants.md",
+        "rust/worker-core/src/routing_log.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/plangraph-cli/src/state_shadow/local.rs"
       ],
       "exports": [
         "plangraph push-grant check --ref REF --item KEY --session SESSION"
@@ -29,7 +31,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test push_grant",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test push_grant && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib state_shadow",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

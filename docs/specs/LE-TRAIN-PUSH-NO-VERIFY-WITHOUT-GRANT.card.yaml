@@ -11,7 +11,8 @@
         "AGENTS.md",
         "tools/hooks/bash_guard.py",
         "rust/pg-hook/src/shell_argv.rs",
-        "rust/pg-hook/src/bash_input.rs"
+        "rust/pg-hook/src/bash_input.rs",
+        "rust/pg-spawnd/src/native_writer_host.rs"
       ],
       "write_set": [
         "rust/pg-hook/src/guard_hook.rs",
