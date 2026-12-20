@@ -23,8 +23,8 @@ from pgtest import (cargo_path, nextest_policy_error,
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from plangraph.spawner.host_ready import (cargo_build, cargo_child_env, cargo_lease, cargo_target_cap_gb,
                                           disk_free_gb, prune_stale_private_targets, reclaim_cargo_target,
-                                          running_disk_refusal, shared_cargo_target)
-from plangraph.spawner.host_ready_source import CARGO_BUILD, build_parent, check_build_pin, policy_artifact
+                                          shared_cargo_target)
+from plangraph.spawner.host_ready_source import CARGO_BUILD, build_parent, check_build_pin
 from plangraph.spawner.overflow import available_memory_mb
 
 RUST_TIMEOUT = 600
@@ -157,7 +157,7 @@ def run(command, cwd, env):
     try:
         nextest = command[:3] == ["cargo", "nextest", "run"]
         runner = run_test_process if nextest or is_affected_step(command) else subprocess.run
-        result = runner([*ci_command(), "preflight-process", *command], input=json.dumps((str(cwd), env), default=str), stdout=subprocess.PIPE, text=True, timeout=timeout)
+        result = runner([*ci_command(), "preflight-process", *command], input=json.dumps((str(cwd), env, timeout, os.getpid()), default=str), stdout=subprocess.PIPE, text=True, timeout=ci_data("preflight-caller-timeout", (command, timeout)))
         hangs = "".join(f"HUNG {binary}::{test}\n" for binary, test in nextest_hangs(result.stdout)) if nextest else ""
         return result.returncode, hangs + result.stdout
     except subprocess.TimeoutExpired as exc:
@@ -537,11 +537,7 @@ def rust_target_env(env, cleanup):
 
 def policy_build_command(root):
     """The one build of pg-policy: the policy step runs this binary, never a cold cargo run."""
-    manifest = Path(root) / 'rust/Cargo.toml'
-    if not manifest.is_file():
-        return None
-    return ['cargo', 'build', '--quiet', '--locked', '--message-format=json',
-            '--manifest-path', str(manifest), '-p', 'pg-policy']
+    return ci_data("preflight-policy-command", str(root))
 
 
 def policy_target(root, target=None):
@@ -558,16 +554,6 @@ def policy_cached_executable(keydir):
         return None
     executable = keydir / "debug" / ("pg-policy.exe" if os.name == "nt" else "pg-policy")
     return executable if executable.is_file() and os.access(executable, os.X_OK) else None
-
-
-def compile_policy(root, env, keydir):
-    if keydir is None:
-        return 1, 'pg-policy cache key unavailable\n', None
-    target = str(keydir)
-    code, output = run(policy_build_command(root), root,
-                       dict(env, CARGO_TARGET_DIR=target, CARGO_BUILD_BUILD_DIR=target))
-    executable, text = policy_artifact(output)
-    return code, text, executable
 
 
 def stage_binary(executable, cleanup, prefix='preflight-policy-'):
@@ -591,7 +577,8 @@ def reuse_policy(root, cleanup):
 
 
 def build_policy(root, env, cleanup):
-    return compile_policy(root, env, policy_target(root))
+    cleanup.append(ci_data("preflight-stage"))
+    return ci_data("preflight-policy", (str(root), env, cleanup[-1], os.getpid()))
 
 
 # A live build holds a shared lease on the target; trimming waits this long, then skips.
@@ -631,7 +618,6 @@ def main(argv=None, root=None):
             for path in cleanup:
                 shutil.rmtree(path, ignore_errors=True)
             CARGO_BUILD.reset(token)
-            ci_data("preflight-end", (os.getpid(), id(cleanup)))
 
 
 def _main(argv, root, cleanup):
@@ -663,7 +649,7 @@ def _main(argv, root, cleanup):
     env = dict(os.environ)
     env['PATH'] = cargo_path(env)
     env = cargo_child_env(env)
-    env = ci_data("preflight-begin", (str(root), args.base, args.head, os.getpid(), id(cleanup), env))
+    env = ci_data("preflight-begin", (str(root), args.base, args.head, env))
     # Nested test repositories own their revision history, not this checkout's base.
     for key in policy_bases:
         env.pop(key, None)
@@ -677,7 +663,8 @@ def _main(argv, root, cleanup):
 
     def build_train_cli(command_env):
         print("tests: building plangraph-cli before the affected-test deadline", flush=True)
-        return ci_data("preflight-train", (str(root), command_env))
+        cleanup.append(ci_data("preflight-stage"))
+        return ci_data("preflight-train", (str(root), command_env, cleanup[-1], os.getpid()))
 
     scrub = python("split/scrub_check.py", ".", "--base", json.loads(subprocess.run([*ci_command(), "data", "preflight-scrub-base"], input=json.dumps(dict(root=str(root), base=args.scrub_base or args.base, head=args.head)), stdout=subprocess.PIPE, text=True, check=True).stdout), "--head", args.head,
                    "--rules", str(tools / "split/manifest.toml"),

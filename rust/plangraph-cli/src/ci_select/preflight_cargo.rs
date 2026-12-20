@@ -16,82 +16,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{policy_key, preflight_disk, preflight_session::Environment};
+use super::{
+    policy_key, preflight_disk,
+    preflight_session::{commit, repository, Binding, Environment, BINDING},
+};
 
-pub(super) const BINDING: &str = "PLANGRAPH_PREFLIGHT_BINDING";
 const RETRY: Duration = Duration::from_millis(100);
-
-#[derive(Deserialize)]
-pub(super) struct BindRequest {
-    pub(super) root: PathBuf,
-    pub(super) base: String,
-    pub(super) head: String,
-}
-
-#[derive(Serialize, Deserialize)]
-pub(super) struct Binding {
-    root: PathBuf,
-    base: String,
-    head: String,
-    source: Option<(String, String)>,
-    checkout: String,
-    stage: PathBuf,
-}
-
-impl Binding {
-    /// Read refs directly so a compiler does not depend on the test tool's PATH.
-    pub(super) fn resolve(input: BindRequest, stage: PathBuf) -> Result<Self, String> {
-        let root = input
-            .root
-            .canonicalize()
-            .map_err(|error| error.to_string())?;
-        let repo = repository(&root)?;
-        let spec = revision(&repo, &input.head)?;
-        let head = spec
-            .single()
-            .ok_or("preflight head must identify one commit")?
-            .to_string();
-        let source = spec
-            .into_references()
-            .0
-            .map(|mut reference| {
-                let name = reference.name().as_bstr().to_string();
-                reference
-                    .peel_to_commit()
-                    .map(|tip| (name, tip.id.to_string()))
-            })
-            .transpose()
-            .map_err(|error| error.to_string())?;
-        Ok(Self {
-            base: commit(&repo, &input.base)?,
-            head,
-            checkout: commit(&repo, "HEAD")?,
-            root,
-            source,
-            stage,
-        })
-    }
-}
-
-/// Open the admitted repository independently of a pre-push hook's Git environment.
-fn repository(root: &Path) -> Result<gix::Repository, String> {
-    gix::open_opts(root, gix::open::Options::isolated()).map_err(|error| error.to_string())
-}
-
-/// Resolve a single commit revision, including annotated tags and relative expressions.
-fn revision<'a>(repo: &'a gix::Repository, input: &str) -> Result<gix::revision::Spec<'a>, String> {
-    let expr = format!("{input}^{{commit}}");
-    repo.rev_parse(expr.as_str())
-        .map_err(|error| format!("preflight could not resolve {input}: {error}"))
-}
-
-/// Read the commit ID used for a revision comparison.
-fn commit(repo: &gix::Repository, input: &str) -> Result<String, String> {
-    revision(repo, input)?
-        .single()
-        .map(|id| id.to_string())
-        .ok_or_else(|| format!("preflight revision {input} must identify one commit"))
-}
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -112,11 +42,13 @@ impl Step {
     }
 }
 
-#[derive(Deserialize)]
 struct Request {
     command: Vec<String>,
     cwd: PathBuf,
     env: Environment,
+    stage: Option<PathBuf>,
+    owner: u32,
+    deadline: Instant,
 }
 
 struct Admission {
@@ -128,7 +60,7 @@ struct Admission {
     target_class: &'static str,
     pid: Option<u32>,
     exit: Option<(u64, Option<i32>)>,
-    parent: u32,
+    parent: platform::Owner,
 }
 
 type Outcome = (&'static str, i32, String, Option<PathBuf>);
@@ -166,31 +98,18 @@ fn prepare(
     request: Request,
     step: Step,
 ) -> Result<(Admission, PathBuf, cargo_build_target::Placement), String> {
-    if !matches!(request.command.as_slice(), [cargo, command, ..]
-        if cargo == "cargo" && matches!(command.as_str(), "build" | "check" | "clippy" | "test" | "nextest"))
-    {
-        return Err("preflight-cargo requires a compiling Cargo command".into());
-    }
-    let binding = request
-        .env
-        .get(BINDING)
-        .ok_or("preflight Cargo session unavailable")?;
-    let binding: Result<Binding, String> =
-        serde_json::from_str(binding).map_err(|error| error.to_string())?;
-    let binding = binding?;
-    let pin: cargo_build_target::Placement = serde_json::from_str(
-        request
-            .env
-            .get(cargo_build_target::PIN_ENV)
-            .ok_or("preflight-cargo requires admitted Cargo placement")?,
-    )
-    .map_err(|error| error.to_string())?;
+    let parent = platform::Owner::watch(request.owner).map_err(|error| error.to_string())?;
+    let binding = match request.env.get(BINDING) {
+        Some(binding) => serde_json::from_str(binding).map_err(|error| error.to_string())?,
+        None => Binding::standalone(&request.cwd)?,
+    };
+    let pin = placement(&request, &binding)?;
     let selected = match step {
         Step::PolicyBuild => pin.primary.clone(),
         _ => request
             .env
             .get("CARGO_TARGET_DIR")
-            .map_or_else(|| pin.primary.clone(), PathBuf::from),
+            .map_or_else(|| pin.primary.clone(), |value| request.cwd.join(value)),
     };
     let target = cargo_cache::physical_target(&selected).map_err(|error| error.to_string())?;
     let lock = cargo_cache::lease_lock_path(&target).map_err(|error| error.to_string())?;
@@ -214,11 +133,50 @@ fn prepare(
             target_class,
             pid: None,
             exit: None,
-            parent: platform::parent(),
+            parent,
         },
         target,
         pin,
     ))
+}
+
+/// Reuse the launcher pin, or resolve the standalone checkout's primary target.
+fn placement(
+    request: &Request,
+    binding: &Binding,
+) -> Result<cargo_build_target::Placement, String> {
+    if let Some(pin) = request.env.get(cargo_build_target::PIN_ENV) {
+        return serde_json::from_str(pin).map_err(|error| error.to_string());
+    }
+    if request.env.contains_key(BINDING) {
+        return Err("preflight-cargo requires admitted Cargo placement".into());
+    }
+    if request
+        .env
+        .get(cargo_build_target::BUILD_MOUNTS)
+        .is_some_and(|value| !value.is_empty())
+    {
+        let pin = cargo_build_target::resolve_child().map_err(|error| error.to_string())?;
+        if pin.mount.is_none() {
+            return Err(
+                "preflight-cargo requires admitted Cargo placement on a build mount".into(),
+            );
+        }
+        return Ok(pin);
+    }
+    let configured = request
+        .env
+        .get("PLANGRAPH_CARGO_TARGET_DIR")
+        .or_else(|| request.env.get("CARGO_TARGET_DIR"));
+    let home = request
+        .env
+        .get("HOME")
+        .or_else(|| request.env.get("USERPROFILE"))
+        .map_or(binding.root.as_path(), Path::new);
+    let primary =
+        cargo_cache::shared_target_from(configured.map(std::ffi::OsStr::new), home, &request.cwd)
+            .map_err(|error| error.to_string())?;
+    Ok(cargo_build_target::Placement::legacy(primary))
 }
 
 /// Use an identical spelling for aliases of the same Windows lease file.
@@ -247,9 +205,10 @@ impl Admission {
 
     /// Check that the checkout and the requested source ref still identify the admitted inputs.
     fn stop_reason(&self) -> Option<&'static str> {
-        if platform::cancelled(self.parent) {
+        if self.parent.cancelled() {
             return Some("cancelled");
         }
+        let checkout = self.binding.checkout.as_deref()?;
         let binding = &self.binding;
         let Ok(repo) = repository(&binding.root) else {
             return Some("stale_head");
@@ -257,7 +216,7 @@ impl Admission {
         let matches = |revision, expected: &str| {
             commit(&repo, revision).is_ok_and(|actual| actual == expected)
         };
-        let current = matches("HEAD", &binding.checkout)
+        let current = matches("HEAD", checkout)
             && binding
                 .source
                 .as_ref()
@@ -281,6 +240,12 @@ impl Admission {
             if let Some(reason) = self.stop_reason() {
                 return Err(failure(reason, "Cargo admission stopped"));
             }
+            if Instant::now() >= self.request.deadline {
+                return Err(failure(
+                    "child_failed",
+                    "Cargo deadline expired before spawn",
+                ));
+            }
             if waiting && Instant::now() >= end {
                 return Err(failure(
                     "lease_timeout",
@@ -301,7 +266,12 @@ impl Admission {
                 self.emit("wait", "target_busy", None);
                 waiting = true;
             }
-            thread::sleep(RETRY.min(end.saturating_duration_since(Instant::now())));
+            thread::sleep(
+                RETRY.min(
+                    end.min(self.request.deadline)
+                        .saturating_duration_since(Instant::now()),
+                ),
+            );
         }
     }
 
@@ -315,6 +285,9 @@ impl Admission {
             return failure("admission_failed", error);
         }
         let mut command = self.request.process();
+        command
+            .env("CARGO_TARGET_DIR", target)
+            .env("CARGO_BUILD_BUILD_DIR", target);
         let keydir = if matches!(self.step, Step::PolicyBuild) {
             match policy_key::target(&self.binding.root, target) {
                 Ok(path) => {
@@ -323,7 +296,12 @@ impl Admission {
                         .env("CARGO_BUILD_BUILD_DIR", &path);
                     Some(path)
                 }
-                Err(error) => return failure("admission_failed", error),
+                Err(error) => {
+                    return failure(
+                        "admission_failed",
+                        format!("pg-policy cache key unavailable: {error}"),
+                    )
+                }
             }
         } else {
             None
@@ -331,7 +309,16 @@ impl Admission {
         let (reason, code, mut text, binary) = self.compile(command, keydir.as_deref(), pin);
         if let Err(error) = preflight_disk::check(&self.binding.root, pin, &self.request.env) {
             text.push_str(&format!("{error}\n"));
-            return ("admission_failed", 1, text, None);
+            return (
+                if code == 0 {
+                    "admission_failed"
+                } else {
+                    reason
+                },
+                1,
+                text,
+                None,
+            );
         }
         (reason, code, text, binary)
     }
@@ -350,4 +337,4 @@ mod child;
 
 #[path = "preflight_cargo_commands.rs"]
 mod commands;
-pub(super) use commands::{process, train};
+pub(super) use commands::{caller_timeout, policy, policy_check, policy_command, process, train};

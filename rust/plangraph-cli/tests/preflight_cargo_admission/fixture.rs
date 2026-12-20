@@ -73,6 +73,12 @@ case "$1" in
     *) exit 99 ;;
 esac
 printf '%s\n' "$$" >> "$FIXTURE_ROOT/$FIXTURE_REQUEST.children"
+if [ "$FIXTURE_BLOCK" = clippy ] && [ "$1" = clippy ]; then
+    sleep 30 &
+    compiler_child=$!
+    printf '%s\n' "$compiler_child" > "$FIXTURE_ROOT/$FIXTURE_REQUEST.grandchild"
+    wait "$compiler_child"
+fi
 if [ "$FIXTURE_BLOCK" = "$1" ] || { [ "$FIXTURE_BLOCK" = stage ] && [ "$1" = build ]; }; then
     while [ ! -f "$FIXTURE_ROOT/$FIXTURE_REQUEST.release" ]; do sleep 0.02; done
 fi
@@ -94,6 +100,11 @@ if [ "$1" = build ]; then
         dd if=/dev/zero of="$CARGO_TARGET_DIR/cache-growth" bs=1048576 count=2 2>/dev/null
     fi
     printf '{"reason":"compiler-artifact","target":{"name":"%s","kind":["bin"]},"executable":"%s"}\n' "$name" "$artifact"
+    if [ "$FIXTURE_BLOCK" = artifact-first ]; then
+        trap 'touch "$FIXTURE_ROOT/$FIXTURE_REQUEST.terminated"; sleep 0.16; exit 42' TERM
+        touch "$FIXTURE_ROOT/$FIXTURE_REQUEST.artifact"
+        while :; do sleep 1; done
+    fi
 fi
 "#,
         );
@@ -102,7 +113,7 @@ fi
         let base = git(root, &["rev-parse", "HEAD"]);
         fs::write(
             root.join("rust/Cargo.toml"),
-            "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n",
+            "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n[workspace]\nmembers = []\n",
         )
         .unwrap();
         git(root, &["add", "rust/Cargo.toml"]);
@@ -145,7 +156,7 @@ fi
         command
             .current_dir(root)
             .process_group(0)
-            .arg("tools/preflight.py")
+            .arg(root.join("tools/preflight.py"))
             .args(["--base", &self.base, "--head", revision, "--fail-fast"])
             .args(lane.then_some("--lane"))
             .env("HOME", root)
@@ -167,7 +178,68 @@ fi
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         configure(&mut command);
-        let mut child = command.spawn().unwrap();
+        Run::capture(command.spawn().unwrap())
+    }
+
+    /// Send a protocol request directly to the CLI with the fixture's Cargo on PATH.
+    pub(super) fn native(&self, args: &[&str], input: impl FnOnce(Value) -> Value) -> Run {
+        let root = self.dir.path();
+        let path = env::join_paths(
+            std::iter::once(root.join("bin"))
+                .chain(env::split_paths(&env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .args(["ci"])
+            .args(args)
+            .current_dir(root)
+            .process_group(0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let environment = json!({"PATH": path.to_string_lossy(), "HOME": root,
+            "PLANGRAPH_CARGO_TARGET_DIR": self.target(), "FIXTURE_ROOT": root,
+            "FIXTURE_REQUEST": "native", "FIXTURE_BLOCK": "clippy"});
+        write!(child.stdin.take().unwrap(), "{}", input(environment)).unwrap();
+        Run::capture(child)
+    }
+
+    /// Move the named ref to the requested commit.
+    pub(super) fn point(&self, name: &str, commit: &str) {
+        git(
+            self.dir.path(),
+            &["update-ref", &format!("refs/heads/{name}"), commit],
+        );
+    }
+
+    /// Locate the shared target whose cleanup lease the real CLI uses.
+    pub(super) fn target(&self) -> PathBuf {
+        self.dir.path().join("cargo-target")
+    }
+
+    /// Ask the production cache-key resolver where this checkout's policy artifact belongs.
+    pub(super) fn cached_policy(&self) -> PathBuf {
+        let (_, _, output) = self
+            .native(
+                &["data", "policy-target"],
+                |_| json!({"root": self.dir.path(), "target": self.target()}),
+            )
+            .finish();
+        serde_json::from_str::<PathBuf>(&output)
+            .unwrap()
+            .join("debug/pg-policy")
+    }
+
+    /// Let the compiler attempt exit normally.
+    pub(super) fn release(&self, name: &str) {
+        fs::write(self.dir.path().join(format!("{name}.release")), "").unwrap();
+    }
+}
+
+impl Run {
+    fn capture(mut child: Child) -> Self {
         let stderr = child.stderr.take().unwrap();
         let stdout = child.stdout.take().unwrap();
         let (sender, rows) = mpsc::channel();
@@ -189,45 +261,6 @@ fi
             diagnostics: Some(diagnostics),
             output: Some(output),
         }
-    }
-
-    /// Move the named ref to the requested commit.
-    pub(super) fn point(&self, name: &str, commit: &str) {
-        git(
-            self.dir.path(),
-            &["update-ref", &format!("refs/heads/{name}"), commit],
-        );
-    }
-
-    /// Locate the shared target whose cleanup lease the real CLI uses.
-    pub(super) fn target(&self) -> PathBuf {
-        self.dir.path().join("cargo-target")
-    }
-
-    /// Ask the production cache-key resolver where this checkout's policy artifact belongs.
-    pub(super) fn cached_policy(&self) -> PathBuf {
-        let mut resolver = Command::new(env!("CARGO_BIN_EXE_plangraph"))
-            .args(["ci", "data", "policy-target"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        write!(
-            resolver.stdin.take().unwrap(),
-            "{}",
-            json!({"root": self.dir.path(), "target": self.target()})
-        )
-        .unwrap();
-        let output = resolver.wait_with_output().unwrap();
-        assert!(output.status.success(), "{output:?}");
-        serde_json::from_slice::<PathBuf>(&output.stdout)
-            .unwrap()
-            .join("debug/pg-policy")
-    }
-
-    /// Let the compiler attempt exit normally.
-    pub(super) fn release(&self, name: &str) {
-        fs::write(self.dir.path().join(format!("{name}.release")), "").unwrap();
     }
 }
 

@@ -6,6 +6,9 @@ mod test_python;
 #[path = "preflight_cargo_admission/fixture.rs"]
 mod fixture;
 
+#[path = "preflight_cargo_admission/regressions.rs"]
+mod regressions;
+
 use fixture::{script, Fixture};
 use pg_worker_core::cargo_cache;
 use std::{

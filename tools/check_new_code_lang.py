@@ -15,18 +15,8 @@ def main():
     base = os.environ.get("CLASS_SEARCH_BASE")
     binary = os.environ.get("PG_POLICY_BIN")
     if base and not (binary and Path(binary).is_file()):
-        if not sys.argv[1:] and (manifest.parent / "plangraph-cli/src/ci_select/mod.rs").is_file(): return subprocess.call(["cargo", "run", "--quiet", "--locked", "--manifest-path", str(manifest), "-p", "pg-policy", "--", "--fast-check", "--base", base])
-        from preflight import compile_policy, policy_cached_executable, policy_target
-        root = manifest.parent.parent
-        target = os.environ.get("CARGO_TARGET_DIR")
-        keydir = policy_target(root, Path(target).absolute() if target else None)
-        binary = policy_cached_executable(keydir)
-        if binary is None:
-            code, output, binary = compile_policy(root, os.environ, keydir)
-            print(output, end="", flush=True)
-            if code or not (binary and Path(binary).is_file()):
-                print("pg-policy build did not produce a usable executable", file=sys.stderr)
-                return code or 1
+        from preflight import ci_command
+        return subprocess.call([*ci_command(), "preflight-policy-check", str(manifest.parent.parent), base, str(os.getpid()), *sys.argv[1:]])
     if binary and Path(binary).is_file():
         run = [binary]
     else:

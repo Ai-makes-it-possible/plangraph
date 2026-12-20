@@ -41,11 +41,7 @@ fn measure(root: &Path, target: &Path, env: &Environment) -> io::Result<Result<(
         .get("XDG_CONFIG_HOME")
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
-        .or_else(|| {
-            env.get("HOME")
-                .or_else(|| env.get("USERPROFILE"))
-                .map(|home| Path::new(home).join(".config"))
-        });
+        .or_else(|| home(env).map(|home| home.join(".config")));
     let file_cap =
         config.and_then(|path| fs::read_to_string(path.join("plangraph/cargo-target-cap-gb")).ok());
     let cap = cap_bytes_from(
@@ -86,17 +82,41 @@ fn worktree_root(root: &Path, env: &Environment) -> io::Result<Option<PathBuf>> 
     if !data.is_object() {
         return Err(io::Error::other("expected settings table"));
     }
-    Ok(data
-        .get("worktree_root")
-        .and_then(serde_json::Value::as_str)
-        .filter(|path| !path.is_empty())
-        .map(|path| {
-            if let (Some(relative), Some(home)) = (path.strip_prefix("~/"), env.get("HOME")) {
-                Path::new(home).join(relative)
-            } else {
-                PathBuf::from(path)
-            }
-        }))
+    match data.get("worktree_root") {
+        None => Ok(None),
+        Some(serde_json::Value::String(path)) if path.is_empty() => Ok(None),
+        Some(serde_json::Value::String(path)) => expand_home(path, env).map(Some),
+        Some(_) => Err(io::Error::other("worktree_root must be a path string")),
+    }
+}
+
+fn home(env: &Environment) -> Option<&Path> {
+    let keys = if cfg!(windows) {
+        ["USERPROFILE", "HOME"]
+    } else {
+        ["HOME", "USERPROFILE"]
+    };
+    keys.into_iter().find_map(|key| {
+        env.get(key)
+            .filter(|value| !value.is_empty())
+            .map(Path::new)
+    })
+}
+
+fn expand_home(path: &str, env: &Environment) -> io::Result<PathBuf> {
+    let path = Path::new(path);
+    match path.strip_prefix("~") {
+        Ok(relative) => home(env)
+            .map(|home| {
+                if relative.as_os_str().is_empty() {
+                    home.to_owned()
+                } else {
+                    home.join(relative)
+                }
+            })
+            .ok_or_else(|| io::Error::other("worktree_root home unavailable")),
+        Err(_) => Ok(path.to_owned()),
+    }
 }
 
 /// Sample the nearest existing ancestor when Cargo has yet to create the target.
@@ -151,4 +171,29 @@ fn cache_bytes(root: &Path) -> io::Result<u64> {
         }
     }
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn configured_worktree_path_expands_bare_home_and_profile_relative_paths() {
+        let home = tempfile::tempdir().unwrap();
+        let env = Environment::from([(
+            "USERPROFILE".to_owned(),
+            home.path().to_string_lossy().into_owned(),
+        )]);
+        assert_eq!(expand_home("~", &env).unwrap(), home.path());
+        assert_eq!(
+            expand_home("~/work", &env).unwrap(),
+            home.path().join("work")
+        );
+        #[cfg(windows)]
+        assert_eq!(
+            expand_home(r"~\work", &env).unwrap(),
+            home.path().join("work")
+        );
+        assert!(expand_home("~/work", &Environment::new()).is_err());
+    }
 }

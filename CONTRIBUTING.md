@@ -7,8 +7,10 @@ target>/cli-tests/<checkout path hash>`, so another checkout cannot replace thei
 builds. Managed compilers take the exclusive cleanup lease on their physical target.
 Cached policy reuse tries once with a read lease. Policy and Rust commands wait up to
 five seconds, and the train CLI fixture build waits up to 600 seconds. Preflight checks
-the cache cap in Rust before and after Cargo. The native session also owns
-the staging directory for compiled policy and train executables. See [compiler admission](docs/ci-gate.md#preflight-compiler-admission) and [disk limits and
+the cache cap in Rust before and after Cargo. The native Cargo deadline includes
+lease waits, and the supervisor reaps the compiler tree before releasing the lease.
+Preflight cleans up staged policy and train executables through its existing cleanup
+scope. See [compiler admission](docs/ci-gate.md#preflight-compiler-admission) and [disk limits and
 cleanup](docs/operations/spawner-disk-admission.md). For md-sync changes, use a temporary `XDG_STATE_HOME` when testing repeated syncs so the invalid-row diagnostics ledger starts empty. md-sync screens closes using verified deploy evidence from the
 snapshot's current item epoch. Moving an open item into review advances its epoch, so the importer holds its close until the next import if it needs deploy proof. Keeper checks the latest landing when it applies a close.
 

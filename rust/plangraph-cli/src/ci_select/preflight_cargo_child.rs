@@ -24,9 +24,15 @@ impl Admission {
         keydir: Option<&Path>,
         pin: &cargo_build_target::Placement,
     ) -> Outcome {
-        let timeout = self.timeout();
+        let remaining = self
+            .request
+            .deadline
+            .saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return failure("child_failed", "Cargo deadline expired before spawn");
+        }
         let opts = Opts {
-            timeout: Some(Duration::from_secs_f64(timeout)),
+            timeout: Some(remaining),
             grace: Duration::from_millis(250),
             max_output: 32 * 1024 * 1024,
             ..Opts::default()
@@ -45,9 +51,9 @@ impl Admission {
                 let now = Instant::now();
                 if now >= next_check.get() {
                     next_check.set(now + RETRY);
-                    stopped.set(self.stop_reason());
+                    stopped.set(stopped.get().or_else(|| self.stop_reason()));
                 }
-                stopped.get().is_some()
+                stopped.get().is_some() || Instant::now() >= self.request.deadline
             },
             |event| match event {
                 ChildEvent::Spawned(pid) => {
@@ -81,22 +87,26 @@ impl Admission {
             }
         };
         let output = String::from_utf8_lossy(&result.output);
+        let (artifact, text) = self.step.executable().map_or_else(
+            || (None, output.clone().into_owned()),
+            |name| artifact(&output, name),
+        );
         if let Some(reason) = stopped.get().or_else(|| self.stop_reason()) {
             return (
                 reason,
                 1,
-                format!("{output}\nCargo preflight: {reason}\n"),
+                format!("{text}\nCargo preflight: {reason}\n"),
                 None,
             );
         }
-        if result.timed_out {
+        if result.timed_out || result.cancelled {
             let named = host_facts::running(&json!(output)).map_or_else(String::new, |binary| {
                 format!(" (running test binary: {binary})")
             });
             return (
                 "child_failed",
                 1,
-                format!("check exceeded {timeout} second timeout{named}\n"),
+                format!("Cargo preflight deadline exceeded{named}\n"),
                 None,
             );
         }
@@ -114,11 +124,11 @@ impl Admission {
                     "child_failed"
                 },
                 code,
-                output.into_owned(),
+                text,
                 None,
             );
         };
-        let (artifact, mut text) = artifact(&output, executable);
+        let mut text = text;
         if code != 0 {
             return ("child_failed", code, text, None);
         }
@@ -126,13 +136,21 @@ impl Admission {
             .ok_or_else(|| {
                 io::Error::other(format!("{executable} build reported no usable executable"))
             })
-            .and_then(|path| stage(&path, &self.binding.stage));
+            .and_then(|path| {
+                let root = self
+                    .request
+                    .stage
+                    .as_deref()
+                    .ok_or_else(|| io::Error::other("preflight staging unavailable"))?;
+                stage(&path, root)
+            });
         if let Err(error) = staged.as_ref() {
             text.push_str(&format!("{error}\n"));
         }
         if let Some(keydir) = keydir {
-            let _ = fs::File::open(keydir)
-                .and_then(|dir| dir.set_modified(std::time::SystemTime::now()));
+            if let Err(error) = refresh_key(keydir) {
+                text.push_str(&format!("pg-policy cache timestamp: {error}\n"));
+            }
         }
         if let Some(reason) = self.stop_reason() {
             return (
@@ -147,17 +165,25 @@ impl Admission {
             Err(_) => ("staging_failed", 1, text, None),
         }
     }
+}
 
-    /// Apply the preflight build or test timeout policy using the existing host facts.
-    fn timeout(&self) -> f64 {
-        let (load, cores) = host_facts::load();
-        let bins = if matches!(self.request.command[1].as_str(), "test" | "nextest") {
-            host_facts::binaries(&json!([&self.request.command]), &self.request.cwd)
-        } else {
-            0
+/// A Windows directory handle needs backup semantics to set its modification time.
+fn refresh_key(path: &Path) -> io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_WRITE_ATTRIBUTES,
         };
-        host_facts::rust_bound(bins as f64, load, cores as f64, 600.0, 3600.0)
+        options
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .access_mode(FILE_WRITE_ATTRIBUTES);
     }
+    options
+        .open(path)?
+        .set_modified(std::time::SystemTime::now())
 }
 
 /// Preserve signed Unix signal outcomes in receipts and CLI results.
@@ -208,10 +234,43 @@ fn artifact(output: &str, executable: &str) -> (Option<PathBuf>, String) {
 
 /// Copy a Cargo executable to preflight-owned storage before releasing the target.
 fn stage(executable: &Path, root: &Path) -> io::Result<PathBuf> {
-    let dir = tempfile::tempdir_in(root)?;
     let name = executable
         .file_name()
         .ok_or_else(|| io::Error::other("invalid Cargo executable"))?;
-    fs::copy(executable, dir.path().join(name))?;
-    Ok(dir.keep().join(name))
+    let mut options = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        options.mode(0o700);
+    }
+    options.create(root)?;
+    let binary = root.join(name);
+    fs::copy(executable, &binary)?;
+    Ok(binary)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cargo_stream_only_returns_the_named_binary_and_human_diagnostics() {
+        let output = r#"{"reason":"compiler-message","message":{"rendered":"warning: noise"}}
+{"reason":"compiler-artifact","target":{"name":"other","kind":["bin"]},"executable":"/wrong"}
+{"reason":"compiler-artifact","target":{"name":"pg-policy","kind":["bin"]},"executable":"/right"}
+plain line"#;
+        let (binary, text) = artifact(output, "pg-policy");
+        assert_eq!(binary, Some(PathBuf::from("/right")));
+        assert_eq!(text, "warning: noise\nplain line\n");
+        assert_eq!(artifact("", "pg-policy"), (None, String::new()));
+    }
+
+    #[test]
+    fn refreshing_a_policy_key_updates_the_directory_timestamp() {
+        let root = tempfile::tempdir().unwrap();
+        let before = fs::metadata(root.path()).unwrap().modified().unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        refresh_key(root.path()).unwrap();
+        assert!(fs::metadata(root.path()).unwrap().modified().unwrap() > before);
+    }
 }

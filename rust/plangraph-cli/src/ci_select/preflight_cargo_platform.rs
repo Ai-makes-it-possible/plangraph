@@ -10,22 +10,65 @@ pub(super) fn install() -> io::Result<()> {
     Ok(())
 }
 
-/// Remember the Python caller so a terminated preflight stops its compiler.
-pub(super) fn parent() -> u32 {
+/// Watch the original caller across launcher indirection and compiler admission.
+pub(super) struct Owner {
     #[cfg(unix)]
-    // SAFETY: getppid has no preconditions.
-    return unsafe { libc::getppid() } as u32;
-    #[cfg(not(unix))]
-    0
+    pid: libc::pid_t,
+    #[cfg(target_os = "linux")]
+    start: Option<u64>,
+    #[cfg(windows)]
+    process: std::os::windows::io::OwnedHandle,
 }
 
-/// Observe signals and, on Unix, loss of the original caller.
-pub(super) fn cancelled(owner: u32) -> bool {
-    #[cfg(windows)]
-    if windows::cancelled() {
-        return true;
+impl Owner {
+    pub(super) fn watch(pid: u32) -> io::Result<Self> {
+        if pid == 0 || pid > i32::MAX as u32 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid preflight caller pid",
+            ));
+        }
+        #[cfg(unix)]
+        {
+            Ok(Self {
+                pid: pid as libc::pid_t,
+                #[cfg(target_os = "linux")]
+                start: linux_start(pid),
+            })
+        }
+        #[cfg(windows)]
+        {
+            windows::open_owner(pid).map(|process| Self { process })
+        }
     }
-    parent() != owner || test_process::interrupted()
+
+    pub(super) fn cancelled(&self) -> bool {
+        test_process::interrupted() || self.exited()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn exited(&self) -> bool {
+        self.start.is_none() || self.start != linux_start(self.pid as u32)
+    }
+
+    #[cfg(all(unix, not(target_os = "linux")))]
+    fn exited(&self) -> bool {
+        // SAFETY: a positive pid and signal zero only test process existence.
+        let missing = unsafe { libc::kill(self.pid, 0) < 0 };
+        missing && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    }
+
+    #[cfg(windows)]
+    fn exited(&self) -> bool {
+        windows::exited(&self.process)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_start(pid: u32) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (state, _, start) = pg_worker_core::run::group_unix::parse_stat(&stat)?;
+    (!matches!(state, 'Z' | 'X')).then_some(start)
 }
 
 /// Read the host-wide monotonic clock in nanoseconds.
@@ -51,7 +94,12 @@ pub(super) fn now() -> u64 {
 mod windows {
     use std::{
         io,
+        os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
         sync::atomic::{AtomicBool, Ordering},
+    };
+    use windows_sys::Win32::{
+        Foundation::WAIT_TIMEOUT,
+        System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
     };
 
     static STOP: AtomicBool = AtomicBool::new(false);
@@ -82,9 +130,21 @@ mod windows {
         Ok(())
     }
 
-    /// Observe the console cancellation flag.
-    pub(super) fn cancelled() -> bool {
-        STOP.load(Ordering::Relaxed)
+    /// Keep a handle to this process instance even if Windows reuses its pid.
+    pub(super) fn open_owner(pid: u32) -> io::Result<OwnedHandle> {
+        // SAFETY: a process ID is a value, and this rights mask only grants waiting.
+        let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+        if handle.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: OpenProcess returned a new handle for this caller to close.
+        Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
+    }
+
+    pub(super) fn exited(process: &OwnedHandle) -> bool {
+        // SAFETY: the owned process handle stays valid throughout the zero-duration wait.
+        let state = unsafe { WaitForSingleObject(process.as_raw_handle(), 0) };
+        STOP.load(Ordering::Relaxed) || state != WAIT_TIMEOUT
     }
 
     /// Read the Windows host monotonic clock without wall-clock conversions.
@@ -100,5 +160,29 @@ mod windows {
             return 0;
         }
         (ticks as u128 * 1_000_000_000 / frequency as u128) as u64
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    #[test]
+    fn owner_watch_cancels_after_the_same_process_exits() {
+        #[cfg(unix)]
+        let mut command = Command::new("sleep");
+        #[cfg(unix)]
+        command.arg("10");
+        #[cfg(windows)]
+        let mut command = Command::new("powershell.exe");
+        #[cfg(windows)]
+        command.args(["-NoProfile", "-Command", "Start-Sleep -Seconds 10"]);
+        let mut child = command.spawn().unwrap();
+        let owner = Owner::watch(child.id()).unwrap();
+        assert!(!owner.cancelled());
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(owner.cancelled());
     }
 }

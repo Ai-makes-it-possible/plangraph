@@ -1,3 +1,3 @@
 Preflight admits one compiler per physical Cargo target, stops stale requests, and reports wait, active, and terminal receipts separately.
 Rust CLI tests cover cached policy contention, exclusive staging, and pre-spawn refusal against the real target lock.
-The native preflight session owns compiler dispatch, disk refusals, and staging cleanup.
+The native preflight lifecycle owns Cargo's deadline from launch, rejects stale artifacts, and applies the same admission to standalone policy builds. Cleanup preserves the caller's exit status.
