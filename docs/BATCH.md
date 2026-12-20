@@ -123,4 +123,5 @@ The Rust batch dry-run fixtures clone a private origin with a fixed main branch.
 The freshness regression advances its private origin to exercise exit 4.
 Stateful cases use the shared Keeper PostgreSQL fixture, which checks for the
 database and Python driver. Each case runs in a child process with the fixture's
-database environment and its own schema.
+database environment and its own schema. Embedded Python imports from the source
+checkout so lazy imports continue after a temporary Git checkout is removed.

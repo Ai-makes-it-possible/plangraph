@@ -1,1 +1,1 @@
-- Run the Rust batch dry-run regressions against a private Git origin and use the shared Keeper PostgreSQL fixture for stateful previews.
+- Run the Rust batch dry-run regressions against a private Git origin and use the shared Keeper PostgreSQL fixture and stable Python imports for stateful previews.

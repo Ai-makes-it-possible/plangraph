@@ -8,6 +8,17 @@ use std::{fs, io::ErrorKind, net::TcpListener, path::Path};
 mod keeper;
 use keeper::{with_keeper, Seed};
 
+// Keep the libtest case selector tied to the function identifier.
+macro_rules! keeper_case {
+    ($(#[$meta:meta])* fn $name:ident($keeper:ident, $seed:expr) $body:block) => {
+        $(#[$meta])*
+        #[test]
+        fn $name() {
+            with_keeper(concat!(module_path!(), "::", stringify!($name)), $seed, |$keeper| $body);
+        }
+    };
+}
+
 /// Definition refusals happen before any Keeper request can reach the endpoint.
 #[test]
 fn definition_refusals_make_no_keeper_calls() {
@@ -45,11 +56,9 @@ fn definition_refusals_make_no_keeper_calls() {
     }
 }
 
-/// Pin and shape refusals, as well as a valid dry run, leave Keeper with no items.
-#[test]
-fn dry_run_pin_and_shape_checks_leave_keeper_empty() {
-    let case = "dry_run_pin_and_shape_checks_leave_keeper_empty";
-    with_keeper(case, Seed::Empty, |keeper| {
+keeper_case! {
+    /// Pin and shape refusals, as well as a valid dry run, leave Keeper with no items.
+    fn dry_run_pin_and_shape_checks_leave_keeper_empty(keeper, Seed::Empty) {
         let flags = &["--dry-run", "--preview"];
         let count = || keeper.scalar::<i64>("SELECT COUNT(*) FROM items");
         let path = keeper.batch(batch_ops());
@@ -95,14 +104,12 @@ fn dry_run_pin_and_shape_checks_leave_keeper_empty() {
             );
             assert_eq!(count(), 0);
         }
-    });
+    }
 }
 
-/// Local validation refuses every bad entry in both modes before creating any items.
-#[test]
-fn apply_and_dry_run_refuse_bad_entries_without_creating_items() {
-    let case = "apply_and_dry_run_refuse_bad_entries_without_creating_items";
-    with_keeper(case, Seed::Empty, |keeper| {
+keeper_case! {
+    /// Local validation refuses every bad entry in both modes before creating any items.
+    fn apply_and_dry_run_refuse_bad_entries_without_creating_items(keeper, Seed::Empty) {
         let ops = vec![
             json!({"op": "create", "item": [lane()]}),
             json!({"op": "edit", "key": "novote", "fields": {"title": "x"}}),
@@ -137,14 +144,12 @@ fn apply_and_dry_run_refuse_bad_entries_without_creating_items() {
             }
         }
         assert_eq!(keeper.scalar::<i64>("SELECT COUNT(*) FROM items"), 0);
-    });
+    }
 }
 
-/// Preview reports dropped dependencies while the title and events stay untouched.
-#[test]
-fn preview_prints_dropped_dep_and_writes_nothing() {
-    let case = "preview_prints_dropped_dep_and_writes_nothing";
-    with_keeper(case, Seed::Empty, |keeper| {
+keeper_case! {
+    /// Preview reports dropped dependencies while the title and events stay untouched.
+    fn preview_prints_dropped_dep_and_writes_nothing(keeper, Seed::Empty) {
         let mut rows = Vec::new();
         for (key, dependencies) in [
             ("P2", &[][..]),
@@ -183,14 +188,12 @@ fn preview_prints_dropped_dep_and_writes_nothing() {
         assert!(!stdout.contains("applied 1 of"), "{stdout}");
         assert_eq!(keeper.scalar::<i64>("SELECT COUNT(*) FROM events"), count);
         assert_eq!(title(), before);
-    });
+    }
 }
 
-/// Both modes report invalid criteria fields, then only live apply changes the item.
-#[test]
-fn criteria_amendments_report_every_invalid_field_and_preview_rolls_back() {
-    let case = "criteria_amendments_report_every_invalid_field_and_preview_rolls_back";
-    with_keeper(case, Seed::Empty, |keeper| {
+keeper_case! {
+    /// Both modes report invalid criteria fields, then only live apply changes the item.
+    fn criteria_amendments_report_every_invalid_field_and_preview_rolls_back(keeper, Seed::Empty) {
         keeper.create(batch_ops()[0]["item"].clone());
         let changed = "By test: the retry succeeds after a transient failure.";
         let path = keeper.batch(vec![
@@ -227,14 +230,12 @@ fn criteria_amendments_report_every_invalid_field_and_preview_rolls_back() {
         assert_eq!(criteria(), "criteria");
         report(&keeper.run(&path, &[]), 0, &[]);
         assert_eq!(criteria(), changed);
-    });
+    }
 }
 
-/// The generated and filled audit skeleton passes preview without filling the live item.
-#[test]
-fn audit_skeleton_passes_the_batch_applier_and_dry_run() {
-    let case = "audit_skeleton_passes_the_batch_applier_and_dry_run";
-    with_keeper(case, Seed::Audit, |keeper| {
+keeper_case! {
+    /// The generated and filled audit skeleton passes preview without filling the live item.
+    fn audit_skeleton_passes_the_batch_applier_and_dry_run(keeper, Seed::Audit) {
         let py = keeper.world.py();
         let router = keeper.world.call_method1("p", ("router",)).unwrap();
         let audit = keeper
@@ -319,5 +320,5 @@ fn audit_skeleton_passes_the_batch_applier_and_dry_run() {
                 .scalar::<Option<String>>("SELECT done_criteria FROM items WHERE key='demo:NODC'"),
             None
         );
-    });
+    }
 }

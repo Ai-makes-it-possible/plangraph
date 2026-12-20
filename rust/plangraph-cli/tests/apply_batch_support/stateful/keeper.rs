@@ -108,15 +108,15 @@ pub(super) enum Seed {
 /// Run the exact test in a child with the shared fixture's clean database environment.
 pub(super) fn with_keeper(name: &str, seed: Seed, test: impl FnOnce(&Keeper<'_>)) {
     const CHILD_CASE: &str = "PLANGRAPH_TEST_BATCH_KEEPER_CASE";
-    let name = format!("stateful::{name}");
-    if env::var(CHILD_CASE).as_deref() != Ok(name.as_str()) {
+    let (_, name) = name.split_once("::").expect("test module and case name");
+    if env::var(CHILD_CASE).as_deref() != Ok(name) {
         let Some(fixture) = keeper_postgres::command() else {
             return;
         };
         let mut child = Command::new(env::current_exe().unwrap());
         child
-            .args(["--exact", &name, "--nocapture"])
-            .env(CHILD_CASE, &name);
+            .args(["--exact", name, "--nocapture"])
+            .env(CHILD_CASE, name);
         for (key, value) in fixture.get_envs() {
             match value {
                 Some(value) => child.env(key, value),
@@ -132,7 +132,7 @@ pub(super) fn with_keeper(name: &str, seed: Seed, test: impl FnOnce(&Keeper<'_>)
         assert!(
             output.status.success()
                 && String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"),
-            "{output:?}"
+            "Keeper child test {name} must run exactly once and pass: {output:?}"
         );
         return;
     }
@@ -142,8 +142,7 @@ pub(super) fn with_keeper(name: &str, seed: Seed, test: impl FnOnce(&Keeper<'_>)
     let checkout = fixed_checkout(root.path());
     let plan = root.path().join("plan");
     fs::create_dir(&plan).unwrap();
-    Python::attach(|py| {
-        add_source_paths(py);
+    with_checkout(checkout, |py, checkout| {
         let world = make_world(py, &plan, seed);
         let _cleanup = WorldCleanup(&world);
         let token: String = world
@@ -224,19 +223,26 @@ pub(super) fn with_keeper(name: &str, seed: Seed, test: impl FnOnce(&Keeper<'_>)
     });
 }
 
-/// Import only from stable source paths in the embedded interpreter.
-fn add_source_paths(py: Python<'_>) -> PathBuf {
-    let source = test_python::cargo_manifest::manifest_dir()
+/// Give fixtures stable Python imports while passing the disposable checkout to the CLI.
+fn with_checkout(checkout: PathBuf, test: impl FnOnce(Python<'_>, PathBuf)) {
+    let source = source_root();
+    Python::attach(|py| {
+        let path = py.import("sys").unwrap().getattr("path").unwrap();
+        let path = path.cast::<PyList>().unwrap();
+        for directory in ["tests", "tools", "src"] {
+            path.insert(0, source.join(directory).to_str().unwrap())
+                .unwrap();
+        }
+        test(py, checkout);
+    });
+}
+
+/// Resolve the source checkout shared by all embedded fixtures.
+fn source_root() -> PathBuf {
+    test_python::cargo_manifest::manifest_dir()
         .join("../..")
         .canonicalize()
-        .unwrap();
-    let path = py.import("sys").unwrap().getattr("path").unwrap();
-    let path = path.cast::<PyList>().unwrap();
-    for directory in ["tests", "tools", "src"] {
-        path.insert(0, source.join(directory).to_str().unwrap())
-            .unwrap();
-    }
-    source
+        .unwrap()
 }
 
 /// Build an empty world or reuse the full audit fixture, which yields its seeded world.
@@ -287,16 +293,26 @@ impl Drop for WorldCleanup<'_, '_> {
 fn keeper_imports_survive_a_checkout_being_removed() {
     let fixture = tempfile::tempdir().unwrap();
     let checkout = fixed_checkout(fixture.path());
+    let temporary_src = checkout.join("src");
+    let temporary_src = temporary_src.to_str().unwrap();
+    let source = source_root().join("src");
     Python::attach(|py| {
-        let source = add_source_paths(py);
-        let package: PathBuf = py
-            .import("plangraph.keeper")
+        let path = py.import("sys").unwrap().getattr("path").unwrap();
+        // Start with the old checkout-based import precedence.
+        path.cast::<PyList>()
             .unwrap()
-            .getattr("__file__")
-            .unwrap()
-            .extract()
+            .insert(0, temporary_src)
             .unwrap();
-        assert!(package.starts_with(source.join("src")));
+        with_checkout(checkout.clone(), |py, _| {
+            let package: PathBuf = py
+                .import("plangraph.keeper")
+                .unwrap()
+                .getattr("__file__")
+                .unwrap()
+                .extract()
+                .unwrap();
+            assert!(package.starts_with(&source), "{package:?}");
+        });
         drop(fixture);
         assert!(!checkout.exists());
         let module: PathBuf = py
@@ -306,6 +322,7 @@ fn keeper_imports_survive_a_checkout_being_removed() {
             .unwrap()
             .extract()
             .unwrap();
-        assert!(module.starts_with(source.join("src")));
+        assert!(module.starts_with(source), "{module:?}");
+        path.call_method1("remove", (temporary_src,)).unwrap();
     });
 }
