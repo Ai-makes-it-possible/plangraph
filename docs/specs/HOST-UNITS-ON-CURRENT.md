@@ -2,8 +2,8 @@
 
 - plan_source. plangraph:HOST-UNITS-ON-CURRENT, pipeline-plan-1092, D-7331.
 - base commit. `76956b0489fa3f5dfd2a588bea92a342439e70b3`.
-- card SHA-256. `8ac50e0cc7c31cd99e10bf90355bb48135b2769004a4247acc99a77a71690d41`.
-- tree SHA-256. `0d168228b44f21c62c745d68d76912fdc58ac270d178f417f481a963c014ac8f`.
+- card SHA-256. `7b9fe68a37c163b2b15e8b2660888d6df2e79e6223a0bcf3fa0e8c8e8275dac0`.
+- tree SHA-256. `ed5ce15eb6c41074408fce3f6153a27c483054d49ed7eb5fc00099643ab34a25`.
 - evidence_after_deploy. Rule 3.112 (D-7047) applies because activation starts timers. Release to the controller first. Read back the installed unit states, the feeder hold, and the next merge-close pass closing items. Roll out to the remaining worker hosts after this readback, with a separate authorization and readback for each host.
 
 ## Objective
@@ -29,7 +29,7 @@ Capture manifest-managed files and changes to systemd enablement and activity in
 
 ## Reuse
 
-Use the manifest role and enable-unit selection, the existing atomic copy and write functions, the host command runner, and `Snapshot` in `rust/plangraph-cli/src/host_sync_release/rollout_restore.rs`. Share unit publication with the existing scheduled unit-file list for explicit copies from `deploy/systemd`. Record and verify these copies in the release receipt. Families shipped from other directories follow the manifest's role selection.
+Use the manifest role and enable-unit selection, the existing atomic copy and write functions, the host command runner, and `Snapshot` in `rust/plangraph-cli/src/host_sync_release/rollout_restore.rs`. Use the config directory resolver in `rust/worker-core/src/host_projection.rs` for the role file and registry. Share unit publication with the existing scheduled unit-file list for explicit copies from `deploy/systemd`. Record and verify these copies in the release receipt. Families shipped from other directories follow the manifest's role selection.
 
 ## Tests
 

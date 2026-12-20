@@ -63,3 +63,5 @@ docs-map.d/1ec99cb23d3e6b21d09365ca2636b610ac3b930cb4ea3aaeb74d40ba59e30e79.map	
 docs-map.d/652fee36cfeeb8f95ef8b18326e5bc6f1ae123e942dba1aea0f880d1223da6f0.map	write	-	map Oversight role tests to the inbox documentation	new
 rust/plangraph-cli/src/oversight/checks/alpha.rs	write	-	share the config resolver with writer capacity observations	changed
 rust/plangraph-cli/src/oversight/checks/writer_balance.rs	write	-	read writer capacity from the configured inventory	changed
+rust/worker-core/src/host_projection.rs	write	-	share host config directory resolution with explicit XDG input	changed
+rust/worker-core/src/host_projection_tests.rs	write	-	cover explicit and default config roots	changed

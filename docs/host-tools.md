@@ -405,7 +405,8 @@ run `python3 -m plangraph.fleet_sync genconfig write` to refresh them immediatel
 Host sync, Oversight, and the flow snapshot share the deploy role resolver.
 It reads `PG_HOST_ROLES`, then the `host-roles` config file, then the local
 registry entry's `env.PG_HOST_ROLES`.
-Role files and the registry use `${XDG_CONFIG_HOME:-$HOME/.config}/plangraph`.
+Role files, the registry, and the generated host projections share
+`${XDG_CONFIG_HOME:-$HOME/.config}/plangraph`.
 Remote `ps` uses `genconfig sources-or-empty` for a bounded checkout lookup.
 The lookup checks `PATH` and the user installation and checkout release
 directories when the installed launcher has supplied no helper path.

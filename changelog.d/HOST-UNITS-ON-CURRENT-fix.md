@@ -1,2 +1,2 @@
 - Preserve runtime unit enablement and restore the process reader independently of unit state. Detect feeder timer drift during a hold, retain deployment-pending evidence on mixed rows, and disarm locally installed retired landing-train units. Show manifest unit actions in the rollout preview and validate deployment roles before swapping binaries.
-- Verify explicit unit copies in release receipts and preserve manifest scope for units shipped outside `deploy/systemd`. Share the configuration directory for deploy roles and Oversight inventory.
+- Verify explicit unit copies in release receipts and preserve manifest scope for units shipped outside `deploy/systemd`. Use the host projection configuration resolver for deploy roles and Oversight inventory.

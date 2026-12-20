@@ -96,8 +96,9 @@ impl HostFacts for LocalFacts<'_> {
     }
 }
 
+/// Resolve the deployment config directory from the process environment.
 pub(crate) fn config(home: &Path) -> PathBuf {
-    crate::paths::config(home, std::env::var_os("XDG_CONFIG_HOME").as_deref())
+    pg_worker_core::host_projection::config_dir(home)
 }
 
 pub(crate) fn ledger_dir(home: &Path) -> PathBuf {
