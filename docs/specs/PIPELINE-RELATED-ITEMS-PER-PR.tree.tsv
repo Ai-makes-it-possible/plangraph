@@ -6,12 +6,13 @@ rust/pg-train-model/src/repair_scope.rs	write	180	validate exact per-item proof 
 rust/pg-train-model/tests/protocol.rs	write	230	single key and grouped repair scopes and refusal controls	changed
 rust/pg-train-model/tests/protocol_retry.rs	write	32	update legacy journal replay fixture for keyed proof	changed
 rust/pg-train-model/README.md	write	30	group validation model and replay scope	changed
-rust/worker-core/src/review_part_git.rs	write	140	shared exact diff units and commit trailer reader	changed
+rust/worker-core/src/review_part_git.rs	write	220	shared exact diff units, canonical trailer reader and grouped cancellation refusal	changed
 rust/plangraph-cli/Cargo.toml	write	4	use the repository train model for the shared validator	changed
 rust/Cargo.lock	write	4	record the workspace dependency	changed
-rust/plangraph-cli/src/ci_select/repair.rs	write	245	bind grouped candidate proof at the predecessor repair evaluator	new
-rust/plangraph-cli/src/ci_select/repair_state.rs	write	105	persist protected group authorization and replay binding	new
-rust/plangraph-cli/tests/ci_select_entry/repair.rs	write	330	preflight protected approval queue read-back and refusal fixtures	new
+rust/plangraph-cli/src/ci_select/repair.rs	write	255	extend predecessor repair evaluator with grouped candidate proof and landed parity	changed
+rust/plangraph-cli/src/ci_select/repair_state.rs	write	105	extend predecessor journal with protected groups and replay binding	changed
+rust/plangraph-cli/tests/ci_select_entry/repair.rs	write	420	extend predecessor repair fixtures with cancellation, deferred keys, group CI and close read-back	changed
+rust/plangraph-cli/src/land/finish.rs	write	30	reuse canonical delivered keys for landed grouped approval	changed
 docs/ci-gate.md	write	55	current repair grouping proof and CI	changed
 docs/landing-train.md	write	32	ordinary queue journey and per-item evidence	changed
 docs-map.d/a2df79bfad1152115d18d6ad1eb4d3e70d65242aa3ab753b19920c09f7cedcc8.map	write	1	map Git proof reader to review method	new
