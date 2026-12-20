@@ -14,7 +14,7 @@ if TOOLS_DIR not in sys.path:
 
 import apply_batch
 import apply_batch_atomic as atomic
-from keeper_util import defn
+from keeper_util import batch_tool_checkout, defn, hermetic_batch_dry_run  # noqa: F401
 from test_apply_batch import world, srv, token_file, run, item_count, write_batch as _base_write_batch
 
 from test_apply_batch import state_of, title_of
@@ -195,7 +195,7 @@ def test_validate_op_rejects_bad_depends_on_dict_shapes():
     apply_batch.validate_op({"op": "edit", "key": "demo:A", "fields": {"depends_on": ["demo:B"]}})
 
 
-def test_preview_prints_dropped_dep_and_writes_nothing(world, srv, token_file, tmp_path):
+def test_preview_prints_dropped_dep_and_writes_nothing(world, srv, token_file, tmp_path, hermetic_batch_dry_run):
     p1 = defn("P1", ["P2", "P3"])
     p1["title"] = "Preview P1"
     p2 = defn("P2")

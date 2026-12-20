@@ -10,7 +10,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import apply_batch  # noqa: E402
 from test_apply_batch import (  # noqa: E402,F401
-    ops_for,
+    batch_tool_checkout, hermetic_batch_dry_run, ops_for,
     run,
     srv,
     token_file,
@@ -99,7 +99,7 @@ def test_sha_mismatch_writes_nothing(world, srv, token_file, tmp_path):
     assert not qp.exists()
 
 
-def test_dry_run_writes_nothing(world, srv, token_file, tmp_path):
+def test_dry_run_writes_nothing(world, srv, token_file, tmp_path, hermetic_batch_dry_run):
     batch = write_batch(tmp_path, name="qdry")
     qp = tmp_path / "qdry.txt"
     rc, out, err = qrun(batch, srv.base_url, token_file, qp, "LIVE x",

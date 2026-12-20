@@ -1,0 +1,1 @@
+- Give batch dry-run tests a local checkout and origin so advancing main cannot interrupt validation tests.

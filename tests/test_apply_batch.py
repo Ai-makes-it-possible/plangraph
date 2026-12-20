@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import apply_batch  # noqa: E402
 
-from keeper_util import World, defn  # noqa: E402
+from keeper_util import World, batch_tool_checkout, defn, hermetic_batch_dry_run  # noqa: E402,F401
 from plangraph.keeper import api, config  # noqa: E402
 from plangraph.keeper.evidence_decisions import DecisionsAdapter  # noqa: E402
 
@@ -179,7 +179,7 @@ def test_refusal_mid_batch_reports_resume_from(world, srv, token_file,
 
 
 def test_dry_run_makes_no_calls_and_checks_shape(world, srv, token_file,
-                                                 tmp_path):
+                                                 tmp_path, hermetic_batch_dry_run):
     batch_path = write_batch(tmp_path, name="dry")
     rc, out, errtxt = run(batch_path, srv.base_url, token_file,
                           extra=["--dry-run"])
@@ -259,7 +259,7 @@ def test_from_out_of_range_refused_without_calls(world, srv, token_file,
     assert item_count(world) == 0
 
 
-def test_dry_run_sha_mismatch_refused(world, srv, token_file, tmp_path):
+def test_dry_run_sha_mismatch_refused(world, srv, token_file, tmp_path, hermetic_batch_dry_run):
     batch_path = write_batch(tmp_path, name="drytamper", tamper=True)
     rc, out, errtxt = run(batch_path, srv.base_url, token_file,
                           extra=["--dry-run"])
@@ -363,7 +363,7 @@ def test_missing_token_file_exits_2(world, srv, tmp_path):
     assert item_count(world) == 0
 
 
-def test_dry_run_bad_op_uses_resume_format(world, srv, token_file, tmp_path):
+def test_dry_run_bad_op_uses_resume_format(world, srv, token_file, tmp_path, hermetic_batch_dry_run):
     bad = write_batch(tmp_path, name="drybad",
                       ops=[{"op": "edit", "key": "novote",
                             "fields": {"title": "x"}}])
@@ -376,7 +376,7 @@ def test_dry_run_bad_op_uses_resume_format(world, srv, token_file, tmp_path):
 
 
 def test_one_refused_entry_of_three_applies_nothing_and_lists_every_refused_entry(
-        world, srv, token_file, tmp_path):
+        world, srv, token_file, tmp_path, hermetic_batch_dry_run):
     ops = [{"op": "create", "item": [dict(LANE_B)]},
            {"op": "edit", "key": "novote", "fields": {"title": "x"}},
            {"op": "cancel", "key": "demo:B"},
@@ -416,7 +416,7 @@ def test_summary_reports_applied_and_skipped(world, srv, token_file,
     assert "skipped 1 (before --from)" in out
 def test_whoami_401_fails_closed(world,srv,tmp_path):
     bad=tmp_path/"w401.token";sec="SECRETTOKEN0123456789abcdef";bad.write_text(sec);rc,out,err=run(write_batch(tmp_path,name="w401"),srv.base_url,str(bad));assert rc==2;assert "op 1" not in out;assert "whoami" in err.lower();assert item_count(world)==0;assert sec not in out+err
-def test_ref_type_refused(world,srv,token_file,tmp_path):
+def test_ref_type_refused(world, srv, token_file, tmp_path, hermetic_batch_dry_run):
     for ref in ("s",7):
         ops=[{"op":"add_evidence","key":"demo:B","kind":"decision","ref":ref}]
         for x in ([],["--dry-run"]):
@@ -434,7 +434,7 @@ def test_symlink_batch_resolves_beside_real(world,srv,token_file,tmp_path):
 
 
 def test_criteria_amendments_report_all_invalid_fields_during_apply_and_dry_run(
-        world, srv, token_file, tmp_path):
+        world, srv, token_file, tmp_path, hermetic_batch_dry_run):
     """The stateful preview and the atomic apply use the same keeper validation."""
     world.store.create_items(world.p("router"), [dict(LANE_B), dict(GOAL)])
     changed = {"done_criteria": "By test: the retry succeeds after a transient failure."}

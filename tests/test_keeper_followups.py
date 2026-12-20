@@ -101,7 +101,7 @@ def test_priority_op_shape_refused(w, bad):
 import io  # noqa: E402
 
 from test_apply_batch import (  # noqa: E402,F401
-    apply_batch, ops_for, run, srv, state_of, token_file, world,
+    apply_batch, batch_tool_checkout, hermetic_batch_dry_run, ops_for, run, srv, state_of, token_file, world,
     write_batch)
 
 
@@ -125,7 +125,7 @@ def test_batch_priority_op_applies(world, srv, token_file, tmp_path, extra):
 
 
 @pytest.mark.parametrize("bad", ["x", True, None])
-def test_dry_run_validates_priority_op(world, srv, token_file, tmp_path, bad):
+def test_dry_run_validates_priority_op(world, srv, token_file, tmp_path, bad, hermetic_batch_dry_run):
     ops = _prio_ops()
     ops[2]["priority"] = bad
     rc, out, err = run(write_batch(tmp_path, ops=ops), srv.base_url,

@@ -5,7 +5,11 @@ fakes, so no test touches the network, the real clock, or system state.
 """
 from __future__ import annotations
 
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 from plangraph.keeper import auth, db as kdb
 from plangraph.keeper.evidence_types import Result
@@ -26,6 +30,39 @@ PRINCIPALS = [
     ("reader", "reader", [], "teamD"),
     ("system", "system", [], None),
 ]
+
+
+@pytest.fixture(scope="session")
+def batch_tool_checkout(tmp_path_factory):
+    """Give batch tests a local origin with a fixed main and the current Keeper policy."""
+    root = tmp_path_factory.mktemp("batch-tool")
+    origin = root / "origin"
+    checkout = root / "checkout"
+    for args in (
+        ["init", "--quiet", "-b", "main", str(origin)],
+        ["-C", str(origin), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+         "commit", "--quiet", "--allow-empty", "-m", "Initial fixture main"],
+        ["clone", "--quiet", str(origin), str(checkout)],
+    ):
+        subprocess.run(["git", *args], check=True, timeout=30)
+    source = Path(__file__).resolve().parents[1]
+    shutil.copytree(source / "src", checkout / "src", ignore=shutil.ignore_patterns("__pycache__"))
+    tools = checkout / "tools"
+    tools.mkdir()
+    for name in ("apply_batch.py", "apply_batch_atomic.py", "apply_batch_transport.py"):
+        shutil.copyfile(source / "tools" / name, tools / name)
+    if shutil.which("plangraph") is None:
+        # The wrapper also supports source-only runs through Cargo.
+        (checkout / "rust").symlink_to(source / "rust", target_is_directory=True)
+    return checkout
+
+
+@pytest.fixture
+def hermetic_batch_dry_run(monkeypatch, batch_tool_checkout):
+    """Use the fixture script location for the wrapper's default checkout discovery."""
+    import apply_batch
+
+    monkeypatch.setattr(apply_batch, "__file__", str(batch_tool_checkout / "tools" / "apply_batch.py"))
 
 
 class Clock:

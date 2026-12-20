@@ -24,8 +24,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import apply_batch  # noqa: E402
 from door_util import Doors  # noqa: E402
-from keeper_util import (  # noqa: E402
-    World, defn, to_claimed, to_done, to_in_review)
+from keeper_util import (  # noqa: E402,F401
+    World, batch_tool_checkout, defn, hermetic_batch_dry_run, to_claimed, to_done, to_in_review)
 from plangraph.keeper import api_routes  # noqa: E402
 from plangraph.keeper import audit_meta as am  # noqa: E402
 from plangraph.keeper import mcp  # noqa: E402
@@ -416,7 +416,7 @@ def test_skeleton_one_edit_op_per_item_with_every_missing_field(skeleton):
     assert "done_criteria=criteria" in text
 
 
-def test_skeleton_passes_the_batch_applier_and_dry_run(skeleton, tmp_path, w, doors, monkeypatch):
+def test_skeleton_passes_the_batch_applier_and_dry_run(skeleton, tmp_path, w, doors, monkeypatch, hermetic_batch_dry_run):
     """Fill the generated stubs and preview them against the keeper without editing items."""
     out, _ = skeleton
     path = out / "demo.BATCH.yaml"

@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import apply_batch  # noqa: E402
 
-from keeper_util import World, defn  # noqa: E402
+from keeper_util import World, batch_tool_checkout, defn, hermetic_batch_dry_run  # noqa: E402,F401
 from plangraph.keeper import api, config  # noqa: E402
 from plangraph.keeper.evidence_decisions import DecisionsAdapter  # noqa: E402
 from plangraph.keeper.errors import Refused  # noqa: E402
@@ -263,7 +263,7 @@ def test_tier_for_router_can_lower(world):
 
 
 # L1: KEY_RE uses \Z not $ - demo:A\n is refused
-def test_key_re_uses_Z_not_dollar(tmp_path, world, srv, token_file):
+def test_key_re_uses_Z_not_dollar(tmp_path, world, srv, token_file, hermetic_batch_dry_run):
     src, dig = _src_digest(tmp_path, "keynl")
     batch_path = _batch_path(tmp_path, src, dig, ops=[{"op": "edit", "key": "demo:A\n", "fields": {"title": "x"}}])
     out, err = io.StringIO(), io.StringIO()
@@ -285,7 +285,7 @@ def _make_bad_batch(tmp_path, ops):
     return _batch_path(tmp_path, src, dig, ops=ops)
 
 
-def test_non_mapping_op_refused_with_resume_hint(tmp_path, world, srv, token_file):
+def test_non_mapping_op_refused_with_resume_hint(tmp_path, world, srv, token_file, hermetic_batch_dry_run):
     batch_path = _make_bad_batch(tmp_path, [{"op": "create", "item": LANE}, ["not", "a", "mapping"]])
     out, err = io.StringIO(), io.StringIO()
     rc = apply_batch.main([str(batch_path), "--url", srv.base_url, "--token-file", token_file, "--dry-run"],
@@ -309,7 +309,7 @@ def test_validate_all_ops_before_applying_first(tmp_path, world, srv, token_file
     assert world.conn.execute("SELECT COUNT(*) FROM items").fetchone()[0] == 0
 
 
-def test_validate_all_ops_before_applying_first_dry_run(tmp_path, world, srv, token_file):
+def test_validate_all_ops_before_applying_first_dry_run(tmp_path, world, srv, token_file, hermetic_batch_dry_run):
     batch_path = _make_bad_batch(tmp_path, [{"op": "create", "item": LANE}] * 6 +
                                  [{"op": "edit", "key": "novote", "fields": {"title": "x"}}])
     out, err = io.StringIO(), io.StringIO()

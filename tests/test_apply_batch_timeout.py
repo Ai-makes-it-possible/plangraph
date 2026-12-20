@@ -5,6 +5,7 @@ import urllib.error
 
 import pytest
 
+from keeper_util import batch_tool_checkout, hermetic_batch_dry_run  # noqa: F401
 from test_apply_batch import apply_batch, write_batch, run
 
 
@@ -274,7 +275,7 @@ def test_empty_proxy_error_preserves_status(fake, monkeypatch):
     ("done_criteria", "Two seats pass.", "review_tier is 'none'"),
     ("review_tier", "invalid fixture tier", "review_tier must be one of"),
 ])
-def test_offline_dry_run_checks_definition_text(fake, field, value, detail):
+def test_offline_dry_run_checks_definition_text(fake, field, value, detail, hermetic_batch_dry_run):
     """Offline validation uses the same refusals for definition text."""
     from test_apply_batch import LANE_B
 
@@ -285,7 +286,7 @@ def test_offline_dry_run_checks_definition_text(fake, field, value, detail):
     assert fake[0].calls == []
 
 
-def test_large_atomic_batch_warns_about_dependency_closed_splits(fake):
+def test_large_atomic_batch_warns_about_dependency_closed_splits(fake, hermetic_batch_dry_run):
     """The warning describes the submitted slice and a usable target size."""
     batch = write_batch(fake[1].parent, name="large",
                         ops=[{"op": "cancel", "key": f"demo:A{i}"} for i in range(101)])
@@ -294,7 +295,7 @@ def test_large_atomic_batch_warns_about_dependency_closed_splits(fake):
     assert "101 operations" in out and "dependency-closed" in out and "100" in out
 
 
-def test_standalone_dry_run_loads_guards_from_this_checkout(tmp_path, fake):
+def test_standalone_dry_run_loads_guards_from_this_checkout(tmp_path, fake, hermetic_batch_dry_run):
     """The documented tool invocation works without an editable Keeper install."""
     import os
     from pathlib import Path
