@@ -1,0 +1,14 @@
+path	access	changed_lines_budget	entry_points	status
+catalog/ai-registry.json	write	48	native canonical model equivalences and operator default order	changed
+catalog/ai-registry.schema.json	write	45	validated provider order and leg references	changed
+rust/plangraph-cli/src/routing_policy.rs	write	28	dispatch provider-order resolver	changed
+rust/plangraph-cli/src/routing_policy/provider_order.rs	write	280	model and provider admission expansion	new
+rust/pg-spawnd/src/leg_ref.rs	write	130	preserve model requests to shared adapter	changed
+rust/pg-spawnd/src/placement.rs	write	65	model selector and provider route fields	changed
+src/plangraph/spawner/cli.py	write	15	native selector argument bridge	changed
+src/plangraph/spawner/mcp.py	write	15	model request and route envelope bridge	changed
+src/plangraph/spawner/service.py	write	115	ordered provider attempts and durable attribution bridge	changed
+src/plangraph/planner/routing.py	write	75	model seat expansion and provider skips bridge	changed
+rust/plangraph-cli/tests/routing_policy.rs	write	175	ordered resolver and malformed inputs	changed
+rust/pg-spawnd/src/leg_ref_admission_tests.rs	write	115	native selector API contract	changed
+rust/pg-spawnd/tests/review_route_policy.rs	write	180	provider fallback and receipts	changed

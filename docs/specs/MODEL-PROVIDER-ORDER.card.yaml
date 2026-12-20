@@ -1,0 +1,47 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "MODEL-PROVIDER-ORDER": {
+      "outcome": "Resolve model-level requests through operator-ordered provider legs with separate quota state and attributable route and run evidence.",
+      "read_set": [
+        "src/plangraph/routing_support/leg_state.py",
+        "src/plangraph/routing_support/liveness.py",
+        "src/plangraph/planner/legs.py",
+        "rust/pg-spawnd/src/placement.rs"
+      ],
+      "write_set": [
+        "catalog/ai-registry.json",
+        "catalog/ai-registry.schema.json",
+        "rust/plangraph-cli/src/routing_policy.rs",
+        "rust/plangraph-cli/src/routing_policy/provider_order.rs",
+        "rust/pg-spawnd/src/leg_ref.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "src/plangraph/spawner/cli.py",
+        "src/plangraph/spawner/mcp.py",
+        "src/plangraph/spawner/service.py",
+        "src/plangraph/planner/routing.py",
+        "rust/plangraph-cli/tests/routing_policy.rs",
+        "rust/pg-spawnd/src/leg_ref_admission_tests.rs",
+        "rust/pg-spawnd/tests/review_route_policy.rs"
+      ],
+      "exports": [
+        "routing-policy provider-order",
+        "route provider field",
+        "model request provider evidence"
+      ],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test routing_policy && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd leg_ref && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_route_policy",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "money"
+      ],
+      "estimate_tokens": 43000,
+      "check_kind": "change"
+    }
+  }
+}

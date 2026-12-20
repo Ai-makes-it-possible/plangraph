@@ -1,0 +1,9 @@
+path	access	changed_lines_budget	entry_points	status
+tools/merge_batch_land.py	write	80	replace tested-ff protected write with native caller	changed
+rust/plangraph-cli/src/land/cli.rs	write	20	dispatch legacy-caller before paired flags	changed
+src/plangraph/planner/phase_finish.py	write	18	mode and protected-target preflight	changed
+src/plangraph/planner/github_adapter.py	write	25	native direct adapter merge boundary	changed
+rust/plangraph-cli/src/land/mod.rs	write	18	register legacy landing adapter	changed
+rust/plangraph-cli/src/land/legacy_caller.rs	write	290	authority invocation, mode, phase refusal and receipt readback	new
+rust/plangraph-cli/tests/landing_legacy_callers.rs	write	340	batch, wrapper, phase and protected authority fixtures	new
+docs/operations/spawner-land-go.md	write	37	capability and pre-cutover operation	changed

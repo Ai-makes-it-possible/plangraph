@@ -1,0 +1,30 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "OG-IMPORT-BRANCHES-MERGE-OR-ARCHIVE": {
+      "outcome": "Resolve every named Omnigraph import branch with an owner-approved merge or archive and verified recoverability before deletion.",
+      "read_set": [
+        "docs/omnigraph/runbook.md",
+        "docs/omnigraph/operations.md",
+        "docs/omnigraph/schema.md"
+      ],
+      "write_set": [],
+      "exports": [
+        "branch-resolution evidence v1"
+      ],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "jq -e '\n  .version == 1 and (.graphs | length == 3 and (map(.graph) | unique | length == 3)) and\n  ([.graphs[].branches | length] == [2,2,2]) and\n  all(.graphs[]; .remaining_refs == [\"main\"] and (.inventory_evidence | length > 0)) and\n  all(.graphs[].branches[];\n    (.source_head | length > 0) and .export_head == .source_head and\n    (.export_ref | length > 0) and (.export_digest | test(\"^[a-f0-9]{64}$\")) and\n    .export_counts == .source_counts and .staged_restore_counts == .export_counts and\n    (.owner_decision | length > 0) and .deleted == true and\n    ((.disposition == \"merge\" and (.merge_receipt | length > 0) and .merge_readback_verified == true) or\n     (.disposition == \"archive\" and .archive_readback_verified == true)))\n' \"$OG_BRANCH_EVIDENCE\"",
+      "window_class": null,
+      "risk_tags": [
+        "migration",
+        "live-step"
+      ],
+      "estimate_tokens": 9500,
+      "check_kind": "regression"
+    }
+  }
+}

@@ -1,0 +1,11 @@
+path	access	changed_lines_budget	entry_points	status
+rust/plangraph-cli/src/routing_policy.rs	write	24	dispatch state fold and probe plan	changed
+rust/plangraph-cli/src/routing_policy/leg_liveness.rs	write	270	event fold and recovery selection	new
+src/plangraph/routing_support/leg_state.py	write	150	leg_status native fold bridge	changed
+src/plangraph/spawner/leg_probe.py	write	180	probe_many native plan bridge and shared launch profile	changed
+rust/pg-spawnd/src/cli.rs	write	34	native probe entry and structured results	changed
+rust/pg-spawnd/src/probe_schedule.rs	write	210	bounded scheduled and on-demand probe orchestration	new
+rust/pg-spawnd/src/main.rs	write	10	register probe schedule	changed
+deploy/systemd/plangraph-review-probe.service	write	17	scheduled native probe command	changed
+rust/plangraph-cli/tests/routing_policy.rs	write	190	clock-controlled leg state tests	changed
+rust/pg-spawnd/tests/probe_cli.rs	write	230	sweep, spawn profile and concurrent probe fixtures	changed

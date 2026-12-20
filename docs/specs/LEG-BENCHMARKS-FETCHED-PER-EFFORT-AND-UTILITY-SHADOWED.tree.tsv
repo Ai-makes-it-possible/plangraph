@@ -1,0 +1,15 @@
+path	access	changed_lines_budget	entry_points	status
+rust/plangraph-cli/src/lib.rs	write	12	register native benchmark boundary	changed
+rust/plangraph-cli/src/main.rs	write	12	dispatch benchmark loader and fetch	changed
+rust/plangraph-cli/src/bench_snapshot.rs	write	290	open read-only snapshot and resolve model effort harness	new
+rust/plangraph-cli/src/bench_fetch.rs	write	270	structured fetch and transactional publication	new
+configuration/benchmark_legs.toml	write	240	exact source identity per leg and effort	new
+rust/plangraph-cli/src/route_shadow/input.rs	write	100	reuse snapshot and consume shadow rows	changed
+rust/plangraph-cli/src/route_shadow/mod.rs	write	80	read shadow telemetry	changed
+src/plangraph/spawner/bench_entry.py	write	75	benchmark_options native bridge	changed
+rust/pg-spawnd/src/main.rs	write	10	register shadow recorder	changed
+rust/pg-spawnd/src/placement.rs	write	50	record native route plan	changed
+rust/pg-spawnd/src/route_utility_shadow.rs	write	210	one shadow record per routing decision	new
+rust/plangraph-cli/tests/bench_fetch.rs	write	250	transaction, failure and provenance fixtures	new
+rust/plangraph-cli/tests/route_shadow.rs	write	125	shadow-only replay	changed
+rust/pg-spawnd/tests/benchmark_rows.rs	write	160	serial and parallel route and spawn admission	changed

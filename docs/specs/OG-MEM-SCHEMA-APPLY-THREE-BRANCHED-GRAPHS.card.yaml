@@ -1,0 +1,33 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "OG-MEM-SCHEMA-APPLY-THREE-BRANCHED-GRAPHS": {
+      "outcome": "Apply and verify the approved memory schema on each of the three deferred graphs after its branch inventory shows only main.",
+      "read_set": [
+        "docs/omnigraph/runbook.md",
+        "docs/omnigraph/operations.md",
+        "docs/omnigraph/schema.md",
+        "docs/og-memory-contract.md",
+        "rust/og-memory/src/approved_schema.rs",
+        "rust/og-memory/tests/fixtures/memory-v1-approved.pg"
+      ],
+      "write_set": [],
+      "exports": [
+        "memory-schema-apply evidence v1"
+      ],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "jq -e '\n  .version == 1 and (.branch_resolution_ref | length > 0) and\n  (.approved_schema_digest | test(\"^[a-f0-9]{64}$\")) and\n  .copy_removed_after_all_verified == true and\n  (.graphs | length == 3 and (map(.graph) | unique | length == 3)) and\n  (.approved_schema_digest as $digest | all(.graphs[];\n    .refs_before == [\"main\"] and .refs_after == [\"main\"] and\n    (.backup_ref | length > 0) and (.schema_readback_ref | length > 0) and\n    .applied_digest == $digest and\n    ((.types_verified | unique) == [\"MemoryRecord\",\"MemorySavedState\"]) and\n    .data_counts_before == .data_counts_after and .verified == true))\n' \"$OG_SCHEMA_EVIDENCE\"",
+      "window_class": null,
+      "risk_tags": [
+        "migration",
+        "live-step"
+      ],
+      "estimate_tokens": 9500,
+      "check_kind": "regression"
+    }
+  }
+}

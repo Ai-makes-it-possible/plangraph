@@ -1,0 +1,45 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "NATIVE-LAUNCH-PARENT-HANDOFF": {
+      "outcome": "Have the plan-order launcher and its parent session settle native writer handoffs from owner receipts and retain resource retries across admission windows.",
+      "read_set": [
+        "rust/pg-spawnd/src/run_owner_wait.rs",
+        "rust/pg-spawnd/src/run_owner_client.rs",
+        "rust/pg-spawnd/src/records.rs",
+        "rust/pg-spawnd/src/session/round_state.rs",
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "docs/SESSION-LIFECYCLE.md"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/session/native_parent.rs",
+        "rust/pg-spawnd/src/session/round_cli.rs",
+        "rust/pg-spawnd/src/session/external_run.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/src/run_owner_wait.rs",
+        "rust/pg-spawnd/tests/fleet_launch_parity.rs",
+        "rust/pg-spawnd/tests/fleet_launch/native_parent.rs",
+        "docs/SESSION-LIFECYCLE.md"
+      ],
+      "exports": [
+        "pg-spawnd fleet-launch native-parent",
+        "parent_session",
+        "native parent receipt generation"
+      ],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity -- --exact fleet_launch_native_parent && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_ps",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 33000,
+      "check_kind": "change"
+    }
+  }
+}
