@@ -2,7 +2,7 @@
 
 plan_source: supplied keeper digest, router rules 3.53 and 3.62, and D-7226
 base commit: e75569ca387213a86155c6c1a8727b4f225d4b9a
-card SHA-256: 600f7e715dc37cad1fb39ad7333841ab3a9c75e74f6b7846b0551157866d3974
+card SHA-256: 16f480d8cb6c4a78bb9a6484673e96cc3609f5b8fce45e88e1821b39e5888f5b
 tree SHA-256: 891bf623d60edde4f8143c1471310c9374a3da737613c8c8f37f1263ea04dab2
 evidence_after_deploy: Record one authorized synthetic run per transport candidate and attach the sanitized decision rows in the keeper.
 
@@ -24,11 +24,11 @@ Drive initialize, session creation, stream and steer during a tiny response, the
 
 ## Reuse
 
-Use the existing served-model event parsing in `rust/worker-core/src/events/agy.rs` and the route and quota identity from the configured harness, as described in `docs/SPAWNER.md:439`. Keep the temporary Rust probe and its fixtures out of production routing.
+Reuse the configured route and quota identity described in `docs/SPAWNER.md:439`. Read the served model directly from the agy init event for the session under test and correlate that session with the gateway accounting witness. `rust/worker-core/src/events/agy.rs` classifies init and result events and provides no model witness. A requested model, generic result event, or unmatched accounting row cannot certify the served model.
 
 ## Tests
 
-The Rust probe fixture covers incremental frames, a failed or mismatched initialize, early EOF, a steer acknowledgment without a corresponding response, terminal error, and a served-model or quota mismatch. The positive transcript proves both markers and one terminal result.
+The card's `jq` evidence check is the sole acceptance test. Retain sanitized observations for each candidate, including the init and terminal events, evidence of the steered response, and the served-model and quota witnesses when present. A failed initialize, early EOF, steering acknowledgment without response, terminal failure, or missing or conflicting identity yields a nonverified disposition with a reason. This measurement slice has an empty repository write set and no Rust fixture target.
 
 ## Non-goals
 
@@ -36,4 +36,4 @@ Production adapter integration and fallback routing belong to follow-up keeper i
 
 ## Acceptance
 
-Attach one result per candidate to the keeper with initialization, first-event and completion times, served model, opaque quota bucket, steering result and terminal event count. Attach the parser fixture result if a Rust probe was needed. Define the implementation item for each eligible selection, or record the specific missing proof and leave that harness undecided. Run the card check with ACP_PROBE_EVIDENCE set to the sanitized JSON attachment. Its runs carry candidate, disposition, model, quota attribution, timings and steering observations. Its decisions map records the selected candidate or the unresolved reason for each harness.
+Attach one result per candidate to the keeper with initialization, first-event and completion times, served model, opaque quota bucket, steering result and terminal event count. Define the implementation item for each eligible selection, or record the specific missing proof and leave that harness undecided. Run the card check with ACP_PROBE_EVIDENCE set to the sanitized JSON attachment. Its `runs` carry the candidate, disposition, model, quota attribution, timings and steering observations. Its `decisions` map has one object per harness with a verified `candidate` or an unresolved `reason`.

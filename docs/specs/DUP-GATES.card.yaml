@@ -20,7 +20,6 @@
         "tools/seat_verdict.py",
         "src/plangraph/review/verdict.py",
         "rust/pg-spawnd/src/record_file.rs",
-        "docs-map.d/62f77b8ae07041980235579310faebd66d49707570445b0967d1bb3942ef6718.map",
         "rust/plangraph-cli/src/land/join_check.rs",
         "rust/pg-policy/python-port-inventory.tsv",
         "rust/plangraph-cli/src/land/join-regressions.toml"
