@@ -1,0 +1,65 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PIPELINE-REPAIR-PATH-GUARDS": {
+      "outcome": "Guard temporary phase-one repairs through the normal merge queue with exact review, scope, full CI and campaign authorization evidence.",
+      "read_set": [
+        "rust/pg-train-model/src/repair.rs",
+        "rust/pg-train-model/src/go.rs",
+        "rust/plangraph-cli/src/land/ci_full.rs",
+        "rust/plangraph-cli/src/land/finish.rs",
+        "rust/worker-core/src/fast_check_stamp/full.rs",
+        "deploy/ci-watch/matrix.toml",
+        "skills/attended-implementer/references/landing.md",
+        "tools/new_code_decisions_index.txt",
+        "rust/plangraph-cli/src/ci_watch/github.rs",
+        "rust/worker-core/src/lockfile.rs",
+        "rust/worker-core/src/run/record_io.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/ci_select/gate.rs",
+        "rust/plangraph-cli/src/ci_select/mod.rs",
+        "rust/plangraph-cli/src/ci_select/command.rs",
+        "rust/plangraph-cli/src/ci_select/repair.rs",
+        "rust/plangraph-cli/src/ci_select/repair_state.rs",
+        "rust/plangraph-cli/src/land/main_gh.rs",
+        "rust/plangraph-cli/src/land/go_collect.rs",
+        "rust/plangraph-cli/src/land/mod.rs",
+        "rust/plangraph-cli/src/land/finish.rs",
+        ".github/workflows/tests.yml",
+        "rust/plangraph-cli/tests/ci_select_entry/repair.rs",
+        "rust/plangraph-cli/tests/ci_select_entry/repair_catchup.rs",
+        "rust/plangraph-cli/tests/ci_select_entry.rs",
+        "docs/landing-train.md",
+        "docs/ci-gate.md",
+        "changelog.d/PIPELINE-REPAIR-PATH-GUARDS.md",
+        "capabilities.toml"
+      ],
+      "exports": [
+        "ci repair-gate",
+        "protected R1g member-manifest and proof receipt",
+        "read_verified_merge_group(gh: &mut impl Github, pins: &MergeGroupPins) -> Result<VerifiedMergeGroup, String>",
+        "MergeGroupPins",
+        "VerifiedMergeGroup",
+        "PLANGRAPH_REPAIR_STATE_DIR"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        "src/plangraph/",
+        "rust/plangraph-cli/src/land/alpha.rs",
+        "rust/plangraph-cli/src/land/tick.rs"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test ci_select_entry",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "live-step"
+      ],
+      "estimate_tokens": 46000
+    }
+  }
+}

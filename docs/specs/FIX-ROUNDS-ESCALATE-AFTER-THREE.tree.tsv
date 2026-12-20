@@ -1,0 +1,26 @@
+path	disposition	budget	entry points	new or changed
+rust/pg-spawnd/src/round_progress.rs	write	85	round admission and stop decision	changed
+rust/pg-spawnd/src/round_progress_history.rs	write	100	same-batch durable round inputs	changed
+rust/pg-spawnd/src/round_progress_verdict.rs	write	65	typed finding IDs and verdict summaries	changed
+rust/pg-spawnd/src/round_progress_tests.rs	write	130	new stop thresholds and active skill parity	changed
+rust/pg-spawnd/src/round_progress_batch_tests.rs	write	170	mixed-cause admission fixtures	changed
+rust/pg-spawnd/src/round_replan.rs	write	85	replan dispatch and replay	changed
+rust/pg-spawnd/src/round_replan_report.rs	write	40	batch cause report	changed
+rust/pg-spawnd/src/round_replan_tests.rs	write	125	routed planning and return fixtures	changed
+rust/pg-spawnd/src/native_writer.rs	write	50	native stop and push-failure projection	changed
+rust/pg-spawnd/src/native_writer_flow.rs	write	70	native continuation and fast-check failure	changed
+rust/pg-spawnd/src/native_batch_steps.rs	write	25	native batch entry and shared cap	changed
+rust/pg-spawnd/src/native_batch_steps_actions.rs	write	80	native fix attempt and saved outcome	changed
+rust/pg-spawnd/src/native_writer_commands.rs	write	50	native resume admission	changed
+rust/pg-spawnd/src/native_writer_stop_tests.rs	write	135	same session stop and resume tests	changed
+rust/pg-spawnd/src/native_writer_tests.rs	write	35	native writer stop regressions	changed
+rust/pg-spawnd/src/batch_writer_brief.rs	write	25	apply the shared cap to typed briefs	changed
+rust/pg-spawnd/src/batch_writer_brief_tests.rs	write	32	typed brief cap bounds and saved compatibility	changed
+rust/pg-spawnd/src/runs.rs	write	24	separate run observation admission	changed
+rust/pg-spawnd/src/runs_progress_tests.rs	write	38	persisted admission stop regressions	changed
+skills/batch-writer/SKILL.md	write	14	active writer stop rule	changed
+skills/unattended-orchestration/cards/batch.md	write	12	active round rule reference	changed
+docs/skills/rule-disposition.md	write	4	round rule owner and coverage	changed
+docs/spawner-operations.md	write	20	round report and replan record	changed
+docs/native-writer-progress-admission.md	write	50	observation producer contract and advisory compatibility	changed
+changelog.d/FIX-ROUNDS-ESCALATE-AFTER-THREE.md	write	2	release note	new

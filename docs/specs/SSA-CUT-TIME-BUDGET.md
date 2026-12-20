@@ -1,0 +1,58 @@
+# SSA-CUT-TIME-BUDGET
+
+- plan_source — Supplied keeper digest for `plangraph:SSA-CUT-TIME-BUDGET`. Router decisions checked in the data ledger at `fd59ea8b`.
+- base commit — `e75569ca387213a86155c6c1a8727b4f225d4b9a`.
+- card SHA-256 — `75acca80d4e76489fbebc787913bbd76dc27b6161388e25db1cadc8a16e1d0ad`.
+- tree SHA-256 — `fa1744b775f992834ebbbffab15409a5b01e2e26d7c18625806831d54a783264`.
+- evidence_after_deploy — Attach the versioned six-class shadow report, source coverage, observed takeovers, validated settings and any pending push ruling.
+
+## Objective
+
+Set urgent-class polling and takeover parameters from measured shadow latencies and report the observed takeover rate of each class.
+
+## Decision sources
+
+- Rule 3.48 and D-6578 define a 90-second pull-source receipt ceiling and the initial 60-second scan. The rule permits shorter polling after shadow measurement and calls for a separate decision before building push delivery. D-7166 adds the supervised boundary: by 70 seconds a missing receipt triggers fallback through the current wake path with no operator alarm, and at 90 seconds a missing receipt requires the operator alarm. See `router/DECISIONS.md:112`, `router/docs/decisions-log.md:74`, `:659`, and `docs/session-cutover-model.md:27`.
+- The evidence input is an immutable SSA-A2 export. Define its version-1 JSON envelope as `{version, role, window_start_ms, window_end_ms, source_window, required_sources, events}`. `source_window` identifies the exact immutable A2 capture. The required sources are unique `{source, class}` pairs agreed for that role before calibration, with at least one source per class. Each event is `{source, kind, source_key, owner_generation, receipt_generation, occurred_ms, available_ms, detected_ms, takeover_ms, wake_ms, receipt_ms, wake_path}`. Times are integer UTC epoch milliseconds. Occurrence and availability are required. Later timestamps and receipt generation are nullable. `wake_path` is `adapter`, `supervisor` or null. Reject backward ordering, an invalid window, conflicting copies of an identity, timestamps beyond the end and supplied wake or receipt without its prerequisite evidence. A stale-generation receipt is ineligible and does not become a sample. Require original source timestamps from the A2 producer. An unavailable original time leaves the source uncovered.
+- The normalized key is the tuple `(role, class, source, source_key)`. The export derives `source_key` as a JSON array from the source coordinates in the table. Bind observations to this key before the Rust replay. Deduplicate identical rows and refuse differing duplicates. Existing shadow events do not carry a stable key or all the timestamps, so keep the journal schema and use A2 source records, bookmarks and receipt correlations as evidence. The B21 trace is synthetic (`rust/plangraph-cli/src/state_shadow/mod.rs::Event`, `docs/session-cutover-model.md:68`, `docs/state-shadow.md:44`).
+- A supervisor wake requires a takeover timestamp and can occur before any detection. An adapter wake requires detection. In both modes a receipt requires a wake and is credited only to the recorded current generation. A wake retry keeps the first wake timestamp and the same source key.
+
+| Class | Source and kind | Source key and occurrence |
+| --- | --- | --- |
+| `go_row` | `decisions/go` | Decision commit and added-row ordinal. Use the row's published time. |
+| `grant_answer` | `decisions/grant` or keeper `answered`, `apply_granted`, `question_resolved` with grant identity | Use the commit and row ordinal or keeper event sequence. Join duplicate publications of the same grant by decision ID, retaining the source that first made it available to this role. Use the grant publication time. |
+| `main_red` | `main/full_run` with a completed failing check on the tip | Use tip, run ID and run attempt. Occurrence is failed completion. Pending checks are excluded. |
+| `run_failed` | `runs` with failed, timeout, orphaned, unknown or stalled status | Use source host, run ID and source transition cursor. Occurrence is the persisted transition time. |
+| `lease_margin` | `items/lease_margin` | Use item key, lease epoch and lease expiry. Occurrence is expiry minus the configured margin. |
+| `role_blocked` | Role-addressed BLOCKED or FAIL in `messages`, `inbox` or `transcript` | Use message sequence or capture file generation and byte offset. Use the source enqueue time and prefer the bus sequence when the same message appears in the local views. |
+
+The base adapters that identify these events are `rust/plangraph-cli/src/state_shadow/local.rs`, `github.rs::main` and `sources.rs`. Source timestamps and cross-source correlations absent from these adapters must come from the A2 export.
+
+## State and ownership
+
+Keep the evidence with the owning shadow role and publish a sanitized aggregate and the selected class values with their source window in `docs/session-cutover-model.md`. For each class report occurrence count, eligible takeover count, unique events that triggered takeover, the ratio to eligible events, first receipts over 90 seconds, missing observations, and sample count plus median, p95 and maximum for detection and receipt delay. An event is eligible for the rate denominator if a valid early receipt is observed or the window follows it through the takeover deadline. Report censored events separately, count takeover once per event, and give a zero denominator an unavailable ratio. Report timing tails and missing coverage separately for each source sharing a class. Use sanitized fixtures in Rust tests. Preserve generation fences and the inclusive receipt rule (`docs/session-cutover-model.md:17`, `:34`).
+
+## Call paths
+
+- Add `plangraph state calibrate --role ROLE --observations FILE` to `rust/plangraph-cli/src/state_shadow/mod.rs::run`. Read the immutable export and print the aggregate and candidate settings as JSON without changing role state. Exit nonzero for missing class coverage or invalid event identity/order, with a structured reason. The shadow configuration may consume a validated profile only after its evidence and proposed settings have been reviewed.
+- For each required source require at least one completed adapter receipt and for each class at least one completed supervisor wake-to-receipt sample. An event counts once in each applicable denominator and incomplete or ineligible observations count only in diagnostics. One completed sample is a minimum for deriving a candidate, so report small counts with the measured maxima. For each source, use the maximum occurrence-to-availability delay `A` and maximum adapter detection-to-receipt delay `P`. For each class use the maximum supervisor wake-to-receipt delay `W`. Round each maximum up to whole seconds before applying the inequalities.
+- Use `TICK_SECS = 10`, shared `SUPERVISOR_SECS = 20`, `SUPERVISOR_TAKEOVER_BOUND_SECS = 70` and `URGENT_BOUND_SECS = 90` from `rust/pg-session-cutover-model/src/params.rs`. Keep the supervisor period fixed to the B21 setting in this slice. For each source choose the largest poll period `S` from 10, 20, 30, 40, 50 and 60 with `A + S + P <= 90`, using the full period as the worst-phase discovery wait. For each class choose the largest threshold `T` from 10, 20, 30, 40 and 50 with `T + 20 <= 70` and `T + 20 + W <= 90`, using a full supervisor period as the worst-phase takeover wait. Validate `Params::check_supervised` with unsupervised alarm age 70 and supervised receipt bound 90. A class's scan period is the minimum of its source periods. The shared collector uses the minimum of the class periods.
+- Store a reviewed profile through optional `Config.calibration_profile`, an absolute path to a private operator-owned JSON file. The profile is `{version:1, role, source_window, supervisor_secs, bound_secs, classes}`, with six distinct rows `{class, takeover_secs, scan_secs, sources}` and source rows `{source, scan_secs, adapter_samples, availability_max_secs, adapter_max_secs}`. Each class also includes `supervisor_samples` and `supervisor_max_secs`. Validate ownership, version, role, unique classes and sources, the minimum counts, numeric grid and both inequalities against the stored maxima. Recompute the deterministic choices and run `Params::check_supervised`. With no profile keep 60-second shadow collection. An explicitly configured unreadable or invalid profile refuses startup with a reason. At `rust/plangraph-cli/src/state_shadow/mod.rs:307` replace only the fixed shadow sleep with the validated minimum cadence, subtracting scan elapsed time as today. Use one profile for the lifetime of that collector invocation. The command emits candidates. Publication and activation are operator-owned.
+- Record a source as requiring a durable push decision if the fastest feasible poll still misses either measured bound. A proposed push must survive restart, deduplicate by event identity, and acknowledge only a durable receipt. Hold parameter promotion for an unresolved or unmeasured urgent class and bring the evidence to routing for that decision under rule 3.48. This slice can exercise the profile in shadow. Production wake or routing changes require separate GO.
+
+## Reuse
+
+Extend the existing `Params` validator and supervisor replay, and use the shadow journal's stable cursor and event identity to join observations (`rust/plangraph-cli/src/state_shadow/journal.rs`, `rust/pg-session-cutover-model/supervisor/src/trace.rs`). Keep ordinary digest timing separate from urgent polling and supervisor timing.
+
+## Tests
+
+- `measured_profile_covers_all_urgent_classes` drives the model with one complete adapter observation and one complete supervisor observation for each of six classes. For five classes use `A=10, P=20, W=20` and expect scan 60 and takeover 50. For the remaining class use `A=25, P=20, W=25` and expect scan 40 and takeover 40. Expect shared scan 40, supervisor 20 and bound 90. A profile with that class's scan or takeover increased by one tick fails validation. Missing class coverage, a required source with zero complete adapter samples, or a class with zero completed supervisor samples refuses even if other rows pass.
+- `shadow_report_counts_unique_takeovers_and_censored_events` drives replay with a baseline passing set and four additional events in one class: one timely adapter receipt, one receipt at exactly 90 seconds with takeover, one stale-generation receipt after the takeover deadline without takeover, and one still inside the takeover window. Include an identical duplicate of the second record and repeated wake attempts carrying the same event identity. For these four events expect three eligible, one takeover, one censored and no completed late receipt. Keep the existing supervisor trace for takeover without alarm and the receipt ceiling alarm. `shadow_collector_accepts_only_a_reviewed_profile` drives the CLI with absent, valid and invalid profile files and asserts the 60-second default, 40-second fixture minimum and pre-scan failure respectively.
+
+## Non-goals
+
+Keep active mode, digest cadence and push infrastructure outside this slice. Keep the B21 synthetic fixture as an invariant check.
+
+## Acceptance
+
+The model and supervisor test suites pass. The report attaches reproducible aggregate evidence and a validated profile for every class, or a named evidence or push-decision blocker for each affected source. The SSA implementation owner wires the existing cutover model into the CLI and lands the manifest and lockfile edits first. The cost-gate dependency owner takes those files afterward for its separate dependency approval. The original A2 samples remain required for measurement.

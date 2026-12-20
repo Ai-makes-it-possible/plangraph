@@ -1,0 +1,15 @@
+path	disposition	budget	entry points	status
+docs-map.d/run-completion-generation-ack.map	write	15	new native files and tests	new
+capabilities.toml	write	45	signed receipt transport	changed
+changelog.d/run-completion-generation-ack.md	write	10	release note	new
+docs/SPAWNER.md	write	45	contract and evidence	changed
+rust/Cargo.lock	write	20	established Ed25519 package	changed
+rust/plangraph-cli/Cargo.toml	write	10	established signing dependency	changed
+rust/plangraph-cli/src/fleet_msg/broker.rs	write	275	bounded signed post and raw replay	new
+rust/plangraph-cli/src/fleet_msg/endpoint.rs	write	115	existing endpoint and authenticated raw pages	changed
+rust/plangraph-cli/src/fleet_msg/mod.rs	write	55	broker transport entry point	changed
+rust/plangraph-cli/tests/completion_generation_ack.rs	write	310	exact-session receipt and transport ACK fixture	new
+rust/plangraph-cli/tests/completion_generation_ack/fixture.rs	write	260	Rust signed endpoint and principal fixtures	new
+rust/worker-core/Cargo.toml	write	10	established verification dependency	changed
+rust/worker-core/src/completion_receipt.rs	write	275	canonical proof and settlement verifier	new
+rust/worker-core/src/lib.rs	write	6	receipt verifier registration	changed

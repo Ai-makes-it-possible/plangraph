@@ -1,0 +1,35 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "DEPLOY-MANIFEST-COVERAGE": {
+      "outcome": "Run existing manifest coverage CI when any change can alter deployed units or workspace bin targets.",
+      "read_set": [
+        "deploy/manifest.toml",
+        "rust/plangraph-cli/src/deploy_manifest/scan.rs",
+        "rust/plangraph-cli/src/deploy_manifest/validate.rs",
+        ".github/workflows/tests.yml",
+        "rust/plangraph-cli/src/ci_select/inputs.rs",
+        "rust/plangraph-cli/src/fast_check_packages.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/ci_select/selection.rs",
+        "rust/plangraph-cli/src/ci_select/policy_tests.rs",
+        "rust/plangraph-cli/tests/deploy_manifest.rs",
+        "deploy/systemd/README.md",
+        "changelog.d/DEPLOY-MANIFEST-COVERAGE.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib ci_select && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test deploy_manifest",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 17000,
+      "window_class": null
+    }
+  }
+}

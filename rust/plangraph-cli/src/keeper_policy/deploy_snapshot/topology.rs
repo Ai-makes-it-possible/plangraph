@@ -145,7 +145,7 @@ fn parents<'a>(history: &'a History, sha: &str) -> Read<&'a [String]> {
 }
 
 /// Honor the caller's shared deadline while walking history.
-fn check(deadline: Instant) -> Read<()> {
+pub(super) fn check(deadline: Instant) -> Read<()> {
     if Instant::now() >= deadline {
         Err("deployment batch deadline elapsed")
     } else {

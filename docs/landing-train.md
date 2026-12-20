@@ -133,8 +133,9 @@ The state and the plan digest are local records.
 The deploy CLI refuses apply until protected GO evidence binds the plan and the
 landed commit is reachable from `origin/main`. The deploy runner reads every unit
 before the install (`{"is_active":"absent"}` for one not installed yet; a failed read stops that
-target first), installs it (printing the invocation it started), reads one run and writes the keeper `deploy`
-rows only after that run is proven. A oneshot needs `result=success`, an exit time (to the microsecond, written
+target first), installs it (printing the invocation it started), reads one run and writes the Keeper `deploy`
+rows only after that run is proven. The Keeper install writes only the invocation ID verified by its startup
+journal smoke check to stdout. A oneshot needs `result=success`, an exit time (to the microsecond, written
 to the row as RFC 3339) after the landed head and the one shown before, not after the clock, and an active
 `.timer`; any other service needs `active` with `result=success`. Both must show the invocation the install
 started, which differs from the one shown before; a blank id is no id, and an already-running unit whose id could

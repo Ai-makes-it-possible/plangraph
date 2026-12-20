@@ -1,0 +1,54 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-CI-FLAKE-RETRY-QUARANTINE-WIRING": {
+      "outcome": "Produce verified same-checkout flake lessons from CI retries and report quarantine status while preserving the original blocking test result.",
+      "read_set": [
+        "deploy/ci-watch/flakes.toml",
+        "tests/conftest.py",
+        "tests/_split_ci_environment.py",
+        "tools/affected_tests.py",
+        "rust/pg-spawnd/src/review_check_receipt.rs",
+        "rust/plangraph-cli/src/ci_watch/github.rs",
+        "tests/quarantine.json",
+        "rust/plangraph-cli/src/ci_select/entry_cargo.rs",
+        "rust/plangraph-cli/src/ci_watch/flake_artifact/archive.rs",
+        "rust/plangraph-cli/src/ci_watch/keeper.rs",
+        "rust/plangraph-cli/tests/ci_watch_flake_artifact.rs"
+      ],
+      "write_set": [
+        ".github/workflows/tests.yml",
+        "deploy/ci-watch/rust-quarantine.json",
+        "rust/plangraph-cli/src/ci_select/mod.rs",
+        "rust/plangraph-cli/src/ci_select/command.rs",
+        "rust/plangraph-cli/src/ci_select/flake_retry.rs",
+        "rust/plangraph-cli/src/ci_watch/scan.rs",
+        "rust/plangraph-cli/src/ci_watch/flake_artifact/mod.rs",
+        "rust/plangraph-cli/src/ci_watch/flake_artifact/producer.rs",
+        "rust/plangraph-cli/tests/ci_retry_quarantine.rs",
+        "docs/ci-gate.md",
+        "changelog.d/LE-CI-FLAKE-RETRY-QUARANTINE-WIRING.md"
+      ],
+      "exports": [
+        "plangraph ci retry-diagnostic",
+        "plangraph ci quarantine-report",
+        "ci_watch::keeper::define_flake"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test ci_retry_quarantine && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test ci_watch_flake_artifact",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 42000
+    }
+  }
+}

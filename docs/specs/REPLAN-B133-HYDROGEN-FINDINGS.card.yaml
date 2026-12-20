@@ -1,0 +1,55 @@
+project: plangraph
+cards:
+  REPLAN-B133-HYDROGEN-FINDINGS:
+    outcome: "Finish the retained batch133 merge-close evidence fixes on current main and prove the original Hydrogen findings against the live Rust and Keeper paths."
+    read_set:
+      - "src/plangraph/keeper/evidence_spawner.py"
+      - "src/plangraph/keeper/store_waiver.py"
+      - "src/plangraph/keeper/store_context.py"
+      - "src/plangraph/keeper/context_sources.py"
+      - "src/plangraph/keeper/store_review.py"
+      - "src/plangraph/keeper/store_merge_locks.py"
+      - "src/plangraph/review/family.py"
+      - "src/plangraph/review/verdict.py"
+      - "src/plangraph/planner/legs.py"
+      - "src/plangraph/planner/seats.py"
+      - "rust/plangraph-cli/src/keeper_policy.rs"
+      - "rust/worker-core/src/review_part_acceptance.rs"
+      - "rust/worker-core/src/review_split.rs"
+      - "rust/worker-core/src/run/review_quota.rs"
+      - "rust/pg-policy/src/line_policy/port_invocation.rs"
+      - "rust/plangraph-cli/tests/land_train_merge_body.rs"
+      - "rust/pg-policy/tests/plan_item_trailers.rs"
+    write_set:
+      - "src/plangraph/keeper/evidence_spawner.py"
+      - "rust/plangraph-cli/src/keeper_policy.rs"
+      - "rust/plangraph-cli/src/keeper_policy/review_seat.rs"
+      - "rust/plangraph-cli/tests/keeper_review_seat.rs"
+      - "rust/worker-core/src/review_split.rs"
+      - "rust/pg-policy/src/line_policy/port_invocation.rs"
+      - "rust/worker-core/src/run/review_quota.rs"
+      - "rust/pg-policy/tests/language_gate.rs"
+      - "rust/pg-policy/python-port-inventory.tsv"
+      - "docs/keeper-operations.md"
+      - "capabilities.toml"
+      - "changelog.d/keeper-review-seat-evidence.md"
+    exports:
+      - "keeper-policy review-seat"
+    forbid_paths:
+      - "rust/pg-policy/src/main.rs"
+      - "rust/pg-hook/"
+      - "tools/merge_batch_land.py"
+      - "tools/new_code_allowlist.txt"
+    smoke_checks:
+      - "git diff --check"
+    check_cmd: >-
+      cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_review_seat &&
+      cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test language_gate &&
+      cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test plan_item_trailers class_search_accepts_hit_and_hits_and_refuses_trailing_prose_with_the_form &&
+      cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test land_train_merge_body merge_body_citations_are_counted_for_each_item_and_part_by_the_keeper
+    heldout_check: null
+    window_class: 256k
+    risk_tags:
+      - "public-contract"
+      - "auth"
+    estimate_tokens: 53000
