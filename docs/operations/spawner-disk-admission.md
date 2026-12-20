@@ -2,6 +2,10 @@
 
 ## Build mounts
 
+A measured shortage on an eligible build drive returns `StorageFull`,
+including when refreshing a saved pin. An unavailable mount reports its
+probe error. Drives excluded by the placement rule do not trigger reclamation.
+
 Fast checks and suites use the shared compiler cache with incremental mode off.
 A leased numbered slot retains its checkout and Cargo target between runs.
 Writers use their own target on the admitted build mount and retain incremental

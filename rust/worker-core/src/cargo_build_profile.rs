@@ -333,6 +333,7 @@ mod tests {
             drives.free.set([free, 30]);
             for resume in [false, true] {
                 let error = admit(resume, floor).unwrap_err();
+                assert_eq!(error.kind(), io::ErrorKind::StorageFull);
                 assert!(
                     error
                         .to_string()

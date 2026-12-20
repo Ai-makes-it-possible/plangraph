@@ -204,7 +204,8 @@ runs one cache-only reaper pass and then samples the mounts again. The pass
 can remove Cargo targets owned by terminal runs and finished hand-writer
 clones. It uses the same `hand-writer-reaper.env` settings as the sweep timer.
 A remaining refusal reports the fresh measurements, reclaimed paths and
-bytes, and why candidate targets were retained. Dry-run planning only samples.
+bytes, and why candidate targets were retained. Dry-run reports measured
+shortages as pending reclamation and remeasurement, without removing caches.
 See [scheduled hand-writer cleanup](../../docs/pg-reap.md#scheduled-hand-writer-cleanup).
 
 On the controller, set the optional `build_host` object to the absolute

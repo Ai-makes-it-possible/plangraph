@@ -1,11 +1,10 @@
 //! Cache-only reclamation for terminal runs, sharing the automatic reaper's unlink path.
 use crate::{
-    automatic_reap::{hand_writer_roots, keep, with_cleanup, Cleanup, Mode, CARGO_TARGETS},
+    automatic_reap::{hand_writer_roots, has_checkout_target, keep, with_cleanup, Cleanup, Mode},
     cargo_cache, cargo_run_target,
-    cleanup_policy::Policy,
     disk_finished_runs::{checkout, owner},
     disk_hygiene::Report,
-    reap_journal, reap_run_dirs, sweep_facts, sweep_runs,
+    reap_journal, reap_run_dirs, sweep_facts,
 };
 use std::{
     fs, io,
@@ -47,7 +46,9 @@ pub(super) fn reap_run_targets(
     report: &mut Report,
 ) {
     for primary in primaries {
-        if let Err(error) = pool_targets(cleanup, primary, report) {
+        if let Err(error) =
+            cargo_run_target::sweep_run_targets_under_pressure(primary, cleanup, report)
+        {
             keep(report, primary, error);
         }
     }
@@ -74,10 +75,7 @@ fn checkout_targets(
         cleanup.check_time()?;
         let run = entry?.path();
         let tree = checkout(&run, managed);
-        if !CARGO_TARGETS
-            .iter()
-            .any(|relative| tree.join(relative).symlink_metadata().is_ok())
-        {
+        if !has_checkout_target(&tree) {
             continue;
         }
         let result = (|| {
@@ -102,62 +100,6 @@ fn checkout_targets(
         })();
         if let Err(error) = result {
             keep(report, &tree, error);
-        }
-    }
-    Ok(())
-}
-
-/// Recheck terminal pool ownership while the reaper holds the private target lease.
-fn pool_targets(cleanup: &Cleanup<'_>, primary: &Path, report: &mut Report) -> io::Result<()> {
-    let pool = crate::cargo_pool::pool_root(primary)?;
-    let targets = cargo_run_target::run_targets(primary);
-    if targets.is_empty() {
-        return Ok(());
-    }
-    let pool = cleanup.root(&pool)?;
-    let policy = Policy::load()?;
-    for target in targets {
-        cleanup.check_time()?;
-        let result = (|| {
-            let id = target
-                .file_name()
-                .and_then(|name| name.to_str())
-                .ok_or_else(|| io::Error::other("invalid run target name"))?;
-            let owner = || -> io::Result<PathBuf> {
-                let proof = sweep_runs::target_run_ownership(
-                    cleanup.state,
-                    id,
-                    Some(cleanup.end),
-                    &policy,
-                )?;
-                if proof.protected {
-                    return Err(crate::cleanup_policy::protected());
-                }
-                if proof.active {
-                    return Err(io::Error::other("live run owns target"));
-                }
-                proof
-                    .repo
-                    .filter(|_| proof.known)
-                    .ok_or_else(|| io::Error::other("no terminal run owner"))
-            };
-            let repo = owner()?;
-            cleanup.target(
-                &pool,
-                &target,
-                &repo,
-                true,
-                || {
-                    if owner()? == repo {
-                        return Ok(());
-                    }
-                    Err(io::Error::other("run target owner changed"))
-                },
-                report,
-            )
-        })();
-        if let Err(error) = result {
-            keep(report, &target, error);
         }
     }
     Ok(())

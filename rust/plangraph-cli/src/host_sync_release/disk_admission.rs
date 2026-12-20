@@ -16,6 +16,7 @@ pub(super) fn admit_with_reclaim<T>(
             "freed_bytes": report.freed_bytes,
             "removed": report.actions,
             "kept": report.skipped,
+            "error": report.error,
         }),
         Err(error) => serde_json::json!({"freed_bytes": 0, "cleanup_error": error.to_string()}),
     };
