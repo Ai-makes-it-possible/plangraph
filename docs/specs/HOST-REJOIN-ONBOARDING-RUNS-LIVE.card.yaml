@@ -1,0 +1,63 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "HOST-REJOIN-ONBOARDING-RUNS-LIVE": {
+      "outcome": "Require verified run settlement, live attachment, sweep and served-leg evidence before restoring worker placement.",
+      "read_set": [
+        "rust/pg-spawnd/src/reconcile_job.rs",
+        "rust/pg-spawnd/src/reconcile_attach.rs",
+        "rust/pg-spawnd/src/reconcile_watch.rs",
+        "rust/pg-spawnd/src/host_policy.rs",
+        "rust/worker-core/src/hosts.rs",
+        "deploy/systemd/pg-worktree-sweep.service",
+        "rust/pg-spawnd/src/worker_liveness.rs",
+        "rust/pg-spawnd/src/reconcile_backend.rs",
+        "rust/pg-spawnd/src/reconcile_adopt.rs",
+        "rust/pg-spawnd/src/reconcile_attach_record.rs",
+        "src/plangraph/spawner/notify.py"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/worker_rejoin.rs",
+        "rust/pg-spawnd/src/worker_rejoin_checks.rs",
+        "rust/pg-spawnd/src/worker_rejoin_runs.rs",
+        "rust/pg-spawnd/src/worker_inventory.rs",
+        "rust/pg-spawnd/src/reconcile_serve.rs",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/pg-spawnd/src/worker_rejoin_completion.rs",
+        "src/plangraph/spawner/runner.py",
+        "rust/pg-spawnd/src/worker_rejoin_completion/sinks.rs",
+        "rust/worker-core/src/worker_host.rs",
+        "rust/worker-core/src/worker_host_rejoin.rs",
+        "rust/worker-core/src/reaper.rs",
+        "rust/worker-core/src/bin/pg-worktree-sweep.rs",
+        "rust/worker-core/tests/worker_host_rejoin.rs",
+        "rust/worker-core/tests/worktree_sweep_receipt.rs",
+        "rust/pg-spawnd/tests/worker_liveness.rs",
+        "rust/pg-spawnd/tests/worker_rejoin.rs",
+        "rust/pg-spawnd/tests/worker_rejoin/runs.rs",
+        "rust/pg-spawnd/tests/worker_rejoin/checks.rs",
+        "docs/host-tools.md",
+        "changelog.d/HOST-REJOIN-ONBOARDING-RUNS-LIVE.md"
+      ],
+      "exports": [
+        "rust/pg-spawnd/src/worker_rejoin.rs:execute",
+        "rust/worker-core/src/worker_host_rejoin.rs:rejoin"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test worker_liveness --test worker_rejoin && cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --test worker_host_rejoin --test worktree_sweep_receipt",
+      "window_class": "256k",
+      "risk_tags": [
+        "live-step",
+        "migration"
+      ],
+      "estimate_tokens": 44000,
+      "heldout_check": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test reconcile_serve --test reconcile_scope"
+    }
+  }
+}
