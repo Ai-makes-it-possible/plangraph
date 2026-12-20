@@ -1,0 +1,89 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "HOST-LOAD-TELEMETRY": {
+      "outcome": "Surface per-host process creation rates, CPU by program group and restarting units in the existing oversight pass.",
+      "read_set": [
+        "rust/plangraph-cli/src/oversight/probe.rs",
+        "rust/worker-core/src/host_probe.rs",
+        "rust/pg-spawnd/src/fleet_snapshot.rs",
+        "rust/worker-core/src/host_metrics.rs",
+        "deploy/systemd/plangraph-oversight-check.timer",
+        "rust/worker-core/src/host_command.rs",
+        "rust/worker-core/src/hosts.rs",
+        "rust/plangraph-cli/src/deploy_manifest/report.rs",
+        "deploy/systemd/plangraph-oversight-check.service",
+        "src/plangraph/spawner/stall_watchdog.py",
+        "deploy/systemd/pg-oversight.service",
+        "deploy/systemd/pg-oversight.timer",
+        "rust/plangraph-cli/src/oversight/timers.toml"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/oversight/checks/mod.rs",
+        "rust/plangraph-cli/src/oversight/checks.toml",
+        "rust/plangraph-cli/src/oversight/checks/host_load.rs",
+        "rust/plangraph-cli/src/oversight/checks/host_load_tests.rs",
+        "rust/plangraph-cli/src/oversight/runner_tests.rs",
+        "rust/worker-core/src/host_load.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/tests/host_load.rs",
+        "docs/host-tools.md",
+        "docs/throughput-telemetry.md",
+        "changelog.d/host-load-telemetry.md",
+        "rust/plangraph-cli/src/oversight/runner.rs",
+        "rust/plangraph-cli/src/oversight/mod.rs",
+        "rust/plangraph-cli/src/oversight/host_load.rs",
+        "rust/plangraph-cli/tests/oversight.rs",
+        "deploy/manifest.toml",
+        "deploy/systemd/pg-host-load.service",
+        "deploy/systemd/pg-host-load.timer",
+        "deploy/windows/pg-host-load.xml",
+        "deploy/systemd/README.md",
+        "deploy/README.md",
+        "rust/plangraph-cli/src/oversight/host_load_tests.rs",
+        "rust/plangraph-cli/src/oversight/inbox.rs",
+        "rust/plangraph-cli/src/oversight/finding.rs",
+        "rust/plangraph-cli/src/oversight/inbox_tests.rs",
+        "rust/plangraph-cli/src/oversight/collect.rs",
+        "rust/plangraph-cli/src/oversight/collect_tests.rs",
+        "rust/plangraph-cli/src/port_commands.rs",
+        "rust/plangraph-cli/tests/port_commands.rs",
+        "rust/plangraph-cli/src/host_sync_policy.rs",
+        "configuration/host-load.toml",
+        "docs-map.d/19c82bf17b65402f682ab5f17086c007461d32695991ece8974092be1f7afcb2.map",
+        "docs-map.d/d6df98ce69ffa1af60d24c56ed22c6f44bceea885e1c39dd00e4b17f244ca736.map",
+        "docs-map.d/cc34c48afa1f35f08764ec5bf4b4cbf824adcb6c06961dc942d9f1745261d55e.map",
+        "docs-map.d/b8033f493d84e3237e0787f88eecfd448555cf156e7f0c213700f3256450b9f8.map",
+        "docs-map.d/d71a59c230cfdcf965975ecc105c95e6c46844d69b6145ca903553d67ecf3c35.map",
+        "docs-map.d/a6e7c5f00efc0076281880837b5dc7d40ed73271c61c1ff199569fc48328f268.map",
+        "docs-map.d/798186524982ba3232ccfa620307044f1c1ca62f890006c77eb60cc19c73b3ee.map",
+        "docs-map.d/60e936c9c1402d78489b4f72abfa3863c54b8f6ac9125078cf9aa240cbc01811.map"
+      ],
+      "exports": [
+        "plangraph oversight run --due host.load",
+        "plangraph oversight run --check host.load",
+        "plangraph oversight host-load install",
+        "plangraph oversight host-load show --json",
+        "plangraph oversight host-load replay --bundle DIR",
+        "host load observations v1",
+        "plangraph oversight host-load show --json --after CURSOR",
+        "host load publication log and collector cursor v1"
+      ],
+      "forbid_paths": [
+        ".github/workflows",
+        "tools/ci_commit_gate.py",
+        "rust/plangraph-cli/src/land/go_verify.rs"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --test host_load && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib oversight:: && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight --test deploy_manifest",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 46000
+    }
+  }
+}

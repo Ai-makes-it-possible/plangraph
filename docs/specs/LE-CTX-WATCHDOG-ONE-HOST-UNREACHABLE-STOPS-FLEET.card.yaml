@@ -1,0 +1,44 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-CTX-WATCHDOG-ONE-HOST-UNREACHABLE-STOPS-FLEET": {
+      "outcome": "Keep context-watchdog decisions running for reachable hosts while suppressing absence inferences for each unavailable host.",
+      "read_set": [
+        "deploy/ctx-watchdog/ctx-watchdog.service.in",
+        "deploy/ctx-watchdog/ctx-watchdog.timer.in",
+        "deploy/ctx-watchdog/config.example.json",
+        "rust/pg-spawnd/src/session/restart/cli.rs",
+        "rust/pg-spawnd/src/session/restart/lifecycle.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/session/restart.rs",
+        "rust/pg-spawnd/src/session/restart/cli.rs",
+        "rust/pg-spawnd/src/session/restart/context_watch.rs",
+        "rust/pg-spawnd/tests/context_watchdog.rs",
+        "deploy/ctx-watchdog/ctx-watchdog.service.in",
+        "deploy/manifest.toml",
+        "changelog.d/context-watchdog-partial-hosts.md",
+        "docs-map.d/c70f11b7a9464e7cdf80d891c6611c8e32b3985e8ec31f1588deed1d7219c6ca.map",
+        "docs-map.d/5523821e1f1bc4adaf75fa412dadc16a94edfcc24e630f674adc0264ce595a10.map"
+      ],
+      "exports": [
+        "pg-spawnd session-lifecycle context-watchdog --apply",
+        "typed host observation outcomes"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test context_watchdog",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "live-step"
+      ],
+      "estimate_tokens": 34000
+    }
+  }
+}

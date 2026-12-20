@@ -1,0 +1,58 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-DUPLICATE-WRITERS-FOR-ONE-BATCH": {
+      "outcome": "Give each native writer batch one fleet-wide owner until its process tree has been confirmed stopped.",
+      "read_set": [
+        "rust/pg-spawnd/src/native_batch_admission.rs",
+        "rust/pg-spawnd/src/lane_admit.rs",
+        "rust/pg-spawnd/src/records_ps.rs",
+        "rust/pg-spawnd/src/run_owner_client.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/jobs.rs",
+        "src/plangraph/spawner/overflow.py",
+        "src/plangraph/spawner/cli.py",
+        "rust/worker-core/src/hosts.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/native_batch_admission.rs",
+        "rust/pg-spawnd/src/lane_admit.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/src/jobs.rs",
+        "rust/pg-spawnd/src/writer_control.rs",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/records_ps.rs",
+        "src/plangraph/spawner/cli.py",
+        "rust/pg-spawnd/tests/native_batch_exclusive.rs",
+        "docs/native-writer-progress-admission.md",
+        "changelog.d/native-batch-owner-fence.md",
+        "docs/SPAWNER.md",
+        "docs/spawner-ps.md",
+        "docs/writer-feeder.md",
+        "docs-map.d/a3aed0890fe81ec942f8a69b48eb0265ed576f7f7306349d7b200cdef516273d.map"
+      ],
+      "exports": [
+        "duplicate_batch: <run id>",
+        "pg-spawnd cancel",
+        "pg-spawnd ps",
+        "native batch reservation generation"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test native_batch_exclusive --test fleet_ps",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 54000
+    }
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "HOST-PROFILES-DRIVES-ORDER-AND-TRAITS-IN-CONFIGURATION": {
+      "outcome": "Make a validated host profile the source of drive policy, placement traits and capacity for each enrolled worker.",
+      "read_set": [
+        "configuration/hosts/example-host.toml",
+        "rust/worker-core/src/host_profile/drive_policy.rs",
+        "rust/worker-core/src/host_profile/environment.rs",
+        "rust/worker-core/src/cargo_pool.rs",
+        "rust/worker-core/src/work_disks.rs",
+        "rust/plangraph-cli/src/feeder/capacity.rs",
+        "src/plangraph/spawner/overflow.py",
+        "rust/worker-core/src/hosts.rs",
+        "rust/worker-core/src/package_placement.rs",
+        "rust/pg-spawnd/src/session/placement.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/host_sync.rs",
+        "rust/plangraph-cli/src/host_sync_release/projections.rs",
+        "rust/plangraph-cli/src/host_sync_release/profile.rs",
+        "rust/plangraph-cli/src/host_sync_release.rs",
+        "rust/worker-core/src/hosts.rs",
+        "rust/worker-core/src/host_profile/environment.rs",
+        "rust/worker-core/src/package_placement.rs",
+        "rust/pg-spawnd/src/session/placement.rs",
+        "rust/pg-spawnd/src/session/remote.rs",
+        "rust/plangraph-cli/src/site/host_run.rs",
+        "rust/worker-core/src/bin/pg-host-readiness.rs",
+        "rust/plangraph-cli/tests/host_profile_enrollment.rs",
+        "rust/pg-spawnd/tests/host_profile_placement.rs",
+        "docs/operations/worker-disks.md",
+        "rust/worker-core/tests/package_placement.rs",
+        "rust/worker-core/tests/host_readiness.rs",
+        "rust/worker-core/tests/host_launch.rs",
+        "rust/worker-core/tests/host_overflow.rs",
+        "rust/pg-spawnd/tests/placement_admission.rs"
+      ],
+      "exports": [
+        "HostProfile::env",
+        "HostRegistry::resolve",
+        "profile_drift"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_profile_enrollment && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test host_profile_placement",
+      "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test work_disks",
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 41000
+    }
+  }
+}

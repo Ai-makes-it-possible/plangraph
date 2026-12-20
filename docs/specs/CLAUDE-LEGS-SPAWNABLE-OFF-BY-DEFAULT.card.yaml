@@ -1,0 +1,57 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CLAUDE-LEGS-SPAWNABLE-OFF-BY-DEFAULT": {
+      "outcome": "Expose owner-gated native CLI legs for Claude Opus, Sonnet and Haiku with automatic routing disabled by default.",
+      "read_set": [
+        "src/plangraph/planner/legs.py",
+        "src/plangraph/spawner/cli.py",
+        "src/plangraph/spawner/service.py",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/run_query_cli.rs",
+        "deploy/manifest.toml",
+        "rust/pg-policy/src/line_policy/port_invocation.rs",
+        "rust/pg-spawnd/src/adapter.rs",
+        "rust/plangraph-cli/src/site/config.rs",
+        "src/plangraph/planner/routing.py",
+        "tools/new_code_decisions_index.txt"
+      ],
+      "write_set": [
+        "catalog/ai-registry.json",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/plangraph-cli/src/main.rs",
+        "rust/pg-spawnd/src/claude_legs.rs",
+        "rust/pg-spawnd/src/run_query_cli.rs",
+        "rust/pg-spawnd/tests/claude_legs.rs",
+        "tools/plangraph-spawn",
+        "docs/site-config.md",
+        "catalog/ai-registry.schema.json",
+        "examples/native-claude.json.example",
+        "changelog.d/CLAUDE-LEGS-SPAWNABLE-OFF-BY-DEFAULT.md"
+      ],
+      "exports": [
+        "claude-opus-5-5-high",
+        "claude-sonnet-5-5-high",
+        "claude-haiku-5-5-high",
+        "native_cli_legs",
+        "native-claude.json",
+        "plangraph spawn-cli"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test claude_legs",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 35200
+    }
+  }
+}

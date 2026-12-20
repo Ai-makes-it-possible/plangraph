@@ -1,0 +1,51 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "FEEDER-DRY-RUN-SHADOW-CHECKED-BY-OVERSIGHT": {
+      "outcome": "Make every scheduled feeder decision observable as a dry-run proposal or refusal and surface placement disagreements from every feeder host during attended oversight.",
+      "read_set": [
+        "skills/plangraph-oversight/SKILL.md",
+        "rust/plangraph-cli/src/feeder/workflow.rs",
+        "rust/plangraph-cli/src/oversight/checks/operational_sources.rs",
+        "deploy/systemd/pg-feeder.service",
+        "deploy/manifest.toml",
+        "rust/plangraph-cli/src/feeder/runtime.rs",
+        "rust/plangraph-cli/src/feeder/shadow.rs",
+        "rust/plangraph-cli/src/oversight/checks/feeder_shadow.rs",
+        "rust/plangraph-cli/src/oversight/collect.rs",
+        "rust/plangraph-cli/tests/feeder_safety.rs",
+        "rust/plangraph-cli/tests/oversight.rs",
+        "docs/writer-feeder.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/feeder/runtime.rs",
+        "rust/plangraph-cli/src/feeder/shadow.rs",
+        "rust/plangraph-cli/src/oversight/checks/feeder_shadow.rs",
+        "rust/plangraph-cli/src/oversight/collect.rs",
+        "rust/plangraph-cli/tests/feeder_safety.rs",
+        "rust/plangraph-cli/tests/oversight.rs",
+        "skills/plangraph-oversight/SKILL.md",
+        "changelog.d/FEEDER-DRY-RUN-SHADOW-CHECKED-BY-OVERSIGHT-followup.md"
+      ],
+      "exports": [
+        "plangraph feed --once --dry-run --record-shadow --live-facts",
+        "plangraph feed --once --live-facts --readback",
+        "plangraph oversight run --check feeder.shadow"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib feeder && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_safety --test oversight",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 22000
+    }
+  }
+}

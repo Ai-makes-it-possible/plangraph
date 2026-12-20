@@ -1,0 +1,62 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-CONTROLLER-POLLS-DELL-OVER-SSH-17-TIMES-A-MINUTE": {
+      "outcome": "Bound recurring host readiness and run-list traffic and measure bytes and sessions by caller.",
+      "read_set": [
+        "deploy/host-ready/host-ready.service",
+        "src/plangraph/spawner/host_ready.py",
+        "src/plangraph/spawner/host_ready_source.py",
+        "src/plangraph/spawner/remote_ps.py",
+        "rust/worker-core/src/bin/pg-host-readiness.rs",
+        "rust/pg-spawnd/src/placement_admission.rs",
+        "rust/pg-spawnd/src/run_owner_client.rs"
+      ],
+      "write_set": [
+        "deploy/host-ready/host-ready.service",
+        "deploy/manifest.toml",
+        "rust/plangraph-cli/src/deploy_manifest/tests.rs",
+        "rust/worker-core/src/bin/pg-host-readiness.rs",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/host_poll.rs",
+        "rust/pg-spawnd/src/placement_admission.rs",
+        "rust/pg-spawnd/src/run_owner_client.rs",
+        "rust/pg-spawnd/src/records_ps.rs",
+        "src/plangraph/spawner/host_ready.py",
+        "src/plangraph/spawner/remote_ps.py",
+        "rust/pg-spawnd/tests/host_poll.rs",
+        "docs/spawner-ps.md",
+        "changelog.d/host-status-poll-budget.md",
+        "rust/worker-core/src/hosts.rs",
+        "rust/worker-core/src/host_metrics_tests.rs",
+        "rust/pg-spawnd/src/worker_liveness.rs",
+        "docs/SPAWNER.md",
+        "docs/host-tools.md",
+        "docs-map.d/261e72b8fe4e86dc6129d902d655812865ff86632a7d56637aa1795d4f1cfe61.map",
+        "docs-map.d/b5f1ac05d97962656fb4126f32e39df6dc6cbef29b1a919f9dd324fe491df77b.map"
+      ],
+      "exports": [
+        "pg-host-readiness --publish",
+        "pg-spawnd host-ready --refresh",
+        "pg-spawnd ps",
+        "per-host per-caller poll counters"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test host_poll && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test deploy_manifest && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib deploy_manifest::tests::",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 50000
+    }
+  }
+}

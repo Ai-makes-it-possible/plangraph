@@ -189,15 +189,31 @@ fn selection_mode(args: &Args<'_>, candidate: bool) -> (bool, bool) {
 }
 
 /// Judge the workflow's needs object and record dispatch reuse in the environment.
-fn gate(argv: &[String]) -> Result<(), String> {
+fn gate(root: &Path, argv: &[String]) -> Result<(), String> {
     let args = Args::parse(
         argv,
         &[],
-        &["needs", "event", "base-ref", "head-ref", "labels"],
+        &[
+            "needs", "event", "base-ref", "head-ref", "labels", "base", "head",
+        ],
     )?;
-    let candidate = args.candidate()?;
     let needs: Value =
         serde_json::from_str(args.required("needs")?).map_err(|_| "bad needs json")?;
+    if needs["select"]["outputs"]["docs-only-head"]
+        .as_str()
+        .is_some_and(|head| !head.is_empty())
+    {
+        gate::docs_only_verdict(
+            root,
+            &needs,
+            args.get("event"),
+            args.get("base"),
+            args.get("head"),
+        )?;
+        println!("ci-gate: docs-only checks passed for {}", args.get("head"));
+        return Ok(());
+    }
+    let candidate = args.candidate()?;
     let problems = gate::problems(&needs, candidate);
     if !problems.is_empty() {
         return Err(problems.join("\n"));
@@ -308,7 +324,7 @@ pub(super) fn run(argv: &[String]) -> i32 {
         "preflight-process" => return super::preflight_cargo::process(args),
         "preflight-policy-check" => return super::preflight_cargo::policy_check(args),
         "select" => select(root, args),
-        "gate" => gate(args),
+        "gate" => gate(root, args),
         "ci-full" => ci_full(args),
         "reuse-full" => reuse_full(root, args),
         "part-cost" => facts::record_cost(args),

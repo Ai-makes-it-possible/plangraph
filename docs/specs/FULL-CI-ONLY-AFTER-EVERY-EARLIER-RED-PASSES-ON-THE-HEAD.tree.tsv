@@ -1,0 +1,9 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/land/prior_ci.rs	write	-	collect obligations, require and record	changed
+rust/plangraph-cli/src/land/prior_ci/replay.rs	write	-	derive and execute exact replay selectors	changed
+rust/plangraph-cli/src/land/prior_ci_tests.rs	write	-	forge and replay fixtures	changed
+docs/landing-train.md	write	-	prior CI receipt and rerun flow	changed
+changelog.d/FULL-CI-ONLY-AFTER-EVERY-EARLIER-RED-PASSES-ON-THE-HEAD.md	write	-	Document implementation effect	new
+rust/plangraph-cli/src/land/cli.rs	write	-	Managed enqueue CLI	changed
+rust/plangraph-cli/src/land/tick_forge.rs	write	-	Head-conditional enqueue with prior CI	changed
+skills/attended-implementer/references/operating-model.md	write	-	Use the receipt-gated queue door	changed

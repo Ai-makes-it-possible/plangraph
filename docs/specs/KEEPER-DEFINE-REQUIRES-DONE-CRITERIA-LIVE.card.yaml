@@ -1,0 +1,29 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "KEEPER-DEFINE-REQUIRES-DONE-CRITERIA-LIVE": {
+      "outcome": "Verify that the running Keeper requires lane done criteria and that its production audit has no unresolved open lanes lacking them.",
+      "read_set": [
+        "deploy/systemd/plangraph-keeper.service",
+        "src/plangraph/keeper/store_create.py",
+        "src/plangraph/keeper/store_input.py",
+        "src/plangraph/keeper/audit_meta.py",
+        "tests/test_keeper_why_how.py"
+      ],
+      "write_set": [],
+      "exports": [],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "python3 -m pytest -q tests/test_keeper_why_how.py -k \"lane_without_done_criteria_is_refused or lane_with_done_criteria_and_other_kinds_without_are_accepted or edit_may_not_empty_done_criteria_of_a_lane\"",
+      "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_define_check",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 5500,
+      "check_kind": "regression"
+    }
+  }
+}
