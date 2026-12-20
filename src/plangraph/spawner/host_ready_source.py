@@ -916,26 +916,3 @@ def live_runner(runner):
 def resources(service):
     from .overflow import available_memory_mb
     return 0, available_memory_mb()
-
-
-def cargo_artifact(output, name):
-    """The named executable Cargo reports, and the human-readable rest."""
-    executable, text = None, []
-    for line in output.splitlines():
-        try:
-            message = json.loads(line) if line.startswith('{') else None
-        except ValueError:
-            message = None
-        if message is None:
-            text.append(line)
-        elif message.get('reason') == 'compiler-message':
-            text.append(message.get('message', {}).get('rendered', ''))
-        elif (message.get('reason') == 'compiler-artifact' and message.get('executable')
-              and message.get('target', {}).get('name') == name
-              and 'bin' in message['target'].get('kind', [])):
-            executable = message['executable']
-    return executable, ''.join(line + '\n' for line in text if line)
-
-
-def policy_artifact(output):
-    return cargo_artifact(output, 'pg-policy')

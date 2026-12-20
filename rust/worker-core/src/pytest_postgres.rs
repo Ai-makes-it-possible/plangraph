@@ -50,6 +50,13 @@ pub fn supports_postgres(source: &str) -> bool {
     !source.contains("sqlite3")
 }
 
+/// Read a source already selected by the caller and apply the backend predicate.
+pub fn read_postgres_support(mut input: impl Read) -> io::Result<bool> {
+    let mut source = String::new();
+    input.read_to_string(&mut source)?;
+    Ok(supports_postgres(&source))
+}
+
 /// Partition the local selector's explicit files without spawning a second CLI.
 pub fn selected_files(root: &Path, selected: &[String]) -> io::Result<Vec<String>> {
     let mut keeper = BTreeSet::new();
@@ -93,16 +100,21 @@ pub fn inventory(root: &Path, head: &str) -> Result<Vec<String>, GitError> {
         })
     });
     for path in top_level {
-        if selects(Path::new(path), "")
-            || selects(
-                Path::new(path),
-                &String::from_utf8_lossy(&git_bytes(root, &["show", &format!("{head}:{path}")])?),
-            )
-        {
+        if selects_at(root, head, path)? {
             paths.push(path.to_owned());
         }
     }
     Ok(paths)
+}
+
+/// Classify a pinned test blob, skipping Git for explicitly selected paths.
+pub fn selects_at(root: &Path, head: &str, path: &str) -> Result<bool, GitError> {
+    if selects(Path::new(path), "") {
+        return Ok(true);
+    }
+    check_rev(head)?;
+    let source = git_bytes(root, &["show", &format!("{head}:{path}")])?;
+    Ok(selects(Path::new(path), &String::from_utf8_lossy(&source)))
 }
 
 /// Classify the source supplied by the CLI against the test path.

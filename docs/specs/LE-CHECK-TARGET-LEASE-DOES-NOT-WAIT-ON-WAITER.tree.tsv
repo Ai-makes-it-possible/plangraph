@@ -5,3 +5,44 @@ rust/plangraph-cli/tests/preflight_cargo_admission.rs	write	-	preflight CLI	new
 changelog.d/LE-CHECK-TARGET-LEASE-DOES-NOT-WAIT-ON-WAITER.md	write	-	release notes	new
 src/plangraph/spawner/probe_cleanup.py	write	-	LeaseWait and preflight lease lifecycle records	changed
 tools/pgtest.py	write	-	run_test_process child start, cancellation and reaping	changed
+rust/plangraph-cli/Cargo.toml	write	-	Git revision resolution	changed
+rust/plangraph-cli/src/ci_select/facts.rs	write	400	ci data dispatch	changed
+rust/plangraph-cli/src/ci_select/mod.rs	write	400	preflight Cargo module wiring	changed
+rust/plangraph-cli/src/ci_select/preflight_cargo.rs	write	400	binding and target admission	new
+rust/plangraph-cli/src/ci_select/preflight_cargo_child.rs	write	400	child supervision and artifact staging	new
+rust/plangraph-cli/src/ci_select/preflight_cargo_platform.rs	write	400	monotonic clock and cancellation	new
+rust/worker-core/src/cargo_cache.rs	write	-	physical and mounted lease lookup	changed
+rust/worker-core/src/stall.rs	write	-	observed child supervision	changed
+rust/worker-core/src/test_process.rs	write	400	runtime interruption signal	changed
+capabilities.toml	write	-	CI data operations	changed
+docs/ci-gate.md	write	-	preflight compiler admission	changed
+docs/TESTING.md	write	-	preflight compiler lease	changed
+docs-map.d/5cec801d871ec30d321a8d8ae642f61e4963f11b7151f21db0e350d2e420bc53.map	write	-	preflight integration fixture documentation mapping	new
+CONTRIBUTING.md	write	-	preflight compiler lease usage	changed
+rust/plangraph-cli/tests/preflight_cargo_admission/fixture.rs	write	400	preflight CLI and artifact fixture	new
+tests/test_preflight_policy_prebuild.py	write	-	retired policy lease cases	deletions only
+docs-map.d/df47bb5ea0fb803b15eb04b80a4212b62c77d05ab3a7e82404e4a0cb430a673b.map	write	-	preflight fixture documentation mapping	new
+rust/plangraph-cli/src/ci_select/command.rs	write	400	preflight process dispatch	changed
+rust/plangraph-cli/src/ci_select/preflight_cargo_commands.rs	write	400	preflight process and artifact commands	new
+rust/plangraph-cli/src/ci_select/preflight_disk.rs	write	400	runtime disk admission	new
+rust/plangraph-cli/src/ci_select/preflight_session.rs	write	400	session environment and staging cleanup	new
+tools/check_new_code_lang.py	write	-	standalone policy-check call	changed
+tests/test_preflight.py	write	-	retired mocks and Rust-replaced cases	deletions only
+tests/test_preflight_lane.py	write	-	retired disk mock	deletions only
+rust/plangraph-cli/tests/docsmap_policy_adapters.rs	write	-	replaced mock key-failure test	changed
+rust/plangraph-cli/tests/preflight_failures.rs	write	-	Windows check tree timeout	changed
+rust/plangraph-cli/tests/preflight_cargo_admission/regressions.rs	write	-	lifecycle review regressions	new
+docs-map.d/6c8dd7df6deace33ffc7ec340db14f5fc50898c96a7ae096de98023a9cbe8dff.map	write	-	review regression documentation mapping	new
+rust/plangraph-cli/src/ci_select/preflight_cargo_argv.rs	write	400	Cargo command classification	new
+rust/plangraph-cli/tests/preflight_cargo_admission/command_cases.rs	write	400	managed Cargo dispatch and fixture tests	new
+rust/worker-core/src/cargo_build_target.rs	write	-	request-scoped mount resolution	changed
+rust/worker-core/src/run/record_io.rs	write	-	private staging directory creation	changed
+rust/worker-core/tests/push_shared_target.rs	write	-	retired Python mock test	changed
+src/plangraph/spawner/host_ready_source.py	write	-	retired artifact parser	deletions only
+tests/test_hooks_prepush_paths.py	write	-	retired Python train-build mock	deletions only
+tests/test_split_ci_test_preflight.py	write	-	retired Python Cargo deadline mocks	deletions only
+docs/SPAWNER.md	write	-	native requested mount settings	changed
+docs-map.d/unmapped.json	write	-	covered worker-core paths	changed
+docs-map.d/ef696c9a614c95f192bec2bfd211a37a55663d69c17994ec4069eca315bf7cbd.map	write	-	preflight documentation coverage	new
+docs-map.d/49ace7f9e41de83da881fc9d7c31b780073344e6585e7d1580d45242b0d97773.map	write	-	preflight documentation coverage	new
+docs-map.d/a9fe680fb204c9b152edacb8d692e356608b220a844c3821844cdbf3c13ce805.map	write	-	preflight documentation coverage	new

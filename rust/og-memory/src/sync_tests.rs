@@ -1,5 +1,8 @@
 use super::*;
-use crate::claude_dir::tests::{project, TempDir};
+use crate::claude_dir::{
+    memory_dirs,
+    tests::{project, TempDir},
+};
 use crate::io::MockTransport;
 use std::cell::Cell;
 
@@ -139,6 +142,91 @@ fn outage_keeps_the_checkpoint_shows_lag_and_recovers() {
     assert!(state.pending.is_empty() && state.blocked.is_empty());
 }
 #[test]
+/// Deleting a blocked file, its memory directory, or its project clears its review state.
+fn deleting_a_blocked_input_clears_recall_and_pending_age() {
+    for remove in [
+        |dir: &Path| fs::remove_file(dir.join("a.md")),
+        |dir: &Path| fs::remove_dir_all(dir),
+        |dir: &Path| fs::remove_dir_all(dir.parent().unwrap()),
+    ] {
+        assert_deleted_input_is_cleared(remove);
+    }
+}
+
+/// A project removed after discovery must lose its stale pending state on this scan.
+#[test]
+fn a_directory_removed_after_discovery_is_pruned_in_the_same_scan() {
+    let f = fixture(true);
+    let mut m = Memory::new(MockTransport::default());
+    m.transport.outage = true;
+    ran(run(&mut m, &caps(), &f.cfg, clock()).unwrap());
+    assert_eq!(State::load(&f.cfg.state).unwrap().pending.len(), 1);
+    let result = run_with_reader(&mut m, &caps(), &f.cfg, clock(), |dir| {
+        fs::remove_dir_all(dir)?;
+        memory_files(dir)
+    });
+    assert!(matches!(
+        result.unwrap(),
+        Outcome::Ran { lag_seconds: 0, .. }
+    ));
+    let state = State::load(&f.cfg.state).unwrap();
+    assert!(state.blocked.is_empty());
+    assert!(state.pending.is_empty());
+}
+
+/// A read error preserves the unreadable project's state while other projects advance.
+#[test]
+fn an_unreadable_directory_preserves_its_state_and_other_projects_progress() {
+    let f = fixture(true);
+    let mut m = Memory::new(MockTransport::default());
+    m.transport.outage = true;
+    ran(run(&mut m, &caps(), &f.cfg, clock()).unwrap());
+    let before = State::load(&f.cfg.state).unwrap();
+    assert_eq!(before.pending.len(), 1);
+    assert_eq!(before.blocked.len(), 1);
+    project(&f.cfg.root, "/srv/code/other", &[("b.md", &mem("two"))]);
+    m.transport.outage = false;
+
+    let result = run_with_reader(&mut m, &caps(), &f.cfg, clock(), |dir| {
+        if dir == f.memory_dir {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        memory_files(dir)
+    });
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    let after = State::load(&f.cfg.state).unwrap();
+    assert_eq!(after.blocked, before.blocked);
+    assert_eq!(after.pending, before.pending);
+    assert_eq!(after.checkpoint.len(), 1);
+    assert_eq!(m.recall("other").unwrap().saved.len(), 1);
+    let status: serde_json::Value = read_json(&f.cfg.state.join("status.json")).unwrap();
+    assert_eq!(status["unreadable_directories"], 1);
+}
+
+/// Verify recall and lag after removing one input at a selected directory level.
+fn assert_deleted_input_is_cleared(remove: impl FnOnce(&Path) -> io::Result<()>) {
+    let f = fixture(true);
+    let mut m = Memory::new(MockTransport::default());
+    m.transport.outage = true;
+    let now = clock();
+    ran(run(&mut m, &caps(), &f.cfg, &now).unwrap());
+    let state = State::load(&f.cfg.state).unwrap();
+    assert_eq!(state.retained("plangraph").len(), 1);
+    assert_eq!(state.pending.len(), 1);
+
+    remove(&f.memory_dir).unwrap();
+    let outcome = run(&mut m, &caps(), &f.cfg, &now).unwrap();
+    assert!(matches!(outcome, Outcome::Ran { lag_seconds: 0, .. }));
+    let state = State::load(&f.cfg.state).unwrap();
+    assert!(state.blocked.is_empty());
+    assert!(state.pending.is_empty());
+    assert!(state.retained("plangraph").is_empty());
+    let status: serde_json::Value = read_json(&f.cfg.state.join("status.json")).unwrap();
+    assert_eq!(status["pending"], 0);
+    assert_eq!(status["oldest_pending_age_s"], 0);
+}
+
+#[test]
 fn secret_edit_never_uploads_and_retries_are_bounded() {
     let f = fixture(true);
     let mut m = Memory::new(MockTransport::default());
@@ -158,6 +246,13 @@ fn secret_edit_never_uploads_and_retries_are_bounded() {
     );
     assert_eq!(m.transport.writes, writes);
     assert!(m.transport.facts[0].envelope.content.contains("one"));
+    assert_eq!(
+        State::load(&f.cfg.state)
+            .unwrap()
+            .retained("plangraph")
+            .len(),
+        1
+    );
     let state = fs::read_to_string(f.cfg.state.join("blocked.json")).unwrap();
     assert!(!state.contains("privatevalue"));
 }

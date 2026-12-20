@@ -51,6 +51,11 @@ tests or builds the full-run nextest archive. An empty package list uses the
 whole workspace. Historical bases retain separate Windows jobs for
 `pg-spawnd` and `pg-worker-core`.
 
+The Omnigraph deployment tests embed `deploy/bootstrap.sh` and
+`deploy/bootstrap.ps1`. The selector registers both scripts as Rust inputs.
+The `pg-policy` repository-configuration tests also read `.mcp.json` and
+`skills/batch-writer/references/procedures.md`, so the selector tracks both files.
+
 Skill text (`skills/**/*.md` and `skills/<name>/evals/evals.json`) selects only `pytest`, whose affected run picks the skill tests; the skills that Rust embeds keep their Rust jobs, and a skill eval file beside any non-text path runs the full suite. A push to `main` of a merge commit whose first-parent diff (renames split into delete and add) is only skill text and Markdown that no Rust, worker, unit or CI check reads runs the fast jobs only and reports `tested=true` with evidence `text-only merge`; any other path runs the affected selection (D-7122).
 
 Changes to `.mcp.json` or the batch-writer procedures select Rust CI. The `pg-policy` configuration tests read both files.
@@ -112,6 +117,10 @@ checks address standalone crates through their own Cargo manifests.
 The native PostgreSQL entry runner reads its test inventory from the pinned Git
 tree and includes the checkout's `tests/contract` directory when present. An empty
 inventory fails selection for that class.
+The `postgres-keeper-source` command in both CLIs reports backend compatibility
+for source on stdin. `plangraph postgres-test-source PATH` also applies the
+inventory's path and Keeper import rules. Replay passes `REV PATH` to apply
+those rules to a single committed file.
 
 The large-review prompt regression runs in the Linux Rust workspace job. It
 uses the checkout-built `plangraph` policy CLI and verifies that a real reviewer
@@ -146,6 +155,55 @@ The `changelog-docs` job builds `pg-policy` from the checked-out revision and ch
 Preflight uses the Rust policy cache key for `pg-policy`. It incorporates workspace and Cargo configuration files, shared checker sources, and the policy crate. If preflight cannot resolve the key, it reports a named policy build failure and runs the independent checks. The cache fixture publishes an old executable with the shared fixture writer and checks that preflight stops selecting it when a build input changes.
 
 The coverage inventory `docs-map.d/unmapped.json` lists existing unmapped source paths. New coverage gaps fail with the source path, and the summary shows the remaining inventory count. The Rust writer commit gate checks the proposed commit tree and the pre-push compatibility entry point forwards to the same checker.
+
+### Preflight compiler admission
+
+`plangraph ci data preflight-begin` resolves the base, candidate, and source ref
+from the checkout's local Git metadata. Manifest-only roots keep their own
+environment without inheriting another checkout's binding. An unavailable
+comparison reaches family selection so the Rust family can report `SKIP`.
+`plangraph ci preflight-process` admits Cargo compilers and forwards ordinary
+check commands. `plangraph ci data preflight-caller-timeout` gives ordinary
+checks their caller timeout and leaves Cargo deadlines to Rust. Cargo's deadline
+starts at lifecycle launch and includes target contention. The supervisor reaps
+the compiler group before releasing the lease on deadline or caller exit.
+Cargo wrapped in `env` takes the same lease. Preflight parses nested wrappers,
+assignments, environment clearing and removal, and cwd changes before admission.
+It refuses split-string, argv0 overrides, and malformed prefixes before launch.
+The [wrapper contract](specs/LE-CHECK-TARGET-LEASE-DOES-NOT-WAIT-ON-WAITER.md#env-wrapper-prefixes)
+lists the accepted forms. Cargo help and version flags before the child delimiter
+use the ordinary caller deadline, including after the verb.
+
+`plangraph ci data preflight-policy-command` plans the policy build for a
+workspace that can supply it. `plangraph ci data preflight-policy` and
+`plangraph ci data preflight-train`
+check the disk floor and cache cap, then stage build products under the target
+lease. `plangraph ci data preflight-stage` supplies a scratch path for the
+caller's existing cleanup list. The native build creates that directory only
+when it has an executable to stage. `plangraph ci preflight-policy-check` uses
+the same source-keyed build and cleans up its own staged executable after
+running the standalone checks. A workspace used only to exclude standalone
+crates skips the policy prebuild. Cached policy reads use a read lease. Cargo
+formatting and inspection run without compiler admission even with global Cargo
+options. Managed compilers use the checkout's Rust toolchain pin when the caller
+has no override. Ordinary Windows checks run in a job that
+terminates the tree when its supervisor exits.
+
+The Rust CLI regression tests hold the real cleanup lease to exercise cache
+contention, probe exclusive ownership during policy staging, and verify that
+an unusable lock leaves independent policy checks runnable.
+
+Each compiler request with a resolved Git comparison emits flushed
+`PREFLIGHT_LEASE` JSON lines on stderr. A standalone request without a comparison
+still takes the target lease. Join
+the optional `wait` and `active` rows to the `terminal` row by `request_id`.
+Compare requests on the same host by the hashed physical `target_id`. The
+compiler interval starts at the active row's `at_ns` and ends at the terminal
+row's `child_exit_ns`. Waiting and artifact staging fall outside this interval.
+Moving the bound source ref or cancelling preflight stops the waiting request or
+reaps its running child before the terminal row is written. Rust and policy
+compiler output is captured for preflight's stdout. The train command reports
+compiler diagnostics on stderr while returning the staged path.
 
 ## Where CI time goes
 
@@ -189,6 +247,9 @@ procedures selects both `pytest` and `rust`.
 
 The OmniRoute deployment guide and train selection model write set also
 select Rust checks because Rust fixtures embed both files.
+The workstation gateway retirement runbook
+(`docs/omniroute-workstation-retirement.md`) selects Rust checks because
+`gateway_retirement.rs` reads it.
 
 The fleet snapshot test also selects Rust because the fast-checks fixture uses
 its path to exercise the spawner prebuild selection.

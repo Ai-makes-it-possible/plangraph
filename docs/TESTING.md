@@ -119,7 +119,8 @@ Pytest CI environment (read by `tests/conftest.py`, implemented in `tests/_split
   The shared release helper stages its binary from the runner's Cargo target,
   using `rust/target` when the runner does not specify a target directory. The
   fleet helper exposes that checkout's CLI to the ready and train fixtures
-  through `PLANGRAPH_CI_BIN` and `PLANGRAPH_TEST_CLI`.
+  through `PLANGRAPH_CI_BIN` and `PLANGRAPH_TEST_CLI`, and stages the pg-spawnd
+  routing library `libpg_spawnd.so` with it, exported as `PLANGRAPH_ROUTING_LIB`.
   The Postgres collection check and test run both omit unmatched keeper test globs.
   CI contract tests check each full-tier selector consumer and Python install by job and YAML
    field, including both Python matrices and their timing uploads. The README smoke job
@@ -203,8 +204,9 @@ These are performance goals, not assertions to weaken when a host is overloaded.
 Fast checks run `cargo nextest list --workspace` before compiling the selected
 test targets when the main Rust job is selected or a workflow changes.
 Nextest must report at least one case for each harness-free integration target.
-Fast checks use Cargo metadata to resolve member globs and exclusions before
-reading the harness declarations in those manifests.
+Fast checks use the same Cargo for listing and metadata, including on hosts
+whose login PATH omits the Cargo bin directory. Metadata resolves member globs
+and exclusions before the check reads the harness declarations.
 
 ## Preflight Rust target and sccache
 
@@ -218,6 +220,9 @@ The next run recreates a registered checkout with those flags under the same slo
 Snapshot verification and child execution both clear inherited repository, worktree and
 index overrides before entering a detached checkout.
 Fast-check Cargo output uses plain diagnostics for the check log and its parsers.
+A loaded-host timeout publishes a red receipt for the checked tree. Lane receipts
+retain the pinned base and candidate receipts retain the tested main commit.
+Exit 76 tells the caller to retry that head on another host.
 
 Install the repository-pinned cargo-nextest release (see `.github/actions/setup-nextest/action.yml`)
 for Rust preflight. Ordinary preflight runs the selected Rust cases using
@@ -227,6 +232,9 @@ and the spike's replay test when selected. Ordinary preflight also runs workspac
 doctests through Cargo. Preflight prints `HUNG <binary>::<test>` for a nextest
 `TIMEOUT` and fails the Rust check. The repository and preflight require a
 nonempty `# reason:` comment above any nextest timeout override.
+The Rust CLI preflight fixtures exercise the real target lease with a stub Cargo.
+They check the inherited build settings, checkout toolchain pin, and train CLI
+staging before affected tests start.
 
 The hosted `rust-test` jobs reuse the archive's `pg-spawnd` executable once the
 test helper verifies that the namespace target is the current shard's private
@@ -240,6 +248,16 @@ compilation.
 Fleet fast-check dispatch applies the registry's `env.PATH` to capacity probes
 and check commands on remote WSL hosts. The WSL launcher accepts a
 colon-separated list of absolute guest directories.
+
+`plangraph postgres-test-source PATH` reads a test's source from stdin and
+returns the same Boolean classification used for committed Postgres inventories.
+The Rust CLI test passes SQLite and keeper import cases as stdin fixtures.
+Landing replay uses `plangraph postgres-test-source REV PATH` to classify the
+blob at the pinned revision. Explicit keeper and contract paths skip that read.
+
+The spawner's missing-role regression covers implicit routing and an explicit
+leg through the Python admission path. Each refusal allows one registry
+projection read and no seat launch.
 
 `tools/preflight.py` runs its Rust family with a private `CARGO_TARGET_DIR`
 (`preflight-cargo-*` under `PLANGRAPH_PREFLIGHT_RUN_DIR`, default the parent of
@@ -256,8 +274,9 @@ the value is invalid, preflight prints `rust: shared CARGO_TARGET_DIR (...)` and
 uses the shared target instead; this never fails the push. With sccache,
 `RUSTC_WRAPPER` is set only when not already set, and `SCCACHE_CACHE_SIZE` comes
 from `PLANGRAPH_SCCACHE_CACHE_SIZE`, else an inherited `SCCACHE_CACHE_SIZE`,
-else 20G. The shared-target lease taken around each cargo command is a shared
-(non-exclusive) flock, so concurrent runs do not block each other.
+else 20G. Preflight takes an exclusive cleanup lease around each managed Cargo
+compiler invocation. Requests sharing a target wait for the current compiler
+and any executable staging to finish before starting.
 
 ## Isolation
 
@@ -269,6 +288,10 @@ DB paths, so worker-specific paths isolate data in a shared PG database without
 requiring per-worker database creation privileges. Supply PG_DSN for live PG checks.
 `tests/test_parallel_isolation.py` pins directory/schema separation and simultaneous
 live keeper listeners; run it three times with xdist after fixture changes.
+
+The review freshness fixture makes independent commits from a common base and
+sets a local `origin/main` ref to exercise clean and conflicting merges.
+The overflow fixture uses the Cargo-built spawner and fixed worker memory readings.
 
 ## Writing load-independent tests
 
