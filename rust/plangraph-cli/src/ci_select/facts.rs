@@ -256,8 +256,7 @@ pub(super) fn record_cost(argv: &[String]) -> Result<(), String> {
         .map(PathBuf::from)
         .or_else(|| env::var_os("PLANGRAPH_TELEMETRY_DIR").map(PathBuf::from))
         .or_else(|| {
-            env::var_os("HOME")
-                .or_else(|| env::var_os("USERPROFILE"))
+            super::preflight_session::home(|key| env::var_os(key).filter(|value| !value.is_empty()))
                 .map(|home| PathBuf::from(home).join(".local/share/plangraph/telemetry"))
         })
         .ok_or("missing telemetry directory")?;
@@ -338,14 +337,31 @@ pub(super) fn data(args: &[String]) -> Result<(), String> {
         "running-test-binary" => json!(host_facts::running(&input)),
         "nextest-hangs" => json!(host_facts::hangs(&input)),
         "preflight-failure" => json!(preflight::failure(&input)),
+        "preflight-begin" => super::preflight_session::begin(input)?,
+        "preflight-stage" => super::preflight_session::stage(),
+        "preflight-caller-timeout" => super::preflight_cargo::caller_timeout(input)?,
+        "preflight-policy" => super::preflight_cargo::policy(input)?,
+        "preflight-policy-command" => {
+            let root = input
+                .as_str()
+                .filter(|root| !root.is_empty())
+                .ok_or("preflight-policy-command requires a checkout path")?;
+            super::preflight_cargo::policy_command(Path::new(root))
+        }
+        "preflight-train" => super::preflight_cargo::train(input)?,
         "merge-path-policy" => json!([
             preflight::shadow_required_policy(&input)?,
             preflight::merge_path_policy()
         ]),
-        "policy-target" => json!(super::policy_key::target(
-            Path::new(text("root")),
-            Path::new(text("target"))
-        )?),
+        "policy-target" => {
+            match super::policy_key::target(Path::new(text("root")), Path::new(text("target"))) {
+                Ok(target) => json!(target),
+                Err(error) => {
+                    eprintln!("pg-policy cache key unavailable: {error}");
+                    Value::Null
+                }
+            }
+        }
         "preflight-scrub-base" => {
             let base = preflight::scrub_base(Path::new(text("root")), text("base"), text("head"))?;
             eprintln!("preflight scrub base {base}");

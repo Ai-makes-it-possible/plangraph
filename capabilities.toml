@@ -7,6 +7,30 @@ documentation = "docs/TESTING.md#fast-writer-l2-and-pr-checks"
 ["plangraph affected-tree-hash"]
 documentation = "docs/TESTING.md#fast-writer-l2-and-pr-checks"
 
+["plangraph ci data preflight-begin"]
+documentation = "docs/ci-gate.md#preflight-compiler-admission"
+
+["plangraph ci data preflight-caller-timeout"]
+documentation = "docs/ci-gate.md#preflight-compiler-admission"
+
+["plangraph ci data preflight-policy"]
+documentation = "docs/ci-gate.md#preflight-compiler-admission"
+
+["plangraph ci data preflight-policy-command"]
+documentation = "docs/ci-gate.md#preflight-compiler-admission"
+
+["plangraph ci data preflight-stage"]
+documentation = "docs/ci-gate.md#preflight-compiler-admission"
+
+["plangraph ci data preflight-train"]
+documentation = "docs/ci-gate.md#preflight-compiler-admission"
+
+["plangraph ci preflight-policy-check"]
+documentation = "docs/ci-gate.md#preflight-compiler-admission"
+
+["plangraph ci preflight-process"]
+documentation = "docs/ci-gate.md#preflight-compiler-admission"
+
 ["plangraph postgres-test-source"]
 documentation = "docs/TESTING.md#postgresql-selection"
 

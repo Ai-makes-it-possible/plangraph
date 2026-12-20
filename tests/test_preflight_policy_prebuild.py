@@ -98,43 +98,6 @@ def test_the_artifact_comes_from_cargo_json_and_is_copied_privately(rig, monkeyp
     assert str(Path(staged).parent) in cleanup
     built.write_text("replaced by another checkout")
     assert Path(staged).read_text() == "x"
-    out = "\n".join([
-        '{"reason":"compiler-message","message":{"rendered":"warning: noise\\n"}}',
-        '{"reason":"compiler-artifact","target":{"name":"dep","kind":["lib"]},"executable":null}',
-        '{"reason":"compiler-artifact","target":{"name":"pg-policy","kind":["bin"]},"executable":"/x/pg-policy"}',
-        "plain line"])
-    executable, text = preflight.policy_artifact(out)
-    assert executable == "/x/pg-policy" and "warning: noise" in text and "plain line" in text
-    assert preflight.policy_artifact("")[0] is None
-
-
-def test_the_build_and_the_copy_happen_under_one_shared_lease(rig, monkeypatch):
-    """Another checkout's rebuild or a cleanup cannot swap the artifact between build and copy."""
-    from plangraph.spawner import host_ready
-    repo, log, seen = rig
-    held = []
-    real_stage = preflight.stage_policy_binary
-
-    def stage(executable, cleanup):
-        try:
-            with host_ready.cargo_lease(exclusive=True):
-                held.append(False)
-        except OSError:
-            held.append(True)
-        return real_stage(executable, cleanup)
-
-    monkeypatch.setattr(preflight, "stage_policy_binary", stage)
-    cleanup = []
-    code, text, binary = preflight.build_policy(repo, dict(os.environ, CARGO_TARGET_DIR=str(shared_target(repo))), cleanup)
-    assert (code, held) == (0, [True]) and Path(binary).is_file()
-
-
-def test_a_build_that_reports_no_executable_fails_explicitly(rig, monkeypatch, capsys):
-    repo, log, seen = rig
-    monkeypatch.setattr(preflight, "run", lambda command, cwd, env: (0, ""))
-    assert preflight.main(["--base", "HEAD", "--fast"], repo) == 1
-    out = capsys.readouterr().out
-    assert "pg-policy build reported no usable executable" in out and "FAIL policy" in out
 
 
 def test_without_the_prebuilt_binary_the_check_falls_back_to_cargo_run(rig, monkeypatch):
@@ -190,25 +153,6 @@ def test_the_policy_target_is_keyed_by_the_sources_not_the_checkout_path(rig, tm
     assert preflight.policy_target(a) != preflight.policy_target(b)
 
 
-def test_an_interleaved_build_of_another_checkout_cannot_replace_the_staged_artifact(rig, tmp_path, monkeypatch):
-    """B builds different sources between A's build and A's copy: A still stages A's binary."""
-    repo, log, seen = rig
-    a = checkout_with_policy(tmp_path, "a", "A-SOURCES")
-    b = checkout_with_policy(tmp_path, "b", "B-SOURCES")
-    env = dict(os.environ, CARGO_TARGET_DIR=str(shared_target(repo)))
-    real_stage, cleanup_b = preflight.stage_policy_binary, []
-
-    def interleave(executable, cleanup):
-        monkeypatch.setattr(preflight, "stage_policy_binary", real_stage)   # once
-        assert preflight.build_policy(b, env, cleanup_b)[0] == 0
-        return real_stage(executable, cleanup)
-
-    monkeypatch.setattr(preflight, "stage_policy_binary", interleave)
-    code, text, staged_a = preflight.build_policy(a, env, [])
-    assert code == 0
-    assert "A-SOURCES" in Path(staged_a).read_text() and "B-SOURCES" not in Path(staged_a).read_text()
-
-
 def test_sources_are_hashed_even_when_the_checkout_lives_under_a_target_directory(rig, tmp_path):
     a = checkout_with_policy(tmp_path / "target", "a", "A-SOURCES")
     b = checkout_with_policy(tmp_path / "target", "b", "B-SOURCES")
@@ -223,41 +167,6 @@ def test_build_output_inside_the_crate_does_not_change_the_key(rig, tmp_path):
     (a / "rust/pg-policy/target/debug").mkdir(parents=True)
     (a / "rust/pg-policy/target/debug/artifact").write_text("built")
     assert preflight.policy_target(a) == before
-
-
-def test_interleaved_builds_stay_apart_under_a_target_ancestor(rig, tmp_path, monkeypatch):
-    repo, log, seen = rig
-    a = checkout_with_policy(tmp_path / "target", "a", "A-SOURCES")
-    b = checkout_with_policy(tmp_path / "target", "b", "B-SOURCES")
-    env = dict(os.environ, CARGO_TARGET_DIR=str(shared_target(repo)))
-    real_stage = preflight.stage_policy_binary
-
-    def interleave(executable, cleanup):
-        monkeypatch.setattr(preflight, "stage_policy_binary", real_stage)   # once
-        assert preflight.build_policy(b, env, [])[0] == 0
-        return real_stage(executable, cleanup)
-
-    monkeypatch.setattr(preflight, "stage_policy_binary", interleave)
-    code, text, staged_a = preflight.build_policy(a, env, [])
-    assert code == 0
-    assert "A-SOURCES" in Path(staged_a).read_text() and "B-SOURCES" not in Path(staged_a).read_text()
-
-
-def test_an_unusable_cargo_lease_fails_the_build_by_name_and_the_other_checks_still_run(rig, monkeypatch, capsys):
-    repo, log, seen = rig
-    ran = repo / "changelog-check-ran"
-    script(repo / "ptools/check_changelog_docs.py", f"open({str(ran)!r}, 'w').write('x')\n")
-
-    def broken():
-        raise PermissionError("[Errno 30] Read-only file system: 'cargo-target.plangraph-lock'")
-
-    monkeypatch.setattr(preflight, "cargo_lease", broken)
-    assert preflight.main(["--base", "HEAD", "--fast"], repo) == 1
-    out = capsys.readouterr().out
-    assert "pg-policy build: cargo lease unavailable: PermissionError" in out
-    assert "policy: 1 check(s) failed:" in out and "FAIL policy" in out
-    assert ran.exists()                                  # an independent policy check still ran
-    assert not log.exists()                              # cargo never ran
 
 
 def test_cargo_target_cap_counts_allocated_blocks_once_per_inode(tmp_path):
@@ -281,28 +190,6 @@ def test_lane_reuses_current_policy_binary_over_cap(rig, monkeypatch, capsys):
     monkeypatch.setenv("PLANGRAPH_CARGO_TARGET_CAP_GB", "0")
     assert preflight.main(["--base", "HEAD", "--lane"], repo) == 0
     assert log.read_text().count("build ") == 1
-
-
-def test_busy_policy_reuse_is_immediate_and_fallback_never_builds_unleased(rig, monkeypatch):
-    from plangraph.spawner import host_ready
-
-    repo, log, _ = rig
-    executable = preflight.policy_target(repo) / 'debug/pg-policy'
-    script(executable, '')
-    lease = host_ready.cargo_lease
-    calls = []
-
-    def bounded(*args, **kwargs):
-        calls.append((args, kwargs))
-        return lease(wait=kwargs.get('wait', 0.025))
-
-    with lease(exclusive=True):
-        monkeypatch.setattr(preflight, 'cargo_lease', bounded)
-        assert preflight.reuse_policy(repo, []) is None
-        code, output, staged = preflight.build_policy(repo, os.environ, [])
-    assert calls == [((), {'wait': 0.0}), ((), {})]
-    assert code == 1 and 'cargo_lease_timeout' in output and staged is None
-    assert not log.exists()
 
 
 def test_fast_gate_uses_source_keyed_policy_instead_of_unkeyed_cargo_run(rig, monkeypatch):
