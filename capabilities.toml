@@ -145,6 +145,12 @@ documentation = "docs/fleet-sync.md#scheduled-rust-rollout"
 ["plangraph host-sync --install-release REPO"]
 documentation = "docs/host-tools.md#rust-host-tools-disk-hygiene"
 
+["plangraph host-sync --check-release REPO HEAD"]
+documentation = "deploy/systemd/README.md#host-release-binaries"
+
+["plangraph deploy-status --json"]
+documentation = "deploy/systemd/README.md#host-release-binaries"
+
 ["plangraph base-fresh --merges-cleanly"]
 documentation = "docs/REVIEW-METHOD.md#review-a-landed-head"
 

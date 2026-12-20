@@ -108,7 +108,7 @@ impl Ledger {
             .rows
             .iter()
             .filter(|row| {
-                row.entry.state != Live::Live
+                row.entry.state.pending()
                     && row
                         .not_live_age(previous.written_at, previous.written_at)
                         .is_some()
@@ -130,7 +130,7 @@ impl Ledger {
             return;
         }
         for row in &mut self.rows {
-            if row.entry.state != Live::Live {
+            if row.entry.state.pending() {
                 if let Some(prior) = pending.get(&row.entry.key) {
                     row.not_live_since = prior.not_live_since;
                 }

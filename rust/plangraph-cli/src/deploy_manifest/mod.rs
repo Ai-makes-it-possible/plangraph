@@ -42,6 +42,14 @@ pub const ROLES: [&str; 3] = ["keeper", "worker", "wsl"];
 /// Where the manifest lives in the tree.
 pub const MANIFEST_PATH: &str = "deploy/manifest.toml";
 
+/// D-7331 retired the landing-train tick and both of its unit files.
+pub(crate) fn retired_unit(name: &str) -> bool {
+    matches!(
+        name,
+        "pg-land-train-tick" | "pg-land-train-tick.service" | "pg-land-train-tick.timer"
+    )
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Scope {
@@ -297,6 +305,11 @@ impl Manifest {
         bins: &BTreeSet<(String, String)>,
     ) -> Vec<String> {
         let mut problems = Vec::new();
+        for entry in &self.unit {
+            if retired_unit(&entry.name) || entry.files.iter().any(|name| retired_unit(name)) {
+                problems.push(format!("{} is a retired unit family (D-7331)", entry.name));
+            }
+        }
         let named: BTreeSet<String> = self
             .unit
             .iter()

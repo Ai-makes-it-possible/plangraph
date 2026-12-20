@@ -30,11 +30,35 @@ pub fn host_roles(
     Ok(roles)
 }
 
-/// The roles of the host that runs this process; `config_dir` is `~/.config/plangraph`.
+/// Read local overrides, falling back to the local host's deploy roles in the registry.
 pub fn this_host_roles(config_dir: &Path) -> Result<BTreeSet<String>, String> {
-    let file = std::fs::read_to_string(config_dir.join("host-roles")).ok();
+    let configured = std::env::var("PG_HOST_ROLES").ok();
+    if configured
+        .as_ref()
+        .is_some_and(|value| !value.trim().is_empty())
+    {
+        return host_roles(configured.as_deref(), None);
+    }
+    match std::fs::read_to_string(config_dir.join("host-roles")) {
+        Ok(roles) => return host_roles(None, Some(&roles)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("host-roles: {error}")),
+    }
+    let path = config_dir.join("hosts.json");
+    if !path
+        .try_exists()
+        .map_err(|error| format!("hosts.json: {error}"))?
+    {
+        return Ok(BTreeSet::new());
+    }
+    let registry = pg_worker_core::hosts::HostRegistry::load(&path)
+        .map_err(|error| format!("hosts.json: {error}"))?;
     host_roles(
-        std::env::var("PG_HOST_ROLES").ok().as_deref(),
-        file.as_deref(),
+        registry
+            .self_host()
+            .env
+            .get("PG_HOST_ROLES")
+            .map(String::as_str),
+        None,
     )
 }

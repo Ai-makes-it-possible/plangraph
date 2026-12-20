@@ -542,13 +542,9 @@ the selection for the landing owner to diagnose.
 Parallel admission and the tick prefer native heads with valid writer receipts.
 Legacy parts remain eligible when no native receipt binds.
 
-The landing owner can install the user units `pg-land-train-tick.service` and
-`pg-land-train-tick.timer`. Set `PG_LAND_TICK_REPO` and `PG_LAND_TICK_CONFIG` in
-`~/.config/plangraph/land-train-tick.env`. The timer checks each minute. Its
-service requires the environment file, starts after `network-online.target`
-and has a 30-minute start timeout. The JSON mode controls whether each tick
-reports or applies its plan. A [computed-GO request](computed-go-landing.md)
-can verify a published GO in shadow mode or call the guarded land command.
+D-7331 retired the scheduled landing-train tick when alpha and trains stopped
+on December 18. The release ships without the timer and service. The remaining
+commands below describe the historical train workflow.
 
 In apply mode the tick observes red Tests attempts on its exact open train
 heads. If each failed target has one owner, it parks the implicated batch heads

@@ -1,0 +1,78 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "HOST-UNITS-ON-CURRENT": {
+      "outcome": "Reconcile the pinned release's manifest units on each assigned host and surface owner holds in deployment evidence.",
+      "read_set": [
+        "rust/plangraph-cli/src/land/deploy_derive.rs",
+        "rust/plangraph-cli/src/oversight/checks/units.rs",
+        "rust/worker-core/src/host_launch.rs",
+        "deploy/systemd/pg-feeder.service",
+        "docs/KEEPER.md",
+        "skills/plangraph-oversight/SKILL.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/host_sync_release.rs",
+        "rust/plangraph-cli/src/host_sync_release/publication.rs",
+        "rust/plangraph-cli/src/host_sync_release/units.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_restore.rs",
+        "rust/plangraph-cli/src/host_sync_release/refresh_main.rs",
+        "rust/plangraph-cli/src/host_sync_release/readback.rs",
+        "rust/plangraph-cli/src/host_sync_release/process_reader.rs",
+        "rust/plangraph-cli/src/deploy_manifest/stamp.rs",
+        "rust/plangraph-cli/src/deploy_manifest/mod.rs",
+        "rust/plangraph-cli/src/deploy_manifest/report.rs",
+        "rust/plangraph-cli/src/deploy_manifest/roles.rs",
+        "rust/plangraph-cli/src/deploy_manifest/live.rs",
+        "rust/plangraph-cli/src/deploy_manifest/guard.rs",
+        "rust/plangraph-cli/src/deploy_manifest/ledger.rs",
+        "rust/plangraph-cli/src/deploy_manifest/fleet_view.rs",
+        "rust/plangraph-cli/src/deploy_manifest/live_tests.rs",
+        "rust/plangraph-cli/src/merge_close.rs",
+        "rust/plangraph-cli/src/merge_close/deploy_scan.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/report.rs",
+        "rust/plangraph-cli/src/oversight/timers.toml",
+        "rust/plangraph-cli/tests/deploy_manifest.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/manifest_units.rs",
+        "deploy/manifest.toml",
+        "deploy/systemd/pg-land-train-tick.service",
+        "deploy/systemd/pg-land-train-tick.timer",
+        "deploy/systemd/README.md",
+        "docs/host-tools.md",
+        "docs/landing-train.md",
+        "capabilities.toml",
+        "changelog.d/HOST-UNITS-ON-CURRENT.md",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "docs-map.d/06a0f0baa84a6fca484113022c0e537f8480a41d1648cf318b2f337933cc3253.map",
+        "docs-map.d/e85e49edea0dc4b10282128860718dc19749ea9bd47af918333972169f4c80fd.map",
+        "docs-map.d/e13bd80a1d9feae845e01c9224ef82dc791409f97a96fc0f7c06931a06cb9ebe.map",
+        "docs-map.d/2f5b2431eec2fe3c7356b4c018115e90ca68a22666ea4f9788b68c5c46470a69.map",
+        "docs-map.d/f32faf3cd2ce8c1e92d7f97774ede5dac12afc439b1a25abde5ff740220092ea.map",
+        "docs/keeper-operations.md"
+      ],
+      "exports": [
+        "plangraph host-sync run",
+        "plangraph host-sync --install-release",
+        "plangraph host-sync --check-release",
+        "plangraph deploy-status --json",
+        "plangraph merge-close"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout --test deploy_manifest && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib deploy_manifest",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 26000
+    }
+  }
+}

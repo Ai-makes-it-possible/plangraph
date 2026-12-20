@@ -15,6 +15,8 @@ mod first_cycle;
 mod hooks;
 #[path = "../../test_support/keeper_schema.rs"]
 mod keeper_schema_fixture;
+#[path = "host_sync_rollout/manifest_units.rs"]
+mod manifest_units;
 #[path = "host_sync_rollout/mirror_drift.rs"]
 mod mirror_drift;
 #[path = "host_sync_rollout/recovery.rs"]

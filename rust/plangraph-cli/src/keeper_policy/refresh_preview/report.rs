@@ -150,10 +150,11 @@ impl Proposals {
             }));
         }
         for item in entries(report, "deployment_pending") {
+            let disposition = item["reason"].as_str().unwrap_or("deployment_pending");
             for reason in entries(item, "missing").filter_map(Value::as_str) {
                 self.dispositions.push(json!({
                     "key": item["key"], "project": null, "pr": null, "merge_sha": null,
-                    "disposition": "deployment_pending", "gate": deployment_gate(reason),
+                    "disposition": disposition, "gate": item["reason"].as_str().unwrap_or_else(|| deployment_gate(reason)),
                     "reason": pg_worker_core::redact::redact(reason), "merged_at": item["merged_at"]
                 }));
             }
@@ -276,6 +277,8 @@ fn refusal_gate(reason: &str) -> &'static str {
             "proof_missing"
         }
         (_, "deploy_pending") => "deployment_pending",
+        (_, "owner_hold") => "owner_hold",
+        (_, "role_not_applicable") => "role_not_applicable",
         (_, "live_evidence_missing" | "no_deploy_reason_empty") => "live_evidence",
         (_, "deploy_scan_not_warm" | "deploy_scan_unreadable") => "deploy_snapshot",
         _ => "listed",

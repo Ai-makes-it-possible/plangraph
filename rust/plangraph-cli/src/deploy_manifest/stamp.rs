@@ -34,6 +34,38 @@ pub(crate) struct ReleaseReceipt {
     pub activated_head: Option<String>,
     pub rust_tree: String,
     pub binaries: BTreeMap<String, ArtifactRecord>,
+    #[serde(default)]
+    pub units: UnitRecords,
+}
+
+pub(crate) type UnitRecords = BTreeMap<String, BTreeMap<String, UnitRecord>>;
+
+/// The release install's disposition for one member of a manifest unit family.
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UnitRecord {
+    pub installed: bool,
+    pub enabled: bool,
+    pub skipped: Option<String>,
+}
+
+impl UnitRecord {
+    /// Report a managed file whose activation was skipped.
+    pub(crate) fn installed(reason: &str) -> Self {
+        Self {
+            installed: true,
+            ..Self::skipped(reason)
+        }
+    }
+
+    /// Report a manifest member left to its role, operator or separate installer.
+    pub(crate) fn skipped(reason: &str) -> Self {
+        Self {
+            installed: false,
+            enabled: false,
+            skipped: Some(reason.into()),
+        }
+    }
 }
 
 impl ReleaseReceipt {

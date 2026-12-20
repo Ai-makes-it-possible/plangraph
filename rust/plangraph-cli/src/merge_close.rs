@@ -12,6 +12,7 @@ use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 mod daemon;
+pub(crate) mod deploy_scan;
 mod refresh;
 
 use refresh::refresh_index;
@@ -134,7 +135,8 @@ impl ClosePass {
             body["project"] = json!(project);
         }
         loop {
-            let result = page(body.clone())?;
+            let mut result = page(body.clone())?;
+            deploy_scan::classify(&mut result);
             self.merged_not_done += result["merged_not_done"]
                 .as_u64()
                 .ok_or("keeper reply has no merged_not_done count")?;
@@ -202,9 +204,10 @@ fn deployment_text(text: &mut String, row: &Value) {
         .filter_map(Value::as_str)
         .collect::<Vec<_>>()
         .join(",");
+    let label = row["reason"].as_str().unwrap_or("deployment-pending");
     let _ = writeln!(
         text,
-        "deployment-pending\t{}\t{age}\t{missing}",
+        "{label}\t{}\t{age}\t{missing}",
         row["key"].as_str().unwrap_or("?")
     );
 }
@@ -606,7 +609,8 @@ pub fn reconcile_with(
     if let Some(required) = seats {
         request["require_seats"] = json!(required);
     }
-    let report = keeper.call("close_merged_auto", Some(request))?;
+    let mut report = keeper.call("close_merged_auto", Some(request))?;
+    deploy_scan::classify(&mut report);
     let count = report["merged_not_done"]
         .as_u64()
         .ok_or("missing merged count")?;
@@ -641,7 +645,7 @@ pub fn reconcile_with(
         let action = match tag {
             "decision_merge_only" => "CLOSE",
             "unmerged_work_or_lanes_unknown" => "SLICE-OPEN",
-            "deploy_pending" | "seats_missing" => continue,
+            "deploy_pending" | "seats_missing" | "owner_hold" | "role_not_applicable" => continue,
             _ => "RESCOPE",
         };
         proposals.push(json!({"action": action, "item": row}));

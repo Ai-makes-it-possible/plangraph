@@ -398,7 +398,9 @@ host's floor. The run record includes the selected host and placement reason.
 After merge, install the matching spawner and `pg-host-readiness` binaries on
 the three hosts and ensure noninteractive SSH can find them. Configure the
 registry on each host so `self` names that host. `host-sync --install-release`
-refreshes both projections during installation. After a registry-only edit,
+refreshes both projections and installs role-scoped user units during release
+activation. `host-sync --check-release` reports each manifest unit member's
+installation, enablement and skip reason. After a registry-only edit,
 run `python3 -m plangraph.fleet_sync genconfig write` to refresh them immediately.
 Remote `ps` uses `genconfig sources-or-empty` for a bounded checkout lookup.
 The lookup checks `PATH` and the user installation and checkout release

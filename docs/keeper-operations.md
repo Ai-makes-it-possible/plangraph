@@ -451,6 +451,11 @@ repositories keep their preceding cursors. The cursor file is private to the
 Keeper service's state directory. The service journal includes `merged-part`
 lines for partial deliveries. Keeper publishes the snapshot after the close
 pages release the writer lock, or queues it if snapshot debounce is enabled.
+The deployment scan reports `owner_hold` for missing feeder units on the local
+host while `feeder.off` is present. It uses the deploy role map for missing
+host and unit pairs, so a keeper-only host has no snapshot-pull requirement.
+The hold and role exclusions explain the refusal in the report. Closing an
+item still requires Keeper's deployment evidence.
 
 Run `plangraph merge-close --keeper-scope --full` once to rebuild the historical
 index, apply eligible items, and seed the cursors. The same explicit command

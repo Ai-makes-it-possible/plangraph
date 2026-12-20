@@ -138,11 +138,23 @@ fn activate(
     }
     let env = Env::from_process();
     let host = InstallHost::local(home, env.host_name.as_deref().unwrap_or("local"));
-    install_with(repo, &host, keeper, plan::plan, None, |names| {
-        snapshot
-            .capture_binaries(&binary_dir(home), names)
-            .map_err(io::Error::other)
-    })?;
+    install_with(
+        repo,
+        &host,
+        keeper,
+        plan::plan,
+        None,
+        super::units::Changes {
+            explicit: &[],
+            snapshot: Some(snapshot),
+        },
+        |names, snapshot| {
+            snapshot
+                .expect("manual refresh snapshot")
+                .capture_binaries(&binary_dir(home), names)
+                .map_err(io::Error::other)
+        },
+    )?;
     super::super::host_profile::observe_local_release(repo, home, |paths| {
         snapshot.capture_profile(paths).map_err(io::Error::other)
     })?;

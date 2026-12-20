@@ -46,6 +46,9 @@ pub(super) fn readback(
     let receipt = ReleaseReceipt::load(&stamp, &release)?;
     verify_installed(&binary_dir(home), &receipt)?;
     super::claude_hooks::verify(repo, expected, home)?;
+    if !artifact_receipt_only() {
+        super::units::verify(repo, &release, home, &receipt.units)?;
+    }
     if git(repo, &["rev-parse", "HEAD"])? != *head {
         return Err(io::Error::other(
             "checkout HEAD moved during release readback",
@@ -72,8 +75,14 @@ pub(super) fn readback(
         "installed_at_ms": restart_plan::modified_ms(&stamp_file)?,
         "process_reader_current": process_reader_current,
         "process_reader_artifact_current": process_reader_artifact_current,
+        "units": receipt.units,
         "binaries": receipt.binaries.into_iter().map(|(name, artifact)| (name, artifact.sha256)).collect::<BTreeMap<_, _>>(),
     }))
+}
+
+/// Fleet artifact probes have a shared deadline and attest binary delivery.
+fn artifact_receipt_only() -> bool {
+    std::env::var_os(ARTIFACT_RECEIPT_ENV).is_some_and(|value| value == "1")
 }
 
 /// Run the read-only release inspection from the host-sync CLI.
@@ -88,7 +97,7 @@ pub(in crate::host_sync) fn check(args: &[OsString]) -> i32 {
             return 2;
         }
     };
-    let check_reader = !std::env::var_os(ARTIFACT_RECEIPT_ENV).is_some_and(|value| value == "1");
+    let check_reader = !artifact_receipt_only();
     let env = Env::from_process();
     let result = env
         .home

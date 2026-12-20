@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 #[derive(Default)]
 struct Facts {
+    home: Option<PathBuf>,
     files: BTreeMap<PathBuf, Vec<u8>>,
     proof: Option<UnitProof>,
     artifacts: BTreeMap<String, ArtifactRecord>,
@@ -27,7 +28,7 @@ impl HostFacts for Facts {
     }
 
     fn home(&self) -> &Path {
-        Path::new("/fixture-home")
+        self.home.as_deref().unwrap_or(Path::new("/fixture-home"))
     }
 
     fn release_stamp(&self) -> Option<&str> {
@@ -44,6 +45,31 @@ impl HostFacts for Facts {
         }
         self.read_file(path).map(|bytes| hash(&bytes))
     }
+}
+
+/// Report the owner hold even when the held timer has no systemd observation.
+#[test]
+fn read_live_reports_owner_hold_for_the_feeder() {
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join(".config/plangraph");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("feeder.off"), "").unwrap();
+    let manifest = Manifest::parse(
+        "[[unit]]\nname='pg-feeder'\nfiles=['pg-feeder.timer']\nhosts=['keeper']\nfirst_run='fixture'",
+    ).unwrap();
+    let entries = read_live(
+        &manifest,
+        &BTreeSet::new(),
+        Path::new("checkout"),
+        &BTreeSet::from(["keeper".into()]),
+        &Manager::default(),
+        &Facts {
+            home: Some(home.path().into()),
+            ..Default::default()
+        },
+    );
+    assert_eq!(entries[0].key, "unit:pg-feeder");
+    assert_eq!(entries[0].reason, "owner_hold");
 }
 
 #[derive(Default)]

@@ -34,6 +34,8 @@ use readback::current_readback;
 use readback::readback;
 #[path = "host_sync_release/rollout_artifacts.rs"]
 mod rollout_artifacts;
+#[path = "host_sync_release/units.rs"]
+mod units;
 use rollout_artifacts::BuildRelease;
 #[path = "host_sync_release/refresh_main.rs"]
 pub(super) mod refresh_main;
@@ -96,7 +98,15 @@ pub(crate) fn binary_dir(home: &Path) -> PathBuf {
 fn install(repo: &Path, home: &Path, keeper: bool) -> io::Result<()> {
     let env = Env::from_process();
     let host = InstallHost::local(home, env.host_name.as_deref().unwrap_or("local"));
-    install_with(repo, &host, keeper, plan::plan, None, |_| Ok(()))?;
+    install_with(
+        repo,
+        &host,
+        keeper,
+        plan::plan,
+        None,
+        units::Changes::default(),
+        |_, _| Ok(()),
+    )?;
     super::host_profile::observe_local_release(repo, home, |_| Ok(()))
 }
 
@@ -122,7 +132,8 @@ fn install_with<T>(
     keeper: bool,
     planner: Planner,
     source: Option<&BuildRelease<'_>>,
-    before_install: impl FnOnce(&[String]) -> io::Result<T>,
+    mut changes: units::Changes<'_>,
+    before_install: impl FnOnce(&[String], Option<&mut rollout::restore::Snapshot>) -> io::Result<T>,
 ) -> io::Result<(Vec<String>, T)> {
     let repo = repo.canonicalize()?;
     let home = host.home;
@@ -143,7 +154,7 @@ fn install_with<T>(
             ));
         }
         let names: Vec<_> = source.receipt.binaries.keys().cloned().collect();
-        let observation = before_install(&names)?;
+        let observation = before_install(&names, changes.snapshot.as_deref_mut())?;
         publish_release(
             &repo,
             host,
@@ -151,7 +162,7 @@ fn install_with<T>(
             &release,
             source.bin,
             &names,
-            Some(&source.receipt),
+            (Some(&source.receipt), changes),
         )?;
         return Ok((names, observation));
     }
@@ -176,17 +187,16 @@ fn install_with<T>(
                 "checkout changed during release verification",
             ));
         }
-        let observation = before_install(&names)?;
+        let observation = before_install(&names, changes.snapshot.as_deref_mut())?;
         projections::refresh(home)?;
-        if receipt.activated_head() != release.head {
-            if ReleaseStamp::from_repo(&repo)? != release {
-                return Err(io::Error::other(
-                    "checkout changed during release activation",
-                ));
-            }
-            receipt.activated_head = Some(release.head.clone());
-            receipt.save(&stamp)?;
+        receipt.units = units::install(&repo, &release, host, changes)?;
+        if ReleaseStamp::from_repo(&repo)? != release {
+            return Err(io::Error::other(
+                "checkout changed during release activation",
+            ));
         }
+        receipt.activated_head = Some(release.head.clone());
+        receipt.save(&stamp)?;
         host.refresh_reader(&repo, &receipt)?;
         println!("SAME release {tree}");
         return Ok((names, observation));
@@ -205,8 +215,16 @@ fn install_with<T>(
         build::verify_artifacts(artifacts, &binaries)?;
         let installed: Vec<_> = binaries.iter().map(|(_, name)| name.clone()).collect();
         plan::check_installed(&metadata, &installed, keeper).map_err(io::Error::other)?;
-        let observation = before_install(&names)?;
-        publish_release(&repo, host, &stamp, &release, artifacts, &names, None)?;
+        let observation = before_install(&names, changes.snapshot.as_deref_mut())?;
+        publish_release(
+            &repo,
+            host,
+            &stamp,
+            &release,
+            artifacts,
+            &names,
+            (None, changes),
+        )?;
         Ok((names, observation))
     })
 }

@@ -16,6 +16,21 @@ pub enum Live {
     Stale,
     Inactive,
     Unknown,
+    OwnerHold,
+}
+
+pub(crate) const OWNER_HOLD: &str = "owner_hold";
+
+/// Whether this observation represents unresolved deployment work.
+impl Live {
+    pub(crate) fn pending(self) -> bool {
+        !matches!(self, Self::Live | Self::OwnerHold)
+    }
+}
+
+/// The only release unit owned by the feeder kill switch.
+pub(crate) fn unit_owner_hold(family: &str, home: &Path) -> bool {
+    family == "pg-feeder" && pg_worker_core::host_launch::feeder_off(home)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -295,10 +310,12 @@ pub fn read_live(
         .into_iter()
         .filter(|entry| unit_family(entry).skip.is_none())
         .map(|entry| {
-            Entry::new(
-                unit_key(&entry.name),
-                unit_live(entry, checkout, manager, facts),
-            )
+            let status = if unit_owner_hold(&entry.name, facts.home()) {
+                Err(UnitIssue(Live::OwnerHold, OWNER_HOLD.into()))
+            } else {
+                unit_live(entry, checkout, manager, facts)
+            };
+            Entry::new(unit_key(&entry.name), status)
         })
         .chain(
             manifest

@@ -1,5 +1,7 @@
 //! Activate verified user release binaries and refresh the enrolled process reader.
-use super::{binary_dir, projections, publish, release_inputs_clean, ReleaseReceipt, ReleaseStamp};
+use super::{
+    binary_dir, projections, publish, release_inputs_clean, units, ReleaseReceipt, ReleaseStamp,
+};
 use crate::deploy_manifest::stamp::ArtifactRecord;
 #[cfg(target_os = "linux")]
 use crate::land::deploy_host::{RealSys, Sys};
@@ -41,7 +43,7 @@ pub(super) fn publish_release(
     release: &ReleaseStamp,
     artifacts: &Path,
     names: &[String],
-    producer: Option<&ReleaseReceipt>,
+    (producer, changes): (Option<&ReleaseReceipt>, units::Changes<'_>),
 ) -> io::Result<()> {
     let bin = binary_dir(host.home);
     fs::create_dir_all(&bin)?;
@@ -74,7 +76,11 @@ pub(super) fn publish_release(
         activated_head: Some(release.head.clone()),
         rust_tree: release.rust_tree.clone(),
         binaries: digests,
+        units: units::install(repo, release, host, changes)?,
     };
+    if ReleaseStamp::from_repo(repo)? != *release {
+        return Err(io::Error::other("checkout changed during unit publication"));
+    }
     receipt.save(stamp)?;
     let dir = stamp
         .parent()

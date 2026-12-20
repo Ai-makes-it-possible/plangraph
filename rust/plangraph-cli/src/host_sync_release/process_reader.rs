@@ -195,6 +195,7 @@ mod tests {
         let (repo, head) = landed_repo();
         let receipt = ReleaseReceipt {
             schema: 2,
+            units: Default::default(),
             build_head: head.clone(),
             activated_head: Some(head.clone()),
             rust_tree: String::new(),
@@ -275,7 +276,7 @@ mod tests {
                 &release,
                 artifacts.path(),
                 &names,
-                None,
+                (None, Default::default()),
             )
             .unwrap();
             let receipt = ReleaseReceipt::load(&stamp, &release).unwrap();

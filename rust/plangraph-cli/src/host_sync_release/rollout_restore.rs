@@ -1,4 +1,5 @@
 //! Durable restore set for a host release cycle.
+use super::super::units::{restore_activation, UndoActivation};
 use super::{git, health_checks::command, recovery_receipt, stamp_path, state_path, Config};
 use crate::atomic;
 use serde::{Deserialize, Serialize};
@@ -31,6 +32,8 @@ pub(in crate::host_sync::release) struct Snapshot {
     sha: String,
     files: Vec<FileBackup>,
     reload: bool,
+    #[serde(default)]
+    activation: Vec<UndoActivation>,
     #[serde(default)]
     restore_process_reader: bool,
     #[serde(default)]
@@ -86,6 +89,7 @@ impl Snapshot {
             sha: sha.into(),
             files: Vec::new(),
             reload: !units.is_empty(),
+            activation: Vec::new(),
             restore_profile: false,
             completion,
             restore_process_reader,
@@ -191,22 +195,22 @@ impl Snapshot {
         self.capture_paths(paths)
     }
 
-    /// Publish tracked unit files through same-directory replacement.
-    pub(super) fn install_units(&self, config: &Config, home: &Path) -> Result<(), String> {
-        if config.units.is_empty() {
-            return Ok(());
-        }
-        let target = unit_dir(home);
-        fs::create_dir_all(&target).map_err(|e| e.to_string())?;
-        for name in &config.units {
-            let from = self.repo.join("deploy/systemd").join(name);
-            let mode = fs::symlink_metadata(&from).map_err(|e| e.to_string())?;
-            if !mode.is_file() || mode.file_type().is_symlink() {
-                return Err(format!("{name}: candidate unit is not a regular file"));
-            }
-            replace(&from, &target.join(name))?;
-        }
-        reload(&self.repo)
+    /// Capture unit definitions before writing them and reload when rolling back.
+    pub(in crate::host_sync::release) fn capture_unit_files(
+        &mut self,
+        paths: &[PathBuf],
+    ) -> io::Result<()> {
+        self.reload = true;
+        self.capture_paths(paths).map_err(io::Error::other)
+    }
+
+    /// Record how to undo a new start or enable before contacting systemd.
+    pub(in crate::host_sync::release) fn capture_activation(
+        &mut self,
+        change: UndoActivation,
+    ) -> io::Result<()> {
+        self.activation.push(change);
+        self.save().map_err(io::Error::other)
     }
 
     /// Roll the pinned checkout and each captured file back, keeping the journal on any failure.
@@ -241,6 +245,7 @@ impl Snapshot {
         } else if current != self.base {
             return Err("checkout moved outside the host rollout transaction".into());
         }
+        restore_activation(&self.activation).map_err(|error| error.to_string())?;
         for backup in &self.files {
             if let Some(copy) = &backup.copy {
                 replace(copy, &backup.target)?;
@@ -298,7 +303,7 @@ impl Snapshot {
 }
 
 /// Resolve the user service directory under the same XDG root systemd reads.
-pub(super) fn unit_dir(home: &Path) -> PathBuf {
+pub(in crate::host_sync::release) fn unit_dir(home: &Path) -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
         .filter(|path| !path.is_empty())
         .map_or_else(|| home.join(".config"), PathBuf::from)
