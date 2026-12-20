@@ -19,7 +19,7 @@ file name in two directories needs two entries (`dir = "<subdir>"` outside `depl
   and `renders` are the installed names.
 - A binary lists its package, bin, host roles and, in `install_paths`, every path a consumer runs it from, each with
   its roles; no list means only `~/.local/bin/<bin>`, and a binary run from two places lists both.
-- A host lists its roles in `PG_HOST_ROLES` or in `~/.config/plangraph/host-roles`; the manifest holds no host names.
+- Roles come from `PG_HOST_ROLES`, then `~/.config/plangraph/host-roles`, then the local registry entry's `env.PG_HOST_ROLES`.
 - `not_deployed = "<reason>"` is the only way to leave a unit or binary out.
 
 Two commands check it, and both are needed because the first filter matches test names only:
@@ -194,10 +194,20 @@ leg and runs before Cargo admission. The card supplies the spawner's minimum
 positive token estimate because the probe makes no model request. A site-specific
 probe wrapper without the `spawn` subcommand still receives its configured `--dry-run`
 arguments.
-The optional `units` array names tracked
-user service or timer files to publish. The optional `with_keeper_backup`
-flag includes the Keeper backup binary. Set PATH and the pinned Cargo target
-in `host-sync.env` for the local build fallback.
+Host sync installs the release's manifest files for the host's roles and enables
+and starts their user timers and services. The release receipt's `units` map
+records each file's installation, enablement and skip reason. Root-owned units,
+rendered output and template instances keep their documented setup steps. The
+optional `units` array publishes additional tracked definitions from
+`deploy/systemd`, including files in that directory omitted by role selection.
+Families shipped in other directories keep their manifest scope. Release
+readback verifies explicit copies against the pinned definitions, with separate
+activation requirements. Missing role information blocks a role-scoped release
+before binaries are replaced. Host sync preserves runtime enablement and removes
+previously installed landing-train tick definitions after disarming the timer.
+The dry run shows unit operations from the candidate revision. The
+`with_keeper_backup` flag includes the Keeper backup binary. Set PATH and the
+pinned Cargo target in `host-sync.env` for the local build fallback.
 
 On the controller, set the optional `build_host` object to the absolute
 `state_dir` and `bin_dir` of a compatible build host, available locally
@@ -435,5 +445,9 @@ ExecStart=%h/.local/bin/plangraph feed --once --live-facts
 ```
 
 Run `systemctl --user daemon-reload` to apply the drop-in for the next tick.
-The live command honors `feeder.off`. Removing the drop-in and reloading the
-user manager restores scheduled shadow decisions.
+While `feeder.off` is present, host sync installs the dry-run feeder files and
+keeps the timer stopped and disabled. The release receipt and deployment scan
+report `owner_hold` after the timer is inactive and disabled. To restore
+scheduled shadow decisions, remove the drop-in and reload the user manager.
+If the hold is present, scheduled ticks resume after the owner lifts it and
+host sync enables and starts the timer.

@@ -109,7 +109,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         }
     }
     let idle = match writer_balance::observe(
-        ctx.home,
+        &crate::paths::config_from_env(ctx.home, ctx.env),
         repo,
         &state.join("host-ready"),
         &starts,

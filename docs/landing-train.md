@@ -542,13 +542,9 @@ the selection for the landing owner to diagnose.
 Parallel admission and the tick prefer native heads with valid writer receipts.
 Legacy parts remain eligible when no native receipt binds.
 
-The landing owner can install the user units `pg-land-train-tick.service` and
-`pg-land-train-tick.timer`. Set `PG_LAND_TICK_REPO` and `PG_LAND_TICK_CONFIG` in
-`~/.config/plangraph/land-train-tick.env`. The timer checks each minute. Its
-service requires the environment file, starts after `network-online.target`
-and has a 30-minute start timeout. The JSON mode controls whether each tick
-reports or applies its plan. A [computed-GO request](computed-go-landing.md)
-can verify a published GO in shadow mode or call the guarded land command.
+D-7331 retired the scheduled landing-train tick when alpha and trains stopped
+on December 18. The release ships without the timer and service. The remaining
+commands below describe the historical train workflow.
 
 In apply mode the tick observes red Tests attempts on its exact open train
 heads. If each failed target has one owner, it parks the implicated batch heads
@@ -610,9 +606,9 @@ When ancestry cannot be resolved, the line report starts with `INCOMPLETE`
 and lists the heads it could classify. The count command returns an error
 until the projection is complete.
 
-The `alpha.intake` check also uses fresh host readiness and configured writer
-caps. It reports a ready host with unused places after 30 minutes without a
-run while another host is at its writer cap.
+The `alpha.intake` check uses fresh host readiness and writer caps from the
+Oversight registry. It reports a ready host with unused places after 30 minutes
+without a run while another host is at its writer cap.
 
 Provide `--accept-dir DIR` and optionally `--single-seat LEGS` to compare the
 historical receipt with the current train seat policy. The oversight runner

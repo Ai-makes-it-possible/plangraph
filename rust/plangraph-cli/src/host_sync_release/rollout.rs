@@ -1,4 +1,5 @@
 //! Gate and activate the exact landed release on one host.
+use super::units;
 use super::{
     binary_dir, git, install_with, plan, readback, rollout_artifacts::BuildRelease, stamp_path,
     state_path, InstallHost,
@@ -102,20 +103,23 @@ impl Cycle<'_> {
             config.with_keeper_backup,
             plan::plan,
             source.as_ref(),
-            |binaries| {
-                snapshot
-                    .capture_binaries(bin, binaries)
-                    .map_err(io::Error::other)?;
-                UnitBaseline::capture(repo).map_err(io::Error::other)
+            units::Changes {
+                explicit: &config.units,
+                snapshot: Some(snapshot),
             },
+            || UnitBaseline::capture(repo).map_err(io::Error::other),
         )
         .map_err(|e| e.to_string())?;
         drop(source);
-        self.step = "install-units";
-        snapshot.install_units(config, self.home)?;
         self.step = "readback";
-        let release = readback(repo, &self.sha, self.home, config.with_keeper_backup, true)
-            .map_err(|e| e.to_string())?;
+        let release = readback(
+            repo,
+            &self.sha,
+            self.home,
+            config.with_keeper_backup,
+            super::Readback::Full,
+        )
+        .map_err(|e| e.to_string())?;
         self.step = "binary-health";
         binary_health(repo, bin, &names)?;
         self.step = "keeper-whoami";

@@ -20,9 +20,9 @@ pub(super) struct RemoteInbox {
     pub findings: Vec<Finding>,
 }
 
-/// Resolve the remote inbox targets from the host registry.
-pub(super) fn targets(home: &Path) -> Result<Vec<Target>, String> {
-    let inventory = HostRegistry::load(&home.join(".config/plangraph/hosts.json"))
+/// Resolve remote inbox targets from the registry in the command's config directory.
+pub(super) fn targets(config_dir: &Path) -> Result<Vec<Target>, String> {
+    let inventory = HostRegistry::load(&config_dir.join("hosts.json"))
         .map_err(|e| format!("cannot read host inventory: {e}"))?;
     Ok(inventory
         .hosts
