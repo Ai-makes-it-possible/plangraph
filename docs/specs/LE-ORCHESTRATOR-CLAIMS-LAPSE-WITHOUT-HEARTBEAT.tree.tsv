@@ -11,3 +11,4 @@ rust/plangraph-cli/src/feeder/mod.rs	write	400	E1	changed
 rust/plangraph-cli/src/feeder/lanes.rs	write	400	E1	changed
 rust/plangraph-cli/src/feeder/adapters.rs	write	400	E1	changed
 changelog.d/LE-ORCHESTRATOR-CLAIMS-LAPSE-WITHOUT-HEARTBEAT.md	write	12	Acceptance	new
+deploy/systemd/plangraph-claim-heartbeat.env.example	write	400	E2	new

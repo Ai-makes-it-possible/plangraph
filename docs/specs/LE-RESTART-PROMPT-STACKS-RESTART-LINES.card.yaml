@@ -10,17 +10,17 @@
       ],
       "write_set": [
         "rust/pg-spawnd/src/session/restart/lifecycle.rs",
-        "rust/pg-spawnd/src/session/restart/cli.rs",
-        "rust/pg-spawnd/src/session/restart/prompt.rs",
-        "rust/pg-spawnd/src/session/restart.rs",
         "rust/pg-spawnd/src/session/restart/lifecycle_tests.rs",
-        "rust/pg-spawnd/tests/session_lifecycle.rs",
         "docs/SPAWNER.md",
         "capabilities.toml",
-        "changelog.d/LE-RESTART-PROMPT-STACKS-RESTART-LINES.md"
+        "changelog.d/LE-RESTART-PROMPT-STACKS-RESTART-LINES.md",
+        "rust/pg-spawnd/src/session/restart.rs",
+        "rust/pg-spawnd/src/session/restart/cli.rs",
+        "rust/pg-spawnd/src/session/restart/prompt.rs",
+        "rust/pg-spawnd/tests/session_lifecycle.rs"
       ],
       "exports": [
-        "pg-spawnd session-lifecycle restart-prompt"
+        "pg-spawnd session-lifecycle restart-prompt --role ROLE --handoff PATH [--original PATH | --minimal] --output PATH"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"

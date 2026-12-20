@@ -2,8 +2,8 @@
 
 - plan_source. Keeper item `plangraph:LE-MULTI-HEAD-MERGE-WRITER-REFUSES-TO-MERGE` (batch p9sg digest). D-7266 and D-7267, recorded in `router/docs/decisions-log.md` in the router data repository.
 - base commit. e75569ca387213a86155c6c1a8727b4f225d4b9a
-- card SHA-256. 88c8a973305eea090e828a21f3b5f98f5c2aba7580ac93d6c4922734e83591b1
-- tree SHA-256. 930aacdb717c640a137ea8a0c5858741b41f93a902b7027b78f5953abf14ef64
+- card SHA-256. a0d334d2e7ca4669bc0d1d837c30426252a8a650b9cb97efd7a80d6302065b65
+- tree SHA-256. e726389d40bf58a879643a886468bc46664b7cd139a08056c0529635617fea60
 - evidence_after_deploy. Capture one authorized integration run with two operands, its ordered parent pairs, the `.docs-map` union, and the final head returned for review.
 
 ## Objective
@@ -18,12 +18,14 @@ Run an explicitly authorized merge writer through the ordered merge operands in 
 
 ## State and ownership
 
+Keep `Host.merge_other: Option<String>` as the first operand ref and existing merge-mode marker. Store the full plan in private `runs/<run-id>/merge-plan.json` beside the verified request. The v1 plan holds the request digest, base SHA and ordered operand SHAs. Validate it against the admitted request and pins under the supervisor lock. For legacy single-operand records, recover from the original pinned pair. The `Host` literals, including `native_batch_steps_actions.rs`, keep their existing field shape.
+
 The native host owns the isolated checkout, pins, current index and result ref. Preserve earlier verified merge commits on a later conflict or refusal. A restart derives the next operand from the exact ordered first-parent prefix on the same scratch head and leaves an existing matching pending merge in place. Refuse an unexpected index or parent sequence. Publish only the complete chain. Resolve conflicts by retaining both intended behaviors and use the union of the two sides for `.docs-map` per AGENTS.md. Hand the finished head to the normal review flow.
 
 ## Call paths
 
-- E1. At `batch_writer_brief.rs::render_input` and `role_header.rs::compose`, pass the verified merge mode from the native request and render `MERGE WRITER` as the first line, before the role header, skill and generic native rules. List the pinned operands in order. The corresponding skill section explicitly authorizes the named local merges and states where ordinary writer rules resume.
-- E2. Have `native_writer_commands.rs::execute_request` use the same merge plan on first turn and retry. Extend `native_writer_host.rs` checkout and `native_writer_merge.rs::prepare_merge_clone` to stage one operand at a time. Before advancing, run the parent check and verify the index has no unmerged entries.
+- E1. Keep `batch_writer_brief.rs::render_input` and its `session/external_run.rs` caller unchanged. In `native_writer.rs::lifecycle`, call a separate `role_header.rs::compose_merge_writer` with the verified plan and render `MERGE WRITER` as the first line, before the role header, skill and generic native rules. List the pinned operands in order. The corresponding skill section explicitly authorizes the named local merges and states where ordinary writer rules resume.
+- E2. `native_writer_commands.rs::execute_request` loads the same plan on first turn and retry. `native_writer.rs::lifecycle` owns the operand loop after its one `Driver::prepare`. Add default merge hooks to `Driver` and implement them in `native_writer_host.rs` and `native_writer_merge.rs`. For each remaining operand, inspect or stage the merge, run one resolution turn, then verify the two parents and clean merge index before staging the next. Preserve the current bounded attempt policy for the active operand. Extract the turn-only operation from `native_writer_flow.rs::writer_attempt` so intermediate operands run without review, checks or push. Enter normal review, check and publication once, on the verified final head.
 
 ## Reuse
 
@@ -32,7 +34,7 @@ Use `prepare_merge_clone`, `require_merge_resolution` and `mirror_merge_head` fo
 ## Tests
 
 - `merge_writer_prompt_puts_verified_mode_first` goes through the real brief renderer and role composition. Assert the exact first line, order and ordinary handling of a pasted marker.
-- `merge_writer_publishes_only_after_all_ordered_merge_parents_and_union` creates two fixture operands and overlapping map lines. Exercise native host preparation and publication, including retry from the first resolved operand, wrong parent order and the legacy one-operand card.
+- `merge_writer_publishes_only_after_all_ordered_merge_parents_and_union` creates two fixture operands and overlapping map lines. Drive `native_writer.rs::run` with the host merge hooks and assert staging/turn order and a single final review, including retry from the first resolved operand, wrong parent order and the legacy one-operand card.
 
 ## Non-goals
 

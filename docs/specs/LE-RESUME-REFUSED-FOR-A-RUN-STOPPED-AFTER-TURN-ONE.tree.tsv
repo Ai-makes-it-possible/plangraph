@@ -12,3 +12,7 @@ docs/SPAWNER.md	write	400	E1 E2	changed
 tests/test_spawner_remote_ps.py	write	400	E1	changed
 capabilities.toml	write	400	E1 E2	changed
 changelog.d/LE-RESUME-REFUSED-FOR-A-RUN-STOPPED-AFTER-TURN-ONE.md	write	12	Acceptance	new
+rust/pg-spawnd/src/cli.rs	write	400	E1 E2	changed
+rust/pg-spawnd/src/records.rs	write	400	E3	changed
+rust/pg-spawnd/src/records_ps.rs	write	400	E3	changed
+rust/pg-spawnd/src/run_owner_client.rs	write	400	E3	changed

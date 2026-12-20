@@ -8,7 +8,10 @@
         "rust/pg-spawnd/src/context_usage.rs",
         "rust/pg-spawnd/src/attempt_outcome.rs",
         "rust/plangraph-cli/src/review_git.rs",
-        "skills/batch-writer/SKILL.md"
+        "skills/batch-writer/SKILL.md",
+        "src/plangraph/spawner/served_telemetry.py",
+        "rust/worker-core/tests/fixtures/agy/agy-text-run.jsonl",
+        "docs/site-scripts-inventory.md"
       ],
       "write_set": [
         "rust/plangraph-cli/src/review_args.rs",
@@ -27,7 +30,12 @@
         "docs/SPAWNER.md",
         "capabilities.toml",
         "rust/pg-spawnd/src/attempt_outcome.rs",
-        "changelog.d/LE-REVIEW-ROUND-STARTS-NEW-REVIEWER-SESSION.md"
+        "changelog.d/LE-REVIEW-ROUND-STARTS-NEW-REVIEWER-SESSION.md",
+        "skills/batch-writer/references/procedures.md",
+        "rust/worker-core/src/run/capture.rs",
+        "rust/worker-core/src/run/monitor.rs",
+        "rust/worker-core/src/run/review_session.rs",
+        "rust/worker-core/src/run/mod.rs"
       ],
       "exports": [
         "plangraph review --previous-review RUN_ID",

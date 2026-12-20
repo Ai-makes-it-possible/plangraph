@@ -9,7 +9,10 @@
         "rust/worker-core/src/cargo_build_target.rs",
         "rust/worker-core/src/sweep_facts.rs",
         "rust/worker-core/src/bin/flow_watchdog_hosts/mod.rs",
-        "docs/operations/spawner-disk-admission.md"
+        "docs/operations/spawner-disk-admission.md",
+        "rust/worker-core/src/run/monitor.rs",
+        "rust/worker-core/src/run/group_unix.rs",
+        "rust/worker-core/src/disk_finished_runs.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/launch.rs",
@@ -25,7 +28,11 @@
         "deploy/manifest.toml",
         "docs/operations/spawner-disk-admission.md",
         "rust/worker-core/tests/flow_watchdog_hosts.rs",
-        "changelog.d/LE-REVIEW-SHARED-CARGO-TARGET-IN-TMP-UNBOUNDED.md"
+        "changelog.d/LE-REVIEW-SHARED-CARGO-TARGET-IN-TMP-UNBOUNDED.md",
+        "rust/worker-core/src/cargo_pool_trim.rs",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "rust/worker-core/src/run/supervise.rs",
+        "rust/worker-core/src/sweep_facts.rs"
       ],
       "exports": [
         "review cargo pool lease"

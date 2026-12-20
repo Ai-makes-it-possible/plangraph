@@ -10,3 +10,5 @@ rust/pg-spawnd/src/native_writer_base_tests.rs	write	400	E2	changed
 docs/SPAWNER.md	write	400	E1 E2	changed
 capabilities.toml	write	400	E1 E2	changed
 changelog.d/LE-MULTI-HEAD-MERGE-WRITER-REFUSES-TO-MERGE.md	write	12	Acceptance	new
+rust/pg-spawnd/src/native_writer.rs	write	400	E1 E2	changed
+rust/pg-spawnd/src/native_writer_flow.rs	write	400	E2	changed

@@ -10,3 +10,4 @@ capabilities.toml	write	400	E1	changed
 rust/plangraph-cli/src/land/finish.rs	write	400	E2	changed
 rust/plangraph-cli/src/land/finish_resume_tests.rs	write	400	E2	changed
 changelog.d/LE-PARALLEL-LANDERS-VOID-EACH-OTHERS-GO-UNDER-STRICT-PROTECTION.md	write	12	Acceptance	new
+rust/plangraph-cli/src/ci_watch/github.rs	write	400	E1	changed

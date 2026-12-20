@@ -16,3 +16,8 @@ docs/SPAWNER.md	write	400	E1 E2	changed
 capabilities.toml	write	400	E1 E2	changed
 rust/pg-spawnd/src/attempt_outcome.rs	write	400	E2	changed
 changelog.d/LE-REVIEW-ROUND-STARTS-NEW-REVIEWER-SESSION.md	write	12	Acceptance	new
+skills/batch-writer/references/procedures.md	write	400	E1	changed
+rust/worker-core/src/run/capture.rs	write	400	E2	changed
+rust/worker-core/src/run/monitor.rs	write	400	E2	changed
+rust/worker-core/src/run/review_session.rs	write	400	E2	new
+rust/worker-core/src/run/mod.rs	write	400	E2	changed

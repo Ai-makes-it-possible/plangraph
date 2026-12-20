@@ -11,7 +11,9 @@
         "rust/plangraph-cli/src/land/finish.rs",
         "rust/plangraph-cli/src/land/go_land.rs",
         "rust/plangraph-cli/src/land/prior_ci.rs",
-        "rust/plangraph-cli/src/land/main_state.rs"
+        "rust/plangraph-cli/src/land/main_state.rs",
+        "rust/plangraph-cli/src/land/accept.rs",
+        "rust/plangraph-cli/src/land/train.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/land/mod.rs",
@@ -24,10 +26,11 @@
         "capabilities.toml",
         "rust/plangraph-cli/src/land/finish.rs",
         "rust/plangraph-cli/src/land/finish_resume_tests.rs",
-        "changelog.d/LE-PARALLEL-LANDERS-VOID-EACH-OTHERS-GO-UNDER-STRICT-PROTECTION.md"
+        "changelog.d/LE-PARALLEL-LANDERS-VOID-EACH-OTHERS-GO-UNDER-STRICT-PROTECTION.md",
+        "rust/plangraph-cli/src/ci_watch/github.rs"
       ],
       "exports": [
-        "plangraph land-train queue-admit"
+        "plangraph land-train queue-admit --repo DIR --pr N --head SHA --parts FILE --accept-dir DIR"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"

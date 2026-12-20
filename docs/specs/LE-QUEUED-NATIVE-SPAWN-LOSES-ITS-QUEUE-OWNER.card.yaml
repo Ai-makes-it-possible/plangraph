@@ -22,10 +22,12 @@
         "src/plangraph/spawner/seat_spawn.py",
         "docs/SPAWNER.md",
         "capabilities.toml",
-        "src/plangraph/spawner/overflow.py",
         "rust/pg-spawnd/tests/native_writer.rs",
-        "tests/test_spawner_queue_drain.py",
-        "changelog.d/LE-QUEUED-NATIVE-SPAWN-LOSES-ITS-QUEUE-OWNER.md"
+        "changelog.d/LE-QUEUED-NATIVE-SPAWN-LOSES-ITS-QUEUE-OWNER.md",
+        "src/plangraph/spawner/overflow.py",
+        "rust/pg-spawnd/src/records.rs",
+        "rust/pg-spawnd/src/records_ps.rs",
+        "rust/pg-spawnd/src/jobs.rs"
       ],
       "exports": [
         "pg-spawnd native-queue submit",

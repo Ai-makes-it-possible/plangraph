@@ -6,7 +6,9 @@
       "read_set": [
         "AGENTS.md",
         "skills/attended-implementer/references/operating-model.md",
-        "rust/pg-spawnd/src/native_writer_host.rs"
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/pg-spawnd/src/session/external_run.rs",
+        "rust/pg-spawnd/src/native_batch_steps_actions.rs"
       ],
       "write_set": [
         "skills/batch-writer/SKILL.md",
@@ -19,7 +21,9 @@
         "rust/pg-spawnd/src/native_writer_base_tests.rs",
         "docs/SPAWNER.md",
         "capabilities.toml",
-        "changelog.d/LE-MULTI-HEAD-MERGE-WRITER-REFUSES-TO-MERGE.md"
+        "changelog.d/LE-MULTI-HEAD-MERGE-WRITER-REFUSES-TO-MERGE.md",
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/pg-spawnd/src/native_writer_flow.rs"
       ],
       "exports": [
         "MERGE WRITER",

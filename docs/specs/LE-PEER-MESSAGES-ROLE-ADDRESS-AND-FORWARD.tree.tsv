@@ -35,3 +35,6 @@ docs-map.d/8f8dcdf359a3dd88675c33cd699f9fdfec01b55bb9a91b6bf7ca92859dab84ba.map	
 docs-map.d/cc041a008053188cef19bfc2d90a6c2fc115631818e4ec6d82b044c6f6739310.map	write	1	Map rust/plangraph-cli/src/agent_write_tests.rs to the corresponding agent-write documentation	new
 docs-map.d/4b2d5ef5f12a52fa694b2702a62006ad120bbd8f7173fbb9d8e0743681a90b45.map	write	1	Map rust/pg-spawnd/src/agent_write_relay.rs to the corresponding agent-write documentation	new
 docs-map.d/7aef5943bafeeea76ce8d36e5a222006f2e2466e93de2eeed3189d61fd52be98.map	write	1	Map rust/pg-spawnd/src/seat_tool_channel.rs to the corresponding agent-write documentation	new
+rust/pg-spawnd/src/session/peer_recipients.rs	write	400	Registrar and binding checks	new
+rust/pg-spawnd/src/session/restart/lifecycle.rs	write	400	Successor registration	changed
+docs-map.d/6dcab5493d1687ec4577a402794e787722cec3037449d3545c445aef057e5dad.map	write	400	Map peer recipient registrar to docs/spawner-sessions.md	new

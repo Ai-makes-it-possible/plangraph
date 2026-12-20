@@ -8,7 +8,8 @@
         "rust/pg-spawnd/src/head_gate.rs",
         "rust/pg-spawnd/src/lane_keeper.rs",
         "rust/pg-spawnd/src/native_batch_admission.rs",
-        "rust/pg-spawnd/src/session/external_run.rs"
+        "rust/pg-spawnd/src/session/external_run.rs",
+        "rust/pg-spawnd/src/run_owner_client.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/feeder/batch_admission.rs",
@@ -20,7 +21,9 @@
         "rust/plangraph-cli/tests/batch_lane_admission.rs",
         "docs/SPAWNER.md",
         "capabilities.toml",
-        "changelog.d/LE-SAME-ITEM-WRITTEN-IN-TWO-LANES.md"
+        "changelog.d/LE-SAME-ITEM-WRITTEN-IN-TWO-LANES.md",
+        "rust/pg-spawnd/src/native_batch_admission.rs",
+        "rust/pg-spawnd/src/native_writer_policy.rs"
       ],
       "exports": [
         "lane_collision",

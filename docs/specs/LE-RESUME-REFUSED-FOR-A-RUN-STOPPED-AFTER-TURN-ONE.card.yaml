@@ -22,10 +22,15 @@
         "docs/SPAWNER.md",
         "tests/test_spawner_remote_ps.py",
         "capabilities.toml",
-        "changelog.d/LE-RESUME-REFUSED-FOR-A-RUN-STOPPED-AFTER-TURN-ONE.md"
+        "changelog.d/LE-RESUME-REFUSED-FOR-A-RUN-STOPPED-AFTER-TURN-ONE.md",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/records.rs",
+        "rust/pg-spawnd/src/records_ps.rs",
+        "rust/pg-spawnd/src/run_owner_client.rs"
       ],
       "exports": [
         "pg-spawnd resume RUN_ID",
+        "pg-spawnd recheck RUN_ID",
         "pg-spawnd resume-local RUN_ID"
       ],
       "forbid_paths": [

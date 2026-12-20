@@ -8,7 +8,10 @@
         "src/plangraph/keeper/api.py",
         "rust/plangraph-cli/src/feeder/lanes.rs",
         "rust/plangraph-cli/src/feeder/adapters.rs",
-        "docs/site-scripts-inventory.md"
+        "docs/site-scripts-inventory.md",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/keeper/snapshot_filter.py",
+        "rust/plangraph-cli/src/ci_watch/github.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/main.rs",
@@ -22,7 +25,8 @@
         "rust/plangraph-cli/src/feeder/mod.rs",
         "rust/plangraph-cli/src/feeder/lanes.rs",
         "rust/plangraph-cli/src/feeder/adapters.rs",
-        "changelog.d/LE-ORCHESTRATOR-CLAIMS-LAPSE-WITHOUT-HEARTBEAT.md"
+        "changelog.d/LE-ORCHESTRATOR-CLAIMS-LAPSE-WITHOUT-HEARTBEAT.md",
+        "deploy/systemd/plangraph-claim-heartbeat.env.example"
       ],
       "exports": [
         "plangraph claim-heartbeat --once"

@@ -13,3 +13,7 @@ deploy/manifest.toml	write	400	E2	changed
 docs/operations/spawner-disk-admission.md	write	400	E1 E2 E3	changed
 rust/worker-core/tests/flow_watchdog_hosts.rs	write	400	E2	changed
 changelog.d/LE-REVIEW-SHARED-CARGO-TARGET-IN-TMP-UNBOUNDED.md	write	12	Acceptance	new
+rust/worker-core/src/cargo_pool_trim.rs	write	400	E1 E2	changed
+rust/pg-spawnd/src/review_retry.rs	write	400	E1	changed
+rust/worker-core/src/run/supervise.rs	write	400	E1	changed
+rust/worker-core/src/sweep_facts.rs	write	400	E3	changed
