@@ -1,8 +1,5 @@
 //! Build release artifacts in the admitted shared target and publish them atomically.
 use super::{executable, explicit_target, is_executable, plan::Binary};
-#[cfg(target_os = "linux")]
-#[path = "disk_admission.rs"]
-mod disk_admission;
 use crate::atomic;
 use sha2::{Digest, Sha256};
 use std::{
@@ -20,18 +17,7 @@ pub(super) fn with_artifacts<T>(
     args: &[String],
     use_artifacts: impl FnOnce(&Path) -> io::Result<T>,
 ) -> io::Result<T> {
-    let (pin, target) = target_with(repo, || {
-        use pg_worker_core::cargo_build_target::resolve_child;
-        #[cfg(target_os = "linux")]
-        {
-            disk_admission::admit_with_reclaim(
-                resolve_child,
-                pg_worker_core::disk_hygiene::reap_finished_targets,
-            )
-        }
-        #[cfg(not(target_os = "linux"))]
-        resolve_child()
-    })?;
+    let (pin, target) = target(repo)?;
     #[cfg(target_os = "linux")]
     let _lease = pg_worker_core::cargo_cache::build_writer_lease(&pin, &target)?;
     let mut build = Command::new(cargo);
@@ -66,15 +52,7 @@ pub(super) fn verify_artifacts(artifacts: &Path, binaries: &[Binary]) -> io::Res
 pub(super) fn target(
     repo: &Path,
 ) -> io::Result<(pg_worker_core::cargo_build_target::Placement, PathBuf)> {
-    target_with(repo, pg_worker_core::cargo_build_target::preview_child)
-}
-
-/// Validate the configured Cargo target against the selected placement.
-fn target_with(
-    repo: &Path,
-    resolve: impl FnOnce() -> io::Result<pg_worker_core::cargo_build_target::Placement>,
-) -> io::Result<(pg_worker_core::cargo_build_target::Placement, PathBuf)> {
-    let pin = resolve()?;
+    let pin = pg_worker_core::cargo_build_target::resolve_child()?;
     let expected = absolute_target(&pin.primary)?;
     let explicit = absolute_target(&explicit_target(repo)?)?;
     let target = pg_worker_core::cargo_cache::require_writer_target(

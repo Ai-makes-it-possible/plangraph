@@ -307,10 +307,7 @@ fn require_merged_main(repo: &Path, head: &str) -> io::Result<()> {
 }
 
 /// Read the terminal run and its recorded checkout and repository identity.
-pub(crate) fn owner(
-    run: &Path,
-    checkout: &Path,
-) -> io::Result<Option<(PathBuf, serde_json::Value)>> {
+fn owner(run: &Path, checkout: &Path) -> io::Result<Option<(PathBuf, serde_json::Value)>> {
     let path = run.join("record.json");
     if !path.symlink_metadata()?.is_file() {
         return Err(io::Error::other("run record is not a regular file"));
@@ -362,7 +359,7 @@ fn ended_locally(row: &serde_json::Value) -> bool {
 }
 
 /// Resolve a run's recorded checkout in either managed layout or its state directory.
-pub(crate) fn checkout(run: &Path, managed: &[PathBuf]) -> PathBuf {
+fn checkout(run: &Path, managed: &[PathBuf]) -> PathBuf {
     let legacy = run.join("worktree");
     if managed.is_empty() || legacy.exists() {
         return legacy;

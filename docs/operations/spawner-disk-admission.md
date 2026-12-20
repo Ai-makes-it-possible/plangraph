@@ -2,10 +2,6 @@
 
 ## Build mounts
 
-A measured shortage on an eligible build drive returns `StorageFull`,
-including when refreshing a saved pin. An unavailable mount reports its
-probe error. Drives excluded by the placement rule do not trigger reclamation.
-
 Fast checks and suites use the shared compiler cache with incremental mode off.
 A leased numbered slot retains its checkout and Cargo target between runs.
 Writers use their own target on the admitted build mount and retain incremental
@@ -38,8 +34,7 @@ about 192 GiB, plus private outputs, review caches and transient overshoot.
 
 Writers record `cargo_build` with the chosen mount, primary and admission
 samples. Fresh admission rechecks current headroom when it keeps a previewed
-mount. Preview leaves the round-robin placement cursor at its current position.
-A resume retains its placement and rechecks the filesystem identity
+mount. A resume retains its placement and rechecks the filesystem identity
 and admission floor. A running build rechecks identity at managed operations.
 If that identity is lost, it reports `disk_low: pinned work mount unavailable:`
 with the mount path. Keep retired mounts configured until their caches are

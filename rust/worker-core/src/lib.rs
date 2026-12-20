@@ -200,7 +200,3 @@ mod disk_finished_runs;
 
 #[cfg(any(test, all(windows, target_arch = "x86_64")))]
 pub mod orphan_keepalives;
-
-#[cfg(target_os = "linux")]
-#[path = "reaper/automatic.rs"]
-mod automatic_reap;

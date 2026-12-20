@@ -110,32 +110,3 @@ fn profile_order_is_used_for_worktree_admission() {
     assert_eq!(root, Path::new("/second/plangraph/worktrees"));
     assert!(worktree_disk_with_rule(Some(&mounts), None, Selection::Pinned, sample).is_err());
 }
-/// An unreadable allowed drive cannot turn an excluded drive's shortage into StorageFull.
-#[cfg(unix)]
-#[test]
-fn unavailable_mount_and_excluded_mount_do_not_trigger_reclaim() {
-    let seen = std::cell::Cell::new(0);
-    let error = pg_worker_core::work_disks::worktree_disk_with_policy(
-        Some(std::ffi::OsStr::new("/unavailable:/excluded")),
-        None,
-        Some(std::ffi::OsStr::new("pinned:5:5")),
-        |_| {
-            seen.set(seen.get() + 1);
-            if seen.get() == 1 {
-                Err(std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    "fixture unreadable",
-                ))
-            } else {
-                Ok(pg_worker_core::disk_runtime::DiskSpace {
-                    free: 0,
-                    total: 100 << 30,
-                })
-            }
-        },
-    )
-    .unwrap_err();
-    assert_eq!(error.kind(), std::io::ErrorKind::Other);
-    assert_eq!(seen.get(), 1);
-    assert!(error.to_string().contains("fixture unreadable"));
-}
