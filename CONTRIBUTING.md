@@ -294,27 +294,27 @@ the fixed runner.py sample does not modify files, and the full run uses a 6 GiB
 systemd user scope. Use `affected` or `full` to measure each separately.
 
 Rust review record assertions run on every platform; keeper-backed assertions run only on Unix because the keeper imports POSIX `fcntl`.
-Rust review tests also execute keeper evidence and planner routing code; changes to `src/plangraph/keeper/errors.py`, `src/plangraph/planner/routing.py`, `src/plangraph/planner/measured_down.py`, `src/plangraph/planner/provider_stop.py` and `src/plangraph/routing_support/liveness.py` select Rust CI through `RUST_INPUTS`. `rust/pg-spawnd/tests/witness_job_identity.rs` reads `src/plangraph/config/prompt_transport_v1.json`, so that contract file is a `RUST_INPUTS` entry as well. `rust/plangraph-cli/src/runner/config.rs` tests parse `docs/operations/ci-runners.example.toml`, which is a `RUST_INPUTS` entry too. `rust/plangraph-cli/tests/site_config.rs` parses the example in `docs/site-config.md`, so that page is a `RUST_INPUTS` entry as well. `rust/pg-spawnd/tests/ci_step_timeout.rs` reads `.github/actions/bounded-step/action.yml`, so that action file is a `RUST_INPUTS` entry as well. `rust/pg-spawnd/src/role_header.rs` embeds `src/plangraph/config/role_headers.json`, so that header table is a `RUST_INPUTS` entry too. `rust/pg-spawnd/src/round_progress_tests.rs` reads the round setting in `src/plangraph/settings.py`, so that file is a `RUST_INPUTS` entry as well.
+Rust review tests also execute keeper evidence and planner routing code. Changes to `src/plangraph/keeper/errors.py`, `src/plangraph/planner/routing.py`, `src/plangraph/planner/measured_down.py`, `src/plangraph/planner/provider_stop.py` and `src/plangraph/routing_support/liveness.py` select Rust CI through the Rust input registry. `rust/pg-spawnd/tests/witness_job_identity.rs` reads the registered contract file `src/plangraph/config/prompt_transport_v1.json`. `rust/plangraph-cli/src/runner/config.rs` tests parse `docs/operations/ci-runners.example.toml`, and `rust/plangraph-cli/tests/site_config.rs` parses the example in `docs/site-config.md`. Both files are registered. `rust/pg-spawnd/tests/ci_step_timeout.rs` reads the registered action `.github/actions/bounded-step/action.yml`. `rust/pg-spawnd/src/role_header.rs` embeds the registered header table `src/plangraph/config/role_headers.json`, and `rust/pg-spawnd/src/round_progress_tests.rs` reads the round setting in the registered `src/plangraph/settings.py`.
 
 `plangraph ci select` selects `rust` and `rust-windows` through the shared `rust`
-output for paths in `RUST_INPUTS`, including documentation under `docs/schemas/`.
+output for registered paths, including documentation under `docs/schemas/`.
 The Claude writer launcher embeds `skills/batch-writer/SKILL.md`, so edits to that
-skill also select Rust CI. og-memory pins `skills/structured-memory/SKILL.md` the same way. `src/plangraph/config/secret_paths.json` is a `WORKER_INPUTS` entry, so a change to it alone selects `rust` and `rust-worker`. `rust/plangraph-cli/src/ci_select/input_tests.rs` scans `rust/` for include
-literals, manifest-relative reads and checkout-relative inputs. Register new inputs in `rust/plangraph-cli/src/ci_select/inputs.rs`. For deployment tests, register each systemd unit
+skill also select Rust CI. og-memory pins `skills/structured-memory/SKILL.md` the same way. The `worker ` prefix on `src/plangraph/config/secret_paths.json` selects both `rust` and `rust-worker`. `rust/plangraph-cli/src/ci_select/input_tests.rs` scans `rust/` for include
+literals, manifest-relative reads and checkout-relative inputs. Register new inputs in `rust/plangraph-cli/src/ci_select/rust-inputs.txt`. For deployment tests, register each systemd unit
 and environment template they read. The merge-close tests read the
 `pg-reconcile-merged` and `pg-merge-close` (with `-continue`) service and timer units.
-`deploy/manifest.toml` and every unit suffix of `DEPLOY_UNIT_SUFFIXES` (also as `.in` templates) are `RUST_INPUTS` entries: the `deploy_manifest` tests read them.
+`deploy/manifest.toml` and deployment units with a recognized suffix, including `.in` templates, select Rust CI because the `deploy_manifest` tests read them.
 Add an explicit selection case in `rust/plangraph-cli/src/ci_select/input_tests.rs` for inputs the scan misses, such as unit
 filenames joined to a deployment directory by a helper. `rust/pg-spawnd/` and
 `rust/Cargo.*` also select `rust-worker`; its helper and tests share the cached target.
-Files read or executed by Rust tests (for example `src/plangraph/catalog_data.py` and `src/plangraph/routing_errors.py` run by `rust/pg-spawnd/tests/mimo_output_cap.rs`, and `.claude/settings.json`, whose SendMessage hook entry `rust/pg-hook/tests/settings_registration.rs` runs) are listed in `ci_select.RUST_INPUTS` so changes to them select the Rust suite.
+The registry includes files read or executed by Rust tests. For example, `rust/pg-spawnd/tests/mimo_output_cap.rs` runs `src/plangraph/catalog_data.py` and `src/plangraph/routing_errors.py`, and `rust/pg-hook/tests/settings_registration.rs` runs the SendMessage hook registered in `.claude/settings.json`.
 The scheduled review probe test imports `src/plangraph/planner/__init__.py` and embeds
 `deploy/systemd/plangraph-review-probe.service` to exercise its `ExecStart` command.
-Both paths select Rust CI through `RUST_INPUTS`.
+Both paths are registered to select Rust CI.
 The router liveness installation test selects Rust CI when its deployed config or watchdog changes.
 `skills/router-core/SKILL.md` selects Rust CI because the batch CLI tests check its command examples; `tests/fixtures/replan_slice_definition.json` does because the spawner's replan test asserts it.
-`ci_select.RUST_WORKER_INPUTS` lists inputs that also select the standalone
-Temporal worker job, including `tools/probe_admission_policy_guard.py`.
+Prefix a registry entry with `worker ` to also select the standalone Temporal
+worker job, as for `tools/probe_admission_policy_guard.py`.
 Include paths passed through read helpers too: `pg-hook` reads `docs-map.d/`,
 `docs/rust-hooks.md`, `tools/new_code_allowlist.txt` and its parity corpus at
 `tests/hooks/parity_payloads.json`; all four are explicit selector inputs.
@@ -912,7 +912,7 @@ runners remain CI responsibilities. A typical build host timing measurement is s
 required before claiming that host's five-minute done criterion.
 
 D-6054: OpenCode catalog integration tests use the shipped provider configuration
-and existing Python rendering helpers. Their inputs are listed in `RUST_INPUTS`
+and existing Python rendering helpers. Their inputs are registered in `rust-inputs.txt`
 so changes to catalog identities or rendering select the Rust CI suite.
 Run `plangraph probe-ledger` from the checkout to read or update measured routing
 availability. An unreadable or corrupt ledger refuses the command.
