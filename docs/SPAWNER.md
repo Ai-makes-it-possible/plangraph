@@ -73,7 +73,7 @@ before booking, and a failed seat in the initial group prevents approval.
 
 A native writer places its fast checks on the least-loaded eligible fleet host (see [native writer run contract](native-codex-writer.md#fast-check-placement)); `plangraph-spawn resume RUN_ID --prompt-file PATH` resumes a fix round on the owning host ([resume](native-codex-writer.md#resume-a-fix-round)).
 The placement probe receives the writer's Cargo target reservation. The check runner configures Cargo on the host that executes the check. Standalone native preflight uses the mount settings carried by its request when it has no launcher pin.
-The writer also passes its previous named fast-check failures to that host so the tests can replay before the affected suite.
+The writer passes its previous named fast-check failures to that host for replay before the affected suite and retries on its own host when the remote check times out under load.
 
 Python spawn identity removes repeated copies of the same project prefix before launching (for example, `demo:demo:KEY` becomes `demo:KEY`); other colon-qualified IDs remain intact. Record-derived completion SHAs must be exactly 40 hex characters, without trailing newlines; malformed heads refuse immediately rather than entering the persistence retry budget.
 The `evidence.json` manual path also refuses any supplied `item_key` or `key` that differs from `--key`, including null or conflicting aliases, before reading reviewer tokens or posting. Missing-seat events are deduplicated against launch events and remain persisted on dry runs and queue refusals.
@@ -114,9 +114,9 @@ from the worker-core hosts registry (`$XDG_CONFIG_HOME/plangraph/hosts.json`,
 or `~/.config/plangraph/hosts.json`), the same location used by fleet-sync.
 Local identity is `PLANGRAPH_HOST_NAME` when set, otherwise registry `self`;
 IDs and aliases resolve case-insensitively. The registry also supplies SSH
-routes, eligible roles, and the `public_repos` list of approved repository
-IDs (default `plangraph`). A public repository is matched by its Git common
-directory, so a linked worktree at any depth counts as the registered
+routes, eligible roles, and the `public_repos` list of approved repository IDs (default `plangraph`).
+The spawner derives routes through the Rust registry projection. Remote `ps` keeps its `ps-hosts.json` routes when the bounded lookup cannot return valid route maps.
+A public repository is matched by its Git common directory, so a linked worktree at any depth counts as the registered
 checkout it belongs to. A host takes remote work only with `remote_placement: true`. Missing registry caps exclude a host from overflow. Local admission uses
 conservative defaults of floor 3000 MB and role 2048 MB when the registry is
 unavailable. The independent OOM guard (D-5057/D-5075) still applies.
@@ -217,7 +217,7 @@ and retains ordered creation evidence in `worktree_attempts`; `base_sha` is the
 attempt's starting commit (main head or continuation tip). A failed fixer creation
 records no worktree and a null cwd, never its parent's path. Runner `JobInfo.cwd`,
 process cwd and child PWD use that path. With the flag off, cwd is unchanged;
-dry runs create nothing. Admission fetches origin's default branch (an `origin/HEAD` that names a branch the remote lacks, as in a clone of a lane checkout, is unknown and the default is `main`) and refuses stale workers and continuations (`base_stale`); a review or judge of a `diff_ref` head is admitted on a lagging checkout or head when that head merges into the fetched origin tip without a conflict (`git merge-tree`; the run records `base_behind`), and refused `base_stale` on a conflict or a failed fetch; a card `base_decision` needs scoped operator proof from the configured decision authority to waive known lag; cleanup removes only unadmitted attempts created by this run and never continuations; detached CLI waits for admission (180-second timeout: `base_admission_timeout`, exit 1); the pre-launch leg probes inside that wait get a third of the timeout each and half in all per spawn (`leg_probe.ProbeBudget`), so a dispatched probe timeout books a probe failure and the spawn can fail over until it refuses `probe_budget_exhausted`; no pg-reap lock sharing is
+dry runs create nothing. Admission fetches origin's default branch (an `origin/HEAD` that names a branch the remote lacks, as in a clone of a lane checkout, is unknown and the default is `main`) and refuses stale workers and continuations (`base_stale`); a review or judge of a `diff_ref` head is admitted on a lagging checkout or head when that head merges into the fetched origin tip without a conflict (`pg-spawnd base-fresh --merges-cleanly` runs Git merge-tree; the run records `base_behind`), and refused `base_stale` on a conflict or a failed fetch; a card `base_decision` needs scoped operator proof from the configured decision authority to waive known lag; cleanup removes only unadmitted attempts created by this run and never continuations; detached CLI waits for admission (180-second timeout: `base_admission_timeout`, exit 1); the pre-launch leg probes inside that wait get a third of the timeout each and half in all per spawn (`leg_probe.ProbeBudget`), so a dispatched probe timeout books a probe failure and the spawn can fail over until it refuses `probe_budget_exhausted`; no pg-reap lock sharing is
 implemented, and enabling by default and the Rust port remain later slices. A refusal record names the refused card (`card_hash`, and `diff_head` for a `diff_ref`). A failed run that launched no spawner leg (native Codex, an external harness) keeps its own `reason` as `error` instead of the unlaunched legs' `run_terminated_before_leg` label.
 
 Session `launch` uses the same fetched-base admission before preparing launch arguments, reserving its counter or writing its prompt. A stale checkout refuses with the spawn `base_stale` reason and leaves only the session refusal audit.

@@ -400,6 +400,9 @@ the three hosts and ensure noninteractive SSH can find them. Configure the
 registry on each host so `self` names that host. `host-sync --install-release`
 refreshes both projections during installation. After a registry-only edit,
 run `python3 -m plangraph.fleet_sync genconfig write` to refresh them immediately.
+Remote `ps` uses `genconfig sources-or-empty` for a bounded checkout lookup.
+The lookup checks `PATH` and the user installation and checkout release
+directories when the installed launcher has supplied no helper path.
 Restart the affected spawner units. Run
 `python3 -m plangraph.spawner.host_ready --json` on each placement origin.
 Confirm each host reports a trusted checkout, matching main SHA, working
@@ -539,7 +542,9 @@ The shared Cargo pool uses CPU, memory and disk capacity. Admission records
 name the lock, holder PID and run. Final records include milliseconds waited.
 Dispatch applies each host's memory floor and load threshold, ranks eligible
 hosts by CPU load and pressure, and records the placement reason. Exit 75 or a
-completed `host_busy` result can retry on another eligible host. The `cargo.queue`
+completed `host_busy` result can retry on another eligible host. Exit 76
+reports a timeout on a loaded host and preserves the red receipt in the
+scope of the check. The `cargo.queue`
 oversight check reports a host when an active wait exceeds five minutes, a
 finished wait exceeds ten minutes, or the last hour's wait time exceeds build
 time. For long active waits it includes the waiting runs, lock holders and
@@ -617,3 +622,39 @@ block replacement. The daemon verifies its user service manager, saves the decis
 `spawnd-rss-restart.json` and exits for the manager to restart it. Busy or unverifiable
 instances continue serving and report the reason. On the first enabled host, read back a
 healthy new instance and compare it with the persisted restart decision before enabling another host.
+
+### Host work root
+
+`plangraph work-root --project PROJECT --kind runs|clones|trains|review` prints
+and prepares the checkout parent on the selected host work filesystem.
+`plangraph land-train fold-docs` prepares its disposable checkout in the
+repository's managed `trains` directory on hosts with a configured work root.
+`--outside DIRECTORY...` lists Git work copies outside the configured roots.
+It exits 1 when it finds a copy and 2 when the scan cannot complete.
+
+Host-run uses `plangraph work-root --attach REPO PATH REV` and
+`--detach REPO PATH` for temporary linked checkouts. The commands use the
+repository mutation lock and update the work-copy registry when configured.
+`--copies` lists registered work copies, `--usage` reports measured bytes and
+copy counts by host and project, and `--reconcile` updates the current host's
+rows against its configured roots.
+
+On native Windows, configure fixed drive roots such as `D:/` and prepare
+`plangraph/worktrees` on each eligible drive. The resolver verifies that the
+drive is writable and prints a path in the native spelling that Git accepts.
+
+## Worker environment from host profiles
+
+`host-sync run` applies the registered local profile during rollout.
+`plangraph host-sync --install-host-profile PROFILE` applies a specific file.
+The generated environment carries the ordered build and worktree mount lists,
+the drive policies, and the configured writer cap. An eligible build drive
+also supplies the default Cargo target. Host sync preserves other assignments
+and verifies the environment of any active service it restarts.
+
+`plangraph host-profile drift PROFILE` checks the generated files, active
+services, and drive floors. A missing WSL mount finding names its logon task.
+Host sync records these findings in the oversight inbox so each distinct drift
+can be tracked until the profile recovers.
+The native Codex readiness commit probe creates its source and linked checkout
+under the managed project runs directory when the host has a configured work root.

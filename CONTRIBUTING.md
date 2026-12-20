@@ -55,7 +55,8 @@ interpreter imports `psycopg` and runs `SELECT 1` before pytest. Missing optiona
 prerequisites and batches with no executed tests report `keeper-postgres: SKIPPED`.
 `KEEPER_POSTGRES` records the outcome with the exact clean checkout SHA or `workspace`.
 The landing and affected-test runners use the `plangraph postgres-test-source`
-classifier. Its import heuristic leaves SQLite-only tests in the general suite.
+classifier. Landing replay passes the pinned revision and path so the working
+tree cannot change the result. SQLite-only tests stay in the general suite.
 
 Keeper tests insert many rows with `World.execute_many`; `tests/test_keeper_tests_lint.py` refuses `w.conn.executemany`.
 
@@ -105,9 +106,9 @@ git and hook output to stderr while the hook enforces its per-step bounds.
 Preflight, the affected-test runner and `plangraph fast-checks` put rustup's bin directory (`$CARGO_HOME/bin`, else `~/.cargo/bin`) first on their children's `PATH` when it is missing, so they find cargo from a non-login shell. An owned receipt run waits for a cargo pool check slot (`<target>-pool/slot-N`, with slot zero reserved for writers) for `PG_FAST_CHECK_SLOT_WAIT_S` seconds, default 900. A timeout or a one-slot pool exits 75 busy before any check runs. Affected mode lints the crates whose sources changed and tests those crates and their dependents. The Rust step resolves `protoc` (`PROTOC`, then `~/.local/bin/protoc`, then `PATH`) before cargo when a target pulls a protobuf build script, and refuses within a second with a named message when it is missing. The shared subprocess runner kills the process group on a caller-supplied
 timeout or interruption, including nested worker sessions on Linux, then reaps
 git before reporting the failure.
-When a Rust compile check fails in the shared target, preflight logs the clean target
-and reruns the check there once. It uses that result and keeps the clean target for
-the remaining Rust checks in the run.
+When a Rust compile check fails in the shared target, preflight logs the clean target and reruns there once.
+It keeps the clean target for the remaining Rust checks. Fast checks report a Cargo
+preparation timeout as `host_busy` with the step label and zero tests started.
 
 The commit policy reads its exemptions from the base commit and checks the entire
 stack against `origin/main`.

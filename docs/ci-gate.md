@@ -51,6 +51,11 @@ tests or builds the full-run nextest archive. An empty package list uses the
 whole workspace. Historical bases retain separate Windows jobs for
 `pg-spawnd` and `pg-worker-core`.
 
+The Omnigraph deployment tests embed `deploy/bootstrap.sh` and
+`deploy/bootstrap.ps1`. The selector registers both scripts as Rust inputs.
+The `pg-policy` repository-configuration tests also read `.mcp.json` and
+`skills/batch-writer/references/procedures.md`, so the selector tracks both files.
+
 Skill text (`skills/**/*.md` and `skills/<name>/evals/evals.json`) selects only `pytest`, whose affected run picks the skill tests; the skills that Rust embeds keep their Rust jobs, and a skill eval file beside any non-text path runs the full suite. A push to `main` of a merge commit whose first-parent diff (renames split into delete and add) is only skill text and Markdown that no Rust, worker, unit or CI check reads runs the fast jobs only and reports `tested=true` with evidence `text-only merge`; any other path runs the affected selection (D-7122).
 
 Changes to `.mcp.json` or the batch-writer procedures select Rust CI. The `pg-policy` configuration tests read both files.
@@ -112,6 +117,10 @@ checks address standalone crates through their own Cargo manifests.
 The native PostgreSQL entry runner reads its test inventory from the pinned Git
 tree and includes the checkout's `tests/contract` directory when present. An empty
 inventory fails selection for that class.
+The `postgres-keeper-source` command in both CLIs reports backend compatibility
+for source on stdin. `plangraph postgres-test-source PATH` also applies the
+inventory's path and Keeper import rules. Replay passes `REV PATH` to apply
+those rules to a single committed file.
 
 The large-review prompt regression runs in the Linux Rust workspace job. It
 uses the checkout-built `plangraph` policy CLI and verifies that a real reviewer
@@ -241,6 +250,9 @@ procedures selects both `pytest` and `rust`.
 
 The OmniRoute deployment guide and train selection model write set also
 select Rust checks because Rust fixtures embed both files.
+The workstation gateway retirement runbook
+(`docs/omniroute-workstation-retirement.md`) selects Rust checks because
+`gateway_retirement.rs` reads it.
 
 The fleet snapshot test also selects Rust because the fast-checks fixture uses
 its path to exercise the spawner prebuild selection.
