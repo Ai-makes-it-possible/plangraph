@@ -2,7 +2,7 @@ path	write	budget	entry points	new or changed
 rust/plangraph-cli/src/keeper_policy.rs	write	700	admin commit-map route	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	800	installed authenticated route	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	720	single native Git operand resolver binding	changed
-rust/plangraph-cli/src/keeper_policy/native_migrations.rs	write	650	new append-only map migration registration	new
+rust/plangraph-cli/src/keeper_policy/native_migrations.rs	write	650	extend registry from IMPROVE-INVESTIGATION-RECORD	changed
 rust/plangraph-cli/src/keeper_commit_map.rs	write	520	shared resolver and map validation	changed
 rust/plangraph-cli/src/keeper_commit_map/storage.rs	write	570	imports and database snapshot	changed
 rust/plangraph-cli/src/keeper_commit_map/import.rs	write	610	dry-run accounting and admin operation	new
@@ -10,3 +10,12 @@ rust/plangraph-cli/src/keeper_commit_map/evidence.rs	write	630	native Git eviden
 src/plangraph/keeper/evidence_git.py	write	800	delete superseded adapter code and one native call line	changed
 rust/plangraph-cli/tests/keeper_commit_remap.rs	write	750	HTTP, ingest and evaluation integration	new
 docs/keeper-operations.md	write	950	map activation and evidence diagnostics	changed
+rust/plangraph-cli/src/keeper_commit_map/python_adapter.rs	write	630	native adapter type and alias snapshot context	new
+rust/plangraph-cli/src/keeper_commit_map/evidence/operations.rs	write	720	Git adapter operations and inherited fetch contract	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	720	authenticated per-evaluation binding	changed
+rust/keeper-git-adapter/Cargo.toml	write	180	native binding package declared from the shared adapter core	new
+rust/keeper-git-adapter/src/lib.rs	write	510	standalone Python binding factory	new
+rust/Cargo.toml	write	800	native binding member	changed
+rust/Cargo.lock	write	8500	native binding dependencies	changed
+src/plangraph/keeper/cli_check.py	write	850	remove old local adapter dispatch and delegate through native binding	changed
+src/plangraph/planner/phase_finish.py	write	800	remove old local adapter dispatch and delegate through native binding	changed

@@ -10,7 +10,12 @@
         "src/plangraph/keeper/store_read.py",
         "src/plangraph/keeper/api_routes.py",
         "rust/plangraph-cli/src/keeper_policy/lane_ancestry.rs",
-        "rust/plangraph-cli/src/keeper_policy/merge_refresh.rs"
+        "rust/plangraph-cli/src/keeper_policy/merge_refresh.rs",
+        "rust/plangraph-cli/src/feeder/adapters.rs",
+        "src/plangraph/keeper/store_ops.py",
+        "src/plangraph/keeper/store_legacy.py",
+        "src/plangraph/keeper/evidence_decisions.py",
+        "src/plangraph/keeper/snapshot_filter.py"
       ],
       "write_set": [
         "rust/pg-ctx/src/main.rs",
@@ -28,7 +33,8 @@
       ],
       "exports": [
         "pg-ctx lint",
-        "keeper-policy hygiene-disposition"
+        "keeper-policy hygiene-disposition",
+        "keeper-policy hygiene-input"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"

@@ -10,7 +10,10 @@
         "rust/worker-core/src/cargo_pool.rs",
         "rust/worker-core/src/work_disks.rs",
         "rust/plangraph-cli/src/feeder/capacity.rs",
-        "src/plangraph/spawner/overflow.py"
+        "src/plangraph/spawner/overflow.py",
+        "rust/worker-core/src/hosts.rs",
+        "rust/worker-core/src/package_placement.rs",
+        "rust/pg-spawnd/src/session/placement.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/host_sync.rs",
@@ -24,10 +27,14 @@
         "rust/pg-spawnd/src/session/remote.rs",
         "rust/plangraph-cli/src/site/host_run.rs",
         "rust/worker-core/src/bin/pg-host-readiness.rs",
-        "configuration/hosts/example-host.toml",
         "rust/plangraph-cli/tests/host_profile_enrollment.rs",
         "rust/pg-spawnd/tests/host_profile_placement.rs",
-        "docs/operations/worker-disks.md"
+        "docs/operations/worker-disks.md",
+        "rust/worker-core/tests/package_placement.rs",
+        "rust/worker-core/tests/host_readiness.rs",
+        "rust/worker-core/tests/host_launch.rs",
+        "rust/worker-core/tests/host_overflow.rs",
+        "rust/pg-spawnd/tests/placement_admission.rs"
       ],
       "exports": [
         "HostProfile::env",

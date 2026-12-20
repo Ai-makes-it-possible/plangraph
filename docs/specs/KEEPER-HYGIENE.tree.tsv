@@ -6,7 +6,7 @@ rust/pg-ctx/tests/keeper_lint.rs	write	500	report, unknown data and scope fixtur
 rust/plangraph-cli/src/keeper_policy.rs	write	800	hygiene disposition verbs	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	800	live cancel binding	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	800	native cancellation callback and existing transaction reuse	changed
-rust/plangraph-cli/src/keeper_policy/native_migrations.rs	write	800	disposition storage migration	new
+rust/plangraph-cli/src/keeper_policy/native_migrations.rs	write	800	extend registry from IMPROVE-INVESTIGATION-RECORD	changed
 rust/plangraph-cli/src/keeper_policy/hygiene.rs	write	710	disposition authority and cancellation port	new
 src/plangraph/keeper/store_verbs.py	write	800	delete cancel body, one Rust delegation	changed
 rust/plangraph-cli/tests/keeper_hygiene.rs	write	650	guard and race integration	new

@@ -2,11 +2,10 @@ path	write	budget	entry points	new or changed
 rust/plangraph-cli/src/keeper_policy.rs	write	750	category CLI and request dispatch	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	800	live category and read projection callback	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	800	typed Keeper auth and ready callback	changed
-rust/plangraph-cli/src/keeper_policy/native_migrations.rs	write	750	category registry migration	new
+rust/plangraph-cli/src/keeper_policy/native_migrations.rs	write	750	extend registry from IMPROVE-INVESTIGATION-RECORD	changed
 rust/plangraph-cli/src/keeper_policy/category.rs	write	630	category commands and transactions	new
 rust/plangraph-cli/src/keeper_policy/category/ready.rs	write	600	shared ready comparator and eligibility port	new
 rust/plangraph-cli/src/keeper_policy/category/experiment.rs	write	610	backfill and daily experiment reports	new
-src/plangraph/views.py	write	800	delete old ready selector and add one native call line	changed
 src/plangraph/keeper/store_create.py	write	880	definition port deletion and single native delegation	changed
 rust/plangraph-cli/src/feeder/mod.rs	write	800	typed task fields	changed
 rust/plangraph-cli/src/feeder/selection.rs	write	800	shared category precedence	changed

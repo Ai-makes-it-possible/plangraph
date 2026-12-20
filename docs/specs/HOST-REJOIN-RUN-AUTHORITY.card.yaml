@@ -10,7 +10,8 @@
         "rust/pg-spawnd/src/native_batch_services.rs",
         "rust/pg-spawnd/src/lane_guard.rs",
         "rust/worker-core/src/run/record.rs",
-        "src/plangraph/keeper/store_verbs.py"
+        "src/plangraph/keeper/store_verbs.py",
+        "rust/worker-core/src/slots/liveness.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/cli.rs",

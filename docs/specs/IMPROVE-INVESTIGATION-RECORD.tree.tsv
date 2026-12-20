@@ -11,3 +11,5 @@ rust/plangraph-cli/src/oversight/investigation.rs	write	575	loop and evaluator i
 rust/plangraph-cli/src/evidence/front_matter.rs	write	500	structured investigation link	changed
 rust/plangraph-cli/tests/keeper_investigation.rs	write	750	server, migration and replay tests	new
 docs/keeper-operations.md	write	950	authority and rollout procedure	changed
+src/plangraph/keeper/db_pg.py	write	800	replace migration transaction with one native runner call	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	620	pre-serve callback registration	changed

@@ -9,7 +9,9 @@
         "rust/pg-spawnd/src/install_check.rs",
         "rust/plangraph-cli/src/host_sync_release/readback.rs",
         "deploy/systemd/plangraph-host-sync.service",
-        "deploy/systemd/pg-worktree-sweep.service"
+        "deploy/systemd/pg-worktree-sweep.service",
+        "rust/plangraph-cli/src/host_sync_release/rollout.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_cli.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/cli.rs",
@@ -24,10 +26,17 @@
         "rust/pg-spawnd/src/session/remote.rs",
         "rust/pg-spawnd/tests/worker_rejoin.rs",
         "rust/worker-core/tests/worker_host_liveness.rs",
-        "docs/host-tools.md"
+        "docs/host-tools.md",
+        "rust/plangraph-cli/src/host_sync_release.rs",
+        "rust/plangraph-cli/src/host_sync_release/rejoin_readback.rs",
+        "rust/plangraph-cli/tests/host_sync_rejoin_readback.rs",
+        "rust/worker-core/src/worker_host_rejoin_wire.rs",
+        "rust/plangraph-cli/src/host_sync.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_cli.rs"
       ],
       "exports": [
         "pg-spawnd rejoin HOST",
+        "plangraph host-sync rejoin-readback",
         "PG_REJOIN_RUN_RECONCILER",
         "worker_host::placement_refusal"
       ],
@@ -35,7 +44,7 @@
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test worker_host_liveness && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test worker_rejoin",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test worker_host_liveness && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test worker_rejoin && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rejoin_readback",
       "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test host_launch",
       "window_class": "128k",
       "risk_tags": [

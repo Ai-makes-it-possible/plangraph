@@ -10,7 +10,11 @@ rust/pg-spawnd/src/session/placement.rs	write	650	local and remote trait admissi
 rust/pg-spawnd/src/session/remote.rs	write	720	forwarded profile environment	changed
 rust/plangraph-cli/src/site/host_run.rs	write	800	explicit target profile environment	changed
 rust/worker-core/src/bin/pg-host-readiness.rs	write	800	profile drift	changed
-configuration/hosts/example-host.toml	write	160	inventory schema example	changed
 rust/plangraph-cli/tests/host_profile_enrollment.rs	write	550	generation, sets and drift	new
 rust/pg-spawnd/tests/host_profile_placement.rs	write	500	direct, overflow and forwarded placement	new
 docs/operations/worker-disks.md	write	620	installation and rollback	changed
+rust/worker-core/tests/package_placement.rs	write	800	existing candidate fixture with absent traits	changed
+rust/worker-core/tests/host_readiness.rs	write	800	existing candidate fixture with absent traits	changed
+rust/worker-core/tests/host_launch.rs	write	800	existing candidate fixture with absent traits	changed
+rust/worker-core/tests/host_overflow.rs	write	800	existing candidate fixture with absent traits	changed
+rust/pg-spawnd/tests/placement_admission.rs	write	800	existing candidate fixture with absent traits	changed

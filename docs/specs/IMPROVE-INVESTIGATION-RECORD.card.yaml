@@ -10,7 +10,10 @@
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
         "src/plangraph/keeper/schema_pg.py",
         "src/plangraph/keeper/auth.py",
-        "src/plangraph/keeper/store_support.py"
+        "src/plangraph/keeper/store_support.py",
+        "src/plangraph/keeper/db_pg.py",
+        "src/plangraph/keeper/daemon.py",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy.rs",
@@ -24,13 +27,18 @@
         "rust/plangraph-cli/src/oversight/investigation.rs",
         "rust/plangraph-cli/src/evidence/front_matter.rs",
         "rust/plangraph-cli/tests/keeper_investigation.rs",
-        "docs/keeper-operations.md"
+        "docs/keeper-operations.md",
+        "src/plangraph/keeper/db_pg.py",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs"
       ],
       "exports": [
         "investigation-start",
         "investigation-link",
         "investigation-finish",
-        "investigation-show"
+        "investigation-show",
+        "keeper-policy migrate-native",
+        "investigation-record-verdict",
+        "oversight investigation start"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
