@@ -281,7 +281,7 @@ with (patch.object(fleet_snapshot, '_projection_binary', return_value=cli),
         installed.mkdir(parents=True)
         for name in ('plangraph', 'pg-spawnd'):
             (installed / name).symlink_to(Path(cli).resolve())
-        with patch.dict(os.environ, HOME=str(root), PATH=str(root / 'empty-path')):
+        with patch.dict(os.environ, HOME=str(root), USERPROFILE=str(root), PATH=str(root / 'empty-path')):
             os.environ.pop('PLANGRAPH_LIFECYCLE_PUBLISHER')
             assert registry_sources(root) == (names, targets)
     (root / 'hosts.json').write_text('{')
