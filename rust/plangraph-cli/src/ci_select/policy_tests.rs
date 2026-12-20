@@ -3,6 +3,24 @@ use serde_json::{json, Value};
 
 use super::{evidence, gate, selection};
 
+/// A manually dispatched workflow retains the caller's explicit full selection.
+#[test]
+fn review_regression_ci_full_on_an_explicit_event() {
+    let argv = [
+        "--full",
+        "--event",
+        "workflow_dispatch",
+        "--head-ref",
+        "refs/heads/feature",
+    ]
+    .map(str::to_owned);
+    let args = super::args::Args::parse(&argv, &["full"], &["event", "head-ref"]).unwrap();
+    assert_eq!(
+        super::command::selection_mode(&args, args.candidate().unwrap()),
+        (true, false)
+    );
+}
+
 #[test]
 fn ci_select_always_job_list_has_all_four_policy_checks() {
     assert_eq!(

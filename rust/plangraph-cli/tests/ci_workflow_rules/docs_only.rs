@@ -66,7 +66,7 @@ fn main_dispatch_uses_the_event_heads_first_parent() {
     );
 }
 
-/// A root commit cannot publish an affected comparison base.
+/// A root commit refuses selection and publishes only the explicit empty base.
 #[test]
 fn main_dispatch_refuses_a_head_without_a_first_parent() {
     let dir = tempfile::tempdir().unwrap();
@@ -80,7 +80,88 @@ fn main_dispatch_refuses_a_head_without_a_first_parent() {
         String::from_utf8_lossy(&selection.stderr).contains("first parent"),
         "{selection:?}"
     );
-    assert!(!root.join("selection").exists());
+    assert_eq!(
+        std::fs::read_to_string(root.join("selection")).unwrap(),
+        "base=\n"
+    );
+}
+
+/// Every selection mode preserves the explicit base in the Actions output file.
+#[test]
+fn selector_publishes_the_explicit_base_across_output_paths() {
+    let fixture = tempfile::tempdir().unwrap();
+    let file = fixture.path().join("outputs");
+    for (base, flags, success) in [
+        (
+            "",
+            &["--event", "workflow_dispatch", "--head-ref", "feature"][..],
+            true,
+        ),
+        (
+            "",
+            &["--event", "workflow_dispatch", "--head-ref", "batch/demo"],
+            true,
+        ),
+        ("", &["--full"], true),
+        ("fixture-base", &["--full"], true),
+        ("", &["--json"], true),
+        ("fixture-base", &["--json"], true),
+        (
+            "",
+            &["--event", "pull_request", "--labels", "not-json"],
+            false,
+        ),
+        (
+            "fixture-base",
+            &["--event", "pull_request", "--labels", "not-json"],
+            false,
+        ),
+        (
+            "fixture-base",
+            &["--event", "push", "--land-creator-id", "not-an-id"],
+            false,
+        ),
+        (
+            "fixture-base",
+            &[
+                "--event",
+                "pull_request",
+                "--base-ref",
+                "main",
+                "--head-ref",
+                "land/train-fixture",
+                "--run-id",
+                "not-an-id",
+            ],
+            false,
+        ),
+    ] {
+        std::fs::write(&file, "").unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .current_dir(fixture.path())
+            .env("GITHUB_OUTPUT", &file)
+            .args(["ci", "select", "--base", base])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.success(), success, "{flags:?}: {result:?}");
+        let outputs = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(
+            outputs
+                .lines()
+                .filter(|line| line.starts_with("base="))
+                .collect::<Vec<_>>(),
+            [format!("base={base}")],
+            "{flags:?}: {outputs}"
+        );
+        if flags == ["--json"] {
+            assert!(serde_json::from_slice::<serde_json::Value>(&result.stdout)
+                .unwrap()
+                .is_object());
+        } else if success {
+            assert_eq!(outputs.as_bytes(), result.stdout);
+        }
+    }
 }
 
 /// Exercise the Git probe and gate for both pull requests and queue candidates.

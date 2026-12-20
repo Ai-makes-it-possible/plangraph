@@ -1,1 +1,1 @@
-- Tests dispatched on main compute the comparison base from the dispatched commit’s first parent before selecting affected suites.
+- Tests dispatched on main compute the comparison base from the dispatched commit’s first parent. The CI selector publishes every explicit base, including an empty one.

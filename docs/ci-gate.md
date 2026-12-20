@@ -77,7 +77,7 @@ targeting `main`, with `land-part` taking precedence. Manual dispatches use
 the same event selector and request the full tier on train and batch refs.
 `land` accepts a verified dispatch on the exact head and records its attempts.
 The affected tier uses the PR diff or the push to `main` from
-`github.event.before` to `github.sha`. A manual dispatch on `main` uses the dispatched commit's first parent. The Python jobs run
+`github.event.before` to `github.sha`. A manual dispatch on `main` uses the dispatched commit's first parent. The selector records explicit bases, including an empty value. The Python jobs run
 `tools/affected_tests.py --base <select base>`, and `rust-lint` applies Clippy
 to the packages named by `rust-packages`. The `rust` job replays affected
 tests or builds the full-run nextest archive. An empty package list uses the
