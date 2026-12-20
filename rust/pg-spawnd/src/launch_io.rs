@@ -172,11 +172,42 @@ mod tests {
     fn review_request_skips_cargo_admission_with_configured_mount() {
         with_configured_mount(
             "review_request_skips_cargo_admission_with_configured_mount",
-            |mount| {
-                let python = mount.join("python");
-                pg_worker_core::executable_test_support::write_private_executable(
-                    &python,
-                    r#"#!/bin/sh
+            |mount| assert_private_review_target(mount, &|key| env::var_os(key)),
+        );
+    }
+
+    /// The host profile can configure a build mount without exporting it to the daemon.
+    #[test]
+    fn review_request_uses_build_mounts_from_the_host_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("plangraph")).unwrap();
+        fs::write(
+            root.join("plangraph/hosts.json"),
+            json!({"self":"fixture", "hosts":[{"id":"fixture", "repos":{"plangraph":{"root":root}}}]}).to_string(),
+        )
+        .unwrap();
+        let profile = pg_worker_core::host_profile::HostProfile::path_in(root, "fixture");
+        fs::create_dir_all(profile.parent().unwrap()).unwrap();
+        fs::write(
+            profile,
+            "host = 'fixture'\n[[drives]]\npath = '/mnt/fixture-build'\nroles = ['build']\norder = 1\nmin_free_gb = 1\n",
+        )
+        .unwrap();
+        assert_private_review_target(root, &|key| {
+            (key == "XDG_CONFIG_HOME").then(|| root.as_os_str().to_owned())
+        });
+    }
+
+    /// Assert the private target passed to the adapter for both live requests and dry runs.
+    fn assert_private_review_target(
+        root: &Path,
+        lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    ) {
+        let python = root.join("python");
+        pg_worker_core::executable_test_support::write_private_executable(
+            &python,
+            r#"#!/bin/sh
 set -eu
 cat >/dev/null
 test -z "${PLANGRAPH_BUILD_MOUNTS-}"
@@ -185,34 +216,31 @@ test "$CARGO_TARGET_DIR" = "$CARGO_BUILD_BUILD_DIR"
 printf '%s' "$PLANGRAPH_ADMITTED_CARGO_TARGET" > "${0%/*}/received"
 printf '{"argv":["true"],"cwd":"%s","stdin":null,"env":{"CARGO_TARGET_DIR":"%s","PLANGRAPH_ADMITTED_CARGO_TARGET":"adapter-only"}}\n' "${0%/*}" "$CARGO_TARGET_DIR"
 "#,
-                );
-                let adapter = LaunchAdapter::from_lookup(&|key| match key {
-                    "PG_SPAWND_PYTHON" => Some(python.clone().into_os_string()),
-                    BUILD_MOUNTS => env::var_os(key),
-                    _ => None,
-                });
-                for dry_run in [false, true] {
-                    let run_id = pg_worker_core::run::record::new_run_id();
-                    let request = json!({"role":"review", "run_id":run_id, "dry_run":dry_run});
-                    let launch = adapter
-                        .request(mount, &request, Duration::from_secs(5))
-                        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
-                    let target = PathBuf::from(&launch.spec.env["CARGO_TARGET_DIR"]);
-                    let pin: Placement =
-                        serde_json::from_slice(&fs::read(mount.join("received")).unwrap()).unwrap();
-                    assert_eq!(pin, Placement::legacy(target.to_path_buf()));
-                    assert_eq!(target.file_name().unwrap(), "cargo-target");
-                    assert_eq!(
-                        target.parent().unwrap().parent().unwrap(),
-                        mount.canonicalize().unwrap().join("launch").join(run_id)
-                    );
-                    assert_eq!(target.exists(), !dry_run);
-                    assert!(!launch.spec.env.contains_key(PIN_ENV));
-                    drop(launch);
-                    assert!(!target.exists());
-                }
-            },
         );
+        let adapter = LaunchAdapter::from_lookup(&|key| match key {
+            "PG_SPAWND_PYTHON" => Some(python.clone().into_os_string()),
+            _ => lookup(key),
+        });
+        for dry_run in [false, true] {
+            let run_id = pg_worker_core::run::record::new_run_id();
+            let request = json!({"role":"review", "run_id":run_id, "dry_run":dry_run});
+            let launch = adapter
+                .request(root, &request, Duration::from_secs(5))
+                .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+            let target = PathBuf::from(&launch.spec.env["CARGO_TARGET_DIR"]);
+            let pin: Placement =
+                serde_json::from_slice(&fs::read(root.join("received")).unwrap()).unwrap();
+            assert_eq!(pin, Placement::legacy(target.to_path_buf()));
+            assert_eq!(target.file_name().unwrap(), "cargo-target");
+            assert_eq!(
+                target.parent().unwrap().parent().unwrap(),
+                root.canonicalize().unwrap().join("launch").join(run_id)
+            );
+            assert_eq!(target.exists(), !dry_run);
+            assert!(!launch.spec.env.contains_key(PIN_ENV));
+            drop(launch);
+            assert!(!target.exists());
+        }
     }
 
     /// Implement preparation leaves the configured drive available for writer admission.

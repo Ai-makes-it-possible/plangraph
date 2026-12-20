@@ -4,14 +4,14 @@ Outcome. A Unix review launch with configured build mounts uses an isolated Carg
 
 - plan_source. D-7341 and pipeline-plan-1095, attended round 8 direction SHA-256 66f46ae73e7b6337e6892785bf3cd5a4fc952fb794940f9fa70fff28af57e2d1.
 - base commit. 9d4e8d4168124f3c3120e13f758a246486cd5e76
-- card SHA-256. 7c698072159390043202f84de5a56e1c65cf20062f99ab9bba76e1f6e069011a
-- tree SHA-256. b1317eda91a0a9f34cc9fdde94ca7995610630792b9a1ed9a954bad570d2cb6d
+- card SHA-256. 73a95f18448e914f022afb1a74a2d02bedff5f004550099f8eea29b41a14134c
+- tree SHA-256. b132a8cada3323223da9ed07bf0317d188789a32cdbd4ff9291e45749c3d8c2b
 - evidence_after_deploy. Record a review dry run on a host with configured build mounts and confirm one completed review's supervisor reclaimed its private target.
 
 ## Decisions
 
 - D1. Reuse the existing Rust launch adapter placement protocol. Pass a private legacy placement in the adapter process environment and leave the launch runner and its environment builder unchanged.
-- D2. Allocate under the canonical run launch directory when `PLANGRAPH_BUILD_MOUNTS` is configured. Keep the existing adapter-selected warm target on other hosts. An adapter reply without a Cargo target keeps its existing behavior and releases the reservation.
+- D2. Allocate under the canonical run launch directory when Cargo admission's resolver finds build mounts configured in the environment, host registry, or host profile. Keep the existing adapter-selected warm target on hosts without configured mounts. An adapter reply without a Cargo target keeps its existing behavior and releases the reservation.
 - D3. The launch adapter removes its temporary pin from the child environment and logs preparation or handoff failures with their cause. The compatibility runner and liveness probes retain main's admission and lease behavior.
 - D4. Review r2: superseded by the native launch adapter design. The runner subprocess and its unvalidated explicit-target projection are removed. Writer mount admission needs no new behavior or duplicate test.
 - D5. Review r3: answered, runner.py equals main. The 136 GiB fixture only existed on the superseded review base. No Python source or test from main was removed by this PR.
@@ -28,7 +28,7 @@ Outcome. A Unix review launch with configured build mounts uses an isolated Carg
 
 | Row | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |
-| B1 | E1 | An ordinary review on a mount-configured worker receives a private target in its run scratch. | X1 |
+| B1 | E1 | An ordinary review on a mount-configured worker receives a private target in its run scratch, including when only the host profile configures the mounts. | X1 X12 |
 | I1 | E2 | A review target in run scratch is reclaimed independently of the harness's environment keys. | X2 X6 |
 | S1 | E2 | Relative, external, and redirected target paths are excluded from reclaim. | X3 |
 | I2 | E1 | Writer preparation keeps the configured build mount for admission. | X4 |
@@ -50,8 +50,9 @@ Outcome. A Unix review launch with configured build mounts uses an isolated Carg
 - X9. E4, changed. cargo target pg-spawnd::runs::review_cargo_tests::split_review_reclaims_the_parent_target_before_preparing_parts. Asserts I3's split result.
 - X10. E1, preserved. cargo target pg-spawnd::review_split::tests::executor_tests::split_executor_dry_run_uses_valid_cards_and_returns_full_preview_records. Asserts B3's observable result.
 - X11. E4, changed. cargo target pg-spawnd::runs::review_cargo_tests::rejected_review_start_reclaims_the_prepared_cargo_target. Asserts I3's rejected-start result.
+- X12. E1, changed. cargo target pg-spawnd::launch::io::tests::review_request_uses_build_mounts_from_the_host_profile. Asserts B1's private target comes from profile-only mount configuration.
 
 ## Scope and reuse
 
-- R1. Reuse the existing `cargo_child_env`, build placement serialization, review scratch convention, and lease- and identity-checked reclaim function.
+- R1. Reuse the existing `cargo_child_env`, Cargo admission mount resolver and placement serialization, review scratch convention, and lease- and identity-checked reclaim function.
 - N1. No shared build mount policy, Python source, review harness configuration, or non-Unix supervisor changes.

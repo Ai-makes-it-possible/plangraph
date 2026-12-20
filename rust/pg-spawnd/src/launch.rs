@@ -31,7 +31,7 @@ pub(crate) struct LaunchAdapter {
     program: Option<std::ffi::OsString>,
     python: std::ffi::OsString,
     #[cfg(unix)]
-    build_mounts_configured: bool,
+    cargo_mounts: std::io::Result<bool>,
 }
 #[cfg(all(test, unix))]
 #[path = "launch_tests.rs"]
@@ -181,15 +181,19 @@ impl LaunchAdapter {
     pub(crate) fn from_env() -> Self {
         Self::from_lookup(&|key| std::env::var_os(key))
     }
-    /// Resolve the adapter commands from the supplied environment lookup.
+    /// Resolve the adapter commands and build mount configuration from the supplied environment.
     pub(crate) fn from_lookup(lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Self {
+        let program = lookup("PG_SPAWND_LAUNCH_CMD").filter(|s| !s.is_empty());
         Self {
-            program: lookup("PG_SPAWND_LAUNCH_CMD").filter(|s| !s.is_empty()),
+            #[cfg(unix)]
+            cargo_mounts: if program.is_none() {
+                pg_worker_core::cargo_build_target::has_configured_mounts(lookup)
+            } else {
+                Ok(false)
+            },
+            program,
             python: lookup("PG_SPAWND_PYTHON")
                 .unwrap_or_else(|| if cfg!(windows) { "python" } else { "python3" }.into()),
-            #[cfg(unix)]
-            build_mounts_configured: lookup(pg_worker_core::cargo_build_target::BUILD_MOUNTS)
-                .is_some_and(|mounts| !mounts.is_empty()),
         }
     }
     /// Exercise the adapter directly without retaining the resolved launch inputs.
@@ -243,10 +247,10 @@ impl LaunchAdapter {
             cmd
         };
         #[cfg(unix)]
-        let review_target = if self.program.is_none()
-            && self.build_mounts_configured
-            && request["role"] == "review"
-        {
+        let review_target = if request["role"] == "review"
+            && *self.cargo_mounts.as_ref().map_err(|error| {
+                internal(&format!("review Cargo mount configuration failed: {error}"))
+            })? {
             let run_id = request["run_id"]
                 .as_str()
                 .ok_or_else(|| internal("missing review run ID"))?;

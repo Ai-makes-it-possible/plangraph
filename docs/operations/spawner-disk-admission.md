@@ -96,9 +96,10 @@ profiles. Over-cap busy hosts refuse a building role with
 `cargo_target_cap`, which names the measured cache path. If a conflicting lease
 blocks native push preflight, the receipt identifies the holder PIDs visible to
 the Linux worker. The receipt reports when the worker cannot verify a PID.
-On Unix hosts with `PLANGRAPH_BUILD_MOUNTS` configured, the review launch adapter
-gives the existing Cargo environment builder a private `cargo-target` inside the
-run's `state/launch` directory. Without configured build mounts, review
+On Unix, the review launch adapter uses Cargo admission's mount configuration
+from the environment, host registry, or host profile. When mounts are configured,
+it gives the Cargo environment builder a private `cargo-target` inside the run's
+`state/launch` directory. Without configured build mounts, review
 preparation keeps the adapter's existing target. A Claude test sandbox can supply
 its own target within the same run directory. Discarded launches release their
 private targets before dispatch or on start failure. The supervisor reclaims the

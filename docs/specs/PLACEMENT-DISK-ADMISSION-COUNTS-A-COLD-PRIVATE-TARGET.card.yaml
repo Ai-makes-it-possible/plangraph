@@ -4,7 +4,6 @@
     "PLACEMENT-DISK-ADMISSION-COUNTS-A-COLD-PRIVATE-TARGET": {
       "outcome": "Prepare and reclaim private per-run Cargo targets for Unix review harnesses without changing writer or probe admission.",
       "read_set": [
-        "rust/worker-core/src/cargo_build_target.rs",
         "rust/worker-core/src/cargo_cache.rs",
         "src/plangraph/spawner/host_ready.py",
         "src/plangraph/spawner/launch_spec.py",
@@ -31,7 +30,9 @@
         "rust/pg-spawnd/src/runs.rs",
         "rust/pg-spawnd/src/runs_progress_tests.rs",
         "rust/pg-spawnd/src/runs_review_cargo_tests.rs",
-        "rust/pg-spawnd/tests/review_prompt_argv_limit.rs"
+        "rust/pg-spawnd/tests/review_prompt_argv_limit.rs",
+        "rust/worker-core/src/cargo_build_profile.rs",
+        "rust/worker-core/src/cargo_build_target.rs"
       ],
       "exports": [],
       "forbid_paths": [

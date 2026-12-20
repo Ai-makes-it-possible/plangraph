@@ -19,7 +19,8 @@ rust/pg-spawnd/src/runs.rs	write	yes	E4	changed
 rust/pg-spawnd/src/runs_progress_tests.rs	write	yes	E4	changed
 rust/pg-spawnd/src/runs_review_cargo_tests.rs	write	yes	E2 E4	changed
 rust/pg-spawnd/tests/review_prompt_argv_limit.rs	write	yes	E1 E2	changed
-rust/worker-core/src/cargo_build_target.rs	read	yes	E1	preserved
+rust/worker-core/src/cargo_build_profile.rs	write	yes	E1	changed
+rust/worker-core/src/cargo_build_target.rs	write	yes	E1	changed
 rust/worker-core/src/cargo_cache.rs	read	yes	E2	preserved
 src/plangraph/spawner/host_ready.py	read	yes	E1 E3	preserved
 src/plangraph/spawner/launch_spec.py	read	yes	E1	preserved

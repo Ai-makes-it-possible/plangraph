@@ -19,6 +19,13 @@ pub(super) struct BuildConfig {
     managed_writer: bool,
 }
 
+/// Check whether Cargo build mounts are configured, without probing the filesystems.
+pub fn has_configured_mounts(lookup: &dyn Fn(&str) -> Option<OsString>) -> io::Result<bool> {
+    Ok(BuildConfig::local_with(lookup)?
+        .mounts
+        .is_some_and(|mounts| !mounts.is_empty()))
+}
+
 /// Admit a build or revalidate headroom on a saved run's mount.
 pub fn resolve(pin: Option<&Placement>) -> io::Result<Placement> {
     BuildConfig::local()?.resolve(pin, false)
@@ -97,15 +104,22 @@ fn registry(path: &Path) -> io::Result<Option<Value>> {
 impl BuildConfig {
     /// Resolve the physical host from registry self. The incoming card cannot select its profile.
     pub(super) fn local() -> io::Result<Self> {
-        let home = env::var("HOME").unwrap_or_default();
-        let config = env::var_os("XDG_CONFIG_HOME")
+        Self::local_with(&|key| env::var_os(key))
+    }
+
+    /// Resolve the local host's build configuration from the supplied environment lookup.
+    fn local_with(lookup: &dyn Fn(&str) -> Option<OsString>) -> io::Result<Self> {
+        let home = lookup("HOME")
+            .and_then(|value| value.into_string().ok())
+            .unwrap_or_default();
+        let config = lookup("XDG_CONFIG_HOME")
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
             .or_else(|| (!home.is_empty()).then(|| Path::new(&home).join(".config")));
         let mut result = Self {
-            host: env::var("PLANGRAPH_HOST_NAME").ok(),
-            mounts: env::var_os(BUILD_MOUNTS).filter(|value| !value.is_empty()),
-            policy: env::var_os(BUILD_POLICY).filter(|value| !value.is_empty()),
+            host: lookup("PLANGRAPH_HOST_NAME").and_then(|value| value.into_string().ok()),
+            mounts: lookup(BUILD_MOUNTS).filter(|value| !value.is_empty()),
+            policy: lookup(BUILD_POLICY).filter(|value| !value.is_empty()),
             managed_writer: false,
         };
         #[cfg(all(target_os = "linux", debug_assertions, feature = "test-support"))]
