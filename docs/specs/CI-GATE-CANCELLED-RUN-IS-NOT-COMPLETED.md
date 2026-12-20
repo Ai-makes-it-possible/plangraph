@@ -17,7 +17,7 @@ An abandoned Actions attempt must leave a new full PR run free to establish its 
 
 ## State and ownership
 
-The selector consumes the status and Actions listing from the current job. Unavailable or unusable evidence restores normal full-suite selection. The job owns the read-only API call and strips its token before Cargo (`.github/workflows/tests.yml:162`).
+The selector consumes the status and Actions listing from the current job. The workflow passes both files only when both API requests succeed. If the runs request fails after the statuses request succeeds, neither file supplies reuse evidence. An eligible full PR therefore schedules its full suite, even when the discarded statuses contain an earlier failure. The job owns the read-only API calls and strips its token before Cargo (`.github/workflows/tests.yml:162`, `rust/plangraph-cli/src/ci_select/command.rs::select`).
 
 ## Call paths
 
@@ -29,7 +29,7 @@ Extend `evidence::duplicate` and preserve the existing status description and ga
 
 ## Tests
 
-`full_pr_duplicate_requires_current_terminal_attempt` drives the actual selector and gate steps for a cancelled predecessor, a genuinely failed predecessor and an earlier status from a superseded attempt. The cancelled and superseded cases fail at base because the legacy selector skips the new suites. The genuine failure is a control. Cover matching success and missing run metadata as controls beside `ci_select_landing_and_duplicate_evidence`.
+`full_pr_duplicate_requires_current_terminal_attempt` drives the actual selector and gate steps for a cancelled predecessor, a genuinely failed predecessor, a superseded attempt and a failed runs lookup after a successful statuses lookup. The failed lookup must leave `duplicate` unset, select full coverage and allow the gate to use the new job results. The cancelled and superseded cases fail at the original base because the legacy selector skipped the new suites. The genuine failure is a control. `ci_select_landing_and_duplicate_evidence` covers matching success and missing run metadata.
 
 ## Non-goals
 

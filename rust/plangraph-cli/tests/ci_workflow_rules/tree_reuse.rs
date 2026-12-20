@@ -209,6 +209,7 @@ fn full_pr_duplicate_requires_current_terminal_attempt() {
         }
     "#;
     for (conclusion, attempt, expected) in [
+        ("unavailable", 1, true),
         ("cancelled", 1, true),
         ("failure", 1, false),
         ("failure", 2, true),
@@ -219,7 +220,9 @@ fn full_pr_duplicate_requires_current_terminal_attempt() {
         let statuses = json!([{"context": "train-ci", "state": "failure",
             "creator": {"login": "github-actions[bot]"},
             "description": format!("{merge} pr 37 run 11 attempt 1")}]);
-        std::fs::write(fixture.path().join("runs"), runs.to_string()).unwrap();
+        if conclusion != "unavailable" {
+            std::fs::write(fixture.path().join("runs"), runs.to_string()).unwrap();
+        }
         std::fs::write(fixture.path().join("statuses"), statuses.to_string()).unwrap();
         std::fs::write(&output, "").unwrap();
         let result = Command::new("bash")
@@ -258,6 +261,10 @@ fn full_pr_duplicate_requires_current_terminal_attempt() {
             .filter_map(|line| line.split_once('='))
             .map(|(key, value)| (key.to_owned(), value.to_owned()))
             .collect();
+        if expected {
+            assert_eq!(outputs.get("full").map(String::as_str), Some("true"));
+            assert!(!outputs.contains_key("duplicate"));
+        }
         let result = run_gate(
             gate,
             "pull_request",

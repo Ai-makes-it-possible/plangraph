@@ -1,1 +1,1 @@
-- B2 CI now verifies the recorded attempt before reusing a full pull request result, so cancelled and superseded attempts leave a fresh run free to establish its own verdict.
+- B2 CI verifies the current attempt before reusing a full pull request result and selects a fresh full suite when either evidence lookup fails.
