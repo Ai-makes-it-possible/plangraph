@@ -2,9 +2,9 @@
 use super::rollout::restore::unit_dir;
 use super::ReleaseStamp;
 use crate::deploy_manifest::stamp::{committed_blob, UnitRecord, UnitRecords};
+use crate::deploy_manifest::unit_activation::Activation;
 use crate::deploy_manifest::{
-    is_template, on_roles, report, retired_unit, scan, Manifest, Scope, UnitEntry, MANIFEST_PATH,
-    RETIRED_UNIT_FILES,
+    report, retired_unit, scan, Manifest, MANIFEST_PATH, RETIRED_UNIT_FILES,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -13,6 +13,7 @@ use std::{
 };
 
 pub(super) const EXPLICIT_COPY: &str = "explicit_copy";
+const EXPLICIT_COPIES: &str = "explicit:copies";
 
 pub(super) struct Plan {
     pub(super) writes: BTreeMap<PathBuf, Vec<u8>>,
@@ -71,6 +72,11 @@ pub(super) fn prepare(
     } else {
         crate::deploy_manifest::this_host_roles(&report::config(home)).map_err(io::Error::other)?
     };
+    let applicable: BTreeSet<_> = manifest
+        .units_for(&roles)
+        .into_iter()
+        .map(|entry| entry.name.as_str())
+        .collect();
     let dir = unit_dir(home);
     let mut plan = Plan {
         writes: BTreeMap::new(),
@@ -79,6 +85,7 @@ pub(super) fn prepare(
         retired: retired_files(&dir)?,
     };
     let mut destinations = BTreeSet::new();
+    let mut managed = BTreeSet::new();
     for entry in &manifest.unit {
         if retired_unit(&entry.name) || entry.files.iter().any(|name| retired_unit(name)) {
             return Err(io::Error::other(format!(
@@ -87,9 +94,22 @@ pub(super) fn prepare(
             )));
         }
         let source_dir = entry.source_dir();
-        let skip = skip_family(entry, &roles)?;
+        let activation = entry.activation();
+        let skip = match activation {
+            Activation::NotDeployed(reason) => Some(reason),
+            _ if !cfg!(target_os = "linux") => Some("systemd_unavailable"),
+            Activation::System => Some("operator_install"),
+            Activation::Rendered(_) => Some("separate_installer"),
+            Activation::NoEnableUnit => Some("no_unit_to_enable"),
+            _ if applicable.contains(entry.name.as_str()) => None,
+            _ if roles.is_empty() => {
+                return Err(io::Error::other(format!("host roles are unknown for unit family {}. Set PG_HOST_ROLES, host-roles, or the local registry role", entry.name)));
+            }
+            _ => Some("role_not_applicable"),
+        };
         let family = plan.records.entry(entry.name.clone()).or_default();
         for member in &entry.files {
+            managed.insert(member.as_str());
             let named = source_dir == "deploy/systemd" && explicit.contains(member);
             let record = if let Some(reason) = skip.filter(|_| !named) {
                 UnitRecord::skipped(reason)
@@ -114,18 +134,20 @@ pub(super) fn prepare(
             };
             family.insert(member.clone(), record);
         }
-        if skip.is_none() {
-            let target = entry.installed_enable_unit().map_err(io::Error::other)?;
-            validate_name(target)?;
-            if is_template(target) {
+        match (skip, activation) {
+            (None, Activation::Template(target)) => {
+                validate_name(target)?;
                 family.insert(target.into(), UnitRecord::installed("instance_required"));
-            } else {
+            }
+            (None, Activation::Direct(target)) => {
+                validate_name(target)?;
                 plan.activate.push((entry.name.clone(), target.to_owned()));
             }
+            _ => {}
         }
     }
     for name in explicit {
-        if !retired_unit(name) && destinations.insert(name) {
+        if !retired_unit(name) && !managed.contains(name.as_str()) && destinations.insert(name) {
             validate_name(name)?;
             queue_file(
                 repo,
@@ -134,32 +156,13 @@ pub(super) fn prepare(
                 dir.join(name),
                 &mut plan.writes,
             )?;
+            plan.records
+                .entry(EXPLICIT_COPIES.into())
+                .or_default()
+                .insert(name.clone(), UnitRecord::installed(EXPLICIT_COPY));
         }
     }
     Ok(plan)
-}
-
-/// Determine which manifest families the local installer may activate.
-fn skip_family<'a>(entry: &'a UnitEntry, roles: &BTreeSet<String>) -> io::Result<Option<&'a str>> {
-    if let Some(reason) = entry.not_deployed.as_deref() {
-        return Ok(Some(reason));
-    }
-    if !cfg!(target_os = "linux") {
-        return Ok(Some("systemd_unavailable"));
-    }
-    if entry.scope == Scope::System {
-        return Ok(Some("operator_install"));
-    }
-    if entry.installer.is_some() {
-        return Ok(Some("separate_installer"));
-    }
-    if on_roles(&entry.hosts, roles) {
-        return Ok(None);
-    }
-    if roles.is_empty() {
-        return Err(io::Error::other(format!("host roles are unknown for unit family {}. Set PG_HOST_ROLES, host-roles, or the local registry role", entry.name)));
-    }
-    Ok(Some("role_not_applicable"))
 }
 
 /// Refuse paths and option-shaped names in explicit copies and activation commands.

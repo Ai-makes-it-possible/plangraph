@@ -303,7 +303,6 @@ mod tests {
             "listed": [{"key":"demo:A", "reason":"evidence_unverified: role_not_applicable: fixture"}],
             "deployment_pending": [{
                 "key":"demo:B",
-                "reason":"deploy_pending",
                 "missing":["fixture:pg-feeder.timer","remote:pg-snapshot-pull.timer","live_evidence_missing"],
                 "owner_holds":["fixture:pg-feeder.timer"]
             }]

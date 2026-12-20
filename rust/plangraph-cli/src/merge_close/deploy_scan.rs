@@ -123,7 +123,11 @@ fn classify_with(
             .filter_map(Value::as_str)
             .collect::<Vec<_>>()
             .join(", ");
-        row["reason"] = json!(reason);
+        if reason != "deploy_pending" {
+            row["reason"] = json!(reason);
+        } else if let Some(fields) = row.as_object_mut() {
+            fields.remove("reason");
+        }
         row["owner_holds"] = json!(held);
         if !excluded.is_empty() {
             row["role_exclusions"] = json!(excluded);
@@ -197,7 +201,7 @@ fn deploy_scan_reports_owner_hold_and_applies_snapshot_roles() {
     let mut response = raw.clone();
     classify_at(&mut response, home.path(), &config, None);
     let rows = &response["deployment_pending"];
-    assert_eq!(rows[0]["reason"], "deploy_pending");
+    assert!(rows[0].get("reason").is_none());
     assert_eq!(rows[0]["owner_holds"], json!(["PRIMARY:pg-feeder.timer"]));
     assert_eq!(response["listed"][0]["reason"], "evidence_unverified: deploy_pending: PRIMARY:pg-feeder.timer, reader:pg-snapshot-pull.timer, live_evidence_missing");
     assert_eq!(

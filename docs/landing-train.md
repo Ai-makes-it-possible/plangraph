@@ -606,9 +606,9 @@ When ancestry cannot be resolved, the line report starts with `INCOMPLETE`
 and lists the heads it could classify. The count command returns an error
 until the projection is complete.
 
-The `alpha.intake` check also uses fresh host readiness and configured writer
-caps. It reports a ready host with unused places after 30 minutes without a
-run while another host is at its writer cap.
+The `alpha.intake` check uses fresh host readiness and writer caps from the
+Oversight registry. It reports a ready host with unused places after 30 minutes
+without a run while another host is at its writer cap.
 
 Provide `--accept-dir DIR` and optionally `--single-seat LEGS` to compare the
 historical receipt with the current train seat policy. The oversight runner

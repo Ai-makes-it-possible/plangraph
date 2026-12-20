@@ -97,11 +97,7 @@ impl HostFacts for LocalFacts<'_> {
 }
 
 pub(crate) fn config(home: &Path) -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".config"))
-        .join("plangraph")
+    crate::paths::config(home, std::env::var_os("XDG_CONFIG_HOME").as_deref())
 }
 
 pub(crate) fn ledger_dir(home: &Path) -> PathBuf {

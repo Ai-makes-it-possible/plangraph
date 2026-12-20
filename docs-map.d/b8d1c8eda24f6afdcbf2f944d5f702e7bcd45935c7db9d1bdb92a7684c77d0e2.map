@@ -1,1 +1,1 @@
-rust/pg-spawnd/tests/runstate_generation/release.rs -> docs/SPAWNER.md
+rust/pg-spawnd/tests/runstate_generation/release.rs -> docs/operations/spawner-run-queries.md

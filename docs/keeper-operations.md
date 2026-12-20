@@ -455,7 +455,8 @@ The deployment scan reports `owner_hold` for missing feeder units on the local
 host while `feeder.off` is present. It uses the deploy role map for missing
 host and unit pairs, so a keeper-only host has no snapshot-pull requirement.
 When a row contains additional missing evidence, the row stays deployment
-pending and the feeder pairs carry their own hold disposition.
+pending without a row-level reason, and the feeder pairs carry their own hold
+disposition. The listed refusal retains `deploy_pending`.
 The hold and role exclusions explain the refusal in the report. Closing an
 item still requires Keeper's deployment evidence.
 

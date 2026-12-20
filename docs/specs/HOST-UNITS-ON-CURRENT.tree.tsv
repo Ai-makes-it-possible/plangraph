@@ -47,3 +47,19 @@ rust/plangraph-cli/src/host_sync_release/rollout_preview.rs	write	-	address host
 rust/plangraph-cli/src/host_sync_release/unit_plan.rs	write	-	address host-unit replay and deployment report review	new
 rust/plangraph-cli/src/oversight/mod.rs	write	-	address host-unit replay and deployment report review	changed
 rust/plangraph-cli/tests/merge_close.rs	write	-	address host-unit replay and deployment report review	changed
+docs/SPAWNER.md	write	-	keep fixture documentation within the lane document cap	changed
+rust/pg-spawnd/tests/runstate_generation/release.rs	write	-	install a complete fixture release and verify its units	changed
+docs/operations/spawner-run-queries.md	write	-	document the installed release fixture	changed
+docs/operations/oversight-inbox.md	write	-	document the shared config directory and malformed registry refusal	changed
+rust/plangraph-cli/src/deploy_manifest/unit_activation.rs	write	-	share manifest activation exclusions	new
+rust/plangraph-cli/src/land/deploy_derive.rs	write	-	apply manifest activation exclusions in deploy derivation	changed
+rust/plangraph-cli/src/paths.rs	write	-	resolve the Plangraph config directory	changed
+rust/plangraph-cli/src/flow_snapshot/mod.rs	write	-	use the shared config directory	changed
+rust/plangraph-cli/src/oversight/collect.rs	write	-	resolve inventory from the same config directory as roles	changed
+rust/plangraph-cli/tests/oversight.rs	write	-	register the Oversight role integration tests	changed
+rust/plangraph-cli/tests/oversight/roles.rs	write	-	verify CLI config precedence and malformed registry refusal	new
+docs-map.d/b8d1c8eda24f6afdcbf2f944d5f702e7bcd45935c7db9d1bdb92a7684c77d0e2.map	write	-	map the release fixture to the run-query documentation	changed
+docs-map.d/1ec99cb23d3e6b21d09365ca2636b610ac3b930cb4ea3aaeb74d40ba59e30e79.map	write	-	map manifest activation to the unit documentation	new
+docs-map.d/652fee36cfeeb8f95ef8b18326e5bc6f1ae123e942dba1aea0f880d1223da6f0.map	write	-	map Oversight role tests to the inbox documentation	new
+rust/plangraph-cli/src/oversight/checks/alpha.rs	write	-	share the config resolver with writer capacity observations	changed
+rust/plangraph-cli/src/oversight/checks/writer_balance.rs	write	-	read writer capacity from the configured inventory	changed

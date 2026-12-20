@@ -2,19 +2,29 @@ use super::*;
 
 /// Publish another fixture revision with a role-scoped service and timer.
 fn with_units() -> Fixture {
+    with_units_in("systemd")
+}
+
+/// Publish the fixture family from the specified directory under deploy.
+fn with_units_in(directory: &str) -> Fixture {
     let mut fixture = Fixture::new();
     Fixture::git_at(&fixture.repo, &["merge", "--ff-only", &fixture.tip]);
     fs::write(
         fixture.repo.join("deploy/manifest.toml"),
-        r#"
+        format!(
+            r#"
 [[unit]]
 name = "pg-feeder"
 files = ["pg-feeder.service", "pg-feeder.timer"]
+dir = "{directory}"
 hosts = ["keeper"]
 first_run = "observer runs"
-"#,
+"#
+        ),
     )
     .unwrap();
+    let dir = fixture.repo.join("deploy").join(directory);
+    fs::create_dir_all(&dir).unwrap();
     for (name, body) in [
         (
             "pg-feeder.service",
@@ -25,7 +35,7 @@ first_run = "observer runs"
             include_str!("../../../../deploy/systemd/pg-feeder.timer"),
         ),
     ] {
-        fs::write(fixture.repo.join("deploy/systemd").join(name), body).unwrap();
+        fs::write(dir.join(name), body).unwrap();
     }
     Fixture::git_at(&fixture.repo, &["add", "deploy"]);
     Fixture::git_at(
@@ -83,14 +93,19 @@ esac
     fixture
 }
 
-/// Query the published release receipt including its unit dispositions.
-fn receipt(fixture: &Fixture) -> Value {
-    let output = fixture.command(&[
+/// Run the release receipt and file verification command.
+fn check_release(fixture: &Fixture) -> std::process::Output {
+    fixture.command(&[
         "host-sync",
         "--check-release",
         fixture.repo.to_str().unwrap(),
         &fixture.tip,
-    ]);
+    ])
+}
+
+/// Query the published release receipt including its unit dispositions.
+fn receipt(fixture: &Fixture) -> Value {
+    let output = check_release(fixture);
     assert!(output.status.success(), "{output:?}");
     serde_json::from_slice(&output.stdout).unwrap()
 }
@@ -275,29 +290,45 @@ fn preview_names_manifest_activation_and_hold_without_mutation() {
 /// Explicit user unit files can be copied even when the manifest skips activation.
 #[test]
 fn explicit_unit_copy_survives_manifest_role_mismatch() {
-    let fixture = with_units();
-    fs::write(
-        fixture.home.join(".config/plangraph/host-roles"),
-        "worker\n",
-    )
-    .unwrap();
-    let mut config: Value = serde_json::from_slice(&fs::read(&fixture.config).unwrap()).unwrap();
-    config["units"] = json!(["pg-feeder.service"]);
-    fs::write(&fixture.config, config.to_string()).unwrap();
+    for (directory, copied) in [("systemd", true), ("other-units", false)] {
+        let fixture = with_units_in(directory);
+        fs::write(
+            fixture.home.join(".config/plangraph/host-roles"),
+            "worker\n",
+        )
+        .unwrap();
+        let mut config: Value =
+            serde_json::from_slice(&fs::read(&fixture.config).unwrap()).unwrap();
+        config["units"] = json!(["pg-feeder.service"]);
+        fs::write(&fixture.config, config.to_string()).unwrap();
+        let output = fixture.run();
+        assert!(output.status.success(), "{directory}: {output:?}");
+        let dir = fixture.home.join(".config/systemd/user");
+        assert_eq!(dir.join("pg-feeder.service").is_file(), copied);
+        assert!(!dir.join("pg-feeder.timer").exists());
+        assert_eq!(
+            receipt(&fixture)["units"]["pg-feeder"]["pg-feeder.service"]["installed"],
+            copied
+        );
+    }
+}
+
+/// Readback detects changes to explicit unit files outside the manifest.
+#[test]
+fn explicit_unit_readback_detects_unmanifested_file_drift() {
+    let fixture = Fixture::new();
+    fixture.checks(Some("success"));
     let output = fixture.run();
     assert!(output.status.success(), "{output:?}");
-    assert!(fixture
-        .home
-        .join(".config/systemd/user/pg-feeder.service")
-        .is_file());
-    assert!(!fixture
-        .home
-        .join(".config/systemd/user/pg-feeder.timer")
-        .exists());
-    assert_eq!(
-        receipt(&fixture)["units"]["pg-feeder"]["pg-feeder.service"]["installed"],
-        true
-    );
+    let published = receipt(&fixture);
+    let unit = fixture.home.join(".config/systemd/user/fixture.service");
+    fs::write(unit, "drift").unwrap();
+    let output = check_release(&fixture);
+    assert!(!output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("fixture.service"), "{stderr}");
+    let record = &published["units"]["explicit:copies"]["fixture.service"];
+    assert_eq!(record["skipped"], "explicit_copy");
 }
 
 /// Refuse an unresolved or unreadable role map before publishing the release binaries.

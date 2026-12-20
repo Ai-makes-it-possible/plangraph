@@ -14,16 +14,16 @@ struct Sample {
     places: u64,
 }
 
-/// Observe fresh readiness using the same profile ceiling the native writer dispatcher sees.
+/// Observe fresh readiness and writer ceilings using the configured host registry.
 pub(super) fn observe(
-    home: &Path,
+    config: &Path,
     repo: &Path,
     host_ready: &Path,
     starts: &BTreeMap<String, i64>,
     prior: &Value,
     now: i64,
 ) -> Result<(BTreeMap<String, Value>, usize), String> {
-    let registry = home.join(".config/plangraph/hosts.json");
+    let registry = config.join("hosts.json");
     if !registry.try_exists().map_err(|error| error.to_string())? {
         return Ok((BTreeMap::new(), 0));
     }
@@ -128,7 +128,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let hosts = ["fixture-idle", "fixture-loaded"];
-        let registry = root.join(".config/plangraph/hosts.json");
+        let config = root.join("xdg/plangraph");
+        let registry = config.join("hosts.json");
         fs::create_dir_all(registry.parent().unwrap()).unwrap();
         let os = if cfg!(windows) { "windows" } else { "linux" };
         let rows = hosts.map(|host| json!({
@@ -161,23 +162,23 @@ mod tests {
         write_ready(hosts[1], 1, &["run-one"]);
         let mut starts = BTreeMap::new();
         let prior = json!({(hosts[0]):{"since":1000,"at":now - 60}});
-        let (observed, invalid) = observe(root, root, &ready, &starts, &prior, now).unwrap();
+        let (observed, invalid) = observe(&config, root, &ready, &starts, &prior, now).unwrap();
         assert_eq!(invalid, 0);
         assert_eq!(observed.len(), 1);
         assert_eq!(observed[hosts[0]]["since"], 1000);
         assert_eq!(observed[hosts[0]]["loaded_host"], hosts[1]);
         starts.insert(hosts[0].into(), 1500);
-        let (observed, invalid) = observe(root, root, &ready, &starts, &prior, now).unwrap();
+        let (observed, invalid) = observe(&config, root, &ready, &starts, &prior, now).unwrap();
         assert_eq!(invalid, 0);
         assert_eq!(observed[hosts[0]]["since"], 1500);
         write_ready(hosts[1], 0, &[]);
-        assert!(observe(root, root, &ready, &starts, &prior, now)
+        assert!(observe(&config, root, &ready, &starts, &prior, now)
             .unwrap()
             .0
             .is_empty());
         fs::write(&profile, "broken profile").unwrap();
         write_ready(hosts[1], 1, &["run-one"]);
-        let (observed, invalid) = observe(root, root, &ready, &starts, &prior, now).unwrap();
+        let (observed, invalid) = observe(&config, root, &ready, &starts, &prior, now).unwrap();
         assert!(observed.is_empty());
         assert_eq!(invalid, 1);
     }

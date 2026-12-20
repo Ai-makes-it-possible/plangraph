@@ -94,7 +94,7 @@ pub(super) fn verify(
     let explicit: Vec<_> = installed
         .values()
         .flat_map(|family| family.iter())
-        .filter(|(_, record)| record.skipped.as_deref() == Some(EXPLICIT_COPY))
+        .filter(|(_, record)| record.installed && record.skipped.as_deref() == Some(EXPLICIT_COPY))
         .map(|(name, _)| name.clone())
         .collect();
     let Plan {

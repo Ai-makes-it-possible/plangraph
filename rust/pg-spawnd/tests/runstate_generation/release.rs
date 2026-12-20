@@ -49,11 +49,10 @@ pub(super) fn install_release(home: &Path) -> PathBuf {
         let dir = family.source_dir();
         fs::create_dir_all(repo.join(&dir)).unwrap();
         for file in &family.files {
-            fs::copy(
-                source.join("../..").join(&dir).join(file),
+            write_executable(
                 repo.join(&dir).join(file),
-            )
-            .unwrap();
+                fs::read(source.join("../..").join(&dir).join(file)).unwrap(),
+            );
         }
     }
     fs::write(

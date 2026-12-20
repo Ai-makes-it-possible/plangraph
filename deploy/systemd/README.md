@@ -198,8 +198,10 @@ Host sync installs the release's manifest files for the host's roles and enables
 and starts their user timers and services. The release receipt's `units` map
 records each file's installation, enablement and skip reason. Root-owned units,
 rendered output and template instances keep their documented setup steps. The
-optional `units` array publishes additional tracked user unit files, including
-definitions omitted by role selection. Explicit copies keep their separate
+optional `units` array publishes additional tracked definitions from
+`deploy/systemd`, including files in that directory omitted by role selection.
+Families shipped in other directories keep their manifest scope. Release
+readback verifies explicit copies against the pinned definitions, with separate
 activation requirements. Missing role information blocks a role-scoped release
 before binaries are replaced. Host sync preserves runtime enablement and removes
 previously installed landing-train tick definitions after disarming the timer.

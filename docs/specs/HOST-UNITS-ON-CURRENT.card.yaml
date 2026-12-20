@@ -4,7 +4,6 @@
     "HOST-UNITS-ON-CURRENT": {
       "outcome": "Reconcile the pinned release's manifest units on each assigned host and surface owner holds in deployment evidence.",
       "read_set": [
-        "rust/plangraph-cli/src/land/deploy_derive.rs",
         "rust/plangraph-cli/src/oversight/checks/units.rs",
         "rust/worker-core/src/host_launch.rs",
         "deploy/systemd/pg-feeder.service",
@@ -60,7 +59,23 @@
         "rust/plangraph-cli/src/host_sync_release/rollout_preview.rs",
         "rust/plangraph-cli/src/host_sync_release/unit_plan.rs",
         "rust/plangraph-cli/src/oversight/mod.rs",
-        "rust/plangraph-cli/tests/merge_close.rs"
+        "rust/plangraph-cli/tests/merge_close.rs",
+        "docs/SPAWNER.md",
+        "rust/pg-spawnd/tests/runstate_generation/release.rs",
+        "docs/operations/spawner-run-queries.md",
+        "docs/operations/oversight-inbox.md",
+        "rust/plangraph-cli/src/deploy_manifest/unit_activation.rs",
+        "rust/plangraph-cli/src/land/deploy_derive.rs",
+        "rust/plangraph-cli/src/paths.rs",
+        "rust/plangraph-cli/src/flow_snapshot/mod.rs",
+        "rust/plangraph-cli/src/oversight/collect.rs",
+        "rust/plangraph-cli/tests/oversight.rs",
+        "rust/plangraph-cli/tests/oversight/roles.rs",
+        "docs-map.d/b8d1c8eda24f6afdcbf2f944d5f702e7bcd45935c7db9d1bdb92a7684c77d0e2.map",
+        "docs-map.d/1ec99cb23d3e6b21d09365ca2636b610ac3b930cb4ea3aaeb74d40ba59e30e79.map",
+        "docs-map.d/652fee36cfeeb8f95ef8b18326e5bc6f1ae123e942dba1aea0f880d1223da6f0.map",
+        "rust/plangraph-cli/src/oversight/checks/alpha.rs",
+        "rust/plangraph-cli/src/oversight/checks/writer_balance.rs"
       ],
       "exports": [
         "plangraph host-sync run",

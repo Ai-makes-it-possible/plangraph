@@ -40,7 +40,7 @@ pub(crate) struct ReleaseReceipt {
 
 pub(crate) type UnitRecords = BTreeMap<String, BTreeMap<String, UnitRecord>>;
 
-/// The release install's disposition for one member of a manifest unit family.
+/// The release install's disposition for one manifest member or explicit unit copy.
 #[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UnitRecord {

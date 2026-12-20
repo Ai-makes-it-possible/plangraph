@@ -32,6 +32,7 @@ pub mod stamp;
 #[cfg(test)]
 mod stamp_tests;
 pub mod systemd;
+pub(crate) mod unit_activation;
 mod validate;
 
 pub use roles::{host_roles, this_host_roles};
