@@ -45,6 +45,7 @@
         "Version 1 protected split-review membership and integration provenance",
         "Version 1 generation-bound history and full source result",
         "Version 1 reconciled item credit input and real-source acceptance attribution",
+        "G0b producer prerequisite POST /v1/part_review_reconcile",
         "plangraph keeper-outbox part-credit URL BUNDLE_DIR"
       ],
       "forbid_paths": [

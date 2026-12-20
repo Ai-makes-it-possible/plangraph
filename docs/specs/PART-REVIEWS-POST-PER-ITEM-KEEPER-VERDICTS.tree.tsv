@@ -6,7 +6,7 @@ rust/plangraph-cli/src/keeper_outbox/transport.rs	write	90	authenticated part-cr
 rust/plangraph-cli/src/keeper_outbox/tests.rs	write	85	stable delivery and refusal tests	changed
 rust/plangraph-cli/tests/keeper_events.rs	write	10	register protected sink fixture	changed
 rust/plangraph-cli/tests/keeper_events/part_credit.rs	write	330	authenticated per-item credit tests	new
-rust/plangraph-cli/tests/keeper_events/part_credit_fixture.rs	write	260	Rust Keeper sink and replay fixtures	new
+rust/plangraph-cli/tests/keeper_events/part_credit_fixture.rs	write	260	launch production G0b service and drive authenticated HTTP replay	new
 docs/KEEPER.md	write	45	contract and evidence	changed
 docs/SPAWNER.md	write	45	contract and evidence	changed
 docs/REVIEW-METHOD.md	write	45	contract and evidence	changed

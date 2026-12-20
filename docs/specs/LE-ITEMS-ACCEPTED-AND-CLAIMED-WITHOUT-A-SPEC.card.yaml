@@ -16,6 +16,7 @@
         "src/plangraph/keeper/context_sources.py",
         "src/plangraph/keeper/evidence_git.py",
         "src/plangraph/keeper/oversight_policy.py",
+        "src/plangraph/keeper/schema_pg.py",
         "src/plangraph/keeper/store.py",
         "src/plangraph/keeper/store_create.py",
         "src/plangraph/keeper/store_ops.py",
