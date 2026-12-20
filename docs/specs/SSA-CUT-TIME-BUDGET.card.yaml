@@ -1,0 +1,53 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SSA-CUT-TIME-BUDGET": {
+      "outcome": "Validate urgent-class timing against measured shadow observations and report takeover rates.",
+      "read_set": [
+        "rust/pg-session-cutover-model/src/invariants.rs",
+        "rust/pg-session-cutover-model/src/transition.rs",
+        "rust/pg-session-cutover-model/supervisor/src/trace.rs",
+        "rust/pg-session-cutover-model/supervisor/tests/fixtures/timing-v1.json",
+        "rust/plangraph-cli/src/state_shadow/journal.rs",
+        "docs/state-shadow.md",
+        "rust/plangraph-cli/src/state_shadow/local.rs",
+        "rust/plangraph-cli/src/state_shadow/github.rs",
+        "rust/plangraph-cli/src/state_shadow/sources.rs"
+      ],
+      "write_set": [
+        "rust/pg-session-cutover-model/src/lib.rs",
+        "rust/pg-session-cutover-model/src/params.rs",
+        "rust/pg-session-cutover-model/src/calibration.rs",
+        "rust/pg-session-cutover-model/tests/scenarios_timing.rs",
+        "rust/pg-session-cutover-model/tests/shadow_calibration.rs",
+        "rust/pg-session-cutover-model/supervisor/tests/conformance.rs",
+        "rust/plangraph-cli/src/state_shadow/mod.rs",
+        "rust/plangraph-cli/src/state_shadow/calibration.rs",
+        "rust/plangraph-cli/tests/state_shadow_calibration.rs",
+        "docs/session-cutover-model.md",
+        "changelog.d/SSA-CUT-TIME-BUDGET.md",
+        "rust/plangraph-cli/Cargo.toml",
+        "rust/Cargo.lock"
+      ],
+      "exports": [
+        "rust/pg-session-cutover-model/src/params.rs:check_supervised",
+        "rust/plangraph-cli/src/state_shadow/mod.rs:run"
+      ],
+      "forbid_paths": [
+        "deploy/",
+        "src/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-session-cutover-model && cargo test --manifest-path rust/pg-session-cutover-model/supervisor/Cargo.toml -p pg-session-supervisor && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test state_shadow_calibration",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 21500,
+      "heldout_check": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib state_shadow::tests"
+    }
+  }
+}
