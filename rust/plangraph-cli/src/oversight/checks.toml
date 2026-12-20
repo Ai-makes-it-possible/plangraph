@@ -41,6 +41,16 @@ to = ["orchestrator", "overseer"]
 clear_after = 1
 
 [[check]]
+id = "runs.failure-reasons"
+signal = "daily counts and Keeper incidents for terminal run failures"
+algorithm = "threshold"
+period = 3600
+hosts = ["keeper"]
+dedup = "runs.failure-reasons:<host>:<subject>"
+to = ["attended-impl", "orchestrator", "overseer"]
+clear_after = 1
+
+[[check]]
 id = "pr.ready"
 signal = "an ACCEPT stopped counting or an accepted head outside a train has waited over an hour"
 algorithm = "threshold"

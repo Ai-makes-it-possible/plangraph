@@ -1,12 +1,14 @@
 //! Git freshness, writer-family trailer extraction, and per-file diff helpers for `plangraph review`.
 use crate::base_fresh::{check_ref_with_lag, python_command};
 use crate::review::ReviewArgs;
+use pg_worker_core::git::merges_cleanly;
 use pg_worker_core::review_split::valid_diff_path;
 use pg_worker_core::run::record::RunRecord;
 use pg_worker_core::worktree::Detached;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 #[derive(Debug, Clone)]
 pub struct ResolvedRange {
@@ -200,7 +202,8 @@ fn resolve_range(
             |origin| {
                 use crate::land::git::is_ancestor;
                 is_ancestor(&repo_root, &base_sha, &head_sha) == Ok(true)
-                    && is_ancestor(&repo_root, &head_sha, origin) == Ok(true)
+                    && (is_ancestor(&repo_root, &head_sha, origin) == Ok(true)
+                        || merges_cleanly(&repo_root, origin, &head_sha, Duration::from_secs(60)))
             },
         )
         .map_err(|reason| format!("refused: {reason}"))?;
@@ -359,4 +362,39 @@ mod tests {
             1
         );
     }
+}
+
+/// Review lag can be accepted for the pinned main tip only when the two histories merge.
+#[cfg(unix)]
+#[test]
+fn review_lag_requires_a_clean_merge_of_the_exact_commits() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src");
+    std::os::unix::fs::symlink(source, repo.join("src")).unwrap();
+    let git = |args: &[&str]| {
+        let output = pg_worker_core::git_test_support::command(dir.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    let change = |file, content| {
+        std::fs::write(repo.join(file), content).unwrap();
+        git(&["add", file]);
+        git(&["commit", "-qm", "fixture"]);
+        git(&["rev-parse", "HEAD"])
+    };
+    let base = change("shared", "base\n");
+    let head = change("shared", "review change\n");
+    git(&["checkout", "--detach", &base]);
+    let advanced = change("upstream", "independent main change\n");
+    git(&["update-ref", "refs/remotes/origin/main", &advanced]);
+    assert_eq!(git(&["merge-base", &advanced, &head]), base);
+    resolve_range(repo, &base, &head, None, Some(false)).unwrap();
+    let conflicting = change("shared", "conflicting main change\n");
+    git(&["update-ref", "refs/remotes/origin/main", &conflicting]);
+    assert!(resolve_range(repo, &base, &head, None, Some(false)).is_err());
 }

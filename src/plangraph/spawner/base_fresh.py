@@ -92,18 +92,10 @@ def base_fresh(repo, *, default=None, fetch=True, timeout=60, ref='HEAD') -> dic
     """Compare `ref` (default: the run cwd's HEAD) with origin's default branch, fetching by default."""
     return _check(repo, default, fetch, timeout, ref)
 def merges_cleanly(repo, origin, head, timeout=60):
-    """True when `head` merges into the commit `origin` without a textual conflict (git merge-tree);
-    any git failure (missing object, unknown revision, old git) is False."""
-    if not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', origin or '') or not isinstance(head, str) \
-            or not head or head.startswith('-'):
-        return False
     try:
-        merged = subprocess.run(['git', '-C', os.fspath(repo), 'merge-tree', '--write-tree', '--no-messages',
-                                 origin, head], env=_git_env(), capture_output=True, text=True,
-                                encoding='utf-8', errors='replace', timeout=timeout)
+        return subprocess.run([os.environ.get('PLANGRAPH_BIN') or 'pg-spawnd', 'base-fresh', '--merges-cleanly', os.fspath(repo), origin if isinstance(origin, str) else '', head if isinstance(head, str) else '', str(timeout)], capture_output=True, timeout=timeout + 2).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
-    return merged.returncode == 0
 
 def fresh_worktree_base(repo, *, base='origin/main', default='main', fetch=True):
     """Fetch, fast-forward main safely, and refuse a stale worktree creation base."""

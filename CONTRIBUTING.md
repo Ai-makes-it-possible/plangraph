@@ -4,7 +4,13 @@ Run `python3 tools/preflight.py --base origin/main --head HEAD` before pushing: 
 PASS/FAIL/SKIP/INFRA summary; failed checks with HTTP 5xx output in any family (including policy) are inferred as INFRA and retried once; persistent INFRA exits 3, other failures exit 1. The Rust step prints `CARGO_TARGET_DIR` (or its default
 `rust/target`) before running Cargo. pg-spawnd CLI integration tests reuse Cargo's executable unless `CARGO_TARGET_DIR` (or `CARGO_BUILD_TARGET_DIR`) points outside the checkout. For that shared case they build into `<shared
 target>/cli-tests/<checkout path hash>`, so another checkout cannot replace their CLI and extra output stays under the shared cap. Preflight pins Cargo to `PLANGRAPH_CARGO_TARGET_DIR` (default `~/.cache/plangraph/cargo-target`), disables incremental
-builds and holds the shared cleanup lease. Cached policy reuse tries once. Builds wait up to five seconds for the lease and check the cache cap before and after Cargo. Keep the configured shared target. See [disk limits and
+builds. Managed compilers take the exclusive cleanup lease on their physical target.
+Cached policy reuse tries once with a read lease. Policy and Rust commands wait up to
+five seconds, and the train CLI fixture build waits up to 600 seconds. Preflight checks
+the cache cap in Rust before and after Cargo. The native Cargo deadline includes
+lease waits, and the supervisor reaps the compiler tree before releasing the lease.
+Preflight cleans up staged policy and train executables through its existing cleanup
+scope. See [compiler admission](docs/ci-gate.md#preflight-compiler-admission) and [disk limits and
 cleanup](docs/operations/spawner-disk-admission.md). For md-sync changes, use a temporary `XDG_STATE_HOME` when testing repeated syncs so the invalid-row diagnostics ledger starts empty. md-sync screens closes using verified deploy evidence from the
 snapshot's current item epoch. Moving an open item into review advances its epoch, so the importer holds its close until the next import if it needs deploy proof. Keeper checks the latest landing when it applies a close.
 
@@ -17,6 +23,8 @@ shared target still exceeds its cap.
 Rust packages outside the `rust/` workspace (including `rust/worker`) run through
 their owning `Cargo.toml` with `--manifest-path`, including excluded packages
 without a `[workspace]` table. Worker tests use `--lib --bins` to stay offline.
+An exclusion-only workspace runs those checks without attempting to build
+`pg-policy` from the root manifest.
 
 Small checks have a 60-second timeout; cargo clippy/test have 600 seconds each and
 file-only affected preflight has 420 seconds (`TEST_TIMEOUT`) for selection and pytest together. Preflight sizes pytest-xdist from the host using half the cores, at most one worker per 2 GiB of available memory, and between 2 and 16 workers. If available memory cannot be read, preflight uses the core count alone. `PREFLIGHT_TEST_WORKERS` overrides the count. A timeout reports the step, deadline, and selected test count. A scrub FAIL skips the test step (summary line `SKIP tests`). The hook has no additional overall preflight bound.
@@ -47,7 +55,8 @@ interpreter imports `psycopg` and runs `SELECT 1` before pytest. Missing optiona
 prerequisites and batches with no executed tests report `keeper-postgres: SKIPPED`.
 `KEEPER_POSTGRES` records the outcome with the exact clean checkout SHA or `workspace`.
 The landing and affected-test runners use the `plangraph postgres-test-source`
-classifier. Its import heuristic leaves SQLite-only tests in the general suite.
+classifier. Landing replay passes the pinned revision and path so the working
+tree cannot change the result. SQLite-only tests stay in the general suite.
 
 Keeper tests insert many rows with `World.execute_many`; `tests/test_keeper_tests_lint.py` refuses `w.conn.executemany`.
 
@@ -97,9 +106,9 @@ git and hook output to stderr while the hook enforces its per-step bounds.
 Preflight, the affected-test runner and `plangraph fast-checks` put rustup's bin directory (`$CARGO_HOME/bin`, else `~/.cargo/bin`) first on their children's `PATH` when it is missing, so they find cargo from a non-login shell. An owned receipt run waits for a cargo pool check slot (`<target>-pool/slot-N`, with slot zero reserved for writers) for `PG_FAST_CHECK_SLOT_WAIT_S` seconds, default 900. A timeout or a one-slot pool exits 75 busy before any check runs. Affected mode lints the crates whose sources changed and tests those crates and their dependents. The Rust step resolves `protoc` (`PROTOC`, then `~/.local/bin/protoc`, then `PATH`) before cargo when a target pulls a protobuf build script, and refuses within a second with a named message when it is missing. The shared subprocess runner kills the process group on a caller-supplied
 timeout or interruption, including nested worker sessions on Linux, then reaps
 git before reporting the failure.
-When a Rust compile check fails in the shared target, preflight logs the clean target
-and reruns the check there once. It uses that result and keeps the clean target for
-the remaining Rust checks in the run.
+When a Rust compile check fails in the shared target, preflight logs the clean target and reruns there once.
+It keeps the clean target for the remaining Rust checks. Fast checks report a Cargo
+preparation timeout as `host_busy` with the step label and zero tests started.
 
 The commit policy reads its exemptions from the base commit and checks the entire
 stack against `origin/main`.

@@ -321,6 +321,8 @@ pub(super) fn run(argv: &[String]) -> i32 {
     };
     let root = Path::new(".");
     let result = match command.as_str() {
+        "preflight-process" => return super::preflight_cargo::process(args),
+        "preflight-policy-check" => return super::preflight_cargo::policy_check(args),
         "select" => select(root, args),
         "gate" => gate(root, args),
         "ci-full" => ci_full(args),

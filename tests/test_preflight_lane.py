@@ -159,7 +159,6 @@ fn sleeping_child() {
     real_run = preflight.run
     fake_runner(monkeypatch)
     fake_run = preflight.run
-    monkeypatch.setattr(preflight, "running_disk_refusal", lambda _: None)
     monkeypatch.setattr(preflight, "trim_shared_target", lambda _: None)
     monkeypatch.setattr(preflight, "run", lambda command, cwd, env: (
         real_run(command, cwd, env) if command[:3] == ["cargo", "nextest", "run"]
@@ -242,7 +241,6 @@ def test_lane_checks_a_committed_range(repo, monkeypatch, capsys, rust_source, d
     real_run = preflight.run
     fake_runner(monkeypatch)
     fake_run = preflight.run
-    monkeypatch.setattr(preflight, "running_disk_refusal", lambda _: None)
     monkeypatch.setattr(preflight, "trim_shared_target", lambda _: None)
     monkeypatch.setattr(preflight, "run", lambda command, cwd, env: (
         real_run(command, cwd, env) if command[:2] in (["cargo", "fmt"], ["cargo", "clippy"])

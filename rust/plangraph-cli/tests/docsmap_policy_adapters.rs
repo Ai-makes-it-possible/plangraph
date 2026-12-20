@@ -120,38 +120,6 @@ fn preflight_policy_target_uses_staged_cli_and_keys_all_build_inputs() {
 }
 
 #[test]
-fn unavailable_policy_key_cannot_reuse_or_build_under_a_fake_key() {
-    let root = tempfile::tempdir().unwrap();
-    python(
-        r#"
-from contextlib import nullcontext
-from pathlib import Path
-from unittest.mock import patch
-import json
-import os
-import sys
-
-sys.path.insert(0, str(Path(sys.argv[1]) / "tools"))
-import preflight
-
-root = Path(sys.argv[2])
-for error in (FileNotFoundError("no CLI"), ValueError("unknown policy-target"),
-              json.JSONDecodeError("no JSON from cargo", "", 0)):
-    with patch.object(preflight, "ci_data", side_effect=error) as cli, \
-         patch.object(preflight, "cargo_lease", return_value=nullcontext()), \
-         patch.object(preflight, "running_disk_refusal", return_value=None), \
-         patch.object(preflight, "run") as cargo:
-        assert preflight.reuse_policy(root, []) is None
-        code, output, binary = preflight.build_policy(root, os.environ, [])
-        assert code and "pg-policy cache key unavailable" in output and binary is None
-        assert cli.call_count == 2
-        cargo.assert_not_called()
-"#,
-        &[root.path()],
-    );
-}
-
-#[test]
 fn shadow_policy_requires_protected_review_for_fragment_paths() {
     python(
         r#"

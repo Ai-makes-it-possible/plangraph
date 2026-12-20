@@ -126,6 +126,11 @@ Linux installs a mode-0600 profile, sourced once by `.profile` and existing
 Windows stores both values in the user environment. Start a new session
 after setup (Windows applications may require sign-out to refresh environment).
 Unchanged files and cached pins are skipped on rerun; verification still runs.
-Dry-run only describes these steps: no reads of secrets, writes, npm or network.
+Dry-run prints the Omnigraph plan and skips the configuration helper and copy timer installer.
 No npm/curl diagnostics or private values are printed. A failed health check
 reports only its status; an unconfirmed path is skipped without another request.
+
+On Linux, applying bootstrap also calls `plangraph bootstrap-memory-copy` with
+the checkout. On a host with `og-memory.env`, the Rust command installs the
+outage-copy timer through the deploy manifest.
+See [outage copy](../docs/og-memory-contract.md#read-only-outage-copy).

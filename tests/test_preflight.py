@@ -129,7 +129,6 @@ def test_clippy_failure_is_verified_outside_the_shared_target(repo, monkeypatch,
     shared = repo / "shared-target"
     monkeypatch.setenv("PLANGRAPH_CARGO_TARGET_DIR", str(shared))
     monkeypatch.setattr(preflight, "rust_target_env", lambda env, cleanup: env)
-    monkeypatch.setattr(preflight, "running_disk_refusal", lambda root: None)
     monkeypatch.setattr(preflight, "require_protoc", lambda *args: None)
     command = ["cargo", "clippy", "-p", "fixture", "--all-targets"]
     monkeypatch.setattr(preflight, "rust_commands", lambda *args: [command])
@@ -311,15 +310,6 @@ def test_http_retry_recovers(repo, monkeypatch, capsys):
     assert "rerun once" in capsys.readouterr().out
 
 
-def test_default_root_is_script_relative(repo, monkeypatch):
-    calls = fake_runner(monkeypatch)
-    monkeypatch.chdir(repo)
-    monkeypatch.setattr(preflight, "rust_commands", lambda *a: [])
-    assert preflight.main(["--fast"]) == 0
-    assert all(cwd == Path(preflight.__file__).resolve().parents[1]
-               for _, cwd, _ in calls)
-
-
 @pytest.mark.parametrize("pin_only", [False, True])
 def test_rust_selection(repo, monkeypatch, pin_only):
     crate = repo / "rust/one"
@@ -472,15 +462,6 @@ def test_real_affected_argv(repo, monkeypatch):
     assert "--files-only" in seen[0]
 
 
-def test_timeout_is_failure(monkeypatch, repo):
-    def timeout(*args, **kwargs):
-        assert kwargs["timeout"] == preflight.CHECK_TIMEOUT
-        raise subprocess.TimeoutExpired(args[0], kwargs["timeout"])
-
-    monkeypatch.setattr(preflight.subprocess, "run", timeout)
-    assert preflight.run(["hung"], repo, {}) == (1, "check exceeded 60 second timeout\n")
-
-
 def _rust_main(repo, monkeypatch, fail=False):
     seen = []
 
@@ -493,7 +474,6 @@ def _rust_main(repo, monkeypatch, fail=False):
     monkeypatch.setattr(preflight, "run", run)
     monkeypatch.setattr(preflight, "rust_commands", lambda *a: [["cargo", "fmt", "--check"]])
     monkeypatch.setattr(preflight, "cargo_lease", lambda: __import__("contextlib").nullcontext())
-    monkeypatch.setattr(preflight, "running_disk_refusal", lambda root: None)
     monkeypatch.setenv("PLANGRAPH_PREFLIGHT_RUN_DIR", str(repo / "runs"))
     monkeypatch.setenv("PLANGRAPH_CARGO_TARGET_DIR", str(repo / "shared"))
     code = preflight.main(["--base", "HEAD", "--fast"], repo)
@@ -554,7 +534,6 @@ def test_private_target_removed_on_system_exit(repo, monkeypatch):
     monkeypatch.setattr(preflight, "run", run)
     monkeypatch.setattr(preflight, "rust_commands", lambda *a: [["cargo", "fmt", "--check"]])
     monkeypatch.setattr(preflight, "cargo_lease", lambda: __import__("contextlib").nullcontext())
-    monkeypatch.setattr(preflight, "running_disk_refusal", lambda root: None)
     monkeypatch.setenv("PLANGRAPH_PREFLIGHT_RUN_DIR", str(repo / "runs"))
     monkeypatch.setenv("PLANGRAPH_CARGO_TARGET_DIR", str(repo / "shared"))
     with pytest.raises(SystemExit):
@@ -731,7 +710,6 @@ def test_post_run_trim_executes_after_cargo_lease_is_released(repo, monkeypatch,
     monkeypatch.setenv("PLANGRAPH_CARGO_TARGET_DIR", str(target))
     monkeypatch.setattr(preflight, "trim_shared_target", lambda root: None)
     monkeypatch.setattr(preflight, "rust_commands", lambda *args: [["cargo", "fmt", "--check"]])
-    monkeypatch.setattr(preflight, "running_disk_refusal", lambda root: None)
     calls = fake_runner(monkeypatch)
     real_which = shutil.which
     monkeypatch.setattr(shutil, "which", lambda name, *args, **kw:
