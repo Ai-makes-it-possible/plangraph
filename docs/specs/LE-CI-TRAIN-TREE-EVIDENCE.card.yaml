@@ -4,6 +4,7 @@
     "LE-CI-TRAIN-TREE-EVIDENCE": {
       "outcome": "Verify reusable full CI evidence for a tree-identical reword of a current queue candidate while preserving exact candidate admission.",
       "read_set": [
+        "tools/ci_commit_gate.py",
         "docs/specs/CI-RUNS-ONCE-PER-TREE.md",
         "rust/plangraph-cli/src/land/go_collect.rs",
         "rust/plangraph-cli/src/land/prior_ci.rs",
@@ -20,12 +21,14 @@
         "rust/plangraph-cli/src/ci_select/gate.rs",
         "rust/plangraph-cli/src/ci_select/command.rs",
         ".github/workflows/tests.yml",
+        ".github/workflows/queue-ci-policy.toml",
         "rust/plangraph-cli/tests/ci_queue_tree_evidence.rs",
         "docs/ci-gate.md",
         "changelog.d/LE-CI-TRAIN-TREE-EVIDENCE.md"
       ],
       "exports": [
         "plangraph land-train verify-queue-ci",
+        "plangraph ci gate --queue-ci-proof FILE --queue-ci-event FILE",
         "land::go_verify::verify"
       ],
       "forbid_paths": [

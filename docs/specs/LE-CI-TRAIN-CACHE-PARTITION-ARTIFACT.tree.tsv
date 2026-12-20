@@ -3,7 +3,5 @@ rust/plangraph-cli/src/ci_select/mod.rs	write	-	timing pin module registration	c
 rust/plangraph-cli/src/ci_select/command.rs	write	-	ci pytest-timing-pins dispatch	changed
 rust/plangraph-cli/src/ci_select/pytest_timing_pins.rs	write	-	source/attempt validation, pair combination and provenance	new
 rust/plangraph-cli/tests/ci_pytest_timing_pins.rs	write	-	CI timing pin CLI and workflow contract fixtures	new
-deploy/ci-watch/pytest-durations-general.json	write	-	reviewed general timing fallback pin	new
-deploy/ci-watch/pytest-durations-postgres.json	write	-	reviewed Postgres timing fallback pin	new
 docs/ci-gate.md	write	-	timing source selection, fallbacks and rollout evidence	changed
 changelog.d/LE-CI-TRAIN-CACHE-PARTITION-ARTIFACT.md	write	-	verified timing pins for full CI	new

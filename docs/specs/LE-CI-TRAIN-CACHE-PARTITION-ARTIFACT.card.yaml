@@ -17,8 +17,6 @@
         "rust/plangraph-cli/src/ci_select/command.rs",
         "rust/plangraph-cli/src/ci_select/pytest_timing_pins.rs",
         "rust/plangraph-cli/tests/ci_pytest_timing_pins.rs",
-        "deploy/ci-watch/pytest-durations-general.json",
-        "deploy/ci-watch/pytest-durations-postgres.json",
         "docs/ci-gate.md",
         "changelog.d/LE-CI-TRAIN-CACHE-PARTITION-ARTIFACT.md"
       ],

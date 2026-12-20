@@ -3,8 +3,9 @@ rust/plangraph-cli/src/land/mod.rs	write	-	queue CI module registration	changed
 rust/plangraph-cli/src/land/cli.rs	write	-	land-train verify-queue-ci dispatch	changed
 rust/plangraph-cli/src/land/queue_ci.rs	write	-	collect and recheck queue occurrence, Git trees and exact attempt	new
 rust/plangraph-cli/src/ci_select/gate.rs	write	-	required job rollup for explicitly approved proof mode	changed
-rust/plangraph-cli/src/ci_select/command.rs	write	-	pass protected queue verifier result into ci gate	changed
-.github/workflows/tests.yml	write	-	shadow candidate collection and protected final comparison	changed
+rust/plangraph-cli/src/ci_select/command.rs	write	-	ci gate --queue-ci-proof and --queue-ci-event	changed
+.github/workflows/tests.yml	write	-	attempt-bound queue proof artifact and protected final comparison	changed
+.github/workflows/queue-ci-policy.toml	write	-	comparison-base tree_reuse table; disabled initial policy	new
 rust/plangraph-cli/tests/ci_queue_tree_evidence.rs	write	-	base workflow-to-protected verifier using Git and forge fixtures	new
 docs/ci-gate.md	write	-	tree-equal queue evidence and activation conditions	changed
 changelog.d/LE-CI-TRAIN-TREE-EVIDENCE.md	write	-	verify tree-bound source attempt provenance	new

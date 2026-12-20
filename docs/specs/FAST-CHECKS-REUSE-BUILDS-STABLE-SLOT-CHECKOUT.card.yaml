@@ -4,6 +4,7 @@
     "FAST-CHECKS-REUSE-BUILDS-STABLE-SLOT-CHECKOUT": {
       "outcome": "Demonstrate that consecutive Rust checks reuse one admitted slot and preserve its warm build outputs under routine cleanup.",
       "read_set": [
+        "rust/plangraph-cli/src/fast_checks.rs",
         "rust/plangraph-cli/src/fast_check_worktree.rs",
         "rust/plangraph-cli/src/fast_check_target.rs",
         "rust/plangraph-cli/src/fast_check_queue.rs",
@@ -24,7 +25,7 @@
       ],
       "exports": [
         "pg_worker_core::disk_runtime::post_run_cargo",
-        "plangraph fast-checks --head"
+        "plangraph fast-checks --owned-worktree"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
