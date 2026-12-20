@@ -1,0 +1,40 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-WSL-PAGE-CACHE-STARVES-WINDOWS-FREE-MEMORY": {
+      "outcome": "Activate the existing WSL system cache guard from the normal host-code-sync release path for Windows-memory placement hosts.",
+      "read_set": [
+        "rust/pg-spawnd/src/host_tools.rs",
+        "rust/worker-core/src/wsl.rs",
+        "deploy/systemd/pg-wsl-cache-guard.service",
+        "deploy/systemd/pg-wsl-cache-guard.timer",
+        "deploy/manifest.toml",
+        "docs/operations/worker-disks.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/host_sync_release/rollout.rs",
+        "rust/plangraph-cli/src/host_sync_wsl.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_cli.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/wsl_guard.rs",
+        "docs/operations/worker-disks.md"
+      ],
+      "exports": [
+        "host-sync --install-wsl-guard POLICY HOST",
+        "host-sync run"
+      ],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout wsl_guard && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync wsl_guard_install_skips_non_windows_placement",
+      "window_class": null,
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 15000,
+      "check_kind": "change"
+    }
+  }
+}
