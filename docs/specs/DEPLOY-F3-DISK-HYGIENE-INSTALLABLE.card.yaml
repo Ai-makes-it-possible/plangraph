@@ -27,9 +27,9 @@
         "changelog.d/disk-hygiene-install-readback.md"
       ],
       "exports": [
-        "land-train deploy-host --op check",
-        "host-sync --install-env disk-hygiene",
-        "host-sync --install-wsl-guard POLICY HOST"
+        "rust/plangraph-cli/src/land/deploy_host.rs:check",
+        "rust/plangraph-cli/src/land/deploy_host_check.rs:check_unit",
+        "rust/plangraph-cli/src/host_sync_wsl.rs:check_root_binary"
       ],
       "forbid_paths": [
         "docs/specs/",
@@ -40,6 +40,7 @@
         "git diff --check"
       ],
       "check_cmd": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib land::deploy && cargo test --offline --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib host_sync && cargo test --offline --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test deploy_host_check --test host_sync_env",
+      "heldout_check": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test deploy_manifest",
       "window_class": "128k",
       "risk_tags": [
         "live-step"

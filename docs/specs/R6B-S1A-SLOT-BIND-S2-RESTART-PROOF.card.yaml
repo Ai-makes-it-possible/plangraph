@@ -34,9 +34,9 @@
       ],
       "write_set": [],
       "exports": [
-        "pg_worker_core::slots::ProcessState",
-        "pg_worker_core::run::slot_bind::release_pre_exec",
-        "pg-spawnd serve"
+        "rust/worker-core/src/slots/liveness.rs:ProcessState",
+        "rust/worker-core/src/run/slot_bind/restart.rs:release_pre_exec",
+        "rust/pg-spawnd/src/serve.rs:run"
       ],
       "forbid_paths": [
         "rust/",
