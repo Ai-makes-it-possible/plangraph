@@ -1,0 +1,7 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/oversight/checks/disk.rs	write	150	Evaluate contradictory owner-host disk refusals	changed
+rust/plangraph-cli/src/oversight/checks/disk_tests.rs	write	135	Rolling window and fresh path fixtures	changed
+rust/plangraph-cli/src/oversight/checks/mod.rs	write	30	Register and dispatch disk refusal signal	changed
+rust/plangraph-cli/src/oversight/checks.toml	write	20	Configure the disk refusal check	changed
+docs/host-tools.md	write	35	Live disk counter and alert verification	changed
+changelog.d/disk-refusal-oversight.md	write	5	Release note	new

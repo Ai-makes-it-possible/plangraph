@@ -1,0 +1,47 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-SAME-ITEM-WRITTEN-IN-TWO-LANES": {
+      "outcome": "Refuse a second live writer lane for the same item at dispatch and identify the lane that holds it.",
+      "read_set": [
+        "src/plangraph/keeper/store_context.py",
+        "rust/pg-spawnd/src/head_gate.rs",
+        "rust/pg-spawnd/src/lane_keeper.rs",
+        "rust/pg-spawnd/src/native_batch_admission.rs",
+        "rust/pg-spawnd/src/session/external_run.rs",
+        "rust/pg-spawnd/src/run_owner_client.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/feeder/batch_admission.rs",
+        "rust/pg-spawnd/src/lane_launch.rs",
+        "rust/pg-spawnd/src/lane_admit.rs",
+        "rust/pg-spawnd/src/session/external_run.rs",
+        "rust/pg-spawnd/src/tools.rs",
+        "rust/pg-spawnd/tests/lane_reservation.rs",
+        "rust/plangraph-cli/tests/batch_lane_admission.rs",
+        "docs/SPAWNER.md",
+        "capabilities.toml",
+        "changelog.d/LE-SAME-ITEM-WRITTEN-IN-TWO-LANES.md",
+        "rust/pg-spawnd/src/native_batch_admission.rs",
+        "rust/pg-spawnd/src/native_writer_policy.rs"
+      ],
+      "exports": [
+        "lane_collision",
+        "lane_override_reason"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test lane_reservation && cargo test --manifest-path rust/Cargo.toml --locked -p plangraph-cli --test batch_lane_admission",
+      "window_class": null,
+      "risk_tags": [
+        "auth",
+        "public-contract"
+      ],
+      "estimate_tokens": 51000
+    }
+  }
+}

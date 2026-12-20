@@ -1,0 +1,72 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "POOL-USE-COLLECTOR-AND-FILL-DISPATCHER": {
+      "outcome": "Collect fresh per-leg quota and admissible demand, and fill authorized review slots through the native spawner.",
+      "read_set": [
+        "rust/plangraph-cli/src/flow_snapshot/live.rs",
+        "rust/plangraph-cli/src/flow_snapshot/mod.rs",
+        "rust/plangraph-cli/src/feeder/pool.rs",
+        "rust/plangraph-cli/src/feeder/runtime.rs",
+        "rust/worker-core/src/bin/flow-watchdog.rs",
+        "rust/pg-spawnd/src/seat_admission.rs",
+        "rust/pg-spawnd/src/spawn.rs",
+        "rust/pg-spawnd/src/review_part_launch.rs",
+        "deploy/watchdog/flow-watchdog.service",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/pg-spawnd/src/records.rs",
+        "rust/pg-spawnd/src/state.rs",
+        "rust/pg-spawnd/src/seat_occupancy.rs",
+        "rust/pg-spawnd/src/adapter.rs",
+        "rust/plangraph-cli/src/keeper_events.rs",
+        "rust/plangraph-cli/src/feeder/adapters.rs",
+        "rust/plangraph-cli/tests/quota_pool/fixtures.rs",
+        "rust/worker-core/src/flow_collect/mod.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/flow_snapshot/live.rs",
+        "rust/plangraph-cli/src/flow_snapshot/mod.rs",
+        "rust/plangraph-cli/src/flow_snapshot/pool_use.rs",
+        "rust/plangraph-cli/src/feeder/pool.rs",
+        "rust/plangraph-cli/tests/flow_snapshot.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/pool_use.rs",
+        "rust/worker-core/src/bin/flow-watchdog.rs",
+        "rust/worker-core/src/bin/flow_watchdog_pool/mod.rs",
+        "rust/worker-core/tests/flow_watchdog_pool.rs",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/pool_fill.rs",
+        "rust/pg-spawnd/tests/pool_fill.rs",
+        "deploy/watchdog/flow-watchdog.service",
+        "deploy/manifest.toml",
+        "docs/flow-watchdog.md",
+        "rust/worker-core/src/flow_collect/mod.rs",
+        "rust/pg-spawnd/src/seat_admission.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/spawn.rs",
+        "rust/pg-spawnd/src/runs.rs"
+      ],
+      "exports": [
+        "flow-snapshot pool_use",
+        "PLANGRAPH_POOL_START",
+        "pg-spawnd pool-fill",
+        "pg-spawnd pool-capacity"
+      ],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test flow_snapshot pool_ && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test flow_watchdog_pool && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test pool_fill",
+      "window_class": null,
+      "risk_tags": [
+        "money",
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 36000
+    }
+  }
+}

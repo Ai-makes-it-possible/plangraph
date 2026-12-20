@@ -1,0 +1,48 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LOMA-S2-LEGACY-CALLERS": {
+      "outcome": "Route legacy protected landing requests through the designated merge authority or refuse the caller before it can mutate a protected ref.",
+      "read_set": [
+        "docs/operations/spawner-land-go.md",
+        "docs/specs/LAND-PARALLEL-TRAINS-EXPERIMENT.md",
+        "src/plangraph/settings.py",
+        "tools/merge_batch_build.py",
+        "tools/merge_batch_util.py",
+        "rust/pg-spawnd/src/land_go.rs",
+        "rust/pg-spawnd/src/land_go_shell.rs",
+        "rust/plangraph-cli/src/land/go_land.rs",
+        "src/plangraph/keeper/api_routes.py"
+      ],
+      "write_set": [
+        "tools/merge_batch_land.py",
+        "rust/plangraph-cli/src/land/cli.rs",
+        "src/plangraph/planner/phase_finish.py",
+        "src/plangraph/planner/github_adapter.py",
+        "rust/plangraph-cli/src/land/mod.rs",
+        "rust/plangraph-cli/src/land/legacy_caller.rs",
+        "rust/plangraph-cli/tests/landing_legacy_callers.rs",
+        "docs/operations/spawner-land-go.md",
+        "rust/pg-spawnd/tests/landing_journal_cli.rs"
+      ],
+      "exports": [
+        "plangraph land-train legacy-caller",
+        "PG_LANDING_AUTHORITY",
+        "go_to_merge_ms"
+      ],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test landing_legacy_callers --test landing_settlement && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test landing_journal_cli",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 41000,
+      "check_kind": "change"
+    }
+  }
+}

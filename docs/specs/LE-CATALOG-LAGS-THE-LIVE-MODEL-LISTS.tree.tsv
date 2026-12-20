@@ -1,0 +1,24 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/main.rs	write	6	register catalog reconcile and snapshot actions	changed
+rust/plangraph-cli/src/lib.rs	write	4	register catalog reconcile owner	changed
+rust/plangraph-cli/src/catalog_reconcile.rs	write	220	read committed policy and reconcile local observation states	new
+rust/plangraph-cli/src/catalog_reconcile/providers.rs	write	205	bounded provider list and canary boundaries	new
+rust/plangraph-cli/src/catalog_reconcile/store.rs	write	175	atomic versioned per-host snapshot and freshness read	new
+src/plangraph/planner/legs.py	write	12	one Rust-backed view for explicit leg lookup	changed
+src/plangraph/planner/routing.py	write	12	one Rust-backed snapshot for review ordering and candidates	changed
+rust/pg-spawnd/src/leg_ref.rs	write	30	validate pinned or forwarded leg against same snapshot identity	changed
+rust/plangraph-cli/src/oversight/checks/mod.rs	write	15	register capacity-safe model catalog observation	changed
+rust/plangraph-cli/src/oversight/checks/model_catalog.rs	write	80	digest diff and stale generation reports	new
+deploy/systemd/pg-model-catalog.service	write	24	scheduled per-host installed Rust reconcile	new
+deploy/systemd/pg-model-catalog.timer	write	15	hourly cadence	new
+deploy/manifest.toml	write	14	install and verify model catalog unit	changed
+rust/plangraph-cli/tests/catalog_reconcile.rs	write	220	provider list/probe reconciliation through installed CLI fixture	new
+rust/pg-spawnd/tests/opencode_catalog.rs	write	105	routing, pinning and placed host use refreshed exact identities	changed
+docs/routing.md	write	34	operational overlay and health semantics	changed
+docs/SPAWNER.md	write	14	scheduled use and oversight diff	changed
+capabilities.toml	write	14	catalog reconciliation capability	changed
+.docs-map	write	8	map catalog and deployment files	new
+rust/plangraph-cli/src/oversight/checks.toml	write	12	schedule per-host catalog freshness and diff check	changed
+rust/plangraph-cli/src/oversight/timers.toml	write	7	monitor the hourly installed model catalog timer	changed
+rust/plangraph-cli/src/routing_policy.rs	write	12	expose existing agy role argv builder internally	changed
+changelog.d/LE-CATALOG-LAGS-THE-LIVE-MODEL-LISTS.md	write	6	record the implementation outcome	new

@@ -1,0 +1,31 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PREMISE-EVENT-WATERMARK": {
+      "outcome": "Verify that Keeper advances its shared decision watermark only on recorded premise changes and preserves an item's own anchor through metadata edits.",
+      "read_set": [
+        "src/plangraph/keeper/item_fields.py",
+        "src/plangraph/keeper/store_context.py",
+        "src/plangraph/keeper/store_create.py",
+        "tests/test_task_context_guard.py",
+        "docs/KEEPER.md"
+      ],
+      "write_set": [],
+      "exports": [
+        "Keeper task context",
+        "Keeper ready and claim premise checks"
+      ],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "PYTHONPATH=src python3 -m pytest -q tests/test_task_context_guard.py",
+      "window_class": null,
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 12000
+    }
+  }
+}

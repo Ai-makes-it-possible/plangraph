@@ -1,0 +1,42 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LEG-STATE-REPROBED-SO-NO-LEG-STAYS-DOWN-ON-OLD-EVIDENCE": {
+      "outcome": "Expire stale leg observations and verify eligible legs across all supported harnesses through the scheduled and on-demand probe paths.",
+      "read_set": [
+        "src/plangraph/routing_support/liveness.py",
+        "src/plangraph/spawner/leg_state.py",
+        "src/plangraph/planner/legs.py",
+        "deploy/systemd/plangraph-review-probe.timer",
+        "rust/pg-spawnd/src/leg_ref.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/routing_policy.rs",
+        "rust/plangraph-cli/src/routing_policy/leg_liveness.rs",
+        "src/plangraph/routing_support/leg_state.py",
+        "src/plangraph/spawner/leg_probe.py",
+        "deploy/systemd/plangraph-review-probe.service",
+        "rust/plangraph-cli/tests/routing_policy.rs",
+        "rust/pg-spawnd/tests/probe_cli.rs"
+      ],
+      "exports": [
+        "routing-policy leg-liveness",
+        "routing-policy leg-probe-disposition",
+        "leg_events"
+      ],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test routing_policy && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test probe_cli",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 42000,
+      "check_kind": "change"
+    }
+  }
+}

@@ -179,11 +179,6 @@ period = 604800
 checks = ["timer.failed", "timer.late"]
 
 [[timer]]
-unit = "pg-land-train-tick.timer"
-period = 60
-checks = ["timer.failed", "timer.late"]
-
-[[timer]]
 unit = "pg-route-shadow.timer"
 period = 86400
 checks = ["timer.failed", "timer.late"]

@@ -1,0 +1,66 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "ADMISSION-REFUSES-HOST-NOT-ON-ACTIVATED-RELEASE": {
+      "outcome": "Refuse placement when a pilot host's verified release receipt or running service generation differs from the fleet's activated generation.",
+      "read_set": [
+        "src/plangraph/spawner/overflow.py",
+        "src/plangraph/spawner/host_ready.py",
+        "rust/plangraph-cli/src/deploy_manifest/stamp.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout.rs",
+        "rust/plangraph-cli/src/host_sync_release/fleet.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/plangraph-cli/src/feeder/capacity.rs",
+        "deploy/host-ready/host-ready.service",
+        "rust/worker-core/src/worker_host.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_markers.rs"
+      ],
+      "write_set": [
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/release_admission.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout.rs",
+        "rust/plangraph-cli/src/host_sync_release/readback.rs",
+        "rust/plangraph-cli/src/host_sync_release/fleet.rs",
+        "rust/plangraph-cli/src/feeder/sources.rs",
+        "rust/plangraph-cli/src/feeder/capacity.rs",
+        "rust/plangraph-cli/tests/host_sync_release.rs",
+        "rust/pg-spawnd/src/tools.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/tests/placement_admission.rs",
+        "deploy/host-ready/host-ready.service",
+        "rust/plangraph-cli/src/host_sync.rs",
+        "rust/plangraph-cli/src/feeder/runtime/tests.rs",
+        "rust/plangraph-cli/src/deploy_manifest/stamp.rs",
+        "rust/plangraph-cli/src/host_sync_release.rs",
+        "rust/plangraph-cli/src/host_sync_release/publication.rs",
+        "rust/plangraph-cli/src/host_sync_release/process_reader.rs",
+        "changelog.d/ADMISSION-REFUSES-HOST-NOT-ON-ACTIVATED-RELEASE.md"
+      ],
+      "exports": [
+        "host_out_of_sync",
+        "host-sync --check-release --current",
+        "host readiness release admission row",
+        "ReleaseReceipt schema 3",
+        "activated-generation.json",
+        "release_admission_pilot_host"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_release && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_admission && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib release_pilot_uses_same_decision_as_shadow",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "migration",
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 64000
+    }
+  }
+}

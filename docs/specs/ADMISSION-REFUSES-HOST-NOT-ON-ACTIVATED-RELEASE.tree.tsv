@@ -1,0 +1,21 @@
+path	write	budget	entry points	new or changed
+rust/worker-core/src/lib.rs	write	10	shared release admission module	changed
+rust/worker-core/src/release_admission.rs	write	310	typed generation comparison and admission snapshot	new
+rust/plangraph-cli/src/host_sync_release/rollout.rs	write	160	controller activation and rollback publication	changed
+rust/plangraph-cli/src/host_sync_release/readback.rs	write	170	verified receipt and process evidence	changed
+rust/plangraph-cli/src/host_sync_release/fleet.rs	write	240	bounded live collection and host readiness projection	changed
+rust/plangraph-cli/src/feeder/sources.rs	write	115	feeder observation input	changed
+rust/plangraph-cli/src/feeder/capacity.rs	write	100	feeder admission reason	changed
+rust/plangraph-cli/tests/host_sync_release.rs	write	240	receipt and process mismatch fixtures	changed
+rust/pg-spawnd/src/tools.rs	write	125	daemon generation readback and dispatch check	changed
+rust/pg-spawnd/src/main.rs	write	80	launch-time generation witness initialization	changed
+rust/pg-spawnd/src/native_writer_commands.rs	write	85	target-side writer admission check	changed
+rust/pg-spawnd/tests/placement_admission.rs	write	155	pilot and compatibility fixtures	changed
+deploy/host-ready/host-ready.service	write	20	scheduled readiness projection	changed
+rust/plangraph-cli/src/host_sync.rs	write	55	readiness projection command entry point	changed
+rust/plangraph-cli/src/feeder/runtime/tests.rs	write	135	feeder refusal with shared generation	changed
+rust/plangraph-cli/src/deploy_manifest/stamp.rs	write	95	schema 3 receipt and generation	changed
+rust/plangraph-cli/src/host_sync_release.rs	write	110	verify loaded inputs on reuse and install	changed
+rust/plangraph-cli/src/host_sync_release/publication.rs	write	85	publish verified receipt inputs	changed
+rust/plangraph-cli/src/host_sync_release/process_reader.rs	write	95	process witness and receipt fixture	changed
+changelog.d/ADMISSION-REFUSES-HOST-NOT-ON-ACTIVATED-RELEASE.md	write	10	release fragment	new

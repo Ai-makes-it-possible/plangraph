@@ -1,6 +1,5 @@
 //! Classify one revision-pinned ledger per expected host.
 use super::ledger::{Ledger, Pins};
-use super::live::Live;
 use pg_worker_core::hosts::{HostEntry, HostRegistry};
 use std::collections::BTreeMap;
 use std::fs;
@@ -58,7 +57,7 @@ impl FleetView<'_> {
                     + ledger
                         .rows
                         .iter()
-                        .filter(|row| row.entry.state != Live::Live)
+                        .filter(|row| row.entry.state.pending())
                         .count(),
             )
         })

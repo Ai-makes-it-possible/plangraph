@@ -332,3 +332,53 @@ fn exact_build_host_release_installs_without_local_cargo() {
         published
     );
 }
+
+/// Preview defers measured disk shortages and real release admission invokes the reaper.
+#[cfg(target_os = "linux")]
+#[test]
+fn release_disk_pressure_previews_and_attempts_real_reclaim() {
+    let fixture = Fixture::new();
+    fixture.checks(Some("success"));
+    let root = fixture.temp.path();
+    let mount = root.join("build-mount");
+    let target = mount.join("plangraph/cargo-target");
+    fs::create_dir_all(&target).unwrap();
+    let pins = root.join("pins.json");
+    fs::write(&pins, "[]").unwrap();
+    let state = root.join("cleanup-state");
+    let run = |dry| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+        command
+            .env_clear()
+            .env("HOME", &fixture.home)
+            .env("PATH", &fixture.tools)
+            .env("PG_TEST_BUILD_MOUNT", &mount)
+            .env("PLANGRAPH_BUILD_DRIVE_POLICY", "most-free:17179869183")
+            .env("PLANGRAPH_SPAWN_STATE", &state)
+            .env("PG_PINS", &pins)
+            .env("CARGO_TARGET_DIR", &target)
+            .env("PLANGRAPH_CARGO_TARGET_DIR", &target)
+            .current_dir(root)
+            .args(["host-sync", "run", fixture.config.to_str().unwrap()]);
+        if dry {
+            command.arg("--dry-run");
+        }
+        command.output().unwrap()
+    };
+    let before = contents(root);
+    let preview = run(true);
+    assert!(preview.status.success(), "{preview:?}");
+    assert!(
+        String::from_utf8_lossy(&preview.stdout).contains("PLAN disk reclaim"),
+        "{preview:?}"
+    );
+    assert_unchanged(&fixture, &before);
+
+    let apply = run(false);
+    assert!(!apply.status.success(), "{apply:?}");
+    assert!(state.join("automatic-reap.lock").exists(), "{apply:?}");
+    assert!(
+        String::from_utf8_lossy(&apply.stderr).contains("release disk reclaim"),
+        "{apply:?}"
+    );
+}

@@ -1,0 +1,26 @@
+path	write	budget	entry points	new or changed
+rust/worker-core/src/reaper/finished_targets.rs	write	300	reap_run_targets	new
+rust/worker-core/src/reaper/automatic.rs	write	400	with_cleanup, Cleanup::target	new
+rust/worker-core/src/cleanup_policy.rs	write	-	Policy::contains_reserved_project_name	changed
+rust/worker-core/src/lib.rs	write	-	automatic_reap	changed
+rust/worker-core/src/main_target.rs	write	-	identified, ignored_rust_target	changed
+rust/worker-core/src/main_target_git.rs	write	120	git_until, ignored_target	new
+rust/worker-core/src/private_targets.rs	write	-	has_cache_tag	changed
+rust/worker-core/src/shared_target.rs	write	-	cargo_output	changed
+rust/worker-core/src/disk_finished_runs.rs	write	400	checkout, owner	changed
+rust/plangraph-cli/src/host_sync_release/build.rs	write	200	with_artifacts, target	changed
+rust/plangraph-cli/src/host_sync_release/disk_admission.rs	write	240	admit_with_reclaim	new
+deploy/systemd/README.md	write	-	Host code sync	changed
+changelog.d/host-sync-disk-check-frees-targets.md	write	10	release note	new
+rust/worker-core/src/reaper/finished_targets_tests.rs	write	160	finished_run_targets_	new
+rust/worker-core/src/cargo_build_target.rs	write	480	resolve_with_policy	changed
+rust/worker-core/src/work_disks.rs	write	400	select_with_policy	changed
+rust/worker-core/src/disk_hygiene.rs	write	-	reap_finished_targets	changed
+rust/worker-core/tests/work_disks.rs	write	-	build_target_reports_every_mount_below_floor	changed
+docs-map.d/0078c0768828f75a2d997504935a554f6b6e07e24ed4ab6f6cda16577a025bb7.map	write	1	source-to-doc mapping	new
+docs-map.d/3e06a9e90a39e14b0590c811cf26a982a2ff695b8f13e46da63920ff20c3f42b.map	write	1	source-to-doc mapping	new
+docs-map.d/a166d3876c12f5658fa36fcd585411f4ac0adc9f536191e9cfaa93de992316b4.map	write	1	source-to-doc mapping	new
+docs-map.d/f36074893ef3faf0563b34330b898b216c8387966948d2391f8ac8ead47abc3a.map	write	1	source-to-doc mapping	new
+docs-map.d/f8992a4e6e0edb25236651e65804a669a1cdafd6a5f80013358cc1c1411741e2.map	write	1	source-to-doc mapping	new
+docs/ci-gate.md	write	-	Cargo admission refusal classification	changed
+docs/host-tools.md	write	-	terminal run target maintenance	changed

@@ -1,0 +1,55 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LAND-BUILD-TO-GREEN-TIMELINE": {
+      "outcome": "Replay a ready-to-main trace in each work mode from persisted timing and attempt records, with measured waits and explicit coverage.",
+      "read_set": [
+        "src/plangraph/keeper/store_merge_locks.py",
+        "src/plangraph/keeper/landing_trains.sql",
+        "src/plangraph/keeper/landing_stage_list.sql",
+        "src/plangraph/keeper/landing_ci_jobs.sql",
+        "src/plangraph/keeper/store_card_updates.py",
+        "rust/plangraph-cli/src/landing_ci.rs",
+        "rust/plangraph-cli/src/landing.rs",
+        "rust/plangraph-cli/src/land/timeline.rs",
+        "rust/plangraph-cli/tests/landing_stages.rs",
+        "rust/plangraph-cli/src/land/fixtures",
+        "rust/plangraph-cli/src/route_shadow/input.rs",
+        "rust/plangraph-cli/src/keeper_events.rs",
+        "rust/pg-spawnd/src/attempt_outcome.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "docs/landing-train.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/landing_report.rs",
+        "rust/plangraph-cli/src/landing_report_telemetry.rs",
+        "rust/plangraph-cli/src/landing_report_telemetry/read.rs",
+        "rust/plangraph-cli/tests/landing_report_telemetry.rs",
+        "rust/plangraph-cli/tests/fixtures/landing_report_historical.json",
+        "rust/plangraph-cli/tests/fixtures/landing_report_work_modes.json",
+        "docs/landing-train.md",
+        "capabilities.toml",
+        ".docs-map",
+        "changelog.d/LAND-BUILD-TO-GREEN-TIMELINE.md"
+      ],
+      "exports": [
+        "plangraph landing report OWNER/REPO --telemetry --trace FILE",
+        "plangraph landing report OWNER/REPO --telemetry --fixture",
+        "landing telemetry replay v1"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test landing_report --test landing_report_telemetry --test landing_stages",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 20000
+    }
+  }
+}

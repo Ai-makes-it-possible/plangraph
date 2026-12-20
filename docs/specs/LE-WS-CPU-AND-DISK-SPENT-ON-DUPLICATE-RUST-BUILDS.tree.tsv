@@ -1,0 +1,7 @@
+path	disposition	budget	entry_points	label
+rust/plangraph-cli/src/build_cache_experiment.rs	write	-	bounded measurement command and analysis	new
+rust/plangraph-cli/src/lib.rs	write	-	register measurement module	changed
+rust/plangraph-cli/src/main.rs	write	-	dispatch the measurement command	changed
+rust/plangraph-cli/tests/build_cache_experiment.rs	write	-	fixture-controlled experiment and results	new
+docs/TESTING.md	write	-	reproduction and adoption record requirements	changed
+changelog.d/LE-WS-CPU-AND-DISK-SPENT-ON-DUPLICATE-RUST-BUILDS.md	write	-	release note	new

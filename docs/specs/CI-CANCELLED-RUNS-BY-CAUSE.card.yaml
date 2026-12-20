@@ -1,0 +1,28 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CI-CANCELLED-RUNS-BY-CAUSE": {
+      "outcome": "Account for every cancelled historical land-branch CI attempt with a row and an evidence-backed cause or an explicit unknown.",
+      "read_set": [
+        ".github/workflows/tests.yml",
+        "rust/plangraph-cli/src/ci_watch/github.rs",
+        "rust/plangraph-cli/src/land/prior_ci.rs"
+      ],
+      "write_set": [],
+      "exports": [
+        "Keeper closing-note table keyed by run ID and attempt"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "test -s \"$CANCELLED_CI_TABLE\" && jq -e 'type == \"array\" and length > 0 and (map([.run_id,.attempt])|unique|length) == length and all(.[]; (.head|type == \"string\" and length == 40) and (.event|length > 0) and (.branch|startswith(\"land/\")) and (.cause|IN(\"newer_push\",\"manual_cancel\",\"timeout\",\"other\",\"unknown\")) and (.evidence|length > 0) and (has(\"cancelled_at\")))' \"$CANCELLED_CI_TABLE\"",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 5000
+    }
+  }
+}

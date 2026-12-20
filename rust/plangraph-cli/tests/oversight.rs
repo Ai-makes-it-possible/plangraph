@@ -2,6 +2,8 @@ use std::fs;
 
 #[path = "support/oversight_cli.rs"]
 mod fixture;
+#[path = "oversight/roles.rs"]
+mod roles;
 use fixture::{oversight, oversight_command};
 
 /// Exercise repository resolution, the GitHub request, and distinct inbox findings.
@@ -36,56 +38,6 @@ fn ci_variables_records_every_missing_name_in_the_inbox() {
         let key = format!("ci.variables:fixture:{name}");
         let row = rows.iter().find(|row| row["key"] == key).unwrap();
         assert_eq!(row["evidence"]["variable"], name);
-    }
-}
-
-#[test]
-fn due_check_uses_deploy_roles_with_environment_precedence() {
-    for (env_role, file_role, matches) in [
-        (Some("worker"), "wsl", true),
-        (Some("wsl"), "worker", false),
-        (Some(" \t "), "worker", true),
-        (None, "keeper", true),
-    ] {
-        let home = tempfile::tempdir().unwrap();
-        let config = home.path().join(".config/plangraph");
-        let feeder = home.path().join(".local/state/plangraph/feeder");
-        fs::create_dir_all(&config).unwrap();
-        fs::create_dir_all(&feeder).unwrap();
-        fs::write(config.join("host-roles"), file_role).unwrap();
-        fs::write(
-            feeder.join("events.jsonl"),
-            include_str!("fixtures/oversight/feeder-error.jsonl"),
-        )
-        .unwrap();
-        let mut command = oversight_command(home.path());
-        if let Some(role) = env_role {
-            command.env("PG_HOST_ROLES", role);
-        }
-        let output = command.args(["run", "--due"]).output().unwrap();
-        assert!(output.status.success(), "{output:?}");
-        let inbox = oversight(home.path(), &["inbox", "--role", "overseer"]);
-        assert_eq!(inbox.contains("feeder.error"), matches, "{inbox}");
-    }
-}
-
-#[test]
-fn due_check_refuses_unknown_env_or_file_role_before_heartbeat() {
-    for (env_role, file_role) in [(Some("wroker"), "worker"), (None, "wroker")] {
-        let home = tempfile::tempdir().unwrap();
-        let config = home.path().join(".config/plangraph");
-        fs::create_dir_all(&config).unwrap();
-        fs::write(config.join("host-roles"), file_role).unwrap();
-        let mut command = oversight_command(home.path());
-        if let Some(role) = env_role {
-            command.env("PG_HOST_ROLES", role);
-        }
-        let output = command.args(["run", "--due"]).output().unwrap();
-        assert_eq!(output.status.code(), Some(2), "{output:?}");
-        let stderr = String::from_utf8(output.stderr).unwrap();
-        assert!(stderr.contains("unknown host role \"wroker\""), "{stderr}");
-        let inbox = oversight(home.path(), &["inbox", "--role", "overseer"]);
-        assert!(inbox.starts_with("RUNNER STALE"), "{inbox}");
     }
 }
 
