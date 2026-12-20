@@ -79,8 +79,8 @@ impl Request {
 }
 
 /// Bind a compiler request to the same physical path used by target cleanup.
-fn admit(request: Request, step: Step) -> Outcome {
-    match prepare(request, step) {
+fn admit(request: Request, step: Step, launcher_env: Option<&Environment>) -> Outcome {
+    match prepare(request, step, launcher_env) {
         Ok((mut admission, target, pin)) => {
             let outcome = match platform::install() {
                 Ok(()) => admission.execute(&target, &pin),
@@ -97,13 +97,15 @@ fn admit(request: Request, step: Step) -> Outcome {
 fn prepare(
     request: Request,
     step: Step,
+    launcher_env: Option<&Environment>,
 ) -> Result<(Admission, PathBuf, cargo_build_target::Placement), String> {
     let parent = platform::Owner::watch(request.owner).map_err(|error| error.to_string())?;
-    let binding = match request.env.get(BINDING) {
+    let launcher_env = launcher_env.unwrap_or(&request.env);
+    let binding = match launcher_env.get(BINDING) {
         Some(binding) => serde_json::from_str(binding).map_err(|error| error.to_string())?,
         None => Binding::standalone(&request.cwd)?,
     };
-    let pin = placement(&request, &binding)?;
+    let pin = placement(&request, &binding, launcher_env)?;
     let selected = match step {
         Step::PolicyBuild => pin.primary.clone(),
         _ => request
@@ -144,21 +146,16 @@ fn prepare(
 fn placement(
     request: &Request,
     binding: &Binding,
+    launcher_env: &Environment,
 ) -> Result<cargo_build_target::Placement, String> {
-    if let Some(pin) = request.env.get(cargo_build_target::PIN_ENV) {
+    if let Some(pin) = launcher_env.get(cargo_build_target::PIN_ENV) {
         return serde_json::from_str(pin).map_err(|error| error.to_string());
     }
-    if request.env.contains_key(BINDING) {
+    if launcher_env.contains_key(BINDING) {
         return Err("preflight-cargo requires admitted Cargo placement".into());
     }
-    let get = |key: &str| {
-        request
-            .env
-            .get(key)
-            .filter(|value| !value.is_empty())
-            .map(String::as_str)
-    };
-    if let Some(mounts) = get(cargo_build_target::BUILD_MOUNTS) {
+    let get = |key: &str| request.env.get(key).map(String::as_str);
+    if let Some(mounts) = get(cargo_build_target::BUILD_MOUNTS).filter(|value| !value.is_empty()) {
         return cargo_build_target::resolve_requested_mounts(mounts, get)
             .map_err(|error| error.to_string());
     }

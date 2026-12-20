@@ -67,6 +67,24 @@ impl Owner {
     }
 }
 
+/// A one-shot exit or a permanent poll failure retires the watch. Retry interrupted polls.
+#[cfg(any(
+    test,
+    target_vendor = "apple",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "dragonfly"
+))]
+fn poll_exit(exited: &std::cell::Cell<bool>, poll: impl FnOnce() -> io::Result<bool>) -> bool {
+    if exited.get() {
+        return true;
+    }
+    let observed = poll().unwrap_or_else(|error| error.kind() != io::ErrorKind::Interrupted);
+    exited.set(observed);
+    observed
+}
+
 #[cfg(all(unix, not(target_os = "linux")))]
 mod unix_owner {
     use std::io;
@@ -88,6 +106,7 @@ mod unix_owner {
         target_os = "dragonfly"
     ))]
     mod kqueue {
+        use super::super::poll_exit;
         use super::io;
         use std::{
             cell::Cell,
@@ -138,34 +157,33 @@ mod unix_owner {
                 })
             }
 
+            /// Poll the single registered exit event without blocking the supervisor.
             pub(in super::super) fn exited(&self) -> bool {
-                if self.exited.get() {
-                    return true;
-                }
-                let Some(queue) = &self.queue else {
-                    return true;
-                };
-                let timeout = libc::timespec {
-                    tv_sec: 0,
-                    tv_nsec: 0,
-                };
-                let mut event = std::mem::MaybeUninit::<libc::kevent>::uninit();
-                // SAFETY: the kernel can write one event; timeout is a zero-duration poll.
-                let status = unsafe {
-                    libc::kevent(
-                        queue.as_raw_fd(),
-                        ptr::null(),
-                        0,
-                        event.as_mut_ptr(),
-                        1,
-                        &timeout,
-                    )
-                };
-                let exited = status > 0
-                    || (status < 0
-                        && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted);
-                self.exited.set(exited);
-                exited
+                poll_exit(&self.exited, || {
+                    let Some(queue) = &self.queue else {
+                        return Ok(true);
+                    };
+                    let timeout = libc::timespec {
+                        tv_sec: 0,
+                        tv_nsec: 0,
+                    };
+                    let mut event = std::mem::MaybeUninit::<libc::kevent>::uninit();
+                    // SAFETY: the kernel can write one event; timeout is a zero-duration poll.
+                    let status = unsafe {
+                        libc::kevent(
+                            queue.as_raw_fd(),
+                            ptr::null(),
+                            0,
+                            event.as_mut_ptr(),
+                            1,
+                            &timeout,
+                        )
+                    };
+                    if status < 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    Ok(status > 0)
+                })
             }
         }
     }
@@ -302,6 +320,28 @@ mod windows {
 mod tests {
     use super::*;
     use std::process::Command;
+
+    /// Exercise the kqueue poll decision on hosts without kqueue.
+    #[test]
+    fn owner_exit_poll_retries_interruption_and_remembers_exit() {
+        use std::cell::Cell;
+
+        let exited = Cell::new(false);
+        assert!(!poll_exit(&exited, || Ok(false)));
+        assert!(!poll_exit(&exited, || Err(
+            io::ErrorKind::Interrupted.into()
+        )));
+        assert!(poll_exit(&exited, || Ok(true)));
+        assert!(poll_exit(&exited, || panic!(
+            "the one-shot exit was already observed"
+        )));
+
+        let exited = Cell::new(false);
+        assert!(poll_exit(&exited, || Err(io::ErrorKind::BrokenPipe.into())));
+        assert!(poll_exit(&exited, || panic!(
+            "the watch already failed closed"
+        )));
+    }
 
     #[test]
     fn owner_watch_cancels_before_the_same_process_is_reaped() {

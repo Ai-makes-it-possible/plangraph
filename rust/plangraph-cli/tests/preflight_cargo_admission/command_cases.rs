@@ -9,6 +9,18 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Read the deadline that the Python caller will apply to this argv.
+fn caller_timeout(fixture: &Fixture, command: &[&str]) -> String {
+    let (status, _, output) = fixture
+        .native(&["data", "preflight-caller-timeout"], |_| {
+            json!([command, 1])
+        })
+        .finish();
+    assert!(status.success(), "{output}");
+    output.trim().into()
+}
+
+/// Reporting and formatting paths complete under the caller's bound during contention.
 #[test]
 fn cargo_inspection_and_formatting_run_while_the_target_is_leased() {
     let fixture = Fixture::new();
@@ -24,14 +36,14 @@ fn cargo_inspection_and_formatting_run_while_the_target_is_leased() {
         &["-vV"][..],
         &["--list"][..],
         &["version"][..],
+        &["build", "--version"][..],
+        &["build", "-V"][..],
+        &["build", "-qh"][..],
         &["--config", "alias.extra='build'", "metadata"][..],
         &["--color=always", "locate-project"][..],
     ] {
         let cargo = [&["cargo"][..], args].concat();
-        let result = fixture
-            .native(&["data", "preflight-caller-timeout"], |_| json!([cargo, 1]))
-            .finish();
-        assert_eq!(result.2.trim(), "1.0", "{cargo:?}");
+        assert_eq!(caller_timeout(&fixture, &cargo), "1.0", "{cargo:?}");
         let launch = [&["preflight-process"][..], &cargo].concat();
         let (status, rows, detail) = fixture
             .native(&launch, |env| json!([root, env, 2, process::id()]))
@@ -43,22 +55,119 @@ fn cargo_inspection_and_formatting_run_while_the_target_is_leased() {
     }
 }
 
+/// Assert that parsing and launch use the same Cargo deadline and refusal decision.
+#[test]
+fn opaque_and_malformed_env_wrappers_refuse_before_launch() {
+    let fixture = Fixture::new();
+    for prefix in [
+        &["-S", "cargo build"][..],
+        &["-Scargo build"],
+        &["--split-string", "cargo build"],
+        &["--split-string=cargo build"],
+        &["-a", "alt", "cargo", "build"],
+        &["--argv0", "alt", "cargo", "build"],
+        &["--argv0=alt", "cargo", "build"],
+        &["env", "--unknown", "cargo", "build"],
+        &["-u"],
+        &["--unset="],
+        &["-C", ""],
+        &["-C", ".", "--chdir=.", "cargo", "build"],
+        &["--", "-i", "cargo", "build"],
+        &["KEY=value", "-i", "cargo", "build"],
+        &["=invalid", "cargo", "build"],
+    ] {
+        let command = [&["env"][..], prefix].concat();
+        assert_eq!(caller_timeout(&fixture, &command), "1.0", "{command:?}");
+        let args = [&["preflight-process"][..], &command].concat();
+        let (status, rows, detail) = fixture
+            .native(&args, |env| {
+                json!([fixture.dir.path(), env, 1, process::id()])
+            })
+            .finish();
+        assert_eq!(status.code(), Some(1), "{command:?}: {detail}");
+        assert!(rows.is_empty(), "{command:?}");
+        assert_eq!(
+            detail.trim(),
+            "preflight-process: unsupported or malformed env wrapper prefix",
+            "{command:?}"
+        );
+        assert!(!fixture.dir.path().join("native.children").exists());
+    }
+}
+
+/// Check nested chdirs, unsets, and assignments at the admitted child.
+#[test]
+fn cargo_env_prefix_edits_the_child_and_resolves_relative_targets() {
+    let fixture = Fixture::new();
+    let root = fixture.dir.path();
+    fs::create_dir(root.join("rust/nested")).unwrap();
+    let cargo = root.join("bin/cargo");
+    script(&cargo, "printf '%s\\n' \"$PWD|$CARGO_TARGET_DIR|${FIXTURE_ROOT-unset}|${HOME-unset}|${FIXTURE_REQUEST-unset}|${MARKER-unset}|${EMPTY-unset}\"");
+    let command = [
+        "env",
+        "--ignore-environment",
+        "-C",
+        "rust",
+        "FIXTURE_ROOT=outer",
+        "HOME=outer",
+        "MARKER=outer",
+        "env",
+        "--chdir=nested",
+        "-u",
+        "FIXTURE_ROOT",
+        "--unset=HOME",
+        "--",
+        "MARKER=inner=value",
+        "EMPTY=",
+        "CARGO_TARGET_DIR=target",
+        cargo.to_str().unwrap(),
+        "build",
+        "--",
+        "-h",
+    ];
+    assert_eq!(caller_timeout(&fixture, &command), "null");
+    let args = [&["preflight-process"][..], &command].concat();
+    let (status, rows, detail) = fixture
+        .native(&args, |env| json!([root, env, 2, process::id()]))
+        .finish();
+    assert!(status.success() && rows.is_empty(), "{detail}");
+    assert_eq!(
+        detail.trim(),
+        format!(
+            "{0}|{0}/target|unset|unset|unset|inner=value|",
+            root.canonicalize().unwrap().join("rust/nested").display()
+        )
+    );
+}
+
+/// A cleared child still uses the original launcher binding and placement pin.
 #[test]
 fn wrapped_cargo_waits_for_the_same_target() {
     let fixture = Fixture::new();
-    let command = ["env", "MARKER=present", "cargo", "clippy"];
+    let command = [
+        "env",
+        "-i",
+        "env",
+        "--",
+        "MARKER=present",
+        "cargo",
+        "clippy",
+    ];
     let _lease = cargo_cache::try_exclusive_lease(&fixture.target())
         .unwrap()
         .unwrap();
-    let result = fixture
-        .native(&["data", "preflight-caller-timeout"], |_| {
-            json!([command, 1])
-        })
-        .finish();
-    assert_eq!(result.2.trim(), "null");
+    assert_eq!(caller_timeout(&fixture, &command), "null");
     let args = [&["preflight-process"][..], &command].concat();
-    let run = fixture.native(&args, |env| {
-        json!([fixture.dir.path(), env, 1, process::id()])
+    let run = fixture.native(&args, |mut env| {
+        let root = fixture.dir.path();
+        env["PLANGRAPH_PREFLIGHT_BINDING"] = json!(json!({"root": root,
+            "base": fixture.base, "head": fixture.head, "checkout": fixture.head})
+        .to_string());
+        env[cargo_build_target::PIN_ENV] = json!(serde_json::to_string(
+            &cargo_build_target::Placement::legacy(fixture.target()),
+        )
+        .unwrap());
+        json!([root, env, 1, process::id()])
     });
     let wait = run.row("wait", "target_busy");
     let end = run.row("terminal", "child_failed");
@@ -74,12 +183,7 @@ fn slow_passing_clippy_and_test_use_the_native_deadline() {
     let root = fixture.dir.path();
     for verb in ["clippy", "test"] {
         let command = ["cargo", verb];
-        let caller = fixture
-            .native(&["data", "preflight-caller-timeout"], |_| {
-                json!([command, 2])
-            })
-            .finish();
-        assert_eq!(caller.2.trim(), "null", "{verb}");
+        assert_eq!(caller_timeout(&fixture, &command), "null", "{verb}");
         script(&root.join("bin/cargo"), "sleep 0.12");
         let started = Instant::now();
         let run = fixture.native(&["preflight-process", "cargo", verb], |env| {
@@ -95,6 +199,7 @@ fn slow_passing_clippy_and_test_use_the_native_deadline() {
     }
 }
 
+/// The standalone policy gate discards inherited admission authority in this fixture.
 #[test]
 fn policy_check_accepts_a_non_unicode_inherited_environment() {
     let fixture = Fixture::new();
@@ -121,6 +226,7 @@ fn policy_check_accepts_a_non_unicode_inherited_environment() {
         )
         .env_remove(cargo_build_target::PIN_ENV)
         .env_remove(cargo_build_target::BUILD_MOUNTS)
+        .env_remove("PLANGRAPH_PREFLIGHT_BINDING")
         .output()
         .unwrap();
     let detail = String::from_utf8_lossy(&output.stderr);
@@ -128,6 +234,7 @@ fn policy_check_accepts_a_non_unicode_inherited_environment() {
     assert!(detail.contains("\"reason\":\"completed\""), "{detail}");
 }
 
+/// Standalone placement uses request mount settings and validates an empty percentage.
 #[test]
 fn standalone_mount_selection_uses_the_request_environment() {
     let fixture = Fixture::new();
@@ -156,6 +263,17 @@ fn standalone_mount_selection_uses_the_request_environment() {
     assert!(status.success(), "{detail}");
     let trace = fs::read_to_string(trace).unwrap();
     assert_eq!(trace.trim().split('|').nth(1), target.to_str());
+
+    let (status, rows, detail) = fixture
+        .native(&["preflight-process", "cargo", "test"], |mut env| {
+            env[cargo_build_target::BUILD_MOUNTS] = json!(mount);
+            env["PLANGRAPH_DISK_MIN_FREE_PERCENT"] = json!("");
+            json!([root, env, 15, process::id()])
+        })
+        .finish();
+    assert_eq!(status.code(), Some(1), "{detail}");
+    assert!(rows.is_empty());
+    assert_eq!(detail.trim(), "disk_low: invalid free percentage");
 }
 
 #[test]

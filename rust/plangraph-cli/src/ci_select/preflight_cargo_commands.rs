@@ -18,7 +18,7 @@ mod argv;
 pub(crate) fn caller_timeout(input: Value) -> Result<Value, String> {
     let (command, seconds): (Vec<String>, f64) =
         serde_json::from_value(input).map_err(|error| error.to_string())?;
-    Ok(if argv::compiler(&command).is_some() {
+    Ok(if matches!(argv::compiler(&command), Ok(Some(_))) {
         Value::Null
     } else {
         json!(seconds)
@@ -29,7 +29,7 @@ pub(crate) fn caller_timeout(input: Value) -> Result<Value, String> {
 pub(crate) fn process(command: &[String]) -> i32 {
     let started = Instant::now();
     let result = serde_json::from_reader::<_, (PathBuf, Environment, f64, u32)>(io::stdin().lock());
-    let (cwd, mut env, seconds, owner) = match result {
+    let (mut cwd, mut env, seconds, owner) = match result {
         Ok(input) => input,
         Err(error) => {
             eprintln!("preflight-process: {error}");
@@ -48,21 +48,25 @@ pub(crate) fn process(command: &[String]) -> i32 {
         eprintln!("preflight-process requires a command");
         return 1;
     }
-    let compiler = argv::compiler(command);
-    let inner = if let Some((cargo, prefix)) = compiler {
-        for assignment in prefix {
-            let Some((name, value)) = assignment
-                .split_once('=')
-                .filter(|(name, _)| !name.is_empty() && !name.starts_with('-'))
-            else {
-                eprintln!("preflight-process: Cargo env wrapper supports assignments only");
-                return 1;
-            };
-            env.insert(name.to_owned(), value.to_owned());
+    let compiler = match argv::compiler(command) {
+        Ok(compiler) => compiler,
+        Err(refusal) => {
+            eprintln!("{refusal}");
+            return 1;
         }
-        cargo
+    };
+    let compiling = compiler.is_some();
+    let (inner, launcher_env) = if let Some(compiler) = compiler {
+        let launcher_env = (!compiler.prefix.is_empty()).then(|| env.clone());
+        for change in compiler.prefix {
+            if let Err(error) = change.apply(&mut env, &mut cwd) {
+                eprintln!("preflight-process: env wrapper cannot change directory: {error}");
+                return 1;
+            }
+        }
+        (compiler.cargo, launcher_env)
     } else {
-        command
+        (command, None)
     };
     let request = Request {
         command: inner.to_vec(),
@@ -72,8 +76,8 @@ pub(crate) fn process(command: &[String]) -> i32 {
         owner,
         deadline,
     };
-    if compiler.is_some() {
-        let (_, code, output, _) = admit(request, Step::Rust);
+    if compiling {
+        let (_, code, output, _) = admit(request, Step::Rust, launcher_env.as_ref());
         print!("{output}");
         return process_code(code);
     }
@@ -218,14 +222,14 @@ pub(crate) fn policy_command(root: &Path) -> Value {
 /// Return one complete policy result. Cargo output cannot supply an unstaged executable.
 pub(crate) fn policy(input: Value) -> Result<Value, String> {
     let request = build_input(input, Step::PolicyBuild)?;
-    let (_, code, text, binary) = admit(request, Step::PolicyBuild);
+    let (_, code, text, binary) = admit(request, Step::PolicyBuild, None);
     Ok(json!([process_code(code), text, binary]))
 }
 
 /// Stage the CLI before the affected-test deadline starts.
 pub(crate) fn train(input: Value) -> Result<Value, String> {
     let request = build_input(input, Step::TrainCliBuild)?;
-    let (_, _, text, binary) = admit(request, Step::TrainCliBuild);
+    let (_, _, text, binary) = admit(request, Step::TrainCliBuild, None);
     eprint!("{text}");
     binary
         .map(|binary| json!(binary))
@@ -252,6 +256,7 @@ pub(crate) fn policy_check(args: &[String]) -> i32 {
     }
 }
 
+/// Build a staged policy executable and run the checks selected by the caller.
 fn run_policy_check(root: &Path, base: &str, owner: u32, extra: &[String]) -> io::Result<i32> {
     let stage = tempfile::tempdir()?;
     let request = build_request(
@@ -263,7 +268,7 @@ fn run_policy_check(root: &Path, base: &str, owner: u32, extra: &[String]) -> io
         owner,
         Step::PolicyBuild,
     );
-    let (_, code, text, binary) = admit(request, Step::PolicyBuild);
+    let (_, code, text, binary) = admit(request, Step::PolicyBuild, None);
     print!("{text}");
     let Some(binary) = binary else {
         return Ok(process_code(code));

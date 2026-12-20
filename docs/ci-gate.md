@@ -158,6 +158,12 @@ check commands. `plangraph ci data preflight-caller-timeout` gives ordinary
 checks their caller timeout and leaves Cargo deadlines to Rust. Cargo's deadline
 starts at lifecycle launch and includes target contention. The supervisor reaps
 the compiler group before releasing the lease on deadline or caller exit.
+Cargo wrapped in `env` takes the same lease. Preflight parses nested wrappers,
+assignments, environment clearing and removal, and cwd changes before admission.
+It refuses split-string, argv0 overrides, and malformed prefixes before launch.
+The [wrapper contract](specs/LE-CHECK-TARGET-LEASE-DOES-NOT-WAIT-ON-WAITER.md#env-wrapper-prefixes)
+lists the accepted forms. Cargo help and version flags before the child delimiter
+use the ordinary caller deadline, including after the verb.
 
 `plangraph ci data preflight-policy-command` plans the policy build for a
 workspace that can supply it. `plangraph ci data preflight-policy` and

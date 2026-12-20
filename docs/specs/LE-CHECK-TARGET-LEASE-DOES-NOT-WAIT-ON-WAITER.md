@@ -22,6 +22,29 @@ Use the existing per-target lock in exclusive mode for mutating preflight Cargo 
 
 Use the common admission scope for `tools/preflight.py::build_policy` and `tools/preflight.py::_main`'s local Cargo invocation and train CLI build. Keep cached-artifact reads under the existing read lease (`tools/preflight.py::reuse_policy`). A policy build retains the primary cleanup lease across compilation and staging of its keyed artifact. The policy and train CLI compiler paths use the same admission and evidence wrapper as the Rust family. Formatting or any noncompiling policy-only step stays outside the compiler count. The local and lane paths must share the admission scope.
 
+### Env wrapper prefixes
+
+The replan base is `0d1ee64bb394d473a578269abcf3b8ce77fd7dd4`, the five commits from PR #1511 applied to the current main branch.
+
+The round-six replan applies to `rust/plangraph-cli/src/ci_select/preflight_cargo_argv.rs::compiler` and both consumers in `preflight_cargo_commands.rs`, `caller_timeout` and `process`. One classifier returns a compiler with its parsed prefix, an ordinary command, or a refusal. For a compiler, the caller gets `null` and Rust applies the prefix before resolving the target and acquiring its lease. For ordinary commands, the caller retains its timeout and Rust forwards the original argv. For a refusal, the caller retains its timeout and Rust exits 1 without launching any command. The refusal is written to stderr.
+
+Recognize `env` and `cargo` by executable basename, including absolute and relative paths and the existing case-insensitive `.exe` form. For each `env` layer, read options first, consume one optional `--`, then consume every leading assignment. The next token is the executable. Repeat for a nested `env`, applying outer layers before inner layers. A supported prefix with no executable prints the environment through the ordinary command path.
+
+| Form | Decision |
+|---|---|
+| `-i`, `--ignore-environment` | Clear the child environment before that layer's unsets and assignments. |
+| `-u NAME`, `--unset NAME`, `--unset=NAME` | Remove the named variable. Names must be nonempty and contain neither `=` nor NUL. |
+| `-C DIR`, `--chdir DIR`, `--chdir=DIR` | Accept one nonempty directory per layer. Resolve it against that layer's incoming cwd and apply it before the next layer or Cargo starts. Report a failed change as `preflight-process: env wrapper cannot change directory: {error}`. |
+| `NAME=VALUE` | Set the variable, replacing any previous value. Split on the first `=` and preserve the value verbatim, including an empty value. Names must be nonempty and neither start with `-` nor contain NUL. NUL is invalid in values and directory operands. Assignments are still consumed after `--`. |
+| `-S`, `--split-string`, `--split-string=VALUE` and attached forms | Refuse. Split-string would introduce a second command-line grammar. |
+| `-a`, `--argv0`, `--argv0=VALUE` and attached forms | Refuse. Cargo dispatch uses the parsed executable and its own argv. |
+
+The exact refusal for every unlisted or malformed prefix is `preflight-process: unsupported or malformed env wrapper prefix`. This includes missing or invalid operands, options after assignments or `--`, repeated chdir in one layer, standalone `-`, attached short option values, short clusters and unknown options. The classifier refuses an unsupported `env` prefix before attempting to infer its executable. Arguments after the leaf executable belong to that command.
+
+With a compiler leaf, wrapper changes affect its environment and cwd, including the resolution of a relative `CARGO_TARGET_DIR`. Launcher-supplied revision binding and Cargo placement pin remain the admission authority even when a wrapper clears or edits the child environment. Standalone placement reads the effective request environment. With an active standalone mount list, an explicitly empty `PLANGRAPH_DISK_MIN_FREE_PERCENT` reaches the existing percent validator as an empty value. A wholly empty `PLANGRAPH_BUILD_MOUNTS` selects legacy placement. See `preflight_cargo.rs::prepare`, `preflight_cargo.rs::placement` and `docs/specs/WS-WORK-DRIVES-BUILD-POOL.md` D2.
+
+`compiler` uses the same Cargo reporting flag recognition before and after the verb for `--help`, `--version`, `-h`, `-V` and clusters of `q`, `v`, `h`, and `V` that contain `h` or `V`. A delimiter after the verb ends Cargo flag scanning so forwarded child flags do not affect admission. `--list` remains a global reporting flag. See `preflight_cargo_argv.rs::compiles`.
+
 ## Reuse
 
 Review r1 MED-2. Treat the five overlapping preflight scopes as one writer batch under `rust/plangraph-cli/src/feeder/selection.rs::pick_batch`. At the pinned base `tools/preflight.py` is 798 lines. The integrated file ceiling is 973 final lines. Before compiler admission, measure the combined committed file and each helper with `FILESIZE_REQUIRE_BASE=<base> python3 tools/check_file_size.py --head <candidate>` using the resolved commit IDs. Keep the helper bodies in the listed write paths. Land the shared reservation first within the batch so lock admission and baseline replay can reuse it. If the work must run in separate batches, finish the exact-proof reservation slice before either caller. If the final files would exceed their size limits, split and review the proposed extraction before continuing implementation.
@@ -49,6 +72,8 @@ Join phases by `request_id` and compare admissions on one host by `target_id`. T
 Place every case below in `rust/plangraph-cli/tests/preflight_cargo_admission.rs`. Use `rust/test_support/python.rs::command` to run the actual preflight CLI in a disposable fixture, with fixture-controlled subprocesses.
 
 Add `two_preflights_share_one_compiler_without_counting_waiters` and `stale_preflight_releases_admission_with_terminal_receipt`. Spawn two real preflight commands with the same temporary target and a barrier-controlled Cargo child. Read the prefixed stderr lines during each run. Join the two request IDs on the same target ID. Assert one wait row for the queued request, no active row for it while the first compiler holds the target, nonoverlapping active intervals and one completed terminal per request. In a second run move the waiting source ref and assert a red exit, zero Cargo children and one terminal with reason `stale_head`. Also move a source ref after its active row. Assert the stale child is reaped, its terminal reason is `stale_head`, and the next request can use the target after the stale attempt has released it. The base's shared lease in `tools/preflight.py::_main` admits two Cargo children and emits no stale terminal result.
+
+In `preflight_cargo_admission/command_cases.rs`, exercise both CLI doors with accepted and refused wrappers, assert wrapper environment and cwd at the child, and prove contention and reporting behavior with a held target lease. Run the standalone non-Unicode policy fixture from an environment with a binding to prove the fixture removes that binding along with the pin and mount list. Test the empty mount percentage at `preflight-process` with an active mount list. In `preflight_cargo_platform.rs`, exercise the one-shot kqueue poll decision on CI platforms with an injected result for pending, interrupted, exit and error, and retain the process-exit test for hosts that run kqueue.
 
 ## Non-goals
 
