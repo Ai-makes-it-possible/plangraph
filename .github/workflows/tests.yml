@@ -68,16 +68,31 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         run: |
           set -euo pipefail
-          # The pathspec's presence on the base also signals support in the base-pinned gate.
+          # Both policy inputs must exist on the base before using its docs-only gate.
           [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 0
-          policy=$(git show "$BASE_SHA:rust/plangraph-cli/src/ci_select/docs-only.pathspec" 2>/dev/null) || exit 0
-          mapfile -t exclusions <<< "$policy"
+          policy=$(git show "$BASE_SHA:rust/plangraph-cli/src/ci_select/docs-only.patterns" 2>/dev/null) || exit 0
+          registry=$(git show "$BASE_SHA:rust/plangraph-cli/src/ci_select/rust-inputs.txt" 2>/dev/null) || exit 0
+          mapfile -t patterns <<< "$policy"
+          mapfile -t inputs <<< "$registry"
           range="$BASE_SHA..$HEAD_SHA"
           if [ "$EVENT" = pull_request ]; then range="$BASE_SHA...$HEAD_SHA"; fi
-          diff=(git diff --quiet --no-ext-diff --ignore-submodules=none --no-renames "$range" --)
-          status=0
-          "${diff[@]}" || status=$?
-          if [ "$status" = 1 ] && "${diff[@]}" "${exclusions[@]}"; then
+          docs_only_paths() {
+            local path input changed=
+            while IFS= read -r -d '' path; do
+              [[ "$path" != *[[:cntrl:]]* && "$path" =~ ${patterns[0]} && ! "$path" =~ ${patterns[1]} ]] || return 1
+              for input in "${inputs[@]}"; do
+                [[ -z "$input" || "$input" == \#* ]] && continue
+                # Registry globs use only stars, which span slashes in this comparison.
+                # shellcheck disable=SC2053
+                [[ "$path" != ${input#worker } ]] || return 1
+              done
+              changed=true
+            done
+            [ "$changed" = true ]
+          }
+          export LC_ALL=C
+          if git diff --name-only -z --no-ext-diff --ignore-submodules=none --no-renames "$range" -- |
+            iconv -f UTF-8 -t UTF-8 | docs_only_paths; then
             printf 'base=%s\nhead=%s\n' "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
             printf 'Docs-only changes at %s against %s\n' "$HEAD_SHA" "$BASE_SHA"
           fi

@@ -1,1 +1,2 @@
 - Select documentation checks and the required gate directly from the Git diff for docs-only pull requests and merge groups.
+- Limit the shortcut to supported spec files and changelog fragments, with registered Rust inputs routed to suite selection.
