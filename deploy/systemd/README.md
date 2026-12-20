@@ -202,9 +202,12 @@ in `host-sync.env` for the local build fallback.
 If a configured build mount is below the disk floor, a local release build
 runs one cache-only reaper pass and then samples the mounts again. The pass
 can remove Cargo targets owned by terminal runs and finished hand-writer
-clones. It uses the same `hand-writer-reaper.env` settings as the sweep timer.
+clones. It removes a reclaimed private run target's lease receipt while
+holding the target lease. It uses the same `hand-writer-reaper.env` settings
+as the sweep timer.
 A remaining refusal reports the fresh measurements, reclaimed paths and
-bytes, and why candidate targets were retained. Dry-run reports measured
+bytes, and why candidate targets were retained, including an error when the
+reaper could not read safety authority. Dry-run reports measured
 shortages as pending reclamation and remeasurement, without removing caches.
 See [scheduled hand-writer cleanup](../../docs/pg-reap.md#scheduled-hand-writer-cleanup).
 

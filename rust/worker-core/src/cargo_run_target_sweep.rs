@@ -33,12 +33,23 @@ pub fn sweep_run_targets(
     apply: bool,
     report: &mut Report,
 ) -> io::Result<u64> {
-    sweep_at_for_tests(primary, state, apply, SystemTime::now(), report)
+    sweep_at(primary, state, apply, SystemTime::now(), report)
 }
 
 /// Run the scheduled sweep against an explicit clock.
 #[doc(hidden)]
 pub fn sweep_at_for_tests(
+    primary: &Path,
+    state: Option<&Path>,
+    apply: bool,
+    now: SystemTime,
+    report: &mut Report,
+) -> io::Result<u64> {
+    sweep_at(primary, state, apply, now, report)
+}
+
+/// Use the supplied clock for the scheduled idle sweep.
+fn sweep_at(
     primary: &Path,
     state: Option<&Path>,
     apply: bool,
@@ -154,11 +165,12 @@ fn sweep(primary: &Path, scope: Sweep<'_>, report: &mut Report) -> io::Result<u6
             #[cfg(target_os = "linux")]
             Sweep::Pressure(cleanup) => {
                 let result = pressure_owner(owner).and_then(|repo| {
+                    let receipt = cargo_pool::lease_file_path(&dir)?;
                     cleanup.target(
                         &root,
                         &dir,
                         &repo,
-                        true,
+                        Some(&receipt),
                         || {
                             let fresh = pressure_owner(scope.owner(name, &policy)?)?;
                             if fresh == repo {

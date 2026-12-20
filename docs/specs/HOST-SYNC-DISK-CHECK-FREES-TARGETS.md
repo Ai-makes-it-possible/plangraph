@@ -17,7 +17,7 @@ Give a local release build one bounded cache reclamation pass before refusing it
 
 ## State and ownership
 
-One shared automatic cleanup lock serializes passes. Run metadata, refs, logs and source trees remain available. Retry admission once even if cleanup reports a failure. A refusal combines current mount measurements with removed paths, estimated bytes and retained paths or the cleanup error. [rust/worker-core/src/reap_run_dirs.rs::lock_writer; rust/worker-core/src/work_disks.rs::select_with_policy]
+One shared automatic cleanup lock serializes passes. Remove the private Cargo target's lease receipt with the cache while holding its lease. Run metadata, refs, logs and source trees remain available. Retry admission once even if cleanup reports a failure. A refusal combines current mount measurements with removed paths, estimated bytes and retained paths or the cleanup error. [rust/worker-core/src/reap_run_dirs.rs::lock_writer; rust/worker-core/src/cargo_run_target_sweep.rs::sweep_run_targets_under_pressure; rust/worker-core/src/work_disks.rs::select_with_policy]
 
 ## Call paths
 
@@ -29,7 +29,7 @@ Call the reaper in-process without requiring an installed disk-hygiene executabl
 
 ## Tests
 
-- `finished_run_targets_reap_only_verified_inactive_caches` drives shared run target cleanup against temporary terminal, active and protected records in worktrees and Cargo pools.
+- `finished_run_targets_reap_only_verified_inactive_caches` drives shared run target cleanup against temporary terminal, active and protected records in worktrees and Cargo pools. The lease receipt persists for preserved caches and is removed with a reclaimed cache.
 - `disk_admission` exercises the real release build's admission wrapper with controlled readings, including healthy, recoverable, still-low, cleanup error, and unrelated-refusal cases.
 
 ## Non-goals

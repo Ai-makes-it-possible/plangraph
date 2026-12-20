@@ -66,10 +66,12 @@ fn finished_run_targets_reap_only_verified_inactive_caches() {
         let pooled = crate::cargo_run_target::run_target_path(&primary, id).unwrap();
         fs::create_dir_all(&pooled).unwrap();
         fs::write(pooled.join("CACHEDIR.TAG"), CACHEDIR_SIGNATURE).unwrap();
+        let receipt = crate::cargo_pool::lease_file_path(&pooled).unwrap();
+        fs::write(&receipt, "{}").unwrap();
         if id.ends_with('3') {
             fs::write(pooled.join("notes-basic-analysis"), "retain").unwrap();
         }
-        expected.push((tree, target, pooled, reason, run));
+        expected.push((tree, target, pooled, receipt, reason, run));
     }
     let orphan = crate::cargo_run_target::run_target_path(&primary, "run-00000004").unwrap();
     fs::create_dir_all(&orphan).unwrap();
@@ -83,10 +85,11 @@ fn finished_run_targets_reap_only_verified_inactive_caches() {
     };
     let mut report = Report::default();
     reap_run_targets(&cleanup, &[], &[primary], &mut report);
-    for (tree, target, pooled, reason, run) in expected {
+    for (tree, target, pooled, receipt, reason, run) in expected {
         assert!(tree.exists() && run.join("record.json").exists());
         assert_eq!(target.exists(), reason.is_some(), "{report:?}");
         assert_eq!(pooled.exists(), reason.is_some(), "{report:?}");
+        assert_eq!(receipt.exists(), reason.is_some(), "{}", receipt.display());
         if let Some(reason) = reason {
             assert!(
                 report

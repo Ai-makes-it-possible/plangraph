@@ -71,6 +71,7 @@ mod tests {
                             freed_bytes: 4096,
                             actions: vec!["removed finished/target".into()],
                             skipped: vec!["busy/target: live run".into()],
+                            error: Some("process inventory unavailable".into()),
                             ..Report::default()
                         })
                     }
@@ -91,6 +92,9 @@ mod tests {
                     for text in ["4096", "finished/target", "busy/target"] {
                         assert!(message.contains(text), "{message}");
                     }
+                    let (_, cleanup) = message.split_once("; release disk reclaim ").unwrap();
+                    let cleanup: serde_json::Value = serde_json::from_str(cleanup).unwrap();
+                    assert_eq!(cleanup["error"], "process inventory unavailable");
                 }
             } else {
                 assert_eq!(result.unwrap(), "selected mount");
