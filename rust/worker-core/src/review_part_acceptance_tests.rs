@@ -71,9 +71,9 @@ fn witness(manifest: &ReviewManifest, index: usize, family: &str, id: usize) -> 
     })
 }
 
-/// An independently witnessed negative vote blocks a scope with two passing families.
+/// Evaluate terminal and pending third-family receipts alongside two passes.
 #[test]
-fn third_family_negative_vote_blocks_two_passes() {
+fn third_family_vote_outcomes() {
     let manifest = ReviewManifest {
         criteria_digest: String::new(),
         base: "base".into(),
@@ -109,7 +109,7 @@ fn third_family_negative_vote_blocks_two_passes() {
     });
     for (stored, text, expected) in [
         ("no_verdict", "ACCEPT", SeatVerdict::Pass),
-        ("halt", "ACCEPT", SeatVerdict::Pass),
+        ("halt", "ACCEPT", SeatVerdict::Fail),
         ("fail", "FAIL", SeatVerdict::Fail),
         (
             "request_changes",
@@ -129,6 +129,26 @@ fn third_family_negative_vote_blocks_two_passes() {
     assert_eq!(
         validate_review_join(&group, &manifest.head, &[]).unwrap(),
         SeatVerdict::Pending
+    );
+    group["seats"][4]["status"] = "completed".into();
+    group["seats"][4]["stdout_tail"] = "VERDICT: FAIL\n".into();
+    group["seats"].as_array_mut().unwrap().drain(..4);
+    assert_eq!(
+        validate_review_join(&group, &manifest.head, &[]).unwrap(),
+        SeatVerdict::Fail
+    );
+}
+
+/// Compact history preserves each spare refusal and its route evidence.
+#[test]
+fn compact_review_receipt_preserves_spare_refusals() {
+    let group = serde_json::json!({"spare_refusals":[
+        {"leg":"opencode-go-deepseek-v4-flash","reason":"seat_leg_limited: quota","refusal_run":null},
+        {"leg":"claude-sonnet-5-5-high","reason":"not_served_on_host","refusal_run":"run-refused"},
+    ]});
+    assert_eq!(
+        compact_receipt(&group)["spare_refusals"],
+        group["spare_refusals"]
     );
 }
 
@@ -242,6 +262,11 @@ fn fix_round_reuses_only_unchanged_scopes_and_preserves_original_runs() {
     assert!(reused
         .iter()
         .all(|proof| proof["index"] == 1 && proof["record"]["head_sha"] == old.head));
+    let mut rejected = prior.clone();
+    rejected["seats"][0]["verdict"] = "halt".into();
+    let available = reusable_part_receipts(&new, &rejected);
+    assert_eq!(available.len(), 1);
+    assert_ne!(available[0]["run_id"], rejected["seats"][0]["run_id"]);
     let mut seats: Vec<_> = reused.iter().map(|proof| proof["record"].clone()).collect();
     for (family_index, family) in REQUIRED_PART_FAMILIES.iter().enumerate() {
         seats.push(witness(&new, 1, family, 8 + family_index));

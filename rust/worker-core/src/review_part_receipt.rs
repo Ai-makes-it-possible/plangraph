@@ -8,7 +8,7 @@ pub fn compact_receipt(group: &Value) -> Value {
         let text = crate::review_text::record_answer(seat).unwrap_or_default();
         let evidence = serde_json::json!({
             "files_read": review_split::files_read_text(&text),
-            "verdict": review_split::parse_verdict_text(&text).map(SeatVerdict::as_str),
+            "verdict": crate::review_text::answer_verdict(seat, &text).map(SeatVerdict::as_str),
         });
         serde_json::json!({
             "run_id": seat["run_id"], "head_sha": seat["head_sha"], "host":seat["host"],

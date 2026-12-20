@@ -137,11 +137,10 @@ fn join_votes<'a>(
             return Err("split review witness does not match a unique manifest slot".into());
         }
     }
-    if matrix
-        .values()
-        .any(|verdict| *verdict == SeatVerdict::RequestChanges)
-    {
-        return Ok(SeatVerdict::RequestChanges);
+    for outcome in [SeatVerdict::RequestChanges, SeatVerdict::Fail] {
+        if matrix.values().any(|verdict| *verdict == outcome) {
+            return Ok(outcome);
+        }
     }
     let mut coverage = vec![0; manifest.parts.len()];
     for (_, index) in matrix.keys() {
@@ -211,20 +210,9 @@ pub fn validate_review_join_with_families(
             continue;
         }
         let text = crate::review_text::record_answer(record).unwrap_or_default();
-        let Some(verdict) = super::parse_verdict_text(&text) else {
+        let Some(verdict) = crate::review_text::answer_verdict(record, &text) else {
             continue;
         };
-        let recorded = record["verdict"]
-            .as_str()
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        // An execution guard can reject an apparent approval. Preserve explicit negative votes.
-        if recorded == "no_verdict"
-            || (verdict == SeatVerdict::Pass
-                && matches!(recorded.as_str(), "fail" | "halt" | "request_changes"))
-        {
-            continue;
-        }
         let family = record["served_family"]
             .as_str()
             .ok_or("split review has no serving family")?;
@@ -345,10 +333,12 @@ pub fn reusable_part_receipts(current: &ReviewManifest, prior: &Value) -> Vec<Va
     for record in prior["seats"].as_array().into_iter().flatten() {
         if record["status"] != "completed"
             || record["exit_code"] != 0
-            || super::parse_verdict_text(record["stdout_tail"].as_str().unwrap_or(""))
-                != Some(SeatVerdict::Pass)
             || record["review_group"]["manifest_digest"] != digest
         {
+            continue;
+        }
+        let text = crate::review_text::record_answer(record).unwrap_or_default();
+        if crate::review_text::answer_verdict(record, &text) != Some(SeatVerdict::Pass) {
             continue;
         }
         let Some(index) = record["review_group"]["index"]

@@ -39,6 +39,7 @@ fn scopes() -> crate::review_part_scope::ScopePlan {
         inline: false,
         reused: vec![],
         covered: Default::default(),
+        spare: false,
     }
 }
 
@@ -96,19 +97,94 @@ fn review_part_spare_refusal_advances_without_dropping_primary_groups() {
         |route, scopes| {
             assert_eq!(scopes.covered, [0].into());
             if route["first_leg"]["id"] == DEEPSEEK {
-                return Err(parameter("this review part group is already dispatching"));
+                return Err(ToolError::Refused {
+                    kind: crate::errors::RefusalKind::Spawn,
+                    message: "seat_leg_limited: fixture capacity".into(),
+                    legs: vec![],
+                });
             }
             assert_eq!(route["first_leg"]["id"], SONNET);
             Ok(json!({"seats":[seat(SONNET, "run-sonnet", 2, "completed")]}))
         },
-    );
+    )
+    .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
     assert_eq!(refused[0]["leg"], DEEPSEEK);
-    assert_eq!(
-        refused[0]["reason"],
-        "this review part group is already dispatching"
-    );
+    assert_eq!(refused[0]["reason"], "seat_leg_limited: fixture capacity");
     assert_eq!(groups.len(), 3);
     assert_eq!(covered_parts(state.path(), &groups, 2), [0, 1].into());
+}
+
+/// A terminal negative result stops spare dispatch even when the group summary was pending.
+#[test]
+fn review_part_spare_stops_after_a_refreshed_negative_vote() {
+    for verdict in ["FAIL", "REQUEST_CHANGES"] {
+        let state = tempfile::tempdir().unwrap();
+        let mut scopes = scopes();
+        let run = "run-negative";
+        let mut completed = seat(MUSE, run, 1, "completed");
+        let answer = format!("VERDICT: {verdict}\n");
+        if verdict == "FAIL" {
+            let log = state.path().join("runs").join(run).join("live.log");
+            std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+            let frame = json!({"type":"result","is_error":false,"result":answer});
+            std::fs::write(&log, format!("{frame}\n")).unwrap();
+            completed["stdout_tail"] = Value::Null;
+            completed["live_log"] = json!(log);
+        } else {
+            completed["stdout_tail"] = json!(answer);
+        }
+        pg_worker_core::run::record_io::atomic_write_private(
+            &state.path().join("runs").join(run).join("record.json"),
+            &serde_json::to_vec(&completed).unwrap(),
+        )
+        .unwrap();
+        let mut groups = vec![json!({"verdict":null, "seats":[seat(MUSE, run, 1, "running")]})];
+        let spares = [json!({"first_leg":leg(DEEPSEEK, "deepseek", "tools")})];
+        fill_uncovered(state.path(), &spares, &mut groups, &mut scopes, |_, _| {
+            panic!("a completed {verdict} should stop spare dispatch")
+        })
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+        assert_eq!(groups[0]["seats"][0], completed);
+        preserve_archived_negative(state.path(), &mut groups[0]["seats"][0]);
+        assert_eq!(groups[0]["seats"][0]["stdout_tail"], answer);
+    }
+}
+
+/// Launch errors outside the availability policy stop the spare chain.
+#[test]
+fn review_part_spare_propagates_hard_launch_errors() {
+    for (error, expected) in [
+        (
+            parameter("invalid review argument"),
+            "invalid review argument",
+        ),
+        (
+            ToolError::Internal("launch adapter failed".into()),
+            "launch adapter failed",
+        ),
+    ] {
+        let state = tempfile::tempdir().unwrap();
+        let mut scopes = scopes();
+        let mut groups = vec![json!({"seats":[]})];
+        let spares = [
+            json!({"first_leg":leg(DEEPSEEK, "deepseek", "tools")}),
+            json!({"first_leg":leg(SONNET, "claude", "tools")}),
+        ];
+        let mut error = Some(error);
+        let result = fill_uncovered(state.path(), &spares, &mut groups, &mut scopes, |_, _| {
+            Err(error
+                .take()
+                .expect("a hard error must stop the spare chain"))
+        });
+        assert_eq!(
+            result
+                .expect_err("surface the launch error")
+                .into_error_data()
+                .message,
+            expected
+        );
+        assert_eq!(groups.len(), 1);
+    }
 }
 
 /// A non-tool spare cannot poison a joint plan, even when an earlier leg is omitted.
@@ -137,14 +213,36 @@ fn review_part_chain_skips_non_repository_legs() {
         .contains("1 independent review families"));
 }
 
+/// An all-NOREVIEW result stays distinct from an incomplete join with a valid passing seat.
 #[test]
 fn fixround_all_no_review_families_produce_no_joined_approval() {
     let mut groups = [json!({"verdict":"NOREVIEW"}), json!({"verdict":"NOREVIEW"})];
-    let head = "a".repeat(40);
+    let mut manifest = scopes().plan.manifest;
+    manifest.head = "a".repeat(40);
+    let head = &manifest.head;
+    let digest = manifest.digest();
+    let mut result = json!({"manifest":manifest,"manifest_digest":digest,"seats":[]});
     assert_eq!(
-        joined_verdict(&Value::Null, &groups, &head, &[]).unwrap(),
+        joined_verdict(&result, &groups, head, &[]).unwrap(),
         "NOREVIEW"
     );
+    let mut pass = seat(SUBQ, "run-pass", 1, "completed");
+    pass["role"] = json!("review");
+    pass["head_sha"] = json!(head);
+    pass["chosen_leg"]["family"] = json!("subq");
+    pass["served_model"] = json!("subq-reviewer");
+    pass["served_family"] = json!("subq");
+    pass["witness_kind"] = json!("response-side-gateway-call-log");
+    pass["review_group"]["head"] = json!(head);
+    pass["review_group"]["manifest_digest"] = json!(digest);
+    pass["review_group"]["patch_digest"] = json!(manifest.parts[0].digest);
+    pass["stdout_tail"] = json!(format!(
+        "HEAD: {head}\nFILES READ: src/lib.rs\nTEST-GAMING: no\nVERDICT: PASS\n"
+    ));
     groups[1]["verdict"] = json!("PASS");
-    assert!(joined_verdict(&Value::Null, &groups, &head, &[]).is_err());
+    result["seats"] = json!([pass]);
+    assert_eq!(
+        joined_verdict(&result, &groups, head, &[]).unwrap(),
+        "PENDING"
+    );
 }

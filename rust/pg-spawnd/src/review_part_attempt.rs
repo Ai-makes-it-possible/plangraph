@@ -44,28 +44,16 @@ pub(super) fn missing_scope(text: &str) -> bool {
     .any(|message| text.contains(message))
 }
 
-/// Keep explicit negative chain votes while excluding failures to read the scope.
-fn usable_verdict(state: &Path, record: &Value) -> Option<SeatVerdict> {
+/// Keep guard failures and explicit FAILs, treating missing-scope change requests as unavailable.
+pub(crate) fn usable_verdict(state: &Path, record: &Value) -> Option<SeatVerdict> {
     match seat_verdict(state, record) {
-        Some(SeatVerdict::Pass) => Some(SeatVerdict::Pass),
-        Some(verdict @ (SeatVerdict::Fail | SeatVerdict::RequestChanges)) => {
-            if verdict == SeatVerdict::Fail
-                && (record["chosen_leg"]["id"]
-                    .as_str()
-                    .and_then(pg_worker_core::review_split::required_review_leg)
-                    .is_none()
-                    || pg_worker_core::review_text::record_answer(record)
-                        .as_deref()
-                        .and_then(crate::review_split::parse_verdict_text)
-                        != Some(verdict))
-            {
-                return None;
-            }
+        Some(verdict @ (SeatVerdict::Pass | SeatVerdict::Fail)) => Some(verdict),
+        Some(SeatVerdict::RequestChanges) => {
             let tail = record["stdout_tail"].as_str().unwrap_or("");
             (!missing_scope(tail)
                 && !crate::review_artifacts::review_text(state, record)
                     .is_ok_and(|text| missing_scope(&text)))
-            .then_some(verdict)
+            .then_some(SeatVerdict::RequestChanges)
         }
         _ => None,
     }
@@ -187,6 +175,7 @@ mod tests {
             inline: true,
             reused: vec![],
             covered: Default::default(),
+            spare: false,
         };
         let first = json!({"id":"mimo-v2.6-pro"});
         let next = json!({"id":"next"});

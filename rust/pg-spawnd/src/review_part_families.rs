@@ -123,7 +123,7 @@ pub(crate) fn dispatch(
             .collect::<Result<Vec<_>, _>>()
     })?;
     let spare_refusals = if fallback {
-        fill_uncovered(state, spares, &mut groups, &mut scopes, launch)
+        fill_uncovered(state, spares, &mut groups, &mut scopes, launch)?
     } else {
         Vec::new()
     };
@@ -147,6 +147,11 @@ pub(crate) fn dispatch(
         let details = group.as_object_mut().expect("part group is an object");
         details.remove("manifest");
         if let Some(Value::Array(mut records)) = details.remove("seats") {
+            if !dry {
+                for record in &mut records {
+                    preserve_archived_negative(state, record);
+                }
+            }
             seats.append(&mut records);
         }
         if let Some(Value::Array(mut witnesses)) = details.remove("reused") {
@@ -218,30 +223,54 @@ fn fill_uncovered(
     groups: &mut Vec<Value>,
     scopes: &mut ScopePlan,
     mut launch: impl FnMut(&Value, &ScopePlan) -> Result<Value, ToolError>,
-) -> Vec<Value> {
+) -> Result<Vec<Value>, ToolError> {
     let mut refused = Vec::new();
     let total = scopes.plan.manifest.parts.len();
     for route in spares {
         refresh_pending(state, groups);
         if groups
             .iter()
-            .any(|group| group["verdict"] == "REQUEST_CHANGES")
+            .flat_map(|group| group["seats"].as_array().into_iter().flatten())
+            .any(|seat| {
+                matches!(
+                    crate::review_part_executor::usable_verdict(state, seat),
+                    Some(SeatVerdict::Fail | SeatVerdict::RequestChanges)
+                )
+            })
         {
             break;
         }
         scopes.covered = covered_parts(state, groups, total);
+        scopes.spare = true;
         // With no uncovered scopes the executor only reloads attempts from earlier calls.
         match launch(route, scopes) {
             Ok(Value::Null) => {}
             Ok(group) => groups.push(group),
-            Err(error) => refused.push(crate::spawn::route_skip(
-                &route["first_leg"]["id"],
-                &error.into_error_data().message,
-                Value::Null,
-            )),
+            Err(error) if crate::seat_fallback::is_unavailable(&error) => {
+                refused.push(crate::spawn::route_skip(
+                    &route["first_leg"]["id"],
+                    &error.into_error_data().message,
+                    Value::Null,
+                ))
+            }
+            Err(error) => return Err(error),
         }
     }
-    refused
+    Ok(refused)
+}
+
+/// Carry recoverable negative answers into the receipt consumed without the live log.
+fn preserve_archived_negative(state: &Path, seat: &mut Value) {
+    use pg_worker_core::review_text::{answer_verdict, record_answer};
+    if seat["status"] == "completed" && record_answer(seat).is_none() {
+        let answer = crate::review_health::answer(state, seat);
+        if matches!(
+            answer_verdict(seat, &answer),
+            Some(SeatVerdict::Fail | SeatVerdict::RequestChanges)
+        ) {
+            seat["stdout_tail"] = json!(answer);
+        }
+    }
 }
 
 /// Reconcile seats that finished while a different family was being dispatched.

@@ -6,7 +6,9 @@ use pg_worker_core::run::{record::valid_run_id, record_io::atomic_write_private}
 use serde_json::{json, Value};
 use std::path::Path;
 
-pub(crate) use pg_worker_core::review_split::{group_banner, parse_verdict_text, SeatVerdict};
+#[cfg(test)]
+pub(crate) use pg_worker_core::review_split::parse_verdict_text;
+pub(crate) use pg_worker_core::review_split::{group_banner, SeatVerdict};
 
 #[cfg(test)]
 pub(crate) fn plan_groups_from_measured(
@@ -28,20 +30,10 @@ pub(crate) fn seat_verdict(state: &Path, record: &Value) -> Option<SeatVerdict> 
     if status != "completed" || record["exit_code"].as_i64() != Some(0) {
         return None;
     }
-    let recorded = record["verdict"]
-        .as_str()
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if recorded == "no_verdict" {
-        return None;
-    }
-    let answer = parse_verdict_text(&crate::review_health::answer(state, record))?;
-    // A parser or checkout guard may have rejected an apparent approval.
-    Some(match (answer, recorded.as_str()) {
-        (SeatVerdict::Pass, "fail" | "halt") => SeatVerdict::Fail,
-        (SeatVerdict::Pass, "request_changes") => SeatVerdict::RequestChanges,
-        _ => answer,
-    })
+    pg_worker_core::review_text::answer_verdict(
+        record,
+        &crate::review_health::answer(state, record),
+    )
 }
 
 pub(crate) fn aggregate_group_seats(

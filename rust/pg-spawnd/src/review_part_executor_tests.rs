@@ -1,6 +1,8 @@
+#[cfg(unix)]
 use super::*;
 
 /// A spare with a fully reusable target needs a family join even when other scopes are covered.
+#[cfg(unix)]
 #[test]
 fn review_part_spare_reports_join_for_its_complete_subset() {
     let state = tempfile::tempdir().unwrap();
@@ -33,6 +35,46 @@ fn review_part_spare_reports_join_for_its_complete_subset() {
     .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
     assert_eq!(result["reason"], "review_parts_need_family_join");
     assert_ne!(result["incomplete"], true);
+}
+
+/// A spare surfaces hard adapter errors to the family dispatcher.
+#[cfg(unix)]
+#[test]
+fn review_part_spare_executor_surfaces_hard_launch_errors() {
+    let state = tempfile::tempdir().unwrap();
+    let runs = fixture_runs(state.path());
+    let mut scopes = fixture_scopes();
+    scopes.spare = true;
+    let args = json!({"card":{},"prompt":"review"})
+        .as_object()
+        .unwrap()
+        .clone();
+    let leg = json!({"id":"opencode-go-deepseek-v4-flash"});
+    let route = json!({"first_leg":leg,"legs":[leg]});
+    let result = crate::review_part_executor::run(
+        &runs,
+        state.path(),
+        &args,
+        "local",
+        &json!("review"),
+        &route,
+        &leg,
+        state.path(),
+        false,
+        &scopes,
+        &mut |_, _| {
+            Err(crate::errors::ToolError::Internal(
+                "launch adapter failed".into(),
+            ))
+        },
+    );
+    assert_eq!(
+        result
+            .expect_err("surface the adapter error")
+            .into_error_data()
+            .message,
+        "launch adapter failed"
+    );
 }
 
 /// Exercise the cards issued by the executor, including integration without Git paths.

@@ -1,6 +1,23 @@
 //! Render review output from the stored answer or the harness event stream.
 use serde_json::Value;
 
+/// Interpret the rendered answer subject to the verdict recorded by execution guards.
+pub fn answer_verdict(record: &Value, answer: &str) -> Option<crate::review_split::SeatVerdict> {
+    use crate::review_split::{parse_verdict_text, SeatVerdict};
+    let recorded = record["verdict"]
+        .as_str()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if recorded == "no_verdict" {
+        return None;
+    }
+    Some(match (parse_verdict_text(answer)?, recorded.as_str()) {
+        (SeatVerdict::Pass, "fail" | "halt") => SeatVerdict::Fail,
+        (SeatVerdict::Pass, "request_changes") => SeatVerdict::RequestChanges,
+        (verdict, _) => verdict,
+    })
+}
+
 /// Return material already saved by the runner. Diagnostic-only frames are not answer text.
 pub fn record_answer(record: &Value) -> Option<String> {
     let raw = record["stdout_tail"]

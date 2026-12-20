@@ -27,6 +27,7 @@ const HEDGE_SECONDS: u64 = 25 * 60;
 const LAUNCH_FAILURE_LIMIT: usize = 3;
 #[path = "review_part_attempt.rs"]
 mod attempt;
+pub(crate) use attempt::usable_verdict;
 use attempt::{inspect, needs_attempt};
 #[path = "review_part_state.rs"]
 mod state_file;
@@ -271,9 +272,11 @@ pub(crate) fn run(
                 records.push(crate::records::read_record(state, &json!(id))?);
                 saved.save(&path)?;
             } else if let Err(error) = result {
-                if args["card"]["review_parts"] == true
-                    && crate::seat_fallback::is_unavailable(&error)
-                {
+                let unavailable_here = crate::seat_fallback::is_unavailable(&error);
+                if scopes.spare && !unavailable_here {
+                    return Err(error);
+                }
+                if args["card"]["review_parts"] == true && unavailable_here {
                     unavailable.insert(leg_id.to_owned());
                 }
                 let error = error.into_error_data();

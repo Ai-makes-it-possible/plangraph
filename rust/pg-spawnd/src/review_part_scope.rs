@@ -22,6 +22,8 @@ pub(crate) struct ScopePlan {
     pub inline: bool,
     pub reused: Vec<Value>,
     pub covered: std::collections::BTreeSet<usize>,
+    /// Surface hard launch errors when the dispatcher is filling scopes with a spare.
+    pub spare: bool,
 }
 
 pub(crate) struct PartDispatch<'a> {
@@ -222,6 +224,7 @@ pub(crate) fn plan(
             inline,
             reused: vec![],
             covered: Default::default(),
+            spare: false,
         }),
     )
 }
@@ -247,6 +250,7 @@ pub(crate) fn joint_plan(args: &Args, legs: &[Value]) -> Result<ScopePlan, ToolE
         inline: false,
         reused: vec![],
         covered: Default::default(),
+        spare: false,
     })
 }
 
