@@ -1,5 +1,6 @@
 //! A bounded or refused review attempt may move to another eligible seat.
 use crate::{launch::LaunchAdapter, placement::Args, runs};
+use pg_worker_core::review_text::{answer_verdict, record_answer};
 use pg_worker_core::run::{
     record::{new_job_id, RunRecord, Status},
     supervise::{FinishHook, RunSpec},
@@ -144,14 +145,15 @@ fn ordinary_no_verdict_exit(record: &RunRecord, status: Status) -> bool {
     };
     // The finalizer names an ordinary blank-stderr exit. Keep named safety
     // stops, kill failures and actual dissent outside this blank-exit path.
+    let value = record.to_value();
     status == Status::Failed
         && record.get("reason") == Some(&json!(format!("harness exit {code}")))
         && matches!(
             record.get("review_result").and_then(Value::as_str),
             Some("missing_verdict" | "empty_reply")
         )
-        && pg_worker_core::review_text::record_answer(&record.to_value())
-            .and_then(|answer| pg_worker_core::review_split::parse_verdict_text(&answer))
+        && record_answer(&value)
+            .and_then(|answer| answer_verdict(&value, &answer))
             .is_none()
 }
 
@@ -182,10 +184,10 @@ fn bounded_review_stop(record: &RunRecord, status: Status) -> bool {
         || crate::review_health::timeout(&value);
     exhausted
         && !matches!(
-            pg_worker_core::review_split::parse_verdict_text(&crate::review_health::answer(
-                state_of(record),
-                &value
-            )),
+            answer_verdict(
+                &value,
+                &crate::review_health::answer(state_of(record), &value)
+            ),
             Some(
                 pg_worker_core::review_split::SeatVerdict::RequestChanges
                     | pg_worker_core::review_split::SeatVerdict::Fail
@@ -202,7 +204,7 @@ fn harness_start_failed(record: &RunRecord, status: Status) -> bool {
 }
 
 fn weak_acceptance(record: &RunRecord) -> bool {
-    use pg_worker_core::review_split::{has_files_read, parse_verdict_text, SeatVerdict};
+    use pg_worker_core::review_split::{has_files_read, SeatVerdict};
     let Some(state) = record
         .path()
         .parent()
@@ -211,8 +213,9 @@ fn weak_acceptance(record: &RunRecord) -> bool {
     else {
         return false;
     };
-    crate::review_artifacts::review_text(state, &record.to_value()).is_ok_and(|text| {
-        parse_verdict_text(&text) == Some(SeatVerdict::Pass) && !has_files_read(&text)
+    let value = record.to_value();
+    crate::review_artifacts::review_text(state, &value).is_ok_and(|text| {
+        answer_verdict(&value, &text) == Some(SeatVerdict::Pass) && !has_files_read(&text)
     })
 }
 

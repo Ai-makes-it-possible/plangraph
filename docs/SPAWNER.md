@@ -659,14 +659,17 @@ Rust paired fallback follows the [required review seat chain](routing.md#require
 Split review selects repository-capable families. When a review finishes without
 a verdict or remains pending at the wait deadline, the next admitted family can
 cover scopes that still need a witness. A capacity or availability refusal at a
-spare preserves the earlier groups and is recorded in `spare_refusals`. Other
-launch errors are returned to the caller. On retry, the dispatcher reconciles
+spare preserves earlier groups and is recorded in `spare_refusals`. Other
+launch errors, including a concurrent dispatch lock, are returned to the caller.
+A reserved attempt records its launch error before returning. On retry, the dispatcher reconciles
 earlier attempts, including those on scopes that have since received two passes.
 Reused passes count toward their destination scope in the new manifest. A
-negative vote stops further spare dispatch, including a verdict recovered from
-the archived review or an apparent pass rejected by an execution guard. Any
-outstanding seat defers joined approval. The manifest and reviewed head stay
-bound to every attempt.
+witnessed negative vote blocks approval even after two passes and stops further
+spare dispatch, including a negative verdict recovered from an archived answer.
+A guard-rejected pass records FAIL without contributing a family vote. A seat
+that could not read the diff or run tools leaves its scope eligible for a spare.
+An outstanding seat defers joined approval. The manifest and reviewed head
+stay bound to every attempt.
 
 A review card can request pre-launch Rust test evidence with `expected_test` containing `package`, `binary_id` and `test_name`. Admission requires the normal green stamp and a clean isolated checkout at the review head. It checks nextest inventory for one runnable exact match and verifies one passing case in a report written for this attempt. The run record stores the head, tuple, count and timings in `review_check_receipt`. Retry uses the original tuple and head with a fresh report. A dry run validates the tuple without running nextest.
 

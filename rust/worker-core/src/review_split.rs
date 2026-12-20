@@ -154,10 +154,10 @@ pub fn group_banner(index: usize, total: usize, paths: &[String]) -> String {
 #[path = "review_part_acceptance.rs"]
 mod part_acceptance;
 pub use part_acceptance::{
-    compact_receipt, joined_part_verdict, publish_review_join, read_review_history,
-    read_review_join, required_review_leg, reusable_part_receipts, save_review_history,
-    validate_review_join, validate_review_join_with_families, PartVote, REQUIRED_LEGS,
-    REQUIRED_PART_FAMILIES, REQUIRED_SEATS,
+    compact_receipt, evaluate_review_join, joined_part_verdict, publish_review_join,
+    read_review_history, read_review_join, required_review_leg, reusable_part_receipts,
+    save_review_history, validate_review_join, validate_review_join_with_families, PartVote,
+    ReviewJoin, REQUIRED_LEGS, REQUIRED_PART_FAMILIES, REQUIRED_SEATS,
 };
 
 #[path = "review_part_client.rs"]
@@ -318,7 +318,8 @@ pub fn has_files_read(text: &str) -> bool {
     })
 }
 
-pub fn parse_verdict_text(text: &str) -> Option<SeatVerdict> {
+/// Parse the last unquoted verdict token before applying run-level guards.
+pub(crate) fn parse_verdict_text(text: &str) -> Option<SeatVerdict> {
     let tail = last_unquoted_key_tail(text, &["VERDICT"])?;
     let tail_trim = tail.trim();
     let lower = tail_trim.to_ascii_lowercase();

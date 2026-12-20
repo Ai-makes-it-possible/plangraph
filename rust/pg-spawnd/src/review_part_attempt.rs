@@ -27,38 +27,6 @@ pub(super) fn seat_policy(route: &Value, pinned_families: bool) -> Value {
     Value::Object(policy)
 }
 
-/// Recognize a reviewer that could not read its assigned evidence.
-pub(super) fn missing_scope(text: &str) -> bool {
-    let text = text.to_ascii_lowercase();
-    [
-        "could not read the diff",
-        "couldn't read the diff",
-        "could not access the diff",
-        "no diff was provided",
-        "diff was unavailable",
-        "could not run any tools",
-        "all tool calls were refused",
-        "could not see the diff",
-    ]
-    .iter()
-    .any(|message| text.contains(message))
-}
-
-/// Keep guard failures and explicit FAILs, treating missing-scope change requests as unavailable.
-pub(crate) fn usable_verdict(state: &Path, record: &Value) -> Option<SeatVerdict> {
-    match seat_verdict(state, record) {
-        Some(verdict @ (SeatVerdict::Pass | SeatVerdict::Fail)) => Some(verdict),
-        Some(SeatVerdict::RequestChanges) => {
-            let tail = record["stdout_tail"].as_str().unwrap_or("");
-            (!missing_scope(tail)
-                && !crate::review_artifacts::review_text(state, record)
-                    .is_ok_and(|text| missing_scope(&text)))
-            .then_some(SeatVerdict::RequestChanges)
-        }
-        _ => None,
-    }
-}
-
 /// Read the best verdict, latest attempt and active start from persisted records.
 pub(super) fn inspect(
     state: &Path,
@@ -68,14 +36,15 @@ pub(super) fn inspect(
     let mut active_since = None;
     let mut latest = None;
     for attempt in attempts {
-        let Ok(record) = crate::records::read_record(state, &json!(attempt.id)) else {
+        let Ok(mut record) = crate::records::read_record(state, &json!(attempt.id)) else {
             // A reserved ID without a saved record was interrupted before launch.
             continue;
         };
+        crate::review_health::retain_answer(state, &mut record);
         latest = Some(record.clone());
         if !crate::runs::terminal(&record) {
             active_since = Some(attempt.dispatched);
-        } else if let Some(verdict) = usable_verdict(state, &record) {
+        } else if let Some(verdict) = seat_verdict(state, &record) {
             if best.as_ref().is_none_or(|(prior_verdict, prior)| {
                 if verdict == *prior_verdict {
                     record["ended"].as_f64().unwrap_or_default()

@@ -6,8 +6,6 @@ use pg_worker_core::run::{record::valid_run_id, record_io::atomic_write_private}
 use serde_json::{json, Value};
 use std::path::Path;
 
-#[cfg(test)]
-pub(crate) use pg_worker_core::review_split::parse_verdict_text;
 pub(crate) use pg_worker_core::review_split::{group_banner, SeatVerdict};
 
 #[cfg(test)]
@@ -23,17 +21,16 @@ pub(crate) fn plan_groups_from_measured(
 
 /// Only an answer from this run can establish its verdict.
 pub(crate) fn seat_verdict(state: &Path, record: &Value) -> Option<SeatVerdict> {
+    use pg_worker_core::review_text::{classify_answer, completed_seat, AnswerDecision};
     let status = record["status"].as_str().unwrap_or("");
     if matches!(status, "running" | "queued" | "dry_run") {
         return Some(SeatVerdict::Pending);
     }
-    if status != "completed" || record["exit_code"].as_i64() != Some(0) {
+    if !completed_seat(record) {
         return None;
     }
-    pg_worker_core::review_text::answer_verdict(
-        record,
-        &crate::review_health::answer(state, record),
-    )
+    classify_answer(record, &crate::review_health::answer(state, record))
+        .map(AnswerDecision::verdict)
 }
 
 pub(crate) fn aggregate_group_seats(

@@ -182,6 +182,11 @@ for this implementation.
 Counted split review requires two distinct serving families on each exact
 manifest scope. Different scopes may receive different pairs from the
 [required review seat chain](routing.md#required-review-seat-chain).
+A witnessed negative verdict still blocks a scope with two passes. Guard
+rejections block approval without family credit. A reviewer who could not see
+the diff or run tools leaves that scope open for a spare. The [split review
+invariants](specs/MUSE-EMBER-REQUIRED-REVIEW-SEAT-OPENCODE-GO-FIRST.md#split-review-invariants)
+define the join and fallback outcomes.
 
 Use `plangraph review --report` to read wall time, the slowest part, reviewer
 families, findings by severity and part, and repeated seats. Select a head with

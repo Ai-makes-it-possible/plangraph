@@ -37,10 +37,10 @@ fn review_part_spare_reports_join_for_its_complete_subset() {
     assert_ne!(result["incomplete"], true);
 }
 
-/// A spare surfaces hard adapter errors to the family dispatcher.
+/// S13. A spare persists the attempted launch's failure before returning the error.
 #[cfg(unix)]
 #[test]
-fn review_part_spare_executor_surfaces_hard_launch_errors() {
+fn review_part_s13_spare_executor_persists_hard_launch_errors() {
     let state = tempfile::tempdir().unwrap();
     let runs = fixture_runs(state.path());
     let mut scopes = fixture_scopes();
@@ -74,6 +74,54 @@ fn review_part_spare_executor_surfaces_hard_launch_errors() {
             .into_error_data()
             .message,
         "launch adapter failed"
+    );
+    let path = std::fs::read_dir(state.path().join("review-parts"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .unwrap();
+    let saved: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(saved["attempts"][0][0]["failure"], "launch adapter failed");
+}
+
+/// S12. An availability refusal reaches the family dispatcher from inside the executor.
+#[cfg(unix)]
+#[test]
+fn review_part_s12_spare_executor_reports_capacity_refusal() {
+    let state = tempfile::tempdir().unwrap();
+    let runs = fixture_runs(state.path());
+    let mut scopes = fixture_scopes();
+    scopes.spare = true;
+    let args = json!({"card":{"review_parts":true},"prompt":"review"})
+        .as_object()
+        .unwrap()
+        .clone();
+    let leg = json!({"id":"opencode-go-deepseek-v4-flash"});
+    let route = json!({"first_leg":leg,"legs":[leg]});
+    let result = crate::review_part_executor::run(
+        &runs,
+        state.path(),
+        &args,
+        "local",
+        &json!("review"),
+        &route,
+        &leg,
+        state.path(),
+        false,
+        &scopes,
+        &mut |_, _| {
+            Err(crate::errors::ToolError::Refused {
+                kind: crate::errors::RefusalKind::Spawn,
+                message: "seat_leg_limited: fixture capacity".into(),
+                legs: vec![],
+            })
+        },
+    )
+    .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    assert_eq!(result["spare_refusals"][0]["leg"], leg["id"]);
+    assert_eq!(
+        result["spare_refusals"][0]["reason"],
+        "seat_leg_limited: fixture capacity"
     );
 }
 

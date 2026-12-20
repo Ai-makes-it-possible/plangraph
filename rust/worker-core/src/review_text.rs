@@ -1,25 +1,102 @@
 //! Render review output from the stored answer or the harness event stream.
+use crate::review_split::{parse_verdict_text, unquoted_lines, SeatVerdict};
 use serde_json::Value;
 
-/// Interpret the rendered answer subject to the verdict recorded by execution guards.
-pub fn answer_verdict(record: &Value, answer: &str) -> Option<crate::review_split::SeatVerdict> {
-    use crate::review_split::{parse_verdict_text, SeatVerdict};
+/// A synthetic footer written when no review answer could be rendered.
+pub const DIAGNOSTIC_REVIEW_TEXT: &str =
+    "Full rendered review unavailable or unsupported.\nVERDICT: HALT\n";
+
+/// Distinguish a reviewer's decision from a guard that blocked acceptance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnswerDecision {
+    Review(SeatVerdict),
+    GuardFailure,
+}
+
+impl AnswerDecision {
+    /// Report the result without granting a guard rejection any review credit.
+    pub fn verdict(self) -> SeatVerdict {
+        match self {
+            Self::Review(verdict) => verdict,
+            Self::GuardFailure => SeatVerdict::Fail,
+        }
+    }
+}
+
+/// Identify diagnostic artifacts that carry only a synthesized verdict footer.
+pub fn is_diagnostic_review(answer: &str) -> bool {
+    answer.trim_end() == DIAGNOSTIC_REVIEW_TEXT.trim_end()
+        || answer.starts_with("Agy review unavailable:")
+}
+
+/// Recognize an answer that reports it could not inspect the assigned material.
+fn missing_scope(answer: &str) -> bool {
+    unquoted_lines(answer).any(|line| {
+        let line = line.to_ascii_lowercase();
+        [
+            "could not read the diff",
+            "couldn't read the diff",
+            "could not access the diff",
+            "no diff was provided",
+            "diff was unavailable",
+            "could not run any tools",
+            "could not run tools",
+            "all tool calls were refused",
+            "could not see the diff",
+        ]
+        .iter()
+        .any(|message| line.contains(message))
+    })
+}
+
+/// Classify the review answer after applying scope and execution guards.
+pub fn classify_answer(record: &Value, answer: &str) -> Option<AnswerDecision> {
+    let no_review = ["verdict", "review_status", "status"].iter().any(|field| {
+        record[field].as_str().is_some_and(|marker| {
+            ["no_verdict", "noreview"]
+                .iter()
+                .any(|value| marker.eq_ignore_ascii_case(value))
+        })
+    });
+    if no_review || is_diagnostic_review(answer) || missing_scope(answer) {
+        return None;
+    }
     let recorded = record["verdict"]
         .as_str()
         .unwrap_or("")
         .to_ascii_lowercase();
-    if recorded == "no_verdict" {
+    Some(match (parse_verdict_text(answer)?, recorded.as_str()) {
+        (SeatVerdict::Pass, "fail" | "halt") => AnswerDecision::GuardFailure,
+        (SeatVerdict::Pass, "request_changes") => {
+            AnswerDecision::Review(SeatVerdict::RequestChanges)
+        }
+        (verdict, _) => AnswerDecision::Review(verdict),
+    })
+}
+
+/// Report the effective verdict of an answer without requiring a successful exit.
+pub fn answer_verdict(record: &Value, answer: &str) -> Option<SeatVerdict> {
+    classify_answer(record, answer).map(AnswerDecision::verdict)
+}
+
+/// Only a successfully completed seat may contribute a scoped review decision.
+pub fn completed_seat_verdict(record: &Value, answer: &str) -> Option<AnswerDecision> {
+    if !completed_seat(record) {
         return None;
     }
-    Some(match (parse_verdict_text(answer)?, recorded.as_str()) {
-        (SeatVerdict::Pass, "fail" | "halt") => SeatVerdict::Fail,
-        (SeatVerdict::Pass, "request_changes") => SeatVerdict::RequestChanges,
-        (verdict, _) => verdict,
-    })
+    classify_answer(record, answer)
+}
+
+/// Determine whether a seat exited successfully before looking up its answer.
+pub fn completed_seat(record: &Value) -> bool {
+    record["status"] == "completed" && record["exit_code"] == 0
 }
 
 /// Return material already saved by the runner. Diagnostic-only frames are not answer text.
 pub fn record_answer(record: &Value) -> Option<String> {
+    if let Some(answer) = record["rendered_review_answer"].as_str() {
+        return Some(answer.to_owned());
+    }
     let raw = record["stdout_tail"]
         .as_str()
         .filter(|s| !s.trim().is_empty())?;

@@ -5,6 +5,7 @@ use crate::{
     placement::{parameter, Args},
 };
 use pg_worker_core::run::record::{RunRecord, Status};
+use pg_worker_core::{review_split::SeatVerdict, review_text::answer_verdict};
 use serde_json::{json, Value};
 use std::{path::Path, time::Duration};
 
@@ -262,6 +263,7 @@ fn quota_args(record: &RunRecord, leg: &Value, card: &Value) -> Option<Vec<Strin
     Some(argv)
 }
 
+/// Bind canonical native CLI verdicts to the verified checkout and reported model.
 pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, card: &Value) {
     if record.get("role").and_then(Value::as_str) != Some("review")
         || !eligible(leg)
@@ -354,9 +356,9 @@ pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, card: 
         .lines()
         .filter_map(|l| l.strip_prefix("VERDICT: "))
         .collect();
-    let verdict = match verdicts.as_slice() {
-        ["PASS"] => "pass",
-        ["FAIL"] => "fail",
+    let verdict = match (verdicts.as_slice(), answer_verdict(&value, &text)) {
+        (["PASS"], Some(SeatVerdict::Pass)) => "pass",
+        (["FAIL"], Some(SeatVerdict::Fail)) => "fail",
         _ => return,
     };
     if verdict == "pass"

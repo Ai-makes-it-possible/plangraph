@@ -187,6 +187,9 @@ documentation = "docs/REVIEW-METHOD.md#advisory-review-of-a-local-checkout"
 ["plangraph review --seats"]
 documentation = "docs/routing.md#required-review-seat-chain"
 
+["plangraph review split scope votes"]
+documentation = "docs/REVIEW-METHOD.md#review-in-parts"
+
 ["plangraph review landed heads"]
 documentation = "docs/REVIEW-METHOD.md#review-a-landed-head"
 

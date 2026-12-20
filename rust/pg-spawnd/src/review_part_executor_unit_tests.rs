@@ -27,11 +27,6 @@ fn review_part_hedge_keeps_guard_and_artifact_failures() {
         ("fail", Some("VERDICT: PASS\n"), None),
         ("halt", Some("VERDICT: PASS\n"), None),
         ("halt", None, Some("VERDICT: PASS\n")),
-        (
-            "fail",
-            None,
-            Some("Could not run any tools.\nVERDICT: PASS\n"),
-        ),
         ("fail", None, Some("VERDICT: FAIL\n")),
     ] {
         let state = tempfile::tempdir().unwrap();
@@ -62,6 +57,22 @@ fn review_part_hedge_keeps_guard_and_artifact_failures() {
         );
         assert_eq!(record["run_id"], "run-negative");
     }
+}
+
+/// S8. Infrastructure failures in an archived answer allow reseating.
+#[test]
+fn review_part_s8_attempt_ignores_archived_scope_failure() {
+    let state = tempfile::tempdir().unwrap();
+    let log = state.path().join("runs/run-infra/live.log");
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    let frame = json!({"type":"result","is_error":false,
+        "result":"Could not run any tools.\nVERDICT: FAIL\n"});
+    std::fs::write(&log, format!("{frame}\n")).unwrap();
+    let record = json!({"run_id":"run-infra","status":"completed","exit_code":0,
+        "ended":1,"verdict":"fail","stdout_tail":"VERDICT: FAIL\n","live_log":log,
+        "review_group":{"manifest_digest":"fixture"}});
+    let attempts = [save_attempt(state.path(), &record)];
+    assert!(inspect(state.path(), &attempts).0.is_none());
 }
 
 /// Persist one attempt through the record path read by reconciliation.
@@ -120,10 +131,4 @@ fn missing_verdict_reseats_only_its_part() {
     assert!(!needs_attempt(1, 3, Some(now - HEDGE_SECONDS + 1), now));
     assert!(needs_attempt(1, 3, Some(now - HEDGE_SECONDS), now));
     assert!(!needs_attempt(3, 3, None, now));
-    assert!(attempt::missing_scope(
-        "Could not read the diff.\nVERDICT: REQUEST_CHANGES"
-    ));
-    assert!(!attempt::missing_scope(
-        "HIGH src/lib.rs:1 - wrong caller\nVERDICT: REQUEST_CHANGES"
-    ));
 }

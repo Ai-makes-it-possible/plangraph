@@ -1,5 +1,7 @@
 //! Native writer reviews, short gates and exact-head evidence.
 use super::{context, review_group, Host};
+use crate::native_review_verdict::review_record_answer;
+#[cfg(test)]
 pub(crate) use crate::native_review_verdict::review_verdict;
 use crate::{late_review, native_writer::Driver};
 use pg_worker_core::review_split::REVIEW_OUTPUT_SECTION;
@@ -690,6 +692,7 @@ pub(crate) fn review_record_verdict(
     scoped_review_record_verdict(state, record, head, paths, expected_leg)
 }
 
+/// Validate the native decision using the saved run's guard and exact-head report.
 pub(super) fn scoped_review_record_verdict(
     state: &Path,
     record: &Value,
@@ -717,7 +720,7 @@ pub(super) fn scoped_review_record_verdict(
         json!({"verdict":"no_verdict","status":"no_verdict",
                "reason":"repository_review_tools_unavailable","head":head,"text":text})
     } else {
-        review_verdict(&text, head, paths)
+        review_record_answer(record, &text, head, paths)
     };
     if verdict["verdict"] == "ACCEPT"
         && crate::review_test_evidence::required(chosen)
@@ -771,19 +774,18 @@ pub(super) fn printed_record(stdout: &str) -> Option<Value> {
         })
         .filter(|record| record["run_id"].is_string() || record["seat_group"].is_string())
 }
-/// Review text of a review run record: the rendered result of its live log, else the
-/// record's `stdout_tail` (OpenCode legs keep their answer text there).
+/// Read the rendered group answer, the live log, or the record's saved output.
 pub(crate) fn review_run_text(state: &Path, record: &Value) -> Result<String, String> {
     if let Some(error) = record["review_binding_error"].as_str() {
         return Err(error.to_owned());
     }
-    if record["overflow_remote"] == true {
-        let tail = record["stdout_tail"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
+    if let Some(tail) = record["rendered_review_answer"].as_str().or_else(|| {
+        (record["overflow_remote"] == true)
+            .then(|| record["stdout_tail"].as_str().unwrap_or_default())
+    }) {
         return Ok(crate::review_artifacts::with_sandbox_test_status(
-            record, tail,
+            record,
+            tail.to_owned(),
         ));
     }
     let rendered = crate::review_artifacts::review_text(state, record)

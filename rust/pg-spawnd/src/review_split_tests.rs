@@ -95,18 +95,17 @@ fn single_file_exceeding_limit_refuses_naming_file() {
 
 #[test]
 fn parse_verdict_ignores_fences_and_quotes_and_uses_last_line() {
+    let verdict = |text| pg_worker_core::review_text::answer_verdict(&Value::Null, text);
     assert_eq!(
-        parse_verdict_text(
-            "```\nVERDICT: REQUEST_CHANGES\n```\n> VERDICT: FAIL\nVERDICT: ACCEPT\n"
-        ),
+        verdict("```\nVERDICT: REQUEST_CHANGES\n```\n> VERDICT: FAIL\nVERDICT: ACCEPT\n"),
         Some(SeatVerdict::Pass)
     );
     assert_eq!(
-        parse_verdict_text("VERDICT: ACCEPT\nWait:\nVERDICT: REQUEST_CHANGES\n"),
+        verdict("VERDICT: ACCEPT\nWait:\nVERDICT: REQUEST_CHANGES\n"),
         Some(SeatVerdict::RequestChanges)
     );
-    assert_eq!(parse_verdict_text("VERDICT: pass | fix"), None);
-    assert_eq!(parse_verdict_text("VERDICT: pass?"), None);
+    assert_eq!(verdict("VERDICT: pass | fix"), None);
+    assert_eq!(verdict("VERDICT: pass?"), None);
 }
 
 fn seat(status: &str, exit: i64, verdict: Option<&str>) -> Value {

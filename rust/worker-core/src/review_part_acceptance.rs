@@ -1,7 +1,7 @@
 //! Require independently served verdicts for every pinned manifest scope.
 use super::{ReviewManifest, SeatVerdict};
+use crate::review_text::{completed_seat_verdict, record_answer, AnswerDecision};
 use crate::run::record::valid_run_id;
-use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -104,6 +104,18 @@ pub fn joined_part_verdict<'a>(
     join_votes(manifest, expected_head, families.len(), votes, |family| {
         families.contains(family)
     })
+    .map(|(verdict, _)| verdict)
+}
+
+/// Check the run and scope binding shared by votes and guard rejections.
+fn scope_matches(manifest: &ReviewManifest, digest: &str, vote: &PartVote<'_>) -> bool {
+    vote.head == manifest.head
+        && vote.manifest_digest == digest
+        && valid_run_id(vote.run)
+        && manifest
+            .parts
+            .get(vote.index)
+            .is_some_and(|part| part.digest == vote.patch_digest)
 }
 
 /// Require enough distinct eligible families on every individual scope.
@@ -113,7 +125,7 @@ fn join_votes<'a>(
     required: usize,
     votes: impl IntoIterator<Item = PartVote<'a>>,
     eligible: impl Fn(&str) -> bool,
-) -> Result<SeatVerdict, String> {
+) -> Result<(SeatVerdict, BTreeSet<usize>), String> {
     if expected_head != manifest.head || manifest.parts.len() < 2 {
         return Err("invalid split review range or required families".into());
     }
@@ -121,15 +133,9 @@ fn join_votes<'a>(
     let mut runs = BTreeSet::new();
     let mut matrix = BTreeMap::new();
     for vote in votes {
-        if vote.head != manifest.head
-            || vote.manifest_digest != digest
+        if !scope_matches(manifest, &digest, &vote)
             || !eligible(vote.family)
-            || !valid_run_id(vote.run)
             || !runs.insert(vote.run)
-            || !manifest
-                .parts
-                .get(vote.index)
-                .is_some_and(|part| part.digest == vote.patch_digest)
             || matrix
                 .insert((vote.family, vote.index), vote.verdict)
                 .is_some()
@@ -137,23 +143,34 @@ fn join_votes<'a>(
             return Err("split review witness does not match a unique manifest slot".into());
         }
     }
-    for outcome in [SeatVerdict::RequestChanges, SeatVerdict::Fail] {
-        if matrix.values().any(|verdict| *verdict == outcome) {
-            return Ok(outcome);
+    let mut coverage = vec![0; manifest.parts.len()];
+    for ((_, index), verdict) in &matrix {
+        if *verdict == SeatVerdict::Pass {
+            coverage[*index] += 1;
         }
     }
-    let mut coverage = vec![0; manifest.parts.len()];
-    for (_, index) in matrix.keys() {
-        coverage[*index] += 1;
-    }
-    if coverage.iter().any(|&count| count < required) {
-        return Ok(SeatVerdict::Pending);
-    }
-    if matrix.values().all(|verdict| *verdict == SeatVerdict::Pass) {
-        Ok(SeatVerdict::Pass)
-    } else {
-        Ok(SeatVerdict::Fail)
-    }
+    let covered: BTreeSet<_> = coverage
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, count)| (count >= required).then_some(index))
+        .collect();
+    let verdict = [SeatVerdict::RequestChanges, SeatVerdict::Fail]
+        .into_iter()
+        .find(|outcome| matrix.values().any(|verdict| verdict == outcome))
+        .unwrap_or(if covered.len() == manifest.parts.len() {
+            SeatVerdict::Pass
+        } else {
+            SeatVerdict::Pending
+        });
+    Ok((verdict, covered))
+}
+
+/// Evaluated witness and coverage state shared by spare dispatch and receipt validation.
+pub struct ReviewJoin {
+    pub verdict: SeatVerdict,
+    pub covered: BTreeSet<usize>,
+    pub passing_families: BTreeSet<String>,
+    pub has_review: bool,
 }
 
 /// Verify a joined transport receipt using the actual terminal review records.
@@ -173,6 +190,32 @@ pub fn validate_review_join_with_families(
 ) -> Result<(SeatVerdict, BTreeSet<String>), String> {
     let manifest: ReviewManifest = serde_json::from_value(group["manifest"].clone())
         .map_err(|_| "split review manifest missing or malformed")?;
+    if group["manifest_digest"].as_str() != Some(&manifest.digest()) {
+        return Err("split review manifest digest differs".into());
+    }
+    let records = group["seats"]
+        .as_array()
+        .ok_or("split review witnesses missing")?;
+    let join = evaluate_review_join(
+        &manifest,
+        head,
+        writers,
+        records,
+        group["reused"].as_array().into_iter().flatten(),
+        &group["reuse_manifest"],
+    )?;
+    Ok((join.verdict, join.passing_families))
+}
+
+/// Evaluate current and reused seats against the same manifest for dispatch and landing.
+pub fn evaluate_review_join<'a>(
+    manifest: &ReviewManifest,
+    head: &str,
+    writers: &[String],
+    records: impl IntoIterator<Item = &'a Value>,
+    reused: impl IntoIterator<Item = &'a Value>,
+    prior: &Value,
+) -> Result<ReviewJoin, String> {
     if !manifest
         .parts
         .iter()
@@ -180,39 +223,39 @@ pub fn validate_review_join_with_families(
     {
         return Err("split review manifest has no integration scope".into());
     }
-    if group["manifest_digest"].as_str() != Some(&manifest.digest()) {
-        return Err("split review manifest digest differs".into());
-    }
-    let records = group["seats"]
-        .as_array()
-        .ok_or("split review witnesses missing")?;
-    let shared_prior = group
-        .get("reuse_manifest")
-        .filter(|value| !value.is_null())
-        .map(|value| {
-            let manifest = ReviewManifest::deserialize(value)
-                .map_err(|_| "split review prior manifest is malformed")?;
-            let digest = manifest.digest();
-            Ok::<_, &str>((manifest, digest))
-        })
-        .transpose()?;
-    let mut proofs = BTreeMap::new();
-    for proof in group["reused"].as_array().into_iter().flatten() {
-        if let Some(run) = proof["run_id"].as_str() {
-            proofs.entry(run).or_insert(proof);
-        }
-    }
+    let digest = manifest.digest();
+    let shared_prior = prior_manifest(prior)?;
+    let proofs: BTreeMap<_, _> = reused
+        .into_iter()
+        .filter_map(|proof| Some((proof["run_id"].as_str()?, proof)))
+        .collect();
     let mut votes = Vec::new();
     let mut passing_families = BTreeSet::new();
+    let mut pending = false;
+    let mut guard_failed = false;
     for record in records {
-        if record["status"] != "completed" || record["exit_code"] != 0 || record["role"] != "review"
-        {
+        pending |= record["status"]
+            .as_str()
+            .is_some_and(crate::review_completion::live);
+        if record["role"] != "review" {
             continue;
         }
-        let text = crate::review_text::record_answer(record).unwrap_or_default();
-        let Some(verdict) = crate::review_text::answer_verdict(record, &text) else {
+        let text = record_answer(record).unwrap_or_default();
+        let Some(decision) = completed_seat_verdict(record, &text) else {
             continue;
         };
+        let verdict = decision.verdict();
+        if decision == AnswerDecision::GuardFailure {
+            let scope = PartVote::from_record(record, "", verdict)
+                .ok_or("split review scope binding missing")?;
+            if record["head_sha"] != head || !scope_matches(manifest, &digest, &scope) {
+                return Err(
+                    "split review guard rejection does not match its manifest scope".into(),
+                );
+            }
+            guard_failed = true;
+            continue;
+        }
         let family = record["served_family"]
             .as_str()
             .ok_or("split review has no serving family")?;
@@ -259,132 +302,38 @@ pub fn validate_review_join_with_families(
             let proof = proofs
                 .get(vote.run)
                 .ok_or("split review is missing its prior witness provenance")?;
-            // Older receipts embedded the prior manifest independently for each witness.
-            let legacy;
-            let (prior, prior_digest) = if let Some(shared) = &shared_prior {
-                (&shared.0, shared.1.as_str())
-            } else {
-                let manifest = ReviewManifest::deserialize(&proof["manifest"])
-                    .map_err(|_| "split review prior manifest is malformed")?;
-                let digest = manifest.digest();
-                legacy = (manifest, digest);
-                (&legacy.0, legacy.1.as_str())
-            };
-            let current_index = proof["index"]
-                .as_u64()
-                .and_then(|index| usize::try_from(index).ok())
-                .and_then(|index| index.checked_sub(1))
-                .ok_or("invalid reused part index")?;
-            let old = prior.parts.get(vote.index).ok_or("missing original part")?;
-            let new = manifest
-                .parts
-                .get(current_index)
-                .ok_or("missing destination part")?;
-            if prior.head != seen
-                || prior_digest != vote.manifest_digest
-                || old.digest != vote.patch_digest
-                || verdict != SeatVerdict::Pass
-                || !reusable(prior, old, &manifest, new)
-            {
-                return Err("split review reuse differs in patch, callers or criteria".into());
-            }
+            vote.index = receipt::reused_index(manifest, &vote, proof, shared_prior.as_ref())?;
             vote.head = head;
-            vote.index = current_index;
-            vote.manifest_digest = group["manifest_digest"]
-                .as_str()
-                .ok_or("split review digest missing")?;
+            vote.manifest_digest = &digest;
         }
         if verdict == SeatVerdict::Pass {
             passing_families.insert(family.to_owned());
         }
         votes.push(vote);
     }
-    let verdict = join_votes(&manifest, head, REQUIRED_SEATS, votes, |_| true)?;
-    if verdict == SeatVerdict::Pass
-        && records
-            .iter()
-            .any(|record| matches!(record["status"].as_str(), Some("queued" | "running")))
-    {
-        return Ok((SeatVerdict::Pending, passing_families));
-    }
-    Ok((verdict, passing_families))
+    let has_review = pending || guard_failed || !votes.is_empty();
+    let (verdict, covered) = join_votes(manifest, head, REQUIRED_SEATS, votes, |_| true)?;
+    let verdict = match verdict {
+        SeatVerdict::RequestChanges | SeatVerdict::Fail => verdict,
+        _ if guard_failed => SeatVerdict::Fail,
+        SeatVerdict::Pass if pending => SeatVerdict::Pending,
+        _ => verdict,
+    };
+    Ok(ReviewJoin {
+        verdict,
+        covered,
+        passing_families,
+        has_review,
+    })
 }
 
 #[path = "review_part_receipt.rs"]
 mod receipt;
+use receipt::prior_manifest;
 pub use receipt::{
     compact_receipt, publish_review_join, read_review_history, read_review_join,
-    save_review_history,
+    reusable_part_receipts, save_review_history,
 };
-
-/// Find compatible witnesses. The caller carries the prior manifest once for the whole join.
-pub fn reusable_part_receipts(current: &ReviewManifest, prior: &Value) -> Vec<Value> {
-    let Ok(previous) = serde_json::from_value::<ReviewManifest>(prior["manifest"].clone()) else {
-        return Vec::new();
-    };
-    if current.base != previous.base
-        || current.criteria_digest.is_empty()
-        || current.criteria_digest != previous.criteria_digest
-    {
-        return Vec::new();
-    }
-    let digest = previous.digest();
-    let mut reused = Vec::new();
-    for record in prior["seats"].as_array().into_iter().flatten() {
-        if record["status"] != "completed"
-            || record["exit_code"] != 0
-            || record["review_group"]["manifest_digest"] != digest
-        {
-            continue;
-        }
-        let text = crate::review_text::record_answer(record).unwrap_or_default();
-        if crate::review_text::answer_verdict(record, &text) != Some(SeatVerdict::Pass) {
-            continue;
-        }
-        let Some(index) = record["review_group"]["index"]
-            .as_u64()
-            .and_then(|index| usize::try_from(index).ok())
-            .and_then(|index| index.checked_sub(1))
-        else {
-            continue;
-        };
-        let Some(older) = previous.parts.get(index) else {
-            continue;
-        };
-        if older.hunks.is_empty() || older.dependency_digest.is_empty() {
-            continue;
-        }
-        if let Some(index) = current
-            .parts
-            .iter()
-            .position(|part| reusable(&previous, older, current, part))
-        {
-            reused.push(
-                serde_json::json!({"run_id":record["run_id"],"index":index+1,
-                "record":record}),
-            );
-        }
-    }
-    reused
-}
-
-/// Reuse only full patch evidence whose paths, bytes, criteria, and dependencies still match.
-fn reusable(
-    old_manifest: &ReviewManifest,
-    old: &super::ReviewPart,
-    new_manifest: &ReviewManifest,
-    new: &super::ReviewPart,
-) -> bool {
-    old_manifest.base == new_manifest.base
-        && !new_manifest.criteria_digest.is_empty()
-        && old_manifest.criteria_digest == new_manifest.criteria_digest
-        && !old.hunks.is_empty()
-        && !new.hunks.is_empty()
-        && old.paths == new.paths
-        && old.digest == new.digest
-        && !new.dependency_digest.is_empty()
-        && old.dependency_digest == new.dependency_digest
-}
 
 #[cfg(test)]
 #[path = "review_part_acceptance_tests.rs"]

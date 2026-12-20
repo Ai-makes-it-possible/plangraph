@@ -27,7 +27,6 @@ const HEDGE_SECONDS: u64 = 25 * 60;
 const LAUNCH_FAILURE_LIMIT: usize = 3;
 #[path = "review_part_attempt.rs"]
 mod attempt;
-pub(crate) use attempt::usable_verdict;
 use attempt::{inspect, needs_attempt};
 #[path = "review_part_state.rs"]
 mod state_file;
@@ -136,6 +135,7 @@ pub(crate) fn run(
     let mut records = Vec::new();
     let mut full_legs = BTreeSet::new();
     let mut unavailable = BTreeSet::new();
+    let mut spare_refusal = None;
     loop {
         full_legs.clear();
         let mut complete = true;
@@ -152,7 +152,7 @@ pub(crate) fn run(
             let attempts = &mut saved.attempts[index];
             let (accepted, active, latest) = inspect(state, attempts);
             if let Some((verdict, record)) = accepted {
-                complete &= active.is_none() || verdict == SeatVerdict::RequestChanges;
+                complete &= active.is_none() || verdict != SeatVerdict::Pass;
                 if dry {
                     records.push(record);
                 }
@@ -231,6 +231,15 @@ pub(crate) fn run(
             ) {
                 Ok(child) => child,
                 Err(error) if is_queue_refusal(&error) => {
+                    if scopes.spare {
+                        spare_refusal.get_or_insert_with(|| {
+                            crate::spawn::route_skip(
+                                &next_leg["id"],
+                                &error.clone().into_error_data().message,
+                                Value::Null,
+                            )
+                        });
+                    }
                     if args["card"]["review_parts"] == true
                         && crate::seat_admission::is_rate_limited(&error)
                     {
@@ -272,21 +281,20 @@ pub(crate) fn run(
                 records.push(crate::records::read_record(state, &json!(id))?);
                 saved.save(&path)?;
             } else if let Err(error) = result {
+                let data = error.clone().into_error_data();
+                let refused = saved.launch_failed(&path, index, &data)?;
                 let unavailable_here = crate::seat_fallback::is_unavailable(&error);
-                if scopes.spare && !unavailable_here {
-                    return Err(error);
+                if scopes.spare {
+                    if !unavailable_here {
+                        return Err(error);
+                    }
+                    spare_refusal.get_or_insert_with(|| {
+                        crate::spawn::route_skip(&next_leg["id"], &data.message, Value::Null)
+                    });
                 }
                 if args["card"]["review_parts"] == true && unavailable_here {
                     unavailable.insert(leg_id.to_owned());
                 }
-                let error = error.into_error_data();
-                let message = error.message.into_owned();
-                eprintln!("review part {} attempt {id}: {message}", index + 1);
-                let attempt = saved.attempts[index].last_mut().expect("attempt was saved");
-                attempt.failure = Some(message);
-                let refused = error.code == rmcp::model::ErrorCode::INVALID_PARAMS;
-                attempt.parameter_refused = refused;
-                saved.save(&path)?;
                 launch_failures = next_launch_failures(launch_failures, Some(refused));
                 if launch_failures >= LAUNCH_FAILURE_LIMIT {
                     break;
@@ -340,6 +348,9 @@ pub(crate) fn run(
     envelope["manifest"] = json!(manifest);
     envelope["manifest_digest"] = json!(manifest_digest);
     envelope["part_attempts"] = json!(saved.attempts);
+    if let Some(refusal) = spare_refusal {
+        envelope["spare_refusals"] = json!([refusal]);
+    }
     envelope["reused"] = Value::Array(
         reused
             .into_iter()
