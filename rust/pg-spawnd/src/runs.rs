@@ -83,8 +83,12 @@ impl Runs {
                 return Err(internal("review comparison checkout moved"));
             }
             checkout
-        } else if role == "review" && crate::cli_review::eligible(&leg) {
+        } else if role == "review"
+            && (crate::cli_review::eligible(&leg) || args.get("seats") == Some(&json!(true)))
+        {
             crate::cli_review::cwd(args, cwd)?
+        } else if crate::muse::is_muse(&leg) {
+            muse_writer_checkout(args, cwd)?
         } else {
             cwd
         };
@@ -140,6 +144,11 @@ impl Runs {
             return Ok(started);
         }
         let timeout = wait_duration(args.get("wait_seconds"));
+        if args.get("wait_seconds").is_none() {
+            return wait_until(state, &run_id, |record, elapsed| {
+                record["first_heartbeat_at"].is_number() || elapsed >= Duration::from_secs(5)
+            });
+        }
         if role == "review" || timeout.is_zero() {
             return wait(state, &run_id, timeout);
         }
@@ -147,6 +156,7 @@ impl Runs {
         crate::run_owner_client::wait(state, &run_id, false, Some(timeout))
     }
 
+    /// Supervise an admitted local launch using the final checkout and resolved environment.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn start_prepared(
         &self,
@@ -172,6 +182,15 @@ impl Runs {
                 .and_then(|card| crate::lab::repo(card, &repos));
             crate::lab::guard_leg(&lab, repo, leg)?;
         }
+        let planner_output = if role == "orchestrate" || role == "research" {
+            crate::native_writer_host::outputs::planner_output(
+                args["prompt"].as_str().unwrap_or_default(),
+                &launch.cwd,
+            )
+            .map_err(crate::placement::parameter)?
+        } else {
+            None
+        };
         // The id is claimed before the prompt, the captured config or any record is written
         // into its directory: a refused id leaves every existing run of that id untouched.
         if !dry {
@@ -191,15 +210,20 @@ impl Runs {
             "plan":plan,"chosen_leg":null,"request_side_model":null,"witness_kind":null,
             "writer_family":leg["family"],"cwd":launch.cwd.to_string_lossy(),"job_id":job_id});
         if let Some(decision) = args["card"]["effort_decision"].as_str().filter(|decision| {
-            decision
-                .strip_prefix("D-")
-                .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
+            role != "review" && pg_worker_core::review_run::valid_decision(decision)
         }) {
             base["effort_decision"] = json!(decision);
         }
-        if role == "review" {
-            base["given_writer_families"] =
-                args.get("writer_families").cloned().unwrap_or(json!([]));
+        if let Some(path) = planner_output {
+            if !dry {
+                std::fs::create_dir_all(&path)
+                    .map_err(|error| internal(&format!("output_directory: {error}")))?;
+                launch.env.insert(
+                    "PLANGRAPH_OUTPUT_DIR".into(),
+                    path.to_string_lossy().into_owned(),
+                );
+            }
+            base["output_dir"] = json!(path);
         }
         if let Some(project) = crate::memory_legs::applies_configured(args, leg) {
             base[crate::memory_legs::RECORD_PROJECT] = json!(project);
@@ -234,6 +258,8 @@ impl Runs {
             base["route_reason"] = json!("codex_limited");
         }
         if role == "review" {
+            base["given_writer_families"] =
+                args.get("writer_families").cloned().unwrap_or(json!([]));
             if let Some(decision) = crate::review_part_cli::effort_decision(&args["card"])
                 .filter(|_| args["card"]["effort"] == leg["effort"])
             {
@@ -267,15 +293,29 @@ impl Runs {
             review.apply(&mut base);
         }
         let pre_isolate_cwd = launch.cwd.clone();
-        let checkout = crate::cli_review::isolate(
+        let pinned_head = if !dry
+            && role == "review"
+            && args.get("seats") == Some(&json!(true))
+            && !crate::cli_review::eligible(leg)
+        {
+            let reference = &args["card"]["diff_ref"];
+            Some(
+                reference["head_sha"]
+                    .as_str()
+                    .or_else(|| reference["head"].as_str())
+                    .ok_or_else(|| internal("review seat requires a pinned HEAD"))?,
+            )
+        } else {
+            None
+        };
+        let checkout = crate::cli_review::prepare_checkout(
             &mut launch,
             leg,
-            base["head_sha"].as_str(),
+            &args["card"],
+            &mut base,
+            pinned_head,
             (!dry).then_some(run_id),
         )?;
-        if checkout.is_some() {
-            base["review_checkout"] = json!(launch.cwd);
-        }
         if let Some(part) = part {
             crate::review_part_scope::attach(part, &mut launch, leg, run_id, dry)?;
         }
@@ -371,6 +411,9 @@ impl Runs {
             if role == "review" {
                 finish = crate::review_cargo::finishing(state, run_id, &launch.env, finish);
             }
+            let home = std::env::home_dir().unwrap_or_default();
+            let uv_env = pg_spawnd::uv_guard::project_environment(&launch.cwd, &home)
+                .map_err(crate::placement::parameter)?;
             let spec = RunSpec {
                 run_id: run_id.to_owned(),
                 job_id: job_id.to_owned(),
@@ -381,6 +424,12 @@ impl Runs {
                     .env
                     .into_iter()
                     .map(|(k, v)| (k.into(), v.into()))
+                    .chain(uv_env.map(|path| {
+                        (
+                            pg_spawnd::uv_guard::PROJECT_ENV.into(),
+                            path.into_os_string(),
+                        )
+                    }))
                     .collect(),
                 stdin: launch.stdin.map(String::into_bytes),
                 base: base.as_object().unwrap().clone(),
@@ -407,9 +456,29 @@ impl Runs {
             .lock()
             .unwrap()
             .insert(job_id.to_owned(), run_id.to_owned());
-        Ok(json!({"run_id": run_id, "status": if dry { "dry_run" } else { "running" }}))
+        Ok(json!({"run_id": run_id, "status": if dry { "dry_run" } else { "queued" }}))
     }
 }
+
+/// Validate the first specified checkout before launching a Muse writer.
+pub(crate) fn muse_writer_checkout(args: &Args, fallback: PathBuf) -> Result<PathBuf, ToolError> {
+    let requested = [
+        args.get("cwd"),
+        args["card"].get("cwd"),
+        args["card"].get("repo"),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|path| !path.is_null());
+    match requested {
+        Some(path) => crate::placement::existing_absolute_checkout(
+            path,
+            "Muse writer cwd must be an existing absolute checkout",
+        ),
+        None => Ok(fallback),
+    }
+}
+
 /// Use the referenced checkout for review SHAs when the card names one.
 fn diff_repository(diff_ref: &Value, fallback: &Path) -> PathBuf {
     diff_ref
@@ -524,6 +593,23 @@ pub(crate) fn store_prompt(
     let path = pg_worker_core::run::record::run_dir(state, id)
         .map_err(|_| internal("invalid run id"))?
         .join("prompt.txt");
+    if let Some(carrier) = argv
+        .windows(2)
+        .find(|args| args[0] == "--prompt-file")
+        .filter(|_| {
+            Path::new(&argv[0])
+                .file_stem()
+                .is_some_and(|name| name.eq_ignore_ascii_case("muse"))
+        })
+    {
+        let absolute = std::path::absolute(&path).map_err(|_| internal("invalid prompt path"))?;
+        if Path::new(&carrier[1]) != absolute || launch.stdin.as_deref() != Some(prompt.as_str()) {
+            return Err(internal(
+                "launch prompt file does not match the stored prompt",
+            ));
+        }
+        launch.stdin = None;
+    }
     if !dry {
         pg_worker_core::run::record_io::atomic_write_private(&path, prompt.as_bytes())
             .map_err(|_| internal("could not save prompt"))?;
@@ -565,10 +651,19 @@ pub(crate) fn terminal(record: &Value) -> bool {
 }
 
 pub(crate) fn wait(state: &Path, id: &str, timeout: Duration) -> Result<Value, ToolError> {
+    wait_until(state, id, |_, elapsed| elapsed >= timeout)
+}
+
+/// Read until the run ends or reaches the caller's wait condition, such as a first heartbeat.
+fn wait_until(
+    state: &Path,
+    id: &str,
+    done: impl Fn(&Value, Duration) -> bool,
+) -> Result<Value, ToolError> {
     let began = Instant::now();
     loop {
         let record = crate::records::read_record(state, &json!(id))?;
-        if terminal(&record) || began.elapsed() >= timeout {
+        if terminal(&record) || done(&record, began.elapsed()) {
             return Ok(record);
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -627,6 +722,9 @@ pub(crate) fn finish_with_allowlist(
     }
     let diagnostic = crate::gitconfig_guard::guard_diagnostic(record, status, leg, attempt_id);
     let status = crate::gitconfig_guard::enforce(record, status, diagnostic);
+    if status != Status::DryRun {
+        crate::native_writer_host::outputs::finish_planner_output(record);
+    }
     crate::round_progress::finish_round(record, status);
     let mut attempts = match record.get("attempts") {
         None if attempt_id == 1 => vec![json!({"legacy_normalized":true})],
@@ -671,6 +769,12 @@ pub(crate) fn finish_with_allowlist(
         "skip_reason":if status == Status::Completed || dry { None } else { record.get("reason") },
         "provider_response":null,"stdout_tail":record.get("stdout_tail"),"stderr_tail":record.get("stderr_tail")});
     let mut completion = completion;
+    if let Some(timeout) = record
+        .get("review_timeout")
+        .filter(|outcome| outcome.is_object())
+    {
+        completion["review_timeout"] = timeout.clone();
+    }
     if record.get("witness_kind").and_then(Value::as_str) == Some("cli_reported") {
         for key in [
             "served_model",
@@ -728,6 +832,9 @@ pub(crate) fn finish_with_allowlist(
         }
     }
 }
+#[cfg(all(test, unix))]
+#[path = "runs_output_tests.rs"]
+mod output_tests;
 #[cfg(all(test, unix))]
 #[path = "runs_progress_tests.rs"]
 mod progress_tests;

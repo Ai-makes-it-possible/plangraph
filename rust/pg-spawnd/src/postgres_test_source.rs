@@ -1,11 +1,18 @@
 //! Backend check for Python tests already identified by their Keeper imports.
-use pg_worker_core::pytest_postgres::read_postgres_support;
+use pg_worker_core::pytest_postgres::{inventory, read_postgres_support};
 use std::io::{Read, Write};
 
 /// Render the shared source-only predicate used by the compatibility command.
 pub(crate) fn execute(input: impl Read, out: &mut dyn Write) -> Result<(), String> {
     let supported = read_postgres_support(input).map_err(|error| error.to_string())?;
     serde_json::to_writer(out, &supported).map_err(|error| error.to_string())
+}
+
+/// Render the Postgres-compatible test inventory for the selected revision.
+pub(crate) fn list(head: &str, out: &mut dyn Write) -> Result<(), String> {
+    let root = std::env::current_dir().map_err(|error| error.to_string())?;
+    let paths = inventory(&root, head).map_err(|error| error.to_string())?;
+    serde_json::to_writer(out, &paths).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

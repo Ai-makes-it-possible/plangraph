@@ -68,7 +68,7 @@ pub enum Step {
     Review {
         head: String,
         stamp: String,
-        result: ResultOf<Review>,
+        result: ResultOf<ReviewOutcome>,
     },
     Fix {
         head: String,
@@ -126,6 +126,39 @@ pub struct FastChecks {
 pub struct Review {
     pub verdict: Verdict,
     pub review: String,
+}
+
+/// A review verdict or an unseated head, preserving the original verdict wire format.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ReviewOutcome {
+    Verdict(Review),
+    Deferred(DeferredReview),
+}
+
+/// Saved evidence for a review step that stays at the same head and stamp.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeferredReview {
+    pub status: DeferredReviewStatus,
+    pub cause: ReviewRouteCause,
+}
+
+/// Wire tag that distinguishes a deferred review from a legacy verdict.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeferredReviewStatus {
+    DeferredToBatchSeat,
+}
+
+impl ReviewOutcome {
+    /// Create a deferred result without manufacturing a verdict or a seat ID.
+    pub fn deferred(cause: ReviewRouteCause) -> Self {
+        Self::Deferred(DeferredReview {
+            status: DeferredReviewStatus::DeferredToBatchSeat,
+            cause,
+        })
+    }
 }
 
 /// Why review routing stopped before a verdict could be attributed to the head.
@@ -299,12 +332,18 @@ impl<'a> Next<'a> {
                     stamp,
                     result,
                 },
-            ) if *expected == head && *checked == stamp => result.output()?.and_then(|out| {
-                present(&out.review).then_some(match out.verdict {
-                    Verdict::Accept => Push(expected, checked, &out.review),
-                    Verdict::RequestChanges => Fix(expected, session, &out.review),
-                })
-            }),
+            ) if *expected == head && *checked == stamp => match result.output()? {
+                Some(ReviewOutcome::Verdict(out)) => {
+                    present(&out.review).then_some(match out.verdict {
+                        Verdict::Accept => Push(expected, checked, &out.review),
+                        Verdict::RequestChanges => Fix(expected, session, &out.review),
+                    })
+                }
+                Some(ReviewOutcome::Deferred(out)) if !out.cause.valid() => {
+                    return Err("invalid deferred review cause");
+                }
+                _ => None,
+            },
             (
                 Fix(expected, writer, finding),
                 Step::Fix {
@@ -356,7 +395,7 @@ impl<'a> Next<'a> {
             }
             _ => return Err("step out of order or input does not match"),
         };
-        if next.is_none() && !step.failed() {
+        if next.is_none() && !step.failed() && step.review_deferral().is_none() {
             return Err("invalid step output");
         }
         Ok(next)
@@ -364,6 +403,21 @@ impl<'a> Next<'a> {
 }
 
 impl Step {
+    /// Return the pinned head, stamp and cause when this attempt deferred review.
+    pub fn review_deferral(&self) -> Option<(&str, &str, &ReviewRouteCause)> {
+        match self {
+            Self::Review {
+                head,
+                stamp,
+                result:
+                    ResultOf::Completed {
+                        output: ReviewOutcome::Deferred(out),
+                    },
+            } => Some((head, stamp, &out.cause)),
+            _ => None,
+        }
+    }
+
     fn failed(&self) -> bool {
         match self {
             Self::Claim { result, .. } => matches!(result, ResultOf::Failed { .. }),

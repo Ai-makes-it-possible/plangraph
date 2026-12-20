@@ -3,7 +3,10 @@ use super::{output, Host, Path, Value, PIN_ENV};
 use crate::native_writer::FAST_CHECKS_BUSY;
 use pg_worker_core::fast_check_stamp::{BUSY_EXIT, HOST_BUSY, HOST_BUSY_EXIT};
 use serde_json::json;
-use std::process::{ExitStatus, Output};
+use std::{
+    process::{Command, ExitStatus, Output},
+    time::Duration,
+};
 
 /// Interpret the check exit code reported by host-run when it wraps a remote failure.
 pub(super) fn shared_check_error(
@@ -23,7 +26,18 @@ pub(super) fn shared_check_error(
         })
         .and_then(|code| code.parse().ok());
     Some(match (status.code(), remote_code) {
-        (Some(HOST_BUSY_EXIT), _) | (_, Some(HOST_BUSY_EXIT)) => {
+        (Some(HOST_BUSY_EXIT), _) => format!("{HOST_BUSY}: {output}"),
+        // New runners report the typed reason as well as the wrapped exit code.
+        (_, Some(HOST_BUSY_EXIT))
+            if remote_stdout.is_some_and(|stdout| {
+                stdout
+                    .lines()
+                    .any(|line| line.starts_with("fast-checks: host_busy:"))
+            }) =>
+        {
+            format!("{HOST_BUSY}: {output}")
+        }
+        (_, Some(HOST_BUSY_EXIT)) => {
             format!("{FAST_CHECKS_BUSY}: {HOST_BUSY}: {output}")
         }
         (Some(BUSY_EXIT), _) | (_, Some(BUSY_EXIT)) => format!("{FAST_CHECKS_BUSY}: {output}"),
@@ -31,9 +45,18 @@ pub(super) fn shared_check_error(
     })
 }
 
+/// Run the writer check in a bounded process group while keeping its Cargo environment.
+pub(super) fn run_local_check(command: &mut Command, budget: Duration) -> std::io::Result<Output> {
+    pg_worker_core::host_command::capture_task(command, budget)
+}
+
 impl Host {
     /// Resolve the registered repository before querying the shared placement policy.
-    fn choose_check_host(&self, writer: &str) -> Result<Value, String> {
+    pub(super) fn choose_check_host(
+        &self,
+        writer: &str,
+        exclude: Option<&str>,
+    ) -> Result<Value, String> {
         let path = crate::worker_liveness::registry_path()?;
         let registry =
             pg_worker_core::hosts::HostRegistry::load(&path).map_err(|error| error.to_string())?;
@@ -64,6 +87,19 @@ impl Host {
             .args(["--repo", repo, "--writer-state"])
             .arg(&self.state)
             .current_dir(&self.cwd);
+        if let Some(exclude) = exclude {
+            let eligible = registry
+                .hosts
+                .iter()
+                .filter(|host| host.id != exclude && (host.id == local.id || host.remote_placement))
+                .map(|host| host.id.as_str())
+                .collect::<Vec<_>>()
+                .join(",");
+            if eligible.is_empty() {
+                return Err("no other dispatch candidates enabled".into());
+            }
+            command.args(["--hosts", &eligible]);
+        }
         self.apply_cargo_target(&mut command)?;
         let decision = output(&mut command)?;
         let decision: Value = serde_json::from_str(&decision).map_err(|error| error.to_string())?;
@@ -71,6 +107,9 @@ impl Host {
             .as_str()
             .and_then(|id| registry.resolve(id))
             .ok_or("placement selected an unknown host")?;
+        if exclude == Some(host.id.as_str()) {
+            return Err("placement selected the excluded host".into());
+        }
         let reason = decision["reason"]
             .as_str()
             .ok_or("placement reason missing")?;
@@ -81,7 +120,7 @@ impl Host {
     /// Keep the worker as fallback when fleet placement cannot make a decision.
     pub(super) fn check_placement(&self, record: &Value) -> Value {
         let writer = record["host"].as_str().unwrap_or("local");
-        self.choose_check_host(writer).unwrap_or_else(|error| {
+        self.choose_check_host(writer, None).unwrap_or_else(|error| {
             json!({"host":writer, "reason":format!("writer fallback: {error}"), "remote":null})
         })
     }
@@ -148,6 +187,18 @@ pub(super) fn transported_receipt(stdout: &str, head: &str) -> Result<String, St
 mod tests {
     use super::*;
 
+    /// Bound a local check even when the subprocess stops making progress.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn local_fast_check_exits_when_the_writer_budget_expires() {
+        let error = run_local_check(
+            Command::new("sh").args(["-c", "sleep 1"]),
+            Duration::from_millis(40),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    }
+
     /// An imported receipt must be green and must cover the head the writer will publish.
     #[test]
     fn transported_fast_check_receipt_rejects_another_head() {
@@ -181,7 +232,21 @@ mod tests {
         );
         assert_eq!(
             error(pg_worker_core::fast_check_stamp::HOST_BUSY_EXIT).as_deref(),
+            Some("host_busy: fixture stderr")
+        );
+        let wrapper = ExitStatus::from_raw(1 << 8);
+        assert_eq!(
+            shared_check_error(&wrapper, Some("== rc=76"), "fixture stderr").as_deref(),
             Some("fast_checks_busy: host_busy: fixture stderr")
+        );
+        assert_eq!(
+            shared_check_error(
+                &wrapper,
+                Some("fast-checks: host_busy: affected tests timed out\n== rc=76"),
+                "fixture stderr",
+            )
+            .as_deref(),
+            Some("host_busy: fixture stderr")
         );
         let failed = error(1).unwrap();
         assert!(

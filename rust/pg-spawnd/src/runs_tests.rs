@@ -1,5 +1,48 @@
 use super::*;
 
+/// A pinned Muse writer must refuse an invalid selected checkout before dispatch.
+#[test]
+fn muse_writer_refuses_invalid_explicit_checkout_before_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let runs = Runs::new(Arc::new(
+        Supervisor::new(SupervisorCfg::new(Config {
+            state_dir: dir.path().into(),
+            confinement: Confinement::Plain,
+            ..Config::default()
+        }))
+        .unwrap(),
+    ));
+    let missing = dir.path().join("absent");
+    for mut args in [
+        json!({"cwd":7,"card":{"cwd":dir.path()}}),
+        json!({"cwd":null,"card":{"cwd":false,"repo":dir.path()}}),
+        json!({"cwd":missing,"card":{"repo":dir.path()}}),
+        json!({"card":{"cwd":missing,"repo":dir.path()}}),
+        json!({"card":{"repo":missing}}),
+    ] {
+        args["prompt"] = json!("fixture prompt");
+        let error = runs
+            .spawn_using(
+                dir.path(),
+                args.as_object().unwrap(),
+                "fixture",
+                json!("implement"),
+                json!({"first_leg":crate::muse::leg()}),
+                |_, request| {
+                    panic!(
+                        "invalid checkout reached the launch adapter: {}",
+                        request["cwd"]
+                    )
+                },
+            )
+            .unwrap_err();
+        assert_eq!(
+            error.into_error_data().message,
+            "Muse writer cwd must be an existing absolute checkout"
+        );
+    }
+}
+
 #[test]
 fn gitconfig_guard_only_arms_writers() {
     for role in [
