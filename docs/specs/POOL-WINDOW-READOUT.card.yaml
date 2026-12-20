@@ -13,7 +13,7 @@
       "write_set": [],
       "exports": [
         "plangraph quota",
-        "plangraph quota pool --json"
+        "plangraph quota pool"
       ],
       "forbid_paths": [
         "CHANGELOG.md",

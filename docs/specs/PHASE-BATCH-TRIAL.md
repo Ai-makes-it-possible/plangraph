@@ -2,7 +2,7 @@
 
 plan_source: supplied keeper digest for plangraph:PHASE-BATCH-TRIAL and D-7266 and rule 3.1
 base commit: 24894d0b703f28880f85df0e8e0f944a12cf1bdf
-card SHA-256: 268176eadfb5ca3deefb23e0d75bc49274253b9b5ba850993931d409baeded44
+card SHA-256: cc110d8c4b63085998bf0d745b366395fff5150800c216a0a2fac4c870c30df6
 tree SHA-256: 891bf623d60edde4f8143c1471310c9374a3da737613c8c8f37f1263ea04dab2
 evidence_after_deploy: Record trial checkpoint heads, reviewed deltas, queue and landing receipts, quota and wall-clock measures, and the corresponding baseline.
 
@@ -20,15 +20,15 @@ The trial orchestrator owns one cluster-to-writer assignment, source base, item 
 
 ## Call paths
 
-Select authorized ready items with complete cards. Use existing batch writer briefs and one checkpoint candidate PR against `main` per approved group. Record exact writer head, fix deltas and integrated head. The attended session admits only reviewed candidates with the required checks. After queue merge, record the landed head and item evidence through the ordinary closure flow. Use a matched sample of ordinary small-item delivery for comparison and document the selection and missing measurements.
+Select authorized ready items with complete cards. For each package, record `BASE = git merge-base TARGET HEAD`, where `TARGET` is the pinned protected-main tip at packaging time, or the exact predecessor checkpoint head if an authorized stack is used. Record both object IDs and the computed base. Run the released `checkpoint-size BASE HEAD` against the exact packaged head and the interim limits in `docs/checkpoints/checkpoint-size.md:3` unless a later recorded operator limit applies. If the target or packaged head changes, compute and record a new base and size for that candidate. Use existing batch briefs and protected queue review. Record fix deltas, queue attempt and landed head on the trial row. Select a matched sample of ordinary small-item delivery and document its selection and missing measurements.
 
 ## Reuse
 
-Use `rust/pg-hook/src/checkpoint_size.rs`, `docs/checkpoints/checkpoint-size.md`, the batch writer workflow, fork-free file clustering and current protected merge queue. Keep the trial ledger in the existing evidence destination.
+Use `rust/pg-hook/src/checkpoint_size.rs`, the batch writer workflow and the current protected merge queue. Use the operator-configured checkout of the separate checkpoint evidence ledger named by `docs/checkpoints/checkpoint-size.md:73`. Require `PHASE_BATCH_LEDGER_ROOT` to select that checkout explicitly and write `phase-batch-trial/checkpoints.json` within it, relative to the ledger repo root. Review r1 muse: rejected, `docs/checkpoints/checkpoint-size.md:73` supplies no external repository slug. Open point for the implementer: obtain the authorized ledger checkout from the orchestrator before starting the trial.
 
 ## Tests
 
-The Rust suite proves the checker accepts and refuses checkpoints at its byte and changed-file limits. The trial's previously missing acceptance evidence is a reproducible end-to-end record with a comparable baseline. Per checkpoint capture item and path count, distinct writer sessions, review heads and elapsed review time, workflow attempts, queue and landing durations, active versus elapsed writer time, and provider usage where available. Measure merged items per CI attempt and cold-start time per merged item. Report incomplete or unmatched samples explicitly.
+Run the Rust checkpoint-size suite. Require a version-1 JSON object with a `rows` array in the separate ledger. Each row represents one packaged checkpoint or matched baseline delivery and has `cohort` (`trial` or `baseline`), `pr`, `target_sha`, `base_sha`, `head_sha`, `files`, `diff_bytes`, `folded_keys`, `writer_run_ids`, `review_heads` (with verdict and review run IDs), `ci_attempts` (run ID, attempt and outcome), `queue_run`, `landed_sha`, `outcome` (`merged`, `failed` or `unresolved`), and `measurements` containing review, queue and elapsed times, cold-start time and provider usage. Missing measurements are null with a reason. A failed or deferred checkpoint retains its row and attempted receipts. Run the card's `jq -e` evidence gate. It fails for a missing ledger, an empty or baseline-only ledger, or a claimed trial merge lacking its review, queue or landing fields.
 
 ## Non-goals
 
@@ -36,4 +36,4 @@ Production threshold changes, quota policy changes, shared integration branches 
 
 ## Acceptance
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test checkpoint_size`. Run the released `checkpoint-size BASE HEAD` on each exact candidate. Submit the ledger with at least one executed checkpoint, merged and failed attempt outcomes, normalized metrics and a recommendation tied to those observations. A deferred review or missing queue record leaves that checkpoint unresolved.
+Run the card command to verify the checkpoint-size suite and a nonempty, assigned ledger containing at least one verified merged trial checkpoint and one matched merged baseline delivery. Open the recorded queue run and confirm the landed commit and folded keys. Include review convergence, merged items per CI attempt, cold-start time per item, elapsed time and observed provider usage in the trial findings. Record incomplete measurements and failed attempts on the ledger rows.

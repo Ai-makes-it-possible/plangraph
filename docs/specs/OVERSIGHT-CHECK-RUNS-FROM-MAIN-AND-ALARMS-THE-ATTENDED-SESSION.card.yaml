@@ -16,7 +16,15 @@
         "deploy/manifest.toml",
         "rust/plangraph-cli/src/oversight/checks/units/oversight.rs",
         "rust/plangraph-cli/src/deploy_manifest/install.rs",
-        "rust/plangraph-cli/src/land/keeper_schema.rs"
+        "rust/plangraph-cli/src/land/keeper_schema.rs",
+        "src/plangraph/keeper/config.py",
+        "src/plangraph/keeper/db.py",
+        "src/plangraph/keeper/db_pg.py",
+        "src/plangraph/keeper/cli_verbs.py",
+        "rust/plangraph-cli/src/land/deploy_host.rs",
+        "rust/plangraph-cli/src/oversight/inbox.rs",
+        "rust/plangraph-cli/src/oversight/collect.rs",
+        "rust/plangraph-cli/src/keeper_commit_map/storage.rs"
       ],
       "write_set": [
         "deploy/systemd/plangraph-oversight-check.service",
@@ -37,7 +45,9 @@
       "exports": [
         "plangraph oversight keeper-digest",
         "digest.pair.json",
-        "projector_alarms oversight rows"
+        "projector_alarms oversight rows",
+        "keeper.digest",
+        "plangraph oversight keeper-digest --audit"
       ],
       "forbid_paths": [
         "CHANGELOG.md",

@@ -2,7 +2,7 @@
 
 plan_source: supplied keeper digest for plangraph:POOL-WINDOW-READOUT
 base commit: 24894d0b703f28880f85df0e8e0f944a12cf1bdf
-card SHA-256: ed365febb9e485e5de82bff2466a2aaf54d82d9696b6484d9d6607cca6b213e2
+card SHA-256: 06563fdfdde519ef852e28ce55c8d4c8f3afcc121022ce51325db110ad75e1cb
 tree SHA-256: 891bf623d60edde4f8143c1471310c9374a3da737613c8c8f37f1263ea04dab2
 evidence_after_deploy: Record a redacted live quota-pool JSON sample with observation times, resets, cohort coverage and a default quota smoke result.
 
@@ -20,7 +20,7 @@ Read one observation set. Select the newest parseable instant per provider, iden
 
 ## Call paths
 
-`plangraph quota` retains the default view. `plangraph quota pool` shows observation time, usage, reset and pace data and `--json` emits the existing schema. Use the installed controller command with its normal local quota source; redact account IDs before attaching evidence.
+`plangraph quota` retains the default view. `plangraph quota pool` always emits JSON with observation time, usage, reset and pace data. `feeder::pool::run_pool` accepts either no extra arguments or `--db PATH`. Use the installed controller command with its normal local quota source; redact account IDs before attaching evidence.
 
 ## Reuse
 
@@ -36,4 +36,4 @@ Collector and dispatch behavior, and treating observed accounts as a complete po
 
 ## Acceptance
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test quota_pool --test quota_pool_time --test quota_status`. Capture `plangraph quota pool --json` and confirm fresh window coverage or an explicit unknown reason. Keep deploy evidence open if every configured window remains unobserved.
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test quota_pool --test quota_pool_time --test quota_status`. Capture `plangraph quota pool` and confirm fresh window coverage or an explicit unknown reason. Keep deploy evidence open if every configured window remains unobserved.

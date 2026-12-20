@@ -3,3 +3,5 @@ rust/plangraph-cli/src/host_sync_release/readback.rs	write	75	mandatory controll
 rust/plangraph-cli/src/host_sync_release/rollout.rs	write	50	readback before consumer health and publication	changed
 rust/plangraph-cli/src/host_sync_release/rollout_health.rs	write	80	resolved controller probe executable	changed
 rust/plangraph-cli/tests/host_sync_rollout/review.rs	write	165	rollout and check-release regression fixtures	changed
+rust/plangraph-cli/tests/host_sync_rollout.rs	write	75	common fake Cargo and mandatory plangraph artifact	changed
+rust/plangraph-cli/tests/host_sync_rollout/false_alarm.rs	write	35	keep mandatory controller fixture in retry cases	changed

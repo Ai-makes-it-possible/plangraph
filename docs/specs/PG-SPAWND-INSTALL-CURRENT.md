@@ -2,7 +2,7 @@
 
 plan_source: supplied keeper digest for plangraph:PG-SPAWND-INSTALL-CURRENT
 base commit: 24894d0b703f28880f85df0e8e0f944a12cf1bdf
-card SHA-256: 0b26297ba3dde0fde93cf4c1503246867a502415acbfd6a0bb8e779ee4f102a6
+card SHA-256: d23443debcf8b35ace633f8d8b9bc82b0f0967d6d4ed9bfcb53c2fcf73eb26c9
 tree SHA-256: 891bf623d60edde4f8143c1471310c9374a3da737613c8c8f37f1263ea04dab2
 evidence_after_deploy: Record the controller release head, pg-spawnd artifact digest and redacted snapshot status from the actual consumer executable.
 
@@ -20,7 +20,7 @@ Use the release owner's rollout lock, canary prerequisites and rollback journal 
 
 ## Call paths
 
-Run the existing host rollout when stale, then the read-only release check. Invoke `fleet-snapshot` via the consumer's resolved executable with the normal configured environment. Check valid JSON from the native command and record data availability for the expected fleet. If a running service uses a different executable, reconcile that service through its existing restart plan and repeat the readback.
+Run the existing rollout if the controller is stale, then run release readback. Resolve `PG_SPAWND_BIN` under the consumer's own service account and environment, using `src/plangraph/fleet_snapshot.py::_projection_binary`'s order: service `PATH`, the user's release install directory, then the checkout release target. Record which candidate won and compare its digest to the enrolled release receipt. `fleet_snapshot.py::build_fleet` writes a JSON object to stdin. Supply `{"registry":[{"id":"fixture"}],"samples":[["fixture",{"cpu_percent":12}]],"runs":[{"run_id":"fixture-run","host":"fixture","status":"running"}]}` to the resolved executable with argv `fleet-snapshot`. `rust/pg-spawnd/src/fleet_snapshot.rs::run` reads this single object. Then observe the actual consumer path `fleet_snapshot.py::load_fleet`, which supplies projected registry and persisted run records and samples. Refresh the consumer if it retains an old process or projection and recheck.
 
 ## Reuse
 
@@ -28,7 +28,7 @@ Use `rust/plangraph-cli/src/host_sync_release/readback.rs::readback` and the nor
 
 ## Tests
 
-The deployed CLI smoke test exercises `fleet-snapshot`. It fails for the stale installation even when `--version` works. The source command already exists at the base, so a new Rust implementation test is unnecessary.
+The native fixture drives the same executable and stdin protocol as `build_fleet`. Require exit zero, no JSON `error`, `running_agents` equal to `1`, one `fixture` host with `samples == "available"`, `sample.cpu_percent == 12` and `running_agents == 1`. The stale executable fails the fixture even if `--version` works. Run the real consumer once and retain only redacted coverage and failure summaries. No implementation edit is needed because the command exists at the base.
 
 ## Non-goals
 
@@ -36,4 +36,4 @@ Fleet snapshot schema changes and manual binary copies.
 
 ## Acceptance
 
-On the controller run `host-sync --check-release "$RELEASE_CHECKOUT" "$RELEASE_HEAD"` and `pg-spawnd fleet-snapshot` under the consumer environment. Close on exit zero, a matching digest for the consumer path and usable snapshot JSON. The contract also applies where the live install is already current.
+Run the card command with `RELEASE_CHECKOUT`, `RELEASE_HEAD` and the resolved `PG_SPAWND_BIN` set on the controller. Require the receipt digest to match the exact consumer path and the fixture assertions to pass. Attach one successful live consumer projection with its data availability. Unknown live inputs stay marked unavailable.

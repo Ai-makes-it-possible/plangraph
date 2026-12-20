@@ -16,3 +16,8 @@ rust/pg-spawnd/tests/pool_fill.rs	write	235	native admission and retry contract	
 deploy/watchdog/flow-watchdog.service	write	10	installed snapshot collector before watchdog tick	changed
 deploy/manifest.toml	write	12	declare controller installation and first-run proof	changed
 docs/flow-watchdog.md	write	80	schema, activation and readback	changed
+rust/worker-core/src/flow_collect/mod.rs	write	38	validate and publish optional pool_use	changed
+rust/pg-spawnd/src/seat_admission.rs	write	100	read-only capacity over shared policy and occupancy	changed
+rust/pg-spawnd/src/placement.rs	write	55	reuse planner without mutating route telemetry	changed
+rust/pg-spawnd/src/spawn.rs	write	65	bound pool start to revalidated single-leg admission	changed
+rust/pg-spawnd/src/runs.rs	write	35	persist private fill identity before process launch	changed

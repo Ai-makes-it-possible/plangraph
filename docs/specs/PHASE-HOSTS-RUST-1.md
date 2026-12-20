@@ -2,7 +2,7 @@
 
 plan_source: supplied keeper digest for plangraph:PHASE-HOSTS-RUST-1 and D-7266 and rule 3.1
 base commit: 24894d0b703f28880f85df0e8e0f944a12cf1bdf
-card SHA-256: be22bfc1edf2137339b237bb2d2560d6c65d01499a21cdb9ccb88167c13075cc
+card SHA-256: 98739113aec089e6d1a3f46632ce9795e975e591b4654bd67dca78d42303d2c6
 tree SHA-256: 891bf623d60edde4f8143c1471310c9374a3da737613c8c8f37f1263ea04dab2
 evidence_after_deploy: Attach one reviewed revision and deployed/read-only validation per folded capability, with a protected queue record for any surviving delta.
 
@@ -28,7 +28,7 @@ Use the installed tools and `docs/host-tools.md::Fleet series history (Rust core
 
 ## Tests
 
-Run the baseline Rust tests for bounded history, fresh/stale readiness, protected-worktree refusal, and ambiguity preventing a duplicate overflow launch. Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-repo-sync --test drift` for clean and wrong-identity behavior, and the pg-repo-sync suite for sync fixture parity. Required red-to-green evidence is from the original reviewed delta or any separately approved residual fix.
+Run the baseline Rust tests for bounded history, fresh/stale readiness, protected-worktree refusal, and ambiguity preventing a duplicate overflow launch. Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-repo-sync --test drift --test sync --test refresh --test preserve` for clean and wrong-identity behavior and sync/refresh/preservation parity. For PACKAGE-HOST-BALANCER run `pg-package-host --registry "$HOST_REGISTRY" --state "$SPAWN_STATE"` without `--spawn`, against the authorized fresh read-only inventory or an isolated ready-host fixture. `pg-package-host.rs::run` calls `package_placement::choose` for this mode. Require exit 0, JSON `host` equal to the expected eligible fixture or inventory ID, a nonempty `reason`, and the expected `refusals` for excluded hosts. With all hosts excluded, require exit 5, `host: null` and `reason: "queue: no host admits"` (`package_placement.rs::choose`). Required red-to-green evidence is from the original reviewed delta or any separately approved residual fix.
 
 ## Non-goals
 
@@ -36,4 +36,4 @@ Replaying PR #866 wholesale, duplicating landed Rust tools, reviving a per-PR GO
 
 ## Acceptance
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test fleet_series --test host_readiness --test disk_hygiene --test host_overflow`, then `cargo test --locked --manifest-path rust/Cargo.toml -p pg-repo-sync --test drift`. Close only after all seven rows identify verified main and deployment evidence and any residual strict changes clear current queue and review gates.
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test fleet_series --test host_readiness --test disk_hygiene --test host_overflow`, then `cargo test --locked --manifest-path rust/Cargo.toml -p pg-repo-sync --test drift --test sync --test refresh --test preserve` and the PACKAGE-HOST-BALANCER read-only check above. Close only after all seven rows identify verified main and deployment evidence and any residual strict changes clear current queue and review gates.

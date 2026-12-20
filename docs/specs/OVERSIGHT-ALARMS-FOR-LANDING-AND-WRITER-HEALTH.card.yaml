@@ -11,7 +11,9 @@
         "rust/plangraph-cli/src/oversight/inbox.rs",
         "rust/plangraph-cli/src/throughput/items_landed.rs",
         ".github/workflows/tests.yml",
-        "AGENTS.md"
+        "AGENTS.md",
+        "rust/plangraph-cli/src/land/main_gh.rs",
+        "docs/specs/LAND-FREEZE-ON-RED-MAIN.md"
       ],
       "write_set": [
         "rust/plangraph-cli/src/oversight/checks/operational.rs",
@@ -22,7 +24,9 @@
       ],
       "exports": [
         "plangraph oversight run --due",
-        "plangraph oversight inbox"
+        "plangraph oversight inbox",
+        "landing.queue-stall",
+        "landing.queue-provenance"
       ],
       "forbid_paths": [
         "CHANGELOG.md",

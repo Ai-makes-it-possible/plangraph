@@ -8,7 +8,8 @@
         "rust/pg-spawnd/src/fleet_snapshot.rs",
         "deploy/manifest.toml",
         "rust/plangraph-cli/src/host_sync_release/readback.rs",
-        "rust/plangraph-cli/src/host_sync_release/rollout.rs"
+        "rust/plangraph-cli/src/host_sync_release/rollout.rs",
+        "src/plangraph/fleet_snapshot.py"
       ],
       "write_set": [],
       "exports": [
@@ -20,7 +21,7 @@
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [],
-      "check_cmd": "host-sync --check-release \"$RELEASE_CHECKOUT\" \"$RELEASE_HEAD\"",
+      "check_cmd": "host-sync --check-release \"$RELEASE_CHECKOUT\" \"$RELEASE_HEAD\" && printf '%s\\n' '{\"registry\":[{\"id\":\"fixture\"}],\"samples\":[[\"fixture\",{\"cpu_percent\":12}]],\"runs\":[{\"run_id\":\"fixture-run\",\"host\":\"fixture\",\"status\":\"running\"}]}' | \"$PG_SPAWND_BIN\" fleet-snapshot | jq -e '.error == null and .running_agents == 1 and (.hosts | length) == 1 and .hosts[0].host_id == \"fixture\" and .hosts[0].samples == \"available\" and .hosts[0].sample.cpu_percent == 12 and .hosts[0].running_agents == 1'",
       "window_class": null,
       "risk_tags": [
         "live-step"
