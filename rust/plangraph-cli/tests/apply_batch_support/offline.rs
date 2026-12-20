@@ -43,6 +43,31 @@ pub(super) fn report(output: &Output, code: i32, expected: &[&str]) -> String {
     stdout
 }
 
+/// Dry-run the shipped batch and the exact source bytes covered by its pin.
+#[test]
+fn batch_dry_runs_with_pinned_source() {
+    let output = run_prepared(Vec::new(), Some("--dry-run"), &[], |root| {
+        fs::write(
+            root.join("batch.yaml"),
+            include_bytes!("../../../../examples/batch/demo-batch.yaml"),
+        )
+        .unwrap();
+        fs::write(
+            root.join("demo-source.md"),
+            include_bytes!("../../../../examples/batch/demo-source.md"),
+        )
+        .unwrap();
+    });
+    report(
+        &output,
+        0,
+        &[
+            "behind origin/main: 0",
+            "dry run: cancel 1, create 1, priority 1",
+        ],
+    );
+}
+
 /// The compatibility script makes an offline plan with the original indexes and performs no apply.
 #[test]
 fn offline_batch_reports_the_plan_and_refuses_invalid_keys() {

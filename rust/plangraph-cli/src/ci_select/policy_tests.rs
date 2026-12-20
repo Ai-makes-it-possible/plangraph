@@ -95,6 +95,7 @@ fn ci_select_selection_golden() {
                 | "src/plangraph/keeper/store_create.py"
                 | "src/plangraph/keeper/store_input.py"
                 | "src/plangraph/keeper/store_tiers.py"
+                | "examples/batch/demo-source.md"
                 | "tools/apply_batch.py"
                 | "tools/apply_batch_atomic.py"
                 | "tools/apply_batch_transport.py"
