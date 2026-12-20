@@ -36,6 +36,7 @@ mod repo;
 #[cfg(test)]
 mod repo_tests;
 mod retirement;
+pub(super) mod run_failures;
 mod sessions;
 #[cfg(test)]
 mod sessions_tests;
@@ -74,6 +75,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     operational::REVIEW_HOLD,
     operational::CI_PRESSURE,
     operational::CLOSE_AGE,
+    run_failures::ID,
     friction::ID,
     ready::ID,
     cargo_queue::ID,
@@ -116,6 +118,7 @@ pub(super) struct Observation {
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     match ctx.check.id.as_str() {
         friction::ID => friction::evaluate(ctx),
+        run_failures::ID => run_failures::evaluate(ctx),
         ready::ID => ready::evaluate(ctx),
         cargo_queue::ID => cargo_queue::evaluate(ctx),
         cargo_cache::ID => cargo_cache::evaluate(ctx),

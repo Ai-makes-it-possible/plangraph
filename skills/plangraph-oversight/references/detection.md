@@ -124,5 +124,6 @@ push workflow to the existing throughput ledger and reports a blind observation
 if the ledger is stale or the day is incomplete. The close check reads the
 authenticated Keeper snapshot. Native run checks use the spawner's local state
 on each host. Unreadable records make the sample partial while readable runs
-still contribute findings. When the train sample has no proved landing, train
+still contribute findings. An unavailable run record directory leaves the
+sample incomplete. When the train sample has no proved landing, train
 age uses the checkpoint's first observation time.

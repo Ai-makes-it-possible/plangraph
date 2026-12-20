@@ -159,7 +159,7 @@ struct Keeper {
     lose_create_reply: bool,
 }
 
-impl keeper::Keeper for Keeper {
+impl keeper::SliceKeeper for Keeper {
     fn show(&mut self, key: &str) -> Result<Option<Value>> {
         self.lookups += 1;
         if key == "plangraph:LESSONS-ENFORCE" {
@@ -173,12 +173,16 @@ impl keeper::Keeper for Keeper {
             .then(|| json!({"state":"done"})))
     }
 
-    fn create(&mut self, item: Value) -> keeper::CreateResult<()> {
-        self.items.push(item);
+    fn create_items(&mut self, items: Vec<Value>) -> Result<()> {
+        self.items.extend(items);
         if std::mem::take(&mut self.lose_create_reply) {
             return Err("fixture lost the create response".into());
         }
         Ok(())
+    }
+
+    fn edit_definition(&mut self, _: &str, _: Value) -> Result<()> {
+        panic!("flake delivery must not edit definitions")
     }
 }
 
