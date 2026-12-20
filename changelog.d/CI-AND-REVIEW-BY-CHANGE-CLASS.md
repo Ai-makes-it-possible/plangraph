@@ -1,2 +1,2 @@
-- Select documentation checks and the required gate directly from the Git diff for docs-only pull requests and merge groups.
+- Run the always-on policy checks and required gate for docs-only pull requests and merge groups, with suite selection based on the Git diff.
 - Limit the shortcut to supported spec files and changelog fragments, with registered Rust inputs routed to suite selection.

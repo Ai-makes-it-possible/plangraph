@@ -162,14 +162,10 @@ fn ci_gate_needs_every_always_job_and_passes_the_ratchet_bases() {
         assert!(gate.iter().any(|id| id == name), "{name}");
         let job = &jobs(&wf)[name];
         assert_eq!(job["needs"], "select");
-        let docs_only_guard = if name == "changelog-docs" {
-            ""
-        } else {
-            " && needs.select.outputs.docs-only-head == ''"
-        };
-        assert_eq!(job["if"], format!(
-            "${{{{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped'{docs_only_guard} }}}}"
-        ));
+        assert_eq!(
+            job["if"],
+            "${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}"
+        );
     }
     assert!(!jobs(&wf).contains_key("early-policy"));
     let policy = &jobs(&wf)["new-code-lang"];

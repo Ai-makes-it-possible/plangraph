@@ -37,7 +37,7 @@ pub(super) fn reused(outputs: &Value) -> bool {
         && SUITES.into_iter().all(|suite| outputs[suite] == "false")
 }
 
-/// Verify the selector's coordinates and require every job started on the docs-only path.
+/// Verify the selector's coordinates and require the always-on policy checks on the docs-only path.
 pub(super) fn docs_only_verdict(
     root: &Path,
     needs: &Value,
@@ -72,7 +72,7 @@ pub(super) fn docs_only_verdict(
     {
         return Err("docs-only selection also requested other suites or reuse".into());
     }
-    for name in ["select", "changelog-docs"] {
+    for name in std::iter::once("select").chain(ALWAYS) {
         if needs[name]["result"] != "success" {
             return Err(failure(name, &needs[name]));
         }

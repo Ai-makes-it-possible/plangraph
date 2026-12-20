@@ -49,7 +49,7 @@ describes the selector outputs and acceptance checks.
 
 A nonempty PR or merge-group diff confined to `.md`, `.tsv` and `.card.yaml`
 files under `docs/specs/` and direct Markdown fragments under `changelog.d/`
-runs the changelog and documentation job and the required `ci-gate`.
+runs `scrub`, `file-size`, `new-code-lang`, `changelog-docs` and `ci-gate`.
 `changelog.d/README.md` falls outside the fragment class. Registered Rust
 inputs, including `.docs-map` and `docs-map.d/`, take the regular suite path.
 The selector uses Git before setting up Rust,
@@ -63,8 +63,8 @@ Registry entries can be literal paths, use one `*`, or end in `/**` after a
 literal directory prefix. Entries prefixed with `worker ` use literal paths.
 The base-pinned Rust gate receives the event's base and head as `--base` and
 `--head`, recomputes the classification, and checks the selector's recorded
-coordinates and the docs job's result. PR commit trailers are still checked
-by `ci-gate`.
+coordinates and the always-on policy results. PR commit trailers are checked
+in `new-code-lang` with a fallback in `ci-gate`.
 
 ### Event-based suite selection
 

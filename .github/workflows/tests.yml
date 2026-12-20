@@ -238,7 +238,7 @@ jobs:
   scrub:
     name: 'Public scrub: no private names or secrets'
     needs: select
-    if: &run-code-policy ${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' && needs.select.outputs.docs-only-head == '' }}
+    if: ${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -254,7 +254,7 @@ jobs:
   file-size:
     name: 'File size limit (400 lines)'
     needs: select
-    if: *run-code-policy
+    if: ${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -268,7 +268,7 @@ jobs:
   new-code-lang:
     name: 'New code is Rust'
     needs: select
-    if: *run-code-policy
+    if: ${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

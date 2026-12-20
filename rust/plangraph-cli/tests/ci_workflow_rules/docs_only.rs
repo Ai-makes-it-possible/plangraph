@@ -1,5 +1,6 @@
 //! Replay docs-only selection and the base-pinned verdict against real Git commits.
 use super::{json, step_named, workflow};
+use pg_worker_core::executable_test_support::write_executable;
 use std::process::Command;
 
 /// Exercise the Git probe and gate for both pull requests and queue candidates.
@@ -25,7 +26,10 @@ pub(super) fn replay() {
     std::fs::create_dir_all(root.join(policy)).unwrap();
     for file in ["docs-only.patterns", "rust-inputs.txt"] {
         let path = std::path::Path::new(policy).join(file);
-        std::fs::copy(super::root().join(&path), root.join(path)).unwrap();
+        write_executable(
+            root.join(&path),
+            std::fs::read(super::root().join(path)).unwrap(),
+        );
     }
     let commit = |message| {
         git(&["add", "."]);
@@ -107,25 +111,30 @@ pub(super) fn replay() {
                 }
             );
         }
-        for (base, head, claim, docs_result, passes) in [
-            (&base, &docs, &docs, "success", true),
-            (&base, &docs, &docs, "skipped", false),
-            (&base, &docs, &rust, "success", false),
-            (&base, &rust, &docs, "success", false),
-            (&base, &python, &python, "success", false),
-            (&rust, &into_docs, &into_docs, "success", false),
-            (&into_docs, &out_of_docs, &out_of_docs, "success", false),
+        let policy_jobs = ["scrub", "file-size", "new-code-lang", "changelog-docs"];
+        for (base, head, claim, skipped_job, passes) in [
+            (&base, &docs, &docs, None, true),
+            (&base, &docs, &rust, None, false),
+            (&base, &rust, &docs, None, false),
+            (&base, &python, &python, None, false),
+            (&rust, &into_docs, &into_docs, None, false),
+            (&into_docs, &out_of_docs, &out_of_docs, None, false),
         ]
         .into_iter()
-        .chain(
-            rejected
-                .iter()
-                .map(|head| (&docs, head, head, "success", false)),
-        ) {
-            let needs = json!({
+        .chain(policy_jobs.map(|job| (&base, &docs, &docs, Some(job), false)))
+        .chain(rejected.iter().map(|head| (&docs, head, head, None, false)))
+        {
+            let mut needs = json!({
                 "select": {"result": "success", "outputs": {"base": base, "docs-only-head": claim}},
-                "changelog-docs": {"result": docs_result},
             });
+            for job in policy_jobs {
+                let result = if skipped_job == Some(job) {
+                    "skipped"
+                } else {
+                    "success"
+                };
+                needs[job] = json!({"result": result});
+            }
             let result = Command::new("bash")
                 .args(["-c", gate["run"].as_str().unwrap()])
                 .current_dir(root)
