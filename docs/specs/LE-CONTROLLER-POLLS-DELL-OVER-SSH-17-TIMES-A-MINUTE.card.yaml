@@ -48,7 +48,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test host_poll && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test deploy_manifest",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test host_poll && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test deploy_manifest && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib deploy_manifest::tests::",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

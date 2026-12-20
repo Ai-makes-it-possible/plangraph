@@ -13,7 +13,8 @@
         "src/plangraph/keeper/evidence_types.py",
         "src/plangraph/keeper/store_close.py",
         "skills/attended-implementer/references/operating-model.md",
-        "rust/plangraph-cli/src/ci_watch/github.rs"
+        "rust/plangraph-cli/src/ci_watch/github.rs",
+        "src/plangraph/keeper/store_review.py"
       ],
       "write_set": [
         "rust/plangraph-cli/src/land/deploy_guard.rs",
@@ -37,7 +38,7 @@
         "queue preflight receipt for exact candidate and protected base",
         "plangraph deploy-status",
         "live evidence close contract",
-        "plangraph land-train queue-admit"
+        "plangraph land-train queue-admit --repo DIR --pr N --head HEAD --base BASE [--apply]"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"

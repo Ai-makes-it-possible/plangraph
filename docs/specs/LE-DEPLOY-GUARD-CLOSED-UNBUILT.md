@@ -4,9 +4,9 @@ plan_source: Keeper digest, D-6790, D-6792, D-6797, D-7014 and current router ru
 
 base commit: e75569ca387213a86155c6c1a8727b4f225d4b9a
 
-card SHA-256: 5a6f25f24f115353dc43afe969feced6f7c5f3463a9c6ff9452af9377233d01b
+card SHA-256: 24479f994ea80a97047de0d04c94f610469ec9871397c3988b98894227fb15eb
 
-tree SHA-256: eacc13314c402f28086d9ba611c112c161811bc148ab18f1feeffd6f61a4859b
+tree SHA-256: c2c59c9b51830458d24e8a50e7fbdba67a81285abeb0ccbad760458a87d9a924
 
 evidence_after_deploy: Attach installed unit and binary readbacks for each applicable host, a refused over-age queue preflight, the same debt count in the orchestrator digest and daily line, and a Keeper close refusal followed by a verified close.
 
@@ -26,7 +26,9 @@ The manifest at the deployed base and configured registry determine required ent
 
 ## Call paths
 
-Keep the existing guard CLI and text behavior. Add `land-train queue-admit` for the attended session. It resolves the open PR head and protected base by repository and PR number, refreshes the deployed-base guard, and binds the deployment pins, observation time and outcome to those exact SHAs. Its apply path can invoke the established GitHub queue operation only after success and a final base recheck. Use the existing Rust GitHub adapter in `ci_watch/github.rs::Gh` for readback and the head-match guard documented at `tools/merge_batch_land.py:377`. A failed refresh or overdue unexcepted entry ends the command before it requests queue admission. The attended procedure calls this Rust entry for independent PRs and trains. Host-sync and manifest coverage retain their existing responsibilities.
+Keep the existing guard CLI and text behavior. The attended procedure invokes `plangraph land-train queue-admit --repo DIR --pr N --head HEAD --base BASE --apply` with the independently reviewed PR number for an independent change and the aggregate train PR number for a train. Use the exact reviewed PR head and protected base in both cases. For a train, the aggregate PR is the sole queue candidate. Omit `--apply` for a read-only check.
+
+In `rust/plangraph-cli/src/land/cli.rs`, resolve the open PR's node ID, head and protected base using `ci_watch/github.rs::Gh` for readback. Require the hosted SHAs to match the supplied values, refresh the deployed-base guard, and bind the deployment pins and observation time to them. On apply, recheck the hosted head and base immediately before calling a landing-local `enqueue_pull_request(pull_request_id, expected_head_oid)` adapter in `land/cli.rs`. Use one `gh api graphql` request to `enqueuePullRequest` with `EnqueuePullRequestInput.pullRequestId` set to the resolved node ID and `expectedHeadOid` set to the reviewed head. Require a returned `mergeQueueEntry.id` before reporting admission. A failed refresh, overdue unexcepted entry, changed ref or API error is a refusal. Retries run a fresh preflight. Host-sync and manifest coverage retain their existing responsibilities. [GitHub queue admission](https://docs.github.com/en/graphql/reference/pulls#enqueuepullrequest)
 
 Feed the shared fleet summary from `deploy_manifest/report.rs::fleet_count` into both resume and the daily watchdog digest. Propagate unavailable coverage explicitly and retain the same per-host diagnosis path through deploy-status. Exercise ordinary close and merged close against the deployed server using the same verified row rules, including current epoch and required host coverage. Historical closed items stay outside the mutation scope. Report their installed state through the manifest.
 
@@ -36,9 +38,9 @@ Reuse `deploy_manifest::Manifest::coverage`, the existing host-sync install plan
 
 ## Tests
 
-- `queue_deploy_preflight_binds_base_head_and_refuses_overdue_debt` drives queue admission using a recording GitHub transport. Fixture cases cover two hosts, a 24-hour threshold crossing, unreachable host, outdated binary, changed candidate/base, expired and valid exceptions. Assert zero queue mutations on refusal and one with the pinned head on success.
+- `queue_deploy_preflight_binds_base_head_and_refuses_overdue_debt` drives queue admission using a recording GitHub transport. Exercise an independent PR and an aggregate train PR. Verify one `enqueuePullRequest` request with the selected PR node ID and pinned head per successful apply. Check zero mutations for a read-only invocation, overdue debt, unreachable host, outdated binary, changed candidate/base and expired exception. Include a valid-exception case and an API refusal without an admission receipt.
 - `deployment_debt_is_shared_by_status_digest_and_daily_line` drives the public status and resume paths and asserts matching counts and explicit missing host coverage.
-- `live_clause_refuses_close_on_merge_alone` drives real Keeper HTTP fixture doors with missing, unverified, old-epoch, incomplete-host and verified proof. A no-deploy declaration alone cannot satisfy an explicit Live clause.
+- Regression lock covered by the card check. `live_clause_refuses_close_on_merge_alone` drives real Keeper HTTP fixture doors with missing, unverified, old-epoch, incomplete-host and verified proof. The refusal is already expected at the base through `src/plangraph/keeper/store_review.py::_require_live_evidence`. A no-deploy declaration alone cannot satisfy an explicit Live clause.
 - Keep manifest coverage and first-run tests green. During rollout use host-sync check and status against every enrolled host.
 
 ## Non-goals

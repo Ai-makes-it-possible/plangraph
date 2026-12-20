@@ -4,7 +4,7 @@ plan_source: Keeper digest and D-7216. The baseline traffic and caller names com
 
 base commit: e75569ca387213a86155c6c1a8727b4f225d4b9a
 
-card SHA-256: 4450979c8b0300688c5570a43a07d8356c31717125fb07697dc7f67ee70604c8
+card SHA-256: 33ded5e717c13e2ee88c44ec79ec5a361067e8239b211fa13eb05f7db36cb4e0
 
 tree SHA-256: 97799ee00969462bbf7815dd78d5e6a5ef67abe801666c6cb7bda90a64558f6f
 
@@ -44,6 +44,6 @@ Placement ranking, one-off diagnostics and SSH policy outside these paths retain
 
 ## Acceptance
 
-Run the card checks. Read back the live counter deltas, response sizes, drained-host cadence and status freshness. Report the shares measured for each recurring caller.
+Run the card checks, including the library deploy-manifest tests in `rust/plangraph-cli/src/deploy_manifest/tests.rs` that assert the host-ready service entry point. Read back the live counter deltas, response sizes, drained-host cadence and status freshness. Report the shares measured for each recurring caller.
 
 Integrate the shared spawner CLI and ps changes with native batch exclusivity. The readiness slice owns the read projection, while native batch exclusivity owns canonical ownership and cancel.
