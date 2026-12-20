@@ -380,8 +380,8 @@ SHA in `PLANGRAPH_WRITER_LAUNCH_BASE`. The rule covers the first push,
 including before any PR exists or when GitHub is unavailable.
 
 Other branches use the live open-PR snapshot and exact folds from their
-recognized PR plan or local batch record. An advanced foreign PR still counts
-when it contains the merged parent. A malformed snapshot refuses the push.
+recognized PR plan or local batch record. A foreign PR counts if it contains
+the parent and lacks the merge itself. A malformed snapshot refuses the push.
 The checker accepts `--snapshot BASE HEAD OPEN_HEADS FOLDED_HEADS CWD` to
 evaluate the same ancestry policy with files. An empty folded-heads or
 working-directory argument uses no folded parts or the current directory.
