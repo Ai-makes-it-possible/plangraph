@@ -149,8 +149,11 @@ fn dry_run_refuses_keys_with_trailing_newlines() {
         Some("--dry-run"),
         &[],
     );
-    let stdout = report(&output, 1, &["op 1 edit demo:A"]);
-    assert!(stdout.contains("project:ID") || stdout.to_lowercase().contains("key"));
+    report(
+        &output,
+        1,
+        &["op 1 edit demo:A", r"key 'demo:A\n' must be 'project:ID'"],
+    );
 }
 
 /// A valid integer priority passes at its original operation index.
@@ -164,7 +167,7 @@ fn dry_run_validates_priority_op() {
         invalid_ops[2]["priority"] = invalid;
         let output = dry_run(invalid_ops, Some("--dry-run"), &[]);
         report(&output, 1, &["op 3 priority demo:B: error"]);
-        let output = dry_run(ops.clone(), Some("--dry-run"), &[]);
-        report(&output, 0, &["plan 3 priority demo:B"]);
     }
+    let output = dry_run(ops, Some("--dry-run"), &[]);
+    report(&output, 0, &["plan 3 priority demo:B"]);
 }

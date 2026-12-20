@@ -121,5 +121,6 @@ op at all. An unparseable or short 2xx reply from the keeper exits non-zero
 
 The Rust batch dry-run fixtures clone a private origin with a fixed main branch.
 The freshness regression advances its private origin to exercise exit 4.
-The stateful cases use a temporary Keeper database or the database selected by
-`PLANGRAPH_TEST_PG_DSN`, with a separate schema for each test.
+Stateful cases use the shared Keeper PostgreSQL fixture, which checks for the
+database and Python driver. Each case runs in a child process with the fixture's
+database environment and its own schema.

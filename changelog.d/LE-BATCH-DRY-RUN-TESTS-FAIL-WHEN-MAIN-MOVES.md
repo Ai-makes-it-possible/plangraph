@@ -1,1 +1,1 @@
-- Run the Rust batch dry-run regressions against a private Git origin so advances to main cannot interrupt validation tests.
+- Run the Rust batch dry-run regressions against a private Git origin and use the shared Keeper PostgreSQL fixture for stateful previews.

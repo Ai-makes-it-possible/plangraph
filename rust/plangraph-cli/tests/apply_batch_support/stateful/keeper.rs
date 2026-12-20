@@ -1,5 +1,5 @@
-use super::super::{apply_batch_support::fixed_checkout, test_python};
-use pg_worker_core::{test_postgres, test_process};
+use super::super::{apply_batch_support::fixed_checkout, keeper_postgres, test_python};
+use pg_worker_core::test_process;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 use serde_json::{json, Value};
@@ -13,13 +13,12 @@ use std::{
 };
 
 pub(super) struct Keeper<'py> {
-    pub(super) world: Bound<'py, PyAny>,
+    pub(super) world: &'py Bound<'py, PyAny>,
     server: Bound<'py, PyAny>,
     thread: Bound<'py, PyAny>,
     pub(super) root: PathBuf,
     checkout: PathBuf,
     url: String,
-    cleanup_schema: Option<String>,
 }
 
 impl Keeper<'_> {
@@ -97,88 +96,56 @@ impl Drop for Keeper<'_> {
         let _ = self.server.call_method0("shutdown");
         let _ = self.server.call_method0("server_close");
         let _ = self.thread.call_method1("join", (5,));
-        if let Some(schema) = &self.cleanup_schema {
-            let cleanup = self.world.getattr("conn").and_then(|conn| {
-                conn.getattr("_raw")?
-                    .call_method1("execute", (format!("DROP SCHEMA \"{schema}\" CASCADE"),))
-            });
-            if let Err(error) = cleanup {
-                eprintln!("could not clean up the batch test schema: {error}");
-            }
-        }
-        let _ = self.world.call_method0("close");
     }
 }
 
-/// Use the shared Keeper world against a private cluster or the authorized test database.
-pub(super) fn with_keeper(test: impl FnOnce(&Keeper<'_>)) {
-    let dsn = test_postgres::authorized_dsn();
-    let shared_database = dsn.is_some();
-    assert!(
-        !shared_database || env::var_os("PG_SCHEMA").is_none_or(|schema| schema.is_empty()),
-        "the batch test must derive its own schema on a shared test database"
-    );
-    let tools = test_postgres::tools(&env::var_os("PATH").unwrap_or_default());
-    let fixture = if dsn.is_none() {
-        let tools = tools.expect("PostgreSQL tools or PLANGRAPH_TEST_PG_DSN are required");
-        Some(
-            test_postgres::Fixture::start(
-                &tools,
-                Instant::now() + Duration::from_secs(120),
-                |path| Command::new(path),
-            )
-            .unwrap(),
+/// Use the same data as the ordinary or audit-meta Keeper fixture.
+pub(super) enum Seed {
+    Empty,
+    Audit,
+}
+
+/// Run the exact test in a child with the shared fixture's clean database environment.
+pub(super) fn with_keeper(name: &str, seed: Seed, test: impl FnOnce(&Keeper<'_>)) {
+    const CHILD_CASE: &str = "PLANGRAPH_TEST_BATCH_KEEPER_CASE";
+    let name = format!("stateful::{name}");
+    if env::var(CHILD_CASE).as_deref() != Ok(name.as_str()) {
+        let Some(fixture) = keeper_postgres::command() else {
+            return;
+        };
+        let mut child = Command::new(env::current_exe().unwrap());
+        child
+            .args(["--exact", &name, "--nocapture"])
+            .env(CHILD_CASE, &name);
+        for (key, value) in fixture.get_envs() {
+            match value {
+                Some(value) => child.env(key, value),
+                None => child.env_remove(key),
+            };
+        }
+        let output = test_process::execute(
+            &child,
+            Instant::now() + Duration::from_secs(420),
+            test_process::Streams::Capture,
         )
-    } else {
-        None
-    };
-    let dsn = dsn
-        .as_deref()
-        .or_else(|| fixture.as_ref().map(test_postgres::Fixture::dsn))
         .unwrap();
+        assert!(
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"),
+            "{output:?}"
+        );
+        return;
+    }
+    let dsn = env::var("PG_DSN").expect("shared Keeper fixture database");
+    assert!(env::var_os("PG_SCHEMA").is_none());
     let root = tempfile::tempdir().unwrap();
     let checkout = fixed_checkout(root.path());
     let plan = root.path().join("plan");
     fs::create_dir(&plan).unwrap();
     Python::attach(|py| {
-        let source = test_python::cargo_manifest::manifest_dir().join("../..");
-        let path = py.import("sys").unwrap().getattr("path").unwrap();
-        let path = path.cast::<PyList>().unwrap();
-        for directory in [
-            source.join("tests"),
-            checkout.join("tools"),
-            checkout.join("src"),
-        ] {
-            path.insert(0, directory.to_str().unwrap()).unwrap();
-        }
-
-        let params = PyDict::new(py);
-        params.set_item("backend", "postgres").unwrap();
-        params.set_item("dsn", dsn).unwrap();
-        let world = py
-            .import("keeper_util")
-            .unwrap()
-            .getattr("World")
-            .unwrap()
-            .call((plan.to_str().unwrap(),), Some(&params))
-            .unwrap();
-        let cleanup_schema = shared_database.then(|| {
-            let schema: String = py
-                .import("plangraph.keeper.db_pg")
-                .unwrap()
-                .call_method1("derive_schema", (plan.join("keeper.db").to_str().unwrap(),))
-                .unwrap()
-                .extract()
-                .unwrap();
-            assert!(world
-                .getattr("conn")
-                .unwrap()
-                .getattr("schema")
-                .unwrap()
-                .eq(&schema)
-                .unwrap());
-            schema
-        });
+        add_source_paths(py);
+        let world = make_world(py, &plan, seed);
+        let _cleanup = WorldCleanup(&world);
         let token: String = world
             .call_method1("tok", ("router",))
             .unwrap()
@@ -247,13 +214,98 @@ pub(super) fn with_keeper(test: impl FnOnce(&Keeper<'_>)) {
             .unwrap();
         thread.call_method0("start").unwrap();
         test(&Keeper {
-            world,
+            world: &world,
             server,
             thread,
             root: plan,
             checkout,
             url: format!("http://{}:{}", address.0, address.1),
-            cleanup_schema,
         });
+    });
+}
+
+/// Import only from stable source paths in the embedded interpreter.
+fn add_source_paths(py: Python<'_>) -> PathBuf {
+    let source = test_python::cargo_manifest::manifest_dir()
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let path = py.import("sys").unwrap().getattr("path").unwrap();
+    let path = path.cast::<PyList>().unwrap();
+    for directory in ["tests", "tools", "src"] {
+        path.insert(0, source.join(directory).to_str().unwrap())
+            .unwrap();
+    }
+    source
+}
+
+/// Build an empty world or reuse the full audit fixture, which yields its seeded world.
+fn make_world<'py>(py: Python<'py>, plan: &Path, seed: Seed) -> Bound<'py, PyAny> {
+    match seed {
+        Seed::Empty => py
+            .import("keeper_util")
+            .unwrap()
+            .getattr("World")
+            .unwrap()
+            .call1((plan.to_str().unwrap(),))
+            .unwrap(),
+        Seed::Audit => py
+            .import("test_keeper_audit_meta")
+            .unwrap()
+            .getattr("w")
+            .unwrap()
+            .getattr("__wrapped__")
+            .unwrap()
+            .call1((plan.to_str().unwrap(),))
+            .unwrap()
+            .call_method0("__next__")
+            .unwrap(),
+    }
+}
+
+struct WorldCleanup<'a, 'py>(&'a Bound<'py, PyAny>);
+
+impl Drop for WorldCleanup<'_, '_> {
+    /// Delete the isolated schema after the server has stopped, including after a failed test.
+    fn drop(&mut self) {
+        let result = (|| -> PyResult<()> {
+            let conn = self.0.getattr("conn")?;
+            let schema: String = conn.getattr("schema")?.extract()?;
+            conn.getattr("_raw")?
+                .call_method1("execute", (format!("DROP SCHEMA \"{schema}\" CASCADE"),))?;
+            Ok(())
+        })();
+        let _ = self.0.call_method0("close");
+        if let Err(error) = result {
+            eprintln!("could not clean up the batch test schema: {error}");
+        }
+    }
+}
+
+/// A lazy Keeper import resolves from source after a temporary Git checkout is removed.
+#[test]
+fn keeper_imports_survive_a_checkout_being_removed() {
+    let fixture = tempfile::tempdir().unwrap();
+    let checkout = fixed_checkout(fixture.path());
+    Python::attach(|py| {
+        let source = add_source_paths(py);
+        let package: PathBuf = py
+            .import("plangraph.keeper")
+            .unwrap()
+            .getattr("__file__")
+            .unwrap()
+            .extract()
+            .unwrap();
+        assert!(package.starts_with(source.join("src")));
+        drop(fixture);
+        assert!(!checkout.exists());
+        let module: PathBuf = py
+            .import("plangraph.keeper.cli")
+            .unwrap()
+            .getattr("__file__")
+            .unwrap()
+            .extract()
+            .unwrap();
+        assert!(module.starts_with(source.join("src")));
     });
 }

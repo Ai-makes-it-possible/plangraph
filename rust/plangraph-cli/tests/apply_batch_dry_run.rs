@@ -9,6 +9,8 @@ use std::{
 };
 
 mod apply_batch_support;
+#[path = "../../test_support/keeper_postgres.rs"]
+mod keeper_postgres;
 #[path = "apply_batch_support/offline.rs"]
 mod offline;
 #[path = "apply_batch_support/stateful.rs"]
