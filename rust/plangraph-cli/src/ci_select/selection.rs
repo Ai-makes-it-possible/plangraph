@@ -2,6 +2,7 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
+use pg_worker_core::git::{git_bytes, GitError};
 use regex::Regex;
 
 use super::inputs::{contains as rust_input, WORKER_INPUTS};
@@ -29,6 +30,41 @@ pub(super) const KEYS: [&str; 7] = [
 const PYTHON: [&str; 4] = ["src/", "tests/", "tools/", "vendor/"];
 static SKILL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^skills/(?:.+\.md|[^/]+/evals/evals\.json)\z").unwrap());
+
+/// Check the event's committed range against the Git pathspec used by the workflow probe.
+pub(super) fn docs_only(root: &Path, event: &str, base: &str, head: &str) -> bool {
+    if ![base, head].into_iter().all(|sha| {
+        sha.len() == 40
+            && sha
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    }) {
+        return false;
+    }
+    let range = match event {
+        "pull_request" => format!("{base}...{head}"),
+        "merge_group" => format!("{base}..{head}"),
+        _ => return false,
+    };
+    let mut diff = vec![
+        "diff",
+        "--quiet",
+        "--no-ext-diff",
+        "--ignore-submodules=none",
+        "--no-renames",
+        &range,
+        "--",
+    ];
+    // A successful diff without exclusions is empty. Only exit 1 proves changes exist.
+    if !matches!(
+        git_bytes(root, &diff),
+        Err(GitError::Failed { code: Some(1), .. })
+    ) {
+        return false;
+    }
+    diff.extend(include_str!("docs-only.pathspec").lines());
+    git_bytes(root, &diff).is_ok()
+}
 
 /// Normalize path separators and redundant leading relative markers.
 fn normalize(path: &str) -> String {

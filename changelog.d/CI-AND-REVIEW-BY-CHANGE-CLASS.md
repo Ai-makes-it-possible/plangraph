@@ -1,0 +1,1 @@
+- Select documentation checks and the required gate directly from the Git diff for docs-only pull requests and merge groups.

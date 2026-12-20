@@ -150,6 +150,7 @@ fn every_job_is_in_the_needs_of_ci_gate_except_the_optional_one() {
     }
 }
 
+/// Keep the policy job conditions and comparison bases aligned with the gate.
 #[test]
 fn ci_gate_needs_every_always_job_and_passes_the_ratchet_bases() {
     let wf = workflow();
@@ -158,10 +159,14 @@ fn ci_gate_needs_every_always_job_and_passes_the_ratchet_bases() {
         assert!(gate.iter().any(|id| id == name), "{name}");
         let job = &jobs(&wf)[name];
         assert_eq!(job["needs"], "select");
-        assert_eq!(
-            job["if"],
-            "${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}"
-        );
+        let docs_only_guard = if name == "changelog-docs" {
+            ""
+        } else {
+            " && needs.select.outputs.docs-only-head == ''"
+        };
+        assert_eq!(job["if"], format!(
+            "${{{{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped'{docs_only_guard} }}}}"
+        ));
     }
     assert!(!jobs(&wf).contains_key("early-policy"));
     let policy = &jobs(&wf)["new-code-lang"];
@@ -180,6 +185,33 @@ fn ci_gate_needs_every_always_job_and_passes_the_ratchet_bases() {
         let env = steps.iter().find_map(|step| step["env"][var].as_str()).unwrap();
         assert_eq!(env, format!("${{{{ github.event_name == 'push' && github.event.before != '{}' && {base} }}}}", "0".repeat(40)));
     }
+}
+
+/// The early classification bypasses the selector builds and README container.
+#[test]
+fn docs_only_skips_build_steps_and_readme_container() {
+    let wf = workflow();
+    let jobs = jobs(&wf);
+    let select = &jobs["select"];
+    assert_eq!(
+        select["outputs"]["docs-only-head"],
+        "${{ steps.docs-only.outputs.head }}"
+    );
+    for step in [
+        step_named(select, "Build the base CI policy").unwrap(),
+        step_named(select, "Select test suites").unwrap(),
+        steps(select)
+            .into_iter()
+            .find(|step| step["uses"] == SETUP)
+            .unwrap(),
+    ] {
+        assert_eq!(step["if"], "steps.docs-only.outputs.head == ''");
+    }
+    assert_eq!(jobs["readme-clean"]["needs"], "select");
+    assert!(jobs["readme-clean"]["if"]
+        .as_str()
+        .unwrap()
+        .contains("needs.select.outputs.docs-only-head == ''"));
 }
 
 fn packages_of(script: &str, listed: &str) -> String {
