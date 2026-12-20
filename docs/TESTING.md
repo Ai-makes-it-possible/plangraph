@@ -119,7 +119,8 @@ Pytest CI environment (read by `tests/conftest.py`, implemented in `tests/_split
   The shared release helper stages its binary from the runner's Cargo target,
   using `rust/target` when the runner does not specify a target directory. The
   fleet helper exposes that checkout's CLI to the ready and train fixtures
-  through `PLANGRAPH_CI_BIN` and `PLANGRAPH_TEST_CLI`.
+  through `PLANGRAPH_CI_BIN` and `PLANGRAPH_TEST_CLI`, and stages the pg-spawnd
+  routing library `libpg_spawnd.so` with it, exported as `PLANGRAPH_ROUTING_LIB`.
   The Postgres collection check and test run both omit unmatched keeper test globs.
   CI contract tests check each full-tier selector consumer and Python install by job and YAML
    field, including both Python matrices and their timing uploads. The README smoke job
