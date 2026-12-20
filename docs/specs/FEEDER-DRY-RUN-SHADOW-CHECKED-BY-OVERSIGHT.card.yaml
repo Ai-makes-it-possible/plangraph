@@ -14,7 +14,8 @@
         "rust/plangraph-cli/src/oversight/checks/feeder_shadow.rs",
         "rust/plangraph-cli/src/oversight/collect.rs",
         "rust/plangraph-cli/tests/feeder_safety.rs",
-        "rust/plangraph-cli/tests/oversight.rs"
+        "rust/plangraph-cli/tests/oversight.rs",
+        "docs/writer-feeder.md"
       ],
       "write_set": [
         "rust/plangraph-cli/src/feeder/runtime.rs",
@@ -28,6 +29,7 @@
       ],
       "exports": [
         "plangraph feed --once --dry-run --record-shadow --live-facts",
+        "plangraph feed --once --live-facts --readback",
         "plangraph oversight run --check feeder.shadow"
       ],
       "forbid_paths": [

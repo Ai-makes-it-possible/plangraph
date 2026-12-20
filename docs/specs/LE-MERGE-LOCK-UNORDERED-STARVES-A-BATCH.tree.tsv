@@ -3,7 +3,6 @@ rust/plangraph-cli/Cargo.toml	write	-	native binding and executable tests	change
 rust/Cargo.lock	write	-	native binding dependency graph	changed
 rust/plangraph-cli/src/lib.rs	write	-	Keeper lease module	changed
 rust/plangraph-cli/src/keeper_merge_lock.rs	write	-	transaction, migrations, refusal and report	new
-rust/plangraph-cli/src/keeper_merge_lock/binding.rs	write	-	Store method binding and read-only report action	new
 rust/plangraph-cli/src/main.rs	write	-	keeper lock-waits dispatch	changed
 rust/plangraph-cli/tests/keeper_merge_lock.rs	write	-	real HTTP and Postgres fixtures	new
 src/plangraph/keeper/store_merge_locks.py	write	-	one native Store-method binding call	changed
@@ -16,9 +15,21 @@ rust/plangraph-cli/src/land/keeper_lease.rs	write	-	exact-head managed landing t
 rust/plangraph-cli/src/land/mod.rs	write	-	managed landing lease entry	changed
 changelog.d/LE-MERGE-LOCK-UNORDERED-STARVES-A-BATCH.md	write	-	Document implementation effect	new
 src/plangraph/keeper/api_routes.py	write	-	one native lock dispatcher invocation for acquire, release and waits	changed
-rust/plangraph-cli/src/keeper_merge_lock/migration.rs	write	-	transactional additive Keeper migration	new
-docs-map.d/febed60afa63d5628b3b1e3a4b2de3ed65f4032b3a13e4775f4c575f89797df7.map	write	-	Map rust/plangraph-cli/src/keeper_merge_lock.rs to its operator documentation	new
-docs-map.d/2a657c94ffda80bdc9b1cc8fadc9673c3d95982927ae46163f840b35e066eab2.map	write	-	Map rust/plangraph-cli/src/keeper_merge_lock/binding.rs to its operator documentation	new
-docs-map.d/2864a2ef805f628359479c8f58fb2f6e3dcc6f677ec0c43fdf3b20cd114f0fe2.map	write	-	Map rust/plangraph-cli/tests/keeper_merge_lock.rs to its operator documentation	new
-docs-map.d/8fd71e4f7821f45930123b6e01626d791d37e21f7455b4a45a1ad180c0597b69.map	write	-	Map rust/plangraph-cli/src/land/keeper_lease.rs to its operator documentation	new
-docs-map.d/23267971476c3b892a45ceb1eb099d0c70c659c8f133c29d69146d735ff6f208.map	write	-	Map rust/plangraph-cli/src/keeper_merge_lock/migration.rs to its operator documentation	new
+rust/pg-keeper-lock/Cargo.toml	write	-	Standalone CPython abi3 cdylib manifest	new
+rust/pg-keeper-lock/Cargo.lock	write	-	Pin separate extension workspace dependencies	new
+rust/pg-keeper-lock/src/lib.rs	write	-	CPython module, Store descriptors and typed refusal	new
+rust/pg-keeper-lock/src/transaction.rs	write	-	Native lease transaction using trusted Store connection	new
+rust/plangraph-cli/src/keeper_merge_lock/migration.rs	write	-	Keeper native migration and installed-version check	new
+configuration/keeper-native-migrations.toml	write	-	Versioned migration tail for protected landing/restart	new
+rust/plangraph-cli/src/keeper_restart.rs	write	-	Protected native migration stage after base admin migrations	changed
+rust/plangraph-cli/src/land/keeper_schema.rs	write	-	Read and validate legacy and native migration versions	changed
+rust/plangraph-cli/src/land/keeper_schema_tests.rs	write	-	Legacy/native version gates and migration readback	changed
+capabilities.toml	write	-	Declare lock migration and one-call native binding capabilities	changed
+rust/pg-policy/src/line_policy/port_invocation.rs	write	-	Gate exact native binding and transport call sites	changed
+rust/pg-policy/src/line_policy.rs	write	-	Rejection and admission tests for narrowed ABI port shapes	changed
+docs-map.d/febed60afa63d5628b3b1e3a4b2de3ed65f4032b3a13e4775f4c575f89797df7.map	write	-	Map rust/plangraph-cli/src/keeper_merge_lock.rs to the operator documentation	new
+docs-map.d/2864a2ef805f628359479c8f58fb2f6e3dcc6f677ec0c43fdf3b20cd114f0fe2.map	write	-	Map rust/plangraph-cli/tests/keeper_merge_lock.rs to the operator documentation	new
+docs-map.d/8fd71e4f7821f45930123b6e01626d791d37e21f7455b4a45a1ad180c0597b69.map	write	-	Map rust/plangraph-cli/src/land/keeper_lease.rs to the operator documentation	new
+docs-map.d/b77e793eef5ef6f6f6025a2234837739d8a308dc18515dfcf522139a8a849255.map	write	-	Map rust/pg-keeper-lock/src/lib.rs to the operator documentation	new
+docs-map.d/a027b313b6c4a6e7f183c6a0bc4b224d3e01a1edc5acd329638fe9862dbe6bb7.map	write	-	Map rust/pg-keeper-lock/src/transaction.rs to the operator documentation	new
+docs-map.d/23267971476c3b892a45ceb1eb099d0c70c659c8f133c29d69146d735ff6f208.map	write	-	Map rust/plangraph-cli/src/keeper_merge_lock/migration.rs to the operator documentation	new

@@ -14,7 +14,10 @@
         "rust/plangraph-cli/src/lib.rs",
         "rust/plangraph-cli/src/host_sync.rs",
         "rust/plangraph-cli/tests/host_sync.rs",
-        "deploy/manifest.toml"
+        "deploy/manifest.toml",
+        "rust/pg-spawnd/src/session/restart/lifecycle.rs",
+        "rust/pg-spawnd/src/session/restart/lifecycle_tests.rs",
+        "rust/worker-core/src/run/record.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/Cargo.toml",

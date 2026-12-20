@@ -4,7 +4,7 @@ plan_source: Keeper digest, D-7220, and the feeder shadow tranche f23e983a.
 
 base commit: e75569ca387213a86155c6c1a8727b4f225d4b9a
 
-card SHA-256: 1d70f2e2b56673d78064aca1b49a1462e4a3539a49f23a3e1a6e39008afc59a8
+card SHA-256: 475ec2a5d7e464228012c7b7ffd3db541e755cecaeb7f933b627a18031e6d07a
 
 tree SHA-256: 3097059033ecdf424f19f273d44739057b400687a747c22cc028de28a6a6edb2
 
@@ -16,7 +16,7 @@ Make every scheduled feeder decision observable as a dry-run proposal or refusal
 
 ## Decision sources
 
-D-7220 remains in force. The shipped service already sets dry-run, shadow recording and live facts in deploy/systemd/pg-feeder.service. The attended checklist already calls for a 30-minute comparison on every host in skills/plangraph-oversight/SKILL.md:63. Keep live facts as read inputs. Use the existing policy, Keeper eligibility and slot rules from rust/plangraph-cli/src/feeder/runtime.rs::decide and rust/plangraph-cli/src/feeder/workflow.rs::tick, with the kill switch passed through as a reported deployment hold in dry mode. The production command rejects any request without --dry-run before contacting the claim or spawn doors, even if the local hold file is absent. Authorization to lift the production freeze belongs to the operator.
+D-7220 remains in force. The shipped service already sets dry-run, shadow recording and live facts in deploy/systemd/pg-feeder.service. The attended checklist already calls for a 30-minute comparison on every host in skills/plangraph-oversight/SKILL.md:63. Keep live facts as read inputs. Use the existing policy, Keeper eligibility and slot rules from rust/plangraph-cli/src/feeder/runtime.rs::decide and rust/plangraph-cli/src/feeder/workflow.rs::tick, with the kill switch passed through as a reported deployment hold in dry mode. The production command rejects any request whose normalized mode can launch before contacting the claim or spawn doors, even if the local hold file is absent. Preserve the dry-equivalent `plangraph feed --once --live-facts --readback` in runtime.rs:82 and docs/writer-feeder.md:305. It can read live inputs and report the full decision with the kill switch present. It cannot claim, reserve, launch, release or publish a scheduled shadow sample. Authorization to lift the production freeze belongs to the operator.
 
 ## State and ownership
 
@@ -32,7 +32,7 @@ Keep the current sorted host and item-set comparison, rejection of dry, queued a
 
 ## Tests
 
-- feeder_safety::a_scheduled_policy_failure_is_recorded_without_mutation drives the built feed command with the shipped flags, a kill switch, and a malformed policy. Require the new unavailable outcome and a typed reason, and assert zero write-door calls. A non-dry production call with no switch file must also refuse before mutation. A valid policy under the same switch records the full counterfactual and zero write calls.
+- feeder_safety::a_scheduled_policy_failure_is_recorded_without_mutation drives the built feed command with the shipped flags, a kill switch, and a malformed policy. Require the new unavailable outcome and a typed reason, and assert zero write-door calls. A non-dry production call with no switch file must also refuse before mutation. Drive the documented readback command with both switch states and assert zero write-door calls and no shadow sample. Preserve the existing rejection of `--readback --record-shadow`. A valid policy under the same switch records the full counterfactual and zero write calls.
 - oversight::feeder_shadow_exports_failed_ticks_and_missing_host_coverage drives the normal comparison and all-host inbox with a healthy host, a failed tick next to a healthy tick, and an absent host. Assert wrong-host differences, refusal reasons, idle places and a provable live feeder placement alarm.
 
 ## Non-goals

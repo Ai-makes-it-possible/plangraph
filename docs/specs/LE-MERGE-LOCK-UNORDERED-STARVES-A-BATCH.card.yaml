@@ -21,14 +21,17 @@
         "rust/plangraph-cli/src/keeper_deploy.rs",
         "deploy/manifest.toml",
         "rust/worker/src/keeper.rs",
-        "docs/landing-train.md"
+        "docs/landing-train.md",
+        "src/plangraph/keeper/db.py",
+        "rust/worker-core/src/test_postgres.rs",
+        "docs/TESTING.md",
+        "capabilities.toml"
       ],
       "write_set": [
         "rust/plangraph-cli/Cargo.toml",
         "rust/Cargo.lock",
         "rust/plangraph-cli/src/lib.rs",
         "rust/plangraph-cli/src/keeper_merge_lock.rs",
-        "rust/plangraph-cli/src/keeper_merge_lock/binding.rs",
         "rust/plangraph-cli/src/main.rs",
         "rust/plangraph-cli/tests/keeper_merge_lock.rs",
         "src/plangraph/keeper/store_merge_locks.py",
@@ -41,26 +44,40 @@
         "rust/plangraph-cli/src/land/mod.rs",
         "changelog.d/LE-MERGE-LOCK-UNORDERED-STARVES-A-BATCH.md",
         "src/plangraph/keeper/api_routes.py",
+        "rust/pg-keeper-lock/Cargo.toml",
+        "rust/pg-keeper-lock/Cargo.lock",
+        "rust/pg-keeper-lock/src/lib.rs",
+        "rust/pg-keeper-lock/src/transaction.rs",
         "rust/plangraph-cli/src/keeper_merge_lock/migration.rs",
+        "configuration/keeper-native-migrations.toml",
+        "rust/plangraph-cli/src/keeper_restart.rs",
+        "rust/plangraph-cli/src/land/keeper_schema.rs",
+        "rust/plangraph-cli/src/land/keeper_schema_tests.rs",
+        "capabilities.toml",
+        "rust/pg-policy/src/line_policy/port_invocation.rs",
+        "rust/pg-policy/src/line_policy.rs",
         "docs-map.d/febed60afa63d5628b3b1e3a4b2de3ed65f4032b3a13e4775f4c575f89797df7.map",
-        "docs-map.d/2a657c94ffda80bdc9b1cc8fadc9673c3d95982927ae46163f840b35e066eab2.map",
         "docs-map.d/2864a2ef805f628359479c8f58fb2f6e3dcc6f677ec0c43fdf3b20cd114f0fe2.map",
         "docs-map.d/8fd71e4f7821f45930123b6e01626d791d37e21f7455b4a45a1ad180c0597b69.map",
+        "docs-map.d/b77e793eef5ef6f6f6025a2234837739d8a308dc18515dfcf522139a8a849255.map",
+        "docs-map.d/a027b313b6c4a6e7f183c6a0bc4b224d3e01a1edc5acd329638fe9862dbe6bb7.map",
         "docs-map.d/23267971476c3b892a45ceb1eb099d0c70c659c8f133c29d69146d735ff6f208.map"
       ],
       "exports": [
         "POST /v1/locks/{repo}/acquire",
         "POST /v1/locks/{repo}/release",
         "POST /v1/locks/{repo}/waits",
-        "plangraph keeper lock-waits --repo OWNER/NAME --hours 24"
+        "plangraph keeper lock-waits --repo OWNER/NAME --hours 24",
+        "plangraph keeper-lock-migrate --config FILE --dsn-file FILE"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "git diff --check"
+        "git diff --check",
+        "plangraph postgres-tests HEAD"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_lock && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker --lib keeper::",
+      "check_cmd": "cargo build --locked --manifest-path rust/pg-keeper-lock/Cargo.toml && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_lock && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker --lib keeper::",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

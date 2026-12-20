@@ -9,7 +9,6 @@
         "src/plangraph/routing_support/leg_state.py",
         "docs/spawner-leg-state.md",
         "rust/worker/src/harness.rs",
-        "rust/worker-core/src/live_probe.rs",
         "rust/plangraph-cli/src/host_sync_release/rollout_health.rs",
         "rust/pg-spawnd/src/cli.rs",
         "rust/pg-spawnd/src/main.rs",
@@ -20,7 +19,11 @@
         "rust/plangraph-cli/tests/oversight_operational.rs",
         "deploy/systemd/plangraph-review-probe.service",
         "deploy/systemd/plangraph-review-probe.timer",
-        "deploy/manifest.toml"
+        "deploy/manifest.toml",
+        "rust/pg-spawnd/src/adapter.rs",
+        "rust/worker-core/src/host_command.rs",
+        "rust/worker-core/src/stall.rs",
+        "rust/plangraph-cli/src/deploy_manifest/report.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/cli.rs",
@@ -41,9 +44,15 @@
         "deploy/manifest.toml",
         "docs/spawner-leg-state.md",
         "changelog.d/HARNESS-HEALTH-CHECKED-ON-EVERY-HOST.md",
+        "configuration/harness-health.example.toml",
+        "rust/plangraph-cli/src/host_sync_policy.rs",
+        "rust/pg-spawnd/src/harness_health/smoke.rs",
+        "rust/pg-spawnd/src/harness_health/releases.rs",
         "docs-map.d/2e7484767dab7528df38f818514fff13e28bb09e428ac1c69375eccadad08ab0.map",
         "docs-map.d/7593ce813264e274184e01a2fb8528160d5288ab8eb977b39e089095e9574cd3.map",
-        "docs-map.d/20c18bef256d686478efa78fe8485c8cb75cd99e8ef098bc62d7e65db68eb585.map"
+        "docs-map.d/20c18bef256d686478efa78fe8485c8cb75cd99e8ef098bc62d7e65db68eb585.map",
+        "docs-map.d/9e9eeaafec62701f1e2d81cabefa4f247c612e630f146a10c2ee106c94272a14.map",
+        "docs-map.d/11301f9ce7ee47e1ac4680bbbf70f1ff2bd930b9a8799604540c9be72f3e444d.map"
       ],
       "exports": [
         "pg-spawnd harness-health --due --json",

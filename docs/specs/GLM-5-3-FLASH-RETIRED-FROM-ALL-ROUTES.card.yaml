@@ -16,7 +16,8 @@
         "deploy/omniroute/clients/litellm/config.yaml",
         "deploy/omniroute/clients/openhands/tier-profiles.json",
         "rust/plangraph-cli/tests/omniroute_registry_cutover.rs",
-        "docs/routing.md"
+        "docs/routing.md",
+        "src/plangraph/routing_support/opencode_overlay.py"
       ],
       "write_set": [
         "catalog/ai-registry.json",
@@ -24,11 +25,20 @@
         "deploy/omniroute/clients/models.md",
         "rust/plangraph-cli/tests/omniroute_registry_cutover.rs",
         "docs/routing.md",
-        "changelog.d/glm-flash-retirement-readback.md"
+        "changelog.d/glm-flash-retirement-readback.md",
+        "tools/registry.py",
+        "catalog/ai-registry.schema.json",
+        "configuration/opencode/providers.json",
+        "rust/plangraph-cli/src/registry_omniroute.rs",
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/lib.rs",
+        "capabilities.toml",
+        "docs-map.d/74696fd4ebccd20c3fcf5f9b8b4f3e179dbf1eaa2d1e3a499151519ae195e0d3.map"
       ],
       "exports": [
-        "disabled OpenCode GLM leg declarations",
-        "OmniRoute retired combo IDs"
+        "plangraph registry-omniroute render",
+        "policy.omniroute_retired_ids",
+        "disabled OpenCode GLM leg declarations"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
@@ -36,7 +46,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test omniroute_registry_cutover && python3 tools/registry.py render omniroute --check && python3 tools/combo-contract.py",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test omniroute_registry_cutover && cargo run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- registry-omniroute render < catalog/ai-registry.json > /dev/null && python3 tools/registry.py render models-doc --check && python3 tools/combo-contract.py",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

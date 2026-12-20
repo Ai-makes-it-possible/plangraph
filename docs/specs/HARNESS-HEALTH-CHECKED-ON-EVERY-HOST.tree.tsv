@@ -17,6 +17,12 @@ deploy/windows/pg-harness-health.xml	write	-	native Windows scheduled task	new
 deploy/manifest.toml	write	-	host-role activation	changed
 docs/spawner-leg-state.md	write	-	host-scoped health and update evidence	changed
 changelog.d/HARNESS-HEALTH-CHECKED-ON-EVERY-HOST.md	write	-	Document implementation effect	new
-docs-map.d/2e7484767dab7528df38f818514fff13e28bb09e428ac1c69375eccadad08ab0.map	write	-	Map rust/pg-spawnd/src/harness_health.rs to its operator documentation	new
-docs-map.d/7593ce813264e274184e01a2fb8528160d5288ab8eb977b39e089095e9574cd3.map	write	-	Map rust/pg-spawnd/tests/harness_health.rs to its operator documentation	new
-docs-map.d/20c18bef256d686478efa78fe8485c8cb75cd99e8ef098bc62d7e65db68eb585.map	write	-	Map rust/plangraph-cli/src/oversight/checks/harness_health.rs to its operator documentation	new
+configuration/harness-health.example.toml	write	-	Minimum, target and config schema fixture	new
+rust/plangraph-cli/src/host_sync_policy.rs	write	-	Install trusted per-harness floors and targets	changed
+rust/pg-spawnd/src/harness_health/smoke.rs	write	-	Exact per-harness argv, bounded captures and served receipts	new
+rust/pg-spawnd/src/harness_health/releases.rs	write	-	Pinned stable publisher metadata and cache	new
+docs-map.d/2e7484767dab7528df38f818514fff13e28bb09e428ac1c69375eccadad08ab0.map	write	-	Map rust/pg-spawnd/src/harness_health.rs to the operator documentation	new
+docs-map.d/7593ce813264e274184e01a2fb8528160d5288ab8eb977b39e089095e9574cd3.map	write	-	Map rust/pg-spawnd/tests/harness_health.rs to the operator documentation	new
+docs-map.d/20c18bef256d686478efa78fe8485c8cb75cd99e8ef098bc62d7e65db68eb585.map	write	-	Map rust/plangraph-cli/src/oversight/checks/harness_health.rs to the operator documentation	new
+docs-map.d/9e9eeaafec62701f1e2d81cabefa4f247c612e630f146a10c2ee106c94272a14.map	write	-	Map rust/pg-spawnd/src/harness_health/smoke.rs to the operator documentation	new
+docs-map.d/11301f9ce7ee47e1ac4680bbbf70f1ff2bd930b9a8799604540c9be72f3e444d.map	write	-	Map rust/pg-spawnd/src/harness_health/releases.rs to the operator documentation	new

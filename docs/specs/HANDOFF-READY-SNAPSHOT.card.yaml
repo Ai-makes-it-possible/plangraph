@@ -17,7 +17,8 @@
         "rust/plangraph-cli/src/site/mod.rs",
         "rust/plangraph-cli/src/site/resume.rs",
         "rust/plangraph-cli/tests/handoff_ready_fixture.rs",
-        "docs/SESSION-LIFECYCLE.md"
+        "docs/SESSION-LIFECYCLE.md",
+        "rust/pg-spawnd/src/main.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/session/restart/successor.rs",
@@ -36,6 +37,7 @@
       ],
       "exports": [
         "ready v2 verified handoff and card pair",
+        "pg-spawnd session-lifecycle ready-verify --marker FILE --json",
         "plangraph resume-digest --role ROLE --ready-marker FILE"
       ],
       "forbid_paths": [
