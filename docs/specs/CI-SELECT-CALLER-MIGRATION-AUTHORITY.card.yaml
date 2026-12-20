@@ -1,0 +1,34 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CI-SELECT-CALLER-MIGRATION-AUTHORITY": {
+      "outcome": "Bind the already landed selector migration's actual caller edits and Rust test replacements to verifiable operator authority.",
+      "read_set": [
+        "tools/new_code_decisions_index.txt",
+        "rust/pg-policy/src/line_policy.rs",
+        "rust/pg-policy/src/python_ports.rs",
+        "rust/plangraph-cli/src/ci_select/mod.rs",
+        ".github/workflows/tests.yml"
+      ],
+      "write_set": [],
+      "exports": [
+        "D-7222",
+        "Python-Edit",
+        "tools/new_code_decisions_index.txt"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "git merge-base --is-ancestor 0d7da35e6 HEAD && test ! -e tools/ci_select.py && test -s \"$CI_SELECT_AUTHORITY_EVIDENCE\" && jq -e '.decision_id == \"D-7222\" and (.covered_commit | startswith(\"0d7da35e6\") and length == 40) and (.comparison_base | length == 40) and .language_gate == \"pass\" and (.callers | length > 0) and (.test_dispositions | length > 0)' \"$CI_SELECT_AUTHORITY_EVIDENCE\"",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "migration"
+      ],
+      "estimate_tokens": 5000
+    }
+  }
+}

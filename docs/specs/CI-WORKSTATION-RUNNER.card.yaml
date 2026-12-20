@@ -1,0 +1,27 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CI-WORKSTATION-RUNNER": {
+      "outcome": "Verify and close the already deployed second self-hosted runner for router-tests with current eligibility evidence.",
+      "read_set": [],
+      "write_set": [],
+      "exports": [
+        "D-7170",
+        "ROUTER_TESTS_RUNNER"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "test -s \"$ROUTER_RUNNER_EVIDENCE\" && jq -e '.workstation_runner_id as $workstation | .recorded_workstation_run == 47436822433 and .workstation_conclusion == \"success\" and .workflow_labels == [\"self-hosted\",\"Linux\"] and ($workstation | type == \"number\") and (.online_eligible_runner_ids | unique | length) >= 2 and (.online_eligible_runner_ids | index($workstation)) != null' \"$ROUTER_RUNNER_EVIDENCE\"",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 5000
+    }
+  }
+}

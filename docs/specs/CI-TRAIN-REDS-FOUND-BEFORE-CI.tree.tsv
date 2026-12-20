@@ -1,0 +1,7 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/land/join_regressions.rs	write	270	required replay and zero-test guards	changed
+rust/plangraph-cli/src/land/join-regressions.toml	write	110	cause-to-check inventory	changed
+rust/plangraph-cli/src/fast_check_lane_gate.rs	write	190	merge-candidate receipt check and replay	changed
+rust/plangraph-cli/src/fast_checks.rs	write	130	candidate execution wiring	changed
+rust/plangraph-cli/tests/fast_checks.rs	write	230	exact head and stale receipt fixtures	changed
+changelog.d/CI-TRAIN-REDS-FOUND-BEFORE-CI.md	write	10	queue preflight release note	changed

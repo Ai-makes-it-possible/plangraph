@@ -1,0 +1,45 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "ALPHA-GATHERS-EVERY-WRITER-HEAD-BY-CODE": {
+      "outcome": "Preserve every writer head and detect stalled deliveries or idle places while landing independent batches through the main merge queue.",
+      "read_set": [
+        "AGENTS.md",
+        "skills/attended-implementer/references/operating-model.md",
+        "rust/pg-spawnd/src/native_writer_push.rs",
+        "rust/plangraph-cli/src/land/alpha.rs",
+        "rust/plangraph-cli/src/feeder/workflow.rs",
+        "rust/plangraph-cli/src/oversight/checks/writer_balance.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/pg-spawnd/src/native_writer_alpha_tests.rs",
+        "rust/plangraph-cli/src/feeder/workflow.rs",
+        "rust/plangraph-cli/src/oversight/checks/alpha.rs",
+        "rust/plangraph-cli/src/oversight/checks/alpha_tests.rs",
+        "rust/plangraph-cli/src/oversight/checks.toml",
+        "changelog.d/ALPHA-GATHERS-EVERY-WRITER-HEAD-BY-CODE.md"
+      ],
+      "exports": [
+        "native writer base_ref",
+        "writer delivery finding"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_writer && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib oversight::checks::alpha",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "public-contract"
+      ],
+      "estimate_tokens": 28800
+    }
+  }
+}

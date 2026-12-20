@@ -1,0 +1,5 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/capabilities.rs	write	260	existing gate registry reader and diagnostics	changed
+rust/plangraph-cli/tests/capabilities.rs	write	260	existing gate CLI fixtures	changed
+AGENTS.md	write	15	fragment authoring rule	changed
+changelog.d/CAPABILITIES-PER-CHANGE-FRAGMENTS.md	write	10	release fragment	new

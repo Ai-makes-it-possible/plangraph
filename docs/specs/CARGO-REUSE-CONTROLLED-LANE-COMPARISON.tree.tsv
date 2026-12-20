@@ -1,0 +1,2 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/tests/sccache.rs	write	430	controlled Cargo comparison harness and fixture	changed

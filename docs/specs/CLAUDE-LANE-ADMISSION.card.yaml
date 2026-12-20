@@ -1,0 +1,45 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CLAUDE-LANE-ADMISSION": {
+      "outcome": "Serialize Claude writer admission and run registration against the authoritative spawner state while keeping dry runs read-only.",
+      "read_set": [
+        "rust/pg-spawnd/src/state.rs",
+        "rust/pg-spawnd/src/lane_keeper.rs",
+        "rust/pg-spawnd/src/external_run.rs",
+        "rust/pg-spawnd/src/session/remote.rs",
+        "rust/pg-spawnd/src/lane_guard.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/lane_launch.rs",
+        "rust/pg-spawnd/src/lane_guard.rs",
+        "rust/pg-spawnd/src/lane_guard_tests.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/session/external_run.rs",
+        "rust/pg-spawnd/src/session/arguments.rs",
+        "rust/pg-spawnd/src/session/remote.rs",
+        "rust/pg-spawnd/src/session/lane_tests.rs",
+        "changelog.d/LE-SAME-ITEM-WRITTEN-IN-TWO-LANES.md"
+      ],
+      "exports": [
+        "lane_guard::admit_launch",
+        "fleet-launch --lane-override"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib lane",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "migration",
+        "public-contract"
+      ],
+      "estimate_tokens": 28800
+    }
+  }
+}
