@@ -1,0 +1,19 @@
+path	disposition	budget	entry points	new or changed
+rust/pg-spawnd/src/native_writer_review.rs	write	35	checked owner pin and native preflight dispatch	changed
+rust/pg-spawnd/src/native_writer_review_route.rs	write	95	preflight request and preserved plan response	changed
+rust/plangraph-cli/src/native_review_preview.rs	write	250	E1 Rust preview around existing admitted placement and route calls	new
+rust/plangraph-cli/src/lib.rs	write	4	expose repository-review preview	changed
+rust/plangraph-cli/src/port_commands.rs	write	10	dispatch repository-review-preview	changed
+rust/plangraph-cli/tests/native_review_preview.rs	write	265	T1 production command placement and diagnostics	new
+rust/pg-spawnd/src/native_writer_moving_main_tests.rs	write	75	T2 owner-only conflict and current/rebased controls	changed
+rust/pg-spawnd/tests/native_review_process_checkout.rs	write	280	T3 reviewer child on the actual receiver path	new
+rust/pg-spawnd/tests/native_review_process_checkout/harness.rs	write	65	T3 Rust process checkout witness fixture	new
+docs/SPAWNER.md	write	5	E3 repository-review preview link	changed
+docs/spawner/NATIVE-REVIEW-PLACEMENT-REMOTE-SWITCH.md	write	28	E3 placement-before-route and owner pin contract	new
+capabilities.toml	write	7	repository-review-preview capability	changed
+docs-map.d/96f7a1f242dd2119e28447a398bb4bbfba2bfe0898b084f78bc7ea4e7fe2090e.map	write	1	E3 native preview source mapping	new
+docs-map.d/fb0aac7da1beeb47cc8d9de103a253f0733de47dfe177fd8f64f781070c29478.map	write	1	E3 native preview test mapping	new
+docs-map.d/56d81e5e14e2df6ea9042801f96e7b0e12533cc806e2a1a1f63cda8283cd8227.map	write	1	map exact source pattern rust/pg-spawnd/tests/native_review_process_checkout.rs	new
+docs-map.d/8908038cc0759815fb4fa40031e721ecb6460cee182d44bfe02818e046469124.map	write	1	map exact source pattern rust/pg-spawnd/tests/native_review_process_checkout/harness.rs	new
+changelog.d/NATIVE-REVIEW-PLACEMENT-REMOTE-SWITCH.md	write	3	E3 placement before leg preflight	new
+rust/pg-spawnd/Cargo.toml	write	12	T3 gated process fixture binary and feature	changed

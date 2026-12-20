@@ -1,0 +1,21 @@
+path	disposition	budget	entry points	status
+rust/plangraph-cli/src/main.rs	write	35	native Keeper claim option dispatch	changed
+rust/plangraph-cli/src/lib.rs	write	8	register Keeper claim module	changed
+rust/plangraph-cli/src/keeper_spec_claim.rs	write	155	planning claim client and output	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview.rs	write	16	shared spec policy registration	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	32	install native bindings on authenticated serve	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	26	register request and Store adapters	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/spec_admission.rs	write	350	Git reader, cache and canonical spec decisions	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_admission.rs	write	350	authenticated create, ready and claim bindings	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_claim.rs	write	330	claim preflight, commit, receipt and worker payload	new
+rust/plangraph-cli/tests/keeper_spec_admission.rs	write	365	Rust native daemon integration cases	new
+rust/plangraph-cli/tests/keeper_spec_admission/fixture.rs	write	350	Rust Git and authenticated Keeper fixtures	new
+rust/plangraph-cli/tests/keeper_spec_admission_edges.rs	write	300	scope, PostgreSQL and transactional refusal	new
+tests/contract/test_definitions.py	write	28	delete retired test_l1_scope_on_create under D-7214	changed
+docs/KEEPER.md	write	45	contract and evidence	changed
+docs/contract/keeper-contract-v1-routes.md	write	45	contract and evidence	changed
+docs/contract/keeper-contract-v1.json	write	45	contract and evidence	changed
+docs/operations/keeper-spec-admission.md	write	45	contract and evidence	new
+capabilities.toml	write	45	native spec proof, ready groups and planning claim	changed
+changelog.d/LE-ITEMS-ACCEPTED-AND-CLAIMED-WITHOUT-A-SPEC.md	write	10	release note	new
+docs-map.d/keeper-spec-admission.map	write	15	new native files and tests	new
