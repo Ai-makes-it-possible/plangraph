@@ -155,6 +155,25 @@ prove a path idle keeps the path. Apply reports a reader fault as a failed invoc
 and includes the named cause in the report and any associated pressure alert.
 Inspect the dry run after installing the bridge and binary, then enable apply.
 
+### Single-user process inventory
+
+On Linux hosts where one service UID owns the agent workloads on the cleanup
+roots, set `PG_PROCESS_INVENTORY=own-user` in the environment loaded by
+`pg-disk-hygiene.service`, such as `disk-hygiene.env`. The normal direct scan
+and working privileged reader take precedence. If they are unavailable, disk
+hygiene reads its user's live process paths and keeps any readable cwd or file
+reference from another UID. A referenced candidate reports `busy`. An
+unreadable live process belonging to the service UID still stops cleanup.
+For a visible foreign reference with inaccessible metadata, the inventory
+keeps the reported name and any host alias it can resolve, including after
+the referenced file was deleted. This includes aliases under a symlinked
+path to the work mount.
+
+This setting relies on the host keeping workloads that use the cleanup roots
+under the service UID. Linux can hide paths held by other UIDs. The report
+includes an advisory in `skipped` when this inventory is used. Pressure and
+zero-progress alarms still use the measured disk readings.
+
 Every invocation with a usable state destination replaces
 `~/.local/state/plangraph/disk-hygiene.json` and appends `disk-hygiene.ndjson`.
 Collection failures write `alarm:true` and `error` and exit nonzero, replacing
@@ -201,6 +220,10 @@ outage, the sweep reports the error and checks idle legacy run directories
 using local Git, ownership and complete process evidence. Run records and
 refs remain for the approved reaper. Retire the old site-local scheduled reaper
 after verifying the Rust dry run.
+
+When release-build admission measures a disk shortage, host-sync reuses
+the run ownership checks to reclaim tagged Cargo targets from terminal
+worktrees and private run pools. The pass preserves the checkouts and records.
 
 Install the service and 30-minute timer under `~/.config/systemd/user/` and the
 binary under `~/.local/bin`. Set `PG_REPO`, `PG_WORKTREES`, `PG_PINS` in

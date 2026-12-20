@@ -123,6 +123,12 @@ impl Policy {
             .contains(lower.strip_suffix(".git").unwrap_or(&lower))
     }
 
+    /// Recognize the default names even when embedded in arbitrary cleanup paths.
+    pub(crate) fn contains_reserved_project_name(name: &str) -> bool {
+        let lower = name.to_ascii_lowercase();
+        DEFAULT_PROJECTS.iter().any(|name| lower.contains(name))
+    }
+
     /// Refuse a verified push destination that names a protected owner.
     pub fn protects_remote(&self, remote: &crate::lane_repo::RepoId) -> bool {
         if remote.host.is_empty() && self.protects_path(Path::new(&remote.path)) {

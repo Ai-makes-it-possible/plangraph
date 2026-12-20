@@ -60,6 +60,7 @@ pub(crate) fn select_with_policy<'a>(
     }
     let mut spaces = Vec::new();
     let mut failures = Vec::new();
+    let mut below_floor = false;
     for (i, &mount) in mounts.iter().enumerate() {
         let floor = policy.map_or(MIN_FREE_BYTES, |policy| policy.floor(i));
         match sample(mount) {
@@ -70,12 +71,15 @@ pub(crate) fn select_with_policy<'a>(
                 spaces.push(Some(space));
                 continue;
             }
-            Ok(space) => failures.push(format!(
-                "{}: {} of {} bytes free",
-                mount.display(),
-                space.free,
-                space.total
-            )),
+            Ok(space) => {
+                below_floor = true;
+                failures.push(format!(
+                    "{}: {} of {} bytes free",
+                    mount.display(),
+                    space.free,
+                    space.total
+                ));
+            }
             Err(error) => failures.push(format!("{}: {error}", mount.display())),
         }
         spaces.push(None);
@@ -94,16 +98,20 @@ pub(crate) fn select_with_policy<'a>(
     index
         .and_then(|i| spaces[i].map(|space| (mounts[i], space)))
         .ok_or_else(|| {
-            if policy.is_some_and(DrivePolicy::profiled) {
-                return io::Error::other(format!(
-                    "disk_low: no work mount satisfies generated {role} policy ({})",
-                    failures.join("; ")
-                ));
-            }
-            io::Error::other(format!(
-                "disk_low: no work mount meets 5 GiB and {min_free_percent}% free ({})",
-                failures.join("; ")
-            ))
+            let policy = if policy.is_some_and(DrivePolicy::profiled) {
+                format!("satisfies generated {role} policy")
+            } else {
+                format!("meets 5 GiB and {min_free_percent}% free")
+            };
+            let kind = if below_floor {
+                io::ErrorKind::StorageFull
+            } else {
+                io::ErrorKind::Other
+            };
+            io::Error::new(
+                kind,
+                format!("disk_low: no work mount {policy} ({})", failures.join("; ")),
+            )
         })
 }
 
