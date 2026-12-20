@@ -1,7 +1,0 @@
-path	disposition	budget	entry_points	label
-rust/plangraph-cli/src/host_sync.rs	write	22	host-sync render dispatch	changed
-rust/plangraph-cli/src/host_sync_render.rs	write	385	staged render install and first-cycle verification	new
-rust/plangraph-cli/src/host_sync_render/transaction.rs	write	300	journal, backup and rollback	new
-rust/plangraph-cli/tests/host_sync_render.rs	write	380	fixture Git tree and user-systemd integration	new
-deploy/systemd/README.md	write	85	render installer and deploy receipt	changed
-changelog.d/LE-RENDER-UNIT-REPO-VERSION-NEVER-INSTALLED.md	write	12	operator-facing change	new

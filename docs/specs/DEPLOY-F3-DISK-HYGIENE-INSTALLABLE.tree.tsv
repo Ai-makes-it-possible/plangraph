@@ -1,9 +1,0 @@
-path	disposition	budget_lines	entry_points	status
-rust/plangraph-cli/src/land/deploy_host.rs	write	45	Step::check selects the WSL guard and passes the existing Sys fixture seam	changed
-rust/plangraph-cli/src/land/deploy_host_check.rs	write	120	check_unit, explicit guard environment and binary metadata	changed
-rust/plangraph-cli/src/host_sync.rs	write	12	share installer helpers with deploy-host preflight	changed
-rust/plangraph-cli/src/host_sync_env.rs	write	12	fixture disk settings entry to the existing installer	changed
-rust/plangraph-cli/src/host_sync_wsl.rs	write	50	share root-binary and memory-floor validation and fixture guard installer	changed
-rust/plangraph-cli/src/land/deploy_apply_tests.rs	write	180	Step::check real unit-byte and prerequisite regressions	changed
-deploy/systemd/README.md	write	38	scheduled user release, privileged enrollment and timer readback	changed
-changelog.d/disk-hygiene-install-readback.md	write	8	change record	new
