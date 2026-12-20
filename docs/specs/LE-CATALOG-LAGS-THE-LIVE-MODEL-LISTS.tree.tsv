@@ -6,7 +6,6 @@ rust/plangraph-cli/src/catalog_reconcile/providers.rs	write	205	bounded provider
 rust/plangraph-cli/src/catalog_reconcile/store.rs	write	175	atomic versioned per-host snapshot and freshness read	new
 src/plangraph/planner/legs.py	write	12	one Rust-backed view for explicit leg lookup	changed
 src/plangraph/planner/routing.py	write	12	one Rust-backed snapshot for review ordering and candidates	changed
-src/plangraph/spawner/leg_probe.py	write	16	reuse exact probe protocol via Rust boundary	changed
 rust/pg-spawnd/src/leg_ref.rs	write	30	validate pinned or forwarded leg against same snapshot identity	changed
 rust/plangraph-cli/src/oversight/checks/mod.rs	write	15	register capacity-safe model catalog observation	changed
 rust/plangraph-cli/src/oversight/checks/model_catalog.rs	write	80	digest diff and stale generation reports	new
@@ -19,4 +18,7 @@ docs/routing.md	write	34	operational overlay and health semantics	changed
 docs/SPAWNER.md	write	14	scheduled use and oversight diff	changed
 capabilities.toml	write	14	catalog reconciliation capability	changed
 .docs-map	write	8	map catalog and deployment files	new
+rust/plangraph-cli/src/oversight/checks.toml	write	12	schedule per-host catalog freshness and diff check	changed
+rust/plangraph-cli/src/oversight/timers.toml	write	7	monitor the hourly installed model catalog timer	changed
+rust/plangraph-cli/src/routing_policy.rs	write	12	expose existing agy role argv builder internally	changed
 changelog.d/LE-CATALOG-LAGS-THE-LIVE-MODEL-LISTS.md	write	6	record the implementation outcome	new

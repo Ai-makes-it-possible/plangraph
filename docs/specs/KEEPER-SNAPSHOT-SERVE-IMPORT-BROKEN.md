@@ -2,8 +2,8 @@
 
 plan_source: Keeper digest for plangraph:KEEPER-SNAPSHOT-SERVE-IMPORT-BROKEN and router/DECISIONS.md rule 7.10 (D-5862)
 base commit: e75569ca387213a86155c6c1a8727b4f225d4b9a
-card SHA-256: 336b97090a03e91585ff64ed2424b7791b072f757d5158024c16ff4f7271216c
-tree SHA-256: fe73b4474ff1a176fc020a628641c6a6cb4378117db871d708c7a545d790dc81
+card SHA-256: cdbf92d148b78bde4a3c09af87a3a945ede6e7c471cb7979882142efbcfb5321
+tree SHA-256: f457c735dbbedaaedefaae1af656388219b0af6b9abbdd733251fa75a56871a2
 evidence_after_deploy: Record one successful forced-command pull and one subsequent scheduled verified refresh on the reader, plus a stale and recovery alert from the same configured check.
 
 ## Objective
@@ -12,7 +12,7 @@ Serve signed Keeper snapshots from the production checkout so the reader pull su
 
 ## Decision sources
 
-The reported failure is the forced command's Python import in a noninteractive SSH session. The checked-in command generator already renders an absolute checkout src path as PYTHONPATH with an absolute interpreter (`src/plangraph/keeper/snapshot_serve_path.py::forced_command`). Use its documented print/check flow (`docs/SNAPSHOT-SERVE-PATH.md:8`) against the active production main checkout under rule 7.10 (D-5862). Apply the resulting command to the existing restricted entry through the attended deploy owner. Record a clean-environment test as the service identity. The reader unit's PYTHONPATH applies only to the reader (`deploy/systemd/pg-snapshot-pull.service:6`).
+The reported failure is the forced command's Python import in a noninteractive SSH session. The checked-in command generator already renders an absolute checkout src path as PYTHONPATH with an absolute interpreter (`src/plangraph/keeper/snapshot_serve_path.py::forced_command`). Use its documented print/check flow (`docs/SNAPSHOT-SERVE-PATH.md:8`) against the active production main checkout under rule 7.10 (D-5862). Apply the resulting command to the existing restricted entry through the attended deploy owner. Record a clean-environment test as the service identity. The reader unit's PYTHONPATH applies only to the reader (`deploy/systemd/pg-snapshot-pull.service:7`).
 
 ## State and ownership
 
@@ -20,7 +20,13 @@ The serving side retains its configured source, format and verification (`src/pl
 
 ## Call paths
 
-The timer still invokes the reader's installed pull command. The forced command uses only its installed config and ignores client-supplied command text (`src/plangraph/keeper/snapshot_serve.py::main`). Register the Rust freshness observation for the same configured reader hosts in the operational oversight path (`rust/plangraph-cli/src/oversight/checks/operational.rs`, `rust/plangraph-cli/src/oversight/timers.toml:87`). The standalone health command returns nonzero with the same reason and emits structured age, sequence and threshold fields without config contents. Return healthy after the next good pull, including an unchanged sequence.
+The existing timer invokes the reader's pull command. The forced command uses its installed config and ignores client-supplied command text (`src/plangraph/keeper/snapshot_serve.py::main`). The standalone Rust health command takes `--config FILE`, emits structured age, sequence and threshold fields and exits nonzero when unhealthy.
+
+Register `snapshot.pull-stale` in `rust/plangraph-cli/src/oversight/checks/mod.rs::CHECK_IDS` and its dispatch to `checks/operational.rs`. In `rust/plangraph-cli/src/oversight/checks.toml` set algorithm `threshold`, period 300 seconds, limit 900 seconds, hosts `["all"]`, dedup `snapshot.pull-stale:<host>`, recipients `["overseer"]` and clear_after 1. Apply the evaluator only where the user snapshot pull service is installed. A known missing unit is outside the check's scope. Failure to query the user manager yields evaluation failure. A disabled timer on an enrolled reader still gets the freshness check.
+
+Resolve the reader config from the effective user snapshot-pull service's explicit `PG_CONFIG` environment setting, via the same read-only systemd boundary used for timer checks, and expand the path as the service user. Use `<service user home>/.config/plangraph/reader.json` when the installed service has no explicit setting. A custom config must be set in the snapshot-pull service's unit environment. Missing or unreadable config on that host produces the named unhealthy result. The oversight service's own environment is irrelevant.
+
+Review r1 muse: rejected, a timer registration already exists at `rust/plangraph-cli/src/oversight/timers.toml:87` with a 300-second period and both timer checks. The freshness evaluator uses its own checks.toml row. `oversight/config.rs::Config::parse` refuses a duplicate timer or a timer row carrying a third check id.
 
 ## Reuse
 
@@ -28,8 +34,9 @@ Keep the existing command renderer, restricted SSH setup, verified wire envelope
 
 ## Tests
 
-- `forced_snapshot_pull_uses_the_production_checkout_in_a_clean_environment` runs the documented generated command with no inherited imports and a signed disposable fixture, through the reader's envelope path. Exercise a checkout path with spaces and compare the resulting sequence and signature verification. Include the incident command without the generated import path as the negative control.
-- `snapshot_pull_health_alarms_on_stale_copy_and_recovers_on_same_sequence` drives the new CLI and the oversight check with an injected clock. A failed pull leaves the file stale, a successful same-sequence pull clears it, and absent and future timestamps project distinct unhealthy reasons. On the base there is no age observation.
+- Base-passing rehearsal `forced_snapshot_pull_uses_the_production_checkout_in_a_clean_environment` runs the documented generated command through the reader's envelope path with a signed disposable fixture and an empty inherited import environment. Exercise a checkout path with spaces and compare the resulting verified sequence. The broken incident command without the generated import path is the negative control.
+- Fail-on-base `snapshot_pull_health_alarms_on_stale_copy_and_recovers_on_same_sequence` drives the new CLI and the registered oversight check with an injected clock. A failed pull leaves a stale copy. A verified same-sequence refresh clears it. Absent and future timestamps project distinct reasons. Include enrolled and unenrolled hosts, service config override and the home-relative default in this fixture.
+- The existing `oversight/config.rs::checks_toml_matches_registry` protects registry/manifest agreement.
 
 ## Non-goals
 

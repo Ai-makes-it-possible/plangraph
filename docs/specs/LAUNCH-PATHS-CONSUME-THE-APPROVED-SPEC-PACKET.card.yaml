@@ -11,7 +11,9 @@
         "rust/pg-spawnd/src/native_batch_steps.rs",
         "src/plangraph/spawner/service.py",
         "rust/plangraph-cli/src/land/train.rs",
-        "rust/plangraph-cli/src/land/go_verify.rs"
+        "rust/plangraph-cli/src/land/go_verify.rs",
+        "rust/plangraph-cli/src/feeder/adapters.rs",
+        "rust/pg-spawnd/src/lane_keeper.rs"
       ],
       "write_set": [
         "rust/worker-core/src/spec_binding.rs",
@@ -42,6 +44,7 @@
         "docs/landing-train.md",
         "capabilities.toml",
         ".docs-map",
+        "rust/plangraph-cli/src/land/train.rs",
         "changelog.d/LAUNCH-PATHS-CONSUME-THE-APPROVED-SPEC-PACKET.md"
       ],
       "exports": [

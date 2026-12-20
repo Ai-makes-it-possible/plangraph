@@ -27,4 +27,5 @@ docs/SPAWNER.md	write	30	launch packet transport and migration behaviour	changed
 docs/landing-train.md	write	16	evidence binding and mismatch refusal	changed
 capabilities.toml	write	12	packet enforcement capability	changed
 .docs-map	write	8	spec binding source documentation	new
+rust/plangraph-cli/src/land/train.rs	write	35	carry intake-verified qualified item scope in PartReceipt	changed
 changelog.d/LAUNCH-PATHS-CONSUME-THE-APPROVED-SPEC-PACKET.md	write	6	record the implementation outcome	new

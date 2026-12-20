@@ -9,4 +9,6 @@ docs/SNAPSHOT-SERVE-PATH.md	write	25	attended forced-command setup and rehearsal
 docs/keeper-snapshot-staleness.md	write	20	reader alert contract and recovery	changed
 capabilities.toml	write	12	snapshot freshness operator entry	changed
 .docs-map	write	4	snapshot health mapping	new
+rust/plangraph-cli/src/oversight/checks/mod.rs	write	10	register and dispatch snapshot.pull-stale in CHECK_IDS	changed
+rust/plangraph-cli/src/oversight/checks.toml	write	12	schedule snapshot.pull-stale for enrolled readers	changed
 changelog.d/KEEPER-SNAPSHOT-SERVE-IMPORT-BROKEN.md	write	6	record the implementation outcome	new

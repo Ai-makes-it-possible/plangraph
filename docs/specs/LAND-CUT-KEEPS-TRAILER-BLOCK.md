@@ -14,7 +14,7 @@ Use one cut and cut-check implementation that preserves trailer integrity and ac
 
 The plain cut is on this base (`rust/plangraph-cli/src/land/cut.rs::cut`, `::pick`, `cut_ref.rs::create`). It already uses an isolated checkout, picks without `-x`, removes legacy pick markers, inserts `Picked-From`, checks the pinned gate and creates the branch atomically. The historical description's freely supplied `--grants` file is superseded by the explicit refusal in `cut_gate.rs::reject_overrides` and the router-issued producer requirement in `docs/landing-train.md:435`. D-7266 keeps cuts within authorized PR/tranche preparation. Merge remains via the main queue.
 
-D-6864 holds this parent and assigns the grant work to LAND-CUT-GRANT-RECORD-PRODUCER, LAND-CUT-CONSUME-PROTECTED-GRANTS and LAND-CUT-GRANT-TRUST-ROLLOUT. Keep those boundaries. Once those slices land and the parent's disposition is authorized, its remaining scope is cross-command acceptance on main. Use the producer's authenticated reader. A grant must attest the repository, pinned base, ordered single-parent source commits and protected path scopes. Compare the raw message and actual path changes against those fields. For cut-check require proven source identity, final diff and output binding. Existing `go_verify.rs::Grant` is an exact-head/path grant. Post-cut validation cannot issue pre-cut authority.
+D-6864 holds this parent and assigns the grant work to LAND-CUT-GRANT-RECORD-PRODUCER, LAND-CUT-CONSUME-PROTECTED-GRANTS and LAND-CUT-GRANT-TRUST-ROLLOUT. Keep those boundaries. The parent integration work starts only after LAND-CUT-GRANT-RECORD-PRODUCER and LAND-CUT-CONSUME-PROTECTED-GRANTS land, and only after the parent's disposition is authorized. Require LAND-CUT-GRANT-TRUST-ROLLOUT for deployed proof. Its implementation base is the first authorized main head containing the landed consumer. Re-anchor the path and symbol citations to that head before writing the fixture. Use the producer's authenticated reader. A grant must attest the repository, pinned base, ordered single-parent source commits and protected path scopes. Compare the raw message and actual path changes against those fields. For cut-check require proven source identity, final diff and output binding. Existing `go_verify.rs::Grant` is an exact-head/path grant. Post-cut validation cannot issue pre-cut authority.
 
 ## State and ownership
 
@@ -22,7 +22,9 @@ The producer owns grants. The cutter owns only a detached scratch checkout until
 
 ## Call paths
 
-The parent integration fixture calls both land-train verbs through the shipped CLI. Verify that the consumer uses the same validator for both, scans the entire message with the pinned gate's newline semantics, strips recognized pick markers and rejects an ungranted line even after a legacy pick paragraph. In the positive case require one approved occurrence of each D-id inside the existing trailer block. Verify the gate checks the amended range before publication. The fixture's grant comes from the producer contract. Missing authority must still refuse any protected path or Gate-Edit.
+The parent fixture needs an authenticated producer lookup. The required interface is an opaque record id accepted by both cut and cut-check. The producer-owned reader resolves it from the configured trusted source and returns a version, issuer and grant decision, registered repo, pinned base, ordered source commit ids, per-grant exact protected-path scopes and any output range binding needed to verify a completed cut. The fixture obtains the id through that producer and passes the same id through each command's landed transport. Use the consumer's actual flag and record encoding on the re-anchored base. The current base has no producer, trusted reader or transport flag for this record. If the landed interfaces cannot supply these fields, leave this parent blocked on the producer/consumer rather than implement that interface in the fixture.
+
+The integration fixture calls both verbs through the shipped CLI. Require the same validator on both, full-message scanning with the pinned gate's newline semantics, removal of recognized pick markers and refusal of an ungranted line even after a legacy pick paragraph. In the positive case require one approved occurrence of each D-id inside the existing trailer block. Verify that the pinned gate checks the amended range before publication and that absent authority refuses every protected path or Gate-Edit.
 
 ## Reuse
 
@@ -30,9 +32,9 @@ Reuse the public command and the producer's fixture interface. The Rust consumer
 
 ## Tests
 
-- Keep the plain-cut and pinned gate fixtures, including failure before ref creation and hidden source Gate-Edit.
-- `authorized_cut_inserts_approved_gate_edit_and_keeps_existing_trailers` drives the command with a genuine fixture receipt from the producer contract. Assert exact Picked-From and Gate-Edit trailers, successful pinned cut-check and atomic branch creation. The base refuses all grants.
-- `grant_mismatch_refuses_before_publication` drives both commands with a changed base, source order, path scope or hidden extra D-id. Assert the corresponding refusal and no branch creation. Include a competing branch and verify its head is preserved.
+- Keep the base-passing plain-cut and pinned-gate regressions, including failure before ref creation and hidden source Gate-Edit.
+- After the consumer lands, `authorized_cut_inserts_approved_gate_edit_and_keeps_existing_trailers` drives the compiled CLI with an authentic fixture receipt from the producer contract. Assert exact Picked-From and Gate-Edit trailers, successful pinned cut-check and atomic branch creation. This is a cross-command acceptance test of landed prerequisites. The current base is blocked and correctly refuses grants.
+- On the same prerequisite base, `grant_mismatch_refuses_before_publication` drives both commands with a changed base, source order, path scope or hidden extra D-id. Assert named refusal, no new branch and preservation of a competing ref.
 
 ## Non-goals
 
@@ -40,4 +42,4 @@ The existing plain cutter, producer, grant consumer, protected policy and trust 
 
 ## Acceptance
 
-Run the card command. While the grant producer is absent, validate main's plain-cut behaviour with the existing fixtures and keep the grant portion blocked. The full item passes only when an issued pre-cut record is accepted by both normal cut and cut-check paths and the negative controls retain the fail-closed branch behaviour.
+Run the plain-cut fixtures on the pinned base as regression evidence. Run the full card command only after the producer and consumer land and the parent is re-anchored. After trust rollout, verify the issued pre-cut record through both normal commands. Refusal of unsupported grants on the original base proves only the current safety boundary.

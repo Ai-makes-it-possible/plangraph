@@ -22,6 +22,8 @@
         "docs/keeper-snapshot-staleness.md",
         "capabilities.toml",
         ".docs-map",
+        "rust/plangraph-cli/src/oversight/checks/mod.rs",
+        "rust/plangraph-cli/src/oversight/checks.toml",
         "changelog.d/KEEPER-SNAPSHOT-SERVE-IMPORT-BROKEN.md"
       ],
       "exports": [
@@ -33,7 +35,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test snapshot_pull_health && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib oversight::checks::operational",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test snapshot_pull_health && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib oversight",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

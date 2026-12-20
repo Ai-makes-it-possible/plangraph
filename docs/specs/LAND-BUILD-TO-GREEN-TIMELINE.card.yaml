@@ -12,7 +12,13 @@
         "rust/plangraph-cli/src/landing_ci.rs",
         "rust/plangraph-cli/src/landing.rs",
         "rust/plangraph-cli/src/land/timeline.rs",
-        "rust/plangraph-cli/tests/landing_stages.rs"
+        "rust/plangraph-cli/tests/landing_stages.rs",
+        "rust/plangraph-cli/src/land/fixtures",
+        "rust/plangraph-cli/src/route_shadow/input.rs",
+        "rust/plangraph-cli/src/keeper_events.rs",
+        "rust/pg-spawnd/src/attempt_outcome.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "docs/landing-train.md"
       ],
       "write_set": [
         "rust/plangraph-cli/src/landing_report.rs",
@@ -27,7 +33,8 @@
         "changelog.d/LAND-BUILD-TO-GREEN-TIMELINE.md"
       ],
       "exports": [
-        "plangraph landing report OWNER/REPO --telemetry --trace FILE [--fixture]",
+        "plangraph landing report OWNER/REPO --telemetry --trace FILE",
+        "plangraph landing report OWNER/REPO --telemetry --fixture",
         "landing telemetry replay v1"
       ],
       "forbid_paths": [

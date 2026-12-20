@@ -9,7 +9,10 @@
         "rust/pg-spawnd/src/session/placement.rs",
         "rust/worker-core/src/package_placement.rs",
         "src/plangraph/spawner/cli.py",
-        "src/plangraph/spawner/service.py"
+        "src/plangraph/spawner/service.py",
+        "rust/worker-core/src/host_overflow.rs",
+        "rust/worker-core/src/host_launch.rs",
+        "rust/worker-core/src/bin/pg-package-host.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/main.rs",

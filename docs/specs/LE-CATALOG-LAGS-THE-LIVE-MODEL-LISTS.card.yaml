@@ -12,7 +12,15 @@
         "src/plangraph/spawner/overflow.py",
         "deploy/host-ready/host-ready.service",
         "rust/plangraph-cli/src/probe_ledger.rs",
-        "skills/routing-registry/SKILL.md"
+        "skills/routing-registry/SKILL.md",
+        "src/plangraph/routing_support/clients.py",
+        "rust/plangraph-cli/src/routing_policy.rs",
+        "rust/worker-core/src/events/agy.rs",
+        "rust/worker-core/src/events/opencode.rs",
+        "deploy/omniroute/apply.sh",
+        "deploy/omniroute/clients/models.md",
+        "tools/autoos_gateway_key.py",
+        "docs/opencode-gateway.md"
       ],
       "write_set": [
         "rust/plangraph-cli/src/main.rs",
@@ -22,7 +30,6 @@
         "rust/plangraph-cli/src/catalog_reconcile/store.rs",
         "src/plangraph/planner/legs.py",
         "src/plangraph/planner/routing.py",
-        "src/plangraph/spawner/leg_probe.py",
         "rust/pg-spawnd/src/leg_ref.rs",
         "rust/plangraph-cli/src/oversight/checks/mod.rs",
         "rust/plangraph-cli/src/oversight/checks/model_catalog.rs",
@@ -35,6 +42,9 @@
         "docs/SPAWNER.md",
         "capabilities.toml",
         ".docs-map",
+        "rust/plangraph-cli/src/oversight/checks.toml",
+        "rust/plangraph-cli/src/oversight/timers.toml",
+        "rust/plangraph-cli/src/routing_policy.rs",
         "changelog.d/LE-CATALOG-LAGS-THE-LIVE-MODEL-LISTS.md"
       ],
       "exports": [
