@@ -1,0 +1,8 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/land/finish.rs	write	30	read_landed and finish validate the merged and saved identities	changed
+rust/plangraph-cli/src/land/finish_flow_tests.rs	write	25	fake GitHub merge ancestry status	changed
+rust/plangraph-cli/src/land/finish_resume_tests.rs	write	80	finish regressions for ancestry and resume	changed
+rust/plangraph-cli/src/land/finish_resume.rs	write	35	resume binds the saved GO row to the exact merge	changed
+capabilities.toml	write	3	document native finish command	changed
+docs/landing-train.md	write	6	native close after merge-queue rollout	changed
+changelog.d/LAND-SETTLE-WIRED-INTO-MERGE-LAND.md	write	5	native finish merge proof	new

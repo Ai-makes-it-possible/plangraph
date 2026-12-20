@@ -1,7 +1,32 @@
 //! Check the GO, record rollout evidence and run the Keeper close job for the project.
-use super::{keeper, resume, Finish, Host, Landed};
+use super::{gh, keeper, resume, Finish, Host, Landed, BASE};
 use crate::land::go_statement;
 use std::process::Command;
+
+/// Require positive forge evidence that the exact merge is on the protected base.
+pub(super) fn verify_merge(
+    host: &mut dyn Host,
+    slug: &str,
+    pr: &str,
+    head: &str,
+    merge: &str,
+) -> Result<(), String> {
+    if !crate::land::chain::full_sha(head) || !crate::land::chain::full_sha(merge) {
+        return Err(format!(
+            "PR #{pr}: gh shows an invalid head or merge commit"
+        ));
+    }
+    let compare = format!("repos/{slug}/compare/{merge}...{BASE}");
+    let status = host.run(gh(&["api", &compare, "--jq", ".status"]));
+    if matches!(status.as_deref().map(str::trim), Ok("ahead" | "identical")) {
+        return Ok(());
+    }
+    let detail = status.unwrap_or_else(|error| error);
+    Err(format!(
+        "PR #{pr}: merge not verified on {BASE}: {merge} (compare: {})",
+        detail.trim()
+    ))
+}
 
 /// Require a literal Keeper head before publishing evidence, then check the row against Git.
 pub(super) fn check_go(

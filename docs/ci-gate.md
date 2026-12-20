@@ -188,6 +188,9 @@ formatting and inspection run without compiler admission even with global Cargo
 options. Managed compilers use the checkout's Rust toolchain pin when the caller
 has no override. Ordinary Windows checks run in a job that
 terminates the tree when its supervisor exits.
+Private records are written atomically through the worker-core record helper. A
+caller that manages its own state directory, such as the spawner daemon's RSS
+samples, writes into that existing directory without recreating it.
 
 The Rust CLI regression tests hold the real cleanup lease to exercise cache
 contention, probe exclusive ownership during policy staging, and verify that
