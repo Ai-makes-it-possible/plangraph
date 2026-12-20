@@ -1,0 +1,43 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PLACEMENT-DISK-ADMISSION-COUNTS-A-COLD-PRIVATE-TARGET": {
+      "outcome": "Prepare and reclaim private per-run Cargo targets for Unix review harnesses without changing writer or probe admission.",
+      "read_set": [
+        "rust/worker-core/src/cargo_build_target.rs",
+        "rust/worker-core/src/cargo_cache.rs",
+        "src/plangraph/spawner/host_ready.py",
+        "src/plangraph/spawner/launch_spec.py",
+        "src/plangraph/spawner/runner.py",
+        "tests/test_claude_child_env.py"
+      ],
+      "write_set": [
+        "changelog.d/PLACEMENT-DISK-ADMISSION-COUNTS-A-COLD-PRIVATE-TARGET.md",
+        "docs/SPAWNER.md",
+        "docs/ci-gate.md",
+        "docs/operations/spawner-disk-admission.md",
+        "docs/specs/PLACEMENT-DISK-ADMISSION-COUNTS-A-COLD-PRIVATE-TARGET.card.yaml",
+        "docs/specs/PLACEMENT-DISK-ADMISSION-COUNTS-A-COLD-PRIVATE-TARGET.md",
+        "docs/specs/PLACEMENT-DISK-ADMISSION-COUNTS-A-COLD-PRIVATE-TARGET.tree.tsv",
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/pg-spawnd/src/launch_io.rs",
+        "rust/pg-spawnd/src/native_writer_review.rs",
+        "rust/pg-spawnd/src/review_cargo.rs",
+        "rust/pg-spawnd/src/runs_review_cargo_tests.rs",
+        "rust/pg-spawnd/tests/review_prompt_argv_limit.rs"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd review_cargo::tests && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd launch::io::tests && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_review_reclaims_its_private_cargo_target_on_success_and_failure && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_prompt_argv_limit",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 16000
+    }
+  }
+}

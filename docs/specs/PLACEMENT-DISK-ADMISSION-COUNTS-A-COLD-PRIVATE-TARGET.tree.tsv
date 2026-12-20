@@ -1,0 +1,20 @@
+path	disposition	required	row IDs	label
+changelog.d/PLACEMENT-DISK-ADMISSION-COUNTS-A-COLD-PRIVATE-TARGET.md	write	yes	E1 E2 E3	changed
+docs/SPAWNER.md	write	yes	E1	changed
+docs/ci-gate.md	write	yes	E1	changed
+docs/operations/spawner-disk-admission.md	write	yes	E1 E2	changed
+docs/specs/PLACEMENT-DISK-ADMISSION-COUNTS-A-COLD-PRIVATE-TARGET.card.yaml	write	yes	E1	changed
+docs/specs/PLACEMENT-DISK-ADMISSION-COUNTS-A-COLD-PRIVATE-TARGET.md	write	yes	E1	changed
+docs/specs/PLACEMENT-DISK-ADMISSION-COUNTS-A-COLD-PRIVATE-TARGET.tree.tsv	write	yes	E1	changed
+rust/pg-spawnd/src/launch.rs	write	yes	E1	changed
+rust/pg-spawnd/src/launch_io.rs	write	yes	E1	changed
+rust/pg-spawnd/src/native_writer_review.rs	write	yes	E1	changed
+rust/pg-spawnd/src/review_cargo.rs	write	yes	E1 E2	changed
+rust/pg-spawnd/src/runs_review_cargo_tests.rs	write	yes	E2	changed
+rust/pg-spawnd/tests/review_prompt_argv_limit.rs	write	yes	E1 E2	changed
+rust/worker-core/src/cargo_build_target.rs	read	yes	E1	preserved
+rust/worker-core/src/cargo_cache.rs	read	yes	E2	preserved
+src/plangraph/spawner/host_ready.py	read	yes	E1 E3	preserved
+src/plangraph/spawner/launch_spec.py	read	yes	E1	preserved
+src/plangraph/spawner/runner.py	read	yes	E3	preserved
+tests/test_claude_child_env.py	read	yes	E3	preserved

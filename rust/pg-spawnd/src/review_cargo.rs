@@ -1,6 +1,84 @@
 use pg_worker_core::run::supervise::FinishHook;
 use std::{collections::BTreeMap, path::Path};
 
+#[cfg(unix)]
+use std::{fs, io, path::PathBuf, process::Command};
+
+#[cfg(unix)]
+const SCRATCH_PREFIX: &str = "plangraph-claude-review-";
+#[cfg(unix)]
+const TARGET: &str = "CARGO_TARGET_DIR";
+
+/// Reserve an isolated target and pass it through the adapter's existing placement protocol.
+#[cfg(unix)]
+pub(crate) fn prepare(
+    state: &Path,
+    run_id: &str,
+    command: &mut Command,
+) -> io::Result<tempfile::TempDir> {
+    use pg_worker_core::{cargo_build_target, run::record_io};
+
+    if !pg_worker_core::run::record::valid_run_id(run_id) {
+        return Err(io::Error::other("invalid review run ID"));
+    }
+    record_io::ensure_private_dir(state)?;
+    let mut boundary = state.canonicalize()?;
+    for component in ["launch", run_id] {
+        boundary.push(component);
+        match record_io::create_private_dir(&boundary) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (),
+            result => result?,
+        }
+        if !boundary.symlink_metadata()?.is_dir() || boundary.canonicalize()? != boundary {
+            return Err(io::Error::other(
+                "review Cargo launch directory is redirected",
+            ));
+        }
+    }
+    let scratch = tempfile::Builder::new()
+        .prefix(SCRATCH_PREFIX)
+        .tempdir_in(boundary)?;
+    let target = scratch.path().join("cargo-target");
+    record_io::create_private_dir(&target)?;
+    command.env_remove(cargo_build_target::BUILD_MOUNTS).envs(
+        cargo_build_target::pinned_environment(&cargo_build_target::Placement::legacy(target))?,
+    );
+    Ok(scratch)
+}
+
+/// Keep the rendered target for the live supervisor and release unused or dry-run targets.
+#[cfg(unix)]
+pub(crate) fn handoff(
+    state: &Path,
+    run_id: &str,
+    scratch: tempfile::TempDir,
+    env: &mut BTreeMap<String, String>,
+    dry_run: bool,
+) -> io::Result<()> {
+    let (boundary, target, owned) = private_target(state, run_id, env).ok_or_else(|| {
+        io::Error::other("review Cargo target is outside launch scratch or unavailable")
+    })?;
+    env.remove(pg_worker_core::cargo_build_target::PIN_ENV);
+    if target == scratch.path().join("cargo-target") {
+        if !dry_run {
+            let _ = scratch.keep();
+        }
+    } else if dry_run
+        && !pg_worker_core::cargo_cache::reclaim_finished_review_target_for(
+            &boundary,
+            &target,
+            &owned,
+            None,
+            Some(state),
+        )?
+    {
+        return Err(io::Error::other(
+            "dry-run review Cargo target could not be reclaimed",
+        ));
+    }
+    Ok(())
+}
+
 /// Reclaim only the adapter-owned Cargo target, leaving launch inputs and shared caches intact.
 pub(crate) fn finishing(
     state: &Path,
@@ -65,15 +143,15 @@ fn private_target(
     state: &Path,
     run_id: &str,
     env: &BTreeMap<String, String>,
-) -> Option<(std::path::PathBuf, std::path::PathBuf, std::fs::Metadata)> {
+) -> Option<(PathBuf, PathBuf, fs::Metadata)> {
+    if !pg_worker_core::run::record::valid_run_id(run_id) {
+        return None;
+    }
     let boundary = state.canonicalize().ok()?.join("launch").join(run_id);
-    let scratch = Path::new(env.get("CLAUDE_CODE_TMPDIR")?);
-    let target = Path::new(env.get("CARGO_TARGET_DIR")?);
+    let target = Path::new(env.get(TARGET)?);
+    let scratch = target.parent()?;
     if scratch.parent()? != boundary
-        || !scratch
-            .file_name()?
-            .to_str()?
-            .starts_with("plangraph-claude-review-")
+        || !scratch.file_name()?.to_str()?.starts_with(SCRATCH_PREFIX)
         || target != scratch.join("cargo-target")
         || target.canonicalize().ok()? != target
     {
@@ -83,4 +161,56 @@ fn private_target(
     owned
         .is_dir()
         .then(|| (boundary, target.to_path_buf(), owned))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    /// A launcher-owned target can be reclaimed without Claude-specific environment keys.
+    #[test]
+    fn reclaims_a_private_target_from_any_review_harness() {
+        let state = tempfile::tempdir().unwrap();
+        let state = state.path().canonicalize().unwrap();
+        let run_id = "run-fixture";
+        let target = state.join("launch/run-fixture/plangraph-claude-review-fixture/cargo-target");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("artifact"), "fixture").unwrap();
+        let env = BTreeMap::from([("CARGO_TARGET_DIR".into(), target.display().to_string())]);
+        let (boundary, target, original) = private_target(&state, run_id, &env).unwrap();
+        assert!(
+            pg_worker_core::cargo_cache::reclaim_finished_review_target_for(
+                &boundary,
+                &target,
+                &original,
+                None,
+                Some(&state),
+            )
+            .unwrap()
+        );
+        assert!(!target.exists());
+    }
+
+    /// A relative, external, or redirected target never belongs to this review.
+    #[test]
+    fn rejects_targets_outside_the_review_boundary() {
+        let state = tempfile::tempdir().unwrap();
+        let root = state.path().canonicalize().unwrap();
+        let external = root.join("external/cargo-target");
+        fs::create_dir_all(&external).unwrap();
+        let scratch = root.join("launch/run-fixture/plangraph-claude-review-fixture");
+        fs::create_dir_all(&scratch).unwrap();
+        let redirected = scratch.join("cargo-target");
+        std::os::unix::fs::symlink(&external, &redirected).unwrap();
+        for target in [
+            Path::new("cargo-target"),
+            external.as_path(),
+            redirected.as_path(),
+        ] {
+            let env = BTreeMap::from([("CARGO_TARGET_DIR".into(), target.display().to_string())]);
+            assert!(private_target(&root, "run-fixture", &env).is_none());
+        }
+        assert!(external.is_dir());
+    }
 }

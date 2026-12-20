@@ -1,7 +1,6 @@
 //! Operator-owned harness construction. Environments cross pipes only, never records.
 #![allow(dead_code)] // Wired into spawn in the third stacked commit.
 use crate::errors::{RefusalKind, ToolError};
-use pg_worker_core::cargo_build_target::{self, Placement, BUILD_MOUNTS, PIN_ENV};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -30,7 +29,6 @@ use writers::{with_head_writers, RepoMap};
 pub(crate) struct LaunchAdapter {
     program: Option<std::ffi::OsString>,
     python: std::ffi::OsString,
-    resolve_review_build: fn() -> std::io::Result<Placement>,
 }
 #[cfg(all(test, unix))]
 #[path = "launch_tests.rs"]
@@ -163,36 +161,6 @@ pub(crate) fn resolved_review_head(request: &Value) -> Option<&str> {
     })
 }
 
-/// Admit the local Cargo mount before preparing a review on a mount-managed host.
-fn admit_review_build(
-    command: &mut Command,
-    request: &Value,
-    resolve: impl FnOnce() -> std::io::Result<Placement>,
-) -> Result<(), ToolError> {
-    if request["role"] == "review"
-        && std::env::var_os(BUILD_MOUNTS).is_some_and(|mounts| !mounts.is_empty())
-    {
-        let pin = resolve()
-            .map_err(|error| spawn_refused(&format!("review Cargo admission: {error}")))?;
-        if pin.mount.is_none() {
-            return Err(spawn_refused(
-                "review Cargo admission: no configured build mount",
-            ));
-        }
-        export_review_pin(command, &pin)?;
-    }
-    Ok(())
-}
-
-/// Hand the verified placement to the adapter's existing pinned-target protocol.
-fn export_review_pin(command: &mut Command, pin: &Placement) -> Result<(), ToolError> {
-    // The adapter receives an admission rather than discovery inputs. Its
-    // build-target --pin call revalidates the same mount before preparing Cargo.
-    command
-        .env_remove(BUILD_MOUNTS)
-        .env(PIN_ENV, serde_json::to_string(pin).map_err(|_| invalid())?);
-    Ok(())
-}
 #[cfg(not(unix))]
 fn drain(mut reader: impl Read, cap: usize) -> Vec<u8> {
     let mut kept = Vec::new();
@@ -215,7 +183,6 @@ impl LaunchAdapter {
             program: lookup("PG_SPAWND_LAUNCH_CMD").filter(|s| !s.is_empty()),
             python: lookup("PG_SPAWND_PYTHON")
                 .unwrap_or_else(|| if cfg!(windows) { "python" } else { "python3" }.into()),
-            resolve_review_build: || cargo_build_target::resolve(None),
         }
     }
     /// Exercise the adapter directly without retaining the resolved launch inputs.
@@ -268,7 +235,19 @@ impl LaunchAdapter {
                 .arg("launch-spec");
             cmd
         };
-        admit_review_build(&mut cmd, &request, self.resolve_review_build)?;
+        #[cfg(unix)]
+        let review_target = if self.program.is_none() && request["role"] == "review" {
+            let run_id = request["run_id"]
+                .as_str()
+                .ok_or_else(|| internal("missing review run ID"))?;
+            let scratch =
+                crate::review_cargo::prepare(state, run_id, &mut cmd).map_err(|error| {
+                    internal(&format!("review Cargo target preparation failed: {error}"))
+                })?;
+            Some((run_id, scratch))
+        } else {
+            None
+        };
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -296,7 +275,24 @@ impl LaunchAdapter {
             .code()
             .ok_or_else(|| internal("launch adapter killed by a signal"))?;
         match code {
-            0 if stdout.len() <= MAX_ADAPTER_BYTES => parse(&stdout),
+            0 if stdout.len() <= MAX_ADAPTER_BYTES => {
+                #[allow(unused_mut)]
+                let mut launch = parse(&stdout)?;
+                #[cfg(unix)]
+                if let Some((run_id, scratch)) = review_target {
+                    crate::review_cargo::handoff(
+                        state,
+                        run_id,
+                        scratch,
+                        &mut launch.env,
+                        request["dry_run"] == true,
+                    )
+                    .map_err(|error| {
+                        internal(&format!("review Cargo target handoff failed: {error}"))
+                    })?;
+                }
+                Ok(launch)
+            }
             0 => Err(invalid()),
             2 | 10 => {
                 let text = String::from_utf8_lossy(&stderr);

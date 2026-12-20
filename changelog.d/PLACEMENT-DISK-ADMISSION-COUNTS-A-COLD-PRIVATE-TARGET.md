@@ -1,0 +1,1 @@
+Unix review launch preparation uses a private Cargo target under per-run launch scratch without requiring admission to a shared build mount. The supervisor reclaims the private target after the review closes. Writer and review-probe Cargo admission stay on their existing paths.

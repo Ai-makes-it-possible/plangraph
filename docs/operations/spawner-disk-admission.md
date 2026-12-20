@@ -24,8 +24,8 @@ Invocations that allow legacy placement use `PLANGRAPH_CARGO_TARGET_DIR` or
 `~/.cache/plangraph/cargo-target` when the list is empty. Worktree placement
 is independent.
 
-Each run keeps its admitted primary at `<mount>/plangraph/cargo-target`. Ordinary
-and review slots use the sibling `cargo-target-pool`. A later run may choose a
+Each build run keeps its admitted primary at `<mount>/plangraph/cargo-target`.
+Build slots use the sibling `cargo-target-pool`. A later build may choose a
 different disk and use the idle or empty cache already there. Disk hygiene
 discovers all configured, present build pools, including disks below the build
 admission floor. It reports offline or read-only roots and keeps paths protected
@@ -80,7 +80,7 @@ A refusal reports `disk_low` and measured GB and uses RAM's overflow
 or queue mechanism. Remote readiness uses `disk_floor_gb` (default 5) and
 optional `work_drives`; the receiving spawner also checks live disk before launching.
 
-Writers, fixers, and reviews without a worker lease receive the admitted Cargo
+Writers and fixers without a worker lease receive the admitted Cargo
 placement in `CARGO_TARGET_DIR`.
 Spawned builds also use host-configured cache variables. See the sccache
 settings in [Worker disk rollout](worker-disks.md).
@@ -96,9 +96,15 @@ profiles. Over-cap busy hosts refuse a building role with
 `cargo_target_cap`, which names the measured cache path. If a conflicting lease
 blocks native push preflight, the receipt identifies the holder PIDs visible to
 the Linux worker. The receipt reports when the worker cannot verify a PID.
-Native writer reviews use
-a disposable Cargo target alongside the exact-head checkout on a worker. The
-free-space floor applies to reviews, which are exempt from the shared cap. Idle hosts clear the shared cache before
+The Unix review launch adapter gives the existing Cargo environment builder a
+private `cargo-target` under that run's `state/launch` directory. A Claude test
+sandbox can supply its own target within the same run directory. The supervisor
+reclaims the selected target after the review process group exits, using the
+existing directory-identity and lease checks. Compatibility launches and review
+liveness probes keep the existing Cargo admission and lease paths.
+A lease timeout records a host-local fault. Cancellation closes the dispatch gate.
+Checkout and supervisor disk floors still apply.
+Idle hosts clear the shared cache before
 checking free space. A run keeps the
 host busy only while a recorded child or supervisor pid is alive (or it has survivors): ended,
 `timed_out`, `stalled` and `queued` records, and `running` records whose recorded pids are all gone, do

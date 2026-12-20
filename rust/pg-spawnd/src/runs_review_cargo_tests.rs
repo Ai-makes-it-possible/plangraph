@@ -6,7 +6,12 @@ fn native_review_reclaims_its_private_cargo_target_on_success_and_failure() {
     use std::os::unix::fs::MetadataExt;
 
     let mut retained = Vec::new();
-    for (exit, status) in [(0, "completed"), (1, "failed")] {
+    for (harness, family, exit, status) in [
+        ("claude", "anthropic", 0, "completed"),
+        ("claude", "anthropic", 1, "failed"),
+        ("agy", "gemini", 0, "completed"),
+        ("agy", "gemini", 1, "failed"),
+    ] {
         let dir = tempfile::tempdir().unwrap();
         let runs = Runs::new(Arc::new(
             Supervisor::new(SupervisorCfg::new(Config {
@@ -27,7 +32,7 @@ fn native_review_reclaims_its_private_cargo_target_on_success_and_failure() {
                 args.as_object().unwrap(),
                 "local",
                 json!("review"),
-                json!({"first_leg":{"harness":"claude","family":"anthropic"}}),
+                json!({"first_leg":{"harness":harness,"family":family}}),
                 |state, request| {
                     let scratch = state
                         .join("launch")
@@ -37,6 +42,10 @@ fn native_review_reclaims_its_private_cargo_target_on_success_and_failure() {
                     std::fs::create_dir_all(&cargo).unwrap();
                     std::fs::write(scratch.join("keep"), "adapter artifact").unwrap();
                     target = Some(cargo.clone());
+                    let mut env = BTreeMap::from([("CARGO_TARGET_DIR".into(), cargo.display().to_string())]);
+                    if harness == "claude" {
+                        env.insert("CLAUDE_CODE_TMPDIR".into(), scratch.display().to_string());
+                    }
                     Ok(crate::launch::LaunchSpec {
                         argv: vec![
                             "/bin/sh".into(),
@@ -44,10 +53,7 @@ fn native_review_reclaims_its_private_cargo_target_on_success_and_failure() {
                             format!("dd if=/dev/zero of=\"$CARGO_TARGET_DIR/output\" bs=4096 count=4 2>/dev/null && stat -c '%b' \"$CARGO_TARGET_DIR/output\" && printf 'VERDICT: PASS\\n' && exit {exit}"),
                         ],
                         cwd: dir.path().into(),
-                        env: [
-                            ("CARGO_TARGET_DIR".into(), cargo.display().to_string()),
-                            ("CLAUDE_CODE_TMPDIR".into(), scratch.display().to_string()),
-                        ].into(),
+                        env,
                         stdin: Some("fixture".into()),
                         prompt: Some("fixture".into()),
                         warnings: None,
@@ -81,7 +87,7 @@ fn native_review_reclaims_its_private_cargo_target_on_success_and_failure() {
             "shared"
         );
         if target.exists() {
-            retained.push(status);
+            retained.push((harness, status));
         }
         assert!(runs
             .supervisor
