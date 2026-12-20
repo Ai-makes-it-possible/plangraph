@@ -7,6 +7,9 @@ use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+#[cfg(target_os = "linux")]
+#[path = "ci_workflow_rules/docs_only.rs"]
+mod docs_only;
 #[path = "ci_workflow_rules/pytest_selection.rs"]
 mod pytest_selection;
 #[path = "ci_workflow_rules/python_inputs.rs"]

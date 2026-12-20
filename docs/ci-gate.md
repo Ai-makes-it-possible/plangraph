@@ -47,12 +47,18 @@ describes the selector outputs and acceptance checks.
 
 ### Docs-only workflow selection
 
-A nonempty PR or merge-group diff confined to `docs/specs/**`, `changelog.d/**`,
-`.docs-map`, and `docs-map.d/**` runs the changelog and documentation job
-and the required `ci-gate`. The selector uses Git before setting up Rust,
+A nonempty PR or merge-group diff confined to `.md`, `.tsv` and `.card.yaml`
+files under `docs/specs/` and direct Markdown fragments under `changelog.d/`
+runs the changelog and documentation job and the required `ci-gate`.
+`changelog.d/README.md` falls outside the fragment class. Registered Rust
+inputs, including `.docs-map` and `docs-map.d/`, take the regular suite path.
+The selector uses Git before setting up Rust,
 comparing the PR merge base to the PR head or the queue base to the group
 head. Rename detection is disabled so both the old and new paths count.
-The base must contain the shared Git pathspec before the shortcut is available.
+The base must contain the shared file rules and `rust-inputs.txt` registry
+before the shortcut is available. The workflow reads the registry that the
+Rust selector embeds. The Rust input inventory test requires registration
+for files embedded by Rust sources.
 The base-pinned Rust gate receives the event's base and head as `--base` and
 `--head`, recomputes the classification, and checks the selector's recorded
 coordinates and the docs job's result. PR commit trailers are still checked
@@ -206,7 +212,7 @@ Duplicate and wasted work:
 - Repeat runs: 356 distinct pull request head shas, 37 of them with more than one run (46 extra runs, 11 percent); 255 branches averaged 1.58 runs, 26 branches ran three or more.
 - Failed runs: 118 of 402 pull request runs (29 percent); `ci-gate` is the failing job in 130 job rows, behind it the Postgres shards (55), Rust Linux (48), Windows (41) and the SQLite shards (97).
 
-Selection check (`python3 tools/ci_select.py select --files ...`): `docs/` and `*.md` select nothing, except the Rust inputs in `RUST_INPUTS` (`docs/flow-watchdog.md` selects `rust`); `skills/*/SKILL.md` selects `pytest`, plus `rust` for a skill that Rust embeds (`skills/batch-writer/SKILL.md`); `skills/*/evals/evals.json` alone selects `pytest`, and every suite with `full=true` beside a non-text path (D-7122); `tools/ci_select.py` selects every suite; `rust/plangraph-cli/**` selects `pytest`, `pytest-postgres` and `rust` (and Windows); `src/plangraph/**` or `tests/**` selects `pytest` and `pytest-postgres`.
+Selection check (`python3 tools/ci_select.py select --files ...`): `docs/` and `*.md` select nothing, except registered Rust inputs (`docs/flow-watchdog.md` selects `rust`); `skills/*/SKILL.md` selects `pytest`, plus `rust` for a skill that Rust embeds (`skills/batch-writer/SKILL.md`); `skills/*/evals/evals.json` alone selects `pytest`, and every suite with `full=true` beside a non-text path (D-7122); `tools/ci_select.py` selects every suite; `rust/plangraph-cli/**` selects `pytest`, `pytest-postgres` and `rust` (and Windows); `src/plangraph/**` or `tests/**` selects `pytest` and `pytest-postgres`.
 
 The Rust input inventory includes the MCP configuration and the batch writer
 procedures that the repository configuration tests embed. Editing the

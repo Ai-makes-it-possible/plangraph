@@ -28,7 +28,7 @@ test that reaches it (the pre-push hook keeps the bound with `--keep-local-bound
 The Rust workflow test replays both pytest shard commands with a fixture runner to verify
 affected selection and the general and PostgreSQL test partition.
 The workflow tests cover push, merge queue, and manual dispatch triggers. They
-replay the selector to verify that merge groups use `plangraph ci select --full`
+replay the selector to verify full selection for merge groups with ineligible paths
 and check that the queue gate rejects affected-only results after the
 comparison-base policy accepts the job rollup. These jobs install the pinned
 Rust toolchain without loading compiler-cache settings from the PR checkout.
@@ -168,8 +168,9 @@ priority to policy checks, changed tests and direct consumers. A changed package
 initializer selects local tests that explicitly import the package or a changed
 export. Local selection stops at re-export boundaries. The selector reports
 additional files deferred to CI. Workflow-only changes select CI regression
-tests in local preflight and the affected PR tier. GitHub merge groups always run
-the full suite on the queue candidate. Train and `ci-full` pull requests
+tests in local preflight and the affected PR tier. GitHub merge groups use
+[the docs-only exception or the full suite](specs/CI-RUNS-ONCE-PER-TREE.md)
+on the queue candidate. Train and `ci-full` pull requests
 targeting main can also run full CI or reuse a verified dispatch.
 Bounded `plangraph fast-checks` also selects Rust tests that name a changed
 Python input, including the Keeper priority fixture for `store_input.py`.
