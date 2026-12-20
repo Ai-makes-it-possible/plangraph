@@ -120,11 +120,32 @@ fn batch_landings(repo: &Path) -> (Vec<String>, Vec<String>) {
     (spec_keys, code_keys)
 }
 
+/// Put the item trailer on the plain merge itself, with code on its second parent.
+fn plain_landing(repo: &Path) {
+    git(repo, &["checkout", "-qb", "plain"]);
+    fs::write(repo.join("src/plain.rs"), "// plain delivery\n").unwrap();
+    git(repo, &["add", "src/plain.rs"]);
+    git(repo, &["commit", "-qm", "implement plain delivery"]);
+    git(repo, &["checkout", "-q", "main"]);
+    git(
+        repo,
+        &[
+            "merge",
+            "--no-ff",
+            "-qm",
+            "Merge branch 'plain'\n\nPlan-Item: PLAIN",
+            "plain",
+        ],
+    );
+}
+
 /// Refuse a spec PR on the initial pass and on a later pass after an item reopens.
 pub(super) fn exercise_spec_only_landings<'py>(py: &'py Python) {
     let repo = tempfile::tempdir().unwrap();
     landings(repo.path());
     let (mut spec_keys, code_keys) = batch_landings(repo.path());
+    plain_landing(repo.path());
+    let repos = json!({"demo": repo.path(), "peer": repo.path(), "plangraph": repo.path()});
     let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
     let stub = |value: &Object<'py>| mock.call(&[], &[("return_value", value)]).unwrap();
     let builtins = py.module("builtins").unwrap();
@@ -133,10 +154,7 @@ pub(super) fn exercise_spec_only_landings<'py>(py: &'py Python) {
     let git = py
         .module("plangraph.keeper.evidence_git")
         .unwrap()
-        .method(
-            "GitAdapter",
-            &[&py.json(&json!({"demo":repo.path()})).unwrap()],
-        )
+        .method("GitAdapter", &[&py.json(&repos).unwrap()])
         .unwrap();
     let ctx = py.dict().unwrap();
     ctx.method("__setitem__", &[&py.text("git").unwrap(), &git])
@@ -148,7 +166,7 @@ pub(super) fn exercise_spec_only_landings<'py>(py: &'py Python) {
         .unwrap()
         .call(&[&mock.call(&[], &[]).unwrap()], &[("ctx", &ctx)])
         .unwrap();
-    let item = |name, state, epoch| {
+    let item = |name: &str, state, epoch| {
         json!({
             "key":format!("demo:{name}"), "project":"demo", "state":state, "epoch":epoch,
             "kind":"lane", "review_tier":"none"
@@ -191,6 +209,23 @@ pub(super) fn exercise_spec_only_landings<'py>(py: &'py Python) {
         .unwrap()
         .call(&[], &[("store", &store)])
         .unwrap();
+    let config = py
+        .module("plangraph.keeper.config")
+        .unwrap()
+        .method(
+            "Config",
+            &[
+                &py.json(&json!({"repos":{
+                    "demo": {"path":repo.path(), "allow_plain_merge_landing":true},
+                    "peer": {"path":repo.path()},
+                    "plangraph": {"path":repo.path(), "allow_plain_merge_landing":true}
+                }}))
+                .unwrap(),
+                &py.text(repo.path().to_str().unwrap()).unwrap(),
+            ],
+        )
+        .unwrap();
+    server.set("config", &config).unwrap();
     let refresh = py
         .module("plangraph.keeper.api_routes")
         .unwrap()
@@ -225,8 +260,8 @@ pub(super) fn exercise_spec_only_landings<'py>(py: &'py Python) {
             ],
         )
         .unwrap();
-    let project = py.text("demo").unwrap();
     let pass = |items: &[Value], apply| -> Value {
+        let project = py.text(items[0]["project"].as_str().unwrap()).unwrap();
         let live = items
             .iter()
             .filter(|item| item["state"] == "open")
@@ -328,11 +363,30 @@ pub(super) fn exercise_spec_only_landings<'py>(py: &'py Python) {
         code_keys.iter().map(|key| format!("demo:{key}")).collect(),
         "{report}"
     );
-    for key in spec_keys {
+    for key in &spec_keys {
         let expected = listed(&format!("demo:{key}"));
         assert!(
             report["listed"].as_array().unwrap().contains(&expected[0]),
             "{report}"
         );
+    }
+    for name in ["peer", "plangraph", "demo"] {
+        let mut candidate = item("PLAIN", "open", 1);
+        candidate["key"] = json!(format!("{name}:PLAIN"));
+        candidate["project"] = json!(name);
+        let report = pass(&[candidate], true);
+        if name == "demo" {
+            assert_eq!(report["closed"][0]["key"], "demo:PLAIN", "{report}");
+            assert_eq!(
+                report["closed"][0]["prs"][0]["plain_merge"], true,
+                "{report}"
+            );
+        } else {
+            assert_eq!(report["closed"], json!([]), "{report}");
+            assert_eq!(
+                report["listed"][0]["reason"], "evidence_unverified: merged_pr_missing",
+                "{report}"
+            );
+        }
     }
 }

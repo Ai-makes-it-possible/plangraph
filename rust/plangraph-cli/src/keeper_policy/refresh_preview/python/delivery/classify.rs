@@ -1,4 +1,5 @@
 //! Attribute changed paths to the authored commits of one immutable landing.
+use super::plain::PlainLanding;
 use crate::keeper_policy::deploy_snapshot::{objects::Objects, topology::Topology, History};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -12,6 +13,7 @@ pub(super) struct Delivery {
     names: BTreeSet<String>,
     code: BTreeSet<String>,
     untagged_code: bool,
+    pub(super) plain: Option<PlainLanding>,
 }
 
 impl Delivery {
@@ -32,6 +34,7 @@ pub(super) fn classify<'a>(
     head: &str,
     history: &History,
     shas: &'a BTreeSet<String>,
+    plain_main: bool,
     deadline: Instant,
 ) -> BTreeMap<&'a str, Delivery> {
     let (Ok(mut objects), Ok(topology)) = (
@@ -43,9 +46,11 @@ pub(super) fn classify<'a>(
     shas.iter()
         .filter_map(|sha| {
             let mut delivery = Delivery::default();
-            delivery
-                .names
-                .extend(objects.raw_plan_items(sha).ok()?.iter().cloned());
+            let names = objects.raw_plan_items(sha).ok()?;
+            delivery.names.extend(names.iter().cloned());
+            if plain_main && !names.is_empty() {
+                delivery.plain = PlainLanding::from_commit(history.get(sha)?, &names);
+            }
             for commit in topology.landing_commits(sha).ok()? {
                 let names = objects.raw_plan_items(commit).ok()?;
                 delivery.names.extend(names.iter().cloned());

@@ -1,5 +1,6 @@
 //! Classify immutable landing commits before Keeper evaluates automatic close evidence.
 mod classify;
+mod plain;
 
 use super::{
     batch::{invoke, method},
@@ -47,6 +48,7 @@ impl Python {
     /// Inspect each distinct landing once before the frozen close takes the writer lock.
     pub(in super::super) fn warm_delivery_classes(
         &self,
+        store: &Object<'_>,
         git: &Object<'_>,
         project: &Object<'_>,
         index: &Object<'_>,
@@ -64,7 +66,16 @@ impl Python {
         let (Some(repo), Some(head), Some(history)) = (repo, head, history) else {
             return Ok(());
         };
-        let classes = self.native(|| classify::classify(&repo, &head, &history, shas, deadline));
+        let reference = index
+            .method("get", &[&self.text("ref")?])?
+            .decode_json::<Option<String>>()?;
+        let plain_main = plain::enabled(self, store, project)?
+            && matches!(
+                reference.as_deref(),
+                Some("main" | "refs/heads/main" | "origin/main" | "refs/remotes/origin/main")
+            );
+        let classes =
+            self.native(|| classify::classify(&repo, &head, &history, shas, plain_main, deadline));
         index.method(
             "__setitem__",
             &[&self.text(CLASSES)?, &self.json(&classes)?],
@@ -78,22 +89,32 @@ unsafe extern "C" fn delivery_proofs(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let store = args.tuple_at(0)?;
         let item = args.tuple_at(1)?;
-        let Some(proofs) = original.call_preserving_error(&[&store, &item], || Ok(()))? else {
-            return Ok(None);
-        };
         let fields = store.attr("__dict__")?;
         if !fields
             .method("get", &[&py.text("_frozen_lanes")?])?
             .truth()?
         {
-            return Ok(Some(proofs));
+            return original.call_preserving_error(&[&store, &item], || Ok(()));
         }
-        let project = store.method("_merge_project", &[&item])?;
+        let Some(project) = store
+            .attr("_merge_project")?
+            .call_preserving_error(&[&item], || Ok(()))?
+        else {
+            return Ok(None);
+        };
         let index = fields
-            .method("__getitem__", &[&py.text("_warmed")?])?
-            .method("__getitem__", &[&project])?;
+            .method("get", &[&py.text("_warmed")?, &py.dict()?])?
+            .method("get", &[&project, &py.dict()?])?;
         let classes = index.method("get", &[&py.text(CLASSES)?, &py.dict()?])?;
         let key = py.decode(&item.method("__getitem__", &[&py.text("key")?])?)?;
+        let proofs = if !key.starts_with("plangraph:") && plain::enabled(py, &store, &project)? {
+            plain::proofs(py, &original, &store, &item, &project, &classes, &key)?
+        } else {
+            original.call_preserving_error(&[&store, &item], || Ok(()))?
+        };
+        let Some(proofs) = proofs else {
+            return Ok(None);
+        };
         let mut accepted = Vec::new();
         for proof in proofs.decode_json::<Vec<Value>>()? {
             let sha = proof["merge_sha"]

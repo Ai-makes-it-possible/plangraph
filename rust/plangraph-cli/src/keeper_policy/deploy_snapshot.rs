@@ -32,11 +32,12 @@ pub(super) struct Request {
 #[derive(Deserialize)]
 pub(super) struct Commit {
     subject: String,
-    merge: Option<Merge>,
+    pub(super) date: Option<String>,
+    pub(super) merge: Option<Merge>,
 }
 
 #[derive(Deserialize)]
-struct Merge {
+pub(super) struct Merge {
     sha: String,
 }
 

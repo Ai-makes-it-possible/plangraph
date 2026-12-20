@@ -133,6 +133,14 @@ to attach commit evidence. For other kinds, pass the reference as a JSON object
 with `--ref` or use fields such as `--decision` and `--run`. The CLI returns the
 Keeper evidence reply as JSON and refuses other profiles with `router_profile_required`.
 
+### Plain merge evidence
+
+Set `"allow_plain_merge_landing": true` in a peer project's `repos` entry in the
+Keeper site JSON and restart Keeper. A plain two-parent merge on the first-parent
+main chain can then supply landing evidence when the merge itself carries the
+item's `Plan-Item` trailer. The flag defaults to false and is eligible only for
+peer projects. The usual deployment and seat checks still apply.
+
 `resume-digest --role` prints the snapshot age (`STALE` past `stale_minutes`), items the
 role holds with lease state (`EXPIRED`), `LAPSED` claims the card lists that the keeper
 does not, the project's ready list, open operator tasks for `routing`, and per tree the
