@@ -247,6 +247,9 @@ procedures selects both `pytest` and `rust`.
 
 The OmniRoute deployment guide and train selection model write set also
 select Rust checks because Rust fixtures embed both files.
+The workstation gateway retirement runbook
+(`docs/omniroute-workstation-retirement.md`) selects Rust checks because
+`gateway_retirement.rs` reads it.
 
 The fleet snapshot test also selects Rust because the fast-checks fixture uses
 its path to exercise the spawner prebuild selection.
