@@ -59,7 +59,7 @@ impl Snapshot {
             config.with_keeper_backup,
             base,
             sha,
-            Some((&config.units, receipt)),
+            Some(receipt),
         )
     }
 
@@ -71,15 +71,15 @@ impl Snapshot {
         keeper: bool,
         base: &str,
         sha: &str,
-        rollout: Option<(&[String], &Path)>,
+        rollout: Option<&Path>,
     ) -> Result<Self, String> {
-        let (units, completion) = rollout
-            .map_or((&[][..], Completion::Manual), |(units, receipt)| {
-                (units, Completion::Rollout(receipt.into()))
-            });
+        let completion = rollout.map_or(Completion::Manual, |receipt| {
+            Completion::Rollout(receipt.into())
+        });
         #[cfg(target_os = "linux")]
-        let restore_process_reader = super::super::readback(repo, base, home, keeper, true)
-            .is_ok_and(|receipt| receipt["process_reader_current"] == true);
+        let restore_process_reader =
+            super::super::readback(repo, base, home, keeper, super::super::Readback::Reader)
+                .is_ok_and(|receipt| receipt["process_reader_current"] == true);
         #[cfg(not(target_os = "linux"))]
         let restore_process_reader = false;
         let mut snapshot = Self {
@@ -88,7 +88,7 @@ impl Snapshot {
             base: base.into(),
             sha: sha.into(),
             files: Vec::new(),
-            reload: !units.is_empty(),
+            reload: false,
             activation: Vec::new(),
             restore_profile: false,
             completion,
@@ -101,11 +101,7 @@ impl Snapshot {
         fs::create_dir(&dir).map_err(|e| e.to_string())?;
         let state = state_path(home);
         let stamp = stamp_path(&state, keeper);
-        let installed_units = unit_dir(home);
-        let paths = [stamp.clone(), stamp.with_extension("json")]
-            .into_iter()
-            .chain(units.iter().map(|name| installed_units.join(name)));
-        for path in paths {
+        for path in [stamp.clone(), stamp.with_extension("json")] {
             snapshot.capture(path)?;
         }
         snapshot.save()?;

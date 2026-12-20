@@ -193,18 +193,29 @@ impl ClosePass {
     }
 }
 
+/// Render the item-level reason and identify held members of mixed deployment rows.
 fn deployment_text(text: &mut String, row: &Value) {
     let age = row["age_hours"]
         .as_u64()
         .map_or_else(|| "?".into(), |n| format!("{n}h"));
+    let label = match row["reason"].as_str() {
+        None | Some("deploy_pending") => "deployment-pending",
+        Some(reason) => reason,
+    };
     let missing = row["missing"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
+        .map(|pair| {
+            if label != "owner_hold" && deploy_scan::held_pair(row, pair) {
+                format!("{pair} (owner_hold)")
+            } else {
+                pair.to_owned()
+            }
+        })
         .collect::<Vec<_>>()
         .join(",");
-    let label = row["reason"].as_str().unwrap_or("deployment-pending");
     let _ = writeln!(
         text,
         "{label}\t{}\t{age}\t{missing}",

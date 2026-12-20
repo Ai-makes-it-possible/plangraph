@@ -1,5 +1,5 @@
 //! Observe rollout prerequisites and describe the effects that require a live cycle.
-use super::{atomic, cycle_lock, git, health_checks, redact, restore, BuildRelease, Cycle};
+use super::{atomic, cycle_lock, git, health_checks, redact, BuildRelease, Cycle};
 use std::{
     fmt::Display,
     fs,
@@ -109,7 +109,7 @@ impl Cycle<'_> {
         self.trace(
             "PLAN snapshot",
             format!(
-                "save {base}, release stamp, installed binaries and configured units to {}",
+                "save {base}, release stamp, installed binaries and affected units to {}",
                 pending.display()
             ),
         );
@@ -127,20 +127,16 @@ impl Cycle<'_> {
             "PLAN projections",
             "refresh generated host registry projections if configured",
         );
-        if !config.units.is_empty() {
-            self.trace(
-                "PLAN install-units",
-                format!(
-                    "copy {:?} from deploy/systemd to {} and run systemctl --user daemon-reload",
-                    config.units,
-                    restore::unit_dir(self.home).display()
-                ),
-            );
+        for action in
+            super::super::unit_plan::preview(&config.repo, &self.sha, self.home, &config.units)
+                .map_err(|error| error.to_string())?
+        {
+            self.trace("PLAN install-units", action);
         }
         self.trace(
             "PLAN readback",
             format!(
-                "verify {} checkout, stamp and installed binary checksums",
+                "verify {} checkout, stamp, installed binary checksums and unit states",
                 self.sha
             ),
         );

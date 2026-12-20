@@ -311,7 +311,7 @@ pub fn read_live(
         .filter(|entry| unit_family(entry).skip.is_none())
         .map(|entry| {
             let status = if unit_owner_hold(&entry.name, facts.home()) {
-                Err(UnitIssue(Live::OwnerHold, OWNER_HOLD.into()))
+                held_unit(entry, manager)
             } else {
                 unit_live(entry, checkout, manager, facts)
             };
@@ -332,6 +332,29 @@ pub fn read_live(
                 }),
         )
         .collect()
+}
+
+/// Verify the feeder hold in systemd before suppressing its deployment alarm.
+fn held_unit(entry: &UnitEntry, manager: &dyn Systemctl) -> Result<(), UnitIssue> {
+    let unit = entry.installed_enable_unit().map_err(unknown)?;
+    let sample = manager.show(entry.scope, unit).map_err(|error| {
+        unknown(format!(
+            "feeder.off present, cannot inspect {unit}: {error}"
+        ))
+    })?;
+    let props = Properties::parse(&sample);
+    let file_state = props.get("UnitFileState");
+    let activity = props.get("ActiveState");
+    if props.get("LoadState") == Some("loaded")
+        && super::systemd::held_inactive(file_state, activity)
+    {
+        return Err(UnitIssue(Live::OwnerHold, OWNER_HOLD.into()));
+    }
+    Err(UnitIssue(
+        if file_state.is_some() && activity.is_some() { Live::Stale } else { Live::Unknown },
+        format!("feeder.off present, {unit} is not confirmed disabled and inactive (unit file state {}, activity {})",
+            file_state.unwrap_or("unknown"), activity.unwrap_or("unknown")),
+    ))
 }
 
 pub(crate) fn unit_key(name: &str) -> String {

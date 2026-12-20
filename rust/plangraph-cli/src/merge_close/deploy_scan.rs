@@ -1,8 +1,9 @@
 //! Interpret Keeper's missing host/unit pairs with the deployment role map and the local owner hold.
-use crate::deploy_manifest::{host_roles, live, on_roles, report, this_host_roles, Manifest};
+use crate::deploy_manifest::{live, on_roles, report, roles, Manifest};
 use pg_worker_core::hosts::HostRegistry;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 const ROLE_NOT_APPLICABLE: &str = "role_not_applicable";
 const MANIFEST: &str = include_str!("../../../../deploy/manifest.toml");
@@ -21,17 +22,27 @@ pub(crate) fn classify(response: &mut Value) {
     else {
         return;
     };
-    let config = report::config(&home);
+    classify_at(
+        response,
+        &home,
+        &report::config(&home),
+        std::env::var("PG_HOST_ROLES").ok().as_deref(),
+    );
+}
+
+/// Resolve the production roster and local overrides for a supplied host configuration.
+fn classify_at(response: &mut Value, home: &Path, config: &Path, configured: Option<&str>) {
     let Ok(registry) = HostRegistry::load(&config.join("hosts.json")) else {
         return;
     };
     let Ok(manifest) = Manifest::parse(MANIFEST) else {
         return;
     };
-    let local_roles = this_host_roles(&config)
+    let local = registry.self_host();
+    let local_roles = roles::configured_host_roles(config, configured)
+        .and_then(|roles| roles.map_or_else(|| roles::registry_host_roles(local), Ok))
         .ok()
         .filter(|roles| !roles.is_empty());
-    let local = registry.self_host();
     classify_with(
         response,
         &manifest,
@@ -40,8 +51,7 @@ pub(crate) fn classify(response: &mut Value) {
             if host.id == local.id {
                 return local_roles.clone();
             }
-            let roles = host.env.get("PG_HOST_ROLES")?;
-            host_roles(Some(roles), None)
+            roles::registry_host_roles(host)
                 .ok()
                 .filter(|roles| !roles.is_empty())
         },
@@ -49,7 +59,7 @@ pub(crate) fn classify(response: &mut Value) {
             registry
                 .resolve(host)
                 .is_some_and(|host| host.id == local.id)
-                && live::unit_owner_hold("pg-feeder", &home)
+                && live::unit_owner_hold("pg-feeder", home)
         },
     );
 }
@@ -66,11 +76,15 @@ fn classify_with(
     };
     let mut dispositions = BTreeMap::new();
     for row in deployments {
+        let classified = row.get("owner_holds").is_some();
+        let mut excluded = row["role_exclusions"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
         let Some(missing) = row["missing"].as_array_mut() else {
             continue;
         };
-        let mut held = false;
-        let mut excluded = Vec::new();
+        let mut held = Vec::new();
         missing.retain(|reason| {
             let Some((host, unit)) = reason.as_str().and_then(|reason| reason.split_once(':'))
             else {
@@ -85,14 +99,16 @@ fn classify_with(
                 excluded.push(reason.clone());
                 return false;
             }
-            held |= family.name == "pg-feeder" && held_feeder(host);
+            if family.name == "pg-feeder" && held_feeder(host) {
+                held.push(reason.clone());
+            }
             true
         });
-        let reason = if held {
+        let reason = if !held.is_empty() && held.len() == missing.len() {
             live::OWNER_HOLD
         } else if !excluded.is_empty() && missing.is_empty() {
             ROLE_NOT_APPLICABLE
-        } else if !excluded.is_empty() {
+        } else if !excluded.is_empty() || !held.is_empty() || classified {
             "deploy_pending"
         } else {
             continue;
@@ -107,9 +123,8 @@ fn classify_with(
             .filter_map(Value::as_str)
             .collect::<Vec<_>>()
             .join(", ");
-        if reason != "deploy_pending" {
-            row["reason"] = json!(reason);
-        }
+        row["reason"] = json!(reason);
+        row["owner_holds"] = json!(held);
         if !excluded.is_empty() {
             row["role_exclusions"] = json!(excluded);
         }
@@ -129,45 +144,105 @@ fn classify_with(
     }
 }
 
-/// Only a keeper host's feeder pair is held. A worker still needs its snapshot pull.
+/// Whether a missing pair is covered by the owner hold in this deployment row.
+pub(crate) fn held_pair(row: &Value, pair: &str) -> bool {
+    row["owner_holds"]
+        .as_array()
+        .is_some_and(|pairs| pairs.iter().any(|value| value.as_str() == Some(pair)))
+}
+
+/// The production classifier resolves aliases, local holds and configured reader roles.
 #[test]
 fn deploy_scan_reports_owner_hold_and_applies_snapshot_roles() {
-    let manifest = Manifest::parse(MANIFEST).unwrap();
     let home = tempfile::tempdir().unwrap();
     let config = home.path().join(".config/plangraph");
     std::fs::create_dir_all(&config).unwrap();
     std::fs::write(config.join("feeder.off"), "").unwrap();
-    let mut response = json!({
-        "listed": [{"key":"plangraph:FEED"}, {"key":"plangraph:PULL"}],
+    let mut registry = HostRegistry::from_json_str(include_str!(
+        "../../../../docs/schemas/examples/hosts.example.json"
+    ))
+    .unwrap();
+    registry.hosts.truncate(2);
+    let local = &mut registry.hosts[0];
+    local.id = "fixture-local".into();
+    local.aliases = vec!["primary".into()];
+    local.env.insert("PG_HOST_ROLES".into(), "keeper".into());
+    registry.self_host = local.id.clone();
+    let reader = &mut registry.hosts[1];
+    reader.id = "fixture-remote".into();
+    reader.aliases = vec!["reader".into()];
+    reader.env.insert("PG_HOST_ROLES".into(), "worker".into());
+    let write_registry = |registry: &HostRegistry| {
+        std::fs::write(
+            config.join("hosts.json"),
+            serde_json::to_vec(registry).unwrap(),
+        )
+        .unwrap();
+    };
+    write_registry(&registry);
+    let raw = json!({
+        "listed": [
+            {"key":"plangraph:MIXED"},{"key":"plangraph:PULL"},
+            {"key":"plangraph:HELD"},{"key":"plangraph:EXCLUDED"},
+            {"key":"plangraph:REMOTE"}
+        ],
         "deployment_pending": [
-            {"key":"plangraph:FEED", "missing":["primary:pg-feeder.timer","live_evidence_missing"]},
+            {"key":"plangraph:MIXED", "missing":["PRIMARY:pg-feeder.timer","reader:pg-snapshot-pull.timer","live_evidence_missing"]},
             {"key":"plangraph:PULL", "missing":["primary:pg-snapshot-pull.timer","reader:pg-snapshot-pull-health.service"]},
+            {"key":"plangraph:HELD", "missing":["fixture-local:pg-feeder.timer","primary:pg-feeder.service"]},
+            {"key":"plangraph:EXCLUDED", "missing":["primary:pg-snapshot-pull.timer"]},
+            {"key":"plangraph:REMOTE", "missing":["reader:pg-feeder.timer"]},
         ],
     });
-    classify_with(
-        &mut response,
-        &manifest,
-        |host| {
-            Some(BTreeSet::from([if host == "primary" {
-                "keeper"
-            } else {
-                "worker"
-            }
-            .into()]))
-        },
-        |host| host == "primary" && live::unit_owner_hold("pg-feeder", home.path()),
-    );
-    assert_eq!(response["deployment_pending"][0]["reason"], "owner_hold");
+    let mut response = raw.clone();
+    classify_at(&mut response, home.path(), &config, None);
+    let rows = &response["deployment_pending"];
+    assert_eq!(rows[0]["reason"], "deploy_pending");
+    assert_eq!(rows[0]["owner_holds"], json!(["PRIMARY:pg-feeder.timer"]));
+    assert_eq!(response["listed"][0]["reason"], "evidence_unverified: deploy_pending: PRIMARY:pg-feeder.timer, reader:pg-snapshot-pull.timer, live_evidence_missing");
     assert_eq!(
-        response["listed"][0]["reason"],
-        "evidence_unverified: owner_hold: primary:pg-feeder.timer, live_evidence_missing"
-    );
-    assert_eq!(
-        response["deployment_pending"][1]["missing"],
+        rows[1]["missing"],
         json!(["reader:pg-snapshot-pull-health.service"])
     );
     assert_eq!(
-        response["deployment_pending"][1]["role_exclusions"],
+        response["listed"][1]["reason"],
+        "evidence_unverified: deploy_pending: reader:pg-snapshot-pull-health.service"
+    );
+    assert_eq!(rows[2]["reason"], "owner_hold");
+    assert_eq!(rows[3]["reason"], "role_not_applicable");
+    assert_eq!(rows[3]["missing"], json!([]));
+    assert_eq!(
+        rows[3]["role_exclusions"],
         json!(["primary:pg-snapshot-pull.timer"])
     );
+    assert_eq!(rows[4]["reason"], "role_not_applicable");
+    assert_eq!(rows[4]["owner_holds"], json!([]));
+    let mut text = String::new();
+    super::deployment_text(&mut text, &rows[0]);
+    assert!(text.starts_with("deployment-pending\t"), "{text}");
+    assert!(
+        text.contains("PRIMARY:pg-feeder.timer (owner_hold),reader:pg-snapshot-pull.timer"),
+        "{text}"
+    );
+    let classified = response.clone();
+    classify_at(&mut response, home.path(), &config, None);
+    assert_eq!(response, classified);
+
+    registry.hosts[0].env.remove("PG_HOST_ROLES");
+    registry.hosts[1]
+        .env
+        .insert("PG_HOST_ROLES".into(), "worker, keeper".into());
+    write_registry(&registry);
+    let mut unknown = raw;
+    classify_at(&mut unknown, home.path(), &config, None);
+    assert_eq!(
+        unknown["deployment_pending"][3]["missing"],
+        json!(["primary:pg-snapshot-pull.timer"])
+    );
+    assert!(unknown["deployment_pending"][3]["reason"].is_null());
+    assert_eq!(
+        unknown["deployment_pending"][4]["missing"],
+        json!(["reader:pg-feeder.timer"])
+    );
+    assert!(unknown["deployment_pending"][4]["reason"].is_null());
 }

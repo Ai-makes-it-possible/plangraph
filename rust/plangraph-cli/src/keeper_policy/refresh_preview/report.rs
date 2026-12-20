@@ -150,11 +150,16 @@ impl Proposals {
             }));
         }
         for item in entries(report, "deployment_pending") {
-            let disposition = item["reason"].as_str().unwrap_or("deployment_pending");
             for reason in entries(item, "missing").filter_map(Value::as_str) {
+                let (disposition, gate) =
+                    if crate::merge_close::deploy_scan::held_pair(item, reason) {
+                        ("owner_hold", "owner_hold")
+                    } else {
+                        ("deployment_pending", deployment_gate(reason))
+                    };
                 self.dispositions.push(json!({
                     "key": item["key"], "project": null, "pr": null, "merge_sha": null,
-                    "disposition": disposition, "gate": item["reason"].as_str().unwrap_or_else(|| deployment_gate(reason)),
+                    "disposition": disposition, "gate": gate,
                     "reason": pg_worker_core::redact::redact(reason), "merged_at": item["merged_at"]
                 }));
             }
@@ -289,6 +294,32 @@ fn refusal_gate(reason: &str) -> &'static str {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A mixed row contributes separate hold and deploy dispositions.
+    #[test]
+    fn report_classifies_each_missing_pair_on_a_mixed_row() {
+        let report = json!({
+            "would_close": [],
+            "listed": [{"key":"demo:A", "reason":"evidence_unverified: role_not_applicable: fixture"}],
+            "deployment_pending": [{
+                "key":"demo:B",
+                "reason":"deploy_pending",
+                "missing":["fixture:pg-feeder.timer","remote:pg-snapshot-pull.timer","live_evidence_missing"],
+                "owner_holds":["fixture:pg-feeder.timer"]
+            }]
+        });
+        let mut proposals = Proposals::default();
+        proposals.add(&report).unwrap();
+        assert_eq!(proposals.dispositions[0]["gate"], "role_not_applicable");
+        for (row, disposition, gate) in [
+            (1, "owner_hold", "owner_hold"),
+            (2, "deployment_pending", "deployment_pending"),
+            (3, "deployment_pending", "live_evidence"),
+        ] {
+            assert_eq!(proposals.dispositions[row]["disposition"], disposition);
+            assert_eq!(proposals.dispositions[row]["gate"], gate);
+        }
+    }
 
     #[test]
     fn refresh_report_uses_daemon_stages_and_groups_each_landing_across_pages() {

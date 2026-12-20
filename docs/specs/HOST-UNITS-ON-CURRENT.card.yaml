@@ -50,7 +50,17 @@
         "docs-map.d/e13bd80a1d9feae845e01c9224ef82dc791409f97a96fc0f7c06931a06cb9ebe.map",
         "docs-map.d/2f5b2431eec2fe3c7356b4c018115e90ca68a22666ea4f9788b68c5c46470a69.map",
         "docs-map.d/f32faf3cd2ce8c1e92d7f97774ede5dac12afc439b1a25abde5ff740220092ea.map",
-        "docs/keeper-operations.md"
+        "docs/keeper-operations.md",
+        "changelog.d/HOST-UNITS-ON-CURRENT-fix.md",
+        "docs-map.d/7e5fc84bad62edea0f2bfd6ce19e66338afe58ae8c98471b3caf2920b3813ceb.map",
+        "rust/plangraph-cli/src/deploy_manifest/systemd.rs",
+        "rust/plangraph-cli/src/flow_snapshot/live.rs",
+        "rust/plangraph-cli/src/host_sync_release/restart_plan.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_preview.rs",
+        "rust/plangraph-cli/src/host_sync_release/unit_plan.rs",
+        "rust/plangraph-cli/src/oversight/mod.rs",
+        "rust/plangraph-cli/tests/merge_close.rs"
       ],
       "exports": [
         "plangraph host-sync run",

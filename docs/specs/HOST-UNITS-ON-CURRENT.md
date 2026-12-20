@@ -2,9 +2,9 @@
 
 - plan_source. plangraph:HOST-UNITS-ON-CURRENT, pipeline-plan-1092, D-7331.
 - base commit. `76956b0489fa3f5dfd2a588bea92a342439e70b3`.
-- card SHA-256. `07d6f4c2a02f4cfa41721edd816efb292e48a904251362a11e213dbd16abcd37`.
-- tree SHA-256. `c5226dcf4cebd492a0d54dac06fa56b670831c53850b6384ab2e1d48538e925b`.
-- evidence_after_deploy. Rule 3.112 (D-7047) applies because activation starts timers. Release to the controller first. Read back the installed unit states, the feeder hold, and the next merge-close pass closing items. Roll out to dell and ws only after this readback, with a separate authorization and readback for each host.
+- card SHA-256. `cdc6a09d3ddd43b8158df2020b2392478a114bbc296773692cd6cab0813c63db`.
+- tree SHA-256. `db691e504ce138c5544b419c8b88c2eec9c44585b767c5ff1a3b9df8276a89a5`.
+- evidence_after_deploy. Rule 3.112 (D-7047) applies because activation starts timers. Release to the controller first. Read back the installed unit states, the feeder hold, and the next merge-close pass closing items. Roll out to the remaining worker hosts after this readback, with a separate authorization and readback for each host.
 
 ## Objective
 
@@ -19,13 +19,13 @@ Host sync brings the host's assigned user units to the pinned release and record
 
 ## State and ownership
 
-The host release lock in `rust/plangraph-cli/src/host_sync_release.rs:132` serializes unit publication with binary installation. Read unit files from the pinned Git commit, replace changed files atomically, then reload systemd and queue activation without blocking on units that can depend on host sync. The receipt records per-file installation and activation results. Older receipts load with an empty unit map. Reusing a verified binary release still reconciles units and the feeder hold.
+The host release lock in `rust/plangraph-cli/src/host_sync_release.rs::install_with` serializes unit publication with binary installation. Validate the host role map and pinned unit plan before replacing binaries. Replace changed unit files atomically, then reload systemd and queue activation without blocking on units that can depend on host sync. The receipt records per-file installation and activation results. Older receipts load with an empty unit map. Reusing a verified binary release still reconciles units and the feeder hold.
 
-Capture manifest-managed files and changes to systemd enablement and activity in the existing scheduled/manual refresh rollback journal before mutation. Restore only states changed by the failed activation. Keep any feeder disable caused by the owner hold. A failed direct install returns the unit and action and can retry from the committed sources.
+Capture manifest-managed files and changes to systemd enablement and activity in the existing scheduled/manual refresh rollback journal before mutation. Preserve runtime enablement. When activation fails, restore the affected definitions and availability, including cancellation of queued starts. Reader rollback proves the old reader independently of the unit receipt. The owner hold and D-7331 retirement survive rollback. A failed direct install returns the unit and action and can retry from the committed sources.
 
 ## Call paths
 
-`host-sync run`, `--refresh-main` and `--install-release` share `install_with` in `rust/plangraph-cli/src/host_sync_release.rs:119`. That path publishes unit rows with both compiled and transferred releases and refreshes them when reusing binaries. `--check-release` exposes the resulting receipt. `deploy-status` reads the current hold in `read_live`, and the merge-close deploy reporting path carries it to item rows with missing feeder requirements. Held items stay open until their live requirement is satisfied. See `rust/plangraph-cli/src/merge_close.rs::ClosePass`.
+`host-sync run`, `--refresh-main` and `--install-release` share `install_with` in `rust/plangraph-cli/src/host_sync_release.rs`. That path publishes unit rows with both compiled and transferred releases and refreshes them when reusing binaries. The dry run uses the candidate's pinned plan. `--check-release` exposes the resulting receipt. `deploy-status` confirms a held timer is disabled and inactive. Merge-close labels each held feeder pair and preserves pending evidence for other pairs on the same item. See `rust/plangraph-cli/src/merge_close.rs::ClosePass`.
 
 ## Reuse
 

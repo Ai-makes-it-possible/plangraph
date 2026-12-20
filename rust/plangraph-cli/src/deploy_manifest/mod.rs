@@ -5,7 +5,8 @@
 //! does not name fails the build). The live reader uses the same inventory to inspect host evidence.
 //! An entry is either deployed (roles + first-run check) or `not_deployed = "<reason>"`; that is the
 //! only way to leave a unit or binary out. The file names roles, never host names, and only env file
-//! names, never values; a host learns its roles from `PG_HOST_ROLES` or `~/.config/plangraph/host-roles`.
+//! names, never values. A host reads roles from `PG_HOST_ROLES`, then the `host-roles` config file,
+//! then its registry entry's `env.PG_HOST_ROLES`.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -42,12 +43,13 @@ pub const ROLES: [&str; 3] = ["keeper", "worker", "wsl"];
 /// Where the manifest lives in the tree.
 pub const MANIFEST_PATH: &str = "deploy/manifest.toml";
 
+/// Retired timer first so cleanup disarms it before stopping the service.
+pub(crate) const RETIRED_UNIT_FILES: [&str; 2] =
+    ["pg-land-train-tick.timer", "pg-land-train-tick.service"];
+
 /// D-7331 retired the landing-train tick and both of its unit files.
 pub(crate) fn retired_unit(name: &str) -> bool {
-    matches!(
-        name,
-        "pg-land-train-tick" | "pg-land-train-tick.service" | "pg-land-train-tick.timer"
-    )
+    name == "pg-land-train-tick" || RETIRED_UNIT_FILES.contains(&name)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]

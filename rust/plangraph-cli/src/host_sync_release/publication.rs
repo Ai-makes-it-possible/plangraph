@@ -1,6 +1,7 @@
 //! Activate verified user release binaries and refresh the enrolled process reader.
 use super::{
-    binary_dir, projections, publish, release_inputs_clean, units, ReleaseReceipt, ReleaseStamp,
+    binary_dir, projections, publish, release_inputs_clean, unit_plan, units, ReleaseReceipt,
+    ReleaseStamp,
 };
 use crate::deploy_manifest::stamp::ArtifactRecord;
 #[cfg(target_os = "linux")]
@@ -43,8 +44,13 @@ pub(super) fn publish_release(
     release: &ReleaseStamp,
     artifacts: &Path,
     names: &[String],
-    (producer, changes): (Option<&ReleaseReceipt>, units::Changes<'_>),
+    (producer, snapshot, unit_plan): (
+        Option<&ReleaseReceipt>,
+        Option<&mut super::rollout::restore::Snapshot>,
+        unit_plan::Plan,
+    ),
 ) -> io::Result<()> {
+    projections::refresh(host.home)?;
     let bin = binary_dir(host.home);
     fs::create_dir_all(&bin)?;
     let mut digests = BTreeMap::new();
@@ -61,7 +67,6 @@ pub(super) fn publish_release(
         );
         println!("RELEASE INSTALLED {}", out.display());
     }
-    projections::refresh(host.home)?;
     if ReleaseStamp::from_repo(repo)? != *release || !release_inputs_clean(repo)? {
         return Err(io::Error::other(
             "checkout release inputs changed during publication",
@@ -76,7 +81,7 @@ pub(super) fn publish_release(
         activated_head: Some(release.head.clone()),
         rust_tree: release.rust_tree.clone(),
         binaries: digests,
-        units: units::install(repo, release, host, changes)?,
+        units: units::install(unit_plan, host, snapshot)?,
     };
     if ReleaseStamp::from_repo(repo)? != *release {
         return Err(io::Error::other("checkout changed during unit publication"));

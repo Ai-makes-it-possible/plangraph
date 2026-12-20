@@ -30,7 +30,7 @@ use probe::SystemProbe;
 use runner::{run_checks, runner_line, Runtime};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -333,16 +333,16 @@ fn load_config(env: &BTreeMap<String, String>) -> Result<Config, String> {
     }
 }
 
+/// Resolve Oversight's manifest role scope from the command environment.
 fn host_roles(home: &Path, env: &BTreeMap<String, String>) -> Result<BTreeSet<String>, String> {
-    let configured = env.get("PG_HOST_ROLES").map(String::as_str);
-    let file = if configured.is_some_and(|roles| !roles.trim().is_empty()) {
-        None
-    } else {
-        match fs::read_to_string(home.join(".config/plangraph/host-roles")) {
-            Ok(value) => Some(value),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error.to_string()),
-        }
-    };
-    crate::deploy_manifest::host_roles(configured, file.as_deref())
+    let config = env
+        .get("XDG_CONFIG_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".config"))
+        .join("plangraph");
+    crate::deploy_manifest::roles::resolve_host_roles(
+        &config,
+        env.get("PG_HOST_ROLES").map(String::as_str),
+    )
 }

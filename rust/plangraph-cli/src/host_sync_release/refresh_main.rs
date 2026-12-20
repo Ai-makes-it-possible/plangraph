@@ -1,6 +1,5 @@
 use super::{
-    binary_dir, claude_hooks, git, install_with, plan, readback, rollout, state_path, Env,
-    InstallHost,
+    claude_hooks, git, install_with, plan, readback, rollout, state_path, Env, InstallHost,
 };
 use rollout::restore::Snapshot;
 use std::{ffi::OsString, fs, io, path::Path};
@@ -148,17 +147,12 @@ fn activate(
             explicit: &[],
             snapshot: Some(snapshot),
         },
-        |names, snapshot| {
-            snapshot
-                .expect("manual refresh snapshot")
-                .capture_binaries(&binary_dir(home), names)
-                .map_err(io::Error::other)
-        },
+        || Ok(()),
     )?;
     super::super::host_profile::observe_local_release(repo, home, |paths| {
         snapshot.capture_profile(paths).map_err(io::Error::other)
     })?;
-    let receipt = readback(repo, expected, home, keeper, true)?;
+    let receipt = readback(repo, expected, home, keeper, super::Readback::Full)?;
     verify_current(repo, expected)?;
     let tree = receipt["rust_tree"]
         .as_str()

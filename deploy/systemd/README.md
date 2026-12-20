@@ -198,7 +198,12 @@ Host sync installs the release's manifest files for the host's roles and enables
 and starts their user timers and services. The release receipt's `units` map
 records each file's installation, enablement and skip reason. Root-owned units,
 rendered output and template instances keep their documented setup steps. The
-optional `units` array publishes additional tracked user unit files. The
+optional `units` array publishes additional tracked user unit files, including
+definitions omitted by role selection. Explicit copies keep their separate
+activation requirements. Missing role information blocks a role-scoped release
+before binaries are replaced. Host sync preserves runtime enablement and removes
+previously installed landing-train tick definitions after disarming the timer.
+The dry run shows unit operations from the candidate revision. The
 `with_keeper_backup` flag includes the Keeper backup binary. Set PATH and the
 pinned Cargo target in `host-sync.env` for the local build fallback.
 
@@ -440,5 +445,7 @@ ExecStart=%h/.local/bin/plangraph feed --once --live-facts
 Run `systemctl --user daemon-reload` to apply the drop-in for the next tick.
 While `feeder.off` is present, host sync installs the dry-run feeder files and
 keeps the timer stopped and disabled. The release receipt and deployment scan
-report `owner_hold`. Removing the drop-in and reloading the
-user manager restores scheduled shadow decisions.
+report `owner_hold` after the timer is inactive and disabled. To restore
+scheduled shadow decisions, remove the drop-in and reload the user manager.
+If the hold is present, scheduled ticks resume after the owner lifts it and
+host sync enables and starts the timer.

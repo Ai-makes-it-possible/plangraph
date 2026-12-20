@@ -1,0 +1,1 @@
+- Preserve runtime unit enablement and restore the process reader independently of unit state. Detect feeder timer drift during a hold, retain deployment-pending evidence on mixed rows, and disarm locally installed retired landing-train units. Show manifest unit actions in the rollout preview and validate deployment roles before swapping binaries.

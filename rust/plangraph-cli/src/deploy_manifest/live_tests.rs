@@ -47,7 +47,7 @@ impl HostFacts for Facts {
     }
 }
 
-/// Report the owner hold even when the held timer has no systemd observation.
+/// Report the hold only after observing a stopped, disabled feeder timer.
 #[test]
 fn read_live_reports_owner_hold_for_the_feeder() {
     let home = tempfile::tempdir().unwrap();
@@ -57,19 +57,40 @@ fn read_live_reports_owner_hold_for_the_feeder() {
     let manifest = Manifest::parse(
         "[[unit]]\nname='pg-feeder'\nfiles=['pg-feeder.timer']\nhosts=['keeper']\nfirst_run='fixture'",
     ).unwrap();
-    let entries = read_live(
-        &manifest,
-        &BTreeSet::new(),
-        Path::new("checkout"),
-        &BTreeSet::from(["keeper".into()]),
-        &Manager::default(),
-        &Facts {
-            home: Some(home.path().into()),
-            ..Default::default()
-        },
-    );
+    let observe = |properties: &str| {
+        read_live(
+            &manifest,
+            &BTreeSet::new(),
+            Path::new("checkout"),
+            &BTreeSet::from(["keeper".into()]),
+            &Manager {
+                user: BTreeMap::from([("pg-feeder.timer".into(), properties.into())]),
+                ..Default::default()
+            },
+            &Facts {
+                home: Some(home.path().into()),
+                ..Default::default()
+            },
+        )
+        .remove(0)
+    };
+    let entries = [observe(
+        "LoadState=loaded\nUnitFileState=disabled\nActiveState=inactive",
+    )];
     assert_eq!(entries[0].key, "unit:pg-feeder");
     assert_eq!(entries[0].reason, "owner_hold");
+    for (enablement, activity) in [
+        ("enabled", "inactive"),
+        ("disabled", "active"),
+        ("enabled-runtime", "activating"),
+    ] {
+        let drift = observe(&format!(
+            "LoadState=loaded\nUnitFileState={enablement}\nActiveState={activity}"
+        ));
+        assert!(drift.state.pending(), "{drift:?}");
+        assert!(drift.reason.contains("feeder.off"), "{drift:?}");
+    }
+    assert!(observe("LoadState=loaded").state.pending());
 }
 
 #[derive(Default)]

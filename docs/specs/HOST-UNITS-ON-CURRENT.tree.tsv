@@ -37,3 +37,13 @@ docs-map.d/e13bd80a1d9feae845e01c9224ef82dc791409f97a96fc0f7c06931a06cb9ebe.map	
 docs-map.d/2f5b2431eec2fe3c7356b4c018115e90ca68a22666ea4f9788b68c5c46470a69.map	write	-	retire the removed source mapping	changed
 docs-map.d/f32faf3cd2ce8c1e92d7f97774ede5dac12afc439b1a25abde5ff740220092ea.map	write	-	retire the removed source mapping	changed
 docs/keeper-operations.md	write	-	define report dispositions and evidence requirements	changed
+changelog.d/HOST-UNITS-ON-CURRENT-fix.md	write	-	address host-unit replay and deployment report review	new
+docs-map.d/7e5fc84bad62edea0f2bfd6ce19e66338afe58ae8c98471b3caf2920b3813ceb.map	write	-	address host-unit replay and deployment report review	new
+rust/plangraph-cli/src/deploy_manifest/systemd.rs	write	-	address host-unit replay and deployment report review	changed
+rust/plangraph-cli/src/flow_snapshot/live.rs	write	-	address host-unit replay and deployment report review	changed
+rust/plangraph-cli/src/host_sync_release/restart_plan.rs	write	-	address host-unit replay and deployment report review	changed
+rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs	write	-	address host-unit replay and deployment report review	changed
+rust/plangraph-cli/src/host_sync_release/rollout_preview.rs	write	-	address host-unit replay and deployment report review	changed
+rust/plangraph-cli/src/host_sync_release/unit_plan.rs	write	-	address host-unit replay and deployment report review	new
+rust/plangraph-cli/src/oversight/mod.rs	write	-	address host-unit replay and deployment report review	changed
+rust/plangraph-cli/tests/merge_close.rs	write	-	address host-unit replay and deployment report review	changed

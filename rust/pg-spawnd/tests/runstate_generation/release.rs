@@ -6,6 +6,8 @@ use std::{
     process::{Command, Stdio},
 };
 
+const FIXTURE_ROLE: &str = "worker";
+
 /// Verify the real install receipt and exercise the launcher with a PATH decoy.
 pub(super) fn install_release(home: &Path) -> PathBuf {
     let repo = home.join("release");
@@ -42,6 +44,18 @@ pub(super) fn install_release(home: &Path) -> PathBuf {
         assert!(spawnd.contains(&"~/.local/bin/pg-spawnd"));
         assert_eq!(spawnd.contains(&"/usr/local/bin/pg-spawnd"), role == "wsl");
     }
+    let roles = [FIXTURE_ROLE.to_owned()].into_iter().collect();
+    for family in deployment.units_for(&roles) {
+        let dir = family.source_dir();
+        fs::create_dir_all(repo.join(&dir)).unwrap();
+        for file in &family.files {
+            fs::copy(
+                source.join("../..").join(&dir).join(file),
+                repo.join(&dir).join(file),
+            )
+            .unwrap();
+        }
+    }
     fs::write(
         repo.join("rust/Cargo.toml"),
         fs::read(source.join("Cargo.toml")).unwrap(),
@@ -75,6 +89,28 @@ pub(super) fn install_release(home: &Path) -> PathBuf {
     fs::write(files.join("metadata.json"), metadata.to_string()).unwrap();
     write_executable(files.join("pg-spawnd"), "#!/bin/sh\nexit 99\n");
     write_executable(
+        files.join("systemctl"),
+        r#"#!/bin/sh
+set -eu
+test "$1" = --user
+case "$2" in
+    daemon-reload) ;;
+    enable) : > "$FIXTURE_TOOLS/$3.enabled" ;;
+    is-enabled)
+        if [ -f "$FIXTURE_TOOLS/$3.enabled" ]; then printf 'enabled\n'
+        else printf 'disabled\n'; exit 1; fi ;;
+    start)
+        test "$3" = --no-block
+        test -f "$FIXTURE_TOOLS/$4.enabled"
+        : > "$FIXTURE_TOOLS/$4.active" ;;
+    is-active)
+        if [ -f "$FIXTURE_TOOLS/$3.active" ]; then printf 'active\n'
+        else printf 'inactive\n'; exit 3; fi ;;
+    *) exit 1 ;;
+esac
+"#,
+    );
+    write_executable(
         files.join("cargo"),
         r#"#!/bin/sh
 set -eu
@@ -104,6 +140,7 @@ done
         cmd.args(["--exact", "fixture_host_sync_command", "--nocapture"])
             .env_clear()
             .env("HOME", home)
+            .env("PG_HOST_ROLES", FIXTURE_ROLE)
             .env("PATH", &path)
             .env("PLANGRAPH_CARGO_TARGET_DIR", home.join("fixture-artifacts"))
             // The disposable cargo stand-in copies the real prebuilt binaries here.
@@ -133,6 +170,12 @@ done
     assert_eq!(receipt["binaries"].as_object().unwrap().len(), 2);
     for binary in ["plangraph-spawn", "pg-spawnd"] {
         assert!(receipt["binaries"][binary].is_string());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let timer = &receipt["units"]["plangraph-host-sync"]["plangraph-host-sync.timer"];
+        assert_eq!(timer["installed"], true);
+        assert_eq!(timer["enabled"], true);
     }
     let bin = home.join(".local/bin");
     let version = Command::new(bin.join("plangraph-spawn"))
