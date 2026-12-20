@@ -57,7 +57,7 @@ fn test_real_review_child_reaches_leg() {
     );
     let agy = dir.join("agy");
     let response = json!({"event":"result", "result":{"status":"SUCCESS", "response":format!("FILES READ: example.txt\nHEAD: {head}\nVERDICT: PASS\nTEST_GAMING: no\n")}});
-    executable(&agy, format!("#!/bin/sh\nset -eu\ncase \" $* \" in *' --input-format stream-json '*) ;; *) exit 2;; esac\ndir=${{0%/*}}\ncat > \"$dir/received\"\nprintf '%s' \"$CARGO_TARGET_DIR\" > \"$dir/cargo-target\"\nprintf '%s\\n' '{response}'\n"));
+    executable(&agy, format!("#!/bin/sh\nset -eu\ncase \" $* \" in *' --input-format stream-json '*) ;; *) exit 2;; esac\ndir=${{0%/*}}\ncat > \"$dir/received\"\nprintf '%s' \"${{CARGO_TARGET_DIR+set}}${{CARGO_BUILD_BUILD_DIR+set}}${{PLANGRAPH_CARGO_TARGET_DIR+set}}\" > \"$dir/cargo-target\"\nprintf '%s\\n' '{response}'\n"));
 
     let socket = dir.join("socket");
     let state = dir.join("state");
@@ -78,6 +78,8 @@ fn test_real_review_child_reaches_leg() {
         .env("PG_SPAWND_ADAPTER", route)
         .env("PLANGRAPH_AGY_BIN", agy)
         .env("PLANGRAPH_BIN", policy)
+        .env("CARGO_TARGET_DIR", &cargo)
+        .env("CARGO_BUILD_BUILD_DIR", &cargo)
         .env("PLANGRAPH_CARGO_TARGET_DIR", &cargo)
         .env("PLANGRAPH_OMNIROUTE_LEG_STATE", "0")
         .env("PLANGRAPH_RELIABILITY_LEG_REF", "on")
@@ -108,10 +110,9 @@ fn test_real_review_child_reaches_leg() {
         assert_eq!(record["attempts"][0]["status"], "completed");
         assert_eq!(record["chosen_leg"]["id"], leg["id"]);
         assert_eq!(record["verdict"], "pass");
-        assert_eq!(
-            fs::read_to_string(dir.join("cargo-target")).unwrap(),
-            cargo.to_str().unwrap()
-        );
+        assert!(fs::read_to_string(dir.join("cargo-target"))
+            .unwrap()
+            .is_empty());
         let received: Value =
             serde_json::from_slice(&fs::read(dir.join("received")).unwrap()).unwrap();
         let prompt = received["message"]["content"].as_str().unwrap();

@@ -190,6 +190,7 @@ pub mod cargo_cache;
 pub mod cargo_pool;
 mod cargo_pool_telemetry;
 mod cargo_pool_trim;
+pub mod cargo_review_env;
 pub mod cargo_run_target;
 mod cargo_target_links;
 pub mod claude_job_reports;

@@ -2,8 +2,8 @@
 
 - plan_source. D-7341 in pipeline-plan-1095, the 2026-12-20 incident in the implementation brief, and the original keeper digest preserved in the December 4 spec.
 - base commit. 1d565231e3fac7a495063e288ea4d698a4f6bcb5
-- card SHA-256. 999f538fc52b56ec10a90dfcb5ab854ca23797ed1e5fe982d02a46e2c86bf3a5
-- tree SHA-256. 0027637f582941f71548374837dc56e02a280e7b397c9aaa23a28e0a42b7e881
+- card SHA-256. 08d3084575c80ae099e06f75cdaaa7c88f57669c4d11f25fdce8f8e3c84887b7
+- tree SHA-256. 63960a531a4a14137cab991e2d0b7c91be4db4d07b542dac090cc698fefa58cf
 - evidence_after_deploy. Record an admitted review-seat dry run on a worker with configured build mounts, with the absence of a managed target and without starting a seat.
 
 ## Objective
@@ -20,7 +20,7 @@ A review launch neither selects a managed Cargo placement nor acquires a managed
 
 ## Call paths
 
-Remove the mount admission from Rust launch-adapter review preparation, including the adapter reused for retry. At the common Python runner boundary, send the review launch environment over stdin to `pg-spawnd host review-cargo-env`, with an optional isolated test target. Read back the resulting environment through the pipe. Use the sibling of the configured `PLANGRAPH_BIN` when the helper is available in that bundle and otherwise use `src/plangraph/spawner/host_ready_source.py::build_target_binary`. Retain the non-review caller of `cargo_child_env`.
+Remove the mount admission from Rust launch-adapter review preparation, including the adapter reused for retry. Send the review environment and optional isolated test target as JSON on stdin to `host review-cargo-env` and read its UTF-8 JSON response. `pg-spawnd` and `plangraph` expose the same projection (`rust/worker-core/src/cargo_review_env.rs::project`). Use the configured `PLANGRAPH_BIN`, a `plangraph` on PATH, or the paired spawner helper. Preserve the lease path for liveness probes identified by `src/plangraph/spawner/probe_cleanup.py::OWNED` and for non-review runs.
 
 ## Reuse
 

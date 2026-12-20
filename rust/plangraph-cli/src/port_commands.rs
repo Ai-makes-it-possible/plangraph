@@ -22,6 +22,10 @@ pub(super) fn dispatch(args: &[String]) -> Option<i32> {
             return Some(overflow_fallback_placement(head, prefix));
         }
         ("overflow-placed-base", [head]) => return Some(overflow_placed_base(head)),
+        ("host", [verb]) if verb == "review-cargo-env" => {
+            pg_worker_core::cargo_review_env::project(std::io::stdin().lock())
+                .map_err(|error| format!("{verb}: {error}"))
+        }
         ("postgres-keeper-source", []) => {
             pytest_postgres::read_postgres_support(std::io::stdin().lock())
                 .map(|selects| selects.to_string())

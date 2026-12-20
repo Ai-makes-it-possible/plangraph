@@ -50,10 +50,6 @@ fn readiness_rejects_a_cargo_target_blocked_by_a_file() {
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
-#[cfg(unix)]
-#[path = "common/spawnd_env.rs"]
-mod spawnd_env;
-
 /// The Python review runner prepares an actual launch environment without Cargo admission.
 #[cfg(unix)]
 #[test]
@@ -64,8 +60,8 @@ fn review_launch_without_a_cargo_pin() {
     command
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())
-        .env("PYTHONPATH", source);
-    spawnd_env::expose_spawnd(&mut command);
+        .env("PYTHONPATH", source)
+        .env("PLANGRAPH_BIN", env!("CARGO_BIN_EXE_pg-spawnd"));
     let output = command
         .current_dir(temp.path())
         .env("HOME", temp.path())

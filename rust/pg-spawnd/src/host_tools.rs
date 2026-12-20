@@ -1,12 +1,10 @@
 //! Local host maintenance commands.
 use pg_worker_core::cargo_build_target;
 use pg_worker_core::{cargo_cache, disk_hygiene::Report, disk_runtime};
-use serde::Deserialize;
 use std::{
-    collections::BTreeMap,
     fs,
     io::{self, Write},
-    path::{Path, PathBuf},
+    path::Path,
     process::Command,
     time::Duration,
 };
@@ -44,7 +42,7 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
             };
             serde_json::to_string(&placement).map_err(|e| e.to_string())?
         }
-        ["review-cargo-env"] => review_cargo_env(io::stdin().lock())?,
+        ["review-cargo-env"] => pg_worker_core::cargo_review_env::project(io::stdin().lock())?,
         ["startup-writability"] => startup_writability(None),
         ["startup-writability", "--state", state] => startup_writability(Some(state)),
         ["build-target", "--inventory"] => {
@@ -72,41 +70,6 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
         _ => return Err(HOST_USAGE.into()),
     };
     writeln!(out, "{line}").map_err(|error| error.to_string())
-}
-
-#[derive(Deserialize)]
-struct ReviewCargoRequest {
-    env: BTreeMap<String, String>,
-    target: Option<PathBuf>,
-    scratch: Option<PathBuf>,
-}
-
-/// Strip managed Cargo placement and keep an isolated test target supplied by the runner.
-fn review_cargo_env(input: impl io::Read) -> Result<String, String> {
-    let ReviewCargoRequest {
-        mut env,
-        target,
-        scratch,
-    } = serde_json::from_reader(input).map_err(|_| "invalid review launch environment")?;
-    let target_keys = [
-        "CARGO_TARGET_DIR",
-        "CARGO_BUILD_BUILD_DIR",
-        "CARGO_BUILD_TARGET_DIR",
-        "PLANGRAPH_CARGO_TARGET_DIR",
-        cargo_build_target::PIN_ENV,
-    ];
-    env.retain(|name, _| !target_keys.iter().any(|key| name.eq_ignore_ascii_case(key)));
-    let sandboxed = scratch.is_some();
-    if let Some(target) = target.or_else(|| scratch.map(|path| path.join("cargo-target"))) {
-        let target = target.to_str().ok_or("review test target is not UTF-8")?;
-        for key in ["CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"] {
-            env.insert(key.into(), target.into());
-        }
-        if sandboxed {
-            env.insert("PLANGRAPH_CARGO_TARGET_DIR".into(), target.into());
-        }
-    }
-    serde_json::to_string(&env).map_err(|error| error.to_string())
 }
 
 fn startup_writability(state: Option<&str>) -> String {
