@@ -99,14 +99,6 @@ pub fn run(args: &[String]) -> i32 {
     }
     let input = io::stdin().lock();
     let result = match args.first().map(String::as_str).filter(|_| args.len() == 1) {
-        Some(
-            action @ ("merge-queue"
-            | "merge-queue-report"
-            | "merge-queue-owner"
-            | "merge-queue-acquire"),
-        ) => {
-            return crate::landing::queue::policy(action, input);
-        }
         Some("required-deploy-hosts") => {
             serde_json::from_reader::<_, HostScope>(input).map(|scope| json!(scope.required()))
         }
@@ -172,7 +164,7 @@ pub fn run(args: &[String]) -> i32 {
             };
         }
         _ => {
-            eprintln!("usage: plangraph keeper-policy required-deploy-hosts|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|order-merge-refresh-projects|close-scan-projects|batch-deploy-snapshot|batch-lane-ancestry|batch-refresh-observations|batch-merged-prs|merge-refresh|merge-scope|merge-queue|merge-queue-report|merge-queue-owner|merge-queue-acquire");
+            eprintln!("usage: plangraph keeper-policy required-deploy-hosts|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|order-merge-refresh-projects|close-scan-projects|batch-deploy-snapshot|batch-lane-ancestry|batch-refresh-observations|batch-merged-prs|merge-refresh|merge-scope");
             return 2;
         }
     };

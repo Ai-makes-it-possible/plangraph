@@ -12,6 +12,7 @@ from .store_cards import _text
 
 _LOCK_ROLES = ("router", "system", "l1", "worker", "spawner", "phase-worker")
 _OWNER_MAX = 512
+_ACQUIRE_KEYS = frozenset(("owner", "ttl_s"))
 _RELEASE_KEYS = frozenset(("token", "owner"))
 _LAND_STEPS = ("evidence", "close_parts", "host_sync", "cleanup")
 # The deploy step sits between evidence and close_parts. It is journaled in the manifest, not in the cursor,
@@ -216,7 +217,6 @@ class MergeLocksMixin:
             return self._lock_acquire(principal, repo, {"owner": body.get("owner"), "ttl_s": 1800}, now)
         if action == "release":
             return self._lock_release(principal, repo, {"owner": body.get("owner"), "token": body.get("token")}, now)
-        if action == "lock-waits": return json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "keeper-policy", "merge-queue-report"], input=json.dumps(dict(rows=self.conn.execute("SELECT owner FROM merge_locks WHERE repo='@merge-waits/' || ?", (repo,)).fetchall(), now=int(now)), default=tuple), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout)
         if action == "pending":
             rows = self.conn.execute(
                 "SELECT * FROM landing_trains WHERE repo=? AND abandoned=0 AND cursor<? ORDER BY pr",
@@ -449,11 +449,42 @@ class MergeLocksMixin:
     def _lock_acquire(self, principal, repo, body, now):
         self._require_role(principal, *_LOCK_ROLES)
         repo = _text("repo", repo, required=True, cap=512)
+        from .store_worker import _check_body, _lock_owner, _escape_principal_name
+        _check_body(body, _ACQUIRE_KEYS, "lock_acquire")
+        owner = _text("owner", body.get("owner"), required=True, cap=256)
+        owner = _lock_owner(principal, owner)
+        if len(owner) > _OWNER_MAX:
+            raise Refused("validation",
+                          f"owner (with the principal prefix) exceeds {_OWNER_MAX} characters")
+        ttl = body.get("ttl_s")
+        if (isinstance(ttl, bool) or not isinstance(ttl, int)
+                or not 1 <= ttl <= 86400):
+            raise Refused("validation", "ttl_s must be an integer in 1..86400")
+        t = int(now)
         with self._write():
-            plan = json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "keeper-policy", "merge-queue-acquire"], input=json.dumps(dict(repo=repo, body=body, role=principal.role, principal=principal.name, now=int(now), rows=self.conn.execute("SELECT repo, token, owner, expires_at FROM merge_locks WHERE repo IN (?, '@merge-waits/' || ?)", (repo, repo)).fetchall()), default=tuple), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout)
-            if "refusal" in plan:
-                raise Refused(*plan["refusal"])
-            return json.loads(self.conn.execute(*plan["statement"]).fetchall()[0][0])
+            row = self.conn.execute(
+                "SELECT token, owner, expires_at FROM merge_locks WHERE repo=?",
+                (repo,)).fetchone()
+            if row is None:
+                token = 1
+                self.conn.execute(
+                    "INSERT INTO merge_locks(repo,token,owner,expires_at)"
+                    " VALUES(?,?,?,?)", (repo, token, owner, t + ttl))
+            elif (row["owner"] != "" and row["expires_at"] > t
+                  and row["owner"] != owner):
+                raise Refused("conflict",
+                              "merge lock for repo is held by another owner")
+            elif row["owner"] != "" and row["expires_at"] > t:
+                token = row["token"]
+                self.conn.execute(
+                    "UPDATE merge_locks SET expires_at=? WHERE repo=?",
+                    (t + ttl, repo))
+            else:
+                token = row["token"] + 1
+                self.conn.execute(
+                    "UPDATE merge_locks SET token=?, owner=?, expires_at=?"
+                    " WHERE repo=?", (token, owner, t + ttl, repo))
+        return {"token": token, "owner": owner}
 
     def lock_release(self, principal, repo, body):
         """Release using the owner and generation returned by ``lock_acquire``."""

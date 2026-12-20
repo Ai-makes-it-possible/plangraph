@@ -635,7 +635,7 @@ def cmd_land(args):
     st = load_state(args.name)
     mode = frozen_landing(st).get("mode") or landing_mode_of(st)
     if keeper_landing_configured():
-        with landing_lease(json.loads(run([os.environ.get("PLANGRAPH_CI_BIN") or plangraph_command(), "landing", "ready-lease"], input=json.dumps([st, args.batch_pr, args.checks])).stdout)) as lease:
+        with landing_lease(st["repo"]) as lease:
             return land_with_lease(args, lease, st, mode)
     return land_with_lease(args, None, st, mode)
 

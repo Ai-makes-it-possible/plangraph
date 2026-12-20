@@ -305,8 +305,6 @@ proofs if the optional projection is unavailable. The Rust reply validator
 rejects results that do not match the requested projection. Name-based drops
 affect only non-revert deliveries that name the item being checked. An
 explicit revert still applies to the commits introduced by its target.
-Keeper's lease transaction also applies the Rust admission result, including
-typed refusals for malformed or unauthorized queue tickets.
 The same installed binary evaluates host-sync deployment proofs. An explicit
 `Deploy-Hosts` list stays authoritative when a host has not reported. With no
 explicit list, Keeper uses the reporting hosts.

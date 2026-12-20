@@ -74,7 +74,6 @@ pub mod hosts;
 pub mod idle_targets;
 pub mod janitor;
 pub mod lab_profile;
-pub mod landing_journal;
 pub mod lane_delete;
 pub mod lane_repo;
 pub mod live_probe;

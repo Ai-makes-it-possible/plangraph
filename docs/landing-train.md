@@ -352,20 +352,6 @@ The batch commands use the installed `plangraph` on PATH for Keeper and rollout 
 unavailable and prints a warning. Keeper-backed settlement still requires the journal.
 The journal launch reports a missing landing CLI before interpreting the Keeper
 reply. Base freshness and migration checks still run in that case.
-The Rust launcher translates a ready lease ticket to the Keeper journal request
-and preserves the journal command's exit status. When `PLANGRAPH_CI_BIN` is
-set, the readiness step uses that binary.
-
-The lander checks the exact PR head on the forge before requesting its Keeper
-lease. A ready batch keeps its first wait across retries on the same head.
-Keeper expires stale tickets and grants the oldest ready one after the current
-lease clears. The Rust lease policy validates the authenticated owner's role
-and returns one statement for both the wait record and lease row. Keeper
-executes it under its existing transaction lock. Owner validation and CI Watch
-use the same credential-shape detector. Owner validation honors the path
-exemption and CI Watch masks credential-shaped excerpts.
-`plangraph landing lock-waits OWNER/REPO` reports pending
-tickets, grant waits and the longest recorded wait in the last 24 hours.
 
 With keeper landing configured, pass `merge_batch.py build --review-runs FILE` a JSON map of PR
 numbers to item keys and keeper-bound run IDs, such as `{"42":{"demo:A":"run-aaa"}}`. Build checks
