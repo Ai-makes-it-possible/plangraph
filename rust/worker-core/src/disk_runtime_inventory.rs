@@ -24,18 +24,27 @@ fn remaining(deadline: Instant) -> io::Result<Duration> {
 /// Obtain hygiene evidence from proc or the authoritative reader. If the reader fails,
 /// preserve readable references and flag any resulting inventory as degraded.
 pub fn hygiene_references(deadline: Instant) -> io::Result<HygieneInventory> {
-    read_inventory(deadline, false)
+    read_inventory(Path::new("/proc"), deadline, false)
 }
 
 /// Read disk hygiene evidence under the scope configured for the cleanup service.
 pub fn hygiene_cleanup_references(deadline: Instant) -> io::Result<HygieneInventory> {
+    hygiene_cleanup_references_from(Path::new("/proc"), deadline)
+}
+
+/// Resolve the service setting before scanning the supplied proc filesystem.
+fn hygiene_cleanup_references_from(root: &Path, deadline: Instant) -> io::Result<HygieneInventory> {
     let single_user =
         std::env::var_os("PG_PROCESS_INVENTORY").is_some_and(|value| value == "own-user");
-    read_inventory(deadline, single_user)
+    read_inventory(root, deadline, single_user)
 }
 
 /// Prefer complete evidence, using the service's local fallback only after a reader failure.
-fn read_inventory(deadline: Instant, single_user: bool) -> io::Result<HygieneInventory> {
+fn read_inventory(
+    root: &Path,
+    deadline: Instant,
+    single_user: bool,
+) -> io::Result<HygieneInventory> {
     static READER_FAULT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     if reader_only() {
         return read_hygiene_processes(&process_reader(), deadline);
@@ -44,13 +53,13 @@ fn read_inventory(deadline: Instant, single_user: bool) -> io::Result<HygieneInv
     // SAFETY: geteuid has no preconditions.
     let uid = unsafe { libc::geteuid() };
     resolve_hygiene(
-        scan_hygiene_processes(Path::new("/proc"), deadline),
+        scan_hygiene_processes(root, deadline),
         || read_cached_hygiene_processes(&process_reader(), deadline, &READER_FAULT),
         || {
             if single_user {
-                scan_single_user_processes(Path::new("/proc"), deadline, uid)
+                scan_single_user_processes(root, deadline, uid)
             } else {
-                scan_degraded_processes(Path::new("/proc"), deadline, uid)
+                scan_degraded_processes(root, deadline, uid)
             }
         },
     )

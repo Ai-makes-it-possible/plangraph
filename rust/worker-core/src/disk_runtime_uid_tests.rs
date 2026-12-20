@@ -48,7 +48,6 @@ fn single_user_inventory_reclaims_idle_sibling() {
     let uid = unsafe { libc::geteuid() };
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
-    fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
     let proc = root.join("proc");
     fs::create_dir(&proc).unwrap();
     let cutoff = SystemTime::now();
@@ -145,4 +144,38 @@ fn single_user_inventory_keeps_denied_own_processes_fail_closed() {
         scan_single_user_processes(temp.path(), Instant::now() + Duration::from_secs(3), uid)
             .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+}
+
+/// Exercise the service environment selection with both strict and unavailable-reader policies.
+#[test]
+fn single_user_inventory_service_setting_controls_fallback() {
+    const PROC: &str = "PG_TEST_HYGIENE_PROC_FIXTURE";
+    // SAFETY: geteuid has no preconditions.
+    if unsafe { libc::geteuid() } == 0 {
+        return; // UID zero can read the otherwise denied fixture.
+    }
+    if let Some(proc) = std::env::var_os(PROC) {
+        let proc = PathBuf::from(proc);
+        let rows =
+            super::hygiene_cleanup_references_from(&proc, Instant::now() + Duration::from_secs(5));
+        if std::env::var_os("PG_PROCESS_INVENTORY").is_some_and(|mode| mode == "own-user") {
+            let rows = rows.unwrap();
+            assert!(rows.reader_notice.unwrap().contains("own-user"));
+        } else {
+            assert_eq!(rows.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        }
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let task = fixture_process(temp.path(), "1", 0, temp.path());
+    fs::set_permissions(task.join("fd"), fs::Permissions::from_mode(0o000)).unwrap();
+    for mode in ["", "own-user"] {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "disk_runtime::hygiene::uid_tests::single_user_inventory_service_setting_controls_fallback"])
+            .env(PROC, temp.path())
+            .env("PG_PROCESS_INVENTORY", mode)
+            .env("PG_PROCESS_CWD_READER", temp.path().join("missing-reader"))
+            .output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
 }

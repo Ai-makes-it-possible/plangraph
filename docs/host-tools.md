@@ -164,6 +164,9 @@ and working privileged reader take precedence. If they are unavailable, disk
 hygiene reads its user's live process paths and keeps any readable cwd or file
 reference from another UID. A referenced candidate reports `busy`. An
 unreadable live process belonging to the service UID still stops cleanup.
+For a visible foreign reference with inaccessible metadata, the inventory
+keeps the reported name and any host alias it can resolve, including after
+the referenced file was deleted.
 
 This setting relies on the host keeping workloads that use the cleanup roots
 under the service UID. Linux can hide paths held by other UIDs. The report

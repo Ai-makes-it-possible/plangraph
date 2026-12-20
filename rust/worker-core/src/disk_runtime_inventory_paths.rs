@@ -66,7 +66,13 @@ fn retain_visible_name(paths: &mut BTreeSet<Vec<u8>>, name: &Path) {
         bytes.strip_suffix(b" (deleted)").unwrap_or(bytes),
     ));
     paths.insert(name.as_os_str().as_bytes().to_vec());
-    if let Ok(canonical) = name.canonicalize() {
+    let canonical = resolve_deleted_path(name, None).or_else(|error| {
+        let (Some(parent), Some(leaf)) = (name.parent(), name.file_name()) else {
+            return Err(error);
+        };
+        parent.canonicalize().map(|directory| directory.join(leaf))
+    });
+    if let Ok(canonical) = canonical {
         paths.insert(canonical.into_os_string().into_encoded_bytes());
     }
 }
@@ -128,4 +134,62 @@ pub(in crate::disk_runtime) fn place(
         return Err(invalid_inventory());
     }
     Ok(vec![])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    /// Readable names remain protective when metadata is denied or the path has been deleted.
+    #[test]
+    fn foreign_reference_preserves_deleted_names_and_host_aliases() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let physical = root.join("physical");
+        fs::create_dir(&physical).unwrap();
+        let alias = root.join("alias");
+        symlink(&physical, &alias).unwrap();
+        let link = root.join("fd");
+        symlink(alias.join("artifact (deleted)"), &link).unwrap();
+        let mut paths = BTreeSet::new();
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } != 0 {
+            fs::set_permissions(&physical, fs::Permissions::from_mode(0o000)).unwrap();
+            assert_eq!(
+                fs::metadata(&link).unwrap_err().kind(),
+                io::ErrorKind::PermissionDenied
+            );
+            insert_link(&link, &mut paths, None, true).unwrap();
+            assert!(paths.contains(alias.join("artifact").as_os_str().as_bytes()));
+            assert!(paths.contains(physical.join("artifact").as_os_str().as_bytes()));
+            fs::remove_dir(&physical).unwrap();
+            crate::run::record_io::create_private_dir(&physical).unwrap();
+        }
+        // The link resolves to a real file, but its synthetic mount table cannot place it.
+        fs::write(physical.join("artifact (deleted)"), b"held").unwrap();
+        let dev = file_identity(&fs::metadata(&link).unwrap()).0;
+        let mounts = (
+            vec![Mount {
+                dev,
+                root: "/".into(),
+                point: "/outside".into(),
+            }],
+            vec![Mount {
+                dev,
+                root: "/".into(),
+                point: "/".into(),
+            }],
+        );
+        assert!(place(
+            &fs::read_link(&link).unwrap(),
+            Some(&fs::metadata(&link).unwrap()),
+            Some(&mounts)
+        )
+        .is_err());
+        paths.clear();
+        insert_link(&link, &mut paths, Some(&mounts), true).unwrap();
+        assert!(paths.contains(alias.join("artifact").as_os_str().as_bytes()));
+        assert!(paths.contains(physical.join("artifact").as_os_str().as_bytes()));
+    }
 }
