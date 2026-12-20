@@ -80,7 +80,7 @@ A refusal reports `disk_low` and measured GB and uses RAM's overflow
 or queue mechanism. Remote readiness uses `disk_floor_gb` (default 5) and
 optional `work_drives`; the receiving spawner also checks live disk before launching.
 
-Writers, fixers, and reviews without a worker lease receive the admitted Cargo
+Writers and fixers without a worker lease receive the admitted Cargo
 placement in `CARGO_TARGET_DIR`.
 Spawned builds also use host-configured cache variables. See the sccache
 settings in [Worker disk rollout](worker-disks.md).

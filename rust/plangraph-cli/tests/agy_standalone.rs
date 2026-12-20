@@ -1,6 +1,40 @@
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
+/// The installed CLI projects an isolated review target through the shared host command.
+#[test]
+fn review_cargo_environment_cli_projects_scratch_target() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let target = scratch.path().join("cargo-target");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .args(["host", "review-cargo-env"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let request = serde_json::json!({
+        "env": {"CARGO_TARGET_DIR": "/fixture/ambient", "PLANGRAPH_ADMITTED_CARGO_TARGET": "old"},
+        "scratch": scratch.path(),
+    });
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(request.to_string().as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let env: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(env["CARGO_TARGET_DIR"], serde_json::json!(target));
+    assert_eq!(env["CARGO_BUILD_BUILD_DIR"], env["CARGO_TARGET_DIR"]);
+    assert_eq!(env["PLANGRAPH_CARGO_TARGET_DIR"], env["CARGO_TARGET_DIR"]);
+    assert!(env.get("PLANGRAPH_ADMITTED_CARGO_TARGET").is_none());
+}
+
 /// Review, implementation, and research fallbacks can use their headless tools.
 #[test]
 fn standalone_agy_carries_role_specific_permissions() {

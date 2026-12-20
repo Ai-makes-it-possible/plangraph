@@ -2,8 +2,8 @@
 
 - plan_source. D-7341 in pipeline-plan-1095, the 2026-12-20 incident in the implementation brief, and the original keeper digest preserved in the December 4 spec.
 - base commit. 1d565231e3fac7a495063e288ea4d698a4f6bcb5
-- card SHA-256. 08d3084575c80ae099e06f75cdaaa7c88f57669c4d11f25fdce8f8e3c84887b7
-- tree SHA-256. 63960a531a4a14137cab991e2d0b7c91be4db4d07b542dac090cc698fefa58cf
+- card SHA-256. 3e14a1c4db04e0f927f398ff946fc0244b3c137b3030f9be712a6dedf0f0a82b
+- tree SHA-256. 5eb429ee75c7dcdb9cf0586e8f1e39e6370103c6df7ced3b5b891368ededac37
 - evidence_after_deploy. Record an admitted review-seat dry run on a worker with configured build mounts, with the absence of a managed target and without starting a seat.
 
 ## Objective
@@ -28,8 +28,9 @@ Keep native writer admission on `cargo_build_target::resolve_native` and its exi
 
 ## Tests
 
-- `review_request_skips_cargo_admission_with_configured_mount` drives the Rust launch adapter with configured mounts and no pin. The adapter must return a launch spec without a target, even when the configured path would fail Cargo mount admission.
+- `review_request_skips_cargo_admission_with_configured_mount` records the environment received by the adapter. The configured mount list is inherited, and the adapter receives no injected pin or target.
 - `review_launch_without_a_cargo_pin` drives `SpawnerRunner.spawn` with a configured mount, no pin, and inherited target overrides. It replaces `tests/test_claude_child_env.py::test_spawn_path_child_env_is_exactly_the_allowlist`. The dry Claude launch preserves the expected environment, including inherited cache settings, and strips Cargo placement and fields outside the allowlist.
+- `cargo_review_env::tests` covers inherited target removal, explicit and scratch-derived targets, compiler wrapper discovery, cache configuration, unavailable wrappers, and the `CARGO_INCREMENTAL` build and CI policies. `review_cargo_environment_cli_projects_scratch_target` exercises the installed `plangraph` command.
 - `native_implement_admits_a_build_mount_with_136_gib_free` drives native admission with a writable, separate filesystem fixture and the incident's free-space reading. It verifies the admitted placement and a refusal after headroom drops below the configured floor.
 
 ## Non-goals

@@ -75,6 +75,75 @@ pub fn configure(command: &mut Command) {
     let _ = command;
 }
 
+/// Discover a launch's compiler wrapper and discard stale cache settings.
+pub(crate) fn configure_launch(
+    env: &mut BTreeMap<String, String>,
+    home: Option<&Path>,
+    host: &dyn Fn(&str) -> Option<String>,
+) {
+    use std::ffi::OsStr;
+    let get = |name: &str| {
+        env.get(name)
+            .filter(|value| !value.is_empty())
+            .cloned()
+            .or_else(|| host(name).filter(|value| !value.is_empty()))
+    };
+    let search = env.get("PATH").cloned().or_else(|| host("PATH"));
+    let find = |name: &str| {
+        crate::env_check::find_cli(
+            name,
+            Some(OsStr::new(search.as_deref().unwrap_or_default())),
+        )
+        .and_then(|path| std::path::absolute(path).ok())
+    };
+    let is_sccache = |name: &str| {
+        Path::new(name)
+            .file_name()
+            .and_then(OsStr::to_str)
+            .is_some_and(|name| {
+                name.eq_ignore_ascii_case("sccache") || name.eq_ignore_ascii_case("sccache.exe")
+            })
+    };
+    let inherited = get("RUSTC_WRAPPER");
+    let existing = inherited.as_deref().and_then(find);
+    let named = get("PLANGRAPH_SCCACHE");
+    let sccache = if let Some(name) = named {
+        find(&name)
+    } else {
+        existing
+            .clone()
+            .filter(|_| inherited.as_deref().is_some_and(is_sccache))
+            .or_else(|| home.and_then(|home| find(home.join(".local/bin/sccache").to_str()?)))
+            .or_else(|| find("sccache"))
+    };
+    let wrapper = existing
+        .as_ref()
+        .filter(|_| inherited.as_deref().is_some_and(|name| !is_sccache(name)))
+        .or(sccache.as_ref());
+    let cap = get("PLANGRAPH_SCCACHE_CACHE_SIZE")
+        .or_else(|| get("SCCACHE_CACHE_SIZE"))
+        .unwrap_or_else(|| "20G".into());
+    let directory = get(DIRECTORY).or_else(|| {
+        home.map(|home| {
+            self::directory(home)
+                .unwrap_or_else(|| home.join(".cache/plangraph/sccache"))
+                .to_string_lossy()
+                .into_owned()
+        })
+    });
+    env.remove("RUSTC_WRAPPER");
+    env.remove(DIRECTORY);
+    if let Some(wrapper) = wrapper.and_then(|path| path.to_str()) {
+        env.insert("RUSTC_WRAPPER".into(), wrapper.into());
+    }
+    if wrapper.is_some() && wrapper == sccache.as_ref() {
+        env.insert("SCCACHE_CACHE_SIZE".into(), cap);
+        if let Some(directory) = directory {
+            env.insert(DIRECTORY.into(), directory);
+        }
+    }
+}
+
 /// Normalize paths from equivalent Git worktrees while preserving explicit cache bases.
 #[cfg(target_os = "linux")]
 fn configure_basedir(command: &mut Command) {

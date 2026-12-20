@@ -158,6 +158,7 @@ mod tests {
             .env(CASE, test)
             .env(BUILD_MOUNTS, dir.path())
             .env_remove(PIN_ENV)
+            .env_remove("CARGO_TARGET_DIR")
             .env_remove("PLANGRAPH_DISK_MIN_FREE_PERCENT")
             .env("XDG_CONFIG_HOME", dir.path())
             .output()
@@ -177,12 +178,19 @@ mod tests {
                     json!({"argv":["true"],"cwd":mount,"stdin":null,"env":{}}).to_string(),
                 )
                 .unwrap();
-                let adapter = script(mount, r#"cat >/dev/null; cat "$(dirname "$0")/spec.json""#);
-                let spec = adapter
+                let adapter = script(
+                    mount,
+                    r#"cat >/dev/null
+printf '%s\n' "${PLANGRAPH_BUILD_MOUNTS-}" "${PLANGRAPH_ADMITTED_CARGO_TARGET+set}" "${CARGO_TARGET_DIR+set}" > "${0%/*}/received"
+cat "${0%/*}/spec.json""#,
+                );
+                adapter
                     .request(mount, &json!({"role":"review"}), Duration::from_secs(5))
                     .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
-                assert!(!spec.env.contains_key("CARGO_TARGET_DIR"));
-                assert!(!spec.env.contains_key(PIN_ENV));
+                assert_eq!(
+                    fs::read_to_string(mount.join("received")).unwrap(),
+                    format!("{}\n\n\n", mount.display())
+                );
             },
         );
     }

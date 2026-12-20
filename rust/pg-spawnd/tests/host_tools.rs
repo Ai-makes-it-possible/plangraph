@@ -57,18 +57,28 @@ fn review_launch_without_a_cargo_pin() {
     let temp = tempfile::tempdir().unwrap();
     let mut command = test_python::command();
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src");
+    let helper = std::path::Path::new(env!("CARGO_BIN_EXE_pg-spawnd"));
+    let path = std::env::join_paths(
+        std::iter::once(helper.parent().unwrap().to_owned())
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let wrapper = temp.path().join("sccache");
+    pg_worker_core::executable_test_support::write_private_executable(&wrapper, "#!/bin/sh\n");
     command
         .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("PATH", path)
         .env("PYTHONPATH", source)
-        .env("PLANGRAPH_BIN", env!("CARGO_BIN_EXE_pg-spawnd"));
+        .env("PLANGRAPH_BIN", helper);
     let output = command
         .current_dir(temp.path())
         .env("HOME", temp.path())
         .env("XDG_CONFIG_HOME", temp.path().join("config"))
         .env("CLAUDE_CONFIG_DIR", temp.path().join("claude"))
-        .env("RUSTC_WRAPPER", "sccache")
+        .env("RUSTC_WRAPPER", wrapper)
+        .env("SCCACHE_DIR", temp.path().join("cache"))
         .env("SCCACHE_CACHE_SIZE", "12G")
+        .env("PLANGRAPH_RUST_BUILD_INCREMENTAL", "false")
         .env("TEST_UNLISTED", "fixture")
         .env("PLANGRAPH_BUILD_MOUNTS", temp.path())
         .env("cargo_target_dir", temp.path().join("ambient"))
@@ -87,18 +97,11 @@ async def prepare():
     job = await runner.spawn("Review the fixture", "claude-haiku-5-5", client="claude",
                              role="review", dry_run=True, prepare_launch=True, gateway_online=False)
     env = runner._child_envs[job.job_id]
-    return dict(status=job.status, fields=list(env), values_ok=all(
+    return dict(status=job.status, fields=list(env), incremental=env.get('CARGO_INCREMENTAL'), values_ok=all(
         env.get(k) == os.environ[k] for k in ('HOME', 'CLAUDE_CONFIG_DIR', 'XDG_CONFIG_HOME',
                                                  'RUSTC_WRAPPER', 'SCCACHE_CACHE_SIZE'))
         and env['PWD'] == os.getcwd() and env.get('SCCACHE_DIR') == os.environ.get('SCCACHE_DIR'))
-rows = []
-for cache in (None, "", "fixture-cache"):
-    if cache is None:
-        os.environ.pop('SCCACHE_DIR', None)
-    else:
-        os.environ['SCCACHE_DIR'] = cache
-    rows.append(asyncio.run(prepare()))
-print(json.dumps(rows))
+print(json.dumps(asyncio.run(prepare())))
 "#,
         ])
         .output()
@@ -108,9 +111,9 @@ print(json.dumps(rows))
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let results: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(results.len(), 3);
-    let mut fields = vec![
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let fields = [
+        "CARGO_INCREMENTAL",
         "CLAUDE_CODE_SHELL",
         "CLAUDE_CONFIG_DIR",
         "HOME",
@@ -118,18 +121,13 @@ print(json.dumps(rows))
         "PWD",
         "RUSTC_WRAPPER",
         "SCCACHE_CACHE_SIZE",
+        "SCCACHE_DIR",
         "XDG_CONFIG_HOME",
     ];
-    for (index, result) in results.iter().enumerate() {
-        if index == 1 {
-            fields.push("SCCACHE_DIR");
-        }
-        fields.sort_unstable();
-        assert_eq!(
-            result,
-            &serde_json::json!({"status":"dry_run", "fields":fields, "values_ok":true})
-        );
-    }
+    assert_eq!(
+        result,
+        serde_json::json!({"status":"dry_run", "fields":fields, "incremental":"0", "values_ok":true})
+    );
 }
 
 #[cfg(unix)]

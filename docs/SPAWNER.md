@@ -334,10 +334,9 @@ scope and the manifest digest. Joined receipts store each seat once and share
 one prior manifest across reused witnesses. The validator also reads older
 receipts with a prior manifest embedded in each witness. Dispatch releases
 the patch plan before validating and writing the joined receipt.
-On a host with build mounts, the launch adapter takes an admitted Cargo
-placement from Rust. Launch preparation revalidates the pin before assigning
-the review's Cargo target. The request refuses an unavailable mount before
-starting the adapter. On Unix, adapter pipes close at the capture deadline
+The review launch adapter prepares seats independently of the host's Cargo
+mounts. A test-enabled harness can provide its own isolated target.
+On Unix, adapter pipes close at the capture deadline
 even when a descendant still holds its pipe ends.
 
 The executor reserves free slots before preparing a launch. It reconciles and
