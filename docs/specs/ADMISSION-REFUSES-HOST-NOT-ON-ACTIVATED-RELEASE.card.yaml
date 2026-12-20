@@ -11,7 +11,9 @@
         "rust/plangraph-cli/src/host_sync_release/fleet.rs",
         "rust/pg-spawnd/src/native_writer_commands.rs",
         "rust/plangraph-cli/src/feeder/capacity.rs",
-        "deploy/host-ready/host-ready.service"
+        "deploy/host-ready/host-ready.service",
+        "rust/worker-core/src/worker_host.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_markers.rs"
       ],
       "write_set": [
         "rust/worker-core/src/lib.rs",
@@ -29,12 +31,19 @@
         "deploy/host-ready/host-ready.service",
         "rust/plangraph-cli/src/host_sync.rs",
         "rust/plangraph-cli/src/feeder/runtime/tests.rs",
+        "rust/plangraph-cli/src/deploy_manifest/stamp.rs",
+        "rust/plangraph-cli/src/host_sync_release.rs",
+        "rust/plangraph-cli/src/host_sync_release/publication.rs",
+        "rust/plangraph-cli/src/host_sync_release/process_reader.rs",
         "changelog.d/ADMISSION-REFUSES-HOST-NOT-ON-ACTIVATED-RELEASE.md"
       ],
       "exports": [
         "host_out_of_sync",
         "host-sync --check-release --current",
-        "host readiness release admission row"
+        "host readiness release admission row",
+        "ReleaseReceipt schema 3",
+        "activated-generation.json",
+        "release_admission_pilot_host"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
@@ -51,7 +60,7 @@
         "live-step",
         "public-contract"
       ],
-      "estimate_tokens": 41600
+      "estimate_tokens": 64000
     }
   }
 }

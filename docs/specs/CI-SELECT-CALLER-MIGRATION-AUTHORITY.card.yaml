@@ -8,7 +8,8 @@
         "rust/pg-policy/src/line_policy.rs",
         "rust/pg-policy/src/python_ports.rs",
         "rust/plangraph-cli/src/ci_select/mod.rs",
-        ".github/workflows/tests.yml"
+        ".github/workflows/tests.yml",
+        "rust/pg-policy/src/main.rs"
       ],
       "write_set": [],
       "exports": [
@@ -22,7 +23,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "git merge-base --is-ancestor 0d7da35e6 HEAD && test ! -e tools/ci_select.py && test -s \"$CI_SELECT_AUTHORITY_EVIDENCE\" && jq -e '.decision_id == \"D-7222\" and (.covered_commit | startswith(\"0d7da35e6\") and length == 40) and (.comparison_base | length == 40) and .language_gate == \"pass\" and (.callers | length > 0) and (.test_dispositions | length > 0)' \"$CI_SELECT_AUTHORITY_EVIDENCE\"",
+      "check_cmd": "pg_selector_head=$(git rev-parse --verify '0d7da35e6^{commit}') && pg_selector_base=$(git rev-parse --verify 'c41bc8717^{commit}') && test \"$pg_selector_base\" = \"$(git rev-parse \"$pg_selector_head^\")\" && git merge-base --is-ancestor \"$pg_selector_head\" HEAD && test ! -e tools/ci_select.py && jq -e --arg head \"$pg_selector_head\" --arg base \"$pg_selector_base\" '.decision_id == \"D-7222\" and .covered_commit == $head and .comparison_base == $base and (.callers | type == \"array\" and length > 0) and (.test_dispositions | type == \"array\" and length > 0)' \"$CI_SELECT_AUTHORITY_EVIDENCE\" && cargo run --quiet --locked --manifest-path rust/Cargo.toml -p pg-policy -- --base \"$pg_selector_base\" --head \"$pg_selector_head\"",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

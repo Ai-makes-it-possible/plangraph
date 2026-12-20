@@ -11,7 +11,10 @@
         "rust/pg-spawnd/src/run_query_cli.rs",
         "deploy/manifest.toml",
         "rust/pg-policy/src/line_policy/port_invocation.rs",
-        "rust/pg-spawnd/src/adapter.rs"
+        "rust/pg-spawnd/src/adapter.rs",
+        "rust/plangraph-cli/src/site/config.rs",
+        "src/plangraph/planner/routing.py",
+        "tools/new_code_decisions_index.txt"
       ],
       "write_set": [
         "catalog/ai-registry.json",
@@ -22,12 +25,16 @@
         "rust/pg-spawnd/tests/claude_legs.rs",
         "tools/plangraph-spawn",
         "docs/site-config.md",
+        "catalog/ai-registry.schema.json",
+        "examples/native-claude.json.example",
         "changelog.d/CLAUDE-LEGS-SPAWNABLE-OFF-BY-DEFAULT.md"
       ],
       "exports": [
         "claude-opus-5-5-high",
         "claude-sonnet-5-5-high",
-        "native Claude leg enable list",
+        "claude-haiku-5-5-high",
+        "native_cli_legs",
+        "native-claude.json",
         "plangraph spawn-cli"
       ],
       "forbid_paths": [
@@ -44,7 +51,7 @@
         "public-contract",
         "live-step"
       ],
-      "estimate_tokens": 25600
+      "estimate_tokens": 35200
     }
   }
 }

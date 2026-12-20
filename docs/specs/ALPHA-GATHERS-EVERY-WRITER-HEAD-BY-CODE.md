@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper digest for `plangraph:ALPHA-GATHERS-EVERY-WRITER-HEAD-BY-CODE`.
 - base commit. `e75569ca387213a86155c6c1a8727b4f225d4b9a`.
-- card SHA-256. `0835cb936eb02f0f65eea2709ecc67ca779e743856fadade3b48adcbb1e5e522`.
-- tree SHA-256. `990f98592a81a6582f4cb68161394f130b90d64ad78fe760a900c35086b08cf7`.
+- card SHA-256. `a7d990db2365d56410d3c103b0e10d2b04387105ec0193b51c388c1c0b195912`.
+- tree SHA-256. `6a91bb7e794e585b02dd133ec85de24ce10da499645605148d9f8d4c9aabe578`.
 - evidence_after_deploy. Record two independent batch branches where one is held for a red check and the other reaches the queue, with one deduplicated finding for a stranded head and retained coverage of historical alpha.
 
 ## Objective
@@ -20,7 +20,9 @@ For a new batch, the coordinator owns an immutable green main baseline and uniqu
 
 ## Call paths
 
-Fresh feeder and direct native writers default to pinned main. A fix or dependency-stacked writer uses its explicitly bound branch/base and existing justification. Record the exact comparison base. Reject alpha and beta as destinations for new work. Replace the terminal auto-collect call with preservation and branch delivery. In oversight, evaluate each delivered or held terminal head against its expected batch ref and a matching PR or recorded hold. Emit a finding if a head remains without an acknowledged disposition after the current intake age threshold. Deduplicate by run and head. Keep idle observations tied to the existing ready-work and fresh capacity inputs. Existing tranche heads are tracked against their ledger disposition and reference PR. One held branch does not hold another.
+Fresh feeder and direct native writers default to pinned main. A fix or dependency-stacked writer uses its explicitly bound branch/base and existing justification. Record the exact comparison base. Reject alpha and beta as destinations for new work. Replace the terminal `Driver::collect_alpha` callback with exact-head preservation and existing branch delivery. Update its fake implementation in `native_writer_test_driver.rs`, its delegation in `native_writer_crash_fixture.rs`, and the direct fixture assertions in `native_writer_tests.rs` and `native_writer_quota_tests.rs`.
+
+In `oversight/checks/alpha.rs::evaluate`, resolve the repository slug from its configured checkout and use one bounded, paginated `Gh::pages("pulls?state=open&per_page=100", None)` lookup per repository per pass, following `oversight/checks/ready.rs::observe_in_repository`. Require same head repository, exact destination branch, exact writer head and PR base `main`. Use a verified landing receipt for a merged head and the recorded run disposition for an active hold. A complete lookup without a match permits a stranded-head finding after the existing 15-minute threshold. For unavailable or malformed forge data set `Observation.complete=false` with an explicit `blind` reason, retain previous forge-dependent findings and keep evaluating independently observable holds and idle places. An absent PR must never be inferred from a failed lookup. Deduplicate by run and head. Existing tranche heads use their ledger disposition and reference PR.
 
 ## Reuse
 
@@ -28,7 +30,7 @@ Use `native_writer_host.rs::publish_head`, `native_writer_push.rs`, `native_writ
 
 ## Tests
 
-`fresh_writer_defaults_to_main_and_never_calls_alpha_intake` drives the ordinary writer start and completion. `red_sibling_does_not_block_batch_branch_delivery` drives two disjoint branch deliveries with a red first result. Verify preserved exact heads and unchanged alpha/beta refs. `stranded_head_and_idle_places_emit_one_finding_each` exercises repeated passes, missing and restored PR evidence, existing historical disposition and fresh capacity timing. Exercise respawn after a lost push response.
+`fresh_writer_defaults_to_main_and_never_calls_alpha_intake` drives the ordinary writer start and completion. `red_sibling_does_not_block_batch_branch_delivery` drives two disjoint branch deliveries with a red first result. Verify preserved exact heads and unchanged alpha/beta refs. `stranded_head_and_idle_places_emit_one_finding_each` exercises repeated passes, complete missing and restored PR evidence, a same-branch PR at a different head, and fresh capacity timing. A forge failure or malformed page must leave the prior finding state unresolved while idle detection continues. Exercise respawn after a lost push response.
 
 ## Non-goals
 

@@ -2,7 +2,7 @@
 
 - plan_source. Supplied keeper digest for `plangraph:CI-SELECT-CALLER-MIGRATION-AUTHORITY`.
 - base commit. `e75569ca387213a86155c6c1a8727b4f225d4b9a`.
-- card SHA-256. `0cdd22376502ba7c9ab603a060bd273c2ad704b6ea3405efa44405eec68dbcfc`.
+- card SHA-256. `9ace82a836eec8657174ae6768b46f6b81b46b7ae38603a4153c562e00a90c91`.
 - tree SHA-256. `227af12c258b7394f0b2aa53997fa14ef047e0ec9b2752c546e965d3a724c08f`.
 - evidence_after_deploy. Retain the operator decision or verified existing decision, the affected commit and parent, and the pinned language-gate result in the keeper item.
 
@@ -12,7 +12,7 @@ Bind the already landed selector migration's actual caller edits and Rust test r
 
 ## Decision sources
 
-Commit `0d7da35e6` removed `tools/ci_select.py`, converted callers and records `Python-Edit: D-7222 CI selection moved to Rust` and `Test-Removal: D-7207`. Its immediate parent `c41bc8717` already contains D-7222 in `tools/new_code_decisions_index.txt:12`, as does the pinned main. `rust/pg-policy/src/line_policy.rs::python_authorized` reads trusted operator decisions and `rust/pg-policy/src/python_ports.rs` validates port declarations and surviving references. Verify the authorized decision's path and test scope and use the actual comparison base for each gate receipt.
+Commit `0d7da35e6` removed `tools/ci_select.py`, converted callers and records `Python-Edit: D-7222 CI selection moved to Rust` and `Test-Removal: D-7207`. The sole `comparison_base` is its immediate parent `c41bc8717`. That tree already contains D-7222 in `tools/new_code_decisions_index.txt:12`. `rust/pg-policy/src/line_policy.rs::python_authorized` reads trusted operator decisions and `rust/pg-policy/src/python_ports.rs` validates port declarations and surviving references. Verify the authorized decision's path and test scope against this comparison.
 
 ## State and ownership
 
@@ -24,7 +24,7 @@ Replay the native CI selector and the base-pinned language decision over the exa
 
 ## Reuse
 
-Use `pg-policy check-new-code-lang` and the existing Rust CI selector and tests. Any separately needed authority publication follows the existing operator decision index workflow.
+Use the native `check-new-code-lang` gate and the existing Rust CI selector and tests. The binary entry point in `rust/pg-policy/src/main.rs::main` accepts `--base` and `--head` directly, so the card invokes `pg-policy` with those two flags. Any separately needed authority publication follows the existing operator decision index workflow.
 
 ## Tests
 
@@ -36,4 +36,4 @@ A new code port, rewriting history or a permission exception for unrelated Pytho
 
 ## Acceptance
 
-Run the card check and record the full commit, full comparison base, exact affected caller and test inventory, decision ID and gate verdict. Record an unresolved authority gap if the historical check cannot be established.
+Run the card check. It resolves the full migration commit and parent through Git, verifies the evidence pins both exactly, and recomputes the native language gate over that range. Record the command result, exact affected caller and test inventory and decision ID. If the historical gate refuses, retain the diagnostics and record an unresolved authority gap.

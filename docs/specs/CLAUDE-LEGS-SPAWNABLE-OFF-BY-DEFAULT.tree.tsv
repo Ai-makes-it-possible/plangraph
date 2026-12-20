@@ -7,4 +7,6 @@ rust/pg-spawnd/src/run_query_cli.rs	write	135	catalog, route and spawn adapter	c
 rust/pg-spawnd/tests/claude_legs.rs	write	290	installed/source CLI integration fixtures	new
 tools/plangraph-spawn	write	15	source CLI compatibility entry	changed
 docs/site-config.md	write	35	native Claude enable switch	changed
+catalog/ai-registry.schema.json	write	90	typed native_cli_legs catalog section	changed
+examples/native-claude.json.example	write	10	site opt-in policy example	new
 changelog.d/CLAUDE-LEGS-SPAWNABLE-OFF-BY-DEFAULT.md	write	10	release fragment	new

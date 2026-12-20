@@ -18,11 +18,21 @@
         "rust/plangraph-cli/src/fast_check_lane_gate.rs",
         "rust/plangraph-cli/src/fast_checks.rs",
         "rust/plangraph-cli/tests/fast_checks.rs",
+        "rust/worker-core/src/fast_check_stamp/landing_gate/candidate.rs",
+        "rust/worker-core/src/fast_check_stamp/landing_gate.rs",
+        "rust/plangraph-cli/src/fast_check_worktree.rs",
+        "rust/plangraph-cli/src/ci_watch/mod.rs",
+        "rust/plangraph-cli/src/ci_watch/scan.rs",
+        "rust/plangraph-cli/src/ci_watch/github.rs",
+        "rust/plangraph-cli/src/ci_watch/train_reds.rs",
+        "rust/plangraph-cli/src/ci_watch/train_reds_tests.rs",
         "changelog.d/CI-TRAIN-REDS-FOUND-BEFORE-CI.md"
       ],
       "exports": [
         "fast-checks --require-merge-candidate HEAD --base BASE",
-        "joined regression inventory"
+        "joined regression inventory",
+        "candidate/regression-replay",
+        "regression_plan_sha256"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
@@ -30,13 +40,13 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib join_regressions && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test fast_checks queue_candidate_replays_recent_reds_before_admission",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib join_regressions && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test fast_checks queue_candidate_replays_recent_reds_before_admission && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib ci_watch::train_reds",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [
         "public-contract"
       ],
-      "estimate_tokens": 19200
+      "estimate_tokens": 44800
     }
   }
 }

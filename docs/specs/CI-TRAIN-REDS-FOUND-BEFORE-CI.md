@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper digest for `plangraph:CI-TRAIN-REDS-FOUND-BEFORE-CI`.
 - base commit. `e75569ca387213a86155c6c1a8727b4f225d4b9a`.
-- card SHA-256. `10eb449e938a2e888797056c06180befbccb47bfa568d45c5ee4893e4cc3c05c`.
-- tree SHA-256. `14e63ff6e81c41c44ee2398d608130378e484c78dde8d29f8ff38ed5f9d8941a`.
+- card SHA-256. `d1b8c42c9492494b9ad259ba57065175cca5b6fbb8ffa7fc42c90dcc3207443c`.
+- tree SHA-256. `b20fccd7f4b8bc5229a28f6f99d537d58c5e3d6a32a56716a0af46ddcea78505`.
 - evidence_after_deploy. Record the latest ten historical candidate identities, cause-to-check mapping, and preflight receipt for a production queue candidate with matching main and head. Use the D-7264 receipt as historical evidence.
 
 ## Objective
@@ -16,11 +16,15 @@ D-7208 supplies the CI speed objective. D-7264 records merged historical impleme
 
 ## State and ownership
 
-Build the history input from the ten distinct historical candidate heads, using run, attempt, job, workflow revision and observed error as provenance. Deduplicate repeated causes while preserving every affected run. Store the nested selector inventory alongside `join-regressions.toml`. Bind the candidate receipt to PR head, comparison base, tested tree and inventory digest, using existing fast-check receipts. A rebase, changed head, replaced inventory or missing baseline invalidates a prior receipt. The queue owner sees a blocked, actionable result with the failing IDs. A failed run keeps no green receipt.
+CI Watch owns the dynamic data in its existing `ci-watch/reruns.json` store under the plangraph state root. Add a defaulted, repository-keyed `candidate_failures` member to `rust/plangraph-cli/src/ci_watch/mod.rs::Reruns`. Each repository row has `schema: 1`, `observed_through`, `complete` and up to ten distinct failed candidate heads ordered by newest observed failed attempt. Each head retains comparison ref, run ID, attempt, job ID, workflow revision, observed failure class and canonical selector when available. Deduplicate keys by candidate head/run/attempt/job/selector. Retry attempts update the same head entry. Include legacy train and current same-repository main-bound batch or attributable merge-group failures. Legacy headless `train_failures` remains readable for train replay. Bootstrap candidate history through CI Watch's read-only GitHub observations and publish using its existing lock and atomic state write. Refresh on each ordinary non-dry CI Watch pass. Publish incomplete observations explicitly and retain the preceding verified rows if an API or job log is unavailable. A successful initial inventory with no failures may produce a verified empty list.
+
+Keep the fixed cause-to-selector mapping in `rust/plangraph-cli/src/land/join-regressions.toml`. At preparation select and freeze the same repository's verified history and that fixed mapping from the comparison base. Canonicalize the replay selector list and provenance in stable order and bind its SHA-256 as `regression_plan_sha256`. Exclude observation timestamps and refresh counters from this digest. Deduplicate checks with identical selectors while retaining all contributing run identities. A missing or incomplete history is a diagnosed preflight refusal. A failed check keeps no green receipt.
 
 ## Call paths
 
-Extend the merge-candidate fast-check plan and verifier in `rust/plangraph-cli/src/fast_check_lane_gate.rs`. Execute on the exact candidate checkout, prior recorded selectors first, then the fixed inventory in one bounded budget. Cover routing argv and quota lists with routing fixtures and broken hooks with the hook invocation fixture. Verify missing Rust input with input inventory, the required skill phrase with the existing skill checks, and event hashing with the event fixture. Run the existing Cargo pool suite for pool assertions and the real Postgres source selected through the existing runner for locking checks. Record precise selectors when investigating the ten candidates, retaining unavailable historical IDs as explicit gaps. Require exact Rust selector cardinality and refuse missing required cases, including removed test selectors without named Rust replacements. The queue entry uses the existing candidate gate result. Preserve the initial production PR CI trigger and required GitHub merge-group checks.
+Plan in `rust/plangraph-cli/src/fast_check_lane_gate.rs` and pass the frozen replay plan through `fast_check_worktree.rs` to the owned candidate checkout and receipt settlement. Execute prior recorded selectors first, then the fixed inventory, then the existing candidate commands in the same check budget. Cover routing argv and quota lists with routing fixtures and broken hooks with the hook invocation fixture. Verify missing Rust input with input inventory, the required skill phrase with the skill checks, and event hashing with the event fixture. Use the Cargo pool suite and real Postgres source for the pool and lock regressions. Retain unavailable historical IDs as explicit gaps and refuse any required selector without a named runnable replacement. Require exact Rust selector cardinality.
+
+Add `candidate/regression-replay` to the exact labels in `rust/worker-core/src/fast_check_stamp/landing_gate/candidate.rs::COMMANDS`. Its execution uses the frozen plan through the Rust runner. Bind the digest in `Candidate::publish` and validate exactly one well-formed digest row in `candidate::require_green` alongside exact PR head, main and merged tree. Keep the shared `landing_gate.rs::matches_gate` label/exit validation. At queue verification, recompute the expected digest from the same comparison-base mapping and latest complete CI Watch selection. A changed selection, missing digest, missing or duplicate replay label, or changed main requires a new receipt. Preserve the initial production PR CI and required merge-group checks.
 
 ## Reuse
 
@@ -28,7 +32,7 @@ Share `join_regressions::run_recorded`, `ci_watch/train_reds.rs`, the current af
 
 ## Tests
 
-`queue_candidate_replays_recent_reds_before_admission` drives the ordinary candidate fast-check entry with a fake prior CI attempt and exact base and head. Make a previously failed check red and assert no receipt. Verify rejection of a zero-match Rust selector and a moved-base receipt. A recovered candidate yields a green receipt with exact selectors and IDs. Keep the existing joined regressions tests.
+`queue_candidate_replays_recent_reds_before_admission` drives the ordinary candidate command with a fake prior CI attempt and exact base and head. Make a previously failed check red and assert no green receipt. Verify rejection of zero-match selection, a moved base, a pre-change receipt and a changed history digest. A recovered candidate yields a green receipt with the complete replay and workspace check labels. In `ci_watch/train_reds_tests.rs`, exercise duplicate retries, ordering across ten candidate heads, repo isolation and partial refresh retention. Keep the existing joined regressions tests.
 
 ## Non-goals
 

@@ -7,7 +7,8 @@
       "write_set": [],
       "exports": [
         "D-7170",
-        "ROUTER_TESTS_RUNNER"
+        "ROUTER_TESTS_RUNNER",
+        "Ch3fUlrich/plangraph-data"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
@@ -15,7 +16,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "test -s \"$ROUTER_RUNNER_EVIDENCE\" && jq -e '.workstation_runner_id as $workstation | .recorded_workstation_run == 47436822433 and .workstation_conclusion == \"success\" and .workflow_labels == [\"self-hosted\",\"Linux\"] and ($workstation | type == \"number\") and (.online_eligible_runner_ids | unique | length) >= 2 and (.online_eligible_runner_ids | index($workstation)) != null' \"$ROUTER_RUNNER_EVIDENCE\"",
+      "check_cmd": "test -s \"$ROUTER_RUNNER_EVIDENCE\" && jq -e 'def id_ok: type == \"number\" and . == floor and . > 0; def has_labels($required): .labels as $actual | all($required[]; . as $label | ($actual | index($label)) != null); .job.runner_id as $ws | .repository == \"Ch3fUlrich/plangraph-data\" and .workflow_labels == [\"self-hosted\",\"Linux\"] and .job.run_id == 47436822433 and .job.name == \"router-tests\" and .job.conclusion == \"success\" and ($ws | id_ok) and (.runners | type == \"array\") and all(.runners[]; (.id | id_ok) and (.status | IN(\"online\",\"offline\")) and (.busy | type == \"boolean\") and (.labels | type == \"array\" and all(.[]; type == \"string\"))) and ((.runners | map(.id) | unique | length) == (.runners | length)) and any(.runners[]; .id == $ws and .status == \"online\" and has_labels([\"self-hosted\",\"Linux\",\"X64\",\"workst\"])) and any(.runners[]; .id != $ws and .status == \"online\" and has_labels([\"self-hosted\",\"Linux\"]))' \"$ROUTER_RUNNER_EVIDENCE\"",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

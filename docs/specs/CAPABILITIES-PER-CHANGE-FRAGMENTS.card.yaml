@@ -11,11 +11,13 @@
         "rust/plangraph-cli/src/capabilities.rs",
         "rust/plangraph-cli/tests/capabilities.rs",
         "AGENTS.md",
+        "capabilities.toml",
         "changelog.d/CAPABILITIES-PER-CHANGE-FRAGMENTS.md"
       ],
       "exports": [
         "plangraph capabilities check",
-        "capabilities.d/<ITEM>.toml"
+        "capabilities.d/<ITEM>.toml",
+        "capabilities.rs Map schema"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"

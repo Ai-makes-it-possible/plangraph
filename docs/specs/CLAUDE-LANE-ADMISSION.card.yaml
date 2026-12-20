@@ -8,7 +8,9 @@
         "rust/pg-spawnd/src/lane_keeper.rs",
         "rust/pg-spawnd/src/external_run.rs",
         "rust/pg-spawnd/src/session/remote.rs",
-        "rust/pg-spawnd/src/lane_guard.rs"
+        "rust/pg-spawnd/src/lane_guard.rs",
+        "rust/pg-spawnd/src/lane_admit.rs",
+        "rust/worker-core/src/lockfile.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/lane_launch.rs",
@@ -22,7 +24,8 @@
         "changelog.d/LE-SAME-ITEM-WRITTEN-IN-TWO-LANES.md"
       ],
       "exports": [
-        "lane_guard::admit_launch",
+        "lane_launch::check_writer_lanes",
+        "lane_launch::reserve_writer_lanes",
         "fleet-launch --lane-override"
       ],
       "forbid_paths": [

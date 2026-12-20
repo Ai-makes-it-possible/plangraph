@@ -9,7 +9,8 @@
         "rust/pg-spawnd/src/native_writer_push.rs",
         "rust/plangraph-cli/src/land/alpha.rs",
         "rust/plangraph-cli/src/feeder/workflow.rs",
-        "rust/plangraph-cli/src/oversight/checks/writer_balance.rs"
+        "rust/plangraph-cli/src/oversight/checks/writer_balance.rs",
+        "rust/plangraph-cli/src/oversight/checks/ready.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/native_writer.rs",
@@ -20,6 +21,10 @@
         "rust/plangraph-cli/src/oversight/checks/alpha.rs",
         "rust/plangraph-cli/src/oversight/checks/alpha_tests.rs",
         "rust/plangraph-cli/src/oversight/checks.toml",
+        "rust/pg-spawnd/src/native_writer_test_driver.rs",
+        "rust/pg-spawnd/src/native_writer_crash_fixture.rs",
+        "rust/pg-spawnd/src/native_writer_tests.rs",
+        "rust/pg-spawnd/src/native_writer_quota_tests.rs",
         "changelog.d/ALPHA-GATHERS-EVERY-WRITER-HEAD-BY-CODE.md"
       ],
       "exports": [
@@ -39,7 +44,7 @@
         "migration",
         "public-contract"
       ],
-      "estimate_tokens": 28800
+      "estimate_tokens": 41600
     }
   }
 }
