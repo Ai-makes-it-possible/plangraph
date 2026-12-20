@@ -1,0 +1,1 @@
+- Clear deleted memory inputs from sync lag and retained recall, and refresh stale Plangraph pre-commit hooks during reinstall.

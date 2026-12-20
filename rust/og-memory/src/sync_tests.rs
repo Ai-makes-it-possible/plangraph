@@ -139,6 +139,30 @@ fn outage_keeps_the_checkpoint_shows_lag_and_recovers() {
     assert!(state.pending.is_empty() && state.blocked.is_empty());
 }
 #[test]
+/// A deleted input disappears from retained recall and the persisted lag report.
+fn deleting_a_blocked_input_clears_recall_and_pending_age() {
+    let f = fixture(true);
+    let mut m = Memory::new(MockTransport::default());
+    m.transport.outage = true;
+    let now = clock();
+    ran(run(&mut m, &caps(), &f.cfg, &now).unwrap());
+    let state = State::load(&f.cfg.state).unwrap();
+    assert_eq!(state.retained("plangraph").len(), 1);
+    assert_eq!(state.pending.len(), 1);
+
+    fs::remove_file(f.memory_dir.join("a.md")).unwrap();
+    let outcome = run(&mut m, &caps(), &f.cfg, &now).unwrap();
+    assert!(matches!(outcome, Outcome::Ran { lag_seconds: 0, .. }));
+    let state = State::load(&f.cfg.state).unwrap();
+    assert!(state.blocked.is_empty());
+    assert!(state.pending.is_empty());
+    assert!(state.retained("plangraph").is_empty());
+    let status: serde_json::Value = read_json(&f.cfg.state.join("status.json")).unwrap();
+    assert_eq!(status["pending"], 0);
+    assert_eq!(status["oldest_pending_age_s"], 0);
+}
+
+#[test]
 fn secret_edit_never_uploads_and_retries_are_bounded() {
     let f = fixture(true);
     let mut m = Memory::new(MockTransport::default());
@@ -158,6 +182,13 @@ fn secret_edit_never_uploads_and_retries_are_bounded() {
     );
     assert_eq!(m.transport.writes, writes);
     assert!(m.transport.facts[0].envelope.content.contains("one"));
+    assert_eq!(
+        State::load(&f.cfg.state)
+            .unwrap()
+            .retained("plangraph")
+            .len(),
+        1
+    );
     let state = fs::read_to_string(f.cfg.state.join("blocked.json")).unwrap();
     assert!(!state.contains("privatevalue"));
 }

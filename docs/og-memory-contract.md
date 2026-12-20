@@ -332,10 +332,10 @@ Use `OG_MEMORY_BASE_URL` for the full graph route and `OG_MEMORY_TOKEN_FILE` for
 the path of the protected credential file. Process settings override file settings.
 The CLI reads the file as UTF-8 assignments and accepts a leading byte-order mark.
 
-By default, `og-memory recall` limits each output section and reports how many
-records were omitted. Narrow the recall with `--query`, or pass `--full true` to
-print all records returned by the transport. `--history true` includes superseded
-versions.
+`og-memory recall` limits each section and reports omissions. Use `--query` to narrow results or `--full true`
+to show all records returned by the transport. `--history true` includes superseded versions.
+After scanning a directory, `og-memory sync` clears entries for missing inputs from pending lag
+and the retained-blocked file list shown by recall.
 
 The CLI uses its offline copy only for central graph recalls. A writer or
 alternate graph outage is reported to the caller. A contract mismatch

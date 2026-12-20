@@ -191,6 +191,43 @@ fn installing_and_removing_a_lane_preserves_other_worktrees_hooks() {
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("missing Writer trailer"));
 }
 
+/// Reinstall a managed pre-commit even after commit-msg has moved to another build.
+#[test]
+fn reinstall_refreshes_a_stale_pre_commit_and_preserves_a_custom_hook() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    assert!(git(root, &["init", "-b", "main"]).status.success());
+    let hooks = root.join("tools/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/ci_commit_gate.py"),
+        root.join("tools/ci_commit_gate.py"),
+    )
+    .unwrap();
+    let install = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_commit-msg"))
+            .args(["--install", root.to_str().unwrap()])
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    install();
+    let pre_commit = hooks.join("pre-commit");
+    let current = std::fs::read(hooks.join("commit-msg")).unwrap();
+    let mut stale = current.clone();
+    stale.extend_from_slice(b"previous build");
+    std::fs::write(&pre_commit, stale).unwrap();
+    install();
+    assert!(std::fs::read(&pre_commit).unwrap() == current);
+
+    let custom = b"#!/bin/sh\nexit 0\n";
+    std::fs::write(&pre_commit, custom).unwrap();
+    install();
+    assert_eq!(std::fs::read(&pre_commit).unwrap(), custom);
+}
+
 /// Catch a staged private word through the installed hook and the CI tree scanner.
 #[test]
 fn installed_public_scrub_and_ci_refuse_private_words_without_echoing_them() {

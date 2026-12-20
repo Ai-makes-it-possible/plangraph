@@ -5,6 +5,28 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
+const GATE_SNAPSHOT: &str = ".commit-msg-gate";
+const TRAILER_POLICY_ERROR: &str = "cannot read commit trailer policy";
+
+/// Install when absent or when the existing binary contains the original install markers.
+fn should_install_pre_commit(path: &Path) -> std::io::Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => {
+            let contents = std::fs::read(path)?;
+            Ok(contents.contains(&0)
+                && [GATE_SNAPSHOT, TRAILER_POLICY_ERROR].iter().all(|marker| {
+                    contents
+                        .windows(marker.len())
+                        .any(|window| window == marker.as_bytes())
+                }))
+        }
+        Ok(_) => Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
+/// Install or refresh the managed hooks for one worktree and preserve custom pre-commit hooks.
 fn install(root: &Path) -> Result<i32, Box<dyn std::error::Error>> {
     let root = root.canonicalize()?;
     let hooks = root.join("tools/hooks");
@@ -13,20 +35,12 @@ fn install(root: &Path) -> Result<i32, Box<dyn std::error::Error>> {
     }
     std::fs::copy(
         root.join("tools/ci_commit_gate.py"),
-        hooks.join(".commit-msg-gate"),
+        hooks.join(GATE_SNAPSHOT),
     )?;
     let executable = std::env::current_exe()?;
     let destination = hooks.join("commit-msg");
     let pre_commit = hooks.join("pre-commit");
-    // Refresh our previous hook, including installs from before staged scrubbing.
-    let install_pre_commit = match std::fs::symlink_metadata(&pre_commit) {
-        Ok(metadata) if metadata.is_file() && destination.is_file() => {
-            std::fs::read(&pre_commit)? == std::fs::read(&destination)?
-        }
-        Ok(_) => false,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
-        Err(error) => return Err(error.into()),
-    };
+    let install_pre_commit = should_install_pre_commit(&pre_commit)?;
     if destination.canonicalize().ok().as_ref() != Some(&executable) {
         std::fs::copy(&executable, &destination)?;
     }
@@ -67,6 +81,7 @@ fn config_value(key: &str) -> Result<Option<String>, Box<dyn std::error::Error>>
     }
 }
 
+/// Apply staged checks or validate the commit message, depending on the hook invocation.
 fn run() -> Result<i32, Box<dyn std::error::Error>> {
     if std::env::args_os()
         .next()
@@ -104,7 +119,7 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
     // Install snapshots the single validator source so a branch switch cannot
     // replace the installed binary's protocol with a pre-feature gate.
     let executable = std::env::current_exe()?;
-    let snapshot = executable.with_file_name(".commit-msg-gate");
+    let snapshot = executable.with_file_name(GATE_SNAPSHOT);
     let gate_script = if snapshot.is_file() {
         snapshot
     } else {
@@ -207,7 +222,7 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
         .write_all(&cleaned.stdout)?;
     let output = gate.wait_with_output()?;
     if !output.status.success() {
-        return Err("cannot read commit trailer policy".into());
+        return Err(TRAILER_POLICY_ERROR.into());
     }
     let (block, mut violations): (Vec<String>, Vec<String>) =
         serde_json::from_slice(&output.stdout)?;

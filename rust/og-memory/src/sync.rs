@@ -17,7 +17,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
 };
@@ -99,6 +99,15 @@ impl State {
             .filter(|(_, b)| b.project.as_deref() == Some(project))
             .map(|(k, b)| (k.clone(), b.reason.clone()))
             .collect()
+    }
+    /// Drop unresolved inputs absent from a directory we have successfully scanned.
+    fn prune_directory(&mut self, prefix: &str, seen: &BTreeSet<&str>) {
+        let keep = |key: &str| {
+            key.strip_prefix(prefix)
+                .is_none_or(|name| seen.contains(name))
+        };
+        self.blocked.retain(|key, _| keep(key));
+        self.pending.retain(|key, _| keep(key));
     }
     fn record(
         &mut self,
@@ -191,10 +200,13 @@ pub fn run<T: Transport>(
             dir.project = Some(slug.clone());
         }
         let (files, excluded) = memory_files(&dir.path)?;
+        let prefix = format!("{}:", dir.dir_name);
+        let seen = files.iter().map(|(name, _)| name.as_str()).collect();
+        state.prune_directory(&prefix, &seen);
         let mut keys = Vec::new();
         let mut changed = Vec::new();
         for (name, bytes) in files {
-            let key = format!("{}:{name}", dir.dir_name);
+            let key = format!("{prefix}{name}");
             let hash = content_hash(&bytes);
             if state.checkpoint.get(&key) == Some(&hash) || state.exhausted(&key, &hash) {
                 continue;
