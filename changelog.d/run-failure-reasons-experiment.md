@@ -1,0 +1,1 @@
+The hourly oversight experiment counts distinct run failures by UTC day, reason and host. It opens a Keeper fix item for a new reason, adds incidents for tracked reasons that reach three runs, and prints the counts in the attended inbox.

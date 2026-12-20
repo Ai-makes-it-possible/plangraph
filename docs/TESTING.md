@@ -119,7 +119,8 @@ Pytest CI environment (read by `tests/conftest.py`, implemented in `tests/_split
   The shared release helper stages its binary from the runner's Cargo target,
   using `rust/target` when the runner does not specify a target directory. The
   fleet helper exposes that checkout's CLI to the ready and train fixtures
-  through `PLANGRAPH_CI_BIN` and `PLANGRAPH_TEST_CLI`.
+  through `PLANGRAPH_CI_BIN` and `PLANGRAPH_TEST_CLI`, and stages the pg-spawnd
+  routing library `libpg_spawnd.so` with it, exported as `PLANGRAPH_ROUTING_LIB`.
   The Postgres collection check and test run both omit unmatched keeper test globs.
   CI contract tests check each full-tier selector consumer and Python install by job and YAML
    field, including both Python matrices and their timing uploads. The README smoke job
@@ -227,6 +228,9 @@ and the spike's replay test when selected. Ordinary preflight also runs workspac
 doctests through Cargo. Preflight prints `HUNG <binary>::<test>` for a nextest
 `TIMEOUT` and fails the Rust check. The repository and preflight require a
 nonempty `# reason:` comment above any nextest timeout override.
+The Rust CLI preflight fixtures exercise the real target lease with a stub Cargo.
+They check the inherited build settings, checkout toolchain pin, and train CLI
+staging before affected tests start.
 
 The hosted `rust-test` jobs reuse the archive's `pg-spawnd` executable once the
 test helper verifies that the namespace target is the current shard's private
@@ -256,8 +260,9 @@ the value is invalid, preflight prints `rust: shared CARGO_TARGET_DIR (...)` and
 uses the shared target instead; this never fails the push. With sccache,
 `RUSTC_WRAPPER` is set only when not already set, and `SCCACHE_CACHE_SIZE` comes
 from `PLANGRAPH_SCCACHE_CACHE_SIZE`, else an inherited `SCCACHE_CACHE_SIZE`,
-else 20G. The shared-target lease taken around each cargo command is a shared
-(non-exclusive) flock, so concurrent runs do not block each other.
+else 20G. Preflight takes an exclusive cleanup lease around each managed Cargo
+compiler invocation. Requests sharing a target wait for the current compiler
+and any executable staging to finish before starting.
 
 ## Isolation
 

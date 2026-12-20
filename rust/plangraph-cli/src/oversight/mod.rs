@@ -105,6 +105,7 @@ fn command(
                 }
                 if row.check == checks::ready::ID
                     || row.check == checks::ALPHA_ID
+                    || row.check == checks::run_failures::ID
                     || (row.check == "feeder.error" && row.key.contains(":writer-places:"))
                 {
                     println!("{}", row.summary);

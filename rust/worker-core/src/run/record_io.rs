@@ -7,14 +7,22 @@ use std::{
 };
 
 pub fn ensure_private_dir(path: &Path) -> io::Result<()> {
+    private_directory().recursive(true).create(path)
+}
+
+/// Create one new private directory and refuse an existing name.
+pub fn create_private_dir(path: &Path) -> io::Result<()> {
+    private_directory().create(path)
+}
+
+fn private_directory() -> fs::DirBuilder {
     let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
         builder.mode(0o700);
     }
-    builder.create(path)
+    builder
 }
 
 pub fn retry_delay(attempt: usize) -> Duration {
