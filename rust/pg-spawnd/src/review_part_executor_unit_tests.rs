@@ -20,17 +20,20 @@ fn launch_failure_count_resets_on_start_and_skips_refusals() {
     );
 }
 
+/// A later passing attempt cannot discard an earlier explicit negative chain vote.
 #[test]
 fn fix_bhxe_hedged_part_keeps_the_stricter_completed_verdict() {
-    let state = tempfile::tempdir().unwrap();
-    let attempts = [("run-pass", "PASS"), ("run-changes", "REQUEST_CHANGES")]
-        .into_iter()
-        .enumerate()
-        .map(|(index, (id, verdict))| {
+    for negative in ["REQUEST_CHANGES", "FAIL"] {
+        let state = tempfile::tempdir().unwrap();
+        let attempts = [("run-negative", negative), ("run-pass", "PASS")]
+            .into_iter()
+            .enumerate()
+            .map(|(index, (id, verdict))| {
             let path = state.path().join("runs").join(id).join("record.json");
             pg_worker_core::run::record_io::atomic_write_private(
                 &path,
                 &serde_json::to_vec(&json!({"run_id":id,"status":"completed","exit_code":0,
+                    "chosen_leg":{"id":"claude-sonnet-5-5-high"},
                     "ended":index+1,"verdict":verdict,"stdout_tail":format!("VERDICT: {verdict}\n")}))
                 .unwrap(),
             )
@@ -41,12 +44,14 @@ fn fix_bhxe_hedged_part_keeps_the_stricter_completed_verdict() {
                 failure: None,
                 parameter_refused: false,
             }
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        inspect(state.path(), &attempts).0.unwrap().1["run_id"],
-        "run-changes"
-    );
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            inspect(state.path(), &attempts).0.unwrap().1["run_id"],
+            "run-negative",
+            "{negative}"
+        );
+    }
 }
 
 #[test]

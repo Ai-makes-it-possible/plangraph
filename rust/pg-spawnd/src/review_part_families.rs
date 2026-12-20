@@ -2,10 +2,16 @@
 use crate::{
     errors::ToolError,
     placement::{parameter, Args},
+    review_part_scope::ScopePlan,
+    review_split::{seat_verdict, SeatVerdict},
     runs::Runs,
 };
+use pg_worker_core::review_split::{required_review_leg, REQUIRED_SEATS};
 use serde_json::{json, Value};
-use std::path::Path;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 /// Start the required family slots together, carrying each executor receipt intact.
 pub(crate) fn dispatch(
@@ -17,13 +23,13 @@ pub(crate) fn dispatch(
 ) -> Result<Value, ToolError> {
     use pg_worker_core::review_split as core;
     let deadline = std::time::Instant::now() + crate::runs::wait_duration(args.get("wait_seconds"));
-    let seat_plans = crate::seat_fallback::seat_plans(route).map_err(|error| {
+    let seat_plans = repository_seat_plans(route).map_err(|error| {
         parameter(format!(
             "verdict=MISSING second family: {}",
             error.into_error_data().message
         ))
     })?;
-    let (primary, spares) = seat_plans.split_at(core::REQUIRED_SEATS);
+    let (primary, spares) = seat_plans.split_at(REQUIRED_SEATS);
     let dry = args.get("dry_run") == Some(&json!(true));
     let fallback = !dry && args.get("no_fallthrough") != Some(&json!(true));
     let legs: Vec<_> = seat_plans
@@ -73,7 +79,7 @@ pub(crate) fn dispatch(
             }
         }
     }
-    let launch = |route: &Value, scopes: &crate::review_part_scope::ScopePlan| {
+    let launch = |route: &Value, scopes: &ScopePlan| {
         let mut args = args.clone();
         args.insert(
             "wait_seconds".into(),
@@ -116,20 +122,13 @@ pub(crate) fn dispatch(
             })
             .collect::<Result<Vec<_>, _>>()
     })?;
-    if fallback {
-        for route in spares {
-            if groups
-                .iter()
-                .any(|group| group["verdict"] == "REQUEST_CHANGES")
-            {
-                break;
-            }
-            scopes.covered = covered_parts(state, &groups, scopes.plan.manifest.parts.len());
-            if scopes.covered.len() == scopes.plan.manifest.parts.len() {
-                break;
-            }
-            groups.push(launch(route, &scopes)?);
-        }
+    let spare_refusals = if fallback {
+        fill_uncovered(state, spares, &mut groups, &mut scopes, launch)
+    } else {
+        Vec::new()
+    };
+    if !dry {
+        refresh_pending(state, &mut groups);
     }
     let head = scopes.plan.manifest.head.clone();
     drop(scopes);
@@ -162,10 +161,14 @@ pub(crate) fn dispatch(
         "reason":groups.iter().filter(|group| group["incomplete"] == true)
             .filter_map(|group| group["reason"].as_str())
             .find(|reason| *reason != "review_parts_incomplete")
+            .or_else(|| spare_refusals.first().and_then(|skip| skip["reason"].as_str()))
             .unwrap_or("review_parts_incomplete")
     });
     result["manifest"] = manifest;
     result["family_groups"] = Value::Array(groups);
+    if !spare_refusals.is_empty() {
+        result["spare_refusals"] = Value::Array(spare_refusals);
+    }
     result["seats"] = Value::Array(seats);
     result["reused"] = Value::Array(reused);
     result["reuse_manifest"] = prior_manifest;
@@ -194,6 +197,69 @@ pub(crate) fn dispatch(
         crate::review_part_shadow::start(state, args, host, runs, route, &result);
     }
     Ok(result)
+}
+
+/// Project the chain onto admitted repository-capable legs for both preview and execution.
+fn repository_seat_plans(route: &Value) -> Result<Vec<Value>, ToolError> {
+    let mut tools_route = route.clone();
+    tools_route["legs"] = json!(route["legs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|leg| leg["tool_mode"] == "tools")
+        .collect::<Vec<_>>());
+    crate::seat_fallback::seat_plans(&tools_route)
+}
+
+/// Fill remaining scopes in route order while retaining finished groups and spare refusals.
+fn fill_uncovered(
+    state: &Path,
+    spares: &[Value],
+    groups: &mut Vec<Value>,
+    scopes: &mut ScopePlan,
+    mut launch: impl FnMut(&Value, &ScopePlan) -> Result<Value, ToolError>,
+) -> Vec<Value> {
+    let mut refused = Vec::new();
+    let total = scopes.plan.manifest.parts.len();
+    for route in spares {
+        refresh_pending(state, groups);
+        if groups
+            .iter()
+            .any(|group| group["verdict"] == "REQUEST_CHANGES")
+        {
+            break;
+        }
+        scopes.covered = covered_parts(state, groups, total);
+        // With no uncovered scopes the executor only reloads attempts from earlier calls.
+        match launch(route, scopes) {
+            Ok(Value::Null) => {}
+            Ok(group) => groups.push(group),
+            Err(error) => refused.push(crate::spawn::route_skip(
+                &route["first_leg"]["id"],
+                &error.into_error_data().message,
+                Value::Null,
+            )),
+        }
+    }
+    refused
+}
+
+/// Reconcile seats that finished while a different family was being dispatched.
+fn refresh_pending(state: &Path, groups: &mut [Value]) {
+    for seat in groups
+        .iter_mut()
+        .filter_map(|group| group["seats"].as_array_mut())
+        .flatten()
+    {
+        if seat_verdict(state, seat) == Some(SeatVerdict::Pending) {
+            if let Some(record) = seat["run_id"]
+                .as_str()
+                .and_then(|id| crate::records::read_local_record(state, id).ok())
+            {
+                *seat = record;
+            }
+        }
+    }
 }
 
 /// Validate a joined review while retaining an all-NOREVIEW outcome in history.
@@ -241,38 +307,37 @@ fn fix_bhxe_passing_join_persists_a_completed_history() {
     assert!(history.get("reason").unwrap().is_null());
 }
 
-/// Scopes with two distinct usable or running witnesses need no spare.
-fn covered_parts(
-    state: &Path,
-    groups: &[Value],
-    total: usize,
-) -> std::collections::BTreeSet<usize> {
-    use crate::review_split::{seat_verdict, SeatVerdict};
-    use pg_worker_core::review_split::{required_review_leg, REQUIRED_SEATS};
-    use std::collections::{BTreeMap, BTreeSet};
+/// Count terminal passes per current scope, following the destination of reused witnesses.
+fn covered_parts(state: &Path, groups: &[Value], total: usize) -> BTreeSet<usize> {
     let mut families = BTreeMap::<_, BTreeSet<_>>::new();
-    for seat in groups
-        .iter()
-        .flat_map(|group| group["seats"].as_array().into_iter().flatten())
-    {
-        if !matches!(
-            seat_verdict(state, seat),
-            Some(SeatVerdict::Pass | SeatVerdict::Pending)
-        ) {
-            continue;
-        }
-        if let Some((index, leg)) = seat["review_group"]["index"]
-            .as_u64()
-            .and_then(|value| usize::try_from(value).ok())
-            .and_then(|value| value.checked_sub(1))
-            .filter(|index| *index < total)
-            .zip(
-                seat["chosen_leg"]["id"]
-                    .as_str()
-                    .and_then(required_review_leg),
-            )
-        {
-            families.entry(index).or_default().insert(leg.family);
+    for group in groups {
+        let reused: BTreeMap<_, _> = group["reused"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|proof| Some((proof["run_id"].as_str()?, &proof["index"])))
+            .collect();
+        for seat in group["seats"].as_array().into_iter().flatten() {
+            if seat_verdict(state, seat) != Some(SeatVerdict::Pass) {
+                continue;
+            }
+            let index = seat["run_id"]
+                .as_str()
+                .and_then(|run| reused.get(run).copied())
+                .unwrap_or(&seat["review_group"]["index"]);
+            if let Some((index, leg)) = index
+                .as_u64()
+                .and_then(|value| usize::try_from(value).ok())
+                .and_then(|value| value.checked_sub(1))
+                .filter(|index| *index < total)
+                .zip(
+                    seat["chosen_leg"]["id"]
+                        .as_str()
+                        .and_then(required_review_leg),
+                )
+            {
+                families.entry(index).or_default().insert(leg.family);
+            }
         }
     }
     families
@@ -282,18 +347,5 @@ fn covered_parts(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fixround_all_no_review_families_produce_no_joined_approval() {
-        let mut groups = [json!({"verdict":"NOREVIEW"}), json!({"verdict":"NOREVIEW"})];
-        let head = "a".repeat(40);
-        assert_eq!(
-            joined_verdict(&Value::Null, &groups, &head, &[]).unwrap(),
-            "NOREVIEW"
-        );
-        groups[1]["verdict"] = json!("PASS");
-        assert!(joined_verdict(&Value::Null, &groups, &head, &[]).is_err());
-    }
-}
+#[path = "review_part_families_tests.rs"]
+mod tests;

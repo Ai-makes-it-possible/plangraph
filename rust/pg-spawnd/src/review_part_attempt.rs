@@ -44,15 +44,28 @@ pub(super) fn missing_scope(text: &str) -> bool {
     .any(|message| text.contains(message))
 }
 
+/// Keep explicit negative chain votes while excluding failures to read the scope.
 fn usable_verdict(state: &Path, record: &Value) -> Option<SeatVerdict> {
     match seat_verdict(state, record) {
         Some(SeatVerdict::Pass) => Some(SeatVerdict::Pass),
-        Some(SeatVerdict::RequestChanges) => {
+        Some(verdict @ (SeatVerdict::Fail | SeatVerdict::RequestChanges)) => {
+            if verdict == SeatVerdict::Fail
+                && (record["chosen_leg"]["id"]
+                    .as_str()
+                    .and_then(pg_worker_core::review_split::required_review_leg)
+                    .is_none()
+                    || pg_worker_core::review_text::record_answer(record)
+                        .as_deref()
+                        .and_then(crate::review_split::parse_verdict_text)
+                        != Some(verdict))
+            {
+                return None;
+            }
             let tail = record["stdout_tail"].as_str().unwrap_or("");
             (!missing_scope(tail)
                 && !crate::review_artifacts::review_text(state, record)
                     .is_ok_and(|text| missing_scope(&text)))
-            .then_some(SeatVerdict::RequestChanges)
+            .then_some(verdict)
         }
         _ => None,
     }
@@ -81,6 +94,7 @@ pub(super) fn inspect(
                         < prior["ended"].as_f64().unwrap_or_default()
                 } else {
                     verdict == SeatVerdict::RequestChanges
+                        || (verdict == SeatVerdict::Fail && *prior_verdict == SeatVerdict::Pass)
                 }
             }) {
                 best = Some((verdict, record));

@@ -1,5 +1,40 @@
 use super::*;
 
+/// A spare with a fully reusable target needs a family join even when other scopes are covered.
+#[test]
+fn review_part_spare_reports_join_for_its_complete_subset() {
+    let state = tempfile::tempdir().unwrap();
+    let runs = fixture_runs(state.path());
+    let mut scopes = fixture_scopes();
+    scopes.covered = [0].into();
+    let args = json!({"card":{},"prompt":"review"})
+        .as_object()
+        .unwrap()
+        .clone();
+    let leg = json!({"id":"opencode-go-deepseek-v4-flash"});
+    let route = json!({"first_leg":leg,"legs":[leg]});
+    scopes.reused = vec![json!({"index":2,"run_id":"run-reused","record":{
+        "run_id":"run-reused","chosen_leg":leg,"status":"completed","exit_code":0,
+        "stdout_tail":"VERDICT: PASS\n",
+    }})];
+    let result = crate::review_part_executor::run(
+        &runs,
+        state.path(),
+        &args,
+        "local",
+        &json!("review"),
+        &route,
+        &leg,
+        state.path(),
+        false,
+        &scopes,
+        &mut |_, _| panic!("covered and reusable scopes should not launch a seat"),
+    )
+    .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    assert_eq!(result["reason"], "review_parts_need_family_join");
+    assert_ne!(result["incomplete"], true);
+}
+
 /// Exercise the cards issued by the executor, including integration without Git paths.
 #[cfg(unix)]
 #[test]

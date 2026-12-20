@@ -1,6 +1,6 @@
 //! Dispatch a paired review with the existing allocator's exclusive family assignments.
 
-use super::{refused, run_ids, uncovered, FLAG, SELECTED_GROUP};
+use super::{is_unavailable, refused, run_ids, uncovered, FLAG, SELECTED_GROUP};
 use crate::{errors::ToolError, placement::Args};
 use pg_worker_core::run::record::{new_run_id, Status};
 use serde::Deserialize;
@@ -193,8 +193,7 @@ fn launch_slot(
             Ok(receipt) => return Ok(receipt),
             Err(error) => error,
         };
-        let can_advance = crate::seat_admission::is_queue_refusal(&error)
-            || crate::spawn::review_host_refusal(&error).is_some();
+        let can_advance = is_unavailable(&error);
         let detail = error.into_error_data();
         crate::spawn::push_route_skip(&mut plan, &detail.message, Value::Null);
         if !can_advance || index + 1 == legs.len() {

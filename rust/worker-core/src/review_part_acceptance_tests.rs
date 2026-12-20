@@ -51,16 +51,85 @@ fn joined_requires_both_families_on_every_exact_part() {
     assert!(validate(&votes).is_err());
 }
 
+/// Build a receipt with fixed serving identities independent of the chain table.
 fn witness(manifest: &ReviewManifest, index: usize, family: &str, id: usize) -> Value {
     let path = &manifest.parts[index].paths[0];
+    let leg = match family {
+        "muse" => "opencode-go-muse-ember",
+        "subq" => "opencode-go-subq-savant",
+        "deepseek" => "opencode-go-deepseek-v4-flash",
+        "anthropic" => "claude-sonnet-5-5-high",
+        _ => panic!("unexpected test family {family}"),
+    };
     serde_json::json!({
         "run_id":format!("run-{id:032x}"), "status":"completed", "role":"review", "exit_code":0,
         "head_sha":manifest.head, "served_model":format!("{family}-reviewer"), "served_family":family,
-        "chosen_leg":{"id":REQUIRED_LEGS.iter().find(|seat| seat.family == family).unwrap().id,"family":family}, "witness_kind":"response-side-gateway-call-log",
+        "chosen_leg":{"id":leg,"family":family}, "witness_kind":"response-side-gateway-call-log",
         "review_group":{"head":manifest.head,"manifest_digest":manifest.digest(),
             "patch_digest":manifest.parts[index].digest,"index":index+1},
         "stdout_tail":format!("HEAD: {}\nFILES READ: {path}\nTEST-GAMING: no\nVERDICT: ACCEPT\n", manifest.head),
     })
+}
+
+/// An independently witnessed negative vote blocks a scope with two passing families.
+#[test]
+fn third_family_negative_vote_blocks_two_passes() {
+    let manifest = ReviewManifest {
+        criteria_digest: String::new(),
+        base: "base".into(),
+        head: "a".repeat(40),
+        parts: [None, Some("integration".into())]
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| ReviewPart {
+                name,
+                dependency_digest: String::new(),
+                paths: vec![format!("src/{index}.rs")],
+                hunks: vec![],
+                changed_lines: 1,
+                file_count: 1,
+                digest: format!("patch-{index}"),
+            })
+            .collect(),
+    };
+    let mut sonnet = witness(&manifest, 0, "anthropic", 5);
+    sonnet["chosen_leg"]["harness"] = "claude".into();
+    sonnet["served_model"] = "claude-sonnet-5-5".into();
+    sonnet["witness_kind"] = "cli_reported".into();
+    let mut group = serde_json::json!({
+        "manifest": manifest,
+        "manifest_digest": manifest.digest(),
+        "seats": [
+            witness(&manifest, 0, "muse", 1),
+            witness(&manifest, 0, "subq", 2),
+            witness(&manifest, 1, "muse", 3),
+            witness(&manifest, 1, "subq", 4),
+            sonnet,
+        ],
+    });
+    for (stored, text, expected) in [
+        ("no_verdict", "ACCEPT", SeatVerdict::Pass),
+        ("halt", "ACCEPT", SeatVerdict::Pass),
+        ("fail", "FAIL", SeatVerdict::Fail),
+        (
+            "request_changes",
+            "REQUEST_CHANGES",
+            SeatVerdict::RequestChanges,
+        ),
+    ] {
+        group["seats"][4]["verdict"] = stored.into();
+        group["seats"][4]["stdout_tail"] = format!("VERDICT: {text}\n").into();
+        assert_eq!(
+            validate_review_join(&group, &manifest.head, &[]).unwrap(),
+            expected,
+            "{stored}"
+        );
+    }
+    group["seats"][4]["status"] = "running".into();
+    assert_eq!(
+        validate_review_join(&group, &manifest.head, &[]).unwrap(),
+        SeatVerdict::Pending
+    );
 }
 
 #[test]

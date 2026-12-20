@@ -242,34 +242,43 @@ fn a_review_file_that_is_missing_for_another_head_or_not_an_accept_refuses_the_p
         .contains("review file unreadable"));
 }
 
+/// Extra seats can accompany a chain pair but do not fill its required slots.
 #[test]
-fn route_rejects_excluded_legs_and_accepts_sonnet() {
-    // A gemini seat beside the muse seat is not the two required seats.
-    let mut gemini_muse = part("alpha", H, "claude", "deepseek");
-    gemini_muse.seats[0].leg = "agy-gemini-4-hydrogen-high".into();
-    assert_eq!(
-        go_row_ok(&go(vec![gemini_muse])).unwrap_err(),
-        "part alpha: required review seat missing or serving family differs from its leg"
-    );
-    // Both required legs plus a credential-diff Sonnet seat pass.
-    let mut with_sonnet = part("alpha", H, "gpt", "deepseek");
-    with_sonnet
+fn route_counts_only_chain_legs_towards_the_required_pair() {
+    let mut with_extra = part("alpha", H, "gpt", "deepseek");
+    with_extra
         .seats
-        .push(seat("alpha", 3, "claude-sonnet-5-5-high", "claude"));
+        .push(seat("alpha", 3, "agy-gemini-4-hydrogen-high", "google"));
+    let mut input = go(vec![with_extra]);
+    let row = go_row_ok(&input).unwrap();
+    assert!(
+        row.contains("leg agy-gemini-4-hydrogen-high reviewer google"),
+        "{row}"
+    );
+    input.parts[0].seats.remove(1);
+    assert_eq!(
+        go_row_ok(&input).unwrap_err(),
+        "part alpha: required review seat missing from the chain"
+    );
+}
+
+/// Later chain families can form the pair and the declared family must match its leg.
+#[test]
+fn route_accepts_sonnet_without_the_first_family() {
+    let mut with_sonnet = part("alpha", H, "gpt", "deepseek");
+    with_sonnet.seats[1] = seat("alpha", 2, "claude-sonnet-5-5-high", "claude");
     let row = go_row_ok(&go(vec![with_sonnet])).unwrap();
     assert!(
         row.contains("leg claude-sonnet-5-5-high reviewer claude"),
         "{row}"
     );
-    // A deepseek-written part cannot seat the deepseek leg: muse plus the subq seat passes.
     let mut writer_deepseek = part("alpha", H, "deepseek", "subq");
     writer_deepseek.seats[0].leg = SUBQ.into();
     assert!(go_row_ok(&go(vec![writer_deepseek])).is_ok());
-    // But the muse leg cannot be dropped for it.
-    let mut no_muse = part("alpha", H, "deepseek", "deepseek");
-    no_muse.seats[0].leg = "agy-gemini-4-hydrogen-high".into();
-    no_muse.seats[1].leg = "gpt-6.2-sol-medium".into();
-    assert!(go_row_ok(&go(vec![no_muse])).is_err());
+    assert_eq!(
+        go_row_ok(&go(vec![part("alpha", H, "claude", "gpt")])).unwrap_err(),
+        "part alpha: serving family differs from its review leg"
+    );
 }
 
 #[test]
@@ -295,7 +304,6 @@ fn two_seats_need_two_review_files_and_two_keeper_families() {
         go_row_ok(&go(vec![writer])).unwrap_err(),
         "part alpha: reviewer family is the writer family"
     );
-    assert!(go_row_ok(&go(vec![part("alpha", H, "claude", "gpt")])).is_err());
 }
 
 #[test]
@@ -396,7 +404,10 @@ fn the_generated_go_row_is_read_by_the_keepers_parser_as_a_go_bound_to_pr_and_he
 fn the_meta_transport_cannot_fill_a_review_seat() {
     let mut meta = part("alpha", H, "claude", "deepseek");
     meta.seats[1] = seat("alpha", 2, "opencode-meta-muse-ember", "muse");
-    assert!(go_row_ok(&go(vec![meta])).is_err());
+    assert_eq!(
+        go_row_ok(&go(vec![meta])).unwrap_err(),
+        "part alpha: required review seat missing from the chain"
+    );
 }
 
 #[test]

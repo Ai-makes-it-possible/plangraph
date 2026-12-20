@@ -464,6 +464,8 @@ families in order. Split review fills each uncovered scope, including integratio
 with two distinct eligible families. Candidate admission still supplies the
 available legs and enforces the writer-family and host fences. The order lives in
 `rust/worker-core/src/review_part_acceptance.rs::REQUIRED_LEGS`.
+Selected and fallback review dispatch share the same host and queue refusal
+checks when advancing to another leg.
 
 
 A review route also reads the `Writer` trailer of the `diff_ref` head commit

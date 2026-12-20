@@ -628,7 +628,9 @@ with the same seat settings. Dispatch rechecks the head and seat policy.
 A successful retry writes the exact-head joined review receipt under `--accept-dir`.
 The paired acceptance and GO checks recognize distinct serving families from the
 [required review seat chain](routing.md#required-review-seat-chain). The GO
-verifier binds each declared leg to its serving family and excludes the writer.
+verifier binds each declared chain leg to its serving family and excludes the
+writer. Additional review seats can appear in the GO row alongside the required
+pair, with the same review-file and independence requirements.
 For an explicit follow-up to a prior verdict, pass its commit to
 `plangraph review --previous-head SHA`. This refuses a head that introduces
 no new commits before it schedules a seat.

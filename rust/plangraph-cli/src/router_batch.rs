@@ -112,7 +112,7 @@ fn review_refusal(text: &str, head: &str) -> Option<&'static str> {
 /// The one GO row of a batch PR in the decisions-log schema (`| ID | project | decision | by |
 /// why |`): the decision cell holds the GO and its binding (`GO #PR GO-HEAD head`), the why
 /// cell the per-part evidence table. Refuses, naming the part, when a head is not 40 hex, CI is
-/// not green, the part has fewer than two review seats, a seat's review file is missing,
+/// not green, the part has fewer than two required chain seats, a seat's review file is missing,
 /// unreadable, not for the part's head, not an ACCEPT or without FILES READ, a reviewer family is
 /// the writer's, or two seats share a review file or a keeper family. `read` returns the text of
 /// a review file; `family` maps a family name to its keeper family (claude and anthropic are one,
@@ -167,13 +167,8 @@ pub fn go_row(
                 .any(|b| a.review_file == b.review_file)
         }) {
             Some("review seats share a review file")
-        } else if part.seats.iter().any(|seat| {
-            required_review_leg(&seat.leg)
-                .is_none_or(|leg| family(leg.family) != family(&seat.reviewer_family))
-        }) {
-            Some("required review seat missing or serving family differs from its leg")
         } else {
-            None
+            required_seat_refusal(&part.seats, family)
         };
         if let Some(why) = why {
             return Err(format!("part {}: {why}", part.name));
@@ -208,6 +203,20 @@ pub fn go_row(
         input.parts.len(),
         table.join("; ")
     ))
+}
+
+/// Count chain legs towards the required pair and verify every claimed chain identity.
+fn required_seat_refusal(seats: &[Seat], family: &dyn Fn(&str) -> String) -> Option<&'static str> {
+    let mut count = 0;
+    for seat in seats {
+        if let Some(leg) = required_review_leg(&seat.leg) {
+            if family(leg.family) != family(&seat.reviewer_family) {
+                return Some("serving family differs from its review leg");
+            }
+            count += 1;
+        }
+    }
+    (count < REQUIRED_SEATS).then_some("required review seat missing from the chain")
 }
 
 /// Rows for several lanes in one row file, one line per grant, in input order.

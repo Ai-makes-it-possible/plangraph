@@ -96,7 +96,6 @@ fn review_seat_chain_orders_legs_and_excludes_other_families() {
             (&json!("claude-sonnet-5-5-high"), &json!("high")),
         ]
     );
-    println!("review seat chain {rendered:?}");
     for (start, expected) in [[MUSE, SUBQ], [SUBQ, DEEPSEEK], [DEEPSEEK, SONNET]]
         .into_iter()
         .enumerate()
@@ -120,6 +119,17 @@ fn review_seat_chain_orders_legs_and_excludes_other_families() {
 /// A launch-time rate limit still lets the next two families start.
 #[test]
 fn rate_limited_muse_launch_advances_to_subq_and_deepseek() {
+    assert_muse_launch_refusal_advances("seat_leg_limited: quota");
+}
+
+/// An admitted leg can be refused by the launch host after routing.
+#[test]
+fn host_refused_muse_launch_advances_to_subq_and_deepseek() {
+    assert_muse_launch_refusal_advances("unavailable: not_served_on_host");
+}
+
+/// Both refusal kinds preserve the skipped leg and its reason in later plans.
+fn assert_muse_launch_refusal_advances(reason: &str) {
     let route = route([
         (MUSE, "opencode-go/muse-ember-1.1-free", "muse", "opencode"),
         (SUBQ, "opencode-go/subq-savant-1.4-free", "subq", "opencode"),
@@ -135,9 +145,10 @@ fn rate_limited_muse_launch_advances_to_subq_and_deepseek() {
         let leg = plan["first_leg"]["id"].as_str().unwrap();
         seen.push(leg.to_owned());
         if leg == MUSE {
-            Err(refused("seat_leg_limited: quota".into()))
+            Err(refused(reason.into()))
         } else {
             assert_eq!(plan["skipped"][0]["leg"], MUSE);
+            assert_eq!(plan["skipped"][0]["reason"], reason);
             Ok(json!({"run_id": format!("run-{}", seen.len())}))
         }
     })

@@ -31,7 +31,7 @@ pub fn compact_receipt(group: &Value) -> Value {
         "receipt_run_id":group["receipt_run_id"], "seats":seats, "reused":group["reused"],
         "reuse_manifest":group["reuse_manifest"],
     });
-    for field in ["status", "passed", "reason", "verdict"] {
+    for field in ["status", "passed", "reason", "verdict", "spare_refusals"] {
         if let Some(value) = group.get(field) {
             receipt[field] = value.clone();
         }

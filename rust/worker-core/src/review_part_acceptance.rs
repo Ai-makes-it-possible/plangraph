@@ -210,18 +210,21 @@ pub fn validate_review_join_with_families(
         {
             continue;
         }
-        if record["verdict"].as_str().is_some_and(|verdict| {
-            matches!(
-                verdict.to_ascii_lowercase().as_str(),
-                "fail" | "halt" | "no_verdict"
-            )
-        }) {
-            continue;
-        }
         let text = crate::review_text::record_answer(record).unwrap_or_default();
         let Some(verdict) = super::parse_verdict_text(&text) else {
             continue;
         };
+        let recorded = record["verdict"]
+            .as_str()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        // An execution guard can reject an apparent approval. Preserve explicit negative votes.
+        if recorded == "no_verdict"
+            || (verdict == SeatVerdict::Pass
+                && matches!(recorded.as_str(), "fail" | "halt" | "request_changes"))
+        {
+            continue;
+        }
         let family = record["served_family"]
             .as_str()
             .ok_or("split review has no serving family")?;
@@ -309,6 +312,13 @@ pub fn validate_review_join_with_families(
         votes.push(vote);
     }
     let verdict = join_votes(&manifest, head, REQUIRED_SEATS, votes, |_| true)?;
+    if verdict == SeatVerdict::Pass
+        && records
+            .iter()
+            .any(|record| matches!(record["status"].as_str(), Some("queued" | "running")))
+    {
+        return Ok((SeatVerdict::Pending, passing_families));
+    }
     Ok((verdict, passing_families))
 }
 

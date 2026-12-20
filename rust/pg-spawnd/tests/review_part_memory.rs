@@ -6,11 +6,15 @@ mod common;
 
 use common::{ChildGuard, McpClient, TempDir};
 use pg_worker_core::review_split::{
-    add_integration_parts, measure_review_patches, plan_review_parts, ReviewLimits, REQUIRED_LEGS,
-    REQUIRED_PART_FAMILIES,
+    add_integration_parts, measure_review_patches, plan_review_parts, ReviewLimits,
 };
 use serde_json::{json, Value};
 use std::{fs, path::Path, process::Command, time::Duration};
+
+const PAIR: [(&str, &str); 2] = [
+    ("opencode-go-muse-ember", "muse"),
+    ("opencode-go-subq-savant", "subq"),
+];
 
 /// Run Git in the isolated review fixture.
 fn git(repo: &Path, args: &[&str]) -> String {
@@ -41,8 +45,8 @@ fn rss(pid: u32) -> (u64, u64) {
 
 /// Start a private server whose adapters cannot call a reviewer.
 fn serve(state: &Path, root: &Path) -> (ChildGuard, McpClient) {
-    let legs = [&REQUIRED_LEGS[0], &REQUIRED_LEGS[1]].map(|seat| {
-        json!({"id":seat.id, "family":seat.family, "model":"fixture",
+    let legs = PAIR.map(|(id, family)| {
+        json!({"id":id, "family":family, "model":"fixture",
             "harness":"opencode", "tool_mode":"tools"})
     });
     let route = state.join("route");
@@ -118,12 +122,12 @@ fn large_split_daemon_reuses_one_prior_manifest() {
     assert_eq!(old.manifest.parts.len(), 1002);
     let digest = old.manifest.digest();
     let mut seats = Vec::new();
-    for family in REQUIRED_PART_FAMILIES {
+    for (leg, family) in PAIR {
         for (index, part) in old.manifest.parts.iter().take(12).enumerate() {
             seats.push(json!({
                 "run_id":format!("run-{:032x}", seats.len()+1),
                 "status":"completed", "role":"review", "exit_code":0, "head_sha":previous,
-                "served_family":family,"served_model":"fixture","chosen_leg":{"id":REQUIRED_LEGS.iter().find(|seat| seat.family == family).unwrap().id,"family":family},
+                "served_family":family,"served_model":"fixture","chosen_leg":{"id":leg,"family":family},
                 "witness_kind":"response-side-gateway-call-log",
                 "review_group":{"head":previous,"manifest_digest":digest,"patch_digest":part.digest,
                     "index":index+1,"paths":part.paths,"total":old.manifest.parts.len()},
