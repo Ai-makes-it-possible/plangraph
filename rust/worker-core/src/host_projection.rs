@@ -2,6 +2,7 @@
 
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::{env, fs};
@@ -46,10 +47,13 @@ fn rejected(field: impl Into<String>, value: &Value) -> ProjectionError {
 
 /// Locate the config directory shared by projections and the spawner.
 pub fn config_dir(home: &Path) -> PathBuf {
-    env::var_os("XDG_CONFIG_HOME")
-        .filter(|root| !root.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".config"))
+    config_dir_with_xdg(home, env::var_os("XDG_CONFIG_HOME").as_deref())
+}
+
+/// Resolve the config directory using an explicit XDG setting.
+pub fn config_dir_with_xdg(home: &Path, xdg: Option<&OsStr>) -> PathBuf {
+    xdg.filter(|root| !root.is_empty())
+        .map_or_else(|| home.join(".config"), PathBuf::from)
         .join("plangraph")
 }
 

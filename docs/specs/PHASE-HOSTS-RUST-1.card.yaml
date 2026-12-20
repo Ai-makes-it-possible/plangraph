@@ -1,0 +1,42 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PHASE-HOSTS-RUST-1": {
+      "outcome": "Reconcile the historical hosts Rust umbrella to protected-main delivery and deployment evidence for all seven folded capabilities.",
+      "read_set": [
+        "AGENTS.md",
+        "skills/attended-implementer/references/operating-model.md",
+        "docs/host-tools.md",
+        "docs/placement-rules.md",
+        "deploy/manifest.toml",
+        "rust/worker-core/tests/fleet_series.rs",
+        "rust/worker-core/tests/host_readiness.rs",
+        "rust/worker-core/tests/disk_hygiene.rs",
+        "rust/worker-core/tests/host_overflow.rs",
+        "rust/pg-repo-sync/tests/drift.rs",
+        "rust/worker-core/src/bin/pg-package-host.rs",
+        "rust/worker-core/src/package_placement.rs",
+        "rust/pg-repo-sync/tests/sync.rs",
+        "rust/pg-repo-sync/tests/refresh.rs",
+        "rust/pg-repo-sync/tests/preserve.rs"
+      ],
+      "write_set": [],
+      "exports": [
+        "historical PR 866 reconciliation",
+        "folded item evidence manifest"
+      ],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test fleet_series --test host_readiness --test disk_hygiene --test host_overflow && cargo test --locked --manifest-path rust/Cargo.toml -p pg-repo-sync --test drift --test sync --test refresh --test preserve",
+      "window_class": null,
+      "risk_tags": [
+        "live-step",
+        "migration"
+      ],
+      "estimate_tokens": 12000
+    }
+  }
+}

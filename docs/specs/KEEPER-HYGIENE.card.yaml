@@ -1,0 +1,54 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "KEEPER-HYGIENE": {
+      "outcome": "Report stale and twin Keeper items and require a recorded, verified disposition before a hygiene cancellation.",
+      "read_set": [
+        "rust/pg-ctx/src/main.rs",
+        "rust/pg-ctx/src/nav/git.rs",
+        "src/plangraph/keeper/store_verbs.py",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/keeper/api_routes.py",
+        "rust/plangraph-cli/src/keeper_policy/lane_ancestry.rs",
+        "rust/plangraph-cli/src/keeper_policy/merge_refresh.rs",
+        "rust/plangraph-cli/src/feeder/adapters.rs",
+        "src/plangraph/keeper/store_ops.py",
+        "src/plangraph/keeper/store_legacy.py",
+        "src/plangraph/keeper/evidence_decisions.py",
+        "src/plangraph/keeper/snapshot_filter.py"
+      ],
+      "write_set": [
+        "rust/pg-ctx/src/main.rs",
+        "rust/pg-ctx/src/lib.rs",
+        "rust/pg-ctx/src/lint.rs",
+        "rust/pg-ctx/tests/keeper_lint.rs",
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/native_migrations.rs",
+        "rust/plangraph-cli/src/keeper_policy/hygiene.rs",
+        "src/plangraph/keeper/store_verbs.py",
+        "rust/plangraph-cli/tests/keeper_hygiene.rs",
+        "docs/KEEPER.md"
+      ],
+      "exports": [
+        "pg-ctx lint",
+        "keeper-policy hygiene-disposition",
+        "keeper-policy hygiene-input"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-ctx --test keeper_lint && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_hygiene",
+      "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_events",
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "migration",
+        "public-contract"
+      ],
+      "estimate_tokens": 28000
+    }
+  }
+}

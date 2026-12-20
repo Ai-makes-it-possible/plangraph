@@ -1,0 +1,10 @@
+path	write	budget	entry points	new or changed
+rust/pg-spawnd/src/lane_launch.rs	write	310	shared check and reservation API	changed
+rust/pg-spawnd/src/lane_guard.rs	write	120	live record decoding and admission export	changed
+rust/pg-spawnd/src/lane_guard_tests.rs	write	300	reservation and lease fixtures	changed
+rust/pg-spawnd/src/session/mod.rs	write	145	target startup and error result	changed
+rust/pg-spawnd/src/session/external_run.rs	write	210	prepared launch and atomic registration	changed
+rust/pg-spawnd/src/session/arguments.rs	write	65	CLI override	changed
+rust/pg-spawnd/src/session/remote.rs	write	65	forward CLI override to target	changed
+rust/pg-spawnd/src/session/lane_tests.rs	write	330	launch and restart fixtures	changed
+changelog.d/LE-SAME-ITEM-WRITTEN-IN-TWO-LANES.md	write	10	Claude admission release note	changed

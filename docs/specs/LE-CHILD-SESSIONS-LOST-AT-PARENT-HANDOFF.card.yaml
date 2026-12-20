@@ -1,0 +1,56 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-CHILD-SESSIONS-LOST-AT-PARENT-HANDOFF": {
+      "outcome": "Carry every live or unverified child to the parent role’s successor and surface children whose parent role is absent.",
+      "read_set": [
+        "rust/pg-spawnd/src/session/storage.rs",
+        "rust/pg-spawnd/src/session/arguments.rs",
+        "rust/pg-spawnd/src/session/restart/lifecycle.rs",
+        "rust/pg-spawnd/src/records_inventory.rs",
+        "rust/plangraph-cli/src/site/mod.rs",
+        "docs/spawner-sessions.md",
+        "rust/pg-spawnd/src/session/external_run.rs",
+        "rust/pg-spawnd/src/records_ps.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/session/storage.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/session/children.rs",
+        "rust/pg-spawnd/src/session/restart/cli.rs",
+        "rust/pg-spawnd/src/session/restart/successor.rs",
+        "rust/plangraph-cli/src/site/resume.rs",
+        "rust/plangraph-cli/src/site/mod.rs",
+        "rust/pg-spawnd/tests/fleet_child_handoff.rs",
+        "rust/plangraph-cli/tests/site_resume_cli.rs",
+        "docs/spawner-sessions.md",
+        "changelog.d/child-handoff-role.md",
+        "docs/site-config.md",
+        "docs-map.d/581a9ae8b79fbf2b9af15aed89b104cf98796a53c23c6131f940c0287e967008.map",
+        "docs-map.d/976f40fc16c4ed432a605f9d4dd6c0109b4603c0d801c99cd44c95aec93de72e.map"
+      ],
+      "exports": [
+        "fleet-launch --parent ROLE",
+        "pg-spawnd session children --role ROLE --json",
+        "pg-spawnd session child-unit",
+        "pg-spawnd session-lifecycle successor",
+        "plangraph resume-digest --role ROLE"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_child_handoff && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test site_resume_cli carried_children",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 55000
+    }
+  }
+}

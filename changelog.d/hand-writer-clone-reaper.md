@@ -1,6 +1,6 @@
-The worktree sweep timer reaps published, clean hand-writer clones after their pull request closes or merges. It reports each retained path and can reclaim ignored Cargo targets separately.
+The worktree sweep timer reports eligible hand-writer clones and Cargo caches after their pull request closes or merges. A host can opt into deletion after reviewing its first report.
 
 Hand-writer cleanup runs before the worktree report and rechecks pull and
 publication evidence at unlink. A busy cleanup lock defers the scheduled pass.
 
-The scheduled sweep reports unavailable evidence as a unit failure, preserves nested protected projects, and skips PR lookups for cache-free checkouts during pressure cleanup.
+The scheduled sweep reports unavailable evidence as a unit failure and preserves nested protected projects. Host-sync can reclaim eligible caches from finished hand-writer clones after the same host opt-in.

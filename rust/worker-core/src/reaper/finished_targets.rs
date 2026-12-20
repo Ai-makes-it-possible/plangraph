@@ -16,7 +16,7 @@ use std::{
 #[path = "finished_targets_tests.rs"]
 mod tests;
 
-/// Reclaim only reproducible targets when a release needs disk headroom.
+/// Reclaim reproducible targets of verified inactive runs and opted-in hand-writer clones.
 pub fn reap_finished_targets() -> io::Result<Report> {
     with_cleanup(Duration::from_secs(90), |cleanup, report| {
         let (builds, _) = crate::cargo_build_target::inventory();

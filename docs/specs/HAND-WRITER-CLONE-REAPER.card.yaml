@@ -13,6 +13,8 @@
       "write_set": [
         "rust/worker-core/src/lib.rs",
         "rust/worker-core/src/reaper/automatic.rs",
+        "rust/worker-core/src/reaper/finished_targets.rs",
+        "rust/plangraph-cli/src/host_sync_release/disk_admission.rs",
         "rust/worker-core/src/reaper/hand_writer.rs",
         "rust/worker-core/src/reaper/automatic_tests.rs",
         "rust/worker-core/src/reaper/automatic_authority_tests.rs",
@@ -23,6 +25,7 @@
         "deploy/systemd/pg-worktree-sweep.service",
         "deploy/systemd/hand-writer-reaper.env.example",
         "deploy/systemd/pg-worktree-sweep.timer",
+        "deploy/systemd/README.md",
         "docs/pg-reap.md",
         "docs/host-tools.md",
         "capabilities.toml",

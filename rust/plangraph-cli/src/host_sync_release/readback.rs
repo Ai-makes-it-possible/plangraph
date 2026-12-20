@@ -11,13 +11,24 @@ use std::{
     path::Path,
 };
 
+/// Choose observations independently of the installed artifact contract.
+#[derive(Clone, Copy)]
+pub(super) enum Readback {
+    Full,
+    Preview,
+    Reader,
+    Artifacts,
+    #[cfg(target_os = "linux")]
+    Promotion,
+}
+
 /// Verify the activated checkout, release stamp and installed executable digests.
 pub(super) fn readback(
     repo: &Path,
     expected: &str,
     home: &Path,
     keeper: bool,
-    check_reader: bool,
+    scope: Readback,
 ) -> io::Result<serde_json::Value> {
     if !object_id(expected) {
         return Err(io::Error::other("expected a full checkout commit ID"));
@@ -45,23 +56,37 @@ pub(super) fn readback(
     }
     let receipt = ReleaseReceipt::load(&stamp, &release)?;
     verify_installed(&binary_dir(home), &receipt)?;
-    super::claude_hooks::verify(repo, expected, home)?;
+    if matches!(
+        scope,
+        Readback::Full | Readback::Preview | Readback::Artifacts
+    ) {
+        super::claude_hooks::verify(repo, expected, home)?;
+    }
+    if matches!(scope, Readback::Full | Readback::Preview) {
+        super::units::verify(repo, &release, home, &receipt.units)?;
+    }
     if git(repo, &["rev-parse", "HEAD"])? != *head {
         return Err(io::Error::other(
             "checkout HEAD moved during release readback",
         ));
     }
-    let (process_reader_current, process_reader_artifact_current) =
-        reader_readback(check_reader, |_live| {
+    let (process_reader_current, process_reader_artifact_current) = reader_readback(
+        matches!(scope, Readback::Full | Readback::Reader),
+        |_live| {
             #[cfg(target_os = "linux")]
             {
-                super::process_reader::current(home, &receipt, _live)
+                if matches!(scope, Readback::Promotion) {
+                    Ok(None)
+                } else {
+                    super::process_reader::current(home, &receipt, _live)
+                }
             }
             #[cfg(not(target_os = "linux"))]
             {
                 Ok(None)
             }
-        })?;
+        },
+    )?;
     Ok(serde_json::json!({
         "status": "current",
         "schema": 1,
@@ -72,8 +97,14 @@ pub(super) fn readback(
         "installed_at_ms": restart_plan::modified_ms(&stamp_file)?,
         "process_reader_current": process_reader_current,
         "process_reader_artifact_current": process_reader_artifact_current,
+        "units": receipt.units,
         "binaries": receipt.binaries.into_iter().map(|(name, artifact)| (name, artifact.sha256)).collect::<BTreeMap<_, _>>(),
     }))
+}
+
+/// Fleet artifact probes have a shared deadline and attest binary delivery.
+fn artifact_receipt_only() -> bool {
+    std::env::var_os(ARTIFACT_RECEIPT_ENV).is_some_and(|value| value == "1")
 }
 
 /// Run the read-only release inspection from the host-sync CLI.
@@ -88,7 +119,11 @@ pub(in crate::host_sync) fn check(args: &[OsString]) -> i32 {
             return 2;
         }
     };
-    let check_reader = !std::env::var_os(ARTIFACT_RECEIPT_ENV).is_some_and(|value| value == "1");
+    let scope = if artifact_receipt_only() {
+        Readback::Artifacts
+    } else {
+        Readback::Full
+    };
     let env = Env::from_process();
     let result = env
         .home
@@ -97,9 +132,9 @@ pub(in crate::host_sync) fn check(args: &[OsString]) -> i32 {
         .and_then(|(home, head)| {
             let repo = Path::new(repo);
             let receipt = if head == "--current" {
-                current_readback(repo, &home, keeper, check_reader)
+                current_readback(repo, &home, keeper, scope)
             } else {
-                readback(repo, head, &home, keeper, check_reader)
+                readback(repo, head, &home, keeper, scope)
             }?;
             super::rollout::check_mirrors(repo, &home, env.xdg_config_home.as_deref())?;
             Ok(receipt)
@@ -121,14 +156,14 @@ pub(super) fn current_readback(
     repo: &Path,
     home: &Path,
     keeper: bool,
-    check_reader: bool,
+    scope: Readback,
 ) -> io::Result<serde_json::Value> {
     let head = git(repo, &["rev-parse", "HEAD"])?;
-    readback(repo, &head, home, keeper, check_reader).or_else(|error| {
+    readback(repo, &head, home, keeper, scope).or_else(|error| {
         if keeper {
             Err(error)
         } else {
-            readback(repo, &head, home, true, check_reader)
+            readback(repo, &head, home, true, scope)
         }
     })
 }

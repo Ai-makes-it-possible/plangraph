@@ -1,7 +1,7 @@
 //! Safety proofs for removing hand-launched writer clones and their Cargo caches.
 use super::{
-    checkout_target_paths, hand_writer_roots, has_checkout_target, keep, target_lease, unavailable,
-    with_cleanup, Cleanup, CleanupBusy, Mode, PullReader, CARGO_TARGETS,
+    checkout_target_paths, has_checkout_target, keep, reject_protected, root_io, target_lease,
+    unavailable, with_cleanup, Cleanup, CleanupBusy, Mode, PullReader, CARGO_TARGETS,
 };
 use crate::{
     cleanup_policy::Policy,
@@ -18,6 +18,12 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+
+/// Read the same site root list for maintenance and disk-pressure passes.
+pub(crate) fn hand_writer_roots() -> Vec<PathBuf> {
+    crate::work_disks::configured_list(env::var_os("PLANGRAPH_HAND_WRITER_ROOTS").as_deref())
+        .unwrap_or_default()
+}
 
 /// Require explicit per-host opt-in for both hand-writer cleanup modes.
 pub fn hand_writer_apply() -> bool {
@@ -93,7 +99,8 @@ impl Pass<'_> {
 
     /// Enumerate names without entering any checkout before its pull lookup.
     fn inspect_root(&self, root: &Path, mode: Mode, report: &mut Report) -> io::Result<()> {
-        self.cleanup.discovery_root(root).map_err(root_io)?;
+        self.cleanup.validate_root(root)?;
+        reap_journal::directory(root).map_err(root_io)?;
         for entry in fs::read_dir(root).map_err(root_io)? {
             self.cleanup.check_time()?;
             let clone = entry.map_err(root_io)?.path();
@@ -112,12 +119,7 @@ impl Pass<'_> {
         mode: Mode,
         report: &mut Report,
     ) -> io::Result<()> {
-        let meta = fs::symlink_metadata(clone)?;
-        if !meta.is_dir() || clone.canonicalize()? != clone {
-            return Err(io::Error::other(
-                "not a plain directory within the cleanup root",
-            ));
-        }
+        self.cleanup.directory_metadata(root, clone)?;
         if mode == Mode::TargetsOnly && !has_checkout_target(clone) {
             return Ok(());
         }
@@ -181,6 +183,7 @@ impl CloneProof<'_> {
 
     /// Apply the required site list and built-in project names.
     fn policy(&self, path: &Path) -> io::Result<Policy> {
+        reject_protected(path)?;
         let policy = self
             .pass
             .config
@@ -312,8 +315,7 @@ impl CloneProof<'_> {
             self.clone,
             &meta,
             bytes,
-            rule,
-            self.pass.apply,
+            (self.pass.apply, rule),
             || {
                 self.finished()?;
                 cleanup.walk(path, own_git, &self.policy(path)?, false)?;
@@ -383,15 +385,4 @@ fn published(clone: &Path, end: Instant) -> io::Result<()> {
         return Err(io::Error::other("unpushed commits"));
     }
     Ok(())
-}
-
-/// Only filesystem errors other than missing roots can hide candidates.
-fn root_io(error: io::Error) -> io::Error {
-    if error.kind() == io::ErrorKind::NotFound {
-        io::Error::new(io::ErrorKind::NotFound, "cleanup root is absent")
-    } else if error.raw_os_error().is_none() {
-        error
-    } else {
-        unavailable("cleanup root unavailable", error)
-    }
 }

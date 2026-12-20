@@ -1,5 +1,36 @@
 use super::*;
 use serde_json::json;
+use std::ffi::OsStr;
+
+/// Resolve an explicit XDG root and treat absent and empty settings alike.
+#[test]
+fn config_directory_uses_the_supplied_xdg_root() {
+    let home = Path::new("fixture-home");
+    let root = Path::new("fixture-config");
+    assert_eq!(
+        config_dir_with_xdg(home, Some(root.as_os_str())),
+        root.join("plangraph")
+    );
+    for xdg in [None, Some(OsStr::new(""))] {
+        assert_eq!(
+            config_dir_with_xdg(home, xdg),
+            home.join(".config/plangraph")
+        );
+    }
+}
+
+/// Keep operating-system path bytes when the XDG root is not Unicode.
+#[cfg(unix)]
+#[test]
+fn config_directory_preserves_non_unicode_roots() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let root = OsStr::from_bytes(b"fixture-\xff");
+    assert_eq!(
+        config_dir_with_xdg(Path::new("fixture-home"), Some(root)),
+        Path::new(root).join("plangraph")
+    );
+}
 
 /// Project only WSL path values the launch and listing consumers can use.
 #[test]

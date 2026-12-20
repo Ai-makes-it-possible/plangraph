@@ -2,8 +2,8 @@
 
 plan_source: batch b4r-1093, D-7318 and the Round 5 safety pass in D-7336
 base commit: a1261dee0b455560305f7285e19146c4c019211d
-card SHA-256: e71510d1bfddd1a82d95584e9ddca939932188e5598cf05c7d92ba65e378ea72
-tree SHA-256: b2a0369deafe7989aeac7f244c6d6aac7a4d598582d5be3c14ae8ac63b92ee87
+card SHA-256: 090f4379def0ec02b373346772a60f469927d53cdfe17bd47a08cc1ad9a9f5ab
+tree SHA-256: 8d0fae792e7f5b1c874990bfd0cdf6ea722e101729e8a1a58ff0c9bc162ff4d1
 evidence_after_deploy: Verify a journal summary on each configured Linux host and compare work-mount free bytes before and after the timer.
 
 ## Objective
@@ -29,7 +29,7 @@ The timer invokes `pg-worktree-sweep --reap-hand-writers` as a service pre-start
 
 ## Reuse
 
-Extend the sweep's GitHub pull reader and use the existing protected-path, checkout status, process, lock and journal mechanisms for both modes. [rust/worker-core/src/reaper.rs::run; rust/worker-core/src/sweep_facts.rs::pull_inventory; rust/worker-core/src/cargo_pool_trim.rs::remove_guarded_if]
+Both modes share the sweep's GitHub pull reader and the automatic reaper's path, process, lease and journal gates. Host-sync keeps its terminal-run cache pass and adds the hand-writer cache pass under the same lock. [rust/worker-core/src/sweep_facts.rs::pull_inventory; rust/worker-core/src/reaper/automatic.rs::Cleanup; rust/worker-core/src/reaper/finished_targets.rs::reap_finished_targets]
 
 ## Tests
 

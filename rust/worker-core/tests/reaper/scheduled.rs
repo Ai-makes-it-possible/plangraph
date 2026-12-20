@@ -3,7 +3,7 @@ use std::{fs, process::Command};
 
 /// Lock contention skips a pass, while unavailable pins still fail the unit.
 #[test]
-fn scheduled_hand_writer_sweep_distinguishes_contention_from_missing_authority() {
+fn scheduled_hand_writer_reaper_distinguishes_contention_from_missing_authority() {
     let temp = tempfile::tempdir().unwrap();
     let state = temp.path();
     let pins = state.join("pins.json");
@@ -40,7 +40,7 @@ fn scheduled_hand_writer_sweep_distinguishes_contention_from_missing_authority()
 
 /// Run hand-writer cleanup first so a failing worktree sweep cannot skip it.
 #[test]
-fn scheduled_hand_writer_cleanup_is_a_service_pre_start() {
+fn scheduled_hand_writer_reaper_is_a_service_pre_start() {
     let unit = include_str!("../../../../deploy/systemd/pg-worktree-sweep.service");
     let commands: Vec<_> = unit
         .lines()
@@ -59,7 +59,7 @@ fn scheduled_hand_writer_cleanup_is_a_service_pre_start() {
 
 /// Initial scheduled passes advertise report-only mode until explicitly enabled.
 #[test]
-fn scheduled_hand_writer_sweep_defaults_to_report_only() {
+fn scheduled_hand_writer_reaper_defaults_to_report_only() {
     for apply in [None, Some("yes"), Some("1")] {
         let mut command = Command::new(env!("CARGO_BIN_EXE_pg-worktree-sweep"));
         command

@@ -498,7 +498,7 @@ fn reconcile_persists_one_routing_batch_and_only_requests_a_watched_dry_run() {
     let keeper = Script::new([(
         json!({"apply":false,"watch":true,"require_seats":true}),
         json!({
-            "merged_not_done": 8, "alert": true,
+            "merged_not_done": 10, "alert": true,
             "would_close": [{"key":"demo:A"}],
             "listed": [
                 {"key":"demo:B","reason":"evidence_unverified: unmerged_work_or_lanes_unknown"},
@@ -507,7 +507,9 @@ fn reconcile_persists_one_routing_batch_and_only_requests_a_watched_dry_run() {
                 {"key":"demo:E","reason":"seats_missing: required review unavailable"},
                 {"key":"demo:F","reason":"evidence_unverified: NO-WITNESS demo:F: cited review unavailable or unwitnessed"},
                 {"key":"demo:G","reason":"evidence_unverified: merge_repo_ambiguous: demo, data"},
-                {"key":"demo:H","reason":"coverage: insufficient_seat_families: need 2"}
+                {"key":"demo:H","reason":"coverage: insufficient_seat_families: need 2"},
+                {"key":"demo:I","reason":"evidence_unverified: owner_hold: fixture"},
+                {"key":"demo:J","reason":"evidence_unverified: role_not_applicable: fixture"}
             ]
         }),
     )]);
@@ -522,11 +524,12 @@ fn reconcile_persists_one_routing_batch_and_only_requests_a_watched_dry_run() {
         batch
     );
     assert_eq!(batch["alert"], true);
-    assert_eq!(batch["merged_not_done"], 8);
+    assert_eq!(batch["merged_not_done"], 10);
     assert_eq!(
         batch["refusals"],
         json!({"deploy_pending":1,"decision_merge_only":1,"seats_missing":3,
-               "merge_repo_ambiguous":1,"unmerged_work_or_lanes_unknown":1})
+               "merge_repo_ambiguous":1,"unmerged_work_or_lanes_unknown":1,
+               "owner_hold":1,"role_not_applicable":1})
     );
     assert_eq!(
         batch["proposals"],

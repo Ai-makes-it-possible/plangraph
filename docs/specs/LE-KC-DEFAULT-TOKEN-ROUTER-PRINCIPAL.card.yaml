@@ -1,0 +1,51 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-KC-DEFAULT-TOKEN-ROUTER-PRINCIPAL": {
+      "outcome": "Resolve the default Keeper principal from the current session role and show the verified identity in the resume digest.",
+      "read_set": [
+        "rust/plangraph-cli/src/site/keeper_as.rs",
+        "rust/plangraph-cli/src/site/config.rs",
+        "rust/plangraph-cli/src/site/resume.rs",
+        "rust/plangraph-cli/src/site/mod.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "src/plangraph/keeper/cli.py",
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/keeper_events.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/site/keeper_as.rs",
+        "rust/plangraph-cli/src/site/config.rs",
+        "rust/plangraph-cli/src/site/mod.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/plangraph-cli/tests/site_keeper.rs",
+        "rust/plangraph-cli/tests/site_resume_cli.rs",
+        "docs/site-config.md",
+        "changelog.d/keeper-session-identity.md",
+        "rust/plangraph-cli/src/main.rs"
+      ],
+      "exports": [
+        "plangraph keeper --as ROLE",
+        "plangraph keeper --as session",
+        "plangraph resume-digest --role ROLE",
+        "keeper profile expected principal"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test site_keeper --test site_resume_cli keeper_",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "secrets",
+        "migration",
+        "live-step"
+      ],
+      "estimate_tokens": 28000
+    }
+  }
+}

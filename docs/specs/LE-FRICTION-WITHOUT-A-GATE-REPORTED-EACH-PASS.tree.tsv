@@ -1,0 +1,10 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/oversight/checks/friction.rs	write	155	Owner identity, open links and partial producer evidence	changed
+rust/plangraph-cli/src/oversight/collect.rs	write	130	Collect fresh friction verdicts across required producers	changed
+rust/plangraph-cli/src/oversight/mod.rs	write	105	Digest and handoff read the same authoritative coverage	changed
+rust/plangraph-cli/tests/oversight.rs	write	220	Friction source and handoff integration	changed
+rust/plangraph-cli/tests/site_resume_cli.rs	write	65	Resume shows fleet friction and incomplete sources	changed
+docs/SESSION-LIFECYCLE.md	write	45	Friction check and acknowledgment path	changed
+changelog.d/oversight-friction-coverage.md	write	5	Release note	new
+docs/host-tools.md	write	55	Document changed behavior at the mapped entry point	changed
+docs/operations/oversight-inbox.md	write	55	Document changed behavior at the mapped entry point	changed

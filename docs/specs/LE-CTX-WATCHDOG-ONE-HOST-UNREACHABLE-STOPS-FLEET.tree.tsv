@@ -1,0 +1,10 @@
+path	write	budget	entry points	new or changed
+rust/pg-spawnd/src/session/restart.rs	write	20	Register context watchdog module	changed
+rust/pg-spawnd/src/session/restart/cli.rs	write	75	Dispatch watchdog pass and connect lifecycle effects	changed
+rust/pg-spawnd/src/session/restart/context_watch.rs	write	390	Host observations, decision loop and outage state	new
+rust/pg-spawnd/tests/context_watchdog.rs	write	260	Timer command fixtures	new
+deploy/ctx-watchdog/ctx-watchdog.service.in	write	28	Switch context watchdog timer service to Rust	changed
+deploy/manifest.toml	write	30	Verify the Rust caller on first run	changed
+changelog.d/context-watchdog-partial-hosts.md	write	5	Release note	new
+docs-map.d/c70f11b7a9464e7cdf80d891c6611c8e32b3985e8ec31f1588deed1d7219c6ca.map	write	1	rust/pg-spawnd/src/session/restart/context_watch.rs -> docs/host-tools.md	new
+docs-map.d/5523821e1f1bc4adaf75fa412dadc16a94edfcc24e630f674adc0264ce595a10.map	write	1	rust/pg-spawnd/tests/context_watchdog.rs -> docs/host-tools.md	new

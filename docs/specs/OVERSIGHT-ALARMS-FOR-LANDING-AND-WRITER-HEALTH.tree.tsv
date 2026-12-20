@@ -1,0 +1,6 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/oversight/checks/operational.rs	write	180	queue stall, provenance and pressure	changed
+rust/plangraph-cli/src/oversight/checks/operational_sources.rs	write	170	protected-main queue and CI coverage	changed
+rust/plangraph-cli/src/oversight/checks/operational_tests.rs	write	210	fixed-clock threshold fixtures	changed
+rust/plangraph-cli/src/oversight/checks.toml	write	45	queue check IDs, thresholds and recipients	changed
+rust/plangraph-cli/tests/oversight_operational.rs	write	140	configured queue alarm paths	changed

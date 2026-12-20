@@ -174,6 +174,7 @@ pub fn pulls(repo: &Path, branch: &str) -> io::Result<Vec<Pull>> {
 }
 
 /// Query the clone's own origin and keep open pulls from forks as vetoes.
+#[cfg(target_os = "linux")]
 pub(crate) fn origin_branch_pulls(repo: &Path, branch: &str) -> io::Result<Vec<Pull>> {
     #[derive(Deserialize)]
     struct OriginPull {
@@ -201,7 +202,8 @@ pub(crate) fn origin_branch_pulls(repo: &Path, branch: &str) -> io::Result<Vec<P
 
 /// Read the complete pull inventory used by the approved sweep.
 pub(crate) fn pull_inventory(repo: &Path, branch_name: Option<&str>) -> io::Result<Vec<Pull>> {
-    let rows: Vec<Pull> = serde_json::from_str(&pull_json(repo, branch_name, None)?)?;
+    let rows: Vec<Pull> =
+        serde_json::from_str(&pull_json(repo, branch_name, None)?).map_err(io::Error::other)?;
     validate_pulls(rows.iter())?;
     Ok(rows)
 }

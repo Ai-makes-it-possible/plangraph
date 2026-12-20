@@ -227,6 +227,8 @@ after verifying the Rust dry run.
 When release-build admission measures a disk shortage, host-sync reuses
 the run ownership checks to reclaim tagged Cargo targets from terminal
 worktrees and private run pools. The pass preserves the checkouts and records.
+It also inspects finished hand-writer caches using the sweep timer's
+report-only default and host opt-in. See [scheduled hand-writer cleanup](pg-reap.md#scheduled-hand-writer-cleanup).
 
 Install the service and 30-minute timer under `~/.config/systemd/user/` and the
 binary under `~/.local/bin`. Set `PG_REPO`, `PG_WORKTREES`, `PG_PINS` in
@@ -246,8 +248,8 @@ stopping at 2 GiB free. The spawner owns admission and runtime stopping;
 this timer reports pressure and reclaims idle rebuildable state.
 Live deployment is separate from repository validation.
 
-The separate daily `pg-worktree-sweep.timer` runs automatic hand-writer cleanup
-and invokes `pg-worktree-sweep --reap` in approval-report mode.
+The daily `pg-worktree-sweep.timer` runs hand-writer cleanup before the
+`pg-worktree-sweep --reap` approval report.
 Install its service and timer, the binary, mint a mode-0600 unscoped `sweep`
 token at `~/.config/plangraph/sweep.token`, run `deploy/bootstrap.sh` to create
 `~/.config/plangraph/disk-hygiene.env` (with `PG_SWEEP_CLAIMS_READER`, `PG_URL`,
@@ -424,8 +426,15 @@ host's floor. The run record includes the selected host and placement reason.
 After merge, install the matching spawner and `pg-host-readiness` binaries on
 the three hosts and ensure noninteractive SSH can find them. Configure the
 registry on each host so `self` names that host. `host-sync --install-release`
-refreshes both projections during installation. After a registry-only edit,
+refreshes both projections and installs role-scoped user units during release
+activation. `host-sync --check-release` verifies and reports manifest unit
+members and explicit unit copies. After a registry-only edit,
 run `python3 -m plangraph.fleet_sync genconfig write` to refresh them immediately.
+Host sync, Oversight, and the flow snapshot share the deploy role resolver.
+It reads `PG_HOST_ROLES`, then the `host-roles` config file, then the local
+registry entry's `env.PG_HOST_ROLES`.
+Role files, the registry, and the generated host projections share
+`${XDG_CONFIG_HOME:-$HOME/.config}/plangraph`.
 Remote `ps` uses `genconfig sources-or-empty` for a bounded checkout lookup.
 The lookup checks `PATH` and the user installation and checkout release
 directories when the installed launcher has supplied no helper path.

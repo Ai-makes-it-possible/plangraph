@@ -1,6 +1,8 @@
 path	write	budget	entry points	new or changed
 rust/worker-core/src/lib.rs	write	-	automatic_reap	changed
-rust/worker-core/src/reaper/automatic.rs	write	400	reap_hand_writers, Cleanup, Mode	new
+rust/worker-core/src/reaper/automatic.rs	write	400	Cleanup, Mode	changed
+rust/worker-core/src/reaper/finished_targets.rs	write	400	reap_finished_targets	changed
+rust/plangraph-cli/src/host_sync_release/disk_admission.rs	write	400	admit_with_reclaim	changed
 rust/worker-core/src/reaper/hand_writer.rs	write	400	reap_clone, published	new
 rust/worker-core/src/reaper/automatic_tests.rs	write	400	hand_writer_	new
 rust/worker-core/src/sweep_facts.rs	write	400	origin_branch_pulls, pull_inventory	changed
@@ -19,8 +21,9 @@ docs-map.d/f8992a4e6e0edb25236651e65804a669a1cdafd6a5f80013358cc1c1411741e2.map	
 deploy/manifest.toml	write	585	worktree sweep and host-sync environment inventory	changed
 deploy/systemd/plangraph-host-sync.service	write	25	shared EnvironmentFile	changed
 rust/worker-core/src/reaper/automatic_authority_tests.rs	write	400	hand_writer_gate_, unlink boundary fixtures	changed
-rust/worker-core/tests/reaper/scheduled.rs	write	120	scheduled_hand_writer_sweep_defaults_to_report_only	changed
+rust/worker-core/tests/reaper/scheduled.rs	write	120	scheduled_hand_writer_reaper_defaults_to_report_only	changed
 rust/worker-core/src/main_target_git.rs	write	400	advertised_origin_tips, standalone_checkout, ignored_target	changed
 rust/worker-core/src/cleanup_policy.rs	write	430	Policy::load_required	changed
 deploy/systemd/hand-writer-reaper.env.example	write	15	PLANGRAPH_HAND_WRITER_APPLY	changed
 docs/host-tools.md	write	400	Project protection and removal journal	changed
+deploy/systemd/README.md	write	-	Host release disk-pressure cleanup	changed
