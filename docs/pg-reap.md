@@ -82,7 +82,7 @@ branch), then `git worktree add PATH SHORT_BRANCH`. For detached rows (branch
 recorded SHA, and a remote SHA lease. The timer never passes it. A missing PR does
 not relax ancestry or push safety. `--apply --dry-run` is a refusal.
 
-The `pg-worktree-sweep.timer` invokes the report-only reaper daily. Disk checks stay
+The `pg-worktree-sweep.timer` runs the approved reaper in report mode daily. Disk checks stay
 on their 30-minute timer. Install both sweep units and both binaries. See
 `deploy/systemd/disk-hygiene.env.example` for all four roots, pins, and the
 claims-reader settings (`PG_SWEEP_CLAIMS_READER`, `PG_URL`, `PG_TOKEN_FILE`).
@@ -107,7 +107,7 @@ batch-closed PRs, after fresh claims/PR checks and origin/main containment. Each
 remote deletion writes and syncs a restore row and uses
 `--force-with-lease=refs/heads/BRANCH:SHA`; an advanced remote branch survives.
 Restore remote rows (path `-`) with `git push origin SHA:refs/heads/BRANCH`.
-Cleanup errors are printed without failing land. The daily timer only reports. Missing authorities protect. Configure and inspect a dry run
+Cleanup errors are printed without failing land. Missing authorities protect. Configure and inspect a dry run
 before enabling. Repository validation does not install timers or clean live host
 trees. Keep build/start scheduling quiescent during host maintenance; the separate
 spawner admission gate owns concurrent start prevention.
@@ -175,7 +175,7 @@ approval, original path, quarantine path and logical bytes for each deletion.
 The common `STATE/cleanup.ndjson` filesystem journal records those removals
 with their paths, repositories, rules and timestamps.
 A move interrupted before the retention timestamp is recorded stays in
-quarantine for manual inspection. The daily timer remains report-only.
+quarantine for manual inspection. The timer reports quarantine candidates for approval.
 
 Before deleting an approved quarantined worktree, the reaper verifies the
 recorded Git commit and object database. The check has a 30-second operation
@@ -188,3 +188,21 @@ This check covers planning and the final inspection before mutation.
 After Git object verification, approved worktree deletion refreshes process,
 unit, claim, and pull-request evidence and checks the checkout again. A
 consumer that appears during verification keeps the quarantined worktree.
+
+## Scheduled hand-writer cleanup
+
+On each Linux host, set `PLANGRAPH_HAND_WRITER_ROOTS` to a colon-separated list
+of canonical absolute directories in the user configuration file
+`plangraph/hand-writer-reaper.env`. Each root contains the writer clones as
+immediate children. With the setting absent, the scheduled pass has no candidates.
+The existing worktree sweep timer invokes `pg-worktree-sweep --reap-hand-writers`
+before its approval report. The automatic pass uses GitHub authentication for
+each clone's origin and the existing privileged process reader where needed.
+
+A merged or closed pull request releases ignored Cargo targets with a valid
+`CACHEDIR.TAG` at `target`, `rust/target`, or `rust/worker/target`. A clean
+clone can also be removed when its HEAD and local branch and tag commits are
+reachable from origin. Open pulls, unavailable evidence, tracked or untracked
+work, protected projects, and in-use paths keep the applicable directory. The
+journal summary lists removed paths, retained paths with reasons, and estimated
+allocated bytes reclaimed. The existing cleanup journal records mutations.

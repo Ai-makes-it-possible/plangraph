@@ -1,0 +1,20 @@
+path	write	budget	entry points	new or changed
+rust/worker-core/src/lib.rs	write	-	automatic_reap	changed
+rust/worker-core/src/reaper/automatic.rs	write	400	reap_hand_writers, Cleanup, Mode	new
+rust/worker-core/src/reaper/hand_writer.rs	write	300	reap_clone, published	new
+rust/worker-core/src/reaper/automatic_tests.rs	write	400	hand_writer_	new
+rust/worker-core/src/sweep_facts.rs	write	380	origin_branch_pulls, pull_inventory	changed
+rust/worker-core/src/shared_target.rs	write	478	has_cache_tag, cargo_output	changed
+rust/worker-core/src/bin/pg-worktree-sweep.rs	write	260	run	changed
+deploy/systemd/pg-worktree-sweep.service	write	25	ExecStart	changed
+deploy/systemd/pg-worktree-sweep.timer	write	20	Description	changed
+docs/pg-reap.md	write	400	Scheduled hand-writer cleanup	changed
+capabilities.toml	write	360	pg-worktree-sweep --reap-hand-writers	changed
+changelog.d/hand-writer-clone-reaper.md	write	10	release note	new
+rust/worker-core/src/private_targets.rs	write	400	has_cache_tag	changed
+rust/worker-core/src/main_target.rs	write	689	identified	changed
+docs-map.d/201a26b94ce3c8da7d5cbe685d7d67ab587d6320ca52e47290463cacb8137651.map	write	1	source-to-doc mapping	new
+docs-map.d/8ea5dbf5567575d19d27923d22e0be44a791ccfb339c3c8601ba3041696ece00.map	write	1	source-to-doc mapping	new
+docs-map.d/f8992a4e6e0edb25236651e65804a669a1cdafd6a5f80013358cc1c1411741e2.map	write	1	source-to-doc mapping	new
+deploy/manifest.toml	write	585	worktree sweep and host-sync environment inventory	changed
+deploy/systemd/plangraph-host-sync.service	write	25	shared EnvironmentFile	changed

@@ -1,6 +1,5 @@
 //! A main checkout's own `rust/target` is outside every cap: report it, remove it once idle.
 use crate::disk_hygiene::{scan, Guards, Report};
-use crate::shared_target::CACHEDIR_SIGNATURE;
 use std::{
     fs, io,
     path::Path,
@@ -36,10 +35,7 @@ pub(crate) fn hygiene_artifact(
 /// Cargo's own markers, never the directory name: its CACHEDIR.TAG or the `.rustc_info.json`
 /// beside a profile directory.
 pub fn identified(target: &Path) -> bool {
-    let tag = target.join("CACHEDIR.TAG");
-    fs::symlink_metadata(&tag).is_ok_and(|m| m.is_file() && m.len() <= 1 << 20)
-        && fs::read(&tag).is_ok_and(|b| b.starts_with(CACHEDIR_SIGNATURE))
-        || crate::private_targets::cargo_target(target)
+    crate::private_targets::has_cache_tag(target) || crate::private_targets::cargo_target(target)
 }
 
 pub(crate) fn git_until(

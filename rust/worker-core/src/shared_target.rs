@@ -35,7 +35,7 @@ pub(crate) fn cargo_output(root: &Path) -> bool {
             .flatten()
     };
     !root.join(".git").exists()
-        && (marker("CACHEDIR.TAG").is_some_and(|tag| tag.starts_with(CACHEDIR_SIGNATURE))
+        && (crate::private_targets::has_cache_tag(root)
             || marker(".rustc_info.json").is_some_and(|info| {
                 serde_json::from_slice::<serde_json::Value>(&info)
                     .is_ok_and(|value| value.get("rustc_fingerprint").is_some())

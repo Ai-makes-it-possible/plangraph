@@ -1,0 +1,50 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "HAND-WRITER-CLONE-REAPER": {
+      "outcome": "Reap finished hand-writer clones.",
+      "read_set": [
+        "rust/worker-core/src/reaper.rs",
+        "rust/worker-core/src/work_copies/reap.rs",
+        "rust/worker-core/src/disk_runtime_inventory.rs",
+        "rust/worker-core/src/cargo_pool_trim.rs",
+        "rust/pg-reap/src/lib.rs"
+      ],
+      "write_set": [
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/reaper/automatic.rs",
+        "rust/worker-core/src/reaper/hand_writer.rs",
+        "rust/worker-core/src/reaper/automatic_tests.rs",
+        "rust/worker-core/src/sweep_facts.rs",
+        "rust/worker-core/src/shared_target.rs",
+        "rust/worker-core/src/bin/pg-worktree-sweep.rs",
+        "deploy/systemd/pg-worktree-sweep.service",
+        "deploy/systemd/pg-worktree-sweep.timer",
+        "docs/pg-reap.md",
+        "capabilities.toml",
+        "changelog.d/hand-writer-clone-reaper.md",
+        "rust/worker-core/src/private_targets.rs",
+        "rust/worker-core/src/main_target.rs",
+        "docs-map.d/201a26b94ce3c8da7d5cbe685d7d67ab587d6320ca52e47290463cacb8137651.map",
+        "docs-map.d/8ea5dbf5567575d19d27923d22e0be44a791ccfb339c3c8601ba3041696ece00.map",
+        "docs-map.d/f8992a4e6e0edb25236651e65804a669a1cdafd6a5f80013358cc1c1411741e2.map",
+        "deploy/manifest.toml",
+        "deploy/systemd/plangraph-host-sync.service"
+      ],
+      "exports": [
+        "automatic_reap::reap_hand_writers(mode: Mode) -> Result<Report>"
+      ],
+      "forbid_paths": [],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --lib hand_writer_",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 22000
+    }
+  }
+}

@@ -6,6 +6,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 EnvironmentFile=%h/.config/plangraph/host-sync.env
+EnvironmentFile=-%h/.config/plangraph/hand-writer-reaper.env
 ExecStart=%h/.local/bin/plangraph host-sync run
 TimeoutStartSec=45min
 UMask=0077

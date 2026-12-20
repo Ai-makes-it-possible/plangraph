@@ -19,7 +19,30 @@ fn check_units() -> io::Result<bool> {
     }
     Ok(missing.is_empty())
 }
+/// Dispatch the automatic pass or the existing reporting and approval commands.
 fn run() -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    if env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsStr::new("--reap-hand-writers")])
+    {
+        use pg_worker_core::automatic_reap::{reap_hand_writers, Mode};
+        let report = reap_hand_writers(Mode::ClonesAndTargets).unwrap_or_else(|error| {
+            pg_worker_core::disk_hygiene::Report {
+                skipped: vec![error.to_string()],
+                ..Default::default()
+            }
+        });
+        println!(
+            "hand-writer-reap {}",
+            serde_json::json!({
+                "removed": report.actions,
+                "kept": report.skipped,
+                "freed_bytes": report.freed_bytes,
+            })
+        );
+        return Ok(());
+    }
     if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--report-claude-jobs")) {
         let mut args = env::args_os().skip(2);
         let path = args
