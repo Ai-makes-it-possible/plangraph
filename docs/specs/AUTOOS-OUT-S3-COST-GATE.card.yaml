@@ -10,11 +10,15 @@
         "rust/plangraph-cli/src/paths.rs",
         "tests/test_cost_context.py",
         "tests/test_cost_preedit.py",
-        "tests/test_cost_refusal.py"
-      ],
-      "write_set": [
+        "tests/test_cost_refusal.py",
         "rust/plangraph-cli/Cargo.toml",
         "rust/Cargo.lock",
+        "src/plangraph/routing_support/catalog_db.py",
+        "src/plangraph/routing_support/quota_snapshots.py",
+        "src/plangraph/spawner/cli.py",
+        "docs/specs/AUTOOS-OUT-S3-COST-GATE.md"
+      ],
+      "write_set": [
         "rust/plangraph-cli/src/main.rs",
         "rust/plangraph-cli/src/cost.rs",
         "rust/plangraph-cli/src/cost_cutover.rs",
@@ -43,8 +47,9 @@
         "changelog.d/AUTOOS-OUT-S3-COST-GATE.md"
       ],
       "exports": [
-        "plangraph cost-gate",
-        "pg-spawnd launch-cost"
+        "rust/plangraph-cli/src/cost.rs:cli",
+        "rust/pg-spawnd/src/launch_cost/compat.rs:run",
+        "rust/pg-spawnd/src/runs.rs:start_prepared"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",
@@ -61,7 +66,8 @@
         "public-contract",
         "live-step"
       ],
-      "estimate_tokens": 60000
+      "estimate_tokens": 60000,
+      "heldout_check": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity --test review_route_policy"
     }
   }
 }

@@ -1,6 +1,4 @@
 path	disposition	budget	entry_points	label
-rust/plangraph-cli/Cargo.toml	write	24	cost-gate dependencies approved by the prerequisite	changed
-rust/Cargo.lock	write	130	resolve approved precision dependency	changed
 rust/plangraph-cli/src/main.rs	write	35	native cost-gate CLI dispatch	changed
 rust/plangraph-cli/src/cost.rs	write	390	evaluate, refresh and admit	new
 rust/plangraph-cli/src/cost_cutover.rs	write	160	migration and overlap	new

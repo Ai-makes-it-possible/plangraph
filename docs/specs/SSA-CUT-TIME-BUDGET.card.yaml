@@ -9,7 +9,10 @@
         "rust/pg-session-cutover-model/supervisor/src/trace.rs",
         "rust/pg-session-cutover-model/supervisor/tests/fixtures/timing-v1.json",
         "rust/plangraph-cli/src/state_shadow/journal.rs",
-        "docs/state-shadow.md"
+        "docs/state-shadow.md",
+        "rust/plangraph-cli/src/state_shadow/local.rs",
+        "rust/plangraph-cli/src/state_shadow/github.rs",
+        "rust/plangraph-cli/src/state_shadow/sources.rs"
       ],
       "write_set": [
         "rust/pg-session-cutover-model/src/lib.rs",
@@ -27,8 +30,8 @@
         "rust/Cargo.lock"
       ],
       "exports": [
-        "Params::check_supervised",
-        "plangraph state calibrate"
+        "rust/pg-session-cutover-model/src/params.rs:check_supervised",
+        "rust/plangraph-cli/src/state_shadow/mod.rs:run"
       ],
       "forbid_paths": [
         "deploy/",
@@ -43,7 +46,8 @@
       "risk_tags": [
         "public-contract"
       ],
-      "estimate_tokens": 21500
+      "estimate_tokens": 21500,
+      "heldout_check": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib state_shadow::tests"
     }
   }
 }

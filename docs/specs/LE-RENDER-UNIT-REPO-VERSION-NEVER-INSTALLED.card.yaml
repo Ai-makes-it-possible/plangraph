@@ -9,7 +9,8 @@
         "deploy/systemd/plangraph-render.timer",
         "deploy/manifest.toml",
         "src/plangraph/live_follow.py",
-        "rust/plangraph-cli/src/host_sync_release/rollout_restore.rs"
+        "rust/plangraph-cli/src/host_sync_release/rollout_restore.rs",
+        "src/plangraph/keeper/cli.py"
       ],
       "write_set": [
         "rust/plangraph-cli/src/host_sync.rs",
@@ -20,7 +21,8 @@
         "changelog.d/LE-RENDER-UNIT-REPO-VERSION-NEVER-INSTALLED.md"
       ],
       "exports": [
-        "host-sync --install-render REPO FULL_HEAD"
+        "rust/plangraph-cli/src/host_sync.rs:run_cli",
+        "rust/plangraph-cli/src/host_sync_render.rs:run"
       ],
       "forbid_paths": [
         "src/",
@@ -36,7 +38,8 @@
         "live-step",
         "migration"
       ],
-      "estimate_tokens": 18500
+      "estimate_tokens": 18500,
+      "heldout_check": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test deploy_manifest --test host_sync_rollout"
     }
   }
 }
