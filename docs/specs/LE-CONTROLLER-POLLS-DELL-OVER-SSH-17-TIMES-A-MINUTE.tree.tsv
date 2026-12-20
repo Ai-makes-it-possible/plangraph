@@ -1,0 +1,23 @@
+path	write	budget	entry points	new or changed
+deploy/host-ready/host-ready.service	write	18	Rust readiness service entry	changed
+deploy/manifest.toml	write	24	Host readiness rollout check	changed
+rust/plangraph-cli/src/deploy_manifest/tests.rs	write	45	Coverage for readiness service entry	changed
+rust/worker-core/src/bin/pg-host-readiness.rs	write	120	Publish host-local status atomically	changed
+rust/pg-spawnd/src/cli.rs	write	65	Expose readiness refresh and summary verbs	changed
+rust/pg-spawnd/src/main.rs	write	30	Register host poll module	changed
+rust/pg-spawnd/src/host_poll.rs	write	350	Bounded polling, attribution and scheduling	new
+rust/pg-spawnd/src/placement_admission.rs	write	80	Consume cached readiness with freshness guard	changed
+rust/pg-spawnd/src/run_owner_client.rs	write	90	Use bounded summary transport	changed
+rust/pg-spawnd/src/records_ps.rs	write	65	Stable run-list projection	changed
+src/plangraph/spawner/host_ready.py	write	120	Replace periodic entry body with one Rust invocation	changed
+src/plangraph/spawner/remote_ps.py	write	140	Replace periodic listing transport with one Rust invocation	changed
+rust/pg-spawnd/tests/host_poll.rs	write	260	Canary fixture and bounded traffic regression	new
+docs/spawner-ps.md	write	45	Summary and attribution contract	changed
+changelog.d/host-status-poll-budget.md	write	5	Release note	new
+rust/worker-core/src/hosts.rs	write	45	Read additive drained flag with default false	changed
+rust/worker-core/src/host_metrics_tests.rs	write	25	Initialize and exercise host role fixture	changed
+rust/pg-spawnd/src/worker_liveness.rs	write	15	Update explicit registry fixture for drain field	changed
+docs/SPAWNER.md	write	55	Document changed behavior at the mapped entry point	changed
+docs/host-tools.md	write	55	Document changed behavior at the mapped entry point	changed
+docs-map.d/261e72b8fe4e86dc6129d902d655812865ff86632a7d56637aa1795d4f1cfe61.map	write	1	rust/pg-spawnd/src/host_poll.rs -> docs/spawner-ps.md	new
+docs-map.d/b5f1ac05d97962656fb4126f32e39df6dc6cbef29b1a919f9dd324fe491df77b.map	write	1	rust/pg-spawnd/tests/host_poll.rs -> docs/spawner-ps.md	new

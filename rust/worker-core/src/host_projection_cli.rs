@@ -1,9 +1,21 @@
 //! CLI bridge for both check/write and the spawner's in-memory registry callers.
 
 use crate::host_projection as projection;
-use std::ffi::OsString;
+use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::{sync::mpsc, thread, time::Duration};
+
+const MODES: &str = "genconfig requires check, write, generate, sources, or sources-or-empty";
+const SOURCES_TIMEOUT: Duration = Duration::from_secs(30);
+type Route = Map<String, Value>;
+type SourceMaps = (
+    BTreeMap<String, Option<Route>>,
+    BTreeMap<String, Vec<Route>>,
+);
 
 /// Run the fleet-sync projection command with the normal config directory fallback.
 pub fn run(args: impl IntoIterator<Item = OsString>) -> i32 {
@@ -23,9 +35,7 @@ fn execute(
     out: &mut impl Write,
 ) -> Result<i32, Box<dyn std::error::Error>> {
     let mut args = args.into_iter();
-    let mode = args
-        .next()
-        .ok_or("genconfig requires check, write, generate, or sources")?;
+    let mode = args.next().ok_or(MODES)?;
     let mode = mode.to_str().ok_or("invalid genconfig operation")?;
     if mode == "generate" {
         if args.next().is_some() {
@@ -35,17 +45,19 @@ fn execute(
         serde_json::to_writer(out, &projection::generate(&registry)?)?;
         return Ok(0);
     }
-    if !matches!(mode, "check" | "write" | "sources") {
-        return Err("genconfig requires check, write, generate, or sources".into());
+    if !matches!(mode, "check" | "write" | "sources" | "sources-or-empty") {
+        return Err(MODES.into());
     }
     let mut directory = None;
     let mut registry = None;
+    let mut checkout = None;
     let mut status_json = false;
     while let Some(flag) = args.next() {
         let target = match flag.to_str() {
             Some("--directory") => &mut directory,
             Some("--registry") => &mut registry,
-            Some("--status-json") if mode != "sources" && !status_json => {
+            Some("--checkout") if mode == "sources-or-empty" => &mut checkout,
+            Some("--status-json") if matches!(mode, "check" | "write") && !status_json => {
                 status_json = true;
                 continue;
             }
@@ -59,6 +71,23 @@ fn execute(
         None => projection::config_dir(&std::env::home_dir().unwrap_or_default()),
     };
     let registry = registry.unwrap_or_else(|| directory.join("hosts.json"));
+    if let Some(checkout) = checkout {
+        let helper = source_helper(
+            std::env::var_os("PLANGRAPH_LIFECYCLE_PUBLISHER"),
+            std::env::var_os("PATH").as_deref(),
+            std::env::home_dir().as_deref(),
+            &checkout,
+        );
+        let maps = helper
+            .and_then(|helper| read_helper_sources(&helper, &registry, SOURCES_TIMEOUT))
+            .unwrap_or_default();
+        serde_json::to_writer(out, &maps)?;
+        return Ok(0);
+    }
+    if mode == "sources-or-empty" {
+        serde_json::to_writer(out, &sources_or_empty(registry))?;
+        return Ok(0);
+    }
     let data = if registry == std::path::Path::new("-") {
         projection::read_registry(input)
     } else {
@@ -87,6 +116,72 @@ fn execute(
     }
 }
 
+/// Resolve the installed publisher or the same helper locations as fleet projection.
+fn source_helper(
+    publisher: Option<OsString>,
+    path: Option<&OsStr>,
+    home: Option<&Path>,
+    checkout: &Path,
+) -> Option<PathBuf> {
+    publisher
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| crate::env_check::find_cli("pg-spawnd", path))
+        .or_else(|| {
+            home.filter(|home| !home.as_os_str().is_empty())
+                .map(|home| home.join(".local/bin"))
+                .into_iter()
+                .chain([checkout.join("rust/target/release")])
+                .flat_map(|dir| [dir.join("pg-spawnd"), dir.join("pg-spawnd.exe")])
+                .find(|path| path.is_file() && crate::env_check::is_executable(path))
+        })
+}
+
+/// Capture the helper without waiting on inherited pipes and accept only usable route maps.
+fn read_helper_sources(helper: &Path, registry: &Path, timeout: Duration) -> Option<SourceMaps> {
+    let mut command = Command::new(helper);
+    command
+        .args(["genconfig", "sources-or-empty", "--registry"])
+        .arg(registry)
+        .stdin(Stdio::null());
+    let output = crate::host_command::capture_with_environment(&mut command, timeout).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    serde_json::from_slice(&output.stdout).ok()
+}
+
+/// Bound the optional lookup so ps can use its configured routes when projection is unavailable.
+fn sources_or_empty(registry: PathBuf) -> [Value; 2] {
+    let (send, receive) = mpsc::channel();
+    let lookup = thread::Builder::new().spawn(move || {
+        if registry.is_file() {
+            let sources =
+                projection::read_file(&registry).and_then(|data| projection::remote_sources(&data));
+            let _ = send.send(sources);
+        }
+    });
+    if lookup.is_ok() {
+        if let Ok(Ok(mut sources)) = receive.recv_timeout(SOURCES_TIMEOUT) {
+            return [sources["names"].take(), sources["targets"].take()];
+        }
+    }
+    [json!({}), json!({})]
+}
+
+/// A stalled helper is stopped before it can publish a seemingly valid reply.
+#[cfg(unix)]
+#[test]
+fn optional_source_helper_is_bounded() {
+    let fixture = tempfile::tempdir().unwrap();
+    let helper = fixture.path().join("helper");
+    crate::executable_test_support::write_private_executable(
+        &helper,
+        "#!/bin/sh\n/bin/sleep 2\nprintf '%s\\n' '[{\"late\":{}},{}]'\n",
+    );
+    assert!(read_helper_sources(&helper, fixture.path(), Duration::from_millis(80)).is_none());
+}
+
 /// The single-line Python bridge receives a JSON status for both clean and drifted checks.
 #[test]
 fn in_memory_genconfig_bridge_reports_write_and_check_status() {
@@ -109,4 +204,29 @@ fn in_memory_genconfig_bridge_reports_write_and_check_status() {
     assert_eq!(run("write", empty), (0, 0));
     assert_eq!(run("check", empty), (0, 0));
     assert_eq!(run("write", b"invalid JSON"), (0, 1));
+}
+
+/// Optional source lookup keeps configured routes usable when the registry cannot be read.
+#[test]
+fn optional_remote_sources_return_empty_maps_for_unavailable_registries() {
+    let dir = tempfile::tempdir().unwrap();
+    let registry = dir.path().join("hosts.json");
+    let args = [
+        "sources-or-empty".into(),
+        "--registry".into(),
+        registry.as_os_str().to_owned(),
+    ];
+    let run = || {
+        let mut out = Vec::new();
+        assert_eq!(execute(args.clone(), &[][..], &mut out).unwrap(), 0);
+        serde_json::from_slice::<serde_json::Value>(&out).unwrap()
+    };
+    assert_eq!(run(), json!([{}, {}]));
+    std::fs::create_dir(&registry).unwrap();
+    assert_eq!(run(), json!([{}, {}]));
+    std::fs::remove_dir(&registry).unwrap();
+    for invalid in ["{", r#"{"hosts":false}"#] {
+        std::fs::write(&registry, invalid).unwrap();
+        assert_eq!(run(), json!([{}, {}]));
+    }
 }

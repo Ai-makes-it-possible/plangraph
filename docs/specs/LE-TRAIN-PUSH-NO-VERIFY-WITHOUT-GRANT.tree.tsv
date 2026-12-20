@@ -1,0 +1,5 @@
+path	disposition	budget	entry_points	label
+rust/pg-hook/src/guard_hook.rs	write	-	Bash guard ingress before replaying payload to frozen Python policy	changed
+rust/pg-hook/src/push_guard.rs	write	-	Rust Git push enforcement using existing shell analysis	new
+rust/pg-hook/tests/guard_hook.rs	write	-	guard wrapper and local Git fixture	changed
+changelog.d/LE-TRAIN-PUSH-NO-VERIFY-WITHOUT-GRANT.md	write	-	release note	new

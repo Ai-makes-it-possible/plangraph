@@ -1,0 +1,15 @@
+path	disposition	budget	entry points	new or changed
+src/plangraph/spawner/overflow.py	write	130	native_spawn compatibility call and retired lifecycle	changed
+rust/pg-spawnd/src/native_admission.rs	write	330	native admission owner and request binding	new
+rust/pg-spawnd/src/native_admission_recovery.rs	write	170	owned deadline recovery	new
+rust/pg-spawnd/src/main.rs	write	12	native admission compatibility entry	changed
+rust/pg-spawnd/src/native_writer_commands.rs	write	46	execute and owner identity	changed
+rust/pg-spawnd/src/native_writer_host.rs	write	32	prepare_at and owned cleanup	changed
+rust/pg-spawnd/src/native_writer_base.rs	write	65	deadline-aware base Git waits	changed
+rust/pg-spawnd/src/native_writer.rs	write	25	lifecycle admission acknowledgement	changed
+rust/pg-spawnd/tests/native_admission_timeout.rs	write	285	installed and MCP timeout cases	new
+docs/native-codex-writer.md	write	16	native wait phases and same-ID recovery	changed
+capabilities.toml	write	8	native base admission	changed
+changelog.d/LE-NATIVE-ADMISSION-TIMEOUT-LEAVES-A-RUNNING-ORPHAN-RECORD.md	write	3	same-ID native timeout	new
+docs-map.d/2479ebbc7cc3a90fff9babad8b1b5c6d4afe01fcdf2d5e25b0dfef60f04ac670.map	write	1	native admission Rust mapping	new
+docs-map.d/b48f65e5b79be66fd717ce54058cf72c3e692f8c67dc2344e0d9fed0bc721771.map	write	1	native timeout integration test mapping	new

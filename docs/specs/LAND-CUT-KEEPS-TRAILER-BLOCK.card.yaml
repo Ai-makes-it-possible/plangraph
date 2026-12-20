@@ -1,0 +1,40 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LAND-CUT-KEEPS-TRAILER-BLOCK": {
+      "outcome": "Use one cut and cut-check implementation that preserves trailer integrity and accepts gate-edit authority only from the authenticated pre-cut record.",
+      "read_set": [
+        "rust/plangraph-cli/src/land/go_verify.rs",
+        "docs/landing-train.md",
+        "tools/ci_commit_gate.py",
+        "rust/plangraph-cli/src/land/cut_ref.rs",
+        "rust/plangraph-cli/src/land/cut.rs",
+        "rust/plangraph-cli/src/land/cut_gate.rs",
+        "rust/plangraph-cli/src/land/cut_tests.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/tests/land_cut_contract.rs",
+        "docs/landing-train.md",
+        "changelog.d/LAND-CUT-KEEPS-TRAILER-BLOCK.md"
+      ],
+      "exports": [
+        "land-train cut",
+        "land-train cut-check"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib land::cut && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test land_cut_contract",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 10500
+    }
+  }
+}

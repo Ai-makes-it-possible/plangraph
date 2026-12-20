@@ -332,10 +332,10 @@ Use `OG_MEMORY_BASE_URL` for the full graph route and `OG_MEMORY_TOKEN_FILE` for
 the path of the protected credential file. Process settings override file settings.
 The CLI reads the file as UTF-8 assignments and accepts a leading byte-order mark.
 
-By default, `og-memory recall` limits each output section and reports how many
-records were omitted. Narrow the recall with `--query`, or pass `--full true` to
-print all records returned by the transport. `--history true` includes superseded
-versions.
+`og-memory recall` limits each section and reports omissions. Use `--query` to narrow results or `--full true`
+to show all records returned by the transport. `--history true` includes superseded versions.
+`og-memory sync` removes missing inputs from pending lag and retained recall. It keeps state for unreadable
+projects, records their count in `status.json`, and exits with an error after saving the other projects' progress.
 
 The CLI uses its offline copy only for central graph recalls. A writer or
 alternate graph outage is reported to the caller. A contract mismatch
@@ -380,21 +380,21 @@ compatibility error goes to the [routing alert outbox](omnigraph/operations.md).
 
 ## Read-only outage copy
 
-Run `og-memory snapshot-pull` on a host with `OG_MEMORY_BASE_URL` and
-`OG_MEMORY_TOKEN_FILE` configured. The pull sends `POST changes/baseline`
-relative to the `plangraph` graph URL using Omnigraph HTTP 0.13. The configured
-bearer needs the graph's export grant.
+On Linux, `plangraph bootstrap-memory-copy` installs `og-memory-copy.timer`
+to run `og-memory snapshot-pull` every fifteen minutes.
+Pulls have three minutes and interactive requests have ten seconds.
+Configure `OG_MEMORY_BASE_URL` and `OG_MEMORY_TOKEN_FILE` with the graph's export grant.
+The pull sends `POST changes/baseline` to the `plangraph` graph using Omnigraph HTTP 0.13.
 The response streams records at a single commit. The client requires a complete
 response ending with the commit ID before atomically replacing the 0600 copy
-under `$XDG_STATE_HOME/og-memory` (default `~/.local/state/og-memory`). A failed
-pull keeps the previous copy. The copy is capped at 64 MiB. The pull uses the
-host disk alarm floor by default. `OG_MEMORY_SNAPSHOT_MIN_FREE_BYTES` sets a positive
-reserve in bytes. `og-memory snapshot-pull --dry-run` plans without network or file writes.
+under `$XDG_STATE_HOME/og-memory` (default `~/.local/state/og-memory`). A failed pull
+keeps the previous copy. The pull caps the copy at 64 MiB and uses the host disk alarm
+floor by default. `OG_MEMORY_SNAPSHOT_MIN_FREE_BYTES` sets a positive reserve in bytes.
+Run `og-memory snapshot-pull --dry-run` to plan without network or file writes.
 
 `og-memory recall` tries central access first. During an outage, the CLI can
 give results from the copy, with a `stale` line stating its commit and age in
 seconds. An authorization refusal stays an error. The MCP keeps using the
 central graph. `og-memory doctor` reports the local copy's commit and age.
-A CLI `remember` that encounters an outage fails and retains the validated input
-in the private `unsynced` directory, where it stays until an operator chooses
-whether to submit it after recovery.
+During an outage, CLI `remember` fails and retains the validated input in the
+private `unsynced` directory for the operator to submit after recovery.

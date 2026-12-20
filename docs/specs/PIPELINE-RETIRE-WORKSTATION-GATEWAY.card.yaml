@@ -1,0 +1,49 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PIPELINE-RETIRE-WORKSTATION-GATEWAY": {
+      "outcome": "Stop and disable the workstation gateway only after central proof and rollback rehearsal while preserving its data.",
+      "read_set": [
+        "deploy/omniroute/README.md",
+        "deploy/omniroute/apply.sh",
+        "rust/worker-core/src/review_part_acceptance.rs",
+        "rust/plangraph-cli/src/review_gate.rs",
+        "rust/worker-core/src/review_part_receipt.rs",
+        "docs/opencode-gateway.md",
+        "docs/specs/OR-REGISTRY-RECONCILE.md",
+        "docs/routing.md",
+        "skills/attended-implementer/references/operating-model.md",
+        "rust/plangraph-cli/src/review.rs",
+        "rust/plangraph-cli/src/main.rs"
+      ],
+      "write_set": [
+        "docs/omniroute-workstation-retirement.md",
+        "rust/plangraph-cli/tests/gateway_retirement.rs",
+        "docs-map.d/5d438ed258a4740630a2bd592350e89b23b39552d56a6a4a3ee33ffffaebd527.map",
+        "changelog.d/PIPELINE-RETIRE-WORKSTATION-GATEWAY.md"
+      ],
+      "exports": [
+        "retirement_preflight",
+        "workstation_gateway_retired",
+        "validate_retirement_receipts(checklist: &str, receipts: &[u8]) -> Result<RetirementOutcome, String>",
+        "retirement_receipt_replay() with PLANGRAPH_GATEWAY_RETIREMENT_RECEIPT JSON input"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        "src/plangraph/",
+        "deploy/omniroute/",
+        "catalog/ai-registry.json"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test gateway_retirement",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 20000
+    }
+  }
+}

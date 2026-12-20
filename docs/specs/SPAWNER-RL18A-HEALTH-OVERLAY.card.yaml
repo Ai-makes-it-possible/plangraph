@@ -1,0 +1,68 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SPAWNER-RL18A-HEALTH-OVERLAY": {
+      "outcome": "Read fresh OmniRoute provider state and apply existing leg health to the Rust spawner's admitted automatic route plans under the shared health switch.",
+      "read_set": [
+        "rust/plangraph-cli/Cargo.toml",
+        "rust/worker-core/src/health_until.rs",
+        "rust/worker-core/src/health_family.rs",
+        "rust/pg-spawnd/src/evidence.rs",
+        "rust/pg-spawnd/src/health_report_rows.rs",
+        "rust/pg-spawnd/src/seat_fallback.rs",
+        "rust/pg-spawnd/src/review_part_families.rs",
+        "src/plangraph/planner/routing.py",
+        "src/plangraph/planner/legs.py",
+        "rust/pg-spawnd/src/prompt.rs",
+        "rust/worker-core/src/lockfile.rs",
+        "rust/worker-core/src/run/record_io.rs",
+        "src/plangraph/routing_support/clients.py",
+        "src/plangraph/routing_support/opencode_render.py"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/provider_state.rs",
+        "rust/pg-spawnd/src/provider_state_tests.rs",
+        "rust/pg-spawnd/src/overlay.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/worker-core/src/reset.rs",
+        "rust/pg-spawnd/tests/route_health_overlay.rs",
+        "docs/spawner-reliability.md",
+        "capabilities.toml",
+        "changelog.d/SPAWNER-RL18A-HEALTH-OVERLAY.md",
+        "docs-map.d/3f4fd82ed0f31281c910782d601e025106b8a7a7ebfc9bb7facd745a4d052e29.map",
+        "docs-map.d/6564a9aad8457c6728936cd03dc022864aca4c2bb9c9510482d9c72c92b95598.map",
+        "docs-map.d/aa2a92008389e4dcb1aba11f054e081518d71de3d4d987158cd32d8888961081.map",
+        "rust/pg-spawnd/src/leg_ref.rs",
+        "rust/pg-spawnd/src/health_report.rs",
+        "rust/pg-spawnd/src/provider_state_config.rs",
+        "rust/pg-spawnd/src/overlay_diagnostics.rs",
+        "docs-map.d/a08ded716b199fe8603a8deea9aac8d7c78944d11aa9dfcbd223527e486aaf53.map"
+      ],
+      "exports": [
+        "ProviderState",
+        "health",
+        "would_drop",
+        "would_reorder",
+        "health_provider version 1",
+        "health overlay diagnostic version 1",
+        "PLANGRAPH_RELIABILITY_ROUTE_GATE"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --lib --test route_health_overlay",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 36000
+    }
+  }
+}

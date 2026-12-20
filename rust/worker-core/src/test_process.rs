@@ -188,9 +188,14 @@ impl Drop for Child {
     }
 }
 
+/// Check whether the process has received a cancellation signal.
+pub fn interrupted() -> bool {
+    INTERRUPTED.load(Ordering::Relaxed)
+}
+
 /// Report cancellation or expiration of the enclosing test deadline.
 pub fn checkpoint(deadline: Instant) -> io::Result<()> {
-    if INTERRUPTED.load(Ordering::Relaxed) {
+    if interrupted() {
         Err(io::Error::new(
             io::ErrorKind::Interrupted,
             "affected tests interrupted",

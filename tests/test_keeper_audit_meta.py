@@ -13,7 +13,6 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
-from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -414,32 +413,6 @@ def test_skeleton_one_edit_op_per_item_with_every_missing_field(skeleton):
     text = (out / "demo.BATCH.yaml").read_text(encoding="utf-8")
     assert "# demo:BLANK | title BLANK | state open" in text     # title + fields
     assert "done_criteria=criteria" in text
-
-
-def test_skeleton_passes_the_batch_applier_and_dry_run(skeleton, tmp_path, w, doors, monkeypatch):
-    """Fill the generated stubs and preview them against the keeper without editing items."""
-    out, _ = skeleton
-    path = out / "demo.BATCH.yaml"
-    data = apply_batch.load_batch(str(path))
-    values = {"description": "Restored description", "owner": "router",
-              "estimate_h": 2, "done_criteria": "By test: retry succeeds after a failure."}
-    for op in data["ops"]:
-        apply_batch.validate_op(op)
-        fields = op["fields"]
-        fields.update({name: values[name] for name in fields})
-        if "done_criteria" in fields:
-            fields.update(criteria_reason="Fill missing criteria", criteria_evidence="D-123")
-    assert apply_batch.resolve_source(str(path), data["source"]) == str(out / "demo.BATCH.md")
-    path.write_text(json.dumps(data), encoding="utf-8")
-    monkeypatch.setattr(w.store, "batch_roots", [str(out)])
-    token = tmp_path / "tok"
-    token.write_text(w.tok("router"), encoding="utf-8")
-    stdout, stderr = StringIO(), StringIO()
-    code = apply_batch.main([str(path), "--url", doors.url, "--token-file", str(token),
-                             "--dry-run"], out=stdout, err=stderr)
-    assert code == 0, stdout.getvalue() + stderr.getvalue()
-    assert "nothing applied" in stdout.getvalue()
-    assert w.conn.execute("SELECT done_criteria FROM items WHERE key='demo:NODC'").fetchone()[0] is None
 
 
 def test_skeleton_creates_the_directory_and_skips_silent_projects(w, tmp_path):

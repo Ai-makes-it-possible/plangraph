@@ -96,7 +96,7 @@ pub fn rise(
     Ok((after > before).then_some(after))
 }
 
-/// `land-train keeper-schema --repo DIR --base SHA --head SHA [--go-statement TEXT --pr N --slug OWNER/NAME]`:
+/// `land-train keeper-schema --repo DIR --base SHA --head SHA [--project PROJECT] [--go-statement TEXT --pr N --slug OWNER/NAME]`:
 /// the two evidence fields of a train as one JSON line, `{"keeper_schema": {"base": N, "head": M},
 /// "migration": K|null}`. The versions come from the pinned revisions; `migration` is the field of the GO
 /// statement, which must name this pull request and canonical head or the command refuses.
@@ -106,13 +106,15 @@ pub(super) fn run_cli(
 ) -> Result<Vec<String>, String> {
     let need = |k: &str| flags.get(k).ok_or_else(|| format!("missing --{k}"));
     let repo = Path::new(need("repo")?);
-    let slug = flags.get("slug");
-    let aliases = match slug {
-        Some(slug) => {
-            crate::keeper_commit_map::Aliases::configured(slug.rsplit('/').next().unwrap_or(slug))?
-        }
-        None => Default::default(),
-    };
+    let project = flags.get("project").map(String::as_str).or_else(|| {
+        flags
+            .get("slug")
+            .map(|slug| slug.rsplit('/').next().unwrap_or(slug))
+    });
+    let aliases = project
+        .map(crate::keeper_commit_map::Aliases::configured)
+        .transpose()?
+        .unwrap_or_default();
     let head_rev = aliases.required(need("head")?)?;
     let base_rev = aliases.required(need("base")?)?;
     let (base, head) = (at(repo, base_rev, python)?, at(repo, head_rev, python)?);

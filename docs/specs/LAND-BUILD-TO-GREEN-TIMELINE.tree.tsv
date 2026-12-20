@@ -1,0 +1,11 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/landing_report.rs	write	45	add telemetry mode to the public landing report	changed
+rust/plangraph-cli/src/landing_report_telemetry.rs	write	245	validate facts, join exact attempt rows and render coverage	new
+rust/plangraph-cli/src/landing_report_telemetry/read.rs	write	160	bounded calls through existing scoped Keeper reads	new
+rust/plangraph-cli/tests/landing_report_telemetry.rs	write	240	historical replay, both work modes and live-transport parity	new
+rust/plangraph-cli/tests/fixtures/landing_report_historical.json	write	200	sanitized train 1303 and 1304 records	new
+rust/plangraph-cli/tests/fixtures/landing_report_work_modes.json	write	200	sanitized batch and piecewise replay facts	new
+docs/landing-train.md	write	40	ready-to-green timing and missing-data contract	changed
+capabilities.toml	write	12	read-only report capability	changed
+.docs-map	write	5	map replay entry points	new
+changelog.d/LAND-BUILD-TO-GREEN-TIMELINE.md	write	6	record the implementation outcome	new

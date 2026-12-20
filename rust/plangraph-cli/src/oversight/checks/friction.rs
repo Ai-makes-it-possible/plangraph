@@ -18,7 +18,7 @@ use std::{
 
 pub(in crate::oversight) const ID: &str = "friction.untracked";
 const DAY: i64 = 86_400;
-const MARKER: &str = "Friction-Signature: ";
+pub(super) const MARKER: &str = "Friction-Signature: ";
 
 /// Group the available failures and report incomplete coverage alongside proven findings.
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
@@ -180,23 +180,32 @@ fn runs(root: &Path, now: i64) -> Result<(Vec<Incident>, usize), String> {
 
 /// Return a recent terminal failure, excluding duplicates saved as push refusals.
 fn terminal_reason(row: &Value, now: i64) -> Result<Option<&str>, ()> {
-    let state = row["status"].as_str().ok_or(())?;
-    if !matches!(
-        state,
-        "failed" | "refused" | "stalled" | "stalled_no_leg" | "timeout" | "orphaned"
-    ) || !recent(now, row["ended"].as_f64().ok_or(())? as i64)
-    {
+    if !failed_run(row).ok_or(())? || !recent(now, row["ended"].as_f64().ok_or(())? as i64) {
         return Ok(None);
     }
-    let reason = row["reason"]
-        .as_str()
-        .or(row["refusal"].as_str())
-        .or(row["error"].as_str())
-        .ok_or(())?;
+    let reason = recorded_reason(row).ok_or(())?;
     let echoed = row["push_failures"]
         .as_array()
         .is_some_and(|refusals| refusals.iter().any(|failure| failure["output"] == reason));
     Ok((!echoed).then_some(reason))
+}
+
+/// Classify terminal failed runs the same way in both oversight readers.
+pub(super) fn failed_run(row: &Value) -> Option<bool> {
+    row["status"].as_str().map(|state| {
+        matches!(
+            state,
+            "failed" | "refused" | "stalled" | "stalled_no_leg" | "timeout" | "orphaned"
+        )
+    })
+}
+
+/// Read the reason from either the native or the legacy run record field.
+pub(super) fn recorded_reason(row: &Value) -> Option<&str> {
+    row["reason"]
+        .as_str()
+        .or(row["refusal"].as_str())
+        .or(row["error"].as_str())
 }
 
 /// Read refusals that occurred outside the spawner's native push path.
@@ -300,7 +309,7 @@ fn links(text: &str, linked: &mut BTreeSet<String>) {
 }
 
 /// Remove volatile references before storing or comparing the reason.
-fn signature(reason: &str) -> String {
+pub(super) fn signature(reason: &str) -> String {
     static REFERENCES: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r"(?xi) https?://\S+ | (?:[a-z]:|[\w.-]+)?[/\\][^\s'\x22]+ | \[redacted\] |

@@ -21,10 +21,10 @@ from pgtest import (cargo_path, nextest_policy_error,
                     run_test_process as run_bounded_test, selected_count, test_environment)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
-from plangraph.spawner.host_ready import (_cargo_lease_for, cargo_build, cargo_child_env, cargo_lease, cargo_target_cap_gb,
+from plangraph.spawner.host_ready import (cargo_build, cargo_child_env, cargo_lease, cargo_target_cap_gb,
                                           disk_free_gb, prune_stale_private_targets, reclaim_cargo_target,
-                                          running_disk_refusal, shared_cargo_target)
-from plangraph.spawner.host_ready_source import CARGO_BUILD, build_parent, cargo_artifact, check_build_pin, policy_artifact
+                                          shared_cargo_target)
+from plangraph.spawner.host_ready_source import CARGO_BUILD, build_parent, check_build_pin
 from plangraph.spawner.overflow import available_memory_mb
 
 RUST_TIMEOUT = 600
@@ -46,10 +46,7 @@ def ci_command():
 
 def ci_data(operation, facts=None):
     """Exchange JSON facts with the Rust CI policy."""
-    result = subprocess.run([*ci_command(), "data", operation], input=json.dumps(facts),
-                            capture_output=True, text=True)
-    if result.returncode:
-        raise ValueError(result.stderr.strip() or f"CI policy exited {result.returncode}")
+    result = subprocess.run([*ci_command(), "data", operation], input=json.dumps(facts), stdout=subprocess.PIPE, text=True, check=True)
     return json.loads(result.stdout)
 
 
@@ -160,9 +157,7 @@ def run(command, cwd, env):
     try:
         nextest = command[:3] == ["cargo", "nextest", "run"]
         runner = run_test_process if nextest or is_affected_step(command) else subprocess.run
-        result = runner(command, cwd=cwd, env=env, text=True,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                timeout=timeout)
+        result = runner([*ci_command(), "preflight-process", *command], input=json.dumps((str(cwd), env, timeout, os.getpid()), default=str), stdout=subprocess.PIPE, text=True, timeout=ci_data("preflight-caller-timeout", (command, timeout)))
         hangs = "".join(f"HUNG {binary}::{test}\n" for binary, test in nextest_hangs(result.stdout)) if nextest else ""
         return result.returncode, hangs + result.stdout
     except subprocess.TimeoutExpired as exc:
@@ -542,11 +537,7 @@ def rust_target_env(env, cleanup):
 
 def policy_build_command(root):
     """The one build of pg-policy: the policy step runs this binary, never a cold cargo run."""
-    manifest = Path(root) / 'rust/Cargo.toml'
-    if not manifest.is_file():
-        return None
-    return ['cargo', 'build', '--quiet', '--locked', '--message-format=json',
-            '--manifest-path', str(manifest), '-p', 'pg-policy']
+    return ci_data("preflight-policy-command", str(root))
 
 
 def policy_target(root, target=None):
@@ -563,16 +554,6 @@ def policy_cached_executable(keydir):
         return None
     executable = keydir / "debug" / ("pg-policy.exe" if os.name == "nt" else "pg-policy")
     return executable if executable.is_file() and os.access(executable, os.X_OK) else None
-
-
-def compile_policy(root, env, keydir):
-    if keydir is None:
-        return 1, 'pg-policy cache key unavailable\n', None
-    target = str(keydir)
-    code, output = run(policy_build_command(root), root,
-                       dict(env, CARGO_TARGET_DIR=target, CARGO_BUILD_BUILD_DIR=target))
-    executable, text = policy_artifact(output)
-    return code, text, executable
 
 
 def stage_binary(executable, cleanup, prefix='preflight-policy-'):
@@ -596,38 +577,8 @@ def reuse_policy(root, cleanup):
 
 
 def build_policy(root, env, cleanup):
-    """Build pg-policy and stage this checkout's own artifact while the shared lease is held.
-
-    The build target is keyed by the sources (policy_target), so no other checkout's build can
-    replace this artifact, and cleanup needs the exclusive lease, so the copy happens before release.
-    Returns (code, text, staged binary or None); an unusable lease is a failed build named in the
-    text, so the independent policy checks still run."""
-    try:
-        lease = cargo_lease()
-    except OSError as exc:
-        return 1, f'cargo lease unavailable: {type(exc).__name__}: {exc}\n', None
-    with lease:
-        refusal = running_disk_refusal(root)
-        if refusal:
-            return 1, refusal + '\n', None
-        keydir = policy_target(root)
-        code, text, executable = compile_policy(root, env, keydir)
-        binary = None
-        if not code:
-            try:
-                binary = stage_policy_binary(executable, cleanup) if executable else None
-            except OSError:
-                binary = None
-            try:
-                os.utime(keydir)  # a reused key stays newer than the prune window
-            except OSError:
-                pass
-            if binary is None:
-                code, text = 1, text + 'pg-policy build reported no usable executable\n'
-        refusal = running_disk_refusal(root)
-        if refusal:
-            return 1, text + refusal + '\n', None
-        return code, text, binary
+    cleanup.append(ci_data("preflight-stage"))
+    return ci_data("preflight-policy", (str(root), env, cleanup[-1], os.getpid()))
 
 
 # A live build holds a shared lease on the target; trimming waits this long, then skips.
@@ -698,6 +649,7 @@ def _main(argv, root, cleanup):
     env = dict(os.environ)
     env['PATH'] = cargo_path(env)
     env = cargo_child_env(env)
+    env = ci_data("preflight-begin", (str(root), args.base, args.head, env))
     # Nested test repositories own their revision history, not this checkout's base.
     for key in policy_bases:
         env.pop(key, None)
@@ -706,42 +658,13 @@ def _main(argv, root, cleanup):
     def python(name, *extra):
         return [interpreter, str(tools / name), *extra]
 
-    def run_cargo(command, cwd, command_env):
-        refusal = running_disk_refusal(root)
-        if refusal:
-            return 1, refusal + '\n'
-        code, output = run(command, cwd, command_env)
-        refusal = running_disk_refusal(root)
-        return (1, output + refusal + '\n') if refusal else (code, output)
-
     def invoke(command, cwd, command_env):
-        if command[0] != 'cargo':
-            return run(command, cwd, command_env)
-        # Share the spawner's target, cap checks and cleanup lease.
-        try:
-            target = Path(command_env["CARGO_TARGET_DIR"])
-            lease = (_cargo_lease_for(target, placement=pin)
-                     if pin["mount"] and target != Path(pin["primary"]) else cargo_lease())
-        except OSError as exc:
-            return 1, f'cargo lease unavailable: {type(exc).__name__}: {exc}\n'
-        with lease:
-            return run_cargo(command, cwd, command_env)
+        return run(command, cwd, command_env)
 
     def build_train_cli(command_env):
-        build = ["cargo", "build", "--locked", "--manifest-path", "rust/Cargo.toml",
-                 "-p", "plangraph-cli", "--bin", "plangraph", "--message-format=json"]
         print("tests: building plangraph-cli before the affected-test deadline", flush=True)
-        try:
-            # Keep another managed build from replacing the shared executable before we copy it.
-            with cargo_lease(exclusive=True, wait=RUST_TIMEOUT):
-                code, output = run_cargo(build, root, command_env)
-                executable, output = cargo_artifact(output, "plangraph")
-                print(output, end="", flush=True)
-                if code or not executable:
-                    raise FailFamily("plangraph-cli build did not produce PLANGRAPH_TEST_CLI")
-                return stage_binary(executable, cleanup, "preflight-test-cli-")
-        except OSError as exc:
-            raise FailFamily(f"could not prepare PLANGRAPH_TEST_CLI: {exc}") from exc
+        cleanup.append(ci_data("preflight-stage"))
+        return ci_data("preflight-train", (str(root), command_env, cleanup[-1], os.getpid()))
 
     scrub = python("split/scrub_check.py", ".", "--base", json.loads(subprocess.run([*ci_command(), "data", "preflight-scrub-base"], input=json.dumps(dict(root=str(root), base=args.scrub_base or args.base, head=args.head)), stdout=subprocess.PIPE, text=True, check=True).stdout), "--head", args.head,
                    "--rules", str(tools / "split/manifest.toml"),
@@ -769,7 +692,7 @@ def _main(argv, root, cleanup):
                 ("rust", None), ("tests", [] if args.fast or args.lane else [tests])]
     summary, exit_code, stopped, scrub_bad = [], 0, False, False
     try:
-        reuse_without_build = (args.lane and policy_build_command(root) is not None
+        reuse_without_build = (args.lane
                                and not changed_rust_paths(root, args.scrub_base or args.base, args.head))
     except (SkipFamily, OSError, subprocess.TimeoutExpired):
         reuse_without_build = False

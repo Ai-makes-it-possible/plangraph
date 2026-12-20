@@ -1,0 +1,27 @@
+path	disposition	budget	entry_points	label
+rust/plangraph-cli/src/main.rs	write	35	native cost-gate CLI dispatch	changed
+rust/plangraph-cli/src/cost.rs	write	390	evaluate, refresh and admit	new
+rust/plangraph-cli/src/cost_cutover.rs	write	160	migration and overlap	new
+rust/plangraph-cli/tests/cost.rs	write	390	cost-gate CLI evidence, precision and migration cases	new
+rust/pg-spawnd/src/launch.rs	write	120	typed billing identity from resolved launch and preview	changed
+rust/pg-spawnd/src/launch_cost.rs	write	390	shared native admission at process launch	new
+rust/pg-spawnd/src/launch_cost/compat.rs	write	350	compatibility prepared-invocation start	new
+rust/pg-spawnd/src/launch_io.rs	write	100	trusted gate invocation and process I/O	changed
+rust/pg-spawnd/src/runs.rs	write	110	start_prepared and refusal settlement	changed
+rust/pg-spawnd/src/spawn.rs	write	110	routing preview and fallback admission	changed
+rust/pg-spawnd/src/native_writer_host.rs	write	110	writer turn and gated probe launch	changed
+rust/pg-spawnd/src/session/process.rs	write	100	session provider process start	changed
+rust/pg-spawnd/src/session/remote.rs	write	85	execution-host revalidation	changed
+rust/pg-spawnd/src/session/restart/successor.rs	write	85	successor and retry admission	changed
+rust/pg-spawnd/src/health_cli.rs	write	85	governed provider probe launch	changed
+rust/pg-spawnd/src/cli.rs	write	60	compatibility launch and preflight dispatch	changed
+rust/pg-spawnd/tests/cost_gate.rs	write	390	spawn, dry-run, retries and fallback integration	new
+rust/pg-spawnd/tests/cost_gate/compat.rs	write	350	legacy, remote and guarded provider entry points	new
+src/plangraph/spawner/target.py	write	110	delete moved billing and preserve compatibility call boundary	changed
+src/plangraph/spawner/launch_spec.py	write	120	delete ported preview behavior and delegate	changed
+src/plangraph/spawner/runner.py	write	160	delete moved provider launch and delegate	changed
+src/plangraph/spawner/seat_spawn.py	write	130	delete moved paid retry and delegate	changed
+src/plangraph/spawner/service.py	write	120	delete moved compatibility launch and delegate	changed
+tools/preflight.py	write	100	delete moved cost preflight and delegate	changed
+docs/cost-gate.md	write	180	cost gate, billing evidence and migration	new
+changelog.d/AUTOOS-OUT-S3-COST-GATE.md	write	15	paid admission and rollout evidence	new

@@ -1,0 +1,41 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-FALSE-DISK-LOW-ENDS-EVERY-WRITER-AFTER-TURN-ONE": {
+      "outcome": "Detect repeated native writer disk-floor refusals that disagree with a fresh reading on the same filesystem.",
+      "read_set": [
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/pg-spawnd/src/native_writer_session.rs",
+        "rust/pg-spawnd/src/native_writer_base_tests.rs",
+        "rust/plangraph-cli/src/oversight/checks/disk.rs",
+        "rust/plangraph-cli/src/oversight/checks.toml"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/oversight/checks/disk.rs",
+        "rust/plangraph-cli/src/oversight/checks/disk_tests.rs",
+        "rust/plangraph-cli/src/oversight/checks/mod.rs",
+        "rust/plangraph-cli/src/oversight/checks.toml",
+        "docs/host-tools.md",
+        "changelog.d/disk-refusal-oversight.md"
+      ],
+      "exports": [
+        "disk.refusal_mismatch oversight finding",
+        "native disk_low reason with measured path and available bytes"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd disk_ && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib disk_refusal",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 18000
+    }
+  }
+}

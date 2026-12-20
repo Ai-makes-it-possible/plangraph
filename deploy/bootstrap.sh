@@ -143,20 +143,13 @@ fi
 
 echo "Initializing Plangraph spawner catalog database..."
 INIT_ARGS=("-m" "plangraph.spawner.catalog_db" "init-and-seed")
-if [[ -n "$CATALOG_DB_PATH" ]]; then
-  INIT_ARGS+=("--db-path" "$CATALOG_DB_PATH")
-fi
-
-if [[ "$DRY_RUN" -eq 1 ]]; then
-  echo "[DRY-RUN] Would execute: $PYTHON_CMD ${INIT_ARGS[*]}"
-else
-  "$PYTHON_CMD" "${INIT_ARGS[@]}"
-fi
-
+[[ -z "$CATALOG_DB_PATH" ]] || INIT_ARGS+=("--db-path" "$CATALOG_DB_PATH")
 WATCHDOG_ARGS=("-m" "plangraph.spawner.stall_watchdog" "install" "--host" "linux")
 if [[ "$DRY_RUN" -eq 1 ]]; then
+  echo "[DRY-RUN] Would execute: $PYTHON_CMD ${INIT_ARGS[*]}"
   echo "[DRY-RUN] Would execute: $PYTHON_CMD ${WATCHDOG_ARGS[*]}"
 else
+  "$PYTHON_CMD" "${INIT_ARGS[@]}"
   "$PYTHON_CMD" "${WATCHDOG_ARGS[@]}"
 fi
 
@@ -322,6 +315,7 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   echo "Omnigraph dry-run: read site config; cache client; install session environment; verify health"
 else
   "$PYTHON_CMD" "$SCRIPT_DIR/omnigraph_step.py" --dry-run "$DRY_RUN" || echo "Omnigraph skipped: helper unavailable"
+  command -v plangraph >/dev/null && plangraph bootstrap-memory-copy "$SCRIPT_DIR/.." --dry-run "$DRY_RUN" || :
 fi
 
 echo "Plangraph bootstrap completed successfully."

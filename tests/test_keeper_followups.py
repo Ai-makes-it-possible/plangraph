@@ -124,18 +124,6 @@ def test_batch_priority_op_applies(world, srv, token_file, tmp_path, extra):
     assert _priority_of(world, "demo:B") == 5
 
 
-@pytest.mark.parametrize("bad", ["x", True, None])
-def test_dry_run_validates_priority_op(world, srv, token_file, tmp_path, bad):
-    ops = _prio_ops()
-    ops[2]["priority"] = bad
-    rc, out, err = run(write_batch(tmp_path, ops=ops), srv.base_url,
-                       token_file, extra=["--dry-run"])
-    assert rc == 1 and "op 3 priority demo:B: error" in out
-    rc, out, err = run(write_batch(tmp_path, ops=_prio_ops()), srv.base_url,
-                       token_file, extra=["--dry-run"])
-    assert rc == 0 and "plan 3 priority demo:B" in out
-
-
 def test_priority_op_rolls_back_in_default_mode(world, srv, token_file,
                                                 tmp_path):
     ops = _prio_ops() + [{"op": "cancel", "key": "demo:NOPE"}]

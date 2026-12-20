@@ -1,0 +1,33 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-UI-JOB-DOWNLOADS-CHROMIUM-INSIDE-THE-STEP-TIMEOUT": {
+      "outcome": "Skip the Chromium installer on an exact Playwright cache hit and keep cold provisioning independently bounded.",
+      "read_set": [
+        "requirements-ci.txt",
+        ".github/actions/bounded-step/action.yml"
+      ],
+      "write_set": [
+        ".github/workflows/tests.yml",
+        "rust/plangraph-cli/tests/ci_workflow_rules.rs",
+        "changelog.d/LE-UI-JOB-DOWNLOADS-CHROMIUM-INSIDE-THE-STEP-TIMEOUT.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".filesize-allow",
+        ".filesize-baseline"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test ci_workflow_rules browser_chromium",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 14000
+    }
+  }
+}

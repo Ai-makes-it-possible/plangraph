@@ -47,6 +47,13 @@ impl StateDir {
         .unwrap();
     }
 }
+
+/// Attach an enabled RSS fence to the reconciliation fixture.
+#[cfg(target_os = "linux")]
+fn guard(state: &Path) -> Guard {
+    use pg_worker_core::run::spawnd_rss::DEFAULT_CAP_BYTES;
+    Guard::new(Arc::new(RssWatch::new(state, DEFAULT_CAP_BYTES, true)))
+}
 impl Drop for StateDir {
     fn drop(&mut self) {
         std::fs::remove_dir_all(&self.0).unwrap();
@@ -150,11 +157,7 @@ fn restart_releases_only_the_slot_matching_the_adopted_exit_receipt() {
     // Model a crash after adopted-exit settlement was saved and before the slot was freed.
     crate::reconcile_store::settle(&state.0, &mut record, 1, "ended_unobserved", 2000).unwrap();
     for _ in 0..2 {
-        let mut guard = Guard {
-            stop: Arc::new(AtomicBool::new(false)),
-            thread: None,
-            _owner: None,
-        };
+        let mut guard = guard(&state.0);
         start(&state.0, &mut guard).unwrap();
         let remaining = slots::with_table(&state.0, Duration::from_secs(1), |table| {
             table

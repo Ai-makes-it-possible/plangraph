@@ -1,0 +1,32 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PG-SPAWND-INSTALL-CURRENT": {
+      "outcome": "Verify that the controller uses the protected-main pg-spawnd artifact and that its fleet snapshot command works.",
+      "read_set": [
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/fleet_snapshot.rs",
+        "deploy/manifest.toml",
+        "rust/plangraph-cli/src/host_sync_release/readback.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout.rs",
+        "src/plangraph/fleet_snapshot.py"
+      ],
+      "write_set": [],
+      "exports": [
+        "pg-spawnd fleet-snapshot",
+        "host-sync --check-release"
+      ],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "host-sync --check-release \"$RELEASE_CHECKOUT\" \"$RELEASE_HEAD\" && printf '%s\\n' '{\"registry\":[{\"id\":\"fixture\"}],\"samples\":[[\"fixture\",{\"cpu_percent\":12}]],\"runs\":[{\"run_id\":\"fixture-run\",\"host\":\"fixture\",\"status\":\"running\"}]}' | \"$PG_SPAWND_BIN\" fleet-snapshot | jq -e '.error == null and .running_agents == 1 and (.hosts | length) == 1 and .hosts[0].host_id == \"fixture\" and .hosts[0].samples == \"available\" and .hosts[0].sample.cpu_percent == 12 and .hosts[0].running_agents == 1'",
+      "window_class": null,
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 12000
+    }
+  }
+}

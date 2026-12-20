@@ -1,0 +1,66 @@
+path	write	budget	entry points	new or changed
+rust/pg-spawnd/src/main.rs	write	220	Register the Rust command or call path	changed
+rust/pg-spawnd/src/agent_read_tools.rs	write	220	Implement the behavior specified above	new
+rust/pg-spawnd/src/runs.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/cli_review.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/cli_review_isolation_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/pg-spawnd/src/native_writer_host.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/native_writer_test_driver.rs	write	220	Production-entry regression and synthetic fixtures	changed
+rust/pg-spawnd/src/native_writer_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/pg-spawnd/src/native_writer_timing.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/native_writer.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/memory_legs.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/memory_legs_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/pg-spawnd/tests/review_part_memory.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/pg-spawnd/tests/agent_read_tools.rs	write	260	Exercise direct writer continuation and checked-start refusal	new
+rust/og-memory/src/http.rs	write	220	Use the existing production path for this behavior	changed
+rust/og-memory/src/http_recall.rs	write	220	Use the existing production path for this behavior	changed
+rust/og-memory/src/io.rs	write	220	Use the existing production path for this behavior	changed
+rust/og-memory/src/lib.rs	write	220	Register the Rust command or call path	changed
+rust/og-memory/src/main.rs	write	220	Register the Rust command or call path	changed
+rust/og-memory/src/adapters.rs	write	220	Choose the configured scoped graph transport	changed
+rust/og-memory/tests/writer_graph.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/og-memory/src/sync_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+src/plangraph/spawner/opencode_isolation.py	write	220	Replace permission function body with one Rust invocation	changed
+docs/SPAWNER.md	write	100	Document the affected behavior and checks	changed
+docs/REVIEW-METHOD.md	write	100	Document the affected behavior and checks	changed
+docs/repo-mirror.md	write	100	Document the affected behavior and checks	changed
+docs/native-codex-writer.md	write	100	Document the affected behavior and checks	changed
+docs/og-memory-contract.md	write	100	Document the affected behavior and checks	changed
+skills/structured-memory/SKILL.md	write	100	Document the affected behavior and checks	changed
+changelog.d/agent-read-tools.md	write	12	Record this deployed behavior	new
+rust/plangraph-cli/src/main.rs	write	220	Register the Rust command or call path	changed
+rust/plangraph-cli/src/opencode_review_permissions.rs	write	220	Implement the behavior specified above	new
+rust/plangraph-cli/tests/opencode_review_permissions.rs	write	260	Production-entry regression and synthetic fixtures	new
+rust/pg-ctx/src/main.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-ctx/src/nav/mod.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-ctx/tests/seat_nav.rs	write	260	Production-entry regression and synthetic fixtures	new
+rust/pg-spawnd/src/review_retry.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/native_writer_sandbox.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/native_writer_sandbox_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/pg-spawnd/src/native_writer_session.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/native_writer_remote_resume.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/seat_tool_channel.rs	write	220	Use the existing production path for this behavior	new
+rust/worker-core/src/run/supervise.rs	write	220	Use the existing production path for this behavior	changed
+rust/worker-core/src/run/group.rs	write	220	Use the existing production path for this behavior	changed
+rust/worker-core/src/run/group_unix.rs	write	220	Use the existing production path for this behavior	changed
+rust/worker-core/src/run/group_windows.rs	write	220	Use the existing production path for this behavior	changed
+rust/worker-core/src/run/process_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/worker-core/src/run/supervisor_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/worker-core/src/run/supervise_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/worker-core/src/run/slot_bind_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/worker-core/src/run/group_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/worker-core/src/run/group_failure_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/worker-core/src/run/group_windows_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/pg-spawnd/src/runs_record_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+src/plangraph/spawner/runner.py	write	220	Single Rust bridge at pre-render and checked launch boundary	changed
+rust/og-memory/src/commands.rs	write	220	Use the existing production path for this behavior	changed
+rust/og-memory/src/commands_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/pg-ctx/src/nav/cache.rs	write	220	Use the existing production path for this behavior	changed
+rust/worker-core/Cargo.toml	write	220	Use the existing production path for this behavior	changed
+rust/worker-core/src/watch_windows_tests.rs	write	260	Initialize the endpoint field in the Windows recorder test	changed
+docs-map.d/a701419920c528abf4196af2b898e262232f075d0ad98b6ba7e01bbeea159016.map	write	1	rust/pg-spawnd/src/agent_read_tools.rs -> docs/SPAWNER.md	new
+docs-map.d/7aef5943bafeeea76ce8d36e5a222006f2e2466e93de2eeed3189d61fd52be98.map	write	1	rust/pg-spawnd/src/seat_tool_channel.rs -> docs/SPAWNER.md	new
+docs-map.d/d8a7b3f520bb75c167c9e2116ca0d942f2734c55128631c9599bb6d23ae11dcb.map	write	1	rust/pg-spawnd/tests/agent_read_tools.rs -> docs/SPAWNER.md	new
+docs-map.d/6b244f7397063e3fc3b0588104b7834895ef1b4245bf5e53179c2f317fa0fb62.map	write	1	rust/plangraph-cli/src/opencode_review_permissions.rs -> docs/SPAWNER.md	new
+docs-map.d/ff01b2a2e5bba87fff0e05efaad70ae5f9a058b5f6070b4264e83a5c61daa4bf.map	write	1	rust/plangraph-cli/tests/opencode_review_permissions.rs -> docs/SPAWNER.md	new

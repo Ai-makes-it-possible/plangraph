@@ -2,52 +2,51 @@
   "project": "plangraph",
   "cards": {
     "LEG-BENCHMARKS-FETCHED-PER-EFFORT-AND-UTILITY-SHADOWED": {
-      "outcome": "Make parallel spawner admission use the same per-effort benchmark evidence as serial admission and record utility rankings in shadow mode.",
+      "outcome": "Make a workstation review complete one ordinary required pair using two eligible measured families, with the same per-effort benchmark admission in serial and parallel.",
       "read_set": [
         "src/plangraph/routing_support/catalog_schema.sql",
         "src/plangraph/routing_support/catalog_db.py",
-        "src/plangraph/routing_support/resolver.py",
-        "configuration/benchmark_data_pending.json",
-        "rust/pg-spawnd/tests/benchmark_rows.rs"
+        "src/plangraph/planner/legs.py",
+        "src/plangraph/spawner/seat_spawn.py",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/worker-core/src/review_part_client.rs",
+        "rust/plangraph-cli/src/review_dispatch.rs",
+        "rust/plangraph-cli/src/review.rs"
       ],
       "write_set": [
-        "rust/plangraph-cli/src/lib.rs",
-        "rust/plangraph-cli/src/main.rs",
-        "rust/plangraph-cli/src/bench_snapshot.rs",
-        "rust/plangraph-cli/src/bench_fetch.rs",
-        "configuration/benchmark_legs.toml",
         "rust/plangraph-cli/src/route_shadow/input.rs",
         "rust/plangraph-cli/src/route_shadow/mod.rs",
+        "rust/plangraph-cli/src/benchmark_admission.rs",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/main.rs",
         "src/plangraph/spawner/bench_entry.py",
-        "rust/pg-spawnd/src/main.rs",
-        "rust/pg-spawnd/src/placement.rs",
-        "rust/pg-spawnd/src/route_utility_shadow.rs",
-        "rust/plangraph-cli/tests/bench_fetch.rs",
-        "rust/plangraph-cli/tests/route_shadow.rs",
+        "src/plangraph/planner/routing.py",
+        "src/plangraph/spawner/service.py",
+        "src/plangraph/spawner/seat_spawn.py",
         "rust/pg-spawnd/tests/benchmark_rows.rs",
-        "rust/pg-spawnd/src/tools.rs",
-        "rust/pg-spawnd/src/spawn.rs"
+        "docs/routing.md",
+        "capabilities.toml",
+        ".docs-map",
+        "changelog.d/LEG-BENCHMARKS-FETCHED-PER-EFFORT-AND-UTILITY-SHADOWED.md"
       ],
       "exports": [
-        "plangraph bench-fetch",
-        "plangraph benchmark-snapshot",
-        "plangraph route-shadow",
-        "BenchRequired",
-        "BenchDataError",
-        "plangraph route-shadow --shadow-records DIR"
+        "plangraph benchmark-admission options",
+        "plangraph benchmark-admission plan"
       ],
       "forbid_paths": [
-        "CHANGELOG.md",
         "tools/new_code_allowlist.txt"
       ],
-      "smoke_checks": [],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test bench_fetch --test route_shadow && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test benchmark_rows",
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test benchmark_rows && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test route_shadow",
+      "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [
-        "public-contract"
+        "public-contract",
+        "live-step"
       ],
-      "estimate_tokens": 37000,
-      "check_kind": "change"
+      "estimate_tokens": 23000
     }
   }
 }

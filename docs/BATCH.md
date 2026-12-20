@@ -118,3 +118,10 @@ item unreachable) is reported as `op - validate: <code> <message>`, with
 op at all. An unparseable or short 2xx reply from the keeper exits non-zero
 (`error: unreadable or short keeper reply ...`): the applier never prints
 `applied N of N` on a guess.
+
+The Rust batch dry-run fixtures clone a private origin with a fixed main branch.
+The freshness regression advances its private origin to exercise exit 4.
+Stateful cases use the shared Keeper PostgreSQL fixture, which checks for the
+database and Python driver. Each case runs in a child process with the fixture's
+database environment and its own schema. Embedded Python imports from the source
+checkout so lazy imports continue after a temporary Git checkout is removed.

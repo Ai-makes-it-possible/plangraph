@@ -1,0 +1,22 @@
+project: plangraph
+cards:
+  LE-ROW-GATE-NO-PUSH-CUTOFF-STRANDS-FROZEN-TRAIN:
+    outcome: "Preserve the readiness cutoff for a frozen historical train and verify that current queue candidates are independent of later-ready PRs."
+    read_set:
+      - "AGENTS.md"
+      - ".github/workflows/tests.yml"
+      - "rust/plangraph-cli/src/batch_merge.rs"
+      - "rust/plangraph-cli/tests/batch_merge.rs"
+      - "rust/plangraph-cli/src/land/train.rs"
+    write_set: []
+    exports: []
+    forbid_paths: []
+    smoke_checks:
+      - "git diff --check"
+    check_cmd: >-
+      cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test batch_merge
+    heldout_check: null
+    window_class: 128k
+    risk_tags: []
+    estimate_tokens: 10000
+    check_kind: regression

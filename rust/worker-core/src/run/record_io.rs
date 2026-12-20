@@ -7,14 +7,22 @@ use std::{
 };
 
 pub fn ensure_private_dir(path: &Path) -> io::Result<()> {
+    private_directory().recursive(true).create(path)
+}
+
+/// Create one new private directory and refuse an existing name.
+pub fn create_private_dir(path: &Path) -> io::Result<()> {
+    private_directory().create(path)
+}
+
+fn private_directory() -> fs::DirBuilder {
     let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
         builder.mode(0o700);
     }
-    builder.create(path)
+    builder
 }
 
 pub fn retry_delay(attempt: usize) -> Duration {
@@ -49,11 +57,26 @@ fn transient(error: &io::Error) -> bool {
 }
 
 pub fn atomic_write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    atomic_write_private_with_parent(path, bytes, true)
+}
+
+/// Write a private record atomically in a directory managed by the caller.
+pub fn atomic_write_private_in_existing_dir(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    atomic_write_private_with_parent(path, bytes, false)
+}
+
+fn atomic_write_private_with_parent(
+    path: &Path,
+    bytes: &[u8],
+    create_parent: bool,
+) -> io::Result<()> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    ensure_private_dir(parent)?;
+    if create_parent {
+        ensure_private_dir(parent)?;
+    }
     let name = path
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing file name"))?;

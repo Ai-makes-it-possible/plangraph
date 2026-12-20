@@ -1,0 +1,41 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CI-AND-REVIEW-BY-CHANGE-CLASS": {
+      "outcome": "Apply only the text-policy checks and one non-writer review to text-only pull requests and merge groups.",
+      "read_set": [
+        ".github/workflows/tests.yml",
+        "rust/plangraph-cli/src/ci_select/args.rs",
+        "rust/plangraph-cli/src/ci_select/gate.rs",
+        "rust/plangraph-cli/src/ci_select/selection.rs",
+        "rust/plangraph-cli/src/review_gate.rs",
+        "tools/skill-rules.py",
+        "tools/new_code_decisions_index.txt"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/ci_select/mod.rs",
+        "rust/plangraph-cli/src/ci_select/selection.rs",
+        "rust/plangraph-cli/src/ci_select/command.rs",
+        "rust/plangraph-cli/src/ci_select/gate.rs",
+        "rust/plangraph-cli/src/review_gate.rs",
+        "rust/plangraph-cli/src/review_gate_tests.rs",
+        "rust/plangraph-cli/tests/ci_select_entry/selection.rs",
+        ".github/workflows/tests.yml",
+        "docs/ci-gate.md",
+        "docs/REVIEW-METHOD.md",
+        "changelog.d/CI-AND-REVIEW-BY-CHANGE-CLASS.md",
+        "rust/plangraph-cli/src/ci_select/args.rs"
+      ],
+      "exports": [],
+      "forbid_paths": [],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli change_class",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 12000
+    }
+  }
+}

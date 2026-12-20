@@ -14,12 +14,30 @@ pub(super) fn dispatch(args: &[String]) -> Option<i32> {
         ("overflow-fallback-placement", [head, prefix]) => {
             return Some(overflow_fallback_placement(head, prefix));
         }
+        ("overflow-fallback-placement", [head, prefix, registry]) => {
+            if head.is_empty() || registry != "True" {
+                println!("null");
+                return Some(0);
+            }
+            return Some(overflow_fallback_placement(head, prefix));
+        }
         ("overflow-placed-base", [head]) => return Some(overflow_placed_base(head)),
+        ("postgres-keeper-source", []) => {
+            pytest_postgres::read_postgres_support(std::io::stdin().lock())
+                .map(|selects| selects.to_string())
+                .map_err(|error| format!("{command}: {error}"))
+        }
         ("postgres-test-source", [path]) => {
             pytest_postgres::read_source(path, std::io::stdin().lock())
                 .map(|selects| selects.to_string())
                 .map_err(|error| format!("{command}: {error}"))
         }
+        ("postgres-test-source", [head, path]) => std::env::current_dir()
+            .map_err(|error| error.to_string())
+            .and_then(|root| {
+                pytest_postgres::selects_at(&root, head, path).map_err(|error| error.to_string())
+            })
+            .map(|selected| selected.to_string()),
         ("postgres-tests", [head]) => std::env::current_dir()
             .map_err(|error| error.to_string())
             .and_then(|root| {
@@ -219,16 +237,17 @@ fn render_watchdog(template: &str, root: &str, python: &str, plangraph: &str) ->
 
 /// Return the transferred checkout ref, or the pinned commit if no ref was transferred.
 fn overflow_placed_base(head: &str) -> i32 {
-    let placement: Option<String> = match serde_json::from_reader(std::io::stdin().lock()) {
-        Ok(placement) => placement,
+    match pg_worker_core::host_overflow::write_placed_base(
+        head,
+        std::io::stdin().lock(),
+        std::io::stdout().lock(),
+    ) {
+        Ok(()) => 0,
         Err(error) => {
             eprintln!("overflow-placed-base: {error}");
-            return 2;
+            2
         }
-    };
-    let base = placement.as_deref().filter(|name| !name.is_empty());
-    println!("{}", base.unwrap_or(head));
-    0
+    }
 }
 
 /// Make a worker ref for an explicit checkout whose commit needs no local bundle.

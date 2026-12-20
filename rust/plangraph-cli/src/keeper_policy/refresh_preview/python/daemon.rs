@@ -94,6 +94,7 @@ impl Python {
 unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
     invoke(settings, args, |py, settings, args| {
         let server = args.tuple_at(0)?;
+        py.bind_delivery_gate()?;
         super::super::release::install_gate(py, &server.attr("store")?)?;
         let refresh = server.attr("merge_refresh")?;
         let original = refresh.attr("control")?;

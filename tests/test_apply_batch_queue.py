@@ -99,16 +99,6 @@ def test_sha_mismatch_writes_nothing(world, srv, token_file, tmp_path):
     assert not qp.exists()
 
 
-def test_dry_run_writes_nothing(world, srv, token_file, tmp_path):
-    batch = write_batch(tmp_path, name="qdry")
-    qp = tmp_path / "qdry.txt"
-    rc, out, err = qrun(batch, srv.base_url, token_file, qp, "LIVE x",
-                        extra=["--dry-run"])
-    assert rc == 0
-    assert not qp.exists()
-    assert "queue: appended" not in out
-
-
 def test_from_skip_writes_nothing(world, srv, token_file, tmp_path):
     from test_apply_batch import defn
     world.store.create_items(world.p("router"), [

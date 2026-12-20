@@ -1,0 +1,12 @@
+path	write	budget	entry points	new or changed
+catalog/ai-registry.json	write	130	native Claude model and leg declarations	changed
+rust/pg-spawnd/src/main.rs	write	75	installed CLI dispatch	changed
+rust/plangraph-cli/src/main.rs	write	75	Rust source CLI bridge verb	changed
+rust/pg-spawnd/src/claude_legs.rs	write	280	typed leg lookup and owner switch policy	new
+rust/pg-spawnd/src/run_query_cli.rs	write	135	catalog, route and spawn adapter	changed
+rust/pg-spawnd/tests/claude_legs.rs	write	290	installed/source CLI integration fixtures	new
+tools/plangraph-spawn	write	15	source CLI compatibility entry	changed
+docs/site-config.md	write	35	native Claude enable switch	changed
+catalog/ai-registry.schema.json	write	90	typed native_cli_legs catalog section	changed
+examples/native-claude.json.example	write	10	site opt-in policy example	new
+changelog.d/CLAUDE-LEGS-SPAWNABLE-OFF-BY-DEFAULT.md	write	10	release fragment	new
