@@ -2,10 +2,10 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
-use pg_worker_core::git::{git_bytes, GitError};
+use pg_worker_core::git::git_bytes;
 use regex::Regex;
 
-use super::inputs::{contains as rust_input, WORKER_INPUTS};
+use super::inputs::{contains as rust_input, worker_input};
 use crate::deploy_manifest::scan::UNIT_EXTENSIONS;
 
 pub(super) const SUITES: [&str; 6] = [
@@ -30,8 +30,15 @@ pub(super) const KEYS: [&str; 7] = [
 const PYTHON: [&str; 4] = ["src/", "tests/", "tools/", "vendor/"];
 static SKILL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^skills/(?:.+\.md|[^/]+/evals/evals\.json)\z").unwrap());
+static DOCS_ONLY: LazyLock<(Regex, Regex)> = LazyLock::new(|| {
+    let (allowed, denied) = include_str!("docs-only.patterns")
+        .trim_end()
+        .split_once('\n')
+        .unwrap();
+    (Regex::new(allowed).unwrap(), Regex::new(denied).unwrap())
+});
 
-/// Check the event's committed range against the Git pathspec used by the workflow probe.
+/// Check the event's committed range against the workflow's file rules and Rust inputs.
 pub(super) fn docs_only(root: &Path, event: &str, base: &str, head: &str) -> bool {
     if ![base, head].into_iter().all(|sha| {
         sha.len() == 40
@@ -46,24 +53,28 @@ pub(super) fn docs_only(root: &Path, event: &str, base: &str, head: &str) -> boo
         "merge_group" => format!("{base}..{head}"),
         _ => return false,
     };
-    let mut diff = vec![
+    let diff = [
         "diff",
-        "--quiet",
+        "--name-only",
+        "-z",
         "--no-ext-diff",
         "--ignore-submodules=none",
         "--no-renames",
         &range,
         "--",
     ];
-    // A successful diff without exclusions is empty. Only exit 1 proves changes exist.
-    if !matches!(
-        git_bytes(root, &diff),
-        Err(GitError::Failed { code: Some(1), .. })
-    ) {
-        return false;
-    }
-    diff.extend(include_str!("docs-only.pathspec").lines());
-    git_bytes(root, &diff).is_ok()
+    let (allowed, denied) = &*DOCS_ONLY;
+    git_bytes(root, &diff).is_ok_and(|diff| {
+        !diff.is_empty()
+            && std::str::from_utf8(&diff).is_ok_and(|paths| {
+                paths.split_terminator('\0').all(|path| {
+                    !path.bytes().any(|byte| byte.is_ascii_control())
+                        && allowed.is_match(path)
+                        && !denied.is_match(path)
+                        && !rust_input(path)
+                })
+            })
+    })
 }
 
 /// Normalize path separators and redundant leading relative markers.
@@ -134,7 +145,7 @@ pub(super) fn select(paths: &[String]) -> [bool; 7] {
                 "tests/conftest.py" | "pyproject.toml" | "src/plangraph/render.py"
             );
         chosen[2] |= rust_input(&p);
-        chosen[3] |= WORKER_INPUTS.contains(&p.as_str());
+        chosen[3] |= worker_input(&p);
         if SKILL.is_match(&p) {
             chosen[0] = true;
         } else if !is_docs(&p) {
