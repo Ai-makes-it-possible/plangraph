@@ -21,8 +21,9 @@ Windows entries use `win_src`, for example `C:/source space/plangraph/src`;
 the command normalizes path separators for cmd.exe, groups the source guard
 so an existing directory reaches Python, and runs
 `python -m plangraph.spawner.remote_ps` with that PYTHONPATH.
-A host's checkout path and optional `state_dir` come from the host registry when it has one
-(`hosts.json`, matched by id, alias or SSH target); the query runs with `PLANGRAPH_SPAWN_STATE` set to
+A host's checkout path and optional `state_dir` come from `pg-spawnd genconfig sources-or-empty`,
+which indexes `hosts.json` by ID, alias and SSH target. If the projection is unavailable,
+the configured path stays in use. The query sets `PLANGRAPH_SPAWN_STATE` to the selected
 `state_dir`, so runs launched into a nondefault state directory are listed.
 Queries run concurrently with a three-second subprocess timeout (nine seconds for a WSL or Windows host) and no interactive
 authentication or retries. The remote endpoint reads only local records, preventing
@@ -64,6 +65,10 @@ generation leaves a settled dispatcher receipt intact. For legacy receipts,
 an owner start after the recorded end can establish a resumed round. A
 dispatcher cancellation remains visible during an owner outage. Wait and
 active PS recognize ended runs with legacy terminal status names.
+
+Before a configured RSS replacement, the daemon checks local ownership records
+with admission closed. Any unsettled or unreadable record defers the restart.
+The check reads the saved records without reconciling or rewriting them.
 
 ### B16 bundle replay
 

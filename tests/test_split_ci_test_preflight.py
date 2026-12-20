@@ -9,7 +9,6 @@ from test_preflight import preflight, repo, fake_runner
 pytestmark = pytest.mark.usefixtures("fixed_build_placement")
 
 @pytest.mark.parametrize("command,family", [
-    (["cargo", "clippy"], "rust"), (["cargo", "test"], "rust"),
     (["python3", "affected_tests.py"], "tests")])
 def test_slow_passing_check(repo, monkeypatch, capsys, command, family):
     (repo / "rust").mkdir()

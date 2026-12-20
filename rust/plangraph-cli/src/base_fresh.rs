@@ -77,3 +77,18 @@ pub fn run(repo: &str) -> i32 {
         }
     }
 }
+
+/// Lag acceptance pins the measured head and rejects unrelated failures.
+#[test]
+fn lag_proof_uses_the_exact_head_and_positive_main_distance() {
+    let origin = "a".repeat(40);
+    let head = "b".repeat(40);
+    let mut row = serde_json::json!({
+        "ok": false, "default_branch": "main", "base_sha": head,
+        "behind": 2, "origin_sha": origin, "reason": "base_stale: behind=2"
+    });
+    assert_eq!(lagged_main(&row, &head), Some(origin.as_str()));
+    assert_eq!(lagged_main(&row, "HEAD"), None);
+    row["reason"] = "base_stale: fetch_failed".into();
+    assert_eq!(lagged_main(&row, &head), None);
+}

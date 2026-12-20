@@ -1,0 +1,28 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "FAST-CHECK-STABLE-SLOT-DEPLOYED-MEASUREMENT": {
+      "outcome": "Measure deployed fast-check stable slot reuse using at least twenty matched runs.",
+      "read_set": [
+        "rust/plangraph-cli/tests/fast_check_slot_reuse.rs",
+        "rust/plangraph-cli/tests/support/fast_check_slot.rs",
+        "rust/plangraph-cli/src/fast_check_dispatch.rs",
+        "skills/evidence-acquisition/SKILL.md"
+      ],
+      "write_set": [],
+      "exports": [],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "jq -e '.baseline_window as $b | .deployment_window as $d | ($b.start < $b.end and $d.start < $d.end) and (.pairs|length)>=10 and ([.pairs[] | .baseline.run_id,.deployed.run_id] | length == (unique | length)) and all(.pairs[]; .baseline.workload == .deployed.workload and .baseline.host_class == .deployed.host_class and .baseline.toolchain == .deployed.toolchain and .baseline.cache_state == .deployed.cache_state and .baseline.wall_seconds>0 and .deployed.wall_seconds>0 and .baseline.write_bytes>=0 and .deployed.write_bytes>=0 and .baseline.started_at >= $b.start and .baseline.started_at < $b.end and .deployed.started_at >= $d.start and .deployed.started_at < $d.end) and (.result|length)>0' \"$FAST_CHECK_MEASUREMENT_EVIDENCE\"",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 12500,
+      "window_class": null,
+      "check_kind": "regression"
+    }
+  }
+}

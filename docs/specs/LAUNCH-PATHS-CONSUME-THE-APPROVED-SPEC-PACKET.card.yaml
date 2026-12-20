@@ -1,0 +1,73 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LAUNCH-PATHS-CONSUME-THE-APPROVED-SPEC-PACKET": {
+      "outcome": "Require the approved spec packet on every spec-gated launch and carry its digest, claim epoch and exact head into the counted evidence.",
+      "read_set": [
+        "rust/plangraph-cli/src/batch_spec_facts.rs",
+        "rust/plangraph-cli/src/review_dispatch.rs",
+        "rust/worker-core/src/review_part_receipt.rs",
+        "rust/pg-spawnd/src/review_part_launch.rs",
+        "rust/pg-spawnd/src/native_batch_steps.rs",
+        "src/plangraph/spawner/service.py",
+        "rust/plangraph-cli/src/land/train.rs",
+        "rust/plangraph-cli/src/land/go_verify.rs",
+        "rust/plangraph-cli/src/feeder/adapters.rs",
+        "rust/pg-spawnd/src/lane_keeper.rs"
+      ],
+      "write_set": [
+        "rust/worker-core/src/spec_binding.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/plangraph-cli/src/batch_size.rs",
+        "rust/plangraph-cli/src/feeder/specs.rs",
+        "rust/plangraph-cli/src/feeder/workflow.rs",
+        "rust/plangraph-cli/src/review.rs",
+        "rust/plangraph-cli/src/review_outcome.rs",
+        "rust/plangraph-cli/src/review_join.rs",
+        "rust/plangraph-cli/src/land/accept.rs",
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "src/plangraph/keeper/store_merge_locks.py",
+        "rust/worker-core/src/review_part_acceptance.rs",
+        "rust/pg-spawnd/src/lane_admit.rs",
+        "rust/pg-spawnd/src/native_writer_flow.rs",
+        "rust/pg-spawnd/src/native_writer_review.rs",
+        "rust/pg-spawnd/src/review_part_scope.rs",
+        "rust/pg-spawnd/src/review_part_executor.rs",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/spec_brief.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "src/plangraph/review/prompt.py",
+        "src/plangraph/spawner/service.py",
+        "rust/plangraph-cli/tests/spec_packet_launch.rs",
+        "rust/pg-spawnd/tests/spec_packet_spawn.rs",
+        "docs/SPAWNER.md",
+        "docs/landing-train.md",
+        "capabilities.toml",
+        ".docs-map",
+        "rust/plangraph-cli/src/land/train.rs",
+        "changelog.d/LAUNCH-PATHS-CONSUME-THE-APPROVED-SPEC-PACKET.md"
+      ],
+      "exports": [
+        "spec_sha256",
+        "claim_epoch",
+        "approved_spec_commit",
+        "spec packet binding v1"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test spec_packet_launch && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test spec_packet_spawn && cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --lib review_part_acceptance",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "public-contract",
+        "migration"
+      ],
+      "estimate_tokens": 43000
+    }
+  }
+}

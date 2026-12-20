@@ -5,6 +5,9 @@ Desktop, ad-hoc scripts) talks to **OmniRoute on `:<port>`**, which routes
 across all connected free tiers with quota-aware auto-fallback. LiteLLM on
 `:4000` stays configured as the manual fallback for anyone who prefers it.
 
+The catalog's newest-only Codex policy tracks `cx/gpt-6.2-sol` from the
+shipped OpenCode provider. The policy's writer order uses that same leg.
+
 ## Why OmniRoute over hand-maintained LiteLLM chains
 
 Our LiteLLM config rotted within 3 weeks: Cerebras killed no-card free,

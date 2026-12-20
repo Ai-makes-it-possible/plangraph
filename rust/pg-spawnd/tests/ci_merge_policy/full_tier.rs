@@ -103,6 +103,7 @@ fn python_fixtures_use_the_staged_checkout_cli() {
             "#!/bin/sh\nexit 0\n",
         );
     }
+    std::fs::write(staged.join("libpg_spawnd.so"), b"routing library").unwrap();
     let env_file = temp.path().join("env");
     let output = std::process::Command::new("bash")
         .args(["-c", &expose.expect("fleet helper expose step")])
@@ -118,6 +119,7 @@ fn python_fixtures_use_the_staged_checkout_cli() {
         ("PLANGRAPH_CI_BIN", "plangraph"),
         ("PLANGRAPH_TEST_CLI", "plangraph"),
         ("PG_CHANGELOG_DOCS_BIN", "pg-policy"),
+        ("PLANGRAPH_ROUTING_LIB", "libpg_spawnd.so"),
     ] {
         assert!(
             exports
@@ -269,6 +271,7 @@ fn shared_python_helper_stages_the_configured_cargo_artifact() {
             "pg-policy",
             b"changelog and docs policy artifact".as_slice(),
         ),
+        ("libpg_spawnd.so", b"routing library artifact".as_slice()),
     ];
     for (binary, contents) in artifacts {
         std::fs::write(release.join(binary), contents).unwrap();

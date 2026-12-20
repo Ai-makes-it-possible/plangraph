@@ -1,0 +1,24 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/review.rs	write	80	ordinary slot creation and resume command	changed
+rust/plangraph-cli/src/review_dispatch.rs	write	160	authoritative record lookup and typed native launch request	changed
+rust/plangraph-cli/src/review_fallback.rs	write	105	shared recovery and exhausted leg ordering	changed
+rust/plangraph-cli/src/review_outcome.rs	write	55	typed outcome and verified restart count	changed
+rust/plangraph-cli/src/review_seat_completion.rs	write	145	finish_with_clock, deadline and deferred collection through the saved successor	changed
+rust/plangraph-cli/src/review_lineage.rs	write	415	LineageClock::now/sleep, private root lock, terminal input cleanup and read-back	new
+rust/worker-core/src/lib.rs	write	3	register review_lineage_inputs	changed
+rust/worker-core/src/review_lineage_inputs.rs	write	220	private expiring envelope, stable input lock, terminal unlink and orphan sweep	new
+rust/worker-core/src/bin/pg-worktree-sweep.rs	write	80	daily reap and dry-run forwarding to expired input cleanup, including Rust fixture	changed
+rust/pg-spawnd/src/dispatch_args.rs	write	48	extend the typed ordinary restart intent parser after slice 2 lands	changed
+rust/pg-spawnd/src/run_query_cli.rs	write	55	forward the native ordinary spawn intent and authoritative result	changed
+rust/pg-spawnd/src/spawn.rs	write	45	native ordinary dispatch intent plumbing	changed
+rust/pg-spawnd/src/runs.rs	write	150	preassigned ID and atomic duplicate and owner check	changed
+rust/plangraph-cli/tests/central_gateway_restart.rs	write	430	real CLI and native dispatch crash replay, input cleanup and ownership matrix	new
+docs/REVIEW-METHOD.md	write	45	resume syntax owner and evidence read-back	changed
+docs/SPAWNER.md	write	35	native attempt ownership and reconciliation	changed
+docs/operations/spawner-run-queries.md	write	8	authoritative reads for a recorded successor	changed
+docs/routing.md	write	10	retry revalidation through the native parser	changed
+docs-map.d/93c5edb14598daec58c986ee90c01fec153f5587ff8cbde2e1a7ec06fcd88580.map	write	1	map lineage to review method	new
+docs-map.d/94d305e2efc7bfe8c5cf8d738b66ca44a8fd59ba08c1683054c6ffdccdf86310.map	write	1	map restart fixture to review method	new
+docs-map.d/582e20f93aa6e7cc34f0c3f3aced50ef3744c9a3fc35bb7786e2817ab2b50e1a.map	write	1	map private replay input lifecycle to docs/REVIEW-METHOD.md	new
+capabilities.toml	write	5	register plangraph review --resume-seat and its review method anchor	changed
+changelog.d/OR-REGISTRY-RECONCILE-CLI-RESTART.md	write	3	ordinary gateway restart recovery	new

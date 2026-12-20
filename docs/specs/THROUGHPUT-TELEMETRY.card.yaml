@@ -1,0 +1,91 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "THROUGHPUT-TELEMETRY": {
+      "outcome": "Report verified batches and items merged and separately verified live alongside landing, readiness, writer and subscription evidence in the existing database.",
+      "read_set": [
+        "docs/landing-train.md",
+        "docs/writer-feeder.md",
+        "rust/plangraph-cli/src/feeder/scope.rs",
+        "rust/plangraph-cli/src/feeder/specs.rs",
+        "rust/plangraph-cli/src/land/cli.rs",
+        "rust/plangraph-cli/src/land/train.rs",
+        "rust/plangraph-cli/src/land/go_verify.rs",
+        "rust/pg-spawnd/src/review_acceptance.rs",
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/context_sources.py",
+        "src/plangraph/keeper/snapshot_filter.py",
+        "src/plangraph/keeper/store_context.py",
+        "src/plangraph/keeper/store_merge_locks.py",
+        "src/plangraph/keeper/store_outbox.py",
+        "src/plangraph/keeper/store_waiver.py",
+        "src/plangraph/keeper/store_worker_helpers.py",
+        "src/plangraph/routing_support/quota_snapshots.py",
+        "tools/merge_batch_land.py",
+        "tools/merge_batch_util.py",
+        "tools/seat_backfill.py",
+        "tools/seat_verdict.py",
+        "deploy/systemd/pg-throughput-ready.service"
+      ],
+      "write_set": [
+        "changelog.d/throughput-telemetry.md",
+        "docs/KEEPER.md",
+        "docs/throughput-telemetry.md",
+        "capabilities.toml",
+        "docs-map.d/throughput-verified-sources.map",
+        "rust/plangraph-cli/src/feeder/adapters.rs",
+        "rust/plangraph-cli/src/feeder/mod.rs",
+        "rust/plangraph-cli/src/feeder/quota.rs",
+        "rust/plangraph-cli/src/keeper_policy/merged_pr_batch.rs",
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/ready_observation.rs",
+        "rust/plangraph-cli/src/throughput.rs",
+        "rust/plangraph-cli/src/throughput/database.rs",
+        "rust/plangraph-cli/src/throughput/landings.rs",
+        "rust/plangraph-cli/src/throughput/landing_receipts.rs",
+        "rust/plangraph-cli/src/throughput/review_sources.rs",
+        "rust/plangraph-cli/src/throughput/readiness.rs",
+        "rust/plangraph-cli/src/throughput/runs.rs",
+        "rust/plangraph-cli/src/throughput/subscriptions.rs",
+        "rust/plangraph-cli/src/throughput/report.rs",
+        "rust/plangraph-cli/tests/feeder_specs.rs",
+        "rust/plangraph-cli/tests/throughput.rs",
+        "rust/plangraph-cli/tests/throughput_trains.rs",
+        "rust/plangraph-cli/tests/throughput_attribution.rs",
+        "rust/plangraph-cli/tests/throughput_attribution/fixture.rs",
+        "rust/plangraph-cli/tests/throughput_observations.rs",
+        "rust/plangraph-cli/tests/throughput_observations/fixture.rs"
+      ],
+      "exports": [
+        "plangraph throughput collect",
+        "plangraph throughput tick",
+        "plangraph throughput report",
+        "plangraph throughput observe-ready",
+        "plangraph throughput record-landing",
+        "plangraph throughput export-quota",
+        "Keeper ready JSON observe opt-in"
+      ],
+      "forbid_paths": [
+        ".github/workflows/",
+        "deploy/",
+        "configuration/",
+        "tools/ci_commit_gate.py",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "sh -ec 'run_test() { cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli \"$@\"; }; run_cases() { suite=$1; shift; listed=$(run_test --test \"$suite\" -- --list); for name in \"$@\"; do full=$(printf \"%s\\n\" \"$listed\" | rg \"(^|::)${name}: test$\"); result=$(run_test --test \"$suite\" -- --exact \"${full%: test}\"); printf \"%s\\n\" \"$result\"; printf \"%s\\n\" \"$result\" | rg \"^test result: ok[.] 1 passed; 0 failed; 0 ignored;\"; done; }; run_cases feeder_specs throughput_spec_card_flows_through_feeder; run_cases throughput throughput_reconciles_baseline_and_hand_count; run_test --test throughput_trains; run_cases throughput_attribution six_part_landing_keeps_six_exact_reviews landing_record_forwards_verified_manifest_membership queue_landing_counts_one_batch_and_keeps_live_and_close_distinct tested_ff_requires_verified_base_and_ordered_membership batch_attempts_keep_red_drop_and_later_merge terminal_hand_script_and_opencode_reviews_export_minimal_evidence throughput_review_first_pass_and_saved_record_share_identity; run_cases throughput_observations throughput_ready_through_accepted_train_parent throughput_ready_done_deps_blocked_by_stale_inventory throughput_ready_transition_at_next_refresh throughput_ready_wide_interval_reports_two_medians throughput_quota_history_preserves_source_fields throughput_subscription_pairs_same_reset_only throughput_subscription_comparison_uses_unique_attributable_completions'",
+      "heldout_check": null,
+      "window_class": "256k",
+      "risk_tags": [
+        "migration",
+        "public-contract"
+      ],
+      "estimate_tokens": 82000
+    }
+  }
+}

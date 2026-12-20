@@ -1,0 +1,52 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-WRITER-SPILLOVER-IDLES-A-HOST-WHILE-ANOTHER-HAS-FREE-PLACES": {
+      "outcome": "Place ready writers across eligible work hosts using live places, RAM and disk, and retain work in queue during recoverable disk pressure.",
+      "read_set": [
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/placement_admission.rs",
+        "rust/worker-core/src/host_overflow.rs",
+        "rust/plangraph-cli/src/feeder/capacity.rs",
+        "src/plangraph/spawner/service.py",
+        "rust/worker-core/src/host_profile.rs",
+        "src/plangraph/spawner/host_ready_source.py"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/native_writer_policy.rs",
+        "rust/pg-spawnd/src/writer_spillover.rs",
+        "rust/worker-core/src/package_placement.rs",
+        "rust/worker-core/src/package_placement_resources.rs",
+        "rust/plangraph-cli/src/feeder/runtime.rs",
+        "rust/plangraph-cli/src/oversight/checks/writer_balance.rs",
+        "src/plangraph/spawner/overflow.py",
+        "tests/test_spawner_overflow.py",
+        "tests/test_spawner_overflow_caps.py",
+        "rust/pg-spawnd/tests/named_host_overflow.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "changelog.d/LE-WRITER-SPILLOVER-IDLES-A-HOST-WHILE-ANOTHER-HAS-FREE-PLACES.md",
+        "rust/plangraph-cli/src/oversight/checks/alpha.rs",
+        "rust/plangraph-cli/src/oversight/checks/feeder.rs",
+        "rust/pg-spawnd/tests/writer_spillover_bridge.rs"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".filesize-allow",
+        ".filesize-baseline"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test named_host_overflow --test writer_spillover_bridge && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib writer_balance",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 44000
+    }
+  }
+}

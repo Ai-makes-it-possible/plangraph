@@ -1,0 +1,12 @@
+path	disposition	budget	entry points	new or changed
+setup/manifest.toml	write	80	installer component declarations	changed
+rust/plangraph-cli/src/setup.rs	write	105	plan, check and apply dispatch	changed
+rust/plangraph-cli/src/setup/host_ops.rs	write	250	role and verified install transaction	new
+rust/plangraph-cli/src/setup/oom.rs	write	230	OOM components and identity parity	new
+rust/plangraph-cli/src/setup/mcp.rs	write	240	MCP migration and smoke parity	new
+rust/plangraph-cli/src/setup/delegation.rs	write	150	delegation install parity	new
+rust/plangraph-cli/tests/setup_contract.rs	write	195	setup interface parity	changed
+rust/plangraph-cli/tests/setup_host_ops.rs	write	330	port fixture cases and archive path coverage	new
+deploy/manifest.toml	write	32	role-scoped units, binary and installer coverage	changed
+docs/setup.md	write	50	component and paired retirement handoff	new
+changelog.d/DATA-NO-CODE-S4-OPS-INSTALLERS.md	write	6	release entry	new

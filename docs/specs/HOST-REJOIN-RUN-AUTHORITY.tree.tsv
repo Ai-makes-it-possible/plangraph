@@ -1,0 +1,13 @@
+path	write	budget	entry points	new or changed
+rust/pg-spawnd/src/cli.rs	write	800	rejoin-runs command	changed
+rust/pg-spawnd/src/lib.rs	write	800	rejoin authorization module	changed
+rust/pg-spawnd/src/rejoin_runs.rs	write	560	inventory authority and dispositions	new
+rust/pg-spawnd/src/rejoin_runs/journal.rs	write	410	durable per-run phase receipts	new
+rust/pg-spawnd/src/rejoin_runs/owner.rs	write	510	run-owner and lane integration	new
+rust/pg-spawnd/src/session/external_run.rs	write	520	destination binding	changed
+rust/pg-spawnd/src/session/remote.rs	write	760	forward authenticated epoch and lane metadata	changed
+rust/pg-spawnd/src/worker_liveness.rs	write	510	versioned owner inventory	changed
+rust/pg-spawnd/src/lane_guard.rs	write	800	compare-and-release exact lane	changed
+rust/pg-spawnd/src/native_batch_services.rs	write	800	structured online release result	changed
+rust/pg-spawnd/tests/rejoin_runs.rs	write	650	run authority fixture	new
+docs/host-tools.md	write	1200	adapter contract and activation	changed

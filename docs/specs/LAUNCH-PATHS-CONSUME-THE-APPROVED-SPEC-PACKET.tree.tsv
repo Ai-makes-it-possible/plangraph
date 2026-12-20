@@ -1,0 +1,31 @@
+path	disposition	budget	entry points	new or changed
+rust/worker-core/src/spec_binding.rs	write	190	typed packet and receipt tuple validation	new
+rust/worker-core/src/lib.rs	write	4	register shared spec binding	changed
+rust/plangraph-cli/src/batch_size.rs	write	75	approved packet replaces design prose on gated launches	changed
+rust/plangraph-cli/src/feeder/specs.rs	write	45	feeder reads approved packet rather than live card alone	changed
+rust/plangraph-cli/src/feeder/workflow.rs	write	52	pass claimed member epochs and packet bindings to spawn	changed
+rust/plangraph-cli/src/review.rs	write	50	resolve authorities and include exact binding in review card	changed
+rust/plangraph-cli/src/review_outcome.rs	write	38	validate exact ordinary seat binding	changed
+rust/plangraph-cli/src/review_join.rs	write	40	write and read bound ordinary acceptance	changed
+rust/plangraph-cli/src/land/accept.rs	write	45	check binding against protected expected item data	changed
+rust/plangraph-cli/src/keeper_policy.rs	write	12	compatibility acceptance check delegates to Rust	changed
+src/plangraph/keeper/store_merge_locks.py	write	8	one Rust validation call for compatibility train evidence	changed
+rust/worker-core/src/review_part_acceptance.rs	write	65	validate split votes and reused receipt scope	changed
+rust/pg-spawnd/src/lane_admit.rs	write	35	validate gated writer admission before publication	changed
+rust/pg-spawnd/src/native_writer_flow.rs	write	45	write bound writer result line and receipt	changed
+rust/pg-spawnd/src/native_writer_review.rs	write	42	pass bound review data on native retries	changed
+rust/pg-spawnd/src/review_part_scope.rs	write	46	bind per-part review input to trusted item and exact comparison	changed
+rust/pg-spawnd/src/review_part_executor.rs	write	35	publish joined bound evidence	changed
+rust/pg-spawnd/src/cli.rs	write	14	register shared spec brief bridge	changed
+rust/pg-spawnd/src/spec_brief.rs	write	175	request the renderer's correct approved role brief	new
+rust/pg-spawnd/src/main.rs	write	5	register spec brief bridge implementation	changed
+src/plangraph/review/prompt.py	write	26	replace field assembly with a single Rust call	changed
+src/plangraph/spawner/service.py	write	15	one shared native/compatibility binding call at spawn entry	changed
+rust/plangraph-cli/tests/spec_packet_launch.rs	write	190	feeder, batch, ordinary review and landing replay	new
+rust/pg-spawnd/tests/spec_packet_spawn.rs	write	195	dispatch and resume with bound packet and role	new
+docs/SPAWNER.md	write	30	launch packet transport and migration behaviour	changed
+docs/landing-train.md	write	16	evidence binding and mismatch refusal	changed
+capabilities.toml	write	12	packet enforcement capability	changed
+.docs-map	write	8	spec binding source documentation	new
+rust/plangraph-cli/src/land/train.rs	write	35	carry intake-verified qualified item scope in PartReceipt	changed
+changelog.d/LAUNCH-PATHS-CONSUME-THE-APPROVED-SPEC-PACKET.md	write	6	record the implementation outcome	new

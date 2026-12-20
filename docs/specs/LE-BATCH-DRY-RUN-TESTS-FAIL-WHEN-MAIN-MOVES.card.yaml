@@ -1,0 +1,37 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-BATCH-DRY-RUN-TESTS-FAIL-WHEN-MAIN-MOVES": {
+      "outcome": "Batch dry-run tests exercise Keeper validation against a fixed private origin regardless of advances to main.",
+      "read_set": [
+        "tools/apply_batch.py",
+        "rust/plangraph-cli/src/apply_batch_dry_run/checkout.rs",
+        "tests/keeper_util.py"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/tests/apply_batch_dry_run.rs",
+        "rust/plangraph-cli/tests/apply_batch_freshness.rs",
+        "rust/plangraph-cli/tests/apply_batch_support/mod.rs",
+        "rust/plangraph-cli/tests/apply_batch_support/offline.rs",
+        "rust/plangraph-cli/tests/apply_batch_support/stateful.rs",
+        "rust/plangraph-cli/tests/apply_batch_support/stateful/keeper.rs",
+        "docs/BATCH.md",
+        "changelog.d/LE-BATCH-DRY-RUN-TESTS-FAIL-WHEN-MAIN-MOVES.md",
+        "tests/test_apply_batch.py",
+        "tests/test_apply_batch_precondition.py",
+        "tests/test_apply_batch_queue.py",
+        "tests/test_apply_batch_timeout.py",
+        "tests/test_fix_d.py",
+        "tests/test_keeper_audit_meta.py",
+        "tests/test_keeper_followups.py"
+      ],
+      "exports": ["apply-batch-dry-run", "checkout_behind_refuses_unless_allowed"],
+      "forbid_paths": ["tools/apply_batch.py", "rust/plangraph-cli/src/apply_batch_dry_run/checkout.rs"],
+      "smoke_checks": ["git diff --check"],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test apply_batch_dry_run --test apply_batch_freshness",
+      "window_class": null,
+      "risk_tags": [],
+      "estimate_tokens": 13000
+    }
+  }
+}

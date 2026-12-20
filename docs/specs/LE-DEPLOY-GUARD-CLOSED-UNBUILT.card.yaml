@@ -1,0 +1,60 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-DEPLOY-GUARD-CLOSED-UNBUILT": {
+      "outcome": "Make deployment inventory, overdue debt and verified live proof visible and enforceable through current landing and close entry points.",
+      "read_set": [
+        "deploy/manifest.toml",
+        "rust/plangraph-cli/src/deploy_manifest/report.rs",
+        "rust/plangraph-cli/src/deploy_manifest/guard.rs",
+        "rust/plangraph-cli/src/deploy_manifest/ledger.rs",
+        "rust/plangraph-cli/src/land/deploy_guard.rs",
+        "tools/merge_batch_land.py",
+        "src/plangraph/keeper/evidence_types.py",
+        "src/plangraph/keeper/store_close.py",
+        "skills/attended-implementer/references/operating-model.md",
+        "rust/plangraph-cli/src/ci_watch/github.rs",
+        "src/plangraph/keeper/store_review.py"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/land/deploy_guard.rs",
+        "rust/plangraph-cli/src/land/cli.rs",
+        "rust/plangraph-cli/src/deploy_manifest/report.rs",
+        "rust/plangraph-cli/src/watchers.rs",
+        "rust/plangraph-cli/src/site/resume.rs",
+        "rust/plangraph-cli/src/site/mod.rs",
+        "rust/plangraph-cli/tests/deploy_guard_core.rs",
+        "rust/plangraph-cli/tests/deploy_status.rs",
+        "rust/plangraph-cli/tests/site_resume_cli.rs",
+        "rust/plangraph-cli/tests/keeper_deploy_live_close.rs",
+        "skills/attended-implementer/references/operating-model.md",
+        "docs/landing-train.md",
+        "changelog.d/deploy-guard-queue-proof.md",
+        "docs/site-config.md",
+        "docs-map.d/f5eb77ba0a9ff73129ce44826af2ab28787132876b6811e4155846c3d6f0097c.map"
+      ],
+      "exports": [
+        "plangraph land-train deploy-guard",
+        "queue preflight receipt for exact candidate and protected base",
+        "plangraph deploy-status",
+        "live evidence close contract",
+        "plangraph land-train queue-admit --repo DIR --pr N --head HEAD --base BASE [--apply]"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test deploy_guard_core --test deploy_status --test keeper_deploy_live_close && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test site_resume_cli deployment_debt",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 56000
+    }
+  }
+}

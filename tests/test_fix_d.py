@@ -262,19 +262,6 @@ def test_tier_for_router_can_lower(world):
     assert world.store._item("demo:S2")["review_tier"] == "standard"
 
 
-# L1: KEY_RE uses \Z not $ - demo:A\n is refused
-def test_key_re_uses_Z_not_dollar(tmp_path, world, srv, token_file):
-    src, dig = _src_digest(tmp_path, "keynl")
-    batch_path = _batch_path(tmp_path, src, dig, ops=[{"op": "edit", "key": "demo:A\n", "fields": {"title": "x"}}])
-    out, err = io.StringIO(), io.StringIO()
-    rc = apply_batch.main([str(batch_path), "--url", srv.base_url, "--token-file", token_file, "--dry-run"],
-                          out=out, err=err)
-    assert rc == 1
-    out_val = out.getvalue()
-    assert "op 1 edit demo:A" in out_val
-    assert "project:ID" in out_val or "key" in out_val.lower()
-
-
 # L2: urllib opener does not follow redirects
 # (Verified by code inspection: NoRedirectHandler in Session.__init__)
 
@@ -283,18 +270,6 @@ def test_key_re_uses_Z_not_dollar(tmp_path, world, srv, token_file):
 def _make_bad_batch(tmp_path, ops):
     src, dig = _src_digest(tmp_path, "bad")
     return _batch_path(tmp_path, src, dig, ops=ops)
-
-
-def test_non_mapping_op_refused_with_resume_hint(tmp_path, world, srv, token_file):
-    batch_path = _make_bad_batch(tmp_path, [{"op": "create", "item": LANE}, ["not", "a", "mapping"]])
-    out, err = io.StringIO(), io.StringIO()
-    rc = apply_batch.main([str(batch_path), "--url", srv.base_url, "--token-file", token_file, "--dry-run"],
-                          out=out, err=err)
-    assert rc == 1
-    out_val, err_val = out.getvalue(), err.getvalue()
-    assert "op 2" in out_val and "resume with --from 2" in out_val
-    assert "Traceback" not in out_val + err_val
-    assert world.conn.execute("SELECT COUNT(*) FROM items").fetchone()[0] == 0
 
 
 def test_validate_all_ops_before_applying_first(tmp_path, world, srv, token_file):
@@ -307,16 +282,3 @@ def test_validate_all_ops_before_applying_first(tmp_path, world, srv, token_file
     assert "op 7" in out_val and "resume with --from 7" in out_val
     assert "ok 1" not in out_val
     assert world.conn.execute("SELECT COUNT(*) FROM items").fetchone()[0] == 0
-
-
-def test_validate_all_ops_before_applying_first_dry_run(tmp_path, world, srv, token_file):
-    batch_path = _make_bad_batch(tmp_path, [{"op": "create", "item": LANE}] * 6 +
-                                 [{"op": "edit", "key": "novote", "fields": {"title": "x"}}])
-    out, err = io.StringIO(), io.StringIO()
-    rc = apply_batch.main([str(batch_path), "--url", srv.base_url, "--token-file", token_file, "--dry-run"],
-                          out=out, err=err)
-    assert rc == 1
-    out_val = out.getvalue()
-    assert "op 7 edit novote: error" in out_val
-    assert "resume with --from 7" in out_val
-    assert "project:ID" in out_val

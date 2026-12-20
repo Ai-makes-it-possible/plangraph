@@ -13,6 +13,13 @@ archive.include = [{ path = "debug/pg-jail", relative-to = "target", on-missing 
 fail-fast = false
 failure-output = "immediate-final"
 final-status-level = "slow"
+archive.include = [
+    { path = "debug/pg-jail", relative-to = "target", on-missing = "error" },
+    { path = "debug/libpg_spawnd.so", relative-to = "target", on-missing = "error" },
+]
+
+[profile.postgres]
+archive.include = [{ path = "debug/libpg_spawnd.so", relative-to = "target", on-missing = "error" }]
 
 # Per-test durations of each slice (target/nextest/ci/junit.xml), uploaded by the job `rust-test`.
 [profile.ci.junit]

@@ -9,6 +9,7 @@ pub(super) fn read(root: &Path) -> Value {
     let (_fixture, helper) = windows_helper();
     let output = super::test_python::command()
         .current_dir(&tools)
+        .env("PLANGRAPH_CI_BIN", env!("CARGO_BIN_EXE_plangraph"))
         .env("PLANGRAPH_TEST_FLEET_SPAWND", helper)
         .args(["-c", "from merge_batch_plan import replay_inventory; from pathlib import Path; import json, sys; print(json.dumps(replay_inventory(Path(sys.argv[1]), 'HEAD^', 'HEAD')))"])
         .arg(root).output().unwrap();

@@ -1,0 +1,6 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/ci_select/selection.rs	write	85	workspace selector and manifest package coverage	changed
+rust/plangraph-cli/src/ci_select/policy_tests.rs	write	100	affected manifest selection tests	new
+rust/plangraph-cli/tests/deploy_manifest.rs	write	100	workspace coverage fixtures	changed
+deploy/systemd/README.md	write	15	manifest CI input coverage	changed
+changelog.d/DEPLOY-MANIFEST-COVERAGE.md	write	6	release entry	new

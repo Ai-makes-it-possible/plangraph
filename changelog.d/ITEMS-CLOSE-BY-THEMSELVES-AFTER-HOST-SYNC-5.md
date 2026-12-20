@@ -1,0 +1,1 @@
+- Keep items open when their only landings change specifications, changelog fragments, or docs-map fragments. Merge-close reports `spec_only_landing`.

@@ -1,0 +1,15 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/route_shadow/input.rs	write	45	shared read-only benchmark snapshot and legacy query	changed
+rust/plangraph-cli/src/route_shadow/mod.rs	write	20	route shadow consumes the common reader	changed
+rust/plangraph-cli/src/benchmark_admission.rs	write	255	typed request, catalog snapshot, exact row and gap projection	new
+rust/plangraph-cli/src/lib.rs	write	3	register benchmark module	changed
+rust/plangraph-cli/src/main.rs	write	6	private benchmark-admission command	changed
+src/plangraph/spawner/bench_entry.py	write	40	option resolution call through Rust	changed
+src/plangraph/planner/routing.py	write	20	one call at the bound-candidate planning boundary	changed
+src/plangraph/spawner/service.py	write	12	one Rust call carries admission evidence to the saved plan	changed
+src/plangraph/spawner/seat_spawn.py	write	12	one Rust call for frozen group admission on forwarding or retry	changed
+rust/pg-spawnd/tests/benchmark_rows.rs	write	125	public route and paired admission replay of catalog inputs	changed
+docs/routing.md	write	25	admission evidence, missing reasons and shadow contract	changed
+capabilities.toml	write	12	benchmark admission and source of evidence	changed
+.docs-map	write	6	map Rust owner to routing documentation	new
+changelog.d/LEG-BENCHMARKS-FETCHED-PER-EFFORT-AND-UTILITY-SHADOWED.md	write	6	record the implementation outcome	new

@@ -1,0 +1,34 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-SPAWN-CLI-STALE-CHECKOUT-ADMISSION-TIMEOUT": {
+      "outcome": "Install a main-checkout spawner command and persist a named cause for every admission timeout.",
+      "read_set": [
+        "rust/plangraph-cli/src/setup.rs",
+        "rust/plangraph-cli/src/setup_artifact.rs",
+        "rust/pg-spawnd/src/install_check.rs",
+        "tools/plangraph-spawn.py",
+        "src/plangraph/spawner/cli.py",
+        "src/plangraph/spawner/base_fresh.py",
+        "rust/worker-core/src/run/lifecycle.rs",
+        "docs/SPAWNER.md",
+        "setup/manifest.toml",
+        "deploy/manifest.toml",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/run_query_cli.rs"
+      ],
+      "write_set": [
+        "changelog.d/LE-SPAWN-CLI-STALE-CHECKOUT-ADMISSION-TIMEOUT.md"
+      ],
+      "exports": [],
+      "forbid_paths": [],
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 12000
+    }
+  }
+}

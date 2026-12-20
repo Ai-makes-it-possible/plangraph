@@ -31,15 +31,20 @@ struct Recorded {
     creates: Vec<Value>,
     lose_reply: bool,
 }
-impl Keeper for Recorded {
+impl SliceKeeper for Recorded {
+    fn edit_definition(&mut self, _: &str, _: Value) -> Result<()> {
+        panic!("CI goal admission must not edit definitions")
+    }
     fn show(&mut self, key: &str) -> Result<Option<Value>> {
         Ok(self.items.get(key).cloned())
     }
-    fn create(&mut self, item: Value) -> CreateResult<()> {
+    fn create_items(&mut self, mut items: Vec<Value>) -> Result<()> {
+        let item = items.pop().unwrap();
+        assert!(items.is_empty());
         self.creates.push(item.clone());
         self.items.insert(
             format!("plangraph:{}", item["id"].as_str().unwrap()),
-            json!({"state":"open","description":item["description"]}),
+            json!({"state":"open","kind":item["kind"],"description":item["description"]}),
         );
         if self.lose_reply {
             Err("lost reply".into())
@@ -88,7 +93,9 @@ fn keeper_definition_obeys_caps_guard_and_default_tier() {
 fn closed_card_gets_one_successor_and_lost_reply_is_idempotent() {
     let mut task = task();
     let mut keeper = Recorded::default();
-    keeper.items.insert(PARENT.into(), json!({"state":"open"}));
+    keeper
+        .items
+        .insert(PARENT.into(), json!({"state":"open","kind":"goal"}));
     keeper.items.insert(
         task.key.clone(),
         json!({"state":"done","description":"[ci-watch-run:899]"}),
@@ -124,7 +131,9 @@ fn active_card_is_reused_and_closed_parent_is_reported() {
     assert!(deliver(&mut keeper, &mut task).unwrap());
     assert!(keeper.creates.is_empty());
     keeper.items.clear();
-    keeper.items.insert(PARENT.into(), json!({"state":"done"}));
+    keeper
+        .items
+        .insert(PARENT.into(), json!({"state":"done","kind":"goal"}));
     assert!(deliver(&mut keeper, &mut task)
         .unwrap_err()
         .contains("must be active"));
@@ -134,7 +143,9 @@ fn active_card_is_reused_and_closed_parent_is_reported() {
 fn a_create_whose_reply_is_lost_leaves_the_attempted_key_on_the_row() {
     let mut task = task();
     let mut keeper = Recorded::default();
-    keeper.items.insert(PARENT.into(), json!({"state":"open"}));
+    keeper
+        .items
+        .insert(PARENT.into(), json!({"state":"open","kind":"goal"}));
     keeper.items.insert(
         task.key.clone(),
         json!({"state":"done","description":"[ci-watch-run:899]"}),
@@ -157,11 +168,14 @@ fn the_selected_key_is_on_disk_when_the_create_is_issued() {
         path: std::path::PathBuf,
         on_disk_at_create: Option<Option<String>>,
     }
-    impl Keeper for Watching {
+    impl SliceKeeper for Watching {
+        fn edit_definition(&mut self, key: &str, fields: Value) -> Result<()> {
+            self.inner.edit_definition(key, fields)
+        }
         fn show(&mut self, key: &str) -> Result<Option<Value>> {
             self.inner.show(key)
         }
-        fn create(&mut self, item: Value) -> CreateResult<()> {
+        fn create_items(&mut self, items: Vec<Value>) -> Result<()> {
             self.on_disk_at_create = Some(
                 super::super::load_tasks(&self.path)
                     .unwrap()
@@ -169,7 +183,7 @@ fn the_selected_key_is_on_disk_when_the_create_is_issued() {
                     .next()
                     .and_then(|row| row.keeper_key.clone()),
             );
-            self.inner.create(item)
+            self.inner.create_items(items)
         }
     }
     let dir = tempfile::tempdir().unwrap();
@@ -187,7 +201,7 @@ fn the_selected_key_is_on_disk_when_the_create_is_issued() {
     keeper
         .inner
         .items
-        .insert(PARENT.into(), json!({"state":"open"}));
+        .insert(PARENT.into(), json!({"state":"open","kind":"goal"}));
     keeper.inner.items.insert(
         task.key.clone(),
         json!({"state":"done","description":"[ci-watch-run:899]"}),
@@ -253,7 +267,7 @@ fn forbidden_create_keeps_its_reason_and_is_attempted_once() {
                     creates.fetch_add(1, Ordering::Relaxed);
                     ("403 Forbidden", r#"{"error":"forbidden","msg":"only the project owner may create lanes"}"#)
                 } else if request.contains(PARENT) {
-                    ("200 OK", r#"{"state":"open"}"#)
+                    ("200 OK", r#"{"state":"open","kind":"goal"}"#)
                 } else {
                     ("404 Not Found", r#"{"error":"not_found"}"#)
                 };

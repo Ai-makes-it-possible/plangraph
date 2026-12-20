@@ -7,7 +7,7 @@ use crate::land::{
 };
 use crate::oversight::{
     checks::{ready as ready_check, repo as repo_check},
-    inbox::{entries, read_json},
+    inbox::{read_json, required_entries},
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -155,9 +155,16 @@ pub(in crate::oversight) fn runs(
     ctx: &Context<'_>,
 ) -> Result<(Vec<Value>, Option<String>), String> {
     let state = spawn_state(ctx, Some("PLANGRAPH_STATE_DIR"));
+    read_runs(&state.join("runs"))
+}
+
+/// Missing runner state is a coverage failure, whereas a present empty inventory is valid.
+pub(in crate::oversight) fn read_runs(root: &Path) -> Result<(Vec<Value>, Option<String>), String> {
+    let dirs = required_entries(root, true)
+        .map_err(|error| format!("run record directory unavailable: {error}"))?;
     let mut rows = Vec::new();
     let mut invalid = 0;
-    for dir in entries(&state.join("runs"), true)? {
+    for dir in dirs {
         match read_json::<Value>(&dir.join("record.json")) {
             Ok(Some(row)) if row.is_object() => rows.push(row),
             Ok(None) => (),

@@ -145,16 +145,6 @@ class WriterOrderTests(unittest.TestCase):
                 row[field] = "prefix/OVH-model"
                 self.reject([row], "ovh")
 
-    def test_the_committed_catalog_carries_the_four_entry_d2148_order(self):
-        # The real registry - the one the refusal and the ranking read - must
-        # DECLARE the D-2148 order, four entries, first leg cx-gpt-6.1-sol.
-        rows = self.fixture()["policy"]["writers"]["order"]
-        self.assertEqual([(r["client"], r["model"]) for r in rows],
-                         [("opencode", "omniroute/cx-gpt-6.1-sol"),
-                          ("mimo", "mimo-v2.6-flash"),
-                          ("opencode", "omniroute/deepseek-direct-flash"),
-                          ("qoder", "qwen3.8-flash")])
-
     @unittest.skipIf(not (ROOT / "tools" / "autoos_resolver.py").exists() or not (ROOT / "tools" / "autoos_ready_guards.py").exists(), "AutoOS runtime resolver/guards are not part of plangraph")
     def test_real_order_and_fallback(self):
         import autoos_ready_guards as guards
@@ -163,7 +153,6 @@ class WriterOrderTests(unittest.TestCase):
         order = tuple("%s %s" % (r["client"], r["model"]) for r in data["policy"]["writers"]["order"])
         self.assertEqual(guards.WRITER_ORDER, order)
         self.assertEqual(guards.FALLBACK_WRITER_ORDER, order)
-        self.assertEqual(order[0], "opencode omniroute/cx-gpt-6.1-sol")
 
     def test_writer_ranking(self):
         data = self.fixture()
