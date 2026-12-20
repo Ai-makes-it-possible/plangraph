@@ -51,9 +51,6 @@ On approved x86-64 Linux and WSL hosts, install the pinned sccache 0.21.0 with
 `plangraph setup apply --component sccache`. The installer checks both the
 release archive and the executable before replacing `~/.local/bin/sccache`.
 Inspect the installed binary with `plangraph setup check --component sccache`.
-Review launch preparation discovers a usable compiler wrapper, preserves a
-configured cache directory, and drops stale wrapper and cache values when the
-wrapper cannot run. Incremental compilation follows the host's Rust build policy.
 
 On managed Linux hosts, host sync installs `plangraph-sccache.service` from the
 deploy manifest. The host profile projects the selected build drive's

@@ -190,7 +190,6 @@ pub mod cargo_cache;
 pub mod cargo_pool;
 mod cargo_pool_telemetry;
 mod cargo_pool_trim;
-pub mod cargo_review_env;
 pub mod cargo_run_target;
 mod cargo_target_links;
 pub mod claude_job_reports;
@@ -198,6 +197,7 @@ pub mod cleanup_policy;
 pub mod compiler_cache;
 #[cfg(target_os = "linux")]
 mod disk_finished_runs;
+pub mod review_cargo_target;
 
 #[cfg(any(test, all(windows, target_arch = "x86_64")))]
 pub mod orphan_keepalives;

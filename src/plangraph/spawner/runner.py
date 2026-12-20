@@ -273,14 +273,15 @@ class SpawnerRunner:
         )
 
         child_env = build_child_env(extra_env, headers=envelope_headers)
-        from .host_ready import harness_path
+        from .host_ready import cargo_child_env, harness_path
         child_env["PATH"] = harness_path(child_env)
-        review_target = (extra_env or {}).get('CARGO_TARGET_DIR') if role == 'review' else None
+        with (contextlib := __import__('contextlib')).nullcontext() as review_target, contextlib.suppress(OSError, RuntimeError, ValueError, env_redact.subprocess.SubprocessError): review_target = json.loads(await asyncio.to_thread(lambda: env_redact.subprocess.check_output([__import__('plangraph.fleet_snapshot', fromlist=['_projection_binary'])._projection_binary(), 'host', 'review-cargo-target'], input=json.dumps(dict(role=role, probe_owned=__import__('plangraph.spawner.probe_cleanup', fromlist=['OWNED']).OWNED.get() is not None, job_id=job_id, scratch=__import__('tempfile').gettempdir(), target=(extra_env or {}).get('CARGO_TARGET_DIR')), default=str), timeout=15, text=True, encoding="utf-8", errors="replace", stderr=env_redact.subprocess.DEVNULL)))
         # D-3505: harnesses take their project dir from an inherited $PWD over the
         # process cwd; a caller's PWD put probe commits into the caller's worktree.
         child_env['PWD'] = _abspath(work_dir)
         if cmd[0] == 'claude':   # D-3605: subscription login only; D-3649: an allowlisted env, never a scrubbed copy
             child_env = with_agent_shell(claude_child_env(child_env)) | claude_seat.writer_identity(extra_env)
+        child_env = cargo_child_env(child_env, pin_configured=True, target=review_target)
         render_reason = None
         tools_event = None
         if cmd[0] == 'opencode':
@@ -361,7 +362,6 @@ class SpawnerRunner:
                 tools_event = configure_review_tests(
                     cmd, child_env, leg, role, self._ocdata_dirs, job_id,
                     worktree=work_dir, review_target=review_target)
-            with __import__('contextlib').suppress(OSError, RuntimeError, ValueError, env_redact.subprocess.SubprocessError): child_env, review_target = json.loads(env_redact.subprocess.check_output([__import__('plangraph.fleet_snapshot', fromlist=['_projection_binary'])._projection_binary(), 'host', 'review-cargo-env', '--launch'], input=json.dumps(dict(env=child_env, role=role, probe_owned=__import__('plangraph.spawner.probe_cleanup', fromlist=['OWNED']).OWNED.get() is not None, pin=__import__('plangraph.spawner.host_ready_source', fromlist=['CARGO_BUILD']).CARGO_BUILD.get(), target=review_target, harness=cmd[0], scratch=self._ocdata_dirs.get(job_id), work_dir=work_dir), default=str), timeout=15, text=True, encoding="utf-8", errors="replace", stderr=env_redact.subprocess.DEVNULL))
             if render_reason is None:
                 self._child_envs[job_id] = child_env
 

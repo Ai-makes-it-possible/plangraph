@@ -10,7 +10,7 @@ use std::{
 };
 
 const WSL_GUARD_USAGE: &str = "Usage: pg-spawnd host wsl-cache-guard [--min-free-mb N]";
-const HOST_USAGE: &str = "Usage: pg-spawnd host <work-disk|build-target|review-cargo-env|startup-writability|post-run-cargo|wsl-cache-guard|check-spawn-host>";
+const HOST_USAGE: &str = "Usage: pg-spawnd host <work-disk|build-target|review-cargo-target|startup-writability|post-run-cargo|wsl-cache-guard|check-spawn-host>";
 
 /// Dispatch the local host command and write its response.
 pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String> {
@@ -42,9 +42,8 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
             };
             serde_json::to_string(&placement).map_err(|e| e.to_string())?
         }
-        ["review-cargo-env"] => pg_worker_core::cargo_review_env::project(io::stdin().lock())?,
-        ["review-cargo-env", "--launch"] => {
-            pg_worker_core::cargo_review_env::project_launch(io::stdin().lock())?
+        ["review-cargo-target"] => {
+            pg_worker_core::review_cargo_target::project(io::stdin().lock())?
         }
         ["startup-writability"] => startup_writability(None),
         ["startup-writability", "--state", state] => startup_writability(Some(state)),

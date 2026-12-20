@@ -25,14 +25,12 @@
         "tests/test_claude_child_env.py",
         "rust/worker-core/src/cargo_build_profile.rs",
         "rust/worker-core/src/cargo_build_profile_tests.rs",
-        "rust/worker-core/src/cargo_review_env.rs",
-        "rust/worker-core/src/compiler_cache.rs",
+        "rust/worker-core/src/review_cargo_target.rs",
         "rust/worker-core/src/lib.rs",
         "docs-map.d/0c058e85c5c71c47e664e36acb777c6097c91acbb74d923a11a0ca6fe23fbda1.map",
-        "docs-map.d/e6390caf228758c19c042acfdd89d50836b7d4bcce3c1b6a9ec63229bf6268ae.map",
+        "docs-map.d/575140f1cb377dbdb2fcb0d5fb13a87c2f77995e90e88b997c4c8b5c3eed2ff8.map",
         "docs/SPAWNER.md",
         "docs/ci-gate.md",
-        "docs/host-tools.md",
         "docs/routing.md",
         "docs/operations/spawner-disk-admission.md",
         "capabilities.toml",
@@ -41,9 +39,16 @@
         "docs/specs/PLACEMENT-DISK-ADMISSION-COUNTS-A-COLD-PRIVATE-TARGET.card.yaml",
         "docs/specs/PLACEMENT-DISK-ADMISSION-COUNTS-A-COLD-PRIVATE-TARGET.tree.tsv"
       ],
-      "exports": ["pg-spawnd host review-cargo-env", "plangraph host review-cargo-env"],
-      "forbid_paths": ["tools/new_code_allowlist.txt"],
-      "smoke_checks": ["git diff --check"],
+      "exports": [
+        "pg-spawnd host review-cargo-target",
+        "plangraph host review-cargo-target"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd review_request_skips_cargo_admission_with_configured_mount && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test host_tools review_launch_without_a_cargo_pin && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib native_implement_admits_a_build_mount_with_136_gib_free",
       "heldout_check": null,
       "window_class": "128k",

@@ -57,7 +57,7 @@ fn test_real_review_child_reaches_leg() {
     );
     let agy = dir.join("agy");
     let response = json!({"event":"result", "result":{"status":"SUCCESS", "response":format!("FILES READ: example.txt\nHEAD: {head}\nVERDICT: PASS\nTEST_GAMING: no\n")}});
-    executable(&agy, format!("#!/bin/sh\nset -eu\ncase \" $* \" in *' --input-format stream-json '*) ;; *) exit 2;; esac\ndir=${{0%/*}}\ncat > \"$dir/received\"\nprintf '%s' \"${{CARGO_TARGET_DIR+set}}${{CARGO_BUILD_BUILD_DIR+set}}${{PLANGRAPH_CARGO_TARGET_DIR+set}}\" > \"$dir/cargo-target\"\nprintf '%s\\n' '{response}'\n"));
+    executable(&agy, format!("#!/bin/sh\nset -eu\ncase \" $* \" in *' --input-format stream-json '*) ;; *) exit 2;; esac\ndir=${{0%/*}}\ncat > \"$dir/received\"\ntest \"$CARGO_TARGET_DIR\" = \"$CARGO_BUILD_BUILD_DIR\"\nprintf '%s' \"$CARGO_TARGET_DIR\" > \"$dir/cargo-target\"\nprintf '%s\\n' '{response}'\n"));
 
     let socket = dir.join("socket");
     let state = dir.join("state");
@@ -110,9 +110,10 @@ fn test_real_review_child_reaches_leg() {
         assert_eq!(record["attempts"][0]["status"], "completed");
         assert_eq!(record["chosen_leg"]["id"], leg["id"]);
         assert_eq!(record["verdict"], "pass");
-        assert!(fs::read_to_string(dir.join("cargo-target"))
-            .unwrap()
-            .is_empty());
+        let target = fs::read_to_string(dir.join("cargo-target")).unwrap();
+        let target = Path::new(&target);
+        assert!(target.starts_with(state.join("launch")));
+        assert_ne!(target, cargo);
         let received: Value =
             serde_json::from_slice(&fs::read(dir.join("received")).unwrap()).unwrap();
         let prompt = received["message"]["content"].as_str().unwrap();

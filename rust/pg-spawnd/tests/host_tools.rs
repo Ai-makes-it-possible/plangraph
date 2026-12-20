@@ -63,45 +63,61 @@ fn review_launch_without_a_cargo_pin() {
             .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
     )
     .unwrap();
-    let wrapper = temp.path().join("sccache");
-    pg_worker_core::executable_test_support::write_private_executable(&wrapper, "#!/bin/sh\n");
-    command
+    let output = command
         .env_clear()
+        .current_dir(temp.path())
         .env("PATH", path)
         .env("PYTHONPATH", source)
-        .env("PLANGRAPH_BIN", helper);
-    let output = command
-        .current_dir(temp.path())
         .env("HOME", temp.path())
-        .env("XDG_CONFIG_HOME", temp.path().join("config"))
+        .env("TMPDIR", temp.path())
         .env("CLAUDE_CONFIG_DIR", temp.path().join("claude"))
-        .env("RUSTC_WRAPPER", wrapper)
-        .env("SCCACHE_DIR", temp.path().join("cache"))
-        .env("SCCACHE_CACHE_SIZE", "12G")
-        .env("PLANGRAPH_RUST_BUILD_INCREMENTAL", "false")
-        .env("TEST_UNLISTED", "fixture")
         .env("PLANGRAPH_BUILD_MOUNTS", temp.path())
-        .env("cargo_target_dir", temp.path().join("ambient"))
-        .env("CARGO_BUILD_BUILD_DIR", temp.path().join("ambient-build"))
-        .env("PLANGRAPH_CARGO_TARGET_DIR", temp.path().join("ambient-pg"))
+        .env("CARGO_TARGET_DIR", temp.path().join("ambient"))
         .args([
             "-c",
             r#"
-import asyncio, json, os
+import asyncio, os, tempfile
+from pathlib import Path
+from unittest.mock import patch
+from plangraph.spawner import host_ready, probe_cleanup
 from plangraph.spawner.launch_spec import _LaunchOwned
 from plangraph.spawner.runner import SpawnerRunner
-os.environ.pop('LC_CTYPE', None)
-async def prepare():
+
+async def run_inline(function, *args, **kwargs):
+    return function(*args, **kwargs)
+
+async def run():
     runner = SpawnerRunner(default_cwd=os.getcwd())
     runner._child_envs = _LaunchOwned()
-    job = await runner.spawn("Review the fixture", "claude-haiku-5-5", client="claude",
-                             role="review", dry_run=True, prepare_launch=True, gateway_online=False)
+    # Observe the offload boundary while running the actual Rust subprocess.
+    with patch('asyncio.to_thread', side_effect=run_inline) as offload:
+        try:
+            return runner, await runner.spawn("Review the fixture", "claude-haiku-5-5", client="claude",
+                                              role="review", dry_run=True, prepare_launch=True, gateway_online=False)
+        finally:
+            offload.assert_awaited()
+
+with patch.object(host_ready, 'cargo_child_env', wraps=host_ready.cargo_child_env) as cargo:
+    runner, job = asyncio.run(run())
+    assert job.status == 'dry_run', job.status
+    target = Path(tempfile.gettempdir()) / f'{job.job_id}-cargo-target'
+    assert cargo.call_args.kwargs == {'pin_configured': True, 'target': str(target)}
     env = runner._child_envs[job.job_id]
-    return dict(status=job.status, fields=list(env), incremental=env.get('CARGO_INCREMENTAL'), values_ok=all(
-        env.get(k) == os.environ[k] for k in ('HOME', 'CLAUDE_CONFIG_DIR', 'XDG_CONFIG_HOME',
-                                                 'RUSTC_WRAPPER', 'SCCACHE_CACHE_SIZE'))
-        and env['PWD'] == os.getcwd() and env.get('SCCACHE_DIR') == os.environ.get('SCCACHE_DIR'))
-print(json.dumps(asyncio.run(prepare())))
+    assert env['CARGO_TARGET_DIR'] == str(target) == env['CARGO_BUILD_BUILD_DIR']
+    assert 'PLANGRAPH_ADMITTED_CARGO_TARGET' not in env
+    assert not target.exists()
+
+with patch.object(host_ready, 'cargo_child_env', wraps=host_ready.cargo_child_env) as cargo:
+    token = probe_cleanup.OWNED.set(probe_cleanup.ProbeLaunch(0, float('inf')))
+    try:
+        asyncio.run(run())
+    except OSError as error:
+        assert str(error) == 'disk_low: no admitted cargo target in this launch'
+    else:
+        raise AssertionError('probe bypassed Cargo admission')
+    finally:
+        probe_cleanup.OWNED.reset(token)
+    assert cargo.call_args.kwargs == {'pin_configured': True, 'target': None}
 "#,
         ])
         .output()
@@ -110,23 +126,6 @@ print(json.dumps(asyncio.run(prepare())))
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
-    );
-    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    let fields = [
-        "CARGO_INCREMENTAL",
-        "CLAUDE_CODE_SHELL",
-        "CLAUDE_CONFIG_DIR",
-        "HOME",
-        "PATH",
-        "PWD",
-        "RUSTC_WRAPPER",
-        "SCCACHE_CACHE_SIZE",
-        "SCCACHE_DIR",
-        "XDG_CONFIG_HOME",
-    ];
-    assert_eq!(
-        result,
-        serde_json::json!({"status":"dry_run", "fields":fields, "incremental":"0", "values_ok":true})
     );
 }
 

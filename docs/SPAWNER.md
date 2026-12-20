@@ -335,9 +335,9 @@ one prior manifest across reused witnesses. The validator also reads older
 receipts with a prior manifest embedded in each witness. Dispatch releases
 the patch plan before validating and writing the joined receipt.
 The review launch adapter prepares seats independently of the host's Cargo
-mounts. A test-enabled harness can provide its own isolated target. If the Cargo
-environment helper is missing, stale, or slow, the runner retains the environment
-and target it prepared before invoking the helper.
+mounts. The runner passes an isolated Cargo target to the existing environment
+builder. A test-enabled harness can supply its own target. Liveness probes use
+the existing shared Cargo lease.
 On Unix, adapter pipes close at the capture deadline
 even when a descendant still holds its pipe ends.
 

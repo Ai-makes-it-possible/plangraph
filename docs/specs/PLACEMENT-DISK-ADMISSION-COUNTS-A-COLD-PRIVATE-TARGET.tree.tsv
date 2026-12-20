@@ -8,18 +8,16 @@ rust/pg-spawnd/src/host_tools.rs	write	existing file-size ratchet	host_tools::ex
 rust/pg-spawnd/tests/host_tools.rs	write	existing file-size ratchet	Python launch boundary fixture	changed
 rust/pg-spawnd/tests/review_prompt_argv_limit.rs	write	400 lines	Agy review process fixture	changed
 rust/plangraph-cli/src/port_commands.rs	write	400 lines	dispatch	changed
-rust/plangraph-cli/tests/agy_standalone.rs	write	400 lines	review Cargo environment CLI fixture	changed
+rust/plangraph-cli/tests/agy_standalone.rs	write	400 lines	review Cargo target CLI fixture	changed
 tests/test_claude_child_env.py	write	deletions only	Claude launch environment assertions moved into the Rust fixture	changed
 rust/worker-core/src/cargo_build_profile.rs	write	existing file-size ratchet	resolve_native_with	changed
 rust/worker-core/src/cargo_build_profile_tests.rs	write	400 lines	native mount admission fixtures	new
-rust/worker-core/src/cargo_review_env.rs	write	400 lines	project	new
-rust/worker-core/src/compiler_cache.rs	write	400 lines	configure_launch	changed
+rust/worker-core/src/review_cargo_target.rs	write	400 lines	project	new
 rust/worker-core/src/lib.rs	write	400 lines	Cargo review projection module	changed
 docs-map.d/0c058e85c5c71c47e664e36acb777c6097c91acbb74d923a11a0ca6fe23fbda1.map	write	one mapping	Cargo profile test documentation	new
-docs-map.d/e6390caf228758c19c042acfdd89d50836b7d4bcce3c1b6a9ec63229bf6268ae.map	write	one mapping	Cargo review environment documentation	new
+docs-map.d/575140f1cb377dbdb2fcb0d5fb13a87c2f77995e90e88b997c4c8b5c3eed2ff8.map	write	one mapping	Cargo review environment documentation	new
 docs/SPAWNER.md	write	existing file-size ratchet	review launch preparation	changed
 docs/ci-gate.md	write	existing file-size ratchet	Agy review process fixture	changed
-docs/host-tools.md	write	existing file-size ratchet	review compiler cache	changed
 docs/routing.md	write	existing file-size ratchet	review environment CLI	changed
 docs/operations/spawner-disk-admission.md	write	existing file-size ratchet	review launch environments	changed
 capabilities.toml	write	existing file-size ratchet	host command documentation	changed
