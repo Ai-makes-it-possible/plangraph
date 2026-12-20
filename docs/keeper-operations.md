@@ -301,7 +301,10 @@ Merged close submits one scope projection for the decision snapshot when a
 head still needs a dated GO. Rust reads each repository's delivery history once
 for the projection and returns the decision IDs that cover the item. Keeper
 checks the returned rows against the merged PR proofs and preserves earlier
-proofs if the optional projection is unavailable.
+proofs if the optional projection is unavailable. The Rust reply validator
+rejects results that do not match the requested projection. Name-based drops
+affect only non-revert deliveries that name the item being checked. An
+explicit revert still applies to the commits introduced by its target.
 Keeper's lease transaction also applies the Rust admission result, including
 typed refusals for malformed or unauthorized queue tickets.
 The same installed binary evaluates host-sync deployment proofs. An explicit

@@ -59,6 +59,11 @@ pub(super) fn ruling(cell: &str) -> (Option<&str>, Option<&str>) {
 
 /// Read a UTF-8 decision cell or decisions document on stdin and emit JSON.
 pub fn run_cli(args: &[String]) -> i32 {
+    if let [option, kind] = args {
+        if option == "--keeper-reply" {
+            return super::go_keeper::validate_keeper_reply(kind);
+        }
+    }
     if let [mode] = args {
         if super::go_keeper::MODES.contains(&mode.as_str()) {
             return super::go_keeper::run(mode);

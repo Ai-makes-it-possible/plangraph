@@ -359,6 +359,16 @@ fn row_project(rows: &[String]) -> Option<&str> {
     }
 }
 
+pub(super) fn validate_keeper_reply(kind: &str) -> i32 {
+    let mut input = String::new();
+    if io::stdin().lock().read_to_string(&mut input).is_err() {
+        println!("null");
+    } else {
+        println!("{}", scan::keeper_reply(kind, &input));
+    }
+    0
+}
+
 /// Decode one Keeper action from stdin and return its JSON projection.
 pub(super) fn run(mode: &str) -> i32 {
     let result = (|| -> Result<Value, Box<dyn std::error::Error>> {

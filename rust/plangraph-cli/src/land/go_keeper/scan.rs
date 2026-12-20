@@ -50,6 +50,48 @@ pub(super) fn keeper_request(request: KeeperRequest) -> serde_json::Result<Value
     Ok(json!({"statement": response}))
 }
 
+/// Only export a reply that conforms to the requested projection's protocol.
+pub(super) fn keeper_reply(kind: &str, wire: &str) -> Value {
+    let Ok(envelope) = serde_json::from_str::<Value>(wire) else {
+        return Value::Null;
+    };
+    let response = &envelope["statement"];
+    match kind {
+        "statement" if response.is_string() => response.clone(),
+        "scan-scopes"
+            if response.as_array().is_some_and(|ids| {
+                ids.iter()
+                    .all(|id| id.as_str().is_some_and(valid_decision_id))
+            }) =>
+        {
+            response.clone()
+        }
+        "scope-resolve" => {
+            match serde_json::from_value::<(bool, Option<String>)>(response.clone()) {
+                Ok((matches, part)) if valid_scope_reply(matches, part.as_deref()) => {
+                    response.clone()
+                }
+                _ => Value::Null,
+            }
+        }
+        _ => Value::Null,
+    }
+}
+
+fn valid_decision_id(id: &str) -> bool {
+    id.strip_prefix("D-").is_some_and(|number| {
+        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+    })
+}
+
+fn valid_scope_reply(matches: bool, part: Option<&str>) -> bool {
+    part.is_none_or(|sha| {
+        matches
+            && pg_worker_core::lane_delete::valid_sha(sha)
+            && !sha.bytes().any(|byte| byte.is_ascii_uppercase())
+    })
+}
+
 fn verify(
     (matched, proof): (bool, Option<PartProof<'_>>),
     verifier: &mut part::Verifier<'_>,

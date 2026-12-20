@@ -140,36 +140,53 @@ fn native_part_scope_covers_every_delivery_and_rejects_reverted_parts() {
         );
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
     };
-    let commit = |subject, trailer| {
+    let commit = |subject: &str, trailer: &str| {
         git(&["commit", "--allow-empty", "-m", subject, "-m", trailer]);
         git(&["rev-parse", "HEAD"])
     };
     git(&["init", "-b", "main"]);
     commit("base", "");
     git(&["switch", "-c", "part"]);
-    let first = commit("one", "Plan-Item: demo:A");
-    let second = commit("two", "Plan-Item: demo:A");
+    let first = commit("one", "Plan-Item: demo:A\nPlan-Item: demo:C");
+    let second = commit("two", "Plan-Item: demo:A\nPlan-Item: demo:C");
     let head = commit("batch tip", "Plan-Item: demo:B");
     git(&["switch", "main"]);
     git(&["merge", "--no-ff", "part", "-m", "Merge fixture"]);
     let merge = git(&["rev-parse", "HEAD"]);
-    let repo_fact = json!([repo.path(), "main"]);
-    let scope = |part: &str| {
-        let row = format!("| D-7 | demo | GO #7 GO-HEAD {head}; Batch 4, head {part} |");
+    let scope = |ruling: &str, reference: &str| {
+        let row = format!("| D-7 | demo | {ruling} |");
         request(
             "--scope-resolve",
             &json!({
                 "rows":{"D-7":[row]},"project":"demo","merge_project":"demo","key":"demo:A",
-                "require_key":true,"decision_id":"D-7","repo":repo_fact
+                "require_key":true,"decision_id":"D-7","repo":[repo.path().to_str().unwrap(),reference]
             })
             .to_string(),
         )
     };
-    assert_eq!(scope(&first), json!([false, null]));
-    assert_eq!(scope(&second), json!([true, second]));
-    assert_eq!(scope(&head), json!([false, null]));
+    let ruling = |part: &str| format!("GO #7 GO-HEAD {head}; Batch 4, head {part}");
+    assert_eq!(scope(&ruling(&first), "main"), json!([false, null]));
+    assert_eq!(scope(&ruling(&second), "main"), json!([true, second]));
+    assert_eq!(scope(&ruling(&head), "main"), json!([false, null]));
+    let sibling = format!("RULINGS (1) GO #7; Batch 4, head {second} (2) NO GO; GO-HEAD {head}");
+    assert_eq!(scope(&sibling, "main"), json!([false, null]));
+    git(&["switch", "-c", "direct-revert"]);
     commit("Revert fixture", &format!("This reverts commit {merge}."));
-    assert_eq!(scope(&second), json!([false, null]));
+    assert_eq!(
+        scope(&ruling(&second), "direct-revert"),
+        json!([false, null])
+    );
+    git(&["switch", "-c", "sibling-drop", "main"]);
+    commit("Revert sibling", "Dropped-Part: demo:C");
+    assert_eq!(
+        scope(&ruling(&second), "sibling-drop"),
+        json!([true, second])
+    );
+    git(&["switch", "main"]);
+    commit("Revert delivery", "Dropped-Part: demo:A\nPlan-Item: demo:D");
+    assert_eq!(scope(&ruling(&second), "main"), json!([false, null]));
+    commit("Revert other sibling", "Dropped-Part: demo:D");
+    assert_eq!(scope(&ruling(&second), "main"), json!([false, null]));
 }
 
 #[test]

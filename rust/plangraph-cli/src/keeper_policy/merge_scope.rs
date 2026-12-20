@@ -110,6 +110,7 @@ impl Request {
                     &deliveries,
                     &mut cancelled,
                     deadline,
+                    |name| revert.names.contains(name),
                 )?;
                 continue;
             }
@@ -129,6 +130,7 @@ impl Request {
         deliveries: &[Commit],
         cancelled: &mut HashSet<String>,
         deadline: Instant,
+        matches_name: impl Fn(&str) -> bool,
     ) -> Result<()> {
         if let Some(target) = &revert.target {
             let spec = format!("{target}^{{commit}}");
@@ -160,10 +162,8 @@ impl Request {
         if !revert.names.is_empty() {
             for candidate in deliveries {
                 if candidate.id != source
-                    && candidate
-                        .names
-                        .iter()
-                        .any(|name| revert.names.contains(name))
+                    && candidate.revert.is_none()
+                    && candidate.names.iter().any(|name| matches_name(name))
                     && git_optional(
                         repo,
                         &[
@@ -247,6 +247,7 @@ pub(crate) fn part_deliveries(
                 &deliveries,
                 &mut cancelled,
                 deadline,
+                |name| (name == key || name == bare) && revert.names.contains(name),
             )?;
         }
     }

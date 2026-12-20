@@ -404,9 +404,8 @@ class RunsMixin:
         its list omits is also covered by a part head the row names (``part``, else ``None``).
         """
         decisions = decisions or self._ctx(item, now).decisions
-        project = self._merge_project(item)
         from .store_waiver import _go_statement
-        return tuple(_go_statement(("scope-resolve", dict(rows=decisions._rows_strict, project=item["project"], merge_project=project, key=item["key"], require_key=require_key, decision_id=decision_id, repo=context_sources._repo_ref(self._adapter("git"), project)))) or (False, None))
+        return tuple(_go_statement(("scope-resolve", lambda: dict(rows=decisions._rows_strict, project=item["project"], merge_project=self._merge_project(item), key=item["key"], require_key=require_key, decision_id=decision_id, repo=context_sources._repo_ref(self._adapter("git"), self._merge_project(item))))) or (False, None))
 
     def _merged_open_prs_checked(self, item, decision_id, head, now, require_each_go=False):
         from . import context_sources
@@ -507,7 +506,7 @@ class RunsMixin:
         decisions = self._ctx(item, now).decisions
         dated = {h: self._go_row_dated(decisions, p["decision_id"])
                  for h, p in proofs.items() if "decision_id" in p}
-        for did in (__import__("plangraph.keeper.store_waiver", fromlist=["_go_statement"])._go_statement(("scan-scopes", dict(rows=decisions._rows_strict, project=item["project"], merge_project=self._merge_project(item), key=item["key"], require_key=True, heads=list(proofs), dated=dated, repo=context_sources._repo_ref(self._adapter("git"), self._merge_project(item))))) or ()) if not all(dated.get(h) for h in proofs) else ():
+        for did in (__import__("plangraph.keeper.store_waiver", fromlist=["_go_statement"])._go_statement(("scan-scopes", lambda: dict(rows=decisions._rows_strict, project=item["project"], merge_project=self._merge_project(item), key=item["key"], require_key=True, heads=list(proofs), dated=dated, repo=context_sources._repo_ref(self._adapter("git"), self._merge_project(item))))) or ()) if not all(dated.get(h) for h in proofs) else ():
             if all(dated.get(h) for h in proofs):
                 break
             try:
