@@ -281,10 +281,19 @@ failure. Proposed, not applied: `docs/proposals/keeper-ci-config.md`. The decisi
 
 ## Legacy and decision closes
 
-The decisions snapshot uses the Rust policy binary for decision-row and
-`Closes:` parsing. The same binary interprets GO scope and part tokens for
-close, ready, claim and reconciliation. Keeper verifies any Git evidence
-against the configured repository.
+Keeper reads the decisions snapshot through the Rust `plangraph go-statement`
+command. `--decision-rows` indexes decision IDs, `--decision-fields` reads
+the named columns of a unique row, and `--close-decision` reads its
+`Closes:` tokens.
+
+For merged closes, Keeper sends a `scope-resolve` request to
+`go-statement --keeper-request` to check whether a decision covers the item
+and identify any named Git part that proves delivery. Keeper validates the
+reply with `--keeper-reply` before using it. For a historical seat waiver
+that relies on a merged GO, the command selects the GO ruling and
+`--binding` reads its PR number and full `GO-HEAD`. Keeper checks the
+binding against the configured repository's merged PR evidence. Ready,
+claim and reconciliation also use the command to read GO and delivery scope.
 
 X7b covers the two ways work leaves the system without ever going through a review: a
 historical commit as proof, and a router decision that closes a whole batch.  Both are
