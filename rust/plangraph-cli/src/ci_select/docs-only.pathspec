@@ -1,0 +1,4 @@
+:(top,exclude,glob)docs/specs/**
+:(top,exclude,glob)changelog.d/**
+:(top,exclude,glob).docs-ma[p]
+:(top,exclude,glob)docs-map.d/**
