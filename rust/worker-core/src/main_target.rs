@@ -38,48 +38,10 @@ pub fn identified(target: &Path) -> bool {
     crate::private_targets::has_cache_tag(target) || crate::private_targets::cargo_target(target)
 }
 
-pub(crate) fn git_until(
-    tree: &Path,
-    args: &[&str],
-    deadline: std::time::Instant,
-) -> io::Result<Vec<u8>> {
-    let remaining = deadline
-        .checked_duration_since(std::time::Instant::now())
-        .ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut))?;
-    crate::host_command::output(
-        std::process::Command::new("git")
-            .arg("-C")
-            .arg(tree)
-            .args(args),
-        remaining,
-    )
-}
-
-/// Check that a worktree's Cargo target contains only ignored, untracked files.
-pub fn ignored_rust_target(tree: &Path, deadline: std::time::Instant) -> io::Result<bool> {
-    let git = |args: &[&str]| git_until(tree, args, deadline);
-    let ignored = git(&[
-        "ls-files",
-        "--others",
-        "--ignored",
-        "--exclude-standard",
-        "--directory",
-        "-z",
-        "--",
-        "rust/target/",
-    ])?;
-    Ok(ignored == b"rust/target/\0"
-        && git(&[
-            "ls-files",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "-z",
-            "--",
-            "rust/target/",
-        ])?
-        .is_empty())
-}
+#[path = "main_target_git.rs"]
+mod git_probes;
+pub use git_probes::ignored_rust_target;
+pub(crate) use git_probes::{git_file, git_status, git_until, ignored_target};
 
 /// Track source metadata within one directory without following marker symlinks.
 #[derive(Default)]

@@ -144,12 +144,15 @@ fn hand_writer_reaps_finished_clones_and_preserves_source_with_work() {
         "{report:?}"
     );
     assert!(report.freed_bytes >= 3 * 512, "{report:?}");
-    for reason in ["open PR", "dirty", "unpushed", "tracked"] {
-        assert!(
-            report.skipped.iter().any(|row| row.contains(reason)),
-            "{report:?}"
-        );
-    }
+    kept(&report, &open, "open PR");
+    kept(&report, &dirty, "dirty checkout");
+    kept(&report, &unpushed, "unpushed commits");
+    kept(&report, &stale, "unpushed commits");
+    kept(
+        &report,
+        &targets[4],
+        "target contains tracked or non-ignored files",
+    );
 }
 
 /// Process references, protected descendants and symlink aliases preserve data.
@@ -167,17 +170,15 @@ fn hand_writer_preserves_active_and_protected_paths() {
     git(&protected, &["push", "origin", "HEAD"]);
     let external = fixture.tmp.path().join("outside");
     fs::create_dir(&external).unwrap();
-    std::os::unix::fs::symlink(&external, fixture.roots[0].join("alias")).unwrap();
+    let alias = fixture.roots[0].join("alias");
+    std::os::unix::fs::symlink(&external, &alias).unwrap();
 
     let report = fixture.reap(Mode::ClonesAndTargets, Some(&target.join("artifact")));
     assert!(report.actions.is_empty(), "{report:?}");
     assert!(target.exists() && subdir.exists() && external.exists());
-    for reason in ["in use", "protected project", "plain directory"] {
-        assert!(
-            report.skipped.iter().any(|row| row.contains(reason)),
-            "{report:?}"
-        );
-    }
+    kept(&report, &target, "in use by a live process");
+    kept(&report, &protected, "protected project");
+    kept(&report, &alias, "not a plain directory");
 }
 
 /// Release admission may recover cache bytes while preserving the finished clone.
@@ -193,3 +194,146 @@ fn hand_writer_targets_only_keeps_source() {
     );
     assert_eq!(report.actions.len(), 1, "{report:?}");
 }
+
+/// Assert the reason belongs to this path, independent of the fixture name.
+fn kept(report: &Report, path: &Path, reason: &str) {
+    let prefix = format!("{}: ", path.display());
+    assert!(
+        report
+            .skipped
+            .iter()
+            .filter_map(|row| row.strip_prefix(&prefix))
+            .any(|detail| detail.starts_with(reason)),
+        "expected {reason:?} for {} in {report:?}",
+        path.display()
+    );
+}
+
+/// Give the cleanup pass one completed pull for a fixture branch.
+fn closed() -> Vec<Pull> {
+    vec![Pull {
+        number: 1,
+        state: "CLOSED".into(),
+        sha: "a".repeat(40),
+    }]
+}
+
+/// Missing PR, publication and process authority retain the source with exact reasons.
+#[test]
+fn hand_writer_fails_closed_without_authority() {
+    let fixture = Fixture::new();
+    let denied = fixture.clone("one");
+    let missing = fixture.clone("two");
+    let remote = fixture.clone("three");
+    let probe = fixture.clone("four");
+    git(&remote, &["remote", "set-url", "origin", "./absent-origin"]);
+    let cleanup = Cleanup {
+        state: &fixture.state,
+        guards: Guards::default(),
+        units: vec![],
+        end: Instant::now() + Duration::from_secs(30),
+        in_use: &|path, _| {
+            if path == probe {
+                Err(io::Error::other("inventory fixture unavailable"))
+            } else {
+                Ok(false)
+            }
+        },
+    };
+    let mut report = Report::default();
+    cleanup.hand_writers(
+        &fixture.roots,
+        Mode::ClonesAndTargets,
+        &|_, branch| match branch {
+            "topic-one" => Err(io::Error::other("reader offline")),
+            "topic-two" => Ok(vec![]),
+            _ => Ok(closed()),
+        },
+        &mut report,
+    );
+    assert!([&denied, &missing, &remote, &probe]
+        .into_iter()
+        .all(|path| path.exists()));
+    kept(&report, &denied, "PR lookup unavailable: reader offline");
+    kept(&report, &missing, "no merged or closed PR");
+    kept(&report, &remote, "remote publication unavailable");
+    kept(
+        &report,
+        &probe,
+        "process inventory unavailable: inventory fixture unavailable",
+    );
+    assert!(report.error.is_some(), "{report:?}");
+}
+
+/// Pins and user units veto removal even when all Git and process evidence is clear.
+#[test]
+fn hand_writer_respects_pins_and_unit_references() {
+    let fixture = Fixture::new();
+    let pinned = fixture.clone("one");
+    let unit = fixture.clone("two");
+    let cleanup = Cleanup {
+        state: &fixture.state,
+        guards: Guards {
+            pinned: vec![pinned.clone()],
+            ..Guards::default()
+        },
+        units: vec![UnitRef {
+            unit: "fixture.service".into(),
+            path: unit.join("source"),
+            exact: true,
+        }],
+        end: Instant::now() + Duration::from_secs(30),
+        in_use: &|_, _| Ok(false),
+    };
+    let mut report = Report::default();
+    cleanup.hand_writers(
+        &fixture.roots,
+        Mode::ClonesAndTargets,
+        &|_, _| Ok(closed()),
+        &mut report,
+    );
+    for path in [&pinned, &unit] {
+        assert!(path.exists());
+        kept(&report, path, "pinned or referenced by a run or user unit");
+    }
+}
+
+/// Branch and HEAD identity are checked after the final process probe.
+#[test]
+fn hand_writer_preserves_branch_and_head_changes_at_unlink() {
+    let fixture = Fixture::new();
+    let branch = fixture.clone("one");
+    let head = fixture.clone("two");
+    let probes = std::cell::Cell::new(0);
+    let cleanup = Cleanup {
+        state: &fixture.state,
+        guards: Guards::default(),
+        units: vec![],
+        end: Instant::now() + Duration::from_secs(30),
+        in_use: &|path, _| {
+            probes.set(probes.get() + 1);
+            if probes.get() % 2 == 0 {
+                if path == branch {
+                    git(path, &["switch", "-c", "moved"]);
+                } else if path == head {
+                    git(path, &["reset", "--hard", "refs/remotes/origin/main"]);
+                }
+            }
+            Ok(false)
+        },
+    };
+    let mut report = Report::default();
+    cleanup.hand_writers(
+        &fixture.roots,
+        Mode::ClonesAndTargets,
+        &|_, _| Ok(closed()),
+        &mut report,
+    );
+    for path in [&branch, &head] {
+        assert!(path.exists(), "{report:?}");
+        kept(&report, path, "branch or HEAD changed");
+    }
+}
+
+#[path = "automatic_authority_tests.rs"]
+mod authority_cases;

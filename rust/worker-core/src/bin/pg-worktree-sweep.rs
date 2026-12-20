@@ -29,7 +29,7 @@ fn run() -> io::Result<()> {
         use pg_worker_core::automatic_reap::{reap_hand_writers, Mode};
         let report = reap_hand_writers(Mode::ClonesAndTargets).unwrap_or_else(|error| {
             pg_worker_core::disk_hygiene::Report {
-                skipped: vec![error.to_string()],
+                error: Some(error.to_string()),
                 ..Default::default()
             }
         });
@@ -39,9 +39,12 @@ fn run() -> io::Result<()> {
                 "removed": report.actions,
                 "kept": report.skipped,
                 "freed_bytes": report.freed_bytes,
+                "error": report.error,
             })
         );
-        return Ok(());
+        return report
+            .error
+            .map_or(Ok(()), |error| Err(io::Error::other(error)));
     }
     if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--report-claude-jobs")) {
         let mut args = env::args_os().skip(2);

@@ -2,11 +2,10 @@
 use crate::{
     cargo_cache, cargo_pool_trim, cleanup_policy,
     disk_hygiene::{Guards, Report},
-    disk_runtime, host_command,
+    disk_runtime,
     main_target::GitMarkers,
     reap_journal,
     sweep_facts::{self, Pull, UnitRef},
-    workspace_resolver,
 };
 use std::{
     env, fs, io,
@@ -24,6 +23,16 @@ mod tests;
 const ROOTS: &str = "PLANGRAPH_HAND_WRITER_ROOTS";
 pub(crate) const CARGO_TARGETS: &[&str] = &["target", "rust/target", "rust/worker/target"];
 type PullReader<'a> = dyn Fn(&Path, &str) -> io::Result<Vec<Pull>> + 'a;
+
+/// Skip external probes when all standard cache locations are absent.
+pub(crate) fn has_checkout_target(checkout: &Path) -> bool {
+    CARGO_TARGETS.iter().any(|relative| {
+        checkout
+            .join(relative)
+            .symlink_metadata()
+            .map_or_else(|error| error.kind() != io::ErrorKind::NotFound, |_| true)
+    })
+}
 
 /// Limit a pressure-triggered pass to cache directories.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -101,7 +110,7 @@ impl Cleanup<'_> {
     ) {
         for root in roots {
             if let Err(error) = hand_writer::inspect_root(self, root, mode, pulls, report) {
-                keep(report, root, error);
+                keep(report, root, unavailable("cleanup root unavailable", error));
             }
         }
     }
@@ -156,7 +165,9 @@ impl Cleanup<'_> {
                 "pinned or referenced by a run or user unit",
             ));
         }
-        if (self.in_use)(path, self.end)? {
+        if (self.in_use)(path, self.end)
+            .map_err(|error| unavailable("process inventory unavailable", error))?
+        {
             return Err(io::Error::other("in use by a live process"));
         }
         self.check_time()
@@ -164,6 +175,7 @@ impl Cleanup<'_> {
 
     /// Walk without following symlinks, refusing protected descendants and nested repositories.
     fn measure(&self, path: &Path, own_git: Option<&Path>) -> io::Result<u64> {
+        let policy = cleanup_policy::Policy::load()?;
         let mut pending = vec![path.to_path_buf()];
         let mut bytes = 0u64;
         while let Some(directory) = pending.pop() {
@@ -172,7 +184,9 @@ impl Cleanup<'_> {
                 self.check_time()?;
                 let entry = entry?;
                 let path = entry.path();
-                reject_protected(&path)?;
+                if policy.protects_reap_name(&entry.file_name().to_string_lossy()) {
+                    return Err(cleanup_policy::protected());
+                }
                 let meta = fs::symlink_metadata(&path)?;
                 if own_git != Some(&path) {
                     markers.observe(&entry.file_name(), meta.file_type());
@@ -208,26 +222,11 @@ impl Cleanup<'_> {
             }
             let check = || {
                 authorize()?;
-                let contents = git(
-                    checkout,
-                    &[
-                        "ls-files",
-                        "--cached",
-                        "--others",
-                        "--exclude-standard",
-                        "-z",
-                        "--",
-                        relative,
-                    ],
-                    self.end,
-                )?;
-                if !contents.is_empty() {
+                if !crate::main_target::ignored_target(checkout, relative, self.end)? {
                     return Err(io::Error::other(
                         "target contains tracked or non-ignored files",
                     ));
                 }
-                git(checkout, &["check-ignore", "-q", "--", relative], self.end)
-                    .map_err(|_| io::Error::other("target is not Git-ignored"))?;
                 Ok(())
             };
             if let Err(error) = self.target(checkout, &path, repo, false, check, report) {
@@ -272,6 +271,7 @@ impl Cleanup<'_> {
                 }
                 authorize()
             },
+            || Ok(()),
             report,
         )
     }
@@ -287,6 +287,7 @@ impl Cleanup<'_> {
         bytes: u64,
         rule: &str,
         authorize: impl FnOnce() -> io::Result<()>,
+        confirm_identity: impl FnOnce() -> io::Result<()>,
         report: &mut Report,
     ) -> io::Result<()> {
         let mut proof = Ok(());
@@ -304,7 +305,8 @@ impl Cleanup<'_> {
                         return Err(io::Error::other("cleanup directory changed"));
                     }
                     authorize()?;
-                    self.check_use(path)
+                    self.check_use(path)?;
+                    confirm_identity()
                 })();
                 proof.is_ok()
             },
@@ -322,8 +324,11 @@ impl Cleanup<'_> {
 
 /// Honor the substring protection on both lookup paths and the contents of a removal tree.
 fn reject_protected(path: &Path) -> io::Result<()> {
-    let name = path.to_string_lossy().to_ascii_lowercase();
-    if name.contains("basic-analysis") || name.contains("basic_analysis") {
+    let policy = cleanup_policy::Policy::load()?;
+    if path
+        .components()
+        .any(|name| policy.protects_reap_name(&name.as_os_str().to_string_lossy()))
+    {
         return Err(cleanup_policy::protected());
     }
     Ok(())
@@ -331,16 +336,24 @@ fn reject_protected(path: &Path) -> io::Result<()> {
 
 /// Keep untrusted command errors and filenames on one escaped log line through JSON serialization.
 pub(crate) fn keep(report: &mut Report, path: &Path, error: io::Error) {
-    report.skipped.push(format!("{}: {error}", path.display()));
+    let reason = format!("{}: {error}", path.display());
+    if error
+        .get_ref()
+        .is_some_and(|cause| cause.is::<Unavailable>())
+    {
+        report.error.get_or_insert_with(|| reason.clone());
+    }
+    report.skipped.push(reason);
 }
 
-/// Run an isolated Git probe with the pass deadline and without prompting for credentials.
-fn git(path: &Path, args: &[&str], end: Instant) -> io::Result<String> {
-    let mut command = workspace_resolver::git_command(path);
-    let bytes =
-        host_command::output_before(command.args(args), Duration::from_secs(30), Some(end))?;
-    Ok(String::from_utf8(bytes)
-        .map_err(io::Error::other)?
-        .trim_end()
-        .to_owned())
+#[derive(Debug, thiserror::Error)]
+#[error("{context}: {source}")]
+struct Unavailable {
+    context: &'static str,
+    source: io::Error,
+}
+
+/// Retain a path and mark the pass failed when its safety authority cannot be read.
+fn unavailable(context: &'static str, source: io::Error) -> io::Error {
+    io::Error::new(source.kind(), Unavailable { context, source })
 }

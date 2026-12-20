@@ -195,14 +195,17 @@ On each Linux host, set `PLANGRAPH_HAND_WRITER_ROOTS` to a colon-separated list
 of canonical absolute directories in the user configuration file
 `plangraph/hand-writer-reaper.env`. Each root contains the writer clones as
 immediate children. With the setting absent, the scheduled pass has no candidates.
-The existing worktree sweep timer invokes `pg-worktree-sweep --reap-hand-writers`
-before its approval report. The automatic pass uses GitHub authentication for
+See [the environment example](../deploy/systemd/hand-writer-reaper.env.example).
+The worktree sweep timer invokes `pg-worktree-sweep --reap-hand-writers`
+after its approval report. The automatic pass uses GitHub authentication for
 each clone's origin and the existing privileged process reader where needed.
 
 A merged or closed pull request releases ignored Cargo targets with a valid
 `CACHEDIR.TAG` at `target`, `rust/target`, or `rust/worker/target`. A clean
 clone can also be removed when its HEAD and local branch and tag commits are
 reachable from origin. Open pulls, unavailable evidence, tracked or untracked
-work, protected projects, and in-use paths keep the applicable directory. The
+work, protected projects (including named projects nested in any candidate),
+and in-use paths keep the applicable directory. The
 journal summary lists removed paths, retained paths with reasons, and estimated
-allocated bytes reclaimed. The existing cleanup journal records mutations.
+allocated bytes reclaimed. Missing safety authority also writes an error to
+the summary and fails the unit. The existing cleanup journal records mutations.

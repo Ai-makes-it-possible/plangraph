@@ -123,6 +123,13 @@ impl Policy {
             .contains(lower.strip_suffix(".git").unwrap_or(&lower))
     }
 
+    /// Apply the exact site names and the reserved default substrings during an automatic reap.
+    pub(crate) fn protects_reap_name(&self, name: &str) -> bool {
+        let lower = name.to_ascii_lowercase();
+        self.protects_project_name(&lower)
+            || DEFAULT_PROJECTS.iter().any(|name| lower.contains(name))
+    }
+
     /// Refuse a verified push destination that names a protected owner.
     pub fn protects_remote(&self, remote: &crate::lane_repo::RepoId) -> bool {
         if remote.host.is_empty() && self.protects_path(Path::new(&remote.path)) {
