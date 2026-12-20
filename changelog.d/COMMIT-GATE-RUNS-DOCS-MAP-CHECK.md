@@ -1,1 +1,1 @@
-- The local Rust commit hook refuses staged docs-map violations using the same policy as hosted CI.
+- The local Rust commit hook refuses staged docs-map violations using the same policy as hosted CI. Its test installs the policy script through the shared fixture writer.

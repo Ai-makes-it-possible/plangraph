@@ -85,8 +85,8 @@ so its changelog check can run without a nested Cargo build.
 
 The `rust/pg-hook/**` rule maps the hook crate to this doc. The shared workspace
 manifest and lock file remain unmapped under the docs map's shared-file policy.
-The commit hook checks the staged tree through the same Rust docs-map policy as CI.
-The writer gate also verifies the proposed commit's changelog.
+The commit hook checks the staged tree with CI's Rust docs-map policy. Its test publishes
+the gate script through the shared fixture writer. The writer gate also verifies the changelog.
 Merge policy tests retain the unique crate-local mapping and its existing doc,
 and preserve all workspace members in main's path order, including `pg-reap`.
 Hook ports, property tests, 14-day zero-diff observation, rollback canary and settings

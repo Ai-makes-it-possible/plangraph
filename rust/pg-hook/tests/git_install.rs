@@ -29,11 +29,11 @@ fn commit_refuses_missing_staged_docs_mapping() {
     for directory in ["tools/hooks", "docs-map.d", "changelog.d", "rust", "docs"] {
         std::fs::create_dir_all(root.join(directory)).unwrap();
     }
-    std::fs::copy(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/ci_commit_gate.py"),
+    pg_worker_core::executable_test_support::write_executable(
         root.join("tools/ci_commit_gate.py"),
-    )
-    .unwrap();
+        std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/ci_commit_gate.py"))
+            .unwrap(),
+    );
     std::fs::write(
         root.join("docs-map.d/policy"),
         "# enforce-after: 2000-01-01\n",
