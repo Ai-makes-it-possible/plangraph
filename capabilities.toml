@@ -190,6 +190,9 @@ documentation = "docs/routing.md#required-review-seat-chain"
 ["plangraph review split scope votes"]
 documentation = "docs/REVIEW-METHOD.md#review-in-parts"
 
+["plangraph review gateway serving witness"]
+documentation = "docs/REVIEW-METHOD.md#legacy-train-review-receipts"
+
 ["plangraph review landed heads"]
 documentation = "docs/REVIEW-METHOD.md#review-a-landed-head"
 

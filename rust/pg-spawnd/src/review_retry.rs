@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path, time::Duration};
 
 /// Finish a review attempt, keeping its checkout through provenance and group cleanup.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn hook_with_group(
     args: Args,
     leg: Value,
@@ -17,6 +18,7 @@ pub(crate) fn hook_with_group(
     allow_shas: BTreeSet<String>,
     group: Option<(usize, usize, Vec<String>)>,
     mut followup: Option<crate::seat_fallback::Followup>,
+    gateway: Option<crate::gateway_witness::Attempt>,
 ) -> FinishHook {
     let finish = FinishHook::new(move |record, status| {
         let is_review = record.get("role").and_then(Value::as_str) == Some("review");
@@ -61,6 +63,7 @@ pub(crate) fn hook_with_group(
             attempt,
             &allow_shas,
             args.get("card").unwrap_or(&Value::Null),
+            gateway.as_ref(),
         );
         let transport = quota.is_none()
             && is_review
@@ -507,6 +510,7 @@ fn advance(
         false,
         &allow_shas,
     )?;
+    let gateway = crate::gateway_witness::prepare(&mut launch, &leg, run_id, &job_id);
     let log = record.path().with_file_name("live.log");
     let archive = record
         .path()
@@ -534,6 +538,7 @@ fn advance(
         "exit_code",
         "request_side_model",
         "witness_kind",
+        "served_model_mismatch",
         "verdict",
         "findings",
         "test_gaming",
@@ -588,6 +593,7 @@ fn advance(
         allow_shas.clone(),
         group,
         followup.take(),
+        gateway,
     );
     let finish = crate::review_cargo::finishing(state_of(record), run_id, &launch.env, finish);
     Ok(RunSpec {
@@ -733,6 +739,7 @@ mod tests {
                 1,
                 None,
                 BTreeSet::new(),
+                None,
                 None,
                 None,
             );

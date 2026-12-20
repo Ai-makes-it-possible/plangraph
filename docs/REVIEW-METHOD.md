@@ -241,9 +241,17 @@ For a native writer, a seat admission refusal or the writer's review deadline
 ends its attached wait as `review_unseated`. The committed head remains the
 unit of review and goes to alpha intake independently of the writer place.
 
-A join requires authenticated serving witnesses. The current Rust launcher
-does not attach a response-side witness for the configured OpenCode Go legs.
-Their split groups remain unaccepted until those witnesses are available.
+A join requires authenticated serving witnesses. For OpenCode Go, Zen, or
+MiMo through OmniRoute, the Rust supervisor ties the gateway response to the
+selected provider and the exact run and attempt. It reads only qualified
+responses from the configured management endpoint. Client-direct launches
+cannot supply gateway call-log evidence.
+
+The gateway endpoint comes from `OMNIROUTE_BASE_URL`,
+`PLANGRAPH_GATEWAY_URL`, or the managed `omniroute-base-url` file. The trusted
+HTTP client imports `PLANGRAPH_GATEWAY_LOG_TOKEN` by name or uses the private
+management file. Curl 8.3 or newer supports credential expansion inside the
+HTTP client. [Curl variable documentation](https://curl.se/docs/manpage.html#Variables)
 
 ## Review a connected component
 

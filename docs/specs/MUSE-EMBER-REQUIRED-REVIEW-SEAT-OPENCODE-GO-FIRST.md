@@ -18,6 +18,26 @@ D1. `rust/worker-core/src/review_part_acceptance.rs::REQUIRED_LEGS` is the order
 
 D2. Dispatch consumes admitted legs and keeps the existing role, writer and capacity fences. Start attempts in chain order when a launch refuses for capacity or availability. Split dispatch keeps the initial two families independent and fills incomplete scopes from the remaining chain. Reuse the existing manifest, run IDs, provenance and locks.
 
+### Gateway serving evidence
+
+`gateway_witness.rs::prepare` attaches a run-and-attempt session tag to the
+active OpenCode provider whose endpoint matches the operator's OmniRoute
+endpoint. At successful completion, the Rust supervisor checks the gateway's
+2xx rows for that tag and persists the unique matching model and
+`response-side-gateway-call-log` witness in the run and serving attempt.
+Missing, ambiguous, or mismatching rows leave the seat unwitnessed. The
+consumer and the S1/S15 requirements stay in force. Client-direct Go and
+Zen launches have no OmniRoute response witness.
+
+### Open owner decision for Sonnet
+
+The Rust split join has a narrow existing `cli_reported` Sonnet exception.
+The stored train-delta vote requires a gateway call-log witness on the run
+and its serving attempt. Under that rule SubQ and native CLI Sonnet do not
+form a stored pair. The owner can choose a gateway-routed Sonnet leg or
+define a stored CLI witness class with proof of the closed stream's model
+report, exact head, and serving attempt. This round records the options.
+
 ### Split review invariants
 
 Coverage is one positive vote per independently witnessed family on a scope. Two

@@ -304,6 +304,11 @@ impl Runs {
         }
         let allow_shas = allow_shas(args, &launch, &pre_isolate_cwd, base["head_sha"].as_str());
         store_prompt(state, run_id, &mut launch, &mut base, dry, &allow_shas)?;
+        let gateway = if dry {
+            None
+        } else {
+            crate::gateway_witness::prepare(&mut launch, leg, run_id, job_id)
+        };
         if let Some(warnings) = launch.warnings {
             base["warnings"] = json!(warnings);
         }
@@ -367,6 +372,7 @@ impl Runs {
                 allow_shas.clone(),
                 None,
                 followup,
+                gateway,
             );
             if role == "review" {
                 finish = crate::review_cargo::finishing(state, run_id, &launch.env, finish);
@@ -612,8 +618,10 @@ pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, attemp
         attempt_id,
         &BTreeSet::new(),
         &Value::Null,
+        None,
     );
 }
+/// Finalize the serving attempt before publishing its rendered answer and evidence.
 pub(crate) fn finish_with_allowlist(
     record: &mut RunRecord,
     status: Status,
@@ -621,6 +629,7 @@ pub(crate) fn finish_with_allowlist(
     attempt_id: u32,
     allow_shas: &BTreeSet<String>,
     card: &Value,
+    gateway: Option<&crate::gateway_witness::Attempt>,
 ) {
     if crate::cli_review::binding_completed(record) {
         return;
@@ -657,15 +666,19 @@ pub(crate) fn finish_with_allowlist(
     } else {
         status
     };
+    let gateway = gateway.filter(|_| status == Status::Completed);
     if status == Status::Completed {
         crate::memory_legs::after_run(record, &crate::memory_legs::Cli);
+    }
+    if let Some(gateway) = gateway {
+        gateway.record(record, leg);
     }
     let (dry, unwitnessed) = (status == Status::DryRun, json!("unwitnessed"));
     let completion = json!({"leg":leg,"status":status.as_str(),
         "served_model":if dry { &leg["model"] } else { &unwitnessed },
         "served_family":if dry { &leg["family"] } else { &unwitnessed },
         "served_witness_reason":if leg["model"].as_str().is_some_and(|m| m.split('/').next() == Some("omniroute")) {
-            "pg-spawnd gateway call-log witness integration unavailable"
+            crate::gateway_witness::UNBOUND
         } else { "no authenticated harness telemetry; skipped or unobserved leg" },
         "request_side_model":null,"witness_kind":null,
         "skip_reason":if status == Status::Completed || dry { None } else { record.get("reason") },
@@ -678,6 +691,18 @@ pub(crate) fn finish_with_allowlist(
             "witness_kind",
             "finish_reason",
             "verdict",
+        ] {
+            completion[key] = record.get(key).cloned().unwrap_or(Value::Null);
+        }
+    }
+    if gateway.is_some() {
+        for key in [
+            "served_model",
+            "served_family",
+            "witness_kind",
+            "served_witness_reason",
+            "served_model_mismatch",
+            "finish_reason",
         ] {
             completion[key] = record.get(key).cloned().unwrap_or(Value::Null);
         }
