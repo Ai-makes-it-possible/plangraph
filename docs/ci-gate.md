@@ -27,13 +27,38 @@ Cargo tracks changes in local dependencies, including retirement rules in
 worker-core. The command runs the test-source guard, language and retirement
 policy, and Class-Search validation for the supplied range.
 
-The `select` job (`plangraph ci select`) maps changed paths to the suites `pytest`, `pytest-postgres`, `rust`, `rust-worker`, `rust-spike` and `browser`; `scrub`, `file-size`, `new-code-lang` and `changelog-docs` run on every change. The hosted workflow runs Windows legs only for historical bases whose Python gate requires them. Unknown paths, or a change under `.github/`, `requirements-ci.txt`, or the legacy selector path, run every suite; a docs-only change runs only those four fast jobs and `ci-gate`, except a Rust input under `docs/` (`RUST_INPUTS`, for example `docs/flow-watchdog.md`), which also selects `rust`. A change only under `.github/workflows/` selects `pytest` and `rust`. An explicit `--full` selects every suite even with an event such as `workflow_dispatch`. The CI Rust command owns the repository input list. A draft `lane/*` pull request, and a title or body edit, skip `select` through the `if:` at `tests.yml:36`.
+The `select` job normally uses `plangraph ci select` to map changed paths to
+`pytest`, `pytest-postgres`, `rust`, `rust-worker`, `rust-spike` and `browser`.
+The normal affected tier also runs `scrub`, `file-size`, `new-code-lang` and
+`changelog-docs`. The hosted workflow runs Windows legs only for historical
+bases whose Python gate requires them. Unknown paths and shared CI inputs
+can select every suite. In the affected tier, edits to documentation select
+none of the suites unless they touch a registered Rust input such as
+`docs/flow-watchdog.md`. Changes confined to `.github/workflows/` select
+`pytest` and `rust`. An explicit `--full` selects every suite even with an
+event such as `workflow_dispatch`. A draft `lane/*` pull request or a title
+or body edit skips `select`.
 
-GitHub merge groups select the full suite with `plangraph ci select --full`
-against the queue candidate. The required `ci-gate` verifies the job rollup
-with the comparison-base policy and requires a fresh, full-workspace
-selection for the merge group. The [queue CI spec](specs/CI-RUNS-ONCE-PER-TREE.md)
+GitHub merge groups outside the docs-only path select the full suite with
+`plangraph ci select --full` against the queue candidate. The required
+`ci-gate` verifies the job rollup with the comparison-base policy and
+requires a fresh, full-workspace selection. The [queue CI spec](specs/CI-RUNS-ONCE-PER-TREE.md)
 describes the selector outputs and acceptance checks.
+
+### Docs-only workflow selection
+
+A nonempty PR or merge-group diff confined to `docs/specs/**`, `changelog.d/**`,
+`.docs-map`, and `docs-map.d/**` runs the changelog and documentation job
+and the required `ci-gate`. The selector uses Git before setting up Rust,
+comparing the PR merge base to the PR head or the queue base to the group
+head. Rename detection is disabled so both the old and new paths count.
+The base must contain the shared Git pathspec before the shortcut is available.
+The base-pinned Rust gate receives the event's base and head as `--base` and
+`--head`, recomputes the classification, and checks the selector's recorded
+coordinates and the docs job's result. PR commit trailers are still checked
+by `ci-gate`.
+
+### Event-based suite selection
 
 For a same-repository pull request targeting the default branch, `select`
 first tries to reuse a verified `workflow_dispatch` full run on the exact
