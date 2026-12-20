@@ -1,6 +1,6 @@
 # CI-AND-REVIEW-BY-CHANGE-CLASS
 
-- plan_source. Keeper item `plangraph:CI-AND-REVIEW-BY-CHANGE-CLASS`; D-7253 in `plangraph-data:router/docs/decisions-log.md:7021`; Gate-Edit D-7247.
+- plan_source. Keeper item `plangraph:CI-AND-REVIEW-BY-CHANGE-CLASS`; D-7253 in the router decisions log; Gate-Edit D-7247.
 - base commit. c4fac016f53388403c4d5daf184d54ef59524558
 - card SHA-256. d812500f11b79cea12aeadbd307d712ed1841a1a19e677d91a27bd3f0f18898c
 - tree SHA-256. 1b41134cfc36984c219a51680e82a39b208f2c535830278cfc1aa86ca4406dc8
