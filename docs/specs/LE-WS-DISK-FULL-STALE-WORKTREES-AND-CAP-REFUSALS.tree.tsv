@@ -1,0 +1,14 @@
+path	disposition	budget	entry_points	label
+rust/worker-core/src/disk_hygiene_plan_discovery.rs	write	-	bounded discovery of legacy fast-check targets and registered out-of-root jobs	changed
+rust/worker-core/src/bin/pg-disk-hygiene.rs	write	-	eligible roots and report integration	changed
+rust/worker-core/src/reaper.rs	write	-	clean pushed job eligibility with explicit approval scope	changed
+rust/worker-core/src/cargo_pool_trim.rs	write	-	lease-safe idle variants trim before cap refusal	changed
+rust/worker-core/src/cargo_build_target.rs	write	-	remeasure before admission refusal	changed
+rust/pg-spawnd/src/native_writer_commands.rs	write	-	durable terminal status on native admission	changed
+rust/pg-spawnd/src/placement.rs	write	-	propagate native status to caller and logs	changed
+rust/worker-core/tests/disk_hygiene.rs	write	-	stale discovery and boundary checks	changed
+rust/worker-core/tests/reaper.rs	write	-	clean remote-backed job fixtures	changed
+rust/worker-core/tests/cargo_pool.rs	write	-	cap admission and leased targets	changed
+rust/pg-spawnd/tests/placement_spawn.rs	write	-	typed native refusal and status exit	changed
+rust/worker-core/src/cargo_build_profile.rs	write	-	native placement cap recheck	changed
+changelog.d/LE-WS-DISK-FULL-STALE-WORKTREES-AND-CAP-REFUSALS.md	write	-	release note	changed

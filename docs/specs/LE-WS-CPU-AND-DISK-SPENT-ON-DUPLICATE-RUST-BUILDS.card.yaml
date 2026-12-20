@@ -1,0 +1,41 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-WS-CPU-AND-DISK-SPENT-ON-DUPLICATE-RUST-BUILDS": {
+      "outcome": "Measure the incremental host benefit of supported Rust build configurations and adopt only measured writer and review settings under D-7272.",
+      "read_set": [
+        "rust/Cargo.toml",
+        "rust/worker-core/src/rust_build.rs",
+        "rust/worker-core/src/compiler_cache.rs",
+        "rust/worker-core/src/cargo_pool.rs",
+        "rust/pg-spawnd/src/native_writer_cargo.rs",
+        "deploy/systemd/plangraph-sccache.service",
+        "changelog.d/LE-WS-CPU-AND-DISK-SPENT-ON-DUPLICATE-RUST-BUILDS-seed.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/build_cache_experiment.rs",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/tests/build_cache_experiment.rs",
+        "docs/TESTING.md",
+        "changelog.d/LE-WS-CPU-AND-DISK-SPENT-ON-DUPLICATE-RUST-BUILDS.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".filesize-allow",
+        ".filesize-baseline"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test build_cache_experiment",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 26000
+    }
+  }
+}

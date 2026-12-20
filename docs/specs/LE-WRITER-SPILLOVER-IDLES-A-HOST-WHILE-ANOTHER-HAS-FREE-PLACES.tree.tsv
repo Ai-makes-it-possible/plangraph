@@ -1,0 +1,14 @@
+path	disposition	budget	entry_points	label
+rust/pg-spawnd/src/native_writer_policy.rs	write	-	one native placement policy entry point	changed
+rust/pg-spawnd/src/writer_spillover.rs	write	-	work-host eligibility, ranking and queued outcome	new
+rust/worker-core/src/package_placement.rs	write	-	share writer eligibility and ranking	changed
+rust/worker-core/src/package_placement_resources.rs	write	-	pressure and freshness inputs	changed
+rust/worker-core/src/host_profile.rs	write	-	profile CPU threshold field and validation	changed
+rust/plangraph-cli/src/feeder/runtime.rs	write	-	preserve queued work and pass live backlog inputs	changed
+rust/plangraph-cli/src/oversight/checks/writer_balance.rs	write	-	idle span and cleanup findings	changed
+src/plangraph/spawner/overflow.py	write	-	remove Python ranking and use a single native call line via existing bridge	changed
+tests/test_spawner_overflow.py	write	-	delete ported ranking cases only	changed
+tests/test_spawner_overflow_caps.py	write	-	delete ported ranking cases only	changed
+rust/pg-spawnd/tests/named_host_overflow.rs	write	-	compiled placement and forwarding scenarios	changed
+rust/pg-spawnd/src/main.rs	write	-	register spillover module	changed
+changelog.d/LE-WRITER-SPILLOVER-IDLES-A-HOST-WHILE-ANOTHER-HAS-FREE-PLACES.md	write	-	release note	new

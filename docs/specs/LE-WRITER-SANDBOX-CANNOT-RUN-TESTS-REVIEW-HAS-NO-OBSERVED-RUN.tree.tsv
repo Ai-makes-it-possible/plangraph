@@ -1,0 +1,12 @@
+path	disposition	budget	entry_points	label
+rust/pg-spawnd/src/native_writer_sandbox.rs	write	-	validate exact Git writable roots and use host interpreter probe	changed
+rust/pg-spawnd/src/review_part_scope.rs	write	-	bind observation to resolved range and render it in every part	changed
+rust/pg-spawnd/src/review_part_executor.rs	write	-	run once for real dispatch after scope verification	changed
+rust/pg-spawnd/src/observed_review_test.rs	write	-	bounded test replay and receipt persistence	new
+rust/plangraph-cli/src/review.rs	write	-	whole and split review entry points share receipt contract	changed
+rust/worker-core/src/review_part_client.rs	write	-	transport reviewed range and receipt request	changed
+rust/worker-core/src/review_split.rs	write	-	structured prompt rendering	changed
+rust/plangraph-cli/tests/review_cmd.rs	write	-	whole review receipt path	changed
+rust/pg-spawnd/src/main.rs	write	-	register bounded replay module	changed
+rust/pg-spawnd/src/review_part_executor_tests.rs	write	-	native split request and observed receipt	changed
+changelog.d/LE-WRITER-SANDBOX-CANNOT-RUN-TESTS-REVIEW-HAS-NO-OBSERVED-RUN.md	write	-	release note	new

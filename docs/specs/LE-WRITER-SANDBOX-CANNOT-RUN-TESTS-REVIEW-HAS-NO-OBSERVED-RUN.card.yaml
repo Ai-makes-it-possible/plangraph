@@ -1,0 +1,45 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-WRITER-SANDBOX-CANNOT-RUN-TESTS-REVIEW-HAS-NO-OBSERVED-RUN": {
+      "outcome": "Attach one observed test result for the exact reviewed head to every review part and make supported writer and review tests runnable under their intended isolation.",
+      "read_set": [
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/pg-spawnd/src/native_writer_sandbox_tests.rs",
+        "rust/worker-core/src/review_part_plan.rs",
+        "rust/plangraph-cli/src/fast_check_affected.rs",
+        "rust/worker-core/src/env_check.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/native_writer_sandbox.rs",
+        "rust/pg-spawnd/src/review_part_scope.rs",
+        "rust/pg-spawnd/src/review_part_executor.rs",
+        "rust/pg-spawnd/src/observed_review_test.rs",
+        "rust/plangraph-cli/src/review.rs",
+        "rust/worker-core/src/review_part_client.rs",
+        "rust/worker-core/src/review_split.rs",
+        "rust/plangraph-cli/tests/review_cmd.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/review_part_executor_tests.rs",
+        "changelog.d/LE-WRITER-SANDBOX-CANNOT-RUN-TESTS-REVIEW-HAS-NO-OBSERVED-RUN.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".filesize-allow",
+        ".filesize-baseline"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_check_receipt observed_tests && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test review_cmd observed_tests",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 42000
+    }
+  }
+}

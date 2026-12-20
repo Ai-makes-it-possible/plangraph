@@ -1,0 +1,43 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-TRAIN-PUSH-NO-VERIFY-WITHOUT-GRANT": {
+      "outcome": "Refuse protected branch pushes that suppress the hook unless the rule 3.55 evaluator confirms a live scoped grant.",
+      "read_set": [
+        "tools/hooks/bash_guard_rules.py",
+        "tools/hooks/bash_guard_rules2.py",
+        "tools/hooks/bash_guard_tests_rule.py",
+        "tools/ci_commit_gate.py",
+        "AGENTS.md",
+        "tools/hooks/bash_guard.py",
+        "rust/pg-hook/src/shell_argv.rs",
+        "rust/pg-hook/src/bash_input.rs"
+      ],
+      "write_set": [
+        "rust/pg-hook/src/guard_hook.rs",
+        "rust/pg-hook/src/push_guard.rs",
+        "rust/pg-hook/tests/guard_hook.rs",
+        "changelog.d/LE-TRAIN-PUSH-NO-VERIFY-WITHOUT-GRANT.md"
+      ],
+      "exports": [
+        "guard-hook bash push policy"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".filesize-allow",
+        ".filesize-baseline"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-hook --test guard_hook push_guard",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "public-contract"
+      ],
+      "estimate_tokens": 27000
+    }
+  }
+}

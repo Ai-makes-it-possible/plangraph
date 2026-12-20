@@ -1,0 +1,42 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-TRAIN-PUSH-GUARD-VALIDATES-355-GRANT": {
+      "outcome": "Provide one fail-closed Rust decision for scoped rule 3.55 push grants that the Bash guard and handoff checker can call.",
+      "read_set": [
+        "tools/hooks/bash_guard.py",
+        "tools/hooks/bash_guard_rules.py",
+        "tools/ci_commit_gate.py",
+        "AGENTS.md",
+        "rust/plangraph-cli/src/state_shadow/local.rs",
+        "rust/plangraph-cli/Cargo.toml"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/tests/push_grant.rs",
+        "rust/pg-hook/src/lib.rs",
+        "rust/pg-hook/src/push_grant.rs",
+        "changelog.d/scoped-push-grants.md"
+      ],
+      "exports": [
+        "plangraph push-grant check --ref REF --item KEY --session SESSION"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".filesize-allow",
+        ".filesize-baseline"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test push_grant",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "public-contract"
+      ],
+      "estimate_tokens": 22000
+    }
+  }
+}

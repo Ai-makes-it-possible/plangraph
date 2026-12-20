@@ -1,0 +1,11 @@
+path	disposition	budget	entry_points	label
+rust/plangraph-cli/src/feeder/selection.rs	write	-	prepare_ready and shared structured eligibility check	changed
+rust/plangraph-cli/src/feeder/batch_admission.rs	write	-	validate all explicit roster members before placement	changed
+rust/plangraph-cli/src/feeder/workflow.rs	write	-	recheck prerequisites before claim and launch	changed
+rust/plangraph-cli/src/feeder/receipts.rs	write	-	settle blocked no-diff runs and persist park before releasing epoch	changed
+rust/plangraph-cli/src/feeder/runtime.rs	write	-	publish parked rows and carry across ticks	changed
+rust/pg-spawnd/src/native_writer_flow.rs	write	-	recognize structured blocked reply before no-commit resume	changed
+rust/pg-spawnd/src/native_writer_idle_tests.rs	write	-	finish blocked reply without a fix round	changed
+rust/plangraph-cli/src/feeder/runtime/live_tests.rs	write	-	ready and explicit admission state transitions	changed
+rust/plangraph-cli/src/feeder/form.rs	write	-	emit parked rows in batch proposals	changed
+changelog.d/LE-WRITERS-START-ON-ITEMS-BLOCKED-ON-OWNER-OR-EARLIER-WORK.md	write	-	release note	new

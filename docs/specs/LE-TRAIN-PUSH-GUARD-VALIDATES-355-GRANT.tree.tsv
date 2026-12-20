@@ -1,0 +1,6 @@
+path	disposition	budget	entry_points	label
+rust/plangraph-cli/src/main.rs	write	-	register grant command via command dispatcher	changed
+rust/plangraph-cli/tests/push_grant.rs	write	-	compiled evaluator fixtures	new
+rust/pg-hook/src/lib.rs	write	-	export typed grant evaluator	changed
+rust/pg-hook/src/push_grant.rs	write	-	committed routing snapshot and typed grant decision	new
+changelog.d/scoped-push-grants.md	write	-	release note	new
