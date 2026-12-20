@@ -1,6 +1,22 @@
 use super::*;
 
-fn sample(rss: Option<u64>) -> Sample {
+/// Use one floor for defaults, cap validation, and diagnostics.
+#[test]
+fn spawnd_rss_cap_error_reports_the_default_floor() {
+    let floor = DEFAULT_CAP_BYTES.to_string();
+    let below = (DEFAULT_CAP_BYTES - 1).to_string();
+    assert_eq!(parse_cap(None), Ok(DEFAULT_CAP_BYTES));
+    assert_eq!(parse_cap(Some(OsStr::new(&floor))), Ok(DEFAULT_CAP_BYTES));
+    assert_eq!(
+        parse_cap(Some(OsStr::new(&below))),
+        Err(format!(
+            "PG_SPAWND_RSS_CAP_BYTES must be at least {DEFAULT_CAP_BYTES}"
+        ))
+    );
+}
+
+/// Construct a sample with a known instance and cap for restart tests.
+pub(crate) fn sample(rss: Option<u64>) -> Sample {
     Sample {
         instance: Some(Instance {
             pid: 11,

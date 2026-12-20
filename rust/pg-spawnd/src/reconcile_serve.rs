@@ -3,6 +3,7 @@
 #[cfg(windows)]
 use crate::reconcile::job as native;
 use crate::reconcile::ReconcileError;
+use crate::serve::rss::Watch as RssWatch;
 #[cfg(any(target_os = "linux", windows))]
 #[path = "reconcile_attach_record.rs"]
 mod reconcile_attach_record;
@@ -28,12 +29,23 @@ use std::{
     time::Duration,
 };
 pub(crate) struct Guard {
+    rss: Arc<RssWatch>,
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
     // On: released after watcher joins. Off/shadow deliberately have no owner lock.
     _owner: Option<LockGuard>,
 }
 impl Guard {
+    /// Keep the reconciliation owner and its shared RSS admission gate alive.
+    fn new(rss: Arc<RssWatch>) -> Self {
+        Self {
+            rss,
+            stop: Arc::new(AtomicBool::new(false)),
+            thread: None,
+            _owner: None,
+        }
+    }
+
     pub(crate) fn owns_reconciliation(&self) -> bool {
         self._owner.is_some()
     }
@@ -104,13 +116,9 @@ fn replay_with(
     Ok(())
 }
 /// Recover detached supervisors before optional daemon-owned adoption and reclaim.
-pub(crate) fn configured(root: &Path) -> Result<Guard, String> {
+pub(crate) fn configured(root: &Path, rss: Arc<RssWatch>) -> Result<Guard, String> {
     crate::records::reconcile_supervisors(root);
-    let mut guard = Guard {
-        stop: Arc::new(AtomicBool::new(false)),
-        thread: None,
-        _owner: None,
-    };
+    let mut guard = Guard::new(rss);
     // Keep the merged advisory config/shadow behavior. Only explicit on has
     // mutating startup authority in this rollout; off never enters reclaim.
     if std::env::var("PLANGRAPH_RELIABILITY_RECONCILE").as_deref() != Ok("on") {
@@ -146,6 +154,7 @@ fn start(root: &Path, guard: &mut Guard) -> Result<(), ReconcileError> {
     start_releasing(root, guard, bindings::release_watched)
 }
 
+/// Reclaim at startup and fence adopted runs through terminal slot release.
 #[cfg(any(target_os = "linux", windows))]
 fn start_releasing(
     root: &Path,
@@ -258,11 +267,17 @@ fn start_releasing(
     bindings::reclaim_after(root, &gone)?;
     let root = root.to_path_buf();
     let stop = guard.stop.clone();
+    let rss = guard.rss.clone();
     guard.thread = Some(std::thread::spawn(move || {
         let mut pending_release = Vec::new();
         let mut release_error_logged = false;
-        while !stop.load(Ordering::Acquire) {
-            if let Ok(now) = now() {
+        let mut admission = None;
+        while !stop.load(Ordering::Acquire) && (!watched.is_empty() || !pending_release.is_empty())
+        {
+            if admission.is_none() {
+                admission = rss.enter();
+            }
+            if let (Some(_), Ok(now)) = (&admission, now()) {
                 watched.retain_mut(|(run, attempt, child, watch, sampler, bindings)| {
                     if let Some(signal) = sampler.poll(now, &mut || child.cpu()) {
                         watch.cpu(signal);
@@ -296,6 +311,11 @@ fn start_releasing(
                     }
                     Err(_) => {}
                 }
+            }
+            // A terminal record no longer proves the daemon is busy. Keep the
+            // restart fence until its slot release and wake have both succeeded.
+            if pending_release.is_empty() {
+                admission = None;
             }
             std::thread::sleep(Duration::from_millis(50));
         }

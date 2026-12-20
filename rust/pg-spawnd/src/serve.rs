@@ -122,10 +122,10 @@ fn prepare_supervisor(
 > {
     pg_worker_core::run::lifecycle::recover(state).map_err(|error| error.to_string())?;
     cfg.run.state_dir = state.into();
-    let recovery = crate::reconcile_serve::configured(state)?;
+    let rss = Arc::new(rss::Watch::from_env(state)?);
+    let recovery = crate::reconcile_serve::configured(state, rss.clone())?;
     cfg.slot_bind = daemon_slot_binding(state, recovery.owns_reconciliation())?;
     let supervisor = Arc::new(Supervisor::new(cfg).map_err(|e| e.to_string())?);
-    let rss = Arc::new(rss::Watch::from_env(state)?);
     crate::round_replan_ports::start(state.into(), rss.clone());
     Ok((recovery, supervisor, rss))
 }

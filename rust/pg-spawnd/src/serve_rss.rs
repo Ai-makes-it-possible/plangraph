@@ -4,6 +4,7 @@ use pg_worker_core::{
     run::{record_io::atomic_write_private_in_existing_dir, supervisor::Supervisor},
 };
 use std::{
+    ffi::OsStr,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, RwLock, RwLockReadGuard},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -23,20 +24,13 @@ pub(crate) struct Watch {
 impl Watch {
     /// Load per-service settings. Only an explicit "on" opts into replacement.
     pub(super) fn from_env(state: &Path) -> Result<Self, String> {
-        let cap = match std::env::var_os("PG_SPAWND_RSS_CAP_BYTES") {
-            None => DEFAULT_CAP_BYTES,
-            Some(value) => value
-                .to_str()
-                .and_then(|s| s.parse::<u64>().ok())
-                .filter(|value| *value >= DEFAULT_CAP_BYTES)
-                .ok_or("PG_SPAWND_RSS_CAP_BYTES must be at least 1000000000")?,
-        };
+        let cap = parse_cap(std::env::var_os("PG_SPAWND_RSS_CAP_BYTES").as_deref())?;
         let enabled = std::env::var("PG_SPAWND_RSS_RESTART").as_deref() == Ok("on");
         Ok(Self::new(state, cap, enabled))
     }
 
     /// Initialize the gate before the server can admit a request.
-    fn new(state: &Path, cap_bytes: u64, enabled: bool) -> Self {
+    pub(crate) fn new(state: &Path, cap_bytes: u64, enabled: bool) -> Self {
         Self {
             state: state.to_owned(),
             born: Instant::now(),
@@ -47,7 +41,7 @@ impl Watch {
         }
     }
 
-    /// Hold admission until the synchronous dispatch has fully returned.
+    /// Hold admission until the operation has finished all of its state changes.
     pub(crate) fn enter(&self) -> Option<RwLockReadGuard<'_, bool>> {
         let guard = self.restarting.try_read().ok()?;
         (!*guard).then_some(guard)
@@ -115,7 +109,7 @@ impl Watch {
     }
 
     /// Leave the admission gate closed only after recording an authorized replacement.
-    fn check_restart(
+    pub(crate) fn check_restart(
         &self,
         sample: &mut Sample,
         idle: impl FnOnce() -> bool,
@@ -163,6 +157,18 @@ impl Watch {
     /// Atomically publish a private sample in the existing state directory.
     fn publish(&self, name: &str, sample: &Sample) -> std::io::Result<()> {
         atomic_write_private_in_existing_dir(&self.state.join(name), &serde_json::to_vec(sample)?)
+    }
+}
+
+/// Use the default cap when unset and reject settings below the same floor.
+fn parse_cap(value: Option<&OsStr>) -> Result<u64, String> {
+    match value {
+        None => Ok(DEFAULT_CAP_BYTES),
+        Some(value) => value
+            .to_str()
+            .and_then(|s| s.parse::<u64>().ok())
+            .filter(|cap| *cap >= DEFAULT_CAP_BYTES)
+            .ok_or_else(|| format!("PG_SPAWND_RSS_CAP_BYTES must be at least {DEFAULT_CAP_BYTES}")),
     }
 }
 
@@ -224,4 +230,4 @@ pub(crate) fn health(
 
 #[cfg(test)]
 #[path = "serve_rss_tests.rs"]
-mod tests;
+pub(crate) mod tests;

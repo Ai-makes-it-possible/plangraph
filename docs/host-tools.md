@@ -604,8 +604,8 @@ from the serving process and binds the sample to the boot, PID and process start
 Set `PG_SPAWND_RSS_CAP_BYTES` in the service environment to the observed steady-state
 byte count when it exceeds the 1,000,000,000-byte default. Set
 `PG_SPAWND_RSS_RESTART=on` on the selected host to opt in. Above the cap, the daemon
-closes admission only when there are no in-flight tool calls, supervisor handles or
-unsettled local ownership records. It verifies that the existing user service manager
+closes admission only after tool calls, supervisor handles, local ownership records
+and adopted-run slot releases have settled. It verifies that the user service manager
 will replace its own instance, saves the decision in `spawnd-rss-restart.json`, and exits
 for the manager to restart it. Busy or unverifiable instances continue serving and report
 the reason. On the first enabled host, read back a healthy new instance and compare it
