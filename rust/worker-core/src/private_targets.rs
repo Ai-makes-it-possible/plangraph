@@ -6,14 +6,6 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-/// Recognize Cargo's cache-directory marker without following a symlink.
-pub(crate) fn has_cache_tag(path: &Path) -> bool {
-    let tag = path.join("CACHEDIR.TAG");
-    fs::symlink_metadata(&tag).is_ok_and(|meta| meta.is_file() && meta.len() <= 1 << 20)
-        && fs::read(&tag)
-            .is_ok_and(|bytes| bytes.starts_with(crate::shared_target::CACHEDIR_SIGNATURE))
-}
-
 pub(crate) fn cargo_target(path: &Path) -> bool {
     fs::symlink_metadata(path.join(".rustc_info.json")).is_ok_and(|entry| entry.is_file())
         && ["debug", "release"].iter().any(|profile| {

@@ -100,6 +100,7 @@ impl Cycle<'_> {
                 "no matching release; select local Cargo fallback",
             );
             let (cargo, target) = self.local_build_target("local fallback")?;
+            self.trace("OK cargo-target", target.display());
             format!(
                 "use {} and target {}; resolve marked binaries from candidate Cargo metadata and install to {} (Keeper backup = {})",
                 cargo.display(), target.display(), bin.display(), config.with_keeper_backup
@@ -202,27 +203,8 @@ impl Cycle<'_> {
                 cargo.display()
             ));
         }
-        let repo = &self.config.repo;
-        let target = match super::super::build::target(repo) {
-            Ok((_, target)) => {
-                self.trace("OK cargo-target", target.display());
-                target
-            }
-            #[cfg(target_os = "linux")]
-            Err(error) if error.kind() == std::io::ErrorKind::StorageFull => {
-                let configured =
-                    super::super::explicit_target(repo).map_err(|error| error.to_string())?;
-                self.trace(
-                    "PLAN disk reclaim",
-                    format!(
-                        "{purpose} measured {error}. Live admission will reclaim finished targets, remeasure and validate {} before building.",
-                        configured.display()
-                    ),
-                );
-                configured
-            }
-            Err(error) => return Err(error.to_string()),
-        };
+        let (_, target) =
+            super::super::build::target(&self.config.repo).map_err(|error| error.to_string())?;
         Ok((cargo, target))
     }
 }

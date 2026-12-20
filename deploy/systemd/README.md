@@ -209,16 +209,6 @@ The dry run shows unit operations from the candidate revision. The
 `with_keeper_backup` flag includes the Keeper backup binary. Set PATH and the
 pinned Cargo target in `host-sync.env` for the local build fallback.
 
-If a configured build mount is below the disk floor, a local release build
-runs one cache-only reaper pass and then samples the mounts again. The pass
-can remove Cargo targets only from verified inactive run worktrees and
-private run pools. It removes a reclaimed private run target's lease receipt
-while holding the target lease.
-A remaining refusal reports the fresh measurements, reclaimed paths and
-bytes, and why candidate targets were retained, including an error when the
-reaper could not read safety authority. Dry-run reports measured
-shortages as pending reclamation and remeasurement, without removing caches.
-
 On the controller, set the optional `build_host` object to the absolute
 `state_dir` and `bin_dir` of a compatible build host, available locally
 through a trusted mount. Point `state_dir` at the host's Plangraph state
