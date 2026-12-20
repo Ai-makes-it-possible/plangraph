@@ -24,41 +24,17 @@ pub(crate) fn kind(args: &Args) -> Option<&str> {
         .and_then(Value::as_str)
         .filter(|s| ["agy-cli", "claude-cli"].contains(s))
 }
+/// Admit supported native review models after removing retired Argon seats.
 pub(crate) fn eligible(leg: &Value) -> bool {
     matches!(
         (leg["harness"].as_str(), leg["model"].as_str()),
-        (
-            Some("agy"),
-            Some(
-                "gemini-4-hydrogen-high"
-                    | "gemini-4-argon-low"
-                    | "gemini-4-argon-medium"
-                    | NEON_MEDIUM
-            )
-        ) | (Some("agy" | "claude"), Some(SONNET_HIGH_MODEL))
+        (Some("agy"), Some("gemini-4-hydrogen-high" | NEON_MEDIUM))
+            | (Some("agy" | "claude"), Some(SONNET_HIGH_MODEL))
     )
 }
-/// The refusal of `select` when the route has no leg of the selector's harness.
-pub(crate) const NO_LEG: &str = "no admitted CLI review leg";
-pub(crate) fn select(args: &Args, text: String) -> Result<String, ToolError> {
-    let Some(kind) = kind(args) else {
-        return Ok(text);
-    };
-    let mut plan: Value =
-        serde_json::from_str(&text).map_err(|_| parameter("invalid review route"))?;
-    let harness = if kind == "agy-cli" { "agy" } else { "claude" };
-    let legs: Vec<_> = plan["legs"]
-        .as_array()
-        .ok_or_else(|| parameter("invalid review route"))?
-        .iter()
-        // D-6957 blocks selection even if a route still carries the held leg.
-        .filter(|l| eligible(l) && l["harness"] == harness && l["model"] != NEON_MEDIUM)
-        .cloned()
-        .collect();
-    plan["first_leg"] = legs.first().cloned().ok_or_else(|| parameter(NO_LEG))?;
-    plan["legs"] = json!(legs);
-    Ok(plan.to_string())
-}
+#[path = "review_route.rs"]
+mod route;
+pub(crate) use route::{select, NO_LEG};
 pub(crate) fn cwd(
     args: &Args,
     fallback: std::path::PathBuf,

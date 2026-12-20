@@ -10,6 +10,15 @@ pub const INLINE_HEADER: &str =
 const VERDICT_REMINDER: &str = "Finish with the verdict required by the review brief.";
 pub const DEFAULT_DIFF_CAP: usize = 262_144;
 
+/// Identify retired Antigravity Argon review legs by model name or route ID.
+pub fn retired_argon_review(name: &str) -> bool {
+    let name = name
+        .strip_prefix("agy/")
+        .or_else(|| name.strip_prefix("agy-"))
+        .unwrap_or(name);
+    matches!(name, "gemini-4-argon-low" | "gemini-4-argon-medium")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SeatVerdict {
     Pass,

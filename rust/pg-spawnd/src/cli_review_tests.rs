@@ -619,18 +619,43 @@ print(json.dumps(dict(argv=argv, status=record['status'])))
 }
 
 #[test]
-fn agy_argon_and_neon_review_legs_are_eligible() {
-    for model in [
-        "gemini-4-hydrogen-high",
-        "gemini-4-argon-low",
-        "gemini-4-argon-medium",
-        "gemini-4-neon-medium",
-    ] {
+fn agy_argon_review_legs_are_ineligible() {
+    for model in ["gemini-4-hydrogen-high", "gemini-4-neon-medium"] {
         assert!(eligible(&json!({"harness":"agy","model":model})), "{model}");
     }
-    assert!(!eligible(
-        &json!({"harness":"agy","model":"gemini-4-argon-high"})
-    ));
+    for model in [
+        "gemini-4-argon-low",
+        "gemini-4-argon-medium",
+        "gemini-4-argon-high",
+    ] {
+        assert!(
+            !eligible(&json!({"harness":"agy","model":model})),
+            "{model}"
+        );
+    }
+}
+
+/// An admitted plan from the legacy adapter cannot publish an Argon review leg.
+#[test]
+fn routed_review_excludes_argon_from_primary_and_fallback_slots() {
+    let argon = |effort| {
+        json!({"id":format!("agy-gemini-4-argon-{effort}"),
+        "harness":"agy","model":format!("gemini-4-argon-{effort}")})
+    };
+    let low = argon("low");
+    let medium = argon("medium");
+    let muse = json!({"id":"opencode-go-muse-ember","harness":"opencode",
+        "model":"opencode-go/muse-ember-1.1-free"});
+    let args = json!({"role":"review"});
+    let plan = json!({"first_leg":low,"legs":[low,muse,medium],
+        "review_seats":[low,muse],"seat_coverage":[{"leg":low["id"]},{"leg":muse["id"]}],
+        "smart_review_candidates":[medium["id"],muse["id"]],
+        "candidates":[{"leg":medium["id"],"score":5},{"leg":muse["id"],"score":4}]});
+    let routed = select(args.as_object().unwrap(), plan.to_string())
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    let routed: Value = serde_json::from_str(&routed).unwrap();
+    assert_eq!(routed["first_leg"], muse);
+    assert!(!routed.to_string().contains("agy-gemini-4-argon"));
 }
 
 #[test]

@@ -230,12 +230,24 @@ impl LaunchAdapter {
     }
 
     /// Render one launch spec and retain the exact writer exclusions used for the request.
+    /// Ask the trusted adapter for a launch after checking the applicable Rust review exclusions.
     pub(crate) fn request_for_launch(
         &self,
         state: &Path,
         original: &mut Value,
         timeout: Duration,
     ) -> Result<LaunchSpec, ToolError> {
+        if original["role"] == "review"
+            && ["id", "model"].into_iter().any(|field| {
+                original["leg"][field]
+                    .as_str()
+                    .is_some_and(pg_worker_core::review_split::retired_argon_review)
+            })
+        {
+            return Err(crate::placement::parameter(
+                "Argon is retired from the review route",
+            ));
+        }
         // Resolve the head writers and serialise before any child exists: an error here leaves nothing to reap.
         let mut request = prepare_writers(state, original, &crate::prompt::repos())?;
         if request["role"] == "review" {

@@ -467,6 +467,10 @@ available legs and enforces the writer-family and host fences. The order lives i
 Selected and fallback review dispatch share the same host and queue refusal
 checks when advancing to another leg.
 
+The Rust review route drops retired Antigravity Argon low and medium legs from
+the adapter's route, score candidates, and fallback slots. Historical Gemini
+quota bookings still apply. Legacy direct Antigravity command rendering keeps
+its restricted plan mode.
 
 A review route also reads the `Writer` trailer of the `diff_ref` head commit
 (`planner.seats.head_writer_families`): its family is excluded in addition to the

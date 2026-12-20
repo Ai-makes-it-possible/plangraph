@@ -94,9 +94,7 @@ fn run_review(retry: bool, sonnet_harness: Option<&str>, mode: &str) {
     let leg = match sonnet_harness {
         Some("agy") => agy_sonnet.clone(),
         Some("claude") => claude_sonnet.clone(),
-        None if retry => {
-            json!({"id":"agy-gemini-4-argon-low", "model":"gemini-4-argon-low", "harness":"agy", "family":"gemini"})
-        }
+        None if retry => agy_sonnet.clone(),
         None => hydrogen.clone(),
         Some(harness) => panic!("unexpected Sonnet harness {harness}"),
     };
@@ -112,7 +110,7 @@ fn run_review(retry: bool, sonnet_harness: Option<&str>, mode: &str) {
     } else {
         vec![leg.clone()]
     };
-    let tests = if sonnet_harness.is_some() {
+    let tests = if leg["model"] == "claude-sonnet-5-5-high" {
         "TESTS: cargo test -p fixture: ok\n"
     } else {
         ""
