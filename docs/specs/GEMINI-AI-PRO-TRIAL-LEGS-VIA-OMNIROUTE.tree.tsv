@@ -1,0 +1,19 @@
+path	write	budget	entry points	new or changed
+catalog/ai-registry.json	write	-	trial provider, models and role eligibility	changed
+catalog/ai-registry.schema.json	write	-	optional typed per-role leg projection and provider identity	changed
+src/plangraph/planner/legs.py	write	-	one Rust invocation at the changed leg projection seam	changed
+rust/plangraph-cli/src/registry_routes.rs	write	-	role projection, exact provider identity and rendering seam	new
+rust/plangraph-cli/src/lib.rs	write	-	native registry projection module	changed
+rust/plangraph-cli/src/main.rs	write	-	native registry projection dispatch	changed
+tools/registry.py	write	-	one Rust invocation if the combo representation needs explicit connection identity	changed
+deploy/omniroute/combos.json	write	-	sanctioned combo render	changed
+catalog/ide-models.json	write	-	sanctioned IDE render	changed
+deploy/omniroute/clients/litellm/config.yaml	write	-	sanctioned LiteLLM render	changed
+deploy/omniroute/clients/openhands/tier-profiles.json	write	-	sanctioned profile render	changed
+deploy/omniroute/clients/models.md	write	-	sanctioned guide render	changed
+rust/plangraph-cli/tests/omniroute_registry_cutover.rs	write	-	render, provider and role fixtures	changed
+docs/routing.md	write	-	trial policy, proof and fallback	changed
+changelog.d/GEMINI-AI-PRO-TRIAL-LEGS-VIA-OMNIROUTE.md	write	-	Document implementation effect	new
+rust/plangraph-cli/src/registry_routes_tests.rs	write	-	provider qualification and selection fixtures	new
+docs-map.d/7dbc1e0b40e572d57f31e366f8a973c5b9ca6bef3236d0950dce267915bf6046.map	write	-	Map rust/plangraph-cli/src/registry_routes.rs to its operator documentation	new
+docs-map.d/93da20a64e8aae1c8123ff4d484f344c223240f051f6cde93241d192dc5ab794.map	write	-	Map rust/plangraph-cli/src/registry_routes_tests.rs to its operator documentation	new

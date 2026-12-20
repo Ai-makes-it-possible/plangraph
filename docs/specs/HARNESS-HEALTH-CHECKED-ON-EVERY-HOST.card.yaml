@@ -1,0 +1,70 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "HARNESS-HEALTH-CHECKED-ON-EVERY-HOST": {
+      "outcome": "Give each registered work host fresh version, login, smoke-turn and update-drift evidence for every configured writer or reviewer harness and leg.",
+      "read_set": [
+        "src/plangraph/planner/legs.py",
+        "src/plangraph/spawner/leg_probe.py",
+        "src/plangraph/routing_support/leg_state.py",
+        "docs/spawner-leg-state.md",
+        "rust/worker/src/harness.rs",
+        "rust/worker-core/src/live_probe.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_health.rs",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust/plangraph-cli/src/oversight/checks/mod.rs",
+        "rust/plangraph-cli/src/oversight/checks.toml",
+        "rust/plangraph-cli/tests/oversight_operational.rs",
+        "deploy/systemd/plangraph-review-probe.service",
+        "deploy/systemd/plangraph-review-probe.timer",
+        "deploy/manifest.toml"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/harness_health.rs",
+        "rust/pg-spawnd/Cargo.toml",
+        "rust/Cargo.lock",
+        "src/plangraph/routing_support/leg_state.py",
+        "rust/pg-spawnd/tests/harness_health.rs",
+        "rust/plangraph-cli/src/oversight/checks/mod.rs",
+        "rust/plangraph-cli/src/oversight/checks/harness_health.rs",
+        "rust/plangraph-cli/src/oversight/checks.toml",
+        "rust/plangraph-cli/tests/oversight_operational.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_health.rs",
+        "deploy/systemd/plangraph-review-probe.service",
+        "deploy/systemd/plangraph-review-probe.timer",
+        "deploy/windows/pg-harness-health.xml",
+        "deploy/manifest.toml",
+        "docs/spawner-leg-state.md",
+        "changelog.d/HARNESS-HEALTH-CHECKED-ON-EVERY-HOST.md",
+        "docs-map.d/2e7484767dab7528df38f818514fff13e28bb09e428ac1c69375eccadad08ab0.map",
+        "docs-map.d/7593ce813264e274184e01a2fb8528160d5288ab8eb977b39e089095e9574cd3.map",
+        "docs-map.d/20c18bef256d686478efa78fe8485c8cb75cd99e8ef098bc62d7e65db68eb585.map"
+      ],
+      "exports": [
+        "pg-spawnd harness-health --due --json",
+        "pg-spawnd harness-health --show --json"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test harness_health && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight_operational --test deploy_manifest",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "secrets",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 35000
+    }
+  }
+}

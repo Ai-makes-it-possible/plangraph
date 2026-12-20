@@ -1,0 +1,7 @@
+path	write	budget	entry points	new or changed
+catalog/ai-registry.json	write	-	retired route visibility and alias gates	changed
+deploy/omniroute/combos.json	write	-	rendered combo and retirement state	changed
+deploy/omniroute/clients/models.md	write	-	sanctioned model-guide render	changed
+rust/plangraph-cli/tests/omniroute_registry_cutover.rs	write	-	production render and routing tests	changed
+docs/routing.md	write	-	retirement proof and aliases	changed
+changelog.d/glm-flash-retirement-readback.md	write	-	Document implementation effect	new

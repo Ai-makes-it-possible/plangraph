@@ -1,0 +1,57 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "HANDOFF-READY-SNAPSHOT": {
+      "outcome": "Make every ready recycle use the same hash-verified handoff and card captured at ready and show subsequent edits in the resume digest.",
+      "read_set": [
+        "tools/hooks/context_guard.py",
+        "rust/pg-spawnd/src/session/restart.rs",
+        "rust/pg-spawnd/src/session/restart/lifecycle.rs",
+        "deploy/ctx-watchdog/ctx-watchdog.service.in",
+        "skills/fleet-handoff/SKILL.md",
+        "rust/pg-spawnd/src/session/restart/successor.rs",
+        "rust/pg-spawnd/src/session/restart/card.rs",
+        "rust/pg-spawnd/src/session/restart/cli.rs",
+        "rust/pg-spawnd/src/session/restart/lifecycle_tests.rs",
+        "rust/pg-spawnd/tests/fleet_launch/restart.rs",
+        "rust/plangraph-cli/src/site/mod.rs",
+        "rust/plangraph-cli/src/site/resume.rs",
+        "rust/plangraph-cli/tests/handoff_ready_fixture.rs",
+        "docs/SESSION-LIFECYCLE.md"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/session/restart/successor.rs",
+        "rust/pg-spawnd/src/session/restart/card.rs",
+        "rust/pg-spawnd/src/session/restart/lifecycle.rs",
+        "rust/pg-spawnd/src/session/restart/cli.rs",
+        "rust/pg-spawnd/src/session/restart/lifecycle_tests.rs",
+        "rust/pg-spawnd/tests/fleet_launch/restart.rs",
+        "rust/plangraph-cli/src/site/mod.rs",
+        "rust/plangraph-cli/src/site/resume.rs",
+        "rust/plangraph-cli/tests/handoff_ready_fixture.rs",
+        "deploy/ctx-watchdog/ctx-watchdog.service.in",
+        "docs/SESSION-LIFECYCLE.md",
+        "changelog.d/HANDOFF-READY-SNAPSHOT.md",
+        "rust/plangraph-cli/tests/site_resume_cli.rs"
+      ],
+      "exports": [
+        "ready v2 verified handoff and card pair",
+        "plangraph resume-digest --role ROLE --ready-marker FILE"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity restart && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd session::restart && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test handoff_ready_fixture --test site_resume_cli",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 28500
+    }
+  }
+}

@@ -1,0 +1,15 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/Cargo.toml	write	-	standalone handoff-check binary target	changed
+rust/plangraph-cli/src/lib.rs	write	-	shared native checker module	changed
+rust/plangraph-cli/src/bin/handoff-check.rs	write	-	published card-check CLI	new
+rust/plangraph-cli/src/handoff_check.rs	write	-	validation, bounded evidence and worklog	new
+rust/plangraph-cli/src/host_sync.rs	write	-	native tool ownership and PATH verification	changed
+rust/plangraph-cli/tests/handoff_check.rs	write	-	donor parity and concurrent logging	new
+rust/plangraph-cli/tests/host_sync.rs	write	-	legacy link and no-checkout fixtures	changed
+rust/plangraph-cli/tests/handoff_ready_fixture.rs	write	-	production guard fixture	changed
+deploy/manifest.toml	write	-	install native binary	changed
+skills/fleet-handoff/SKILL.md	write	-	installed PATH and --log	changed
+changelog.d/HANDOFF-CHECK-INTO-PLANGRAPH.md	write	-	Document implementation effect	new
+docs-map.d/6bae0645e28437701ebe09df20c6807c78528df3ae2d5d5e4612b460fac1a7ed.map	write	-	Map rust/plangraph-cli/src/bin/handoff-check.rs to its operator documentation	new
+docs-map.d/ee09cd435cf44334947ad3fe02313812522250e0e01ff5991b4f7dc3343a4713.map	write	-	Map rust/plangraph-cli/src/handoff_check.rs to its operator documentation	new
+docs-map.d/0d1efc0c47a751b6c6b457256da16a93a165ad8539ebfdb12faf905361f202f5.map	write	-	Map rust/plangraph-cli/tests/handoff_check.rs to its operator documentation	new

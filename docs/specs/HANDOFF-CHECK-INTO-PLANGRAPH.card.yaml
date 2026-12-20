@@ -1,0 +1,55 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "HANDOFF-CHECK-INTO-PLANGRAPH": {
+      "outcome": "Ship one native handoff checker that satisfies the existing ready command everywhere the context guard runs.",
+      "read_set": [
+        "tools/hooks/context_guard.py",
+        "rust/plangraph-cli/src/handoff_form.rs",
+        "rust/plangraph-cli/tests/handoff_ready_fixture.rs",
+        "skills/fleet-handoff/SKILL.md",
+        "rust/worker-core/src/host_command.rs",
+        "rust/worker-core/src/hosts.rs",
+        "rust/plangraph-cli/Cargo.toml",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/host_sync.rs",
+        "rust/plangraph-cli/tests/host_sync.rs",
+        "deploy/manifest.toml"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/Cargo.toml",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/bin/handoff-check.rs",
+        "rust/plangraph-cli/src/handoff_check.rs",
+        "rust/plangraph-cli/src/host_sync.rs",
+        "rust/plangraph-cli/tests/handoff_check.rs",
+        "rust/plangraph-cli/tests/host_sync.rs",
+        "rust/plangraph-cli/tests/handoff_ready_fixture.rs",
+        "deploy/manifest.toml",
+        "skills/fleet-handoff/SKILL.md",
+        "changelog.d/HANDOFF-CHECK-INTO-PLANGRAPH.md",
+        "docs-map.d/6bae0645e28437701ebe09df20c6807c78528df3ae2d5d5e4612b460fac1a7ed.map",
+        "docs-map.d/ee09cd435cf44334947ad3fe02313812522250e0e01ff5991b4f7dc3343a4713.map",
+        "docs-map.d/0d1efc0c47a751b6c6b457256da16a93a165ad8539ebfdb12faf905361f202f5.map"
+      ],
+      "exports": [
+        "handoff-check CARD [--log]",
+        "handoff-check CARD --check-card-json"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test handoff_check --test host_sync --test handoff_ready_fixture",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 32000
+    }
+  }
+}

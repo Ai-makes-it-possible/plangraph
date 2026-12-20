@@ -1,0 +1,48 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "GLM-5-3-FLASH-RETIRED-FROM-ALL-ROUTES": {
+      "outcome": "Keep historical GLM Flash records for traceability while excluding every spelling from live and required routes.",
+      "read_set": [
+        "src/plangraph/planner/legs.py",
+        "src/plangraph/routing_support/catalog_seed.py",
+        "tools/registry.py",
+        "deploy/omniroute/clients/models.md",
+        "configuration/opencode/providers.json",
+        "skills/routing-registry/references/remove.md",
+        "catalog/ai-registry.json",
+        "deploy/omniroute/combos.json",
+        "catalog/ide-models.json",
+        "deploy/omniroute/clients/litellm/config.yaml",
+        "deploy/omniroute/clients/openhands/tier-profiles.json",
+        "rust/plangraph-cli/tests/omniroute_registry_cutover.rs",
+        "docs/routing.md"
+      ],
+      "write_set": [
+        "catalog/ai-registry.json",
+        "deploy/omniroute/combos.json",
+        "deploy/omniroute/clients/models.md",
+        "rust/plangraph-cli/tests/omniroute_registry_cutover.rs",
+        "docs/routing.md",
+        "changelog.d/glm-flash-retirement-readback.md"
+      ],
+      "exports": [
+        "disabled OpenCode GLM leg declarations",
+        "OmniRoute retired combo IDs"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test omniroute_registry_cutover && python3 tools/registry.py render omniroute --check && python3 tools/combo-contract.py",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 13500
+    }
+  }
+}
