@@ -127,3 +127,98 @@ fn preflight_scrub_uses_merged_main_and_keeps_new_branch_hits() {
         assert_eq!(out.contains("added.txt:1: private-word"), expected == 1);
     }
 }
+
+#[test]
+fn manifest_only_preflight_does_not_inherit_a_checkout_binding() {
+    let root = tempfile::tempdir().unwrap();
+    let input = json!([root.path(), "HEAD", "HEAD", {
+        "PLANGRAPH_PREFLIGHT_BINDING": "another checkout",
+        "PATH": "fixture-path",
+    }]);
+    let result = ci_data("preflight-begin", input.clone());
+    assert!(result.status.success(), "{result:?}");
+    let environment: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(environment, json!({ "PATH": "fixture-path" }));
+
+    std::fs::write(root.path().join(".git"), "malformed metadata").unwrap();
+    let result = ci_data("preflight-begin", input);
+    assert!(!result.status.success(), "{result:?}");
+}
+
+#[test]
+fn preflight_comparison_can_leave_either_ref_unresolved() {
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    git(root, &["init", "-qb", "main"]);
+    let head = commit(root, "file", "text\n");
+    for (base, candidate) in [("missing", "HEAD"), ("HEAD", "missing")] {
+        let result = ci_data("preflight-begin", json!([root, base, candidate, {}]));
+        assert!(result.status.success(), "{result:?}");
+        let env: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        let binding: serde_json::Value =
+            serde_json::from_str(env["PLANGRAPH_PREFLIGHT_BINDING"].as_str().unwrap()).unwrap();
+        let resolved = |name| {
+            if name == "HEAD" {
+                json!(head)
+            } else {
+                serde_json::Value::Null
+            }
+        };
+        assert_eq!(binding["base"], resolved(base));
+        assert_eq!(binding["head"], resolved(candidate));
+        assert_eq!(binding["checkout"], head);
+    }
+}
+
+#[test]
+fn policy_command_rejects_missing_or_nonstrings_without_probing_the_cwd() {
+    for input in [
+        serde_json::Value::Null,
+        json!(""),
+        json!({"root": "."}),
+        json!(42),
+    ] {
+        let result = ci_data("preflight-policy-command", input);
+        assert!(
+            !result.status.success() && result.stdout.is_empty(),
+            "{result:?}"
+        );
+        assert!(String::from_utf8_lossy(&result.stderr).contains("requires a checkout path"));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn ordinary_forwarder_kills_the_windows_check_tree_when_its_caller_times_out() {
+    let root = tempfile::tempdir().unwrap();
+    let output = test_python::command()
+        .arg("-c")
+        .arg(r#"
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+root = Path(sys.argv[2])
+child = 'from pathlib import Path; import time; time.sleep(2); Path("survived").touch()'
+parent = 'import subprocess, sys, time; subprocess.Popen([sys.executable, "-c", sys.argv[1]]); print("started", flush=True); time.sleep(10)'
+argv = [sys.argv[1], "ci", "preflight-process", sys.executable, "-c", parent, child]
+started = time.monotonic()
+try:
+    subprocess.run(argv, input=json.dumps([str(root), dict(os.environ), 0.8, os.getpid()]),
+                   capture_output=True, text=True, timeout=0.8, check=True)
+    raise AssertionError("the check never timed out")
+except subprocess.TimeoutExpired as error:
+    assert "started" in str(error.stdout), error
+assert time.monotonic() - started < 2
+time.sleep(2)
+assert not (root / "survived").exists()
+"#)
+        .arg(env!("CARGO_BIN_EXE_plangraph"))
+        .arg(root.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
