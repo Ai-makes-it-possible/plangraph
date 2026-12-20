@@ -86,7 +86,10 @@ docs-map.d/96ae2c1fcac559bd4aec5c74e71403e91c48ad849987bced9f7384dea5fba91c.map	
 docs-map.d/c7ec1df4325f8026e8760e80cdb48ff466dedd0083b0f09084c1f3bf8c81df80.map	write	1	S1 output declarations source mapping	new
 docs-map.d/dd1251fba74b1962b30116c402594214efebf4aeb041b3d096e2c12182421d24.map	write	1	S1 declared output test mapping	new
 docs-map.d/c3e69ca28e7f57c5bcdc80fab581e3c82ed545cd64fe9fd903852d76ac557fb9.map	write	1	S1 owner access and transport source mapping	new
-docs-map.d/8aacaf79f78909223a659b3d5f8a5ad3e3348144e3b3fd22107345e0c251b122.map	write	1	S1 checked result integration mapping	new
+docs-map.d/e00be316c4a3c106c759ad9ee7f0a441123a49404bac9fe5294caff6ca79aadc.map	write	1	map exact source pattern rust/pg-spawnd/tests/checked_run_result.rs	new
+docs-map.d/7c3247541a60e6ff7d68743e2b5c40700de84b277bbbe6191956e8618748b97e.map	write	1	map exact source pattern rust/pg-spawnd/tests/checked_run_result/**	new
 docs-map.d/6aca1e178b31e30da8790ad065a0470115125f751d4b5168e0ab730f738a7ece.map	write	1	S2 bound review integration mapping	new
 docs-map.d/de7aaf7931d5fcbead861a5beb57d5bad1937bd922b812fb1c17eaa064d0c47f.map	write	1	S2/S3 caller GO evidence test mapping	new
 docs-map.d/6df6986e5bc52b6b6089b19f4e6c0045530a40bd4e144c700d11de751e017203.map	write	1	S3 Keeper evidence crate mapping	new
+.gitignore	write	3	S3 ignore only package-local evidence extension artifacts	changed
+rust/pg-spawnd/Cargo.toml	write	20	S1 platform handle APIs and standard result wire dependencies	changed
