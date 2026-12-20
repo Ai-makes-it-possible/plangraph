@@ -204,8 +204,9 @@ These are performance goals, not assertions to weaken when a host is overloaded.
 Fast checks run `cargo nextest list --workspace` before compiling the selected
 test targets when the main Rust job is selected or a workflow changes.
 Nextest must report at least one case for each harness-free integration target.
-Fast checks use Cargo metadata to resolve member globs and exclusions before
-reading the harness declarations in those manifests.
+Fast checks use the same Cargo for listing and metadata, including on hosts
+whose login PATH omits the Cargo bin directory. Metadata resolves member globs
+and exclusions before the check reads the harness declarations.
 
 ## Preflight Rust target and sccache
 
@@ -219,6 +220,9 @@ The next run recreates a registered checkout with those flags under the same slo
 Snapshot verification and child execution both clear inherited repository, worktree and
 index overrides before entering a detached checkout.
 Fast-check Cargo output uses plain diagnostics for the check log and its parsers.
+A loaded-host timeout publishes a red receipt for the checked tree. Lane receipts
+retain the pinned base and candidate receipts retain the tested main commit.
+Exit 76 tells the caller to retry that head on another host.
 
 Install the repository-pinned cargo-nextest release (see `.github/actions/setup-nextest/action.yml`)
 for Rust preflight. Ordinary preflight runs the selected Rust cases using
@@ -241,6 +245,16 @@ compilation.
 Fleet fast-check dispatch applies the registry's `env.PATH` to capacity probes
 and check commands on remote WSL hosts. The WSL launcher accepts a
 colon-separated list of absolute guest directories.
+
+`plangraph postgres-test-source PATH` reads a test's source from stdin and
+returns the same Boolean classification used for committed Postgres inventories.
+The Rust CLI test passes SQLite and keeper import cases as stdin fixtures.
+Landing replay uses `plangraph postgres-test-source REV PATH` to classify the
+blob at the pinned revision. Explicit keeper and contract paths skip that read.
+
+The spawner's missing-role regression covers implicit routing and an explicit
+leg through the Python admission path. Each refusal allows one registry
+projection read and no seat launch.
 
 `tools/preflight.py` runs its Rust family with a private `CARGO_TARGET_DIR`
 (`preflight-cargo-*` under `PLANGRAPH_PREFLIGHT_RUN_DIR`, default the parent of
@@ -270,6 +284,10 @@ DB paths, so worker-specific paths isolate data in a shared PG database without
 requiring per-worker database creation privileges. Supply PG_DSN for live PG checks.
 `tests/test_parallel_isolation.py` pins directory/schema separation and simultaneous
 live keeper listeners; run it three times with xdist after fixture changes.
+
+The review freshness fixture makes independent commits from a common base and
+sets a local `origin/main` ref to exercise clean and conflicting merges.
+The overflow fixture uses the Cargo-built spawner and fixed worker memory readings.
 
 ## Writing load-independent tests
 
