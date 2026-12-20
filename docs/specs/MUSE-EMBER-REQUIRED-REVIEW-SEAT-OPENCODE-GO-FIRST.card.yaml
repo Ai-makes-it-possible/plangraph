@@ -24,7 +24,8 @@
       "exports": [
         "opencode-go-muse-ember",
         "opencode-meta-muse-ember",
-        "routing-policy required-seats"
+        "routing-policy required-seats",
+        "routing-policy muse-review"
       ],
       "forbid_paths": [
         "CHANGELOG.md",

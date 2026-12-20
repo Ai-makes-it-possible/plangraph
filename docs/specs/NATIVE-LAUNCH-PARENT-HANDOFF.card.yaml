@@ -9,23 +9,28 @@
         "rust/pg-spawnd/src/records.rs",
         "rust/pg-spawnd/src/session/round_state.rs",
         "rust/pg-spawnd/src/native_writer_host.rs",
-        "docs/SESSION-LIFECYCLE.md"
+        "docs/SESSION-LIFECYCLE.md",
+        "src/plangraph/spawner/notify.py",
+        "src/plangraph/spawner/overflow.py"
       ],
       "write_set": [
         "rust/pg-spawnd/src/session/mod.rs",
         "rust/pg-spawnd/src/session/native_parent.rs",
         "rust/pg-spawnd/src/session/round_cli.rs",
-        "rust/pg-spawnd/src/session/external_run.rs",
         "rust/pg-spawnd/src/native_writer_commands.rs",
         "rust/pg-spawnd/src/run_owner_wait.rs",
         "rust/pg-spawnd/tests/fleet_launch_parity.rs",
         "rust/pg-spawnd/tests/fleet_launch/native_parent.rs",
-        "docs/SESSION-LIFECYCLE.md"
+        "docs/SESSION-LIFECYCLE.md",
+        "rust/worker-core/src/work_disks.rs",
+        "rust/worker-core/src/cargo_build_target.rs",
+        "rust/pg-spawnd/src/native_writer.rs"
       ],
       "exports": [
         "pg-spawnd fleet-launch native-parent",
         "parent_session",
-        "native parent receipt generation"
+        "resume_number",
+        "resource_retry"
       ],
       "forbid_paths": [
         "CHANGELOG.md",

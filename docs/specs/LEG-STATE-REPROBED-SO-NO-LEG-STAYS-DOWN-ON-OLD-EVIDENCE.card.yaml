@@ -15,16 +15,13 @@
         "rust/plangraph-cli/src/routing_policy/leg_liveness.rs",
         "src/plangraph/routing_support/leg_state.py",
         "src/plangraph/spawner/leg_probe.py",
-        "rust/pg-spawnd/src/cli.rs",
-        "rust/pg-spawnd/src/probe_schedule.rs",
-        "rust/pg-spawnd/src/main.rs",
         "deploy/systemd/plangraph-review-probe.service",
         "rust/plangraph-cli/tests/routing_policy.rs",
         "rust/pg-spawnd/tests/probe_cli.rs"
       ],
       "exports": [
         "routing-policy leg-liveness",
-        "pg-spawnd probe",
+        "routing-policy leg-probe-disposition",
         "leg_events"
       ],
       "forbid_paths": [

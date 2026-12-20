@@ -6,10 +6,12 @@ rust/plangraph-cli/src/bench_fetch.rs	write	270	structured fetch and transaction
 configuration/benchmark_legs.toml	write	240	exact source identity per leg and effort	new
 rust/plangraph-cli/src/route_shadow/input.rs	write	100	reuse snapshot and consume shadow rows	changed
 rust/plangraph-cli/src/route_shadow/mod.rs	write	80	read shadow telemetry	changed
-src/plangraph/spawner/bench_entry.py	write	75	benchmark_options native bridge	changed
+src/plangraph/spawner/bench_entry.py	write	35	benchmark_options, 34 deletions and one bridge line	changed
 rust/pg-spawnd/src/main.rs	write	10	register shadow recorder	changed
 rust/pg-spawnd/src/placement.rs	write	50	record native route plan	changed
 rust/pg-spawnd/src/route_utility_shadow.rs	write	210	one shadow record per routing decision	new
 rust/plangraph-cli/tests/bench_fetch.rs	write	250	transaction, failure and provenance fixtures	new
 rust/plangraph-cli/tests/route_shadow.rs	write	125	shadow-only replay	changed
 rust/pg-spawnd/tests/benchmark_rows.rs	write	160	serial and parallel route and spawn admission	changed
+rust/pg-spawnd/src/tools.rs	write	30	emit at the external route door	changed
+rust/pg-spawnd/src/spawn.rs	write	45	emit at top-level spawn dispatch	changed

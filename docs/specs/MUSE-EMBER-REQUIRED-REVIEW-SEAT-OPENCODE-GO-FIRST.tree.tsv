@@ -1,8 +1,8 @@
 path	access	changed_lines_budget	entry_points	status
-src/plangraph/planner/seats.py	write	48	pick_native_review_seats Rust bridge	changed
+src/plangraph/planner/seats.py	write	16	smart branch only, 15 deletions and one bridge call	changed
 rust/plangraph-cli/src/routing_policy.rs	write	25	native review-selection dispatch	changed
 rust/plangraph-cli/src/routing_policy/muse_review.rs	write	160	ordinary order and smart Muse selection	new
 rust/pg-spawnd/src/seat_fallback.rs	write	90	retain eligible Muse preference through native fallback	changed
-rust/plangraph-cli/tests/routing_policy.rs	write	105	smart and ordinary pair selection	changed
+rust/plangraph-cli/tests/routing_policy.rs	write	140	new muse-review command and canonical input fixtures	changed
 rust/pg-spawnd/tests/review_route_policy.rs	write	145	actual review routes and quota fixtures	changed
 rust/plangraph-cli/src/router_batch_tests.rs	write	80	GO same-head and substitute regression	changed

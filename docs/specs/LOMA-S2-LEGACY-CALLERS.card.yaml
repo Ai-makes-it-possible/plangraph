@@ -11,7 +11,8 @@
         "tools/merge_batch_util.py",
         "rust/pg-spawnd/src/land_go.rs",
         "rust/pg-spawnd/src/land_go_shell.rs",
-        "rust/plangraph-cli/src/land/go_land.rs"
+        "rust/plangraph-cli/src/land/go_land.rs",
+        "src/plangraph/keeper/api_routes.py"
       ],
       "write_set": [
         "tools/merge_batch_land.py",
@@ -21,7 +22,8 @@
         "rust/plangraph-cli/src/land/mod.rs",
         "rust/plangraph-cli/src/land/legacy_caller.rs",
         "rust/plangraph-cli/tests/landing_legacy_callers.rs",
-        "docs/operations/spawner-land-go.md"
+        "docs/operations/spawner-land-go.md",
+        "rust/pg-spawnd/tests/landing_journal_cli.rs"
       ],
       "exports": [
         "plangraph land-train legacy-caller",

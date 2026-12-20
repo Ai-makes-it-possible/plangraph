@@ -16,13 +16,13 @@
         "rust/plangraph-cli/src/routing_policy/provider_order.rs",
         "rust/pg-spawnd/src/leg_ref.rs",
         "rust/pg-spawnd/src/placement.rs",
-        "src/plangraph/spawner/cli.py",
         "src/plangraph/spawner/mcp.py",
         "src/plangraph/spawner/service.py",
         "src/plangraph/planner/routing.py",
         "rust/plangraph-cli/tests/routing_policy.rs",
         "rust/pg-spawnd/src/leg_ref_admission_tests.rs",
-        "rust/pg-spawnd/tests/review_route_policy.rs"
+        "rust/pg-spawnd/tests/review_route_policy.rs",
+        "rust/pg-spawnd/src/spawn.rs"
       ],
       "exports": [
         "routing-policy provider-order",

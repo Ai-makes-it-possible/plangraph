@@ -24,14 +24,17 @@
         "rust/pg-spawnd/src/route_utility_shadow.rs",
         "rust/plangraph-cli/tests/bench_fetch.rs",
         "rust/plangraph-cli/tests/route_shadow.rs",
-        "rust/pg-spawnd/tests/benchmark_rows.rs"
+        "rust/pg-spawnd/tests/benchmark_rows.rs",
+        "rust/pg-spawnd/src/tools.rs",
+        "rust/pg-spawnd/src/spawn.rs"
       ],
       "exports": [
         "plangraph bench-fetch",
         "plangraph benchmark-snapshot",
         "plangraph route-shadow",
         "BenchRequired",
-        "BenchDataError"
+        "BenchDataError",
+        "plangraph route-shadow --shadow-records DIR"
       ],
       "forbid_paths": [
         "CHANGELOG.md",

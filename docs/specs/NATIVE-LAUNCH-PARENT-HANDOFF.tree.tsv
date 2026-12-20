@@ -2,9 +2,11 @@ path	access	changed_lines_budget	entry_points	status
 rust/pg-spawnd/src/session/mod.rs	write	35	native parent-launch and tick command dispatch	changed
 rust/pg-spawnd/src/session/native_parent.rs	write	290	launcher receipt and parent reconciliation	new
 rust/pg-spawnd/src/session/round_cli.rs	write	70	parent tick ingestion	changed
-rust/pg-spawnd/src/session/external_run.rs	write	36	parent identity and stable launch binding	changed
 rust/pg-spawnd/src/native_writer_commands.rs	write	75	persist explicit resume generation and prior disposition	changed
 rust/pg-spawnd/src/run_owner_wait.rs	write	35	reuse owner resolution without losing event identity	changed
 rust/pg-spawnd/tests/fleet_launch_parity.rs	write	20	native parent fixture registration	changed
 rust/pg-spawnd/tests/fleet_launch/native_parent.rs	write	285	compiled CLI, remote receipt, crash and retry fixtures	new
 docs/SESSION-LIFECYCLE.md	write	42	external wrapper invocation and parent tick contract	changed
+rust/worker-core/src/work_disks.rs	write	65	typed worktree floor failure	changed
+rust/worker-core/src/cargo_build_target.rs	write	65	typed build target floor failure	changed
+rust/pg-spawnd/src/native_writer.rs	write	70	project terminal cache-resource retry cause	changed
