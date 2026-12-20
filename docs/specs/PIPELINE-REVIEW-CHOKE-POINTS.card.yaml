@@ -108,6 +108,7 @@
         "docs/KEEPER.md",
         "docs/keeper-operations.md",
         "skills/attended-implementer/references/landing.md",
+        "capabilities.toml",
         "changelog.d/PIPELINE-REVIEW-CHOKE-POINTS.md",
         "docs-map.d/ac16baee67f65f96b361f9d39f1fc565e355a41718d2ffbc1dee7f1ba93e6c76.map",
         "docs-map.d/4d2867ec221fade1b8c1c54273946c0db63762387f6b4f0c037843fba8a9d27f.map",
@@ -132,7 +133,9 @@
         "rust/pg-spawnd/src/review_audit_relay.rs:relay_audit_answer",
         "rust/plangraph-cli/src/keeper_policy/review_actions.rs:review_actions",
         "land-train queue-reviewed",
-        "protected merge-group proof recheck"
+        "protected merge-group proof recheck",
+        "plangraph review --managed-landing",
+        "plangraph keeper-policy review-actions"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",

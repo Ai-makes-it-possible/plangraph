@@ -11,7 +11,10 @@
         "rust/worker-core/src/fast_check_stamp/full.rs",
         "deploy/ci-watch/matrix.toml",
         "skills/attended-implementer/references/landing.md",
-        "tools/new_code_decisions_index.txt"
+        "tools/new_code_decisions_index.txt",
+        "rust/plangraph-cli/src/ci_watch/github.rs",
+        "rust/worker-core/src/lockfile.rs",
+        "rust/worker-core/src/run/record_io.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/ci_select/gate.rs",
@@ -34,8 +37,11 @@
       ],
       "exports": [
         "ci repair-gate",
-        "protected repair merge-group evaluation",
-        "protected R1g member-manifest and proof receipt"
+        "protected R1g member-manifest and proof receipt",
+        "read_verified_merge_group(gh: &mut impl Github, pins: &MergeGroupPins) -> Result<VerifiedMergeGroup, String>",
+        "MergeGroupPins",
+        "VerifiedMergeGroup",
+        "PLANGRAPH_REPAIR_STATE_DIR"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",

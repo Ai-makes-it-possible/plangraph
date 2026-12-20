@@ -37,7 +37,7 @@ rust/plangraph-cli/src/review_gate_join_tests.rs	write	140	Managed archived cove
 rust/plangraph-cli/src/land/cli.rs	write	100	managed queue, proof and close command dispatch	changed
 rust/plangraph-cli/src/land/mod.rs	write	16	Register managed merge and audit journal integration	changed
 rust/plangraph-cli/src/land/delta.rs	write	130	Guard managed delta readback and admission receipt only	changed
-rust/plangraph-cli/src/land/go_collect.rs	write	125	reuse exact candidate CI proof and the repair guard merge-group reader	changed
+rust/plangraph-cli/src/land/go_collect.rs	write	125	consume R1g read_verified_merge_group and exact candidate CI proof	changed
 rust/plangraph-cli/src/land/go_collect_cli.rs	write	120	reload protected replay and exact delta for managed evidence collection	changed
 rust/plangraph-cli/src/land/go_collect_tests.rs	write	110	Managed matching run attempt and current proof cases	changed
 rust/plangraph-cli/src/land/go_verify.rs	write	200	managed group authorization and legacy GO read-back	changed
@@ -71,6 +71,7 @@ docs/landing-train.md	write	130	managed queue, group CI, journal, review and sco
 docs/KEEPER.md	write	110	Managed ingress, locked frozen expiry, lease, event and replay	changed
 docs/keeper-operations.md	write	45	Scoped Keeper ingress installation, principal, readback and rollback	changed
 skills/attended-implementer/references/landing.md	write	58	use exact managed queue admission and landed replay	changed
+capabilities.toml	write	12	register managed landing review, queue-reviewed and protected review-actions with documentation anchors	changed
 changelog.d/PIPELINE-REVIEW-CHOKE-POINTS.md	write	10	G0a implementation fragment	new
 docs-map.d/ac16baee67f65f96b361f9d39f1fc565e355a41718d2ffbc1dee7f1ba93e6c76.map	write	1	rust/worker-core/src/review_admission.rs maps to docs/SPAWNER.md	new
 docs-map.d/4d2867ec221fade1b8c1c54273946c0db63762387f6b4f0c037843fba8a9d27f.map	write	1	rust/worker-core/src/review_attempt_evidence.rs maps to docs/REVIEW-METHOD.md	new

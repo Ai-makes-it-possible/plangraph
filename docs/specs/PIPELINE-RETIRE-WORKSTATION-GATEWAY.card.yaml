@@ -12,7 +12,9 @@
         "docs/opencode-gateway.md",
         "docs/specs/OR-REGISTRY-RECONCILE.md",
         "docs/routing.md",
-        "skills/attended-implementer/references/operating-model.md"
+        "skills/attended-implementer/references/operating-model.md",
+        "rust/plangraph-cli/src/review.rs",
+        "rust/plangraph-cli/src/main.rs"
       ],
       "write_set": [
         "docs/omniroute-workstation-retirement.md",
@@ -23,7 +25,8 @@
       "exports": [
         "retirement_preflight",
         "workstation_gateway_retired",
-        "retirement_receipt_replay"
+        "validate_retirement_receipts(checklist: &str, receipts: &[u8]) -> Result<RetirementOutcome, String>",
+        "retirement_receipt_replay() with PLANGRAPH_GATEWAY_RETIREMENT_RECEIPT JSON input"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",

@@ -2,8 +2,8 @@
 
 plan_source: PLAN-pipeline-2026-12-17.v1.1.md §12 G0, §2, §3.1 R1, §7 and ENTRY-approval-paths.md, with the planner's landing-first decision for G0a, imported from ccfbb71e9
 base commit: e75569ca387213a86155c6c1a8727b4f225d4b9a
-card SHA-256: c587b8ed064400924cddcff18d2b827b98387e00c474b7f4b3eef0b7d42edb55
-tree SHA-256: 457b770c3e31afb557ef45eb5584f86504db1adbb4fb2efaed6e2d15650843b0
+card SHA-256: 88e7e9f06c81810868150321d20231e131016ea869f3e9c84b4309cb1ade438d
+tree SHA-256: f50626e9db1c3269c33caf8e848fb70b0c675fea53a6e9add181751cbe4baa97
 evidence_after_deploy: Record installed revisions, frozen import and exact PR and merge-group proofs, protected review status, queue disposition, merged identity and per-key Keeper close. Rehearse expiry, lost replies and an audit arriving before queueing, while queued and after landing.
 
 ## Objective
@@ -12,7 +12,9 @@ Route attended parts review, PR approval, merge-queue admission and scoped Keepe
 
 ## Decision sources
 
-References use C = `rust/plangraph-cli/src`, L = `C/land`, S = `rust/pg-spawnd/src`, W = `rust/worker-core/src`, K = `src/plangraph/keeper`, and A = `src/plangraph/spawner`. ENTRY-approval-paths.md supplies the historical inventory IDs. The original inventory reported 31 vote paths and 49 approval consumers. These are planning counts, with the G0a and G0b ownership below. PR #1450 (D-7264) landed the combined-range gate. G2a landed in PR #1442 (D-7256). Resolve G3’s typed verdict and protected capture and `PIPELINE-REPAIR-PATH-ACTIVATION` before activation. Land R1g’s shared protected queue-group reader before this wiring touches the shared CI and landing files.
+References use C = `rust/plangraph-cli/src`, L = `C/land`, S = `rust/pg-spawnd/src`, W = `rust/worker-core/src`, K = `src/plangraph/keeper`, and A = `src/plangraph/spawner`. ENTRY-approval-paths.md supplies the historical inventory IDs. The original inventory reported 31 vote paths and 49 approval consumers. These are planning counts, with the G0a and G0b ownership below. PR #1450 (D-7264) landed the combined-range gate. G2a landed in PR #1442 (D-7256). G3 supplies typed verdicts and protected capture.
+
+The ordered implementation predecessor is `PIPELINE-REPAIR-PATH-GUARDS` (R1g). Record the edge from that item to this one and base this work on its landed reader and protected queue adapter. The six shared files are `L/mod.rs`, `L/go_collect.rs`, `L/finish.rs`, `.github/workflows/tests.yml`, `docs/landing-train.md` and `capabilities.toml`. R1g owns the first change to each. This item extends those landed files and uses `L/go_collect.rs::read_verified_merge_group`. A campaign's runtime repair activation is verified by R1g under D-7224 and is a precondition only for an active repair request.
 
 - **Landing order.** D-7266/D-7267 supersede the original alpha landing milestone and train cut, direct merge and tested fast-forward assumptions. The G0b hardening follows settlement of the **affected** legacy alpha tranches under D-7266, including compatible review imports, with PR #1449 retained as reference until the final tranche lands. G0a's live action is queue admission for an eligible PR to green main. Carry forward votes only for matching reviewed scope. Review a fix on its delta and check changed integration with the relevant context. Follow `skills/attended-implementer/references/landing.md:13-43`. D-7253 classifies ordinary text-only work, and D-7254 allows protected related members. Follow R1g's complete full-CI rule for repairs.
 - **Bootstrap review.** G2a review r2 sized the original automatic-recovery proposal at 473 lines. Review r4 settled the 11-file, 394-line slot-only cut described in `docs/specs/PIPELINE-REVIEW-SLOT-BOOTSTRAP.md`. The landed bootstrap is the ordinary two distinct admitted families rule and remains a test control. G2b owns pinned retry, replacement receipt rechecks and failover.
@@ -57,6 +59,14 @@ The installed sequence is whole-range parts → protected join and current-head 
 
 An active repair delegates membership, rehearsal, hand retirement, full-suite proof and closure facts to `PIPELINE-REPAIR-PATH-GUARDS`. G0a consumes its protected authorization and applies the same queue effect and close fence. It owns neither a second repair authority nor an independent direct merge path. A protected repair receipt supplies no credit for unrelated ordinary review slots.
 
+Register the installed command and protected ingress in the existing TOML capability index. Add the headings with the anchors shown here to the named documentation already in the write set. Document the service identity requirement for the internal ingress.
+
+| `capabilities.toml` table name | `documentation` |
+| --- | --- |
+| `plangraph review --managed-landing` | `docs/REVIEW-METHOD.md#managed-landing-review` |
+| `plangraph land-train queue-reviewed` | `docs/landing-train.md#queue-a-reviewed-pull-request` |
+| `plangraph keeper-policy review-actions` | `docs/keeper-operations.md#protected-review-actions-ingress` |
+
 ## Reuse
 
 Keep the existing splitter, Git writer attribution, run record/receipt reader and binding, gate range math and status client, GO bindings and full-CI observations, merge-body formatting, train journal semantics, PostgreSQL advisory locking, and Keeper event, deployment and receipt contracts. The managed entry points supply private proof and effect ownership at those boundaries. Use the existing PostgreSQL dependency in `rust/plangraph-cli/Cargo.toml` and the advisory transaction contract in `K/db_pg.py:251-261`. `C/keeper_policy.rs::run` already owns the Keeper policy command family; its existing refresh entry keeps its current behavior. Citation text and legacy mirrored receipts remain useful to existing readers. When reusing earlier commits, preserve protected-base provenance and the source-only review boundary. `70cba0acd` (native replay) and `a0402ae90` (scheduled handoff) serve deferred callers.
@@ -92,11 +102,7 @@ G0a applies only to the scoped paths above. Generic writer acceptance and push, 
 
 ## Acceptance
 
-Use the ordered card/tree write set and its per-file estimates. The estimate is 86 files and 11,257 added plus deleted lines and includes Rust managed Keeper close and journal work with PostgreSQL and race fixtures, split admission and audit settlement, and protected queue and CI integration. D-7207 permits no new Python in this cut. Preserve the legacy controls specified by the card. Run each Rust package command in order. Use the installed CLI with real split supervisor and local fixture forge, plus the existing PostgreSQL fixture from `rust/test_support/keeper_postgres.rs`. Exercise the managed preview, full parts review, protected status, queue action, required group check, merged read-back and scoped finish. Deployment requires the protected service and branch configuration, compatible archive proof and replay evidence. Apply the base changelog and docs-map gates using `rust/pg-policy/src/changelog_docs.rs` and canonical fragments. Record the actual scope before review and obtain the review and CI required for the exact candidate. The queue rollout uses the reviewed implementation under D-7267.
-
-### Reviewed fallback scope for independent import and coverage
-
-If the planner elects to land history/coverage ahead of the live route conversion, use only `W/review_part_acceptance.rs::validate_review_join_with_families` and `C/review_gate.rs::check` as decision points, with private typed inputs, fixtures and mapped docs. In the join, re-read a frozen archive by run/digest and validate archived-unpinned compatibility, writer exclusions, dissent and distinct families per part plus integration. Return uncovered slots and private coverage facts. In the gate check, replay the same validator over the authoritative manifest and exact Git range with the tier contract and strict delta/fix-tail rules, then require current SHA for status. Fresh votes still require the protected evidence already available from G3. Legacy approval files can carry locators to the frozen inputs. Add no admission, reseat, live roster/shadow, audit relay, new candidate index, queue effect or Keeper close. Decline any gate success that depends on a pending audit the two checks cannot prove disposed. This alternative needs the historical archive and L1 manifest input and T2's agreed tier/coverage input to run with real policy values. Estimate 7 files and about 980 added plus deleted lines, including 2 decision files, their 2 fixture files and 3 mapped docs/changelog files. It decides import and tier coverage without dispatch and leaves the rest of the managed route without G0a's end-to-end guarantee. G0a remains the requested priority cut.
+Use the ordered card/tree write set and its per-file estimates. The estimate is 87 files and 11,269 added plus deleted lines and includes Rust managed Keeper close and journal work with PostgreSQL and race fixtures, split admission and audit settlement, and protected queue and CI integration. D-7207 permits no new Python in this cut. Preserve the legacy controls specified by the card. Run each Rust package command in order. Use the installed CLI with real split supervisor and local fixture forge, plus the existing PostgreSQL fixture from `rust/test_support/keeper_postgres.rs`. Exercise the managed preview, full parts review, protected status, queue action, required group check, merged read-back and scoped finish. Deployment requires the protected service and branch configuration, compatible archive proof and replay evidence. Apply the base changelog and docs-map gates using `rust/pg-policy/src/changelog_docs.rs` and canonical fragments. Record the actual scope before review and obtain the review and CI required for the exact candidate. The queue rollout uses the reviewed implementation under D-7267.
 
 ## Later slices (G0b)
 
