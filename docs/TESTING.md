@@ -293,7 +293,14 @@ answer one real failure.
    `test_failing_repo_cached_for_ttl` clears `stall._cache` by hand and fails when
    the order changes.
 3. No fixed sleeps and no wall-clock upper bounds. Wait on a condition with a
-   generous deadline, or inject the clock. Examples:
+   generous deadline, inject the clock, or assert the work the scanner performs.
+   Rust redaction tests count examined input bytes for long near matches and
+   unfinished private-key blocks. The `clock_contracts` Rust target drives the
+   live Python timer seams with a Rust-owned monotonic clock and deterministic
+   transport or thread fixtures. The snapshot fixture starts the actual writer
+   and bounds its first two automatic builds by their injected-clock deadlines.
+   In-process Python tests share the checkout import and environment scope in
+   `rust/test_support/python.rs`. Examples:
    tests/test_spawner_base_fresh.py `test_probe_budget_counts_routing_time_spent_before_the_run_record`
    (`assert 1.82 < 1.8`, five reruns); `test_admission_timeout_fails_original_run_records`
    (`assert 1 > 1` against a 0.3 s watchdog); pg-spawnd/tests/placement_spawn.rs:132

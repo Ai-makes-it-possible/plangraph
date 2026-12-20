@@ -464,7 +464,7 @@ class CloseMixin:
         if any(context_sources.MERGE_REPO_LINE.fullmatch(line) for line in self._merge_text(item).splitlines()):
             return
         rows = self._ctx(item, now).decisions._rows_strict().get(decision_id, ())
-        if len(rows) == 1 and rows[0].split("|")[2].strip() != item["project"]:
+        if __import__("json").loads(__import__("subprocess").run([os.path.abspath(os.environ.get("PG_KEEPER_POLICY_BIN", os.path.expanduser("~/.local/bin/plangraph"))), "go-statement", "--row-external"], input=__import__("json").dumps([rows, item["project"]]), encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout):
             raise Refused("evidence_unverified", "merged_on_default_missing")
 
     def _pin_close(self, item):

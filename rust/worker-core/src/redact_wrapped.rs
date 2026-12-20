@@ -57,6 +57,7 @@ fn mask_spans(text: &str, spans: impl Iterator<Item = (usize, usize)>) -> String
     out
 }
 
+/// Locate wrapped tokens and check each examined body byte against its alphabet.
 fn wrapped_spans(text: &str) -> Vec<(usize, usize)> {
     static PREFIX: OnceLock<regex::Regex> = OnceLock::new();
     let re = PREFIX.get_or_init(prefix_regex);
@@ -80,8 +81,11 @@ fn wrapped_spans(text: &str) -> Vec<(usize, usize)> {
             - 1;
         let floor = super::redact_tokens::SPECS[index].floor;
         let limit = super::redact_tokens::SPECS[index].wrapped_limit();
-        let allowed =
-            |b: u8| b.is_ascii() && bodies[index].is_match(std::str::from_utf8(&[b]).unwrap());
+        let allowed = |b: u8| {
+            #[cfg(test)]
+            crate::redact::work_tests::scanned(1);
+            b.is_ascii() && bodies[index].is_match(std::str::from_utf8(&[b]).unwrap())
+        };
         let bytes = text.as_bytes();
         let mut end = m.end();
         let mut count = 0;

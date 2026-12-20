@@ -77,6 +77,7 @@ pub mod git;
 mod go_collect;
 mod go_collect_cli;
 mod go_document;
+mod go_keeper;
 mod go_land;
 #[cfg(test)]
 mod go_land_tests;

@@ -607,15 +607,6 @@ def test_probe_timeout_is_bounded():
     assert PROBE_TIMEOUT_S == 2.0
 
 
-def test_prober_answers_unreachable_peers_within_budget():
-    prober = _Prober(_cfg(), {"http://192.0.2.1:8765": {}})
-    started = time.monotonic()
-    healthy = prober("http://192.0.2.1:8765")
-    elapsed = time.monotonic() - started
-    assert healthy is False
-    assert elapsed < 4.0, f"probe blocked for {elapsed:.1f}s"
-
-
 def test_prober_prime_probes_peers_concurrently():
     endpoints = {f"http://10.255.255.{i}:8765": {} for i in (1, 2, 3)}
     prober = _Prober(_cfg(), endpoints)

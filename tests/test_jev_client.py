@@ -421,19 +421,6 @@ def test_connection_refused_is_unavailable():
     assert answer.reason.startswith("connect failed:")
 
 
-def test_timeout_is_recorded_and_bounded(fake_server, tmp_path):
-    fake_server.delay = 1.0
-    fake_server.body = _ok_body("m", {"q": _answer_json()})
-    cfg = _cfg(url=fake_server.url, timeout_s=0.3)
-    env = dict(_no_key_env(tmp_path), JEV_API_KEY=SECRET)
-    started = time.monotonic()
-    answer = jev.ask("s", {"q": _question()}, cfg, env=env)["q"]
-    elapsed = time.monotonic() - started
-    assert answer.status == "timeout"
-    assert answer.reason == "timeout after 0.3s"
-    assert elapsed < 2.0
-
-
 def test_bad_response_bodies(fake_server, tmp_path):
     cfg = _cfg(url=fake_server.url)
     env = dict(_no_key_env(tmp_path), JEV_API_KEY=SECRET)

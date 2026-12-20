@@ -223,7 +223,7 @@ fn leaf(before: Option<Entry>, after: Option<Entry>) -> Option<char> {
 }
 
 /// Decode trailing trailer paragraphs, preserving continued values as a single trailer.
-pub(in crate::keeper_policy) fn trailer_values(message: &str, label: &str) -> Vec<String> {
+pub(crate) fn trailer_values(message: &str, label: &str) -> Vec<String> {
     static PARAGRAPH: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"\n[ \t]*\n").unwrap());
     static TRAILER: LazyLock<regex::Regex> =

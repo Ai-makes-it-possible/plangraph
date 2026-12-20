@@ -1,0 +1,1 @@
+Merged GO scans skip the native projection when every head already has dated evidence. An unavailable projection preserves previously established proofs, and Keeper checks part candidates only until the scan is complete.

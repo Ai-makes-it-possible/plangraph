@@ -284,15 +284,18 @@ fn redact_plain_order_never_reveals_pieces_masked_by_old_order() {
     assert!(guarded.into_iter().all(|tested| tested));
 }
 
+/// Apply the unshielded rule order used by older redaction callers.
 fn main_order(text: &str) -> String {
     // Main's primitives/order, without P; inputs need no PEM/Bearer/blob rules.
     let rs = super::patterns();
-    let out = rs[3..5].iter().fold(text.to_owned(), |out, rule| {
-        rule.replace_all(&out, "$1$2$3[REDACTED]").into_owned()
-    });
+    let out = rs[super::ASSIGNMENTS]
+        .iter()
+        .fold(text.to_owned(), |out, rule| {
+            rule.replace_all(&out, "$1$2$3[REDACTED]").into_owned()
+        });
     let out = crate::redact_wrapped::redact_wrapped(&out);
     let out = crate::redact_tokens::redact_url_userinfo(&out);
-    rs[5..8].iter().fold(out, |out, rule| {
+    rs[super::STRUCTURED_TOKENS].iter().fold(out, |out, rule| {
         rule.replace_all(&out, "[REDACTED]").into_owned()
     })
 }
@@ -309,7 +312,10 @@ fn redact_shield_markers_preserve_literal_text_and_mask_continuations() {
             );
             let expected = format!("{marker} API_KEY=[REDACTED]{nl}next retained");
             assert_eq!(
-                crate::redact_wrapped::join_shielded_assignments(&text, &super::patterns()[3..5]),
+                crate::redact_wrapped::join_shielded_assignments(
+                    &text,
+                    &super::patterns()[super::ASSIGNMENTS]
+                ),
                 expected
             );
             assert_eq!(redact(&text), expected);
@@ -320,7 +326,10 @@ fn redact_shield_markers_preserve_literal_text_and_mask_continuations() {
 #[test]
 fn redact_shielded_join_preserves_all_names_separators_and_values() {
     let join = |text: &str| {
-        crate::redact_wrapped::join_shielded_assignments(text, &super::patterns()[3..5])
+        crate::redact_wrapped::join_shielded_assignments(
+            text,
+            &super::patterns()[super::ASSIGNMENTS],
+        )
     };
     let text = (0..12)
         .map(|i| format!("\"API_KEY\" : value{i}"))

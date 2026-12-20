@@ -1,10 +1,12 @@
 //! Policy for verified evidence assembled by Keeper.
 
 mod deploy_snapshot;
+pub(crate) use deploy_snapshot::objects::trailer_values;
 mod lane_ancestry;
 mod local;
 mod merge_refresh;
 mod merge_scope;
+pub(crate) use merge_scope::part_deliveries;
 mod merged_pr_batch;
 mod refresh_observations;
 #[cfg(unix)]

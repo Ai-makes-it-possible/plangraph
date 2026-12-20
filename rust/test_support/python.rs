@@ -4,13 +4,18 @@ pub(super) mod cargo_manifest;
 use cargo_manifest::manifest_dir;
 use std::{env, path::Path, process::Command};
 
+pub(crate) fn checkout_source() -> std::path::PathBuf {
+    manifest_dir()
+        .ancestors()
+        .map(|dir| dir.join("src"))
+        .find(|dir| dir.join("plangraph").is_dir())
+        .expect("crate must belong to a plangraph checkout")
+}
+
 /// Pick the checkout's venv or a system Python and replace inherited Python settings.
 pub fn command() -> Command {
-    let manifest = manifest_dir();
-    let root = manifest
-        .ancestors()
-        .find(|dir| dir.join("src/plangraph").is_dir())
-        .expect("crate must belong to a plangraph checkout");
+    let source = checkout_source();
+    let root = source.parent().expect("source directory has a checkout");
     let (bin, venv_python, system_python) = if cfg!(windows) {
         ("Scripts", "python.exe", "python.exe")
     } else {
@@ -45,7 +50,7 @@ pub fn command() -> Command {
             "PATH",
             env::join_paths(path).expect("valid executable search path"),
         )
-        .env("PYTHONPATH", root.join("src"))
+        .env("PYTHONPATH", &source)
         .env_remove("VIRTUAL_ENV")
         .env_remove("PYTHONHOME")
         // A placed spawner run exports its host identity; a test's registry names other hosts.
@@ -58,6 +63,78 @@ pub fn command() -> Command {
     }
     command
 }
+
+/// Compile the interpreter fixture only in test binaries that depend on PyO3.
+#[allow(unused_macros)]
+macro_rules! embedded_python_scope {
+    ($source:path $(, $key:literal = $value:expr)*) => {
+        mod embedded_python {
+            use pyo3::{prelude::*, types::PyList};
+            use std::sync::Mutex;
+
+            static INTERPRETER: Mutex<()> = Mutex::new(());
+
+            struct Scope<'py, 'env> {
+                sys: Bound<'py, PyModule>,
+                original_path: Bound<'py, PyList>,
+                env: Bound<'py, PyAny>,
+                saved: Vec<(&'env str, Option<Bound<'py, PyAny>>)>,
+            }
+
+            impl Drop for Scope<'_, '_> {
+                fn drop(&mut self) {
+                    self.sys
+                        .setattr("path", &self.original_path)
+                        .expect("restore Python import path");
+                    for (key, value) in self.saved.drain(..).rev() {
+                        match value {
+                            Some(value) => self.env.set_item(key, value),
+                            None if self.env.contains(key).unwrap_or(false) => {
+                                self.env.del_item(key)
+                            }
+                            None => Ok(()),
+                        }
+                        .expect("restore Python fixture environment");
+                    }
+                }
+            }
+
+            /// Run a test against the checkout, restoring interpreter globals on unwind.
+            pub(super) fn with_source(test: impl FnOnce(Python<'_>) -> PyResult<()>) {
+                let settings: &[(&str, &str)] = &[$(($key, $value)),*];
+                let _guard = INTERPRETER
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                Python::attach(|py| {
+                    let sys = py.import("sys").unwrap();
+                    let original_path = sys.getattr("path").unwrap().cast_into::<PyList>().unwrap();
+                    let path = original_path.get_slice(0, original_path.len());
+                    let source = $source();
+                    path.insert(0, source.to_str().expect("Python source path is UTF-8"))
+                        .unwrap();
+                    let mut scope = Scope {
+                        env: py.import("os").unwrap().getattr("environ").unwrap(),
+                        sys,
+                        original_path,
+                        saved: Vec::new(),
+                    };
+                    scope.sys.setattr("path", path).unwrap();
+                    for &(key, value) in settings {
+                        scope.saved.push((key, scope.env.get_item(key).ok()));
+                        scope.env.set_item(key, value).unwrap();
+                    }
+                    if let Err(error) = test(py) {
+                        error.print(py);
+                        panic!("embedded Python fixture failed");
+                    }
+                });
+            }
+        }
+    };
+}
+
+#[allow(unused_imports)]
+pub(crate) use embedded_python_scope;
 
 /// Find a CLI in the active test archive or Cargo build directory.
 #[allow(dead_code)] // Only tests that invoke a Rust CLI from Python need this.

@@ -6,6 +6,85 @@ use std::{
 
 #[path = "../../test_support/python.rs"]
 mod test_python;
+
+#[test]
+fn merged_go_scan_skips_completed_work_and_unavailable_projections() {
+    let output = test_python::command()
+        .env("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"))
+        .args(["-c", r#"
+import subprocess
+from types import SimpleNamespace
+from unittest.mock import patch
+from plangraph.keeper.store_runs import RunsMixin
+
+head = 'a' * 40
+item = {'key': 'demo:A', 'project': 'demo'}
+
+class Scan(RunsMixin):
+    decisions = SimpleNamespace(
+        _rows_strict=lambda: {'D-1': ['| D-1 | demo | GO demo:A |']},
+        fields=lambda did: {'date': '2026-12-01'})
+    def _ctx(self, item, now):
+        return SimpleNamespace(decisions=self.decisions)
+    def _merge_project(self, item):
+        return item['project']
+    def _adapter(self, name):
+        return None
+    def _merged_go_proof(self, item, did, now, *, all_work=False):
+        assert did == 'D-1', 'proof checked after the earlier row completed the scan'
+        return head, None
+
+scan = Scan()
+complete = {head: {'decision_id': 'D-1'}}
+with patch.object(subprocess, 'run', side_effect=AssertionError('launched after all heads were dated')):
+    scan._merged_scan_go_rows(item, complete, 1)
+for failure in (FileNotFoundError('missing'), subprocess.TimeoutExpired('policy', 10),
+                subprocess.CalledProcessError(2, 'policy')):
+    with patch.object(subprocess, 'run', side_effect=failure) as run:
+        proofs = {head: {}}
+        scan._merged_scan_go_rows(item, proofs, 1)
+        assert proofs == {head: {}}
+        assert run.call_count == 1
+
+def exercise_reply(reply, expected):
+    real_run = subprocess.run
+    def run(args, **kwargs):
+        if args[2] == '--keeper-request':
+            return subprocess.CompletedProcess(args, 0, reply)
+        assert args[2:4] == ['--keeper-reply', 'scan-scopes']
+        return real_run(args, **kwargs)
+    with patch.object(subprocess, 'run', side_effect=run) as patched:
+        proofs = {head: {}}
+        scan._merged_scan_go_rows(item, proofs, 1)
+        assert proofs == expected
+        assert patched.call_count == 2
+
+exercise_reply('{"statement": ["D-1", "D-2"]}', complete)
+for malformed in ['{"statement": 123}', '{"statement":{"D-1":true}}', '{"statement":["D-1", 2]}']:
+    exercise_reply(malformed, {head: {}})
+
+del scan.decisions.fields
+assert not scan._go_row_dated(scan.decisions, 'D-1')
+exercise_reply('{"statement": ["D-1"]}', complete)
+
+held = {head: {'decision_id': 'D-1'}, 'b' * 40: {}}
+for adapter in [
+    patch.object(scan, '_merge_project', side_effect=OSError('repository unavailable')),
+    patch.object(scan, 'decisions', SimpleNamespace(fields=lambda _: {'date': '2026-12-01'})),
+]:
+    with adapter, patch.object(subprocess, 'run', side_effect=AssertionError('launched without inputs')):
+        scan._merged_scan_go_rows(item, held, 1)
+        assert held == {head: {'decision_id': 'D-1'}, 'b' * 40: {}}
+        assert scan._merged_go_scope('D-1', item, 1) == (False, None)
+
+"#])
+        .output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
 /// Keeper refuses unavailable or invalid parser replies and ignores PATH lookup.
 #[test]
 fn keeper_go_parser_uses_the_configured_binary_and_fails_closed() {
@@ -18,6 +97,7 @@ import shutil
 import os
 import subprocess
 from unittest.mock import patch
+from plangraph.keeper.store_runs import go_key_scope
 from plangraph.keeper.store_waiver import _go_statement
 
 with patch.object(shutil, 'which', side_effect=AssertionError('consulted PATH')):
@@ -28,8 +108,15 @@ for failure in [FileNotFoundError('missing'), subprocess.TimeoutExpired('parser'
                 subprocess.CalledProcessError(1, 'parser')]:
     with patch.object(subprocess, 'run', side_effect=failure):
         assert _go_statement('GO #12') is None
-for invalid in [b'bad-json', b'{}', b'true']:
-    with patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, invalid)):
+        assert go_key_scope(None) is None
+real_run = subprocess.run
+for invalid in ['bad-json', '{}', 'true', '{"statement":123}', '{"statement":["GO #12"]}']:
+    def run(args, **kwargs):
+        if args[2] == '--keeper-request':
+            return subprocess.CompletedProcess(args, 0, invalid)
+        assert args[2:4] == ['--keeper-reply', 'statement']
+        return real_run(args, **kwargs)
+    with patch.object(subprocess, 'run', side_effect=run):
         assert _go_statement('GO #12') is None
 with patch.dict(os.environ, PG_KEEPER_POLICY_BIN='relative-parser'), \
      patch.object(subprocess, 'run', side_effect=AssertionError('ran a relative parser')):
@@ -45,22 +132,37 @@ with patch.dict(os.environ, PG_KEEPER_POLICY_BIN='relative-parser'), \
     );
 }
 
-/// A companion ruling cannot supply a head to the accepted GO when checking a merged part.
 #[test]
-fn keeper_merged_part_ignores_sibling_rulings() {
+fn merged_go_scope_fails_closed_on_untyped_replies() {
     let output = test_python::command()
         .env("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"))
         .args([
             "-c",
             r#"
+import subprocess
+from types import SimpleNamespace
+from unittest.mock import patch
 from plangraph.keeper.store_runs import RunsMixin
 
-class NoProof:
+class Store(RunsMixin):
+    def _merge_project(self, item):
+        return item['project']
     def _adapter(self, name):
-        raise AssertionError('checked a proof without a GO-HEAD in the accepted statement')
+        return None
 
-row = 'RULINGS (1) GO aaaaaaaa; Batch 3, part head bbbbbbbb (2) NO GO; GO-HEAD ' + 'f' * 40
-assert RunsMixin._merged_go_part(NoProof(), {}, row) is None
+item = {'key': 'demo:A', 'project': 'demo'}
+decisions = SimpleNamespace(_rows_strict=lambda: {'D-1': ['| D-1 | demo | GO demo:A |']})
+real_run = subprocess.run
+for reply in ['{"statement":123}', '{"statement":{"a":1,"b":2}}',
+              '{"statement":["true",null]}', '{"statement":[true,"bad-head"]}',
+              '{"statement":[false,"' + 'a' * 40 + '"]}']:
+    def run(args, **kwargs):
+        if args[2] == '--keeper-request':
+            return subprocess.CompletedProcess(args, 0, reply)
+        assert args[2:4] == ['--keeper-reply', 'scope-resolve']
+        return real_run(args, **kwargs)
+    with patch.object(subprocess, 'run', side_effect=run):
+        assert Store()._merged_go_scope('D-1', item, 0, decisions=decisions) == (False, None)
 "#,
         ])
         .output()
@@ -151,7 +253,7 @@ from plangraph.keeper.store_waiver import _go_statement
 cells = ['premise changed'] * 7000 + ['GO #7', '(18:30Z) GO #8', 'RULINGS (1) GO #9']
 with patch.object(subprocess, 'run', wraps=subprocess.run) as parse:
     rows = list(map(_go_statement, cells))
-    print(json.dumps([parse.call_count, [row for row in rows if row is not None]]))
+    print(json.dumps([[call.args[0][2] for call in parse.call_args_list], [row for row in rows if row is not None]]))
 "#,
         ])
         .env("PG_KEEPER_POLICY_BIN", binary)
@@ -164,7 +266,17 @@ with patch.object(subprocess, 'run', wraps=subprocess.run) as parse:
     );
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&answer.stdout).unwrap(),
-        serde_json::json!([3, ["GO #7", "GO #8", "GO #9"]])
+        serde_json::json!([
+            [
+                "--keeper-request",
+                "--keeper-reply",
+                "--keeper-request",
+                "--keeper-reply",
+                "--keeper-request",
+                "--keeper-reply"
+            ],
+            ["GO #7", "GO #8", "GO #9"]
+        ])
     );
 }
 
