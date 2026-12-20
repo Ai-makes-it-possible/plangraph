@@ -276,12 +276,23 @@ fn ci_select_landing_and_duplicate_evidence() {
     assert!(evidence::landing(&[auth, built, refused], &tree, 12).is_none());
     let statuses = [json!({"context": "train-ci", "state": "success",
         "creator": {"login": "github-actions[bot]"}, "description": format!("{tree} pr 37 run 12 attempt 1")})];
+    let runs = json!({"workflow_runs": [{"id": 12, "head_sha": tree, "event": "pull_request",
+        "status": "completed", "conclusion": "success", "run_attempt": 1}]});
     assert_eq!(
-        evidence::duplicate(&statuses, &tree, 37, 15),
+        evidence::duplicate(&statuses, &runs, &tree, &tree, 37, 15),
         Some("success")
     );
-    assert_eq!(evidence::duplicate(&statuses, &tree, 37, 12), None);
-    assert_eq!(evidence::duplicate(&statuses, &tree, 36, 15), None);
+    for (runs, head, pr, run) in [
+        (&Value::Null, tree.as_str(), 37, 15),
+        (&runs, "wrong head", 37, 15),
+        (&runs, tree.as_str(), 37, 12),
+        (&runs, tree.as_str(), 36, 15),
+    ] {
+        assert_eq!(
+            evidence::duplicate(&statuses, runs, head, &tree, pr, run),
+            None
+        );
+    }
 }
 
 /// Replay the old gate's tests, with the approved removal of the Windows requirement.

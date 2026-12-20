@@ -103,6 +103,7 @@ fn select(root: &Path, argv: &[String]) -> Result<(), String> {
             "merge",
             "run-id",
             "statuses",
+            "runs",
             "tree",
             "land-creator-id",
         ],
@@ -148,8 +149,14 @@ fn select(root: &Path, argv: &[String]) -> Result<(), String> {
             });
     }
     let duplicate = if candidate && args.get("event") == "pull_request" {
+        let runs = fs::read(args.get("runs"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or(Value::Null);
         evidence::duplicate(
             &statuses,
+            &runs,
+            head,
             args.get("merge"),
             args.id("pr-number")?,
             args.id("run-id")?,
