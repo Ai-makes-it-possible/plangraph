@@ -1,8 +1,8 @@
+mod delivery;
 mod release;
 mod trace;
 mod warming;
 mod writer;
-
 use super::*;
 use crate::keeper_policy::refresh_preview::{shared_library, Python};
 
@@ -137,12 +137,12 @@ fn scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch() {
         .unwrap()
         .truth()
         .unwrap());
-
     let scan = namespace.call(&[], &[]).unwrap();
     exercise_batch_observations(&py, &scan);
     prepare_and_settle_real_refs(&py, &session, &namespace.call(&[], &[]).unwrap());
     release::exercise_host_sync_close(&py);
     release::exercise_legacy_frozen_close(&py);
+    delivery::exercise_spec_only_landings(&py);
     trace::exercise_caught_worker_trace(&py);
     writer::exercise_native_control(&py);
     super::super::python::budget_test::exercise_cold_scheduled_refresh(&py);

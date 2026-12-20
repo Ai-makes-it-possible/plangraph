@@ -3,6 +3,8 @@ use super::python::Result;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(super) const SPEC_ONLY_LANDING: &str = "spec_only_landing";
+
 /// Attach the same PR and refusal rows to the daemon's read-only response.
 pub(super) fn attach_dispositions(session: &super::Session<'_>, report: &mut Value) -> Result<()> {
     let mut proposals = Proposals::default();
@@ -264,6 +266,7 @@ fn deployment_gate(reason: &str) -> &'static str {
     }
 }
 
+/// Give each named Keeper refusal its stable report class.
 fn refusal_gate(reason: &str) -> &'static str {
     let (code, detail) = reason.split_once(": ").unwrap_or((reason, ""));
     let detail = detail.split_once(':').map_or(detail, |(name, _)| name);
@@ -281,6 +284,7 @@ fn refusal_gate(reason: &str) -> &'static str {
         (_, "merged_pr_missing" | "merged_pr_proof_unavailable" | "merged_on_default_missing") => {
             "proof_missing"
         }
+        (_, SPEC_ONLY_LANDING) => SPEC_ONLY_LANDING,
         (_, "deploy_pending") => "deployment_pending",
         (_, "owner_hold") => "owner_hold",
         (_, "role_not_applicable") => "role_not_applicable",
@@ -349,6 +353,7 @@ mod tests {
         );
     }
 
+    /// A spec-only landing keeps its refusal class in the structured preview.
     #[test]
     fn refresh_report_keeps_refusals_deployment_gates_and_partial_deliveries() {
         let mut report = Proposals::default();
@@ -359,7 +364,8 @@ mod tests {
                 {"key":"demo:B","state":"claimed","reason":"evidence_unverified: deploy_pending: live_evidence_missing, node:unit"},
                 {"key":"demo:C","state":"in_review","reason":"locked: item is DONE"},
                 {"key":"demo:D","state":"open","reason":"evidence_unverified: merged_pr_missing"},
-                {"key":"demo:E","state":"open","reason":"coverage: review seat evidence missing"}
+                {"key":"demo:E","state":"open","reason":"coverage: review seat evidence missing"},
+                {"key":"demo:G","state":"open","reason":"evidence_unverified: spec_only_landing"}
             ],
             "deployment_pending": [{"key":"demo:B","missing":["live_evidence_missing","node:unit"]}],
             "parts": [{"key":"demo:F","project":"demo","pr":27,"merge_sha":"part"}],
@@ -380,6 +386,7 @@ mod tests {
                 "proof_missing",
                 "seats",
                 "partial_delivery",
+                "spec_only_landing",
             ])
         );
         assert!(report

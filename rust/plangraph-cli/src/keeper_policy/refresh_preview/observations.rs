@@ -4,6 +4,8 @@ use crate::keeper_policy::{merged_pr_batch, refresh_observations};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
+pub(super) const LANDING_WARM_SECONDS: f64 = 8.;
+
 /// Warm the pinned repository once and publish only completed evidence.
 pub(super) fn warm<'py>(
     py: &'py Python,
@@ -34,7 +36,7 @@ pub(super) fn warm<'py>(
         .map(str::to_ascii_lowercase)
         .collect();
     let landing = timed(py, "landing_warm", true, || {
-        with_budget(py, timeout(py, 8.)?, || {
+        with_budget(py, timeout(py, LANDING_WARM_SECONDS)?, || {
             warm_landings(py, scan, git, project, index, candidates, &deliveries)
         })
     });
@@ -95,7 +97,7 @@ fn deliveries<'py>(
     Ok(deliveries)
 }
 
-/// Warm all distinct landing SHAs with one call and keep Keeper's generation cache in use.
+/// Warm the diff and forge observations for each distinct landing in this generation.
 fn warm_landings<'py>(
     py: &'py Python,
     scan: &Object<'py>,
@@ -117,6 +119,7 @@ fn warm_landings<'py>(
             }
         }
     }
+    py.warm_delivery_classes(git, project, index, &seen)?;
     let commits = py.json(&commits)?;
     let ci = scan.method("_adapter", &[&py.text("ci")?])?;
     let forge = timed(py, "merged_pr_for", false, || {

@@ -90,3 +90,92 @@ fn a_cancelled_wait_does_not_repeat_the_pending_write() {
     .unwrap();
     assert_eq!(queued, ["run-next"]);
 }
+
+/// Keep a real supervisor handle alive after its real gate permit is released.
+#[cfg(unix)]
+#[test]
+fn supervisor_is_not_idle_until_released_run_handle_finishes() {
+    use super::super::group::Confinement;
+    use std::sync::mpsc::{self, Receiver, Sender};
+
+    struct Finishing {
+        permit: Option<Permit>,
+        released: Sender<()>,
+        resume: Receiver<()>,
+    }
+
+    impl Drop for Finishing {
+        fn drop(&mut self) {
+            drop(self.permit.take());
+            let _ = self.released.send(());
+            let _ = self.resume.recv_timeout(Duration::from_secs(10));
+        }
+    }
+
+    struct PausedAdmission {
+        gate: Arc<Gate>,
+        finishing: Mutex<Option<Finishing>>,
+    }
+
+    impl Admission for PausedAdmission {
+        fn acquire(&self, run_id: &str, cancelled: &AtomicBool) -> Admit {
+            let Admit::Granted(permit) = self.gate.acquire(run_id, cancelled) else {
+                panic!("the fixture run must acquire its permit");
+            };
+            let mut finishing = self.finishing.lock().unwrap().take().unwrap();
+            finishing.permit = Some(permit);
+            Admit::Granted(Permit::new(finishing))
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = SupervisorCfg::new(Config {
+        state_dir: dir.path().into(),
+        confinement: Confinement::Plain,
+        ..Config::default()
+    });
+    let mut supervisor = Supervisor::new(cfg).unwrap();
+    let (released, release_seen) = mpsc::channel();
+    let (resume, resume_seen) = mpsc::channel();
+    Arc::get_mut(&mut supervisor.runtime).unwrap().admission = Arc::new(PausedAdmission {
+        gate: supervisor.gate.clone(),
+        finishing: Mutex::new(Some(Finishing {
+            permit: None,
+            released,
+            resume: resume_seen,
+        })),
+    });
+
+    let run_id = "run-finishing";
+    assert!(supervisor.is_idle());
+    supervisor
+        .start(RunSpec {
+            run_id: run_id.into(),
+            job_id: "job-test".into(),
+            program: "true".into(),
+            args: Vec::new(),
+            cwd: dir.path().into(),
+            env: Vec::new(),
+            stdin: None,
+            base: Map::new(),
+            events: Vec::new(),
+            finish: None,
+            allow_shas: Default::default(),
+        })
+        .unwrap();
+    release_seen.recv_timeout(Duration::from_secs(5)).unwrap();
+    let counts = supervisor.counts();
+    assert_eq!((counts.running, counts.queued), (0, 0));
+    assert!(
+        supervisor.is_owned(run_id),
+        "the finishing handle is still live"
+    );
+    let idle_during_finish = supervisor.is_idle();
+    resume.send(()).unwrap();
+    assert!(supervisor.wait_finished(run_id, Duration::from_secs(5)));
+    assert!(supervisor.is_idle(), "the handle was reaped");
+    assert!(
+        !idle_during_finish,
+        "a released permit is not an idle supervisor"
+    );
+}

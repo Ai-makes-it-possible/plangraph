@@ -443,14 +443,16 @@ before embedded startup and print
 The deploy smoke requires `keeper: native merge refresh installed` in the journal
 for the restarted invocation. Verify that record before comparing scan counts.
 
-`pg-merge-close.service` calls `plangraph merge-close --keeper-scope` with the
-Keeper system credential. It warms the cursor range outside the writer lock
-and closes through Keeper in individual pages. A complete apply advances the
-per-repository cursor and retains keys that still need evidence. Failed
-repositories keep their preceding cursors. The cursor file is private to the
-Keeper service's state directory. The service journal includes `merged-part`
-lines for partial deliveries. Keeper publishes the snapshot after the close
-pages release the writer lock, or queues it if snapshot debounce is enabled.
+`pg-merge-close.service` calls `plangraph merge-close --keeper-scope` with the Keeper system credential.
+It warms the range before locking, closes in pages, and publishes or queues the snapshot after unlocking.
+A complete apply advances the private state directory's cursors for successful repositories and retains pending keys.
+Failed repositories retain their cursors. The journal reports partial deliveries as `merged-part`.
+
+A landing whose changed paths are all under `docs/specs/`, `changelog.d/`,
+or `docs-map.d/*.map` supplies no delivery evidence. Keeper reports
+`spec_only_landing` in `listed` when every landing for the item is spec-only.
+A landing that also changes code can close the item through the usual gates.
+
 The deployment scan reports `owner_hold` for missing feeder units on the local
 host while `feeder.off` is present. It uses the deploy role map for missing
 host and unit pairs, so a keeper-only host has no snapshot-pull requirement.

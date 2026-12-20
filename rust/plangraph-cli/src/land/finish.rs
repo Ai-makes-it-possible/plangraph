@@ -1,8 +1,8 @@
 //! `plangraph land-train finish`: close a landed train in one step.
 //!
-//! From the merged train PR it reads the head, the merge commit and the green tests run of the head,
-//! and the `GO-KEYS` from the train commits (the keeper's own `train_trailer_keys`, excluding the
-//! previous main). It writes the GO row (decisions log and changelog line of the router data
+//! It verifies the PR's merge is on main and reads the head's green tests run and `GO-KEYS`
+//! (the keeper's own `train_trailer_keys`, excluding previous main). It writes the GO row
+//! (decisions log and changelog line of the router data
 //! repository, next free `D-<n>`), checks the cell with the keeper's `go-row check`, opens the data
 //! PR from a temporary worktree, waits for its checks and merges it, then writes one deploy
 //! evidence row per `--deploy` and runs the project's automatic merge-close pass.
@@ -169,7 +169,7 @@ struct Landed {
     migration: Option<u32>,
 }
 
-/// Read forge evidence at the reported head and Git history at its canonical revisions.
+/// Verify the forge's landed merge before reading evidence and canonical Git history.
 fn read_landed(f: &Finish, host: &mut dyn Host) -> Result<Landed, String> {
     let slug = slug_of(host, &f.repo)?;
     let project = f
@@ -202,6 +202,7 @@ fn read_landed(f: &Finish, host: &mut dyn Host) -> Result<Landed, String> {
     ) else {
         return Err(format!("PR #{pr}: gh shows no head or merge commit"));
     };
+    close::verify_merge(host, &slug, &pr, head, merge)?;
     let repo_head = aliases.required(head)?.to_owned();
     let previous_main = aliases.required(&f.previous_main)?.to_owned();
     let run = match host.tests_run(&slug, branch, head)? {
@@ -274,7 +275,7 @@ pub fn finish(f: &Finish, host: &mut dyn Host) -> Result<Vec<String>, String> {
     let changelog = show(host, CHANGELOG)?;
     // Resume the existing row unless main has taken its decision ID.
     let mut stale = None;
-    let found = match resume::find_row(&log, f.pr, &landed) {
+    let found = match resume::find_row(&log, f.pr, &landed)? {
         Some((decision, cell)) => Some((decision, cell, Stage::Merged)),
         None => match resume::pushed_row(host, &f.data_repo, f.pr, &landed)? {
             Some((decision, _, Stage::Pushed { branch, .. }))

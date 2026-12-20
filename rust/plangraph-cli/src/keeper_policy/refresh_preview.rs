@@ -94,6 +94,7 @@ fn preview(options: &Options, ledger: Option<&Ledger>) -> Result<bool> {
     sys.set("stderr", &capture)?;
     let result = (|| {
         validate_prefix(&py, &sys, &interpreter)?;
+        py.bind_delivery_gate()?;
         let session = Session::new(&py, &options.store, &config)?;
         let scope = session.refresh(options, ledger, true)?;
         let counters = py.decode(&capture.method("getvalue", &[])?)?;
