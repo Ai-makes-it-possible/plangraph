@@ -306,6 +306,3 @@ documentation = "docs/setup.md#keeper-oversight-timer"
 
 ["plangraph host-sync --install-host-profile"]
 documentation = "docs/host-tools.md#worker-environment-from-host-profiles"
-
-["pg-worktree-sweep --reap-hand-writers"]
-documentation = "docs/pg-reap.md#scheduled-hand-writer-cleanup"

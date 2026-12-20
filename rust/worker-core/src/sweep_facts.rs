@@ -173,41 +173,7 @@ pub fn pulls(repo: &Path, branch: &str) -> io::Result<Vec<Pull>> {
     Ok(rows)
 }
 
-/// Query the clone's own origin and keep open pulls from forks as vetoes.
-pub(crate) fn origin_branch_pulls(repo: &Path, branch: &str) -> io::Result<Vec<Pull>> {
-    #[derive(Deserialize)]
-    struct OriginPull {
-        #[serde(flatten)]
-        pull: Pull,
-        #[serde(rename = "isCrossRepository")]
-        cross_repository: bool,
-    }
-    let origin = crate::lane_repo::destination(repo, "origin")
-        .map_err(|_| io::Error::other("origin repository identity unavailable"))?;
-    if origin.host.is_empty() {
-        return Err(io::Error::other("origin has no hosted pull requests"));
-    }
-    let target = crate::lane_repo::target(&origin.host, &origin.path);
-    let rows: Vec<OriginPull> =
-        serde_json::from_str(&pull_json(repo, Some(branch), Some(&target))?)?;
-    validate_pulls(rows.iter().map(|row| &row.pull))?;
-    // A fork's finished branch does not release a branch in the origin repository.
-    Ok(rows
-        .into_iter()
-        .filter(|row| !row.cross_repository || row.pull.state == "OPEN")
-        .map(|row| row.pull)
-        .collect())
-}
-
-/// Read the complete pull inventory used by the approved sweep.
 pub(crate) fn pull_inventory(repo: &Path, branch_name: Option<&str>) -> io::Result<Vec<Pull>> {
-    let rows: Vec<Pull> = serde_json::from_str(&pull_json(repo, branch_name, None)?)?;
-    validate_pulls(rows.iter())?;
-    Ok(rows)
-}
-
-/// Request the same bounded GitHub inventory for both sweep modes.
-fn pull_json(repo: &Path, branch_name: Option<&str>, origin: Option<&str>) -> io::Result<String> {
     let mut command = Command::new("gh");
     command.current_dir(repo).args([
         "pr",
@@ -218,20 +184,11 @@ fn pull_json(repo: &Path, branch_name: Option<&str>, origin: Option<&str>) -> io
     if let Some(name) = branch_name {
         command.args(["--head", name]);
     }
-    let fields = if let Some(origin) = origin {
-        command.args(["--repo", origin]);
-        "number,state,headRefOid,isCrossRepository"
-    } else {
-        "number,state,headRefOid"
-    };
-    command.args(["--limit", "1000", "--json", fields]);
-    output(&mut command)
-}
-
-/// Refuse truncated or malformed PR facts.
-fn validate_pulls<'a>(mut rows: impl ExactSizeIterator<Item = &'a Pull>) -> io::Result<()> {
+    command.args(["--limit", "1000", "--json", "number,state,headRefOid"]);
+    let text = output(&mut command)?;
+    let rows: Vec<Pull> = serde_json::from_str(&text).map_err(io::Error::other)?;
     if rows.len() >= 1000
-        || rows.any(|r| {
+        || rows.iter().any(|r| {
             !["OPEN", "CLOSED", "MERGED"].contains(&r.state.as_str())
                 || r.sha.len() != 40
                 || !r.sha.bytes().all(|b| b.is_ascii_hexdigit())
@@ -239,7 +196,7 @@ fn validate_pulls<'a>(mut rows: impl ExactSizeIterator<Item = &'a Pull>) -> io::
     {
         return Err(io::Error::other("incomplete PR inventory"));
     }
-    Ok(())
+    Ok(rows)
 }
 
 pub(crate) fn has_open_pull(branch: Option<&str>, head: &str, pulls: &[Pull]) -> bool {

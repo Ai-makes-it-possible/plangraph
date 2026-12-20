@@ -415,7 +415,3 @@ fn approved_reaper_keeps_a_worktree_of_a_protected_repository() {
     assert!(report.contains("protected project"), "{report}");
     assert!(tree.exists());
 }
-
-#[cfg(target_os = "linux")]
-#[path = "reaper/scheduled.rs"]
-mod scheduled;

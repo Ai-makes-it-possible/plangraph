@@ -1,11 +1,11 @@
-//! Automatic cleanup of finished checkouts and their reproducible build output.
+//! Guarded cleanup of reproducible Cargo targets.
 use crate::{
     cargo_cache, cargo_pool_trim, cleanup_policy,
     disk_hygiene::{Guards, Report},
     disk_runtime,
     main_target::GitMarkers,
     reap_journal,
-    sweep_facts::{self, Pull, UnitRef},
+    sweep_facts::{self, UnitRef},
 };
 use std::{
     env, fs, io,
@@ -14,15 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[path = "hand_writer.rs"]
-mod hand_writer;
-#[cfg(test)]
-#[path = "automatic_tests.rs"]
-mod tests;
-
-const ROOTS: &str = "PLANGRAPH_HAND_WRITER_ROOTS";
-pub(crate) const CARGO_TARGETS: &[&str] = &["target", "rust/target", "rust/worker/target"];
-type PullReader<'a> = dyn Fn(&Path, &str) -> io::Result<Vec<Pull>> + 'a;
+const CARGO_TARGETS: &[&str] = &["target", "rust/target", "rust/worker/target"];
 
 /// Skip external probes when all standard cache locations are absent.
 pub(crate) fn has_checkout_target(checkout: &Path) -> bool {
@@ -38,35 +30,6 @@ fn checkout_target_paths(checkout: &Path) -> impl Iterator<Item = (&'static str,
             .is_err_and(|error| error.kind() == io::ErrorKind::NotFound))
         .then_some((relative, path))
     })
-}
-
-/// Limit a pressure-triggered pass to cache directories.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    ClonesAndTargets,
-    TargetsOnly,
-}
-
-/// Reap hand writer data under configured roots and report each decision.
-pub fn reap_hand_writers(mode: Mode) -> io::Result<Report> {
-    let roots = hand_writer_roots();
-    if roots.is_empty() {
-        return Ok(Report::default());
-    }
-    match with_cleanup(Duration::from_secs(600), |cleanup, report| {
-        cleanup.hand_writers(&roots, mode, &sweep_facts::origin_branch_pulls, report);
-    }) {
-        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(Report {
-            skipped: vec![error.to_string()],
-            ..Report::default()
-        }),
-        result => result,
-    }
-}
-
-/// Read the same site root list for maintenance and disk-pressure passes.
-pub(crate) fn hand_writer_roots() -> Vec<PathBuf> {
-    crate::work_disks::configured_list(env::var_os(ROOTS).as_deref()).unwrap_or_default()
 }
 
 /// Serialize concurrent sweeps and load the site's existing pin, run and unit evidence.
@@ -117,21 +80,6 @@ pub(crate) struct Cleanup<'a> {
 }
 
 impl Cleanup<'_> {
-    /// Keep the outcome of each configured root, even if another root cannot be inspected.
-    pub(crate) fn hand_writers(
-        &self,
-        roots: &[PathBuf],
-        mode: Mode,
-        pulls: &PullReader<'_>,
-        report: &mut Report,
-    ) {
-        for root in roots {
-            if let Err(error) = hand_writer::inspect_root(self, root, mode, pulls, report) {
-                keep(report, root, error);
-            }
-        }
-    }
-
     /// Accept an explicitly configured canonical root, never a filesystem root.
     pub(crate) fn root(&self, path: &Path) -> io::Result<()> {
         self.check_time()?;
@@ -196,7 +144,7 @@ impl Cleanup<'_> {
     }
 
     /// Walk without following symlinks, refusing protected descendants and nested repositories.
-    fn measure(&self, path: &Path, own_git: Option<&Path>) -> io::Result<u64> {
+    fn measure(&self, path: &Path) -> io::Result<u64> {
         let policy = load_policy()?;
         let mut pending = vec![path.to_path_buf()];
         let mut bytes = 0u64;
@@ -216,16 +164,14 @@ impl Cleanup<'_> {
                 {
                     return Err(cleanup_policy::protected());
                 }
-                if own_git != Some(&path) {
-                    markers.observe(&name, meta.file_type());
-                }
+                markers.observe(&name, meta.file_type());
                 if meta.is_dir() {
                     pending.push(path);
                 } else if meta.is_file() && meta.nlink() == 1 {
                     bytes = bytes.saturating_add(meta.blocks().saturating_mul(512));
                 }
             }
-            if own_git != Some(directory.as_path()) && markers.is_repository() {
+            if markers.is_repository() {
                 return Err(io::Error::other("nested Git repository"));
             }
         }
@@ -277,14 +223,13 @@ impl Cleanup<'_> {
                     .ok_or_else(|| io::Error::other("Cargo target is leased"))?,
             ),
         };
-        let bytes = self.measure(path, None)?;
+        let bytes = self.measure(path)?;
         let removed = self.remove(
             root,
             path,
             repo,
             &meta,
             bytes,
-            "finished-cargo-target",
             || {
                 if !crate::private_targets::has_cache_tag(path) {
                     return Err(io::Error::other("Cargo cache marker changed"));
@@ -312,7 +257,6 @@ impl Cleanup<'_> {
         repo: &Path,
         meta: &fs::Metadata,
         bytes: u64,
-        rule: &str,
         confirm: impl FnOnce() -> io::Result<()>,
         report: &mut Report,
     ) -> io::Result<bool> {
@@ -321,7 +265,7 @@ impl Cleanup<'_> {
             root,
             path,
             true,
-            (Some(repo), Some(self.state), rule),
+            (Some(repo), Some(self.state), "finished-cargo-target"),
             |resolved| {
                 proof = (|| {
                     if resolved != path

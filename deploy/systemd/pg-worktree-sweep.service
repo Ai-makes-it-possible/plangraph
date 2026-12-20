@@ -1,10 +1,7 @@
 [Unit]
-Description=Reap finished hand-writer clones and report worktree cleanup candidates
+Description=Report worktrees eligible for approved cleanup
 
 [Service]
 Type=oneshot
-TimeoutStartSec=15min
 EnvironmentFile=%h/.config/plangraph/disk-hygiene.env
-EnvironmentFile=-%h/.config/plangraph/hand-writer-reaper.env
-ExecStartPre=%h/.local/bin/pg-worktree-sweep --reap-hand-writers
 ExecStart=%h/.local/bin/pg-worktree-sweep --repo ${PG_REPO} --root ${PG_WORKTREES} --root ${PG_CLAUDE_WORKTREES} --root ${PG_RUNS} --root ${PG_RUN_WORKTREES} --pins ${PG_PINS} --reap

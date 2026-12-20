@@ -1,5 +1,5 @@
 [Unit]
-Description=Reap finished hand-writer clones and report worktree cleanup candidates daily
+Description=Report worktree cleanup candidates daily
 
 [Timer]
 OnCalendar=daily
