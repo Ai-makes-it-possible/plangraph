@@ -2,10 +2,13 @@
 
 use crate::test_python;
 
+/// Place a registry-backed review using the projection from the checkout under test.
 #[test]
 fn registry_places_a_review_without_cwd_and_records_the_memory_reason() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let output = test_python::command()
+    let mut command = test_python::command();
+    assert!(test_python::use_cargo_binary(&mut command, "pg-spawnd"));
+    let output = command
         .current_dir(&root)
         .env("PYTHONPATH", root.join("src"))
         .args(["-c", r#"
@@ -65,6 +68,7 @@ fn repository_review_overflow_launches_at_the_unpublished_head() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let folder = tempfile::tempdir().unwrap();
     let mut python = test_python::command();
+    assert!(test_python::use_cargo_binary(&mut python, "pg-spawnd"));
     let executable = python.get_program().to_string_lossy();
     let script = r#"from pathlib import Path
 import asyncio, json, os, subprocess, sys
@@ -133,6 +137,7 @@ sys.exit(result['exit_code'])
         .env("XDG_CONFIG_HOME", folder.path().join("config"))
         .env("XDG_STATE_HOME", folder.path().join("state"))
         .env("PLANGRAPH_SETTINGS", "")
+        .env_remove("PLANGRAPH_BIN")
         .env_remove("PLANGRAPH_LIFECYCLE_PUBLISHER")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")

@@ -275,23 +275,10 @@ def registry_sources(directory):
     only when it names exactly one host with the configured transport and WSL distribution. No readable, valid
     registry gives empty maps and the configured paths stand.
     """
-    from plangraph.fleet_sync import genconfig
-    names, targets = {}, {}
     try:
-        registry = json.loads((directory / 'hosts.json').read_text())
-        derived = {entry['name']: entry
-                   for entry in genconfig.generate(registry)['ps-hosts.json']['hosts']}
-        for entry in registry['hosts']:
-            found = derived.get(entry['id'])
-            if found is None:
-                continue
-            for key in (entry['id'], *entry.get('aliases', [])):
-                if names.setdefault(key.lower(), found) is not found:
-                    names[key.lower()] = None  # two hosts claim the name: use neither
-            targets.setdefault((entry.get('ssh_target') or entry['id']).lower(), []).append(found)
+        return tuple(json.loads(subprocess.Popen([__import__('shutil').which('plangraph', path=os.pathsep.join([*os.get_exec_path(), os.path.expanduser('~/.local/bin'), str(Path(__file__).resolve().parents[3] / 'rust/target/release')])), 'genconfig', 'sources-or-empty', '--checkout', Path(__file__).resolve().parents[3], '--registry', (directory / 'hosts.json').resolve(strict=True)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).communicate()[0]))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}, {}
-    return names, targets
 
 
 def _registry_entry(host, sources):

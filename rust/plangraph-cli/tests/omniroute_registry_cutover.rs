@@ -11,6 +11,56 @@ const DIRECT: &str = "meta_api/muse-spark-1.3-contributor";
 const ZEN: &str = "opencode-zen/muse-spark-1.3-contributor-free";
 const PAID: &str = "l1-orchestrator-paid";
 
+/// The active Codex policy names a model row and a direct OpenCode leg.
+#[test]
+fn codex_model_policy_names_a_defined_opencode_leg() {
+    let registry: Value = serde_json::from_str(REGISTRY).unwrap();
+    let opencode: Value = serde_json::from_str(include_str!(
+        "../../../configuration/opencode/providers.json"
+    ))
+    .unwrap();
+    let current = registry["providers"]["cx"]["model_policy"]["current"]
+        .as_str()
+        .expect("current Codex model");
+    assert_eq!(registry["models"][current]["id"], current);
+    let leg = &opencode["providers"]["omniroute"]["models"][format!("cx-{current}")];
+    assert_eq!(
+        leg["modelID"],
+        format!("cx/{current}"),
+        "undefined OpenCode leg for {current}"
+    );
+}
+
+/// The current Codex leg heads the committed D-2148 writer order.
+#[test]
+fn committed_catalog_preserves_the_d2148_writer_order() {
+    let registry: Value = serde_json::from_str(REGISTRY).unwrap();
+    let current = registry["providers"]["cx"]["model_policy"]["current"]
+        .as_str()
+        .unwrap();
+    let current_leg = format!("omniroute/cx-{current}");
+    let order = registry["policy"]["writers"]["order"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["client"].as_str().unwrap(),
+                row["model"].as_str().unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        order,
+        [
+            ("opencode", current_leg.as_str()),
+            ("mimo", "mimo-v2.6-flash"),
+            ("opencode", "omniroute/deepseek-direct-flash"),
+            ("qoder", "qwen3.8-flash"),
+        ]
+    );
+}
+
 /// Run the registry's public renderer with an isolated registry or LiteLLM config.
 fn render(surface: &str, registry: Option<&Path>, config: Option<&Path>) -> Vec<u8> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
