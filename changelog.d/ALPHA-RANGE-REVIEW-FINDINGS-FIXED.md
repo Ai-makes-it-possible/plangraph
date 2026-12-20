@@ -1,1 +1,1 @@
-- Clear deleted memory files and directories from sync lag and retained recall, and refresh stale Plangraph pre-commit hooks during reinstall, including older matched hook pairs.
+- Clear deleted memory inputs from sync lag and retained recall, preserve unreadable project state, and refresh older managed pre-commit binaries during reinstall.

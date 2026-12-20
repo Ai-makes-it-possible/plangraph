@@ -223,10 +223,15 @@ fn reinstall_refreshes_a_stale_pre_commit_and_preserves_a_custom_hook() {
     install();
     assert!(std::fs::read(&pre_commit).unwrap() == current);
 
-    let legacy = b"\0older managed build";
+    let legacy = b"\0PG_WRITER_PLAN_ITEMS\0cannot configure worktree Git hooks";
     for name in ["commit-msg", "pre-commit"] {
         pg_worker_core::executable_test_support::write_executable(hooks.join(name), legacy);
     }
+    install();
+    assert!(std::fs::read(&pre_commit).unwrap() == current);
+
+    pg_worker_core::executable_test_support::write_executable(&pre_commit, legacy);
+    assert_ne!(std::fs::read(hooks.join("commit-msg")).unwrap(), legacy);
     install();
     assert!(std::fs::read(&pre_commit).unwrap() == current);
 

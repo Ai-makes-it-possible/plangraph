@@ -334,8 +334,8 @@ The CLI reads the file as UTF-8 assignments and accepts a leading byte-order mar
 
 `og-memory recall` limits each section and reports omissions. Use `--query` to narrow results or `--full true`
 to show all records returned by the transport. `--history true` includes superseded versions.
-After a successful scan, `og-memory sync` clears entries for missing files or directories from
-pending lag and the retained-blocked file list shown by recall.
+`og-memory sync` removes missing inputs from pending lag and retained recall. It keeps state for unreadable
+projects, records their count in `status.json`, and exits with an error after saving the other projects' progress.
 
 The CLI uses its offline copy only for central graph recalls. A writer or
 alternate graph outage is reported to the caller. A contract mismatch

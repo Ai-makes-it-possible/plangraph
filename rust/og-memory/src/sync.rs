@@ -8,7 +8,7 @@
 //! with reason and attempts), `pending.json` (first time each unsaved input was
 //! seen, for lag), `status.json` (last run) and `last-manifest.json`.
 use crate::{
-    claude_dir::{memory_dirs, memory_files},
+    claude_dir::{discover_memory_dirs, is_directory, memory_files, Files},
     import::{import_dir, Entry, Status},
     io::{Memory, Transport},
     manifest::{write_json_atomic, Manifest, ProjectReport},
@@ -100,10 +100,17 @@ impl State {
             .map(|(k, b)| (k.clone(), b.reason.clone()))
             .collect()
     }
-    /// Drop unresolved inputs absent from a successful scan of the projects root.
-    fn prune_missing(&mut self, seen: &BTreeSet<String>) {
-        self.blocked.retain(|key, _| seen.contains(key));
-        self.pending.retain(|key, _| seen.contains(key));
+    /// Drop unresolved inputs proven absent and keep those from unreadable projects.
+    fn prune_missing(&mut self, seen: &BTreeSet<String>, unreadable: &BTreeMap<String, io::Error>) {
+        let keep = |key: &str| {
+            seen.contains(key)
+                || unreadable.keys().any(|dir| {
+                    key.strip_prefix(dir)
+                        .is_some_and(|suffix| suffix.starts_with(':'))
+                })
+        };
+        self.blocked.retain(|key, _| keep(key));
+        self.pending.retain(|key, _| keep(key));
     }
     fn record(
         &mut self,
@@ -172,6 +179,17 @@ pub fn run<T: Transport>(
     cfg: &Config,
     now: impl Fn() -> u64,
 ) -> io::Result<Outcome> {
+    run_with_reader(m, caps, cfg, now, memory_files)
+}
+
+/// Read the discovered memory directories under the scan lock.
+fn run_with_reader<T: Transport>(
+    m: &mut Memory<T>,
+    caps: &Capabilities,
+    cfg: &Config,
+    now: impl Fn() -> u64,
+    mut read: impl FnMut(&Path) -> io::Result<Files>,
+) -> io::Result<Outcome> {
     if !enabled(&cfg.state) {
         return Ok(Outcome::Disabled);
     }
@@ -192,11 +210,25 @@ pub fn run<T: Transport>(
     // ({"<Claude project dir>": "<slug>"}) names it explicitly.
     let map: BTreeMap<String, String> = read_json(&cfg.state.join(PROJECT_MAP))?;
     let mut seen = BTreeSet::new();
-    for mut dir in memory_dirs(&cfg.root, &cfg.home)? {
+    let inventory = discover_memory_dirs(&cfg.root, &cfg.home)?;
+    let mut unreadable = inventory.unreadable;
+    for mut dir in inventory.dirs {
         if let Some(slug) = map.get(&dir.dir_name) {
             dir.project = Some(slug.clone());
         }
-        let (files, excluded) = memory_files(&dir.path)?;
+        let (files, excluded) = match read(&dir.path) {
+            Ok(files) => files,
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound
+                    && matches!(is_directory(&dir.path), Ok(false)) =>
+            {
+                continue;
+            }
+            Err(error) => {
+                unreadable.insert(dir.dir_name, error);
+                continue;
+            }
+        };
         let prefix = format!("{}:", dir.dir_name);
         let mut keys = Vec::new();
         let mut changed = Vec::new();
@@ -224,7 +256,7 @@ pub fn run<T: Transport>(
             excluded,
         });
     }
-    state.prune_missing(&seen);
+    state.prune_missing(&seen, &unreadable);
     let finished = now();
     manifest.finish(finished);
     state.save(&cfg.state)?;
@@ -236,9 +268,13 @@ pub fn run<T: Transport>(
     let status = serde_json::json!({
         "last_run_unix": finished, "counts": manifest.counts,
         "pending": state.pending.len(), "oldest_pending_age_s": lag_seconds,
+        "unreadable_directories": unreadable.len(),
     });
     write_json_atomic(&cfg.state.join("status.json"), &status)?;
     write_json_atomic(&cfg.state.join("last-manifest.json"), &manifest)?;
+    if let Some(error) = unreadable.into_values().next() {
+        return Err(error);
+    }
     Ok(Outcome::Ran {
         manifest,
         lag_seconds,

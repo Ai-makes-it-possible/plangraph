@@ -1,5 +1,8 @@
 use super::*;
-use crate::claude_dir::tests::{project, TempDir};
+use crate::claude_dir::{
+    memory_dirs,
+    tests::{project, TempDir},
+};
 use crate::io::MockTransport;
 use std::cell::Cell;
 
@@ -148,6 +151,56 @@ fn deleting_a_blocked_input_clears_recall_and_pending_age() {
     ] {
         assert_deleted_input_is_cleared(remove);
     }
+}
+
+/// A project removed after discovery must lose its stale pending state on this scan.
+#[test]
+fn a_directory_removed_after_discovery_is_pruned_in_the_same_scan() {
+    let f = fixture(true);
+    let mut m = Memory::new(MockTransport::default());
+    m.transport.outage = true;
+    ran(run(&mut m, &caps(), &f.cfg, clock()).unwrap());
+    assert_eq!(State::load(&f.cfg.state).unwrap().pending.len(), 1);
+    let result = run_with_reader(&mut m, &caps(), &f.cfg, clock(), |dir| {
+        fs::remove_dir_all(dir)?;
+        memory_files(dir)
+    });
+    assert!(matches!(
+        result.unwrap(),
+        Outcome::Ran { lag_seconds: 0, .. }
+    ));
+    let state = State::load(&f.cfg.state).unwrap();
+    assert!(state.blocked.is_empty());
+    assert!(state.pending.is_empty());
+}
+
+/// A read error preserves the unreadable project's state while other projects advance.
+#[test]
+fn an_unreadable_directory_preserves_its_state_and_other_projects_progress() {
+    let f = fixture(true);
+    let mut m = Memory::new(MockTransport::default());
+    m.transport.outage = true;
+    ran(run(&mut m, &caps(), &f.cfg, clock()).unwrap());
+    let before = State::load(&f.cfg.state).unwrap();
+    assert_eq!(before.pending.len(), 1);
+    assert_eq!(before.blocked.len(), 1);
+    project(&f.cfg.root, "/srv/code/other", &[("b.md", &mem("two"))]);
+    m.transport.outage = false;
+
+    let result = run_with_reader(&mut m, &caps(), &f.cfg, clock(), |dir| {
+        if dir == f.memory_dir {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        memory_files(dir)
+    });
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    let after = State::load(&f.cfg.state).unwrap();
+    assert_eq!(after.blocked, before.blocked);
+    assert_eq!(after.pending, before.pending);
+    assert_eq!(after.checkpoint.len(), 1);
+    assert_eq!(m.recall("other").unwrap().saved.len(), 1);
+    let status: serde_json::Value = read_json(&f.cfg.state.join("status.json")).unwrap();
+    assert_eq!(status["unreadable_directories"], 1);
 }
 
 /// Verify recall and lag after removing one input at a selected directory level.

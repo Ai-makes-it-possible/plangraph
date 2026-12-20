@@ -1,6 +1,7 @@
 //! Claude project directories: the project slug each belongs to and its memory files.
 use crate::memory_file::{slugify, INDEX_FILE, MAX_FILE_BYTES};
 use std::{
+    collections::BTreeMap,
     fs,
     io::{self, BufRead, BufReader, Read},
     path::{Path, PathBuf},
@@ -93,39 +94,59 @@ pub struct MemoryDir {
 
 /// Every `<root>/<project dir>/memory` directory, sorted by project directory name.
 /// A symlinked project directory or `memory` directory is never traversed.
-/// Metadata errors other than disappearance abort discovery so callers can trust the inventory.
 pub fn memory_dirs(root: &Path, home: &str) -> io::Result<Vec<MemoryDir>> {
-    let mut dirs = Vec::new();
+    let inventory = discover_memory_dirs(root, home)?;
+    match inventory.unreadable.into_values().next() {
+        Some(error) => Err(error),
+        None => Ok(inventory.dirs),
+    }
+}
+
+/// Discovery records unreadable project entries separately from absent memory directories.
+#[derive(Default)]
+pub(crate) struct MemoryInventory {
+    pub dirs: Vec<MemoryDir>,
+    pub unreadable: BTreeMap<String, io::Error>,
+}
+
+/// Inventory known projects while reporting errors scoped to each discoverable entry.
+pub(crate) fn discover_memory_dirs(root: &Path, home: &str) -> io::Result<MemoryInventory> {
+    let mut inventory = MemoryInventory::default();
     for entry in fs::read_dir(root)? {
         let project_dir = entry?.path();
-        let project_meta = match fs::symlink_metadata(&project_dir) {
-            Ok(meta) => meta,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error),
-        };
-        if !project_meta.is_dir() || project_meta.file_type().is_symlink() {
-            continue;
-        }
-        let memory = project_dir.join("memory");
-        let memory_meta = match fs::symlink_metadata(&memory) {
-            Ok(meta) => meta,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error),
-        };
-        if !memory_meta.is_dir() || memory_meta.file_type().is_symlink() {
-            continue;
-        }
         let Some(dir_name) = project_dir.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        dirs.push(MemoryDir {
-            dir_name: dir_name.to_owned(),
-            project: project_slug(&project_dir, home),
-            path: memory,
-        });
+        let memory = project_dir.join("memory");
+        match is_directory(&project_dir).and_then(|present| {
+            if present {
+                is_directory(&memory)
+            } else {
+                Ok(false)
+            }
+        }) {
+            Ok(true) => inventory.dirs.push(MemoryDir {
+                dir_name: dir_name.to_owned(),
+                project: project_slug(&project_dir, home),
+                path: memory,
+            }),
+            Ok(false) => {}
+            Err(error) => {
+                inventory.unreadable.insert(dir_name.to_owned(), error);
+            }
+        }
     }
-    dirs.sort_by(|a, b| a.dir_name.cmp(&b.dir_name));
-    Ok(dirs)
+    inventory.dirs.sort_by(|a, b| a.dir_name.cmp(&b.dir_name));
+    Ok(inventory)
+}
+
+/// A real directory exists if its metadata is available without following a symlink.
+pub(crate) fn is_directory(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => Ok(meta.is_dir()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 pub type Files = (Vec<(String, Vec<u8>)>, Vec<String>);
@@ -161,9 +182,17 @@ pub fn memory_files(dir: &Path) -> io::Result<Files> {
             continue;
         }
         let mut bytes = Vec::new();
-        fs::File::open(&path)?
-            .take(MAX_FILE_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)?;
+        match fs::File::open(&path) {
+            Ok(file) => {
+                file.take(MAX_FILE_BYTES as u64 + 1)
+                    .read_to_end(&mut bytes)?;
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                excluded.push(name);
+                continue;
+            }
+            Err(error) => return Err(error),
+        }
         files.push((name, bytes));
     }
     files.sort();
