@@ -1,10 +1,11 @@
 path	access	budget	entry points	state
 capabilities.toml	write	4	pg-spawnd implement findings	changed
 changelog.d/SPAWND-IMPLEMENT-FINDINGS-SPLIT.md	write	8	implementation record	new
-docs-map.d/3ef9e516f73d77f1f8654b4e4583e74590e633b600b3dbd33da52599b5cd31b8.map	write	1	fixer module mapping pending Gate-Edit authority	new
-docs-map.d/86f1630156ebf160eee44abf0708f36c568580c0fd5c102563b1a67429ac46c8.map	write	1	integration test mapping pending Gate-Edit authority	new
+docs-map.d/3ef9e516f73d77f1f8654b4e4583e74590e633b600b3dbd33da52599b5cd31b8.map	write	1	fixer module mapping under D-7336 exact-head grant	new
+docs-map.d/86f1630156ebf160eee44abf0708f36c568580c0fd5c102563b1a67429ac46c8.map	write	1	integration test mapping under D-7336 exact-head grant	new
 docs/REVIEW-METHOD.md	write	12	fixer threshold and selected layers	changed
 docs/SPAWNER.md	write	12	installed Rust findings dispatch	changed
+docs/TESTING.md	write	10	implement findings and single-line port checks	changed
 docs/native-writer-progress-admission.md	write	12	group ledger ownership and verdict identity	changed
 docs/operations/spawner-prompt-rules.md	write	10	fixer brief and continuation scope	changed
 docs/spawner-implement-findings.md	write	65	implement findings request and receipts	new
@@ -13,6 +14,7 @@ rust/Cargo.lock	write	4	pg-spawnd manifest dependency	changed
 rust/pg-spawnd/Cargo.toml	write	2	workspace TOML parser dependency	changed
 rust/pg-spawnd/src/cli.rs	write	12	execute	changed
 rust/pg-spawnd/src/fixer_dispatch.rs	write	230	prepare, dispatch, group settlement and compatibility handoff	new
+rust/pg-spawnd/src/fixer_forward.rs	write	190	preserve SSH transport and route the staged implement invocation	new
 rust/pg-spawnd/src/fixer_groups.rs	write	115	groups, brief	new
 rust/pg-spawnd/src/fixer_settings.rs	write	200	threshold and layer validation	new
 rust/pg-spawnd/src/main.rs	write	6	module registration	changed
@@ -28,11 +30,13 @@ rust/pg-spawnd/src/tools.rs	write	20	dispatch	changed
 rust/pg-spawnd/tests/common/placement.rs	write	35	Fixture::configured	changed
 rust/pg-spawnd/tests/fixtures/implement_findings_python_brief.txt	write	60	T8 Python writer brief parity bytes	new
 rust/pg-spawnd/tests/implement_findings.rs	write	395	implement_findings_split_forwards_admitted_placement and companion cases	new
+rust/plangraph-cli/src/port_commands.rs	write	22	dispatch the two declared Python handoff commands	changed
 src/plangraph/planner/routing.py	write	8	plan_spawn empty compatibility slot pending Python edit authority	changed
 src/plangraph/routing_support/fixer.py	write	35	split_findings removal at cutover	changed
 src/plangraph/settings.py	write	8	admit_fixer_threshold removal at cutover	changed
-src/plangraph/spawner/overflow.py	write	35	remote_spawn argv and grouped receipts pending ruling	changed
-src/plangraph/spawner/seat_spawn.py	write	30	SeatSpawnMixin::spawn and admit grouped receipts pending ruling	changed
+src/plangraph/spawner/overflow.py	write	8	remote_spawn SSH helper, one Rust call	changed
+src/plangraph/spawner/seat_spawn.py	write	15	SeatSpawnMixin::spawn findings branch, one Rust call	changed
 tests/test_review_method.py	write	52	test_production_threshold_paths_pass_card and settings-error assertions	changed
 tests/test_spawn_control_bytes.py	write	32	test_service	changed
-tests/test_spawner_writer_gaps.py	write	67	split-dependent cases and mixed import at cutover	changed
+tests/test_spawner_overflow.py	write	325	deletion-only retirement of superseded Python transport mocks	changed
+tests/test_spawner_writer_gaps.py	write	50	split test deletions, mixed import and continuation-only dispatch case	changed

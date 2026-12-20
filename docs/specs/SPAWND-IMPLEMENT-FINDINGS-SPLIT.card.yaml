@@ -4,18 +4,23 @@ cards:
     outcome: Dispatch implement findings through the Rust spawner with one child per fixer group and the admitted placement on every child.
     read_set:
       - docs/ci-gate.md
-      - rust/pg-spawnd/src/lab.rs
+      - rust/pg-policy/src/line_policy.rs
+      - rust/pg-policy/src/line_policy/port_invocation.rs
       - rust/pg-spawnd/src/adapter.rs
+      - rust/pg-spawnd/src/bin/plangraph-spawn.rs
+      - rust/pg-spawnd/src/lab.rs
       - rust/pg-spawnd/src/mcp_receipts.rs
       - rust/pg-spawnd/src/run_owner_wait.rs
       - rust/pg-spawnd/src/serve.rs
       - rust/pg-spawnd/tests/placement_spawn.rs
       - rust/worker-core/src/writer_docs_map_snapshot.rs
+      - rust/worker-core/src/host_command.rs
       - src/plangraph/review/prompt.py
       - src/plangraph/review/writer_brief.md
       - src/plangraph/spawner/base_fresh.py
       - src/plangraph/spawner/cli.py
       - src/plangraph/spawner/prompt_guard.py
+      - src/plangraph/spawner/remote_ps.py
       - src/plangraph/spawner/runner.py
       - src/plangraph/spawner/service.py
       - tools/ci_commit_gate.py
@@ -26,6 +31,7 @@ cards:
       - docs-map.d/86f1630156ebf160eee44abf0708f36c568580c0fd5c102563b1a67429ac46c8.map
       - docs/REVIEW-METHOD.md
       - docs/SPAWNER.md
+      - docs/TESTING.md
       - docs/native-writer-progress-admission.md
       - docs/operations/spawner-prompt-rules.md
       - docs/spawner-implement-findings.md
@@ -34,6 +40,7 @@ cards:
       - rust/pg-spawnd/Cargo.toml
       - rust/pg-spawnd/src/cli.rs
       - rust/pg-spawnd/src/fixer_dispatch.rs
+      - rust/pg-spawnd/src/fixer_forward.rs
       - rust/pg-spawnd/src/fixer_groups.rs
       - rust/pg-spawnd/src/fixer_settings.rs
       - rust/pg-spawnd/src/main.rs
@@ -49,6 +56,7 @@ cards:
       - rust/pg-spawnd/tests/common/placement.rs
       - rust/pg-spawnd/tests/fixtures/implement_findings_python_brief.txt
       - rust/pg-spawnd/tests/implement_findings.rs
+      - rust/plangraph-cli/src/port_commands.rs
       - src/plangraph/planner/routing.py
       - src/plangraph/routing_support/fixer.py
       - src/plangraph/settings.py
@@ -56,6 +64,7 @@ cards:
       - src/plangraph/spawner/seat_spawn.py
       - tests/test_review_method.py
       - tests/test_spawn_control_bytes.py
+      - tests/test_spawner_overflow.py
       - tests/test_spawner_writer_gaps.py
     exports:
       - rust/pg-spawnd/src/tools.rs::dispatch
