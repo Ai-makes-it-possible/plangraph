@@ -10,21 +10,34 @@ cards:
       - "src/plangraph/keeper/events.py"
       - "src/plangraph/keeper/api.py"
       - "rust/plangraph-cli/src/site/keeper_as.rs"
+      - src/plangraph/keeper/schema_pg_baseline.py
+      - src/plangraph/keeper/db_pg.py
+      - src/plangraph/keeper/store_exec.py
+      - src/plangraph/keeper/store_review.py
+      - src/plangraph/keeper/store_read.py
+      - src/plangraph/keeper/store_needs.py
+      - src/plangraph/keeper/anchor.py
+      - src/plangraph/keeper/changelog.py
     write_set:
-      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs"
-      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs"
-      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs"
-      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/revert_close.rs"
-      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs"
-      - "rust/plangraph-cli/tests/keeper_events/contract.rs"
-      - "rust/plangraph-cli/src/site/mod.rs"
-      - "rust/plangraph-cli/src/site/keeper_as.rs"
-      - "rust/plangraph-cli/src/site/keeper_as/router_write.rs"
-      - "docs/keeper-operations.md"
-      - "capabilities.toml"
-      - "changelog.d/KEEPER-REVERT-FALSE-CLOSE.md"
-      - "rust/plangraph-cli/src/keeper_restart.rs"
-      - "rust/plangraph-cli/src/keeper_restart/false_close.rs"
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/revert_close.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs
+      - rust/pg-keeper-state/src/lib.rs
+      - rust/pg-keeper-state/src/registry.rs
+      - rust/pg-keeper-state/src/fold.rs
+      - rust/pg-keeper-state/src/lock.rs
+      - rust/plangraph-cli/tests/keeper_events/contract.rs
+      - rust/plangraph-cli/src/site/mod.rs
+      - rust/plangraph-cli/src/site/keeper_as.rs
+      - rust/plangraph-cli/src/site/keeper_as/router_write.rs
+      - docs/keeper-operations.md
+      - capabilities.toml
+      - changelog.d/KEEPER-REVERT-FALSE-CLOSE.md
+      - docs-map.d/KEEPER-REVERT-FALSE-CLOSE.map
+      - rust/plangraph-cli/src/keeper_restart.rs
+      - rust/plangraph-cli/src/keeper_restart/false_close.rs
     exports:
       - "plangraph keeper --as router revert-false-close KEY --decision D-NNN"
       - "Keeper write route revert_false_close"
@@ -36,4 +49,4 @@ cards:
     heldout_check: null
     window_class: 128k
     risk_tags: [auth, migration, public-contract, live-step]
-    estimate_tokens: 18000
+    estimate_tokens: 24000

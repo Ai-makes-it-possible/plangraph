@@ -1,44 +1,63 @@
 # KEEPER-REVERT-FALSE-CLOSE
 
-- plan_source: Supplied Keeper brief for `plangraph:KEEPER-REVERT-FALSE-CLOSE`, D-7320, D-7337 and the pipeline-plan-1095 decision at 17:48 UTC, and D-7344 at 18:02 UTC.
-- base commit: `62f18469978f25f556aed14177049805cbded663`
-- card SHA-256: 7eb5d06cbfb5787b919e6d2688cb8cd78803528025a9ac4632c738bc77826a10
-- tree SHA-256: 3a57ee7944b96270e1c11f7a0360ff4cff84a53aea590825b2fcf2c3977f8a90
-- evidence_after_deploy: Record the migration version, the unchanged item key and close event, the restored state and the decision reference in the recovery event. Deployment and live writes are outside this build.
+- plan_source: Supplied Keeper brief for `plangraph:KEEPER-REVERT-FALSE-CLOSE`, D-7320, D-7337, the pipeline-plan-1095 decisions at 17:48 and 18:02 UTC, D-7344 and the first design review.
+- base commit: `c2a71efb72d20c8e7e3183f6c5b315d12a86b51c`
+- card SHA-256: 41886aba6bc5adb19fbb7512f0737e52882d34d06a608e23b3499137a3df9089
+- tree SHA-256: 8f9bf964945692cdbb787f29dc875fe92b1ce540e0f116acb4da87d557f409eb
+- evidence_after_deploy: Record the migration version, unchanged key, close sequence, restored lifecycle fields and decision reference. Exercise fixture PostgreSQL in this build. Live deployment and writes require separate authorization.
 
 ## Objective
 
-Restore a falsely closed item to its pre-close state under the same key, with one audited router reversal.
+Restore a falsely closed item to its pre-close lifecycle state under the same key, with one audited router reversal.
 
 ## Decision sources
 
-D-7344 makes [plangraph:KEEPER-EVENT-FOLD-AND-TERMINAL-LOCK-IN-RUST](KEEPER-EVENT-FOLD-AND-TERMINAL-LOCK-IN-RUST.md) a prerequisite before implementing this recovery. Its Rust fold and store guard are where recovery support will be added. The owner can authorize a Python exception. Until either path is cleared, the recovery stays at spec and probe.
+D-7344 requires [plangraph:KEEPER-EVENT-FOLD-AND-TERMINAL-LOCK-IN-RUST](KEEPER-EVENT-FOLD-AND-TERMINAL-LOCK-IN-RUST.md). Both the Rust `EVENT_TYPES` and `STATE_EVENT_TYPES` must be in use before adding this event. Register `false_close_reverted` as known and state-writing in Rust so the Python compatibility exports and the `store_exec.py:190–211` ordering fence see it without a Python edit.
 
-`store_waiver.py::_auto_close_one` records the verified automatic close and its exact landing objects. Bind recovery to that terminal sequence and the immediately preceding close evidence from the same actor and time. Require a matching router principal, a recorded decision ref, and per-item spec-only classification for every closing landing. Refuse unknown or code delivery, a different terminal reason, and a second reversal of the same close.
+`store_waiver.py::_auto_close_one` records an `evidence_added` event whose commit reference carries `source=merge-close`, landing proofs and the close head. Require that proof, the corresponding terminal `review_passed` with `released`, and one unambiguous close batch for the same key and actor. Use the existing per-item delivery classifier on every closing landing. Refuse an unknown, code-bearing, manually recorded or otherwise ineligible close. Use the authenticated router principal and the recorded-decision lookup and `D-[0-9]+` syntax check in `store_reopen.py:43–57`. Keep the close and evidence in the original history.
 
 ## State and ownership
 
-`schema_pg_baseline.py::pgk_locked` locks a key if its history contains any `review_passed`, `closed_on_decision` or `answered` event, or its current row is `cancelled`. `trg_events_locked_insert` rejects every new event kind for a locked key. `trg_items_locked_update` checks both old and new keys. `store.py::Store._assert_unlocked` mirrors the lock, and `store_reopen.py::ReopenMixin._reopen` requires `in_review`.
-
-A versioned Rust migration under `keeper_restart.rs::restart` replaces the lock function and gives the insert trigger the event kind, actor role and decision reference it needs to authorize one `false_close_reverted` event. Ordinary event inserts and item updates remain refused while the current terminal close is in force. In one transaction the recovery validates the close sequence, appends its reversal with the cause and decision reference, and restores the pre-close state. The original terminal event and evidence remain in history. The migration records its version under the migration lock, checks the installed version on repeat, and restores the exact prior function and trigger on down.
+- **Current lock.** `schema_pg_baseline.py::pgk_locked` locks on cancelled item rows or any historical `review_passed`, `closed_on_decision` or `answered`. Its ten trigger predicates cover event insert and evidence, outgoing-edge and item insert/update/delete. The separate append-only guards remain in force. `Store._assert_unlocked` mirrors the current rule and `store_reopen.py::ReopenMixin._reopen` requires `in_review`.
+- **Effective terminal event.** The migrated rule locks a cancelled row or any same-key terminal event without a later admitted `false_close_reverted` whose numeric `close_seq` equals that event's sequence. A newer terminal event locks the key again. Use a single schema-qualified PostgreSQL predicate for the SQL triggers and the Rust application guard's lookup on the caller's connection. The Rust guard continues to preserve cancellation precedence and refusal text. Use partial terminal and reversal indexes. Restrict the reversal index to this event kind and key the match by item key and target close sequence extracted from validated text payload. Each check is bounded by terminal events for one key with an indexed match per candidate, plus the item lookup by key. Ordinary events never enter the payload parser. Measure fixture query plans for many unrelated events and repeated closes on one key.
+- **Authorization.** The migration installs a schema-qualified, fixed-search-path `SECURITY DEFINER` recovery function whose dedicated no-login owner has only the required write grants. Grant execution only to a separately configured recovery login used after router authentication. Revoke execution from PUBLIC and the ordinary Keeper writer. The recovery login has no direct write grants or membership in the owner role, and the ordinary writer cannot impersonate either role or alter the function, triggers or protected tables. Validate these grants before enabling the route. The trigger runs for every `false_close_reverted` insert, including on an unlocked key. It requires the privileged recovery-function context, router attribution, a well-formed decision reference, `cause=spec_only_landing` and a target sequence that is the sole in-force, eligible automatic `review_passed` for the same done row. Require a JSON integer close sequence and enforce the same prerequisites when the key is unlocked. Payload role text and caller-controlled session settings confer no authority. Validate recorded-decision existence and all landing proofs in the authenticated Rust route, then revalidate persisted witnesses in the transaction before writing.
+- **Restore point.** Hold the existing schema writer lock and recheck the terminal sequence before replay. Use the contiguous, identifiable automatic-close batch ending at that sequence. `store_waiver.py::_auto_close_one` can emit deploy evidence and a pending-probe note before `_land_merged`. That function can add review backfill, clear exec ownership and synthesize `submitted` before commit evidence and `store_review.py::_pass`. A prefix ending just before `review_passed` can therefore already describe `in_review`. Derive the restore point from the prefix before the entire proven close batch. Check the exact evidence reference, event order, actor, timestamps and allowed sequence of events from the existing close path. If the historical rows do not distinguish a unique batch boundary, refuse with `ambiguous_close_history`. Do not infer prior state from a same-second neighbor or from caller input.
+- **Restore payload.** Carry a typed `restored` record with `state`, `epoch`, `round`, `claimed_by`, `delegate`, `reviewer`, `lease_until` and `review_waiver`, plus `close_seq`, the prefix boundary, decision reference and cause. This follows the explicit replay contract of `events.py:249–259` for `item_reopened`. Compare the supplied restore record to the Rust prefix fold before committing. This uses the reconstructable lease from history, with its original deadline rather than extending it. Retain unrelated cache metadata and immutable evidence and token history. Keep any exec retirement recorded by `store_exec.py::_exec_clear`; recovery does not revive retired exec owners or revoked authority.
+- **Atomic write.** Under that same writer transaction, append the authorized reversal with its event hash and audience, then apply the identical restored fields to the one affected item and record the audit row. The later update in the same transaction sees the inserted reversal and its now-effective lock state. Reject a concurrent close, changed witness, failed guard or second reversal and roll back the entire transaction. The original terminal event remains independently verifiable.
+- **Migration and down.** The versioned up step under `keeper_restart.rs::restart` replaces the function and insert trigger and records its version under the migration lock. The second run is a no-op. Down acquires the writer fence and refuses if any reversal event exists, including after a later re-close. In that case keep both the Rust fold that understands the event and the migrated lock in service. With no reversal history, down restores the exact prior function and trigger and removes the recovery objects and reversible grants. The rollback artifact pair may then return to the prior fold and lock together.
 
 ## Call paths
 
-The Rust router command reuses profile resolution and Keeper transport from `site/keeper_as/router_write.rs`. The authenticated Keeper route verifies the real router principal, then uses the Rust recovery transaction. The Python source stays frozen. The recovery preflight drives the normal Keeper replay and store lock on the proposed post-recovery history. Enable recovery only after both accept the audited restoration.
+The Rust router command reuses profile resolution and Keeper transport from `site/keeper_as/router_write.rs::evidence`. The authenticated route verifies the principal and uses the restricted database recovery transaction. No Python file changes in this item.
+
+The following are accepted historical-reporting residuals for the build. The normal item state and mutation guard reflect the recovery. The legacy fields below still report what the historical close recorded. They do not establish current terminal state.
+
+| Reader | Behavior after recovery |
+| --- | --- |
+| `store_read.py:152–163` and `248–257` | Show and snapshot still expose the historical `done_at` and `reviewed` fields. Verified evidence remains visible, so `merged` can also be true. Snapshot date filters that use `done_at` can still select the item. |
+| `store_read.py:431` | The seven-day distinct close count can include a reverted close. Project state counts and recent done rows use the current item state. |
+| `store_needs.py:150` | An answer view with an answer row can still attach the historical completion timestamp. |
+| `anchor.py:33,276–281` | The historical close still qualifies for a done anchor. The reversal is covered by a subsequent chain head, with normal periodic anchoring. |
+| `changelog.py:26,63,95` | The historical close remains visible as a close entry. The existing changelog does not add a reversal entry or decision reference. Raw scoped events retain the audited reversal. |
+
+Call this distinction out in the router operation's documentation. Before any live recovery, the operator must account for consumers interpreting these historical fields as current. Changes to these legacy projections require separate authorization or a follow-up Rust port.
 
 ## Reuse
 
-Reuse the per-item landing classifier, authorized decision lookup, protected restart's migration credentials, writer transaction and event hash chain.
+Reuse the per-item landing classifier, the recorded-decision resolver, the protected restart migration credentials, the existing schema writer lock in `db_pg.py::PgConnection._control` and the canonical event/hash and audience contract in `events.py::append_event` and `store_support.py::SupportMixin._append`. Use the Rust fold and registry from the prerequisite and a single PostgreSQL predicate for the application and DB guards.
 
 ## Tests
 
-After the prerequisite lands, extend the Rust fold and guard for the audited event and exercise both against the proposed restored row and history on a disposable PostgreSQL database. If the compatibility check passes, drive the authenticated Rust route and test the prior-state restore, close history, refusal of a true close, missing decision, non-router and repeat reversal. Exercise ordinary terminal event and item write refusals, repeated application of the migration, and restoration of the original function on down.
-
-The compatibility test `false_close_reverted_legacy_store_contract` confirmed the stop condition. With an open row and the original terminal event followed by `false_close_reverted`, `events.py::fold` reports the new event as unknown and replays the state as `done`. `store.py::Store._assert_unlocked`, called by `store_verbs.py::VerbsMixin._commit_claim`, still refuses the open row. This test ran the existing Python checks through Rust with an in-memory event fixture. The PostgreSQL fixture could not bind its private Unix socket in the sandbox. Keep the Rust probe ignored in regular CI until the recovery implementation or an owner-approved exception makes it pass. Run it explicitly with `-- --ignored --exact` while validating a candidate implementation.
+1. `false_close_revert_restores_pre_close_fold` exercises the authorized route and actual automatic close shapes from `open`, `claimed` and `in_review`. Check exact persisted restored fields, `verify_integrity() == []` and the event chain. Keep historical evidence and retirements. Include deployment evidence or a synthetic submit before the terminal event and reject an ambiguous older history without changing the item.
+2. `false_close_revert_rejects_unauthorized_insert` refuses a missing, malformed and unrecorded decision, non-router principal, true code close, forged router-role insert by the ordinary database writer, wrong key or sequence, and an execution attempt by a database role without recovery grants. Ordinary terminal event and item edits stay refused. A scratch test exercises both the authenticated route and direct DB permissions as their separate principals.
+3. `false_close_revert_reclose_locks_again` checks repeat refusal with no new mutation or reversal, then a subsequent legitimate close and both lock boundaries. An attempt to reverse the old close after re-close is refused.
+4. `false_close_migration_up_down_preserve_history` tests two up calls, compares prior SQL definitions after down on an empty reversal history, and verifies that a refusal to roll back with any audited reversal leaves both migration and schema intact.
+5. `false_close_revert_legacy_read_residuals` checks show/snapshot current state alongside historical fields and date selection, the digest close count, the answer timestamp, done anchoring, changelog history and the raw event's decision. Fixture scope only.
+6. `contract::false_close_reverted_legacy_store_contract` is the original ignored red diagnostic in `rust/plangraph-cli/tests/keeper_events/contract.rs`. It records the failed replay and guard of the old Python store. The recovery implementation updates its fixture for the structured restored payload and the migrated PostgreSQL predicate and demonstrates green through the same entry points. Until then it stays ignored in regular CI. The earlier PostgreSQL fixture could not bind its private Unix socket in the sandbox.
 
 ## Non-goals
 
-Keep all 42 keys in place. Build and test against scratch PostgreSQL only.
+Keep all 42 keys in place. Preserve append-only history. Build and test against scratch PostgreSQL. The frozen Python projections above keep their historical meanings.
 
 ## Acceptance
 
@@ -46,3 +65,16 @@ Keep all 42 keys in place. Build and test against scratch PostgreSQL only.
 cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_events
 cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_events contract::false_close_reverted_legacy_store_contract -- --ignored --exact
 ```
+
+## Design review r1
+
+- Review r1 SCOPE (frozen Python): taken. The known-kind and state-ordering registry changes are Rust edits and depend on the completed port.
+- Review r1 SCOPE (tree gap): taken. The Rust binding, replay and guard paths now carry budgets.
+- Review r1 PATH (read paths): taken. The historical reporting residuals have explicit fixture coverage and a live-use limitation.
+- Review r1 STATE (lock predicate): taken. Match the in-force close by key and sequence, share the predicate, budget the query and check re-close.
+- Review r1 STATE (trigger authority): taken. The recovery-only database role and restricted function provide authority beyond event fields.
+- Review r1 STATE (pre-close restore): taken. The typed restore record is checked against the pre-batch fold and tested for all three source states.
+- Review r1 STATE (down): taken. Down refuses once a reversal exists and the compatible fold/schema pair stays installed.
+- Review r1 TEST (retained conditions): taken. Router authority, decision, terminal refusals, original history, repeat and migration tests stay in the contract.
+
+Open for implementation verification: check the historical close shape and role grants on an isolated fixture and report unprovable close boundaries. The route must refuse those items and remain disabled on an incompatible installation.
