@@ -264,4 +264,12 @@ impl Inputs {
             .map(|data| crate::feeder::quota::windows(data, now, 10_800))
             .unwrap_or_default()
     }
+
+    /// Supply the same source rows to lossless storage as to the hourly projection.
+    pub(super) fn quota_rows(&self) -> &[Value] {
+        self.quota
+            .as_ref()
+            .and_then(Value::as_array)
+            .map_or(&[], Vec::as_slice)
+    }
 }

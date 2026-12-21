@@ -448,6 +448,11 @@ It warms the range before locking, closes in pages, and publishes or queues the 
 A complete apply advances the private state directory's cursors for successful repositories and retains pending keys.
 Failed repositories retain their cursors. The journal reports partial deliveries as `merged-part`.
 
+Throughput collection uses the same bounded forge association reader for
+first-parent commits on main. Its membership report keeps the merged PR's
+original head and landed commit separately. A single-parent landing requires
+a forge-proved single-commit PR to attribute that commit to the PR.
+
 Keeper reports `spec_only_landing` when no contributing commit touches a path outside
 `docs/specs/`, `changelog.d/` and `docs-map.d/*.map`. Multi-item landings require the
 item's own `Plan-Item` on contributing commits. Untagged commits count for a single item.

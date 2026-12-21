@@ -96,15 +96,9 @@ impl Request {
             return;
         };
         let shas: Vec<_> = shas.into_iter().collect();
-        for batch in shas.chunks(QUERY_LIMIT) {
-            if Instant::now() >= deadline {
-                break;
-            }
-            *requests += 1;
-            if let Some(response) = query(gh, &slug, batch, deadline) {
-                answers.extend(parse(&response, &slug, &branch, batch));
-            }
-        }
+        let (rows, count) = read_associations(gh, &slug, &branch, &shas, deadline);
+        answers.extend(rows);
+        *requests += count;
     }
 
     /// Match the existing adapter's checkout and remote-qualified target rules.
@@ -153,6 +147,32 @@ impl Request {
     }
 }
 
+/// Read exact commit associations, retaining explicit misses and omitting unavailable responses.
+pub(crate) fn read_associations(
+    gh: &Path,
+    slug: &str,
+    branch: &str,
+    shas: &[&str],
+    deadline: Instant,
+) -> (BTreeMap<String, Value>, usize) {
+    let mut answers = BTreeMap::new();
+    let mut requests = 0;
+    for batch in shas.chunks(QUERY_LIMIT) {
+        if Instant::now() >= deadline {
+            break;
+        }
+        let exact: Vec<_> = batch.iter().copied().filter(|sha| valid_sha(sha)).collect();
+        if exact.is_empty() {
+            continue;
+        }
+        requests += 1;
+        if let Some(response) = query(gh, slug, &exact, deadline) {
+            answers.extend(parse(&response, slug, branch, &exact));
+        }
+    }
+    (answers, requests)
+}
+
 /// Read the few Git repository facts needed to establish scope.
 fn git(program: Option<&Path>, cwd: &str, args: &[&str], deadline: Instant) -> Option<String> {
     let timeout = deadline.checked_duration_since(Instant::now())?;
@@ -174,7 +194,7 @@ fn query(gh: &Path, slug: &str, shas: &[&str], deadline: Instant) -> Option<Valu
     let (owner, name) = split_slug(slug)?;
     let mut document = format!("query {{ repository(owner: \"{owner}\", name: \"{name}\") {{ nameWithOwner defaultBranchRef {{ name }} ");
     for (index, sha) in shas.iter().enumerate() {
-        write!(document, "c{index}: object(oid: \"{sha}\") {{ ... on Commit {{ oid associatedPullRequests(first: 10) {{ totalCount pageInfo {{ hasNextPage }} nodes {{ number mergedAt baseRefName baseRepository {{ nameWithOwner }} mergeCommit {{ oid }} headRefOid }} }} }} }} ").ok()?;
+        write!(document, "c{index}: object(oid: \"{sha}\") {{ ... on Commit {{ oid associatedPullRequests(first: 10) {{ totalCount pageInfo {{ hasNextPage }} nodes {{ number mergedAt baseRefName baseRepository {{ nameWithOwner }} mergeCommit {{ oid }} headRefOid commits {{ totalCount }} }} }} }} }} ").ok()?;
     }
     document.push_str("} }");
     let mut body = tempfile::tempfile().ok()?;
@@ -236,8 +256,12 @@ fn parse(response: &Value, slug: &str, branch: &str, shas: &[&str]) -> BTreeMap<
                     if merged_at.is_empty() {
                         return None;
                     }
-                    matches
-                        .push(json!({"number":number,"merged_at":merged_at,"head":{"sha":head}}));
+                    let mut association =
+                        json!({"number":number,"merged_at":merged_at,"head":{"sha":head}});
+                    if let Some(count) = pr["commits"]["totalCount"].as_u64() {
+                        association["commit_count"] = json!(count);
+                    }
+                    matches.push(association);
                 }
             }
             match matches.len() {
