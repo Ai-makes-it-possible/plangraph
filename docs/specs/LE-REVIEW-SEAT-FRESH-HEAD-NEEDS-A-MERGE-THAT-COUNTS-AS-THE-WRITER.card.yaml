@@ -1,4 +1,7 @@
 # X1 E1 B1 new rust/pg-spawnd/tests/review_merge_writers.rs review_admission_preserves_code_writer_across_clean_upstream_merge
+# X2 E1 B1 new rust/plangraph-cli/tests/review_head_writer_python.rs legacy_head_writer_suites_use_checkout_cli
+# X3 E1 B1 new rust/plangraph-cli/tests/review_head_writer_python.rs head_writer_verb_closes_git_stdin_and_preserves_status
+# X4 E1 B1 new rust/plangraph-cli/tests/review_head_writer_python.rs inline_mimo_limit_with_checkout_head_writer_bridge
 {
   "project": "plangraph",
   "cards": {
@@ -18,7 +21,13 @@
         "rust/pg-policy/src/line_policy.rs",
         "rust/pg-policy/src/line_policy/port_invocation.rs",
         "docs/ci-gate.md",
-        "rust/pg-spawnd/src/cli.rs"
+        "rust/pg-spawnd/src/cli.rs",
+        "tests/test_spawner_host_bench.py",
+        "tests/test_harness_own_first_route.py",
+        "tests/test_spawner_review_tools_inline.py",
+        "tests/test_spawner_review_tools_inline_launch_boundary.py",
+        "rust/test_support/python.rs",
+        ".github/actions/fleet-helper/action.yml"
       ],
       "write_set": [
         "rust/pg-spawnd/src/launch_writers.rs",
@@ -38,7 +47,9 @@
         "docs/spawner/LE-REVIEW-SEAT-FRESH-HEAD-NEEDS-A-MERGE-THAT-COUNTS-AS-THE-WRITER.md",
         "docs/routing.md",
         "rust/plangraph-cli/src/port_commands.rs",
-        "docs/TESTING.md"
+        "docs/TESTING.md",
+        "tests/test_spawner_launch_spec.py",
+        "rust/plangraph-cli/tests/review_head_writer_python.rs"
       ],
       "forbid_paths": [
         ".github/",
@@ -47,7 +58,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo build --manifest-path rust/Cargo.toml --locked -p plangraph-cli --bin plangraph && cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_merge_writers review_admission_preserves_code_writer_across_clean_upstream_merge -- --exact",
+      "check_cmd": "cargo build --manifest-path rust/Cargo.toml --locked -p plangraph-cli --bin plangraph && cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_merge_writers review_admission_preserves_code_writer_across_clean_upstream_merge -- --exact && cargo test --manifest-path rust/Cargo.toml --locked -p plangraph-cli --test review_head_writer_python legacy_head_writer_suites_use_checkout_cli -- --exact && cargo test --manifest-path rust/Cargo.toml --locked -p plangraph-cli --test review_head_writer_python head_writer_verb_closes_git_stdin_and_preserves_status -- --exact && cargo test --manifest-path rust/Cargo.toml --locked -p plangraph-cli --test review_head_writer_python inline_mimo_limit_with_checkout_head_writer_bridge -- --exact",
       "window_class": "128k",
       "risk_tags": [
         "public-contract"

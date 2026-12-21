@@ -17,6 +17,8 @@ docs/spawner/LE-REVIEW-SEAT-FRESH-HEAD-NEEDS-A-MERGE-THAT-COUNTS-AS-THE-WRITER.m
 docs/routing.md	write	yes	E1	changed
 rust/plangraph-cli/src/port_commands.rs	write	yes	E1	changed
 docs/TESTING.md	write	yes	E1	changed
+tests/test_spawner_launch_spec.py	write	yes	E1	changed
+rust/plangraph-cli/tests/review_head_writer_python.rs	write	yes	E1 B1 X2 X3 X4	new
 src/plangraph/spawner/service.py	read	yes	E1	observed
 src/plangraph/spawner/base_fresh.py	read	yes	E1	observed
 rust/worker-core/src/git.rs	read	yes	E1	observed
@@ -31,3 +33,9 @@ rust/pg-policy/src/line_policy.rs	read	yes	E1	observed
 rust/pg-policy/src/line_policy/port_invocation.rs	read	yes	E1	observed
 docs/ci-gate.md	read	yes	E1	observed
 rust/pg-spawnd/src/cli.rs	read	yes	E1	observed
+tests/test_spawner_host_bench.py	read	yes	E1	observed
+tests/test_harness_own_first_route.py	read	yes	E1	observed
+tests/test_spawner_review_tools_inline.py	read	yes	E1	observed
+tests/test_spawner_review_tools_inline_launch_boundary.py	read	yes	E1	observed
+rust/test_support/python.rs	read	yes	E1	observed
+.github/actions/fleet-helper/action.yml	read	yes	E1	observed
