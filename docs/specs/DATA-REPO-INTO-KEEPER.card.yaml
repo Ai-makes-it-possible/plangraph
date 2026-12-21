@@ -23,7 +23,9 @@
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
         "src/plangraph/keeper/daemon.py",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/release.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs"
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "docs/keeper-operations.md"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_data.rs",
@@ -52,7 +54,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_data_migration",
+      "check_cmd": "# E1 B1 X1 keeper_data_import_is_repeatable_and_projects_real_state (new, keeper_data_migration)\n# E1 B1 X2 snapshot_binding_is_native_only (new, keeper_data_migration)\n# E1 B1 X3 conflicting_or_advanced_source_blocks_cutover (new, keeper_data_migration)\n# E1 B1 X4 keeper_page_filters_private_decision_question_and_plan_fields (new, keeper_data_migration)\npg_spec_test() { cargo test --locked --manifest-path rust/Cargo.toml \"$@\"; }\npg_spec_test -p plangraph-cli --test keeper_data_migration",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [
@@ -61,7 +63,10 @@
         "public-contract",
         "live-step"
       ],
-      "estimate_tokens": 26000
+      "estimate_tokens": 26000,
+      "check_reads": [
+        "rust/plangraph-cli/tests/keeper_data_migration.rs"
+      ]
     }
   }
 }

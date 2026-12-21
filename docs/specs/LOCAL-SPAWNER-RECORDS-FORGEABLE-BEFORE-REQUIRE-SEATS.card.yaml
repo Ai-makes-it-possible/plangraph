@@ -17,7 +17,9 @@
         "rust/plangraph-cli/src/review_args.rs",
         "rust/plangraph-cli/src/review_git.rs",
         "rust/pg-spawnd/src/cli_review_tests.rs",
-        "src/plangraph/keeper/evidence_spawner.py"
+        "src/plangraph/keeper/evidence_spawner.py",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "docs/keeper-operations.md"
       ],
       "write_set": [
         "rust/pg-spawnd/src/cli_review.rs",
@@ -37,14 +39,17 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test stored_review_witness",
+      "check_cmd": "# E1 B1 X1 native_seat_closes_through_keeper_with_a_stored_witness (new, stored_review_witness)\n# E1 B1 X2 stored_seat_requires_authoritative_terminal_evidence (new, stored_review_witness)\npg_spec_test() { cargo test --locked --manifest-path rust/Cargo.toml \"$@\"; }\npg_spec_test -p pg-spawnd --test stored_review_witness",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [
         "auth",
         "public-contract"
       ],
-      "estimate_tokens": 17500
+      "estimate_tokens": 17500,
+      "check_reads": [
+        "rust/pg-spawnd/tests/stored_review_witness.rs"
+      ]
     }
   }
 }

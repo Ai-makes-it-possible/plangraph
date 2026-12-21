@@ -13,7 +13,9 @@
         ".github/workflows/tests.yml",
         "rust/plangraph-cli/src/ci_watch/scan.rs",
         "docs/specs/LAND-FREEZE-ON-RED-MAIN.md",
-        "deploy/ci-watch/matrix.toml"
+        "deploy/ci-watch/matrix.toml",
+        "docs/ci-watch.md",
+        "docs/keeper-operations.md"
       ],
       "write_set": [
         ".github/workflows/tests.yml",
@@ -25,7 +27,8 @@
         "rust/plangraph-cli/tests/ci_runner_balance.rs",
         "docs/operations/ci-runners.md",
         "docs/ci-gate.md",
-        "changelog.d/ci-runner-balance.md"
+        "changelog.d/ci-runner-balance.md",
+        "docs/ci-watch.md"
       ],
       "exports": [
         "ci-gate",
@@ -38,7 +41,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test ci_runner_balance",
+      "check_cmd": "# E1 B1 X1 public_events_and_fork_lineage_never_admit_self_hosted (new, ci_runner_balance)\n# E1 B1 X2 runner_fallback_respects_controller_reserve (new, ci_runner_balance)\n# E1 B1 X3 timing_compares_attempts_and_runner_kinds (new, ci_runner_balance)\npg_spec_test() { cargo test --locked --manifest-path rust/Cargo.toml \"$@\"; }\npg_spec_test -p plangraph-cli --test ci_runner_balance",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [
@@ -47,7 +50,10 @@
         "live-step",
         "public-contract"
       ],
-      "estimate_tokens": 24500
+      "estimate_tokens": 24500,
+      "check_reads": [
+        "rust/plangraph-cli/tests/ci_runner_balance.rs"
+      ]
     }
   }
 }

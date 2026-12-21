@@ -1,10 +1,10 @@
 path	write	budget	entry points	new or changed
-rust/worker-core/src/lib.rs	write	15	shared review diff API	changed
-rust/worker-core/src/review_diff.rs	write	220	canonical review diff identity	new
-rust/pg-spawnd/src/cli_review_binding.rs	write	150	Dispatch::new; finish checkout validation	changed
-rust/plangraph-cli/src/land/merge_body.rs	write	90	land merge-body; Review-Run citations	changed
-rust/plangraph-cli/src/keeper_policy.rs	write	35	native keeper policy dispatcher	changed
-rust/plangraph-cli/src/keeper_policy/land_seat.rs	write	350	landed diff comparison and trusted stored-seat verification	new
-rust/plangraph-cli/tests/land_seat_diff.rs	write	340	land merge-body; keeper close preview/apply	new
-changelog.d/land-seat-diff.md	write	20	release notes	new
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs	write	140	bind Rust landed-seat gate to the existing keeper backfill entry	changed
+rust/worker-core/src/lib.rs	write	15	E1 B1 shared review diff API	changed
+rust/worker-core/src/review_diff.rs	write	220	E1 B1 canonical review diff identity	new
+rust/pg-spawnd/src/cli_review_binding.rs	write	150	E1 B1 Dispatch::new; finish checkout validation	changed
+rust/plangraph-cli/src/land/merge_body.rs	write	90	E1 B1 land merge-body; Review-Run citations	changed
+rust/plangraph-cli/src/keeper_policy.rs	write	35	E1 B1 native keeper policy dispatcher	changed
+rust/plangraph-cli/src/keeper_policy/land_seat.rs	write	350	E1 B1 landed diff comparison and trusted stored-seat verification	new
+rust/plangraph-cli/tests/land_seat_diff.rs	write	340	E1 B1 land merge-body; keeper close preview/apply / X1 merged_close_requires_independent_diff_binding, X2 batch_review_survives_unchanged_merge_only, X3 stale_binding_between_preview_and_apply_refuses	new
+changelog.d/land-seat-diff.md	write	20	E1 B1 release notes	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs	write	140	E1 B1 bind Rust landed-seat gate to the existing keeper backfill entry	changed

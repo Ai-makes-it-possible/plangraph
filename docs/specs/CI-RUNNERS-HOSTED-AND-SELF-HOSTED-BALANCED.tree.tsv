@@ -1,11 +1,12 @@
 path	write	budget	entry points	new or changed
-.github/workflows/tests.yml	write	190	select; protected Linux matrix jobs; hosted dispatch; required ci-gate	changed
-rust/plangraph-cli/src/runner/mod.rs	write	45	runner admission command	changed
-rust/plangraph-cli/src/runner/admission.rs	write	270	runner trust and slot admission	new
-rust/plangraph-cli/src/ci_watch/scan.rs	write	45	CI Watch run observation	changed
-rust/plangraph-cli/src/ci_watch/timing/mod.rs	write	75	CI Watch timing ingestion	changed
-rust/plangraph-cli/src/ci_watch/timing/jobs.rs	write	240	queue/run measurements and report	new
-rust/plangraph-cli/tests/ci_runner_balance.rs	write	380	runner admission, legacy trial boundary and CI Watch fixtures	new
-docs/operations/ci-runners.md	write	115	runner operations	changed
-docs/ci-gate.md	write	95	gate behavior and time comparison	changed
-changelog.d/ci-runner-balance.md	write	20	release notes	new
+.github/workflows/tests.yml	write	190	E1 B1 select; protected Linux matrix jobs; hosted dispatch; required ci-gate	changed
+rust/plangraph-cli/src/runner/mod.rs	write	45	E1 B1 runner admission command	changed
+rust/plangraph-cli/src/runner/admission.rs	write	270	E1 B1 runner trust and slot admission	new
+rust/plangraph-cli/src/ci_watch/scan.rs	write	45	E1 B1 CI Watch run observation	changed
+rust/plangraph-cli/src/ci_watch/timing/mod.rs	write	75	E1 B1 CI Watch timing ingestion	changed
+rust/plangraph-cli/src/ci_watch/timing/jobs.rs	write	240	E1 B1 queue/run measurements and report	new
+rust/plangraph-cli/tests/ci_runner_balance.rs	write	380	E1 B1 runner admission, legacy trial boundary and CI Watch fixtures / X1 public_events_and_fork_lineage_never_admit_self_hosted, X2 runner_fallback_respects_controller_reserve, X3 timing_compares_attempts_and_runner_kinds	new
+docs/operations/ci-runners.md	write	115	E1 B1 runner operations	changed
+docs/ci-gate.md	write	95	E1 B1 gate behavior and time comparison	changed
+changelog.d/ci-runner-balance.md	write	20	E1 B1 release notes	new
+docs/ci-watch.md	write	60	E1 B1 runner-kind job queue/run timing	changed

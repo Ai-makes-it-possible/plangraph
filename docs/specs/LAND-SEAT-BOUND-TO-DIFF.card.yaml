@@ -17,7 +17,8 @@
         "src/plangraph/keeper/store_waiver.py",
         "src/plangraph/keeper/store_close.py",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs",
-        "rust/pg-seat-evidence/src/main.rs"
+        "rust/pg-seat-evidence/src/main.rs",
+        "docs/keeper-operations.md"
       ],
       "write_set": [
         "rust/worker-core/src/lib.rs",
@@ -43,14 +44,17 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test land_seat_diff",
+      "check_cmd": "# E1 B1 X1 merged_close_requires_independent_diff_binding (new, land_seat_diff)\n# E1 B1 X2 batch_review_survives_unchanged_merge_only (new, land_seat_diff)\n# E1 B1 X3 stale_binding_between_preview_and_apply_refuses (new, land_seat_diff)\npg_spec_test() { cargo test --locked --manifest-path rust/Cargo.toml \"$@\"; }\npg_spec_test -p plangraph-cli --test land_seat_diff",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [
         "auth",
         "public-contract"
       ],
-      "estimate_tokens": 18500
+      "estimate_tokens": 18500,
+      "check_reads": [
+        "rust/plangraph-cli/tests/land_seat_diff.rs"
+      ]
     }
   }
 }

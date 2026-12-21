@@ -2,8 +2,8 @@
 
 - plan_source. Supplied item `plangraph:DATA-REPO-INTO-KEEPER`, owner words D-7358 and D-7360 (2026-12-21), relayed in the spec brief.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`.
-- card SHA-256. `1c3e60a2a146625675ccac55dfcf8731f16686e37d1773906f719235947a6053`.
-- tree SHA-256. `eba45ac10f10a7335eabe144491bf21a28f731a85b0f9a00b0d01257542cef7e`.
+- card SHA-256. `0caa991e1e226983e4a1754f1dd7ed7c959d983d1d73ac662314af686cdaa74c`.
+- tree SHA-256. `a7d168568d133aa9b45e976c8f9ea09f47de6c23916bb8eb674b2f720d59eab5`.
 - evidence_after_deploy. Keep private migration inventory and readback receipts under keeper access. Publish only redacted counts and test status. Record matching counts and stable IDs for decisions, questions, plans and graph edges.
 
 ## Objective
@@ -24,7 +24,9 @@ Keeper owns stable identities and write transactions. Use one pinned source revi
 
 ## Call paths
 
-Provide an authorized private preview/apply for decision, question and plan import. Use ordinary keeper writes for plan items and the structured owner-question link. In the Rust daemon-ready hook, bind a keyword-aware Rust wrapper to `ReadMixin.snapshot` before the native server accepts requests. The wrapper receives the store, the authenticated principal and raw filters. Run the existing `_run(principal, "snapshot", ...)` authorization and audit wrapper with a Rust callback that receives the keeper clock. Use the same class binding for committed read stores and signed snapshot capture, with row access limited to the existing principal or approved private publication scope. Expose the same pure Rust projection as `plangraph keeper data snapshot-project` for authorized fixture/readback use. Take no authorization claims from JSON input on the live path (`src/plangraph/keeper/store_read.py:242`, `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs::ready`, `src/plangraph/keeper/snapshot_io.py::_capture`).
+- E1. Keeper data import and native or legacy snapshot entry points.
+
+Provide an authorized private preview/apply for decision, question and plan import. Use ordinary keeper writes for plan items and the structured owner-question link. In the Rust `Python::daemon_ready` callback constructor, bind a keyword-aware Rust wrapper to `ReadMixin.snapshot` synchronously, before returning the callback to `daemon::serve`. The constructor runs before calling `plangraph.keeper.daemon.run`. The binding is therefore present before the startup signed snapshot and the first accepted HTTP request. The callback that Python later invokes with `ready(server)` performs no snapshot installation. The wrapper receives the store, the authenticated principal and raw filters. Run the existing `_run(principal, "snapshot", ...)` authorization and audit wrapper with a Rust callback that receives the keeper clock. Use the same class binding for committed read stores and signed snapshot capture, with row access limited to the existing principal or approved private publication scope. Expose the same pure Rust projection as `plangraph keeper data snapshot-project` for authorized fixture/readback use. Take no authorization claims from JSON input on the live path (`src/plangraph/keeper/store_read.py:242`, `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs::daemon_ready`, `rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs:71`, `src/plangraph/keeper/daemon.py:136`, `src/plangraph/keeper/daemon.py:149`, `src/plangraph/keeper/daemon.py:164`, `src/plangraph/keeper/snapshot_io.py::_capture`).
 
 The Rust bridge parses the extended block selectors before calling the legacy snapshot builder for existing fields and blocks. Reuse the same committed read view and item selection. Add explicit `questions` and `decisions` in Rust for full snapshots and honor explicit block selection. Do not return either group for an omitted explicit block. Filter question rows by the visible owner item and decision rows by authorized project/audience even without an item evidence citation. If access cannot be derived, exclude the row or refuse the scoped read. Never place private blocks in a wider publication target. Keep generation, event head, views, filtering and errors compatible for legacy callers (`src/plangraph/keeper/snapshot_filter.py:21`, `src/plangraph/keeper/snapshot_filter.py::build`, `src/plangraph/keeper/snapshot_filter.py::_full`, `src/plangraph/keeper/api.py:694`).
 
@@ -37,17 +39,24 @@ The standalone Python daemon and direct `Store.snapshot()` calls in an interpret
 
 Reuse the completed RIN-LEDGER-VIEWS exporter from the brief, keeper item and card writes, keeper answer state and existing web snapshot consumers. Use the legacy importer rules to map fields at the pinned revision. Keep its Markdown files as inputs for this migration only.
 
+RIN-LEDGER-ARCHIVE-FLIP owns the generated docs-map fragments for this batch and the shared edits to `docs/keeper-operations.md`. Include the mapped documentation and the implementation changes it covers in the same checked landing range. See the scope table in the archive spec.
+
 ## Tests
 
-- `keeper_data_import_is_repeatable_and_projects_real_state` drives preview/apply and the authenticated snapshot/page on synthetic decisions, one owner queue and a plan graph. Assert decisions with no prior evidence citation still appear, question options/default/deadline survive, order and edges are stable, and repeat apply adds no duplicate.
-- `snapshot_binding_is_native_only` drives `Store.snapshot()` in a standalone interpreter, the standalone daemon, and the native keeper daemon. Assert the first two preserve the legacy block contract and only the native service exposes the new authorized blocks and qualifies for cutover. The base has no native projection.
-- `conflicting_or_advanced_source_blocks_cutover` exercises conflict, changed revision, interrupted apply and resumption. Preview and refusals leave the database unchanged by the refused operation.
-- `keeper_page_filters_private_decision_question_and_plan_fields` drives the same snapshot with authorized and unauthorized principals. Check unfiltered and explicit block responses, old block selection, exports and safe diagnostics as well as visible rows. Request each new block with reduced scope, request an unrelated block, and verify private rows never appear in either result.
+- X1. E1, changed. cargo target keeper_data_migration::keeper_data_import_is_repeatable_and_projects_real_state. Asserts B1's expected result. Fixture `rust/plangraph-cli/tests/keeper_data_migration.rs` (new). Drives preview/apply and the authenticated snapshot/page on synthetic decisions, one owner queue and a plan graph. Assert decisions with no prior evidence citation still appear, question options/default/deadline survive, order and edges are stable, and repeat apply adds no duplicate.
+- X2. E1, changed. cargo target keeper_data_migration::snapshot_binding_is_native_only. Asserts B1's expected result. Fixture `rust/plangraph-cli/tests/keeper_data_migration.rs` (new). Drives `Store.snapshot()` in a standalone interpreter, the standalone daemon, and the native keeper daemon. Assert the first two preserve the legacy block contract. For native startup, hold the post-listen callback and check the first startup snapshot and first authenticated reply already expose the authorized blocks, with no intervening mutation or callback. The base has no native projection.
+- X3. E1, changed. cargo target keeper_data_migration::conflicting_or_advanced_source_blocks_cutover. Asserts B1's expected result. Fixture `rust/plangraph-cli/tests/keeper_data_migration.rs` (new). Exercises conflict, changed revision, interrupted apply and resumption. Preview and refusals leave the database unchanged by the refused operation.
+- X4. E1, changed. cargo target keeper_data_migration::keeper_page_filters_private_decision_question_and_plan_fields. Asserts B1's expected result. Fixture `rust/plangraph-cli/tests/keeper_data_migration.rs` (new). Drives the same snapshot with authorized and unauthorized principals. Check unfiltered and explicit block responses, old block selection, exports and safe diagnostics as well as visible rows. Request each new block with reduced scope, request an unrelated block, and verify private rows never appear in either result.
+
 
 ## Non-goals
 
 Archiving before functional parity, enabling a deadline timer, and publishing any private inputs or live migration manifests.
 
 ## Acceptance
+
+| ID | Entry point | Observable result | Checks |
+| --- | --- | --- | --- |
+| B1 | E1 | Native startup and authored page view show only the authorized migrated data. Legacy reads retain their contract. | X1 X2 X3 X4 |
 
 Run the card check. On the authorized host, read back the pinned import with no unresolved active conflicts. Show authenticated and reduced-scope page views, query the database for stable IDs and dependencies, and prove ordinary new keeper writes appear without a Markdown sync.

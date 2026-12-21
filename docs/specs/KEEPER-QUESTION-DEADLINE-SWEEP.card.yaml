@@ -21,7 +21,12 @@
         "src/plangraph/keeper/auth.py",
         "src/plangraph/keeper/api.py",
         "src/plangraph/keeper/worker_policy.py",
-        "src/plangraph/keeper/timing.py"
+        "src/plangraph/keeper/timing.py",
+        "src/plangraph/keeper/snapshot_writer.py",
+        "src/plangraph/keeper/snapshot_io.py",
+        "src/plangraph/keeper/config.py",
+        "deploy/systemd/plangraph-keeper.service",
+        "docs/keeper-operations.md"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
@@ -33,7 +38,9 @@
       "exports": [
         "question_timeout",
         "question_resolved",
-        "question_overdue"
+        "question_overdue",
+        "PG_KEEPER_QUESTION_SWEEP_PROJECTS",
+        "native pre-run bootstrap hook"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",
@@ -42,7 +49,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_question_deadline",
+      "check_cmd": "# E1 B1 X1 scheduled_sweep_answers_due_owner_question_once (new, keeper_question_deadline)\n# E1 B1 X2 owner_only_and_temporal_questions_are_not_defaulted_by_sweep (new, keeper_question_deadline)\n# E1 B1 X3 owner_answer_and_timeout_race_commit_one_resolution (new, keeper_question_deadline)\npg_spec_test() { cargo test --locked --manifest-path rust/Cargo.toml \"$@\"; }\npg_spec_test -p plangraph-cli --test keeper_question_deadline",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [
@@ -50,7 +57,10 @@
         "public-contract",
         "live-step"
       ],
-      "estimate_tokens": 16500
+      "estimate_tokens": 16500,
+      "check_reads": [
+        "rust/plangraph-cli/tests/keeper_question_deadline.rs"
+      ]
     }
   }
 }

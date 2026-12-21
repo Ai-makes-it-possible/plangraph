@@ -2,8 +2,8 @@
 
 - plan_source. Supplied item `plangraph:KEEPER-QUESTION-DEADLINE-SWEEP`, owner words D-7358 and D-7360 (2026-12-21), relayed in the spec brief.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`.
-- card SHA-256. `cc9f56a21098551ba5df04c38d923ba0da00fb5b2b0b21c3fdb16a1545c0e020`.
-- tree SHA-256. `4fa11ed091316f005b9f6c4047b0c5625c484f90909d481ff01c9b4b5beb6357`.
+- card SHA-256. `146162b6565a2660ced0b2e197c55d729e95de766507753c164177085a3b52d3`.
+- tree SHA-256. `adc79848e667defd5278acbb7efd1f665012cac2aa7e31798f5c06cd21893082`.
 - evidence_after_deploy. Report one deadline transition and one owner-required overdue case with anonymized identifiers, then show repeat sweep and restart produce no duplicate answer.
 
 ## Objective
@@ -28,9 +28,13 @@ Keeper owns question identity, option choices, default, exact deadline and the a
 
 ## Call paths
 
-Declare `mod question_deadline;` in `refresh_preview/daemon.rs`, with its file under `refresh_preview/daemon/`. Schedule an in-process Rust pass after native keeper readiness and stop it with the daemon. Preview and scheduled apply share the Rust candidate selector and configured project allowlist. An absent allowlist grants no work (`rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs::serve`, `src/plangraph/keeper/timing.py::lock_scope`).
+- E1. Native keeper startup and scheduled owner deadline sweep. In `refresh_preview/daemon.rs`, declare `mod question_deadline;` with its child under `refresh_preview/daemon/`. Read the operator-owned Rust environment variable `PG_KEEPER_QUESTION_SWEEP_PROJECTS` once at startup. It holds exact, comma-separated keeper project keys. Unset or blank disables the sweep. Reject malformed entries and wildcard tokens, and never broaden to an unlisted project. Preview and apply share that scope. Keep `merge_scan` and the ordinary keeper config unchanged. Deploy the optional variable in a private keeper service drop-in. Schedule only after native readiness and stop with the daemon (`rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs::serve`, `src/plangraph/keeper/config.py:10`, `deploy/systemd/plangraph-keeper.service`).
 
-Invoke the existing `POST /v1/answer_question` handler in process through `inbox.routes.write`, using the daemon's trusted `server.system` principal, a checked `question_id`, and `source: "question_timeout"` without answer text. This principal has system-wide authority. The Rust scheduler enforces project and owner-item eligibility under the request lock and never accepts a caller-supplied candidate or exposes the system principal. The existing transaction still enforces source, role, deadline, risk and open state. The worker scope check only applies to principals with `worker_scope`, and the phase-worker role cannot perform this timeout as a system principal. A router records the manual answer through the ordinary HTTP door. Leave the Temporal request, transport authentication and Python source unchanged (`src/plangraph/keeper/api.py:633`, `src/plangraph/keeper/auth.py:27`, `src/plangraph/keeper/auth.py:50`, `src/plangraph/keeper/worker_policy.py:59`, `src/plangraph/keeper/store_card_questions.py:91`, `src/plangraph/inbox/routes.py::write`, `rust/worker/NEEDS_INPUT.md:35`).
+Under keeper's request lock, revalidate the candidate and invoke the existing in-process inbox dispatcher `inbox.routes.write` with trusted `server.system`, the checked question ID and `source: "question_timeout"`, omitting answer text. The system principal has system-wide authority. The Rust scheduler owns the project and owner eligibility guards. The existing transaction enforces the role, source, deadline, risk and open state. A router's manual `POST /v1/answer_question` still goes through HTTP authorization and the ordinary post-write path. Temporal keeps its existing request (`src/plangraph/keeper/api.py:633`, `src/plangraph/keeper/auth.py:50`, `src/plangraph/keeper/worker_policy.py:59`, `src/plangraph/keeper/store_card_questions.py:93`, `src/plangraph/inbox/routes.py:297`, `rust/worker/NEEDS_INPUT.md:35`).
+
+After any committed timeout, and after exiting the write transaction and releasing the request lock, call the native daemon's existing `publish_snapshot` logic. Refactor that helper within the Rust daemon module to accept the interpreter and server so both the automatic-close pass and the sweep call it. Mark the existing debounced writer, or call the existing synchronous writer with the system principal when there is no debouncer. The inbox dispatcher itself does not perform the HTTP post-write step. Preview and refusal produce no new publication request. If publication fails after commit, retry publication independently of the answer, with startup rebuild as crash recovery. The signed snapshot must show the resolved row without any unrelated write (`src/plangraph/keeper/api.py:183`, `src/plangraph/keeper/api.py:192`, `src/plangraph/keeper/api.py:312`, `src/plangraph/keeper/snapshot_writer.py::mark`, `src/plangraph/keeper/daemon.py:136`, `rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs::publish_snapshot`).
+
+Expose a crate-internal native bootstrap hook `daemon::serve_with` for RIN-LEDGER-ARCHIVE-FLIP. The existing native entry keeps its default behavior, and the hook runs after config load but before `keeper.daemon.run`, with the initialized interpreter and keeper config. A hook error returns before Python starts either snapshot publication or HTTP. The sweep uses readiness for recurring work only (`rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs:67`, `rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs:71`, `src/plangraph/keeper/daemon.py:164`).
 
 
 ## Reuse
@@ -38,16 +42,23 @@ Invoke the existing `POST /v1/answer_question` handler in process through `inbox
 Reuse the existing answer route, role and deadline gate, transaction, answer and resolution event, and overdue finding. Keep `store_card_questions.py` read-only. D-7207 and D-7358 supply no Python budget here. Depend on DATA-REPO-INTO-KEEPER for stable owner choice/open-question identity and page projection. Complete the sweep before RIN-LEDGER-ARCHIVE-FLIP archives the old queue.
 
 
+RIN-LEDGER-ARCHIVE-FLIP owns the generated docs-map fragments for this batch and the shared edits to `docs/keeper-operations.md`. Include the mapped documentation and the implementation changes it covers in the same checked landing range. See the scope table in the archive spec.
+
 ## Tests
 
-- `scheduled_sweep_answers_due_owner_question_once` drives the real sweep with a fixed clock before and at the boundary, a missed tick and a restart. Assert one answer and one resolution event, the projected owner queue state, and the unchanged linked item state under the default selected in Q4. Base keeper only reports an overdue finding for this owner path.
-- `owner_only_and_temporal_questions_are_not_defaulted_by_sweep` drives the same schedule with a risk-tagged, missing-default, invalid-default and a workflow-linked question. Verify only the appropriate owner finding and no new answer.
-- `owner_answer_and_timeout_race_commit_one_resolution` drives POST /v1/answer_question for both callers with candidate state change, competing scheduler and write failure. Include an otherwise eligible owner question outside the configured project allowlist and a question that gains a workflow owner before the guarded invocation. Both remain open. Verify the committed winner and subsequent projection.
+- X1. E1, changed. cargo target keeper_question_deadline::scheduled_sweep_answers_due_owner_question_once. Asserts B1's expected result. Fixture `rust/plangraph-cli/tests/keeper_question_deadline.rs` (new). Drives the real sweep with a fixed clock before and at the boundary, a missed tick and a restart. Assert one answer and one resolution event and the unchanged linked item state under Q4. Read the published signed snapshot without issuing any other writes. Exercise both debounced and synchronous publication and a publication failure after commit followed by a retry. Base keeper only reports an overdue finding for this owner path.
+- X2. E1, changed. cargo target keeper_question_deadline::owner_only_and_temporal_questions_are_not_defaulted_by_sweep. Asserts B1's expected result. Fixture `rust/plangraph-cli/tests/keeper_question_deadline.rs` (new). Drives the same schedule with a risk-tagged, missing-default, invalid-default and a workflow-linked question. Verify only the appropriate owner finding and no new answer.
+- X3. E1, changed. cargo target keeper_question_deadline::owner_answer_and_timeout_race_commit_one_resolution. Asserts B1's expected result. Fixture `rust/plangraph-cli/tests/keeper_question_deadline.rs` (new). Races a manual POST /v1/answer_question with the native dispatcher path, including candidate state change, competing scheduler and write failure. Include an otherwise eligible owner question outside the configured project allowlist and a question that gains a workflow owner before the guarded invocation. Both remain open. Exercise unset, blank and wildcard-containing project configuration and verify zero sweep writes. Verify the committed winner and subsequent projection.
+
 
 ## Non-goals
 
 A second owner inbox, a timeout for risk-tagged questions, a duplicate Temporal timer, and downstream approvals inferred from timeout.
 
 ## Acceptance
+
+| ID | Entry point | Observable result | Checks |
+| --- | --- | --- | --- |
+| B1 | E1 | Only an eligible owner timeout can commit, and the published snapshot shows the stored answer. | X1 X2 X3 |
 
 Run the card check. A timed synthetic owner question resolves once via the supported keeper path, an owner-required overdue question remains open, and the authenticated page reflects both outcomes across a restart.

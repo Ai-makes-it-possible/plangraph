@@ -2,8 +2,8 @@
 
 - plan_source. Supplied item `plangraph:LOCAL-SPAWNER-RECORDS-FORGEABLE-BEFORE-REQUIRE-SEATS`, owner words D-7358 and D-7360 (2026-12-21), relayed in the spec brief.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`.
-- card SHA-256. `4781da1f626aa6083d398591717fec2d4655bfceb2c37f5e0e5c4a3e61d95e49`.
-- tree SHA-256. `7c0abe4bceb68f171e83a7d0d1c9c74235c6866d238e733780eea5c1b5e259f1`.
+- card SHA-256. `6d8d470c599f5d3550b9bf5bb56decb5aa1ba08eda438af2771c7b3432c571ad`.
+- tree SHA-256. `ba47985dfa6d80db5cb88064195bf663af85b3945b4bbc3a67bd3e52b967a964`.
 - evidence_after_deploy. Replay the supplied 16-key would-close cohort and report the baseline 14 seats_missing rows, the new result for each key with a valid witness, and reason counts for remaining refusals. Use anonymized aggregate counts in public evidence.
 
 ## Objective
@@ -23,21 +23,30 @@ The Rust spawner owns the terminal run record and its attempt lineage. Keeper re
 
 ## Call paths
 
+- E1. The repository or writer-run review and keeper merged close.
+
 Drive `plangraph review --repo CHECKOUT --head SHA --seats` with the immutable range resolved by the CLI. `--run WRITER_RUN --seats` is the equivalent writer-run entry point (`rust/plangraph-cli/src/review_args.rs:78`, `rust/plangraph-cli/src/review_args.rs:86`, `rust/plangraph-cli/src/review_git.rs::writer_run_range`). Cover the ordinary native terminal attempt and any accepted fallback that completes the slot. Publish the record to the established keeper lookup, then use genuine keeper citations through merged-close preview and apply. Preserve per-family and per-landed-part policy. This item supplies the record shape and custody. LAND-SEAT-BOUND-TO-DIFF consumes that shape and owns independent landed-diff comparison (`rust/plangraph-cli/src/review_dispatch.rs::spawn_one_seat`, `rust/pg-spawnd/src/cli_review_binding.rs::completed`, `src/plangraph/keeper/store_waiver.py:455`, `docs/KEEPER.md:503`).
 
 ## Reuse
 
 Use the current finalizer, provider call-log witness, serving-attempt check, run record mirror and keeper merged-seat accounting. The existing historical CLI test demonstrates the consumer contract. Keep its policy checks intact (`rust/pg-spawnd/src/cli_review_tests.rs::keeper_keeps_strict_binding_for_a_historical_cli_reported_record`, `src/plangraph/keeper/evidence_spawner.py::review_seats`).
 
+RIN-LEDGER-ARCHIVE-FLIP owns the generated docs-map fragments for this batch and the shared edits to `docs/keeper-operations.md`. Include the mapped documentation and the implementation changes it covers in the same checked landing range. See the scope table in the archive spec.
+
 ## Tests
 
-- `native_seat_closes_through_keeper_with_a_stored_witness` drives the native repository review and both keeper merged-close paths with accepted harness fixtures. Preview has no seats_missing, apply records the witness, and strict mode accepts the eligible family set. The baseline producer does not deliver the required native evidence end to end.
-- `stored_seat_requires_authoritative_terminal_evidence` uses the same entry points and varies trusted delivery, provider observation, failed or interrupted attempts, and fallback. Only the final valid attempt is counted. Cover duplicate readback and record-mirror delay without a second close.
+- X1. E1, changed. cargo target stored_review_witness::native_seat_closes_through_keeper_with_a_stored_witness. Asserts B1's expected result. Fixture `rust/pg-spawnd/tests/stored_review_witness.rs` (new). Drives the native repository review and both keeper merged-close paths with accepted harness fixtures. Preview has no seats_missing, apply records the witness, and strict mode accepts the eligible family set. The baseline producer does not deliver the required native evidence end to end.
+- X2. E1, changed. cargo target stored_review_witness::stored_seat_requires_authoritative_terminal_evidence. Asserts B1's expected result. Fixture `rust/pg-spawnd/tests/stored_review_witness.rs` (new). Uses the same entry points and varies trusted delivery, provider observation, failed or interrupted attempts, and fallback. Only the final valid attempt is counted. Cover duplicate readback and record-mirror delay without a second close.
+
 
 ## Non-goals
 
 Global require_seats activation, reducing family or risk requirements, upgrading historical evidence based on its request fields, and changing route order.
 
 ## Acceptance
+
+| ID | Entry point | Observable result | Checks |
+| --- | --- | --- | --- |
+| B1 | E1 | An eligible completed seat is witnessed on the landed diff, and refused evidence cannot count. | X1 X2 |
 
 Run the card check. Show sanitized keeper output for preview and apply on a landed fixture with the expected seat coverage, and record the post-deploy cohort comparison.

@@ -2,8 +2,8 @@
 
 - plan_source. Supplied item `plangraph:CI-RUNNERS-HOSTED-AND-SELF-HOSTED-BALANCED`, owner words D-7358 and D-7360 (2026-12-21), relayed in the spec brief.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`.
-- card SHA-256. `b61199b3e0c20582c655f2b79e8e3d4aae29ba13cd19d5841e3296a0ff5d10ff`.
-- tree SHA-256. `90025be3ee573d49aa8b7ac7cd2931f6af3e9c6e0f8ae8972250b985d365d49f`.
+- card SHA-256. `14e5af08b5ced8643fd22bdb52e7f941a0c074c0166b69fe0b91a40d0af94427`.
+- tree SHA-256. `d8fc271e1a77d7726a684db188a5b406259aebd24a4886384ca53d740a488e88`.
 - evidence_after_deploy. Capture externally enforced admission readbacks, anonymous runner-role capacity checks and equivalent hosted/split cohorts. Report queue and run percentiles, workflow wall time, failures and the resulting routing decision.
 
 ## Objective
@@ -28,22 +28,31 @@ CI Watch owns attempt-keyed metrics collected from trusted Actions job data. Rec
 
 ## Call paths
 
+- E1. Runner admission and CI Watch ingestion.
+
 Keep `select` and the final `ci-gate` hosted. The trusted selector and runner-access boundary share a per-job admission result; eligible Linux jobs adopt that result at scheduling and use it for cache/target handling. Preserve existing job names, suite selection, required gate behavior and exact-revision evidence. CI Watch reads same-attempt job rows and produces the cohort comparison. Treat host enrollment and repository settings as explicit deployment actions. The implementation workflow edit is planned in this card (`.github/workflows/tests.yml:34`, `.github/workflows/tests.yml:1750`, `docs/ci-gate.md:100`).
 
 ## Reuse
 
 Use `plangraph runner` isolation, setup and check, the data-runner item's verified roster and job readback method, and CI Watch jobs/timing collection. The data-runner proof establishes operational capacity. Verify admission and workload isolation for the public repository separately (`docs/operations/ci-runners.md:5`, `docs/specs/CI-WORKSTATION-RUNNER.md`).
 
+RIN-LEDGER-ARCHIVE-FLIP owns the generated docs-map fragments for this batch and the shared edits to `docs/keeper-operations.md`. Include the mapped documentation and the implementation changes it covers in the same checked landing range. See the scope table in the archive spec.
+
 ## Tests
 
-- `public_events_and_fork_lineage_never_admit_self_hosted` exercises runner admission and workflow contract fixtures for fork and same-repo PRs, dispatch, mixed merge group, main push including fork changes and unproven ancestry. Assert refusal even with self-hosted variables enabled and verify a proven safe candidate is eligible. Include an old four-input dispatch fixture. It remains hosted and cannot mint a receipt authorizing the new pool. Verify the historical verifier still rejects a legacy trial receipt missing either required Windows result. The base has event expressions without full candidate proof.
-- `runner_fallback_respects_controller_reserve` exercises slot choice across both build hosts, stale/offline capacity, concurrent grants, controller memory floor, cancellation and expiry. Ensure untouched hosted gate behavior.
-- `timing_compares_attempts_and_runner_kinds` drives CI Watch ingestion with retries, partial timestamps, matrix rows and differing suite classes. Prove the selected decision can distinguish a faster runtime from slower end-to-end delivery.
+- X1. E1, changed. cargo target ci_runner_balance::public_events_and_fork_lineage_never_admit_self_hosted. Asserts B1's expected result. Fixture `rust/plangraph-cli/tests/ci_runner_balance.rs` (new). Exercises runner admission and workflow contract fixtures for fork and same-repo PRs, dispatch, mixed merge group, main push including fork changes and unproven ancestry. Assert refusal even with self-hosted variables enabled and verify a proven safe candidate is eligible. Include an old four-input dispatch fixture. It remains hosted and cannot mint a receipt authorizing the new pool. Verify the historical verifier still rejects a legacy trial receipt missing either required Windows result. The base has event expressions without full candidate proof.
+- X2. E1, changed. cargo target ci_runner_balance::runner_fallback_respects_controller_reserve. Asserts B1's expected result. Fixture `rust/plangraph-cli/tests/ci_runner_balance.rs` (new). Exercises slot choice across both build hosts, stale/offline capacity, concurrent grants, controller memory floor, cancellation and expiry. Ensure untouched hosted gate behavior.
+- X3. E1, changed. cargo target ci_runner_balance::timing_compares_attempts_and_runner_kinds. Asserts B1's expected result. Fixture `rust/plangraph-cli/tests/ci_runner_balance.rs` (new). Drives CI Watch ingestion with retries, partial timestamps, matrix rows and differing suite classes. Prove the selected decision can distinguish a faster runtime from slower end-to-end delivery.
+
 
 ## Non-goals
 
 Self-hosted pull-request execution, changes to required-check identity or coverage, replacing the data repository runner, and public publication of host inventory.
 
 ## Acceptance
+
+| ID | Entry point | Observable result | Checks |
+| --- | --- | --- | --- |
+| B1 | E1 | Protected runner admission excludes fork lineage, respects capacity and measures cohort outcomes. | X1 X2 X3 |
 
 Run the card check. Require the deployment evidence before enabling the split. Verify that a trusted merge-group or push can use both kinds, fork lineage stays hosted, and telemetry yields a recorded routing decision for each trial class.

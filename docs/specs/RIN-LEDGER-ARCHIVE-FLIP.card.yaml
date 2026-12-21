@@ -23,7 +23,20 @@
         "src/plangraph/keeper/store_support.py",
         "src/plangraph/keeper/evidence.py",
         "src/plangraph/keeper/evidence_types.py",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/release.rs"
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/release.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "src/plangraph/keeper/store_context.py",
+        "src/plangraph/keeper/store_runs.py",
+        "src/plangraph/keeper/store_waiver.py",
+        "src/plangraph/keeper/context_sources.py",
+        "src/plangraph/keeper/config.py",
+        "src/plangraph/keeper/daemon.py",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "rust/worker-core/src/writer_docs_coverage.rs",
+        "docs-map.d",
+        "docs/ci-gate.md",
+        "docs/ci-watch.md",
+        "docs/spawner-leg-state.md"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview.rs",
@@ -31,7 +44,7 @@
         "rust/plangraph-cli/tests/keeper_ledger_archive.rs",
         "docs/keeper-operations.md",
         "changelog.d/keeper-ledger-archive.md",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/release.rs"
+        "docs-map.d"
       ],
       "exports": [
         "close_on_decision",
@@ -47,7 +60,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_ledger_archive",
+      "check_cmd": "# E1 B1 X1 structured_closes_replace_md_sync (new, keeper_ledger_archive)\n# E1 B1 X2 ledger_adapter_preserves_consumer_contract_at_startup (new, keeper_ledger_archive)\n# E1 B1 X3 archive_gate_refuses_incomplete_close_parity (new, keeper_ledger_archive)\n# E1 B1 X4 archive_gate_accepts_complete_native_readback (new, keeper_ledger_archive)\npg_spec_test() { cargo test --locked --manifest-path rust/Cargo.toml \"$@\"; }\npg_spec_test -p plangraph-cli --test keeper_ledger_archive",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [
@@ -56,7 +69,10 @@
         "live-step",
         "public-contract"
       ],
-      "estimate_tokens": 25000
+      "estimate_tokens": 25000,
+      "check_reads": [
+        "rust/plangraph-cli/tests/keeper_ledger_archive.rs"
+      ]
     }
   }
 }

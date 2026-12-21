@@ -51,7 +51,12 @@
         "src/plangraph/spawner/service.py",
         "src/plangraph/routing_support/leg_state_flag.py",
         "src/plangraph/keeper/store_review.py",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/plain.rs"
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/plain.rs",
+        "docs/keeper-operations.md",
+        "docs/SPAWNER.md",
+        "docs/landing-train.md",
+        "docs/REVIEW-METHOD.md",
+        "rust/plangraph-cli/tests/review_part.rs"
       ],
       "write_set": [
         "catalog/ai-registry.json",
@@ -82,7 +87,12 @@
         "rust/plangraph-cli/src/land/accept_policy.rs",
         "rust/plangraph-cli/src/land/accept_tests.rs",
         "rust/plangraph-cli/src/review.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/plain.rs"
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/plain.rs",
+        "docs/SPAWNER.md",
+        "docs/routing.md",
+        "docs/landing-train.md",
+        "docs/REVIEW-METHOD.md",
+        "rust/plangraph-cli/tests/review_part.rs"
       ],
       "exports": [
         "placement::route",
@@ -99,13 +109,23 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_route_policy",
+      "check_cmd": "# E1 B1 X1 review_roster_has_only_owner_order (changed, review_route_policy)\n# E1 B1 X2 booked_429_reenters_owner_order_at_reset (changed, review_route_policy)\n# E1 B1 X3 native_and_cli_review_use_same_route (changed, review_route_policy)\n# E1 B1 X4 review_compatibility_consumers_use_the_rust_roster (changed, review_route_policy)\n# E1 B1 X5 required_pair_joins_and_lands_from_the_same_admitted_roster (changed, review_part)\n# E1 B1 X6 shared_review_roster_preserves_join_coverage (changed, pg_worker_core)\n# E1 B1 X7 fallback_uses_admitted_roster_order (changed, pg-spawnd)\n# E1 B1 X8 review_join_refuses_excluded_spare (changed, pg-spawnd)\n# E1 B1 X9 go_row_refuses_out_of_roster_review (changed, plangraph_cli)\n# E1 B1 X10 landing_rejects_live_seat_from_retired_roster (changed, plangraph_cli)\n# E1 B1 X11 keeper_required_review_predicates_use_authoritative_roster (changed, plangraph_cli)\npg_spec_test() { cargo test --locked --manifest-path rust/Cargo.toml \"$@\"; }\npg_spec_test -p pg-spawnd --test review_route_policy && pg_spec_test -p plangraph-cli --test review_part && pg_spec_test -p pg-worker-core --lib shared_review_roster_preserves_join_coverage && pg_spec_test -p pg-spawnd --bin pg-spawnd fallback_uses_admitted_roster_order && pg_spec_test -p pg-spawnd --bin pg-spawnd review_join_refuses_excluded_spare && pg_spec_test -p plangraph-cli --lib go_row_refuses_out_of_roster_review && pg_spec_test -p plangraph-cli --lib landing_rejects_live_seat_from_retired_roster && pg_spec_test -p plangraph-cli --lib keeper_required_review_predicates_use_authoritative_roster",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [
         "public-contract"
       ],
-      "estimate_tokens": 26000
+      "estimate_tokens": 26000,
+      "check_reads": [
+        "rust/pg-spawnd/tests/review_route_policy.rs",
+        "rust/plangraph-cli/tests/review_part.rs",
+        "rust/worker-core/src/review_part_acceptance_tests.rs",
+        "rust/pg-spawnd/src/seat_fallback_tests.rs",
+        "rust/pg-spawnd/src/review_part_families_tests.rs",
+        "rust/plangraph-cli/src/router_batch_tests.rs",
+        "rust/plangraph-cli/src/land/accept_tests.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/plain.rs"
+      ]
     }
   }
 }
