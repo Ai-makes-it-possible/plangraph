@@ -1,0 +1,16 @@
+path	disposition	required	row IDs	label
+src/plangraph/spawner/host_ready.py	read	yes	E1	legacy sccache setup
+rust/worker-core/src/host_profile.rs	read	yes	E1	pool_slots validation
+rust/worker-core/src/host_profile/environment.rs	read	yes	E1	effective profile settings
+rust/pg-spawnd/src/native_writer_session.rs	read	yes	E2	native turn invokes run target
+rust/pg-spawnd/src/native_writer_review.rs	read	yes	E2	local and remote native check entry
+rust/worker-core/src/cargo_pool.rs	write	yes	E1	changed, about 135 lines, slot_limit, slot_count and reclaim admission
+rust/worker-core/src/cargo_pool_telemetry.rs	write	yes	E2	changed, about 105 lines, target occupancy and cache sample pairing
+rust/worker-core/tests/cargo_pool.rs	write	yes	E1	changed, about 185 lines, sizing and leased target reclaim fixtures
+rust/pg-spawnd/src/native_writer_cargo.rs	write	yes	E2	changed, about 110 lines, prepare turn target and lint/check settings
+rust/plangraph-cli/src/fast_check_target.rs	write	yes	E2	changed, about 80 lines, standalone check target and admission
+rust/plangraph-cli/src/fast_check_queue.rs	write	yes	E2	changed, about 100 lines, leased capacity and wait before starting
+rust/plangraph-cli/src/fast_check_target_tests.rs	write	yes	E2	changed, about 165 lines, primary contention and zero admission
+rust/plangraph-cli/tests/sccache.rs	write	yes	E3	changed, about 145 lines, native check cache fixture and measurement
+docs/host-tools.md	write	yes	E3	changed, about 75 lines, native cache verification and ramp protocol
+changelog.d/measured-build-capacity.md	write	yes	E1	new, about 12 lines, release fragment

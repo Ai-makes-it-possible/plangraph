@@ -1,0 +1,15 @@
+path	disposition	required	row IDs	label
+src/plangraph/views.py	read	yes	E1	ready and unblocks legacy semantics
+src/plangraph/keeper/store_context.py	read	yes	E1	_ready_items builds the authorized candidate population
+rust/plangraph-cli/src/spec/start.rs	read	yes	E1	plan-source reference prior art
+docs/specs/ITEM-CATEGORY-RANKED.md	read	yes	E1	planned shared native ready projection
+rust/plangraph-cli/src/keeper_policy/category/ready.rs	write	yes	E1	new, about 180 lines, extend the shared native ready projection delivered by prerequisite
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	yes	E1	changed, about 75 lines, authorized Keeper ready invocation using native bridge
+src/plangraph/keeper/store_read.py	write	yes	E1	changed, about 10 lines, conditional deletion and one-line native bridge for ready_data
+rust/plangraph-cli/src/feeder/form.rs	write	yes	E2	changed, about 45 lines, ready envelope projection consumption
+rust/plangraph-cli/src/feeder/mod.rs	write	yes	E2	changed, about 40 lines, typed Task ready rank fields
+rust/plangraph-cli/src/feeder/selection.rs	write	yes	E2	changed, about 95 lines, shared comparison and skip rank
+rust/plangraph-cli/src/feeder/workflow.rs	write	yes	E2	changed, about 45 lines, rank in eligible candidate exclusions
+rust/plangraph-cli/tests/item_categories.rs	write	yes	E1	new, about 120 lines, rank parity fixture in prerequisite test target
+rust/plangraph-cli/tests/feeder_batches.rs	write	yes	E2	changed, about 110 lines, wave and unblocks selection
+changelog.d/FEEDER-ORDER-USES-PLAN-WAVE-AND-UNBLOCKS-COUNT.md	write	yes	E1	new, about 12 lines, release fragment

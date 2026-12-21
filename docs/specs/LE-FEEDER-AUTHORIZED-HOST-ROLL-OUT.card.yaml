@@ -1,0 +1,37 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-FEEDER-AUTHORIZED-HOST-ROLL-OUT": {
+      "outcome": "Produce an authorized rollout and 24-hour observation for each approved production feeder host while preserving existing writer ownership.",
+      "read_set": [
+        "deploy/systemd/pg-feeder.service",
+        "deploy/systemd/pg-feeder.timer",
+        "deploy/systemd/README.md",
+        "docs/throughput-telemetry.md",
+        "rust/plangraph-cli/src/feeder/runtime.rs"
+      ],
+      "write_set": [
+        "docs/writer-feeder.md"
+      ],
+      "exports": [
+        "per-host release and GO record",
+        "24-hour feeder and throughput evidence"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "plangraph feed --once --readback --live-facts",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "live-step"
+      ],
+      "estimate_tokens": 14000
+    }
+  }
+}

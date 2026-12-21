@@ -1,0 +1,18 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/feeder/capacity.rs	read	yes	E1	capacity::apply already bounds RAM by the configured host cap
+rust/plangraph-cli/src/feeder/backlog.rs	read	yes	E1	backlog::sample already measures open landing work
+rust/plangraph-cli/src/feeder/attempts.rs	read	yes	E1	attempts::read and skip_barren already aggregate across hosts
+docs/specs/ITEM-CATEGORY-RANKED.md	read	yes	E1	project category catalog and ready wire contract
+deploy/feeder/policy.toml	write	yes	E1	changed, about 25 lines, budget configuration
+rust/plangraph-cli/src/feeder/mod.rs	write	yes	E1	changed, about 55 lines, Policy and Task
+rust/plangraph-cli/src/feeder/selection.rs	write	yes	E1	changed, about 85 lines, eligible and batch seed order
+rust/plangraph-cli/src/feeder/runtime.rs	write	yes	E1	changed, about 90 lines, decide and readback
+rust/plangraph-cli/src/feeder/workflow.rs	write	yes	E2	changed, about 105 lines, tick reservation and launch outcomes
+rust/plangraph-cli/src/feeder/adapters.rs	write	yes	E2	changed, about 85 lines, Launch and authenticated reservation calls
+rust/plangraph-cli/src/feeder/admission_budget.rs	write	yes	E2	new, about 320 lines, fleet and token reservation protocol
+rust/plangraph-cli/src/keeper_policy.rs	write	yes	E2	changed, about 30 lines, native coordinator command dispatch
+rust/plangraph-cli/src/keeper_policy/feeder_budget.rs	write	yes	E2	new, about 305 lines, coordinator reservation transaction and reconciliation
+rust/plangraph-cli/src/feeder/runtime/live_tests.rs	write	yes	E1	changed, about 135 lines, live facts ranking and limits fixtures
+rust/plangraph-cli/tests/feeder_two_host_simulation.rs	write	yes	E2	changed, about 195 lines, competing fleet admissions
+docs/writer-feeder.md	write	yes	E1	changed, about 35 lines, budget and decision fields
+changelog.d/FEEDER-RANKS-BY-GOAL-AND-CAPS-INDEPENDENT-OF-HARDWARE.md	write	yes	E1	new, about 12 lines, release fragment

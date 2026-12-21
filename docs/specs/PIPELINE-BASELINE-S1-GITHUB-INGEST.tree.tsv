@@ -1,0 +1,21 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/ci_watch/flake_artifact/mod.rs	read	yes	E2	exact attempt endpoint and job membership
+rust/plangraph-cli/src/ci_watch/scan.rs	read	yes	E2	run_attempt and per-head CI outcomes
+rust/plangraph-cli/src/ci_watch/timing/mod.rs	read	yes	E3	elapsed job time semantics
+rust/plangraph-cli/src/throughput/landings.rs	read	yes	E3	protected queue merge and head attribution
+rust/pg-telemetry/tests/postgres.rs	read	yes	E3	PG_TELEMETRY_TEST_DSN fixture convention
+rust/Cargo.toml	write	yes	E1	changed, about 12 lines, shared GitHub read adapter membership
+rust/Cargo.lock	write	yes	E1	changed, about 25 lines, workspace resolution
+rust/pg-github-read/Cargo.toml	write	yes	E1	new, about 20 lines, shared GitHub adapter crate
+rust/pg-github-read/src/lib.rs	write	yes	E1	new, about 230 lines, bounded gh JSON and page reads
+rust/plangraph-cli/Cargo.toml	write	yes	E1	changed, about 10 lines, use shared read adapter
+rust/plangraph-cli/src/ci_watch/github.rs	write	yes	E1	changed, about 115 lines, ci-watch adapter delegates shared reads
+rust/pg-telemetry/Cargo.toml	write	yes	E1	changed, about 12 lines, use shared read adapter
+rust/pg-telemetry/src/lib.rs	write	yes	E2	changed, about 30 lines, register telemetry ingest
+rust/pg-telemetry/src/main.rs	write	yes	E2	changed, about 100 lines, discovery, refresh and report commands
+rust/pg-telemetry/src/github_ingest.rs	write	yes	E2	new, about 435 lines, cursor, transactions and identity reconciliation
+rust/pg-telemetry/src/github_schema_sql.rs	write	yes	E2	new, about 230 lines, normalized facts, cursors and coverage
+rust/pg-telemetry/src/github_views_sql.rs	write	yes	E3	new, about 270 lines, reviewed Postgres view definitions
+rust/pg-telemetry/tests/github_ingest.rs	write	yes	E2	new, about 430 lines, CI Postgres and fake GitHub fixtures
+docs/pipeline-baseline-telemetry.md	write	yes	E3	new, about 180 lines, independent design review and view definitions
+changelog.d/PIPELINE-BASELINE-S1-GITHUB-INGEST.md	write	yes	E1	new, about 12 lines, release fragment

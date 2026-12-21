@@ -1,0 +1,14 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/attempt_outcome.rs	read	yes	E1	typed run outcome projection
+rust/plangraph-cli/src/throughput/runs.rs	read	yes	E1	run and accepted-part sources
+rust/pg-usage/src/main.rs	read	yes	E2	existing usage readback
+rust/plangraph-cli/src/ci_watch/flake_artifact/mod.rs	read	yes	E3	attempt-specific job and flake evidence
+docs/specs/THROUGHPUT-TELEMETRY.md	read	yes	E1	landings and review evidence ownership
+rust/pg-telemetry/src/lib.rs	read	yes	E1	read-only report and coverage pattern
+rust/pg-telemetry/src/main.rs	write	yes	E1	changed, about 60 lines, report dispatch after S1
+rust/pg-telemetry/src/lib.rs	write	yes	E1	changed, about 35 lines, register S2 view reader after S1
+rust/pg-telemetry/src/attempt_views.rs	write	yes	E1	new, about 220 lines, report and producer coverage projection
+rust/pg-telemetry/src/attempt_views_sql.rs	write	yes	E1	new, about 410 lines, Postgres normalized attempt and report views
+rust/pg-telemetry/tests/attempt_views.rs	write	yes	E2	new, about 330 lines, Postgres producer fixtures and coverage assertions
+docs/pipeline-baseline-telemetry.md	write	yes	E3	new, about 90 lines, append S2 definitions to the file created by S1
+changelog.d/PIPELINE-BASELINE-S2-ATTEMPT-VIEWS.md	write	yes	E1	new, about 12 lines, release fragment

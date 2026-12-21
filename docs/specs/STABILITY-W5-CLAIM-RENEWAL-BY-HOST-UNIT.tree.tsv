@@ -1,0 +1,19 @@
+path	disposition	required	row IDs	label
+src/plangraph/keeper/store_verbs.py	read	yes	E1	heartbeat_batch owner/epoch checks
+src/plangraph/keeper/store_reap.py	read	yes	E1	lease expiry reaper
+docs/specs/LE-ORCHESTRATOR-CLAIMS-LAPSE-WITHOUT-HEARTBEAT.md	read	yes	E1	existing claim heartbeat design
+docs/specs/ORCH-CLAIM-HEARTBEAT-LIVE-ROSTER.md	read	yes	E1	existing owner roster and evidence design
+rust/pg-spawnd/src/native_batch_services.rs	read	yes	E1	native worker heartbeat client, separate lifecycle
+rust/plangraph-cli/src/main.rs	write	yes	E1	changed, about 25 lines, bind installed heartbeat command if the prerequisite has not already done so
+rust/plangraph-cli/src/claim_heartbeat.rs	write	yes	E1	new, about 165 lines, extend planned heartbeat module once its producer lands
+rust/plangraph-cli/src/claim_heartbeat_tests.rs	write	yes	E1	new, about 210 lines, planned renewal target with role and liveness fixtures
+deploy/systemd/plangraph-claim-heartbeat@.service	write	yes	E2	new, about 35 lines, role-scoped renewal unit
+deploy/systemd/plangraph-claim-heartbeat@.timer	write	yes	E2	new, about 20 lines, role-scoped calendar timer
+deploy/manifest.toml	write	yes	E2	changed, about 22 lines, install rendered scoped unit family through host deployment
+deploy/systemd/README.md	write	yes	E2	changed, about 32 lines, role instance setup and readback
+rust/plangraph-cli/src/oversight/timers.toml	write	yes	E3	changed, about 30 lines, freshness check registration
+rust/plangraph-cli/src/oversight/checks/claim_heartbeat.rs	write	yes	E3	new, about 115 lines, role last-run alert and recovery
+rust/plangraph-cli/src/oversight/checks/mod.rs	write	yes	E3	changed, about 25 lines, register renewal alert
+docs/keeper-operations.md	write	yes	E3	changed, about 45 lines, renewal readback and expired claim evidence
+rust/plangraph-cli/src/oversight/checks.toml	write	yes	E3	changed, about 12 lines, declare and document renewal health check
+changelog.d/orchestrator-claim-renewal.md	write	yes	E1	new, about 12 lines, release fragment

@@ -1,0 +1,13 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/feeder/adapters.rs	read	yes	E1	quota_snapshots source reader
+rust/plangraph-cli/src/host_sync_quota.rs	read	yes	E1	existing quota database discovery
+deploy/manifest.toml	read	yes	E1	pr2 manifest ownership
+rust/plangraph-cli/src/feeder/mod.rs	write	yes	E1	changed, about 8 lines, register quota publisher
+rust/plangraph-cli/src/feeder/quota.rs	write	yes	E1	changed, about 35 lines, quota status dispatch and shared center format
+rust/plangraph-cli/src/feeder/quota_publish.rs	write	yes	E1	new, about 155 lines, export, push, valid_destination and push_snapshot
+rust/plangraph-cli/src/feeder/quota/tests.rs	write	yes	E2	changed, about 105 lines, center reader round-trip and worker age
+deploy/systemd/pg-quota-facts@.service	write	yes	E1	new, about 20 lines, coordinator instance run
+deploy/systemd/pg-quota-facts@.timer	write	yes	E1	new, about 15 lines, coordinator instance schedule
+deploy/systemd/README.md	write	yes	E1	changed, about 14 lines, systemd unit index
+docs/writer-feeder.md	write	yes	E1	changed, about 28 lines, quota publication runbook
+changelog.d/FEEDER-QUOTA-PUSH-TIMER.md	write	yes	E1	new, about 12 lines, release fragment

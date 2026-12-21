@@ -1,0 +1,42 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PIPELINE-COMMIT-MILESTONES": {
+      "outcome": "Publish reviewed main-commit milestone accounting on seven complete UTC days, subject to a commit-size guard and a three-day improvement check.",
+      "read_set": [
+        "docs/throughput-telemetry.md",
+        "rust/plangraph-cli/src/throughput/landings.rs",
+        "rust/plangraph-cli/src/throughput/ancestry.rs",
+        "rust/pg-telemetry/src/lib.rs"
+      ],
+      "write_set": [
+        "docs/pipeline-commit-milestones.md",
+        "rust/pg-telemetry/src/lib.rs",
+        "rust/pg-telemetry/src/milestones.rs",
+        "rust/pg-telemetry/src/main.rs",
+        "rust/pg-telemetry/tests/milestones.rs",
+        "changelog.d/PIPELINE-COMMIT-MILESTONES.md"
+      ],
+      "exports": [
+        "verified main arrival count",
+        "seven complete UTC day milestone report",
+        "three-day improvement report"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-telemetry --test milestones -- --include-ignored",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 49000
+    }
+  }
+}

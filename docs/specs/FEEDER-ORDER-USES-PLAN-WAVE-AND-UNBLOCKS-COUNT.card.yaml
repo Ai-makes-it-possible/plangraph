@@ -1,0 +1,45 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "FEEDER-ORDER-USES-PLAN-WAVE-AND-UNBLOCKS-COUNT": {
+      "outcome": "Use one Rust ready ordering for the Keeper view and feeder, with plan wave and unblocks resolving effective-priority ties.",
+      "read_set": [
+        "src/plangraph/views.py",
+        "src/plangraph/keeper/store_context.py",
+        "rust/plangraph-cli/src/spec/start.rs",
+        "docs/specs/ITEM-CATEGORY-RANKED.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/category/ready.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "src/plangraph/keeper/store_read.py",
+        "rust/plangraph-cli/src/feeder/form.rs",
+        "rust/plangraph-cli/src/feeder/mod.rs",
+        "rust/plangraph-cli/src/feeder/selection.rs",
+        "rust/plangraph-cli/src/feeder/workflow.rs",
+        "rust/plangraph-cli/tests/item_categories.rs",
+        "rust/plangraph-cli/tests/feeder_batches.rs",
+        "changelog.d/FEEDER-ORDER-USES-PLAN-WAVE-AND-UNBLOCKS-COUNT.md"
+      ],
+      "exports": [
+        "ready wave",
+        "ready unblocks",
+        "feeder skip rank"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test item_categories && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_batches",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 35000
+    }
+  }
+}

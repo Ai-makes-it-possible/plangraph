@@ -1,0 +1,51 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PIPELINE-LEG-CONFORMANCE-MODE": {
+      "outcome": "Resolve planned writer and reviewer leg preferences once at G0 and apply the same off, warn or enforce result at every participating boundary.",
+      "read_set": [
+        "src/plangraph/planner/routing.py",
+        "src/plangraph/keeper/store_verbs.py",
+        "rust/pg-spawnd/src/leg_ref.rs",
+        "rust/pg-spawnd/src/seat_admission.rs",
+        "docs/specs/PIPELINE-REVIEW-CHOKE-POINTS.md"
+      ],
+      "write_set": [
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/leg_conformance.rs",
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "rust/plangraph-cli/src/keeper_policy/leg_conformance.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/spawn.rs",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "rust/pg-spawnd/src/native_writer_review_record.rs",
+        "rust/pg-spawnd/tests/review_route_policy.rs",
+        "rust/plangraph-cli/tests/keeper_leg_conformance.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "changelog.d/PIPELINE-LEG-CONFORMANCE-MODE.md"
+      ],
+      "exports": [
+        "off warn enforce project leg conformance",
+        "typed attempt conformance witness",
+        "pending relaxed review vote"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_leg_conformance && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_route_policy",
+      "heldout_check": null,
+      "window_class": "256k",
+      "risk_tags": [
+        "auth",
+        "secrets",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 56000
+    }
+  }
+}

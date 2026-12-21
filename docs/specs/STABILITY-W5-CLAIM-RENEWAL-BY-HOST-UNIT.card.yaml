@@ -1,0 +1,50 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "STABILITY-W5-CLAIM-RENEWAL-BY-HOST-UNIT": {
+      "outcome": "Renew each current orchestrator claim backed by an exact live run through an independently scheduled host unit.",
+      "read_set": [
+        "src/plangraph/keeper/store_verbs.py",
+        "src/plangraph/keeper/store_reap.py",
+        "docs/specs/LE-ORCHESTRATOR-CLAIMS-LAPSE-WITHOUT-HEARTBEAT.md",
+        "docs/specs/ORCH-CLAIM-HEARTBEAT-LIVE-ROSTER.md",
+        "rust/pg-spawnd/src/native_batch_services.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/claim_heartbeat.rs",
+        "rust/plangraph-cli/src/claim_heartbeat_tests.rs",
+        "deploy/systemd/plangraph-claim-heartbeat@.service",
+        "deploy/systemd/plangraph-claim-heartbeat@.timer",
+        "deploy/manifest.toml",
+        "deploy/systemd/README.md",
+        "rust/plangraph-cli/src/oversight/timers.toml",
+        "rust/plangraph-cli/src/oversight/checks/claim_heartbeat.rs",
+        "rust/plangraph-cli/src/oversight/checks/mod.rs",
+        "docs/keeper-operations.md",
+        "rust/plangraph-cli/src/oversight/checks.toml",
+        "changelog.d/orchestrator-claim-renewal.md"
+      ],
+      "exports": [
+        "role-scoped claim heartbeat",
+        "keeper heartbeat-batch",
+        "last successful role renewal"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph claim_heartbeat && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib claim_heartbeat_alerts_once_after_missed_interval",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "live-step"
+      ],
+      "estimate_tokens": 39000
+    }
+  }
+}

@@ -1,0 +1,11 @@
+path	disposition	required	row IDs	label
+docs/throughput-telemetry.md	read	yes	E1	existing count includes merges and partial observed days
+rust/plangraph-cli/src/throughput/landings.rs	read	yes	E1	current protected queue merged_at and range attribution
+rust/plangraph-cli/src/throughput/ancestry.rs	read	yes	E1	existing ancestry and range validation
+rust/pg-telemetry/src/lib.rs	read	yes	E2	Postgres report transaction boundary
+docs/pipeline-commit-milestones.md	write	yes	E1	new, about 250 lines, first deliverable, reviewed accounting definitions
+rust/pg-telemetry/src/lib.rs	write	yes	E2	changed, about 30 lines, milestone module registration after design approval
+rust/pg-telemetry/src/milestones.rs	write	yes	E2	new, about 530 lines, ref coverage, counted commits, reverts and size qualification
+rust/pg-telemetry/src/main.rs	write	yes	E2	changed, about 80 lines, milestone report and cadence entry
+rust/pg-telemetry/tests/milestones.rs	write	yes	E2	new, about 445 lines, Postgres and repository fixture cases
+changelog.d/PIPELINE-COMMIT-MILESTONES.md	write	yes	E1	new, about 12 lines, release fragment

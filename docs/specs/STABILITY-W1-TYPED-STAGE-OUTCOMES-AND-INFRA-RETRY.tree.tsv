@@ -1,0 +1,17 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/native_writer_stage.rs	read	yes	E1	existing stage timing record
+rust/pg-spawnd/src/native_writer_check_host.rs	read	yes	E2	typed busy exit and remote check semantics
+rust/pg-spawnd/src/native_writer_review.rs	read	yes	E3	review receipt and defer outcomes
+rust/pg-spawnd/src/attempt_outcome.rs	read	yes	E3	shared attempt projection
+rust/pg-spawnd/src/native_writer_test_driver.rs	read	yes	E1	driver fixture coverage
+rust/pg-spawnd/src/native_writer.rs	write	yes	E1	changed, about 260 lines, driver lifecycle, infra retry and finish
+rust/pg-spawnd/src/native_writer_stage.rs	write	yes	E1	changed, about 185 lines, stage result, retry fence and bounded cause
+rust/pg-spawnd/src/native_writer_flow.rs	write	yes	E1	changed, about 115 lines, writer turn and scope routing
+rust/pg-spawnd/src/native_writer_check_host.rs	write	yes	E2	changed, about 100 lines, normalize check supervisor errors
+rust/pg-spawnd/src/native_writer_push.rs	write	yes	E2	changed, about 100 lines, push outcomes and unknown acknowledgement
+rust/pg-spawnd/src/native_writer_review.rs	write	yes	E3	changed, about 100 lines, normalize review producer outcomes
+rust/pg-spawnd/src/native_writer_test_driver.rs	write	yes	E3	changed, about 70 lines, typed fake driver
+rust/pg-spawnd/src/native_writer_infra_tests.rs	write	yes	E1	changed, about 245 lines, stage retry matrix and first cause
+rust/pg-spawnd/src/attempt_outcome.rs	write	yes	E3	changed, about 65 lines, project typed stage outcomes plus legacy run inputs
+rust/pg-spawnd/tests/attempt_outcome.rs	write	yes	E3	changed, about 115 lines, record readback and producer parity
+changelog.d/native-stage-outcomes.md	write	yes	E1	new, about 12 lines, release fragment

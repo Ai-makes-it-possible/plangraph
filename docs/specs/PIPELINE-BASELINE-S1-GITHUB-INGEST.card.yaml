@@ -1,0 +1,55 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PIPELINE-BASELINE-S1-GITHUB-INGEST": {
+      "outcome": "Ingest GitHub PR and attempt evidence into Postgres with durable cursors and expose covered baseline views for lead time, green wait, CI cost and fix rounds.",
+      "read_set": [
+        "rust/plangraph-cli/src/ci_watch/flake_artifact/mod.rs",
+        "rust/plangraph-cli/src/ci_watch/scan.rs",
+        "rust/plangraph-cli/src/ci_watch/timing/mod.rs",
+        "rust/plangraph-cli/src/throughput/landings.rs",
+        "rust/pg-telemetry/tests/postgres.rs"
+      ],
+      "write_set": [
+        "rust/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust/pg-github-read/Cargo.toml",
+        "rust/pg-github-read/src/lib.rs",
+        "rust/plangraph-cli/Cargo.toml",
+        "rust/plangraph-cli/src/ci_watch/github.rs",
+        "rust/pg-telemetry/Cargo.toml",
+        "rust/pg-telemetry/src/lib.rs",
+        "rust/pg-telemetry/src/main.rs",
+        "rust/pg-telemetry/src/github_ingest.rs",
+        "rust/pg-telemetry/src/github_schema_sql.rs",
+        "rust/pg-telemetry/src/github_views_sql.rs",
+        "rust/pg-telemetry/tests/github_ingest.rs",
+        "docs/pipeline-baseline-telemetry.md",
+        "changelog.d/PIPELINE-BASELINE-S1-GITHUB-INGEST.md"
+      ],
+      "exports": [
+        "telemetry.pr",
+        "telemetry.ci_run",
+        "telemetry.ingest_pending",
+        "telemetry.ingest_gap",
+        "telemetry.baseline_daily"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib ci_watch:: && cargo test --locked --manifest-path rust/Cargo.toml -p pg-telemetry --test github_ingest -- --include-ignored",
+      "heldout_check": null,
+      "window_class": "256k",
+      "risk_tags": [
+        "migration",
+        "money",
+        "public-contract"
+      ],
+      "estimate_tokens": 62000
+    }
+  }
+}
