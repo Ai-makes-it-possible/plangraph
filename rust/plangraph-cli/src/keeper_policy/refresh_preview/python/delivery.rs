@@ -1,12 +1,15 @@
-//! Classify immutable landing diffs before Keeper evaluates automatic close evidence.
+//! Classify immutable landing commits before Keeper evaluates automatic close evidence.
+mod classify;
+mod plain;
+
 use super::{
     batch::{invoke, method},
     MethodDef, Object, Python, Raw, Result,
 };
-use crate::keeper_policy::deploy_snapshot::objects::Objects;
+use crate::keeper_policy::deploy_snapshot::History;
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -45,6 +48,7 @@ impl Python {
     /// Inspect each distinct landing once before the frozen close takes the writer lock.
     pub(in super::super) fn warm_delivery_classes(
         &self,
+        store: &Object<'_>,
         git: &Object<'_>,
         project: &Object<'_>,
         index: &Object<'_>,
@@ -53,22 +57,25 @@ impl Python {
         let repo: Option<PathBuf> = git.method("repo_path", &[project])?.decode_json()?;
         let deadline =
             Instant::now() + Duration::from_secs_f64(timeout(self, LANDING_WARM_SECONDS)?);
-        let classes = self.native(|| {
-            let Some(mut objects) = repo
-                .as_deref()
-                .and_then(|path| Objects::open(path, deadline).ok())
-            else {
-                return BTreeMap::new();
-            };
-            shas.iter()
-                .filter_map(|sha| {
-                    let changes = objects.first_parent_diff(sha).ok()?;
-                    let spec_only =
-                        !changes.is_empty() && changes.iter().all(|(_, path)| spec_path(path));
-                    Some((sha, spec_only))
-                })
-                .collect()
-        });
+        let head: Option<String> = index
+            .method("get", &[&self.text("target")?])?
+            .decode_json()?;
+        let history: Option<History> = index
+            .method("get", &[&self.text("merged_history")?])?
+            .decode_json()?;
+        let (Some(repo), Some(head), Some(history)) = (repo, head, history) else {
+            return Ok(());
+        };
+        let reference = index
+            .method("get", &[&self.text("ref")?])?
+            .decode_json::<Option<String>>()?;
+        let plain_main = plain::enabled(self, store, project)?
+            && matches!(
+                reference.as_deref(),
+                Some("main" | "refs/heads/main" | "origin/main" | "refs/remotes/origin/main")
+            );
+        let classes =
+            self.native(|| classify::classify(&repo, &head, &history, shas, plain_main, deadline));
         index.method(
             "__setitem__",
             &[&self.text(CLASSES)?, &self.json(&classes)?],
@@ -77,35 +84,37 @@ impl Python {
     }
 }
 
-/// Treat only the specification tree and its supporting fragments as spec paths.
-fn spec_path(path: &str) -> bool {
-    path.starts_with("docs/specs/")
-        || path.starts_with("changelog.d/")
-        || path
-            .strip_prefix("docs-map.d/")
-            .is_some_and(|name| name.ends_with(".map") && !name.contains('/'))
-}
-
 /// Exclude spec landings before the existing deployment, seat and transaction gates run.
 unsafe extern "C" fn delivery_proofs(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let store = args.tuple_at(0)?;
         let item = args.tuple_at(1)?;
-        let Some(proofs) = original.call_preserving_error(&[&store, &item], || Ok(()))? else {
-            return Ok(None);
-        };
         let fields = store.attr("__dict__")?;
         if !fields
             .method("get", &[&py.text("_frozen_lanes")?])?
             .truth()?
         {
-            return Ok(Some(proofs));
+            return original.call_preserving_error(&[&store, &item], || Ok(()));
         }
-        let project = store.method("_merge_project", &[&item])?;
+        let Some(project) = store
+            .attr("_merge_project")?
+            .call_preserving_error(&[&item], || Ok(()))?
+        else {
+            return Ok(None);
+        };
         let index = fields
-            .method("__getitem__", &[&py.text("_warmed")?])?
-            .method("__getitem__", &[&project])?;
+            .method("get", &[&py.text("_warmed")?, &py.dict()?])?
+            .method("get", &[&project, &py.dict()?])?;
         let classes = index.method("get", &[&py.text(CLASSES)?, &py.dict()?])?;
+        let key = py.decode(&item.method("__getitem__", &[&py.text("key")?])?)?;
+        let proofs = if !key.starts_with("plangraph:") && plain::enabled(py, &store, &project)? {
+            plain::proofs(py, &original, &store, &item, &project, &classes, &key)?
+        } else {
+            original.call_preserving_error(&[&store, &item], || Ok(()))?
+        };
+        let Some(proofs) = proofs else {
+            return Ok(None);
+        };
         let mut accepted = Vec::new();
         for proof in proofs.decode_json::<Vec<Value>>()? {
             let sha = proof["merge_sha"]
@@ -113,10 +122,10 @@ unsafe extern "C" fn delivery_proofs(original: Raw, args: Raw) -> Raw {
                 .ok_or("missing landing commit")?;
             match classes
                 .method("get", &[&py.text(sha)?])?
-                .decode_json::<Option<bool>>()?
+                .decode_json::<Option<classify::Delivery>>()?
             {
-                Some(false) => accepted.push(proof),
-                Some(true) => (),
+                Some(delivery) if delivery.delivers(&key) => accepted.push(proof),
+                Some(_) => (),
                 None => return refused(py, DIFF_UNAVAILABLE),
             }
         }

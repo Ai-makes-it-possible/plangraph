@@ -1,0 +1,26 @@
+project: plangraph
+cards:
+  LOCAL-RELEASE-RECEIPT-READ-INSIDE-KEEPER:
+    outcome: "Read verified local release receipts when Keeper calls the fleet collector inside its interpreter."
+    read_set:
+      - "rust/plangraph-cli/src/host_sync_release/fleet.rs"
+      - "rust/plangraph-cli/src/host_sync.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs"
+      - "rust/worker-core/src/host_command.rs"
+    write_set:
+      - "rust/plangraph-cli/src/host_sync_release/fleet.rs"
+      - "docs/KEEPER.md"
+      - "changelog.d/LOCAL-RELEASE-RECEIPT-READ-INSIDE-KEEPER.md"
+      - "rust/plangraph-cli/tests/host_sync_release/refresh_main.rs"
+      - "deploy/systemd/README.md"
+    exports:
+      - "host-sync --release-receipts REGISTRY"
+    forbid_paths: []
+    smoke_checks:
+      - git diff --check
+    check_cmd: >-
+      cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib local_receipt_uses_the_registry_path_from_a_non_cli_process
+    heldout_check: null
+    window_class: 128k
+    risk_tags: [public-contract]
+    estimate_tokens: 18000

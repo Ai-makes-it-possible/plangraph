@@ -1,0 +1,29 @@
+project: plangraph
+cards:
+  KEEPER-EVIDENCE-ROUTER-CLI:
+    outcome: "Expose Keeper's router evidence write through the configured Rust keeper CLI profile."
+    read_set:
+      - "rust/plangraph-cli/src/site/keeper_as.rs"
+      - "rust/plangraph-cli/src/feeder/adapters.rs"
+      - "src/plangraph/keeper/api.py"
+      - "src/plangraph/keeper/cli_local.py"
+      - "src/plangraph/keeper/store_verbs.py"
+    write_set:
+      - "rust/plangraph-cli/src/site/keeper_as/router_write.rs"
+      - "docs/site-config.md"
+      - "capabilities.toml"
+      - "changelog.d/KEEPER-EVIDENCE-ROUTER-CLI.md"
+      - "rust/plangraph-cli/src/site/keeper_as.rs"
+      - "rust/plangraph-cli/src/site/mod.rs"
+      - "rust/plangraph-cli/tests/site_keeper.rs"
+    exports:
+      - "plangraph keeper --as router evidence --router KEY --kind KIND"
+    forbid_paths: []
+    smoke_checks:
+      - git diff --check
+    check_cmd: >-
+      cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test site_keeper router_evidence
+    heldout_check: null
+    window_class: 128k
+    risk_tags: [auth, public-contract]
+    estimate_tokens: 18000
