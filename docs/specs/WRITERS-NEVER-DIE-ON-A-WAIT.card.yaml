@@ -1,0 +1,52 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WRITERS-NEVER-DIE-ON-A-WAIT": {
+      "outcome": "Admit fixed-folder writer cards once on their pinned head, or retain them in an observable queue until a registered checkout can accept them.",
+      "read_set": [
+        "rust/worker-core/src/hosts.rs",
+        "rust/worker-core/src/workspace_launch.rs",
+        "rust/pg-spawnd/src/tools.rs",
+        "rust/pg-spawnd/src/placement_admission.rs",
+        "rust/pg-spawnd/src/native_writer_remote_resume.rs",
+        "docs/specs/LE-DUPLICATE-WRITERS-FOR-ONE-BATCH.md",
+        "docs/specs/LE-QUEUED-NATIVE-SPAWN-LOSES-ITS-QUEUE-OWNER.md",
+        "docs/specs/LE-RESUME-REFUSED-FOR-A-RUN-STOPPED-AFTER-TURN-ONE.md",
+        "docs/specs/LE-PEER-MESSAGES-ROLE-ADDRESS-AND-FORWARD.md",
+        "src/plangraph/spawner/cli.py",
+        "rust/pg-spawnd/src/run_owner_wait.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/src/native_batch_admission.rs",
+        "rust/pg-spawnd/src/session/placement.rs",
+        "rust/pg-spawnd/tests/placement_spawn.rs",
+        "docs/operations/spawner-remote-placement.md",
+        "docs/SPAWNER.md",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/fixed_folder_queue.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "capabilities.toml",
+        "docs/writer-feeder.md",
+        "docs-map.d/<fragment>.map",
+        "changelog.d/WRITERS-NEVER-DIE-ON-A-WAIT.md"
+      ],
+      "exports": [
+        "X1 E1 E2 E3 B1 ten_fixed_folder_cards_drain_once_on_pinned_heads",
+        "X2 E1 E2 B2 fixed_folder_admission_refuses_unregistered_checkout_and_head_substitution"
+      ],
+      "forbid_paths": [],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "sh -ec 'one() { result=$(cargo test --offline --locked --manifest-path rust/Cargo.toml -p \"$@\") || { printf \"%s\\n\" \"$result\"; return 1; }; printf \"%s\\n\" \"$result\"; printf \"%s\\n\" \"$result\" | grep -Eq \"^test result: ok[.] 1 passed; 0 failed; 0 ignored;\"; }; one pg-spawnd --test placement_spawn ten_fixed_folder_cards_drain_once_on_pinned_heads; one pg-spawnd --test placement_spawn fixed_folder_admission_refuses_unregistered_checkout_and_head_substitution'",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 39000
+    }
+  }
+}

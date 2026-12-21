@@ -1,0 +1,44 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WORK-COPY-REGISTRY-ALL-HOSTS": {
+      "outcome": "Use the existing shared work-copy registry to place resumed runs and reviews on a verified host that already holds the requested checkout.",
+      "read_set": [
+        "rust/worker-core/src/work_copies/store.rs",
+        "rust/worker-core/src/workspace_launch.rs",
+        "rust/pg-spawnd/src/native_writer_remote_resume.rs",
+        "rust/plangraph-cli/src/work_root.rs",
+        "docs/specs/NATIVE-REVIEW-PLACEMENT-REMOTE-SWITCH.md"
+      ],
+      "write_set": [
+        "rust/worker-core/src/work_copies.rs",
+        "rust/worker-core/src/work_copies_tests.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/src/cli_review_checkout.rs",
+        "rust/pg-spawnd/src/cli_review.rs",
+        "rust/pg-spawnd/tests/native_resume_route.rs",
+        "rust/pg-spawnd/src/cli_review_tests.rs",
+        "docs/host-tools.md",
+        "docs/operations/spawner-remote-placement.md",
+        "rust/pg-spawnd/src/native_writer_review.rs",
+        "changelog.d/WORK-COPY-REGISTRY-ALL-HOSTS.md"
+      ],
+      "exports": [
+        "X1 E1 B1 affinity_candidates_exclude_vanished_and_wrong_head_rows",
+        "X2 E2 B2 resume_prefers_verified_registered_host_with_room",
+        "X3 E3 B2 review_reuses_registered_checkout_only_at_the_requested_head"
+      ],
+      "forbid_paths": [],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "sh -ec 'one() { result=$(cargo test --offline --locked --manifest-path rust/Cargo.toml -p \"$@\") || { printf \"%s\\n\" \"$result\"; return 1; }; printf \"%s\\n\" \"$result\"; printf \"%s\\n\" \"$result\" | grep -Eq \"^test result: ok[.] 1 passed; 0 failed; 0 ignored;\"; }; one pg-worker-core --features test-support --lib affinity_candidates_exclude_vanished_and_wrong_head_rows; one pg-spawnd --test native_resume_route resume_prefers_verified_registered_host_with_room; one pg-spawnd --bin pg-spawnd review_reuses_registered_checkout_only_at_the_requested_head'",
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "live-step"
+      ],
+      "estimate_tokens": 32000
+    }
+  }
+}

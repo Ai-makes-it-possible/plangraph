@@ -1,0 +1,15 @@
+path	disposition	budget	entry_points	label
+rust/pg-spawnd/src/placement.rs	write	-	E1 E2 fixed-folder admission and forwarding	changed
+rust/pg-spawnd/src/native_writer_commands.rs	write	-	E2 destination gate and ownership	changed
+rust/pg-spawnd/src/native_batch_admission.rs	write	-	E1 E3 queue deduplication and drain claim	changed
+rust/pg-spawnd/src/session/placement.rs	write	-	E1 avoid low-memory fallback for fixed-folder writer cards	changed
+rust/pg-spawnd/tests/placement_spawn.rs	write	-	E1 E2 E3 B1 B2, X1 E1 E2 E3 B1 ten_fixed_folder_cards_drain_once_on_pinned_heads, X2 E1 E2 B2 fixed_folder_admission_refuses_unregistered_checkout_and_head_substitution	changed
+docs/operations/spawner-remote-placement.md	write	-	E1 E2 E3 admissions, wait and receipts	changed
+docs/SPAWNER.md	write	-	E1 E2 E3 writer contract	changed
+rust/pg-spawnd/src/cli.rs	write	-	E1 native CLI entry to fixed-folder admission	changed
+rust/pg-spawnd/src/fixed_folder_queue.rs	write	400	E1 E2 E3 durable request and exact-head validation	new
+rust/pg-spawnd/src/main.rs	write	-	E1 module registration	changed
+capabilities.toml	write	-	E1 native fixed-folder CLI contract	changed
+docs/writer-feeder.md	write	-	Update mapped guidance for this change	changed
+docs-map.d/<fragment>.map	write	400	rust/pg-spawnd/src/fixed_folder_queue.rs to docs/operations/spawner-remote-placement.md	new
+changelog.d/WRITERS-NEVER-DIE-ON-A-WAIT.md	write	400	Release and deployment note	new

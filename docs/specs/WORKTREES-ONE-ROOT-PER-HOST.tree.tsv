@@ -1,0 +1,14 @@
+path	disposition	budget	entry_points	label
+rust/worker-core/src/work_disks.rs	write	-	E1 profile resolution	changed
+rust/worker-core/src/work_disks/placement.rs	write	-	E1 require managed parent for production	changed
+rust/worker-core/src/workspace_launch.rs	write	-	E2 resolve registered run parent	changed
+rust/plangraph-cli/src/work_root.rs	write	-	E3 make managed creation available to adapters	changed
+rust/plangraph-cli/tests/site_host_run/work_root.rs	write	-	E3 B1, X3 E3 B1 adapter_creates_under_managed_root_and_reports_outside_copy	changed
+rust/worker-core/tests/work_disks/admission.rs	write	-	E1 B1, X1 E1 B1 managed_checkout_refuses_unconfigured_and_picks_ordered_eligible_root	changed
+rust/worker-core/src/workspace_launch_path_tests.rs	write	-	E2 B1, X2 E2 B1 registered_workspace_uses_the_admitted_project_runs_root	changed
+docs/host-tools.md	write	-	E1 E2 E3 operator commands	changed
+docs/site-config.md	write	-	E3 adapter contract	changed
+docs/operations/spawner-disk-admission.md	write	-	E1 worktree admission	changed
+rust/pg-spawnd/src/native_writer_commands.rs	write	-	E2 replace flat native writer worktree admission	changed
+rust/pg-spawnd/tests/native_writer.rs	write	-	E2 B1, X4 E2 B1 native_run_records_project_root_before_creating_checkout	changed
+changelog.d/WORKTREES-ONE-ROOT-PER-HOST.md	write	400	Release and deployment note	new

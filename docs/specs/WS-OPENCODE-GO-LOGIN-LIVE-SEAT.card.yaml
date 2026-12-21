@@ -1,0 +1,41 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WS-OPENCODE-GO-LOGIN-LIVE-SEAT": {
+      "outcome": "Verify live OpenCode Go login and supported model service from the workstation, plus MiMo capacity and bare-unit harness resolution on the coding host.",
+      "read_set": [
+        "docs/specs/LE-OPENCODE-ZEN-FREE-ID-FAILS-WHILE-OPENCODE-GO-IS-ACTIVE.md",
+        "rust/pg-spawnd/src/health_cli.rs",
+        "rust/pg-spawnd/src/gateway_witness.rs",
+        "tools/registry.py",
+        "docs/opencode-gateway.md"
+      ],
+      "write_set": [
+        "docs/spawner-leg-state.md",
+        "catalog/ai-registry.json",
+        "configuration/opencode/providers.json",
+        "deploy/omniroute/clients/opencode.jsonc",
+        "deploy/omniroute/clients/models.md",
+        "deploy/omniroute/combos.json",
+        "deploy/omniroute/custom-models.json",
+        "changelog.d/WS-OPENCODE-GO-LOGIN-LIVE-SEAT.md"
+      ],
+      "exports": [
+        "X1 E1 B1 go_models_served",
+        "X2 E2 B2 mimo_listing_review_and_card_eligibility",
+        "X3 E3 B3 bare_user_unit_returns_verdict"
+      ],
+      "forbid_paths": [],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "python3 -m json.tool catalog/ai-registry.json >/dev/null && python3 -m json.tool configuration/opencode/providers.json >/dev/null",
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "live-step"
+      ],
+      "estimate_tokens": 12500
+    }
+  }
+}

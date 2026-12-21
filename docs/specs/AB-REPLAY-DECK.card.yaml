@@ -1,0 +1,42 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "AB-REPLAY-DECK": {
+      "outcome": "Replay a versioned deck of at least 40 landed cards and 10 held-out cards as paired spawner arms with one recorded result per card and arm.",
+      "read_set": [
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/spawn.rs",
+        "rust/pg-spawnd/src/attempt_outcome.rs",
+        "rust/pg-spawnd/tests/attempt_outcome.rs",
+        "docs/specs/LE-ATTEMPT-ROWS-MISSING-ON-MOST-SPAWN-PATHS.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/bin/plangraph-replay.rs",
+        "rust/plangraph-cli/src/replay_deck.rs",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/tests/replay_deck.rs",
+        "configuration/replay-deck.toml",
+        "docs/operations/replay-deck.md",
+        "capabilities.toml",
+        "docs-map.d/<fragment>.map",
+        "changelog.d/AB-REPLAY-DECK.md"
+      ],
+      "exports": [
+        "X1 E1 B1 deck_rejects_ambiguous_base_and_keeps_holdout_outside_arm",
+        "X2 E2 B1 replay_records_one_attempt_per_row_arm_across_retry",
+        "X3 E3 B2 paired_report_counts_canaries_discordance_and_incomplete_rows"
+      ],
+      "forbid_paths": [],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "sh -ec 'one() { result=$(cargo test --offline --locked --manifest-path rust/Cargo.toml -p \"$@\") || { printf \"%s\\n\" \"$result\"; return 1; }; printf \"%s\\n\" \"$result\"; printf \"%s\\n\" \"$result\" | grep -Eq \"^test result: ok[.] 1 passed; 0 failed; 0 ignored;\"; }; one plangraph-cli --test replay_deck deck_rejects_ambiguous_base_and_keeps_holdout_outside_arm; one plangraph-cli --test replay_deck replay_records_one_attempt_per_row_arm_across_retry; one plangraph-cli --test replay_deck paired_report_counts_canaries_discordance_and_incomplete_rows'",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 43000
+    }
+  }
+}
