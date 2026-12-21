@@ -7,7 +7,6 @@
       "outcome": "Fall through from an expired-key review override and keep that leg unavailable until a matching probe recovers it.",
       "read_set": [
         "src/plangraph/routing_errors.py",
-        "src/plangraph/routing_support/leg_state.py",
         "src/plangraph/spawner/exit_outcome.py",
         "rust/pg-spawnd/src/review_part_launch.rs",
         "rust/pg-spawnd/src/native_writer_review_route.rs",
@@ -17,7 +16,10 @@
         "rust/pg-spawnd/src/tools_list.json",
         "src/plangraph/spawner/leg_probe.py",
         "src/plangraph/routing_support/liveness.py",
-        "rust/pg-spawnd/src/seat_admission.rs"
+        "rust/pg-spawnd/src/seat_admission.rs",
+        "rust/plangraph-cli/Cargo.toml",
+        "src/plangraph/routing_support/private_io.py",
+        "src/plangraph/routing_support/leg_state.py"
       ],
       "write_set": [
         "rust/pg-spawnd/src/review_retry.rs",
@@ -43,8 +45,8 @@
       ],
       "forbid_paths": [
         ".github/",
-        "src/plangraph/",
-        "tools/new_code_allowlist.txt"
+        "tools/new_code_allowlist.txt",
+        "src/plangraph/"
       ],
       "smoke_checks": [
         "git diff --check"

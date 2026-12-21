@@ -1,9 +1,9 @@
 # LE-REVIEW-RUN-SILENT-PAST-STALL-MIN-NOT-ENDED
 
-- plan_source. Supplied sb12-1102 digest for plangraph:LE-REVIEW-RUN-SILENT-PAST-STALL-MIN-NOT-ENDED, 2026-12-21 12:33 UTC. SHA-256 of the embedded contract sections 8dda7ed5219461b0d02f94eba446b3d5f8241e6ff22cbba673d8253e7214dbc4.
+- plan_source. Supplied sb12-1102 digest for plangraph:LE-REVIEW-RUN-SILENT-PAST-STALL-MIN-NOT-ENDED, 2026-12-21 12:33 UTC. SHA-256 of the embedded contract sections eb35d404a21b6ae5d421e3d1fb877512e631b3c113edf85e9b81954b496e7d09.
 - base commit. 38e38aaeec06debd679eec24dfd8741763d6d1ad
-- card SHA-256. ab42c959b049489137c61744c248b8fd6b707ba920bbbc0efe7aab3b9a17885c
-- tree SHA-256. 5f4c8e921706c910a6513fbcf749e0b8862d55bf50eedd0628b64bd5c3c1472a
+- card SHA-256. 731c12bda47aa5f6a6049117d8fdca03af75e0458cd416c36ee7befb574b8042
+- tree SHA-256. 1e5ab5584c7590726830c4059d5d98bfa528bffbdeead3dd21d2883739947b37
 - evidence_after_deploy. Observe a week of review run records with zero running attempts past their admitted silence limit, accounting for sampling lag.
 
 ## Objective
@@ -12,7 +12,7 @@ Stop an inactive review attempt at its admitted stall threshold and advance elig
 
 ## Decision sources
 
-D-6722 uses the admitted effective silence budget. Port `src/plangraph/spawner/run_watchdog_limits.py::thresholds` to a shared Rust policy. Preserve precedence and validation: review default 20 minutes, existing named-leg minimums, measured role/card-class p90 widening, then a valid explicit card value overriding the result. Preserve writer/default output fields, legacy environment handling and the separation between stall, first-output and hard wall. `rust/worker-core/src/review_leg_limits.rs::for_leg` and the catalog continue to own changed-line and wall ceilings. A malformed budget refuses before the child exists.
+D-6722 uses the admitted effective silence budget. The unchanged `src/plangraph/spawner/run_watchdog_limits.py::thresholds` remains the compatibility authority for existing configured values. Read its effective limits once at prepared-attempt admission through the Rust lookup, with the actual role and selected leg. This preserves the review default, named-leg minimums, measured p90 widening and explicit card override, with the same input validation. `rust/worker-core/src/review_leg_limits.rs::for_leg` and the catalog remain the authority for changed-line and wall ceilings. A malformed budget refuses before the child exists. Stall detection, termination ordering and eligible retry are owned by Rust.
 
 ## State and ownership
 
@@ -22,21 +22,25 @@ Rebase after the seat-lease lifecycle work and use its release seam. The refusal
 
 ## Call paths
 
-- E1. In `rust/pg-spawnd/src/runs.rs::start_prepared` compute the effective policy after selecting the actual leg, including the receiving worker's configured measured table. Persist a positive checked integer `stall_budget_ms` on the attempt before starting the monitor. Build that same metadata on the part and retry launch paths, with a fresh calculation for the replacement leg. `rust/worker-core/src/run/review_silence.rs` loads the prepared attempt field, and the monitor sets a monotonic inactivity deadline based on existing capture activity. On stall, persist the attempt reason, terminate the owned group with its existing TERM/KILL path, and advance the route only if allowed after successful cleanup. Expose a JSON limits verb from the Rust CLI. Replace the migrated Python threshold policy with deletions and the one-line call to that command. This keeps legacy launch and collector calls on the same limits policy during the cutover.
+- E1. In `rust/pg-spawnd/src/runs.rs::start_prepared`, request the validated budget after selecting the actual leg, using the receiving worker's deployed configuration and a bounded child at `rust/worker-core/src/host_command.rs::capture`. Persist a positive checked integer stall_budget_ms on the attempt before starting the monitor. Build the same metadata on part and retry paths and recalculate for each replacement leg. `rust/worker-core/src/run/review_silence.rs` loads the prepared attempt field, and the monitor uses its monotonic activity deadline. On stall, persist the attempt outcome, terminate the owned group and advance only after successful cleanup under the existing route policy.
+
+- E2. Add the Rust watchdog-limits adapter in the existing plangraph executable and register it at `rust/plangraph-cli/src/port_commands.rs`. Read a bounded JSON request on stdin. Invoke the existing thresholds callable via the CLI's embedded Python, using typed arguments and the trusted installed spawner source. No new Python text is evaluated or installed. Extract the effective budget from the existing dictionary. Match the original SpawnRefused class from `src/plangraph/routing_errors.py` at the Rust boundary and emit a bounded structured refusal with exit 2 and the original reason. Interpreter, transport and malformed-result faults are infrastructure failures, never a zero budget or a generic policy refusal. The bounded pg-spawnd adapter in `rust/pg-spawnd/src/watchdog_limits.rs` maps the structured refusal to its existing spawner refusal record and records a distinct infrastructure outcome for launch failures. The unchanged Python service keeps calling thresholds directly, so its existing SpawnRefused and refused/exit-2 contract at `src/plangraph/spawner/service.py:398` remains intact. Refuse the prepared attempt before allocating a child on a bad request. Deploy the two Rust binaries together before routing uses the new budget lookup.
 
 ## Reuse
 
-Use `rust/worker-core/src/run/review_silence.rs::wall_timeout` and the monitor's existing checked termination pattern as the implementation boundary. Preserve Python watchdog defaults as a compatibility input. The caller waits for authoritative run completion through the maintained CLI. The old external hand script’s wait switch is an attended rollout step.
+Use `rust/worker-core/src/run/review_silence.rs::wall_timeout` and the monitor's existing checked termination pattern. Follow the existing embedded-Python approach in `rust/plangraph-cli/src/apply_batch_dry_run/policy.rs` to import the existing callable and inspect its exception class. Use one read of effective limits and keep policy defaults in that callable until its eventual independent port. The Rust supervisor owns the use of the resulting budget and the transition to stalled. The caller waits for authoritative completion through the maintained CLI. The external hand script's wait switch stays an attended rollout step.
 
 ## Tests
 
-- X1. E1, changed. cargo target review_stall_budget::silent_review_group_is_reaped_then_route_advances. Asserts B1's observable outcome. File `rust/pg-spawnd/tests/review_stall_budget.rs` (new). Use a scaled explicit card duration with a leg that emits once then leaves a quiet child ignoring TERM. Assert the exact persisted budget, stalled evidence, and that the group is empty before replacement. Verify the active-output control and the replacement leg's newly calculated budget. Exercise default, leg override, p90 widening, explicit override and invalid input through both the Rust policy and its legacy caller.
+- X1. E1, changed. cargo target review_stall_budget::silent_review_group_is_reaped_then_route_advances. Asserts B1's observable outcome. File `rust/pg-spawnd/tests/review_stall_budget.rs` (new). Use a scaled explicit card duration with a leg that emits once then leaves a quiet child ignoring TERM. Assert the exact persisted budget, stalled evidence, and that the group is empty before replacement. Verify the active-output control and the replacement leg's newly calculated budget. Exercise default, leg override, p90 widening and explicit override through the Rust supervisor.
+
+- X2. E2, changed. cargo target watchdog_limits::legacy_watchdog_lookup_preserves_spawn_refusal. Asserts B2's observable outcome. File `rust/plangraph-cli/tests/watchdog_limits.rs` (new). Invoke the Rust lookup as a real subprocess and compare successful default, named-leg, p90 and explicit-limit cases against the unchanged callable. Check a malformed explicit max_min such as true yields a typed refusal with the exact old diagnostic and exit 2. The card also runs the unchanged invalid-cap pytest node at `tests/test_mimo_verdict_timeouts.py:259`, including bool and nonfinite values, as compatibility coverage. Check malformed adapter output and missing runtime separately as infrastructure failures.
 
 ## Non-goals
 
 The first-output guard and tests' own timeouts remain separately enforced. Keep the landed native Codex cleanup.
 
-The one-line Python delegation is the only added Python line in the implementation scope. Keep the legacy collector and writer deadline behavior on the same Rust policy result.
+Keep the Python threshold callable, collector and writer deadline behavior unchanged. Rust consumes the existing limits contract without a second copy of defaults or an exception translation in Python.
 
 ## Open questions
 
@@ -47,10 +51,11 @@ The one-line Python delegation is the only added Python line in the implementati
 | ID | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |
 | B1 | E1 | A quiet attempt exceeding its exact card threshold is recorded stalled, its child group is empty and the next admitted leg is tried. | X1 |
+| B2 | E2 | Legacy limits and refusal semantics match the Rust policy. | X2 |
 | I1 | E1 | The operator can inspect the recorded check against the deployed contract. | judged: deployment evidence / Observe a week of review run records with zero running attempts past their admitted silence limit, accounting for sampling lag. / Save the run or observed interval receipt with the item. |
 
 Run the card's exact named checks and require each target to report one passing test per invocation. Record the run output in close evidence. Update the mapped documentation and item changelog fragment, and record the covered capability when the card includes its registry.
 
-For each new source pattern, `docs-map.d/<fragment>.map` denotes the canonical path computed by `rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path`. Expand this placeholder to real paths on the implementation card before dispatch. Map `rust/pg-spawnd/tests/review_stall_budget.rs`, `rust/worker-core/src/watchdog_limits.rs` to `docs/SPAWNER.md` through this card's spawner-area fragment.
+For each new source pattern, `docs-map.d/<fragment>.map` denotes the canonical path computed by `rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path`. Expand this placeholder to real paths on the implementation card before dispatch. Map `rust/pg-spawnd/tests/review_stall_budget.rs`, `rust/plangraph-cli/src/watchdog_limits.rs`, `rust/pg-spawnd/src/watchdog_limits.rs`, `rust/plangraph-cli/tests/watchdog_limits.rs` to `docs/SPAWNER.md` through this card's spawner-area fragment.
 
 Use the scoped documentation fragments listed in the card. For any other mapped page already near or over its budget, replace the relevant prose in place within its verified budget. Keep shared documentation edits out of parallel implementation branches.

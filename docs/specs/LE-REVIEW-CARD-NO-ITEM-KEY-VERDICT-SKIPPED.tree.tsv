@@ -20,6 +20,8 @@ src/plangraph/spawner/notify.py	write	yes	E1 E2 E3	changed
 rust/pg-spawnd/src/cli.rs	write	yes	E1 E2 E3	changed
 docs/keeper/LE-REVIEW-CARD-NO-ITEM-KEY-VERDICT-SKIPPED.md	write	yes	E1 E2 E3	new
 docs/spawner/LE-REVIEW-CARD-NO-ITEM-KEY-VERDICT-SKIPPED.md	write	yes	E1 E2 E3	new
+rust/plangraph-cli/src/port_commands.rs	write	yes	E1 E2 E3	changed
+docs/TESTING.md	write	yes	E1 E2 E3	changed
 src/plangraph/spawner/service.py	read	yes	E1 E2 E3	observed
 src/plangraph/spawner/item_key.py	read	yes	E1 E2 E3	observed
 src/plangraph/keeper/store_runs.py	read	yes	E1 E2 E3	observed
@@ -32,3 +34,4 @@ rust/worker-core/src/writer_docs_map_snapshot.rs	read	yes	E1 E2 E3	observed
 src/plangraph/keeper/api_routes.py	read	yes	E1 E2 E3	observed
 rust/worker-core/src/writer_docs_map.rs	read	yes	E1 E2 E3	observed
 rust/pg-spawnd/src/health_report_rows.rs	read	yes	E1 E2 E3	observed
+rust/pg-policy/src/line_policy/port_invocation.rs	read	yes	E1 E2 E3	observed

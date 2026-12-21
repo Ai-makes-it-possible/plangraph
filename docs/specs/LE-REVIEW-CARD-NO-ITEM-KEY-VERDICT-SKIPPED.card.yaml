@@ -18,7 +18,8 @@
         "rust/worker-core/src/writer_docs_map_snapshot.rs",
         "src/plangraph/keeper/api_routes.py",
         "rust/worker-core/src/writer_docs_map.rs",
-        "rust/pg-spawnd/src/health_report_rows.rs"
+        "rust/pg-spawnd/src/health_report_rows.rs",
+        "rust/pg-policy/src/line_policy/port_invocation.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/spawn.rs",
@@ -41,7 +42,9 @@
         "src/plangraph/spawner/notify.py",
         "rust/pg-spawnd/src/cli.rs",
         "docs/keeper/LE-REVIEW-CARD-NO-ITEM-KEY-VERDICT-SKIPPED.md",
-        "docs/spawner/LE-REVIEW-CARD-NO-ITEM-KEY-VERDICT-SKIPPED.md"
+        "docs/spawner/LE-REVIEW-CARD-NO-ITEM-KEY-VERDICT-SKIPPED.md",
+        "rust/plangraph-cli/src/port_commands.rs",
+        "docs/TESTING.md"
       ],
       "forbid_paths": [
         ".github/",
@@ -50,7 +53,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_item_delivery review_spawn_binds_item_before_start -- --exact && cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_item_delivery keyless_legacy_delivery_raises_one_alert -- --exact && cargo test --manifest-path rust/Cargo.toml --locked -p plangraph-cli --test review_go_delivery go_rejects_skipped_verdict_and_requires_keeper_readback -- --exact && PYTHONPATH=src:tools python3 -m pytest -q tests/test_spawner_seat_cwd*.py tests/test_spawnd_tools_fixture.py",
+      "check_cmd": "cargo build --manifest-path rust/Cargo.toml --locked -p plangraph-cli --bin plangraph && cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_item_delivery review_spawn_binds_item_before_start -- --exact && cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_item_delivery keyless_legacy_delivery_raises_one_alert -- --exact && cargo test --manifest-path rust/Cargo.toml --locked -p plangraph-cli --test review_go_delivery go_rejects_skipped_verdict_and_requires_keeper_readback -- --exact && PYTHONPATH=src:tools python3 -m pytest -q tests/test_spawner_seat_cwd*.py tests/test_spawnd_tools_fixture.py",
       "window_class": "128k",
       "risk_tags": [
         "public-contract"

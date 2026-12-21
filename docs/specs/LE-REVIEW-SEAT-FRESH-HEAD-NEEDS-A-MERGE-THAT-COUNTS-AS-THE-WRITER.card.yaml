@@ -13,7 +13,12 @@
         "rust/worker-core/src/writer_docs_map_snapshot.rs",
         "src/plangraph/spawner/launch_spec.py",
         "rust/worker-core/src/workspace_resolver.rs",
-        "rust/plangraph-cli/src/base_fresh.rs"
+        "rust/plangraph-cli/src/base_fresh.rs",
+        "src/plangraph/routing_errors.py",
+        "rust/pg-policy/src/line_policy.rs",
+        "rust/pg-policy/src/line_policy/port_invocation.rs",
+        "docs/ci-gate.md",
+        "rust/pg-spawnd/src/cli.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/launch_writers.rs",
@@ -30,9 +35,10 @@
         "changelog.d/LE-REVIEW-SEAT-FRESH-HEAD-NEEDS-A-MERGE-THAT-COUNTS-AS-THE-WRITER.md",
         "docs-map.d/<fragment>.map",
         "src/plangraph/planner/seats.py",
-        "rust/pg-spawnd/src/cli.rs",
         "docs/spawner/LE-REVIEW-SEAT-FRESH-HEAD-NEEDS-A-MERGE-THAT-COUNTS-AS-THE-WRITER.md",
-        "docs/routing.md"
+        "docs/routing.md",
+        "rust/plangraph-cli/src/port_commands.rs",
+        "docs/TESTING.md"
       ],
       "forbid_paths": [
         ".github/",
@@ -41,7 +47,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_merge_writers review_admission_preserves_code_writer_across_clean_upstream_merge -- --exact",
+      "check_cmd": "cargo build --manifest-path rust/Cargo.toml --locked -p plangraph-cli --bin plangraph && cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_merge_writers review_admission_preserves_code_writer_across_clean_upstream_merge -- --exact",
       "window_class": "128k",
       "risk_tags": [
         "public-contract"
