@@ -2,6 +2,9 @@
 use super::*;
 use crate::{git_test_support, shared_target::CACHEDIR_SIGNATURE, sweep_facts::Pull};
 
+#[path = "automatic_git_tests.rs"]
+mod git_cases;
+
 struct Fixture {
     tmp: tempfile::TempDir,
     roots: Vec<PathBuf>,
@@ -42,7 +45,7 @@ impl Fixture {
         }
     }
 
-    /// Make a branch with a distinct published commit so deleted remote refs matter.
+    /// Publish a distinct branch while tracking only main to isolate local ref fixtures.
     fn clone(&self, name: &str) -> PathBuf {
         let branch = format!("topic-{name}");
         let checkout = self.roots[0].join(name);
@@ -50,6 +53,7 @@ impl Fixture {
             &self.seed,
             &[
                 "clone",
+                "--single-branch",
                 self.seed.to_str().unwrap(),
                 checkout.to_str().unwrap(),
             ],
@@ -100,7 +104,7 @@ impl Fixture {
         self.inspect(
             &cleanup,
             mode,
-            &|_, branch| {
+            &|_, branch, _| {
                 let state = match branch {
                     "topic-open" => "OPEN",
                     "topic-merged" => "MERGED",
@@ -148,6 +152,10 @@ fn hand_writer_reaps_finished_clones_and_preserves_source_with_work() {
     fs::write(dirty.join("source"), "work in progress").unwrap();
     fs::write(unpushed.join("source"), "not published").unwrap();
     git(&unpushed, &["commit", "-am", "local"]);
+    git(
+        &stale,
+        &["update-ref", "refs/remotes/origin/topic-stale", "HEAD"],
+    );
     git(&fixture.seed, &["branch", "-D", "topic-stale"]);
     git(
         &fixture.seed,
@@ -235,7 +243,7 @@ fn hand_writer_report_only_preserves_authorized_paths() {
     let mut report = Report::default();
     hand_writer::Pass {
         cleanup: &cleanup,
-        pulls: &|_, _| Ok(closed()),
+        pulls: &|_, _, _| Ok(closed()),
         config: Some(&fixture.config),
         apply: false,
     }
@@ -298,7 +306,7 @@ fn hand_writer_fails_closed_without_authority() {
     fixture.inspect(
         &cleanup,
         Mode::ClonesAndTargets,
-        &|_, branch| match branch {
+        &|_, branch, _| match branch {
             "topic-one" => Err(io::Error::other("reader offline")),
             "topic-two" => Ok(vec![]),
             _ => Ok(closed()),
@@ -343,7 +351,7 @@ fn hand_writer_respects_pins_and_unit_references() {
     fixture.inspect(
         &cleanup,
         Mode::ClonesAndTargets,
-        &|_, _| Ok(closed()),
+        &|_, _, _| Ok(closed()),
         &mut report,
     );
     for path in [&pinned, &unit] {
@@ -355,37 +363,32 @@ fn hand_writer_respects_pins_and_unit_references() {
 /// Branch and HEAD identity are checked after the final process probe.
 #[test]
 fn hand_writer_preserves_branch_and_head_changes_at_unlink() {
-    let fixture = Fixture::new();
-    let branch = fixture.clone("one");
-    let head = fixture.clone("two");
-    let probes = std::cell::Cell::new(0);
-    let cleanup = Cleanup {
-        state: &fixture.state,
-        guards: Guards::default(),
-        units: vec![],
-        end: Instant::now() + Duration::from_secs(30),
-        in_use: &|path, _| {
+    for args in [
+        &["switch", "-c", "moved"][..],
+        &["reset", "--hard", "refs/remotes/origin/main"],
+    ] {
+        let fixture = Fixture::new();
+        let clone = fixture.clone("one");
+        let probes = std::cell::Cell::new(0);
+        let in_use = |path: &Path, _| {
+            assert_eq!(path, clone);
             probes.set(probes.get() + 1);
-            if probes.get() % 2 == 0 {
-                if path == branch {
-                    git(path, &["switch", "-c", "moved"]);
-                } else if path == head {
-                    git(path, &["reset", "--hard", "refs/remotes/origin/main"]);
-                }
+            if probes.get() == 2 {
+                git(path, args);
             }
             Ok(false)
-        },
-    };
-    let mut report = Report::default();
-    fixture.inspect(
-        &cleanup,
-        Mode::ClonesAndTargets,
-        &|_, _| Ok(closed()),
-        &mut report,
-    );
-    for path in [&branch, &head] {
-        assert!(path.exists(), "{report:?}");
-        kept(&report, path, "branch or HEAD changed");
+        };
+        let cleanup = fixture.cleanup(&in_use);
+        let mut report = Report::default();
+        fixture.inspect(
+            &cleanup,
+            Mode::ClonesAndTargets,
+            &|_, _, _| Ok(closed()),
+            &mut report,
+        );
+        assert!(probes.get() >= 2, "{args:?}: {report:?}");
+        assert!(clone.exists(), "{report:?}");
+        kept(&report, &clone, "branch or HEAD changed");
     }
 }
 

@@ -24,7 +24,7 @@ pub(crate) use hand_writer::hand_writer_roots;
 pub use hand_writer::{hand_writer_apply, reap_hand_writers};
 
 const CARGO_TARGETS: &[&str] = &["target", "rust/target", "rust/worker/target"];
-type PullReader<'a> = dyn Fn(&Path, &str) -> io::Result<Vec<Pull>> + 'a;
+type PullReader<'a> = dyn Fn(&Path, &str, &[u8]) -> io::Result<Vec<Pull>> + 'a;
 
 /// Limit a pressure-triggered pass to cache directories.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -175,7 +175,10 @@ impl Cleanup<'_> {
         policy: &cleanup_policy::Policy,
         measure: bool,
     ) -> io::Result<u64> {
-        let unreadable = |error| unavailable("cleanup tree unavailable", error);
+        let unreadable = |error: io::Error| match error.kind() {
+            io::ErrorKind::NotFound => error,
+            _ => unavailable("cleanup tree unavailable", error),
+        };
         let mut pending = vec![path.to_path_buf()];
         let mut bytes = 0u64;
         while let Some(directory) = pending.pop() {

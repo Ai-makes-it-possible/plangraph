@@ -48,7 +48,7 @@ fn hand_writer_rechecks_publication_and_pr_at_unlink() {
         fixture.inspect(
             &cleanup,
             Mode::ClonesAndTargets,
-            &|_, _| {
+            &|_, _, _| {
                 let mut rows = closed();
                 if name == "reopened" && probes.get() >= 2 {
                     rows[0].state = "OPEN".into();
@@ -66,26 +66,8 @@ fn hand_writer_rechecks_publication_and_pr_at_unlink() {
 /// Exact project names protect directories without mistaking an artifact for a project.
 #[test]
 fn hand_writer_keeps_configured_projects_nested_under_a_candidate() {
-    const CHILD: &str = "PG_TEST_HAND_WRITER_PROTECTED_DESCENDANTS";
-    if env::var_os(CHILD).is_none() {
-        let temp = tempfile::tempdir().unwrap();
-        let config = temp.path().join("plangraph");
-        fs::create_dir(&config).unwrap();
-        fs::write(
-            config.join("protected-projects.json"),
-            b"[\"fixture-project\"]",
-        )
-        .unwrap();
-        let output = Command::new(env::current_exe().unwrap())
-            .args(["--exact", "automatic_reap::tests::authority_cases::hand_writer_keeps_configured_projects_nested_under_a_candidate", "--nocapture"])
-            .env(CHILD, "1").env("XDG_CONFIG_HOME", temp.path()).output().unwrap();
-        assert_child(output);
-        return;
-    }
-    let mut fixture = Fixture::new();
-    fixture.config = crate::cargo_pool::cap_config_file()
-        .unwrap()
-        .with_file_name("protected-projects.json");
+    let fixture = Fixture::new();
+    fs::write(&fixture.config, br#"["fixture-project"]"#).unwrap();
     let source = fixture.clone("one");
     let cached = fixture.clone("two");
     let artifacts = fixture.clone("three");
@@ -119,7 +101,7 @@ fn hand_writer_expected_root_skips_are_nonfatal() {
     cleanup.hand_writers(
         &[missing.clone(), protected.clone()],
         Mode::ClonesAndTargets,
-        &|_, _| panic!("must skip before probing PRs"),
+        &|_, _, _| panic!("must skip before probing PRs"),
         &mut report,
     );
     assert!(
@@ -137,7 +119,7 @@ fn hand_writer_expected_root_skips_are_nonfatal() {
     expired.hand_writers(
         &fixture.roots,
         Mode::ClonesAndTargets,
-        &|_, _| panic!("must skip before probing PRs"),
+        &|_, _, _| panic!("must skip before probing PRs"),
         &mut report,
     );
     kept(&report, &fixture.roots[0], "cleanup budget exhausted");
@@ -161,7 +143,7 @@ fn hand_writer_targets_only_checks_pr_at_unlink() {
     fixture.inspect(
         &cleanup,
         Mode::TargetsOnly,
-        &|_, _| {
+        &|_, _, _| {
             let mut rows = closed();
             if reopened.get() {
                 rows[0].state = "OPEN".into();
@@ -187,7 +169,7 @@ fn hand_writer_targets_only_queries_initial_and_unlink_and_skips_targetless_clon
     fixture.inspect(
         &cleanup,
         Mode::TargetsOnly,
-        &|path, _| {
+        &|path, _, _| {
             calls.borrow_mut().push(path.to_path_buf());
             Ok(closed())
         },
@@ -217,7 +199,7 @@ fn hand_writer_gate_pr_refuses_error_and_empty_before_processes() {
         fixture.inspect(
             &cleanup,
             Mode::TargetsOnly,
-            &|_, _| {
+            &|_, _, _| {
                 if empty {
                     Ok(vec![])
                 } else {
@@ -312,36 +294,19 @@ fn hand_writer_gate_publication_refuses_error_and_empty() {
 /// Missing and malformed site project lists fail closed after the PR check.
 #[test]
 fn hand_writer_gate_protection_refuses_error_and_empty() {
-    const CHILD: &str = "PG_TEST_HAND_WRITER_POLICY_ERRORS";
-    if env::var_os(CHILD).is_none() {
-        let temp = tempfile::tempdir().unwrap();
-        for evidence in ["missing", "empty", "malformed"] {
-            let output = Command::new(env::current_exe().unwrap())
-                .args(["--exact", "automatic_reap::tests::authority_cases::hand_writer_gate_protection_refuses_error_and_empty", "--nocapture"])
-                .env(CHILD, evidence)
-                .env("XDG_CONFIG_HOME", temp.path())
-                .output().unwrap();
-            assert_child(output);
+    for evidence in [None, Some(""), Some("invalid")] {
+        let fixture = Fixture::new();
+        if let Some(contents) = evidence {
+            fs::write(&fixture.config, contents).unwrap();
+        } else {
+            fs::remove_file(&fixture.config).unwrap();
         }
-        return;
+        let target = cache(&fixture.clone("one"));
+        let report = fixture.reap(Mode::TargetsOnly, None);
+        assert!(target.exists(), "{report:?}");
+        kept(&report, &target, "project protection unavailable");
+        assert!(report.error.is_some(), "{report:?}");
     }
-    let mut fixture = Fixture::new();
-    let clone = fixture.clone("one");
-    let target = cache(&clone);
-    let file = crate::cargo_pool::cap_config_file()
-        .unwrap()
-        .with_file_name("protected-projects.json");
-    fixture.config = file.clone();
-    match env::var(CHILD).unwrap().as_str() {
-        "missing" => (),
-        evidence => {
-            fs::create_dir_all(file.parent().unwrap()).unwrap();
-            fs::write(file, if evidence == "empty" { "" } else { "invalid" }).unwrap();
-        }
-    }
-    let report = fixture.reap(Mode::TargetsOnly, None);
-    assert!(target.exists(), "{report:?}");
-    kept(&report, &target, "project protection unavailable");
 }
 
 /// The production process reader must provide a usable inventory before a cache is measured.
@@ -366,9 +331,7 @@ fn hand_writer_gate_process_refuses_error_and_empty() {
                 .env("PG_PINS", temp.path().join("pins.json"))
                 .env("XDG_CONFIG_HOME", temp.path())
                 .output().unwrap();
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            assert!(output.status.success() && stdout.contains("test result: ok. 1 passed;"),
-                "{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
+            assert_child(output);
         }
         return;
     }
@@ -385,7 +348,7 @@ fn hand_writer_gate_process_refuses_error_and_empty() {
         cleanup.hand_writers(
             &fixture.roots,
             Mode::TargetsOnly,
-            &|_, _| Ok(closed()),
+            &|_, _, _| Ok(closed()),
             report,
         );
     })

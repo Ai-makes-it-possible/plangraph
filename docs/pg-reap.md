@@ -218,8 +218,11 @@ The reserved default substrings protect paths that contain them.
 
 The clean checkout check includes untracked and ignored files. It allows only
 verified ignored Cargo caches marked with `CACHEDIR.TAG` at `target`,
-`rust/target`, or `rust/worker/target`. HEAD and local branch and tag commits
-must be reachable from origin. The pass refreshes process references and
+`rust/target`, or `rust/worker/target`. Commits held by HEAD, any local ref
+or a reflog must be reachable from currently advertised origin refs. An unborn
+HEAD, a missing origin or a local-path origin keeps that clone and lets the
+pass continue. A failed branch probe fails the scheduled command.
+The pass refreshes process references and
 checks the PR, project policy, clean status, publication, branch and HEAD at
 unlink. A kept cache also keeps its enclosing clone. The disk-pressure pass
 considers only the caches.

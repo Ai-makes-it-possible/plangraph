@@ -5,7 +5,7 @@ rust/worker-core/src/reaper/finished_targets.rs	write	400	reap_finished_targets	
 rust/plangraph-cli/src/host_sync_release/disk_admission.rs	write	400	admit_with_reclaim	changed
 rust/worker-core/src/reaper/hand_writer.rs	write	400	reap_clone, published	new
 rust/worker-core/src/reaper/automatic_tests.rs	write	400	hand_writer_	new
-rust/worker-core/src/sweep_facts.rs	write	400	origin_branch_pulls, pull_inventory	changed
+rust/worker-core/src/sweep_facts.rs	write	420	origin_branch_pulls, pull_inventory	changed
 rust/worker-core/src/shared_target.rs	write	478	has_cache_tag, cargo_output	changed
 rust/worker-core/src/bin/pg-worktree-sweep.rs	write	260	run	changed
 deploy/systemd/pg-worktree-sweep.service	write	25	ExecStartPre	changed
@@ -17,10 +17,16 @@ rust/worker-core/src/private_targets.rs	write	400	has_cache_tag	changed
 rust/worker-core/src/main_target.rs	write	689	identified	changed
 docs-map.d/201a26b94ce3c8da7d5cbe685d7d67ab587d6320ca52e47290463cacb8137651.map	write	1	source-to-doc mapping	new
 docs-map.d/8ea5dbf5567575d19d27923d22e0be44a791ccfb339c3c8601ba3041696ece00.map	write	1	source-to-doc mapping	new
+docs-map.d/8eb7c41e9fdbc789ea95ffe702d96f04d0d4fa7a6d1f614d7f021fba50d5cac2.map	write	1	source-to-doc mapping	new
+docs-map.d/a166d3876c12f5658fa36fcd585411f4ac0adc9f536191e9cfaa93de992316b4.map	write	1	source-to-doc mapping	changed
+docs-map.d/ab747be21b1fca84f2cc1b904b0689f0e56e30ea70744cb5eb42deb47b2b5703.map	write	1	source-to-doc mapping	new
+docs-map.d/e47ed79b2912695431299c61ac89e7336017f032aec84b841537bd480465bb54.map	write	1	source-to-doc mapping	new
 docs-map.d/f8992a4e6e0edb25236651e65804a669a1cdafd6a5f80013358cc1c1411741e2.map	write	1	source-to-doc mapping	new
 deploy/manifest.toml	write	585	worktree sweep and host-sync environment inventory	changed
 deploy/systemd/plangraph-host-sync.service	write	25	shared EnvironmentFile	changed
 rust/worker-core/src/reaper/automatic_authority_tests.rs	write	400	hand_writer_gate_, unlink boundary fixtures	changed
+rust/worker-core/src/reaper/automatic_git_tests.rs	write	150	clone-local skips and all-ref publication fixtures	new
+rust/worker-core/tests/reaper.rs	write	430	scheduled module registration	changed
 rust/worker-core/tests/reaper/scheduled.rs	write	120	scheduled_hand_writer_reaper_defaults_to_report_only	changed
 rust/worker-core/src/main_target_git.rs	write	400	advertised_origin_tips, standalone_checkout, ignored_target	changed
 rust/worker-core/src/cleanup_policy.rs	write	430	Policy::load_required	changed

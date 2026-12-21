@@ -2,8 +2,8 @@
 
 plan_source: batch b4r-1093, D-7318 and the Round 5 safety pass in D-7336
 base commit: a1261dee0b455560305f7285e19146c4c019211d
-card SHA-256: 090f4379def0ec02b373346772a60f469927d53cdfe17bd47a08cc1ad9a9f5ab
-tree SHA-256: 8d0fae792e7f5b1c874990bfd0cdf6ea722e101729e8a1a58ff0c9bc162ff4d1
+card SHA-256: 525e8b0bac75ae0e08b62444f861e75f987206b959c48a323559527016a507a3
+tree SHA-256: 65d36dc528637b6cc693e18186bfaea16aadeeb7888a387809244c1e721c9266
 evidence_after_deploy: Verify a journal summary on each configured Linux host and compare work-mount free bytes before and after the timer.
 
 ## Objective
@@ -13,7 +13,7 @@ Automatically reclaim finished hand-writer checkouts from configured host roots.
 ## Decision sources
 
 - The timer and host-sync read the same optional systemd environment file, with a path list in `PLANGRAPH_HAND_WRITER_ROOTS` using the platform separator already used for mount lists. Only direct descendants of canonical absolute roots are candidates. Reject symlinks, mount crossings and non-clones. [deploy/systemd/pg-worktree-sweep.service:5–6; rust/worker-core/src/work_disks.rs::configured_list; rust/worker-core/src/reap_journal.rs::check_mounts_below]
-- Read the symbolic branch and the origin repository's same-repository pull rows. An open pull wins over any closed row. A completed pull is MERGED or CLOSED. Missing, truncated or unavailable evidence keeps the clone. Confirm that HEAD and local branch and tag refs are contained by currently advertised origin refs that can be resolved locally. [rust/worker-core/src/sweep_facts.rs::pull_inventory; rust/worker-core/src/work_copies/reap.rs::source_retains_refs]
+- Read the symbolic branch and the origin repository's same-repository pull rows. An open pull wins over any closed row. A completed pull is MERGED or CLOSED. Detached or unborn HEAD, missing origin, and local-path origin are per-clone skips. An unavailable branch or PR probe fails the scheduled pass. Confirm that commits held by HEAD, all local refs and reflogs are reachable from currently advertised origin refs that can be resolved locally. [rust/worker-core/src/sweep_facts.rs::pull_inventory; rust/worker-core/src/reaper/hand_writer.rs::published]
 - After direct-child discovery and terminal PR evidence, verify project protection, source cleanliness, publication and idle processes in order for each source or cache. Measure after these gates. PR and publication checks are shared across the initial checks of a clone's targets, with fresh evidence at each removal. [rust/worker-core/src/reaper/hand_writer.rs::CloneProof]
 - Read the site project list from `protected-projects.json`. An explicit empty JSON array selects the built-in names alone. Refuse a protected configured root, project ancestor or nested directory, a nested repository, or a reserved project substring. An ordinary file can share an exact configured project name. Site-wide protection of enclosing projects also applies when a cleanup root is inside one. [rust/worker-core/src/cleanup_policy.rs::Policy; rust/worker-core/src/reaper/automatic.rs::Cleanup::walk]
 - Require clean status and publication for both source and caches. Status includes ignored and untracked files. It allows the standard Cargo caches only with a valid tag and Git evidence that the contents are ignored and untracked. A retained cache also retains its enclosing clone. [rust/worker-core/src/sweep_facts.rs::checkout_status; rust/worker-core/src/main_target_git.rs::ignored_target; rust/worker-core/src/shared_target.rs::CACHEDIR_SIGNATURE]
@@ -38,6 +38,7 @@ Both modes share the sweep's GitHub pull reader and the automatic reaper's path,
 - `hand_writer_rechecks_publication_and_pr_at_unlink` covers reopened pulls and remote or local ref changes. `hand_writer_targets_only_checks_pr_at_unlink` exercises reopened pulls in cache-only mode shared with host-sync.
 - The gate fixtures exercise PR reader errors and empty rows, absent and invalid project config, invalid status and ignored or untracked changes, empty and failed remote advertisements, and empty and failed process inventories.
 - The report-only fixture verifies that source, cache and journal paths stay in place. Scheduled tests cover JSON mode, pre-start ordering and the difference between lock contention and unavailable authority.
+- Local Git fixtures exercise clone-local skips and keep clean clones with history held only by notes, replace, custom or tracking refs or by the reflog. The scheduled CLI test verifies a failed branch probe produces a report error and a nonzero exit.
 
 ## Non-goals
 

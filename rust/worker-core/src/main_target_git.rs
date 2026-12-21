@@ -35,7 +35,7 @@ pub(crate) fn git_status(
 
 /// Distinguish detached HEAD from an unavailable Git probe.
 #[cfg(target_os = "linux")]
-pub(crate) fn checked_branch(clone: &Path, deadline: Instant) -> io::Result<String> {
+pub(crate) fn checked_branch(clone: &Path, deadline: Instant) -> io::Result<Option<String>> {
     let output = git_status(clone, &["symbolic-ref", "--quiet", "HEAD"], deadline, None)?;
     match output.status.code() {
         Some(0) => {
@@ -44,13 +44,61 @@ pub(crate) fn checked_branch(clone: &Path, deadline: Instant) -> io::Result<Stri
                 .strip_prefix("refs/heads/")
                 .filter(|name| !name.is_empty())
                 .map(str::to_owned)
+                .map(Some)
                 .ok_or_else(|| io::Error::other("missing checked-out branch"))
         }
-        Some(1) => Err(io::Error::other("no checked-out branch")),
+        Some(1) => Ok(None),
         _ => Err(io::Error::other(format!(
             "git symbolic-ref: {}",
             output.status
         ))),
+    }
+}
+
+/// Resolve the checkout commit, distinguishing an unborn branch from a broken HEAD.
+#[cfg(target_os = "linux")]
+pub(crate) fn checkout_head(
+    tree: &Path,
+    branch: &str,
+    end: Instant,
+) -> io::Result<Option<Vec<u8>>> {
+    let output = git_status(
+        tree,
+        &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+        end,
+        None,
+    )?;
+    if output.status.success() {
+        let oid = output.stdout.strip_suffix(b"\n").unwrap_or(&output.stdout);
+        return if valid_oid(oid) {
+            Ok(Some(oid.to_vec()))
+        } else {
+            Err(io::Error::other("missing or invalid checkout object id"))
+        };
+    }
+    if output.status.code() == Some(1) {
+        let branch_ref = format!("refs/heads/{branch}");
+        let reference = git_status(tree, &["show-ref", "--exists", &branch_ref], end, None)?;
+        if reference.status.code() == Some(2) {
+            return Ok(None);
+        }
+    }
+    Err(io::Error::other(format!(
+        "git rev-parse: {}",
+        output.status
+    )))
+}
+
+/// Read the effective fetch URL, with an absent or empty origin treated as local ineligibility.
+#[cfg(target_os = "linux")]
+pub(crate) fn fetch_origin(tree: &Path, end: Instant) -> io::Result<Option<Vec<u8>>> {
+    let output = git_status(tree, &["remote", "get-url", "origin"], end, None)?;
+    match output.status.code() {
+        Some(0) => {
+            Ok((!output.stdout.iter().all(u8::is_ascii_whitespace)).then_some(output.stdout))
+        }
+        Some(2) => Ok(None),
+        _ => Err(io::Error::other(format!("git remote: {}", output.status))),
     }
 }
 
@@ -270,8 +318,8 @@ mod tests {
                 .unwrap();
             assert!(output.status.success(), "{args:?}: {output:?}");
         }
-        let detached = checked_branch(path, Instant::now() + Duration::from_secs(5)).unwrap_err();
-        assert_eq!(detached.to_string(), "no checked-out branch");
+        let detached = checked_branch(path, Instant::now() + Duration::from_secs(5)).unwrap();
+        assert_eq!(detached, None);
     }
 
     /// An empty invocation returns an input error instead of panicking.

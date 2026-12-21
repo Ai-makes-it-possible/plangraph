@@ -173,9 +173,18 @@ pub fn pulls(repo: &Path, branch: &str) -> io::Result<Vec<Pull>> {
     Ok(rows)
 }
 
+#[cfg(target_os = "linux")]
+#[derive(Debug, thiserror::Error)]
+#[error("origin has no hosted pull requests")]
+pub(crate) struct NoHostedOrigin;
+
 /// Query the clone's own origin and keep open pulls from forks as vetoes.
 #[cfg(target_os = "linux")]
-pub(crate) fn origin_branch_pulls(repo: &Path, branch: &str) -> io::Result<Vec<Pull>> {
+pub(crate) fn origin_branch_pulls(
+    repo: &Path,
+    branch: &str,
+    fetch_url: &[u8],
+) -> io::Result<Vec<Pull>> {
     #[derive(Deserialize)]
     struct OriginPull {
         #[serde(flatten)]
@@ -183,10 +192,15 @@ pub(crate) fn origin_branch_pulls(repo: &Path, branch: &str) -> io::Result<Vec<P
         #[serde(rename = "isCrossRepository")]
         cross_repository: bool,
     }
+    // Git treats a colon as a host separator only before the first slash in a path.
+    let separator = fetch_url.iter().find(|&&byte| matches!(byte, b':' | b'/'));
+    if fetch_url.starts_with(b"file://") || separator != Some(&b':') {
+        return Err(io::Error::other(NoHostedOrigin));
+    }
     let origin = crate::lane_repo::destination(repo, "origin")
         .map_err(|_| io::Error::other("origin repository identity unavailable"))?;
     if origin.host.is_empty() {
-        return Err(io::Error::other("origin has no hosted pull requests"));
+        return Err(io::Error::other(NoHostedOrigin));
     }
     let target = crate::lane_repo::target(&origin.host, &origin.path);
     let rows: Vec<OriginPull> =

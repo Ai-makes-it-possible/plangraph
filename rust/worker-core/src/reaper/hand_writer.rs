@@ -7,8 +7,8 @@ use crate::{
     cleanup_policy::Policy,
     disk_hygiene::Report,
     main_target::{
-        advertised_origin_tips, checked_branch, git_status, git_until, ignored_target,
-        index_exposes_changes, standalone_checkout, valid_oid,
+        advertised_origin_tips, checked_branch, checkout_head, fetch_origin, git_status,
+        ignored_target, index_exposes_changes, standalone_checkout,
     },
     merged_sweep, private_targets, reap_journal, sweep_facts,
 };
@@ -88,6 +88,16 @@ pub(super) struct Pass<'a> {
 }
 
 impl Pass<'_> {
+    /// Keep detached checkouts and surface branch probe errors while time remains.
+    fn branch(&self, clone: &Path) -> io::Result<String> {
+        checked_branch(clone, self.cleanup.end)
+            .or_else(|error| {
+                self.cleanup.check_time()?;
+                Err(unavailable("checkout branch unavailable", error))
+            })?
+            .ok_or_else(|| io::Error::other("no checked-out branch"))
+    }
+
     /// Discover direct children, retaining each root and candidate failure.
     pub(super) fn inspect(&self, roots: &[PathBuf], mode: Mode, report: &mut Report) {
         for root in roots {
@@ -127,7 +137,7 @@ impl Pass<'_> {
             return Err(io::Error::other("not a standalone clone"));
         }
         let end = self.cleanup.end;
-        let branch = checked_branch(clone, end)?;
+        let branch = self.branch(clone)?;
         if matches!(branch.as_str(), "main" | "master") {
             return Err(io::Error::other("default branch"));
         }
@@ -135,8 +145,8 @@ impl Pass<'_> {
             pass: self,
             root,
             clone,
+            head: head(clone, &branch, end)?,
             branch,
-            head: head(clone, end)?,
             origin: origin(clone, end)?,
             initial_publication: Cell::new(false),
         };
@@ -167,8 +177,16 @@ impl CloneProof<'_> {
     /// Require a completed pull, with open pulls taking precedence.
     fn finished(&self) -> io::Result<()> {
         self.pass.cleanup.check_time()?;
-        let rows = (self.pass.pulls)(self.clone, &self.branch)
-            .map_err(|error| unavailable("PR lookup unavailable", error))?;
+        let rows = (self.pass.pulls)(self.clone, &self.branch, &self.origin).map_err(|error| {
+            if error
+                .get_ref()
+                .is_some_and(|cause| cause.is::<sweep_facts::NoHostedOrigin>())
+            {
+                error
+            } else {
+                unavailable("PR lookup unavailable", error)
+            }
+        })?;
         if rows.iter().any(|row| row.state == "OPEN") {
             return Err(io::Error::other("open PR"));
         }
@@ -262,7 +280,9 @@ impl CloneProof<'_> {
     /// Require the same branch, HEAD and fetch origin used for the pull and publication checks.
     fn unchanged(&self) -> io::Result<()> {
         let end = self.pass.cleanup.end;
-        if checked_branch(self.clone, end)? != self.branch || head(self.clone, end)? != self.head {
+        if self.pass.branch(self.clone)? != self.branch
+            || head(self.clone, &self.branch, end)? != self.head
+        {
             return Err(io::Error::other("branch or HEAD changed"));
         }
         if origin(self.clone, end)? != self.origin {
@@ -331,28 +351,17 @@ impl CloneProof<'_> {
 }
 
 /// Require a valid full object ID for the checked-out commit.
-fn head(clone: &Path, end: Instant) -> io::Result<Vec<u8>> {
-    let read = || {
-        let oid = git_until(clone, &["rev-parse", "--verify", "HEAD^{commit}"], end)?;
-        if !valid_oid(oid.strip_suffix(b"\n").unwrap_or(&oid)) {
-            return Err(io::Error::other("missing or invalid checkout object id"));
-        }
-        Ok(oid)
-    };
-    read().map_err(|error| unavailable("checkout HEAD unavailable", error))
+fn head(clone: &Path, branch: &str, end: Instant) -> io::Result<Vec<u8>> {
+    checkout_head(clone, branch, end)
+        .map_err(|error| unavailable("checkout HEAD unavailable", error))?
+        .ok_or_else(|| io::Error::other("unborn HEAD"))
 }
 
 /// Pin the fetch origin to which the pull and publication evidence applies.
 fn origin(clone: &Path, end: Instant) -> io::Result<Vec<u8>> {
-    let url = git_until(clone, &["remote", "get-url", "origin"], end)
-        .map_err(|error| unavailable("PR origin unavailable", error))?;
-    if url.iter().all(u8::is_ascii_whitespace) {
-        return Err(unavailable(
-            "PR origin unavailable",
-            io::Error::other("empty origin URL"),
-        ));
-    }
-    Ok(url)
+    fetch_origin(clone, end)
+        .map_err(|error| unavailable("PR origin unavailable", error))?
+        .ok_or_else(|| io::Error::other("no origin remote"))
 }
 
 /// Exclude only currently advertised commits, so stale tracking refs cannot release a clone.
@@ -367,10 +376,8 @@ fn published(clone: &Path, end: Instant) -> io::Result<()> {
         "rev-list",
         "--ignore-missing",
         "--max-count=1",
-        "HEAD",
-        "--branches",
-        "--tags",
-        "--glob=refs/stash",
+        "--all",
+        "--reflog",
         "--stdin",
     ];
     let proof = git_status(clone, &args, end, Some(tips))
