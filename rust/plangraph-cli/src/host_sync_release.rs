@@ -4,6 +4,7 @@ use crate::deploy_manifest::stamp::{
     object_id, sha256_file, ReleaseReceipt, ReleaseStamp, EXCEPTIONS_PATH,
 };
 use crate::deploy_manifest::MANIFEST_PATH;
+use crate::keeper_state_artifact as state_artifact;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -119,19 +120,20 @@ fn install(repo: &Path, home: &Path, keeper: bool) -> io::Result<()> {
     super::host_profile::observe_local_release(repo, home, |_| Ok(()))
 }
 
-fn release_inputs_clean(repo: &Path) -> io::Result<bool> {
-    git(
-        repo,
-        &[
-            "status",
-            "--porcelain",
-            "--",
-            "rust",
-            MANIFEST_PATH,
-            EXCEPTIONS_PATH,
-        ],
-    )
-    .map(|status| status.is_empty())
+/// Check both the source package and the binaries' committed build inputs.
+fn release_inputs_clean(repo: &Path, release: &ReleaseStamp) -> io::Result<bool> {
+    let mut args = vec![
+        "status",
+        "--porcelain",
+        "--",
+        "rust",
+        MANIFEST_PATH,
+        EXCEPTIONS_PATH,
+    ];
+    if release.keeper_package.is_some() {
+        args.push("src/plangraph");
+    }
+    git(repo, &args).map(|status| status.is_empty())
 }
 
 /// Install a planned release and return the binary names and pre-publication observation.
@@ -154,13 +156,20 @@ fn install_with<T>(
         .ok_or_else(|| io::Error::other("another host release install is running"))?;
     let stamp = stamp_path(&state, keeper);
     let release = ReleaseStamp::from_repo(&repo)?;
+    if release.keeper_package.is_some() && !release_inputs_clean(&repo, &release)? {
+        return Err(io::Error::other(
+            "checkout has local changes to the paired release inputs",
+        ));
+    }
     let explicit = changes.explicit;
     let plan_units = || unit_plan::prepare(&repo, &release, home, explicit, host.systemd());
     let unit_plan = plan_units()?;
     let tree = &release.rust_tree;
     if let Some(source) = source {
         source.receipt.verify(&release)?;
-        if source.receipt.activated_head() != release.head || !release_inputs_clean(&repo)? {
+        if source.receipt.activated_head() != release.head
+            || !release_inputs_clean(&repo, &release)?
+        {
             return Err(io::Error::other(
                 "checkout differs from the build host release",
             ));
@@ -202,6 +211,19 @@ fn install_with<T>(
         }
         changes.capture_binaries(&bin, &names)?;
         let observation = before_install()?;
+        if let Some(artifact) = &receipt.keeper_state {
+            if let Some(snapshot) = &mut changes.snapshot {
+                snapshot
+                    .capture_paths(&[state_artifact::package_path(&repo)])
+                    .map_err(io::Error::other)?;
+            }
+            state_artifact::stage_and_probe(
+                &mut state_artifact::interpreter(&repo),
+                &repo,
+                &state_artifact::cache_path(&bin),
+                artifact,
+            )?;
+        }
         projections::refresh(home)?;
         receipt.units = units::install(unit_plan, host, changes.snapshot)?;
         if ReleaseStamp::from_repo(&repo)? != release {
@@ -215,33 +237,41 @@ fn install_with<T>(
         println!("SAME release {tree}");
         return Ok((names, observation));
     }
-    if !release_inputs_clean(&repo)? {
+    if !release_inputs_clean(&repo, &release)? {
         return Err(io::Error::other(
             "checkout has local changes to release inputs",
         ));
     }
-    build::with_artifacts(&repo, &repo, &cargo, &build_args, |artifacts| {
-        if ReleaseStamp::from_repo(&repo)? != release || !release_inputs_clean(&repo)? {
-            return Err(io::Error::other(
-                "checkout release inputs changed during release build",
-            ));
-        }
-        build::verify_artifacts(artifacts, &binaries)?;
-        let installed: Vec<_> = binaries.iter().map(|(_, name)| name.clone()).collect();
-        plan::check_installed(&metadata, &installed, keeper).map_err(io::Error::other)?;
-        changes.capture_binaries(&bin, &names)?;
-        let observation = before_install()?;
-        publish_release(
-            &repo,
-            host,
-            &stamp,
-            &release,
-            artifacts,
-            &names,
-            (None, changes.snapshot, plan_units()?),
-        )?;
-        Ok((names, observation))
-    })
+    build::with_release_artifacts(
+        &repo,
+        &repo,
+        &cargo,
+        &build_args,
+        release.keeper_package.is_some(),
+        |artifacts| {
+            if ReleaseStamp::from_repo(&repo)? != release || !release_inputs_clean(&repo, &release)?
+            {
+                return Err(io::Error::other(
+                    "checkout release inputs changed during release build",
+                ));
+            }
+            build::verify_artifacts(artifacts, &binaries)?;
+            let installed: Vec<_> = binaries.iter().map(|(_, name)| name.clone()).collect();
+            plan::check_installed(&metadata, &installed, keeper).map_err(io::Error::other)?;
+            changes.capture_binaries(&bin, &names)?;
+            let observation = before_install()?;
+            publish_release(
+                &repo,
+                host,
+                &stamp,
+                &release,
+                artifacts,
+                &names,
+                (None, changes.snapshot, plan_units()?),
+            )?;
+            Ok((names, observation))
+        },
+    )
 }
 
 pub(crate) fn executable(name: &str) -> String {
@@ -300,7 +330,11 @@ pub(super) fn run(args: &[OsString]) -> i32 {
     }
 }
 
+/// Verify the retained native extension and executables against the release receipt.
 fn verify_installed(bin: &Path, receipt: &ReleaseReceipt) -> io::Result<()> {
+    if let Some(artifact) = &receipt.keeper_state {
+        artifact.verify_file(&state_artifact::cache_path(bin))?;
+    }
     for (name, artifact) in &receipt.binaries {
         let path = bin.join(name);
         if !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file())

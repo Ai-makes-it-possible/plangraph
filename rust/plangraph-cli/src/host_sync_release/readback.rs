@@ -58,6 +58,16 @@ pub(super) fn readback(
     }
     let receipt = ReleaseReceipt::load(&stamp, &release)?;
     verify_installed(&binary_dir(home), &receipt)?;
+    if let Some(artifact) = &receipt.keeper_state {
+        use crate::keeper_state_artifact as state;
+        if receipt.activated_head() != head || !super::release_inputs_clean(repo, &release)? {
+            return Err(io::Error::other(
+                "Keeper state readback requires the activated Python checkout",
+            ));
+        }
+        artifact.verify_file(&state::package_path(repo))?;
+        state::probe(&mut state::interpreter(repo), repo)?;
+    }
     if matches!(
         scope,
         Readback::Full | Readback::Artifacts | Readback::Receipted { .. }
@@ -104,6 +114,7 @@ pub(super) fn readback(
         "head": head,
         "build_head": receipt.build_head,
         "activated_head": receipt.activated_head(),
+        "keeper_state": receipt.keeper_state,
         "rust_tree": tree,
         "installed_at_ms": restart_plan::modified_ms(&stamp_file)?,
         "process_reader_current": process_reader_current,

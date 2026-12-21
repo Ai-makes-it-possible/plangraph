@@ -4,6 +4,7 @@ use super::{
     ReleaseStamp,
 };
 use crate::deploy_manifest::stamp::ArtifactRecord;
+use crate::keeper_state_artifact as state;
 use crate::land::deploy_host::{RealSys, Sys};
 use std::{collections::BTreeMap, fs, io, io::Write, path::Path};
 
@@ -55,7 +56,7 @@ pub(super) fn publish_release(
     release: &ReleaseStamp,
     artifacts: &Path,
     names: &[String],
-    (producer, snapshot, unit_plan): (
+    (producer, mut snapshot, unit_plan): (
         Option<&ReleaseReceipt>,
         Option<&mut super::rollout::restore::Snapshot>,
         unit_plan::Plan,
@@ -64,6 +65,28 @@ pub(super) fn publish_release(
     projections::refresh(host.home)?;
     let bin = binary_dir(host.home);
     fs::create_dir_all(&bin)?;
+    let keeper_state = if release.keeper_package.is_some() {
+        if let Some(snapshot) = snapshot.as_mut() {
+            snapshot
+                .capture_paths(&[state::package_path(repo), state::cache_path(&bin)])
+                .map_err(io::Error::other)?;
+        }
+        let (source, artifact) = if let Some(producer) = producer {
+            let record = producer.keeper_state.clone().ok_or_else(|| {
+                io::Error::other("build host release is missing the Keeper state extension")
+            })?;
+            (state::cache_path(artifacts), record)
+        } else {
+            let source = state::build_path(artifacts);
+            let record = state::Artifact::from_file(&source, &release.digest)?;
+            (source, record)
+        };
+        state::stage_and_probe(&mut state::interpreter(repo), repo, &source, &artifact)?;
+        publish(&source, &state::cache_path(&bin), Some(&artifact.sha256))?;
+        Some(artifact)
+    } else {
+        None
+    };
     let mut digests = BTreeMap::new();
     for name in names {
         let out = bin.join(name);
@@ -78,7 +101,7 @@ pub(super) fn publish_release(
         );
         println!("RELEASE INSTALLED {}", out.display());
     }
-    if ReleaseStamp::from_repo(repo)? != *release || !release_inputs_clean(repo)? {
+    if ReleaseStamp::from_repo(repo)? != *release || !release_inputs_clean(repo, release)? {
         return Err(io::Error::other(
             "checkout release inputs changed during publication",
         ));
@@ -92,6 +115,7 @@ pub(super) fn publish_release(
         activated_head: Some(release.head.clone()),
         rust_tree: release.rust_tree.clone(),
         binaries: digests,
+        keeper_state,
         units: units::install(unit_plan, host, snapshot)?,
     };
     if ReleaseStamp::from_repo(repo)? != *release {

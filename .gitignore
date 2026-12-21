@@ -28,3 +28,5 @@ STATUS-*.txt
 # OmniRoute keys file and Vertex credentials (deploy/omniroute/README.md): host-only, never committed
 /configuration/api-keys.yml
 /configuration/vertex-credentials-*.json
+/src/plangraph/keeper/_state.abi3.so
+/src/plangraph/keeper/_state.pyd

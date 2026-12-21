@@ -199,6 +199,7 @@ mod tests {
             build_head: head.clone(),
             activated_head: Some(head.clone()),
             rust_tree: String::new(),
+            keeper_state: None,
             binaries: [BINARY, HYGIENE]
                 .into_iter()
                 .map(|name| {

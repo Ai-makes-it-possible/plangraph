@@ -365,6 +365,10 @@ The binary install precheck looks for Cargo on PATH and in the host rustup bin
 directory. Readback invokes `host-sync --check-release` and requires both a
 successful exit and a matching release receipt.
 
+Keeper state releases also stage the CPython extension into the matching
+checkout before activation. Both Keeper restart paths check that receipt and
+the extension imports before restarting the service.
+
 On Linux, initial privileged process reader promotion is an operator step.
 From the installed checkout on the landed release, run
 `host-sync --promote-process-reader "$PWD"` with the host's authorized sudo

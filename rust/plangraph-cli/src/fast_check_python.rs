@@ -80,6 +80,10 @@ pub(super) fn resolve(root: &Path) -> super::Result<PathBuf> {
         if pg_worker_core::host_command::capture(&mut command, Duration::from_secs(10))
             .is_ok_and(|output| output.status.success())
         {
+            let state = crate::keeper_state_artifact::CRATE_PATH;
+            if root.join(state).is_file() {
+                stage_keeper_state(root, python)?;
+            }
             return Ok(python.clone());
         }
     }
@@ -89,6 +93,51 @@ pub(super) fn resolve(root: &Path) -> super::Result<PathBuf> {
         .collect::<Vec<_>>()
         .join(", ");
     Err(format!("pytest is unavailable in {tried}. Install pytest in the checkout virtualenv or set PLANGRAPH_PYTHON to an interpreter with pytest."))
+}
+
+/// Stage the library from this check's own Cargo build before importing the package.
+fn stage_keeper_state(root: &Path, python: &Path) -> super::Result<()> {
+    use crate::keeper_state_artifact as state;
+    let mut build = Command::new("cargo");
+    build.current_dir(root).args([
+        "build",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "pg-keeper-state",
+        "--features",
+        "extension-module",
+        "--message-format=json-render-diagnostics",
+    ]);
+    let output = pg_worker_core::host_command::capture(&mut build, Duration::from_secs(120))
+        .map_err(|error| format!("build Keeper state extension: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "build Keeper state extension: {}",
+            pg_worker_core::redact::redact(String::from_utf8_lossy(&output.stderr).trim())
+        ));
+    }
+    let messages = String::from_utf8_lossy(&output.stdout);
+    let artifact = messages
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|row| {
+            row["reason"] == "compiler-artifact" && row["target"]["name"] == "pg_keeper_state"
+        })
+        .find_map(|row| {
+            row["filenames"]
+                .as_array()?
+                .iter()
+                .filter_map(|path| path.as_str())
+                .find(|path| path.ends_with(env::consts::DLL_SUFFIX))
+                .map(PathBuf::from)
+        })
+        .ok_or("Keeper state extension build reported no dynamic library")?;
+    let record = state::Artifact::from_file(&artifact, "working-tree")
+        .map_err(|error| format!("record Keeper state extension: {error}"))?;
+    state::stage_and_probe(&mut Command::new(python), root, &artifact, &record)
+        .map_err(|error| format!("stage Keeper state extension: {error}"))
 }
 
 /// Look up a bare explicit program in the existing PATH without reordering its entries.

@@ -522,3 +522,31 @@ Check for a `closed` row or a nonzero exit with the Keeper's refresh failure
 reason. If the scan is healthy but no item qualifies, the report lists the
 remaining dispositions. Compare the installed unit's `ExecStart` with the
 scoped service definition above when the controller still invokes `--scheduled`.
+
+## Keeper state extension
+
+Host sync builds the Keeper state extension separately and stages it alongside
+the package under `src/plangraph/keeper`. The release receipt binds the
+extension SHA-256, platform, CPython 3.11+ stable ABI, and committed Python
+package to the Rust build. Local builds, transferred builds and reused releases
+load the extension, the Keeper store and the planner in a fresh interpreter
+before activation. Readback checks the installed package and extension against
+the receipt. A rollout restores the earlier package and extension on failure.
+
+For a local preflight, build the `pg-keeper-state` package with
+`--features extension-module` and stage the Cargo library into the checkout
+as `_state.abi3.so` on Unix or `_state.pyd` on Windows. Run
+`cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_state`.
+Run `keeper_state_bindings_use_installed_extension` with `--ignored` once the
+artifact is staged. Run `keeper_terminal_lock_matches_postgres` with
+`--ignored` and an isolated test database. The Rust replay corpus runs with
+`cargo test --manifest-path rust/Cargo.toml -p pg-keeper-state`.
+
+Restore an authorized snapshot using `pg-keeper-backup restore-test` on an
+isolated host with access to the live database disabled. Set
+`PLANGRAPH_KEEPER_STATE_SNAPSHOT_DSN_FILE` and
+`PLANGRAPH_KEEPER_STATE_SNAPSHOT_SCHEMA` to the restored database and run
+`keeper_fold_matches_python_snapshot_item_by_item` with `--ignored --nocapture`
+in the `keeper_state` test target. Record the candidate revision, snapshot
+archive digest, and the test's event digest, sequence range and comparison
+counts. The receipt contains no event, item or integrity-problem payloads.

@@ -36,6 +36,7 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
+/// Validate the prepared Keeper release and migrate through the unit's interpreter.
 fn restart(checkout: &Path, config: &Path, migration_dsn: &Path) -> Result<(), String> {
     let checkout = checkout
         .canonicalize()
@@ -80,7 +81,7 @@ fn restart(checkout: &Path, config: &Path, migration_dsn: &Path) -> Result<(), S
         writeln!(inline, "{name}={}", quoted(value))
             .map_err(|e| format!("write keeper environment file: {e}"))?;
     }
-    let admin = || {
+    let unit_python = || {
         let mut command = Command::new("systemd-run");
         command
             .args(["--user", "--wait", "--pipe", "--collect", "--quiet"])
@@ -102,14 +103,20 @@ fn restart(checkout: &Path, config: &Path, migration_dsn: &Path) -> Result<(), S
                 .join(" ");
             command.arg(format!("--property=UnsetEnvironment={unsets}"));
         }
+        command.arg("--").arg(&unit.python);
         command
-            .arg("--")
-            .arg(&unit.python)
+    };
+    let admin = || {
+        let mut command = unit_python();
+        command
             .args(["-m", "plangraph.keeper.cli", "--config"])
             .arg(literal_arg(&unit.config)?)
             .arg("admin");
         Ok::<_, String>(command)
     };
+    use plangraph_cli::keeper_state_artifact as state;
+    state::stage_installed(&checkout, Some(&mut unit_python()))
+        .map_err(|error| error.to_string())?;
     let migrate = || {
         let mut command = admin()?;
         command

@@ -4,6 +4,7 @@ use super::{executable, explicit_target, is_executable, plan::Binary};
 #[path = "disk_admission.rs"]
 mod disk_admission;
 use crate::atomic;
+use crate::keeper_state_artifact as state;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -20,6 +21,18 @@ pub(super) fn with_artifacts<T>(
     args: &[String],
     use_artifacts: impl FnOnce(&Path) -> io::Result<T>,
 ) -> io::Result<T> {
+    with_release_artifacts(repo, source, cargo, args, false, use_artifacts)
+}
+
+/// Build the extension as a separate target under the same release writer lease.
+pub(super) fn with_release_artifacts<T>(
+    repo: &Path,
+    source: &Path,
+    cargo: &Path,
+    args: &[String],
+    keeper_state: bool,
+    use_artifacts: impl FnOnce(&Path) -> io::Result<T>,
+) -> io::Result<T> {
     let (pin, target) = target_with(repo, || {
         use pg_worker_core::cargo_build_target::resolve_child;
         #[cfg(target_os = "linux")]
@@ -34,18 +47,39 @@ pub(super) fn with_artifacts<T>(
     })?;
     #[cfg(target_os = "linux")]
     let _lease = pg_worker_core::cargo_cache::build_writer_lease(&pin, &target)?;
-    let mut build = Command::new(cargo);
-    build
-        .current_dir(source.join("rust"))
-        .args(args)
-        .env("CARGO_TARGET_DIR", &target)
-        .env("CARGO_BUILD_BUILD_DIR", &target);
+    let command = || {
+        let mut build = Command::new(cargo);
+        build
+            .current_dir(source.join("rust"))
+            .env("CARGO_TARGET_DIR", &target)
+            .env("CARGO_BUILD_BUILD_DIR", &target);
+        build
+    };
     pin.revalidate()?;
-    let status = build.status()?;
+    let status = command().args(args).status()?;
     if !status.success() {
         return Err(io::Error::other(format!("release build: {status}")));
     }
-    use_artifacts(&target.join("release"))
+    let artifacts = target.join("release");
+    if keeper_state {
+        let status = command()
+            .args([
+                "build",
+                "--release",
+                "--locked",
+                "-p",
+                "pg-keeper-state",
+                "--features",
+                "extension-module",
+            ])
+            .status()?;
+        if !status.success() || !state::build_path(&artifacts).is_file() {
+            return Err(io::Error::other(format!(
+                "Keeper state extension build: {status}"
+            )));
+        }
+    }
+    use_artifacts(&artifacts)
 }
 
 /// Refuse an incomplete build before changing any installed binaries.

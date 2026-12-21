@@ -1,5 +1,6 @@
 //! Release identity from one committed checkout tree.
 use super::MANIFEST_PATH;
+use crate::keeper_state_artifact::{self, Artifact};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -16,6 +17,7 @@ pub struct ReleaseStamp {
     pub rust_tree: String,
     pub manifest_sha256: String,
     pub digest: String,
+    pub(crate) keeper_package: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +36,8 @@ pub(crate) struct ReleaseReceipt {
     pub activated_head: Option<String>,
     pub rust_tree: String,
     pub binaries: BTreeMap<String, ArtifactRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keeper_state: Option<Artifact>,
     #[serde(default)]
     pub units: UnitRecords,
 }
@@ -106,13 +110,17 @@ impl ReleaseReceipt {
         Ok(serde_json::from_slice(&bytes)?)
     }
 
-    /// Verify the receipt schema, release identity, binary names and digests.
+    /// Verify the receipt schema, release identity and artifact metadata.
     pub(crate) fn verify(&self, release: &ReleaseStamp) -> io::Result<()> {
         if self.schema != 2
             || !object_id(&self.build_head)
             || !object_id(self.activated_head())
             || self.rust_tree != release.rust_tree
             || self.binaries.is_empty()
+            || self.keeper_state.is_some() != release.keeper_package.is_some()
+            || self.keeper_state.as_ref().is_some_and(|artifact| {
+                !artifact.compatible() || artifact.release_stamp != release.digest
+            })
             || self.binaries.iter().any(|(name, artifact)| {
                 name.is_empty()
                     || matches!(name.as_str(), "." | "..")
@@ -157,18 +165,31 @@ impl ReleaseStamp {
         let manifest_sha256 = blob_hash(repo, &head, MANIFEST_PATH)?
             .ok_or_else(|| io::Error::other(format!("checkout is missing {MANIFEST_PATH}")))?;
         let exceptions = blob_hash(repo, &head, EXCEPTIONS_PATH)?;
-        let digest = sha256_bytes(
-            format!(
-                "deploy-release-v1\n{rust_tree}\n{manifest_sha256}\n{}",
-                exceptions.as_deref().unwrap_or("absent")
-            )
-            .as_bytes(),
+        let keeper_package =
+            if tree_entry(repo, &head, keeper_state_artifact::CRATE_PATH)?.is_some() {
+                let (_, _, source) = tree_entry(repo, &head, "src/plangraph")?
+                    .filter(|(_, kind, _)| kind == "tree")
+                    .ok_or_else(|| {
+                        io::Error::other("Keeper extension release has no Python package")
+                    })?;
+                Some(source)
+            } else {
+                None
+            };
+        let mut inputs = format!(
+            "deploy-release-v1\n{rust_tree}\n{manifest_sha256}\n{}",
+            exceptions.as_deref().unwrap_or("absent")
         );
+        if let Some(source) = &keeper_package {
+            inputs.push_str(&format!("\nkeeper-state-abi3-311\n{source}"));
+        }
+        let digest = sha256_bytes(inputs.as_bytes());
         Ok(Self {
             head,
             rust_tree,
             manifest_sha256,
             digest,
+            keeper_package,
         })
     }
 }

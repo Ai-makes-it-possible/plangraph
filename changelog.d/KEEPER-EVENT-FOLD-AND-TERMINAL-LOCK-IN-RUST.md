@@ -1,0 +1,1 @@
+- Host sync builds, verifies and records the native Keeper state extension with its matching Python package ahead of the replay and terminal-lock cutover.

@@ -110,6 +110,8 @@ impl Deploy {
         {
             return Err("Keeper schema changed; use the protected migration restart".into());
         }
+        crate::keeper_state_artifact::stage_installed(&self.checkout, None)
+            .map_err(|error| error.to_string())?;
         let registry = registry::render(&self.checkout, &revision, landed.is_some())?;
         self.require_idle(&self.previous_checkout)?;
         atomic::copy(&self.drop_in, &saved).map_err(|error| error.to_string())?;

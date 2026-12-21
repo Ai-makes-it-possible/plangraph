@@ -372,3 +372,6 @@ documentation = "docs/host-tools.md#worker-environment-from-host-profiles"
 
 ["pg-worktree-sweep --reap-hand-writers"]
 documentation = "docs/pg-reap.md#scheduled-hand-writer-cleanup"
+
+["Keeper state extension"]
+documentation = "docs/keeper-operations.md#keeper-state-extension"

@@ -446,6 +446,8 @@ refreshes both projections and installs role-scoped user units during release
 activation. `host-sync --check-release` verifies and reports manifest unit
 members and explicit unit copies. After a registry-only edit,
 run `python3 -m plangraph.fleet_sync genconfig write` to refresh them immediately.
+The receipt also records the matching Keeper state extension on hosts that
+install the Python package. Readback verifies its digest and tests its imports.
 Host sync, Oversight, and the flow snapshot share the deploy role resolver.
 It reads `PG_HOST_ROLES`, then the `host-roles` config file, then the local
 registry entry's `env.PG_HOST_ROLES`.
