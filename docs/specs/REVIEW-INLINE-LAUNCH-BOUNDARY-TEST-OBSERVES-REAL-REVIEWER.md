@@ -2,8 +2,8 @@
 
 - plan_source. Operator item the review inline-launch boundary test drives the real runner with a fixture reviewer that reports its own cwd, exact HEAD and empty remote list SHA-256 7b4298fda9f6d69bcdeb955949715ccd98f8a9432364862a11ce7212b7762c65
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 456beb10e2aedd6d312276b7bf6784a65112ff7d9f859929ff912547ed8f9691
-- tree SHA-256. 09d8d4b2b19381cba7b96cfade428b3fc42d98ed01155c83b1e8429bb73d2c8f
+- card SHA-256. c044b0f6824b6fcbbb84532647c70e322f9657974c68d176c9ccc13fd1675a77
+- tree SHA-256. ee83483801f53f6fd351fe471d18dbc2fca3e4d51e1dae5086d419c666d61085
 - evidence_after_deploy. No deployment is needed for the local fixture regression.
 
 ## Objective

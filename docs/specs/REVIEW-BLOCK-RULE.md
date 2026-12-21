@@ -2,8 +2,8 @@
 
 - plan_source. Operator item Only evidenced findings block; no-verdict replaced by next seat; seat prompt source roles SHA-256 de629e10a691ccbedbaa4d4bc1d5cd655967832ad25661faabfb65edba383d1c
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. d9c80ff04ebe3fa1f7d4316a3f446f5643c52866268649cdc19855d7dfff28a9
-- tree SHA-256. 48de282c93e470e69cf3665d62a9124b475ea61be1dda77a77e50680d08bcda1
+- card SHA-256. 823d109f6607299f27a29d770edee5ac6b92168f8e41c3a188e90cf56b1d79c0
+- tree SHA-256. 3c80a3d4b2de7611c9254ffe43c261013647113cbaf88771d796b8d7896c0d3c
 - evidence_after_deploy. No deployment is specified. Retain exact-head receipts showing the promoted blocker, advisory and no-verdict paths during implementation review.
 
 ## Objective
@@ -24,7 +24,8 @@ Count only evidenced findings as blockers and advance to the next eligible seat 
 
 ## Call paths
 
-- E1. Feed the same Rust evidence decision to `rust/pg-spawnd/src/native_review_verdict.rs::review_record_answer`, grouped `review_part_families` joins, and `rust/plangraph-cli/src/review_dispatch.rs::evaluate_seats`. The fix loop at `rust/pg-spawnd/src/native_writer_flow.rs` must consume the decision before creating a fix round.
+- E1. Feed the same Rust evidence decision to `rust/pg-spawnd/src/native_review_verdict.rs::review_record_answer`, grouped `review_part_families` joins, the join implementation in `rust/worker-core/src/review_part_acceptance.rs::evaluate_review_join` and `rust/plangraph-cli/src/review_dispatch.rs::evaluate_seats`. The fix loop in `rust/pg-spawnd/src/native_writer_flow.rs` consumes the decision before creating a fix round.
+- E2. Emit the source-role labels through `rust/plangraph-cli/src/review.rs::build_base_prompt` and `rust/pg-spawnd/src/native_writer_review.rs::review_prompt`. Keep the labels on split and inline prompts through `rust/pg-spawnd/src/review_part_scope.rs` and `rust/worker-core/src/review_split.rs::format_review_prompt` and its `REVIEW_OUTPUT_SECTION`. Update `src/plangraph/review/tail.md` for compatibility with the frozen Python reader at `src/plangraph/review/prompt.py:125`.
 - Sequence the shared schema and tail with REVIEW-MD-FINDINGS. Coordinate native verdict and flow changes with the exact-head stamp item. Reuse REVIEW-AUTO-SPAWN's replacement behavior where available.
 
 ## Reuse
@@ -36,6 +37,8 @@ Count only evidenced findings as blockers and advance to the next eligible seat 
 - X1. E1, changed. cargo target review_block_rule::evidence_paths_block_and_unchecked_claims_stay_advisory. Asserts B1's each allowed evidence branch independently blocks and a wrong-head receipt, bare clause, unchecked claim and same-family pair do not
 - X2. E1, changed. cargo target review_block_rule::missing_verdict_advances_without_changing_coverage. Asserts B2's next eligible seat selection after a reply without a canonical verdict, with the same pinned review inputs
 - X3. E1, changed. cargo target review_block_rule::repeated_signature_halts_fix_loop_once. Asserts B3's a repeated normalized signature stops the loop while duplicate delivery of one run does not
+- X4. E2, changed. cargo target review_block_rule::actual_rust_review_prompts_preserve_source_roles. Asserts B4's whole and split native prompt bytes carry the labels and writer or diff data cannot promote itself to operator instructions
+- X5. E2, changed. cargo target review_block_prompt::cli_review_emits_same_source_roles. Asserts B4's real CLI prompt carries the same labels
 
 ## Non-goals
 
@@ -47,11 +50,12 @@ Count only evidenced findings as blockers and advance to the next eligible seat 
 | --- | --- | --- | --- |
 | B1 | E1 | The fixture verifies each allowed evidence branch independently blocks and a wrong-head receipt, bare clause, unchecked claim and same-family pair do not. | X1 |
 | B2 | E1 | The fixture verifies next eligible seat selection after a reply without a canonical verdict, with the same pinned review inputs. | X2 |
-| B3 | E1 | The fixture verifies a repeated normalized signature stops the loop while duplicate delivery of one run does not. | X3 |
+| B3 | E1 | A repeated normalized signature stops the loop. Duplicate delivery of one run leaves the count unchanged. | X3 |
+| B4 | E2 | Actual Rust prompts preserve source authority across CLI, whole native and split native reviews. | X4 X5 |
 
-`cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_block_rule`
+`cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_block_rule && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test review_block_prompt`
 
-Update the affected entry-point documentation in `docs/SPAWNER.md`, `docs/native-codex-writer.md` as required by the committed documentation map.
+Update `docs/REVIEW-METHOD.md`, `docs/SPAWNER.md`, `docs/native-codex-writer.md` for the affected entry points and committed documentation map.
 
 Map the new Rust sources and tests to the corresponding guide with the source-keyed fragments in the write set, using `rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path`.
 

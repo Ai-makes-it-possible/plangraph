@@ -8,7 +8,8 @@
         "rust/worker-core/src/worktree.rs",
         "rust/plangraph-cli/src/fast_checks.rs",
         "rust/pg-spawnd/src/review_check_receipt.rs",
-        "rust/pg-spawnd/src/native_writer.rs"
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/plangraph-cli/src/review_gate.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/native_writer_review_record.rs",
@@ -25,7 +26,11 @@
         "rust/plangraph-cli/src/review_outcome.rs",
         "docs-map.d/8b57d0ab185fe10453ea86b30fe39db43e77b8224f10af0588723914292c68d9.map",
         "docs/REVIEW-METHOD.md",
-        "docs/SPAWNER.md"
+        "docs/SPAWNER.md",
+        "rust/plangraph-cli/src/review.rs",
+        "rust/plangraph-cli/src/review_seat_completion.rs",
+        "rust/plangraph-cli/tests/review_accept_stamp_cli.rs",
+        "docs-map.d/d2a498c0b5627086cc4ae74426120dfcbaeb3b4eac5ae6783575cd9aa7a3ebd8.map"
       ],
       "exports": [
         "record_head_acceptance"
@@ -36,13 +41,13 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_accept_stamp",
-      "window_class": "128k",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_accept_stamp && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test review_accept_stamp_cli",
+      "window_class": "256k",
       "risk_tags": [
         "public-contract",
         "live-step"
       ],
-      "estimate_tokens": 25000
+      "estimate_tokens": 118504
     }
   }
 }

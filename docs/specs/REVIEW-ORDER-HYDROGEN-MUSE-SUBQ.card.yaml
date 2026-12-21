@@ -8,7 +8,13 @@
         "src/plangraph/planner/seats.py",
         "src/plangraph/spawner/leg_probe.py",
         "src/plangraph/routing_support/catalog_seed.py",
-        "rust/pg-spawnd/tests/agy_quota.rs"
+        "rust/pg-spawnd/tests/agy_quota.rs",
+        "src/plangraph/planner/legs.py",
+        "src/plangraph/planner/route_policy.py",
+        "src/plangraph/spawner/launch_spec.py",
+        "rust/pg-spawnd/src/launch.rs",
+        "docs/specs/LEG-KIMI-K3.1-PRO-REVIEW-SEAT.md",
+        "rust/plangraph-cli/src/routing_policy.rs"
       ],
       "write_set": [
         "catalog/ai-registry.json",
@@ -18,7 +24,6 @@
         "rust/pg-spawnd/src/cli.rs",
         "rust/pg-spawnd/src/main.rs",
         "rust/pg-spawnd/src/review_order_catalog.rs",
-        "src/plangraph/planner/legs.py",
         "rust/pg-spawnd/tests/review_catalog_order.rs",
         "docs/spawner-leg-state.md",
         "capabilities.toml",
@@ -37,11 +42,11 @@
         "git diff --check"
       ],
       "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_catalog_order",
-      "window_class": "128k",
+      "window_class": "256k",
       "risk_tags": [
         "public-contract"
       ],
-      "estimate_tokens": 30000
+      "estimate_tokens": 125867
     }
   }
 }

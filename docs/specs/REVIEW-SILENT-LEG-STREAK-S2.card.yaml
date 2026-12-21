@@ -31,7 +31,7 @@
       "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_silence_route",
       "window_class": "128k",
       "risk_tags": [],
-      "estimate_tokens": 18000
+      "estimate_tokens": 32793
     }
   }
 }

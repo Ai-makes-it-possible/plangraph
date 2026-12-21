@@ -10,10 +10,12 @@ rust/pg-spawnd/tests/review_seat_capacity.rs	write	yes	E1	new (budget 200 lines)
 docs/routing.md	write	yes	E1	changed (budget 45 lines)
 capabilities.toml	write	yes	E1	changed (budget 45 lines)
 changelog.d/review-seat-plan-capacity.md	write	yes	E1	new (budget 1 lines)
-rust/pg-spawnd/src/spawn.rs	read	yes	E1	base
-rust/pg-spawnd/src/review_part_executor.rs	read	yes	E1	base
-rust/pg-spawnd/src/review_retry.rs	read	yes	E1	base
-src/plangraph/planner/route_policy.json	read	yes	E1	base
 docs-map.d/5158540862ec3e9f37de74d619a34edeea91c262c2ea77e6d92c56bf3d304cb0.map	write	yes	E1	new (budget 1 lines)
 docs-map.d/3399cfdcc2db9e2d9cd18b02705348c4ce99bb4084843065ef896dcfca7d6428.map	write	yes	E1	new (budget 1 lines)
 docs/SPAWNER.md	write	yes	E1	changed (budget 45 lines)
+rust/pg-spawnd/src/runs.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/review_retry.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/spawn.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/review_part_shadow.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/review_part_executor.rs	read	yes	E1	base
+src/plangraph/planner/route_policy.json	read	yes	E1	base

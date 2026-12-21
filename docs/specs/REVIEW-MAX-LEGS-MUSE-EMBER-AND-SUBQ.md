@@ -2,8 +2,8 @@
 
 - plan_source. Operator item muse-ember-1.1-max and subq-max are review seats beside Hydrogen high and Kimi K3.1 Pro SHA-256 7aceda185182b1c12c9fb5fa29e17b99f7ff40e6cfd066f2ac0e6f6164eb8646
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 267280268cb2530b0c2edf52a95d2bd0073c0b89bd996c89d25b1bed6f4c392f
-- tree SHA-256. 7349676f6030ead7f880cf0d44a380dd84402fb5134caf6242fea1375d7098aa
+- card SHA-256. 483e2a62a6783da47303a3eacd9375cde87a763b1c177f9f9aef33f8dfc98cce
+- tree SHA-256. d7adf2f934da033aef724fd1c0c40d9d1b68e0bb1dbba5b1ca5a62e7b806435e
 - evidence_after_deploy. Record authorized served-model probe receipts and one completed live review that used either exact Go Max ID. Capture the catalog/render check. Any live OmniRoute apply requires the routing-registry GO sequence.
 
 ## Objective
@@ -23,8 +23,8 @@ Register and verify the exact paid Go Muse Ember Max and SubQ Max IDs as eligibl
 
 ## Call paths
 
-- E1. `rust/pg-spawnd/src/placement.rs::route` supplies the review pool consumed by `plangraph-spawn route --role review` and dispatch. `src/plangraph/spawner/launch_spec.py::build` still resolves IDs from its Python leg list. Require a catalog-backed Rust launch path for the new IDs in the order item or a preceding adapter cutover, and assert an actual fixture child starts with each exact ID. Do not accept a route-only display as launch proof. Inspect the registry renderer outputs and update the actual derived files if the route changes their bytes.
-- Depends on REVIEW-ORDER-HYDROGEN-MUSE-SUBQ for Rust-owned review order and admission projection. Serialize catalog and routing documentation edits with the provider-plan cap task.
+- E1. `rust/pg-spawnd/src/placement.rs::route` supplies the pool for `plangraph-spawn route --role review`. At the pinned base, `rust/pg-spawnd/src/launch.rs::LaunchAdapter::request_for_launch` calls `src/plangraph/spawner/launch_spec.py::build`, which resolves IDs from a Python leg list. The Rust OpenCode review launch cutover is a separate blocking dependency. Require its data-driven launch resolver to accept the same catalog IDs as placement. Assert an actual fixture child starts with each exact ID. Verify which generated registry surfaces the rows change.
+- REVIEW-ORDER-HYDROGEN-MUSE-SUBQ is the separate ordering prerequisite. Its write set owns the order and role projection. The launch cutover must land independently with a real catalog-ID start test before this item is dispatched. Serialise catalog and routing documentation edits with the provider-plan cap task.
 
 ## Reuse
 
@@ -45,6 +45,8 @@ Register and verify the exact paid Go Muse Ember Max and SubQ Max IDs as eligibl
 | B1 | E1 | The fixture verifies both exact eligible Go IDs next to Hydrogen and Kimi, with the intended Muse/SubQ ordering, family exclusion, a failed probe withholding its leg, and successful fixture launches through the real adapter. | X1 |
 
 `cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_max_legs`
+
+Update `docs/routing.md` for the affected entry points and committed documentation map.
 
 Map the new Rust sources and tests to the corresponding guide with the source-keyed fragments in the write set, using `rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path`.
 

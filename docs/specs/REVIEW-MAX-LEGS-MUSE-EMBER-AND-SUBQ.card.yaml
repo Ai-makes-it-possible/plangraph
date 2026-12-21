@@ -10,7 +10,9 @@
         "src/plangraph/planner/routing.py",
         "rust/pg-spawnd/src/review_route.rs",
         "rust/pg-spawnd/tests/benchmark_rows.rs",
-        "src/plangraph/spawner/launch_spec.py"
+        "src/plangraph/spawner/launch_spec.py",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/launch.rs"
       ],
       "write_set": [
         "catalog/ai-registry.json",
@@ -32,12 +34,12 @@
         "git diff --check"
       ],
       "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_max_legs",
-      "window_class": "128k",
+      "window_class": "256k",
       "risk_tags": [
         "money",
         "live-step"
       ],
-      "estimate_tokens": 15000
+      "estimate_tokens": 95251
     }
   }
 }

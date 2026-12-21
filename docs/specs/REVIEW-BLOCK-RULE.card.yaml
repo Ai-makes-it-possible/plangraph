@@ -8,7 +8,8 @@
         "rust/pg-spawnd/src/review_part_attempt.rs",
         "rust/pg-spawnd/src/review_retry.rs",
         "rust/plangraph-cli/src/review_no_verdict.rs",
-        "rust/pg-spawnd/src/pre_review.rs"
+        "rust/pg-spawnd/src/pre_review.rs",
+        "src/plangraph/review/prompt.py"
       ],
       "write_set": [
         "rust/worker-core/src/lib.rs",
@@ -26,7 +27,13 @@
         "docs-map.d/458389b61ce178669885f3b859e301bae68c7912eeee16c961c79bbb2caf75f4.map",
         "docs-map.d/d092eec790f13619244a766e03daec34c359092d8e0c07e224d052a97da14eb2.map",
         "docs/SPAWNER.md",
-        "docs/native-codex-writer.md"
+        "docs/native-codex-writer.md",
+        "rust/plangraph-cli/src/review.rs",
+        "rust/worker-core/src/review_split.rs",
+        "rust/worker-core/src/review_part_acceptance.rs",
+        "rust/pg-spawnd/src/review_part_scope.rs",
+        "rust/plangraph-cli/tests/review_block_prompt.rs",
+        "docs-map.d/1d0b99aa6a31fe3d65db3ebbfcddc2702d35d83e6c3720630d927b818192926b.map"
       ],
       "exports": [
         "finding_evidence",
@@ -38,12 +45,12 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_block_rule",
-      "window_class": "128k",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_block_rule && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test review_block_prompt",
+      "window_class": "256k",
       "risk_tags": [
         "public-contract"
       ],
-      "estimate_tokens": 32000
+      "estimate_tokens": 98991
     }
   }
 }

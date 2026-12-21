@@ -2,8 +2,8 @@
 
 - plan_source. Operator item Review seat concurrency is set per provider and plan from measured rate limits, and paid opencode-go legs are not capped by the free-tier rule SHA-256 a841a2c992c5597798757e24c0436d530ffe9bf1cd0c44c528fb216773f4f353
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. f32cb6da244c05402c4ad2ad29a032475dbddf2164d77df6e8f62ae23df2809e
-- tree SHA-256. f4e09cfec83708ba411e38f608a49d2cfdd7a3e3c76119a2ee55dba1c521686f
+- card SHA-256. df55307128ea70b946dcba1c7debb3fd29efa2568f71f08761633b502107e2f6
+- tree SHA-256. b84e9d251dc65702fd59768b37e057dbfb18a1ab382754f53680f60db606d947
 - evidence_after_deploy. Read placed-host terminal run records for 24 hours. Publish provider-plan occupancy, review count, capacity fallback count, and zero terminal seat_queue_timeout outcomes. Include a period with concurrent demand.
 
 ## Objective
@@ -24,7 +24,7 @@ Admit concurrent review seats using measured provider-plan budgets and select an
 
 ## Call paths
 
-- E1. `rust/pg-spawnd/src/placement.rs::route` projects catalog-backed policy onto an automatically placed review. `rust/pg-spawnd/src/seat_admission.rs::admit` and `::reserve_now` enforce it for initial, split, selected and retry seats.
+- E1. `rust/pg-spawnd/src/placement.rs::route` projects catalog capacity. `rust/pg-spawnd/src/seat_admission.rs::admit` and `::reserve_now` enforce it. Carry the reservation token and chosen pool through `rust/pg-spawnd/src/spawn.rs:211,357,380` to `rust/pg-spawnd/src/runs.rs:210–211`. `rust/pg-spawnd/src/review_retry.rs:533` replaces both together with the new attempt, clearing the old values on release or for an unpooled attempt. Update `rust/pg-spawnd/src/review_part_shadow.rs:45,76` to use the shared pool resolver for preflight and carry the same reservation metadata. Selected, split and alternate paths must preserve pool and reservation identity.
 - Try a legal alternate pool or family before waiting behind a full pool. Same harness is viable when its pool differs and existing distinct-family and explicit pin rules permit it. Serialize shared catalog edits with Hydrogen order and the max-leg item.
 
 ## Reuse
@@ -34,7 +34,7 @@ Admit concurrent review seats using measured provider-plan budgets and select an
 ## Tests
 
 - X1. E1, changed. cargo target review_seat_capacity::six_concurrent_reviews_share_paid_budget_and_fall_through. Asserts B1's six live fixture reviews across providers without seat_queue_timeout, contention within the Go plan, independent free-model limits, and reported occupation
-- X2. E1, changed. cargo target review_seat_capacity::review_capacity_releases_after_refusal_finish_and_retry. Asserts B2's accurate counts and no leak or double-charge on refusal, finish, and replacement
+- X2. E1, changed. cargo target review_seat_capacity::review_capacity_releases_after_refusal_finish_and_retry. Asserts B2's ordinary and shadow runs persist the same pool they reserve, retry replaces that pool in the run record, and refusal, finish and replacement preserve accurate counts without leaked or duplicate reservations
 
 ## Non-goals
 
@@ -45,11 +45,11 @@ Admit concurrent review seats using measured provider-plan budgets and select an
 | Row | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |
 | B1 | E1 | The fixture verifies six live fixture reviews across providers without seat_queue_timeout, contention within the Go plan, independent free-model limits, and reported occupation. | X1 |
-| B2 | E1 | The fixture verifies accurate counts and no leak or double-charge on refusal, finish, and replacement. | X2 |
+| B2 | E1 | Ordinary, shadow and retry run records carry the actual reserved pools and settlement leaves accurate occupancy. | X2 |
 
 `cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_seat_capacity`
 
-Update the affected entry-point documentation in `docs/SPAWNER.md` as required by the committed documentation map.
+Update `docs/SPAWNER.md`, `docs/routing.md` for the affected entry points and committed documentation map.
 
 Map the new Rust sources and tests to the corresponding guide with the source-keyed fragments in the write set, using `rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path`.
 

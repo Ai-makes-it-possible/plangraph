@@ -7,7 +7,10 @@
         "src/plangraph/spawner/runner.py",
         "src/plangraph/spawner/opencode_isolation.py",
         "tests/test_opencode_served_witness.py",
-        "rust/pg-spawnd/src/review_retry.rs"
+        "rust/pg-spawnd/src/review_retry.rs",
+        "src/plangraph/spawner/launch_spec.py",
+        "src/plangraph/spawner/service.py",
+        "src/plangraph/spawner/seat_spawn.py"
       ],
       "write_set": [
         "rust/pg-spawnd/src/launch.rs",
@@ -34,12 +37,12 @@
         "git diff --check"
       ],
       "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_permission_launch",
-      "window_class": "128k",
+      "window_class": "256k",
       "risk_tags": [
         "auth",
         "live-step"
       ],
-      "estimate_tokens": 25000
+      "estimate_tokens": 91684
     }
   }
 }

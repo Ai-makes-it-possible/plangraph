@@ -1,6 +1,10 @@
 path	disposition	required	row IDs	label
 rust/pg-spawnd/tests/review_inline_boundary.rs	write	yes	E1	new (budget 200 lines)
 changelog.d/review-inline-observed-boundary.md	write	yes	E1	new (budget 1 lines)
+rust/pg-spawnd/tests/fixtures/review_inline_witness.rs	write	yes	E1	new (budget 200 lines)
+docs/SPAWNER.md	write	yes	E1	changed (budget 45 lines)
+docs-map.d/4a3f986b180b45a4607e72bde478ebb9ea24e9c4a0e49647ea650dd093510ce5.map	write	yes	E1	new (budget 1 lines)
+docs-map.d/cc957a34f6dd0e38d1559c9b1a6e5c2d87b926da0bff6a753ddec42548635174.map	write	yes	E1	new (budget 1 lines)
 tests/test_spawner_review_tools_inline_launch_boundary.py	read	yes	E1	base
 src/plangraph/spawner/service.py	read	yes	E1	base
 src/plangraph/spawner/runner.py	read	yes	E1	base
@@ -8,7 +12,3 @@ rust/pg-spawnd/src/cli_review_checkout.rs	read	yes	E1	base
 rust/pg-spawnd/src/runs.rs	read	yes	E1	base
 rust/pg-spawnd/src/prompt.rs	read	yes	E1	base
 rust/pg-spawnd/tests/agy_review_spawn.rs	read	yes	E1	base
-rust/pg-spawnd/tests/fixtures/review_inline_witness.rs	write	yes	E1	new (budget 200 lines)
-docs/SPAWNER.md	write	yes	E1	changed (budget 45 lines)
-docs-map.d/4a3f986b180b45a4607e72bde478ebb9ea24e9c4a0e49647ea650dd093510ce5.map	write	yes	E1	new (budget 1 lines)
-docs-map.d/cc957a34f6dd0e38d1559c9b1a6e5c2d87b926da0bff6a753ddec42548635174.map	write	yes	E1	new (budget 1 lines)

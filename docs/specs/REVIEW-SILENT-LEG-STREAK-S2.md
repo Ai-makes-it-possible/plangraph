@@ -2,8 +2,8 @@
 
 - plan_source. Operator item A review leg that stays silent several runs in a row is suppressed for 24 h, with a correct, deduplicated streak SHA-256 1a00039cfb23c5e34f66d2e4f97db1b7d35a7ec78fde158d5dddb88695870497
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 3b4f770e638824f645309354c96364984dac19f77415dab45c93c86001e797c9
-- tree SHA-256. b83265eb2a4e9e32cbaaf92347f0164336b422da92ae9909f588f91d27164fcf
+- card SHA-256. d582317580f16a0703e88b43a0df44f2d084fc796bba66609b56123fa8b428c4
+- tree SHA-256. e7420b360bfbf93a7723d3e1888821428c073d7ebbe21f5260021ddb45a69740
 - evidence_after_deploy. The item needs a green implementation lane and ACCEPT by another model family. No deployment is specified.
 
 ## Objective
@@ -27,7 +27,7 @@ Suppress a reviewer leg for 24 hours after a deduplicated streak of silent termi
 
 ## Reuse
 
-- Adapt the record-backed approach in `a43e06c83` and the Rust report/answer reader at `rust/pg-spawnd/src/review_health.rs::classify`. Keep the rolling streak policy distinct from the existing health-rate calculation.
+- Adapt the record-backed approach in `a43e06c83`. `rust/pg-spawnd/src/review_health.rs::answer` loads seat text and `::classify` classifies it. The existing `::report` builds the health report. Keep the rolling streak policy distinct from the report's health-rate calculation.
 
 ## Tests
 
@@ -50,6 +50,8 @@ Suppress a reviewer leg for 24 hours after a deduplicated streak of silent termi
 | B4 | E1 | The fixture verifies attempts set to 1 is accepted and contributes to the chosen leg without an error. | X4 |
 
 `cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_silence_route`
+
+Update `docs/spawner-seats.md` for the affected entry points and committed documentation map.
 
 Map the new Rust sources and tests to the corresponding guide with the source-keyed fragments in the write set, using `rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path`.
 

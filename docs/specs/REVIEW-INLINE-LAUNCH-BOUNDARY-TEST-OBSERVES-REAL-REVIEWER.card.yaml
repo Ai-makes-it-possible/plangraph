@@ -30,9 +30,9 @@
         "git diff --check"
       ],
       "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_inline_boundary",
-      "window_class": "128k",
+      "window_class": "256k",
       "risk_tags": [],
-      "estimate_tokens": 14000
+      "estimate_tokens": 77029
     }
   }
 }

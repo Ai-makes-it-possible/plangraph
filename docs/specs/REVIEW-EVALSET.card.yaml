@@ -31,7 +31,9 @@
         "docs-map.d/17dc20e1b4d8264bb55fa63976137dbf6311f044d7323b6c0d59d586eeec7c48.map",
         "docs-map.d/73364c2bb5b728c5f7b04c1caca1489ee7698ae3dbfca3157161ab4bfe43241a.map",
         "docs-map.d/264abef47fd672a9ba4bb8e6ccd15af31008e2545c69259dc49f09fdd7c0e929.map",
-        "docs/routing.md"
+        "docs/routing.md",
+        "rust/pg-spawnd/tests/review_evalset_eligibility.rs",
+        "docs-map.d/1d6f08447e951a3c6198a5b446836e49bc666a9ffd990333b963df5a66def442.map"
       ],
       "exports": [
         "review",
@@ -43,14 +45,14 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test review_evalset",
-      "window_class": "128k",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test review_evalset && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_evalset_eligibility",
+      "window_class": "256k",
       "risk_tags": [
         "money",
         "public-contract",
         "live-step"
       ],
-      "estimate_tokens": 44000
+      "estimate_tokens": 67885
     }
   }
 }
