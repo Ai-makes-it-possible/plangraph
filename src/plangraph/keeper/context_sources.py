@@ -227,6 +227,9 @@ def _work_log(git, repo, refs, target, previous):
 _WORK_INDEX_CACHE_LOCK = threading.Lock()
 
 
+def _landing_hints(repo, commits, *, key=None, limit=None, known=None):
+    """Get the native projection of default-branch claim and show candidates."""
+    with __import__("contextlib").suppress(OSError, ValueError, subprocess.SubprocessError): return json.loads(subprocess.run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "keeper-policy", "claim-landings"], input=json.dumps(dict(repo=repo, commits=commits, key=key, limit=limit, known=known or {}), default=str), encoding="utf-8", capture_output=True, check=True, timeout=timing.io_timeout(5)).stdout) if repo and any(commits.values()) else None
 def work_index(git, project, *, fresh=False, incremental=False):
     """One cached origin-refreshed snapshot; no item-dependent subprocesses.
 
@@ -371,6 +374,7 @@ def work_index(git, project, *, fresh=False, incremental=False):
               "stale": bool(problems), "origin_stale": origin_stale,
               "reason": "; ".join(problems),
               "verified_at": verified_at, "target": target, "ref": ref, "_log": log}
+    result.update({k: hit[1][k] for k in ("claim_commits", "spec_hints", "claim_landings_complete", "classified_landings") if k in hit[1]} if hit and hit[1].get("target") == target and hit[1].get("claim_landings_complete") else _landing_hints(repo, commits, known=hit[1].get("classified_landings") if hit else None) or {})
     timing.check_io_deadline(step)
     with _WORK_INDEX_CACHE_LOCK:
         cache = getattr(git, "_context_work_index", {})

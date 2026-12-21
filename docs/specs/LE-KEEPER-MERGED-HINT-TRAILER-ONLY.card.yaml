@@ -1,0 +1,32 @@
+project: plangraph
+cards:
+  LE-KEEPER-MERGED-HINT-TRAILER-ONLY:
+    outcome: Keep an item claimable after a spec-only landing and show its commit SHA.
+    read_set:
+      - src/plangraph/keeper/store_runs.py
+      - tests/test_task_context_guard.py
+    write_set:
+      - capabilities.toml
+      - changelog.d/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.md
+      - docs-map.d/a8e9443b081eeb2adf5d79f6ef613248e13843cb97166acb0b6c35599b23affe.map
+      - docs/keeper-operations.md
+      - docs/specs/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.card.yaml
+      - docs/specs/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.md
+      - docs/specs/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.tree.tsv
+      - rust/plangraph-cli/src/keeper_policy.rs
+      - rust/plangraph-cli/src/keeper_policy/claim_landings.rs
+      - rust/plangraph-cli/src/keeper_policy/deploy_snapshot/objects.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs
+      - rust/plangraph-cli/tests/keeper_claim_landings.rs
+      - src/plangraph/keeper/context_sources.py
+      - src/plangraph/keeper/store_context.py
+    exports:
+      - plangraph keeper-policy claim-landings
+      - spec landed SHORT_SHA
+    forbid_paths: [tools/new_code_allowlist.txt]
+    smoke_checks: [git diff --check]
+    check_cmd: cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_claim_landings
+    heldout_check: null
+    window_class: 128k
+    risk_tags: [public-contract]
+    estimate_tokens: 10000

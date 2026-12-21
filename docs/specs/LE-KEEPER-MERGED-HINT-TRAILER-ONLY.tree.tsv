@@ -1,0 +1,15 @@
+path	disposition	budget	entry points	new or changed
+capabilities.toml	write	3	Keeper policy capability	changed
+changelog.d/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.md	write	1	Keeper release note	new
+docs-map.d/a8e9443b081eeb2adf5d79f6ef613248e13843cb97166acb0b6c35599b23affe.map	write	1	Policy source documentation mapping	new
+docs/keeper-operations.md	write	1	Ready and claim operator notes	changed
+docs/specs/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.card.yaml	write	35	Item card	new
+docs/specs/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.md	write	50	Item specification	new
+docs/specs/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.tree.tsv	write	15	Item write set	new
+rust/plangraph-cli/src/keeper_policy.rs	write	8	run	changed
+rust/plangraph-cli/src/keeper_policy/claim_landings.rs	write	95	Request::read, is_spec_path	new
+rust/plangraph-cli/src/keeper_policy/deploy_snapshot/objects.rs	write	105	Objects::diff, Objects::first_parent_has_path	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs	write	12	classify	changed
+rust/plangraph-cli/tests/keeper_claim_landings.rs	write	250	Claim, ready and show regression fixtures	new
+src/plangraph/keeper/context_sources.py	write	4	_landing_hints, work_index	changed
+src/plangraph/keeper/store_context.py	write	6	_work, _indexed_delivery, _stale_reason	changed
