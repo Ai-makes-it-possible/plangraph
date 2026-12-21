@@ -428,12 +428,15 @@ fn failed_terminal_status_probe_saves_the_record_and_reclaims_the_target() {
         let mut host = ledger_host(root.path(), &run);
         host.cwd = repo.clone();
         host.repo = repo.clone();
-        let primary = root.path().join("cargo");
+        let primary = root.path().canonicalize().unwrap().join("cargo");
         fs::create_dir_all(&primary).unwrap();
+        let expected_target =
+            pg_worker_core::cargo_run_target::run_target_path(&primary, &host.run_id).unwrap();
         let target = host
             .prepare_turn_target(&Placement::legacy(primary))
             .unwrap()
             .to_owned();
+        assert_eq!(target, expected_target);
         assert!(target.is_dir());
         fs::write(repo.join(".git/index"), b"invalid index").unwrap();
         let reason = host.tracked_changes().unwrap_err();
@@ -453,7 +456,10 @@ fn failed_terminal_status_probe_saves_the_record_and_reclaims_the_target() {
             &args,
             "lane/fixture".into(),
         );
-        let result = actions.finish(incoming);
+        // Only this process can reference the fixture's leased target.
+        let result = pg_worker_core::disk_runtime::test_support::with_current_process(|| {
+            actions.finish(incoming)
+        });
         let saved = commands::read_record(&run.join("record.json")).unwrap();
         let expected = if incoming == 0 { 7 } else { incoming };
         assert_eq!(saved["exit_code"], expected);
@@ -465,6 +471,7 @@ fn failed_terminal_status_probe_saves_the_record_and_reclaims_the_target() {
         assert_eq!(row["exit_code"], expected);
         assert_eq!(row["changed_lines"], 0);
         assert_eq!(result, Ok(expected));
+        assert!(!target.exists(), "terminal finish must reclaim its target");
         actions.terminal_replay = true;
         assert_eq!(actions.finish(incoming), Ok(expected));
         assert!(!target.exists());
