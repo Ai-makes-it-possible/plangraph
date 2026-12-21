@@ -211,9 +211,14 @@ pinned Cargo target in `host-sync.env` for the local build fallback.
 
 If a configured build mount is below the disk floor, a local release build
 runs one cache-only reaper pass and then samples the mounts again. The pass
-can remove Cargo targets only from verified inactive run worktrees and
+can remove Cargo targets from verified inactive run worktrees and
 private run pools. It removes a reclaimed private run target's lease receipt
 while holding the target lease.
+The same pass also inspects Cargo targets in finished hand-writer clones.
+Those targets start in report-only mode and use the sweep timer's
+`hand-writer-reaper.env` settings. The release log reports proposals in
+`would_remove`.
+See [scheduled hand-writer cleanup](../../docs/pg-reap.md#scheduled-hand-writer-cleanup).
 A remaining refusal reports the fresh measurements, reclaimed paths and
 bytes, and why candidate targets were retained, including an error when the
 reaper could not read safety authority. Dry-run reports measured
