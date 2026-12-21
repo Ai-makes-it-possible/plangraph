@@ -26,8 +26,6 @@ pub use command::{busy_slots, configure_build_command, host_cores};
 pub use crate::cargo_pool_trim::{enforce_pool_cap, enforce_review_slots};
 use crate::cargo_pool_trim::{note_incomplete, pool_slot_size};
 
-pub(crate) const TEMPORARY_CHECK_PREFIX: &str = "run-fast-check-";
-
 /// Above the measured size of one full-workspace debug test build (25.9 GB on the
 /// busiest host); a host overrides it with `cargo-target-cap-gb` in its plangraph
 /// config directory or `PLANGRAPH_CARGO_TARGET_CAP_GB`.
@@ -626,7 +624,7 @@ pub fn acquire_temporary_check_target(primary: &Path, run_id: &str) -> io::Resul
     if !fs::symlink_metadata(&root)?.is_dir() {
         return Err(io::Error::other("pool root is not a real directory"));
     }
-    let target = crate::run::record_io::private_temp_dir(&root, TEMPORARY_CHECK_PREFIX, "")?;
+    let target = crate::run::record_io::private_temp_dir(&root, "run-fast-check-", "")?;
     let lock = try_exclusive_lease(target.path())?
         .ok_or_else(|| io::Error::other("fresh check target unexpectedly leased"))?;
     let mut lease = run_lease(primary, None, target.path(), run_id, lock)?;

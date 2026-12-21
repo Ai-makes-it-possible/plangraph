@@ -2,7 +2,7 @@
 
 - plan_source. Keeper item `plangraph:LE-WRITER-SANDBOX-CANNOT-RUN-TESTS-REVIEW-HAS-NO-OBSERVED-RUN`, supplied batch digest.
 - base commit. `e75569ca387213a86155c6c1a8727b4f225d4b9a`.
-- card SHA-256. `d075cfabd8cd4f62f67b7ecae8ede9e6fcf67b1feaccdc787e7aa62ece9270bb`.
+- card SHA-256. `30a5a212b02ca9c7479c0a0e178a5ac83e7daa33d43535d6549b31dd37ccdd01`.
 - tree SHA-256. `c9d73168246c1a7ae906b46e38c4612d96bf49a4f2b2f0f7f54172975692f5ad`.
 - evidence_after_deploy. Record a native writer and an isolated split review on the affected platform, including interpreter and Git-write probes, exact reviewed head and identical receipt ID on every part.
 
@@ -34,9 +34,14 @@ Extend review_check_receipt.rs::Attempt and ::observe and preserve verify_review
 
 ## Tests
 
-- Send split and single requests through the worker. Instrument a deterministic Rust test runner fixture and assert one replay, identical receipts in all prompts, stale and forged claims refused, and a changed head causing another replay. The card's `observed_tests_run_in_verified_worktree` requires nextest list and run calls in a clean linked worktree before admission returns a receipt for that head. `review_check_receipt_binds_native_retry_to_head_and_identity` covers the exact-test retry binding.
-- Test selector-empty success, nonzero test exit, timeout and unreadable interpreter, plus no execution on preview. Verify redaction and a bounded prompt. The card's `review_check_receipt_refuses_empty_or_wrong_selection` exercises failure and empty selection for a required exact witness. `dry_run_defers_binary_evidence_to_split_review` covers preview dispatch.
-- Drive native admission with a linked Git worktree, assert a disposable index write beneath its exact Git dir and refusal outside allowed writable roots. Include a foreign-platform interpreter path and existing shell adapter output. The card's `review_check_receipt_refuses_unisolated_start` covers refusal when exact-test admission has no isolated checkout.
+The card covers exact-test receipt creation in a linked worktree, retry binding,
+empty or failed required witnesses, refusal without isolation, and preview dispatch.
+
+### End-to-end cases still required
+
+- Send split and single requests through the worker. Instrument a deterministic Rust test runner fixture and assert one replay, identical receipts in all prompts, stale and forged claims refused, and a changed head causing another replay.
+- Test selector-empty success, nonzero test exit, timeout and unreadable interpreter, plus no execution on preview. Verify redaction and a bounded prompt.
+- Drive native admission with a linked Git worktree, assert a disposable index write beneath its exact Git dir and refusal outside allowed writable roots. Include a foreign-platform interpreter path and existing shell adapter output.
 
 ## Non-goals
 

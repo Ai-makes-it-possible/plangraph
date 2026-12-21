@@ -277,7 +277,8 @@ fn observed_tests_run_in_verified_worktree() {
         r#"#!/bin/sh
 set -eu
 fixture=$PG_TEST_OBSERVED_RECEIPT_FIXTURE
-test "$(pwd -P)" = "$(cd "$fixture/checkout/rust" && pwd -P)"
+checkout_dir=$fixture/checkout/rust
+test "$(pwd -P)" = "$(cd "$checkout_dir" && pwd -P)"
 test "$1" = nextest
 phase=$2
 shift 2
