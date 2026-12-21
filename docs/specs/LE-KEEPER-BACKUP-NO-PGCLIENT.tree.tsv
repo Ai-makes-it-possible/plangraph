@@ -6,15 +6,15 @@ rust/plangraph-cli/src/land/deploy_host_check.rs	write	45	Collect prerequisite b
 rust/plangraph-cli/src/land/deploy_pg_client.rs	write	245	Check declared execution context and PostgreSQL version	new
 rust/plangraph-cli/src/land/deploy_probe.rs	write	34	Carry typed tool finding into deploy-plan	changed
 rust/plangraph-cli/src/land/deploy.rs	write	12	Render typed tool requirement before credential steps	changed
-rust/plangraph-cli/src/land/deploy_tests.rs	write	75	Verify deploy-plan orders the tool requirement	changed
+rust/plangraph-cli/src/land/deploy_tests.rs	write	75	Verify deploy-plan orders the tool requirement; X2 deploy_plan_shows_tool_before_key_placement	changed
 docs/keeper-backup.md	write	25	F4 prerequisites and client context	changed
 docs/landing-train.md	write	15	Deploy-plan tool findings	changed
 capabilities.toml	write	5	Deploy prerequisite checks	changed
 changelog.d/le-keeper-backup-no-pgclient.md	write	30	Record the item outcome	new
 rust/plangraph-cli/src/land/mod.rs	write	3	Register the PostgreSQL client check	changed
-docs-map.d/7f41131cbc650fb18a13ef964bb8f0fd48f23b2c0fae0f5fee9911c4e6f0d288.map	write	1	Map deploy_pg_client.rs to docs/keeper-backup.md	new
+docs-map.d/<deploy-pg-client-rs-fragment>.map	write	1	Map rust/plangraph-cli/src/land/deploy_pg_client.rs to docs/keeper-backup.md	new
 rust/plangraph-cli/src/deploy_manifest/unit_entry.rs	write	125	Extract UnitEntry and typed PostgreSQL tool prerequisite	new
-docs-map.d/1b5daf35934e3c44a479247e9f63b8b4d9c074354896164b5022b89d3de89be3.map	write	1	Map rust/plangraph-cli/src/deploy_manifest/unit_entry.rs to deploy/systemd/README.md	new
-rust/plangraph-cli/tests/deploy_pg_client.rs	write	320	Actual host check argv and parser round trips for PostgreSQL client findings	new
-docs-map.d/52573c5b37b377344e35d9af5a547f7b8cba29575d7be850e1c8c95b3192381b.map	write	1	Map rust/plangraph-cli/tests/deploy_pg_client.rs to docs/keeper-backup.md	new
+docs-map.d/<unit-entry-rs-fragment>.map	write	1	Map rust/plangraph-cli/src/deploy_manifest/unit_entry.rs to deploy/systemd/README.md	new
+rust/plangraph-cli/tests/deploy_pg_client.rs	write	320	Actual host check argv and parser round trips for PostgreSQL client findings; X1 keeper_backup_missing_or_old_pg_dump_blocks_dry_run; X3 postgres_tool_finding_round_trips	new
+docs-map.d/<tests-deploy-pg-client-rs-fragment>.map	write	1	Map rust/plangraph-cli/tests/deploy_pg_client.rs to docs/keeper-backup.md	new
 deploy/systemd/README.md	write	24	Document unit checks, prerequisites and readback	changed

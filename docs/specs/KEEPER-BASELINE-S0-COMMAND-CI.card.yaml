@@ -19,7 +19,11 @@
         "rust/plangraph-cli/src/land/main_gh_tests.rs",
         "tools/check_file_size.py",
         "docs/ci-gate.md",
-        "rust/plangraph-cli/src/land/main_gh.rs"
+        "rust/plangraph-cli/src/land/main_gh.rs",
+        "tools/ci_commit_gate.py",
+        "rust/plangraph-cli/src/land/cli.rs",
+        "rust/plangraph-cli/src/ci_select/input_tests.rs",
+        "rust/plangraph-cli/src/ci_select/policy_tests.rs"
       ],
       "write_set": [
         ".github/workflows/tests.yml",
@@ -39,23 +43,29 @@
         "rust/plangraph-cli/src/ci_select/policy_tests.rs",
         "rust/plangraph-cli/src/ci_select/selection-golden.zip",
         "rust/plangraph-cli/src/land/go_verify.rs",
-        "rust/plangraph-cli/src/land/go_verify/go_jobs.rs",
         "rust/plangraph-cli/src/land/go_verify_tests.rs",
         "rust/plangraph-cli/tests/keeper_baseline_ci_matrix.rs",
-        "docs-map.d/994ef19253a60ee3cd594a79144edee999100154e88b7a37b1894c65fd8c0cc9.map",
-        "docs-map.d/208d4c4bb2e841d032f9f40d9d0bd4a4122a37bb16d86948da36c3df3da6c961.map",
+        "docs-map.d/<keeper-baseline-ci-matrix-rs-fragment>.map",
         "rust/plangraph-cli/src/ci_select/command/selection_output.rs",
         "rust/plangraph-cli/src/ci_select/entry/pytest_commands.rs",
         "rust/plangraph-cli/src/ci_select/facts/selection_facts.rs",
         "rust/plangraph-cli/src/land/go_verify_tests/postgres_jobs.rs",
-        "docs-map.d/b3e984e2672fc2a2dd0858bc937322fa749e000cc159ec07adf1c025f40652ea.map",
+        "docs-map.d/<postgres-jobs-rs-fragment>.map",
         "docs/ci-gate.md",
-        "docs/landing-train.md"
+        "docs/landing-train.md",
+        "rust/plangraph-cli/src/land/go_verify_cli.rs",
+        "docs-map.d/<go-verify-cli-rs-fragment>.map"
       ],
       "exports": [
         "plangraph baseline --keeper-only",
         "rust-postgres",
-        "ci-gate"
+        "ci-gate",
+        "X1 keeper_schema_and_telemetry_select_rust_postgres (rust/plangraph-cli/src/ci_select/input_tests.rs; changed)",
+        "X2 ci_gate_requires_selected_rust_postgres (rust/plangraph-cli/src/ci_select/policy_tests.rs; changed)",
+        "X3 telemetry_parity_refuses_absent_database (rust/pg-telemetry/tests/postgres.rs; changed)",
+        "X4 landing_requires_selected_postgres_job (rust/plangraph-cli/src/land/go_verify_tests/postgres_jobs.rs; new)",
+        "X5 keeper_postgres_job_matches_workflow_and_landing_matrix (rust/plangraph-cli/tests/keeper_baseline_ci_matrix.rs; new)",
+        "X6 keeper_queries_share_the_full_graph_and_report_unknown_idle (rust/pg-telemetry/tests/postgres.rs; changed)"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",

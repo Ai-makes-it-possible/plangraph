@@ -20,12 +20,15 @@
         "rust/plangraph-cli/tests/keeper_http_errors.rs",
         "docs/keeper-operations.md",
         "changelog.d/le-keeper-logs-a-traceback-per-client-hangup.md",
-        "docs-map.d/dd75e654b9fc0d80a871ddf498d92232342b6941ef74eb38bd945ce7a86b3f7c.map",
+        "docs-map.d/<keeper-http-errors-rs-fragment>.map",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs"
       ],
       "exports": [
-        "client_hangup"
+        "client_hangup",
+        "X1 reset_mid_request_emits_one_client_hangup (rust/plangraph-cli/tests/keeper_http_errors.rs; new)",
+        "X2 unrelated_handler_failure_keeps_traceback (rust/plangraph-cli/tests/keeper_http_errors.rs; new)",
+        "X3 reset_before_ready_callback_is_counted (rust/plangraph-cli/tests/keeper_http_errors.rs; new)"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",

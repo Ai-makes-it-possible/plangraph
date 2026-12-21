@@ -2,9 +2,9 @@ path	write	budget	entry points	new or changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	15	Install native HTTP connection error handler before serving	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/http_errors.rs	write	170	Classify disconnects and delegate unexpected handler errors	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	4	Register native error binding	changed
-rust/plangraph-cli/tests/keeper_http_errors.rs	write	245	Drive a real runtime socket and forced unrelated exception	new
+rust/plangraph-cli/tests/keeper_http_errors.rs	write	245	Drive a real runtime socket and forced unrelated exception; X1 reset_mid_request_emits_one_client_hangup; X2 unrelated_handler_failure_keeps_traceback; X3 reset_before_ready_callback_is_counted	new
 docs/keeper-operations.md	write	24	Journal classification and readback	changed
 changelog.d/le-keeper-logs-a-traceback-per-client-hangup.md	write	30	Record the item outcome	new
-docs-map.d/dd75e654b9fc0d80a871ddf498d92232342b6941ef74eb38bd945ce7a86b3f7c.map	write	1	Map keeper_http_errors.rs to docs/keeper-operations.md	new
+docs-map.d/<keeper-http-errors-rs-fragment>.map	write	1	Map rust/plangraph-cli/tests/keeper_http_errors.rs to docs/keeper-operations.md	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	18	Register native server factory before Python daemon run	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs	write	190	Install error handler on server returned by native factory before serving	new

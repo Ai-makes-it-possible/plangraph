@@ -18,7 +18,12 @@
         "src/plangraph/keeper/events.py",
         "src/plangraph/keeper/api.py",
         "src/plangraph/keeper/daemon.py",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs"
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "docs/BATCH.md",
+        "tools/apply_batch.py",
+        "tools/apply_batch_atomic.py",
+        "docs/KEEPER.md",
+        "tools/check_file_size.py"
       ],
       "write_set": [
         "rust/plangraph-cli/src/site/mod.rs",
@@ -29,7 +34,7 @@
         "docs/KEEPER.md",
         "capabilities.toml",
         "changelog.d/le-keeper-cli-dep-verbs.md",
-        "docs-map.d/6a83e10263e9245786f643223d7f735c14d45f1042a77dc7e8cc716464f040a6.map",
+        "docs-map.d/<keeper-dependency-cli-rs-fragment>.map",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
@@ -37,12 +42,20 @@
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/dep_audit.rs",
         "docs/contract/keeper-contract-v1-routes.md",
         "docs/keeper-operations.md",
-        "docs/site-config.md"
+        "docs/site-config.md",
+        "docs/BATCH.md"
       ],
       "exports": [
         "add-dep",
         "remove-dep",
-        "POST /v1/apply_ops"
+        "POST /v1/apply_ops",
+        "X1 router_remove_dep_records_decision_id (rust/plangraph-cli/tests/keeper_dependency_cli.rs; new)",
+        "X2 file_batch_preserves_opaque_source_ref (rust/plangraph-cli/tests/keeper_dependency_cli.rs; new)",
+        "X3 dependency_audit_is_atomic_and_scoped (rust/plangraph-cli/tests/keeper_dependency_cli.rs; new)",
+        "X4 l1_remove_dep_is_forbidden (rust/plangraph-cli/tests/keeper_dependency_cli.rs; new)",
+        "X5 oversight_remove_dep_is_forbidden (rust/plangraph-cli/tests/keeper_dependency_cli.rs; new)",
+        "X6 add_dep_refuses_a_cycle (rust/plangraph-cli/tests/keeper_dependency_cli.rs; new)",
+        "X7 both_verbs_send_exactly_one_operation (rust/plangraph-cli/tests/keeper_dependency_cli.rs; new)"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",

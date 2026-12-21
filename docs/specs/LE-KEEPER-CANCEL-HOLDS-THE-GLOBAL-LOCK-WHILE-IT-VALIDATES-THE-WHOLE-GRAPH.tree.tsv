@@ -5,11 +5,11 @@ rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	4	Register 
 rust/plangraph-cli/src/keeper_policy.rs	write	5	Register native cancel graph validation	changed
 rust/plangraph-cli/src/keeper_policy/cancel_validation.rs	write	350	Graph read capture and validation proof	new
 src/plangraph/keeper/store_verbs.py	write	130	Delete retired cancel, _cancel and _cancel_repairs after both Rust call paths pass	changed
-rust/plangraph-cli/tests/keeper_cancel_lock.rs	write	350	Production-size concurrency, timings and write-race fixture	new
+rust/plangraph-cli/tests/keeper_cancel_lock.rs	write	350	Production-size concurrency, timings and write-race fixture; X1 cancel_large_graph_lets_whoami_return; X2 cancel_refuses_or_retries_concurrent_dependent_mutation; X3 cancel_preserves_epoch_and_repair_semantics	new
 docs/keeper-operations.md	write	35	Cancel timing evidence and stale-proof refusal	changed
 changelog.d/le-keeper-cancel-holds-the-global-lock-while-it-validates-the-whole-graph.md	write	30	Record the item outcome	new
-docs-map.d/d732f1cf647986ad5a34c11393d3ed165169b4910700e877fadbea7364c79c41.map	write	1	Map cancel_validation.rs to docs/keeper-operations.md	new
-docs-map.d/e66f0d56f279810952a98a51f817fb5af7589e75fbd1ed9df224ee4f358eeb14.map	write	1	Map keeper_cancel_lock.rs to docs/keeper-operations.md	new
+docs-map.d/<cancel-validation-rs-fragment>.map	write	1	Map rust/plangraph-cli/src/keeper_policy/cancel_validation.rs to docs/keeper-operations.md	new
+docs-map.d/<keeper-cancel-lock-rs-fragment>.map	write	1	Map rust/plangraph-cli/tests/keeper_cancel_lock.rs to docs/keeper-operations.md	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	18	Register native server factory before Python daemon run	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs	write	190	Bind native cancel before first request	new
-docs/KEEPER.md	write	24	Document the keeper CLI and server contract	changed
+docs/KEEPER.md	write	12	Replace existing topic text with a link; zero net new lines	changed

@@ -13,7 +13,10 @@
         "CONTRIBUTING.md",
         "src/plangraph/keeper/daemon.py",
         "src/plangraph/keeper/api.py",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs"
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "docs/KEEPER.md",
+        "tools/check_file_size.py",
+        "docs/keeper-operations.md"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
@@ -24,14 +27,18 @@
         "docs/keeper-operations.md",
         "capabilities.toml",
         "changelog.d/le-keeper-fleet-snapshot-projection-unavailable.md",
-        "docs-map.d/db11a9c0faac3188a2281e6d69cc40cb438c31f7dca5d6eea1e539aec922dd62.map",
+        "docs-map.d/<keeper-fleet-projection-rs-fragment>.map",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs",
         "docs/KEEPER.md"
       ],
       "exports": [
         "fleet_error",
-        "keeper fleet projection alert"
+        "keeper fleet projection alert",
+        "X1 same_projection_outage_has_one_log_and_one_keeper_alert (rust/plangraph-cli/tests/keeper_fleet_projection.rs; new)",
+        "X2 recovery_resolves_alert_and_next_outage_logs_once (rust/plangraph-cli/tests/keeper_fleet_projection.rs; new)",
+        "X3 stale_projection_result_cannot_replace_newer_health (rust/plangraph-cli/tests/keeper_fleet_projection.rs; new)",
+        "X4 initial_fleet_snapshot_uses_native_observer (rust/plangraph-cli/tests/keeper_fleet_projection.rs; new)"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",

@@ -16,7 +16,10 @@
         "CONTRIBUTING.md",
         "src/plangraph/keeper/daemon.py",
         "src/plangraph/keeper/api.py",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs"
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "docs/KEEPER.md",
+        "tools/check_file_size.py",
+        "docs/keeper-operations.md"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
@@ -32,7 +35,7 @@
         "docs/KEEPER.md",
         "capabilities.toml",
         "changelog.d/le-keeper-operator-flags-not-clearable.md",
-        "docs-map.d/93c12cc25dcea86a3cac72ab6f017c58b6d495237d5b6c94f8059b2ddfc379be.map",
+        "docs-map.d/<keeper-lift-operator-gate-rs-fragment>.map",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs",
         "docs/keeper-operations.md",
@@ -40,7 +43,11 @@
       ],
       "exports": [
         "apply_ops lift_operator_gate",
-        "plangraph keeper --as router lift-operator-gate"
+        "plangraph keeper --as router lift-operator-gate",
+        "X1 operator_answer_clears_both_flags_and_audits_one_event (rust/plangraph-cli/tests/keeper_lift_operator_gate.rs; new)",
+        "X2 lift_refuses_missing_unrelated_and_non_operator_answers (rust/plangraph-cli/tests/keeper_lift_operator_gate.rs; new)",
+        "X3 lift_requires_router (rust/plangraph-cli/tests/keeper_lift_operator_gate.rs; new)",
+        "X4 dry_run_and_batch_failure_roll_back_lift (rust/plangraph-cli/tests/keeper_lift_operator_gate.rs; new)"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",

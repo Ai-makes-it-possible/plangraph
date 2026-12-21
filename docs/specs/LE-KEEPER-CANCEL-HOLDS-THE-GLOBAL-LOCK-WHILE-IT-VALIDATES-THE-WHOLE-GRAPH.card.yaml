@@ -20,7 +20,10 @@
         "src/plangraph/keeper/daemon.py",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
         "src/plangraph/keeper/db_pg.py",
-        "src/plangraph/keeper/messages_poll.py"
+        "src/plangraph/keeper/messages_poll.py",
+        "docs/KEEPER.md",
+        "tools/check_file_size.py",
+        "docs/keeper-operations.md"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
@@ -32,8 +35,8 @@
         "rust/plangraph-cli/tests/keeper_cancel_lock.rs",
         "docs/keeper-operations.md",
         "changelog.d/le-keeper-cancel-holds-the-global-lock-while-it-validates-the-whole-graph.md",
-        "docs-map.d/d732f1cf647986ad5a34c11393d3ed165169b4910700e877fadbea7364c79c41.map",
-        "docs-map.d/e66f0d56f279810952a98a51f817fb5af7589e75fbd1ed9df224ee4f358eeb14.map",
+        "docs-map.d/<cancel-validation-rs-fragment>.map",
+        "docs-map.d/<keeper-cancel-lock-rs-fragment>.map",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs",
         "docs/KEEPER.md"
@@ -41,7 +44,10 @@
       "exports": [
         "POST /v1/cancel",
         "cancelled",
-        "request_timing"
+        "request_timing",
+        "X1 cancel_large_graph_lets_whoami_return (rust/plangraph-cli/tests/keeper_cancel_lock.rs; new)",
+        "X2 cancel_refuses_or_retries_concurrent_dependent_mutation (rust/plangraph-cli/tests/keeper_cancel_lock.rs; new)",
+        "X3 cancel_preserves_epoch_and_repair_semantics (rust/plangraph-cli/tests/keeper_cancel_lock.rs; new)"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",

@@ -20,7 +20,10 @@
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
         "rust/plangraph-cli/src/site/keeper_as/router_write.rs",
-        "docs/contract/keeper-contract-v1.json"
+        "docs/contract/keeper-contract-v1.json",
+        "docs/KEEPER.md",
+        "tools/check_file_size.py",
+        "docs/contract/keeper-contract-v1-routes.md"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
@@ -35,7 +38,7 @@
         "docs/KEEPER.md",
         "capabilities.toml",
         "changelog.d/keeper-incident-on-done-item-creates-regression-child.md",
-        "docs-map.d/f636ecc92472e2a029af567399321b0b4ebc49dfa6ab364dc25b69fab83aea7b.map",
+        "docs-map.d/<keeper-incident-rs-fragment>.map",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs",
         "docs/contract/keeper-contract-v1.json",
@@ -46,7 +49,12 @@
       "exports": [
         "POST /v1/incident",
         "plangraph keeper --as l1 incident",
-        "regression_of"
+        "regression_of",
+        "X1 done_incident_creates_open_linked_regression (rust/plangraph-cli/tests/keeper_incident.rs; new)",
+        "X2 second_incident_appends_to_open_regression (rust/plangraph-cli/tests/keeper_incident.rs; new)",
+        "X3 closed_regression_allocates_new_suffix (rust/plangraph-cli/tests/keeper_incident.rs; new)",
+        "X4 concurrent_done_incidents_converge (rust/plangraph-cli/tests/keeper_incident.rs; new)",
+        "X5 incident_preserves_existing_http_refusals (rust/plangraph-cli/tests/keeper_incident.rs; new)"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",

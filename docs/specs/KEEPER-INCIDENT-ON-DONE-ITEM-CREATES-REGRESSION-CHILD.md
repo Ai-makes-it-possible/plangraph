@@ -2,8 +2,8 @@
 
 - plan_source. Batch sb5, pipeline-plan-1100 order, 2026-12-21 at 10:33 UTC. Keeper item `plangraph:KEEPER-INCIDENT-ON-DONE-ITEM-CREATES-REGRESSION-CHILD` in the supplied order.
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. aa0052ade7a23cab0e09de13b80d3d24179e637891d4ef30f4605d4f23ad9134
-- tree SHA-256. 678d70e3e25f2d797b49934faf8d09c5210336c6528205af312946bd74828e56
+- card SHA-256. e71a67c361b059a6a561443c55c306d4d97f44067b9ff0b63da5543f7ec88917
+- tree SHA-256. 74c4670f077613937d96c2d11cc628a77d9681d93a4266efee7b6978f648a976
 - evidence_after_deploy. Read back the open child and unchanged done source after an authorized regression report. Record the response key and event sequence.
 
 Implementation follows D-7207. Put new behavior in Rust and retire redundant Python by deletion after its supported callers switch.
@@ -22,7 +22,7 @@ Within the keeper writer, load source and linked regressions, allocate the next 
 
 ## Call paths
 
-The Rust CLI sends the existing incident request using the selected keeper profile. `src/plangraph/keeper/api.py:563` also reaches the store incident verb for direct HTTP clients. Bind the Rust verb at the authenticated store seam used by that route, through the Rust server construction hook before the daemon starts its HTTP thread (`src/plangraph/keeper/daemon.py:123,149–165`). Return the actual target as `key`, including when appending to the open regression. A redirected reply identifies the original with regression_of so clients can distinguish it from an unrelated response. Update the strict HTTP reply check in `rust/plangraph-cli/src/ci_watch/keeper/incident.rs::incident` so callers can accept a correctly identified redirected incident.
+The Rust CLI sends the existing incident request using the selected keeper profile. `src/plangraph/keeper/api.py:563` also reaches the store incident verb for direct HTTP clients. Bind the Rust verb at the authenticated store seam used by that route, through the Rust server construction hook before the daemon starts its HTTP thread (`src/plangraph/keeper/daemon.py:124,148–165`). Return the actual target as `key`, including when appending to the open regression. A redirected reply identifies the original with regression_of so clients can distinguish it from an unrelated response. Update the strict HTTP reply check in `rust/plangraph-cli/src/ci_watch/keeper/incident.rs::incident` so callers can accept a correctly identified redirected incident.
 
 ## Reuse
 
@@ -32,13 +32,29 @@ Keep the store's authorization, write, refusal, definition and event interfaces 
 
 Through Rust CLI plus disposable PostgreSQL Keeper, `done_incident_creates_open_linked_regression` asserts returned key, inherited fields, Why and original state. `second_incident_appends_to_open_regression` compares child identities and ordered incidents. `closed_regression_allocates_new_suffix` checks every prior link remains. `concurrent_done_incidents_converge` starts two requests and sees one child and two reports. Test a cancelled source, out-of-project L1 and rejected evidence at the HTTP door.
 
+`incident_preserves_existing_http_refusals` covers a cancelled source, an out-of-project role and rejected evidence.
+
+| ID | Rust test | File | Tree status |
+| --- | --- | --- | --- |
+| X1 | `done_incident_creates_open_linked_regression` | `rust/plangraph-cli/tests/keeper_incident.rs` | new |
+| X2 | `second_incident_appends_to_open_regression` | `rust/plangraph-cli/tests/keeper_incident.rs` | new |
+| X3 | `closed_regression_allocates_new_suffix` | `rust/plangraph-cli/tests/keeper_incident.rs` | new |
+| X4 | `concurrent_done_incidents_converge` | `rust/plangraph-cli/tests/keeper_incident.rs` | new |
+| X5 | `incident_preserves_existing_http_refusals` | `rust/plangraph-cli/tests/keeper_incident.rs` | new |
+
 ## Non-goals
 
 Keep incident behavior on live items and the cancelled-item refusal. Keep review evidence, claim, waiver and done state on the source. Gate any deletion of the redundant Python handler on Rust parity for its supported callers.
 
+For mapped documentation, update the existing Store verbs entry or replace one CLI line in `docs/KEEPER.md:186–197,547–553` and put additional detail in `docs/contract/keeper-contract-v1-routes.md`. Keep the shared keeper guide at or below its starting line count (994 at this base), including after combining these specs.
+
+Replace the existing lesson incident bullet at `CONTRIBUTING.md:497–500` in place and put additional examples in the route reference. Keep CONTRIBUTING at or below its starting line count (985 at this base).
+
 ## Acceptance
 
 Run the card's Rust command with a disposable PostgreSQL address. Read `show --json` for the source and child and verify that a second response names the same open child. Gate dispatch on answers that affect persisted link or compatibility.
+
+Resolve each `docs-map.d/<...-fragment>.map` placeholder to the filename derived from its exact source path before implementation. The matching tree row supplies the source and destination (`CONTRIBUTING.md:517`).
 
 ## Open questions
 

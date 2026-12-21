@@ -16,7 +16,10 @@
         "src/plangraph/keeper/store_input.py",
         "src/plangraph/keeper/credential_guard.py",
         "src/plangraph/keeper/daemon.py",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs"
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "docs/KEEPER.md",
+        "tools/check_file_size.py",
+        "docs/contract/keeper-contract-v1-routes.md"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
@@ -31,7 +34,7 @@
         "docs/KEEPER.md",
         "capabilities.toml",
         "changelog.d/le-keeper-edit-replaces-a-note-without-saying-so.md",
-        "docs-map.d/efa2299f83053636d49f81f960480620e577a812f1a5181005e989cea32e02b2.map",
+        "docs-map.d/<keeper-definition-note-rs-fragment>.map",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs",
         "docs/keeper-operations.md",
@@ -41,7 +44,12 @@
         "note_would_be_replaced",
         "replace_note",
         "--append-note",
-        "show --json"
+        "show --json",
+        "X1 edit_without_replace_refuses_and_preserves_all_fields (rust/plangraph-cli/tests/keeper_definition_note.rs; new)",
+        "X2 explicit_replace_accepts (rust/plangraph-cli/tests/keeper_definition_note.rs; new)",
+        "X3 append_preserves_exact_prefix (rust/plangraph-cli/tests/keeper_definition_note.rs; new)",
+        "X4 show_provides_compact_and_full_note (rust/plangraph-cli/tests/keeper_definition_note.rs; new)",
+        "X5 batch_note_guard_preserves_atomicity (rust/plangraph-cli/tests/keeper_definition_note.rs; new)"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",

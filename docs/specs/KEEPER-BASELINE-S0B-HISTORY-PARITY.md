@@ -2,8 +2,8 @@
 
 - plan_source. Batch sb5, pipeline-plan-1100 order, 2026-12-21 at 10:33 UTC. Keeper item `plangraph:KEEPER-BASELINE-S0B-HISTORY-PARITY` in the supplied order.
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 97b528727ecca03427d14f7b1e5f770a3317188c611b3a27fe6251f66a3472fd
-- tree SHA-256. 14eb775a2e3dfc286d002c040f7a1062447669a28cea590f258cef6cfedc35cf
+- card SHA-256. 0bec7e7b7a5b5f1d48af9e2e67e5f0dde55188f5d249566c6de66858b51baef6
+- tree SHA-256. a7a0a0e404df2c7079acfdf8b2c9f2a2c09dc5e4f74294570f0e43e0a18823d9
 - evidence_after_deploy. Capture the baseline output from the sanctioned reader with two event windows and retain the full-graph parity comparison and unknown-count evidence.
 
 Implementation follows D-7207. Put new behavior in Rust and retire redundant Python by deletion after its supported callers switch.
@@ -32,6 +32,12 @@ Reuse the existing RFC3339 parsing, event scan, graph index and unknown-result e
 
 `keeper_history_matches_the_reference_by_key` runs `report_client` under a restricted PostgreSQL reader. Its checked fixture pins expected keys and per-field values, including age boundaries, related operator wait and an unlinked wait, and hygiene codes on a malformed graph. `history_window_preserves_full_graph_gauges` compares two windows on unchanged fixture input and covers records before, on and after the boundary. `unprovable_history_reports_unknown_counts` covers missing and malformed evidence without silently substituting zero. Include existing flow and fanout results in the comparison.
 
+| ID | Rust test | File | Tree status |
+| --- | --- | --- | --- |
+| X1 | `keeper_history_matches_the_reference_by_key` | `rust/pg-telemetry/tests/history/mod.rs` | new |
+| X2 | `history_window_preserves_full_graph_gauges` | `rust/pg-telemetry/tests/history/mod.rs` | new |
+| X3 | `unprovable_history_reports_unknown_counts` | `rust/pg-telemetry/tests/history/mod.rs` | new |
+
 ## Non-goals
 
 Keep current user-facing flow and fanout output compatible. Keep the workload read-only and keep telemetry CI gate wiring in the command and CI item.
@@ -39,6 +45,8 @@ Keep current user-facing flow and fanout output compatible. Keep the workload re
 ## Acceptance
 
 Run the card command with a disposable PostgreSQL database. Require an expected key/value set and named reference mapping for each field, identical full-graph gauges across windows and explicit unknown counts.
+
+Resolve each `docs-map.d/<...-fragment>.map` placeholder to the filename derived from its exact source path before implementation. The matching tree row supplies the source and destination (`CONTRIBUTING.md:517`).
 
 ## Open questions
 

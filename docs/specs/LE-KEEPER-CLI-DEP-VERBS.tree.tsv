@@ -2,17 +2,18 @@ path	write	budget	entry points	new or changed
 rust/plangraph-cli/src/site/mod.rs	write	14	Select add-dep and remove-dep native verbs	changed
 rust/plangraph-cli/src/site/keeper_as.rs	write	6	Register dependency command module	changed
 rust/plangraph-cli/src/site/keeper_as/deps.rs	write	145	Parse decision reference and send a single apply_ops operation	new
-rust/plangraph-cli/tests/keeper_dependency_cli.rs	write	275	CLI transport and disposable keeper authorization/graph tests	new
+rust/plangraph-cli/tests/keeper_dependency_cli.rs	write	275	CLI transport and disposable keeper authorization/graph tests; X1 router_remove_dep_records_decision_id; X2 file_batch_preserves_opaque_source_ref; X3 dependency_audit_is_atomic_and_scoped; X4 l1_remove_dep_is_forbidden; X5 oversight_remove_dep_is_forbidden; X6 add_dep_refuses_a_cycle; X7 both_verbs_send_exactly_one_operation	new
 skills/unattended-orchestration/SKILL.md	write	12	List the two router dependency verbs	changed
-docs/KEEPER.md	write	20	Dependency CLI use	changed
+docs/KEEPER.md	write	12	Replace existing topic text with a link; zero net new lines	changed
 capabilities.toml	write	8	Add and remove dependency capabilities	changed
 changelog.d/le-keeper-cli-dep-verbs.md	write	30	Record the item outcome	new
-docs-map.d/6a83e10263e9245786f643223d7f735c14d45f1042a77dc7e8cc716464f040a6.map	write	1	Map keeper_dependency_cli.rs to docs/KEEPER.md	new
+docs-map.d/<keeper-dependency-cli-rs-fragment>.map	write	1	Map rust/plangraph-cli/tests/keeper_dependency_cli.rs to docs/KEEPER.md	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	18	Register native server factory before Python daemon run	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs	write	190	Bind audited dependency operation before HTTP thread starts	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	15	Connect router dependency audit to existing native callback registry	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	5	Register native router dependency audit module	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/dep_audit.rs	write	230	Carry batch_ref into the existing attributed item_defined event	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/dep_audit.rs	write	230	Carry the standalone decision_id into the existing item_defined event	new
 docs/contract/keeper-contract-v1-routes.md	write	18	Document dependency event attribution for apply_ops	changed
 docs/keeper-operations.md	write	24	Document the native daemon seam and operational readback	changed
 docs/site-config.md	write	24	Document the authenticated keeper profile and native verb path	changed
+docs/BATCH.md	write	12	Document file-batch provenance and the standalone dependency decision reference	changed

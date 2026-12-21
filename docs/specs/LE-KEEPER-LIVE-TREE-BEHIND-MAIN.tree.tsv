@@ -8,7 +8,7 @@ rust/plangraph-cli/tests/keeper_deploy_smoke.rs	write	10	Register separate route
 docs/keeper-operations.md	write	38	Announced main deploy and drift readback	changed
 capabilities.toml	write	5	Route parity capability	changed
 changelog.d/le-keeper-live-tree-behind-main.md	write	30	Record the item outcome	new
-rust/plangraph-cli/tests/keeper_deploy_smoke/route_parity.rs	write	220	Missing and mismatched routes, stale invocations and unit override fixtures	new
-docs-map.d/4713e91b5ae811a48bf64b770fcbea98b133b58b123cb5b9d749c547414458bc.map	write	1	Map rust/plangraph-cli/tests/keeper_deploy_smoke/route_parity.rs to deploy/systemd/README.md	new
+rust/plangraph-cli/tests/keeper_deploy_smoke/route_parity.rs	write	220	Missing and mismatched routes, stale invocations and unit override fixtures; X1 missing_main_route_rolls_back_keeper; X2 stale_invocation_inventory_does_not_satisfy_smoke; X3 candidate_main_route_inventory_passes; X4 stale_drop_in_path_refuses_keeper_deploy	new
+docs-map.d/<route-parity-rs-fragment>.map	write	1	Map rust/plangraph-cli/tests/keeper_deploy_smoke/route_parity.rs to deploy/systemd/README.md	new
 deploy/systemd/README.md	write	24	Document unit checks, prerequisites and readback	changed
 deploy/systemd/keeper-deploy.md	write	24	Document keeper unit smoke, route verification and rollback	changed

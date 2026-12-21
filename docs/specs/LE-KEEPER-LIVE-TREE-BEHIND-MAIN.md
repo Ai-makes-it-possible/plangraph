@@ -2,8 +2,8 @@
 
 - plan_source. Batch sb5, pipeline-plan-1100 order, 2026-12-21 at 10:33 UTC. Keeper item `plangraph:LE-KEEPER-LIVE-TREE-BEHIND-MAIN` in the supplied order.
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 640f9c7e064b664831de1b87b6925a244b0ad6d567df769a7d90da2014cceaa9
-- tree SHA-256. 02b8ee225ccde332a4a88316e5298bfc96edb6c4196c56beb862973672ae259c
+- card SHA-256. 8fcc403d24c4cd614005a8a61096b187426e4a789da27a96cead8a20e112853c
+- tree SHA-256. cdcd307e16c0412c98e1aef5b4eb09b6b10e3d48b3307f5e4816bd767b94816a
 - evidence_after_deploy. In one announced, authorized window, record effective WorkingDirectory and PYTHONPATH, exact main revision, collapsed owned drop-ins, invocation ID and the close-merged route response.
 
 Implementation follows D-7207. Put new behavior in Rust and retire redundant Python by deletion after its supported callers switch.
@@ -22,7 +22,7 @@ The existing Rust deploy transaction owns the candidate drop-in, the previous se
 
 ## Call paths
 
-`rust/plangraph-cli/src/keeper_deploy.rs::smoke` already probes close_merged dry-run. Add route parity in the same smoke and use `keeper_deploy/startup.rs::verify` to bind it to the newly started invocation. Keep the route reads and comparison inside `route_parity.rs` so the deploy module stays within 400 lines. Recognize a routed authorization, bad-state or evidence response as routing evidence without granting deploy success on unrelated smoke failures.
+`rust/plangraph-cli/src/keeper_deploy.rs::smoke` already probes close_merged dry-run. Add route parity in the same smoke and use `rust/plangraph-cli/src/keeper_deploy/startup.rs::verify` to bind it to the newly started invocation. Keep the route reads and comparison inside `route_parity.rs` so the deploy module stays within 400 lines. Recognize a routed authorization, bad-state or evidence response as routing evidence without granting deploy success on unrelated smoke failures.
 
 ## Reuse
 
@@ -32,6 +32,15 @@ Reuse existing systemd property readback, `keeper_deploy.rs` rollback and `docs/
 
 `missing_main_route_rolls_back_keeper` keeps whoami green and drops a method/verb pair from the started invocation. `stale_invocation_inventory_does_not_satisfy_smoke` supplies an earlier record. `candidate_main_route_inventory_passes` covers full match and dry-run close_merged. Test a stale drop-in overriding the two paths. Put the new fixture cases in a child module of the existing smoke integration target so its parent (389 lines) stays within 400 lines.
 
+`stale_drop_in_path_refuses_keeper_deploy` verifies both effective main checkout paths before smoke.
+
+| ID | Rust test | File | Tree status |
+| --- | --- | --- | --- |
+| X1 | `missing_main_route_rolls_back_keeper` | `rust/plangraph-cli/tests/keeper_deploy_smoke/route_parity.rs` | new |
+| X2 | `stale_invocation_inventory_does_not_satisfy_smoke` | `rust/plangraph-cli/tests/keeper_deploy_smoke/route_parity.rs` | new |
+| X3 | `candidate_main_route_inventory_passes` | `rust/plangraph-cli/tests/keeper_deploy_smoke/route_parity.rs` | new |
+| X4 | `stale_drop_in_path_refuses_keeper_deploy` | `rust/plangraph-cli/tests/keeper_deploy_smoke/route_parity.rs` | new |
+
 ## Non-goals
 
 Keep claim, release, decision-fetch and rollback smoke checks. Preserve unrelated operator drop-ins and avoid an applying close-merged probe.
@@ -39,6 +48,8 @@ Keep claim, release, decision-fetch and rollback smoke checks. Preserve unrelate
 ## Acceptance
 
 Run the card command. Use `systemd-analyze verify` for the unit and capture the authorized live evidence in the header. Require merged green CI and one non-writer review.
+
+Resolve each `docs-map.d/<...-fragment>.map` placeholder to the filename derived from its exact source path before implementation. The matching tree row supplies the source and destination (`CONTRIBUTING.md:517`).
 
 ## Open questions
 

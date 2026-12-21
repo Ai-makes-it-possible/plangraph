@@ -17,7 +17,8 @@
         "rust/plangraph-cli/tests/deploy_host_check.rs",
         "rust/plangraph-cli/src/deploy_manifest/mod.rs",
         "rust/plangraph-cli/src/land/deploy.rs",
-        "rust/plangraph-cli/src/land/cli.rs"
+        "rust/plangraph-cli/src/land/cli.rs",
+        "rust/plangraph-cli/src/land/deploy_tests.rs"
       ],
       "write_set": [
         "deploy/manifest.toml",
@@ -33,17 +34,20 @@
         "capabilities.toml",
         "changelog.d/le-keeper-backup-no-pgclient.md",
         "rust/plangraph-cli/src/land/mod.rs",
-        "docs-map.d/7f41131cbc650fb18a13ef964bb8f0fd48f23b2c0fae0f5fee9911c4e6f0d288.map",
+        "docs-map.d/<deploy-pg-client-rs-fragment>.map",
         "rust/plangraph-cli/src/deploy_manifest/unit_entry.rs",
-        "docs-map.d/1b5daf35934e3c44a479247e9f63b8b4d9c074354896164b5022b89d3de89be3.map",
+        "docs-map.d/<unit-entry-rs-fragment>.map",
         "rust/plangraph-cli/tests/deploy_pg_client.rs",
-        "docs-map.d/52573c5b37b377344e35d9af5a547f7b8cba29575d7be850e1c8c95b3192381b.map",
+        "docs-map.d/<tests-deploy-pg-client-rs-fragment>.map",
         "deploy/systemd/README.md"
       ],
       "exports": [
         "MISSING tool:pg_dump>=17",
         "plangraph land-train deploy-host --op check",
-        "plangraph land-train deploy-plan"
+        "plangraph land-train deploy-plan",
+        "X1 keeper_backup_missing_or_old_pg_dump_blocks_dry_run (rust/plangraph-cli/tests/deploy_pg_client.rs; new)",
+        "X2 deploy_plan_shows_tool_before_key_placement (rust/plangraph-cli/src/land/deploy_tests.rs; changed)",
+        "X3 postgres_tool_finding_round_trips (rust/plangraph-cli/tests/deploy_pg_client.rs; new)"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",

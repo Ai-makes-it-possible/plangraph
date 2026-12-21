@@ -26,13 +26,17 @@
         "capabilities.toml",
         "changelog.d/le-keeper-live-tree-behind-main.md",
         "rust/plangraph-cli/tests/keeper_deploy_smoke/route_parity.rs",
-        "docs-map.d/4713e91b5ae811a48bf64b770fcbea98b133b58b123cb5b9d749c547414458bc.map",
+        "docs-map.d/<route-parity-rs-fragment>.map",
         "deploy/systemd/README.md",
         "deploy/systemd/keeper-deploy.md"
       ],
       "exports": [
         "keeper deploy route parity",
-        "POST /v1/close_merged"
+        "POST /v1/close_merged",
+        "X1 missing_main_route_rolls_back_keeper (rust/plangraph-cli/tests/keeper_deploy_smoke/route_parity.rs; new)",
+        "X2 stale_invocation_inventory_does_not_satisfy_smoke (rust/plangraph-cli/tests/keeper_deploy_smoke/route_parity.rs; new)",
+        "X3 candidate_main_route_inventory_passes (rust/plangraph-cli/tests/keeper_deploy_smoke/route_parity.rs; new)",
+        "X4 stale_drop_in_path_refuses_keeper_deploy (rust/plangraph-cli/tests/keeper_deploy_smoke/route_parity.rs; new)"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",
