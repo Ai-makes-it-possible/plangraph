@@ -1,9 +1,9 @@
 # SECRET-PRINT-GUARD-INSTALL-LIVE-HOSTS
 
-- plan_source. Supplied keeper contract for `plangraph:SECRET-PRINT-GUARD-INSTALL-LIVE-HOSTS`, pipeline-plan-1100 order of 2026-12-21 at 12.33 UTC.
-- base commit. `00bd13543ca9aec5582899148e1b9d3462cb3acd`.
-- card SHA-256. `0f0316708ad5a0c2c472ebacc231ca0246008029bbf22c181f8c4b4f0f4b055c`.
-- tree SHA-256. `d139f1b7754f80ec26e4bc83cff04635b69e79a4299638a8034ade5e99f9efb8`.
+- plan_source. Supplied keeper contract, as recorded in this item's reviewed batch draft. SHA-256 e79d99e4d1ce7a8337a3a66ac6b4a057abf365303e279c2c68ec550652029502
+- base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
+- card SHA-256. a07ea4b47773b0496f5f27b731f966d0acb555ede7bdc98dbf84a4d7fe02e28c
+- tree SHA-256. 6a2b399f44ac04070896243724c7e27e45b33468f2b2f60a02f45d71eea88c7a
 - evidence_after_deploy. Three fixture-only fleet results with installed revision and routing approvals.
 
 ## Objective
@@ -20,18 +20,20 @@ The approved host settings owner backs up the active fleet configuration, instal
 
 ## Call paths
 
-Use `tools/hooks/install_hooks.sh --session-rust` and the fail-closed command pattern documented at `tools/hooks/install_hooks.sh:51`. Register blocking `PreToolUse` with matcher `Bash|Read|Grep` in the settings used by fleet sessions. Open a fresh session with fixture roots and run E1. Probe B1 against disposable settings.
+Use `tools/hooks/install_hooks.sh --session-rust` and the fail-closed command pattern at `tools/hooks/install_hooks.sh:51`. Register blocking PreToolUse with matcher Bash, Read and Grep in the effective fleet settings. Run E1 in a fresh fixture-only session. Exercise the E2 missing-binary condition against disposable settings.
 
 ## Reuse
 
 Use the existing Rust guard command and the fixture CLI pattern in `rust/pg-hook/tests/secret_read.rs`. Reuse the earlier draft's report format and check the landed installer and project registration at the current base.
 
+## Entry points
+
+- E1. Approved fleet session hook check.
+- E2. Blocking registration readback.
+
 ## Tests
 
-The acceptance observations below run against the requested evidence source.
-
-- E1. Run an approved fleet session with fixture-only home and configuration roots. Confirm `secret-read: refused` for the fixture print attempt and success for `ls`, `stat` and `wc -c`.
-- B1. Verify the installed binary and registration readback. In isolated fixture settings check that the guarded command fails closed when its binary is absent.
+The card command asserts the evidence shape. The live observations in Acceptance supply the judged evidence.
 
 ## Non-goals
 
@@ -39,9 +41,14 @@ Keep the transcript watchdog and project hook implementation in their own lanes.
 
 ## Acceptance
 
-Require one `PASS` row per role with UTC, installed revision, routing D-id, guard refusal and metadata results, plus B1 readback. The card command checks the report. Closure needs all three live passes.
+Use a single pipe-delimited table with eight data cells per role: role, PASS, UTC in second-resolution Z form, full installed revision, routing D-id, refusal, metadata and blocking readback. Use refusal beginning `secret-read: refused`, metadata `LS=0 STAT=0 WC=0` and readback `HOOK-VERIFIED MISSING-BINARY-BLOCKED`. Record the missing-binary check in its own cell in the same row, not in a second role table. Every role verdict row is checked, including failures and duplicates. Each field must reflect the actual fixture run and settings readback.
 
-Run `awk -F '|' '/^\| (controller|worker|workstation) \| PASS \|/ { if (seen[$2]++ || NF < 9 || $0 ~ /\|[[:space:]]*\|/) bad=1; n++ } END { exit !(n==3 && !bad) }' docs/evidence/SECRET-PRINT-GUARD-INSTALL-LIVE-HOSTS.md`.
+| Row | Entry | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | All three roles recorded a refusal, three passing controls and a fail-closed missing-binary readback. | judged E1: live registration requires readback / verify each of the three controls and B1 per role / approved fixture and settings records |
+| B2 | E2 | Each PASS row includes missing-binary refusal and verified active hook settings. | judged E2: registration needs host readback / compare installed entry to fixture result / exact per-role readback |
+
+Run the card's `check_cmd` from the repository root.
 
 ## Questions
 

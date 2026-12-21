@@ -9,6 +9,8 @@
         "docs/native-codex-writer.md",
         "docs/og-memory-contract.md",
         "docs/specs/OG-MEM-SYNC.md",
+        "rust/og-memory/src/io.rs",
+        "rust/og-memory/src/mock_transport.rs",
         "rust/og-memory/src/sync.rs",
         "rust/og-memory/tests/binary_http.rs",
         "rust/og-memory/tests/binary_scan.rs",
@@ -22,7 +24,8 @@
         "rust/pg-spawnd/src/memory_legs_tests.rs",
         "docs/og-memory-contract.md",
         "docs/native-codex-writer.md",
-        "changelog.d/og-mem-e2e-follow-up.md"
+        "changelog.d/og-mem-e2e-follow-up.md",
+        "rust/og-memory/tests/writer_graph.rs"
       ],
       "exports": [],
       "forbid_paths": [
@@ -31,10 +34,11 @@
       ],
       "smoke_checks": [
         "git diff --check",
-        "rg -n -F -e 'fn enabled_non_claude_writer_recalls_and_submits_on_shared_mock(' -- rust/pg-spawnd/src/memory_legs_tests.rs # E1 changed",
-        "rg -n -F -e 'fn later_file_scans_after_outage_without_duplicate_graph_facts(' -- rust/og-memory/tests/binary_scan.rs # B1 changed"
+        "rg -n -F -e 'fn enabled_non_claude_writer_recalls_and_submits_on_shared_mock(' -- rust/pg-spawnd/src/memory_legs_tests.rs # X1 new",
+        "rg -n -F -e 'fn project_scoped_recall_uses_saved_transport_state(' -- rust/og-memory/tests/writer_graph.rs # X2 new",
+        "rg -n -F -e 'fn later_file_scans_after_outage_without_duplicate_graph_facts(' -- rust/og-memory/tests/binary_scan.rs # X3 new"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd enabled_non_claude_writer_recalls_and_submits_on_shared_mock && cargo test --locked --manifest-path rust/Cargo.toml -p og-memory --test binary_scan later_file_scans_after_outage_without_duplicate_graph_facts",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd enabled_non_claude_writer_recalls_and_submits_on_shared_mock && cargo test --locked --manifest-path rust/Cargo.toml -p og-memory --test writer_graph project_scoped_recall_uses_saved_transport_state && cargo test --locked --manifest-path rust/Cargo.toml -p og-memory --test binary_scan later_file_scans_after_outage_without_duplicate_graph_facts",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

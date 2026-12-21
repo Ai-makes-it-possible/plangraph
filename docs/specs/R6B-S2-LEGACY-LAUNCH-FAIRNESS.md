@@ -1,9 +1,9 @@
 # R6B-S2-LEGACY-LAUNCH-FAIRNESS
 
-- plan_source. Supplied keeper contract for `plangraph:R6B-S2-LEGACY-LAUNCH-FAIRNESS`, pipeline-plan-1100 order of 2026-12-21 at 12.33 UTC.
-- base commit. `00bd13543ca9aec5582899148e1b9d3462cb3acd`.
-- card SHA-256. `20c07b20c0f952987d7f4d8d80adb1f6f03ec9f470126c19c1ffb6cd9361c863`.
-- tree SHA-256. `61764424c0dc646a0b26146f9802f6ee89abc2fddf02fa61e448c4553a0ab87d`.
+- plan_source. Supplied keeper contract, as recorded in this item's reviewed batch draft. SHA-256 23e330d9238204ed9b75d51ed9e61a0c00f1de2f50589e0b45c628902f1117e3
+- base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
+- card SHA-256. a4e384e272bf3e1eee2e8e5788f6ea6ada6445e5052b534a5ebab665762ac25f
+- tree SHA-256. 36d2e958191409ba7f9b3cd84e5a9349772e10ac40f67a64843c2f28547e8d4e
 - evidence_after_deploy. No deployment in this slice. PLACEMENT-R6B-SPAWND-ADMISSION owns the scoped production canary.
 
 ## Objective
@@ -12,47 +12,55 @@ Route enabled legacy launches through pg-spawnd admission and preserve fairness 
 
 ## Decision sources
 
-The item contract requires the full accepted one-door plan note in the implementation brief. The R6B-S1-ADMISSION-HOLDS spec preserves its supervisor and durable discovery requirements and identifies the atomic group boundary. The landed singleton path is in `rust/worker-core/src/run/slot_bind.rs`. Wait for that admission dependency and the resolved questions before dispatch.
+The full accepted one-door plan note and the R6B-S1 admission dependency are required before dispatch. `src/plangraph/spawner/runner.py:488` is the existing process factory call. The reviewed base has no launch bridge or switch. `docs/specs/LE-CODE-NAVIGATION-DONE-ITEMS-NEVER-REACHED-THE-WRITER-HOSTS.md:33` assigns the sole compatibility entry to the pre-render seam and A4's checked start.
 
 ## State and ownership
 
-The daemon admits and owns the run for the supervisor lifetime while the bridge is on. A refused or ambiguous grant produces no local launch. Persist request identity and live attempt discovery before accepting a retry. Reuse the existing release behavior for failed grants and exit. Host capacity and any role ceiling come from the approved owner policy. Specify large-request cost and role cap before coding.
+The planned bridge owner supplies one pre-render compatibility entry and retains its old disabled-mode path. Rust reads the rollout setting, default off, as part of that shared entry contract. The enabled receipt binds request and attempt identity to durable daemon admission. A refused or ambiguous grant launches nothing. Release capacity through the existing supervisor on failure, cancellation or exit. The landed daemon slot binding supplies ownership proof.
 
 ## Call paths
 
-The legacy entry is `src/plangraph/spawner/runner.py::Runner.spawn`. Trace `_launch_leg` in `src/plangraph/spawner/seat_spawn.py` and `_continue_writer` in `src/plangraph/spawner/service.py` through that door. Replace the enabled path with the compiled bridge at `src/plangraph/spawner/runner.py:488` and route to the daemon's durable supervisor. The disabled path keeps the original launch behavior. The bridge and the daemon must report the same request and run identity.
+The legacy call path begins at `src/plangraph/spawner/runner.py::SpawnerRunner.spawn` via `src/plangraph/spawner/seat_spawn.py::_launch_leg` and `src/plangraph/spawner/service.py::_continue_writer`. A4 owns the Runner call and checked-start process boundary. This card owns the daemon-side admission operation through `rust/pg-spawnd/src/spawn.rs` and the worker-core supervisor. Bind the new Rust-side flag and receipt protocol to A4 before dispatch. Keep this card off all Python files.
 
 ## Reuse
 
-Use `rust/worker-core/src/run/supervisor.rs::Supervisor::start` and durable run ownership in `rust/worker-core/src/run/slot_bind.rs`. Reuse the whole-group FIFO semantics in the S1 spec if the resolved large request is a group. `rust/worker-core/src/slots/promote.rs::promote` is a shared slot seam to inspect for compatibility, and a second promotion queue would split ownership.
+Reuse `rust/worker-core/src/run/supervisor.rs::Supervisor::start` and the durable queue and reservation in `rust/worker-core/src/run/slot_bind.rs`. Use the R6B-S1 whole FIFO rule when the approved large request is a group, and apply the authorized role ceiling in the same grant. Model the integration launch capture on `rust/pg-spawnd/tests/review_probe_path.rs:60` and its instrumented runner. The new Rust fixture must go through the installed legacy entry instead of substituting a direct Rust route call.
 
-Resolve each named docs-map placeholder to its exact fragment path when binding the implementation card. Use the trimmed source pattern as specified by `rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path` and update the card and tree together.
+## Entry points
 
-- `docs-map.d/<fragment-for-legacy-launch-admission-test>.map` maps `rust/pg-spawnd/tests/legacy_launch_admission.rs` to `docs/spawner-operations.md`.
+- E1. Instrumented legacy CLI launch through admitted Rust bridge.
+- E2. Instrumented legacy CLI with the Rust rollout switch off.
+- E3. Supervisor grant of a large FIFO request.
+- E4. Supervisor capacity grant across competing roles.
 
 ## Tests
 
-The legacy runner calls its local process factory at the base. E1 fails without the daemon gate. B1 and X1 pin the selected shared fairness behavior, and E2 protects the baseline off-mode behavior.
+- X1. E1, changed. cargo target legacy_launch_admission::legacy_launch_requires_daemon_grant. Asserts B1's observable result. Test label `new`. File `rust/pg-spawnd/tests/legacy_launch_admission.rs`.
 
-- E1 · `legacy_launch_requires_daemon_grant` · `rust/pg-spawnd/tests/legacy_launch_admission.rs` · new. Enter the legacy bridge in enabled mode at the process boundary. Assert zero subprocess launches for refused or unconfirmed admission and exactly one supervised start for the durable grant, including a duplicate request.
-- E2 · `legacy_launch_bridge_off_matches_existing_behavior` · `rust/pg-spawnd/tests/legacy_launch_admission.rs` · new. Exercise the same legacy entry with the bridge off. Assert no daemon admission RPC and the original launch and exit contract.
-- B1 · `large_legacy_request_survives_small_arrivals` · `rust/worker-core/src/run/supervisor_admission_tests.rs` · changed. Drive the supervisor and fake launcher with a large queued request plus continuing small arrivals. Release slots deterministically and check first grant once the chosen capacity rule permits it.
-- X1 · `one_legacy_role_cannot_take_all_host_slots` · `rust/worker-core/src/run/supervisor_admission_tests.rs` · changed. Fill from one role while another queues. Verify the approved role boundary allows the other role to start and that cancellation or retry releases the same capacity exactly once.
+- X2. E2, changed. cargo target legacy_launch_admission::legacy_launch_bridge_off_matches_existing_behavior. Asserts B2's observable result. Test label `new`. File `rust/pg-spawnd/tests/legacy_launch_admission.rs`.
+
+- X3. E3, changed. cargo target pg_worker_core::run::supervisor::admission_tests::large_legacy_request_survives_small_arrivals. Asserts B3's observable result. Test label `new`. File `rust/worker-core/src/run/supervisor_admission_tests.rs`.
+
+- X4. E4, changed. cargo target pg_worker_core::run::supervisor::admission_tests::one_legacy_role_cannot_take_all_host_slots. Asserts B4's observable result. Test label `new`. File `rust/worker-core/src/run/supervisor_admission_tests.rs`.
 
 ## Non-goals
 
-Keep rollout and the live canary in PLACEMENT-R6B-SPAWND-ADMISSION. Leave Python launch code under D-7207 with the single approved compatibility call.
+A4 and the navigation item own the sole pre-render compatibility call, `runs.rs` launch adaptation and their documentation. This item owns daemon admission, fairness and integration checks. Production rollout stays with PLACEMENT-R6B-SPAWND-ADMISSION.
 
 ## Acceptance
 
-The card command executes E1, E2, B1 and X1. Record the admitted ordering, role use and launcher counts against a deterministic fixture under both flag values.
+Require all four Rust cases against the bridge supplied by the prerequisite. A test that cannot import and run the legacy entry fails. The fixture never calls a real harness.
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test legacy_launch_admission && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib legacy_`.
+| Row | Entry | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | Drive the genuine legacy CLI through SpawnerRunner.spawn from the Rust integration test using the existing Python executable and PYTHONPATH. Use a Rust fixture harness that appends one marker to a temporary launch ledger. With the bridge enabled assert zero markers on refusal or ambiguous response and one supervised marker after a durable grant, including a duplicate request. | X1 |
+| B2 | E2 | Run the same legacy CLI with the rollout switch absent and then explicitly off. Assert one marker in each run, the original exit result and zero requests at the instrumented daemon fixture. | X2 |
+| B3 | E3 | Hold partial capacity, stream small requests and release it deterministically. The large FIFO request launches once when the chosen policy permits. | X3 |
+| B4 | E4 | Wait one role behind another, enforce the approved cap and assert exactly-once release after cancellation and retry. | X4 |
+
+Run the card's `check_cmd` from the repository root.
 
 ## Questions
 
-The listed defaults are proposals for the owner to confirm before dispatch.
-
-- Q1. Which note and bridge contract is authoritative for the implementation brief? Default. Supply the accepted one-door note and pin the existing bridge switch and call contract. Option. Approve a current Rust cutover brief with the same offline boundary.
-
-- Q2. Which fairness policy should the tests pin? Default. Use the approved group FIFO capacity and configured per-role cap after S1. Option. Use an approved weighted single-request policy with an explicit host role ceiling.
+- Q1. Resolve the accepted one-door note and A4 bridge protocol before dispatch. Default. Bind to the shared Rust configuration and checked-start contract. Option. Obtain an approved consolidated Rust cutover brief.
+- Q2. Which fairness cost does the accepted plan specify? Default. Use the R6B-S1 group FIFO and configured role ceiling. Option. Choose an explicitly approved weighted request policy.

@@ -1,9 +1,9 @@
 # SANDBOX-CREDENTIAL-PROBE-LIVE-HOSTS
 
-- plan_source. Supplied keeper contract for `plangraph:SANDBOX-CREDENTIAL-PROBE-LIVE-HOSTS`, pipeline-plan-1100 order of 2026-12-21 at 12.33 UTC.
-- base commit. `00bd13543ca9aec5582899148e1b9d3462cb3acd`.
-- card SHA-256. `d75b471724eca27909ed07b72a482b97efe1036d6da693f73b5a6dd125258e03`.
-- tree SHA-256. `138da8810c10849c2c9e7d0175325dd2427df6a6b65bbdbab64fc3857653221d`.
+- plan_source. Supplied keeper contract, as recorded in this item's reviewed batch draft. SHA-256 116972a9a91705cdf2e2b045293ef417e13ab7eb1075b3b682e80b945de56922
+- base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
+- card SHA-256. 2ab8cd27d7d46ea2c8b5da146e19a2e6ce6bd655536d21e8d77ae3fa0007cc14
+- tree SHA-256. 9c9d1b4dbe89fc7efcb198cdd21ef7f9630b947fc3ee7aa9a3a47decece098f5
 - evidence_after_deploy. Three sanitized per-host records from the installed release.
 
 ## Objective
@@ -20,18 +20,20 @@ The authorized host owner executes the deployed command from the writer identity
 
 ## Call paths
 
-On each named host invoke `pg-host-readiness --credential-probe`, with `--codex` only when selecting the intended installed binary. A denied config directory plus an unreadable control fails E1. Supported platform limits follow B1.
+On each approved host invoke `pg-host-readiness --credential-probe`, with `--codex` only when selecting the intended installed binary. A config denial with an unreadable control fails B1. Use B2 for approved platform limits.
 
 ## Reuse
 
 Use the parent probe and existing configuration inventory in `src/plangraph/config/secret_paths.json`. The older host-readiness spec draft is input. Replace its off-base citations with the current parser anchor and the explicit parent dependency.
 
+## Entry points
+
+- E1. Installed host readiness probe.
+- E2. Supported blocked-host observation.
+
 ## Tests
 
-The acceptance observations below run against the requested evidence source.
-
-- E1. Run the installed probe and verify `ISOLATED`, the config-directory denial, a readable control and exit zero.
-- B1. If the probe exits one, verify and record the exact WSL, AppArmor or old Codex profile limitation with sanitized diagnostic output.
+The card command asserts the evidence shape. The live observations in Acceptance supply the judged evidence.
 
 ## Non-goals
 
@@ -39,6 +41,11 @@ This slice produces live evidence. Product code, deny policies and deploy units 
 
 ## Acceptance
 
-Record exactly one row per host role with role, status, UTC, installed revision, exit, probe classifications and blocked reason or evidence reference. Record an allowed BLOCKED status only with the exact platform limitation. Run the card command against the report, then verify each row against E1 or B1.
+Put one pipe-delimited row per role in the evidence file. Use exactly these nine cells in order: role, status, UTC in second-resolution Z form, full installed revision, exit, config result, control result, limit, and sanitized diagnostic reference. An ISOLATED row requires exit 0, CONFIG-DENIED, CONTROL-READABLE, NONE and a real reference. A BLOCKED row requires exit 1, NOT-PROVEN twice, WSL, APPARMOR or CODEX-PROFILE as the limit, and an approved reference to the exact sanitized diagnostic. Unavailable prerequisites and unrelated failures leave the check pending. Review the referenced observation for each row.
 
-Run `awk -F '|' '/^\| (controller|worker|workstation) \| (ISOLATED|BLOCKED) \|/ { if (seen[$2]++ || NF < 8 || $0 ~ /\|[[:space:]]*\|/) bad=1; n++ } END { exit !(n==3 && !bad) }' docs/evidence/SANDBOX-CREDENTIAL-PROBE-LIVE-HOSTS.md`.
+| Row | Entry | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | Each approved host has a valid linked probe result or a supported diagnosed platform block. | judged E1: evidence judgment is required for the exact diagnostic / inspect sanitized probe result and validate row fields / three approved host records |
+| B2 | E2 | An exit-one row has an allowed platform reason and the exact sanitized diagnostic. | judged E2: platform limits require operator diagnosis / verify WSL AppArmor or old profile capability failure / blocked-host diagnostic |
+
+Run the card's `check_cmd` from the repository root.

@@ -1,2 +1,8 @@
-path	write	budget	entry points	new or changed
-docs/evidence/SANDBOX-RESUME-AND-SSH-LIVE-CHECK.md	write	-	E1 result and B1 diagnostic for the resumed canary	new
+path	disposition	required	row IDs	label
+docs/evidence/SANDBOX-RESUME-AND-SSH-LIVE-CHECK.md	write	yes	E1 E2	new; scope and implementation coverage
+docs/native-codex-writer.md	read	yes	E1 E2	base reference
+docs/rust-hooks.md	read	yes	E1 E2	base reference
+rust/pg-spawnd/src/native_writer_sandbox.rs	read	yes	E1 E2	base reference
+rust/pg-spawnd/tests/native_resume_route.rs	read	yes	E1 E2	base reference
+src/plangraph/config/secret_paths.json	read	yes	E1 E2	base reference
+tools/hooks/install_hooks.sh	read	yes	E1 E2	base reference

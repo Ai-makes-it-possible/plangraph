@@ -1,12 +1,26 @@
-path	write	budget	entry points	new or changed
-src/plangraph/spawner/runner.py	write	-	D-7207 deletion and one compatibility call at the process launch boundary	changed
-rust/pg-spawnd/src/spawn.rs	write	-	legacy bridge admission and refusal	changed
-rust/pg-spawnd/src/runs.rs	write	-	owner-supervised launch for approved bridge requests	changed
-rust/worker-core/src/run/supervisor.rs	write	-	grant accounting and admission for queued sizes and roles	changed
-rust/worker-core/src/run/supervisor_admission_tests.rs	write	-	B1 large_legacy_request_survives_small_arrivals; X1 one_legacy_role_cannot_take_all_host_slots	changed
-rust/pg-spawnd/tests/legacy_launch_admission.rs	write	-	E1 legacy_launch_requires_daemon_grant; E2 legacy_launch_bridge_off_matches_existing_behavior	new
-docs/spawner-operations.md	write	-	bridge flag and compatibility behavior	changed
-docs/SPAWNER.md	write	-	document the existing launch door and the cutover owner	changed
-capabilities.toml	write	-	update or register the user-facing command or behavior	changed
-docs-map.d/<fragment-for-legacy-launch-admission-test>.map	write	1	rust/pg-spawnd/tests/legacy_launch_admission.rs -> docs/spawner-operations.md	new
-changelog.d/legacy-launch-fairness.md	write	-	document behavior and deploy evidence	new
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/spawn.rs	write	yes	E1 E2 E3 E4	changed; legacy bridge admission and refusal
+rust/worker-core/src/run/supervisor.rs	write	yes	E1 E2 E3 E4	changed; grant accounting and admission for queued sizes and roles
+rust/worker-core/src/run/supervisor_admission_tests.rs	write	yes	X3 X4	changed file; large_legacy_request_survives_small_arrivals (new test) / one_legacy_role_cannot_take_all_host_slots (new test)
+rust/pg-spawnd/tests/legacy_launch_admission.rs	write	yes	X1 X2	new file; legacy_launch_requires_daemon_grant (new test) / legacy_launch_bridge_off_matches_existing_behavior (new test)
+docs/spawner-operations.md	write	yes	E1 E2 E3 E4	changed; bridge flag and compatibility behavior
+capabilities.toml	write	yes	E1 E2 E3 E4	changed; update or register the user-facing command or behavior
+changelog.d/legacy-launch-fairness.md	write	yes	E1 E2 E3 E4	new; document behavior and deploy evidence
+docs-map.d/61c25e5e56423cb0f8681215a808254c1c0f8d10778f0adb02ca3d39eee8365f.map	write	yes	E1 E2 E3 E4	new; rust/pg-spawnd/tests/legacy_launch_admission.rs mapped to docs/spawner-operations.md
+capabilities.toml	read	yes	E1 E2 E3 E4	base reference
+docs/SPAWNER.md	read	yes	E1 E2 E3 E4	base reference
+docs/spawner-operations.md	read	yes	E1 E2 E3 E4	base reference
+docs/specs/LE-CODE-NAVIGATION-DONE-ITEMS-NEVER-REACHED-THE-WRITER-HOSTS.md	read	yes	E1 E2 E3 E4	base reference
+rust/pg-spawnd/src/runs.rs	read	yes	E1 E2 E3 E4	base reference
+rust/pg-spawnd/src/serve.rs	read	yes	E1 E2 E3 E4	base reference
+rust/pg-spawnd/src/spawn.rs	read	yes	E1 E2 E3 E4	base reference
+rust/pg-spawnd/tests/mimo_output_cap.rs	read	yes	E1 E2 E3 E4	base reference
+rust/pg-spawnd/tests/review_probe_path.rs	read	yes	E1 E2 E3 E4	base reference
+rust/worker-core/src/run/slot_bind.rs	read	yes	E1 E2 E3 E4	base reference
+rust/worker-core/src/run/slot_bind/restart.rs	read	yes	E1 E2 E3 E4	base reference
+rust/worker-core/src/run/supervisor.rs	read	yes	E1 E2 E3 E4	base reference
+rust/worker-core/src/run/supervisor_admission_tests.rs	read	yes	E1 E2 E3 E4	base reference
+rust/worker-core/src/slots/promote.rs	read	yes	E1 E2 E3 E4	base reference
+src/plangraph/spawner/runner.py	read	yes	E1 E2 E3 E4	base reference
+src/plangraph/spawner/seat_spawn.py	read	yes	E1 E2 E3 E4	base reference
+src/plangraph/spawner/service.py	read	yes	E1 E2 E3 E4	base reference

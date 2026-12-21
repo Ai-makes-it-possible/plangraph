@@ -1,9 +1,9 @@
 # RISK-LOW-BAND-RUNS-SINCE-1114-EVIDENCE
 
-- plan_source. Supplied keeper contract for `plangraph:RISK-LOW-BAND-RUNS-SINCE-1114-EVIDENCE`, pipeline-plan-1100 order of 2026-12-21 at 12.33 UTC.
-- base commit. `00bd13543ca9aec5582899148e1b9d3462cb3acd`.
-- card SHA-256. `458253f82cfe970f7258d4470f66c5c776e622785741c9889875dc3272545803`.
-- tree SHA-256. `227af12c258b7394f0b2aa53997fa14ef047e0ec9b2752c546e965d3a724c08f`.
+- plan_source. Supplied keeper contract, as recorded in this item's reviewed batch draft. SHA-256 0cb5712dc4465186ffa4822deb68ecfb558ec66cf4d62dbd3f0fac4f6fcf4c8d
+- base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
+- card SHA-256. 0eada998786f4e2f82c895e021563c02b64c8ac4b41a31459879291e9b8715ba
+- tree SHA-256. 727c32c40335489346a4f147f7c864687c360b4d152d38e578ea1d25f6648b23
 - evidence_after_deploy. Attach only the keeper evidence reference and verified scope. No deployment needed.
 
 ## Objective
@@ -20,19 +20,20 @@ The routing or L1 owner reads the authorized spawner store and keeper cards, pin
 
 ## Call paths
 
-Use the run-record read surface in `rust/pg-spawnd/src/records.rs` and current keeper card metadata. Match the path shape with the shipped table's normalization, then read evidence from the target keeper item. `src/plangraph/keeper/store.py::add_evidence` is the existing evidence owner.
+Use the recorded spawner run inventory and keeper cards. Match authorized paths using the shipped rule 3.3 patterns and normalization in `src/plangraph/routing_support/risk.py::_path_rules`, without recomputing historical bands. The routing or L1 owner attaches the scoped report as a JSON incident text on the classifier item through the existing `pg incident` door. `src/plangraph/keeper/store_cards.py::incident` writes it and `src/plangraph/keeper/store_read.py:222` returns it with `pg show --json`.
 
 ## Reuse
 
-Reuse the current risk matcher and normal keeper evidence write. No repository report or changelog change belongs to this zero-line slice.
+Use the existing parametrized fixtures in `tests/test_risk_path_classifier.py` to check shipped matching. Review the recorded-band and date filtering against four observed rows in the authorized inventory or a temporary data-only fixture containing a low match, a high match, a nonmatch and an earlier low match. No script or fixture file is committed.
+
+## Entry points
+
+- E1. Existing rule 3.3 classifier fixtures and scoped run inventory.
+- E2. Keeper show of the classifier item.
 
 ## Tests
 
-The acceptance observations below run against the requested evidence source.
-
-- E1. Against a small fixture, count a matching low-band run and exclude a high-band run, a nonmatching path and a run older than the approved UTC boundary.
-- B1. Compare identified runs against keeper cards and the shipped rule table. Verify deduplication of run IDs and report missing rows or unobservable path or band fields.
-- X1. The authorized keeper evidence write appears on the classifier item and the readback contains the non-empty run list and the source scope.
+The card command asserts the evidence shape. The live observations in Acceptance supply the judged evidence.
 
 ## Non-goals
 
@@ -40,9 +41,14 @@ No classifier edits, backfilled recorded bands, code PR or write to the run stor
 
 ## Acceptance
 
-Run E1 then B1 on the authorized snapshot. For X1, the card command must show a non-empty evidence list attached to the target with its scope and the listed fields. Escalate a genuinely empty result with the query scope and counts.
+The keeper incident text is a JSON object with marker `risk-low-band-inventory`, a nonempty scope and snapshot locator, UTC cutoff, and `runs` containing unique run IDs with item_key, run_id, date, recorded low band and a nonempty paths list. Missing readback, malformed evidence or zero matches fails the card and leaves the item open. Report zero with scope and counts and route for an explicit change of closure criteria. The classifier item's evidence must still be attachable when the operator runs the step.
 
-Run `pg-ctx context plangraph:LE-RISK-CLASSIFIER-RATES-KEEPER-API-AND-GATE-FILES-LOW`.
+| Row | Entry | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | Rule matches, cutoff, exclusions and run identity are reproducible. | judged E1: the historical store is external / review fixture and low-band inventory coverage / approved snapshot and counts |
+| B2 | E2 | A matching attached incident has a nonempty and structurally valid run list. | judged E2: keeper host evidence requires authorized lookup / accepted incident has the marker and fields / JSON show readback |
+
+Run the card's `check_cmd` from the repository root.
 
 ## Questions
 

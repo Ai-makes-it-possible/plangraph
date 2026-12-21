@@ -1,9 +1,9 @@
 # AGY-ARGON-LEGS-OUT-OF-THE-REVIEW-ORDER
 
-- plan_source. Supplied keeper contract for `plangraph:AGY-ARGON-LEGS-OUT-OF-THE-REVIEW-ORDER`, pipeline-plan-1100 order of 2026-12-21 at 12.33 UTC.
-- base commit. `00bd13543ca9aec5582899148e1b9d3462cb3acd`.
-- card SHA-256. `cac7ea78af6eff739b4666a913da8f0a1ec41dd60ce51ec2f3d183c6c9d312d2`.
-- tree SHA-256. `2538f83d488ae288efbac7caa4f838d4c7021baf3b3fbdeb792029e952ef17a8`.
+- plan_source. Supplied keeper contract, as recorded in this item's reviewed batch draft. SHA-256 c01951d34746b4a32149c7990e26aaa177edfddb2b21a99c5ca4cbce18d27899
+- base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
+- card SHA-256. 545562f718a6fee552312725b2fb2a432ce5862e30041aef8f03c809976e1c08
+- tree SHA-256. b295cd400f3c57c9956d5f04f51bc0be3a9b9250c312627b03a963fe1ae70fa0
 - evidence_after_deploy. Retain a redacted controller result from the installed review probe plus the admitted agy model roster and revision used to compare it.
 
 ## Objective
@@ -12,46 +12,50 @@ Serve the planner and all-reviewers probe from one Rust review order that omits 
 
 ## Decision sources
 
-D-7207 governs the legacy bridge. The native review route already excludes Argon in `rust/pg-spawnd/src/review_route.rs::eligible` and `rust/pg-spawnd/src/review_route.rs::select`. The scheduled Python probe still reaches the legacy order through `deploy/systemd/plangraph-review-probe.service:11`, `src/plangraph/spawner/cli.py:411` and `src/plangraph/planner/legs.py::routed_review_legs`. Supersede the Argon review candidates in `docs/specs/LE-HAND-RESEARCH-RUNS-EXHAUSTED-ARGON-REVIEW-QUOTA.md` because the supplied controller investigation found neither on the installed agy roster. Keep the remaining pool's quota policy.
+D-7207 requires the Rust prerequisite to take ownership of the Python planner, catalog and probe seams before this item can dispatch. The edits at `src/plangraph/planner/seats.py:16`, `src/plangraph/planner/routing.py:428` and `src/plangraph/planner/legs.py:269` cannot be implemented with deletions and one replacement call. This card uses the Rust port option. The prerequisite must provide the Rust consumer seams and remove the replaced Python behavior using whole deletions and any separately authorized compatibility call. Do not assume the D-7358 valve.
 
 ## State and ownership
 
-Rust owns the ordered IDs. The Python callers may retain the imported order name as a projection from the single call. Preserve remaining review-only and research-capable declarations, required substitutes and current policy holds. Remove retired declarations and score aliases. Resolve the source and failure behavior of the agy availability input before dispatch. A failed inventory never admits a retired model.
+Move the full ordered roster from `src/plangraph/planner/legs.py:269` to the existing Rust owner in `rust/worker-core/src/review_split.rs`. Keep one ordered table, with model, harness, fallback and native-CLI capability on each applicable row. Drop the two Argon rows and carry the remaining relative order and substitutions across exactly. `rust/pg-spawnd/src/review_route.rs::eligible` uses the shared capability projection instead of maintaining an independent model list. The required-slot definitions in `rust/worker-core/src/review_part_acceptance.rs::REQUIRED_LEGS` continue to own slot and family identity.
 
 ## Call paths
 
-Follow `src/plangraph/planner/legs.py::routed_review_legs`, `src/plangraph/planner/seats.py::smart_review_legs`, `src/plangraph/routing_support/catalog_seed.py:31` and the `REVIEW_ORDER` membership and sort in `src/plangraph/planner/routing.py:669`. The planner import and the launched unit must use the same Rust projection. Delete obsolete Python assertions only once a Rust integration assertion replaces their coverage. Keep other Python callers on the compatibility projection. Keep `tests/test_review_gpt_native_codex_leg.py`, `tests/test_route_free_first.py`, `tests/test_route_order_d5696.py`, `tests/test_leg_probe_w1.py` and `tests/test_route_claude_effort_legs.py` green through the replacement coverage sequenced in X1. Move the shared-pool assertion that treats Argon as a routed candidate in `tests/test_route_order_d6652.py` to X1. Keep historical quota record compatibility and assert that only supported legs are admitted or skipped.
+Planner and catalog consumers read the static roster through the prerequisite's Rust seam. The Rust review probe reads the same roster and intersects its agy rows with the installed CLI's `agy models` output obtained once per probe run. A successful empty listing yields no agy candidates. A failed command or malformed result marks agy unavailable with a reason, makes zero agy probe calls and leaves non-agy probes running. The static roster and catalog loading never query availability. `deploy/systemd/plangraph-review-probe.service:11` currently starts the legacy probe, so the prerequisite must include its cutover and contract.
 
 ## Reuse
 
-Extend the installed dispatcher in `rust/plangraph-cli/src/routing_policy.rs::run` and reuse the public retired-model predicate in `rust/worker-core/src/review_split.rs::retired_argon_review`. `rust/worker-core/src/review_part_acceptance.rs::REQUIRED_LEGS` supplies the required slots and substitutes. It contains four candidates, so the rest of the route needs its canonical policy input.
+Reuse the canonical required seat substitutions and the retired-model guard in `rust/worker-core/src/review_split.rs::retired_argon_review`. The prior `REVIEW_ORDER`, `REVIEW_FALLBACK_LEGS` and Argon score aliases become removed code in the coordinated port. Audit the Python behavior through `src/plangraph/spawner/cli.py:411`, `src/plangraph/routing_support/catalog_seed.py:12` and `src/plangraph/planner/seats.py::smart_review_legs` before cutover.
 
-Resolve each named docs-map placeholder to its exact fragment path when binding the implementation card. Use the trimmed source pattern as specified by `rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path` and update the card and tree together.
+## Entry points
 
-- `docs-map.d/<fragment-for-review-order-test>.map` maps `rust/plangraph-cli/tests/review_order.rs` to `docs/routing.md`.
+- E1. Rust planner and installed review probe candidate selection.
+- E2. Probe startup and static roster loading with unavailable agy inventory.
+- E3. Native review and smart-alternate admission.
 
 ## Tests
 
-At the base, the Python route and probe still include Argon candidates and use a literal order. E1 and B1 exercise the missing shared Rust projection and roster handling.
+- X1. E1, changed. cargo target review_order::review_order_drives_planner_and_probe. Asserts B1's observable result. Test label `new`. File `rust/plangraph-cli/tests/review_order.rs`.
 
-- E1 · `review_order_drives_planner_and_probe` · `rust/plangraph-cli/tests/review_order.rs` · new. Use a fixture roster and the production Python planner and probe enumeration through the installed Rust entry point. Assert the exact agy intersection in route order, absence of Argon in both projections and unchanged non-agy ordering and required slot substitutes.
-- B1 · `review_order_refuses_missing_agy_roster` · `rust/plangraph-cli/tests/review_order.rs` · new. Exercise malformed or unavailable model inventory and the approved failure behavior. Never fall back to the former Argon order.
-- X1 · `review_order_preserves_supported_policy` · `rust/plangraph-cli/tests/review_order.rs` · new. Replace retired-seat-dependent Python assertions with Rust fixture coverage for non-Argon ranking, family exclusion, account-scoped quota/hold behavior, review probe timeouts, and unchanged writer defaults. Preserve unrelated Python tests.
+- X2. E2, changed. cargo target review_order::review_order_handles_unavailable_agy_roster. Asserts B2's observable result. Test label `new`. File `rust/plangraph-cli/tests/review_order.rs`.
+
+- X3. E3, changed. cargo target review_order::review_order_preserves_supported_policy. Asserts B3's observable result. Test label `new`. File `rust/plangraph-cli/tests/review_order.rs`.
 
 ## Non-goals
 
-Keep registry history, required family fences and the agy quota grouping. The Rust route currently filters a legacy result. This item makes the order authoritative before that result is built. Python scope is deletions and a single Rust call line.
+The prerequisite owns all Python compatibility changes and deployment rewiring. It must preserve unrelated coverage in the listed Python tests, including `tests/test_gemini_flash_retired.py:117` and `tests/test_route_policy_review_choice.py:448`. Replace obsolete Argon-as-candidate tests only after the Rust coverage is in place. Keep installed-route policy holds, historical quota grouping and non-review model behavior. Historical benchmark, prompt and quota fixtures that never assert current candidate admission stay covered and may retain Argon IDs.
 
 ## Acceptance
 
-Run the card command and require E1, B1 and X1. On the approved controller run, compare the agy subset of `plangraph.spawner.cli probe --all-reviewers` with the installed model inventory intersected with the routed IDs after current holds. Record the absence of both retired seats.
+Require all three Rust tests and the prerequisite's vetted call-path inventory before dispatch. On the approved controller run, compare the installed probe's agy set with the roster intersection after existing holds. Record the missing-roster behavior and the unchanged non-agy projection separately.
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test review_order review_order_`.
+| Row | Entry | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | Run the Rust planner and probe projection with one fixture roster and assert the full non-agy order, the exact agy intersection and the required substitutions. | X1 |
+| B2 | E2 | Pass a failed listing, malformed output and a valid empty inventory. Check zero agy launch calls, explicit unavailability for failures, unchanged non-agy probes and unchanged static catalog load. | X2 |
+| B3 | E3 | Exercise the supported smart alternates, family exclusions, quota/hold behavior and planner/probe production seams after the prerequisite. A retired candidate never launches. | X3 |
+
+Run the card's `check_cmd` from the repository root.
 
 ## Questions
 
-The listed defaults are proposals for the owner to confirm before dispatch.
-
-- Q1. Which agy availability input owns the comparison? Default. Use the installed controller roster as deployment evidence with a fixture of the same shape in CI. Option. Use a stored roster consumed by both paths and name its owner and freshness policy.
-
-- Q2. How should the remaining fallback declarations be preserved if deletions and one call cannot keep Python callers intact? Default. Keep a compatibility projection for remaining legs and return for a scope decision if a second Python line is needed. Option. Land a prerequisite Rust port of the affected planner callers.
+The driver must bind the coordinated prerequisite to items, exact Rust consumer files and its scoped Python deletions before dispatch. Default. Land the planner, catalog and probe Rust seams first. Option. Use a separately approved consolidated Rust port and rebind the implementation card. Either choice preserves the one authoritative Rust roster and the inventory failure contract.

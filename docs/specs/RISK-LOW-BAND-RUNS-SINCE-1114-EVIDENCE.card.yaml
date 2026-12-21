@@ -6,8 +6,13 @@
       "read_set": [
         "docs/routing.md",
         "rust/pg-spawnd/src/records.rs",
+        "src/plangraph/keeper/cli.py",
+        "src/plangraph/keeper/cli_verbs.py",
         "src/plangraph/keeper/store.py",
-        "src/plangraph/routing_support/risk.py"
+        "src/plangraph/keeper/store_cards.py",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/routing_support/risk.py",
+        "tests/test_risk_path_classifier.py"
       ],
       "write_set": [],
       "exports": [],
@@ -16,10 +21,9 @@
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "git diff --check",
-        "pg-ctx context plangraph:LE-RISK-CLASSIFIER-RATES-KEEPER-API-AND-GATE-FILES-LOW # E1, B1, X1"
+        "python3 -m pytest -q tests/test_risk_path_classifier.py -k 'rule_33 or path_rules'"
       ],
-      "check_cmd": "pg-ctx context plangraph:LE-RISK-CLASSIFIER-RATES-KEEPER-API-AND-GATE-FILES-LOW",
+      "check_cmd": "pg show plangraph:LE-RISK-CLASSIFIER-RATES-KEEPER-API-AND-GATE-FILES-LOW --json | jq -e '.key == \"plangraph:LE-RISK-CLASSIFIER-RATES-KEEPER-API-AND-GATE-FILES-LOW\" and ([.incidents[]? | .text | fromjson? | select(.marker==\"risk-low-band-inventory\")] | last | (.scope | type==\"string\" and length>0) and (.snapshot | type==\"string\" and length>0) and (.cutoff | type==\"string\" and length>0) and (.runs | type==\"array\" and length>0 and (map(.run_id)|unique|length)==length and all(.[]; .band==\"low\" and (.item_key | type==\"string\" and contains(\":\")) and (.run_id | type==\"string\" and length>0) and (.date | type==\"string\" and length>0) and (.paths | type==\"array\" and length>0 and all(.[]; type==\"string\" and length>0)))))'",
       "heldout_check": null,
       "window_class": null,
       "risk_tags": [

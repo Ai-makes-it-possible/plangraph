@@ -1,9 +1,9 @@
 # P1C-RECEIPT
 
-- plan_source. Supplied keeper contract for `plangraph:P1C-RECEIPT`, pipeline-plan-1100 order of 2026-12-21 at 12.33 UTC.
-- base commit. `00bd13543ca9aec5582899148e1b9d3462cb3acd`.
-- card SHA-256. `8cb4e9632b64e416399e5229512673d480eaa24b72d2dab2c700505f4ff0926e`.
-- tree SHA-256. `70bccbb8d41b3c165933e9e41f1b1957dece684cd4b59f270d6265d82ce6e398`.
+- plan_source. Supplied keeper contract, as recorded in this item's reviewed batch draft. SHA-256 11a2c24f4cd2092e0d0937c1123ae0daa59b1d8637da688e33d8cf6d963418a1
+- base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
+- card SHA-256. c72b9af42d8482da4e376107f931c1c1399f78bb4ebb1dd9dbe5e928be93df1c
+- tree SHA-256. d12b62ae0c949b2b134cdebd41812d8d8b124bf6bc3793a4c7842eabddacd327
 - evidence_after_deploy. Retain representative per-harness receipts from the deployed release with sanitized witness reasons and a wrong-family refusal.
 
 ## Objective
@@ -12,47 +12,46 @@ Persist one serving receipt for each harness attempt on every role and fence rev
 
 ## Decision sources
 
-D-3676, D-3828, D-4025, D-4096, D-6329, D-6946 and D-6947 control the design. Wait for the eligibility and route-failover dependencies and the ordered alpha landing through COMBINED-RANGE-REVIEW-GATE-ON-ALPHA. `rust/pg-spawnd/src/gateway_witness.rs::prepare` supplies the existing gateway binding. Requested family and served family are distinct inputs.
+D-3676, D-3828, D-4025, D-4096, D-6329, D-6946 and D-6947 govern the receipt. Wait for the ordered alpha landing and eligibility and route-failover prerequisites. The base already records serving witnesses and copies kind and reason into attempts at `rust/pg-spawnd/src/review_retry.rs:656`. The split review already checks served family at `rust/worker-core/src/review_part_acceptance.rs:259`.
 
 ## State and ownership
 
-Persist one receipt on the owner run record for each actual harness attempt. Bind identity to run, attempt, role and harness. A configured witness that cannot be contacted is unreachable. An absent capability or missing witness is missing. An admitted observed witness derives serving identity from the source. Preserve completed earlier attempts through fallback, restart and retry. Emit a reason code without raw provider or transport data. A missing or unreachable witness cannot satisfy a fence that requires independently served identity.
+Add `witness_state` to each final attempt's existing serving fields. Use `harness_reported` with the existing `cli_reported`, `native_harness` or `response-side-gateway-call-log` kind when an authenticated source reports identity. Keep those kinds as source provenance. Use null kind with `missing` for an absent source, absent report or unauthenticated identity. Use null kind with `unreachable` when a configured source cannot be contacted to establish identity. Record the existing reason field in each case. A completed, reachable query with no matching report is missing. Dry runs carry missing and cannot prove serving. Bind the result to the exact run, role, harness and attempt and clear stale projections between attempts.
 
 ## Call paths
 
-Start with `rust/pg-spawnd/src/runs.rs::finish_with_allowlist` and `rust/pg-spawnd/src/review_retry.rs::witness`, then cover `rust/pg-spawnd/src/native_writer.rs::finish` and CLI review terminal paths that can bypass ordinary finalization. Feed the receipt for the same attempt to `rust/pg-spawnd/src/review_part_executor.rs::run` and `rust/worker-core/src/review_part_acceptance.rs::evaluate_review_join`. Verify the complete harness and role matrix after the prerequisites settle.
+Finalize through `rust/pg-spawnd/src/runs.rs::finish_with_allowlist`, `rust/pg-spawnd/src/native_writer.rs::finish` and the existing CLI review and retry adapters. The split review consumer in `rust/worker-core/src/review_part_acceptance.rs::evaluate_review_join` continues its existing kind, model and served-family checks. A record explicitly marked missing or unreachable is ineligible even if it still has a legacy observed kind or family. Old records lacking the new field retain the existing gate. An unknown explicit state fails closed.
 
 ## Reuse
 
-Normalize existing native CLI and gateway results in their owning crate. Reuse the existing attempt record and gateway correlation before the projection. Use `rust/worker-core/src/review_part_acceptance.rs::required_review_leg` to test admitted review seats. Preserve compatible serving fields while callers move to the receipt.
+Keep `rust/pg-spawnd/src/gateway_witness.rs::prepare` for correlation and reuse the request and attempt records. Retain existing witness_kind values and serving reason. `rust/plangraph-cli/src/review_gate_join_tests.rs:127` pins the existing witness rejection.
 
-Resolve each named docs-map placeholder to its exact fragment path when binding the implementation card. Use the trimmed source pattern as specified by `rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path` and update the card and tree together.
+## Entry points
 
-- `docs-map.d/<fragment-for-harness-receipt>.map` maps `rust/pg-spawnd/src/harness_receipt.rs` to `docs/REVIEW-METHOD.md`.
-- `docs-map.d/<fragment-for-harness-receipt-tests>.map` maps `rust/pg-spawnd/src/harness_receipt_tests.rs` to `docs/REVIEW-METHOD.md`.
+- E1. Daemon harness attempt finalization.
+- E2. Split-review join through the existing family fence.
+- E3. Retry finalization on the same owner run record.
 
 ## Tests
 
-The base stores provider-specific serving fields, with unsuccessful gateway states collapsed to unwitnessed. The new checks require a common three-state attempt receipt and the served-family fence.
+- X1. E1, changed. cargo target pg-spawnd::harness_receipt::tests::receipt_distinguishes_missing_unreachable_and_harness_reported. Asserts B1's observable result. Test label `new`. File `rust/pg-spawnd/src/harness_receipt_tests.rs`.
 
-- E1 · `receipt_distinguishes_missing_unreachable_and_harness_reported` · `rust/pg-spawnd/src/harness_receipt_tests.rs` · new. Drive attempt finalization with no witness mechanism or record, a failing configured witness transport, and an actual harness witness. Cover writer, review and research fixtures, and keep wire-compatible serving fields.
-- B1 · `receipt_rejects_wrong_served_family` · `rust/pg-spawnd/src/harness_receipt_tests.rs` · new. Pass a positive verdict with a mismatch between requested and served families, then exercise a genuinely eligible served family and an unwitnessed control through the review decision.
-- X1 · `receipt_stays_bound_to_its_attempt` · `rust/pg-spawnd/src/harness_receipt_tests.rs` · new. Finalize two attempts with reused run identity, a stale witness and different outcomes. Replay terminal finalization and assert one immutable receipt per attempt.
+- X2. E2, changed. cargo target pg_worker_core::review_split::part_acceptance::tests::receipt_witness_state_blocks_stale_observed_fields. Asserts B2's observable result. Test label `new`. File `rust/worker-core/src/review_part_acceptance_tests.rs`.
+
+- X3. E3, changed. cargo target pg-spawnd::harness_receipt::tests::receipt_stays_bound_to_its_attempt. Asserts B3's observable result. Test label `new`. File `rust/pg-spawnd/src/harness_receipt_tests.rs`.
 
 ## Non-goals
 
-Keep the P1C-PUBLISH-GATE and the metadata database in their own items. Keep raw provider responses and transport credentials out of the receipt.
+Publication gating and metadata storage belong to their existing items. The earlier B1 objective of introducing a family fence is superseded by a state-contradiction regression on the existing fence.
 
 ## Acceptance
 
-The card command must execute E1, B1 and X1. Capture all three witness states and the blocked acceptance on served-family mismatch. A retry after an unreachable first attempt retains its own independent result.
+Require both Cargo invocations. Show the three terminal states, preserved legacy receipt behavior and stale-witness rejection without losing earlier attempt receipts.
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd receipt`.
+| Row | Entry | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | Finalize fixture roles with no source, a successful empty query, transport outage and each existing observed kind. Assert kind and reason are preserved and the added state differs. | X1 |
+| B2 | E2 | Start from an otherwise valid witnessed join. Mark its attempt unreachable or missing while leaving the stale observed fields intact. The base would count that vote. Reject both states, accept the consistent reported control and preserve legacy family rejection. | X2 |
+| B3 | E3 | Finalize two attempts under one run, then replay both. Assert independent immutable serving fields and no reuse of a previous witness. | X3 |
 
-## Questions
-
-The listed defaults are proposals for the owner to confirm before dispatch.
-
-- Q1. Where does the reviewed compatibility contract place the receipt? Default. Use an additive object on the existing attempt record and keep the serving-field projection. Option. Use a versioned attempt receipt consumed by an explicitly coordinated reader cutover.
-
-- Q2. Can an authenticated gateway response produce the same observed state as harness telemetry? Default. Keep one observed state with explicit source kind and preserve gateway trust policy. Option. Keep gateway evidence in its existing adapter until policy assigns its state.
+Run the card's `check_cmd` from the repository root.

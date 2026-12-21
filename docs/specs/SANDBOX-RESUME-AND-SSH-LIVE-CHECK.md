@@ -1,9 +1,9 @@
 # SANDBOX-RESUME-AND-SSH-LIVE-CHECK
 
-- plan_source. Supplied keeper contract for `plangraph:SANDBOX-RESUME-AND-SSH-LIVE-CHECK`, pipeline-plan-1100 order of 2026-12-21 at 12.33 UTC.
-- base commit. `00bd13543ca9aec5582899148e1b9d3462cb3acd`.
-- card SHA-256. `9cbf15dc562062edaa9b89592770f0eda54464df50aa4a7b9d191313efe76441`.
-- tree SHA-256. `19368945274d5ed4b91ff41a164de58faf101f7fa0a39aa88525d7aca0103f39`.
+- plan_source. Supplied keeper contract, as recorded in this item's reviewed batch draft. SHA-256 7a443199f79e0ecbc3b917db670d986f1a86f85cd2a55ab1d5524f60c506a4c3
+- base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
+- card SHA-256. 316dfbac00d38c19d99243e74bf19ee63fed13fd13747609a1ea1858432d7ffc
+- tree SHA-256. 89fb275720dfdef5b56a0e9321401003f465035b4c2c9353a5bf3846d8869132
 - evidence_after_deploy. One authorized canary row with paired run identities, installed revision, fixture denial and the SSH fetch result.
 
 ## Objective
@@ -26,12 +26,14 @@ Start an ordinary native writer and complete one turn. Resume that run via `pg-s
 
 Use the native resume route described in `docs/native-codex-writer.md` and the installed profile. The older host-readiness draft is reused for the evidence format. Compare the identity saved by the start with the actual resumed identity.
 
+## Entry points
+
+- E1. Resumed native session.
+- E2. Resume identity and SSH diagnostic.
+
 ## Tests
 
-The acceptance observations below run against the requested evidence source.
-
-- E1. Verify that a healthy native writer finishes a turn, then resumes with the original session identity. In that resumed context, record the fixture read denial and an authenticated, host-verified SSH fetch against the approved remote.
-- B1. If the resume is refused or SSH fails, record sanitized diagnostics. A fresh session or a fetch outside the resumed writer cannot pass E1.
+The card command asserts the evidence shape. The live observations in Acceptance supply the judged evidence.
 
 ## Non-goals
 
@@ -39,9 +41,14 @@ The report is the writable deliverable. A profile modification needs its own app
 
 ## Acceptance
 
-Record both observations whether the check passes or fails. Emit one canary row with `DENIED` and `FETCH-OK` only with matching session proof, installed revision, UTC and exit results. The card command checks the report row. Close only with E1 and a real SSH fetch from the resumed writer.
+Write one pipe-delimited canary row with ten data cells in order: canary, DENIED, FETCH-OK, UTC in second-resolution Z form, full installed revision, original session proof label, resumed session proof label, read result exit, fetch exit and sanitized transcript reference. Assign the same non-placeholder session label to both outcomes only after comparing their actual session identities in the authorized evidence. The fixture read exits 1 and the SSH fetch exits 0. Any different result or a second canary verdict row fails. Record both observations even when the canary does not pass.
 
-Run `awk -F '|' '/^\| canary \| DENIED \| FETCH-OK \|/ { if (NF < 8 || $0 ~ /\|[[:space:]]*\|/) bad=1; n++ } END { exit !(n==1 && !bad) }' docs/evidence/SANDBOX-RESUME-AND-SSH-LIVE-CHECK.md`.
+| Row | Entry | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | Matching session proof, denied fixture read and validated SSH fetch are recorded. | judged E1: session identity requires transcript comparison / compare both identities and verify both exit codes / same-session proof and canary row |
+| B2 | E2 | An unpaired or failed run is recorded and cannot supply a passing row. | judged E2: diagnostic attribution requires session records / keep both outcomes for routing / original and resumed records |
+
+Run the card's `check_cmd` from the repository root.
 
 ## Questions
 

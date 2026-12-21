@@ -1,1 +1,10 @@
-path	write	budget	entry points	new or changed
+path	disposition	required	row IDs	label
+docs/routing.md	read	yes	E1 E2	base reference
+rust/pg-spawnd/src/records.rs	read	yes	E1 E2	base reference
+src/plangraph/keeper/cli.py	read	yes	E1 E2	base reference
+src/plangraph/keeper/cli_verbs.py	read	yes	E1 E2	base reference
+src/plangraph/keeper/store.py	read	yes	E1 E2	base reference
+src/plangraph/keeper/store_cards.py	read	yes	E1 E2	base reference
+src/plangraph/keeper/store_read.py	read	yes	E1 E2	base reference
+src/plangraph/routing_support/risk.py	read	yes	E1 E2	base reference
+tests/test_risk_path_classifier.py	read	yes	E1 E2	base reference

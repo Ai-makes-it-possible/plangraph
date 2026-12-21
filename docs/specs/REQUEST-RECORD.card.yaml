@@ -28,10 +28,10 @@
         "docs/KEEPER.md",
         "docs/keeper-postgres.md",
         "capabilities.toml",
-        "docs-map.d/<fragment-for-keeper-requests>.map",
-        "docs-map.d/<fragment-for-keeper-requests-test>.map",
         "changelog.d/REQUEST-RECORD.md",
-        "docs/TESTING.md"
+        "docs/TESTING.md",
+        "docs-map.d/4e2a3c7b733aa92225ba30efd5de865423e7686035427ad3d9dc36fb54b25efb.map",
+        "docs-map.d/2d4d323bafe4618b35f7eb3a567b695e18fa254d578e10c5891890e4144817d1.map"
       ],
       "exports": [
         "keeper request lifecycle",
@@ -43,10 +43,10 @@
       ],
       "smoke_checks": [
         "git diff --check",
-        "rg -n -F -e 'fn request_migration_preserves_existing_keeper(' -- rust/plangraph-cli/tests/keeper_requests.rs # E1 new",
-        "rg -n -F -e 'fn request_dedup_returns_canonical_record(' -- rust/plangraph-cli/tests/keeper_requests.rs # B1 new",
-        "rg -n -F -e 'fn request_convert_retry_creates_once(' -- rust/plangraph-cli/tests/keeper_requests.rs # B2 new",
-        "rg -n -F -e 'fn request_rollback_preserves_planned_state(' -- rust/plangraph-cli/tests/keeper_requests.rs # X1 new"
+        "rg -n -F -e 'fn request_migration_preserves_existing_keeper(' -- rust/plangraph-cli/tests/keeper_requests.rs # X1 new",
+        "rg -n -F -e 'fn request_dedup_returns_canonical_record(' -- rust/plangraph-cli/tests/keeper_requests.rs # X2 new",
+        "rg -n -F -e 'fn request_convert_retry_creates_once(' -- rust/plangraph-cli/tests/keeper_requests.rs # X3 new",
+        "rg -n -F -e 'fn request_rollback_preserves_planned_state(' -- rust/plangraph-cli/tests/keeper_requests.rs # X4 new"
       ],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_requests",
       "heldout_check": null,
