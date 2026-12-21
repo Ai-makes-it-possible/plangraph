@@ -24,8 +24,6 @@
         "rust/pg-spawnd/tests/review_block_rule.rs",
         "docs/REVIEW-METHOD.md",
         "changelog.d/review-evidenced-block-rule.md",
-        "docs-map.d/458389b61ce178669885f3b859e301bae68c7912eeee16c961c79bbb2caf75f4.map",
-        "docs-map.d/d092eec790f13619244a766e03daec34c359092d8e0c07e224d052a97da14eb2.map",
         "docs/SPAWNER.md",
         "docs/native-codex-writer.md",
         "rust/plangraph-cli/src/review.rs",
@@ -33,7 +31,7 @@
         "rust/worker-core/src/review_part_acceptance.rs",
         "rust/pg-spawnd/src/review_part_scope.rs",
         "rust/plangraph-cli/tests/review_block_prompt.rs",
-        "docs-map.d/1d0b99aa6a31fe3d65db3ebbfcddc2702d35d83e6c3720630d927b818192926b.map"
+        "docs-map.d/<fragment>.map"
       ],
       "exports": [
         "finding_evidence",

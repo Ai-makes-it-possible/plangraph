@@ -28,9 +28,8 @@
         "docs/spawner-leg-state.md",
         "capabilities.toml",
         "changelog.d/review-hydrogen-catalog-order.md",
-        "docs-map.d/0323e48547f68d0a6554fcf6390c8f7402ec32890ad195203ef77622d475a2c1.map",
-        "docs-map.d/50f3cd35d887429f9944b0cb332874d75073ded838bad95ceeebef57ee58b518.map",
-        "docs/routing.md"
+        "docs/routing.md",
+        "docs-map.d/<fragment>.map"
       ],
       "exports": [
         "review-order"

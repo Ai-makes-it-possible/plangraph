@@ -19,13 +19,13 @@
         "docs/routing.md",
         "capabilities.toml",
         "changelog.d/review-seat-plan-capacity.md",
-        "docs-map.d/5158540862ec3e9f37de74d619a34edeea91c262c2ea77e6d92c56bf3d304cb0.map",
-        "docs-map.d/3399cfdcc2db9e2d9cd18b02705348c4ce99bb4084843065ef896dcfca7d6428.map",
         "docs/SPAWNER.md",
         "rust/pg-spawnd/src/runs.rs",
         "rust/pg-spawnd/src/review_retry.rs",
         "rust/pg-spawnd/src/spawn.rs",
-        "rust/pg-spawnd/src/review_part_shadow.rs"
+        "rust/pg-spawnd/src/review_part_shadow.rs",
+        "rust/pg-spawnd/src/review_split.rs",
+        "docs-map.d/<fragment>.map"
       ],
       "exports": [
         "admit",
@@ -43,7 +43,7 @@
         "money",
         "live-step"
       ],
-      "estimate_tokens": 105958
+      "estimate_tokens": 108062
     }
   }
 }

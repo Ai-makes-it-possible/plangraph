@@ -24,13 +24,12 @@
         "docs/native-codex-writer.md",
         "changelog.d/review-exact-head-check-stamp.md",
         "rust/plangraph-cli/src/review_outcome.rs",
-        "docs-map.d/8b57d0ab185fe10453ea86b30fe39db43e77b8224f10af0588723914292c68d9.map",
         "docs/REVIEW-METHOD.md",
         "docs/SPAWNER.md",
         "rust/plangraph-cli/src/review.rs",
         "rust/plangraph-cli/src/review_seat_completion.rs",
         "rust/plangraph-cli/tests/review_accept_stamp_cli.rs",
-        "docs-map.d/d2a498c0b5627086cc4ae74426120dfcbaeb3b4eac5ae6783575cd9aa7a3ebd8.map"
+        "docs-map.d/<fragment>.map"
       ],
       "exports": [
         "record_head_acceptance"

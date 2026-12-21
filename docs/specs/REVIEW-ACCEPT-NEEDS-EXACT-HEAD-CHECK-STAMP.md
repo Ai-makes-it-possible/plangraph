@@ -2,8 +2,8 @@
 
 - plan_source. Operator item A review ACCEPT counts only with an exact-head check stamp; a seat that ran no tests cannot accept code that does not compile SHA-256 29922ab6e14a9da7f767b5a9191beb22907a418839204df7845b913ffb7b2204
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 729f3a171e73ee5db986447585bf03aecd218b878ca94daab95231820a3c2922
-- tree SHA-256. 5e26f2353afa414b2a9ace2c494f7ef10f50500ed753b88884625403dd65bfd1
+- card SHA-256. 836dae3061b4c2032129e4c28cda34fa31e2f4235e8e6cbc16a4ff3b75c3d667
+- tree SHA-256. 4d1879bd459320de6fb17a28479161869490ee4fa2b1c4879b7a544b93ecd527
 - evidence_after_deploy. Verify every train-4 batch acceptance carries a trusted check-role stamp bound to that review head. Report each acceptance with matching receipt identity and any needs-check runs, including seats that reported no tests.
 
 ## Objective
@@ -24,7 +24,7 @@ Require a passing check-role stamp for the exact reviewed commit before counting
 ## Call paths
 
 - E1. Route native single, grouped and batch-review acceptance through `rust/pg-spawnd/src/native_writer_review_record.rs::record_head_acceptance`. Include the sanitized check-role result in the brief. Route CLI seat evaluation through `rust/plangraph-cli/src/review_outcome.rs::evaluate_seat_record` and pass the same verified stamp to each publication path.
-- E2. Enforce before the ordinary CLI approval write in `rust/plangraph-cli/src/review.rs:614–635`, the separate split approval in `rust/plangraph-cli/src/review_join.rs::write_approval`, and the late result in `rust/plangraph-cli/src/review_seat_completion.rs::finish`. Carry the trusted repository, head and stamp reference from dispatch into the deferred run binding. On a missing, failed or mismatched stamp, publish needs-check rather than a late PASS or an approval. Verify the saved identity on resume. Apply the same receipt validation when `review_join.rs::approval_families` reads newly published approvals for `rust/plangraph-cli/src/review_gate.rs::check`.
+- E2. Enforce before the ordinary CLI approval write in `rust/plangraph-cli/src/review.rs:614–635`, the separate split approval in `rust/plangraph-cli/src/review_join.rs::write_approval`, and the late result in `rust/plangraph-cli/src/review_seat_completion.rs::finish`. Carry the trusted repository, head and stamp reference from dispatch into the deferred run binding. On a missing, failed or mismatched stamp, publish needs-check rather than a late PASS or an approval. Verify the saved identity on resume. Apply the same receipt validation when `rust/plangraph-cli/src/review_join.rs::approval_families` reads newly published approvals for `rust/plangraph-cli/src/review_gate.rs::check`.
 - Coordinate the shared native and CLI binders with REVIEW-MD-FINDINGS and REVIEW-BLOCK-RULE. The check-role stamp and the selected-test receipt in `rust/pg-spawnd/src/review_check_receipt.rs` are separate proofs.
 
 ## Reuse
@@ -33,9 +33,9 @@ Require a passing check-role stamp for the exact reviewed commit before counting
 
 ## Tests
 
-- X1. E1, changed. cargo target review_accept_stamp::review_accept_without_exact_passing_stamp_is_needs_check. Asserts B1's missing, failed, malformed and other-head stamps cause needs-check while the same valid review counts with a passing exact-head stamp
-- X2. E1, changed. cargo target review_accept_stamp::group_and_resumed_accepts_validate_the_same_stamp. Asserts B2's group joins and resume enforce the check while a seat with TESTS none can count only with a valid check-role stamp
-- X3. E2, changed. cargo target review_accept_stamp_cli::foreground_split_and_late_publication_require_the_stamp. Asserts B3's real split and non-split approval writers and the deferred finisher refuse an absent or wrong-repository or wrong-head stamp, then publish with the matching passing stamp
+- X1. E1, changed. cargo target review_accept_stamp::review_accept_without_exact_passing_stamp_is_needs_check. Asserts B1's missing, failed, malformed and other-head stamps cause needs-check while the same valid review counts with a passing exact-head stamp. Test file `rust/pg-spawnd/tests/review_accept_stamp.rs` (new).
+- X2. E1, changed. cargo target review_accept_stamp::group_and_resumed_accepts_validate_the_same_stamp. Asserts B2's group joins and resume enforce the check while a seat with TESTS none can count only with a valid check-role stamp. Test file `rust/pg-spawnd/tests/review_accept_stamp.rs` (new).
+- X3. E2, changed. cargo target review_accept_stamp_cli::foreground_split_and_late_publication_require_the_stamp. Asserts B3's real split and non-split approval writers and the deferred finisher refuse an absent or wrong-repository or wrong-head stamp, then publish with the matching passing stamp. Test file `rust/plangraph-cli/tests/review_accept_stamp_cli.rs` (new).
 
 ## Non-goals
 
@@ -53,7 +53,7 @@ Require a passing check-role stamp for the exact reviewed commit before counting
 
 Update `docs/REVIEW-METHOD.md`, `docs/SPAWNER.md`, `docs/native-codex-writer.md` for the affected entry points and committed documentation map.
 
-Map the new Rust sources and tests to the corresponding guide with the source-keyed fragments in the write set, using `rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path`.
+Before dispatch, expand `docs-map.d/<fragment>.map` in the implementation card and tree to one exact source-keyed row per new Rust file without a matching committed rule. Derive each path with the public `rust/worker-core/src/writer_docs_map.rs::fragment_path` export and map the source to its write-set guide.
 
 ## Open questions
 

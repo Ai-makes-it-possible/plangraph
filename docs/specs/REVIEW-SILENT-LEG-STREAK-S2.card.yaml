@@ -16,8 +16,7 @@
         "rust/pg-spawnd/tests/review_silence_route.rs",
         "docs/spawner-seats.md",
         "changelog.d/review-silent-leg-streak-s2.md",
-        "docs-map.d/d68dec9b23a66d25ff7692454804b7f384151ab43bfb9768809d9bf12f1a393a.map",
-        "docs-map.d/e59175c60396665818870ec1f9d54703fac6e868ecd85eb7a8b4ece105fcb3e1.map"
+        "docs-map.d/<fragment>.map"
       ],
       "exports": [
         "suppress_silent"

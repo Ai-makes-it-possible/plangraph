@@ -22,8 +22,7 @@
         "docs/spawner-seats.md",
         "capabilities.toml",
         "changelog.d/review-read-only-launch-policy.md",
-        "docs-map.d/97d01acf2198c5cae33859209fb28660b5a8bab53dfccb3caf12c384e9cdfe38.map",
-        "docs-map.d/ab6c62f4ac2ba9dc72813efe4d030b4de918f9619d4756121c7b01f50c976770.map"
+        "docs-map.d/<fragment>.map"
       ],
       "exports": [
         "review_policy_refusal",

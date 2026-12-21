@@ -2,8 +2,8 @@
 
 - plan_source. Operator item Only evidenced findings block; no-verdict replaced by next seat; seat prompt source roles SHA-256 de629e10a691ccbedbaa4d4bc1d5cd655967832ad25661faabfb65edba383d1c
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 823d109f6607299f27a29d770edee5ac6b92168f8e41c3a188e90cf56b1d79c0
-- tree SHA-256. 3c80a3d4b2de7611c9254ffe43c261013647113cbaf88771d796b8d7896c0d3c
+- card SHA-256. b51a670b588a2b25912c1748c7873aee9d2b97c377087cf35d1c90424f66df37
+- tree SHA-256. ce25f473e9bd743c4c864884ffd2af40cbaa0bd3c85dc96786f2ff44a895b282
 - evidence_after_deploy. No deployment is specified. Retain exact-head receipts showing the promoted blocker, advisory and no-verdict paths during implementation review.
 
 ## Objective
@@ -34,11 +34,11 @@ Count only evidenced findings as blockers and advance to the next eligible seat 
 
 ## Tests
 
-- X1. E1, changed. cargo target review_block_rule::evidence_paths_block_and_unchecked_claims_stay_advisory. Asserts B1's each allowed evidence branch independently blocks and a wrong-head receipt, bare clause, unchecked claim and same-family pair do not
-- X2. E1, changed. cargo target review_block_rule::missing_verdict_advances_without_changing_coverage. Asserts B2's next eligible seat selection after a reply without a canonical verdict, with the same pinned review inputs
-- X3. E1, changed. cargo target review_block_rule::repeated_signature_halts_fix_loop_once. Asserts B3's a repeated normalized signature stops the loop while duplicate delivery of one run does not
-- X4. E2, changed. cargo target review_block_rule::actual_rust_review_prompts_preserve_source_roles. Asserts B4's whole and split native prompt bytes carry the labels and writer or diff data cannot promote itself to operator instructions
-- X5. E2, changed. cargo target review_block_prompt::cli_review_emits_same_source_roles. Asserts B4's real CLI prompt carries the same labels
+- X1. E1, changed. cargo target review_block_rule::evidence_paths_block_and_unchecked_claims_stay_advisory. Asserts B1's each allowed evidence branch independently blocks and a wrong-head receipt, bare clause, unchecked claim and same-family pair do not. Test file `rust/pg-spawnd/tests/review_block_rule.rs` (new).
+- X2. E1, changed. cargo target review_block_rule::missing_verdict_advances_without_changing_coverage. Asserts B2's next eligible seat selection after a reply without a canonical verdict, with the same pinned review inputs. Test file `rust/pg-spawnd/tests/review_block_rule.rs` (new).
+- X3. E1, changed. cargo target review_block_rule::repeated_signature_halts_fix_loop_once. Asserts B3's a repeated normalized signature stops the loop while duplicate delivery of one run does not. Test file `rust/pg-spawnd/tests/review_block_rule.rs` (new).
+- X4. E2, changed. cargo target review_block_rule::actual_rust_review_prompts_preserve_source_roles. Asserts B4's whole and split native prompt bytes carry the labels and writer or diff data cannot promote itself to operator instructions. Test file `rust/pg-spawnd/tests/review_block_rule.rs` (new).
+- X5. E2, changed. cargo target review_block_prompt::cli_review_emits_same_source_roles. Asserts B4's real CLI prompt carries the same labels. Test file `rust/plangraph-cli/tests/review_block_prompt.rs` (new).
 
 ## Non-goals
 
@@ -57,7 +57,7 @@ Count only evidenced findings as blockers and advance to the next eligible seat 
 
 Update `docs/REVIEW-METHOD.md`, `docs/SPAWNER.md`, `docs/native-codex-writer.md` for the affected entry points and committed documentation map.
 
-Map the new Rust sources and tests to the corresponding guide with the source-keyed fragments in the write set, using `rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path`.
+Before dispatch, expand `docs-map.d/<fragment>.map` in the implementation card and tree to one exact source-keyed row per new Rust file without a matching committed rule. Derive each path with the public `rust/worker-core/src/writer_docs_map.rs::fragment_path` export and map the source to its write-set guide.
 
 ## Open questions
 

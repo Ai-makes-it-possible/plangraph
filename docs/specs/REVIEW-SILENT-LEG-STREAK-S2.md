@@ -2,8 +2,8 @@
 
 - plan_source. Operator item A review leg that stays silent several runs in a row is suppressed for 24 h, with a correct, deduplicated streak SHA-256 1a00039cfb23c5e34f66d2e4f97db1b7d35a7ec78fde158d5dddb88695870497
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. d582317580f16a0703e88b43a0df44f2d084fc796bba66609b56123fa8b428c4
-- tree SHA-256. e7420b360bfbf93a7723d3e1888821428c073d7ebbe21f5260021ddb45a69740
+- card SHA-256. 61d79fd4bb61faf54ff142030b94b830079f394ea2112fd574fd75d70cd93d22
+- tree SHA-256. d473f5c36af61d867e285b1ec9ed66eca930fdf7c82764f0279d17150206b015
 - evidence_after_deploy. The item needs a green implementation lane and ACCEPT by another model family. No deployment is specified.
 
 ## Objective
@@ -31,10 +31,10 @@ Suppress a reviewer leg for 24 hours after a deduplicated streak of silent termi
 
 ## Tests
 
-- X1. E1, changed. cargo target review_silence_route::duplicate_after_205_outcomes_does_not_complete_streak. Asserts B1's a replay after 205 other outcomes counts once and a genuinely distinct run completes the streak
-- X2. E1, changed. cargo target review_silence_route::terminal_save_before_first_route_uses_old_history. Asserts B2's the first route sees older records after the newest terminal save has already happened
-- X3. E1, changed. cargo target review_silence_route::record_23_hours_old_counts_then_suppression_expires. Asserts B3's the 23-hour-old outcome participates and the leg returns at the 24-hour suppression boundary
-- X4. E1, changed. cargo target review_silence_route::integer_attempts_falls_back_to_chosen_leg. Asserts B4's attempts set to 1 is accepted and contributes to the chosen leg without an error
+- X1. E1, changed. cargo target review_silence_route::duplicate_after_205_outcomes_does_not_complete_streak. Asserts B1's a replay after 205 other outcomes counts once and a genuinely distinct run completes the streak. Test file `rust/pg-spawnd/tests/review_silence_route.rs` (new).
+- X2. E1, changed. cargo target review_silence_route::terminal_save_before_first_route_uses_old_history. Asserts B2's the first route sees older records after the newest terminal save has already happened. Test file `rust/pg-spawnd/tests/review_silence_route.rs` (new).
+- X3. E1, changed. cargo target review_silence_route::record_23_hours_old_counts_then_suppression_expires. Asserts B3's the 23-hour-old outcome participates and the leg returns at the 24-hour suppression boundary. Test file `rust/pg-spawnd/tests/review_silence_route.rs` (new).
+- X4. E1, changed. cargo target review_silence_route::integer_attempts_falls_back_to_chosen_leg. Asserts B4's attempts set to 1 is accepted and contributes to the chosen leg without an error. Test file `rust/pg-spawnd/tests/review_silence_route.rs` (new).
 
 ## Non-goals
 
@@ -53,7 +53,7 @@ Suppress a reviewer leg for 24 hours after a deduplicated streak of silent termi
 
 Update `docs/spawner-seats.md` for the affected entry points and committed documentation map.
 
-Map the new Rust sources and tests to the corresponding guide with the source-keyed fragments in the write set, using `rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path`.
+Before dispatch, expand `docs-map.d/<fragment>.map` in the implementation card and tree to one exact source-keyed row per new Rust file without a matching committed rule. Derive each path with the public `rust/worker-core/src/writer_docs_map.rs::fragment_path` export and map the source to its write-set guide.
 
 ## Open questions
 

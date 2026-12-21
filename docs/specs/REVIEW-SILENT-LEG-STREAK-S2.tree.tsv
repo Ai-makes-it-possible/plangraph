@@ -2,11 +2,10 @@ path	disposition	required	row IDs	label
 rust/pg-spawnd/src/placement.rs	write	yes	E1	changed (budget 60 lines)
 rust/pg-spawnd/src/review_health.rs	write	yes	E1	changed (budget 60 lines)
 rust/pg-spawnd/src/review_silence.rs	write	yes	E1	new (budget 160 lines)
-rust/pg-spawnd/tests/review_silence_route.rs	write	yes	E1	new (budget 200 lines)
+rust/pg-spawnd/tests/review_silence_route.rs	write	yes	E1 B1 B2 B3 B4 X1 X2 X3 X4	new (budget 200 lines)
 docs/spawner-seats.md	write	yes	E1	changed (budget 45 lines)
 changelog.d/review-silent-leg-streak-s2.md	write	yes	E1	new (budget 1 lines)
-docs-map.d/d68dec9b23a66d25ff7692454804b7f384151ab43bfb9768809d9bf12f1a393a.map	write	yes	E1	new (budget 1 lines)
-docs-map.d/e59175c60396665818870ec1f9d54703fac6e868ecd85eb7a8b4ece105fcb3e1.map	write	yes	E1	new (budget 1 lines)
+docs-map.d/<fragment>.map	write	yes	E1	new (budget 2 one-line fragments)
 src/plangraph/spawner/exit_outcome.py	read	yes	E1	base
 src/plangraph/planner/measured_down.py	read	yes	E1	base
 rust/pg-spawnd/src/records.rs	read	yes	E1	base

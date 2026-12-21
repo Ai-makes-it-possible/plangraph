@@ -3,10 +3,10 @@ catalog/ai-registry.json	write	yes	E1	changed (budget 45 lines)
 configuration/opencode/providers.json	write	yes	E1	changed (budget 45 lines)
 deploy/omniroute/combos.json	write	yes	E1	changed (budget 130 lines)
 deploy/omniroute/probes/review-go-max.tsv	write	yes	E1	new (budget 45 lines)
-rust/pg-spawnd/tests/review_max_legs.rs	write	yes	E1	new (budget 200 lines)
+rust/pg-spawnd/tests/review_max_legs.rs	write	yes	E1 B1 X1	new (budget 200 lines)
 docs/routing.md	write	yes	E1	changed (budget 45 lines)
 changelog.d/review-go-max-legs.md	write	yes	E1	new (budget 1 lines)
-docs-map.d/09b9d948a262f6e0a4add9e7f38598509effd068189c3e31d87a9e755184770e.map	write	yes	E1	new (budget 1 lines)
+docs-map.d/<fragment>.map	write	yes	E1	new (budget 1 one-line fragments)
 skills/routing-registry/SKILL.md	read	yes	E1	base
 tools/registry.py	read	yes	E1	base
 tools/combo-contract.py	read	yes	E1	base

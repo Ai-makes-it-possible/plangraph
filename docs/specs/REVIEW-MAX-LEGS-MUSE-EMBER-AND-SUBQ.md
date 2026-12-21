@@ -2,8 +2,8 @@
 
 - plan_source. Operator item muse-ember-1.1-max and subq-max are review seats beside Hydrogen high and Kimi K3.1 Pro SHA-256 7aceda185182b1c12c9fb5fa29e17b99f7ff40e6cfd066f2ac0e6f6164eb8646
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 483e2a62a6783da47303a3eacd9375cde87a763b1c177f9f9aef33f8dfc98cce
-- tree SHA-256. d7adf2f934da033aef724fd1c0c40d9d1b68e0bb1dbba5b1ca5a62e7b806435e
+- card SHA-256. 15afd4091742f5652ec20e3b0d52da1b2d04792c3f628c574f58f2fcadf001e5
+- tree SHA-256. 9dbbdc9d51e90d4e1d3ccdc1c755379b7386da53f0ca7dfde7c39ab9927141fb
 - evidence_after_deploy. Record authorized served-model probe receipts and one completed live review that used either exact Go Max ID. Capture the catalog/render check. Any live OmniRoute apply requires the routing-registry GO sequence.
 
 ## Objective
@@ -32,7 +32,7 @@ Register and verify the exact paid Go Muse Ember Max and SubQ Max IDs as eligibl
 
 ## Tests
 
-- X1. E1, changed. cargo target review_max_legs::exact_paid_max_ids_are_in_review_pool. Asserts B1's both exact eligible Go IDs next to Hydrogen and Kimi, with the intended Muse/SubQ ordering, family exclusion, a failed probe withholding its leg, and successful fixture launches through the real adapter
+- X1. E1, changed. cargo target review_max_legs::exact_paid_max_ids_are_in_review_pool. Asserts B1's both exact eligible Go IDs next to Hydrogen and Kimi, with the intended Muse/SubQ ordering, family exclusion, a failed probe withholding its leg, and successful fixture launches through the real adapter. Test file `rust/pg-spawnd/tests/review_max_legs.rs` (new).
 
 ## Non-goals
 
@@ -48,7 +48,7 @@ Register and verify the exact paid Go Muse Ember Max and SubQ Max IDs as eligibl
 
 Update `docs/routing.md` for the affected entry points and committed documentation map.
 
-Map the new Rust sources and tests to the corresponding guide with the source-keyed fragments in the write set, using `rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path`.
+Before dispatch, expand `docs-map.d/<fragment>.map` in the implementation card and tree to one exact source-keyed row per new Rust file without a matching committed rule. Derive each path with the public `rust/worker-core/src/writer_docs_map.rs::fragment_path` export and map the source to its write-set guide.
 
 ## Open questions
 

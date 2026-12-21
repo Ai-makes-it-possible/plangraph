@@ -2,8 +2,8 @@
 
 - plan_source. Operator item REVIEW.md per repo + finding schema (tier, class, file:line, trigger, consequence) + evidence gate + count-first seat summary SHA-256 2b54c580595013637185f1d80cea7982cbb2f53370d5ee0516634d5fb59cb1e7
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 67551abd30e47cacfde12936d9b9efada764c4c7658a89e107e8732c7a34dbab
-- tree SHA-256. de799f9b2c3e0580b7b81ee3ea9dff298e3f3bacde73825a72abd7960d642fdc
+- card SHA-256. cf64a1c10931e3dd994a4c7e29e7b3a86b14e0c2747c0acb5a6f3008b78f2b38
+- tree SHA-256. 76c20069744807355291a6792cd101220d93a79d04469df736124fb495c4bb93
 - evidence_after_deploy. Keep review_md_active off until OS-REVIEW-MD-V1 operator approval. For activation retain the reviewed guide digest, the gate receipt for two non-Claude seats and judge, and the exact prompt digest for the round.
 
 ## Objective
@@ -34,12 +34,12 @@ Make structured, evidenced review findings and a versioned repository review gui
 
 ## Tests
 
-- X1. E1, changed. cargo target review_findings_round::missing_trigger_or_location_is_reasked_once_then_low. Asserts B1's an invalid location or trigger re-ask exactly once and LOW when the finding remains incomplete
-- X2. E1, changed. cargo target review_findings_round::pre_existing_finding_stays_advisory_with_summary_counts. Asserts B2's the reply starts with counts and pre-existing findings stay nonblocking
-- X3. E1, changed. cargo target review_findings_round::guide_activation_and_high_prompt_bytes_are_round_scoped. Asserts B3's inactive guide exclusion, post-preamble insertion once approved, identical sibling prompt bytes, and HIGH threat model plus TEST-DISCRIMINATION
-- X4. E1, changed. cargo target review_findings_round::guide_gate_requires_two_distinct_non_claude_seats_and_judge. Asserts B4's a gate receipt rejecting incomplete or invalid seat and judge coverage
-- X5. E2, changed. cargo target site_config::review_md_active_is_opt_in. Asserts B5's real typed parser accepts explicit false and true, defaults to off, and rejects unknown keys and bad types
-- X6. E1, changed. cargo target review_findings_cli::cli_uses_structured_seat_findings. Asserts B6's real CLI seat response reports counts and keeps pre-existing findings advisory
+- X1. E1, changed. cargo target review_findings_round::missing_trigger_or_location_is_reasked_once_then_low. Asserts B1's an invalid location or trigger re-ask exactly once and LOW when the finding remains incomplete. Test file `rust/pg-spawnd/tests/review_findings_round.rs` (new).
+- X2. E1, changed. cargo target review_findings_round::pre_existing_finding_stays_advisory_with_summary_counts. Asserts B2's the reply starts with counts and pre-existing findings stay nonblocking. Test file `rust/pg-spawnd/tests/review_findings_round.rs` (new).
+- X3. E1, changed. cargo target review_findings_round::guide_activation_and_high_prompt_bytes_are_round_scoped. Asserts B3's inactive guide exclusion, post-preamble insertion once approved, identical sibling prompt bytes, and HIGH threat model plus TEST-DISCRIMINATION. Test file `rust/pg-spawnd/tests/review_findings_round.rs` (new).
+- X4. E1, changed. cargo target review_findings_round::guide_gate_requires_two_distinct_non_claude_seats_and_judge. Asserts B4's a gate receipt rejecting incomplete or invalid seat and judge coverage. Test file `rust/pg-spawnd/tests/review_findings_round.rs` (new).
+- X5. E2, changed. cargo target site_config::review_md_active_is_opt_in. Asserts B5's real typed parser accepts explicit false and true, defaults to off, and rejects unknown keys and bad types. Test file `rust/plangraph-cli/tests/site_config.rs` (changed).
+- X6. E1, changed. cargo target review_findings_cli::cli_uses_structured_seat_findings. Asserts B6's real CLI seat response reports counts and keeps pre-existing findings advisory. Test file `rust/plangraph-cli/tests/review_findings_cli.rs` (new).
 
 ## Non-goals
 
@@ -60,7 +60,7 @@ Make structured, evidenced review findings and a versioned repository review gui
 
 Update `docs/REVIEW-METHOD.md`, `docs/SPAWNER.md`, `docs/site-config.md`, `docs/spawner-seats.md` for the affected entry points and committed documentation map.
 
-Map the new Rust sources and tests to the corresponding guide with the source-keyed fragments in the write set, using `rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path`.
+Before dispatch, expand `docs-map.d/<fragment>.map` in the implementation card and tree to one exact source-keyed row per new Rust file without a matching committed rule. Derive each path with the public `rust/worker-core/src/writer_docs_map.rs::fragment_path` export and map the source to its write-set guide.
 
 ## Open questions
 

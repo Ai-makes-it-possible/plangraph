@@ -2,8 +2,8 @@
 
 - plan_source. Operator item the review inline-launch boundary test drives the real runner with a fixture reviewer that reports its own cwd, exact HEAD and empty remote list SHA-256 7b4298fda9f6d69bcdeb955949715ccd98f8a9432364862a11ce7212b7762c65
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. c044b0f6824b6fcbbb84532647c70e322f9657974c68d176c9ccc13fd1675a77
-- tree SHA-256. ee83483801f53f6fd351fe471d18dbc2fca3e4d51e1dae5086d419c666d61085
+- card SHA-256. f19aaa704f6d2ab08887eb014202ca30745ebc209bba376cddfa3c55f72c4d3c
+- tree SHA-256. 4e61bda503e7943d6e6efd8fdb35ec2dd67115d2ab5d8c2f3b66005f9246bf9a
 - evidence_after_deploy. No deployment is needed for the local fixture regression.
 
 ## Objective
@@ -30,7 +30,7 @@ Prove the receiving spawner starts a real fixture reviewer in a detached checkou
 
 ## Tests
 
-- X1. E1, changed. cargo target review_inline_boundary::reviewer_process_witnesses_pinned_detached_remote_free_checkout. Asserts B1's a fixture child actually starts and witnesses the expected cwd, detached exact HEAD and an empty remote list
+- X1. E1, changed. cargo target review_inline_boundary::reviewer_process_witnesses_pinned_detached_remote_free_checkout. Asserts B1's a fixture child actually starts and witnesses the expected cwd, detached exact HEAD and an empty remote list. Test file `rust/pg-spawnd/tests/review_inline_boundary.rs` (new).
 
 ## Non-goals
 
@@ -46,7 +46,7 @@ Prove the receiving spawner starts a real fixture reviewer in a detached checkou
 
 Document the receiving test and its historical reproduction in `docs/SPAWNER.md`.
 
-Map the new Rust sources and tests to the corresponding guide with the source-keyed fragments in the write set, using `rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path`.
+Before dispatch, expand `docs-map.d/<fragment>.map` in the implementation card and tree to one exact source-keyed row per new Rust file without a matching committed rule. Derive each path with the public `rust/worker-core/src/writer_docs_map.rs::fragment_path` export and map the source to its write-set guide.
 
 ## Open questions
 

@@ -7,17 +7,16 @@ rust/pg-spawnd/src/native_writer_review_part_join.rs	write	yes	E1	changed (budge
 rust/pg-spawnd/src/native_batch_steps_actions.rs	write	yes	E1	changed (budget 60 lines)
 rust/plangraph-cli/src/review_dispatch.rs	write	yes	E1 E2	changed (budget 60 lines)
 rust/plangraph-cli/src/review_join.rs	write	yes	E2	changed (budget 60 lines)
-rust/pg-spawnd/tests/review_accept_stamp.rs	write	yes	E1	new (budget 200 lines)
+rust/pg-spawnd/tests/review_accept_stamp.rs	write	yes	E1 B1 B2 X1 X2	new (budget 200 lines)
 docs/native-codex-writer.md	write	yes	E1	changed (budget 45 lines)
 changelog.d/review-exact-head-check-stamp.md	write	yes	E1	new (budget 1 lines)
 rust/plangraph-cli/src/review_outcome.rs	write	yes	E1 E2	changed (budget 60 lines)
-docs-map.d/8b57d0ab185fe10453ea86b30fe39db43e77b8224f10af0588723914292c68d9.map	write	yes	E1	new (budget 1 lines)
 docs/REVIEW-METHOD.md	write	yes	E1	changed (budget 45 lines)
 docs/SPAWNER.md	write	yes	E1	changed (budget 45 lines)
 rust/plangraph-cli/src/review.rs	write	yes	E2	changed (budget 60 lines)
 rust/plangraph-cli/src/review_seat_completion.rs	write	yes	E2	changed (budget 60 lines)
-rust/plangraph-cli/tests/review_accept_stamp_cli.rs	write	yes	E2	new (budget 200 lines)
-docs-map.d/d2a498c0b5627086cc4ae74426120dfcbaeb3b4eac5ae6783575cd9aa7a3ebd8.map	write	yes	E2	new (budget 1 line)
+rust/plangraph-cli/tests/review_accept_stamp_cli.rs	write	yes	E2 B3 X3	new (budget 200 lines)
+docs-map.d/<fragment>.map	write	yes	E1 E2	new (budget 2 one-line fragments)
 rust/worker-core/src/fast_check_stamp.rs	read	yes	E1	base
 rust/worker-core/src/worktree.rs	read	yes	E1	base
 rust/plangraph-cli/src/fast_checks.rs	read	yes	E1	base

@@ -22,7 +22,7 @@
         "rust/pg-spawnd/tests/review_max_legs.rs",
         "docs/routing.md",
         "changelog.d/review-go-max-legs.md",
-        "docs-map.d/09b9d948a262f6e0a4add9e7f38598509effd068189c3e31d87a9e755184770e.map"
+        "docs-map.d/<fragment>.map"
       ],
       "exports": [
         "review-route"

@@ -17,8 +17,7 @@
         "changelog.d/review-inline-observed-boundary.md",
         "rust/pg-spawnd/tests/fixtures/review_inline_witness.rs",
         "docs/SPAWNER.md",
-        "docs-map.d/4a3f986b180b45a4607e72bde478ebb9ea24e9c4a0e49647ea650dd093510ce5.map",
-        "docs-map.d/cc957a34f6dd0e38d1559c9b1a6e5c2d87b926da0bff6a753ddec42548635174.map"
+        "docs-map.d/<fragment>.map"
       ],
       "exports": [
         "receiving-spawner"
