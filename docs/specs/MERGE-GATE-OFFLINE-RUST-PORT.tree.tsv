@@ -1,0 +1,33 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/ci_select/mod.rs	write	12	-	changed
+rust/plangraph-cli/src/ci_select/facts.rs	write	25	-	changed
+rust/plangraph-cli/src/ci_select/preflight.rs	write	48	-	changed
+rust/plangraph-cli/src/ci_select/merge_gate.rs	write	185	-	new
+rust/plangraph-cli/src/ci_select/merge_gate/facts.rs	write	180	-	new
+rust/plangraph-cli/src/ci_select/merge_gate/policy.rs	write	110	-	new
+rust/plangraph-cli/src/ci_select/merge_gate/tests.rs	write	300	B3 offline_gate_uses_live_local_policy_and_stays_pure	new
+rust/plangraph-cli/tests/merge_gate.rs	write	380	E1 offline_gate_matches_recorded_decision B1 offline_gate_preserves_refusal_order_and_codes B2 offline_gate_rejects_invalid_wire_input_on_one_line	new
+rust/plangraph-cli/tests/fixtures/merge-gate-parity.json	write	180	-	new
+rust/plangraph-cli/tests/docsmap_policy_adapters.rs	write	120	X1 shadow_gate_import_stays_offline_and_missing_policy_refuses X2 shadow_policy_requires_protected_review_for_fragment_paths	changed
+rust/worker-core/src/lib.rs	write	4	-	changed
+rust/worker-core/src/offline_seat.rs	write	230	-	new
+rust/worker-core/src/offline_seat/tests.rs	write	270	X3 offline_coverage_and_verdict_match_legacy_profiles	new
+rust/worker-core/src/gate_path_tables.rs	write	280	-	new
+rust/worker-core/src/gate_path_tables/tests.rs	write	210	X4 offline_gate_reads_both_door_tables_with_legacy_globs	new
+rust/pg-spawnd/src/brief_gate_paths.rs	write	55	-	changed
+tools/merge_gate.py	write	51	delete	changed
+tools/merge_gate_core.py	write	198	delete	changed
+tests/_merge_gate_support.py	write	112	delete	changed
+tests/test_merge_gate.py	write	190	delete	changed
+tests/test_merge_gate_fail_closed.py	write	380	delete	changed
+tools/new_code_allowlist.txt	write	2	-	changed
+capabilities.toml	write	4	-	changed
+CONTRIBUTING.md	write	90	-	changed
+docs/ci-gate.md	write	32	-	changed
+changelog.d/merge-gate-offline-rust-port.md	write	6	-	new
+docs-map.d/<fragment-merge-gate-test>.map	write	1	rust/plangraph-cli/tests/merge_gate.rs -> docs/ci-gate.md	new
+docs-map.d/<fragment-merge-gate-parity>.map	write	1	rust/plangraph-cli/tests/fixtures/merge-gate-parity.json -> docs/ci-gate.md	new
+docs-map.d/<fragment-offline-seat-source>.map	write	1	rust/worker-core/src/offline_seat.rs -> docs/ci-gate.md	new
+docs-map.d/<fragment-offline-seat-tests>.map	write	1	rust/worker-core/src/offline_seat/** -> docs/ci-gate.md	new
+docs-map.d/<fragment-gate-path-source>.map	write	1	rust/worker-core/src/gate_path_tables.rs -> docs/ci-gate.md	new
+docs-map.d/<fragment-gate-path-tests>.map	write	1	rust/worker-core/src/gate_path_tables/** -> docs/ci-gate.md	new
