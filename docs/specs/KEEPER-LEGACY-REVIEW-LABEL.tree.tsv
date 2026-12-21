@@ -4,15 +4,17 @@ rust/plangraph-cli/src/keeper_policy/refresh_preview.rs	write	16	Register the mo
 rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	8	Preflight and bind before daemon run and startup snapshot	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	4	Register the native binding module	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch.rs	write	40	Share keyword-argument and exception forwarding across native callbacks	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/legacy_review.rs	write	260	Bind close append, manual and automatic seat checks, and read projections	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/legacy_review.rs	write	300	Bind merged-close append, manual and automatic seat checks and read projections	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/legacy_review.rs	write	125	Dispatch admin operations and share runtime context with callbacks	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/legacy_review/authority.rs	write	200	Validate and match the pinned historical decision authority	new
-rust/plangraph-cli/src/keeper_policy/refresh_preview/legacy_review/storage.rs	write	250	Install, insert and project the close label on the shared Keeper connection	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/legacy_review/storage.rs	write	250	Insert and project the audit label on the shared Keeper connection	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/legacy_review/backfill.rs	write	200	Preview and atomically apply the reconciled historical close set	new
-rust/plangraph-cli/tests/keeper_legacy_review.rs	write	390	E1 e1_router_merged_close_labels_atomically; E2 e2_both_decision_close_paths_label; E3 e3_missing_seats_refuse_new_merges; E4 e4_label_projects_to_show_snapshot_and_count; B1 b1_backfill_joins_both_decision_cohorts; B2 b2_backfill_retries_without_rewriting_history; X1 x1_install_validates_schema_and_startup_snapshot	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/legacy_review/tested_ff.rs	write	185	Find journal-backed candidates and supply original seat citations	new
+rust/plangraph-cli/tests/keeper_events/close_local.rs	write	310	E1 close_local::e1_router_merged_close_labels_atomically (new test); E2 close_local::e2_decision_closes_do_not_write_live_labels (new test); E3 close_local::e3_missing_seats_refuse_new_merges (new test); E5 close_local::e5_merged_pr_missing_preserves_landing_gate (new test); E6 close_local::e6_deploy_pending_preserves_in_review_item (new test); E7 close_local::e7_tested_ff_uses_recorded_seats (new test)	changed
+rust/plangraph-cli/tests/keeper_events/contract.rs	write	255	E4 contract::e4_label_projects_to_show_snapshot_and_count (new test); B1 contract::b1_backfill_joins_both_decision_cohorts (new test); B2 contract::b2_backfill_retries_without_rewriting_history (new test); X1 contract::x1_fresh_and_existing_schema_publish_labels (new test)	changed
 docs/KEEPER.md	write	8	Update the seat default, explain the show evidence entry and link to the count	changed
 docs/keeper-operations.md	write	8	Link the native service rollout and historical recovery procedure	changed
+docs/operations/spawner-land-go.md	write	20	Update tested fast-forward settlement and verified journal requirements	changed
 docs/keeper-legacy-review.md	write	100	Document the administrative operations, label, source manifest and rollout	new
 capabilities.toml	write	5	Register the legacy-review capability	changed
 changelog.d/KEEPER-LEGACY-REVIEW-LABEL.md	write	3	Release note	new
-docs-map.d/*.map	write	1	One canonical fragment for rust/plangraph-cli/tests/keeper_legacy_review.rs to docs/keeper-legacy-review.md	new
