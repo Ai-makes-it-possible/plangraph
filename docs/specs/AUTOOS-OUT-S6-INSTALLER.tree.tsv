@@ -1,0 +1,25 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/lib.rs	write	yes	E1	changed (5 lines) — declare installer module
+rust/plangraph-cli/src/port_commands.rs	write	yes	E1	changed (15 lines) — install command dispatch
+rust/plangraph-cli/src/install.rs	write	yes	E1	new (290 lines) — selection, planning and outcomes
+rust/plangraph-cli/src/install/system.rs	write	yes	E1	new (310 lines) — installer command execution and verification
+rust/plangraph-cli/tests/install.rs	write	yes	X1	new (230 lines) — install command fixture cases — install_with_consent_and_recheck
+rust/plangraph-cli/tests/bootstrap_omnigraph.rs	write	yes	X3	changed (65 lines) — Linux bootstrap package handoff — bootstrap_registers_after_required_install
+rust/plangraph-cli/tests/bootstrap_install.rs	write	yes	X2	new (240 lines) — Linux and PowerShell bootstrap entry tests — bootstrap_forwards_consent_to_target_platform
+deploy/bootstrap.sh	write	yes	E1	changed (55 lines) — bounded Rust installer delegation
+deploy/bootstrap.ps1	write	yes	E1	changed (55 lines) — WSL installer delegation
+deploy/requirements-host.json	write	yes	E1	changed (55 lines) — component declarations
+deploy/README.md	write	yes	E1	changed (55 lines) — fresh-host and explicit consent steps
+docs/host-packages.md	write	yes	E1	new (120 lines) — installer contract
+docs/host-tools.md	write	yes	E1	changed (15 lines) — installer command index
+capabilities.toml	write	yes	E1	changed (8 lines) — install command registration
+docs-map.d/<fragment>.map	write	yes	E1	new (8 lines) — map installer and bootstrap
+changelog.d/INSTALLER-HOST-PACKAGES.md	write	yes	E1	new (12 lines) — installer port
+docs/TESTING.md	write	yes	E1	changed (25 lines) — selected bootstrap and installed CLI cases
+rust/plangraph-cli/tests/cli.rs	write	yes	X4	changed (25 lines) — command ownership and invalid invocation — install_validates_invocation
+rust/plangraph-cli/src/main.rs	read	yes	E1	base reference
+rust/plangraph-cli/src/atomic.rs	read	yes	E1	base reference
+rust/worker-core/src/host_command.rs	read	yes	E1	base reference
+tests/test_host_online_install.py	read	yes	E1	base reference
+tests/test_bootstrap_omnigraph.py	read	yes	E1	base reference
+tests/test_preflight.py	read	yes	E1	base reference

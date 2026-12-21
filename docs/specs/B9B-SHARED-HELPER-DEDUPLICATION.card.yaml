@@ -1,0 +1,57 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "B9B-SHARED-HELPER-DEDUPLICATION": {
+      "outcome": "Consolidate equivalent Rust VCS, atomic write, redaction, regular-file open and id/time helpers under one owner per group.",
+      "read_set": [
+        "docs/specs/DUP-GATES.md",
+        "docs/specs/CAPABILITIES-PER-CHANGE-FRAGMENTS.md",
+        "rust/worker-core/src/host_command.rs",
+        "rust/pg-keeper-backup/src/names.rs",
+        "rust/plangraph-cli/src/atomic.rs"
+      ],
+      "write_set": [
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/git.rs",
+        "rust/pg-spawnd/src/writer_control.rs",
+        "rust/plangraph-cli/src/deploy_manifest/stamp.rs",
+        "rust/worker-core/src/run/record_io.rs",
+        "rust/worker-core/src/bin/flow-watchdog.rs",
+        "rust/worker-core/src/redact.rs",
+        "rust/worker/src/output_redact.rs",
+        "rust/pg-spawnd/src/evidence_row.rs",
+        "rust/worker-core/src/regular_file.rs",
+        "rust/worker-core/src/fleet_series.rs",
+        "rust/plangraph-cli/src/state_shadow/local.rs",
+        "rust/worker-core/src/time.rs",
+        "rust/plangraph-cli/src/land/main_gh.rs",
+        "rust/plangraph-cli/src/merge_close_unit.rs",
+        "rust/worker-core/tests/shared_helpers.rs",
+        "rust/worker-core/tests/flow_watchdog.rs",
+        "capabilities.toml",
+        "docs/host-tools.md",
+        "docs/flow-watchdog.md",
+        "docs/fleet-snapshot.md",
+        "docs/state-shadow.md",
+        "docs-map.d/<fragment>.map",
+        "changelog.d/shared-helper-deduplication.md",
+        "docs/TESTING.md",
+        "docs/ci-gate.md",
+        "docs/landing-train.md",
+        "docs/keeper-operations.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test shared_helpers --test flow_watchdog # X1 X2",
+      "window_class": "256k",
+      "risk_tags": [],
+      "estimate_tokens": 50000
+    }
+  }
+}

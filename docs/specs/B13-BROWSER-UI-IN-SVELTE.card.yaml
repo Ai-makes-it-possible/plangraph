@@ -1,0 +1,60 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "B13-BROWSER-UI-IN-SVELTE": {
+      "outcome": "Port the browser UI to a static SvelteKit SPA at /next/, ship it alongside the export page, and retire the export UI after verified parity.",
+      "read_set": [
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/render.py",
+        "src/plangraph/web/page_pages.js",
+        "docs/plans/ui/2026-10-17-ui-plan.yaml",
+        "tests/browser/test_views_shell.py",
+        "tests/browser/test_views_pages.py",
+        "tests/browser/test_views_graph.py"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/settings_web.rs",
+        "rust/pg-spawnd/src/settings_web/next.rs",
+        "rust/pg-spawnd/tests/settings_web_next.rs",
+        "ui/package.json",
+        "ui/package-lock.json",
+        "ui/svelte.config.js",
+        "ui/vite.config.ts",
+        "ui/tsconfig.json",
+        "ui/playwright.config.ts",
+        "ui/components.json",
+        "ui/src/app.html",
+        "ui/src/routes/+layout.ts",
+        "ui/src/routes/+layout.svelte",
+        "ui/src/routes/+page.svelte",
+        "ui/src/lib/keeper/client.ts",
+        "ui/src/lib/keeper/schema.d.ts",
+        "ui/src/lib/keeper/events.ts",
+        "ui/src/lib/keeper/client.test.ts",
+        "ui/tests/parallel-shell.spec.ts",
+        "docs/ui/VIEWS.md",
+        "docs/host-tools.md",
+        "capabilities.toml",
+        "docs-map.d/<fragment>.map",
+        "changelog.d/B13-BROWSER-UI-IN-SVELTE.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test settings_web_next && npm --prefix ui run check && npm --prefix ui run test:unit && npm --prefix ui run test:e2e # X1 E2 E3",
+      "window_class": "256k",
+      "risk_tags": [
+        "public-contract",
+        "auth"
+      ],
+      "estimate_tokens": 58000
+    }
+  }
+}

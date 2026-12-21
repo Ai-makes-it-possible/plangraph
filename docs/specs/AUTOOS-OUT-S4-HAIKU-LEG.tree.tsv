@@ -1,0 +1,23 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/routing_policy.rs	write	yes	E1	changed (35 lines) — native routing-policy argv dispatch
+rust/plangraph-cli/src/routing_policy/claude.rs	write	yes	E1	new (250 lines) — Claude argv and review scope
+rust/plangraph-cli/tests/routing_policy_haiku.rs	write	yes	X1	new (230 lines) — Rust policy command integration — native_haiku_review_argv_preserves_scope
+rust/pg-spawnd/tests/review_route_policy.rs	write	yes	X2	changed (70 lines) — explicit review route eligibility — explicit_haiku_review_checks_writer_family
+rust/pg-spawnd/tests/haiku_review_launch.rs	write	yes	X3	new (220 lines) — production-adapter and standalone fallback fixture — haiku_launch_scope_survives_offline_fallback
+docs/lean-review-harness.md	write	yes	E1	changed (24 lines) — Claude review scope table
+docs/SPAWNER.md	write	yes	E1	changed (8 lines) — native launch policy link
+docs/routing.md	write	yes	E1	changed (20 lines) — explicit override and fallback scope
+capabilities.toml	write	yes	E1	changed (10 lines) — native routing policy entry point
+docs-map.d/<fragment>.map	write	yes	E1	new (8 lines) — map Claude routing policy
+changelog.d/SPAWN-HAIKU-LEG.md	write	yes	E1	new (12 lines) — consistent review scope
+src/plangraph/routing_support/clients.py	read	yes	E1	base reference
+src/plangraph/routing_support/claude_seat.py	read	yes	E1	base reference
+src/plangraph/routing_support/review_mode.py	read	yes	E1	base reference
+src/plangraph/planner/route_policy.json	read	yes	E1	base reference
+tests/test_leg_claude_haiku.py	read	yes	E1	base reference
+tests/test_route_order_d5696.py	read	yes	E1	base reference
+tests/test_claude_seat.py	read	yes	E1	base reference
+tests/test_spawner_review_tools_inline.py	read	yes	E1	base reference
+docs/specs/AUTOOS-OUT-S3-COST-GATE.md	read	yes	E1	base reference
+rust/pg-spawnd/src/leg_ref.rs	read	yes	E1	base reference
+rust/pg-spawnd/src/launch.rs	read	yes	E1	base reference

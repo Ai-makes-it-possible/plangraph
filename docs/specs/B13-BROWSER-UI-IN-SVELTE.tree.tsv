@@ -1,0 +1,34 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/settings_web.rs	write	yes	E1	changed (100 lines) — existing settings host and parallel SPA routing
+rust/pg-spawnd/src/settings_web/next.rs	write	yes	E1	new (330 lines) — static prefix, assets and approved Keeper proxy
+rust/pg-spawnd/tests/settings_web_next.rs	write	yes	X1	new (290 lines) — installed host and fixture Keeper contract — settings_web_serves_parallel_ui_and_keeper
+ui/package.json	write	yes	E1	new (85 lines) — Svelte and test toolchain
+ui/package-lock.json	write	yes	E1	new (1400 lines) — toolchain dependency lock
+ui/svelte.config.js	write	yes	E1	new (45 lines) — static adapter and path
+ui/vite.config.ts	write	yes	E1	new (55 lines) — build and Vitest config
+ui/tsconfig.json	write	yes	E1	new (25 lines) — strict SvelteKit TypeScript
+ui/playwright.config.ts	write	yes	E1	new (55 lines) — headless fixture runner
+ui/components.json	write	yes	E1	new (35 lines) — shadcn-svelte config
+ui/src/app.html	write	yes	E1	new (45 lines) — SPA document
+ui/src/routes/+layout.ts	write	yes	E1	new (30 lines) — static client routing policy
+ui/src/routes/+layout.svelte	write	yes	E1	new (160 lines) — shared shell and navigation
+ui/src/routes/+page.svelte	write	yes	E1	new (95 lines) — /next/ entry
+ui/src/lib/keeper/client.ts	write	yes	E1	new (190 lines) — generated contract client and session integration
+ui/src/lib/keeper/schema.d.ts	write	yes	E1	new (600 lines) — generated OpenAPI types
+ui/src/lib/keeper/events.ts	write	yes	E1	new (170 lines) — SSE subscription and reconnect
+ui/src/lib/keeper/client.test.ts	write	yes	E2	new (190 lines) — generated contract and event transport unit tests — generated client and event transport
+ui/tests/parallel-shell.spec.ts	write	yes	E3	new (210 lines) — browser shell and existing export parity — parallel browser shell preserves old export
+docs/ui/VIEWS.md	write	yes	E1	changed (55 lines) — parallel baseline and parity matrix
+docs/host-tools.md	write	yes	E1	changed (20 lines) — static artifact settings host launch
+capabilities.toml	write	yes	E1	changed (12 lines) — settings host capability and docs
+docs-map.d/<fragment>.map	write	yes	E1	new (8 lines) — map settings web and UI sources
+changelog.d/B13-BROWSER-UI-IN-SVELTE.md	write	yes	E1	new (12 lines) — parallel shell foundation
+rust/pg-spawnd/src/cli.rs	read	yes	E1	base reference
+rust/pg-spawnd/src/main.rs	read	yes	E1	base reference
+src/plangraph/keeper/api_routes.py	read	yes	E1	base reference
+src/plangraph/render.py	read	yes	E1	base reference
+src/plangraph/web/page_pages.js	read	yes	E1	base reference
+docs/plans/ui/2026-10-17-ui-plan.yaml	read	yes	E1	base reference
+tests/browser/test_views_shell.py	read	yes	E1	base reference
+tests/browser/test_views_pages.py	read	yes	E1	base reference
+tests/browser/test_views_graph.py	read	yes	E1	base reference

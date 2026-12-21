@@ -1,0 +1,34 @@
+path	disposition	required	row IDs	label
+rust/worker-core/src/lib.rs	write	yes	E1	changed (8 lines) — declare shared time and regular-file facilities
+rust/worker-core/src/git.rs	write	yes	E1	changed (70 lines) — shared Git capture and caller adapters
+rust/pg-spawnd/src/writer_control.rs	write	yes	E1	changed (35 lines) — Git call delegation
+rust/plangraph-cli/src/deploy_manifest/stamp.rs	write	yes	E1	changed (40 lines) — Git capture delegation
+rust/worker-core/src/run/record_io.rs	write	yes	E1	changed (90 lines) — atomic replacement primitive
+rust/worker-core/src/bin/flow-watchdog.rs	write	yes	E1	changed (25 lines) — state write delegation
+rust/worker-core/src/redact.rs	write	yes	E1	changed (55 lines) — shared redaction and bounded presentation
+rust/worker/src/output_redact.rs	write	yes	E1	changed (35 lines) — history redaction delegation
+rust/pg-spawnd/src/evidence_row.rs	write	yes	E1	changed (28 lines) — evidence redaction delegation
+rust/worker-core/src/regular_file.rs	write	yes	E1	new (100 lines) — read-only regular-file opener
+rust/worker-core/src/fleet_series.rs	write	yes	E1	changed (28 lines) — history open delegation
+rust/plangraph-cli/src/state_shadow/local.rs	write	yes	E1	changed (28 lines) — source open delegation
+rust/worker-core/src/time.rs	write	yes	E1	new (90 lines) — shared epoch conversion
+rust/plangraph-cli/src/land/main_gh.rs	write	yes	E1	changed (15 lines) — shared epoch helper
+rust/plangraph-cli/src/merge_close_unit.rs	write	yes	E1	changed (15 lines) — shared epoch helper
+rust/worker-core/tests/shared_helpers.rs	write	yes	X1	new (300 lines) — ownership and focused behavior checks — shared_helpers_preserve_behavior_and_ownership
+rust/worker-core/tests/flow_watchdog.rs	write	yes	X2	changed (45 lines) — real state writer path — watchdog_concurrent_publish_keeps_complete_records
+capabilities.toml	write	yes	E1	changed (45 lines) — five canonical owners
+docs/host-tools.md	write	yes	E1	changed (12 lines) — shared helper references
+docs/flow-watchdog.md	write	yes	E1	changed (10 lines) — state replacement behavior
+docs/fleet-snapshot.md	write	yes	E1	changed (10 lines) — host history semantics
+docs/state-shadow.md	write	yes	E1	changed (10 lines) — safe source behavior
+docs-map.d/<fragment>.map	write	yes	E1	new (12 lines) — map shared source groups
+changelog.d/shared-helper-deduplication.md	write	yes	E1	new (15 lines) — consolidation
+docs/TESTING.md	write	yes	E1	changed (25 lines) — shared Git helper tests
+docs/ci-gate.md	write	yes	E1	changed (25 lines) — shared atomic write contract
+docs/landing-train.md	write	yes	E1	changed (25 lines) — landing clock ownership
+docs/keeper-operations.md	write	yes	E1	changed (25 lines) — merge-close clock ownership
+docs/specs/DUP-GATES.md	read	yes	E1	base reference
+docs/specs/CAPABILITIES-PER-CHANGE-FRAGMENTS.md	read	yes	E1	base reference
+rust/worker-core/src/host_command.rs	read	yes	E1	base reference
+rust/pg-keeper-backup/src/names.rs	read	yes	E1	base reference
+rust/plangraph-cli/src/atomic.rs	read	yes	E1	base reference

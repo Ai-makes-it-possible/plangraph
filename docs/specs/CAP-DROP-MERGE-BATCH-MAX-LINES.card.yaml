@@ -1,0 +1,45 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CAP-DROP-MERGE-BATCH-MAX-LINES": {
+      "outcome": "Remove aggregate changed-line limits from batch planning and build admission while preserving PR-count grouping and HIGH separation.",
+      "read_set": [
+        "tools/merge_batch.py",
+        "tools/merge_batch_plan.py",
+        "tools/merge_batch_build.py",
+        "tools/merge_batch_land.py",
+        "tests/test_merge_batch_plan.py",
+        "tests/test_merge_batch_build.py",
+        "rust/plangraph-cli/src/batch_size.rs",
+        "rust/plangraph-cli/src/land/go_land.rs",
+        "changelog.d/MERGE-BATCH-SPLIT-AND-SIZE.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/port_commands.rs",
+        "rust/plangraph-cli/src/merge_batch_plan.rs",
+        "rust/plangraph-cli/src/merge_batch_plan/cli.rs",
+        "rust/plangraph-cli/tests/merge_batch_plan.rs",
+        "docs/batch-merge-check.md",
+        "docs/ci-gate.md",
+        "capabilities.toml",
+        "docs-map.d/<fragment>.map",
+        "changelog.d/CAP-DROP-MERGE-BATCH-MAX-LINES.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test merge_batch_plan # X1 X2 X3",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 28000
+    }
+  }
+}

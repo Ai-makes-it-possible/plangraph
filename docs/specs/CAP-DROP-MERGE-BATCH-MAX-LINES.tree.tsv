@@ -1,0 +1,20 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/lib.rs	write	yes	E1	changed (5 lines) — declare merge batch planning module
+rust/plangraph-cli/src/port_commands.rs	write	yes	E1	changed (15 lines) — native merge-batch planner dispatch
+rust/plangraph-cli/src/merge_batch_plan.rs	write	yes	E1	new (330 lines) — stack ordering, grouping and build admission
+rust/plangraph-cli/src/merge_batch_plan/cli.rs	write	yes	E1	new (250 lines) — plan and shared admission input contract
+rust/plangraph-cli/tests/merge_batch_plan.rs	write	yes	X1 X2 X3	new (270 lines) — CLI and build-admission replay — plan_ignores_aggregate_line_totals, build_admits_large_standard_batch, plan_retains_count_tier_and_stack_rules
+docs/batch-merge-check.md	write	yes	E1	changed (22 lines) — count-only batch planning
+docs/ci-gate.md	write	yes	E1	changed (15 lines) — build policy and trigger
+capabilities.toml	write	yes	E1	changed (8 lines) — native batch planner registration
+docs-map.d/<fragment>.map	write	yes	E1	new (8 lines) — map native planner sources
+changelog.d/CAP-DROP-MERGE-BATCH-MAX-LINES.md	write	yes	E1	new (12 lines) — remove batch diff ceiling
+tools/merge_batch.py	read	yes	E1	base reference
+tools/merge_batch_plan.py	read	yes	E1	base reference
+tools/merge_batch_build.py	read	yes	E1	base reference
+tools/merge_batch_land.py	read	yes	E1	base reference
+tests/test_merge_batch_plan.py	read	yes	E1	base reference
+tests/test_merge_batch_build.py	read	yes	E1	base reference
+rust/plangraph-cli/src/batch_size.rs	read	yes	E1	base reference
+rust/plangraph-cli/src/land/go_land.rs	read	yes	E1	base reference
+changelog.d/MERGE-BATCH-SPLIT-AND-SIZE.md	read	yes	E1	base reference
