@@ -1,0 +1,169 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SESSION-CLOSE-RESUME-ON-FINDINGS": {
+      "outcome": "Resume the stopped writer on its reviewed-head findings and advance the round only on a claim-bound receipt.",
+      "read_set": [
+        "rust/pg-session-resume/src/contract.rs",
+        "rust/pg-session-resume/src/lock.rs",
+        "docs/specs/FIX-ROUND-RESUME-THROUGH-SPAWNER.md",
+        "docs/specs/LE-WRITER-RESPAWN-STARTS-FRESH-SESSION.md",
+        "rust/pg-session-resume/src/lib.rs",
+        "rust/pg-session-resume/src/system.rs",
+        "rust/pg-session-resume/src/host.rs",
+        "rust/pg-session-resume/src/record.rs",
+        "rust/pg-session-resume/src/persist.rs",
+        "rust/pg-session-resume/src/engine.rs",
+        "rust/pg-session-resume/src/main.rs",
+        "docs/SESSION-LIFECYCLE.md",
+        "capabilities.toml",
+        "rust/pg-session-resume/tests/common/mod.rs"
+      ],
+      "write_set": [
+        "rust/pg-session-resume/src/resume.rs",
+        "rust/pg-session-resume/src/transcript.rs",
+        "rust/pg-session-resume/src/lib.rs",
+        "rust/pg-session-resume/src/system.rs",
+        "rust/pg-session-resume/src/host.rs",
+        "rust/pg-session-resume/src/record.rs",
+        "rust/pg-session-resume/src/persist.rs",
+        "rust/pg-session-resume/src/engine.rs",
+        "rust/pg-session-resume/src/main.rs",
+        "rust/pg-session-resume/tests/resume.rs",
+        "docs/SESSION-LIFECYCLE.md",
+        "capabilities.toml",
+        "changelog.d/SESSION-CLOSE-RESUME-ON-FINDINGS.md",
+        "rust/pg-session-resume/tests/transcript.rs",
+        "rust/pg-session-resume/tests/common/mod.rs"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "for selected in 'binary(=resume) & test(=eligible_round_resumes_same_handle_and_refuses_stale_head_or_worktree)' 'binary(=resume) & test(=claim_only_advances_on_exact_user_message_or_bound_exec)' 'binary(=resume) & test(=failed_launch_retries_three_times_without_consuming_the_round)' 'binary(=transcript) & test(=multipart_message_quoting_the_findings_is_not_a_receipt)' 'binary(=transcript) & test(=tool_result_and_assistant_quote_are_not_receipts)' 'binary(=resume) & test(=startup_activity_without_prompt_acceptance_does_not_consume_the_round)' 'binary(=resume) & test(=live_launcher_that_ignores_argv_does_not_consume_the_round_after_grace)' 'binary(=resume) & test(=ack_after_writer_exited_keeps_identity_and_later_stop_records_gone)'; do cargo nextest run --offline --locked --manifest-path rust/Cargo.toml --no-tests=fail -p pg-session-resume -E \"$selected\" || exit $?; done",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 19600
+    }
+  },
+  "spec_facts": {
+    "verification": [
+      {
+        "id": "X1",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B1",
+        "path": "rust/pg-session-resume/tests/resume.rs",
+        "name": "eligible_round_resumes_same_handle_and_refuses_stale_head_or_worktree",
+        "label": "new",
+        "detail": "Drive same-handle tick and assert the exact named head, worktree and RAM reasons. Low RAM leaves the stopped round pending with no attempt. A tampered prompt refuses without pinning the reaper.",
+        "cargo_target": "resume",
+        "test_path": "eligible_round_resumes_same_handle_and_refuses_stale_head_or_worktree"
+      },
+      {
+        "id": "X2",
+        "entry": [
+          "E2"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-session-resume/tests/resume.rs",
+        "name": "claim_only_advances_on_exact_user_message_or_bound_exec",
+        "label": "new",
+        "detail": "Require an exact user message after the recorded offset or a wrapper exec receipt bound to the claim. Reject a receipt from an earlier offset or another claim.",
+        "cargo_target": "resume",
+        "test_path": "claim_only_advances_on_exact_user_message_or_bound_exec"
+      },
+      {
+        "id": "X3",
+        "entry": [
+          "E2"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-session-resume/tests/resume.rs",
+        "name": "failed_launch_retries_three_times_without_consuming_the_round",
+        "label": "new",
+        "detail": "Recover a killed tick, observe one log line per transition and prove failed launches never consume the round or start a fresh session.",
+        "cargo_target": "resume",
+        "test_path": "failed_launch_retries_three_times_without_consuming_the_round"
+      },
+      {
+        "id": "X4",
+        "entry": [
+          "E2"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-session-resume/tests/transcript.rs",
+        "name": "multipart_message_quoting_the_findings_is_not_a_receipt",
+        "label": "new",
+        "detail": "Parse complete user frames and distinguish exact joined text from a user quoting the findings in a larger message.",
+        "cargo_target": "transcript",
+        "test_path": "multipart_message_quoting_the_findings_is_not_a_receipt"
+      },
+      {
+        "id": "X5",
+        "entry": [
+          "E2"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-session-resume/tests/transcript.rs",
+        "name": "tool_result_and_assistant_quote_are_not_receipts",
+        "label": "new",
+        "detail": "Parse transcript fixture frames and verify role prevents acknowledgement.",
+        "cargo_target": "transcript",
+        "test_path": "tool_result_and_assistant_quote_are_not_receipts"
+      },
+      {
+        "id": "X6",
+        "entry": [
+          "E2"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-session-resume/tests/resume.rs",
+        "name": "startup_activity_without_prompt_acceptance_does_not_consume_the_round",
+        "label": "new",
+        "detail": "Tick the claim after startup activity without an authoritative receipt and verify that resume.round has not advanced.",
+        "cargo_target": "resume",
+        "test_path": "startup_activity_without_prompt_acceptance_does_not_consume_the_round"
+      },
+      {
+        "id": "X7",
+        "entry": [
+          "E2"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-session-resume/tests/resume.rs",
+        "name": "live_launcher_that_ignores_argv_does_not_consume_the_round_after_grace",
+        "label": "new",
+        "detail": "Use a running Claude or Codex fixture with no matching transcript event. Advance fixture time beyond grace and verify no receipt or duplicate delivery.",
+        "cargo_target": "resume",
+        "test_path": "live_launcher_that_ignores_argv_does_not_consume_the_round_after_grace"
+      },
+      {
+        "id": "X8",
+        "entry": [
+          "E2"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-session-resume/tests/resume.rs",
+        "name": "ack_after_writer_exited_keeps_identity_and_later_stop_records_gone",
+        "label": "new",
+        "detail": "Verify acknowledgement after exit clears both live stop indicators, advances the round, and repairs a missing or stale lane marker to running. On a new idle stop, require a newer stopped sequence, even in the same second. Check marker identity, state, sequence and round after each transition.",
+        "cargo_target": "resume",
+        "test_path": "ack_after_writer_exited_keeps_identity_and_later_stop_records_gone"
+      }
+    ],
+    "docs_map_prerequisites": [
+      {
+        "owner": "docs-map owner",
+        "source": "rust/pg-session-resume/**",
+        "target": "docs/SESSION-LIFECYCLE.md"
+      }
+    ]
+  }
+}

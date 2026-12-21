@@ -1,0 +1,24 @@
+path	disposition	required	row IDs	label
+rust/pg-session-resume/src/launch.rs	write	yes	E1	new
+rust/pg-session-resume/src/lib.rs	write	yes	E1	changed
+rust/pg-session-resume/src/agent.rs	write	yes	E1	changed
+rust/pg-session-resume/src/host.rs	write	yes	E1	changed
+rust/pg-session-resume/src/system.rs	write	yes	E1	changed
+rust/pg-session-resume/src/main.rs	write	yes	E1	changed
+rust/pg-session-resume/tests/launch.rs	write	yes	E1 B1 X1 B2 X2 X3 X4 X5 X6	new
+docs/SESSION-LIFECYCLE.md	write	yes	E1	changed
+capabilities.toml	write	yes	E1	changed
+changelog.d/SESSION-CLOSE-LAUNCH-WRAPPER.md	write	yes	B1 B2	new
+rust/pg-session-resume/tests/common/mod.rs	write	yes	E1	changed
+rust/pg-session-resume/src/record.rs	read	yes	E1	reference
+rust/pg-session-resume/src/lock.rs	read	yes	E1	reference
+rust/pg-session-resume/src/persist.rs	read	yes	E1	reference
+deploy/systemd/pg-session-resume.service	read	yes	E1	reference
+rust/pg-session-resume/src/lib.rs	read	yes	E1	reference
+rust/pg-session-resume/src/agent.rs	read	yes	E1	reference
+rust/pg-session-resume/src/host.rs	read	yes	E1	reference
+rust/pg-session-resume/src/system.rs	read	yes	E1	reference
+rust/pg-session-resume/src/main.rs	read	yes	E1	reference
+docs/SESSION-LIFECYCLE.md	read	yes	E1	reference
+capabilities.toml	read	yes	E1	reference
+rust/pg-session-resume/tests/common/mod.rs	read	yes	E1	reference

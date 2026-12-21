@@ -1,0 +1,104 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SEAT-TOOLS-R6-LEG-WIRING": {
+      "outcome": "Run authorized tools-mode reviews in the pinned seat lease and record attributable test outcomes.",
+      "read_set": [
+        "rust/worker-core/src/seat_pool.rs",
+        "rust/worker-core/src/workspace_resolver.rs",
+        "rust/pg-spawnd/src/review_cargo.rs",
+        "rust/pg-spawnd/src/review_route.rs",
+        "rust/pg-spawnd/src/review_test_evidence.rs",
+        "src/plangraph/review/qoder.py",
+        "src/plangraph/planner/legs.py",
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/pg-spawnd/src/review_part_launch.rs",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "rust/pg-spawnd/src/cli_review_checkout.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "docs/spawner-seats.md",
+        "docs/workspace-resolver.md",
+        "docs/SPAWNER.md",
+        "docs/spawner-reliability.md",
+        "docs/REVIEW-METHOD.md",
+        "capabilities.toml",
+        "rust/pg-spawnd/src/prompt.rs",
+        "rust/pg-spawnd/src/review_check_receipt.rs",
+        "rust/worker-core/src/run/group.rs",
+        "rust/worker-core/src/run/monitor.rs",
+        "rust/worker-core/src/run/supervise.rs",
+        "rust/worker-core/src/writer_cleanup.rs",
+        "docs/specs/LE-SEAT-BRIEF-FILLED-AND-READ-ONLY-SEARCH.md"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "rust/pg-spawnd/tests/review_tools_seat.rs",
+        "docs/spawner-seats.md",
+        "docs/workspace-resolver.md",
+        "docs/SPAWNER.md",
+        "docs/spawner-reliability.md",
+        "changelog.d/SEAT-TOOLS-R6-LEG-WIRING.md",
+        "rust/pg-spawnd/src/review_check_receipt.rs",
+        "rust/worker-core/src/run/monitor.rs",
+        "rust/worker-core/src/run/supervise.rs",
+        "rust/worker-core/src/writer_cleanup.rs",
+        "docs/routing.md"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "for selected in 'binary(=review_tools_seat) & test(=qoder_tools_fixture_uses_leased_checkout_and_venv_with_test_evidence)' 'binary(=review_tools_seat) & test(=haiku_retains_route_and_failed_attempt_cleans_lease)'; do cargo nextest run --offline --locked --manifest-path rust/Cargo.toml --no-tests=fail -p pg-spawnd -E \"$selected\" || exit $?; done",
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 16000
+    }
+  },
+  "spec_facts": {
+    "verification": [
+      {
+        "id": "X1",
+        "entry": [
+          "E2"
+        ],
+        "acceptance": "B1",
+        "path": "rust/pg-spawnd/tests/review_tools_seat.rs",
+        "name": "qoder_tools_fixture_uses_leased_checkout_and_venv_with_test_evidence",
+        "label": "new",
+        "detail": "Drive actual qodercli dispatch and a bounded test in a leased repo/venv, refuse an external fixture path and verify the same trusted receipt captures exact head, attempt, exit and counts. Check failed exit and unavailable counts never satisfy the required selected-test predicate.",
+        "cargo_target": "review_tools_seat",
+        "test_path": "qoder_tools_fixture_uses_leased_checkout_and_venv_with_test_evidence"
+      },
+      {
+        "id": "X2",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-spawnd/tests/review_tools_seat.rs",
+        "name": "haiku_retains_route_and_failed_attempt_cleans_lease",
+        "label": "new",
+        "detail": "Preserve the Haiku route and exercise normal completion, failed start, unknown membership and delayed survivor drain. Assert group_empty begins false, is saved true only after proof, and finish_seat precedes grant release. Verify a stale attempt callback cannot admit a new owner.",
+        "cargo_target": "review_tools_seat",
+        "test_path": "haiku_retains_route_and_failed_attempt_cleans_lease"
+      }
+    ],
+    "docs_map_prerequisites": [
+      {
+        "owner": "docs-map owner",
+        "source": "rust/pg-spawnd/tests/review_tools_seat.rs",
+        "target": "docs/spawner-seats.md"
+      }
+    ]
+  }
+}

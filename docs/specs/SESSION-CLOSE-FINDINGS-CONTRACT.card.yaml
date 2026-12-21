@@ -1,0 +1,124 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SESSION-CLOSE-FINDINGS-CONTRACT": {
+      "outcome": "Publish numbered exact-head findings atomically and keep sessions with pending eligible work alive.",
+      "read_set": [
+        "rust/pg-session-resume/src/lock.rs",
+        "rust/pg-session-resume/src/record.rs",
+        "rust/pg-session-resume/src/persist.rs",
+        "rust/pg-session-resume/tests/common/mod.rs",
+        "rust/pg-session-resume/src/contract.rs",
+        "rust/pg-session-resume/src/lib.rs",
+        "rust/pg-session-resume/src/engine.rs",
+        "rust/pg-session-resume/src/main.rs",
+        "rust/pg-session-resume/tests/lifecycle.rs",
+        "docs/SESSION-LIFECYCLE.md",
+        "capabilities.toml"
+      ],
+      "write_set": [
+        "rust/pg-session-resume/src/contract.rs",
+        "rust/pg-session-resume/src/deliver.rs",
+        "rust/pg-session-resume/src/lib.rs",
+        "rust/pg-session-resume/src/engine.rs",
+        "rust/pg-session-resume/src/main.rs",
+        "rust/pg-session-resume/tests/deliver.rs",
+        "docs/SESSION-LIFECYCLE.md",
+        "capabilities.toml",
+        "changelog.d/SESSION-CLOSE-FINDINGS-CONTRACT.md",
+        "rust/pg-session-resume/tests/findings_reap.rs",
+        "rust/pg-session-resume/tests/contract.rs",
+        "rust/pg-session-resume/src/lock.rs"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "for selected in 'binary(=deliver) & test(=deliver_numbers_rounds_and_writes_the_sidecar)' 'binary(=deliver) & test(=concurrent_producers_never_share_a_round)' 'binary(=findings_reap) & test(=pending_round_keeps_session_from_reaping)' 'binary(=deliver) & test(=deliver_refuses_bad_input)' 'binary(=contract) & test(=malformed_latest_head_authorizes_nothing)'; do cargo nextest run --offline --locked --manifest-path rust/Cargo.toml --no-tests=fail -p pg-session-resume -E \"$selected\" || exit $?; done",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 15700
+    }
+  },
+  "spec_facts": {
+    "verification": [
+      {
+        "id": "X1",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B1",
+        "path": "rust/pg-session-resume/tests/deliver.rs",
+        "name": "deliver_numbers_rounds_and_writes_the_sidecar",
+        "label": "new",
+        "detail": "Drive deliver while another process holds the global tick lock. Verify flags, normalized filenames, head bytes, prompt bytes, directory-sync order and numbering after a sidecar-only interruption.",
+        "cargo_target": "deliver",
+        "test_path": "deliver_numbers_rounds_and_writes_the_sidecar"
+      },
+      {
+        "id": "X2",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B1",
+        "path": "rust/pg-session-resume/tests/deliver.rs",
+        "name": "concurrent_producers_never_share_a_round",
+        "label": "new",
+        "detail": "Start two producers with bounded lock contention and require two unique complete pairs. Force lane-lock timeout and I/O error separately, asserting nonzero and their distinct diagnostics.",
+        "cargo_target": "deliver",
+        "test_path": "concurrent_producers_never_share_a_round"
+      },
+      {
+        "id": "X3",
+        "entry": [
+          "E2"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-session-resume/tests/findings_reap.rs",
+        "name": "pending_round_keeps_session_from_reaping",
+        "label": "new",
+        "detail": "Exercise a matching pending round, old and wrong-head rounds, and malformed latest HEAD via reap_idle.",
+        "cargo_target": "findings_reap",
+        "test_path": "pending_round_keeps_session_from_reaping"
+      },
+      {
+        "id": "X4",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B1",
+        "path": "rust/pg-session-resume/tests/deliver.rs",
+        "name": "deliver_refuses_bad_input",
+        "label": "new",
+        "detail": "Refuse invalid lane/head and missing or empty input, malformed UTF-8, NUL and the first byte past 65536. Verify zero visible prompt/sidecar pairs for those inputs.",
+        "cargo_target": "deliver",
+        "test_path": "deliver_refuses_bad_input"
+      },
+      {
+        "id": "X5",
+        "entry": [
+          "E2"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-session-resume/tests/contract.rs",
+        "name": "malformed_latest_head_authorizes_nothing",
+        "label": "new",
+        "detail": "Evaluate the pending-pair contract with a valid status HEAD followed by a malformed one and assert a named refusal.",
+        "cargo_target": "contract",
+        "test_path": "malformed_latest_head_authorizes_nothing"
+      }
+    ],
+    "docs_map_prerequisites": [
+      {
+        "owner": "docs-map owner",
+        "source": "rust/pg-session-resume/**",
+        "target": "docs/SESSION-LIFECYCLE.md"
+      }
+    ]
+  }
+}

@@ -1,0 +1,28 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/batch_writer_brief.rs	write	yes	E1	changed
+rust/pg-spawnd/src/cli_review.rs	write	yes	E1 E2	changed
+rust/pg-spawnd/src/cli_review_checkout.rs	write	yes	E2	changed
+rust/pg-spawnd/src/cli_review_tests.rs	write	yes	E1 B1 X1	new
+rust/pg-spawnd/tests/agy_review_spawn.rs	write	yes	E2 B2 X2	new
+docs/REVIEW-METHOD.md	write	yes	E1 E2	changed
+capabilities.toml	write	yes	E2	changed
+changelog.d/LE-SEAT-BRIEF-FILLED-AND-READ-ONLY-SEARCH.md	write	yes	B1 B2	new
+rust/pg-spawnd/src/prompt.rs	write	yes	E1 E2	changed
+rust/pg-spawnd/src/agent_read_tools.rs	write	yes	E2	new
+src/plangraph/review/review_brief.md	read	yes	E1	reference
+rust/pg-spawnd/src/pre_review.rs	read	yes	E1	reference
+rust/pg-spawnd/src/native_writer_review.rs	read	yes	E1	reference
+rust/pg-spawnd/src/review_part_launch.rs	read	yes	E1	reference
+rust/worker-core/src/workspace_resolver.rs	read	yes	E1	reference
+rust/pg-spawnd/src/batch_writer_brief.rs	read	yes	E1	reference
+rust/pg-spawnd/src/cli_review.rs	read	yes	E1	reference
+rust/pg-spawnd/src/cli_review_checkout.rs	read	yes	E1	reference
+rust/pg-spawnd/src/review_retry.rs	read	yes	E1	reference
+rust/pg-spawnd/src/cli_review_tests.rs	read	yes	E1	reference
+rust/pg-spawnd/tests/agy_review_spawn.rs	read	yes	E1	reference
+docs/SPAWNER.md	read	yes	E1	reference
+docs/REVIEW-METHOD.md	read	yes	E1	reference
+capabilities.toml	read	yes	E1	reference
+rust/pg-spawnd/src/main.rs	read	yes	E1	reference
+src/plangraph/spawner/opencode_isolation.py	read	yes	E1	reference
+docs/specs/LE-CODE-NAVIGATION-DONE-ITEMS-NEVER-REACHED-THE-WRITER-HOSTS.md	read	yes	E1	reference
