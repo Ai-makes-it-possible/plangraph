@@ -33,6 +33,8 @@ fn fixture_scopes() -> crate::review_part_scope::ScopePlan {
         policy: Value::Null,
         inline: true,
         reused: vec![],
+        covered: Default::default(),
+        spare: false,
     }
 }
 use serde_json::json;
@@ -93,18 +95,17 @@ fn single_file_exceeding_limit_refuses_naming_file() {
 
 #[test]
 fn parse_verdict_ignores_fences_and_quotes_and_uses_last_line() {
+    let verdict = |text| pg_worker_core::review_text::answer_verdict(&Value::Null, text);
     assert_eq!(
-        parse_verdict_text(
-            "```\nVERDICT: REQUEST_CHANGES\n```\n> VERDICT: FAIL\nVERDICT: ACCEPT\n"
-        ),
+        verdict("```\nVERDICT: REQUEST_CHANGES\n```\n> VERDICT: FAIL\nVERDICT: ACCEPT\n"),
         Some(SeatVerdict::Pass)
     );
     assert_eq!(
-        parse_verdict_text("VERDICT: ACCEPT\nWait:\nVERDICT: REQUEST_CHANGES\n"),
+        verdict("VERDICT: ACCEPT\nWait:\nVERDICT: REQUEST_CHANGES\n"),
         Some(SeatVerdict::RequestChanges)
     );
-    assert_eq!(parse_verdict_text("VERDICT: pass | fix"), None);
-    assert_eq!(parse_verdict_text("VERDICT: pass?"), None);
+    assert_eq!(verdict("VERDICT: pass | fix"), None);
+    assert_eq!(verdict("VERDICT: pass?"), None);
 }
 
 fn seat(status: &str, exit: i64, verdict: Option<&str>) -> Value {
@@ -327,5 +328,22 @@ fn a_fallback_seat_gets_one_transition_and_fails_its_group_with_its_started_ids(
     assert_eq!(answer["passed"], false);
 }
 
+/// Build an isolated supervisor for the split executor fixtures.
+#[cfg(unix)]
+fn fixture_runs(state: &Path) -> crate::runs::Runs {
+    use pg_worker_core::run::{group::Confinement, supervise::Config, supervisor::SupervisorCfg};
+    let supervisor = pg_worker_core::run::supervisor::Supervisor::new(SupervisorCfg::new(Config {
+        state_dir: state.to_owned(),
+        confinement: Confinement::Plain,
+        ..Config::default()
+    }))
+    .unwrap();
+    crate::runs::Runs::new(std::sync::Arc::new(supervisor))
+}
+
 #[path = "review_part_executor_tests.rs"]
 mod executor_tests;
+
+#[cfg(unix)]
+#[path = "review_part_spare_refusal_tests.rs"]
+mod spare_refusal_tests;

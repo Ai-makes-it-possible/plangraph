@@ -2,7 +2,8 @@
 
 use crate::lane_alert;
 use pg_worker_core::lane_delete::valid_sha;
-use pg_worker_core::review_split::{parse_head_line_text, parse_verdict_text, SeatVerdict};
+use pg_worker_core::review_split::{parse_head_line_text, SeatVerdict};
+use pg_worker_core::review_text::answer_verdict;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -81,6 +82,7 @@ fn seat_modified(root: &Path, seat: &Seat) -> Option<SystemTime> {
         .ok()
 }
 
+/// Read a text-only seat artifact and check whether its outcome still needs action.
 fn seat_reason(
     root: &Path,
     seat: &Seat,
@@ -93,7 +95,7 @@ fn seat_reason(
     if bound_head.as_deref().is_some_and(|head| head != seat.head) {
         return Ok(Some("seat_failed"));
     }
-    let verdict = parse_verdict_text(&text);
+    let verdict = answer_verdict(&serde_json::Value::Null, &text);
     if verdict == Some(SeatVerdict::Pass) && bound_head.as_deref() == Some(&seat.head) {
         return Ok(None);
     }

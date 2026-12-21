@@ -41,4 +41,25 @@ impl Saved {
         )
         .map_err(|_| parameter("could not save review part attempts"))
     }
+
+    /// Record a reserved attempt's launch failure before the executor returns or retries.
+    pub(super) fn launch_failed(
+        &mut self,
+        path: &Path,
+        index: usize,
+        error: &rmcp::ErrorData,
+    ) -> Result<bool, ToolError> {
+        let attempt = self.attempts[index].last_mut().expect("attempt was saved");
+        eprintln!(
+            "review part {} attempt {}: {}",
+            index + 1,
+            attempt.id,
+            error.message
+        );
+        attempt.failure = Some(error.message.to_string());
+        attempt.parameter_refused = error.code == rmcp::model::ErrorCode::INVALID_PARAMS;
+        let refused = attempt.parameter_refused;
+        self.save(path)?;
+        Ok(refused)
+    }
 }

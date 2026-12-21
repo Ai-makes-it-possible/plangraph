@@ -1,12 +1,27 @@
 //! Validate and bind the native review verdict to its reviewed head.
+use pg_worker_core::{
+    review_split::{unquoted_lines, SeatVerdict},
+    review_text::{classify_answer, last_verdict_line, AnswerDecision},
+};
 use serde_json::{json, Value};
+
+/// Evaluate an unguarded answer for the native verdict tests.
+#[cfg(test)]
+pub(crate) fn review_verdict(text: &str, head: &str, paths: &[String]) -> Value {
+    review_record_answer(&Value::Null, text, head, paths)
+}
 
 /// Structured verdict of one review text bound to `head`: the last VERDICT line decides and
 /// must be canonical; a `HEAD: <sha>` line naming another head, or an ACCEPT that names no
 /// changed file, is `no_verdict`.
-pub(crate) fn review_verdict(text: &str, head: &str, paths: &[String]) -> Value {
+pub(crate) fn review_record_answer(
+    record: &Value,
+    text: &str,
+    head: &str,
+    paths: &[String],
+) -> Value {
     let weak = |reason: &str| json!({"verdict":"no_verdict","status":"no_verdict","reason":reason,"head":head,"text":text});
-    let other_head = text.lines().any(|line| {
+    let other_head = unquoted_lines(text).any(|line| {
         line.trim()
             .strip_prefix("HEAD: ")
             .is_some_and(|sha| sha.len() == 40 && sha != head)
@@ -14,26 +29,63 @@ pub(crate) fn review_verdict(text: &str, head: &str, paths: &[String]) -> Value 
     if other_head {
         return weak("review names another head");
     }
-    let Some(line) = text
-        .lines()
-        .rev()
-        .find(|l| l.to_ascii_uppercase().contains("VERDICT"))
-    else {
+    let Some(line) = last_verdict_line(text).map(str::trim) else {
         return weak("no verdict line");
     };
-    let verdict = match line.trim() {
-        "VERDICT: ACCEPT" => "ACCEPT",
-        "VERDICT: REQUEST_CHANGES" | "VERDICT: REJECT" => "REQUEST_CHANGES",
+    let decision = classify_answer(record, text);
+    let verdict = match (line, decision) {
+        ("VERDICT: ACCEPT", Some(AnswerDecision::Review(SeatVerdict::Pass))) => "ACCEPT",
+        (
+            "VERDICT: REQUEST_CHANGES" | "VERDICT: REJECT",
+            Some(AnswerDecision::Review(SeatVerdict::RequestChanges)),
+        ) => "REQUEST_CHANGES",
+        (
+            "VERDICT: ACCEPT" | "VERDICT: PASS",
+            Some(
+                AnswerDecision::GuardFailure | AnswerDecision::Review(SeatVerdict::RequestChanges),
+            ),
+        ) => return weak("verdict rejected by run guard"),
+        ("VERDICT: ACCEPT" | "VERDICT: REQUEST_CHANGES" | "VERDICT: REJECT", None) => {
+            return weak("review answer has no usable verdict");
+        }
         _ => return weak("non-canonical verdict line"),
     };
     if verdict == "ACCEPT" && !crate::review_artifacts::has_repository_evidence(text, paths) {
         return weak("weak_verdict");
     }
-    if pg_worker_core::review_split::unquoted_lines(text)
-        .any(crate::pre_review::finding_lacks_entry_point)
-    {
+    if unquoted_lines(text).any(crate::pre_review::finding_lacks_entry_point) {
         return weak("finding missing entry point");
     }
     let tested = crate::review_test_evidence::reported(text).is_some();
     json!({"verdict":verdict,"head":head,"text":text,"tested":tested})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A syntactically valid approval can be downgraded by the run guard.
+    #[test]
+    fn native_review_names_guard_rejections() {
+        for stored in ["fail", "halt", "request_changes"] {
+            for token in ["ACCEPT", "PASS"] {
+                let answer = format!("FILES READ: src/item.rs\nVERDICT: {token}\n");
+                let paths = ["src/item.rs".into()];
+                let result =
+                    review_record_answer(&json!({"verdict":stored}), &answer, "head", &paths);
+                assert_eq!(result["verdict"], "no_verdict");
+                assert_eq!(result["reason"], "verdict rejected by run guard");
+            }
+        }
+    }
+
+    /// Example verdicts and incidental mentions cannot override a canonical vote.
+    #[test]
+    fn native_review_ignores_quoted_verdict_lines() {
+        let answer = "VERDICT: REQUEST_CHANGES\n```text\nVERDICT: ACCEPT\n```\nThe example verdict uses ACCEPT.";
+        assert_eq!(
+            review_verdict(answer, "head", &[])["verdict"],
+            "REQUEST_CHANGES"
+        );
+    }
 }

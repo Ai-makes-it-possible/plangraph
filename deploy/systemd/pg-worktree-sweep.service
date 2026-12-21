@@ -1,9 +1,13 @@
 [Unit]
-Description=Report worktrees eligible for approved cleanup
+Description=Reap finished hand-writer clones and report worktree cleanup candidates
 
 [Service]
 Type=oneshot
+TimeoutStartSec=15min
 EnvironmentFile=-%h/.config/plangraph/plangraph.env
 EnvironmentFile=-%h/.config/plangraph/worktree-sweep.env
 EnvironmentFile=-%h/.config/plangraph/disk-hygiene.env
+EnvironmentFile=-%h/.config/plangraph/hand-writer-reaper.env
+# An authority error fails pre-start and stops the approval report for this run.
+ExecStartPre=%h/.local/bin/pg-worktree-sweep --reap-hand-writers
 ExecStart=%h/.local/bin/pg-worktree-sweep --repo ${PG_REPO} --root ${PG_WORKTREES} --root ${PG_CLAUDE_WORKTREES} --root ${PG_RUNS} --root ${PG_RUN_WORKTREES} --pins ${PG_PINS} --reap

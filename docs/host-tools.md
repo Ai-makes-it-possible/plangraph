@@ -212,6 +212,9 @@ well as the configured spelling. A protected Git owner keeps linked worktrees
 at other locations. A protected repository in a run record keeps its per-run
 Cargo target after the run ends. Invalid site protection data blocks cleanup.
 
+The hand-writer reaper requires the site list for both clones and Cargo
+caches. See [scheduled hand-writer cleanup](pg-reap.md#scheduled-hand-writer-cleanup).
+
 Dry runs report eligible paths. Actual filesystem removals write to
 `cleanup.ndjson` in Plangraph state. Records contain `path`, `repo` (null
 for unassigned shared caches), `rule`, `time`, and `event`. A
@@ -240,6 +243,8 @@ after verifying the Rust dry run.
 When release-build admission measures a disk shortage, host-sync reuses
 the run ownership checks to reclaim tagged Cargo targets from terminal
 worktrees and private run pools. The pass preserves the checkouts and records.
+It also inspects finished hand-writer caches using the sweep timer's
+report-only default and host opt-in. See [scheduled hand-writer cleanup](pg-reap.md#scheduled-hand-writer-cleanup).
 
 Install the service and 30-minute timer under `~/.config/systemd/user/` and the
 binary under `~/.local/bin`. Set `PG_REPO`, `PG_WORKTREES`, `PG_PINS` in
@@ -259,8 +264,8 @@ stopping at 2 GiB free. The spawner owns admission and runtime stopping;
 this timer reports pressure and reclaims idle rebuildable state.
 Live deployment is separate from repository validation.
 
-The separate daily `pg-worktree-sweep.timer` invokes the report-only
-`pg-worktree-sweep --reap`.
+The daily `pg-worktree-sweep.timer` runs hand-writer cleanup before the
+`pg-worktree-sweep --reap` approval report.
 Install its service and timer, the binary, mint a mode-0600 unscoped `sweep`
 token at `~/.config/plangraph/sweep.token`, run `deploy/bootstrap.sh` to create
 `~/.config/plangraph/disk-hygiene.env` (with `PG_SWEEP_CLAIMS_READER`, `PG_URL`,
