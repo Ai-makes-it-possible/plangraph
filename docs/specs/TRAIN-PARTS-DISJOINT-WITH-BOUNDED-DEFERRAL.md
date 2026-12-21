@@ -2,8 +2,8 @@
 
 plan_source: Supplied item `plangraph:TRAIN-PARTS-DISJOINT-WITH-BOUNDED-DEFERRAL`, sb4 order, 2026-12-21 10:33 UTC.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: 8babc163f8fc596b1f2ed1d7a19431d60eab08c7cf9560c8aeaa44d89d5225d4
-tree SHA-256: 9066e597f03db55bda2cafd06fac220458d61a5650c3f3604d59ce8f9c94f15c
+card SHA-256: d1f35ecb33d05cce60496e25fa41267698b0decbae970ee2053138ec644778bf
+tree SHA-256: f2870926ec35aa4db05a2396dc7f5cafffd6d509d0fc51957e335bd2788acd67
 evidence_after_deploy: On an authorized replay or rollout, report shared-path pair fraction, longest overlap or target wait, conflicts and every above-target candidate's reason.
 
 ## Objective
@@ -45,7 +45,7 @@ The rule does not take effect early, retire append-only handling or change the c
 
 Run the card command and compare matched replay windows against the stated 169/295 pair baseline. Report the chosen bound and actual age at inclusion, conflict count, oversize reason, and any dependency blockers separately.
 
-Resolve the named docs-map placeholders to the required filename hashes of their tree rows' source paths before implementation (`CONTRIBUTING.md:517`).
+Before dispatch, derive each docs-map filename from the exact source path in its tree row and resolve the placeholder in the executable card and matching tree (`CONTRIBUTING.md:517`). The public specs retain the descriptive placeholders. A placeholder is a planning reference and grants no write access.
 
 ## Open questions
 

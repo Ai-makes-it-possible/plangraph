@@ -2,7 +2,7 @@
 
 plan_source: Supplied item `plangraph:TRAIN-RED-ESCALATION-AFTER-TWO-ROUNDS`, sb4 order, 2026-12-21 10:33 UTC.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: c13afdbbda0b6906ad0814fc93aea89d8745b3731bf3898b56352332c2090e1f
+card SHA-256: d17d3c5f0b150d75a58458c8bf6115ad5b296c1e9873865e4b90dab956c6454b
 tree SHA-256: be06f8ec173f1dd434ef06ead3c7a9db1b44393281e3ae6a375e7e6027af4326
 evidence_after_deploy: After authorized rollout, query distinct completed CI attempts per landed lineage and compare with the historical four-to-six range for trains 9–11.
 
@@ -48,7 +48,7 @@ The existing protected queue and CI semantics retain their authority. The spec c
 
 Run the card's fixture selection. The live comparison must identify its sample, CI definition, denominator and exact landed lineages.
 
-Resolve the named docs-map placeholders to the required filename hashes of their tree rows' source paths before implementation (`CONTRIBUTING.md:517`).
+Before dispatch, derive each docs-map filename from the exact source path in its tree row and resolve the placeholder in the executable card and matching tree (`CONTRIBUTING.md:517`). The public specs retain the descriptive placeholders. A placeholder is a planning reference and grants no write access.
 
 ## Open questions
 

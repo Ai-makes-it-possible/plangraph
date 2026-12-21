@@ -2,7 +2,7 @@
 
 plan_source: Supplied item `plangraph:WRITER-CASCADE-SHADOW`, sb4 order, 2026-12-21 10:33 UTC.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: 2bd4890d7f50021b846e9225e642085cd6014866759d29e1c528e7ad900c0c52
+card SHA-256: 72f4c53e957680344530eb84fffcf43c151fa8da63583b6302ba0341377345ca
 tree SHA-256: c3103bfbdb9eb3f4d2d1c29d51a8814c8887560694e30eb7ffa31391fc787581
 evidence_after_deploy: After attempt-row coverage is confirmed, publish the pinned cohort report with samples, missing held-out checks and cost, time and round metrics.
 
@@ -45,7 +45,7 @@ This experiment confers no production route change or writer promotion.
 
 Run the card check. Pin cohort criteria, serving writer and held-out protocol before the trial. Publish the per-class metrics with paired sample count, unknowns and both arms' attempt receipts.
 
-Resolve the named docs-map placeholders to the required filename hashes of their tree rows' source paths before implementation (`CONTRIBUTING.md:517`).
+Before dispatch, derive each docs-map filename from the exact source path in its tree row and resolve the placeholder in the executable card and matching tree (`CONTRIBUTING.md:517`). The public specs retain the descriptive placeholders. A placeholder is a planning reference and grants no write access.
 
 ## Open questions
 

@@ -15,6 +15,8 @@
         "rust/worker-core/src/writer_families_tests.rs",
         "docs/spawner-reliability.md",
         "capabilities.toml",
+        "docs/landing-train.md",
+        "docs/SPAWNER.md",
         "changelog.d/TRAIN-GPT-ALONE-D6804.md"
       ],
       "exports": [
@@ -35,11 +37,7 @@
       "risk_tags": [
         "public-contract"
       ],
-      "estimate_tokens": 28236,
-      "check_reads": [
-        "rust/plangraph-cli/src/land/accept_tests.rs",
-        "rust/worker-core/src/writer_families_tests.rs"
-      ]
+      "estimate_tokens": 28236
     }
   }
 }

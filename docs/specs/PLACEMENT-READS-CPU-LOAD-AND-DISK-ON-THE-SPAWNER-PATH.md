@@ -2,7 +2,7 @@
 
 plan_source: Supplied keeper digest, D-6967 and owner orders D-7362 and D-7363, 2026-12-21.
 base commit: 1121cd96ab8169b5f2060d398bba54f26ec64fad
-card SHA-256: 188c7a04cc1fcccd4e3a800b95543d108db8abcad77ed790cf3a1254ee38fba3
+card SHA-256: a73abcf7dc9c6946f5311cf88c2d1173ad7d7b9a699cee884401867f0446e26f
 tree SHA-256: 9e9f3cd656c1bce116ce84d644fbfe05406618a85c93be93294a65dbed508e23
 evidence_after_deploy: Place three build-capable review seats away from a keeper/controller host whose measured load per core meets or exceeds its configured build threshold, and retain all candidate decisions with the run receipts.
 
@@ -51,7 +51,7 @@ Leave route authorization, non-resource eligibility, reservation semantics, prov
 
 Run the card's checks. Capture real review receipts after deployment on a controller whose load has naturally crossed its configured build ceiling. Show three alternative placements and retain candidate and target decisions, including disk and RAM readings.
 
-Resolve the named docs-map placeholders to the required filename hashes of their tree rows' source paths before implementation (`CONTRIBUTING.md:517`).
+Before dispatch, derive each docs-map filename from the exact source path in its tree row and resolve the placeholder in the executable card and matching tree (`CONTRIBUTING.md:517`). The public specs retain the descriptive placeholders. A placeholder is a planning reference and grants no write access.
 
 ## Open questions
 

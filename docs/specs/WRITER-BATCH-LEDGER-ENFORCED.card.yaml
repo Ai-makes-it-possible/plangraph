@@ -24,6 +24,7 @@
         "rust/plangraph-cli/src/landing_hosts.rs",
         "rust/plangraph-cli/tests/landing_hosts.rs",
         "capabilities.toml",
+        "docs/SESSION-LIFECYCLE.md",
         "changelog.d/WRITER-BATCH-LEDGER-ENFORCED.md"
       ],
       "exports": [
@@ -45,14 +46,7 @@
         "public-contract",
         "live-step"
       ],
-      "estimate_tokens": 40924,
-      "check_reads": [
-        "rust/pg-spawnd/tests/fleet_launch/records.rs",
-        "rust/pg-spawnd/tests/fleet_launch_parity.rs",
-        "rust/pg-spawnd/tests/fleet_ps.rs",
-        "rust/plangraph-cli/src/handoff_form_tests.rs",
-        "rust/plangraph-cli/tests/landing_hosts.rs"
-      ]
+      "estimate_tokens": 40924
     }
   }
 }

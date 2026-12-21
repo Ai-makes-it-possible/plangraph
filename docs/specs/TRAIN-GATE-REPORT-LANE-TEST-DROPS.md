@@ -2,7 +2,7 @@
 
 plan_source: Supplied keeper item `plangraph:TRAIN-GATE-REPORT-LANE-TEST-DROPS`, depends on the shared advisory from `plangraph:LE-INHERITED-LANE-SYNC-TEST-DROP-UNCHECKED`.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: 81c377e86ab3d82d4273faba37b853daed63aae44d7c91ae08197c71e29ce370
+card SHA-256: 5e208e1d07f1b84e44585f406d8f02efb34fff320cfd6375a98b23900b2231c3
 tree SHA-256: a594e24c937f9a7d525515471b0005dcec96709cc004d79ba24c14fc0c7f3326
 evidence_after_deploy: Use the same receipt as the canonical spec and verify that the gate and GO request name the same dropping commit for the same train head.
 
@@ -40,4 +40,4 @@ The canonical report and test inventory belong to the prerequisite. Python, work
 
 Run both card targets and require both named fixtures to execute. Keep the GO request and gate advisory for the same pinned head. Use the reporting step in a live train only after routing records the grant and enables that caller.
 
-Resolve the named docs-map placeholders to the required filename hashes of their tree rows' source paths before implementation (`CONTRIBUTING.md:517`).
+Before dispatch, derive each docs-map filename from the exact source path in its tree row and resolve the placeholder in the executable card and matching tree (`CONTRIBUTING.md:517`). The public specs retain the descriptive placeholders. A placeholder is a planning reference and grants no write access.

@@ -2,7 +2,7 @@
 
 plan_source: Supplied item `plangraph:WRITER-LIVE-LANE-DISPATCH-COLLISION`, sb4 order, 2026-12-21 10:33 UTC.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: a288047fe193a17d89562c13d60464c867d91fb5981e67cc5735b1ff194c194b
+card SHA-256: 82205ea323f2bc615a73c9f02d1fae12bb15a7069e6e1fe6c1413403fc81fa53
 tree SHA-256: f148924e2da4d2291c94f46f69f6e9392622a6b3d51508721c75797fc9650089
 evidence_after_deploy: No separate deploy beyond the spawner binary. Retain paired admission traces showing the same held lane and applied reason.
 

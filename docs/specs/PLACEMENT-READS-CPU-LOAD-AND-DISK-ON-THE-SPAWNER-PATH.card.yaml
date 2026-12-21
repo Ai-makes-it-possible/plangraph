@@ -49,10 +49,7 @@
         "live-step",
         "public-contract"
       ],
-      "estimate_tokens": 30000,
-      "check_reads": [
-        "rust/pg-spawnd/tests/placement_resources.rs"
-      ]
+      "estimate_tokens": 30000
     }
   }
 }

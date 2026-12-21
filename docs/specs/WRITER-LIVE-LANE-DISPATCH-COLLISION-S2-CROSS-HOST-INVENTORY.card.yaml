@@ -44,10 +44,7 @@
         "migration",
         "live-step"
       ],
-      "estimate_tokens": 41444,
-      "check_reads": [
-        "rust/pg-spawnd/tests/lane_admit/cross_host_inventory.rs"
-      ]
+      "estimate_tokens": 41444
     }
   }
 }

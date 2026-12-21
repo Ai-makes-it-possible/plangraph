@@ -54,10 +54,7 @@
       "risk_tags": [
         "public-contract"
       ],
-      "estimate_tokens": 46000,
-      "check_reads": [
-        "rust/pg-spawnd/tests/land_test_drop.rs"
-      ]
+      "estimate_tokens": 46000
     }
   }
 }

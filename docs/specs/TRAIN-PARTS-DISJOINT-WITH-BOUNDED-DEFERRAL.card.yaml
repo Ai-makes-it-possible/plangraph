@@ -22,6 +22,7 @@
         "rust/plangraph-cli/src/land/deferral_tests.rs",
         "rust/plangraph-cli/src/land/tick_plan.rs",
         "docs/landing-train.md",
+        "docs/host-tools.md",
         "docs-map.d/<deferral>.map",
         "docs-map.d/<deferral-tests>.map",
         "capabilities.toml",
@@ -45,10 +46,7 @@
         "public-contract",
         "live-step"
       ],
-      "estimate_tokens": 50336,
-      "check_reads": [
-        "rust/plangraph-cli/src/land/deferral_tests.rs"
-      ]
+      "estimate_tokens": 50336
     }
   }
 }

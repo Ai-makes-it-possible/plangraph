@@ -5,4 +5,6 @@ rust/worker-core/src/writer_families.rs	write	35	shared installed resolver wrapp
 rust/worker-core/src/writer_families_tests.rs	write	92	isolation failure and installed-source fixtures | new tests: the_isolation_probe_fails_when_the_import_fails, resolver_is_the_installed_one_not_the_checkout	changed
 docs/spawner-reliability.md	write	14	D-6804 evidence and resolver provenance	changed
 capabilities.toml	write	8	update the existing capability or document the new surface	changed
+docs/landing-train.md	write	15	Document exact-head train acceptance and refusal on unavailable family resolution	changed
+docs/SPAWNER.md	write	15	Document trusted installed family resolution for sole GPT acceptance	changed
 changelog.d/TRAIN-GPT-ALONE-D6804.md	write	4	implementation and deploy disposition	new

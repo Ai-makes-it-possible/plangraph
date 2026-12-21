@@ -2,7 +2,7 @@
 
 plan_source: Supplied item `plangraph:WRITER-CAP-TRIM`, sb4 order, 2026-12-21 10:33 UTC.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: 02ba5dc76262467af8bf4cf9a006c6081ff3dba04818792d53bc50e5523d1c5d
+card SHA-256: a6895b4271f1245fe1d184be2dff2e3d36549a7006b9fc70e95d63332dc3c6ef
 tree SHA-256: 619beb78d4c4c60a6790ea77dfefd22c70b7e4f783fda33c07d802687d6f254c
 evidence_after_deploy: Record the deploy disposition and a before/after busy-cap report if the installed admission path is rolled out.
 
@@ -45,7 +45,7 @@ No age-based trim, review pool cleanup or new Python policy. Review deletion saf
 
 Run the card checks in order and verify an admission succeeds only after remeasurement. Keep the legacy tests frozen.
 
-Resolve the named docs-map placeholders to the required filename hashes of their tree rows' source paths before implementation (`CONTRIBUTING.md:517`).
+Before dispatch, derive each docs-map filename from the exact source path in its tree row and resolve the placeholder in the executable card and matching tree (`CONTRIBUTING.md:517`). The public specs retain the descriptive placeholders. A placeholder is a planning reference and grants no write access.
 
 ## Open questions
 

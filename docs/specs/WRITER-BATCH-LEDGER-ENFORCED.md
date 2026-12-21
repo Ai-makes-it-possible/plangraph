@@ -2,8 +2,8 @@
 
 plan_source: Supplied item `plangraph:WRITER-BATCH-LEDGER-ENFORCED`, sb4 order, 2026-12-21 10:33 UTC.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: 758f002636f78a1ce9554cc72893024e7af15c0308710061f1d88c902747a53c
-tree SHA-256: a90f52f95a7cb4f3f8c9f48b780bd768be98b5730053b920dbfec78cd043045b
+card SHA-256: 2598702dd74c2b25251aed2c836c6574bb46bd9072d1bbc9cf8bbd8ce429d2f6
+tree SHA-256: f82a5b030a9ddda740190140827a6e463f349822a009d3aa18f3b7eaa78cb7aa
 evidence_after_deploy: After a handoff, record the successor's fix sent to the original writer and confirm that no writer of the merged batch remains live after ten minutes.
 
 ## Objective

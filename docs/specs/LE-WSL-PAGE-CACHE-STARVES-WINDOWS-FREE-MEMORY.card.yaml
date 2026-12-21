@@ -11,14 +11,14 @@
         "deploy/systemd/pg-wsl-cache-guard.service",
         "deploy/systemd/pg-wsl-cache-guard.timer",
         "deploy/manifest.toml",
-        "docs/specs/PLACEMENT-READS-CPU-LOAD-AND-DISK-ON-THE-SPAWNER-PATH.md"
+        "docs/specs/PLACEMENT-READS-CPU-LOAD-AND-DISK-ON-THE-SPAWNER-PATH.md",
+        "rust/pg-spawnd/tests/host_tools.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/host_sync_release/rollout.rs",
         "rust/plangraph-cli/src/host_sync_wsl.rs",
         "rust/plangraph-cli/src/host_sync_release/rollout_cli.rs",
         "rust/pg-spawnd/src/host_tools.rs",
-        "rust/pg-spawnd/tests/host_tools.rs",
         "rust/plangraph-cli/src/affected_test_run.rs",
         "rust/plangraph-cli/src/affected_test_run/runner.rs",
         "rust/plangraph-cli/src/site/host_run.rs",
@@ -28,8 +28,10 @@
         "rust/plangraph-cli/tests/affected_test_run.rs",
         "rust/plangraph-cli/tests/site_host_run.rs",
         "docs/operations/worker-disks.md",
-        "changelog.d/wsl-cache-reclaim.md",
-        "docs-map.d/<wsl-guard>.map"
+        "deploy/systemd/README.md",
+        "docs/TESTING.md",
+        "docs/site-config.md",
+        "changelog.d/wsl-cache-reclaim.md"
       ],
       "exports": [
         "pg-spawnd host wsl-cache-guard --min-free-mb N",
@@ -43,7 +45,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test host_tools wsl_guard && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout wsl_guard && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test affected_test_run affected_test_run_waits_for_windows_headroom_before_child && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test site_host_run host_run_long_test_waits_on_execution_host",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd wsl_guard_reclaims_below_floor_and_records_each_outcome && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test host_tools wsl_cache_guard_exposes_the_host_command_and_refuses_zero -- --exact && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout wsl_guard && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test affected_test_run affected_test_run_waits_for_windows_headroom_before_child && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test site_host_run host_run_long_test_waits_on_execution_host",
       "check_kind": "change",
       "heldout_check": null,
       "window_class": "128k",
@@ -53,10 +55,9 @@
       ],
       "estimate_tokens": 45000,
       "check_reads": [
-        "rust/plangraph-cli/tests/host_sync_rollout/wsl_guard.rs",
         "rust/pg-spawnd/tests/host_tools.rs",
-        "rust/plangraph-cli/tests/affected_test_run.rs",
-        "rust/plangraph-cli/tests/site_host_run.rs"
+        "deploy/systemd/pg-wsl-cache-guard.service",
+        "deploy/systemd/pg-wsl-cache-guard.timer"
       ]
     }
   }

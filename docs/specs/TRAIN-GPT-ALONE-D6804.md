@@ -2,8 +2,8 @@
 
 plan_source: Supplied item `plangraph:TRAIN-GPT-ALONE-D6804`, sb4 order, 2026-12-21 10:33 UTC.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: 7f6470891955fd4b5e2d0d54add43951c45859212479294d42bd00a232d2714a
-tree SHA-256: a5b7f1b0e26c2334fc4fcb05af4b72100864a997fc40351f439788d5d6d7ec80
+card SHA-256: fad6d7b2201ab1e60e60571077ccf4b0c48e6f78764c53c60aa2c18f7560e9ae
+tree SHA-256: 9820b3afadf20902cee5a572b8a80b6e9ce8ee1526b12bc2adebbed6d5eccc4d
 evidence_after_deploy: Record routing's current decision and deploy disposition for the landing binary in the implementation fragment.
 
 ## Objective

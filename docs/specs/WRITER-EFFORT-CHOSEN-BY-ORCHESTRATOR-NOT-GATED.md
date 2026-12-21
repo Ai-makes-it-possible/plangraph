@@ -2,7 +2,7 @@
 
 plan_source: Supplied item `plangraph:WRITER-EFFORT-CHOSEN-BY-ORCHESTRATOR-NOT-GATED`, sb4 order, 2026-12-21 10:33 UTC.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: 8656621d804afda484be814aaac723f40770fcc192b135049e39cb8a4dfcf051
+card SHA-256: 996e38afee750e60354f280bc7ab28a4eb0bbeb732324cf820e6aee92944367a
 tree SHA-256: 9ecc0ff3d900198a80c6aece299554fb1db228df0e7f14cdc300193020649bd9
 evidence_after_deploy: No separate deploy beyond the normal spawner binary and its shipped model configuration.
 
@@ -44,7 +44,7 @@ No web page, reviewer-policy change or utility function changes.
 
 Run the card command. Check the installed defaults against the resolved ruling and use a stub executable for all four named efforts.
 
-Resolve the named docs-map placeholders to the required filename hashes of their tree rows' source paths before implementation (`CONTRIBUTING.md:517`).
+Before dispatch, derive each docs-map filename from the exact source path in its tree row and resolve the placeholder in the executable card and matching tree (`CONTRIBUTING.md:517`). The public specs retain the descriptive placeholders. A placeholder is a planning reference and grants no write access.
 
 ## Open questions
 

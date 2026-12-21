@@ -2,17 +2,17 @@
 
 plan_source: Supplied keeper digest and owner orders D-7362 and D-7363 (3), relayed 2026-12-21.
 base commit: 1121cd96ab8169b5f2060d398bba54f26ec64fad
-card SHA-256: cb05cddae689033667b69b98ddcac75d20a1cb8798d9d457992cc0b9b3184576
-tree SHA-256: 9ddfce8c367a27ecf663239d5b5d9295b142515d462febb06420963297abd0f1
+card SHA-256: 567fbc2fb926f9660074eca3a61d8f8827fade496073ab224c279a21b713a796
+tree SHA-256: 5f19466cf50afe31690fda57144a36ec31404cce2a4fc9a8c3d0c38869e20ec1
 evidence_after_deploy: Record more than eight simultaneous writers on the designated workstation, including fresh inputs at each former cap boundary and the target's decision for each start.
 
 ## Objective
 
-Remove every fixed writer capacity gate in one code PR and place writers by measured CPU load per core, available RAM and free space on the selected work filesystem.
+Remove fixed writer capacity gates from managed dispatch in one code PR and place writers by measured CPU load per core, available RAM and free space on the selected work filesystem. Keep the legacy adapter actions during coexistence until the last supported caller retires.
 
 ## Decision sources
 
-D-7363 (3) supersedes the earlier queue-length criterion, per-project and per-host caps, and hardware formula. The fixed gates are in `deploy/feeder/policy.toml::max_writers`, `rust/plangraph-cli/src/feeder/mod.rs::writer_limit`, `rust/plangraph-cli/src/feeder/capacity.rs::apply`, `rust/pg-spawnd/src/placement_admission.rs:158`, `rust/pg-spawnd/src/native_writer_policy.rs::hardware_writer_places` and `::limit`, and `rust/worker-core/src/slots/policy.rs::room_for` and `::writer_capacity`. The registry caps and validation in `rust/worker-core/src/hosts.rs::Caps` and `hosts/validate.rs` also need to change. Exclude writers from the counted portion of `max_runs` wherever it could indirectly cap writers or double-count them against another class. Keep non-writer quotas and authorization, host/role/health eligibility, keeper ownership, collision and disk-integrity checks.
+D-7363 (3) supersedes the earlier queue-length criterion, per-project and per-host caps, and hardware formula. The managed fixed gates to remove or replace are in `deploy/feeder/policy.toml::max_writers`, `rust/plangraph-cli/src/feeder/mod.rs::writer_limit`, `rust/plangraph-cli/src/feeder/capacity.rs::apply`, `rust/pg-spawnd/src/placement_admission.rs:158`, and `rust/worker-core/src/slots/policy.rs::room_for` and `::writer_capacity`. The registry caps and validation in `rust/worker-core/src/hosts.rs::Caps` and `hosts/validate.rs` also need to change. Exclude writers from the counted portion of `max_runs` wherever it could indirectly cap writers or double-count them against another class. The fixed formula and limit remain only for the isolated legacy adapter in `rust/pg-spawnd/src/native_writer_policy.rs::hardware_writer_places` and `::limit`, alongside its `capacity` and `record` actions. Keep those until the last supported adapter caller retires. Keep non-writer quotas and authorization, host/role/health eligibility, keeper ownership, collision and disk-integrity checks.
 
 For an otherwise eligible host, the shared Rust resource decision admits if all of these comparisons pass on a fresh sample from that host:
 
@@ -65,9 +65,9 @@ Keep provider quota eligibility, build-pool concurrency, lane ownership, priorit
 
 ## Acceptance
 
-Run the card's checks sequentially. Prove all installed native launch routes bypass the old cap adapter before activation. Repeat the fixed-cap search across config, code, fixtures, schemas, docs, generated views and skills, accounting for legacy read compatibility and historical references. Live evidence must show the workstation can run more than eight writers and identify each limiting resource in controlled boundary probes. After the PR lands and the measured path is witnessed, the driver removes the two site-local host-profile overrides identified in the 15 December incident from the trusted controller checkout. Preserve any still-needed build-pool and drive settings in the site's maintained config. The spec writer and implementation PR do not edit those local files.
+Run the card's five checks sequentially. The spawner integration command selects placement_spawn, native_writer and native_resume_route together without a test-name filter. Prove all installed native launch routes bypass the old cap adapter before activation. Repeat the fixed-cap search across config, code, fixtures, schemas, docs, generated views and skills. Fail the check for any fixed gate reachable from managed dispatch. Record the existing legacy adapter actions, helper formula, retained ABI test and historical references as coexistence exemptions. Remove those exemptions after the last supported legacy caller retires. Live evidence must show the workstation can run more than eight writers and identify each limiting resource in controlled boundary probes. After the PR lands and the measured path is witnessed, the driver removes the two site-local host-profile overrides identified in the 15 December incident from the trusted controller checkout. Preserve any still-needed build-pool and drive settings in the site's maintained config. The spec writer and implementation PR do not edit those local files.
 
-Resolve the named docs-map placeholders to the required filename hashes of their tree rows' source paths before implementation (`CONTRIBUTING.md:517`).
+Before dispatch, derive each docs-map filename from the exact source path in its tree row and resolve the placeholder in the executable card and matching tree (`CONTRIBUTING.md:517`). The public specs retain the descriptive placeholders. A placeholder is a planning reference and grants no write access.
 
 ## Open questions
 

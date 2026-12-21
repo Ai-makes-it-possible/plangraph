@@ -91,6 +91,12 @@ docs/SPAWNER.md	write	15	Link the measured admission and target recheck contract
 docs/PUBLIC.md	write	6	Document measured fleet view example	changed
 skills/attended-implementer/references/operating-model.md	write	20	Remove fixed host and project writer limits	changed
 capabilities.toml	write	20	Update public feeder and placement capability references	changed
+docs/native-codex-writer.md	write	15	Document managed writer admission and the legacy reply boundary	changed
+docs/host-tools.md	write	15	Document resource sampling and the typed target preflight	changed
+docs/KEEPER.md	write	15	Document measured writer evidence in host sync summaries	changed
+docs/landing-train.md	write	15	Document measured readiness in landing oversight	changed
+deploy/systemd/README.md	write	15	Cover the measured host-sync readiness rollout	changed
+docs/site-config.md	write	15	Document site-managed measured placement thresholds	changed
 changelog.d/measured-writer-admission.md	write	8	Document measured writer admission and deploy disposition	new
 rust/pg-spawnd/src/native_writer_admission.rs	write	245	Shared Rust target preflight, registration and rollback	new
 docs-map.d/<native-writer-admission>.map	write	1	Map the new native writer source to the placement and spawner guide for rust/pg-spawnd/src/native_writer_admission.rs	new

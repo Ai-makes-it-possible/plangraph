@@ -38,11 +38,7 @@
       "risk_tags": [
         "live-step"
       ],
-      "estimate_tokens": 39416,
-      "check_reads": [
-        "rust/pg-spawnd/tests/host_tools.rs",
-        "rust/worker-core/src/bin/pg_disk_hygiene/writer_trim_tests.rs"
-      ]
+      "estimate_tokens": 39416
     }
   }
 }

@@ -45,12 +45,7 @@
       "risk_tags": [
         "public-contract"
       ],
-      "estimate_tokens": 27508,
-      "check_reads": [
-        "rust/pg-spawnd/src/session/lane_tests.rs",
-        "rust/pg-spawnd/src/lane_admit_tests.rs",
-        "rust/pg-spawnd/src/session/tests.rs"
-      ]
+      "estimate_tokens": 27508
     }
   }
 }

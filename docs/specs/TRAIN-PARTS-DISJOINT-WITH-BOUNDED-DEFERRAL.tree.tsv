@@ -9,6 +9,7 @@ rust/plangraph-cli/src/land/deferral.rs	write	230	decision, disposition verifica
 rust/plangraph-cli/src/land/deferral_tests.rs	write	265	policy replay and reverted-parent fixtures | new tests: bounded_deferral_nine_common_path_parts_land_one_one_seven, bounded_deferral_caps_101_due_parts_with_one_cap_reason, bounded_deferral_matches_model_at_target_and_cap, bounded_deferral_verifier_requires_every_ready_reason, bounded_deferral_persists_age_and_refuses_reverted_train_10_parent	new
 rust/plangraph-cli/src/land/tick_plan.rs	write	37	commit deferral ages once per settled selection	changed
 docs/landing-train.md	write	34	policy, bounds, replay evidence and hard cap	changed
+docs/host-tools.md	write	15	Document the landing CLI's reuse of the workspace model selection rule	changed
 docs-map.d/<deferral>.map	write	1	map rust/plangraph-cli/src/land/deferral.rs to the affected guide	new
 docs-map.d/<deferral-tests>.map	write	1	map rust/plangraph-cli/src/land/deferral_tests.rs to the affected guide	new
 capabilities.toml	write	8	update the existing capability or document the new surface	changed

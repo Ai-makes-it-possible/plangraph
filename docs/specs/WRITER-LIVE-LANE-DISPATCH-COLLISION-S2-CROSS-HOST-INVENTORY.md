@@ -2,7 +2,7 @@
 
 plan_source: Supplied item `plangraph:WRITER-LIVE-LANE-DISPATCH-COLLISION-S2-CROSS-HOST-INVENTORY`, sb4 order, 2026-12-21 10:33 UTC.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: e2bc1d2ab89cc925293de5d135c6e2b0091234e6e050d2e5c97e61e344452e54
+card SHA-256: c19e0a5c9e6a27af4ec1a8cc76ec540931689aa61dd75b2c2b2be3ab8edfbfa0
 tree SHA-256: 02bf7f57d9aebd92429494d813cc78cb13b2fac0b619b736cffd95bc9ce4c234
 evidence_after_deploy: After authorized Keeper deployment, record a two-host dry run using one fixture key, the named refusal and claim release or expiry evidence.
 
@@ -42,7 +42,7 @@ No inline Keeper API change or second authority in the spawner. A branch invento
 
 Run the card's `cross_host_inventory` fixture target. Also require the existing or separately landed server CAS check and the two-host dry-run receipt under the deployed contract.
 
-Resolve the named docs-map placeholders to the required filename hashes of their tree rows' source paths before implementation (`CONTRIBUTING.md:517`).
+Before dispatch, derive each docs-map filename from the exact source path in its tree row and resolve the placeholder in the executable card and matching tree (`CONTRIBUTING.md:517`). The public specs retain the descriptive placeholders. A placeholder is a planning reference and grants no write access.
 
 ## Open questions
 

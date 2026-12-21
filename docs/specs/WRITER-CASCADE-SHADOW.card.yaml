@@ -42,11 +42,7 @@
         "money",
         "live-step"
       ],
-      "estimate_tokens": 45968,
-      "check_reads": [
-        "rust/plangraph-cli/src/feeder/writer_cascade_tests.rs",
-        "rust/pg-spawnd/src/native_writer_sandbox_tests.rs"
-      ]
+      "estimate_tokens": 45968
     }
   }
 }

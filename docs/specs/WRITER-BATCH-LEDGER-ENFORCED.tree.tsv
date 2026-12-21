@@ -13,4 +13,5 @@ docs/spawner-ps.md	write	18	writer batch fields and unknown host status	changed
 rust/plangraph-cli/src/landing_hosts.rs	write	34	stop_writers consumes verified roster for the merged batch	changed
 rust/plangraph-cli/tests/landing_hosts.rs	write	55	verify exact merged batch retires only matching owners | new tests: writer_batch_ledger_retires_only_the_merged_batch_owners	changed
 capabilities.toml	write	8	update the existing capability or document the new surface	changed
+docs/SESSION-LIFECYCLE.md	write	15	Document batch-aware writer records and the handoff check	changed
 changelog.d/WRITER-BATCH-LEDGER-ENFORCED.md	write	4	implementation and deploy disposition	new

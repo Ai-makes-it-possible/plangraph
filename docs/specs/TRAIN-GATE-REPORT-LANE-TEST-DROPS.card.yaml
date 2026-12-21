@@ -44,11 +44,7 @@
         "live-step"
       ],
       "estimate_tokens": 12000,
-      "check_kind": "change",
-      "check_reads": [
-        "rust/plangraph-cli/src/land/cut_check_tests.rs",
-        "rust/plangraph-cli/tests/landing_report.rs"
-      ]
+      "check_kind": "change"
     }
   }
 }

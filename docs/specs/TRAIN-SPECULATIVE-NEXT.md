@@ -2,8 +2,8 @@
 
 plan_source: Supplied item `plangraph:TRAIN-SPECULATIVE-NEXT`, sb4 order, 2026-12-21 10:33 UTC.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: 0c33a637074b26d7946b88d25eba53215c376d09d96985cdd7b6ec9da388fbf0
-tree SHA-256: c859cf4003f652c7af70ca20905843eb793bdbb35924f65550527d7fe80ab1a1
+card SHA-256: deb752133fe08e1db54048cc366c125536d96b3f482e2736d7df53b8d47f497b
+tree SHA-256: 13b718f637c8acd8637418b05879025a2dd875de1c8b4647d92ee280f4d4e412
 evidence_after_deploy: With explicit landing authority, record two consecutive trains with overlapping full CI intervals, both final tree proofs and green main.
 
 ## Objective
@@ -45,7 +45,7 @@ This spec grants no authority to reactivate a retired path, change protected mai
 
 Run the card command on a fixture remote. For an authorized live trial, capture predecessor PR/head and realized merge commit, candidate head/tree, CI run/attempt intervals and the promoted tip/tree.
 
-Resolve the named docs-map placeholders to the required filename hashes of their tree rows' source paths before implementation (`CONTRIBUTING.md:517`).
+Before dispatch, derive each docs-map filename from the exact source path in its tree row and resolve the placeholder in the executable card and matching tree (`CONTRIBUTING.md:517`). The public specs retain the descriptive placeholders. A placeholder is a planning reference and grants no write access.
 
 ## Open questions
 

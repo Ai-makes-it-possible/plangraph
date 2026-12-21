@@ -2,7 +2,7 @@
 
 plan_source: Supplied item `plangraph:TRAIN-PART-SINGLE-SEAT-SET-FROM-RULE-CONFIG`, sb4 order, 2026-12-21 10:33 UTC.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: db83c6441942d4dc535b94ba71428e9aa50b504c97029de691b1e5e7bb54f9cd
+card SHA-256: 1f457f44fad0bafaf12360d99a96aba8aff158768df9a7473cafd6760e47434c
 tree SHA-256: 733a3dd4a38dc39b8a29f9465f023c5f504158d5dedc8a46148f4d4fafaea83e
 evidence_after_deploy: No separate deploy beyond the installed landing binary. On the next authorized build retain the manifest rule per part and the selected rule source.
 

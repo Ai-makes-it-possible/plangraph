@@ -2,7 +2,7 @@
 
 plan_source: Keeper item `plangraph:LE-INHERITED-LANE-SYNC-TEST-DROP-UNCHECKED`, `lessons/catalogue.jsonl:218`, D-6606, D-6618, D-6623, D-6624 and D-7133. Includes the report and pre-tip ancestry requirements of `plangraph:TRAIN-GATE-REPORT-LANE-TEST-DROPS`.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: 4a2f3342db8ce4dbe90539e1c0f465632627e9c8de9c17561a25da2b05b90778
+card SHA-256: bd6add5be8dbced9075af2f93ade5217a67e1e2a6113cbce99f23fef1e2fa3ec
 tree SHA-256: 2b2c9b71428a1e2e2af756a582ae1a3f4d005413e1ee42d5ca92c7372458c83e
 evidence_after_deploy: Retain the advisory JSON with the exact base, part heads, candidate and dropping commits from a sealed Git replay.
 
@@ -46,7 +46,7 @@ Gate and GO caller changes belong to the dependent card. The existing mandatory 
 
 Run the card's report and inventory fixture command. Require a sealed Git replay with the expected JSON for a named loss, an empty result for a restoration and an explicit unavailable result for incomplete evidence. The dependent card owns deployed parity.
 
-Resolve the named docs-map placeholders to the required filename hashes of their tree rows' source paths before implementation (`CONTRIBUTING.md:517`).
+Before dispatch, derive each docs-map filename from the exact source path in its tree row and resolve the placeholder in the executable card and matching tree (`CONTRIBUTING.md:517`). The public specs retain the descriptive placeholders. A placeholder is a planning reference and grants no write access.
 
 ## Open questions
 

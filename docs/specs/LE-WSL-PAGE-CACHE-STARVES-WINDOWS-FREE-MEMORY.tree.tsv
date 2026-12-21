@@ -2,8 +2,7 @@ path	disposition	budget	entry points	new or changed
 rust/plangraph-cli/src/host_sync_release/rollout.rs	write	75	activate and settle only after the target guard step succeeds	changed
 rust/plangraph-cli/src/host_sync_wsl.rs	write	115	Resolve target floor, install atomically and activate the existing system timer	changed
 rust/plangraph-cli/src/host_sync_release/rollout_cli.rs	write	28	Wire target guard into normal release entry point	changed
-rust/pg-spawnd/src/host_tools.rs	write	80	Use shared live Windows probe and log each reclaim outcome	changed
-rust/pg-spawnd/tests/host_tools.rs	write	55	Exercise timer command and named outcomes | new tests: wsl_guard_reclaims_below_floor_and_records_each_outcome	changed
+rust/pg-spawnd/src/host_tools.rs	write	80	Use shared live Windows probe and log each reclaim outcome | new tests: wsl_guard_reclaims_below_floor_and_records_each_outcome	changed
 rust/plangraph-cli/src/affected_test_run.rs	write	45	Delegate managed test pre-start to shared measured admission	changed
 rust/plangraph-cli/src/affected_test_run/runner.rs	write	50	Apply the pre-start guard before spawning each test batch	changed
 rust/plangraph-cli/src/site/host_run.rs	write	55	Carry typed test intent to target preflight	changed
@@ -13,5 +12,7 @@ rust/plangraph-cli/tests/host_sync_rollout/wsl_guard.rs	write	185	Windows instal
 rust/plangraph-cli/tests/affected_test_run.rs	write	45	Observe shared memory wait before the local test child | new tests: affected_test_run_waits_for_windows_headroom_before_child	changed
 rust/plangraph-cli/tests/site_host_run.rs	write	65	Observe shared memory wait before remote test execution | new tests: host_run_long_test_waits_on_execution_host	changed
 docs/operations/worker-disks.md	write	55	Cover reclaim evidence, floors, owner-only procedure and test waits	changed
+deploy/systemd/README.md	write	15	Document existing cache guard timer activation and rollout fixtures	changed
+docs/TESTING.md	write	15	Describe below-floor managed test waits and retry evidence	changed
+docs/site-config.md	write	15	Describe selected target memory policy for managed long-test commands	changed
 changelog.d/wsl-cache-reclaim.md	write	8	Record automation and pre-start integration	new
-docs-map.d/<wsl-guard>.map	write	1	Map the new rollout fixture to worker disks operations documentation for rust/plangraph-cli/tests/host_sync_rollout/wsl_guard.rs	new

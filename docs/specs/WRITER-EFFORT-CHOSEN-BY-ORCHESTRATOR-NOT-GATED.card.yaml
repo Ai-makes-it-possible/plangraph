@@ -37,10 +37,7 @@
       "risk_tags": [
         "public-contract"
       ],
-      "estimate_tokens": 29536,
-      "check_reads": [
-        "rust/pg-spawnd/src/native_writer_host_tests.rs"
-      ]
+      "estimate_tokens": 29536
     }
   }
 }
