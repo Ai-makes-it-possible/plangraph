@@ -2,58 +2,55 @@
 
 - plan_source. Supplied item contract in spec batch sb6. SHA-256 of the supplied title 3df6174e224e0401e5693b436e766897230badeb4a5b8b97651eb7ead7181e95
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. c93568e640f54ae007bc19acaf92ffd94cc1fbeafa87215e6d03f2a329f451e4
-- tree SHA-256. 80aca3959a50c090cdf11af7952f0dbcc91f86597eb9c4b660cfcbc0b20840d2
-- evidence_after_deploy. Retain 24 hours of decision rows showing goal category, host and fleet caps, token inputs and backlog, with refusal reasons and admitted starts.
+- card SHA-256. 5de1e69f4f270f8adc66bf9fd02693e3e354d4e67d06778b93d1ca45d6d0edf9
+- tree SHA-256. 59449f7f6ae8a25282a94221a1a10619045356402a96edf286fef331eea25b74
+- evidence_after_deploy. Retain 24 hours of feeder decision rows with configured cap, backlog and family refusals, and category on each started batch.
 
 ## Objective
 
-Rank eligible repairs and new work under project goal policy and bound feeder admissions by configured capacity, tokens and landing backlog.
+Complete the remaining reviewed feeder rank evidence with category on start rows and a fresh post-claim rival check.
 
 ## Decision sources
 
-The supplied November order sets goal-ranked admission. The checked-in ITEM-CATEGORY-RANKED spec assigns catalog revisions and the optional ready fields category, category_rank and category_rank_revision to Keeper. Require that producer before switching category order. Preserve repair class precedence, then compare the configured goal rank before effective priority. A row with no classifiable category uses the approved missing-category ordering. Leave the remaining rank components to FEEDER-ORDER-USES-PLAN-WAVE-AND-UNBLOCKS-COUNT and coordinate the shared selection file.
+Reuse the reviewed design at 6d2b6102b from lane/specs-le-aa-p10-a. Its approved scope split (a94581a41) assigns fleet concurrency and token budget to FLEET-WRITER-CAP-AND-TOKEN-BUDGET-AT-THE-KEEPER-CLAIM and the rank producer and comparator to ITEM-CATEGORY-RANKED. This packet rebases the remaining review points on main. Dispatch only after the driver reconciles the legacy lane to this packet so there is a single dispatchable copy.
 
-The two Plan-Item commits are partial evidence. In main, capacity.rs::apply caps the RAM calculation, backlog.rs::sample supplies an existing refusal and attempts.rs::skip_barren blocks a fleet family. The estimate in feeder/mod.rs::card supplies a per-run estimate but does not reserve it. Keep provider quota and token accounting distinct.
+Main already bounds host cap in feeder/capacity.rs::apply, reads the backlog in feeder/backlog.rs::sample, and aggregates barren families in feeder/attempts.rs::skip_barren. f23e983a7 and 214355c13 are partial landing evidence. Preserve these checks and the spec gate. The reviewed outcome promises category on start rows only. Consume the category already delivered by the category prerequisite and report null for an unclassified seed.
 
 ## State and ownership
 
-Resolve caps and backlog before any claim. Count one start and one estimate per connected batch. A fleet cap must include running and pending starts across hosts and reserve headroom atomically on the selected authority before claims. Bind reservations to the batch attempt, consume on confirmed or uncertain launch, compensate on confirmed pre-launch failure and reconcile uncertain attempts against durable run identity before reuse. A missing or stale authoritative sample blocks admission when the budget is enabled. Dry-run projects and consumes simulated headroom in order without writes. Preserve the existing Keeper claim and release fences. Log effective caps, category and revision, estimated cost, budget and backlog on the same decision row.
+The ready producer owns category and rank. A start row reports its selected seed's category. Feeder policy and the current backlog and attempted-run readers retain their decision ownership. The live post-claim rival read checks the currently claimed member with tracked scope. Run it separately from the earlier admission snapshot so a newly observed rival releases the candidate through the existing epoch fence.
 
 ## Call paths
 
-- E1. The live and readback path runs feeder/runtime.rs::decide and selection.rs::eligible. Make the same rank available to the offline batch selector through the decoded ready rows.
-- E2. At feeder/workflow.rs::tick use one authority operation for a candidate batch before claims, and reconcile it at the existing final launch disposition. For the default coordinator option expose the reservation command through keeper_policy.rs, using the installed authenticated host transport from feeder/adapters.rs. Store the budget state under a single coordinator owner with transactional persistence. Enabled fleet limits require all feeder hosts to use that authority.
+- E1. Use feeder/workflow.rs::tick to report the start row category after ITEM-CATEGORY-RANKED supplies the typed ready facts. Keep feeder/runtime.rs::decide and the landed cap, backlog and family admission predicates.
+- E2. Drive the live claim and reservation flow through feeder/adapters.rs::rival and the existing feeder transport fixtures. A member with files sees a new snapshot after claim and does not launch over the later rival.
 
 ## Reuse
 
-Reuse host/RAM limits, backlog sampling, family history and the category projection contract. Keep the existing spec-write-set gate. Roll out any shared file changes in sequence with the rank-wave item and quota publisher.
+Reuse the reviewed design's start-row reporting and the still-open live rival-read regression. Extend changelog.d/FEEDER-RANKS-BY-GOAL-AND-CAPS-INDEPENDENT-OF-HARDWARE.md with the remaining delta after its existing entry. Record the relationship to the two owner items in the runbook. Reuse the approved category implementation and coordinate changes to feeder/workflow.rs with the plan-wave card.
 
 ## Tests
 
-- X1. E1, changed. cargo target plangraph_cli::budgeted_live_admission_reports_rank_cap_tokens_and_backlog. Asserts B1's result. With RAM for eight and host cap three, admit three. A speed item beats an other item of equal priority. Token and backlog refusals are distinguishable. Replay three barren family runs from different hosts.
-- X2. E2, changed. cargo target feeder_two_host_simulation::concurrent_ticks_share_budget_reservations. Asserts B2's result. Race two ticks for the final fleet slot and token estimate. A prelaunch refusal returns headroom. An unknown launch keeps it, and stale evidence cannot create a reservation.
+- X1. E1, changed. cargo target plangraph_cli::feeder_start_reports_category_and_keeps_existing_limits. Asserts B1's result. Drive a category-bearing and an unclassified seed and retain host cap, backlog and barren-family controls.
+- X2. E2, changed. cargo target feeder_transport::rival_reads_a_fresh_snapshot_after_claim. Asserts B2's result. Use the Rust integration fixture to return a changed claimed-item snapshot after the claim and verify the resulting release and absence of launch.
 
 ## Non-goals
 
-Changing category management, Keeper write-set admission, provider quota semantics or launch ownership is outside this item.
+Fleet reservations and token allowances belong to FLEET-WRITER-CAP-AND-TOKEN-BUDGET-AT-THE-KEEPER-CLAIM. The category producer and ranking belong to ITEM-CATEGORY-RANKED. This card owns the remaining reviewed reporting and verification.
 
-Use Rust for behavior and tests. Apply D-7207 and use the D-7358 owner valve only to unblock a merge, limited to at most 10 changed Python lines per PR for deletions and one-line Rust calls.
+D-7207 keeps Python frozen. Implement behavior and tests in Rust.
 
 ## Acceptance
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib budgeted_live_admission_reports_rank_cap_tokens_and_backlog && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_two_host_simulation`.
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib feeder_start_reports_category_and_keeps_existing_limits && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_transport`.
 
 | Row | Entry point | Observable result | Evidence |
 | --- | --- | --- | --- |
-| B1 | E1 | With RAM for eight and host cap three, admit three. A speed item beats an other item of equal priority. Token and backlog refusals are distinguishable. Replay three barren family runs from different hosts. | X1 |
-| B2 | E2 | Race two ticks for the final fleet slot and token estimate. A prelaunch refusal returns headroom. An unknown launch keeps it, and stale evidence cannot create a reservation. | X2 |
+| B1 | E1 | Start rows report the seed category or null. RAM for eight with cap three admits three, excessive backlog refuses, and a family with three barren runs across hosts is skipped. | X1 |
+| B2 | E2 | A claim on a member with files is followed by a fresh rival snapshot whose conflicting reservation prevents launch. | X2 |
 
 ## Open questions
 
-- What should set fleet cap and estimated token budget and their initial values? Default: require operator-provided positive limits before live enablement. Option: deploy in readback mode first and propose limits from measured volume.
-- What accounting interval should the token estimate consume? Default: a configured UTC-day budget, charged on committed or possibly committed start. Option: use the provider reset window if a reliable, single reset authority is available.
-- Which shared authority should serialize fleet reservations? Default: one coordinator-owned Rust reservation command with transactional state. Option: an existing authenticated Keeper native reservation API if the driver identifies one before dispatch.
-- How should absent categories sort? Default: after configured categories using the category projection's null semantics. Option: classify eligible items before enabling ranking.
+- Which lane carries the remaining reviewed delta? Default: seal this rebased packet and retire the overlapping rank packet on the older lane before dispatch. Option: update the existing lane to this base and withdraw this copy. Keep the approved scope split in either case.
 
 Defaults are proposals for design approval. Dispatch waits for approval of choices that change scope or authority.

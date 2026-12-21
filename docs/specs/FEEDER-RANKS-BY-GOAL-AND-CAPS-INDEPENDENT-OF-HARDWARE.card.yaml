@@ -2,34 +2,28 @@
   "project": "plangraph",
   "cards": {
     "FEEDER-RANKS-BY-GOAL-AND-CAPS-INDEPENDENT-OF-HARDWARE": {
-      "outcome": "Rank eligible repairs and new work under project goal policy and bound feeder admissions by configured capacity, tokens and landing backlog.",
+      "outcome": "Complete the remaining reviewed feeder rank evidence with category on start rows and a fresh post-claim rival check.",
       "read_set": [
         "rust/plangraph-cli/src/feeder/capacity.rs",
         "rust/plangraph-cli/src/feeder/backlog.rs",
         "rust/plangraph-cli/src/feeder/attempts.rs",
-        "docs/specs/ITEM-CATEGORY-RANKED.md"
+        "rust/plangraph-cli/src/feeder/mod.rs",
+        "rust/plangraph-cli/src/feeder/runtime.rs",
+        "docs/specs/ITEM-CATEGORY-RANKED.md",
+        "rust/plangraph-cli/src/feeder/adapters.rs"
       ],
       "write_set": [
-        "deploy/feeder/policy.toml",
-        "rust/plangraph-cli/src/feeder/mod.rs",
-        "rust/plangraph-cli/src/feeder/selection.rs",
-        "rust/plangraph-cli/src/feeder/runtime.rs",
         "rust/plangraph-cli/src/feeder/workflow.rs",
-        "rust/plangraph-cli/src/feeder/adapters.rs",
-        "rust/plangraph-cli/src/feeder/admission_budget.rs",
-        "rust/plangraph-cli/src/keeper_policy.rs",
-        "rust/plangraph-cli/src/keeper_policy/feeder_budget.rs",
         "rust/plangraph-cli/src/feeder/runtime/live_tests.rs",
-        "rust/plangraph-cli/tests/feeder_two_host_simulation.rs",
+        "rust/plangraph-cli/tests/feeder_transport.rs",
         "docs/writer-feeder.md",
         "changelog.d/FEEDER-RANKS-BY-GOAL-AND-CAPS-INDEPENDENT-OF-HARDWARE.md"
       ],
       "exports": [
-        "category_rank",
-        "category_rank_revision",
-        "configured_writer_cap",
-        "landing_backlog",
-        "fleet and estimated-token refusal reasons"
+        "start row category",
+        "configured writer cap",
+        "landing backlog",
+        "post-claim rival refusal"
       ],
       "forbid_paths": [
         ".github/",
@@ -38,7 +32,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib budgeted_live_admission_reports_rank_cap_tokens_and_backlog && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_two_host_simulation",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib feeder_start_reports_category_and_keeps_existing_limits && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_transport",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

@@ -2,59 +2,69 @@
 
 - plan_source. Supplied item contract in spec batch sb6. Plan M2, D-r and KE1. SHA-256 of the supplied title 6e162ceaf8781cf92cd34eda3f26c9556e0f3bd88b1dc5f1b63af6473f7535a9
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 4e031e3c7d3e46d8baee3895f6ca7fad63c8839ad39610ad9788c40d51f34ab1
-- tree SHA-256. 2040c6af779c451251a9d6688a7c99f97abf4bc50fceecfed802c3e794bb8067
+- card SHA-256. b9c638d296d1c02d99000e6f8fd9b3cb2ab3f2ce4847fca7297645f885f2f671
+- tree SHA-256. 41de0930aef66ba7dc65b8b1e4c1cefdd6b32888081192165ef2a41f5e1be562
 - evidence_after_deploy. Record the independent KE1 comparison and a reviewed replay of all three modes. Publish a redacted mode/revision and attempted-leg audit only after separate rollout approval.
 
 ## Objective
 
-Resolve planned writer and reviewer leg preferences once at G0 and apply the same off, warn or enforce result at every participating boundary.
+Resolve a project preference mode once for managed G0a landing-review candidates and carry its disposition through protected settlement.
 
 ## Decision sources
 
-M2 and D-r relax job preferences only. Resolve the approved project configuration into off, warn or enforce with off as the default. Use typed project, role, planned leg/family, actual leg/family, owner order, attempt pin and provenance. A known explicit owner order and attempt pin bind in all modes. Carry the selected candidate and actual admitted serving identity, reject an unrecorded substitution, and apply existing authorization, privacy, repository tools, writer-overlap and independence checks at each actual attempt. A training or unclassified fallback receives zero private payloads. Compare KE1 with independent evidence before spec approval and map each claimed enforcement site to a pinned entry point. KE1 and the private project configuration evidence were not supplied in this checkout.
+M2 and D-r relax ordinary job preferences only. docs/specs/PIPELINE-REVIEW-CHOKE-POINTS.md:29–37,81 limits G0a to the attended landing-review path and defers writer W4/Temporal, placed sender, native writer/cache and other review senders to G0b. Require the G0a implementation and M1/G1/G2b inputs before dispatch. Compare KE1 with independent evidence and pin the owner-order, attempt and serving-identity sources at that base. The default project mode is off. Owner orders and actual attempt pins bind in every mode.
 
 The independent KE1 comparison is an explicit design approval prerequisite. Check owner-order resolution, actual serve identity and attempt pins at every listed caller before accepting the write set or starting implementation.
 
 ## State and ownership
 
-Pin one project mode/revision at the G0 attempt handshake. Route, Keeper and spawner accept the same immutable decision; a fresh attempt gets its own identity and explicit candidate checks. A mismatch under warn records planned and actual legs and families. Under off record the admitted actual leg. Under enforce reject the preference mismatch with a typed cause. Keep hard refusals ahead of payload delivery at target and on retry. A conformance refusal consumes no seat or payload; if a reservation already exists, use its existing cancellation/lease lifecycle. Relaxed review deviations remain pending until enforced per-part T2 coverage is available.
+The protected Keeper G0a service resolves off, warn or enforce once per project-policy revision. Bind the result to the scoped attempt and carry it through the managed route and receiving spawner. Off records the admitted actual leg. Warn also records planned and actual legs and families. Enforce refuses a preference mismatch before carrier creation. Preserve existing authorization, privacy, serving identity, writer overlap and independence checks for every actual candidate, replacement and restart in this route. A training or unclassified candidate receives zero private payloads. Keep a relaxed positive vote provisional until locked settlement proves enforced per-part T2 coverage and the other action prerequisites.
 
 ## Call paths
 
-- E1. Use the G0 keeper and route entry where the KE1 readback confirms the current native bridge. Route returns the binding through placement.rs::route and native_spawn. Python compatibility sources are inventory only until their native handoff is confirmed.
-- E2. Use spawn.rs::spawn and review_retry.rs for each actual attempt before any payload transfer. Preserve authority in leg_ref.rs::admit and seat_admission.rs::admit_review_route.
-- E3. At native_writer_review_record.rs::record_review retain deviation evidence and the pending disposition. The protected per-part sink remains the source of T2 credit.
+- E1. Use the protected Keeper G0a review-actions ingress registered by keeper_policy.rs::run to resolve and validate the project preference revision. Pass the typed result into the managed proposal from worker-core/src/review_part_client.rs::dispatch_review_parts.
+- E2. Apply the M2 hook in worker-core/src/review_admission.rs::admit_and_dispatch before any carrier. The managed review_part_executor.rs checks the same binding against each actual candidate, replacement or restart.
+- E3. Persist the disposition through worker-core/src/review_part_acceptance.rs::validate_vote and require locked promotion through review_authorization.rs::authorize_review_action. Preserve authenticated blocking dissent and exact attempt and scope proof.
 
 ## Reuse
 
-Reuse existing leg and family resolution, immutable attempt identity, privacy eligibility and review reservations. Do not use LegRefMode as a project preference switch without verifying its distinct role scope.
+Use G0a protected transport, part and attempt scope, canonical leg/family eligibility and the existing per-part authorization transaction. Its prerequisites own creation and docs maps for their admission and action modules. Rebase the write set after that work and verify those mappings. Keep the resolver and focused tests at most 400 lines each.
+
+The native Keeper service owns action registration. The merge-refresh preview's Python binding stays outside the managed G0a send, vote and settlement chain.
 
 ## Tests
 
-- X1. E1, changed. cargo target keeper_leg_conformance::keeper_route_and_spawner_share_one_project_mode. Asserts B1's result. Replay accepted, warned and refused writer/reviewer preferences; absent project setting is off. Check revision binding and the pending review disposition until T2.
-- X2. E2, changed. cargo target review_route_policy::actual_attempt_hard_guards_survive_every_preference_mode. Asserts B2's result. Assert zero private payload sends and rejection for training/unclassified fallback, owner-order or attempt-pin mismatch, silent substitution, overlap and unauthorized access on launch and retry.
-- X3. E3, changed. cargo target keeper_leg_conformance::relaxed_vote_requires_enforced_part_coverage. Asserts B3's result. Record both planned and actual legs and a pending vote while an independent hard guard still refuses an invalid vote.
+- X1. E1, changed. cargo target keeper_leg_conformance::keeper_and_managed_route_share_one_project_mode. Asserts B1's result. New CLI integration test drives the Keeper service and managed route fixtures for default off, warn, enforce and a mismatched revision.
+- X2. E2, changed. cargo target pg_spawnd::managed_attempt_hard_guards_survive_all_modes. Asserts B2's result. Exercise the managed carrier and actual receiver for owner order, attempt pin, silent substitution, overlap, authorization and zero payload on unclassified or training candidates. Replay replacement and restart.
+- X3. E3, changed. cargo target pg_worker_core::managed_relaxed_vote_requires_enforced_part_coverage. Asserts B3's result. New worker-core unit test exercises the G0a vote and locked action hooks. Inspect persisted planned and actual leg/family and provisional disposition. Require per-part T2, reject incomplete or wrong-scope coverage and preserve authenticated dissent.
 
 ## Non-goals
 
-Changing owner order, retry eligibility, privacy classes, writer locks, identity verification or review independence thresholds is outside M2.
+G0b owns writer and generic spawner preference enforcement, including native review record processing and ordinary review retry. Maintain current G0a hard guards in every mode.
 
-Use Rust for behavior and tests. Apply D-7207 and use the D-7358 owner valve only to unblock a merge, limited to at most 10 changed Python lines per PR for deletions and one-line Rust calls.
+D-7207 keeps Python frozen. Implement behavior and tests in Rust.
 
 ## Acceptance
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_leg_conformance && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_route_policy`.
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_leg_conformance && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd managed_attempt_hard_guards_survive_all_modes && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib managed_relaxed_vote_requires_enforced_part_coverage`.
 
 | Row | Entry point | Observable result | Evidence |
 | --- | --- | --- | --- |
-| B1 | E1 | Replay accepted, warned and refused writer/reviewer preferences; absent project setting is off. Check revision binding and the pending review disposition until T2. | X1 |
-| B2 | E2 | Assert zero private payload sends and rejection for training/unclassified fallback, owner-order or attempt-pin mismatch, silent substitution, overlap and unauthorized access on launch and retry. | X2 |
-| B3 | E3 | Record both planned and actual legs and a pending vote while an independent hard guard still refuses an invalid vote. | X3 |
+| B1 | E1 | The default is off. The verified revision and the same mode reach the managed parts proposal. Unbound metadata refuses. | X1 |
+| B2 | E2 | The actual managed attempt follows off, warn or enforce and honors hard guards and payload rules on initial launch, replacement and restart. | X2 |
+| B3 | E3 | The protected vote retains its disposition and locked settlement promotes it only with enforced T2 coverage and the other required proof. | X3 |
 
 ## Open questions
 
-- Where is the protected project mode set after the KE1 comparison? Default: the G0 project's authorized configuration with a pinned revision. Option: a protected route policy entry if Keeper and spawner can consume the same identity.
-- Which remaining compatibility entry points can consume the native bridge within D-7358? Default: dispatch only after a reviewed G0 native handoff and independent KE1 evidence. Option: split out an explicitly approved Rust migration prerequisite if a frozen path is still binding.
+- Which protected project configuration owns the mode after the independent KE1 comparison? Default: protected G0a project policy with a pinned revision. Option: use an existing protected route policy with the same authority and attempt binding.
+- When can writer preferences participate? Default: defer their G0b integration until its approved hook and parity evidence exist. Option: split the writer replay into the approved G0b implementation item. This card covers live managed reviewer attempts.
 
 Defaults are proposals for design approval. Dispatch waits for approval of choices that change scope or authority.
+
+## Documentation coverage
+
+Create one canonical fragment per numbered rule. Each fragment path in the tree is the lowercase SHA-256 of its source path followed by .map. Write the corresponding rule with one trailing newline.
+
+1. `rust/plangraph-cli/tests/keeper_leg_conformance.rs -> docs/REVIEW-METHOD.md`
+2. `rust/worker-core/src/leg_conformance.rs -> docs/REVIEW-METHOD.md`
+3. `rust/worker-core/src/review_authorization/leg_conformance_tests.rs -> docs/REVIEW-METHOD.md`

@@ -2,8 +2,8 @@
 
 - plan_source. Supplied item contract in spec batch sb6. D-6826, pr16 slice 6, FEEDER-QUOTA-CENTER-SNAPSHOT-READ. SHA-256 of the supplied title 7914f17fdf45059d89e4e42f94794f4e7362b80922116577eea2c3421cb3c7c2
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 79635503d620aec988746871c61fc46a985fc9bd56b04e05ebe70cf09ae574d4
-- tree SHA-256. 81002f91ebfbbc2909c16f8244a16708eed723032825fbd651a3f972cdde70a7
+- card SHA-256. 869053365f883399258b7bca030a9bedf46eeb6c684d439eb3adb73bfdbe2c50
+- tree SHA-256. 9dcd1bdedb4652796587e4ceb146cbe295e5ab80a7a65cc4069bc8e5891d6340
 - evidence_after_deploy. Record the release changelog. During the separately authorized rollout, retain one successful coordinator timer and matching worker reader result.
 
 ## Objective
@@ -20,8 +20,8 @@ Publication owns only the complete private envelope with observed_at and rows. P
 
 ## Call paths
 
-- E1. Route plangraph quota --export and --push from feeder/quota.rs::run_status into quota_publish.rs::Options and split_options. The coordinator's unit uses the per-instance existing host-link input and the native push command. Keep the optional center database input from the existing quota reader.
-- E2. Drive feeder/quota.rs::rows_for_host against the existing center file path on the worker. The installed worker timer and its policy remain reader-side.
+- E1. Route plangraph quota --export and --push from feeder/quota.rs::run_status into quota_publish.rs::Options and split_options. The coordinator unit uses the per-instance existing host-link input and native push command after the pr2 coverage prerequisite. Keep the optional center database input from the existing quota reader.
+- E2. Drive feeder/quota.rs::rows_for_host against the existing center file path on the worker. The worker's feeder timer and reader policy stay on the receiving host.
 
 ## Reuse
 
@@ -34,13 +34,15 @@ Reuse feeder/adapters.rs::quota_snapshots for the source, the existing center de
 
 ## Non-goals
 
-Unit installation belongs to rollout. Manifest changes belong to pr2. If a row is required, send pr2 a one-line request.
+The rollout item owns unit installation and activation. Pr2 owns the manifest and initial tracked unit pair. Before dispatch, pr2 lands both templates and their manifest entry together, with no live timer enablement, and supplies canonical docs-map coverage for both. The coverage test rejects both a bare manifest entry and bare unit files (rust/plangraph-cli/src/deploy_manifest/mod.rs:332–348). This slice updates the delivered templates and leaves deploy/manifest.toml in forbid_paths.
 
-Use Rust for behavior and tests. Apply D-7207 and use the D-7358 owner valve only to unblock a merge, limited to at most 10 changed Python lines per PR for deletions and one-line Rust calls.
+D-7207 keeps Python frozen. Implement behavior and tests in Rust.
 
 ## Acceptance
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib feeder::quota`.
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib feeder::quota && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test deploy_manifest`.
+
+Require the green pr2 head with the paired unit and manifest changes before work starts. Check the final manifest against both updated tracked templates. Coordinate deploy/systemd/README.md ownership with STABILITY-W5; sequence the PRs on main.
 
 | Row | Entry point | Observable result | Evidence |
 | --- | --- | --- | --- |
@@ -52,3 +54,14 @@ Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib 
 - What cadence and target input should the coordinator use? Default: carry forward the historical template's five-minute cadence and per-instance host-link input. Option: use a coordinator-specific cadence approved for the workers' envelope limit.
 
 Defaults are proposals for design approval. Dispatch waits for approval of choices that change scope or authority.
+
+## Documentation coverage
+
+Create one canonical fragment per numbered rule. Each fragment path in the tree is the lowercase SHA-256 of its source path followed by .map. Write the corresponding rule with one trailing newline.
+
+1. `rust/plangraph-cli/src/feeder/quota_publish.rs -> docs/writer-feeder.md`
+
+These mappings are required from the prerequisite before dispatch. The prerequisite may already provide equivalent coverage through a serving glob. Verify the actual fragments and record their paths when re-pinning the card.
+
+1. `deploy/systemd/pg-quota-facts@.service -> deploy/systemd/README.md`
+2. `deploy/systemd/pg-quota-facts@.timer -> deploy/systemd/README.md`

@@ -6,10 +6,15 @@ rust/pg-spawnd/src/seat_admission.rs	read	yes	E1	existing reservation and quota 
 rust/pg-spawnd/src/native_writer_review_route.rs	write	yes	E1	changed, about 95 lines, preflight and exact-head defer
 rust/pg-spawnd/src/review_route.rs	write	yes	E1	changed, about 105 lines, shared qualified fallback selector
 rust/pg-spawnd/src/spawn.rs	write	yes	E1	changed, about 50 lines, existing seat fallback handoff
-rust/pg-spawnd/src/review_retry.rs	write	yes	E1	changed, about 90 lines, candidate fallthrough and deferred attempt replay
+rust/pg-spawnd/src/review_retry.rs	write	yes	E1	changed, net at most zero lines (983 at base), delegate candidate fallthrough to focused helper
 rust/pg-spawnd/src/native_writer_review.rs	write	yes	E2	changed, about 125 lines, review_run_text and structured seat evidence
 rust/pg-spawnd/src/review_artifacts.rs	write	yes	E2	changed, about 125 lines, archive harness locator per seat
 rust/pg-spawnd/src/native_writer_review_record.rs	write	yes	E2	changed, about 85 lines, append all seat answers or explicit missing data
 rust/pg-spawnd/src/native_writer_deferral_tests.rs	write	yes	E1	changed, about 160 lines, policy fallback and resumed deferred head
 rust/pg-spawnd/tests/review_route_policy.rs	write	yes	E2	changed, about 190 lines, mixed harness answer and scope binding
 changelog.d/native-review-fallback.md	write	yes	E1	new, about 12 lines, release fragment
+rust/pg-spawnd/src/review_retry_fallback.rs	write	yes	E1	new, about 125 lines, policy-bound fallback and deferral replay
+rust/pg-spawnd/src/native_writer_host_review_tests.rs	write	yes	E2	changed, exercise real native review extraction and per-seat evidence
+docs/routing.md	write	yes	E1	changed, policy-gated native fallback
+docs/spawner-leg-state.md	write	yes	E2	changed, exact-head per-seat evidence and route fixture
+docs-map.d/272fc1c18d1f7b44bff4a03fe8eb8251cef91a5844c66e651011cec4888a0291.map	write	yes	E1	new, one rule, documentation mapping 1

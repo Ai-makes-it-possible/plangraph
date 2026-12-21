@@ -2,8 +2,8 @@
 
 - plan_source. Supplied item contract in spec batch sb6. November 27 stability plan and its reviewed correction. SHA-256 of the supplied title c975adf400d08d9c1deb42a27fe7d4aa44d9942828de2657511b8bc899412a0b
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 5508fdc89d35c24afe9316c4af16e72550f06fe8c2551d82b42dfd1480cb2dcb
-- tree SHA-256. 0ef9abdafb3703b2e9f3265c8940896f80ec2d7558bd0a09a94852844c7256bc
+- card SHA-256. 962f320bab360bb6e5dc45710183e427a411b9fb3b862b8a2bfcd19da2ee3239
+- tree SHA-256. 37dae648aebbdc7791857f612b602863b3dd7479d82578f5072f0b3fd7c7c450
 - evidence_after_deploy. Over seven covered days with at least 30 native runs, report daily landable heads per admitted run and zero no_commit or weak_verdict terminals caused by infrastructure.
 
 ## Objective
@@ -28,6 +28,8 @@ Persist a stage, candidate head, attempt ordinal, typed reason, bounded redacted
 
 Reuse native stage timing, run record IO, private log paths, exact-head admission and preexisting quota/deferral machinery. Route seat fallthrough in W4 is a different operation from retrying the native stage. Order edits to the shared review files explicitly.
 
+Keep native_writer.rs net non-increasing. Move retry disposition and record handling into native_writer_stage.rs before expanding the stage flow. Coordinate shared review producer code with W4.
+
 ## Tests
 
 - X1. E1, changed. cargo target pg_spawnd::native_stages_retry_only_one_transient_on_the_same_head. Asserts B1's result. Driver fake emits each stage type and verifies one same-head retry for transient, only change and scope enter a writer turn, and the first cause survives a later error and process restart.
@@ -38,7 +40,7 @@ Reuse native stage timing, run record IO, private log paths, exact-head admissio
 
 Extra automatic writer turns, expanding review/routing privileges and broad telemetry schema changes are outside scope.
 
-Use Rust for behavior and tests. Apply D-7207 and use the D-7358 owner valve only to unblock a merge, limited to at most 10 changed Python lines per PR for deletions and one-line Rust calls.
+D-7207 keeps Python frozen. Implement behavior and tests in Rust.
 
 ## Acceptance
 

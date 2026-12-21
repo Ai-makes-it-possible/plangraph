@@ -5,12 +5,13 @@
       "outcome": "Bound build admission by measured headroom and the host profile, schedule primary-target users, and verify native checks use the installed compiler cache.",
       "read_set": [
         "src/plangraph/spawner/host_ready.py",
-        "rust/worker-core/src/host_profile.rs",
         "rust/worker-core/src/host_profile/environment.rs",
         "rust/pg-spawnd/src/native_writer_session.rs",
-        "rust/pg-spawnd/src/native_writer_review.rs"
+        "rust/worker-core/src/compiler_cache.rs"
       ],
       "write_set": [
+        "rust/worker-core/src/host_profile.rs",
+        "rust/pg-spawnd/src/native_writer_review.rs",
         "rust/worker-core/src/cargo_pool.rs",
         "rust/worker-core/src/cargo_pool_telemetry.rs",
         "rust/worker-core/tests/cargo_pool.rs",
@@ -20,7 +21,18 @@
         "rust/plangraph-cli/src/fast_check_target_tests.rs",
         "rust/plangraph-cli/tests/sccache.rs",
         "docs/host-tools.md",
-        "changelog.d/measured-build-capacity.md"
+        "changelog.d/measured-build-capacity.md",
+        "rust/worker-core/src/cargo_pool_capacity.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/shared_target.rs",
+        "rust/plangraph-cli/src/ci_select/preflight_session.rs",
+        "rust/pg-spawnd/tests/native_build_capacity.rs",
+        "docs/evidence/build-capacity-w3.md",
+        "docs/native-codex-writer.md",
+        "docs/TESTING.md",
+        "docs/ci-gate.md",
+        "docs-map.d/5bb287fcb60543533348b8a1f98060298f17f83f861e614623c4cb8ccadacecf.map",
+        "docs-map.d/4002e918d6f92ff53af2c6bc387156a37c762f8467b7665574fcbd3ac2332fdc.map"
       ],
       "exports": [
         "measured build slot admission",
@@ -34,7 +46,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test cargo_pool && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib primary_target_users_respect_the_existing_lease && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test sccache",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test cargo_pool && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib primary_target_users_respect_the_existing_lease && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test sccache && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_build_capacity",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

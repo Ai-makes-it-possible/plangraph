@@ -8,7 +8,9 @@
         "deploy/systemd/pg-feeder.timer",
         "deploy/systemd/README.md",
         "docs/throughput-telemetry.md",
-        "rust/plangraph-cli/src/feeder/runtime.rs"
+        "rust/plangraph-cli/src/feeder/runtime.rs",
+        "docs/specs/FEEDER-LIVE-ALL-HOSTS.md",
+        "docs/specs/FEEDER-DRY-RUN-SHADOW-CHECKED-BY-OVERSIGHT.md"
       ],
       "write_set": [
         "docs/writer-feeder.md"

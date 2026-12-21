@@ -1,13 +1,19 @@
 path	disposition	required	row IDs	label
 rust/plangraph-cli/src/feeder/adapters.rs	read	yes	E1	quota_snapshots source reader
 rust/plangraph-cli/src/host_sync_quota.rs	read	yes	E1	existing quota database discovery
-deploy/manifest.toml	read	yes	E1	pr2 manifest ownership
+deploy/manifest.toml	read	yes	E1	pr2 owns the unit pair and its matching manifest entry
 rust/plangraph-cli/src/feeder/mod.rs	write	yes	E1	changed, about 8 lines, register quota publisher
 rust/plangraph-cli/src/feeder/quota.rs	write	yes	E1	changed, about 35 lines, quota status dispatch and shared center format
 rust/plangraph-cli/src/feeder/quota_publish.rs	write	yes	E1	new, about 155 lines, export, push, valid_destination and push_snapshot
 rust/plangraph-cli/src/feeder/quota/tests.rs	write	yes	E2	changed, about 105 lines, center reader round-trip and worker age
-deploy/systemd/pg-quota-facts@.service	write	yes	E1	new, about 20 lines, coordinator instance run
-deploy/systemd/pg-quota-facts@.timer	write	yes	E1	new, about 15 lines, coordinator instance schedule
+deploy/systemd/pg-quota-facts@.service	write	yes	E1	changed after pr2, wire coordinator push entry
+deploy/systemd/pg-quota-facts@.timer	write	yes	E1	changed after pr2, preserve approved coordinator cadence
 deploy/systemd/README.md	write	yes	E1	changed, about 14 lines, systemd unit index
 docs/writer-feeder.md	write	yes	E1	changed, about 28 lines, quota publication runbook
 changelog.d/FEEDER-QUOTA-PUSH-TIMER.md	write	yes	E1	new, about 12 lines, release fragment
+rust/plangraph-cli/tests/deploy_manifest.rs	read	yes	E1	bidirectional unit manifest check
+rust/plangraph-cli/src/deploy_manifest/mod.rs	read	yes	E1	manifest rejects missing unit or unmatched entry
+capabilities.toml	write	yes	E1	changed, describe added command behavior and link its mapped documentation
+docs-map.d/379f67b2e116594f0fc3e275106c28dbd38b09035929d2bff1cb8f306d8b3777.map	write	yes	E1	new, one rule, documentation mapping 1
+docs-map.d/4ecf0e6cbb78724ea2000f6030d000464339f72f6284745b1f8ce00b7960081c.map	read	yes	E1	mapping supplied by prerequisite, entry 1
+docs-map.d/38805f068a4e3f453d925f2e64a7dd1229fe5ee4969d22375e5668cdd2dabec9.map	read	yes	E1	mapping supplied by prerequisite, entry 2

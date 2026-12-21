@@ -2,32 +2,38 @@
   "project": "plangraph",
   "cards": {
     "PIPELINE-LEG-CONFORMANCE-MODE": {
-      "outcome": "Resolve planned writer and reviewer leg preferences once at G0 and apply the same off, warn or enforce result at every participating boundary.",
+      "outcome": "Resolve a project preference mode once for managed G0a landing-review candidates and carry its disposition through protected settlement.",
       "read_set": [
-        "src/plangraph/planner/routing.py",
-        "src/plangraph/keeper/store_verbs.py",
-        "rust/pg-spawnd/src/leg_ref.rs",
-        "rust/pg-spawnd/src/seat_admission.rs",
-        "docs/specs/PIPELINE-REVIEW-CHOKE-POINTS.md"
+        "docs/specs/PIPELINE-REVIEW-CHOKE-POINTS.md",
+        "docs/specs/PIPELINE-REVIEW-CHOKE-POINTS.tree.tsv",
+        "rust/pg-spawnd/src/review_part_launch.rs",
+        "rust/pg-spawnd/src/review_part_state.rs"
       ],
       "write_set": [
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "rust/plangraph-cli/src/keeper_policy/review_actions.rs",
+        "rust/plangraph-cli/tests/keeper_leg_conformance.rs",
         "rust/worker-core/src/lib.rs",
         "rust/worker-core/src/leg_conformance.rs",
-        "rust/plangraph-cli/src/keeper_policy.rs",
-        "rust/plangraph-cli/src/keeper_policy/leg_conformance.rs",
-        "rust/pg-spawnd/src/placement.rs",
-        "rust/pg-spawnd/src/spawn.rs",
-        "rust/pg-spawnd/src/review_retry.rs",
-        "rust/pg-spawnd/src/native_writer_review_record.rs",
-        "rust/pg-spawnd/tests/review_route_policy.rs",
-        "rust/plangraph-cli/tests/keeper_leg_conformance.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
-        "changelog.d/PIPELINE-LEG-CONFORMANCE-MODE.md"
+        "rust/worker-core/src/review_part_client.rs",
+        "rust/worker-core/src/review_admission.rs",
+        "rust/pg-spawnd/src/review_part_executor.rs",
+        "rust/pg-spawnd/src/review_part_executor_tests.rs",
+        "rust/worker-core/src/review_part_acceptance.rs",
+        "rust/worker-core/src/review_authorization.rs",
+        "rust/worker-core/src/review_authorization/leg_conformance_tests.rs",
+        "docs/keeper-operations.md",
+        "docs/SPAWNER.md",
+        "docs/REVIEW-METHOD.md",
+        "changelog.d/PIPELINE-LEG-CONFORMANCE-MODE.md",
+        "docs-map.d/f04291c3b0e1b6e13c53978a252c4ecde48baa675c5de80433eab677ff9fc920.map",
+        "docs-map.d/8eb0dace05d98fc0eb44abf663f976dd38513fdbb78f75f8ea99d0001847a001.map",
+        "docs-map.d/326a94821f1e3acf14c24ef253b198266a7538f113fb1e04e226e79e71069394.map"
       ],
       "exports": [
         "off warn enforce project leg conformance",
-        "typed attempt conformance witness",
-        "pending relaxed review vote"
+        "managed G0a attempt disposition",
+        "provisional T2 vote"
       ],
       "forbid_paths": [
         ".github/",
@@ -36,7 +42,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_leg_conformance && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_route_policy",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_leg_conformance && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd managed_attempt_hard_guards_survive_all_modes && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib managed_relaxed_vote_requires_enforced_part_coverage",
       "heldout_check": null,
       "window_class": "256k",
       "risk_tags": [

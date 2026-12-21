@@ -4,11 +4,16 @@ rust/plangraph-cli/src/throughput/runs.rs	read	yes	E1	run and accepted-part sour
 rust/pg-usage/src/main.rs	read	yes	E2	existing usage readback
 rust/plangraph-cli/src/ci_watch/flake_artifact/mod.rs	read	yes	E3	attempt-specific job and flake evidence
 docs/specs/THROUGHPUT-TELEMETRY.md	read	yes	E1	landings and review evidence ownership
-rust/pg-telemetry/src/lib.rs	read	yes	E1	read-only report and coverage pattern
 rust/pg-telemetry/src/main.rs	write	yes	E1	changed, about 60 lines, report dispatch after S1
 rust/pg-telemetry/src/lib.rs	write	yes	E1	changed, about 35 lines, register S2 view reader after S1
 rust/pg-telemetry/src/attempt_views.rs	write	yes	E1	new, about 220 lines, report and producer coverage projection
-rust/pg-telemetry/src/attempt_views_sql.rs	write	yes	E1	new, about 410 lines, Postgres normalized attempt and report views
+rust/pg-telemetry/src/attempt_views_sql.rs	write	yes	E1	new, about 240 lines, normalized attempt and coverage SQL constants
 rust/pg-telemetry/tests/attempt_views.rs	write	yes	E2	new, about 330 lines, Postgres producer fixtures and coverage assertions
-docs/pipeline-baseline-telemetry.md	write	yes	E3	new, about 90 lines, append S2 definitions to the file created by S1
+docs/pipeline-baseline-telemetry.md	write	yes	E3	changed after S1, append S2 view and source definitions
 changelog.d/PIPELINE-BASELINE-S2-ATTEMPT-VIEWS.md	write	yes	E1	new, about 12 lines, release fragment
+rust/pg-telemetry/src/attempt_views_metrics.rs	write	yes	E3	new, about 195 lines, review agreement, cost, capacity and flake queries
+capabilities.toml	write	yes	E1	changed, describe added command behavior and link its mapped documentation
+docs-map.d/3a554847d22077a6837e85d23f9a43988235dbb324aa5e038b7a29d1250028d4.map	write	yes	E1	new, one rule, documentation mapping 1
+docs-map.d/d0fd572a21434a49a217e13ad6d8f88353206743de78a81453645cb0c2995f2a.map	write	yes	E1	new, one rule, documentation mapping 2
+docs-map.d/e4c543ea903df48a04ea1c6872b7a14b831c53e8d1100bfbcc92aca5d9e466e9.map	write	yes	E2	new, one rule, documentation mapping 3
+docs-map.d/24ca0d115d8925f1c3a60bba44416ec73d37e01db83d237a9ca3dd0b7b4ebd90.map	write	yes	E3	new, one rule, documentation mapping 4

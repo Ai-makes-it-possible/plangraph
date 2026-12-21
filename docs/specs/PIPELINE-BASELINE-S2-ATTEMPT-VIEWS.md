@@ -2,8 +2,8 @@
 
 - plan_source. Supplied item contract in spec batch sb6. November 19 operator order and pipeline baseline plan slice 2. SHA-256 of the supplied title cb217dc6831c82a5089bb43e49560a88cd4f4da9549d85b5605f819895b15893
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 855af21ae52fcd8e5c61ac9294270e56bc98ee200f94eaf91e9ba5dd80606fa9
-- tree SHA-256. 7512c04e74f453dd9a15ab0ceb36383f46e276b1299858e58f4640b008fbb97c
+- card SHA-256. a04fb0583a6daa01c5394eaaa177e72f44c047608bb74591148def098d51c1cf
+- tree SHA-256. b9f89d6e4e4215eb01d33e836fb27e163c14fd0aaa5fd8150b4eee0137d78d0e
 - evidence_after_deploy. Keep one week of authorized readback on the Keeper host with source coverage, missing producer reasons and matched counts per view.
 
 ## Objective
@@ -12,7 +12,7 @@ Report run outcomes, review agreement, cost, leg headroom and flake tax from typ
 
 ## Decision sources
 
-Require S1 plus the named producer contracts before implementing each dependent view: PG-ATTEMPT-OUTCOME, PG-ATTEMPT-CLOSE, LEDGER-AUTO-FILL, SPAWNER-SEAT-CWD reviewed head as actual reviewed commit, PLACEMENT-R7A-JOB-SCHEMA complete host records, MERGE-TELEMETRY-LEDGER-D6311 batch rows, usage event ID and run-to-session mapping, and typed review request ID, reviewed head and scope. Join role, leg, PR, reviewed head, attempt and CI-run identifiers only using the validated producer versions. For unavailable contracts report unknown with source name, count and coverage. Use S1 ingest_gaps on forge views.
+Require S1 plus the named producer contracts before implementing each dependent view: PG-ATTEMPT-OUTCOME, PG-ATTEMPT-CLOSE, LEDGER-AUTO-FILL, SPAWNER-SEAT-CWD reviewed head as actual reviewed commit, PLACEMENT-R7A-JOB-SCHEMA complete host records, MERGE-TELEMETRY-LEDGER-D6311 batch rows, usage event ID and run-to-session mapping, and typed review request ID, reviewed head and scope. Join role, leg, PR, reviewed head, attempt and CI-run identifiers only using the validated producer versions. For unavailable contracts report unknown with source name, count and coverage. Use S1 telemetry.ingest_gap on forge views.
 
 ## State and ownership
 
@@ -28,6 +28,8 @@ Keep producer identifiers and revisions under stable keys. Read from one Postgre
 
 Read typed projections from their named owners and the existing merge ledger. Reuse the current report's query_result pattern and attempt-aware CI flake evidence. Keep S1/S2 schema edits sequential.
 
+Use the S1 read-only report role and authorized migration owner for view creation. The tree includes canonical docs-map fragments for S2's new source and tests.
+
 ## Tests
 
 - X1. E1, changed. cargo target attempt_views::outcomes_and_headroom_show_missing_named_contracts. Asserts B1's result. Hand-computed counts over roles, legs, missing host records and missing attempt or batch contracts. Exercise every view's complete zero versus incomplete output.
@@ -40,7 +42,7 @@ Set PG_TELEMETRY_TEST_DSN to disposable CI PostgreSQL with the existing fixture 
 
 Reconstructing missing producer truth from public text, implementing upstream contracts here or changing admission and review verdicts is outside scope.
 
-Use Rust for behavior and tests. Apply D-7207 and use the D-7358 owner valve only to unblock a merge, limited to at most 10 changed Python lines per PR for deletions and one-line Rust calls.
+D-7207 keeps Python frozen. Implement behavior and tests in Rust.
 
 ## Acceptance
 
@@ -58,3 +60,12 @@ Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-telemetry --test 
 - How are missing or ambiguous priced usage events displayed? Default: show measured cost plus an unknown-cost count and names of missing contracts. Option: a separately labeled estimate if a reviewed tariff source exists.
 
 Defaults are proposals for design approval. Dispatch waits for approval of choices that change scope or authority.
+
+## Documentation coverage
+
+Create one canonical fragment per numbered rule. Each fragment path in the tree is the lowercase SHA-256 of its source path followed by .map. Write the corresponding rule with one trailing newline.
+
+1. `rust/pg-telemetry/src/attempt_views.rs -> docs/pipeline-baseline-telemetry.md`
+2. `rust/pg-telemetry/src/attempt_views_sql.rs -> docs/pipeline-baseline-telemetry.md`
+3. `rust/pg-telemetry/tests/attempt_views.rs -> docs/pipeline-baseline-telemetry.md`
+4. `rust/pg-telemetry/src/attempt_views_metrics.rs -> docs/pipeline-baseline-telemetry.md`

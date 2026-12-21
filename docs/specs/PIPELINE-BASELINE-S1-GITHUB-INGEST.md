@@ -2,8 +2,8 @@
 
 - plan_source. Supplied item contract in spec batch sb6. November 19 operator order and pipeline baseline plan slice 1. SHA-256 of the supplied title 596514babf7417835a57a58eb465f763d601e159c9cb6519e02ee4fb8b369435
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. cf77efaffe4ece3489e9d396b06f7d1f608df8df3b610e5d220e62d8fcb530f3
-- tree SHA-256. 5f381e6c51fe02f644ddb3bcd332ff565222a015cc637e0f163dea8ae4781c1d
+- card SHA-256. 0fcdd882698ea550c65a00fa68dfbad9a78b8617bf99c098a9b35982ce8d91c6
+- tree SHA-256. e9f072793bc73fd0ad763887a7da6e277815c494fbbc8e1dce5d75c03c83f47e
 - evidence_after_deploy. Publish the reviewed measure definitions, fixture readback and one authorized Keeper-host ingest and query repeat that agrees with covered source rows.
 
 ## Objective
@@ -16,7 +16,7 @@ The slice requires a reviewed design of view definitions before implementation. 
 
 ## State and ownership
 
-Separation of discovery and refresh is mandatory. Discover candidate identities with bounded pagination, durable watermark and explicit overlap. Refresh all unseen attempts and each stored non-terminal attempt, including known records that became terminal without a new run ID. Advance a cursor only after the complete page scope and its normalized facts are committed. If an inner page fails, roll back its partial facts and checkpoint, publish a separately durable scoped gap, and retry using the same input bounds. Idempotent upsert with evidence identity leaves identical rows and timestamps untouched. Late data and backfilled verdicts repair only affected head/window revisions. Serialize writer ownership per repository and source; read report views under a consistent snapshot.
+Separation of discovery and refresh is mandatory. Discover candidate identities with bounded pagination, durable watermark and explicit overlap. Refresh all unseen attempts and each stored non-terminal attempt, including known records that became terminal without a new run ID. Advance a cursor only after the complete page scope and its normalized facts are committed. If an inner page fails, roll back its partial facts and checkpoint, publish a separately durable scoped gap, and retry using the same input bounds. Idempotent upsert with evidence identity leaves identical rows and timestamps untouched. Late data and backfilled verdicts repair only affected head/window revisions. Serialize writer ownership per repository and source. Read report views under a consistent snapshot. Keep PG_TELEMETRY_DSN_FILE on the existing SELECT-only report role (rust/pg-telemetry/src/main.rs:38 and docs/keeper-postgres.md:223–241). Discovery and refresh require a separate PG_TELEMETRY_WRITER_DSN_FILE with a dedicated telemetry role granted only the writes needed by ingestion. Missing configuration fails before discovery or mutation. The ingest role has no Keeper data grants or schema-owner privileges. Run DDL under the separately authorized migration owner before enabling ingestion. Each command resolves only its designated connection file.
 
 ## Call paths
 
@@ -28,11 +28,14 @@ Separation of discovery and refresh is mandatory. Discover candidate identities 
 
 Reuse existing exact attempt handling, query_result coverage conventions and protected landing evidence. S1 owns normalized GitHub facts and schema before S2 or milestone consumers change shared files.
 
+Put the new modules and integration target under the canonical docs-map entries listed in the tree. The shared library-only GitHub crate adds no deployable binary target.
+
 ## Tests
 
-- X1. E1, changed. cargo target github_ingest::ci_watch_and_ingest_share_attempt_specific_reads. Asserts B1's result. The fake gh adapter reads all pages and the attempts/jobs endpoint for the selected attempt, and ci-watch retains its current projections.
-- X2. E2, changed. cargo target github_ingest::refresh_is_attempt_complete_atomic_and_idempotent. Asserts B2's result. Cover second attempt with same run ID, running-to-complete, duplicate replay without writes, a failed inner page, open gap and successful recovery/closed gap.
-- X3. E3, changed. cargo target github_ingest::baseline_views_bind_heads_selection_and_landing_evidence. Asserts B3's result. Use hand results for all four views with force push, batch part with and without ledger row, unknown selector, cancellation with and without newer event, late red old head and a backfilled verdict. Unreadable input yields a gap and flagged views.
+- X1. E1, changed. cargo target github_ingest::ci_watch_and_ingest_share_attempt_specific_reads. Asserts B1's result. The fake gh adapter reads all pages and the attempts/jobs endpoint for the selected attempt.
+- X4. E1, changed. cargo target plangraph_cli::ci_watch::tests::shared_adapter_preserves_attempt_projection. Asserts B1's result. Through ci-watch's own entry and fixtures, verify the emitted projection for a rerun and a late result on a superseded head.
+- X2. E2, changed. cargo target github_ingest::refresh_is_attempt_complete_atomic_and_idempotent. Asserts B2's result. Cover second attempt with same run ID, running-to-complete, duplicate replay without writes, a failed inner page, open gap and successful recovery/closed gap. Verify the report role cannot write and the ingest entry refuses without its own writer configuration.
+- X3. E3, changed. cargo target github_ingest::views::baseline_views_bind_heads_selection_and_landing_evidence. Asserts B3's result. Use hand results for all four views with force push, batch part with and without ledger row, unknown selector, cancellation with and without newer event, late red old head and a backfilled verdict. Unreadable input yields a gap and flagged views.
 
 Set PG_TELEMETRY_TEST_DSN to disposable CI PostgreSQL with the existing fixture convention in rust/pg-telemetry/tests/postgres.rs. Require the named cases to execute and fail if the fixture DSN is missing.
 
@@ -40,7 +43,7 @@ Set PG_TELEMETRY_TEST_DSN to disposable CI PostgreSQL with the existing fixture 
 
 GitHub writes, CI workflow changes, polling live sources during spec review and conflating source gaps with zero activity are outside scope.
 
-Use Rust for behavior and tests. Apply D-7207 and use the D-7358 owner valve only to unblock a merge, limited to at most 10 changed Python lines per PR for deletions and one-line Rust calls.
+D-7207 keeps Python frozen. Implement behavior and tests in Rust.
 
 ## Acceptance
 
@@ -48,8 +51,8 @@ Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib 
 
 | Row | Entry point | Observable result | Evidence |
 | --- | --- | --- | --- |
-| B1 | E1 | The fake gh adapter reads all pages and the attempts/jobs endpoint for the selected attempt, and ci-watch retains its current projections. | X1 |
-| B2 | E2 | Cover second attempt with same run ID, running-to-complete, duplicate replay without writes, a failed inner page, open gap and successful recovery/closed gap. | X2 |
+| B1 | E1 | Both consumers keep exact attempt identity. Ingestion reads complete pages and ci-watch retains its current projections for reruns and superseded heads. | X1 X4 |
+| B2 | E2 | Cover second attempt with same run ID, running-to-complete, duplicate replay without writes, a failed inner page, open gap and successful recovery/closed gap. Verify the report role cannot write and the ingest entry refuses without its own writer configuration. | X2 |
 | B3 | E3 | Use hand results for all four views with force push, batch part with and without ledger row, unknown selector, cancellation with and without newer event, late red old head and a backfilled verdict. Unreadable input yields a gap and flagged views. | X3 |
 
 ## Open questions
@@ -59,3 +62,15 @@ Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib 
 - What CI cost unit should ship? Default: qualified executor job minutes and coverage. Option: monetary amounts only with an approved tariff or billing source.
 
 Defaults are proposals for design approval. Dispatch waits for approval of choices that change scope or authority.
+
+## Documentation coverage
+
+Create one canonical fragment per numbered rule. Each fragment path in the tree is the lowercase SHA-256 of its source path followed by .map. Write the corresponding rule with one trailing newline.
+
+1. `rust/pg-github-read/src/lib.rs -> docs/pipeline-baseline-telemetry.md`
+2. `rust/pg-telemetry/src/github_ingest.rs -> docs/pipeline-baseline-telemetry.md`
+3. `rust/pg-telemetry/src/github_schema_sql.rs -> docs/pipeline-baseline-telemetry.md`
+4. `rust/pg-telemetry/src/github_views_sql.rs -> docs/pipeline-baseline-telemetry.md`
+5. `rust/pg-telemetry/tests/github_ingest.rs -> docs/pipeline-baseline-telemetry.md`
+6. `rust/pg-telemetry/src/github_ingest/persist.rs -> docs/pipeline-baseline-telemetry.md`
+7. `rust/pg-telemetry/tests/github_ingest/views.rs -> docs/pipeline-baseline-telemetry.md`

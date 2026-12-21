@@ -7,19 +7,23 @@
         "src/plangraph/views.py",
         "src/plangraph/keeper/store_context.py",
         "rust/plangraph-cli/src/spec/start.rs",
-        "docs/specs/ITEM-CATEGORY-RANKED.md"
+        "docs/specs/ITEM-CATEGORY-RANKED.md",
+        "src/plangraph/keeper/store_read.py",
+        "docs/specs/ITEM-CATEGORY-RANKED.tree.tsv",
+        "docs-map.d/b6c7fe7939194b181c015e0a056b5e07f134a79afa7f964e0d29d3d1ca3f8143.map",
+        "docs-map.d/2d5d7d474cc7bac71b430d27e4cc0e55a63e47b2b2df0d41cba79dae233c2e25.map"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/category/ready.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
-        "src/plangraph/keeper/store_read.py",
         "rust/plangraph-cli/src/feeder/form.rs",
         "rust/plangraph-cli/src/feeder/mod.rs",
         "rust/plangraph-cli/src/feeder/selection.rs",
         "rust/plangraph-cli/src/feeder/workflow.rs",
         "rust/plangraph-cli/tests/item_categories.rs",
         "rust/plangraph-cli/tests/feeder_batches.rs",
-        "changelog.d/FEEDER-ORDER-USES-PLAN-WAVE-AND-UNBLOCKS-COUNT.md"
+        "changelog.d/FEEDER-ORDER-USES-PLAN-WAVE-AND-UNBLOCKS-COUNT.md",
+        "docs/KEEPER.md",
+        "docs/writer-feeder.md"
       ],
       "exports": [
         "ready wave",

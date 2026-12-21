@@ -1,18 +1,24 @@
 path	disposition	required	row IDs	label
-src/plangraph/planner/routing.py	read	yes	E1	route_card and next_after_failure policy callers
-src/plangraph/keeper/store_verbs.py	read	yes	E1	existing claim/attempt authority
-rust/pg-spawnd/src/leg_ref.rs	read	yes	E2	LegRef admission and role defaults are separate authorities
-rust/pg-spawnd/src/seat_admission.rs	read	yes	E2	current seat reservation and independent fallback
-docs/specs/PIPELINE-REVIEW-CHOKE-POINTS.md	read	yes	E3	G0a boundary inventory and G0b prerequisites
-rust/worker-core/src/lib.rs	write	yes	E1	changed, about 6 lines, export common conformance resolver
-rust/worker-core/src/leg_conformance.rs	write	yes	E1	new, about 185 lines, versioned input, mode and reason types
-rust/plangraph-cli/src/keeper_policy.rs	write	yes	E1	changed, about 35 lines, common typed resolver for keeper and compatibility route
-rust/plangraph-cli/src/keeper_policy/leg_conformance.rs	write	yes	E1	new, about 120 lines, keeper and route conformance entry
-rust/pg-spawnd/src/placement.rs	write	yes	E2	changed, about 100 lines, route and selected actual candidate
-rust/pg-spawnd/src/spawn.rs	write	yes	E2	changed, about 105 lines, target launch and fallback conformance check
-rust/pg-spawnd/src/review_retry.rs	write	yes	E2	changed, about 45 lines, actual retry attempt binding
-rust/pg-spawnd/src/native_writer_review_record.rs	write	yes	E3	changed, about 70 lines, review disposition and pending credit
-rust/pg-spawnd/tests/review_route_policy.rs	write	yes	E2	changed, about 160 lines, writer/reviewer runtime replay
-rust/plangraph-cli/tests/keeper_leg_conformance.rs	write	yes	E3	new, about 175 lines, keeper-to-route handoff and pending review credit
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	yes	E1	changed, about 65 lines, existing native bridge registration once KE1 confirms the Keeper entry
-changelog.d/PIPELINE-LEG-CONFORMANCE-MODE.md	write	yes	E1	new, about 12 lines, release fragment
+docs/specs/PIPELINE-REVIEW-CHOKE-POINTS.md	read	yes	E1 E2 E3	G0a M2 boundary and provisional action policy
+docs/specs/PIPELINE-REVIEW-CHOKE-POINTS.tree.tsv	read	yes	E1 E2 E3	prerequisite owners and docs-map paths
+rust/pg-spawnd/src/review_part_launch.rs	read	yes	E2	existing managed launch carrier path
+rust/pg-spawnd/src/review_part_state.rs	read	yes	E2 E3	review attempt state and transition scope
+rust/plangraph-cli/src/keeper_policy.rs	write	yes	E1	changed, existing policy action registration after managed ingress lands
+rust/plangraph-cli/src/keeper_policy/review_actions.rs	write	yes	E1	changed after G0a, protected revision binding at existing service ingress
+rust/plangraph-cli/tests/keeper_leg_conformance.rs	write	yes	E1	new, Keeper and managed proposal fixtures
+rust/worker-core/src/lib.rs	write	yes	E2	changed, register shared Rust resolver
+rust/worker-core/src/leg_conformance.rs	write	yes	E1 E2 E3	new, one mode and disposition resolver, at most 235 lines
+rust/worker-core/src/review_part_client.rs	write	yes	E1 E2	changed, managed parts route binding
+rust/worker-core/src/review_admission.rs	write	yes	E2	changed after G0a, hook before the carrier, final cap 400 lines
+rust/pg-spawnd/src/review_part_executor.rs	write	yes	E2	changed, managed actual-attempt recheck before payload
+rust/pg-spawnd/src/review_part_executor_tests.rs	write	yes	E2	changed, initial, replacement and restart fixtures
+rust/worker-core/src/review_part_acceptance.rs	write	yes	E3	changed, retain provisional vote and evidence
+rust/worker-core/src/review_authorization.rs	write	yes	E3	changed after G0a, enforce locked T2 promotion and register tests
+rust/worker-core/src/review_authorization/leg_conformance_tests.rs	write	yes	E3	new, protected vote and locked authorization fixtures
+docs/keeper-operations.md	write	yes	E1	changed, protected project policy intake
+docs/SPAWNER.md	write	yes	E2	changed, update managed admission within the existing cap
+docs/REVIEW-METHOD.md	write	yes	E3	changed, provisional audit and protected settlement
+changelog.d/PIPELINE-LEG-CONFORMANCE-MODE.md	write	yes	E1	new, managed-route conformance release evidence
+docs-map.d/f04291c3b0e1b6e13c53978a252c4ecde48baa675c5de80433eab677ff9fc920.map	write	yes	E1	new, one rule, documentation mapping 1
+docs-map.d/8eb0dace05d98fc0eb44abf663f976dd38513fdbb78f75f8ea99d0001847a001.map	write	yes	E1 E2 E3	new, one rule, documentation mapping 2
+docs-map.d/326a94821f1e3acf14c24ef253b198266a7538f113fb1e04e226e79e71069394.map	write	yes	E3	new, one rule, documentation mapping 3

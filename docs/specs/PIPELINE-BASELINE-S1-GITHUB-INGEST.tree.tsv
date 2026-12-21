@@ -13,9 +13,23 @@ rust/plangraph-cli/src/ci_watch/github.rs	write	yes	E1	changed, about 115 lines,
 rust/pg-telemetry/Cargo.toml	write	yes	E1	changed, about 12 lines, use shared read adapter
 rust/pg-telemetry/src/lib.rs	write	yes	E2	changed, about 30 lines, register telemetry ingest
 rust/pg-telemetry/src/main.rs	write	yes	E2	changed, about 100 lines, discovery, refresh and report commands
-rust/pg-telemetry/src/github_ingest.rs	write	yes	E2	new, about 435 lines, cursor, transactions and identity reconciliation
+rust/pg-telemetry/src/github_ingest.rs	write	yes	E2	new, about 305 lines, cursor and refresh orchestration
 rust/pg-telemetry/src/github_schema_sql.rs	write	yes	E2	new, about 230 lines, normalized facts, cursors and coverage
 rust/pg-telemetry/src/github_views_sql.rs	write	yes	E3	new, about 270 lines, reviewed Postgres view definitions
-rust/pg-telemetry/tests/github_ingest.rs	write	yes	E2	new, about 430 lines, CI Postgres and fake GitHub fixtures
+rust/pg-telemetry/tests/github_ingest.rs	write	yes	E2	new, about 255 lines, shared fixture and refresh cases
 docs/pipeline-baseline-telemetry.md	write	yes	E3	new, about 180 lines, independent design review and view definitions
 changelog.d/PIPELINE-BASELINE-S1-GITHUB-INGEST.md	write	yes	E1	new, about 12 lines, release fragment
+rust/plangraph-cli/src/ci_watch/tests.rs	write	yes	E1	changed, ci-watch projection after shared attempt-specific adapter extraction
+docs/keeper-postgres.md	write	yes	E2	changed, separate writer role and data source configuration
+rust/pg-telemetry/src/github_ingest/persist.rs	write	yes	E2	new, about 205 lines, atomic writes, gap and identity reconciliation
+rust/pg-telemetry/tests/github_ingest/views.rs	write	yes	E3	new, about 200 lines, baseline queries and coverage fixtures
+capabilities.toml	write	yes	E1	changed, describe added command behavior and link its mapped documentation
+docs/host-tools.md	write	yes	E1	changed, document dependency of existing CLI on shared adapter
+docs/landing-train.md	write	yes	E1	changed, document unchanged CI-watch attempt evidence
+docs-map.d/b3565920351fe1c762f783da99023e9138e80170c0e58edccd18c38c09dcd4b3.map	write	yes	E1	new, one rule, documentation mapping 1
+docs-map.d/850b1450555de8532e50c9375397c29a0adad0310068cb6b6297e557ad6e123f.map	write	yes	E2	new, one rule, documentation mapping 2
+docs-map.d/8c1466b79a6415062e7d51ce3611cdb5d0ec72d7ac9ea462a942a9e86c056e63.map	write	yes	E2	new, one rule, documentation mapping 3
+docs-map.d/1a6afa5cdc3f3919535e612791865e517b5cb5bf25e80b2e3324b28e4a910256.map	write	yes	E3	new, one rule, documentation mapping 4
+docs-map.d/ff01341a422ad1addb9a077ef76ff1eb6333f8d27a4b4d4223fae9bf5e53dbb0.map	write	yes	E2	new, one rule, documentation mapping 5
+docs-map.d/87022dd4c215a50220e879e46e84c6e33f9d6c68daf0349b8b4f9643753c9dee.map	write	yes	E2	new, one rule, documentation mapping 6
+docs-map.d/454e03a90a0bfbb4e95988300b2ce55ed3f6b00838c2c8bd3c490dd5ca9618c4.map	write	yes	E3	new, one rule, documentation mapping 7

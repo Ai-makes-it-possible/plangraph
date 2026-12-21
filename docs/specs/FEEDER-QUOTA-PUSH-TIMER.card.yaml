@@ -6,7 +6,11 @@
       "read_set": [
         "rust/plangraph-cli/src/feeder/adapters.rs",
         "rust/plangraph-cli/src/host_sync_quota.rs",
-        "deploy/manifest.toml"
+        "deploy/manifest.toml",
+        "rust/plangraph-cli/tests/deploy_manifest.rs",
+        "rust/plangraph-cli/src/deploy_manifest/mod.rs",
+        "docs-map.d/4ecf0e6cbb78724ea2000f6030d000464339f72f6284745b1f8ce00b7960081c.map",
+        "docs-map.d/38805f068a4e3f453d925f2e64a7dd1229fe5ee4969d22375e5668cdd2dabec9.map"
       ],
       "write_set": [
         "rust/plangraph-cli/src/feeder/mod.rs",
@@ -17,7 +21,9 @@
         "deploy/systemd/pg-quota-facts@.timer",
         "deploy/systemd/README.md",
         "docs/writer-feeder.md",
-        "changelog.d/FEEDER-QUOTA-PUSH-TIMER.md"
+        "changelog.d/FEEDER-QUOTA-PUSH-TIMER.md",
+        "capabilities.toml",
+        "docs-map.d/379f67b2e116594f0fc3e275106c28dbd38b09035929d2bff1cb8f306d8b3777.map"
       ],
       "exports": [
         "plangraph quota --export",
@@ -33,7 +39,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib feeder::quota",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib feeder::quota && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test deploy_manifest",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

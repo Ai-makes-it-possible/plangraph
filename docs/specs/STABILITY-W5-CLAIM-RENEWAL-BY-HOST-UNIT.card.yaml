@@ -8,12 +8,12 @@
         "src/plangraph/keeper/store_reap.py",
         "docs/specs/LE-ORCHESTRATOR-CLAIMS-LAPSE-WITHOUT-HEARTBEAT.md",
         "docs/specs/ORCH-CLAIM-HEARTBEAT-LIVE-ROSTER.md",
-        "rust/pg-spawnd/src/native_batch_services.rs"
+        "rust/pg-spawnd/src/native_batch_services.rs",
+        "docs/specs/ORCH-CLAIM-HEARTBEAT-LIVE-ROSTER.card.yaml",
+        "rust/plangraph-cli/tests/deploy_manifest.rs"
       ],
       "write_set": [
-        "rust/plangraph-cli/src/main.rs",
         "rust/plangraph-cli/src/claim_heartbeat.rs",
-        "rust/plangraph-cli/src/claim_heartbeat_tests.rs",
         "deploy/systemd/plangraph-claim-heartbeat@.service",
         "deploy/systemd/plangraph-claim-heartbeat@.timer",
         "deploy/manifest.toml",
@@ -23,7 +23,12 @@
         "rust/plangraph-cli/src/oversight/checks/mod.rs",
         "docs/keeper-operations.md",
         "rust/plangraph-cli/src/oversight/checks.toml",
-        "changelog.d/orchestrator-claim-renewal.md"
+        "changelog.d/orchestrator-claim-renewal.md",
+        "rust/plangraph-cli/tests/claim_heartbeat.rs",
+        "capabilities.toml",
+        "docs/host-tools.md",
+        "docs-map.d/191b23afabd3415b60f17ad67282b7381ae5ea2cab12465c4a0011dcf4dc6749.map",
+        "docs-map.d/12892c6fd2fae744d9e31aabcf4377d157915da9fd922e69a7a65afe6c9ed3b6.map"
       ],
       "exports": [
         "role-scoped claim heartbeat",
@@ -37,7 +42,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph claim_heartbeat && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib claim_heartbeat_alerts_once_after_missed_interval",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test claim_heartbeat && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test deploy_manifest && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib claim_heartbeat_alerts_once_after_missed_interval",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

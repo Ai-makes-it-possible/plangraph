@@ -8,8 +8,7 @@
         "rust/plangraph-cli/src/throughput/runs.rs",
         "rust/pg-usage/src/main.rs",
         "rust/plangraph-cli/src/ci_watch/flake_artifact/mod.rs",
-        "docs/specs/THROUGHPUT-TELEMETRY.md",
-        "rust/pg-telemetry/src/lib.rs"
+        "docs/specs/THROUGHPUT-TELEMETRY.md"
       ],
       "write_set": [
         "rust/pg-telemetry/src/main.rs",
@@ -18,7 +17,13 @@
         "rust/pg-telemetry/src/attempt_views_sql.rs",
         "rust/pg-telemetry/tests/attempt_views.rs",
         "docs/pipeline-baseline-telemetry.md",
-        "changelog.d/PIPELINE-BASELINE-S2-ATTEMPT-VIEWS.md"
+        "changelog.d/PIPELINE-BASELINE-S2-ATTEMPT-VIEWS.md",
+        "rust/pg-telemetry/src/attempt_views_metrics.rs",
+        "capabilities.toml",
+        "docs-map.d/3a554847d22077a6837e85d23f9a43988235dbb324aa5e038b7a29d1250028d4.map",
+        "docs-map.d/d0fd572a21434a49a217e13ad6d8f88353206743de78a81453645cb0c2995f2a.map",
+        "docs-map.d/e4c543ea903df48a04ea1c6872b7a14b831c53e8d1100bfbcc92aca5d9e466e9.map",
+        "docs-map.d/24ca0d115d8925f1c3a60bba44416ec73d37e01db83d237a9ca3dd0b7b4ebd90.map"
       ],
       "exports": [
         "run outcomes",

@@ -4,9 +4,7 @@ src/plangraph/keeper/store_reap.py	read	yes	E1	lease expiry reaper
 docs/specs/LE-ORCHESTRATOR-CLAIMS-LAPSE-WITHOUT-HEARTBEAT.md	read	yes	E1	existing claim heartbeat design
 docs/specs/ORCH-CLAIM-HEARTBEAT-LIVE-ROSTER.md	read	yes	E1	existing owner roster and evidence design
 rust/pg-spawnd/src/native_batch_services.rs	read	yes	E1	native worker heartbeat client, separate lifecycle
-rust/plangraph-cli/src/main.rs	write	yes	E1	changed, about 25 lines, bind installed heartbeat command if the prerequisite has not already done so
-rust/plangraph-cli/src/claim_heartbeat.rs	write	yes	E1	new, about 165 lines, extend planned heartbeat module once its producer lands
-rust/plangraph-cli/src/claim_heartbeat_tests.rs	write	yes	E1	new, about 210 lines, planned renewal target with role and liveness fixtures
+rust/plangraph-cli/src/claim_heartbeat.rs	write	yes	E1	changed after roster prerequisite, check scoped role and emit result evidence
 deploy/systemd/plangraph-claim-heartbeat@.service	write	yes	E2	new, about 35 lines, role-scoped renewal unit
 deploy/systemd/plangraph-claim-heartbeat@.timer	write	yes	E2	new, about 20 lines, role-scoped calendar timer
 deploy/manifest.toml	write	yes	E2	changed, about 22 lines, install rendered scoped unit family through host deployment
@@ -17,3 +15,10 @@ rust/plangraph-cli/src/oversight/checks/mod.rs	write	yes	E3	changed, about 25 li
 docs/keeper-operations.md	write	yes	E3	changed, about 45 lines, renewal readback and expired claim evidence
 rust/plangraph-cli/src/oversight/checks.toml	write	yes	E3	changed, about 12 lines, declare and document renewal health check
 changelog.d/orchestrator-claim-renewal.md	write	yes	E1	new, about 12 lines, release fragment
+rust/plangraph-cli/tests/claim_heartbeat.rs	write	yes	E1 E2	changed after roster prerequisite, role units and exact liveness fixtures
+docs/specs/ORCH-CLAIM-HEARTBEAT-LIVE-ROSTER.card.yaml	read	yes	E1	owns the native command and existing test target
+rust/plangraph-cli/tests/deploy_manifest.rs	read	yes	E2	unit and manifest coverage
+capabilities.toml	write	yes	E1	changed, describe added command behavior and link its mapped documentation
+docs/host-tools.md	write	yes	E3	changed, role timer freshness and alert readback
+docs-map.d/191b23afabd3415b60f17ad67282b7381ae5ea2cab12465c4a0011dcf4dc6749.map	write	yes	E2	new, one rule, documentation mapping 1
+docs-map.d/12892c6fd2fae744d9e31aabcf4377d157915da9fd922e69a7a65afe6c9ed3b6.map	write	yes	E2	new, one rule, documentation mapping 2
