@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb7 order of 2026-12-21, `plangraph:EXPERIMENT-INDEXED-REVIEW-NAVIGATION`.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`
-- card SHA-256. `5a33ec8c2a4702e012234a04f14fbb2af473c8a3a269edf949b96cc408d8bbca`
-- tree SHA-256. `95169cf028742a7f8d749cc749f7f30d161b770da451551bd5aa22cb669c2d91`
+- card SHA-256. `2228068e8720faca23b189baa97c294a7c781d4e0ea1c325b442268f643ca603`
+- tree SHA-256. `9116779855504f80038520bae9c9815d58ca0d980e1507b1d1fbaa7c11b0047d`
 - evidence_after_deploy. No deploy needed for the protocol. Publish the four-week aggregate, the frozen protocol, and the decision with sample coverage.
 
 ## Objective
@@ -14,17 +14,21 @@ Measure whether indexed navigation improves observable review work on matched ta
 
 Plan S4 requires matched indexed and unindexed observable seats and a separate inline context-delivery check. `docs/evidence/navigation/README.md:1` and `docs/evidence/navigation/tasks.md:1` establish the existing navigation benchmark. `rust/pg-ctx/src/main.rs::navigate` is the index entry point. `rust/pg-spawnd/src/prompt.rs::is_inline_only` and `rust/pg-spawnd/src/prompt_git_boundary_tests.rs` define which seats receive a mandatory complete inline patch. Freeze the roster, task/head/part key, comparable tool modes, task and seat strata, tool accounting, auditing, and numeric thresholds before assignment.
 
+Shared implementation scope. Apply this part after `plangraph:CATEGORY-TELEMETRY` within one implementation batch and one owner. These parts edit shared paths (`capabilities.toml`). The coordinator records the declared predecessor edges if the parts are dispatched separately.
+
 ## State and ownership
 
 The experiment owner keeps one versioned assignment and scoring artifact under the existing navigation evidence workflow. One task/head/part draw links both observable arms. Preserve attempted assignments with interrupted work, missing logs, retries and exclusions. Keep delivered prompts, transcripts and audit identities in their existing restricted evidence store. Publish aggregate coverage and stable anonymous row references.
 
 ## Call paths
 
-Drive the existing navigation benchmark procedure for indexed and unindexed tool-capable seats using equivalent task inputs and counterbalanced assignment. Define a lookup as success only when it reaches the verified symbol/path at the sealed head. Count whole-file reads from actual tool payloads, duplicate introductions from the candidate changes where applicable, confirmed findings and independently audited misses. Check inline context separately by matching delivered patch bytes and required header fragments to the scoped artifact and exact attempt, without treating the absence of calls as successful navigation.
+Add `plangraph evidence review-navigation` at `rust/plangraph-cli/src/evidence.rs::run` and take a pinned experiment export as input. Drive the existing navigation benchmark procedure for indexed and unindexed tool-capable seats using equivalent task inputs and counterbalanced assignment. Define a lookup as success only when it reaches the verified symbol/path at the sealed head. Count whole-file reads from actual tool payloads, duplicate introductions from candidate changes where applicable, confirmed findings and independently audited misses. Verify the inline delivery separately by matching the delivered patch and required header fragments to the scoped artifact and exact attempt.
+
+Write each planned docs-map fragment as the single canonical rule shown in its tree row. Update the applicable existing mapped documents in the same implementation change.
 
 ## Reuse
 
-Reuse the existing navigation task and definition probes and the read-only evidence validator in `rust/plangraph-cli/src/evidence.rs::process` for report conventions. Use launch artifacts through `rust/pg-spawnd/src/review_artifacts.rs::review_text` where applicable.
+Reuse the existing navigation tasks and definition probes and the report conventions in `rust/plangraph-cli/src/evidence.rs::process`. Treat `rust/pg-spawnd/src/review_artifacts.rs::review_text` as the producer’s evidence boundary. The authorized experiment owner exports resolved delivery receipts with attempt, head, scope and artifact digest. The `plangraph-cli` evidence checker validates the exported records locally. It calls no pg-spawnd internals.
 
 ## Tests
 

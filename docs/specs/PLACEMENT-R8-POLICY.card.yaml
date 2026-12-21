@@ -6,7 +6,15 @@
       "read_set": [
         "rust/pg-spawnd/src/placement_admission.rs",
         "rust/worker-core/src/slots/policy.rs",
-        "rust/pg-spawnd/tests/placement_shadow.rs"
+        "rust/pg-spawnd/tests/placement_shadow.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/tools.rs",
+        "rust/pg-spawnd/src/health_cli.rs",
+        "rust/pg-spawnd/Cargo.toml",
+        "CONTRIBUTING.md",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "rust/Cargo.toml"
       ],
       "write_set": [
         "rust/pg-spawnd/src/placement.rs",
@@ -15,12 +23,15 @@
         "rust/pg-spawnd/src/health_report_placement.rs",
         "rust/pg-spawnd/tests/placement_r8.rs",
         "docs/placement-rules.md",
-        "docs-map.d/placement-r8.map",
-        "changelog.d/placement-r8.md"
+        "changelog.d/placement-r8.md",
+        "rust/pg-spawnd/src/lib.rs",
+        "docs-map.d/9815632539c31844c96efefcc1c3f2cc1b36c22437192a4d50b47dc4993ce696.map",
+        "docs-map.d/6e7befdf32443b14eebbfeafd023823c27c9de8d87df685203f4cf002a8f0556.map"
       ],
       "exports": [
-        "pg-spawnd route",
-        "pg-spawnd health report placement"
+        "MCP plangraph_agent_route",
+        "pg-spawnd health report --json placement fields",
+        "pg_spawnd::placement_policy"
       ],
       "forbid_paths": [
         ".github/",

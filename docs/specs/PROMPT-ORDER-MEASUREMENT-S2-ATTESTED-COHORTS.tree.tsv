@@ -5,5 +5,6 @@ rust/pg-spawnd/src/main.rs	write	6	register the measurement module	changed
 rust/pg-spawnd/tests/review_order.rs	write	180	CLI cutoff, binding and query fixtures	new
 docs/spawner-reliability.md	write	35	publish attested sample and replay	changed
 capabilities.toml	write	10	register read-only health measurement	changed
-docs-map.d/prompt-order-measurement-s2.map	write	7	map native files	new
 changelog.d/prompt-order-measurement-s2.md	write	6	measurement and replay evidence	new
+docs-map.d/0e12e457c678f8815767cf37f78b92075e39bfbf40c567dc706f9c2e7ebc7a65.map	write	1	rust/pg-spawnd/src/review_order.rs -> docs/spawner-reliability.md	new
+docs-map.d/b425e7bd9b14707d65727bf02481f60e7d4f0b73047d959cee3e8f584e8aca2c.map	write	1	rust/pg-spawnd/tests/review_order.rs -> docs/spawner-reliability.md	new

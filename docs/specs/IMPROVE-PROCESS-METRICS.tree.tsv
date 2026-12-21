@@ -4,5 +4,9 @@ rust/plangraph-cli/src/oversight/improve_weekly.rs	write	235	aggregate one verif
 rust/plangraph-cli/tests/oversight_improve_weekly.rs	write	160	retention, levels and coverage fixtures	new
 docs/operations/improve-weekly.md	write	70	describe production row and evidence	new
 capabilities.toml	write	10	register improvement weekly command	changed
-docs-map.d/improve-weekly.map	write	6	map native files	new
 changelog.d/improve-weekly.md	write	6	first weekly readback	new
+rust/plangraph-cli/src/throughput.rs	write	10	expose an internal typed improvement usage projection	changed
+rust/plangraph-cli/src/throughput/runs.rs	write	36	publish attributable attempt facts through the throughput projection	changed
+docs/host-tools.md	write	15	update the mapped documentation for the affected entry point	changed
+docs/throughput-telemetry.md	write	15	update the mapped documentation for the affected entry point	changed
+docs-map.d/f4b9c0146b2e9f03099908dc5d40a501790ca9eaaba398a47900c4509056a2a2.map	write	1	rust/plangraph-cli/tests/oversight_improve_weekly.rs -> docs/operations/improve-weekly.md	new

@@ -7,15 +7,20 @@
         "src/plangraph/planner/routing.py",
         "rust/pg-spawnd/src/gateway_witness.rs",
         "rust/pg-spawnd/src/review_route.rs",
-        "rust/plangraph-cli/src/oversight/inbox.rs"
+        "rust/plangraph-cli/src/oversight/inbox.rs",
+        "CONTRIBUTING.md",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "docs-map.d/6c599dc0c0e376201dde867e9d564acfb41c80c287441284327bf0f12c9f25ff.map",
+        "rust/Cargo.toml"
       ],
       "write_set": [
         "rust/plangraph-cli/src/routing_policy.rs",
         "rust/plangraph-cli/src/routing_policy/leg_stats.rs",
         "rust/plangraph-cli/tests/leg_stats_route.rs",
         "docs/routing.md",
-        "docs-map.d/leg-stats-route.map",
-        "changelog.d/leg-stats-route.md"
+        "changelog.d/leg-stats-route.md",
+        "docs-map.d/201eb7765db9ec63c5cb82a85fa0755e60dcc7d8580fe43f0c6bb4d4ac767587.map",
+        "docs-map.d/127409a8f73a66c73665db03555ca8262085ddfb8ca714ed65243ce40bf83d4e.map"
       ],
       "exports": [
         "plangraph routing-policy",

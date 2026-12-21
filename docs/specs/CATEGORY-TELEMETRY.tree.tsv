@@ -1,9 +1,12 @@
 path	disposition	budget	entry points	status
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	8	register the category metrics bridge	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	18	install the post-reap binding	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/category_metrics.rs	write	210	project and publish daily category metrics	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	9	expose scoped native factory and instance callables	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/category_metrics.rs	write	155	wrap the bound reap and publish project-scoped metric batches	new
 rust/plangraph-cli/tests/keeper_category_metrics.rs	write	130	production reap and daily metrics fixtures	new
 docs/KEEPER.md	write	15	describe category metrics and readiness	changed
 changelog.d/category-telemetry.md	write	8	Keeper rollout evidence	new
-docs-map.d/category-telemetry.map	write	8	map Rust bridge and tests	new
 capabilities.toml	write	8	register category metric contract	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	10	install the wrapped store factory before the daemon starts	changed
+rust/plangraph-cli/src/keeper_policy/category/experiment.rs	write	50	extend the predecessor's single category experiment projection	changed
+docs/keeper-operations.md	write	17	document the installed startup path and category metric lookup	changed
+rust/plangraph-cli/src/keeper_policy/category.rs	write	8	expose the predecessor's projection within keeper_policy	changed
+docs-map.d/cf8237eac4fd6b0d18a9bd389fd0a6be4801afaf9caae72135269305929123f9.map	write	1	rust/plangraph-cli/tests/keeper_category_metrics.rs -> docs/keeper-operations.md	new

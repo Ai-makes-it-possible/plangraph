@@ -4,5 +4,6 @@ rust/plangraph-cli/src/oversight/surface.rs	write	230	validate and render the de
 rust/plangraph-cli/tests/oversight_surface.rs	write	150	replay and census coverage fixtures	new
 docs/operations/improve-surface.md	write	75	describe input and output contracts	new
 capabilities.toml	write	10	register Oversight surface command	changed
-docs-map.d/improve-surface.map	write	6	map native files	new
 changelog.d/improve-surface.md	write	6	read-only deployment evidence	new
+docs/host-tools.md	write	15	update the mapped documentation for the affected entry point	changed
+docs-map.d/fa48597c0a9f21de9bb06e38ec8dcdeeb775c7f60cf6c1d7d2339c84d52004ab.map	write	1	rust/plangraph-cli/tests/oversight_surface.rs -> docs/operations/improve-surface.md	new

@@ -6,7 +6,13 @@
       "read_set": [
         "docs/specs/IMPROVE-INVESTIGATION-RECORD.md",
         "rust/plangraph-cli/src/throughput/weekly.rs",
-        "rust/plangraph-cli/src/throughput/runs.rs"
+        "docs/specs/IMPROVE-SURFACE-TABLE.md",
+        "CONTRIBUTING.md",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "docs-map.d/5c01ef6b63d0da9ef8e636ba21febadc624bf4ea1fd8bc8ea5d2a6204b168503.map",
+        "docs-map.d/775baa4d8a6d132c34fbd238960753eae032ebff939bf7b11ce597b3e61b83a9.map",
+        "docs-map.d/c79ae873b08ff9fa3168f0dfd8cb95fef982cf62ef521023edea06e02319d9fd.map",
+        "rust/Cargo.toml"
       ],
       "write_set": [
         "rust/plangraph-cli/src/oversight/mod.rs",
@@ -14,8 +20,12 @@
         "rust/plangraph-cli/tests/oversight_improve_weekly.rs",
         "docs/operations/improve-weekly.md",
         "capabilities.toml",
-        "docs-map.d/improve-weekly.map",
-        "changelog.d/improve-weekly.md"
+        "changelog.d/improve-weekly.md",
+        "rust/plangraph-cli/src/throughput.rs",
+        "rust/plangraph-cli/src/throughput/runs.rs",
+        "docs/host-tools.md",
+        "docs/throughput-telemetry.md",
+        "docs-map.d/f4b9c0146b2e9f03099908dc5d40a501790ca9eaaba398a47900c4509056a2a2.map"
       ],
       "exports": [
         "plangraph oversight improve-weekly"

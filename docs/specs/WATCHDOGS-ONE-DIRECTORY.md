@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb7 order of 2026-12-21, `plangraph:WATCHDOGS-ONE-DIRECTORY`.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`
-- card SHA-256. `c5799c853d0635980559667fa0316f7b8e1f10376c2e7ad36d3a30b9946b0ac4`
-- tree SHA-256. `b9c04fc70b12385332f54988aff8243387cd493748cbe620eaeb329b1f16675b`
+- card SHA-256. `90cf374b6c52756995993abea722e486b7c8edb15c1a767b75dee29c7b17ec33`
+- tree SHA-256. `8182fa2abc141f1286a9532ef0f6f0aab878453e15513a20a7e2e659b9dfbd68`
 - evidence_after_deploy. Verify the generated inventory against deployed units and check one ruled-review-leg outage, recovery and repeated outage. Record each retirement and cutover before calling consolidation complete.
 
 ## Objective
@@ -12,19 +12,23 @@ Consolidate watchdog conditions under one Rust directory and generate a telemetr
 
 ## Decision sources
 
-The supplied November 21 operator order and always-on I2 require discoverable telemetry-backed watchdogs whose timer triggers enqueue. `rust/worker-core/src/bin/flow-watchdog.rs::main` runs existing flow checks and `rust/worker-core/src/bin/flow_watchdog_review/mod.rs::alert` owns the ruled-review-leg condition. `rust/worker-core/tests/flow_watchdog.rs::ruled_review_leg_alerts_once_after_an_hour_of_reviews_elsewhere` already checks outage deduplication. `rust/pg-spawnd/src/session/watchdog_writer.rs::run`, `rust/plangraph-cli/src/router_liveness.rs::run`, and `docs/watchdog-migration.md:3` identify other native and legacy entry points. Use `docs/site-scripts-inventory.md:67` to reconcile externally deployed context and liveness watchdogs.
+The November 21 operator instruction carried by the December 21 sb7 order and always-on I2 require discoverable telemetry-backed watchdogs whose timer triggers enqueue. `rust/worker-core/src/bin/flow-watchdog.rs::main` runs existing flow checks. `rust/worker-core/src/bin/flow_watchdog_review/mod.rs::Activity::alert` owns the ruled-review-leg condition. `rust/worker-core/tests/flow_watchdog.rs::ruled_review_leg_alerts_once_after_an_hour_of_reviews_elsewhere` already checks outage deduplication. `rust/pg-spawnd/src/session/watchdog_writer.rs::run`, `rust/plangraph-cli/src/router_liveness.rs::run`, and `docs/watchdog-migration.md:3` identify other native and legacy entry points. `docs/site-scripts-inventory.md:67` covers external context watchdogs. The liveness units and profiles are at `docs/site-scripts-inventory.md:59` and `:141`.
+
+Shared implementation scope. Apply this part after `plangraph:PROMPT-ORDER-MEASUREMENT-S2-ATTESTED-COHORTS`, `plangraph:USAGE-LIMIT-EVIDENCE-NEVER-OLDER-THAN-6-HOURS` within one implementation batch and one owner. These parts edit shared paths (`capabilities.toml`, `docs/ci-gate.md`, `docs/host-tools.md`, `rust/pg-policy/src/lib.rs`, `rust/plangraph-cli/src/oversight/mod.rs`, `rust/worker-core/src/lib.rs`). The coordinator records the declared predecessor edges if the parts are dispatched separately.
 
 ## State and ownership
 
-Create one authoritative registry under worker-core’s watchdog directory, with one entry per active check and typed source, condition, trigger, owner, and Inbox alert identity. Use existing Inbox ownership for observation and recovery. Stable outage identity deduplicates repeated samples and replays. A missing telemetry join is a gap and cannot synthesize an outage or a recovery. Track migrated, active legacy and retired sources in cutover evidence until each external owner confirms replacement. Preserve retention and rollback boundaries for existing consumer state.
+The shared `worker-core` directory owns pure migrated condition implementations and their telemetry input descriptors. Oversight still owns check registration and scheduling. `rust/plangraph-cli/src/oversight/config.rs::Config::parse` loads check and timer declarations from `checks.toml` and `timers.toml`. `rust/plangraph-cli/src/oversight/checks/mod.rs::CHECK_IDS` identifies the corresponding existing checks. The reporting inventory joins those live configs and deployed unit declarations to condition descriptors. It does not register or schedule checks. The existing flow binary owns ruled-review incident state and delivery. The existing Oversight Inbox owns deduplication and recovery for Oversight-managed checks. A missing telemetry join remains a gap. Record migrated, active legacy and retired consumers without mirroring schedule, deduplication keys or targets.
 
 ## Call paths
 
-Move the ruled-review-leg condition into the shared watchdog directory and have the existing flow entry consume its result. Adapt other native producers one owning slice at a time; keep launch wrappers as delegations and timer checks enqueue-only. Query the registry to generate the inventory, including source coverage and active aliases. Add the path check to the existing required Rust policy gate, accepting allowlisted migration entries only by approved tracked identity. Reconcile service/installer paths in each affected owner’s migration before enabling all-directory enforcement.
+Move the ruled-review-leg predicate into the shared directory and have the flow binary call it, retaining its outage state and delivery. The Oversight command reads the existing check configuration and condition descriptors to emit an inventory with telemetry source and active aliases. Reuse the existing enqueue boundary for timers. Add the location check to the current required Rust policy gate. Reconcile each service and installer through its owning migration before enforcing the full directory rule. A reported runtime alias must resolve to an active check and authoritative condition.
+
+Write each planned docs-map fragment as the single canonical rule shown in its tree row. Update the applicable existing mapped documents in the same implementation change.
 
 ## Reuse
 
-Use `rust/plangraph-cli/src/oversight/inbox.rs::observe_with_coverage` for outage lifecycle and `rust/plangraph-cli/src/oversight/schedule.rs::is_due` for the existing scheduling boundary. Preserve the existing flow ruled-review behavior and receipt schema through its public binary.
+Inside `plangraph-cli::oversight` only, continue using `rust/plangraph-cli/src/oversight/inbox.rs::Inbox::observe_with_coverage` and `rust/plangraph-cli/src/oversight/schedule.rs::is_due`. The registry consumes Oversight configuration in that crate and the existing flow runtime consumes a pure worker-core predicate. Preserve the flow binary’s state, deduplication and receipt path. The dependency remains `plangraph-cli` to `pg-worker-core` as declared in `rust/plangraph-cli/Cargo.toml:15`.
 
 ## Tests
 

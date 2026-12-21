@@ -6,7 +6,11 @@
       "read_set": [
         "docs/operations/spawner-prompt-rules.md",
         "rust/pg-spawnd/src/evidence.rs",
-        "rust/pg-spawnd/src/review_health.rs"
+        "rust/pg-spawnd/src/review_health.rs",
+        "CONTRIBUTING.md",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "docs-map.d/851d54bc80588f12a31e18048bf719f7665d45f161cc39364bb0b576f6a19d52.map",
+        "rust/Cargo.toml"
       ],
       "write_set": [
         "rust/pg-spawnd/src/health_cli.rs",
@@ -15,8 +19,9 @@
         "rust/pg-spawnd/tests/review_order.rs",
         "docs/spawner-reliability.md",
         "capabilities.toml",
-        "docs-map.d/prompt-order-measurement-s2.map",
-        "changelog.d/prompt-order-measurement-s2.md"
+        "changelog.d/prompt-order-measurement-s2.md",
+        "docs-map.d/0e12e457c678f8815767cf37f78b92075e39bfbf40c567dc706f9c2e7ebc7a65.map",
+        "docs-map.d/b425e7bd9b14707d65727bf02481f60e7d4f0b73047d959cee3e8f584e8aca2c.map"
       ],
       "exports": [
         "pg-spawnd health review-order"

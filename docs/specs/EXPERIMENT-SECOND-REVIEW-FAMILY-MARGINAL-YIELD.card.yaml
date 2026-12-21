@@ -7,17 +7,27 @@
         "rust/pg-spawnd/src/review_part_families.rs",
         "rust/pg-spawnd/src/gateway_witness.rs",
         "rust/pg-spawnd/src/review_artifacts.rs",
-        "rust/worker-core/src/review_part_acceptance.rs"
+        "rust/worker-core/src/review_part_acceptance.rs",
+        "rust/plangraph-cli/Cargo.toml",
+        "rust/pg-spawnd/src/records.rs",
+        "CONTRIBUTING.md",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "docs-map.d/47c9e8b33936211a68c7331e23240ac7b246b41637242e5f1eee1e49ff91bdb2.map",
+        "rust/Cargo.toml"
       ],
       "write_set": [
         "rust/plangraph-cli/src/evidence.rs",
         "rust/plangraph-cli/src/evidence/review_family_yield.rs",
         "rust/plangraph-cli/tests/review_family_yield.rs",
         "docs/evidence/review-family-yield.md",
-        "docs-map.d/review-family-yield.map"
+        "capabilities.toml",
+        "changelog.d/review-family-yield.md",
+        "docs/operations/windows-popup-diagnostics.md",
+        "docs-map.d/7bc8f750d5cf1b089ca7722d0de1b2143318d7dcb9447c6001c60dfe05dc2311.map",
+        "docs-map.d/baa3cbda3c27df5f36f2800fd01a9c8efe4504828014d55b97ffb8427e81f585.map"
       ],
       "exports": [
-        "plangraph evidence checks for paired review yield"
+        "plangraph evidence review-family-yield"
       ],
       "forbid_paths": [
         ".github/",

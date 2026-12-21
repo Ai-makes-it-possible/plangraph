@@ -7,7 +7,11 @@
         "docs/specs/IMPROVE-INVESTIGATION-RECORD.md",
         "src/plangraph/keeper/schema_pg_baseline.py",
         "rust/plangraph-cli/src/oversight/inbox.rs",
-        "rust/plangraph-cli/src/land/timeline.rs"
+        "rust/plangraph-cli/src/land/timeline.rs",
+        "CONTRIBUTING.md",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "docs-map.d/c79ae873b08ff9fa3168f0dfd8cb95fef982cf62ef521023edea06e02319d9fd.map",
+        "rust/Cargo.toml"
       ],
       "write_set": [
         "rust/plangraph-cli/src/oversight/mod.rs",
@@ -15,8 +19,9 @@
         "rust/plangraph-cli/tests/oversight_surface.rs",
         "docs/operations/improve-surface.md",
         "capabilities.toml",
-        "docs-map.d/improve-surface.map",
-        "changelog.d/improve-surface.md"
+        "changelog.d/improve-surface.md",
+        "docs/host-tools.md",
+        "docs-map.d/fa48597c0a9f21de9bb06e38ec8dcdeeb775c7f60cf6c1d7d2339c84d52004ab.map"
       ],
       "exports": [
         "plangraph oversight surface",

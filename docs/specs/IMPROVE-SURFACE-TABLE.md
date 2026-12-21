@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb7 order of 2026-12-21, `plangraph:IMPROVE-SURFACE-TABLE`.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`
-- card SHA-256. `3ac43e2f3ce13eff418ecbfbae447b5f753b73954ad9e96b1ff510c9fea77b58`
-- tree SHA-256. `93b35e0987b4b5a927d67cb3b59a575e7102b26f116d77aac9731aca6e483ef0`
+- card SHA-256. `ff31368ceb5e0df8306269391c9c7b039386a9ec074fe4f5f1917198abc6893e`
+- tree SHA-256. `c6218a4a28c2c2d191b81903fc72e56805714f244534ec4ef0369d40b22d5523`
 - evidence_after_deploy. Generate the first table from the deployed Wave M and investigation inputs. Publish revision, reproducible command, input coverage and unassigned share.
 
 ## Objective
@@ -12,7 +12,9 @@ Generate a reproducible inventory of improvement cells, including unassigned, wi
 
 ## Decision sources
 
-Wave M consists of LAND-BUILD-TO-GREEN-TIMELINE, THROUGHPUT-TELEMETRY, LE-ATTEMPT-ROWS-MISSING-ON-MOST-SPAWN-PATHS and PIPELINE-BASELINE-S2-ATTEMPT-VIEWS. S2 depends on PIPELINE-BASELINE-S1-GITHUB-INGEST and CI-RED-CLASSIFIER-AUTOFIX. IMPROVE-INVESTIGATION-RECORD must land before this projection. This is a read-only RT-OVERSIGHT-IMPROVE-LOOP projection in the same stage as IMPROVE-PROCESS-METRICS. `docs/specs/IMPROVE-INVESTIGATION-RECORD.md:15` identifies the investigation owner and cell/policy fields. `src/plangraph/keeper/schema_pg_baseline.py` has no typed cell registry. `rust/plangraph-cli/src/oversight/mod.rs::command` is the existing Oversight entry point. The historical hand-classified sample is context only. Join by versioned explicit dimensions and canonical item key.
+Wave M consists of LAND-BUILD-TO-GREEN-TIMELINE, THROUGHPUT-TELEMETRY, LE-ATTEMPT-ROWS-MISSING-ON-MOST-SPAWN-PATHS and PIPELINE-BASELINE-S2-ATTEMPT-VIEWS. S2 depends on PIPELINE-BASELINE-S1-GITHUB-INGEST and CI-RED-CLASSIFIER-AUTOFIX. IMPROVE-INVESTIGATION-RECORD must land before this projection. This is a read-only RT-OVERSIGHT-IMPROVE-LOOP projection in the same stage as IMPROVE-PROCESS-METRICS. `docs/specs/IMPROVE-INVESTIGATION-RECORD.md:15` identifies the owner and `:16` defines `cell` and `policy_version`. `src/plangraph/keeper/schema_pg_baseline.py` has no typed cell registry. `rust/plangraph-cli/src/oversight/mod.rs::command` is the existing Oversight entry point. The historical hand-classified sample is context only. Join by versioned explicit dimensions and canonical item key.
+
+Shared implementation scope. Apply this part after `plangraph:EXPERIMENT-SECOND-REVIEW-FAMILY-MARGINAL-YIELD` within one implementation batch and one owner. These parts edit shared paths (`capabilities.toml`). The coordinator records the declared predecessor edges if the parts are dispatched separately.
 
 ## State and ownership
 
@@ -22,9 +24,11 @@ Consume an immutable Keeper item census, versioned cell registry and classifier,
 
 Add the read-only surface report to `plangraph oversight`. Accept the pinned input revisions and output a complete deterministic table with classifier version, input key list, row counts and unassigned share. Validate source coverage before computing verified yield. Supply the resulting cell census to the weekly metrics report as a versioned interface.
 
+Write each planned docs-map fragment as the single canonical rule shown in its tree row. Update the applicable existing mapped documents in the same implementation change.
+
 ## Reuse
 
-Consume the investigation owner’s published projection rather than reclassifying its stored outcomes. Use `rust/plangraph-cli/src/oversight/inbox.rs::read_json` for read-only local evidence where applicable and `rust/plangraph-cli/src/land/timeline.rs::load` for the approved stage vocabulary.
+Consume the investigation owner’s published projection rather than reclassifying its stored outcomes. Use `rust/plangraph-cli/src/oversight/inbox.rs::read_json` for read-only local evidence where applicable and `rust/plangraph-cli/src/land/timeline.rs::load` to deserialize stage rows. The loader does not validate stage names. Use the pinned registry for the approved stage vocabulary, reconciling it with the stage vocabulary documented at `rust/plangraph-cli/src/land/timeline.rs:15`.
 
 ## Tests
 

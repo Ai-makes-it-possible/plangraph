@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb7 order of 2026-12-21, `plangraph:PLACEMENT-R8-POLICY`.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`
-- card SHA-256. `e4a13e04cac1de3594e864e7deed687180ff306c963dea5c581e8510623d170b`
-- tree SHA-256. `b59b478b5bf43138a071d8c8f95133a45180f27bf7a9ac6279db2a2bbe512c6c`
+- card SHA-256. `8f3fd50b6eb9817e0f521664e18906eec42d2544c080e80cd306de5c55a6d089`
+- tree SHA-256. `1db5b9d00f89456f0461cfd8d0d4a5ba4abb915499a9a088f9cb8e6644447dbe`
 - evidence_after_deploy. Publish daily admitted agent-hours by configured host role, p90 queue wait, lower-tail memory and OOMs during shadow and each role activation, then retain the exact reviewed green change.
 
 ## Objective
@@ -20,7 +20,9 @@ Write a pure ordered-hosts and reason decision over declared role, effective leg
 
 ## Call paths
 
-Use the native placement entry in `rust/pg-spawnd/src/placement.rs::route` and the session chooser for launch. Feed native review/tool/research/implement and tests through the same configured ranking where their role permits it. Sample both participating hosting roles daily, record denominator and missing host data, and keep shadow comparison distinct from applied placement. Measure whether the 10–30 minute ticket-aging settings keep p90 queue wait at or below five minutes. Record memory p5 against 3 GB and OOM target zero.
+Declare the pure policy once in `rust/pg-spawnd/src/lib.rs` as `pg_spawnd::placement_policy`. The binary's `rust/pg-spawnd/src/placement.rs::route` imports the library policy and is called by the MCP tool `plangraph_agent_route` in `rust/pg-spawnd/src/tools.rs`. The library's `rust/pg-spawnd/src/session/placement.rs::choose` and `::fallback` use the same function. Keep the module portable and role inputs in the existing profile. Feed native review/tool/research/implement and tests through this ranking where policy permits. Use the existing `pg-spawnd health report --json` placement fields and `health sample-placement` producer in `rust/pg-spawnd/src/health_cli.rs::execute` for metrics. Sample both hosting roles daily and preserve denominators and missing data. Compare shadow with applied placement, measure whether the 10–30 minute ticket-aging settings keep p90 queue wait at or below five minutes, and record memory p5 against 3 GB and OOM target zero.
+
+Write each planned docs-map fragment as the single canonical rule shown in its tree row. Update the applicable existing mapped documents in the same implementation change.
 
 ## Reuse
 

@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb7 order of 2026-12-21, `plangraph:RULES-LOOSENED-PORTED-MEANS-PYTHON-DELETED`.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`
-- card SHA-256. `5b97a442a111822126049bb46c7f30a66665bc27c6590c63277a0673c8836b58`
-- tree SHA-256. `7ec0473cc6528f84ee2fc66e8ef84ef7d14e52d19133d63d1a333ab53e1dd7fa`
+- card SHA-256. `27125c23d56d520163aa7d454c9d0bf10ac51bfadef159707a918648716c8926`
+- tree SHA-256. `f602fb2566e1d3446acaec336e2aa36ab6cab68c41f6a851dab8324533b4ae3b`
 - evidence_after_deploy. Publish comparable weekly tracked Python source counts and the first observed week-over-week trend. Confirm the protected required job exercises planted port, lint, type and docs violations.
 
 ## Objective
@@ -20,7 +20,9 @@ Evaluate against sealed base/head from existing gates and tracked paths only. Ch
 
 ## Call paths
 
-Use the current Rust policy gate and the existing CI docs/policy hooks. Integrate the docs-line and docs-map boundary into the existing checker. Where the current jobs cannot provide approved lint binaries hermetically, park live Python lint/type enforcement until the owner selects a compatible prerequisite. Reuse the weekly report family for tracked source lines and include the pinned revision and a reproducible counting command.
+Use the current Rust policy gate and the existing CI docs/policy hooks. Integrate the docs-line and docs-map boundary into the existing checker. Where the current jobs cannot provide approved lint binaries hermetically, park live Python lint/type enforcement until the owner selects a compatible prerequisite. Extend the existing `plangraph five-numbers` dispatch at `rust/plangraph-cli/src/main.rs:375` through `rust/plangraph-cli/src/throughput/weekly.rs::run` for tracked source lines. Add the pinned revision and a reproducible counting command.
+
+Write each planned docs-map fragment as the single canonical rule shown in its tree row. Update the applicable existing mapped documents in the same implementation change.
 
 ## Reuse
 

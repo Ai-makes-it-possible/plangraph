@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb7 order of 2026-12-21, `plangraph:PG-LEG-STATS-ROUTE`.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`
-- card SHA-256. `6d8d6fab38a4d613a326b1c96a44f75c636bd4d6d4c54241d0862a4db2bd0aa9`
-- tree SHA-256. `099c53e707cdfdd67f24dbb753cf2a16e01a029489260071928519089983116b`
+- card SHA-256. `555a7588a57e459e2cd385c517b537dc92da3553f9c59535d85d74c74adaf2e2`
+- tree SHA-256. `19cad98094d6a9954efe4e754d27e1c898c8c68912e493016b3b9489b6c91918`
 - evidence_after_deploy. Record the ROUTE-REPLAY-EVAL decision row or cancellation evidence. For an authorized build, replay mixed decision classes and record shadow routing and proposals before enforcement.
 
 ## Objective
@@ -21,6 +21,8 @@ Read the signed-off replay disposition, pinned policy, catalog and append-only a
 ## Call paths
 
 Pass static candidate order from the route owner into a shared native measured policy, filtering only authorized assessments without swapping the operator writer order. Below the approved sample threshold preserve the static behavior until the owner resolves the conflicting clause. For eligible decisions compare expected cost to terminal success and success probability for the supported cheap-then-fallback plan versus direct. Apply cascades only when they strictly reduce expected cost with no loss in success, with ties direct. Apply the authorized L3/L4 strongest-start policy without reordering the writer list. For non-CLI/API paths, prove the same native decision and reconcile the active legacy call tree before rollout.
+
+Write each planned docs-map fragment as the single canonical rule shown in its tree row. Update the applicable existing mapped documents in the same implementation change.
 
 ## Reuse
 

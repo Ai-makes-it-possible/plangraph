@@ -5,5 +5,7 @@ rust/pg-spawnd/src/placement_policy.rs	write	180	rank eligible host roles and em
 rust/pg-spawnd/src/health_report_placement.rs	write	55	report daily capacity and queue metrics	changed
 rust/pg-spawnd/tests/placement_r8.rs	write	150	shadow, forwarded admission and role fixtures	new
 docs/placement-rules.md	write	35	document role rollout and measurements	changed
-docs-map.d/placement-r8.map	write	7	map native files	new
 changelog.d/placement-r8.md	write	6	role activation evidence	new
+rust/pg-spawnd/src/lib.rs	write	3	declare the single library placement policy module	changed
+docs-map.d/9815632539c31844c96efefcc1c3f2cc1b36c22437192a4d50b47dc4993ce696.map	write	1	rust/pg-spawnd/src/placement_policy.rs -> docs/placement-rules.md	new
+docs-map.d/6e7befdf32443b14eebbfeafd023823c27c9de8d87df685203f4cf002a8f0556.map	write	1	rust/pg-spawnd/tests/placement_r8.rs -> docs/placement-rules.md	new

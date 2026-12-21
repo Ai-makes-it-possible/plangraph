@@ -11,5 +11,10 @@ rust/plangraph-cli/src/throughput/python_lines.rs	write	90	report tracked source
 rust/plangraph-cli/tests/python_source_trend.rs	write	80	fixture weekly Git revisions	new
 docs/TESTING.md	write	25	document policy evidence and ports	changed
 docs/weekly-five-numbers.md	write	12	document migration count	changed
-docs-map.d/python-port-policy.map	write	9	map native files	new
 changelog.d/python-port-policy.md	write	6	policy rollout and trend	new
+docs/SPAWNER.md	write	15	update the mapped documentation for the affected entry point	changed
+docs/ci-gate.md	write	15	update the mapped documentation for the affected entry point	changed
+docs-map.d/9d0b4addfaf5ee5d6d42e09f0142eb9e215fcfff67062e6b8d1123c9130245f5.map	write	1	rust/pg-policy/src/python_quality.rs -> docs/ci-gate.md	new
+docs-map.d/d0f0f704135d2a890f1d875e94d821f767e1a1289287e5e7065785c7e5e7a1b5.map	write	1	rust/pg-policy/tests/python_quality.rs -> docs/ci-gate.md	new
+docs-map.d/c31f34a7186c0d79b3f9d711b443d595416ebd7a7cc42b46477760eb2b6d9df4.map	write	1	rust/plangraph-cli/src/throughput/python_lines.rs -> docs/ci-gate.md	new
+docs-map.d/3999b5fff28ea52c906b477f3321d2f25f0d6c9a97501edf1258443f986dd7b6.map	write	1	rust/plangraph-cli/tests/python_source_trend.rs -> docs/ci-gate.md	new

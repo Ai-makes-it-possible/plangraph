@@ -12,5 +12,10 @@ rust/pg-policy/src/catalog_limits.rs	write	100	test dated capability records in 
 rust/pg-policy/tests/catalog_limits.rs	write	125	policy entry point and stale catalog controls	new
 rust/pg-spawnd/tests/usage_evidence.rs	write	170	route, admission and seat stale evidence fixtures	new
 docs/spawner-leg-state.md	write	30	measurement, probe and rollout contract	changed
-docs-map.d/usage-limit-freshness.map	write	9	map native files	new
 changelog.d/usage-limit-freshness.md	write	6	current measurement and deployed readback	new
+docs/ci-gate.md	write	15	update the mapped documentation for the affected entry point	changed
+docs/routing.md	write	15	update the mapped documentation for the affected entry point	changed
+docs-map.d/3736235bd5cee867faf11ad9dab8b20aa5235dc477fc581c8d25a27a1840cd1e.map	write	1	rust/worker-core/src/usage_evidence.rs -> docs/spawner-leg-state.md	new
+docs-map.d/11a3bb834f9102aed0c53204d6bc6d3894f2d17693d49ee93948ed5ec1cdba3f.map	write	1	rust/pg-policy/src/catalog_limits.rs -> docs/spawner-leg-state.md	new
+docs-map.d/bde2fd49a8b889fee1be98f5c1038f063a26a01074ad8a15029dacffa9775ebc.map	write	1	rust/pg-policy/tests/catalog_limits.rs -> docs/spawner-leg-state.md	new
+docs-map.d/e835fe4443959f4cf38fa183648ed3820dffa64995c9e00fc11c3ddaef2ac1ce.map	write	1	rust/pg-spawnd/tests/usage_evidence.rs -> docs/spawner-leg-state.md	new

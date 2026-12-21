@@ -7,7 +7,12 @@
         "src/plangraph/views.py",
         "rust/plangraph-cli/src/land/timeline.rs",
         "rust/plangraph-cli/src/throughput/weekly.rs",
-        "rust/plangraph-cli/src/evidence/front_matter.rs"
+        "rust/plangraph-cli/src/evidence/front_matter.rs",
+        "CONTRIBUTING.md",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "docs-map.d/47c9e8b33936211a68c7331e23240ac7b246b41637242e5f1eee1e49ff91bdb2.map",
+        "docs-map.d/c79ae873b08ff9fa3168f0dfd8cb95fef982cf62ef521023edea06e02319d9fd.map",
+        "rust/Cargo.toml"
       ],
       "write_set": [
         "rust/plangraph-cli/src/oversight/mod.rs",
@@ -16,8 +21,10 @@
         "rust/plangraph-cli/tests/oversight_propagation.rs",
         "docs/operations/improve-propagation.md",
         "capabilities.toml",
-        "docs-map.d/improve-propagation.map",
-        "changelog.d/improve-propagation.md"
+        "changelog.d/improve-propagation.md",
+        "docs/host-tools.md",
+        "docs/operations/windows-popup-diagnostics.md",
+        "docs-map.d/3156b7e29d120eb518f27e109ebf604bbdadeb61c222724ffab545ff6c572a1c.map"
       ],
       "exports": [
         "plangraph oversight propagation",

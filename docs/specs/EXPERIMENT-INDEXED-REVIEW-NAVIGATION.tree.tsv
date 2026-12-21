@@ -4,4 +4,8 @@ rust/plangraph-cli/src/evidence/review_navigation.rs	write	170	validate assignme
 rust/plangraph-cli/tests/review_navigation_evidence.rs	write	120	matched, unavailable and inline fixtures	new
 docs/evidence/navigation/README.md	write	45	S4 protocol and report reference	changed
 docs/evidence/navigation/review-trial.md	write	100	preregistration and four-week results	new
-docs-map.d/review-navigation-evidence.map	write	6	map validator and fixture	new
+capabilities.toml	write	8	register the offline evidence check	changed
+changelog.d/review-navigation-evidence.md	write	6	record the trial evidence command	new
+docs/operations/windows-popup-diagnostics.md	write	15	update the mapped documentation for the affected entry point	changed
+docs-map.d/807ccaa0d8371b49438a1d644e917031674b6a627df6ba57753d8ee787efbb09.map	write	1	rust/plangraph-cli/src/evidence/review_navigation.rs -> docs/evidence/navigation/review-trial.md	new
+docs-map.d/fd42daae1dda6b6c376e8153ee189fea18a525f5dec37b06c579d37219abc19f.map	write	1	rust/plangraph-cli/tests/review_navigation_evidence.rs -> docs/evidence/navigation/review-trial.md	new

@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb7 order of 2026-12-21, `plangraph:IMPROVE-PROCESS-METRICS`.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`
-- card SHA-256. `51a5ebadba02a9b8a0970a0eecaa287ed9f03287845a22f2de7de1968758c4cd`
-- tree SHA-256. `48739a07157c7a0788946d8597cf03d0bcfa5178a2de7234217f57564c0b8351`
+- card SHA-256. `ac9627aacce201e1f05c2aa71f4f997a94438e1a71e4ad97ac2a962e9c620c37`
+- tree SHA-256. `972a55d77bf8be222283e1164859d915ef961a3afc75e14d2429c8ba4b412f89`
 - evidence_after_deploy. Check the first completed live UTC week against the input receipts and publish coverage and missing outcomes.
 
 ## Objective
@@ -12,7 +12,9 @@ Publish one weekly improve-loop row with verified work, token spend, elapsed ver
 
 ## Decision sources
 
-Wave M consists of LAND-BUILD-TO-GREEN-TIMELINE, THROUGHPUT-TELEMETRY, LE-ATTEMPT-ROWS-MISSING-ON-MOST-SPAWN-PATHS and PIPELINE-BASELINE-S2-ATTEMPT-VIEWS. S2 depends on PIPELINE-BASELINE-S1-GITHUB-INGEST and CI-RED-CLASSIFIER-AUTOFIX. IMPROVE-INVESTIGATION-RECORD must land before this projection. Run read-only in the same stage as IMPROVE-SURFACE-TABLE. `docs/specs/IMPROVE-INVESTIGATION-RECORD.md:15` owns the investigation record. `rust/plangraph-cli/src/throughput/weekly.rs::report` and `rust/plangraph-cli/src/throughput/runs.rs` establish existing weekly windows and attempt usage. Use canonical investigation, change, cell and attempt IDs. Report improvements verified, attributable tokens and their ratio, hypothesis-to-verification elapsed time, cells visited and without telemetry, retention for changes strictly older than 30 days, missing outcomes, available gain classes and LE item counts by level.
+Wave M consists of LAND-BUILD-TO-GREEN-TIMELINE, THROUGHPUT-TELEMETRY, LE-ATTEMPT-ROWS-MISSING-ON-MOST-SPAWN-PATHS and PIPELINE-BASELINE-S2-ATTEMPT-VIEWS. S2 depends on PIPELINE-BASELINE-S1-GITHUB-INGEST and CI-RED-CLASSIFIER-AUTOFIX. IMPROVE-INVESTIGATION-RECORD must land before this projection. Run read-only in the same stage as IMPROVE-SURFACE-TABLE. `docs/specs/IMPROVE-INVESTIGATION-RECORD.md:16` owns the investigation record. `rust/plangraph-cli/src/throughput/weekly.rs::report` and `rust/plangraph-cli/src/throughput/runs.rs` establish existing weekly windows and attempt usage. Use canonical investigation, change, cell and attempt IDs. Report improvements verified, attributable tokens and their ratio, hypothesis-to-verification elapsed time, cells visited and without telemetry, retention for changes strictly older than 30 days, missing outcomes, available gain classes and LE item counts by level.
+
+Shared implementation scope. Apply this part after `plangraph:IMPROVE-SURFACE-TABLE` within one implementation batch and one owner. These parts edit shared paths (`capabilities.toml`, `docs/host-tools.md`, `rust/plangraph-cli/src/oversight/mod.rs`). The coordinator records the declared predecessor edges if the parts are dispatched separately.
 
 ## State and ownership
 
@@ -22,9 +24,11 @@ The improvement report is a derived, read-only one-row projection keyed by proje
 
 Expose the row via the existing `plangraph oversight` command family. Consume the same versioned cell and attribution inputs as the surface sibling via its published contract when available, with no extra writer or store. Keep wave classifications unavailable until the propagation owner supplies them. Publish JSON for replay or the ordinary report mechanism and use the same read path for historical runs.
 
+Write each planned docs-map fragment as the single canonical rule shown in its tree row. Update the applicable existing mapped documents in the same implementation change.
+
 ## Reuse
 
-Use `rust/plangraph-cli/src/throughput/weekly.rs::run` window conventions, throughput usage joins, and the typed investigation and cell sources introduced by the prerequisite and sibling.
+Use the UTC-window conventions of `rust/plangraph-cli/src/throughput/weekly.rs::run`. Keep `weekly::report` private. Add a `pub(crate)` function on the `throughput` facade that returns owned typed usage rows keyed by witnessed attempt, with tokens and coverage. Implement the projection over `rust/plangraph-cli/src/throughput/runs.rs::Inputs::load` within `throughput` so the private `Inputs` and raw records stay internal. Reuse its native run and mirrored-receipt exclusion and surface missing attempt identity rather than inferring it from an aggregate. The Oversight report joins those rows to the prerequisite's investigations and the sibling's typed cell data.
 
 ## Tests
 

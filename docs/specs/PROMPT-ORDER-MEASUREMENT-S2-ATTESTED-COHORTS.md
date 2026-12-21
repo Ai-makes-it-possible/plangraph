@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb7 order of 2026-12-21, `plangraph:PROMPT-ORDER-MEASUREMENT-S2-ATTESTED-COHORTS`.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`
-- card SHA-256. `e00f999783ed0504a5388f652717452571ff2ada1fd5d53a7f7cfc3720532283`
-- tree SHA-256. `a9d3e2cb111be479907e5f53abfcbc6d6ff96515d84fa5f69019185e94713683`
+- card SHA-256. `7e92f4a0a87e6ad983903a10ac77b94a52960444c41164f7d551cbd4be8dfc4c`
+- tree SHA-256. `355e7e86f1cfc5337945c9d2aed6ddc1823efb32612da3887e21fdcdfca175a4`
 - evidence_after_deploy. An independent operator attests and replays a real immutable coding-worker sample, including both nonempty cohorts and exact source receipt binding. Publish the replay command with logical input names and a counted review with zero HIGH.
 
 ## Objective
@@ -12,7 +12,9 @@ Publish a replayable coding-worker sample whose before and after prompt-order co
 
 ## Decision sources
 
-Rebase the existing unreviewed S2 draft at 4102ad71a from the fetched review-tools lane. Retain the four findings in the supplied order and the reusable historical measurement at 8d1104679 (`rust/pg-spawnd/src/review_order.rs::compare` at that revision). The existing producer contract is `docs/operations/spawner-prompt-rules.md:3`. The base still has `rust/pg-spawnd/src/health_cli.rs::execute` without the historical measurement verb. Count cohorts from exact producer revisions with explicit layout classification, deployment activation on the attested worker and verified dispatch.
+The supplied S2 order records four measurement defects. The replay treated an unmarked byte-identical prompt as before and let an unchanged pre-rollout closing prompt move the cutoff, excluding a valid reorderable review. The published 39/17 counts lacked coding-worker attestation. A refusal saved a prompt before launch and incorrectly set the cutoff. The query’s emitted description disagreed with the cohort classifier. Use the historical batch 161 measurement as a reference where available. These requirements and fixtures stand on their own. The current producer contract is `docs/operations/spawner-prompt-rules.md:3`, and `rust/pg-spawnd/src/health_cli.rs::execute` lacks the measurement verb. Require explicit producer layout, deployment activation for the attested coding worker and verified dispatch before counting either cohort.
+
+Shared implementation scope. Apply this part after `plangraph:MERGE-TELEMETRY-LEDGER-D6311` within one implementation batch and one owner. These parts edit shared paths (`capabilities.toml`). The coordinator records the declared predecessor edges if the parts are dispatched separately.
 
 ## State and ownership
 
@@ -21,6 +23,8 @@ Use read-only saved run evidence and a versioned, independently issued attestati
 ## Call paths
 
 Register `pg-spawnd health review-order --state STATE --host WORKER --since START --until END --attestation FILE` on the existing health dispatcher. Use half-open UTC bounds. The first attested changed-layout dispatch after activation establishes the worker exposure boundary. Before requires an explicitly marked prior layout from the earlier producer and an attested dispatch before activation. After requires the deployed producer and explicit changed layout. An unmarked byte-identical prompt, unchanged pre-rollout closing prompt, or pre-launch refusal with saved prompt cannot count or set cutoff. Determine exposure before optional leg and display-window filters. Group by dispatched attempt and serving leg. Emit matched and unmatched rows, verdict and usage counts, missing/mixed usage, cached and total input with equal denominator coverage, exclusions and a query description that follows the classifier rules.
+
+Write each planned docs-map fragment as the single canonical rule shown in its tree row. Update the applicable existing mapped documents in the same implementation change.
 
 ## Reuse
 

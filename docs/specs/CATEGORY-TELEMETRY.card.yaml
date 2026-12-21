@@ -8,17 +8,34 @@
         "src/plangraph/keeper/store_metrics.py",
         "src/plangraph/keeper/store_reap.py",
         "tests/test_keeper_metrics.py",
-        "docs/specs/ITEM-CATEGORY-RANKED.md"
+        "docs/specs/ITEM-CATEGORY-RANKED.md",
+        "docs/specs/ITEM-CATEGORY-RANKED.tree.tsv",
+        "src/plangraph/keeper/daemon.py",
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/snapshot_writer.py",
+        "src/plangraph/keeper/schema_pg.py",
+        "src/plangraph/keeper/store.py",
+        "rust/plangraph-cli/src/throughput/database.rs",
+        "rust/plangraph-cli/src/throughput/items_landed.rs",
+        "deploy/systemd/plangraph-keeper.service",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "CONTRIBUTING.md",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "docs-map.d/7bfd1a2eb66e0e55fe9a403bd340378ffc4122cc174ca48b09eb44d2403ba898.map",
+        "rust/Cargo.toml"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/category_metrics.rs",
         "rust/plangraph-cli/tests/keeper_category_metrics.rs",
         "docs/KEEPER.md",
         "changelog.d/category-telemetry.md",
-        "docs-map.d/category-telemetry.map",
-        "capabilities.toml"
+        "capabilities.toml",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/category/experiment.rs",
+        "docs/keeper-operations.md",
+        "rust/plangraph-cli/src/keeper_policy/category.rs",
+        "docs-map.d/cf8237eac4fd6b0d18a9bd389fd0a6be4801afaf9caae72135269305929123f9.map"
       ],
       "exports": [
         "Keeper reap",

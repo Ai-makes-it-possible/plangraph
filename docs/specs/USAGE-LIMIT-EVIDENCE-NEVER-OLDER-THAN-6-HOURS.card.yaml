@@ -7,7 +7,12 @@
         "src/plangraph/routing_support/liveness.py",
         "src/plangraph/routing_support/leg_state.py",
         "src/plangraph/routing_support/quota_snapshots.py",
-        "docs/site-scripts-inventory.md"
+        "docs/site-scripts-inventory.md",
+        "CONTRIBUTING.md",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "docs-map.d/aaa01961e35ca405add0edb5e0555debdb6faef4ed08367ae3a73d15cc2048c9.map",
+        "docs-map.d/f1aa24a602c8de692991b346a0aae1f653d7f1f1b10472739271085ffda92f4b.map",
+        "rust/Cargo.toml"
       ],
       "write_set": [
         "catalog/ai-registry.json",
@@ -23,8 +28,13 @@
         "rust/pg-policy/tests/catalog_limits.rs",
         "rust/pg-spawnd/tests/usage_evidence.rs",
         "docs/spawner-leg-state.md",
-        "docs-map.d/usage-limit-freshness.map",
-        "changelog.d/usage-limit-freshness.md"
+        "changelog.d/usage-limit-freshness.md",
+        "docs/ci-gate.md",
+        "docs/routing.md",
+        "docs-map.d/3736235bd5cee867faf11ad9dab8b20aa5235dc477fc581c8d25a27a1840cd1e.map",
+        "docs-map.d/11a3bb834f9102aed0c53204d6bc6d3894f2d17693d49ee93948ed5ec1cdba3f.map",
+        "docs-map.d/bde2fd49a8b889fee1be98f5c1038f063a26a01074ad8a15029dacffa9775ebc.map",
+        "docs-map.d/e835fe4443959f4cf38fa183648ed3820dffa64995c9e00fc11c3ddaef2ac1ce.map"
       ],
       "exports": [
         "catalog measured_at",

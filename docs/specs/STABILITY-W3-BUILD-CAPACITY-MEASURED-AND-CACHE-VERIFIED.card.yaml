@@ -7,7 +7,18 @@
         "rust/worker-core/src/compiler_cache.rs",
         "rust/worker-core/src/cargo_pool_trim.rs",
         "src/plangraph/spawner/host_ready.py",
-        "rust/plangraph-cli/src/fast_check_dispatch.rs"
+        "rust/plangraph-cli/src/fast_check_dispatch.rs",
+        "rust/plangraph-cli/src/ci_select/preflight_session.rs",
+        "rust/worker-core/src/cargo_cache.rs",
+        "CONTRIBUTING.md",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "docs-map.d/110357dee3e36d2d908878ed7513cf7f85add730dde91eb621b5b9a8aa911c70.map",
+        "docs-map.d/a3c519c8a941ca66919ee7c4753caedd9b1e7569195a5b96d49071e4feb333bc.map",
+        "docs-map.d/ac9c80daa98619dfbc2ab33409add91a0a6d973f69e0e62254e767fcfe294799.map",
+        "docs-map.d/b6a8d3f3a1d91ade1b41139ef8781d0df6fe29be07146fc112f1d0596acbd8d9.map",
+        "docs-map.d/d6aa2b051c07c6bed0296c83d48f2ef2858b594768e0aba89e73e603300f62cf.map",
+        "docs-map.d/f86e4076461b7fff2107be6750e0d20b20a446c478da1d3cb1d201bf705acb96.map",
+        "rust/Cargo.toml"
       ],
       "write_set": [
         "rust/worker-core/src/cargo_pool.rs",
@@ -19,13 +30,21 @@
         "rust/worker-core/tests/cargo_pool.rs",
         "rust/pg-spawnd/src/native_writer_session.rs",
         "rust/pg-spawnd/src/native_writer_review.rs",
-        "rust/plangraph-cli/src/ci_select/preflight_session.rs",
         "rust/plangraph-cli/tests/sccache.rs",
         "docs/host-tools.md",
         "docs/evidence/build-capacity-w3.md",
-        "docs-map.d/build-capacity-w3.map",
         "changelog.d/build-capacity-w3.md",
-        "rust/pg-spawnd/tests/native_build_capacity.rs"
+        "rust/pg-spawnd/tests/native_build_capacity.rs",
+        "rust/plangraph-cli/src/ci_select/preflight_cargo.rs",
+        "rust/plangraph-cli/src/fast_check_queue.rs",
+        "rust/plangraph-cli/src/fast_check_target.rs",
+        "rust/plangraph-cli/tests/fast_checks.rs",
+        "rust/plangraph-cli/tests/fast_checks/pool.rs",
+        "docs/TESTING.md",
+        "docs/ci-gate.md",
+        "docs/native-codex-writer.md",
+        "docs-map.d/5bb287fcb60543533348b8a1f98060298f17f83f861e614623c4cb8ccadacecf.map",
+        "docs-map.d/4002e918d6f92ff53af2c6bc387156a37c762f8467b7665574fcbd3ac2332fdc.map"
       ],
       "exports": [
         "configured_slot_count",
@@ -38,7 +57,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test cargo_pool && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test sccache && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_build_capacity",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test cargo_pool && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test fast_checks --test sccache && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_build_capacity",
       "heldout_check": null,
       "window_class": null,
       "risk_tags": [

@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb7 order of 2026-12-21, `plangraph:EXPERIMENT-SECOND-REVIEW-FAMILY-MARGINAL-YIELD`.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`
-- card SHA-256. `311e38be3c85d7c18a29c8c48c7a800eaffd8a6e9e7c9f4eb9fcd130d9876121`
-- tree SHA-256. `f87a4c545043d8ea5dd9284c1f02f16a88996c57b23538dab51fee73ffcef6d9`
+- card SHA-256. `87297cd7717b0f6f32e99ae1b049f43b85d1ba87425e48038494ccd4d48a73d9`
+- tree SHA-256. `2f921ec6f1d2b5d5a645fddfa9e544aaa673b79a28f01e02d359a68bc441f6ee`
 - evidence_after_deploy. After four weeks deliver the threshold decision or inconclusive result to the tier policy owners. No deploy needed for read-only replay.
 
 ## Objective
@@ -14,17 +14,21 @@ Measure the unique validated HIGH findings and cost attributable to the preassig
 
 Plan V7 starts at T2 after phase-one functions are ready and uses strict parts from the first draw. Consume the existing ordered blind assignment, including both required seats. `rust/pg-spawnd/src/review_part_families.rs::dispatch` owns family assignment and join behavior. `rust/pg-spawnd/src/gateway_witness.rs::record` supplies observed served identity where witnessed. The written tier from protected-base policy, bound part/head and actual served family govern eligibility. Freeze benefit, cost and harm thresholds before accessing comparative outcomes.
 
+Shared implementation scope. Apply this part after `plangraph:EXPERIMENT-INDEXED-REVIEW-NAVIGATION` within one implementation batch and one owner. These parts edit shared paths (`capabilities.toml`, `docs/operations/windows-popup-diagnostics.md`, `rust/plangraph-cli/src/evidence.rs`). The coordinator records the declared predecessor edges if the parts are dispatched separately.
+
 ## State and ownership
 
 Use one sealed assignment record per part/head with ordered seat IDs and independently recorded launch-scope evidence. The cohort owner attests order and lack of cross-seat disclosure, and an independent adjudicator validates severity and deduplicates issue identities before attribution. Preserve all assigned parts, including zero-yield and missing outcomes, in coverage. Exclude ambiguous serving identities from the paired denominator and report them separately. Restrict raw review artifacts to their existing authorization boundary.
 
 ## Call paths
 
-Replay the existing T2 strict-part assignment through a read-only Rust evidence check. Join both terminal seat outcomes on the exact same part/head and scope. Check blind dispatch, specified order and zero experiment-driven launches against existing dispatch records. Attribute a validated HIGH to the second family only if the first did not identify the same defect and its outcome is known. Report incremental HIGH per 100 eligible pairs, incremental cost per unique HIGH, and coverage for incomplete outcomes and costs. Show zero increments and an undefined cost ratio when yield is zero.
+Replay the existing T2 strict-part assignment through `plangraph evidence review-family-yield` at `rust/plangraph-cli/src/evidence.rs::run`. Join both terminal seat outcomes on the exact same part/head and scope. Check blind dispatch, specified order and zero experiment-driven launches against existing dispatch records. Attribute a validated HIGH to the second family only if the first did not identify the same defect and its outcome is known. Report incremental HIGH per 100 eligible pairs, incremental cost per unique HIGH, and coverage for incomplete outcomes and costs. Show zero increments and an undefined cost ratio when yield is zero.
+
+Write each planned docs-map fragment as the single canonical rule shown in its tree row. Update the applicable existing mapped documents in the same implementation change.
 
 ## Reuse
 
-Use assignment and artifact records from `rust/pg-spawnd/src/review_part_families.rs::save_join_history`, canonical review text from `rust/pg-spawnd/src/review_artifacts.rs::review_text`, and `rust/plangraph-cli/src/evidence.rs::process` for local evidence validation.
+Use exported assignment and artifact records from the `rust/pg-spawnd/src/review_part_families.rs::save_join_history` and `rust/pg-spawnd/src/review_artifacts.rs::review_text` producer paths. The authorized owner binds canonical answers and witnessed identity to exact attempts in the offline evidence export. The checker reads that export through the existing local evidence validation boundary at `rust/plangraph-cli/src/evidence.rs::process`. It calls no pg-spawnd internals.
 
 ## Tests
 

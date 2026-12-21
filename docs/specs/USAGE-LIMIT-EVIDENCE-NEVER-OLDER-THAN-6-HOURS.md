@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb7 order of 2026-12-21, `plangraph:USAGE-LIMIT-EVIDENCE-NEVER-OLDER-THAN-6-HOURS`.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`
-- card SHA-256. `4982cc7d5fc6742330a0cf2cee2b68dad0924d40c2db69f2da4c4a00f64d3dbf`
-- tree SHA-256. `4ee057936ae2dc33abdec65a753414df7ad6ec89b94d9c099a7490c4f63b06ad`
+- card SHA-256. `3459707405ea84b1aa34a40cf84323ae0c330e18a98e1f9eab38d59ca8872316`
+- tree SHA-256. `d8dc47ad6e9806bb0645ecb37c3e10b8255967e255e8dfe60bc9f3a809754aca`
 - evidence_after_deploy. Verify the effective deployed consumers against 7-hour-old evidence, a valid recent measuring receipt, and the remeasured or removed OpenCode catalog cap.
 
 ## Objective
@@ -12,7 +12,9 @@ Require fresh dated usage-limit and capacity measurements for routing, admission
 
 ## Decision sources
 
-The supplied December 15 owner order caps age at six hours. Use the measurement clock, not import, retry or copy time. `src/plangraph/routing_support/liveness.py::unavailable` and `::require_available` identify legacy route consumers. `rust/plangraph-cli/src/feeder/quota.rs::windows` already filters feeder snapshots by an allocated age. `catalog/ai-registry.json:2025` and `catalog/ai-registry.schema.json:636` describe the undated free concurrency cap. `docs/site-scripts-inventory.md:53` describes the quota-facts publisher and its planned Rust port. Enforce max configured age at or below six hours, allowing tighter owner limits.
+The supplied December 15 owner order caps age at six hours. Use the measurement clock, not import, retry or copy time. `src/plangraph/routing_support/liveness.py::unavailable` and `::require_available` identify legacy route consumers. `rust/plangraph-cli/src/feeder/quota.rs::windows` already filters feeder snapshots by an allocated age. `catalog/ai-registry.json:2025` and `catalog/ai-registry.schema.json:636` describe the free concurrency cap with a prose measurement date at `catalog/ai-registry.json:2028` and no structured `measured_at`. `docs/site-scripts-inventory.md:53` describes the quota-facts publisher and its planned Rust port. Enforce max configured age at or below six hours, allowing tighter owner limits.
+
+Shared implementation scope. Apply this part after `plangraph:STABILITY-W3-BUILD-CAPACITY-MEASURED-AND-CACHE-VERIFIED`, `plangraph:SUBQ-SAVANT-EVALUATED-KEEP-OR-DROP-AFTER-FREE-PERIOD` within one implementation batch and one owner. These parts edit shared paths (`catalog/ai-registry.json`, `docs/ci-gate.md`, `docs/routing.md`, `rust/pg-policy/src/lib.rs`, `rust/worker-core/src/lib.rs`). The coordinator records the declared predecessor edges if the parts are dispatched separately.
 
 ## State and ownership
 
@@ -22,13 +24,15 @@ Every limit observation carries measured_at in UTC, stable source identity, scop
 
 Apply one Rust age predicate to the leg-state and quota ingress readers, native feeder decision and per-seat/receiving-host recheck. Ask the existing probe owner on stale input and apply the configured fallback/refusal policy with explicit unknown evidence. Carry measurement dates through publication without refreshing timestamps. Run the catalog check in the existing required Rust policy gate. Reject undated limits and dated limits older than their maximum with no valid probe source. Recheck at decision time even if a catalog entry has a probe source. The acceptance review must enumerate all active direct Python readers and attest retirement or the approved bridge before calling rollout complete.
 
+Write each planned docs-map fragment as the single canonical rule shown in its tree row. Update the applicable existing mapped documents in the same implementation change.
+
 ## Reuse
 
 Reuse `rust/plangraph-cli/src/feeder/quota.rs::stamp_ns` semantics, the quota-window identity and current probe/fallthrough disposition. Keep legacy SQLite and publication schemas readable while migrating evidence and caller ownership.
 
 ## Tests
 
-`usage_limits_reject_expired_future_and_undated_evidence` covers the 7-hour regression, exact six-hour boundary and shorter configured TTL. `stale_capacity_probes_and_cannot_admit_or_exclude_on_old_value` exercises route, receiving admission, and seat paths. `catalog_limits_require_dates_and_viable_probe_sources` drives the protected policy command with planted new and expired entries. The base policy accepts the undated catalog entry and lacks the end-to-end guard.
+`usage_limits_reject_expired_future_and_undated_evidence` covers the 7-hour regression, exact six-hour boundary and shorter configured TTL. `stale_capacity_probes_and_cannot_admit_or_exclude_on_old_value` exercises route, receiving admission, and seat paths. `catalog_limits_require_dates_and_viable_probe_sources` drives the protected policy command with planted new and expired entries. The base policy accepts the catalog entry without a structured measurement date and lacks the end-to-end guard.
 
 ## Non-goals
 

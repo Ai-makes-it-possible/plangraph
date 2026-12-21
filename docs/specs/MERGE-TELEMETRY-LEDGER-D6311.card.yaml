@@ -7,7 +7,13 @@
         "tools/merge_batch_land.py",
         "tools/merge_batch_plan.py",
         "rust/plangraph-cli/src/landing_ci.rs",
-        "rust/plangraph-cli/src/throughput/runs.rs"
+        "rust/plangraph-cli/src/throughput/runs.rs",
+        "CONTRIBUTING.md",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "docs-map.d/05ad2a67860610972886b5d083ee7c7bd8619659f66e5fc55843e7b519baa66d.map",
+        "docs-map.d/775baa4d8a6d132c34fbd238960753eae032ebff939bf7b11ce597b3e61b83a9.map",
+        "docs-map.d/dcea1a0545fada88f868dec3597e59c8eef95a4040ee8cd97ef5aa36a2a36a94.map",
+        "rust/Cargo.toml"
       ],
       "write_set": [
         "rust/plangraph-cli/src/throughput.rs",
@@ -17,8 +23,9 @@
         "rust/plangraph-cli/tests/merge_telemetry_ledger.rs",
         "docs/throughput-telemetry.md",
         "capabilities.toml",
-        "docs-map.d/merge-telemetry-ledger.map",
-        "changelog.d/merge-telemetry-ledger.md"
+        "changelog.d/merge-telemetry-ledger.md",
+        "docs-map.d/71ca70da882199b682b3017af05daae614f8f79b918df2c6694c81066f420f92.map",
+        "docs-map.d/eba3d6049222dcdc06209d463fdb3ed877a608a97d357a149efbee0919aaf78e.map"
       ],
       "exports": [
         "plangraph throughput collect",

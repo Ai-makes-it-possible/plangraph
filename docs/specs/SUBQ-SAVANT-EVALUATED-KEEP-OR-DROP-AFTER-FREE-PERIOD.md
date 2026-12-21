@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb7 order of 2026-12-21, `plangraph:SUBQ-SAVANT-EVALUATED-KEEP-OR-DROP-AFTER-FREE-PERIOD`.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`
-- card SHA-256. `96eb15df15306ecbff7924afcf859bddf31f3fd9ec8d5b0039fe3d347c0d9375`
-- tree SHA-256. `b1b30266a79685cbb79f3d322db0259cacd69c0ca0530b89aa66da19eb2af2b6`
+- card SHA-256. `6097dfc2d0e7c0ce9c649a4c0e84c54bc639b8735d9c784932dcbd8b9c7fb346`
+- tree SHA-256. `be7fdc15b35110140a19c381a6a71976c08425a5d84dfe96df55690ee21175f5`
 - evidence_after_deploy. Record actual free-access windows and the decision clock, verify registry state against the owner’s recorded decision, and report any expired timing requirement.
 
 ## Objective
@@ -12,7 +12,9 @@ Record an evidence-backed keep-or-drop decision for SubQ Savant after a five-tas
 
 ## Decision sources
 
-The December 10 owner order governs evaluation and the paid/drop decision. Main commit 1a067be30 registered the trial leg through D-7190 and `docs/routing.md:344` describes it. `catalog/ai-registry.json`, `src/plangraph/planner/legs.py` and `rust/worker-core/src/review_part_acceptance.rs::REQUIRED_LEGS` show that catalog, planner and required review paths must agree. The direct free date in the supplied contract has passed. The contract gives no verified OpenCode Go end date or completed cohort. Use recorded historical evidence with proven access status and the supplied paid-price counters only with dated authority.
+The December 10 owner order governs evaluation and the paid/drop decision. Main commit 1a067be30 registered the trial through D-7190, and `docs/routing.md:344` describes it. `src/plangraph/planner/legs.py:238`, `src/plangraph/catalog_data.py` and `rust/worker-core/src/review_part_acceptance.rs::REQUIRED_LEGS` name effective route holders. `catalog/review-leg-limits.json:7` is the checked-in review limit for the existing leg, read through `rust/worker-core/src/review_leg_limits.rs::ReviewLegLimits::for_leg`. The free leg has no row in `catalog/ai-registry.json`. Touch that gateway registry only if a separately approved paid keep path requires a new entry. The direct free date in the supplied contract has passed. The contract supplies no verified OpenCode Go end date or complete cohort. Identify eligible historical receipts by attested access mode.
+
+Shared implementation scope. Apply this part after `plangraph:IMPROVE-PROPAGATION-CHECK`, `plangraph:PG-LEG-STATS-ROUTE`, `plangraph:RULES-LOOSENED-PORTED-MEANS-PYTHON-DELETED` within one implementation batch and one owner. These parts edit shared paths (`docs/SPAWNER.md`, `docs/operations/windows-popup-diagnostics.md`, `docs/routing.md`, `rust/plangraph-cli/src/evidence.rs`). The coordinator records the declared predecessor edges if the parts are dispatched separately.
 
 ## State and ownership
 
@@ -22,9 +24,11 @@ Freeze task/head/artifact and comparison rubric before any newly authorized draw
 
 Use five matched task kinds from the brief: repository audit with known defects, landed claim-to-evidence check, cross-PR verification of a train, long-transcript handoff recovery, and large-diff review. Compare SubQ Savant against at least two authorized references drawn from Muse Ember, DeepSeek Flash and Claude Sonnet. Review existing trial receipts first. Publish a decision row: keep with allowed roles and authorized paid leg ID, or drop with the D-id and disabled effective route. Verify both ordinary route and required review selection after the separately authorized cutover.
 
+Write each planned docs-map fragment as the single canonical rule shown in its tree row. Update the applicable existing mapped documents in the same implementation change.
+
 ## Reuse
 
-Use `rust/pg-spawnd/src/gateway_witness.rs::record` for observed identity evidence. Follow the routing-registry skill’s confirmed-order and registry validation rules for the cutover. Reconcile retained planner and fallback holders as required by D-7207.
+Read persisted `served_model`, `served_family`, `witness_kind` and mismatch disposition from the dispatched run and exact attempt. `rust/pg-spawnd/src/gateway_witness.rs:278-293` is the producer and `rust/pg-spawnd/src/attempt_outcome.rs:185` records attempt usage fields. The CLI validator checks their exported receipt and does not link the spawner binary. Reuse routing-registry validation for an authorized cutover. Reconcile retained planner and fallback holders under D-7207 before enabling the new decision.
 
 ## Tests
 
@@ -36,7 +40,7 @@ Keep trial status separate from the paid decision. New evaluation or deployment 
 
 ## Acceptance
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test savant_evaluation`. Verify that all named fixtures are selected and compare the recorded live evidence to the pinned inputs where required. Resolve the open questions that affect implementation or live acceptance before enabling the corresponding behavior.
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib review_leg_limits && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test savant_evaluation`. Verify that all named fixtures are selected and compare the recorded live evidence to the pinned inputs where required. Resolve the open questions that affect implementation or live acceptance before enabling the corresponding behavior.
 
 ## Open questions
 

@@ -5,5 +5,7 @@ rust/plangraph-cli/src/evidence.rs	write	10	bind propagation measurements to evi
 rust/plangraph-cli/tests/oversight_propagation.rs	write	160	paired stage and wave boundary fixtures	new
 docs/operations/improve-propagation.md	write	80	article and adjudication contract	new
 capabilities.toml	write	10	register propagation query	changed
-docs-map.d/improve-propagation.map	write	7	map native files	new
 changelog.d/improve-propagation.md	write	6	measurement rollout evidence	new
+docs/host-tools.md	write	15	update the mapped documentation for the affected entry point	changed
+docs/operations/windows-popup-diagnostics.md	write	15	update the mapped documentation for the affected entry point	changed
+docs-map.d/3156b7e29d120eb518f27e109ebf604bbdadeb61c222724ffab545ff6c572a1c.map	write	1	rust/plangraph-cli/tests/oversight_propagation.rs -> docs/operations/improve-propagation.md	new
