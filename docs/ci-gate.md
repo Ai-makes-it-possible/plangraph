@@ -79,7 +79,8 @@ the same event selector and request the full tier on train and batch refs.
 The affected tier uses the PR diff or the push to `main` from
 `github.event.before` to `github.sha`. A manual dispatch on `main` uses the dispatched commit's first parent.
 If Git cannot resolve that parent, the selector fails with an empty base and the status-writing
-`ci-gate` job is skipped. The Python jobs run
+`ci-gate` job is skipped. Pull requests and merge groups still start `ci-gate`
+with an empty selector base. The Python jobs run
 `tools/affected_tests.py --base <select base>`, and `rust-lint` applies Clippy
 to the packages named by `rust-packages`. The `rust` job replays affected
 tests or builds the full-run nextest archive. An empty package list uses the

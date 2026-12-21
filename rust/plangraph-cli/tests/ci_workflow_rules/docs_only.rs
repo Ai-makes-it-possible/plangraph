@@ -164,13 +164,14 @@ fn selector_publishes_the_explicit_base_across_output_paths() {
     }
 }
 
-/// A refused main dispatch cannot start the status-writing job.
+/// A refused main dispatch is the only event that can skip the status-writing job.
 #[test]
-fn ci_gate_skips_a_main_dispatch_without_a_comparison_base() {
+fn ci_gate_admits_every_event_except_a_main_dispatch_without_a_base() {
     let workflow = workflow();
     let gate = &workflow["jobs"]["ci-gate"];
+    let condition = gate["if"].as_str().expect("ci-gate job condition");
     assert_eq!(
-        gate["if"],
+        condition,
         "${{ always() && !(github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && needs['select'].outputs.base == '') }}"
     );
     assert_eq!(gate["permissions"]["statuses"], "write");
@@ -178,6 +179,46 @@ fn ci_gate_skips_a_main_dispatch_without_a_comparison_base() {
         workflow["jobs"]["select"]["outputs"]["base"],
         "${{ steps.docs-only.outputs.base || steps.sel.outputs.base }}"
     );
+
+    // The exact condition pins always() and the three comparisons under the negation.
+    let refusal_values: Vec<_> = condition
+        .strip_prefix("${{ always() && !(")
+        .and_then(|body| body.strip_suffix(") }}"))
+        .unwrap()
+        .split(" && ")
+        .map(|term| {
+            term.split_once(" == '")
+                .unwrap()
+                .1
+                .strip_suffix('\'')
+                .unwrap()
+        })
+        .collect();
+    let [refused_event, refused_ref, refused_base] = refusal_values[..] else {
+        panic!("expected exactly three refusal comparisons");
+    };
+    for (event, can_skip) in [
+        ("pull_request", false),
+        ("merge_group", false),
+        ("push", false),
+        ("workflow_dispatch", true),
+    ] {
+        for (ref_name, base, missing_main_base) in [
+            ("main", "", true),
+            ("main", "abc123", false),
+            ("topic", "", false),
+            ("topic", "abc123", false),
+        ] {
+            let skips = event.eq_ignore_ascii_case(refused_event)
+                && ref_name.eq_ignore_ascii_case(refused_ref)
+                && base.eq_ignore_ascii_case(refused_base);
+            assert_eq!(
+                skips,
+                can_skip && missing_main_base,
+                "{event} {ref_name} {base:?}"
+            );
+        }
+    }
 }
 
 /// Exercise the Git probe and gate for both pull requests and queue candidates.
