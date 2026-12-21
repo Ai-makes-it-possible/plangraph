@@ -1,0 +1,43 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "TRAIN-GPT-ALONE-D6804": {
+      "outcome": "Count an eligible solo GPT review only through exact Launcher evidence and a trusted installed family resolver.",
+      "read_set": [
+        "src/plangraph/planner/route_policy.json",
+        "src/plangraph/review/family.py",
+        "rust/plangraph-cli/src/land/accept.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/land/accept_policy.rs",
+        "rust/plangraph-cli/src/land/accept_tests.rs",
+        "rust/worker-core/src/writer_families.rs",
+        "rust/worker-core/src/writer_families_tests.rs",
+        "docs/spawner-reliability.md",
+        "capabilities.toml",
+        "docs/landing-train.md",
+        "docs/SPAWNER.md",
+        "changelog.d/TRAIN-GPT-ALONE-D6804.md"
+      ],
+      "exports": [
+        "rust/plangraph-cli/src/land/accept_policy.rs (Rule::matches_family)",
+        "rust/plangraph-cli/src/land/accept_tests.rs (D-6804 full accept-gate fixture)",
+        "rust/worker-core/src/writer_families.rs (shared installed resolver wrapper used from the train gate)"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib gpt_high_with_metadata && cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --lib writer_families",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 28236
+    }
+  }
+}

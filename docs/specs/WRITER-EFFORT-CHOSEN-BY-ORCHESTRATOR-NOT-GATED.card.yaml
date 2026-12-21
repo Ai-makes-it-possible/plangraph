@@ -1,0 +1,43 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WRITER-EFFORT-CHOSEN-BY-ORCHESTRATOR-NOT-GATED": {
+      "outcome": "Allow every supported native writer effort unless its model configuration limits it, and record the effective effort with its parent session.",
+      "read_set": [
+        "rust/pg-spawnd/src/native_writer_session.rs",
+        "rust/plangraph-cli/src/plan_order_launch.rs",
+        "tests/omniroute/test_registry.py"
+      ],
+      "write_set": [
+        "catalog/ai-registry.json",
+        "catalog/ai-registry.schema.json",
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/src/native_writer_effort.rs",
+        "rust/pg-spawnd/src/native_writer_host_tests.rs",
+        "docs/native-codex-writer.md",
+        "docs-map.d/<native-writer-effort>.map",
+        "capabilities.toml",
+        "changelog.d/WRITER-EFFORT-CHOSEN-BY-ORCHESTRATOR-NOT-GATED.md"
+      ],
+      "exports": [
+        "writer_effort uses catalog effort_ladder",
+        "catalog model writer_allowed_efforts (optional subset)"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd writer_effort",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 29536
+    }
+  }
+}

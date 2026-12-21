@@ -2,31 +2,53 @@
   "project": "plangraph",
   "cards": {
     "LE-INHERITED-LANE-SYNC-TEST-DROP-UNCHECKED": {
-      "outcome": "Report lane-only tests lost between a reviewed part and its train head, with the commit that removed each test, without blocking the push on the advisory.",
+      "outcome": "Compute the head-bound lane-only test-drop advisory in Rust and expose it through a shared API and the pg-spawnd CLI.",
       "read_set": [
-        "tools/merge_batch_land.py",
-        "rust/pg-policy/src/test_sources.rs",
-        "tests/test_ci_commit_gate.py",
-        "rust/Cargo.lock",
-        "tests/test_merge_batch_land.py"
-      ],
-      "write_set": [
-        "rust/pg-spawnd/Cargo.toml",
-        "rust/pg-spawnd/src/test_inventory.rs",
-        "rust/pg-spawnd/src/main.rs",
-        "rust/pg-spawnd/src/cli.rs",
+        "lessons/catalogue.jsonl",
         "tools/ci_commit_gate.py",
         "tools/merge_batch_util.py",
-        "rust/pg-spawnd/tests/land_test_drop.rs",
+        "tools/merge_batch_land.py",
+        "rust/plangraph-cli/src/land/train.rs",
         "rust/plangraph-cli/tests/landing_report.rs",
-        "changelog.d/inherited-lane-sync-test-drop.md"
+        "tests/test_ci_commit_gate_merges.py",
+        "tests/test_merge_batch_land.py",
+        "tests/test_ci_commit_gate.py",
+        "docs/specs/TRAIN-GATE-REPORT-LANE-TEST-DROPS.md",
+        "rust/pg-spawnd/src/agent_view_guard_tests.rs"
       ],
-      "exports": [],
-      "forbid_paths": [],
+      "write_set": [
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/test_inventory.rs",
+        "rust/pg-spawnd/src/test_drop.rs",
+        "rust/worker-core/src/test_drop.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust/pg-spawnd/Cargo.toml",
+        "rust/pg-spawnd/tests/land_test_drop.rs",
+        "docs/ci-gate.md",
+        "docs/landing-train.md",
+        "docs-map.d/unmapped.json",
+        "docs-map.d/<land-test-drop>.map",
+        "changelog.d/inherited-lane-sync-test-drop.md",
+        "docs-map.d/<spawner-test-drop>.map",
+        "docs-map.d/<core-test-drop>.map"
+      ],
+      "exports": [
+        "pg_worker_core::test_drop report and inventory",
+        "pg-spawnd test-drop-report"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/ci_commit_gate.py",
+        "tools/merge_batch_util.py",
+        "tools/merge_batch_land.py"
+      ],
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test land_test_drop && cargo test --offline --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test landing_report go_request_includes_the_keeper_timeline_before_the_plan_block -- --exact",
+      "check_cmd": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test land_test_drop",
       "heldout_check": "PYTHONPATH=src:tools python3 -m pytest -q tests/test_ci_commit_gate.py",
       "window_class": "128k",
       "risk_tags": [
