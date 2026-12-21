@@ -1,0 +1,1 @@
+- Record complete, witnessed answers for eligible local review attempts and preserve measured item ownership across split review patches.

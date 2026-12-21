@@ -19,3 +19,13 @@ takes the session from `env.PG_SESSION_UNIT` in the host's registry entry, and w
 session probe is skipped. Move the old value there, and replace a `pgrep -f` command-line
 substring (no longer matched under `pgrep -x --`) with a systemd unit name
 (`.service`/`.scope`/etc.), a `.pid` file path, or the exact process name (`comm`).
+
+## Local review result capture
+
+For reviews pinned to a registered checkout and exact diff, the Rust supervisor
+saves the complete rendered answer when the terminal attempt supplies a serving
+witness. The private artifact binds the repository, item scope, range, and
+attempt, including the manifest and part for split reviews. Its reference
+records the answer length and digest after the supervisor reads the artifact
+back. Retries clear the prior current reference. The installed queries continue
+to return run metadata.

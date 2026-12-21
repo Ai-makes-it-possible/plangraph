@@ -308,6 +308,15 @@ A request marked `legacy:true` with no known outcome returns
 `{id, result:"recovery_required"}`. A revoked run token can recover its own
 stored writer receipt or exact settled seat verdict.
 
+### `GET /v1/review_receipts`
+
+`GET /v1/review_receipts` reads admitted seat outcomes and exact head acceptances
+for a bounded UTC interval (`since` and `until` in Unix seconds). All-project
+`router`, `spawner`, and `system` credentials may read it. The first passing
+seat of a two-seat round appears as a seat outcome. The head appears when its
+round closes or a prepared train verifies a passing seat for every item on the
+part head. A response that reaches its receipt limit reports incomplete coverage.
+
 ### `POST /v1/replay`
 A run token, or a reviewer principal submitting an all-verdict batch.
 `{entries:[{id, verb, body[, legacy]}]}` takes 1–100 entries with the same ID

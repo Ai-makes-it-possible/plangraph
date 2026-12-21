@@ -314,6 +314,11 @@ adding context.
 Eligible repository-tool reviews with no split request read their pinned checkout. An inline
 attachment uses the request cap of the prepared launch.
 
+Pinned patch measurement also reports item ownership per changed entry.
+Rename pairs share one binding, and ambiguous entries retain candidate item
+keys for attribution. The planner keeps its range-wide fallback grouping when
+it cannot group the full comparison by item.
+
 Split review requests use the running spawner's seat admission. Reviewers read
 their assigned patch from an ignored file in the review checkout. The spawner
 saves attempt identities before launch and keeps a usable verdict for each part.

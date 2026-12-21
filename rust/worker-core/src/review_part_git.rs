@@ -1,5 +1,9 @@
 //! Read stable per-entry patches and their ownership from pinned Git objects.
-use super::{valid_diff_path, MeasuredPatch, DEFAULT_DIFF_CAP};
+use super::part_client::PathClaims;
+use super::{
+    valid_diff_path, MeasuredPatch, ReviewOwnership, ReviewPathOwnership, DEFAULT_DIFF_CAP,
+};
+use crate::lane_delete::valid_sha;
 use crate::workspace_resolver::{git_command, git_output_until};
 use std::{
     collections::BTreeMap,
@@ -160,49 +164,68 @@ fn names(bytes: &[u8]) -> Result<Vec<DiffEntry>, String> {
     Ok(files)
 }
 
-/// Group by item only when every commit has a single item and paths are disjoint between items.
-fn owners(root: &Path, range: &str) -> Result<BTreeMap<String, String>, String> {
+/// Keep all candidate owners and preserve the planner's whole-range grouping fallback.
+fn owners(root: &Path, range: &str) -> Result<(BTreeMap<String, PathClaims>, bool), String> {
     let log = read(
         root,
         &[
             "log",
             "-z",
-            "--format=%H%x00%(trailers:key=Plan-Item,valueonly,separator=%x2c,unfold)",
+            "--topo-order",
+            "--reverse",
+            "--format=%H%x00%P%x00%(trailers:key=Plan-Item,valueonly,separator=%x1f,unfold)",
             range,
             "--",
         ],
     )?;
-    let mut fields = log.split(|&b| b == 0);
-    let mut owners = BTreeMap::new();
-    while let (Some(sha), Some(item)) = (fields.next(), fields.next()) {
+    let records = log.strip_suffix(&[0]).unwrap_or(&log);
+    let mut fields = records.split(|&b| b == 0);
+    let mut owners = BTreeMap::<String, PathClaims>::new();
+    let mut groupable = true;
+    if log.is_empty() {
+        return Ok((owners, groupable));
+    }
+    while let Some(sha) = fields.next() {
         let sha = std::str::from_utf8(sha).map_err(|_| "invalid Git commit")?;
-        let item = std::str::from_utf8(item)
-            .map_err(|_| "invalid Plan-Item")?
-            .trim();
-        if item.is_empty() || item.contains(',') {
-            return Ok(BTreeMap::new());
+        if !valid_sha(sha) {
+            return Err("invalid Git commit".into());
         }
+        let parents = fields.next().ok_or("missing Git parents")?;
+        let trailers = fields.next().ok_or("missing Plan-Item field")?;
+        let trailers = std::str::from_utf8(trailers).map_err(|_| "invalid Plan-Item")?;
+        // A merge can introduce resolution changes without a single owning commit.
+        let origin = PathClaims::from_trailers(trailers, parents.contains(&b' '));
+        groupable &= origin.is_owned();
         let paths = read(
             root,
             &[
                 "diff-tree",
                 "--root",
+                "-m",
+                "--first-parent",
                 "--no-commit-id",
                 "-r",
                 "--name-status",
                 "-z",
-                "--no-renames",
+                "--find-renames",
                 sha,
                 "--",
             ],
         )?;
-        for path in names(&paths)?.into_iter().flat_map(|entry| entry.paths) {
-            if owners.entry(path).or_insert_with(|| item.to_owned()) != item {
-                return Ok(BTreeMap::new());
+        for entry in names(&paths)? {
+            let mut touched = origin.clone();
+            for path in &entry.paths {
+                if let Some(previous) = owners.get(path) {
+                    touched.include(previous);
+                }
+            }
+            groupable &= touched.is_owned();
+            for path in entry.paths {
+                owners.insert(path, touched.clone());
             }
         }
     }
-    Ok(owners)
+    Ok((owners, groupable))
 }
 
 /// Measure the exact range, keeping a rename together even when only one name is in scope.
@@ -212,10 +235,17 @@ pub fn measure_review_patches(
     head: &str,
     scope: Option<&[String]>,
 ) -> Result<Vec<MeasuredPatch>, String> {
-    if ![base, head]
-        .into_iter()
-        .all(|sha| sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
-    {
+    measure_review_patches_and_ownership(root, base, head, scope).map(|(patches, _)| patches)
+}
+
+/// Return patches and ownership from the same pinned comparison and rename decisions.
+pub fn measure_review_patches_and_ownership(
+    root: &Path,
+    base: &str,
+    head: &str,
+    scope: Option<&[String]>,
+) -> Result<(Vec<MeasuredPatch>, ReviewOwnership), String> {
+    if !valid_sha(base) || !valid_sha(head) {
         return Err("review requires pinned Git commits".into());
     }
     if scope
@@ -227,9 +257,9 @@ pub fn measure_review_patches(
     let mut diff = diff_stream(root, &range)?;
     let entries = read_entries(&mut diff)?;
     if entries.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), BTreeMap::new()));
     }
-    let owners = owners(root, &format!("{base}..{head}"))?;
+    let (owners, groupable) = owners(root, &format!("{base}..{head}"))?;
     let merge_base = read(root, &["merge-base", base, head])?;
     let merge_base = std::str::from_utf8(&merge_base)
         .map_err(|_| "invalid merge base")?
@@ -237,6 +267,7 @@ pub fn measure_review_patches(
     let mut line = Vec::new();
     diff.read_until(b'\n', &mut line)
         .map_err(|error| error.to_string())?;
+    let mut membership = BTreeMap::new();
     let files = entries
         .into_iter()
         .filter_map(|entry| {
@@ -271,10 +302,22 @@ pub fn measure_review_patches(
             } else {
                 patch
             };
-            let item = owners
-                .get(&paths[0])
-                .filter(|item| paths.iter().all(|path| owners.get(path) == Some(item)))
-                .cloned();
+            let mut combined = PathClaims::default();
+            for path in &paths {
+                if let Some(origin) = owners.get(path) {
+                    combined.include(origin);
+                } else {
+                    combined.unattributed = true;
+                }
+            }
+            let binding = combined.binding();
+            let item = match &binding {
+                ReviewPathOwnership::Owned(item) if groupable => Some(item.clone()),
+                _ => None,
+            };
+            for path in &paths {
+                membership.insert(path.clone(), binding.clone());
+            }
             let generated = paths.iter().all(|path| {
                 path.split('/').any(|part| part == "generated") || path.contains(".generated.")
             }) || bytes.split(|&b| b == b'\n').any(|line| {
@@ -292,7 +335,7 @@ pub fn measure_review_patches(
     if !line.is_empty() {
         return Err("review Git diff entries do not match its patches".into());
     }
-    Ok(files)
+    Ok((files, membership))
 }
 
 /// Render an omitted patch's paths and the corresponding object sizes from each side.

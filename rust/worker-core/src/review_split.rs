@@ -174,7 +174,7 @@ mod part_client;
 pub use part_client::{
     configured_review_parts, dispatch_prelaunch, dispatch_review_parts,
     dispatch_review_parts_typed, dispatch_review_seats, needs_review_parts, preview_limits,
-    supervisor_review_route, ReviewPartsError,
+    supervisor_review_route, ReviewOwnership, ReviewPartsError, ReviewPathOwnership,
 };
 
 #[path = "review_part_integration.rs"]
@@ -185,7 +185,7 @@ pub use integration::add_integration_parts;
 mod git_plan;
 #[path = "review_part_plan.rs"]
 mod part_plan;
-pub use git_plan::measure_review_patches;
+pub use git_plan::{measure_review_patches, measure_review_patches_and_ownership};
 pub use part_plan::{
     digest, plan_review_parts, MeasuredPatch, ReviewHunk, ReviewLimits, ReviewManifest, ReviewPart,
     ReviewPlan,

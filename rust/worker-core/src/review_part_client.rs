@@ -1,12 +1,78 @@
 //! Shared entry point for submitting a pinned review to the split executor.
 use super::{measure_review_patches, plan_review_parts, ReviewLimits};
 use crate::batch_steps::{ReviewRouteCause, ReviewRouteKind, ReviewRouteStage};
+use crate::run::record::{normalize_item_key, valid_item_key};
+use serde::Serialize;
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
 use std::{
     io::Write,
     path::Path,
     process::{Command, Stdio},
 };
+
+/// Ownership evidence for every name in one measured Git entry.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "binding", rename_all = "snake_case")]
+pub enum ReviewPathOwnership {
+    Owned(String),
+    Ambiguous {
+        candidates: BTreeSet<String>,
+        unattributed: bool,
+    },
+}
+
+#[derive(Clone, Default)]
+pub(super) struct PathClaims {
+    candidates: BTreeSet<String>,
+    ambiguous: bool,
+    pub(super) unattributed: bool,
+}
+
+impl PathClaims {
+    /// Read commit trailer claims without accepting an alias or guessing a merge's owner.
+    pub(super) fn from_trailers(trailers: &str, merge: bool) -> Self {
+        let mut claims = Self {
+            unattributed: merge,
+            ..Self::default()
+        };
+        for key in trailers.split('\x1f').map(str::trim) {
+            if valid_item_key(key) && normalize_item_key(key) == key {
+                claims.ambiguous |= !claims.candidates.is_empty();
+                claims.candidates.insert(key.into());
+            } else {
+                claims.unattributed = true;
+            }
+        }
+        claims
+    }
+
+    /// Combine all claims from the commits and names that contributed to one change.
+    pub(super) fn include(&mut self, other: &Self) {
+        self.candidates.extend(other.candidates.iter().cloned());
+        self.ambiguous |= other.ambiguous;
+        self.unattributed |= other.unattributed;
+    }
+
+    /// Supply an owner only when the measured claims identify one canonical item.
+    pub(super) fn is_owned(&self) -> bool {
+        self.candidates.len() == 1 && !self.ambiguous && !self.unattributed
+    }
+
+    /// Retain all candidate owners when the measurement cannot establish one binding.
+    pub(super) fn binding(self) -> ReviewPathOwnership {
+        if self.is_owned() {
+            return ReviewPathOwnership::Owned(self.candidates.into_iter().next().unwrap());
+        }
+        ReviewPathOwnership::Ambiguous {
+            candidates: self.candidates,
+            unattributed: self.unattributed,
+        }
+    }
+}
+
+/// Exact changed paths and the ownership Git establishes for each.
+pub type ReviewOwnership = BTreeMap<String, ReviewPathOwnership>;
 
 /// Load review part policy next to the other reviewer reliability settings.
 pub fn configured_review_parts() -> Value {
@@ -185,4 +251,100 @@ fn request(verb: &str, args: &Value) -> Result<Value, ReviewPartsError> {
         return Err(command("unrecognized split review refusal".into()));
     }
     Ok(response)
+}
+#[cfg(test)]
+mod ownership_tests {
+    use crate::review_split::{
+        measure_review_patches, measure_review_patches_and_ownership, ReviewPathOwnership,
+    };
+
+    /// Ownership uses canonical trailers and keeps both names of a rename together.
+    #[test]
+    fn measured_rename_ownership_requires_a_canonical_item_key() {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        let git = |args: &[&str]| {
+            let output = crate::git_test_support::command(root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{args:?}: {output:?}");
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        };
+        git(&["init", "-q"]);
+        std::fs::write(root.join("before"), "fixture\n").unwrap();
+        git(&["add", "before"]);
+        git(&["commit", "-qm", "base"]);
+        let base = git(&["rev-parse", "HEAD"]);
+        git(&["mv", "before", "after"]);
+        git(&["commit", "-qm", "rename\n\nPlan-Item: example:ONE"]);
+        let head = git(&["rev-parse", "HEAD"]);
+        let owned = measure_review_patches(root, &base, &head, None).unwrap();
+        assert_eq!(owned[0].paths, ["before", "after"]);
+        assert_eq!(owned[0].item.as_deref(), Some("example:ONE"));
+
+        git(&[
+            "commit",
+            "--amend",
+            "-qm",
+            "rename\n\nPlan-Item: example:example:ONE",
+        ]);
+        let head = git(&["rev-parse", "HEAD"]);
+        let ambiguous = measure_review_patches(root, &base, &head, None).unwrap();
+        assert_eq!(ambiguous[0].paths, ["before", "after"]);
+        assert_eq!(ambiguous[0].item, None);
+    }
+
+    /// An ambiguous path supplies its candidate owners without obscuring other paths.
+    #[test]
+    fn measured_ownership_preserves_disjoint_paths_and_ambiguous_candidates() {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        let git = |args: &[&str]| {
+            let output = crate::git_test_support::command(root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{args:?}: {output:?}");
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        };
+        git(&["init", "-q"]);
+        git(&["commit", "--allow-empty", "-qm", "base"]);
+        let base = git(&["rev-parse", "HEAD"]);
+        for (path, contents, message) in [
+            ("shared", "first\n", "first\n\nPlan-Item: example:ONE"),
+            ("shared", "second\n", "second\n\nPlan-Item: example:TWO"),
+            ("disjoint", "third\n", "third\n\nPlan-Item: example:THREE"),
+            (
+                "multi",
+                "fourth\n",
+                "fourth\n\nPlan-Item: example:ONE\nPlan-Item: example:TWO",
+            ),
+            ("missing", "fifth\n", "missing"),
+        ] {
+            std::fs::write(root.join(path), contents).unwrap();
+            git(&["add", path]);
+            git(&["commit", "-qm", message]);
+        }
+        let head = git(&["rev-parse", "HEAD"]);
+        let (_, ownership) =
+            measure_review_patches_and_ownership(root, &base, &head, None).unwrap();
+        let ambiguous = ReviewPathOwnership::Ambiguous {
+            candidates: ["example:ONE".into(), "example:TWO".into()].into(),
+            unattributed: false,
+        };
+        assert_eq!(ownership["shared"], ambiguous);
+        assert_eq!(ownership["multi"], ambiguous);
+        assert_eq!(
+            ownership["disjoint"],
+            ReviewPathOwnership::Owned("example:THREE".into())
+        );
+        assert_eq!(
+            ownership["missing"],
+            ReviewPathOwnership::Ambiguous {
+                candidates: Default::default(),
+                unattributed: true,
+            }
+        );
+    }
 }

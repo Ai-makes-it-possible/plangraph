@@ -102,16 +102,22 @@ pub(crate) fn publish(
 ) {
     let value = record.to_value();
     let text = review_text(state, &value).unwrap_or_else(|_| DIAGNOSTIC_REVIEW_TEXT.into());
+    let answer = rendered(&text);
     if !matches!(status, Status::DryRun | Status::Cancelled) {
-        let answer =
-            record_answer(&value).unwrap_or_else(|| rendered(&text).unwrap_or_default().into());
+        let diagnostic = if value["review_binding"].is_object() || value["review_group"].is_object()
+        {
+            answer.unwrap_or_default().to_owned()
+        } else {
+            record_answer(&value).unwrap_or_else(|| answer.unwrap_or_default().into())
+        };
         record.set(
             "review_result",
-            json!(crate::review_health::classify(&value, &answer)),
+            json!(crate::review_health::classify(&value, &diagnostic)),
         );
     }
     if status == Status::Completed {
-        match review_run::report(&value, rendered(&text)) {
+        crate::checked_run_result::publish(state, record, &value, answer, allow_shas);
+        match review_run::report(&value, answer) {
             Ok(report) => record.set("review_verdict", report["verdict"].clone()),
             Err(error) => record.set("review_reader_error", json!(error)),
         }

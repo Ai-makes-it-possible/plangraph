@@ -967,12 +967,9 @@ with `project` and optional `since`. The Keeper and native CLI versions must
 both support the view. See [the post-land review queue](spawner-seats.md#post-land-review-queue)
 for the dispatcher contract.
 
-`GET /v1/review_receipts` reads admitted seat outcomes and exact head acceptances
-for a bounded UTC interval (`since` and `until` in Unix seconds). All-project
-`router`, `spawner`, and `system` credentials may read it. The first passing
-seat of a two-seat round appears as a seat outcome. The head appears when its
-round closes or a prepared train verifies a passing seat for every item on the
-part head. A response that reaches its receipt limit reports incomplete coverage.
+See the [review receipt route](contract/keeper-contract-v1-routes.md#get-v1review_receipts)
+for admitted seat outcomes and exact head acceptances.
+
 `schema_pg.registry_version` parses `MIGRATIONS` via AST (rejecting mutable lists and rebinds including `match` captures), and `pg go-row check` refuses a schema-raising train without `; MIGRATION <version>`.
 
 The PostgreSQL event contract test recalculates the chain from an independent database export, checks the claim actor and payload, and runs admin verification before and after payload tampering.

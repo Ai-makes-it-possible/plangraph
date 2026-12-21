@@ -103,6 +103,9 @@ documentation = "docs/SPAWNER.md#installed-run-queries"
 ["plangraph-spawn result"]
 documentation = "docs/SPAWNER.md#installed-run-queries"
 
+["pg-spawnd review terminal answer capture"]
+documentation = "docs/operations/spawner-run-queries.md#local-review-result-capture"
+
 ["plangraph-spawn ps"]
 documentation = "docs/spawner-ps.md#owner-projection"
 
@@ -236,6 +239,9 @@ documentation = "docs/REVIEW-METHOD.md#advisory-review-of-a-local-checkout"
 documentation = "docs/routing.md#required-review-seat-chain"
 
 ["plangraph review split scope votes"]
+documentation = "docs/REVIEW-METHOD.md#review-in-parts"
+
+["plangraph review measured item ownership"]
 documentation = "docs/REVIEW-METHOD.md#review-in-parts"
 
 ["plangraph review gateway serving witness"]

@@ -11,6 +11,7 @@ mod agent_view_projection;
 mod attempt_coverage;
 mod attempt_outcome;
 mod card_sandbox;
+mod checked_run_result;
 mod cli;
 mod cli_review;
 mod context_usage;
