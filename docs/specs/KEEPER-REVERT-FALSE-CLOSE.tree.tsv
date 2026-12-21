@@ -1,22 +1,31 @@
 path	disposition	budget	entry points	new or changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	4	Native route module	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	8	`ready` registers the native recovery route	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs	write	28	Share classifier inputs from `warm_delivery_classes`	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs	read	0	`classify` attributes pinned landing paths per item	existing
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/revert_close.rs	write	390	Authenticated route, close proof and atomic recovery	new
-src/plangraph/keeper/api_routes.py	read	0	Authenticated write-verb registration and dispatch	existing
-rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs	write	4	Embedded route fixture registration	changed
-rust/pg-keeper-state/src/lib.rs	write	20	Expose typed recovery projection on the native binding	changed
-rust/pg-keeper-state/src/registry.rs	write	8	Register the recovery as known and state-writing	changed
-rust/pg-keeper-state/src/fold.rs	write	95	Apply and verify typed restore against the pre-close fold	changed
-rust/pg-keeper-state/src/lock.rs	write	36	Read the migration-owned effective terminal predicate	changed
-rust/plangraph-cli/tests/keeper_events/contract.rs	write	315	Exercise route, storage authorization, restore and reporting residuals	changed
-rust/plangraph-cli/src/site/mod.rs	write	12	`keeper_cli` dispatches the native write	changed
-rust/plangraph-cli/src/site/keeper_as.rs	write	35	`profile_env` and native write reexports	changed
-rust/plangraph-cli/src/site/keeper_as/router_write.rs	write	55	Share the `evidence` transport with recovery	changed
-docs/keeper-operations.md	write	38	Scheduled keeper merge-close, recovery authority and historical reporting	changed
-capabilities.toml	write	6	Router recovery capability beside router evidence	changed
-changelog.d/KEEPER-REVERT-FALSE-CLOSE.md	write	1	Release note	new
-docs-map.d/KEEPER-REVERT-FALSE-CLOSE.map	write	8	Map migration, route and fixture coverage	new
-rust/plangraph-cli/src/keeper_restart.rs	write	25	Protected keeper migration entry point	changed
-rust/plangraph-cli/src/keeper_restart/false_close.rs	write	355	Versioned guards, restricted write function, indexes, up and down	new
+rust/plangraph-cli/src/site/mod.rs	write	12	Dispatch the router-only write in keeper_cli	changed
+rust/plangraph-cli/src/site/keeper_as.rs	write	12	Share profile_env and reexport router-write dispatch	changed
+rust/plangraph-cli/src/site/keeper_as/router_write.rs	write	58	Validate reason and decision and send the authenticated request	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	1	Declare the recovery route module	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	12	Preflight schema and grants when recovery is configured; otherwise follow ordinary readiness	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/revert_close.rs	write	390	Register the callback in ROLE_CHECKED_VERBS and add the verb in place to WRITE_VERBS at runtime; handle terminal witness and atomic recovery	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs	write	30	Exclude evidence of the exact reversed close during automatic settlement	changed
+rust/pg-keeper-state/src/lib.rs	write	16	Expose typed restore projection from the prerequisite crate	changed after prerequisite
+rust/pg-keeper-state/src/registry.rs	write	8	Register known and state-writing reversal after prerequisite lands	changed after prerequisite
+rust/pg-keeper-state/src/fold.rs	write	85	Apply and verify the typed recovery projection in replay	changed after prerequisite
+rust/pg-keeper-state/src/lock.rs	write	36	Share the effective terminal predicate on the caller connection	changed after prerequisite
+rust/plangraph-cli/src/keeper_restart.rs	write	28	Ensure protected restart invokes the common migrate-native runner and verifies the installed recovery version	changed
+rust/plangraph-cli/src/keeper_policy.rs	write	18	Dispatch guarded migrate-native rollback through the shared admin entry	changed
+rust/plangraph-cli/src/keeper_policy/native_migrations.rs	write	45	Register recovery up and down in the common runner; validate the latest step under the migration lock	changed after prerequisite
+rust/plangraph-cli/src/keeper_policy/native_migrations/false_close.rs	write	380	Restricted recovery function, predicate and restoration of the former guards	new
+configuration/keeper-native-migrations.toml	write	4	Append the next contiguous recovery version to the shared manifest	changed after prerequisite
+rust/plangraph-cli/tests/keeper_revert_close.rs	write	390	Authenticated route and actual PostgreSQL recovery fixtures | E1 router_reopens_code_landed_and_spec_only_done_items | E2 router_reversal_reblocks_dependants | B1 router_reversal_requires_reason_and_router | B2 router_reversal_is_atomic_and_reclose_locks_again | X1 reversal_migration_preserves_history_and_guards | X2 merge_close_does_not_reuse_reversed_close_evidence	new
+docs/keeper-operations.md	write	32	Document the router operation and historical reporting	changed
+docs/site-config.md	write	12	Router profile, route registration and restricted recovery configuration	changed
+docs/keeper-postgres.md	write	32	Restricted migration role, schema step, locks and rollback	changed
+docs/contract/keeper-contract-v1-routes.md	write	14	Document route fields, authorization and response	changed
+capabilities.toml	write	6	Register the router recovery capability	changed
+changelog.d/KEEPER-REVERT-FALSE-CLOSE.md	write	2	Release note	new
+docs-map.d/<recovery-route>.map	write	1	Map rust/plangraph-cli/src/keeper_policy/refresh_preview/python/revert_close.rs to docs/keeper-operations.md	new
+docs-map.d/<recovery-restart>.map	write	1	Map rust/plangraph-cli/src/keeper_restart.rs to docs/keeper-postgres.md	new
+docs-map.d/<recovery-migration>.map	write	1	Map rust/plangraph-cli/src/keeper_policy/native_migrations/false_close.rs to docs/keeper-postgres.md	new
+docs-map.d/<shared-native-runner>.map	write	1	Map rust/plangraph-cli/src/keeper_policy/native_migrations.rs to docs/keeper-operations.md if the prerequisite has not mapped it	conditional
+docs-map.d/<recovery-registry>.map	write	1	Map configuration/keeper-native-migrations.toml to docs/keeper-postgres.md	new
+docs-map.d/<recovery-tests>.map	write	1	Map rust/plangraph-cli/tests/keeper_revert_close.rs to docs/keeper-postgres.md	new
+docs-map.d/unmapped.json	write	1	Remove rust/plangraph-cli/src/keeper_restart.rs when its mapping lands and preserve all other sorted entries	changed
