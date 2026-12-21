@@ -7,9 +7,17 @@ use std::{fs, io, path::Path};
 pub(super) const SCHEMA_HOLD: &str = "held for Keeper schema change";
 
 /// Record a failure under the fleet lock, returning whether this head is now fenced.
-pub(super) fn record_failure(shared: &Path, sha: &str, error: &str) -> Result<bool, String> {
+pub(super) fn record_failure(
+    shared: &Path,
+    sha: &str,
+    error: &str,
+    unit_base: Option<&str>,
+) -> Result<bool, String> {
     let pending = shared.join(format!("{sha}.pending"));
-    let error = redact(error);
+    let mut error = redact(error);
+    if let Some(base) = unit_base {
+        error.push_str(&format!("\n{}{base}", super::RECEIPTED_BASE_PREFIX));
+    }
     let (path, reason, fenced) = match read_marker(&pending)? {
         Some(first) => (
             shared.join(format!("{sha}.bad")),

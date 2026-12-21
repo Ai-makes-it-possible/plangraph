@@ -63,14 +63,7 @@ impl Http {
     }
     /// `base` includes the graph route. Only TLS or loopback HTTP is accepted.
     pub fn new(base: &str, token_file: &Path, timeout: Duration) -> Result<Self, Error> {
-        let uri: ureq::http::Uri = base.parse().map_err(|_| Error::Outage)?;
-        if uri.authority().is_none_or(|a| a.as_str().contains('@'))
-            || uri.query().is_some()
-            || base.contains('#')
-            || !(uri.scheme_str() == Some("https")
-                || (uri.scheme_str() == Some("http") && uri.host().is_some_and(loopback)))
-            || timeout.is_zero()
-        {
+        if !valid_base(base) || timeout.is_zero() {
             return Err(Error::Outage);
         }
         Ok(Self {
@@ -113,9 +106,12 @@ impl Http {
 
     /// The host copy is scoped to the central plangraph graph.
     pub fn is_plangraph(&self) -> bool {
-        self.base
-            .parse::<ureq::http::Uri>()
-            .is_ok_and(|uri| uri.path() == "/graphs/plangraph")
+        plangraph_graph(&self.base)
+    }
+
+    /// Validate the same canonicalized graph URL the snapshot transport will use.
+    pub(crate) fn snapshot_base(base: &str) -> bool {
+        valid_base(base) && plangraph_graph(base.trim_end_matches('/'))
     }
 
     /// Open the read-only 0.13 baseline stream for the central graph.
@@ -173,8 +169,7 @@ impl Http {
     /// Check service health and prove an authenticated read of the Plangraph hub.
     pub fn probe_access(&self) -> Result<(), AccessError> {
         self.check_health()?;
-        let uri: ureq::http::Uri = self.base.parse().map_err(|_| AccessError::WrongGraph)?;
-        if uri.path() != "/graphs/plangraph" {
+        if !self.is_plangraph() {
             return Err(AccessError::WrongGraph);
         }
 
@@ -345,6 +340,24 @@ pub fn retired_mcp_url(base: &str) -> bool {
         uri.scheme_str() == Some("http")
             && uri.port_u16() == Some(8080)
             && uri.host().is_some_and(loopback)
+    })
+}
+
+/// Check the graph path after transport normalization.
+fn plangraph_graph(base: &str) -> bool {
+    base.parse::<ureq::http::Uri>()
+        .is_ok_and(|uri| uri.path() == "/graphs/plangraph")
+}
+
+/// Admit only TLS or loopback HTTP graph endpoints without credentials in the URL.
+fn valid_base(base: &str) -> bool {
+    base.parse::<ureq::http::Uri>().is_ok_and(|uri| {
+        uri.authority()
+            .is_some_and(|authority| !authority.as_str().contains('@'))
+            && uri.query().is_none()
+            && !base.contains('#')
+            && (uri.scheme_str() == Some("https")
+                || (uri.scheme_str() == Some("http") && uri.host().is_some_and(loopback)))
     })
 }
 

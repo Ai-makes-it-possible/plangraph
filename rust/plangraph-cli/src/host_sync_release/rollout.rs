@@ -29,6 +29,8 @@ mod preflight;
 mod preview;
 #[path = "rollout_revert.rs"]
 mod revert;
+#[path = "rollout_unit_owner.rs"]
+mod unit_owner;
 pub(in crate::host_sync) use cli::run;
 
 #[path = "rollout_config.rs"]
@@ -58,6 +60,10 @@ struct Cycle<'a> {
     step: &'static str,
     dry_run: bool,
 }
+
+const UNIT_FAILURE_STEP: &str = "newly-failed-units";
+const UNIT_FAILURE_PREFIX: &str = "units newly failed: ";
+const RECEIPTED_BASE_PREFIX: &str = "last receipted release: ";
 
 impl Cycle<'_> {
     /// Advance mirrors and check freshness after publishing the healthy activation receipt.
@@ -127,10 +133,16 @@ impl Cycle<'_> {
         self.step = "dry-run-spawn";
         retry(self.step, || spawn_health(repo, &config.spawn))?;
         self.step = "failed-units-after";
-        let newly_failed = failed_before.newly_failed(repo, &config.non_release_health_units)?;
+        let newly_failed = failed_before.newly_failed(repo, |unit| {
+            config
+                .non_release_health_units
+                .iter()
+                .any(|entry| entry == unit)
+                || units::withheld(&release, unit)
+        })?;
         if !newly_failed.is_empty() {
-            self.step = "newly-failed-units";
-            return Err(format!("units newly failed: {}", newly_failed.join(", ")));
+            self.step = UNIT_FAILURE_STEP;
+            return Err(format!("{UNIT_FAILURE_PREFIX}{}", newly_failed.join(", ")));
         }
         Ok(release)
     }
@@ -178,16 +190,18 @@ impl Cycle<'_> {
         shared: &Path,
         gh: &mut Gh,
         error: &str,
-        prior_good: bool,
+        prior_good: Option<&str>,
     ) {
         let mut fenced = false;
-        if prior_good
-            && matches!(
+        if let Some(base) = prior_good.filter(|_| {
+            matches!(
                 self.step,
-                "binary-health" | "keeper-whoami" | "dry-run-spawn" | "newly-failed-units"
+                "binary-health" | "keeper-whoami" | "dry-run-spawn" | UNIT_FAILURE_STEP
             )
-        {
-            match markers::record_failure(shared, &self.sha, &format!("{}: {error}", self.step)) {
+        }) {
+            let reason = format!("{}: {error}", self.step);
+            let unit_base = (self.step == UNIT_FAILURE_STEP).then_some(base);
+            match markers::record_failure(shared, &self.sha, &reason, unit_base) {
                 Ok(bad) => fenced = bad,
                 Err(error) => self.finding("record-health-failure", &error),
             }
@@ -201,10 +215,19 @@ impl Cycle<'_> {
         }
     }
 
-    /// Reconcile the revert request before leaving an already-fenced release.
+    /// Reconcile the revert against the landing that owns the recorded failure.
     fn request_revert(&self, shared: &Path, gh: &mut Gh) {
-        let requested = shared.join(format!("{}.revert-requested", self.sha));
-        if let Err(error) = revert::request_once(gh, &self.sha, &requested) {
+        let result = fs::read_to_string(shared.join(format!("{}.bad", self.sha)))
+            .map_err(|error| error.to_string())
+            .and_then(|reason| {
+                unit_owner::revert_revision(&self.config.repo, &self.sha, &reason)
+                    .map_err(|error| format!("revert withheld: {error}"))
+            })
+            .and_then(|owner| {
+                let requested = shared.join(format!("{owner}.revert-requested"));
+                revert::request_once(gh, &owner, &requested)
+            });
+        if let Err(error) = result {
             self.finding("revert", &error);
         }
     }

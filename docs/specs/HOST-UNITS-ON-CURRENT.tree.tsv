@@ -48,8 +48,8 @@ rust/plangraph-cli/src/host_sync_release/unit_plan.rs	write	-	address host-unit 
 rust/plangraph-cli/src/oversight/mod.rs	write	-	address host-unit replay and deployment report review	changed
 rust/plangraph-cli/tests/merge_close.rs	write	-	address host-unit replay and deployment report review	changed
 docs/SPAWNER.md	write	-	keep fixture documentation within the lane document cap	changed
-rust/pg-spawnd/tests/runstate_generation/release.rs	write	-	install a complete fixture release and verify its units	changed
-docs/operations/spawner-run-queries.md	write	-	document the installed release fixture	changed
+rust/pg-spawnd/tests/runstate_generation/release.rs	write	-	provision the worker fixture's host-sync timer and verify enablement	changed
+docs/operations/spawner-run-queries.md	write	-	document the fixture's provided and withheld unit inputs	changed
 docs/operations/oversight-inbox.md	write	-	document the shared config directory and malformed registry refusal	changed
 rust/plangraph-cli/src/deploy_manifest/unit_activation.rs	write	-	share manifest activation exclusions	new
 rust/plangraph-cli/src/land/deploy_derive.rs	write	-	apply manifest activation exclusions in deploy derivation	changed
@@ -65,3 +65,53 @@ rust/plangraph-cli/src/oversight/checks/alpha.rs	write	-	share the config resolv
 rust/plangraph-cli/src/oversight/checks/writer_balance.rs	write	-	read writer capacity from the configured inventory	changed
 rust/worker-core/src/host_projection.rs	write	-	share host config directory resolution with explicit XDG input	changed
 rust/worker-core/src/host_projection_tests.rs	write	-	cover explicit and default config roots	changed
+changelog.d/HOST-UNITS-ON-CURRENT-rollout.md	write	-	D-7347 rollout preflight and verification	new
+deploy/systemd/pg-snapshot-pull-health.service	write	-	D-7347 rollout preflight and verification	changed
+deploy/systemd/pg-snapshot-pull.service	write	-	D-7347 rollout preflight and verification	changed
+deploy/systemd/plangraph-prod-checkout.service	write	-	D-7347 rollout preflight and verification	changed
+docs-map.d/09b69c978b59e431b7658ba978cfe30e3964da3ab3a950274278de21d9fb6b74.map	write	-	map release source to the operator documentation	new
+docs-map.d/1e1dc6808b8687cf569a6fdae0e3a899ab837855810506f8fb68373a8267097f.map	write	-	map release source to the operator documentation	new
+docs-map.d/46b81c4128d7d9589de381fdc0512a250bf24b61fdc3242c0759f0336b358728.map	write	-	map release source to the operator documentation	new
+docs-map.d/4893324677b9f9e1680e22450e0f721329842ea607b7ea93f0476cca601f3b64.map	write	-	map release source to the operator documentation	new
+docs-map.d/9172771982dd04f3ca6f3ec3bb6af8c77c0aca934c2e78c8254254c1a57d5c3d.map	write	-	map release source to the operator documentation	new
+docs-map.d/925d0a3bc9df3e1e65beee6f697b93ba7bf0e76e44cabdfa1d8d202da3ed3389.map	write	-	map release source to the operator documentation	new
+docs-map.d/9372bfa919ff2158eb028c76760e92de392bf85186a8440909fd0203fbde227d.map	write	-	map release source to the operator documentation	new
+docs-map.d/d00f7e172f6ae1381a810ea927d08f94c7f5b6824823818bcdd2b5a8c8bfed14.map	write	-	map release source to the operator documentation	new
+docs-map.d/ecf0ea19aa7b31e2d39eaaffd01feecf37c5bf103e2d1e26be8a8d1ffbb1a586.map	write	-	map release source to the operator documentation	new
+docs-map.d/unmapped.json	write	-	map release source to the operator documentation	changed
+docs/SNAPSHOT-SERVE-PATH.md	write	-	D-7347 rollout preflight and verification	changed
+docs/og-memory-contract.md	write	-	D-7347 rollout preflight and verification	changed
+rust/og-memory/Cargo.toml	write	-	D-7347 rollout preflight and verification	changed
+rust/plangraph-cli/src/atomic.rs	write	-	D-7347 rollout preflight and verification	changed
+rust/plangraph-cli/src/deploy_manifest/scan.rs	write	-	D-7347 rollout preflight and verification	changed
+rust/plangraph-cli/src/deploy_manifest/validate.rs	write	-	D-7347 rollout preflight and verification	changed
+rust/plangraph-cli/src/host_sync_release/rollout_health.rs	write	-	D-7347 rollout preflight and verification	changed
+rust/plangraph-cli/src/host_sync_release/rollout_unit_owner.rs	write	-	attribute revert to the landing that changed the unit	new
+rust/plangraph-cli/src/host_sync_release/unit_preconditions.rs	write	-	D-7347 rollout preflight and verification	new
+rust/plangraph-cli/src/keeper_policy/merge_scope.rs	write	-	bootstrap the scheduled merge cursor from Keeper evidence	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview.rs	write	-	bootstrap the scheduled merge cursor from Keeper evidence	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_pages.rs	write	-	bootstrap the scheduled merge cursor from Keeper evidence	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs	write	-	cover rollout incident and recovery behavior	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/options.rs	write	-	bootstrap the scheduled merge cursor from Keeper evidence	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/scope.rs	write	-	bootstrap the scheduled merge cursor from Keeper evidence	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs	write	-	cover rollout incident and recovery behavior	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/seed.rs	write	-	bootstrap the scheduled merge cursor from Keeper evidence	new
+rust/plangraph-cli/tests/host_sync_rollout/false_alarm.rs	write	-	cover rollout incident and recovery behavior	changed
+rust/plangraph-cli/tests/host_sync_rollout/unit_regressions.rs	write	-	cover rollout incident and recovery behavior	new
+changelog.d/HOST-UNITS-ON-CURRENT-review.md	write	-	D-7347 review fixes and verification	new
+docs-map.d/a706f72375199f6a94579cec96dfa4261e19e29f3871e305a0f2bea4bb86483a.map	write	-	D-7347 review fixes and verification	new
+rust/Cargo.lock	write	-	D-7347 review fixes and verification	changed
+rust/og-memory/src/http.rs	write	-	D-7347 review fixes and verification	changed
+rust/og-memory/src/lib.rs	write	-	D-7347 review fixes and verification	changed
+rust/og-memory/src/main.rs	write	-	D-7347 review fixes and verification	changed
+rust/og-memory/src/transport_config.rs	write	-	D-7347 review fixes and verification	changed
+rust/plangraph-cli/Cargo.toml	write	-	D-7347 review fixes and verification	changed
+rust/plangraph-cli/src/host_sync_release/rollout_markers.rs	write	-	D-7347 review fixes and verification	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/writer.rs	write	-	D-7347 review fixes and verification	changed
+rust/plangraph-cli/tests/host_sync_rollout/hooks.rs	write	-	D-7347 review fixes and verification	changed
+rust/plangraph-cli/tests/host_sync_rollout/review_units.rs	write	-	D-7347 review fixes and verification	new
+rust/plangraph-cli/src/deploy_manifest/tests.rs	write	-	keep manifest ownership coverage with the manifest tests	changed
+rust/plangraph-cli/src/host_sync_release/unit_files.rs	write	-	reuse atomic unit publication and rollback file operations	new
+rust/plangraph-cli/tests/host_sync_rollout/snapshot_units.rs	write	-	cover valid and invalid snapshot reader credentials	new
+rust/plangraph-cli/tests/host_sync_rollout/timer_holds.rs	write	-	cover template masks and persistent hold dispositions	new
+docs-map.d/56ee7e83a1d052c439bf1c7737c8d9e6442849e0633a82afe0ffef236046852e.map	write	-	map unit file operations to the systemd runbook	new

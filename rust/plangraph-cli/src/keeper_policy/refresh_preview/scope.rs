@@ -41,31 +41,65 @@ impl Selection {
         let fetch_time = fetch_started.elapsed();
         let mut pins = BTreeMap::new();
         let mut keys = BTreeSet::new();
-        for project in order_projects(options.cursors.keys().cloned().collect()) {
+        let projects = if options.bootstrap {
+            registered.clone()
+        } else {
+            order_projects(options.cursors.keys().cloned().collect())
+        };
+        let recorded = if options.bootstrap
+            && projects
+                .iter()
+                .any(|project| !options.cursors.contains_key(project))
+        {
+            super::seed::recorded_merges(session).unwrap_or_else(|error| {
+                eprintln!(
+                    "merge scope Keeper evidence unavailable: {}",
+                    pg_worker_core::redact::redact(&error)
+                );
+                BTreeSet::new()
+            })
+        } else {
+            BTreeSet::new()
+        };
+        for project in projects {
             if !registered.contains(&project) {
                 eprintln!("merge scope repository {project} is absent from the Keeper scan");
                 continue;
             }
             let name = py.text(&project)?;
-            let repo = PathBuf::from(py.decode(&git.method("repo_path", &[&name])?)?);
-            let reference = py.decode(&git.method("repo_ref", &[&name])?)?;
             if !fetched.method("__getitem__", &[&name])?.truth()? {
                 eprintln!("merge scope default ref refresh failed for {project}");
                 continue;
             }
-            let mut unresolved = options.retry_keys.clone();
-            if let Some(saved) = ledger.and_then(|state| state.repositories().get(&project)) {
-                unresolved.extend(saved.unresolved.iter().cloned());
-            }
-            let request = merge_scope::Request {
-                repo: repo.clone(),
-                reference: reference.clone(),
-                cursor: options.cursors[&project].clone(),
-                active_keys: active_keys.clone(),
-                unresolved,
-            };
-            let scope = match py.native(|| request.plan(deadline)) {
-                Ok(scope) => scope,
+            let planned = (|| {
+                let repo = PathBuf::from(py.decode(&git.method("repo_path", &[&name])?)?);
+                let reference = py.decode(&git.method("repo_ref", &[&name])?)?;
+                let mut unresolved = options.retry_keys.clone();
+                if let Some(saved) = ledger.and_then(|state| state.repositories().get(&project)) {
+                    unresolved.extend(saved.unresolved.iter().cloned());
+                }
+                let scope = py.native(|| {
+                    let cursor = if let Some(cursor) = options.cursors.get(&project) {
+                        cursor.clone()
+                    } else {
+                        // Before the first ledger, older unresolved deliveries can predate the seed.
+                        unresolved.extend(active_keys.iter().cloned());
+                        let tip = merge_scope::pin(&repo, &reference, deadline)?;
+                        merge_scope::bootstrap_cursor(&repo, &tip, &recorded, deadline)?
+                    };
+                    merge_scope::Request {
+                        repo: repo.clone(),
+                        reference: reference.clone(),
+                        cursor,
+                        active_keys: active_keys.clone(),
+                        unresolved,
+                    }
+                    .plan(deadline)
+                })?;
+                Ok::<_, String>((repo, reference, scope))
+            })();
+            let (repo, reference, scope) = match planned {
+                Ok(planned) => planned,
                 Err(error) => {
                     eprintln!("merge scope {project}: {error}");
                     // Its freshly fetched index still participates in cross-repo ambiguity checks.
@@ -106,6 +140,15 @@ impl Selection {
             candidate_ms: started.elapsed().saturating_sub(fetch_time).as_millis() as u64,
             fetch_ms: fetch_time.as_millis() as u64,
         })
+    }
+
+    /// Report the seed of each newly evaluated repository before advancing its cursor.
+    pub(super) fn seeded_from(&self, ledger: &Ledger) -> BTreeMap<String, String> {
+        self.pins
+            .iter()
+            .filter(|(project, _)| !ledger.repositories().contains_key(*project))
+            .map(|(project, (_, _, scope))| (project.clone(), scope.cursor.clone()))
+            .collect()
     }
 
     /// Require each selected history to match the default tip the finished builder indexed.
@@ -187,10 +230,15 @@ impl Selection {
         ledger: &Ledger,
         path: &Path,
         closed: &BTreeSet<String>,
+        pending: &BTreeSet<String>,
+        bootstrap: bool,
     ) -> Result<()> {
         let mut pins = self.pins;
-        for (_, _, scope) in pins.values_mut() {
-            scope.keys.retain(|key| !closed.contains(key));
+        for (project, (_, _, scope)) in &mut pins {
+            let initializing = bootstrap && !ledger.repositories().contains_key(project);
+            scope
+                .keys
+                .retain(|key| !closed.contains(key) && (!initializing || pending.contains(key)));
         }
         ledger.commit(
             path,

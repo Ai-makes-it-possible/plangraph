@@ -1,9 +1,12 @@
 //! Observe rollout prerequisites and describe the effects that require a live cycle.
+use super::super::{unit_plan, unit_preconditions, ReleaseStamp};
 use super::{atomic, cycle_lock, git, health_checks, redact, BuildRelease, Cycle};
+use crate::land::deploy_host::RealSys;
 use std::{
     fmt::Display,
     fs,
     fs::File,
+    io,
     path::{Path, PathBuf},
 };
 
@@ -126,9 +129,8 @@ impl Cycle<'_> {
             "PLAN projections",
             "refresh generated host registry projections if configured",
         );
-        for action in
-            super::super::unit_plan::preview(&config.repo, &self.sha, self.home, &config.units)
-                .map_err(|error| error.to_string())?
+        for action in preview_units(&config.repo, &self.sha, self.home, &config.units)
+            .map_err(|error| error.to_string())?
         {
             self.trace("PLAN install-units", action);
         }
@@ -241,4 +243,51 @@ pub(super) fn remote_tip(repo: &Path) -> Result<String, String> {
         (Some(sha), None) if super::super::object_id(sha) => Ok(sha.to_owned()),
         _ => Err("origin/main has no full revision".into()),
     }
+}
+
+/// Report the pinned candidate's file changes and manager actions without applying them.
+fn preview_units(
+    repo: &Path,
+    head: &str,
+    home: &Path,
+    explicit: &[String],
+) -> io::Result<Vec<String>> {
+    let release = ReleaseStamp::from_revision(repo, head)?;
+    let plan = unit_plan::prepare(repo, &release, home, explicit, &RealSys)?;
+    let mut actions = Vec::new();
+    for path in &plan.retired {
+        actions.push(format!("disarm and remove retired {}", path.display()));
+    }
+    for path in plan.writes.keys() {
+        actions.push(format!("copy committed unit to {}", path.display()));
+    }
+    if plan.reload() {
+        actions.push("systemctl --user daemon-reload".into());
+    }
+    for (unit, disarm) in &plan.disarm {
+        actions.push(format!(
+            "systemctl --user {} (owner_hold)",
+            disarm.args(unit).join(" ")
+        ));
+    }
+    for target in plan.activate {
+        if target.resume.is_some() {
+            let timer = target.companion_timer.as_deref().unwrap_or(&target.unit);
+            actions.push(format!("restore host-sync timer enablement for {timer}"));
+        }
+        let unit = target.unit;
+        actions.push(format!(
+            "enable {unit} if disabled and start --no-block if inactive and enabled"
+        ));
+    }
+    for (family, records) in plan.records {
+        if let Some(reason) = records
+            .values()
+            .filter_map(|row| row.skipped.as_deref())
+            .find(|reason| unit_preconditions::withheld(reason))
+        {
+            actions.push(format!("skip {family}: {reason}"));
+        }
+    }
+    Ok(actions)
 }

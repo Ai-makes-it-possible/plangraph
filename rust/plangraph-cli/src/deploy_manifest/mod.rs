@@ -87,9 +87,25 @@ pub struct UnitEntry {
     /// The `host-sync --install-env` family that creates the env files from documented defaults; an env
     /// file without one is reported by name for the operator (a secret is never created).
     pub env_family: Option<String>,
+    /// Additional validation for site settings consumed by this family.
+    pub config_probe: Option<ConfigProbe>,
+    /// Additional site-owned inputs under the unit's Plangraph config directory.
+    #[serde(default)]
+    pub config_files: Vec<String>,
+    /// Accepted when reading manifests from older releases.
+    #[serde(default, rename = "skip_unconfigured")]
+    _skip_unconfigured: bool,
+    /// A marker under the user's Plangraph config directory that holds this family's timer.
+    pub hold_file: Option<String>,
     /// What proves the unit works after the first start; the status also reads the last run result.
     pub first_run: Option<String>,
     pub not_deployed: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfigProbe {
+    OmnigraphSnapshot,
 }
 
 /// The installer of a unit family whose files are templates, not units to copy verbatim.

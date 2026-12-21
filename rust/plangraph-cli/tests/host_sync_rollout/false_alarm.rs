@@ -71,6 +71,11 @@ fn reports_only_units_that_first_fail_after_activation() {
             r#"#!/bin/sh
 set -eu
 [ "$2" = "list-units" ] || exit 0
+if [ "$3" = "--state=active" ]; then
+    printf 'newly-failed.service loaded active running Previous release\n'
+    exit 0
+fi
+[ "$3" = "--state=failed" ] || exit 0
 if [ ! -x "$HOME/.local/bin/fixture-bin" ]; then
     printf '● already-failed.service loaded failed failed Old failure\n'
 else
@@ -241,7 +246,9 @@ fn review_probe_is_excluded_from_release_health_by_default() {
             r#"#!/bin/sh
 set -eu
 [ "$2" = "list-units" ] || exit 0
-if [ -x "$HOME/.local/bin/fixture-bin" ]; then
+if [ "$3" = "--state=active" ]; then
+    printf 'plangraph-review-probe.service loaded active running Previous release\n'
+elif [ "$3" = "--state=failed" ] && [ -x "$HOME/.local/bin/fixture-bin" ]; then
     printf 'plangraph-review-probe.service loaded failed failed Scheduled review probe\n'
 fi
 "#,

@@ -279,7 +279,7 @@ mod tests {
                 (
                     None,
                     None,
-                    super::super::unit_plan::prepare(repo.path(), &release, home.path(), &[])
+                    super::super::unit_plan::prepare(repo.path(), &release, home.path(), &[], &sys)
                         .unwrap(),
                 ),
             )

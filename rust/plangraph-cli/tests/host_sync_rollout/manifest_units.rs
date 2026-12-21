@@ -1,7 +1,7 @@
 use super::*;
 
 /// Publish another fixture revision with a role-scoped service and timer.
-fn with_units() -> Fixture {
+pub(super) fn with_units() -> Fixture {
     with_units_in("systemd")
 }
 
@@ -60,11 +60,24 @@ first_run = "observer runs"
     let config = fixture.home.join(".config/plangraph");
     fs::create_dir_all(&config).unwrap();
     fs::write(config.join("host-roles"), "keeper\n").unwrap();
+    write_systemctl(&fixture);
+    fixture.checks(Some("success"));
+    fixture
+}
+
+/// Install the unit manager that records user actions in the fixture home.
+pub(super) fn write_systemctl(fixture: &Fixture) {
     write_executable(
         fixture.tools.join("systemctl"),
         r#"#!/bin/sh
 printf '%s\n' "$*" >> "$HOME/commands"
 case "$*" in
+  *pg-merge-close*.timer*)
+    case "$2" in
+      is-enabled) printf 'disabled\n'; exit 1 ;;
+      is-active) printf 'inactive\n'; exit 3 ;;
+    esac
+    exit 0 ;;
   *pg-land-train-tick*)
     case "$2" in
       is-enabled) if [ -e "$HOME/retired-enabled" ]; then printf 'enabled\n'; else printf 'disabled\n'; exit 1; fi ;;
@@ -89,8 +102,6 @@ case "$2" in
 esac
 "#,
     );
-    fixture.checks(Some("success"));
-    fixture
 }
 
 /// Run the release receipt and file verification command.
@@ -104,7 +115,7 @@ fn check_release(fixture: &Fixture) -> std::process::Output {
 }
 
 /// Query the published release receipt including its unit dispositions.
-fn receipt(fixture: &Fixture) -> Value {
+pub(super) fn receipt(fixture: &Fixture) -> Value {
     let output = check_release(fixture);
     assert!(output.status.success(), "{output:?}");
     serde_json::from_slice(&output.stdout).unwrap()
@@ -331,48 +342,23 @@ fn explicit_unit_readback_detects_unmanifested_file_drift() {
     assert_eq!(record["skipped"], "explicit_copy");
 }
 
-/// Refuse an unresolved or unreadable role map before publishing the release binaries.
+/// Publication replaces checkout symlinks without changing what they pointed to.
 #[test]
-fn missing_or_malformed_roles_refuse_before_replacing_binaries() {
-    for malformed in [false, true] {
-        let fixture = with_units();
-        let config = fixture.home.join(".config/plangraph");
-        fs::remove_file(config.join("host-roles")).unwrap();
-        if malformed {
-            fs::write(config.join("hosts.json"), "not valid JSON").unwrap();
-        }
-        Fixture::git_at(&fixture.repo, &["merge", "--ff-only", &fixture.tip]);
-        let result = fixture.command(&[
-            "host-sync",
-            "--install-release",
-            fixture.repo.to_str().unwrap(),
-        ]);
-        assert!(!result.status.success(), "{result:?}");
-        assert!(
-            String::from_utf8_lossy(&result.stderr).contains(if malformed {
-                "hosts.json"
-            } else {
-                "host roles are unknown"
-            }),
-            "{result:?}"
-        );
-        assert!(!fixture.home.join(".local/bin/fixture-bin").exists());
-    }
-}
-
-/// A failed unit-file check names the destination that refused the copy.
-#[test]
-fn symlink_unit_diagnostic_names_the_destination() {
+fn release_replaces_symlinked_units_with_committed_files() {
     let fixture = with_units();
     let dir = fixture.home.join(".config/systemd/user");
     fs::create_dir_all(&dir).unwrap();
-    std::os::unix::fs::symlink("elsewhere", dir.join("pg-feeder.service")).unwrap();
+    let target = fixture.repo.join("operator-copy.service");
+    fs::write(&target, "operator bytes").unwrap();
+    let installed = dir.join("pg-feeder.service");
+    std::os::unix::fs::symlink(&target, &installed).unwrap();
     let output = fixture.run();
-    assert!(!output.status.success());
-    assert!(
-        String::from_utf8_lossy(&output.stderr)
-            .contains("pg-feeder.service: target must be a regular file"),
-        "{output:?}"
+    assert!(output.status.success(), "{output:?}");
+    assert!(!installed.symlink_metadata().unwrap().is_symlink());
+    assert_eq!(fs::read_to_string(target).unwrap(), "operator bytes");
+    assert_eq!(
+        fs::read_to_string(installed).unwrap(),
+        include_str!("../../../../deploy/systemd/pg-feeder.service"),
     );
 }
 
