@@ -449,6 +449,10 @@ The same service also covers watchdog delivery and hand-run attempt fixtures.
 The `inbox_watermark` integration test uses `PLANGRAPH_TEST_PG_DSN` to start a
 keeper in a disposable schema. It verifies the public 503 response when either
 projection table is missing and checks that reads recover when the table returns.
+The Keeper PostgreSQL job runs both part-credit service tests in
+`keeper_events`. A missing service fails either test. The general Nextest
+`ci` profile leaves these two cases to the PostgreSQL job while keeping the
+part-credit dry run.
 
 ## Replay a Rust test failure
 
@@ -501,3 +505,7 @@ tests still qualify. The compatibility selector calls
 Rust fixtures in relocated test archives resolve checkout files using the
 runner's `CARGO_MANIFEST_DIR`. When Nextest supplies a binary path, the
 fixture uses it before searching the Cargo build directory.
+
+The native per-item credit fixture uses the shared PostgreSQL test runtime
+and requires either an authorized test DSN or local PostgreSQL binaries and
+psycopg. It discovers its service port from the daemon ready file.

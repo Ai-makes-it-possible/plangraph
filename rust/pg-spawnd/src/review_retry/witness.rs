@@ -9,6 +9,10 @@ fn admitted_stream(record: &RunRecord) -> Option<String> {
     if record.get("live_log")?.as_str().map(Path::new) != Some(path.as_path()) {
         return None;
     }
+    let run = path.parent()?;
+    crate::evidence::regular(run.parent()?, true).ok()?;
+    crate::evidence::regular(run, true).ok()?;
+    crate::evidence::regular(&path, false).ok()?;
     read_live_log(&path)
         .ok()
         .flatten()
@@ -37,6 +41,27 @@ pub(crate) fn witness(record: &mut RunRecord, leg: &Value, attempt: u32) {
             .unwrap_or("")
             .to_owned()
     };
+    let last_result = admitted
+        .then(|| {
+            stream
+                .lines()
+                .rev()
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .find(|frame| frame["type"] == "result")
+        })
+        .flatten();
+    if admitted
+        && !last_result.as_ref().is_some_and(|frame| {
+            frame["is_error"] == false
+                && (frame["subtype"].is_null() || frame["subtype"] == "success")
+                && frame["result"].is_string()
+        })
+    {
+        return;
+    }
+    if last_result.is_some() {
+        record.set("finish_reason", json!("stop"));
+    }
     let models: std::collections::BTreeSet<String> = stream
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
@@ -68,9 +93,43 @@ pub(crate) fn witness(record: &mut RunRecord, leg: &Value, attempt: u32) {
             "witness_kind",
             "request_side_model",
             "served_witness_reason",
+            "finish_reason",
         ] {
             row[key] = record.get(key).cloned().unwrap_or(Value::Null);
         }
         record.set("attempts", attempts);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A native Claude witness needs a closed successful result, not the diagnostic tail.
+    #[test]
+    fn checked_witness_requires_closed_terminal_frame() {
+        let state = tempfile::tempdir().unwrap();
+        let dir = state.path().join("runs/run-review");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("live.log");
+        let init = json!({"type":"system","subtype":"init","model":"claude-fixture"});
+        let result =
+            json!({"type":"result","subtype":"success","is_error":false,"result":"VERDICT: PASS"});
+        let seed = json!({"run_id":"run-review","role":"review","status":"completed",
+            "checked_review_repository":"demo","live_log":path,"stdout_tail":format!("{init}\n{result}"),
+            "attempts":[{"status":"completed"}]});
+        std::fs::write(dir.join("record.json"), seed.to_string()).unwrap();
+        let mut record = RunRecord::read(state.path(), "run-review").unwrap();
+        let leg = json!({"harness":"claude","id":"fixture","model":"claude-fixture"});
+        std::fs::write(&path, format!("{init}\n{result}")).unwrap();
+        witness(&mut record, &leg, 1);
+        assert!(record.get("witness_kind").is_none());
+        std::fs::write(path, format!("{init}\n{result}\n")).unwrap();
+        witness(&mut record, &leg, 1);
+        assert_eq!(record.get("finish_reason"), Some(&json!("stop")));
+        assert_eq!(
+            record.get("attempts").unwrap()[0]["witness_kind"],
+            "native_harness"
+        );
     }
 }

@@ -8,12 +8,12 @@ use std::{fs, process::Command};
 mod fixture;
 
 /// Build the reviewed request wire with stable per-family identities.
-fn request(head: &str) -> Value {
+fn request(head: &str, key: &str) -> Value {
     let families: Vec<_> = [("anthropic", "run-first"), ("muse", "run-second")]
         .into_iter()
         .map(|(family, run)| {
             let mut hash = Sha256::new();
-            for field in ["demo:REVIEW", "2", "3", head, family] {
+            for field in [key, "2", "3", head, family] {
                 hash.update((field.len() as u64).to_be_bytes());
                 hash.update(field.as_bytes());
             }
@@ -24,7 +24,7 @@ fn request(head: &str) -> Value {
                        "record_digest":"c".repeat(64),"delivery_digest":"d".repeat(64)}]})
         })
         .collect();
-    json!({"version":1,"key":"demo:REVIEW","epoch":2,"round":3,"head":head,
+    json!({"version":1,"key":key,"epoch":2,"round":3,"head":head,
         "manifest_digest":"e".repeat(64),"roster_digest":"f".repeat(64),
         "membership_digest":"a".repeat(64),"families":families})
 }
@@ -50,7 +50,7 @@ fn part_credit_dry_run_validates_delivery_ids_without_writes() {
             .output()
             .unwrap()
     };
-    let valid = request(&"b".repeat(40));
+    let valid = request(&"b".repeat(40), "demo:REVIEW");
     fs::write(&bundle, json!([valid]).to_string()).unwrap();
     let completed = run();
     assert!(
@@ -75,10 +75,8 @@ fn part_credit_dry_run_validates_delivery_ids_without_writes() {
 #[cfg(unix)]
 #[test]
 fn part_credit_replay_is_atomic_and_bound_to_original_evidence() {
-    let Some(mut keeper) = fixture::Keeper::start() else {
-        return;
-    };
-    let mut request = request(&keeper.head);
+    let mut keeper = fixture::Keeper::start();
+    let mut request = request(&keeper.head, "demo:REVIEW");
     request["families"][0]["verdict"] = json!("REQUEST_CHANGES");
     // The typed wire orders these fields in its canonical finding encoding.
     let finding =
@@ -96,6 +94,7 @@ fn part_credit_replay_is_atomic_and_bound_to_original_evidence() {
             json!({"key":"demo:REVIEW","epoch":2,"round":3,"head":keeper.head})
         )
     );
+    let bundle = keeper.bundle(&mut request, "first");
     let proof = keeper.protect(&request);
     assert_eq!(
         keeper
@@ -103,7 +102,62 @@ fn part_credit_replay_is_atomic_and_bound_to_original_evidence() {
             .0,
         403
     );
-    let receipt = keeper.deliver(&request);
+    let mut unrelated = request.clone();
+    unrelated["families"][0]["family"] = json!("invalid");
+    assert_eq!(
+        keeper
+            .post("part_review_reconcile", &keeper.dispatcher, &unrelated)
+            .0,
+        400
+    );
+    assert_eq!(
+        keeper
+            .post(
+                "part_review_context",
+                &keeper.dispatcher,
+                &json!({"key":"demo:MISSING"})
+            )
+            .0,
+        404
+    );
+    let mut stale = request.clone();
+    stale["round"] = json!(4);
+    for family in stale["families"].as_array_mut().unwrap() {
+        family["delivery_id"] = json!(pg_worker_core::review_split::part_delivery_id(
+            "demo:REVIEW",
+            2,
+            4,
+            &keeper.head,
+            family["family"].as_str().unwrap()
+        ));
+    }
+    let _stale_bundle = keeper.bundle(&mut stale, "stale");
+    keeper.protect(&stale);
+    assert_eq!(
+        keeper
+            .post("part_review_reconcile", &keeper.dispatcher, &stale)
+            .0,
+        409
+    );
+
+    keeper.lose_acknowledgement(&request);
+    let committed = keeper
+        .db
+        .query_one(
+            "SELECT count(*) FROM events WHERE key='demo:REVIEW' AND type='changes_requested'",
+            &[],
+        )
+        .unwrap();
+    assert_eq!(
+        committed.get::<_, i64>(0),
+        1,
+        "commit predates client replay"
+    );
+    let outcome = keeper.deliver(&bundle);
+    assert_eq!(outcome["result"], "ok", "{outcome}");
+    let receipt = outcome["reply"].clone();
+    assert_eq!(keeper.deliver(&bundle), outcome);
+
     assert!(receipt["head_acceptance"].is_null());
     assert_eq!(
         receipt["families"][0]["source_run_ids"],
@@ -126,7 +180,13 @@ fn part_credit_replay_is_atomic_and_bound_to_original_evidence() {
         }
     });
     let mut conflict = request.clone();
-    conflict["manifest_digest"] = json!("1".repeat(64));
+    let second = keeper.bundle(&mut conflict, "second");
+    assert_ne!(bundle, second);
+    fs::remove_file(second.join("compact.json")).unwrap();
+    let interrupted = keeper.deliver_output(&second);
+    assert!(!interrupted.status.success() && interrupted.stdout.is_empty());
+    assert!(second.join("full.json").is_file());
+    assert_eq!(keeper.deliver(&bundle), outcome);
     assert_eq!(
         keeper
             .post("part_review_reconcile", &keeper.dispatcher, &conflict)
@@ -150,4 +210,41 @@ fn part_credit_replay_is_atomic_and_bound_to_original_evidence() {
     );
     assert_eq!(status, 200);
     assert_eq!(projection["window"]["records"][0]["receipt"], receipt);
+    let (_, empty) = keeper.post(
+        "part_review_receipts",
+        &keeper.router,
+        &json!({"project":"demo","since":1,"until":2}),
+    );
+    assert_eq!(
+        empty["window"]["source_revision"],
+        projection["window"]["source_revision"]
+    );
+    assert_eq!(empty["window"]["record_count"], 0);
+}
+
+/// Drive positive reconciliation through the real outbox and production Keeper writer.
+#[cfg(unix)]
+#[test]
+fn part_credit_records_verified_fixture_result_on_its_keeper_item() {
+    let mut keeper = fixture::Keeper::start();
+    let mut request = request(&keeper.head, "demo:PASS");
+    let bundle = keeper.bundle(&mut request, "positive");
+    keeper.protect(&request);
+    let outcome = keeper.deliver(&bundle);
+    assert_eq!(outcome["result"], "ok", "{outcome}");
+    assert_eq!(
+        outcome["reply"]["head_acceptance"]["seat_runs"],
+        json!(["run-first", "run-second"])
+    );
+    assert_eq!(keeper.deliver(&bundle), outcome);
+    let positive = keeper
+        .db
+        .query_one("SELECT state FROM items WHERE key='demo:PASS'", &[])
+        .unwrap();
+    let other = keeper
+        .db
+        .query_one("SELECT state FROM items WHERE key='demo:REVIEW'", &[])
+        .unwrap();
+    assert_eq!(positive.get::<_, String>(0), "done");
+    assert_eq!(other.get::<_, String>(0), "in_review");
 }

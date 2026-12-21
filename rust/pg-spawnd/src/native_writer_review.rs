@@ -700,6 +700,18 @@ pub(super) fn scoped_review_record_verdict(
     paths: &[String],
     expected_leg: Option<&str>,
 ) -> Result<Value, String> {
+    let text = review_run_text(state, record)?;
+    scoped_review_answer_verdict(record, text, head, paths, expected_leg)
+}
+
+/// Apply the native verdict checks to the answer already verified for this evaluation.
+pub(super) fn scoped_review_answer_verdict(
+    record: &Value,
+    mut text: String,
+    head: &str,
+    paths: &[String],
+    expected_leg: Option<&str>,
+) -> Result<Value, String> {
     if record["head_sha"] != head || !record["host"].as_str().is_some_and(|host| !host.is_empty()) {
         return Err("review worker returned no exact-head receipt with host".into());
     }
@@ -709,7 +721,6 @@ pub(super) fn scoped_review_record_verdict(
             return Err(format!("review leg differs from requested leg {leg}"));
         }
     }
-    let mut text = review_run_text(state, record)?;
     if crate::review_test_evidence::tests_line(&text).is_none_or(str::is_empty) {
         text.insert_str(0, "TESTS: none: reviewer supplied no test result\n");
     }
@@ -779,7 +790,7 @@ pub(crate) fn review_run_text(state: &Path, record: &Value) -> Result<String, St
     if let Some(error) = record["review_binding_error"].as_str() {
         return Err(error.to_owned());
     }
-    if record[crate::checked_run_result::REPOSITORY].is_string() {
+    if crate::checked_run_result::requires_checked(record) {
         return crate::result_owner::review_answer(state, record)
             .map(|answer| crate::review_artifacts::with_sandbox_test_status(record, answer));
     }

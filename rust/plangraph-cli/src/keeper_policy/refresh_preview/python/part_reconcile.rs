@@ -19,9 +19,12 @@ use std::{
 static RECONCILE: MethodDef = method(c"part_review_reconcile", reconcile);
 static PROJECT: MethodDef = method(c"part_review_receipts", projection::read);
 static CONTEXT: MethodDef = method(c"part_review_context", context);
+static AUDITED: MethodDef = method(c"audited_part_review", audited);
+static APPLY_AUDIT: MethodDef = method(c"apply_audited_part_review", apply_audit);
+static REQUEST_WRITE: MethodDef = method(c"part_review_request_write", request_write);
 
 /// Place both verbs behind the original HTTP authentication and authorization dispatch.
-pub(super) fn install(py: &Python, config: &Object<'_>) -> Result<()> {
+pub(super) fn install(py: &Python, server: &Object<'_>, config: &Object<'_>) -> Result<()> {
     let module = py.module("plangraph.keeper.api_routes")?;
     let verbs = module.attr("WRITE_VERBS")?;
     let checked = module.attr("ROLE_CHECKED_VERBS")?;
@@ -31,13 +34,66 @@ pub(super) fn install(py: &Python, config: &Object<'_>) -> Result<()> {
         ("part_review_context", &CONTEXT),
     ] {
         let key = py.text(name)?;
+        let endpoint = py.scoped_callable(handler, config)?;
+        let payload = py.arguments(&[&key, &endpoint])?;
         checked.method(
             "__setitem__",
-            &[&key, &py.scoped_callable(handler, config)?],
+            &[&key, &py.scoped_callable(&AUDITED, &payload)?],
         )?;
         verbs.method("add", &[&key])?;
     }
+    let handler = server.attr("RequestHandlerClass")?;
+    let original = handler.attr("_request_write")?;
+    let wrapper = py.scoped_callable(&REQUEST_WRITE, &original)?;
+    let descriptor = py
+        .module("functools")?
+        .method("partialmethod", &[&wrapper])?;
+    handler.set("_request_write", &descriptor)?;
     Ok(())
+}
+
+/// Run native routes through the existing audited Keeper verb boundary.
+unsafe extern "C" fn audited(data: Raw, arguments: Raw) -> Raw {
+    invoke(data, arguments, |py, data, arguments| {
+        let action = data.tuple_at(0)?;
+        let dispatch = py.arguments(&[&data.tuple_at(1)?, &arguments])?;
+        let callback = py.scoped_callable(&APPLY_AUDIT, &dispatch)?;
+        let body: Value = arguments.tuple_at(2)?.decode_json()?;
+        let key = py.json(&body["key"])?;
+        arguments
+            .tuple_at(0)?
+            .attr("_run")?
+            .call_preserving_error(&[&arguments.tuple_at(1)?, &action, &key, &callback], || {
+                Ok(())
+            })
+    })
+}
+
+/// Forward the original HTTP arguments from the store's clocked callback.
+unsafe extern "C" fn apply_audit(data: Raw, args: Raw) -> Raw {
+    invoke(data, args, |_, data, _| {
+        data.tuple_at(0)?
+            .forward_preserving_error(&data.tuple_at(1)?, || Ok(()))
+    })
+}
+
+/// Suppress snapshot publication for the two read-only POST wire operations.
+unsafe extern "C" fn request_write(original: Raw, args: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        let name = py.decode(&args.tuple_at(1)?)?;
+        let Some(result) = original.forward_preserving_error(&args, || Ok(()))? else {
+            return Ok(None);
+        };
+        if matches!(
+            name.as_str(),
+            "part_review_context" | "part_review_receipts"
+        ) {
+            return py
+                .arguments(&[&result.tuple_at(0)?, &py.module("builtins")?.attr("True")?])
+                .map(Some);
+        }
+        Ok(Some(result))
+    })
 }
 
 /// Verify the exact scoped dispatcher for admission and delivery.
@@ -118,12 +174,16 @@ unsafe extern "C" fn context(config: Raw, args: Raw) -> Raw {
         {
             return Ok(None);
         }
-        let item: Value = store
-            .method("_get_or_refuse", &[&py.text(key)?])?
-            .decode_json()?;
-        let evidence: Vec<Value> = store
-            .method("_evidence", &[&py.text(key)?])?
-            .decode_json()?;
+        let key_object = py.text(key)?;
+        let Some(item) = store::call(&store, "_get_or_refuse", &[&key_object])? else {
+            return Ok(None);
+        };
+        let Some(evidence) = store::call(&store, "_evidence", &[&key_object])? else {
+            return Ok(None);
+        };
+        let item: Value = item.decode_json()?;
+        let evidence: Vec<Value> = evidence.decode_json()?;
+
         let head = evidence
             .iter()
             .rev()

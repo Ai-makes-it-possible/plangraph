@@ -1,9 +1,9 @@
 //! Checked result client for an invocation holding an inherited broker connection.
 #[cfg(unix)]
+use crate::{review_split::digest, review_text::known_identity};
+#[cfg(unix)]
 use serde_json::json;
 use serde_json::Value;
-#[cfg(unix)]
-use sha2::{Digest, Sha256};
 #[cfg(unix)]
 use std::{
     io::{self, Read, Write},
@@ -15,10 +15,16 @@ const HANDLE: &str = "PLANGRAPH_RESULT_HANDLE";
 #[cfg(unix)]
 const MAX_HEADER: usize = 16 * 1024;
 #[cfg(unix)]
-const MAX_RESULT: usize = 8 * 1024 * 1024;
+const MAX_RESULT: usize = 16 * 1024 * 1024;
 
 #[cfg(unix)]
 static CHANNEL: std::sync::Mutex<Option<UnixStream>> = std::sync::Mutex::new(None);
+
+/// Whether this invocation received a connected private result broker.
+#[cfg(unix)]
+pub fn has_result_handle() -> bool {
+    CHANNEL.lock().is_ok_and(|channel| channel.is_some())
+}
 
 /// At single-threaded process startup, take the one explicitly inherited connection.
 pub fn take_result_handle() {
@@ -34,7 +40,7 @@ pub fn take_result_handle() {
         // takes ownership only after validating the descriptor passed at startup.
         let stream = unsafe {
             let flags = libc::fcntl(fd, libc::F_GETFD);
-            if flags == -1 || libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) == -1 {
+            if flags == -1 {
                 return;
             }
             let mut kind: libc::c_int = 0;
@@ -59,6 +65,9 @@ pub fn take_result_handle() {
             ) != 0
                 || libc::c_int::from(address.ss_family) != libc::AF_UNIX
             {
+                return;
+            }
+            if libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) == -1 {
                 return;
             }
             let flags = libc::fcntl(fd, libc::F_GETFL);
@@ -224,8 +233,27 @@ fn exchange(
         || !result["item_keys"]
             .as_array()
             .is_some_and(|keys| keys.iter().any(|key| key == item))
-        || !result["repository"].is_string()
-        || !result["owner"].is_string()
+        || !result["repository"].as_str().is_some_and(known_identity)
+        || !result["owner"].as_str().is_some_and(known_identity)
+        || !header.get("generation").is_some_and(valid_generation)
+        || !result.get("generation").is_some_and(valid_generation)
+        || !result["base"]
+            .as_str()
+            .is_some_and(crate::lane_delete::valid_sha)
+        || result["base"] == head
+        || !result["diff_digest"].as_str().is_some_and(|digest| {
+            digest.len() == 64
+                && digest
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        })
+        || !result
+            .get("part")
+            .is_some_and(|part| part.is_null() || part.is_object())
+        || !matches!(
+            result["verdict"].as_str(),
+            Some("PASS" | "FAIL" | "REQUEST_CHANGES")
+        )
         || result["owner"] != header["owner"]
         || result["generation"] != header["generation"]
         || result["attempt"] != header["attempt"]["attempt_id"]
@@ -244,10 +272,10 @@ fn exchange(
         )
         || result["witness"]["family"]
             .as_str()
-            .is_none_or(str::is_empty)
+            .is_none_or(|value| !known_identity(value))
         || result["witness"]["model"]
             .as_str()
-            .is_none_or(str::is_empty)
+            .is_none_or(|value| !known_identity(value))
     {
         return Err(invalid.into());
     }
@@ -256,8 +284,9 @@ fn exchange(
 }
 
 #[cfg(unix)]
-fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+/// Require an explicit generation, including null for pre-dispatch records.
+fn valid_generation(value: &Value) -> bool {
+    value.is_null() || value.is_u64()
 }
 
 #[cfg(all(test, unix))]
@@ -297,12 +326,13 @@ mod tests {
         ] {
             let body = serde_json::to_vec(&json!({
                 "version":1,"run_id":"run-result","owner":"worker","attempt":2,
-                "repository":"demo","item_keys":[item],"head":current,
+                "repository":"demo","item_keys":[item],"head":current,"generation":null,
+                "base":"b".repeat(40),"diff_digest":"c".repeat(64),"part":null,"verdict":"PASS",
                 "answer":"PASS","answer_bytes":4,"answer_digest":digest(b"PASS"),
                 "witness":{"kind":"native_harness","family":"anthropic","model":"fixture","finish_reason":"stop"}
             })).unwrap();
             let header = serde_json::to_vec(&json!({
-                "version":1,"run_id":"run-result","owner":"worker","attempt":{"attempt_id":attempt},
+                "version":1,"run_id":"run-result","owner":"worker","attempt":{"attempt_id":attempt},"generation":null,
                 "digest":if corrupt { String::new() } else { digest(&body) },"byte_length":body.len(),
                 "complete":true,"status":"completed","report_type":"review"
             })).unwrap();
@@ -318,6 +348,44 @@ mod tests {
             let request: Value = serde_json::from_slice(&stream.request[4..]).unwrap();
             assert_eq!(request["run_id"], "run-result");
             assert_eq!(request["item_key"], "demo:RESULT");
+        }
+    }
+
+    /// Refuse placeholders, empty identities and omitted generations in a complete frame.
+    #[test]
+    fn rejects_incomplete_checked_identity() {
+        let mut witness = serde_json::json!({"kind":"cli_reported","model":" Unknown ","family":"muse","finish_reason":"stop"});
+        let head = "a".repeat(40);
+        let mut artifact = serde_json::json!({
+            "version":1,"owner":"worker","run_id":"run-seat","repository":"repo","generation":null,
+            "attempt":1,"base":"b".repeat(40),"head":head,"part":null,"diff_digest":"c".repeat(64),
+            "verdict":"PASS","item_keys":["demo:ITEM"],"witness":witness,"answer":"PASS",
+            "answer_bytes":4,"answer_digest":digest(b"PASS")
+        });
+        for (owner, generation) in [("worker", true), ("", true), ("worker", false)] {
+            artifact["owner"] = serde_json::json!(owner);
+            if owner.is_empty() || !generation {
+                witness["model"] = serde_json::json!("fixture");
+                artifact["witness"] = witness.clone();
+            }
+            let mut header = serde_json::json!({"version":1,"owner":owner,"run_id":"run-seat",
+                "generation":null,"attempt":{"attempt_id":1},"complete":true,"status":"completed","report_type":"review"});
+            if !generation {
+                header.as_object_mut().unwrap().remove("generation");
+                artifact.as_object_mut().unwrap().remove("generation");
+            }
+            let body = serde_json::to_vec(&artifact).unwrap();
+            header["digest"] = serde_json::json!(digest(&body));
+            header["byte_length"] = serde_json::json!(body.len());
+            let header = serde_json::to_vec(&header).unwrap();
+            let mut frame = (header.len() as u32).to_be_bytes().to_vec();
+            frame.extend(header);
+            frame.extend(body);
+            let mut reader = Exchange {
+                reply: io::Cursor::new(frame),
+                request: Vec::new(),
+            };
+            assert!(exchange(&mut reader, "run-seat", "demo:ITEM", &head).is_err());
         }
     }
 }

@@ -34,7 +34,15 @@ pub(crate) fn installed(args: &[OsString], out: &mut dyn Write) -> Option<Result
                         .is_some_and(|arg| arg.starts_with("--seat-group="))
             }) =>
         {
-            Some(compat(args))
+            if args.iter().any(|arg| {
+                arg.to_str().is_some_and(|arg| {
+                    arg.starts_with("--checked-item") || arg.starts_with("--checked-head")
+                })
+            }) {
+                Some(Err(QUERY_USAGE.into()))
+            } else {
+                Some(compat(args))
+            }
         }
         "--version" | "wait" | "status" | "result" | "ps" | "shim" | "serve" => None,
         "spawn" => Some(spawn(args, out)),
@@ -314,5 +322,67 @@ fn spawn_exit_code(row: &Value, adapter_code: i32) -> i32 {
         exit_code(row)
     } else {
         adapter_code
+    }
+}
+
+#[cfg(test)]
+mod checked_flag_tests {
+    use super::*;
+
+    /// Require both binding flags and refuse state or locality overrides before dispatch.
+    #[test]
+    fn checked_result_flags_require_one_exact_scope() {
+        let head = "a".repeat(40);
+        for (args, error) in [
+            (
+                vec!["result", "run-seat", "--checked-item", "demo:ONE"],
+                QUERY_USAGE,
+            ),
+            (
+                vec!["result", "run-seat", "--checked-head", &head],
+                QUERY_USAGE,
+            ),
+            (
+                vec![
+                    "--state",
+                    "fixture",
+                    "result",
+                    "run-seat",
+                    "--checked-item",
+                    "demo:ONE",
+                    "--checked-head",
+                    &head,
+                ],
+                QUERY_USAGE,
+            ),
+            (
+                vec![
+                    "result",
+                    "run-seat",
+                    "--local",
+                    "--checked-item",
+                    "demo:ONE",
+                    "--checked-head",
+                    &head,
+                ],
+                QUERY_USAGE,
+            ),
+            (
+                vec![
+                    "result",
+                    "run-seat",
+                    "--checked-item",
+                    "demo:ONE",
+                    "--checked-head",
+                    "bad",
+                ],
+                "invalid checked review scope",
+            ),
+        ] {
+            let args = args.into_iter().map(OsString::from).collect::<Vec<_>>();
+            let mut out = Vec::new();
+            assert_eq!(execute(&args, &mut out).unwrap_err(), error);
+            assert!(out.is_empty());
+        }
     }
 }

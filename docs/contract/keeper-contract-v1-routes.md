@@ -117,6 +117,15 @@ Router (all projects) or l1 (own projects; another project is `403`). Query
 `fmt=json`: `{now, stale_days, projects:[{project, missing[], stale_groups[],
 stubs[],...}], totals{}}` [AuditMeta]. Errors: `400` for a bad `stale_days`.
 
+### `GET /v1/review_receipts`
+
+`GET /v1/review_receipts` reads admitted seat outcomes and exact head acceptances
+for a bounded UTC interval (`since` and `until` in Unix seconds). All-project
+`router`, `spawner`, and `system` credentials may read it. The first passing
+seat of a two-seat round appears as a seat outcome. The head appears when its
+round closes or a prepared train verifies a passing seat for every item on the
+part head. A response that reaches its receipt limit reports incomplete coverage.
+
 ## Writes (POST, JSON object body)
 
 Common write errors: `404` unknown key, `409 locked` on a DONE/cancelled item,
@@ -307,15 +316,6 @@ code in `first`. Legacy receipts carry `legacy:true` and only the historical cod
 A request marked `legacy:true` with no known outcome returns
 `{id, result:"recovery_required"}`. A revoked run token can recover its own
 stored writer receipt or exact settled seat verdict.
-
-### `GET /v1/review_receipts`
-
-`GET /v1/review_receipts` reads admitted seat outcomes and exact head acceptances
-for a bounded UTC interval (`since` and `until` in Unix seconds). All-project
-`router`, `spawner`, and `system` credentials may read it. The first passing
-seat of a two-seat round appears as a seat outcome. The head appears when its
-round closes or a prepared train verifies a passing seat for every item on the
-part head. A response that reaches its receipt limit reports incomplete coverage.
 
 ### `POST /v1/replay`
 A run token, or a reviewer principal submitting an all-verdict batch.

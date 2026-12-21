@@ -1,34 +1,44 @@
 //! A disposable PostgreSQL schema and the installed Keeper daemon.
-use pg_worker_core::{git_test_support, run::record_io::atomic_write_private, test_postgres};
+use pg_worker_core::{git_test_support, run::record_io::atomic_write_private};
 use postgres::{Client, NoTls};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
-    net::{SocketAddr, TcpListener},
+    io::{Read, Write},
+    net::{SocketAddr, TcpStream},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Command, Output, Stdio},
     time::{Duration, Instant},
 };
+
+#[path = "part_credit_fixture_generation.rs"]
+mod generation;
 
 pub(super) struct Keeper {
     pub root: tempfile::TempDir,
     pub db: Client,
     pub schema: String,
     pub head: String,
+    base: String,
     pub dispatcher: String,
     pub router: String,
     pub address: SocketAddr,
     daemon: Option<Child>,
+    _runtime: super::super::keeper_postgres::KeeperCommand,
 }
 
 impl Keeper {
     /// Prepare the existing Keeper schema and start the installed native ready hook.
-    pub(super) fn start() -> Option<Self> {
-        let Some(dsn) = test_postgres::authorized_dsn() else {
-            eprintln!("SKIP part reconciliation fixture: PLANGRAPH_TEST_PG_DSN is unavailable");
-            return None;
-        };
+    pub(super) fn start() -> Self {
+        let runtime = super::super::keeper_postgres::runtime()
+            .expect("part reconciliation acceptance requires PostgreSQL and psycopg");
+        let dsn = runtime
+            .get_envs()
+            .find(|(name, _)| *name == "PG_DSN")
+            .and_then(|(_, value)| value)
+            .and_then(std::ffi::OsStr::to_str)
+            .expect("PostgreSQL fixture DSN")
+            .to_owned();
         let root = tempfile::tempdir().unwrap();
         let mut nonce = [0u8; 8];
         getrandom::fill(&mut nonce).unwrap();
@@ -36,6 +46,10 @@ impl Keeper {
         let repo = root.path().join("repo");
         fs::create_dir(&repo).unwrap();
         git(&repo, &["init", "-b", "main", "-q"]);
+        git(&repo, &["commit", "--allow-empty", "-qm", "fixture base"]);
+        let base = git(&repo, &["rev-parse", "HEAD"]);
+        git(&repo, &["checkout", "-qb", "review"]);
+
         fs::write(repo.join("sample.rs"), "fn fixture() {}\n").unwrap();
         git(&repo, &["add", "sample.rs"]);
         git(
@@ -43,18 +57,34 @@ impl Keeper {
             &[
                 "commit",
                 "-qm",
-                "Fixture review\n\nPlan-Item: demo:REVIEW\nWriter: gpt-5",
+                "Fixture review\n\nPlan-Item: demo:REVIEW\nPlan-Item: demo:PASS\nWriter: gpt-5",
             ],
         );
         let head = git(&repo, &["rev-parse", "HEAD"]);
-        let socket = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = socket.local_addr().unwrap();
+        git(&repo, &["checkout", "-q", "main"]);
+        git(
+            &repo,
+            &["merge", "--no-ff", "-qm", "fixture landing", "review"],
+        );
+        let bin = root.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        let checks = json!({"total_count":1,"check_runs":[{"name":"fixture","head_sha":head,
+            "status":"completed","conclusion":"success"}]});
+        pg_worker_core::executable_test_support::write_private_executable(
+            bin.join("gh"),
+            format!(
+                r#"#!/bin/sh
+case "$2" in */check-runs*) printf '%s' '{checks}';; *) printf '%s' '[]';; esac
+"#
+            ),
+        );
+        let address = SocketAddr::from(([127, 0, 0, 1], 0));
         let config = root.path().join("keeper.json");
         let proof_root = root.path().join("proof");
         pg_worker_core::run::record_io::create_private_dir(&proof_root).unwrap();
         atomic_write_private(&config, json!({
             "pg_schema":schema,"db":"keeper.db","snapshot":"snapshot.json","bind":address.to_string(),
-            "repos":{"demo":{"path":repo,"ref":"main"}},
+            "repos":{"demo":{"path":repo,"ref":"main","non_pr":true}},"ci":{"demo":"fixture/repo"},
             "part_review_reconciliation":{"dispatcher":"credit-dispatcher","proof_root":proof_root}
         }).to_string().as_bytes()).unwrap();
         let db = Client::connect(&dsn, NoTls).expect("connect to disposable Keeper database");
@@ -63,18 +93,20 @@ impl Keeper {
             db,
             schema,
             head,
+            base,
             dispatcher: String::new(),
             router: String::new(),
             address,
             daemon: None,
+            _runtime: runtime,
         };
         fixture.router = token(&admin(
-            &dsn,
+            &fixture._runtime,
             &config,
             &["init", "--router", "fixture-router"],
         ));
         fixture.dispatcher = token(&admin(
-            &dsn,
+            &fixture._runtime,
             &config,
             &[
                 "add-principal",
@@ -89,36 +121,41 @@ impl Keeper {
             .db
             .batch_execute(&format!("SET search_path TO {}", fixture.schema))
             .unwrap();
-        fixture
-            .db
-            .execute(
-                "INSERT INTO items (key, project, id, kind, state, epoch, round, claimed_by)
-             VALUES ('demo:REVIEW','demo','REVIEW','lane','in_review',2,3,'fixture-writer')",
-                &[],
-            )
-            .unwrap();
-        let reference = json!({"commit":fixture.head}).to_string();
-        fixture
-            .db
-            .execute(
-                "INSERT INTO evidence (key,epoch,kind,ref,verified,at)
-             VALUES ('demo:REVIEW',2,'commit+ci',$1,1,'2026-01-01T00:00:00Z')",
-                &[&reference],
-            )
-            .unwrap();
-        drop(socket);
-        fixture.daemon = Some(start_daemon(fixture.root.path(), &dsn, &config));
+        for id in ["REVIEW", "PASS"] {
+            let key = format!("demo:{id}");
+            fixture.db.execute(
+                "INSERT INTO items (key, project, id, kind, state, epoch, round, claimed_by, note, owner_family)
+                 VALUES ($1,'demo',$2,'lane','in_review',2,3,'fixture-writer','no deploy needed: fixture','openai')",
+                &[&key, &id],
+            ).unwrap();
+            let reference = json!({"commit":fixture.head}).to_string();
+            fixture
+                .db
+                .execute(
+                    "INSERT INTO evidence (key,epoch,kind,ref,verified,at)
+                 VALUES ($1,2,'commit+ci',$2,1,'2026-01-01T00:00:00Z')",
+                    &[&key, &reference],
+                )
+                .unwrap();
+        }
+        fixture.daemon = Some(start_daemon(
+            fixture.root.path(),
+            &fixture._runtime,
+            &config,
+        ));
         let deadline = Instant::now() + Duration::from_secs(20);
-        let ready = fixture.root.path().join("keeper.log");
+        let ready = fixture.root.path().join("ready.json");
         loop {
             let daemon = fixture.daemon.as_mut().unwrap();
             assert!(
                 daemon.try_wait().unwrap().is_none(),
                 "Keeper exited before the native route registered"
             );
-            if fs::read_to_string(&ready)
-                .is_ok_and(|log| log.contains("keeper: native merge refresh installed"))
-            {
+            if let Ok(bytes) = fs::read(&ready) {
+                let ready: Value = serde_json::from_slice(&bytes).unwrap();
+                fixture
+                    .address
+                    .set_port(ready["port"].as_u64().unwrap().try_into().unwrap());
                 break;
             }
             assert!(
@@ -127,7 +164,7 @@ impl Keeper {
             );
             std::thread::sleep(Duration::from_millis(30));
         }
-        Some(fixture)
+        fixture
     }
 
     /// Write test-specific protected proof independently of the HTTP dispatcher.
@@ -146,20 +183,35 @@ impl Keeper {
         post(self.address, verb, token, value)
     }
 
-    /// Deliver the immutable generation using the installed outbox and fixture credentials.
-    pub(super) fn deliver(&self, request: &Value) -> Value {
-        let key = "f".repeat(64);
-        let bundle = self.root.path().join(&key);
-        fs::create_dir(&bundle).unwrap();
-        let full = json!({"version":1,"key":key,"requests":[request]}).to_string();
-        let compact = json!({"version":1,"key":key,"locator":"full.json",
-            "digest":format!("{:x}", Sha256::digest(full.as_bytes()))});
-        fs::write(bundle.join("full.json"), full).unwrap();
-        fs::write(bundle.join("compact.json"), compact.to_string()).unwrap();
-        fs::write(bundle.join("requests.json"), json!([request]).to_string()).unwrap();
+    /// Send a valid request and read one header byte after the transaction commits.
+    /// Closing this connection discards the acknowledgement at the client.
+    pub(super) fn lose_acknowledgement(&self, request: &Value) {
+        let body = request.to_string();
+        let mut stream = TcpStream::connect_timeout(&self.address, Duration::from_secs(5)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(8)))
+            .unwrap();
+        write!(stream, "POST /v1/part_review_reconcile HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            self.address, self.dispatcher, body.len()).unwrap();
+        stream.read_exact(&mut [0]).unwrap();
+    }
+
+    /// Deliver through a fresh installed outbox invocation, including settled replay.
+    pub(super) fn deliver(&self, bundle: &Path) -> Value {
+        let output = self.deliver_output(bundle);
+        assert!(
+            output.status.success(),
+            "part credit delivery failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()[0].clone()
+    }
+
+    /// Collect the installed outbox reply, including validation refusals.
+    pub(super) fn deliver_output(&self, bundle: &Path) -> Output {
         let credentials = self.root.path().join("dispatcher.token");
         atomic_write_private(&credentials, self.dispatcher.as_bytes()).unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        Command::new(env!("CARGO_BIN_EXE_plangraph"))
             .args([
                 "keeper-outbox",
                 "part-credit",
@@ -170,13 +222,7 @@ impl Keeper {
             .env("PG_OUTBOX", self.root.path().join("outbox.jsonl"))
             .env("PLANGRAPH_ENV_FILE", self.root.path().join("no-env"))
             .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "part credit delivery failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        serde_json::from_slice::<Value>(&output.stdout).unwrap()[0]["reply"].clone()
+            .unwrap()
     }
 }
 
@@ -210,18 +256,36 @@ impl Drop for Keeper {
 }
 
 /// Use the existing admin command to provision the fixture's keys and schema.
-fn admin(dsn: &str, config: &Path, args: &[&str]) -> String {
-    let mut command = super::super::test_python::command();
-    test_postgres::sanitize(&mut command);
+fn admin(
+    runtime: &super::super::keeper_postgres::KeeperCommand,
+    config: &Path,
+    args: &[&str],
+) -> String {
+    let mut command = Command::new(runtime.get_program());
+    copy_runtime(runtime, &mut command);
     let output = command
-        .env("PG_DSN", dsn)
         .env("PG_CONFIG", config)
         .args(["-m", "plangraph.keeper.cli", "admin"])
         .args(args)
         .output()
         .unwrap();
-    assert!(output.status.success(), "Keeper fixture admin failed");
+    assert!(
+        output.status.success(),
+        "Keeper fixture admin failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     String::from_utf8(output.stdout).unwrap()
+}
+
+/// Carry the fixture interpreter and only its prepared environment to the native daemon.
+fn copy_runtime(runtime: &Command, command: &mut Command) {
+    for (key, value) in runtime.get_envs() {
+        if let Some(value) = value {
+            command.env(key, value);
+        } else {
+            command.env_remove(key);
+        }
+    }
 }
 
 /// Retrieve a fixture token from the admin protocol without logging it.
@@ -237,17 +301,23 @@ fn token(output: &str) -> String {
 }
 
 /// Use the production native service entry point with the checkout's runtime.
-fn start_daemon(root: &Path, dsn: &str, config: &Path) -> Child {
-    let runtime = super::super::test_python::command();
+fn start_daemon(
+    root: &Path,
+    runtime: &super::super::keeper_postgres::KeeperCommand,
+    config: &Path,
+) -> Child {
     let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
-    test_postgres::sanitize(&mut command);
-    for (key, value) in runtime.get_envs() {
-        if let Some(value) = value {
-            command.env(key, value);
-        } else {
-            command.env_remove(key);
-        }
-    }
+    copy_runtime(runtime, &mut command);
+    let path = runtime
+        .get_envs()
+        .find(|(key, _)| *key == "PATH")
+        .and_then(|(_, path)| path)
+        .unwrap();
+    command.env(
+        "PATH",
+        std::env::join_paths(std::iter::once(root.join("bin")).chain(std::env::split_paths(path)))
+            .unwrap(),
+    );
     let log = File::create(root.join("keeper.log")).unwrap();
     command
         .args(["keeper-policy", "serve-merge-refresh", "--config"])
@@ -256,7 +326,8 @@ fn start_daemon(root: &Path, dsn: &str, config: &Path) -> Child {
         .arg(root.join("cursor.json"))
         .arg("--python")
         .arg(runtime.get_program())
-        .env("PG_DSN", dsn)
+        .arg("--ready-file")
+        .arg(root.join("ready.json"))
         .env("PLANGRAPH_ENV_FILE", root.join("no-env"))
         .stdout(Stdio::null())
         .stderr(log)

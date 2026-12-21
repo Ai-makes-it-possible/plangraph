@@ -1,16 +1,15 @@
 //! Versioned per-item requests and matching durable receipts for split review.
 use super::{
     transport::{queue_path, Transport},
-    Entry, Queue,
+    Queue,
 };
 use pg_worker_core::{
     lane_delete::valid_sha,
-    review_split::{REQUIRED_LEGS, REQUIRED_SEATS},
+    review_split::{part_delivery_id, REQUIRED_LEGS, REQUIRED_SEATS},
     run::record::{normalize_item_key, valid_item_key, valid_run_id},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
     fs,
@@ -81,10 +80,7 @@ pub(crate) struct Source {
     pub delivery_digest: String,
 }
 
-/// Hash the canonical serialized request or the exact bytes read from protected storage.
-pub(crate) fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
-}
+pub(crate) use pg_worker_core::review_split::digest;
 
 /// Validate a lowercase SHA-256 identifier used as a delivery identity.
 pub(crate) fn valid_digest(value: &str) -> bool {
@@ -101,6 +97,7 @@ impl Request {
             || !valid_item_key(&self.key)
             || normalize_item_key(&self.key) != self.key
             || !valid_sha(&self.head)
+            || self.head.bytes().any(|b| b.is_ascii_uppercase())
             || ![
                 &self.manifest_digest,
                 &self.membership_digest,
@@ -149,18 +146,7 @@ impl Request {
 
     /// Derive family delivery identity independently of the request and source run bytes.
     fn delivery_id(&self, family: &str) -> String {
-        let mut hash = Sha256::new();
-        for value in [
-            self.key.as_str(),
-            &self.epoch.to_string(),
-            &self.round.to_string(),
-            &self.head,
-            family,
-        ] {
-            hash.update((value.len() as u64).to_be_bytes());
-            hash.update(value.as_bytes());
-        }
-        format!("{:x}", hash.finalize())
+        part_delivery_id(&self.key, self.epoch, self.round, &self.head, family)
     }
 
     /// Return the per-item receipt identity shared by all required families.
@@ -244,11 +230,23 @@ impl Family {
 
 /// Read a regular evidence file within the delivery size limit.
 fn bounded(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(not(unix))]
     crate::atomic::regular(path)?;
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other(
+            "part reconciliation evidence is not a file",
+        ));
+    }
     let mut bytes = Vec::new();
-    fs::File::open(path)?
-        .take(limit + 1)
-        .read_to_end(&mut bytes)?;
+    file.take(limit + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
         return Err(io::Error::other("part reconciliation bundle is too large"));
     }
@@ -271,6 +269,7 @@ fn bundle(path: &Path, live: bool) -> io::Result<Vec<Request>> {
             || path.file_name().and_then(|name| name.to_str()) != compact["key"].as_str()
             || proof["version"] != 1
             || proof["key"] != compact["key"]
+            || !generation::matches(&proof, &requests)?
             || serde_json::from_value::<Vec<Request>>(proof["requests"].clone())? != requests
         {
             return Err(io::Error::other(
@@ -315,13 +314,16 @@ pub(super) fn execute(args: &[String]) -> io::Result<Value> {
     let mut path = queue_path(&fingerprint)?.into_os_string();
     path.push(".part-credit");
     let queue = Queue::open_bound(Path::new(&path), &fingerprint)?;
-    for request in requests {
-        queue.enqueue_part(request)?;
-    }
+    let ids = queue.enqueue_parts(requests)?;
     let transport = Transport::new(url, token.trim());
-    queue
-        .drain(None, |_| Ok(None), |entry| transport.send_part(entry))
-        .map(Value::Array)
+    let mut results = Vec::new();
+    for id in ids {
+        match queue.deliver_part(&id, |entry| transport.send_part(entry)) {
+            Ok(outcome) => results.push(outcome),
+            Err(error) => results.push(json!({"id":id,"result":"pending","msg":error.to_string()})),
+        }
+    }
+    Ok(Value::Array(results))
 }
 
 /// Resolve the current exact item binding before starting any review seats.
@@ -348,36 +350,8 @@ pub(super) fn context(args: &[String]) -> io::Result<Value> {
     Ok(binding)
 }
 
-impl Queue {
-    /// Commit canonical request bytes once per scope before any network I/O.
-    fn enqueue_part(&self, request: Request) -> io::Result<()> {
-        let id = request.receipt_id();
-        let body = serde_json::to_value(request)?;
-        let _lock = crate::atomic::lock(&self.root.join("entries"))?;
-        if let Some((_, entry)) = self
-            .all_entries()?
-            .into_iter()
-            .find(|(_, entry)| entry.id == id)
-        {
-            return if entry.verb == VERB && entry.body == body {
-                Ok(())
-            } else {
-                Err(io::Error::other(
-                    "reconciliation identity already has different evidence",
-                ))
-            };
-        }
-        self.write_next(
-            &Entry {
-                id,
-                verb: VERB.into(),
-                body,
-                legacy: false,
-                idempotency_key: None,
-                outcome: None,
-                resolved_by: None,
-            },
-            self.next_sequence()?,
-        )
-    }
-}
+#[path = "part_credit_generation.rs"]
+mod generation;
+
+#[path = "part_credit_queue.rs"]
+mod part_queue;

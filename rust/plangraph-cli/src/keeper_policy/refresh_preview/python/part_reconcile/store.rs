@@ -2,7 +2,11 @@
 use super::{proved, refused, Object, Python, Result};
 use crate::keeper_outbox::part_credit::{digest, Request, Verdict, VERB};
 use serde_json::{json, Value};
-use std::{collections::BTreeSet, path::Path};
+use std::path::Path;
+
+#[path = "acceptance.rs"]
+mod acceptance;
+use acceptance::apply_pass;
 
 struct Prepared<'py> {
     holders: (Value, Value),
@@ -18,7 +22,13 @@ pub(super) fn apply<'py>(
     request: &Request,
     root: &Path,
 ) -> Result<Option<Object<'py>>> {
-    let prepared = if request.negative() || receipt(py, store, &request.receipt_id())?.is_some() {
+    if call(store, "_check_principal", &[principal])?.is_none() {
+        return Ok(None);
+    }
+    let Some(saved) = receipt(py, store, &request.receipt_id())? else {
+        return Ok(None);
+    };
+    let prepared = if request.negative() || !saved.is_null() {
         None
     } else {
         if !py.native(|| proved(root, request)) {
@@ -69,6 +79,9 @@ fn prepare<'py>(
     let Some(item) = call(store, "_get_or_refuse", &[&key])? else {
         return Ok(None);
     };
+    if !check_binding(py, store, &item, request)? {
+        return Ok(None);
+    }
     let Some(floor) = call(store, "_landing_floor", &[&item])? else {
         return Ok(None);
     };
@@ -101,7 +114,10 @@ fn decision<'py>(
     }
     let id = request.receipt_id();
     let fingerprint = digest(&serde_json::to_vec(request).map_err(|error| error.to_string())?);
-    if let Some(saved) = receipt(py, store, &id)? {
+    let Some(saved) = receipt(py, store, &id)? else {
+        return Ok(None);
+    };
+    if !saved.is_null() {
         if saved["request_hash"] != fingerprint {
             return refused(
                 py,
@@ -132,20 +148,26 @@ fn decision<'py>(
     let Some(item) = call(store, "_get_or_refuse", &[&key])? else {
         return Ok(None);
     };
-    let binding =
-        py.json(&json!({"epoch":request.epoch,"round":request.round,"head":request.head}))?;
-    if call(store, "_assert_unlocked", &[&item])?.is_none()
-        || call(store, "_check_seat_round", &[&item, &binding])?.is_none()
-    {
+    if !check_binding(py, store, &item, request)? {
         return Ok(None);
     }
     let item_model: Value = item.decode_json()?;
-    if item_model["review_tier"] == "none" {
-        return refused(py, "conflict", "item review policy requires a decision");
+    if request
+        .families
+        .iter()
+        .flat_map(|family| &family.source_run_ids)
+        .any(|run| {
+            item_model["claimed_by"] == run.as_str()
+                || item_model["delegate"] == run.as_str()
+                || item_model["claimed_by"] == format!("run:{run}")
+                || item_model["delegate"] == format!("run:{run}")
+        })
+    {
+        return refused(py, "same_principal", "a part reviewer is the item's holder");
     }
     let now = store.method("now", &[])?;
     let accepted = if request.negative() {
-        if !apply_negative(py, store, principal, request, &item, &now)? {
+        if !apply_negative(py, store, request, &item, &now)? {
             return Ok(None);
         }
         Value::Null
@@ -157,11 +179,16 @@ fn decision<'py>(
                 "part review evidence changed before reconciliation",
             );
         };
-        let ids = store.method("_verified_evidence_ids", &[&item])?;
+        let Some(ids) = call(store, "_verified_evidence_ids", &[&item])? else {
+            return Ok(None);
+        };
+        let Some(prior) = call(store, "_round_verdicts", &[&item])? else {
+            return Ok(None);
+        };
         if !ids.method("__eq__", &[&prepared.ids])?.truth()?
             || item_model["claimed_by"] != prepared.holders.0
             || item_model["delegate"] != prepared.holders.1
-            || store.method("_round_verdicts", &[&item])?.truth()?
+            || prior.truth()?
         {
             return refused(
                 py,
@@ -191,8 +218,30 @@ fn decision<'py>(
     py.json(&reply).map(Some)
 }
 
+/// Refuse ineligible rounds before I/O and recheck them under the writer fence.
+fn check_binding(
+    py: &Python,
+    store: &Object<'_>,
+    item: &Object<'_>,
+    request: &Request,
+) -> Result<bool> {
+    let binding =
+        py.json(&json!({"epoch":request.epoch,"round":request.round,"head":request.head}))?;
+    if call(store, "_assert_unlocked", &[item])?.is_none()
+        || call(store, "_check_seat_round", &[item, &binding])?.is_none()
+    {
+        return Ok(false);
+    }
+    let model: Value = item.decode_json()?;
+    if model["review_tier"] == "none" {
+        refused(py, "conflict", "item review policy requires a decision")?;
+        return Ok(false);
+    }
+    Ok(true)
+}
+
 /// Invoke an existing guard while allowing the HTTP layer to preserve its refusal.
-fn call<'py>(
+pub(super) fn call<'py>(
     store: &Object<'py>,
     name: &str,
     args: &[&Object<'py>],
@@ -204,12 +253,14 @@ fn call<'py>(
 fn receipt(py: &Python, store: &Object<'_>, id: &str) -> Result<Option<Value>> {
     let sql = py.text("SELECT request_hash,result FROM op_receipts WHERE entry_id=? AND verb=?")?;
     let params = py.json(&[id, VERB])?;
-    let row = store
-        .attr("conn")?
-        .method("execute", &[&sql, &params])?
-        .method("fetchone", &[])?;
-    if !row.truth()? {
+    let Some(cursor) = call(&store.attr("conn")?, "execute", &[&sql, &params])? else {
         return Ok(None);
+    };
+    let Some(row) = call(&cursor, "fetchone", &[])? else {
+        return Ok(None);
+    };
+    if !row.truth()? {
+        return Ok(Some(Value::Null));
     }
     py.module("builtins")?
         .attr("dict")?
@@ -218,29 +269,10 @@ fn receipt(py: &Python, store: &Object<'_>, id: &str) -> Result<Option<Value>> {
         .map(Some)
 }
 
-/// Construct the existing family-gate input from an authenticated and proved source.
-fn source_principal<'py>(
-    py: &'py Python,
-    item: &Value,
-    family: &str,
-    run: &str,
-) -> Result<Object<'py>> {
-    py.module("plangraph.keeper.auth")?.attr("Principal")?.call(
-        &[
-            &py.text(run)?,
-            &py.text("reviewer")?,
-            &py.json(&json!([item["project"]]))?,
-            &py.text(family)?,
-        ],
-        &[],
-    )
-}
-
 /// Apply the normal change-request transition under the existing writer fence.
 fn apply_negative<'py>(
     py: &'py Python,
     store: &Object<'py>,
-    dispatcher: &Object<'py>,
     request: &Request,
     item: &Object<'py>,
     now: &Object<'py>,
@@ -259,7 +291,7 @@ fn apply_negative<'py>(
         .attr("ScopedPrincipal")?
         .call(
             &[
-                &dispatcher.attr("name")?,
+                &py.text(&dissent.source_run_ids[0])?,
                 &py.text("reviewer")?,
                 &py.json(&json!([model["project"]]))?,
                 &py.text(&dissent.family)?,
@@ -281,109 +313,4 @@ fn apply_negative<'py>(
             store.set("_batch", &original)
         })
         .map(|value| value.is_some())
-}
-
-/// Apply existing proof, family, coverage, and live-evidence rules before closing.
-fn apply_pass<'py>(
-    py: &'py Python,
-    store: &Object<'py>,
-    dispatcher: &Object<'py>,
-    request: &Request,
-    item: &Object<'py>,
-    model: &Value,
-    now: &Object<'py>,
-) -> Result<Option<Value>> {
-    let key = py.text(&request.key)?;
-    let Some(ctx) = call(store, "_ctx", &[item, now])? else {
-        return Ok(None);
-    };
-    let advanced = model["review_tier"] == "high";
-    if store
-        .method("_card_requires_non_anthropic_seats", &[item])?
-        .truth()?
-        && request
-            .families
-            .iter()
-            .filter(|family| family.family != "anthropic")
-            .count()
-            < 2
-    {
-        refused(py, "coverage", "insufficient non-anthropic seat families")?;
-        return Ok(None);
-    }
-    let auth = py.module("plangraph.keeper.auth")?;
-    let mut events = Vec::new();
-    for family in &request.families {
-        if family
-            .source_run_ids
-            .iter()
-            .any(|run| model["claimed_by"] == run.as_str() || model["delegate"] == run.as_str())
-        {
-            refused(py, "same_principal", "a part reviewer is the item's holder")?;
-            return Ok(None);
-        }
-        let reviewer = source_principal(py, model, &family.family, &family.source_run_ids[0])?;
-        if call(store, "_reviewer_family_ok", &[&reviewer, item, &ctx])?.is_none() {
-            return Ok(None);
-        }
-        let canonical = auth.method("norm_family", &[&py.text(&family.family)?])?;
-        events.push((reviewer, json!({"reviewer":family.source_run_ids[0],"family":canonical.decode_json::<Value>()?,
-            "ok":true,"epoch":request.epoch,"round":request.round,"head":request.head,
-            "seat_run":family.source_run_ids[0],"source_run_ids":family.source_run_ids,"delivery_id":family.delivery_id})));
-    }
-    let Some((final_reviewer, _)) = events.last() else {
-        return Err("missing required reviewers".into());
-    };
-    let prior = py.json(
-        &events[..events.len() - 1]
-            .iter()
-            .map(|(_, event)| event)
-            .collect::<Vec<_>>(),
-    )?;
-    let need = py.int(if advanced { 2 } else { 1 })?;
-    let sensitive = py.json(&advanced)?;
-    // The legacy gate has keyword-only arguments. Preserve its refusal without changing it.
-    let coverage = store.attr("_check_coverage")?.call(
-        &[final_reviewer, item, &prior],
-        &[("need", &need), ("sensitive", &sensitive), ("now", now)],
-    );
-    if coverage.is_err() {
-        refused(
-            py,
-            "coverage",
-            "part reconciliation lacks required writer family coverage",
-        )?;
-        return Ok(None);
-    }
-    let name = py.text("review_verdict")?;
-    for (_, event) in &events {
-        if call(
-            store,
-            "_append",
-            &[dispatcher, &key, &name, &py.json(event)?, now],
-        )?
-        .is_none()
-        {
-            return Ok(None);
-        }
-    }
-    let count = py.int(request.families.len() as _)?;
-    let reason = py.text("split review passed")?;
-    if call(
-        store,
-        "_pass",
-        &[dispatcher, &key, &reason, item, now, &count],
-    )?
-    .is_none()
-    {
-        return Ok(None);
-    }
-    let runs: BTreeSet<_> = request
-        .families
-        .iter()
-        .flat_map(|family| &family.source_run_ids)
-        .collect();
-    Ok(Some(
-        json!({"head":request.head,"accepted_at":now.decode_json::<f64>()?,"seat_runs":runs}),
-    ))
 }

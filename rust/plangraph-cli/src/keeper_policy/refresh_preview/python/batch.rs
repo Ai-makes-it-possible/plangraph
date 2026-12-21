@@ -49,6 +49,26 @@ impl<'py> Object<'py> {
         self.forward_preserving_error(&self.python.arguments(args)?, cleanup)
     }
 
+    /// Call with keywords without clearing Keeper's original exception.
+    pub(super) fn call_with_keywords_preserving(
+        &self,
+        args: &[&Self],
+        kwargs: &[(&str, &Self)],
+    ) -> Result<Option<Self>> {
+        let py = self.python;
+        let positional = py.arguments(args)?;
+        let keywords = py.dict()?;
+        for (key, value) in kwargs {
+            keywords.method("__setitem__", &[&py.text(key)?, value])?;
+        }
+        // SAFETY: all three references belong to the active interpreter.
+        let value = unsafe { (py.0.call)(self.value, positional.value, keywords.value) };
+        if value.is_null() {
+            return Ok(None);
+        }
+        py.object(value, "native Keeper return").map(Some)
+    }
+
     /// Call with the actual positional tuple, retaining Python refusals through cleanup.
     pub(super) fn forward_preserving_error(
         &self,
@@ -139,7 +159,17 @@ impl<'py> Python {
                 return Err(error);
             }
         };
-        self.rollback(exit, &args);
+        let outcome = unsafe { (self.0.call)(exit.value, args.value, ptr::null_mut()) };
+        if outcome.is_null() {
+            // A contextmanager re-raises the same exception after rollback.
+            if let Ok((_, rollback_error, _)) = self.take_exception() {
+                if rollback_error.value != error.value {
+                    eprintln!("keeper: merge transaction raised an additional cleanup exception");
+                }
+            }
+        } else {
+            drop(self.object(outcome, "Keeper transaction cleanup")?);
+        }
         let transfer = |object: Object<'_>| {
             let raw = object.value;
             std::mem::forget(object);

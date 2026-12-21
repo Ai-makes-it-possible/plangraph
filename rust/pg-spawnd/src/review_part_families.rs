@@ -53,7 +53,7 @@ pub(crate) fn dispatch(
     {
         return Err(parameter("split review checkout does not match its head"));
     }
-    let credit = (!dry).then(|| crate::review_part_credit::admit(args, cwd, &scopes.plan.manifest));
+    let credit = (!dry).then(|| crate::review_part_credit::admit(args, cwd, &scopes.plan));
     if let Some(previous) = args["card"]["review_previous_head"]
         .as_str()
         .filter(|head| pg_worker_core::lane_delete::valid_sha(head))
@@ -149,7 +149,7 @@ pub(crate) fn dispatch(
         refresh_seats(state, &mut groups);
         let review = evaluate_groups(&scopes.plan.manifest, &groups, &prior_manifest, &writers)
             .map_err(parameter)?;
-        Some(joined_verdict(&review))
+        Some(review)
     };
     let head = scopes.plan.manifest.head.clone();
     drop(scopes);
@@ -193,16 +193,19 @@ pub(crate) fn dispatch(
     result["seats"] = Value::Array(seats);
     result["reused"] = Value::Array(reused);
     result["reuse_manifest"] = prior_manifest;
-    let Some(verdict) = verdict else {
+    let Some(review) = verdict else {
         result["status"] = json!("dry_run");
         result["verdict"] = Value::Null;
         result["reason"] = Value::Null;
         return Ok(result);
     };
+    let verdict = joined_verdict(&review);
     save_join_history(state, &mut result, &head, verdict)?;
     match credit {
         Some(Ok(Some(admission))) => {
-            if let Err(error) = crate::review_part_credit::publish(state, admission, &mut result) {
+            if let Err(error) =
+                crate::review_part_credit::publish(state, admission, &mut result, &review.delivered)
+            {
                 result["part_credit_gap"] = json!(error);
             }
         }

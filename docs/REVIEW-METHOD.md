@@ -327,3 +327,8 @@ I/O failure at publication. Artifact path lookup failures include the underlying
 filesystem error. Exit 0 reports `PASS` when every verified seat
 accepts, or `REQUEST_CHANGES` with the path of the single fix brief. Each output's
 parent directory must already exist.
+
+Checked result sealing uses the same Markdown field parser as the review
+evaluator. A scoped item receives passing credit only from witnessed PASS
+sources that cover its parts. A dissent for a different item is not a
+passing source.

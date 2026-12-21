@@ -3,9 +3,9 @@ use crate::evidence::{regular, EvidenceError};
 use pg_spawnd::record_file::{open_record, MAX_RECORD_BYTES};
 use pg_worker_core::{
     lane_delete::valid_sha,
-    lockfile::lock_for,
-    redact::redact_with_allowlist,
-    review_split::unquoted_lines,
+    lockfile::lock_private,
+    redact::redact_review_answer,
+    review_split::{key_tail, unquoted_lines},
     review_text::{classify_answer, AnswerDecision},
     run::{
         record::{normalize_item_key, run_dir, valid_item_key, RunRecord},
@@ -13,13 +13,14 @@ use pg_worker_core::{
     },
 };
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
     io::Read,
     path::{Path, PathBuf},
     time::Duration,
 };
+
+pub(crate) use pg_worker_core::review_split::digest as sha256;
 
 pub(crate) const REPOSITORY: &str = "checked_review_repository";
 pub(crate) const REFERENCE: &str = "checked_review_result";
@@ -48,18 +49,47 @@ pub(crate) fn repository(card: &Value, checkout: &Path) -> Option<String> {
 
 /// Enroll the local result producer when admission has pinned a repository and review scope.
 pub(crate) fn admit(record: &mut Value, card: &Value, checkout: &Path) {
-    if scope(record).is_some() {
+    if scope(record).is_none()
+        && (record["review_binding"].is_object() || record["review_group"].is_object())
+    {
+        record["checked_review_gap"] = json!("scope_unverified");
+    }
+    if let Some((base, head, _, part)) = scope(record) {
+        let paths = part["paths"].as_array().map_or_else(
+            || crate::review_citation::diff_paths(checkout, Some(base), head),
+            |paths| {
+                paths
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            },
+        );
         if let Some(repository) = repository(card, checkout) {
             record[REPOSITORY] = json!(repository);
+            record["checked_review_paths"] = json!(paths);
+        } else {
+            record[REPOSITORY] = Value::Null;
+            record["checked_review_gap"] = json!("repository_unverified");
         }
     }
 }
 
+/// An explicit enrollment marker keeps newly admitted reviews off the legacy tail path.
+pub(crate) fn requires_checked(record: &Value) -> bool {
+    record[REPOSITORY].is_string()
+        || matches!(
+            record["checked_review_gap"].as_str(),
+            Some("repository_unverified" | "scope_unverified")
+        )
+}
+
 /// Verify that an admitted review retry still has the original registered repository.
 pub(crate) fn same_repository(record: &Value, card: &Value, checkout: &Path) -> bool {
-    record[REPOSITORY]
-        .as_str()
-        .is_none_or(|original| repository(card, checkout).as_deref() == Some(original))
+    !requires_checked(record)
+        || record[REPOSITORY]
+            .as_str()
+            .is_some_and(|original| repository(card, checkout).as_deref() == Some(original))
 }
 
 /// Bind either the measured split part or the fully verified CLI comparison.
@@ -113,9 +143,9 @@ pub(crate) fn serving_witness(attempt: &Value) -> Option<Value> {
             kind,
             "cli_reported" | "response-side-gateway-call-log" | "native_harness"
         )
-        && [model, family].iter().all(|value| {
-            !value.trim().is_empty() && !matches!(*value, "unknown" | "unsure" | "unwitnessed")
-        })
+        && [model, family]
+            .into_iter()
+            .all(pg_worker_core::review_text::known_identity)
         && matches!(finish, "stop" | "end_turn"))
     .then(|| json!({"kind":kind,"model":model,"family":family,"finish_reason":finish}))
 }
@@ -136,13 +166,7 @@ fn result(record: &Value, answer: &str, allow_shas: &BTreeSet<String>) -> Option
     if part.is_null() && record["completion"]["review_binding"] != record["review_binding"] {
         return None;
     }
-    let mut heads = unquoted_lines(answer).filter_map(|line| line.strip_prefix("HEAD:"));
-    if heads.next().map(str::trim) != Some(head) || heads.next().is_some() {
-        return None;
-    }
-    let AnswerDecision::Review(verdict) = classify_answer(record, answer)? else {
-        return None;
-    };
+    let verdict = verified_answer(record, answer, head)?;
     let attempts = record["attempts"].as_array()?;
     let witness = serving_witness(attempts.last()?)?;
     let items = record["item_keys"]
@@ -161,7 +185,16 @@ fn result(record: &Value, answer: &str, allow_shas: &BTreeSet<String>) -> Option
     }
     let mut allow_shas = allow_shas.clone();
     allow_shas.extend([base.to_owned(), head.to_owned()]);
-    let answer = redact_with_allowlist(answer, &allow_shas);
+    let paths: BTreeSet<_> = record["checked_review_paths"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let answer = redact_review_answer(answer, &allow_shas, &paths);
+    if verified_answer(record, &answer, head)? != verdict {
+        return None;
+    }
     Some(json!({
         "version":1,"run_id":run,"owner":owner,"generation":record["generation"],
         "attempt":attempts.len(),"repository":repository,"item_keys":items,
@@ -171,9 +204,25 @@ fn result(record: &Value, answer: &str, allow_shas: &BTreeSet<String>) -> Option
     }))
 }
 
-/// Hash exact bytes for storage and read-back.
-pub(crate) fn sha256(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+/// Validate the same exact answer and one canonical HEAD field both at seal and load.
+pub(crate) fn verified_answer(
+    record: &Value,
+    answer: &str,
+    head: &str,
+) -> Option<pg_worker_core::review_split::SeatVerdict> {
+    let mut heads = unquoted_lines(answer).filter_map(|line| key_tail(line, "HEAD"));
+    if heads
+        .next()
+        .map(|tail| tail.trim().trim_matches(['*', '_', '`']).trim())
+        != Some(head)
+        || heads.next().is_some()
+    {
+        return None;
+    }
+    match classify_answer(record, answer)? {
+        AnswerDecision::Review(verdict) => Some(verdict),
+        AnswerDecision::GuardFailure => None,
+    }
 }
 
 /// Read an existing sealed artifact within the run record size limit.
@@ -203,7 +252,7 @@ fn seal(state: &Path, record: &RunRecord, result: &Value) -> Result<Value, Evide
     if expected.len() as u64 > MAX_RECORD_BYTES {
         return Err(EvidenceError::Invalid);
     }
-    let _lock = lock_for(&dir.join("checked-review.lock"), Duration::from_secs(1))
+    let _lock = lock_private(&dir.join("checked-review.lock"), Duration::from_secs(1))
         .map_err(|_| EvidenceError::Lock)?;
     let saved = match sealed_bytes(&path) {
         Ok(saved) => saved,
@@ -254,122 +303,5 @@ pub(crate) fn publish(
 }
 
 #[cfg(test)]
-mod checked_answer_tests {
-    use super::*;
-    use crate::review_artifacts::publish;
-    use pg_worker_core::run::record::Status;
-    use std::fs;
-
-    /// An exact-head seat can use only the complete answer rendered from its closed stream.
-    #[test]
-    fn scoped_review_publication_refuses_a_saved_tail_without_a_complete_answer() {
-        let state = tempfile::tempdir().unwrap();
-        let run = state.path().join("runs/run-fixture");
-        fs::create_dir_all(&run).unwrap();
-        let log = run.join("live.log");
-        let head = "a".repeat(40);
-        let answer =
-            format!("HEAD: {head}\nFILES READ: src/lib.rs\nVERDICT: PASS\nTEST_GAMING: no\n");
-        let result_frame = json!({"type":"result","is_error":false,"result":answer});
-        let base = json!({
-            "run_id":"run-fixture","role":"review","status":"completed","head_sha":head,
-            "live_log":log,"chosen_leg":{"id":"fixture-claude","harness":"claude"},
-            "review_binding":{"base_sha":"b".repeat(40),"head_sha":head,"diff_sha256":"c".repeat(64)},
-            "stdout_tail":answer,
-        });
-        fs::write(run.join("record.json"), base.to_string()).unwrap();
-        let mut record = RunRecord::read(state.path(), "run-fixture").unwrap();
-        fs::write(&log, result_frame.to_string()).unwrap();
-        publish(
-            state.path(),
-            &mut record,
-            Status::Completed,
-            &BTreeSet::new(),
-        );
-        assert_ne!(record.get("review_result"), Some(&json!("verdict")));
-
-        fs::write(&log, format!("{result_frame}\n")).unwrap();
-        record.set("stdout_tail", json!("diagnostic output"));
-        publish(
-            state.path(),
-            &mut record,
-            Status::Completed,
-            &BTreeSet::new(),
-        );
-        assert_eq!(record.get("review_result"), Some(&json!("verdict")));
-    }
-
-    /// A terminal artifact binds its complete answer to the actual admitted attempt.
-    #[test]
-    fn checked_review_capture_requires_the_current_attempt_witness() {
-        let state = tempfile::tempdir().unwrap();
-        let run = state.path().join("runs/run-fixture");
-        fs::create_dir_all(&run).unwrap();
-        let log = run.join("live.log");
-        let head = "a".repeat(40);
-        let binding = json!({
-            "base_sha":"b".repeat(40), "head_sha":head, "diff_sha256":"c".repeat(64),
-        });
-        let answer = format!(
-            "{}HEAD: {head}\nVERDICT: REQUEST_CHANGES\n",
-            "fixture review line.\n".repeat(2_500),
-        );
-        let result_frame = json!({"type":"result","is_error":false,"result":answer});
-        let base = json!({
-            "run_id":"run-fixture","role":"review","status":"completed","exit_code":0,
-            "host":"fixture-owner","item_key":"example:ONE","head_sha":head,
-            "live_log":log,"chosen_leg":{"id":"fixture-claude","harness":"claude"},
-            "review_binding":binding,"completion":{"review_binding":binding},
-            "checked_review_repository":"fixture-repo",
-            "attempts":[
-                {"status":"completed","witness_kind":"cli_reported","served_family":"anthropic",
-                 "served_model":"claude-sonnet-5-5","finish_reason":"stop"},
-                {"status":"completed"}
-            ],
-            "stdout_tail":"VERDICT: PASS"
-        });
-        fs::write(run.join("record.json"), base.to_string()).unwrap();
-        fs::write(&log, format!("{result_frame}\n")).unwrap();
-        let mut record = RunRecord::read(state.path(), "run-fixture").unwrap();
-        publish(
-            state.path(),
-            &mut record,
-            Status::Completed,
-            &BTreeSet::new(),
-        );
-        let path = run.join("checked-review-2.json");
-        assert!(!path.exists());
-
-        let first = &base["attempts"][0];
-        record.set("attempts", json!([first, first]));
-        publish(
-            state.path(),
-            &mut record,
-            Status::Completed,
-            &BTreeSet::new(),
-        );
-        let stored = pg_spawnd::record_file::read_json(&path).unwrap();
-        assert_eq!(stored["attempt"], 2);
-        assert_eq!(stored["run_id"], "run-fixture");
-        assert_eq!(stored["answer"], answer);
-        assert_eq!(stored["verdict"], "REQUEST_CHANGES");
-        assert_eq!(stored["witness"]["family"], "anthropic");
-        assert!(record.get("checked_review_result").unwrap()["artifact_digest"].is_string());
-
-        let changed = json!({"type":"result","is_error":false,"result":format!(
-            "HEAD: {head}\nVERDICT: FAIL\n"
-        )});
-        fs::write(&log, format!("{changed}\n")).unwrap();
-        publish(
-            state.path(),
-            &mut record,
-            Status::Completed,
-            &BTreeSet::new(),
-        );
-        assert_eq!(
-            record.get("checked_review_gap"),
-            Some(&json!("artifact_refused"))
-        );
-        assert_eq!(pg_spawnd::record_file::read_json(&path).unwrap(), stored);
-    }
-}
+#[path = "checked_run_result_tests.rs"]
+mod checked_answer_tests;

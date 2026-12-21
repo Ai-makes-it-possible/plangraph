@@ -540,3 +540,9 @@ identities. Use an independently authenticated all-project principal to post
 a bounded project window to `/v1/part_review_receipts` after restarting the
 client. Match the event and stored receipt to the exact item, epoch, round,
 head and source run IDs before recording the canary.
+
+The outbox delivers each item independently and returns the persisted receipt
+on exact replay. Retryable delivery failures remain pending for their item.
+The native service also accepts `--ready-file PATH` and writes the bound host
+and port after its authenticated routes are installed. Bind port zero to
+let the operating system allocate a fixture port without a handoff race.

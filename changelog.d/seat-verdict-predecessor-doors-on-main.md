@@ -1,1 +1,1 @@
-Capture witnessed terminal review answers in Rust and expose a scoped, signed owner wire for checked attempts. Add per-item split-review bundles, a dedicated Keeper outbox and transactional reconciliation receipts with authorized read-back.
+Validate signed review results and current owner grants, preserve verified answer bytes across join checks, and reconcile per-item split-review credit with independently replayable Keeper receipts and explicit ownership holds.

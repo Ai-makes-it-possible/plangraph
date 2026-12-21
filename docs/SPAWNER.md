@@ -676,3 +676,9 @@ seals the checked roster and ownership record. The Rust outbox uses an exact
 Keeper round and head and preserves the immutable request on retry. See
 [split-review receipt read-back](keeper-operations.md#split-review-receipt-read-back)
 and the [checked owner wire](operations/spawner-run-queries.md#checked-review-owner-wire).
+
+Per-item credit uses the assignments selected by the split join, including
+verified replacements and compatible prior-head results. Measured file
+ownership includes both names in a rename chain. Pinned contract-reader
+edges and explicit item holds are recorded with the generation. A held item
+does not prevent delivery of an independent, fully covered item.

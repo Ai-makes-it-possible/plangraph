@@ -562,3 +562,7 @@ has an inherited checked-result channel. For a split seat append
 `/<manifest-digest>/<part-index>`. The GO command checks the returned item and
 part head, split binding when present, and witnessed reviewer family before
 evaluating the same review text. This input needs no caller-local review file.
+
+Only a verified broker result can use the checked verdict format in a GO
+row. The evidence reader confirms the serving family against the required
+seat and resolves aliases through the Keeper family table.

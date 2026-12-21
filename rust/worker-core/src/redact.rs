@@ -71,24 +71,33 @@ fn patterns() -> &'static [regex::Regex] {
 
 /// Replace secret-shaped text, including credential-name assignments.
 pub fn redact(text: &str) -> String {
-    redact_inner(text, Mode::Full, &BTreeSet::new())
+    redact_inner(text, Mode::Full, &BTreeSet::new(), &BTreeSet::new())
 }
 
 /// Replace secret-shaped text while preserving exact word-boundary 40-hex shas in `allow_shas`.
 /// Entries that are not exactly 40 hex digits are ignored, so no word can be allowlisted.
 pub fn redact_with_allowlist(text: &str, allow_shas: &BTreeSet<String>) -> String {
+    redact_review_answer(text, allow_shas, &BTreeSet::new())
+}
+
+/// Preserve pinned repository paths from the generic blob heuristic in review evidence.
+pub fn redact_review_answer(
+    text: &str,
+    allow_shas: &BTreeSet<String>,
+    paths: &BTreeSet<&str>,
+) -> String {
     let exact: BTreeSet<String> = allow_shas
         .iter()
         .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
         .map(|s| s.to_ascii_lowercase())
         .collect();
-    redact_inner(text, Mode::Full, &exact)
+    redact_inner(text, Mode::Full, &exact, paths)
 }
 
 /// Spawner-read source only: leave computed credential-name assignments
 /// readable; literal values are masked like everywhere else.
 pub fn redact_source(text: &str) -> String {
-    redact_inner(text, Mode::Source, &BTreeSet::new())
+    redact_inner(text, Mode::Source, &BTreeSet::new(), &BTreeSet::new())
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -97,7 +106,12 @@ enum Mode {
     Source,
 }
 
-fn redact_inner(text: &str, mode: Mode, allow_shas: &BTreeSet<String>) -> String {
+fn redact_inner(
+    text: &str,
+    mode: Mode,
+    allow_shas: &BTreeSet<String>,
+    paths: &BTreeSet<&str>,
+) -> String {
     let rs = patterns();
     let out = rs[0].replace_all(text, REDACTED).into_owned();
     let out = rs[1].replace_all(&out, REDACTED).into_owned();
@@ -133,12 +147,21 @@ fn redact_inner(text: &str, mode: Mode, allow_shas: &BTreeSet<String>) -> String
     // 8. Long blobs must mix digits and letters; plain words and paths survive.
     rs[8]
         .replace_all(&out, |m: &regex::Captures| {
-            super::redact_tokens::redact_blob(
-                m.get(0).unwrap().as_str(),
-                &rs[8],
-                &rs[7],
-                allow_shas,
-            )
+            let token = m.get(0).unwrap();
+            // A match can end at a dot in a path. Preserve it only when the
+            // complete pinned path occurs as a literal citation at this offset.
+            if paths.iter().any(|path| {
+                let path = *path;
+                path.starts_with(token.as_str())
+                    && out[token.start()..].strip_prefix(path).is_some_and(|tail| {
+                        tail.chars().next().is_none_or(|next| {
+                            next.is_whitespace() || matches!(next, ':' | '`' | ',' | ')' | ']')
+                        })
+                    })
+            }) {
+                return token.as_str().to_owned();
+            }
+            super::redact_tokens::redact_blob(token.as_str(), &rs[8], &rs[7], allow_shas)
         })
         .into_owned()
 }

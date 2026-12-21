@@ -349,3 +349,34 @@ fn extract(live_log: &str, harness: Option<&str>) -> Option<String> {
 #[cfg(test)]
 #[path = "review_text_tests.rs"]
 mod tests;
+
+/// Whether a witnessed identity is nonempty and is not an unavailable placeholder.
+pub fn known_identity(value: &str) -> bool {
+    let value = value.trim();
+    !value.is_empty()
+        && !["unknown", "unsure", "unwitnessed", "null"]
+            .iter()
+            .any(|placeholder| value.eq_ignore_ascii_case(placeholder))
+}
+
+/// Return the leading finding token and its payload for plaintext or Markdown lists.
+pub fn finding_head(line: &str) -> Option<(&str, &str)> {
+    fn lead(s: &str) -> &str {
+        s.trim_start_matches(|c: char| c.is_whitespace() || "#-*[(".contains(c))
+    }
+    let mut rest = lead(line);
+    let digits = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+    if digits.len() < rest.len() {
+        rest = lead(digits.strip_prefix(['.', ')'])?);
+    }
+    rest = lead(rest.strip_prefix("FINDING:").unwrap_or(rest));
+    if let Some(tail) = rest.strip_prefix("NEW-REQ") {
+        if !tail.starts_with(char::is_alphanumeric) {
+            return Some(("NEW-REQ", tail));
+        }
+    }
+    let end = rest
+        .find(|c: char| !c.is_alphanumeric())
+        .unwrap_or(rest.len());
+    Some(rest.split_at(end))
+}

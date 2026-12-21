@@ -1,15 +1,18 @@
 //! Exercise the installed exact-ID owner wire with disposable signing and run state.
+#![cfg(unix)]
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::Write,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     time::{SystemTime, UNIX_EPOCH},
 };
 
+#[path = "common/checked_run_result_client.rs"]
+mod checked_client;
 #[cfg(unix)]
 mod common;
 
@@ -28,7 +31,7 @@ impl Fixture {
         let config = root.path().join("config/plangraph");
         let state = root.path().join("state");
         let run = state.join("runs/run-seat");
-        fs::create_dir_all(&config).unwrap();
+        pg_worker_core::run::record_io::ensure_private_dir(&config).unwrap();
         fs::create_dir_all(&run).unwrap();
         let key = config.join("identity");
         assert!(Command::new("ssh-keygen")
@@ -42,13 +45,14 @@ impl Fixture {
         let base = "b".repeat(40);
         let diff = "c".repeat(64);
         let scope = json!({"version":1,"kind":"review","item_key":"demo:CHECKED","head":head});
-        fs::write(
-            config.join("result-trust.json"),
+        pg_worker_core::run::record_io::atomic_write_private(
+            &config.join("result-trust.json"),
             json!({
                 "version":1,"local_host":"owner","signing_identity_file":"identity",
                 "issuers":{"requester":{"principal":"issuer","key":public.trim()}}
             })
-            .to_string(),
+            .to_string()
+            .as_bytes(),
         )
         .unwrap();
         pg_worker_core::run::record_io::atomic_write_private(
@@ -94,12 +98,24 @@ impl Fixture {
     }
 
     fn invoke_run(&self, run: &str, operation: &str, attempt: Value, head: &str) -> Output {
+        self.invoke_audience(run, operation, attempt, head, "owner")
+    }
+
+    /// Send a signed request for the specified owner so audience refusal is observable.
+    fn invoke_audience(
+        &self,
+        run: &str,
+        operation: &str,
+        attempt: Value,
+        head: &str,
+        audience: &str,
+    ) -> Output {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_secs();
         let assertion = json!({
-            "version":1,"issuer_host":"requester","audience_host":"owner","principal_id":"fixture",
+            "version":1,"issuer_host":"requester","audience_host":audience,"principal_id":"fixture",
             "grant_id":"grant-one","operation":operation,"run_id":run,"generation":null,
             "attempt":attempt,"scope":{"version":1,"kind":"review","item_key":"demo:CHECKED","head":head},
             "issued_at":now,"expires_at":now+60,"request_id":"request-one"
@@ -127,6 +143,12 @@ impl Fixture {
 #[cfg(unix)]
 #[test]
 fn routed_review_returns_checked_owner_result() {
+    for retry in [false, true] {
+        checked_routed_result(retry);
+    }
+}
+
+fn checked_routed_result(retry: bool) {
     use pg_worker_core::{executable_test_support::write_private_executable, git_test_support};
     use std::time::Duration;
 
@@ -177,15 +199,28 @@ fn routed_review_returns_checked_owner_result() {
     );
     let leg = json!({"id":"claude-sonnet-5-5-high","model":"claude-sonnet-5-5-high","harness":"claude","family":"claude"});
     let route = fixture.root.path().join("route");
-    let plan = json!({"first_leg":leg,"legs":[leg]});
+    let legs = if retry {
+        vec![
+            json!({"id":"free","model":"free","harness":"free","family":"deepseek"}),
+            leg,
+        ]
+    } else {
+        vec![leg]
+    };
+    let plan = json!({"first_leg":legs[0],"legs":legs});
     write_private_executable(&route, &format!("#!/bin/sh\nprintf '%s' '{plan}'\n"));
     let launch = fixture.root.path().join("launch");
     let launch_doc = json!({"argv":[program,"--input-format","stream-json"],"cwd":repo,"env":{},
         "stdin":format!("{}\n",json!({"event":"user","message":{"role":"user","content":"review"}})),"prompt":"review"});
-    write_private_executable(
-        &launch,
-        &format!("#!/bin/sh\ncat >/dev/null\nprintf '%s' '{launch_doc}'\n"),
-    );
+    let launch_script = if retry {
+        let quota = json!({"argv":["/bin/sh","-c",
+            "echo RESOURCE_EXHAUSTED Individual quota reached >&2; exit 1"],
+            "cwd":repo,"env":{},"stdin":"review","prompt":"review"});
+        format!("#!/bin/sh\nrequest=$(cat)\ncase \"$request\" in *claude-sonnet-5-5-high*) printf '%s' '{launch_doc}';; *) printf '%s' '{quota}';; esac\n")
+    } else {
+        format!("#!/bin/sh\ncat >/dev/null\nprintf '%s' '{launch_doc}'\n")
+    };
+    write_private_executable(&launch, &launch_script);
     let socket = fixture.root.path().join("socket");
     let child = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
         .args(["serve", "--no-scope", "--host-id", "owner", "--socket"])
@@ -197,20 +232,22 @@ fn routed_review_returns_checked_owner_result() {
         .env("PG_SPAWND_ADAPTER", route)
         .env("PG_SPAWND_LAUNCH_CMD", launch)
         .env("PLANGRAPH_RELIABILITY_LEG_REF", "on")
+        .env("PLANGRAPH_RELIABILITY_INLINE_REVIEW_DIFF", "on")
         .spawn()
         .unwrap();
     let _guard = common::ChildGuard { child };
     let mut client = common::McpClient::connect(&socket);
     client.set_response_timeout(Duration::from_secs(45));
     client.initialize();
-    let reply = client.request(
-        "tools/call",
-        json!({"name":"plangraph_agent_spawn","arguments":{
-            "role":"review","leg":"claude-cli","writer_families":["openai"],"prompt":"review",
+    let mut request = json!({"name":"plangraph_agent_spawn","arguments":{
+            "role":"review","writer_families":["openai"],"prompt":"review",
             "card":{"item_key":"demo:CHECKED","estimate_tokens":1000,"cwd":repo,
                  "diff_ref":{"repo":repo,"base":base,"head":head}},"wait_seconds":20,"verbose":true
-        }}),
-    );
+    }});
+    if !retry {
+        request["arguments"]["leg"] = json!("claude-cli");
+    }
+    let reply = client.request("tools/call", request);
     let record: Value = serde_json::from_str(
         reply["result"]["content"][0]["text"]
             .as_str()
@@ -218,16 +255,63 @@ fn routed_review_returns_checked_owner_result() {
     )
     .unwrap();
     assert_eq!(record["status"], "completed", "{record}");
+    assert_eq!(
+        record["attempts"].as_array().unwrap().len(),
+        1 + usize::from(retry)
+    );
     let run = record["run_id"].as_str().unwrap();
     let lookup = fixture.invoke_run(run, "resolve", Value::Null, &head);
     let (header, _) = frame(&lookup);
     assert_eq!(header["complete"], true);
+    assert_eq!(header["attempt"]["attempt_id"], 1 + usize::from(retry));
+    if retry {
+        let old = fixture.invoke_run(run, "fetch", json!({"attempt_id":1}), &head);
+        assert!(!old.status.success() && old.stdout.is_empty());
+    }
     let fetched = fixture.invoke_run(run, "fetch", header["attempt"].clone(), &head);
-    let (_, body) = frame(&fetched);
+    let (header, body) = frame(&fetched);
+    assert_eq!(header["digest"], format!("{:x}", Sha256::digest(body)));
+    assert_eq!(header["byte_length"], body.len());
     let result: Value = serde_json::from_slice(body).unwrap();
     assert_eq!(result["witness"]["family"], "anthropic");
+    assert_eq!(result["witness"]["kind"], "cli_reported");
+    assert_eq!(result["witness"]["finish_reason"], "stop");
+    assert_eq!(
+        result["answer_digest"],
+        format!("{:x}", Sha256::digest(answer.as_bytes()))
+    );
     assert_eq!(result["head"], head);
     assert_eq!(result["answer"], answer);
+    let client = checked_client::installed(&fixture, run, &head);
+    assert!(
+        client.status.success(),
+        "{}",
+        String::from_utf8_lossy(&client.stderr)
+    );
+    let through_client: Value = serde_json::from_slice(&client.stdout).unwrap();
+    assert_eq!(through_client["answer"], answer);
+    assert_eq!(through_client["artifact_digest"], header["digest"]);
+    let through_mcp = checked_client::mcp(&fixture, &socket, run, &head);
+    assert_eq!(through_mcp, through_client);
+    let unenrolled = client_without_checked_grant(&socket, run, &head);
+    assert!(
+        unenrolled["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("checked result grant unavailable"),
+        "{unenrolled}"
+    );
+}
+
+fn client_without_checked_grant(socket: &Path, run: &str, head: &str) -> Value {
+    let mut client = common::McpClient::connect(socket);
+    client.initialize();
+    client.request(
+        "tools/call",
+        json!({"name":"plangraph_agent_result","arguments":{
+            "run_id":run,"checked_item":"demo:CHECKED","checked_head":head
+        }}),
+    )
 }
 
 /// Send a complete bounded request and collect the child response.
@@ -285,6 +369,55 @@ fn checked_owner_refuses_stale_or_unauthorized_result() {
         assert!(!refusal.status.success());
         assert!(refusal.stdout.is_empty());
     }
+    let wrong_owner =
+        fixture.invoke_audience("run-seat", "fetch", current.clone(), &fixture.head, "other");
+    assert!(!wrong_owner.status.success() && wrong_owner.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&wrong_owner.stderr).contains("invalid result assertion"));
+    let path = fixture.artifact.with_file_name("record.json");
+    let original: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    for (key, value, message) in [
+        (
+            "origin_receipt",
+            json!(true),
+            "result owner or scope does not match",
+        ),
+        (
+            "status",
+            json!("running"),
+            "checked result evidence is absent or invalid",
+        ),
+        (
+            "attempts",
+            json!([original["attempts"][0], original["attempts"][0]]),
+            "result attempt is stale",
+        ),
+    ] {
+        let mut record = original.clone();
+        record[key] = value;
+        fs::write(&path, record.to_string()).unwrap();
+        let failed = fixture.invoke("fetch", current.clone(), &fixture.head);
+        assert!(failed.stdout.is_empty() && !failed.status.success());
+        let stderr = String::from_utf8_lossy(&failed.stderr);
+        assert!(stderr.contains(message), "{stderr}");
+        assert!(!stderr.contains("FILES READ") && !stderr.contains("signature_b64"));
+    }
+    fs::write(path, original.to_string()).unwrap();
+    let ungranted = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+        .args([
+            "result",
+            "run-seat",
+            "--checked-item",
+            "demo:CHECKED",
+            "--checked-head",
+            &fixture.head,
+        ])
+        .env_remove("PLANGRAPH_RESULT_HANDLE")
+        .env("PG_SPAWND_INSTALLED_LAUNCHER", "1")
+        .output()
+        .unwrap();
+    assert!(!ungranted.status.success() && ungranted.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&ungranted.stderr).contains("checked result grant unavailable"));
+
     fs::write(&fixture.artifact, "{}").unwrap();
     let refusal = fixture.invoke("fetch", current.clone(), &fixture.head);
     assert!(!refusal.status.success());

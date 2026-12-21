@@ -1,8 +1,7 @@
 //! `pg-spawnd shim`: bridge stdin/stdout to the local MCP server socket.
 //!
-//! Bytes are copied verbatim in both directions; the bridge exits 0 when either
-//! side closes. Stdio is bridged through blocking reads/writes on the blocking
-//! pool so the two copies can proceed concurrently.
+//! Ordinary traffic is forwarded to the local daemon. A shim launched with a
+//! private result broker resolves scoped review calls on that channel.
 
 use std::collections::VecDeque;
 use std::future::Future;
@@ -10,6 +9,10 @@ use std::io::{Read, Write};
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
+
+#[cfg(unix)]
+#[path = "shim_checked_result.rs"]
+mod checked_result;
 
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -90,7 +93,11 @@ pub(crate) fn run(socket: Option<String>) -> Result<(), String> {
     let runtime = runtime()?;
     let result = runtime.block_on(async {
         let stream = connect_with_deadline(crate::transport_unix::connect(&path)).await?;
-        bridge(stream).await
+        if pg_worker_core::review_split::has_result_handle() {
+            checked_result::bridge(stream).await
+        } else {
+            bridge(stream).await
+        }
     });
     // A stalled stdout writer must not extend the bounded EOF drain forever.
     runtime.shutdown_timeout(std::time::Duration::ZERO);

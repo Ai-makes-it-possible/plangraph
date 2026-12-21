@@ -541,35 +541,7 @@ fn advance(
     attempts.push(json!({"leg":leg,"status":"running"}));
     let next_attempt = attempts.len() as u32;
     record.set("attempts", json!(attempts));
-    for key in [
-        "reason",
-        "error",
-        "exit_code",
-        "request_side_model",
-        "witness_kind",
-        "served_model_mismatch",
-        "verdict",
-        "findings",
-        "test_gaming",
-        "finish_reason",
-        "completion",
-        "review_binding_error",
-        "review_status",
-        crate::checked_run_result::REFERENCE,
-        "checked_review_gap",
-    ] {
-        record.set(key, Value::Null);
-    }
-    for key in ["served_model", "served_family"] {
-        record.set(key, json!("unwitnessed"));
-    }
-    record.set(
-        "served_witness_reason",
-        json!("no authenticated harness telemetry; skipped or unobserved leg"),
-    );
-    for key in ["stdout_tail", "stderr_tail"] {
-        record.set(key, json!(""));
-    }
+    clear_terminal_review(record);
     for event in launch.events.unwrap_or_default() {
         let _ = record.push_event(Value::Object(event));
     }
@@ -627,6 +599,39 @@ fn advance(
     })
 }
 
+/// Reset terminal evidence atomically with the next attempt's record state.
+fn clear_terminal_review(record: &mut RunRecord) {
+    for key in [
+        "reason",
+        "error",
+        "exit_code",
+        "request_side_model",
+        "witness_kind",
+        "served_model_mismatch",
+        "verdict",
+        "findings",
+        "test_gaming",
+        "finish_reason",
+        "completion",
+        "review_binding_error",
+        "review_status",
+        crate::checked_run_result::REFERENCE,
+        "checked_review_gap",
+    ] {
+        record.set(key, Value::Null);
+    }
+    for key in ["served_model", "served_family"] {
+        record.set(key, json!("unwitnessed"));
+    }
+    record.set(
+        "served_witness_reason",
+        json!("no authenticated harness telemetry; skipped or unobserved leg"),
+    );
+    for key in ["stdout_tail", "stderr_tail"] {
+        record.set(key, json!(""));
+    }
+}
+
 mod witness;
 pub(crate) use witness::witness;
 
@@ -634,6 +639,36 @@ pub(crate) use witness::witness;
 mod tests {
     use super::*;
     use pg_worker_core::run::record::new_run_id;
+
+    /// A retry cannot retain the prior artifact or silently change its pinned repository.
+    #[test]
+    fn checked_retry_refuses_an_unregistered_repository_and_clears_terminal_evidence() {
+        let root = tempfile::tempdir().unwrap();
+        let run = new_run_id();
+        let record = runs::create(
+            root.path(),
+            &run,
+            "fixture",
+            json!({"role":"review","checked_review_repository":"fixture",
+                "checked_review_result":{"version":1,"attempt":1},"checked_review_gap":"fixture",
+                "attempts":[{"status":"completed"},{"status":"running"}]}),
+            Status::Running,
+        );
+        let mut record = record.ok().expect("retry fixture record");
+        assert!(!crate::checked_run_result::same_repository(
+            &record.to_value(),
+            &Value::Null,
+            root.path()
+        ));
+        clear_terminal_review(&mut record);
+        assert_eq!(record.get("checked_review_result"), Some(&Value::Null));
+        assert_eq!(record.get("checked_review_gap"), Some(&Value::Null));
+        assert_eq!(
+            record.get("checked_review_repository"),
+            Some(&json!("fixture"))
+        );
+        assert_eq!(record.get("attempts").unwrap().as_array().unwrap().len(), 2);
+    }
 
     #[test]
     fn retries_admit_a_deferred_mimo_after_the_last_non_mimo_attempt() {

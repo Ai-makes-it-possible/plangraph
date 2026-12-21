@@ -49,5 +49,14 @@ the frame. Refusals return a nonzero status and omit the response frame.
 A trusted Unix launcher can pass a connected result channel on descriptor 3
 and select it with `PLANGRAPH_RESULT_HANDLE=3`. The installed command
 `plangraph-spawn result RUN_ID --checked-item ITEM --checked-head HEAD` uses
-that channel and checks the returned scope and both digests. Ordinary status,
-wait and run-result metadata queries need no result grant.
+that channel and checks the returned scope and both digests. The MCP
+`plangraph_agent_result` call accepts `run_id`, `checked_item` and
+`checked_head` through an enrolled `pg-spawnd shim`. The public daemon
+refuses scoped fetches sent directly to its socket. Ordinary status, wait
+and run-result metadata queries need no result grant.
+
+The Unix owner reads trust and grant files relative to one verified directory
+descriptor. Unsupported permission models hold owner authorization. Retry a
+signature-verifier availability error. An invalid assertion requires a fresh
+valid request. The checked answer has one unquoted HEAD field. Its verdict
+and head are verified again after redaction and on owner read-back.

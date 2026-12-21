@@ -188,11 +188,24 @@ impl<'a> Transport<'a> {
             .header("Authorization", &self.authorization)
             .send_json(&entry.body)
             .map_err(http_error)?;
-        if response.status().as_u16() != 200 {
-            return Err(io::Error::other(format!(
-                "keeper HTTP {}",
-                response.status().as_u16()
-            )));
+        let status = response.status().as_u16();
+        if status != 200 {
+            if matches!(status, 400 | 401 | 403 | 404 | 409) {
+                let refusal: Value = response.body_mut().read_json().map_err(http_error)?;
+                if let Some(code) = refusal["error"].as_str() {
+                    // Keep missing proof retryable; all scopes still deliver independently.
+                    if code != "unavailable"
+                        && !refusal["msg"]
+                            .as_str()
+                            .is_some_and(|msg| msg.starts_with("protected "))
+                    {
+                        return Ok(
+                            json!({"id":entry.id,"result":"refused","code":code,"msg":refusal["msg"]}),
+                        );
+                    }
+                }
+            }
+            return Err(io::Error::other(format!("keeper HTTP {status}")));
         }
         let receipt: Value = response.body_mut().read_json().map_err(http_error)?;
         request.check_receipt(&receipt)?;

@@ -1,6 +1,8 @@
 //! Shared entry point for submitting a pinned review to the split executor.
 #[path = "review_part_client/result.rs"]
 mod result;
+#[cfg(unix)]
+pub use result::has_result_handle;
 pub use result::{checked_review, take_result_handle};
 
 use super::{measure_review_patches, plan_review_parts, ReviewLimits};
@@ -42,7 +44,8 @@ impl PathClaims {
         };
         for key in trailers.split('\x1f').map(str::trim) {
             if valid_item_key(key) && normalize_item_key(key) == key {
-                claims.ambiguous |= !claims.candidates.is_empty();
+                claims.ambiguous |=
+                    !claims.candidates.is_empty() && !claims.candidates.contains(key);
                 claims.candidates.insert(key.into());
             } else {
                 claims.unattributed = true;
@@ -348,6 +351,53 @@ mod ownership_tests {
             ReviewPathOwnership::Ambiguous {
                 candidates: Default::default(),
                 unattributed: true,
+            }
+        );
+    }
+
+    /// Clean merges preserve branch ownership and a later deletion follows both rename names.
+    #[test]
+    fn measured_ownership_follows_rename_deletion_through_clean_merge() {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        let git = |args: &[&str]| {
+            let output = crate::git_test_support::command(root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{args:?}: {output:?}");
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        };
+        git(&["init", "-qb", "main"]);
+        std::fs::write(root.join("first.rs"), "fixture").unwrap();
+        git(&["add", "first.rs"]);
+        git(&["commit", "-qm", "base"]);
+        let base = git(&["rev-parse", "HEAD"]);
+        git(&["checkout", "-qb", "review"]);
+        git(&["mv", "first.rs", "second.rs"]);
+        git(&[
+            "commit",
+            "-qm",
+            "rename\n\nPlan-Item: example:ONE\nPlan-Item: example:ONE",
+        ]);
+        git(&["checkout", "-q", "main"]);
+        git(&["merge", "--no-ff", "-qm", "merge", "review"]);
+        let merged = git(&["rev-parse", "HEAD"]);
+        let (_, owned) = measure_review_patches_and_ownership(root, &base, &merged, None).unwrap();
+        assert_eq!(
+            owned["first.rs"],
+            ReviewPathOwnership::Owned("example:ONE".into())
+        );
+        git(&["rm", "second.rs"]);
+        git(&["commit", "-qm", "delete\n\nPlan-Item: example:TWO"]);
+        let deleted = git(&["rev-parse", "HEAD"]);
+        let (_, ownership) =
+            measure_review_patches_and_ownership(root, &base, &deleted, None).unwrap();
+        assert_eq!(
+            ownership["first.rs"],
+            ReviewPathOwnership::Ambiguous {
+                candidates: ["example:ONE".into(), "example:TWO".into()].into(),
+                unattributed: false,
             }
         );
     }

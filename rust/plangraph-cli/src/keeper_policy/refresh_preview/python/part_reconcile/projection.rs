@@ -50,39 +50,51 @@ pub(super) unsafe extern "C" fn read(config: Raw, args: Raw) -> Raw {
                 "expected a project and a receipt window of at most 31 days",
             );
         }
-        let response = window_rows(py, &store, &window)?;
+        let Some(response) = window_rows(py, &store, &window)? else {
+            return Ok(None);
+        };
         let seal = digest(&serde_json::to_vec(&response).map_err(|error| error.to_string())?);
         py.json(&json!({"window":response,"digest":seal})).map(Some)
     })
 }
 
 /// Project the immutable request, receipt, and actual run contributors from the store.
-fn window_rows(py: &Python, store: &Object<'_>, window: &Window) -> Result<Value> {
+fn window_rows(py: &Python, store: &Object<'_>, window: &Window) -> Result<Option<Value>> {
     let start = store.method("_iso", &[&py.json(&window.since)?])?;
     let end = store.method("_iso", &[&py.json(&window.until)?])?;
-    let params = py.arguments(&[&py.text(VERB)?, &py.text(&window.project)?, &start, &end])?;
+    let project = py.text(&window.project)?;
+    let params = py.arguments(&[
+        &py.text(VERB)?,
+        &project,
+        &start,
+        &end,
+        &project,
+        &start,
+        &end,
+    ])?;
     let sql = py.text(
-        "SELECT o.entry_id,o.result,o.seen_at,(SELECT MAX(seq) FROM events) AS revision
-        FROM op_receipts o JOIN items i ON i.key=o.key WHERE o.verb=? AND i.project=?
-        AND o.seen_at>=? AND o.seen_at<? ORDER BY o.seen_at,o.entry_id LIMIT 2001",
+        "WITH receipts AS (
+            SELECT o.entry_id,o.result,o.seen_at FROM op_receipts o JOIN items i ON i.key=o.key
+            WHERE o.verb=? AND i.project=? AND o.seen_at>=? AND o.seen_at<?
+            ORDER BY o.seen_at,o.entry_id LIMIT 2001
+        ), snapshot AS (
+            SELECT (SELECT MAX(seq) FROM events) AS revision,
+                EXISTS(SELECT 1 FROM op_receipts o JOIN items i ON i.key=o.key
+                WHERE o.verb='seat_outcome' AND i.project=? AND o.seen_at>=? AND o.seen_at<?) AS legacy
+        )
+        SELECT receipts.*,snapshot.* FROM snapshot LEFT JOIN receipts ON true
+        ORDER BY receipts.seen_at,receipts.entry_id",
     )?;
-    let rows = store
-        .attr("conn")?
-        .method("execute", &[&sql, &params])?
-        .method("fetchall", &[])?;
+    let Some(cursor) = super::store::call(&store.attr("conn")?, "execute", &[&sql, &params])?
+    else {
+        return Ok(None);
+    };
+    let Some(rows) = super::store::call(&cursor, "fetchall", &[])? else {
+        return Ok(None);
+    };
     let mut records = Vec::new();
     let mut revision = Value::Null;
-    // Legacy settlements do not carry a family proof in this projection.
-    let legacy = py.text(
-        "SELECT 1 FROM op_receipts o JOIN items i ON i.key=o.key
-        WHERE o.verb='seat_outcome' AND i.project=? AND o.seen_at>=? AND o.seen_at<? LIMIT 1",
-    )?;
-    let bound = py.arguments(&[&py.text(&window.project)?, &start, &end])?;
-    let old = store
-        .attr("conn")?
-        .method("execute", &[&legacy, &bound])?
-        .method("fetchone", &[])?;
-    let mut complete = !old.truth()?;
+    let mut complete = true;
     let count = rows.method("__len__", &[])?.decode_json::<usize>()?;
     for index in 0..count.min(2000) {
         let record = rows.method("__getitem__", &[&py.int(index as _)?])?;
@@ -92,6 +104,10 @@ fn window_rows(py: &Python, store: &Object<'_>, window: &Window) -> Result<Value
             .call(&[&record], &[])?
             .decode_json()?;
         revision = record["revision"].clone();
+        complete &= record["legacy"] != true;
+        if record["entry_id"].is_null() {
+            continue;
+        }
         let Some(saved) = record["result"]
             .as_str()
             .and_then(|text| serde_json::from_str::<Value>(text).ok())
@@ -115,9 +131,9 @@ fn window_rows(py: &Python, store: &Object<'_>, window: &Window) -> Result<Value
             "request":request,"receipt":saved["receipt"]}),
         );
     }
-    Ok(
+    Ok(Some(
         json!({"version":1,"project":window.project,"since":window.since,"until":window.until,
         "complete":complete && count <= 2000,"source_revision":revision,"record_count":records.len(),
         "records":records}),
-    )
+    ))
 }

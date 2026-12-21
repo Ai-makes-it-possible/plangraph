@@ -90,18 +90,31 @@ fn token(value: &str) -> bool {
 /// least one, the last `VERDICT:` line is `ACCEPT` and a `FILES READ:` line names repository paths
 /// (a review of the diff alone is no seat, D-6652).
 fn review_refusal(text: &str, head: &str, checked: bool) -> Option<&'static str> {
-    let heads: Vec<&str> = text
-        .lines()
-        .filter_map(|l| l.trim().strip_prefix("HEAD:"))
-        .map(str::trim)
-        .collect();
-    if heads.is_empty() || heads.iter().any(|h| !h.eq_ignore_ascii_case(head)) {
+    let heads_valid = if checked {
+        let mut heads = pg_worker_core::review_split::unquoted_lines(text)
+            .filter_map(|line| pg_worker_core::review_split::key_tail(line, "HEAD"));
+        heads.next().is_some_and(|value| {
+            value
+                .trim()
+                .trim_matches(['*', '_', '`'])
+                .trim()
+                .eq_ignore_ascii_case(head)
+        }) && heads.next().is_none()
+    } else {
+        let heads: Vec<_> = text
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("HEAD:"))
+            .map(str::trim)
+            .collect();
+        !heads.is_empty() && heads.iter().all(|value| value.eq_ignore_ascii_case(head))
+    };
+    if !heads_valid {
         return Some("review file is not for this head");
     }
     let verdict = text
         .lines()
         .rev()
-        .find_map(|l| l.trim().strip_prefix("VERDICT:"))
+        .find_map(|line| line.trim().strip_prefix("VERDICT:"))
         .map(str::trim);
     if verdict != Some("ACCEPT") && !(checked && verdict == Some("PASS")) {
         return Some("review file is not an ACCEPT");
@@ -122,12 +135,23 @@ pub fn go_row(
     read: &dyn Fn(&str) -> Result<String, String>,
     family: &dyn Fn(&str) -> String,
 ) -> Result<String, String> {
-    go_row_with_evidence(input, &|seat, _| read(&seat.review_file), family)
+    go_row_with_evidence(
+        input,
+        &|seat, _| {
+            if seat.review_file.starts_with("run:") {
+                return Err("checked review references require verified evidence".into());
+            }
+            read(&seat.review_file).map(|answer| (answer, false))
+        },
+        family,
+    )
 }
+
+type ReviewEvidence = (String, bool);
 
 fn go_row_with_evidence(
     input: &GoInput,
-    read: &dyn Fn(&Seat, &Part) -> Result<String, String>,
+    read: &dyn Fn(&Seat, &Part) -> Result<ReviewEvidence, String>,
     family: &dyn Fn(&str) -> String,
 ) -> Result<String, String> {
     if !decision_id(&input.decision)
@@ -183,11 +207,9 @@ fn go_row_with_evidence(
         }
         let mut seats = Vec::new();
         for seat in &part.seats {
-            let review = read(seat, part)
+            let (review, checked) = read(seat, part)
                 .map_err(|e| format!("part {}: review file unreadable: {e}", part.name))?;
-            if let Some(why) =
-                review_refusal(&review, &part.head, seat.review_file.starts_with("run:"))
-            {
+            if let Some(why) = review_refusal(&review, &part.head, checked) {
                 return Err(format!("part {}: {why}", part.name));
             }
             seats.push(format!(
@@ -288,61 +310,11 @@ fn read<T: for<'de> Deserialize<'de>>(path: &str) -> Result<T, String> {
     serde_json::from_slice(&bytes).map_err(|e| format!("{path}: {e}"))
 }
 
-fn read_review(path: &str) -> Result<String, String> {
-    let meta = std::fs::metadata(path).map_err(|e| format!("{path}: {e}"))?;
-    if !meta.is_file() {
-        return Err(format!("{path}: not a file"));
-    }
-    std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))
-}
-
-/// A run reference must be verified by the private broker before its answer can count.
-fn read_go_evidence(
-    seat: &Seat,
-    part: &Part,
-    project: &str,
-    family: &dyn Fn(&str) -> String,
-) -> Result<String, String> {
-    let Some(reference) = seat.review_file.strip_prefix("run:") else {
-        return read_review(&seat.review_file);
-    };
-    let (run, scope) = reference
-        .split_once('@')
-        .ok_or("checked review reference needs a run ID and a canonical item in this project")?;
-    let (item, part_scope) = scope
-        .split_once('/')
-        .map_or((scope, None), |(item, binding)| (item, Some(binding)));
-    if !item
-        .split_once(':')
-        .is_some_and(|(owner, _)| owner == project)
-    {
-        return Err("checked review item is outside the GO project".into());
-    }
-    let result = pg_worker_core::review_split::checked_review(run, item, &part.head)?;
-    let part_matches = match part_scope {
-        None => result["part"].is_null(),
-        Some(binding) => binding.split_once('/').is_some_and(|(digest, index)| {
-            result["part"]["manifest_digest"] == digest
-                && index
-                    .parse::<u64>()
-                    .ok()
-                    .is_some_and(|index| result["part"]["index"] == index)
-        }),
-    };
-    let served = result["witness"]["family"]
-        .as_str()
-        .ok_or("serving family missing")?;
-    if family(served) != family(&seat.reviewer_family)
-        || result["verdict"] != "PASS"
-        || !part_matches
-    {
-        return Err("checked review does not match the GO seat".into());
-    }
-    result["answer"]
-        .as_str()
-        .map(str::to_owned)
-        .ok_or_else(|| "checked review answer missing".into())
-}
+#[path = "router_batch/evidence.rs"]
+mod evidence;
+use evidence::read_go_evidence;
+#[cfg(test)]
+use evidence::read_review;
 
 /// The keeper family of every family name the input uses, from the Python family table.
 fn keeper_family_table(

@@ -6,7 +6,7 @@ use super::{
 use crate::lane_delete::valid_sha;
 use crate::workspace_resolver::{git_command, git_output_until};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io::{BufRead, BufReader, Seek},
     path::Path,
     process::{Command, Stdio},
@@ -182,6 +182,7 @@ fn owners(root: &Path, range: &str) -> Result<(BTreeMap<String, PathClaims>, boo
     let mut fields = records.split(|&b| b == 0);
     let mut owners = BTreeMap::<String, PathClaims>::new();
     let mut groupable = true;
+    let mut rename_edges = Vec::new();
     if log.is_empty() {
         return Ok((owners, groupable));
     }
@@ -195,14 +196,12 @@ fn owners(root: &Path, range: &str) -> Result<(BTreeMap<String, PathClaims>, boo
         let trailers = std::str::from_utf8(trailers).map_err(|_| "invalid Plan-Item")?;
         // A merge can introduce resolution changes without a single owning commit.
         let origin = PathClaims::from_trailers(trailers, parents.contains(&b' '));
-        groupable &= origin.is_owned();
+        let merge = parents.contains(&b' ');
         let paths = read(
             root,
             &[
                 "diff-tree",
-                "--root",
-                "-m",
-                "--first-parent",
+                if merge { "--cc" } else { "--root" },
                 "--no-commit-id",
                 "-r",
                 "--name-status",
@@ -213,6 +212,9 @@ fn owners(root: &Path, range: &str) -> Result<(BTreeMap<String, PathClaims>, boo
             ],
         )?;
         for entry in names(&paths)? {
+            if entry.paths.len() == 2 {
+                rename_edges.push((entry.paths[0].clone(), entry.paths[1].clone()));
+            }
             let mut touched = origin.clone();
             for path in &entry.paths {
                 if let Some(previous) = owners.get(path) {
@@ -223,6 +225,33 @@ fn owners(root: &Path, range: &str) -> Result<(BTreeMap<String, PathClaims>, boo
             for path in entry.paths {
                 owners.insert(path, touched.clone());
             }
+        }
+    }
+    // Propagate later changes through every name of a renaming chain, even
+    // when the final tree diff contains only the deletion of its original name.
+    let mut aliases = BTreeMap::<String, BTreeSet<String>>::new();
+    for (from, to) in rename_edges {
+        aliases.entry(from.clone()).or_default().insert(to.clone());
+        aliases.entry(to).or_default().insert(from);
+    }
+    while let Some(start) = aliases.keys().next().cloned() {
+        let mut component = BTreeSet::new();
+        let mut pending = vec![start];
+        let mut claims = PathClaims::default();
+        while let Some(path) = pending.pop() {
+            if !component.insert(path.clone()) {
+                continue;
+            }
+            if let Some(neighbors) = aliases.remove(&path) {
+                pending.extend(neighbors);
+            }
+            if let Some(previous) = owners.get(&path) {
+                claims.include(previous);
+            }
+        }
+        groupable &= claims.is_owned();
+        for path in component {
+            owners.insert(path, claims.clone());
         }
     }
     Ok((owners, groupable))

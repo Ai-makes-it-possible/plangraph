@@ -34,6 +34,7 @@ fn scopes() -> crate::review_part_scope::ScopePlan {
                     .collect(),
             },
             patches: vec![vec![], vec![]],
+            integration: Default::default(),
         },
         limits: ReviewLimits::from_policy(&Value::Null, &Value::Null),
         policy: Value::Null,

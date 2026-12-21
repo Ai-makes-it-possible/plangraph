@@ -163,10 +163,11 @@ pub fn group_banner(index: usize, total: usize, paths: &[String]) -> String {
 #[path = "review_part_acceptance.rs"]
 mod part_acceptance;
 pub use part_acceptance::{
-    compact_receipt, evaluate_review_join, joined_part_verdict, publish_review_join,
-    read_review_history, read_review_join, required_review_leg, reusable_part_receipts,
-    save_review_history, validate_review_join, validate_review_join_with_families, PartVote,
-    ReviewJoin, REQUIRED_LEGS, REQUIRED_PART_FAMILIES, REQUIRED_SEATS,
+    compact_receipt, compatible_reused_part, evaluate_review_join, joined_part_verdict,
+    publish_review_join, read_review_history, read_review_join, required_review_leg,
+    reusable_part_receipts, save_review_history, validate_review_join,
+    validate_review_join_with_families, PartVote, ReviewJoin, REQUIRED_LEGS,
+    REQUIRED_PART_FAMILIES, REQUIRED_SEATS,
 };
 
 #[path = "review_part_client.rs"]
@@ -187,9 +188,11 @@ mod git_plan;
 #[path = "review_part_plan.rs"]
 mod part_plan;
 pub use git_plan::{measure_review_patches, measure_review_patches_and_ownership};
+#[cfg(unix)]
+pub use part_client::has_result_handle;
 pub use part_plan::{
-    digest, plan_review_parts, MeasuredPatch, ReviewHunk, ReviewLimits, ReviewManifest, ReviewPart,
-    ReviewPlan,
+    digest, part_delivery_id, plan_review_parts, MeasuredPatch, ReviewHunk, ReviewLimits,
+    ReviewManifest, ReviewPart, ReviewPlan, ReviewReaderEdge,
 };
 
 #[cfg(test)]

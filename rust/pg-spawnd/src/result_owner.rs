@@ -1,10 +1,12 @@
 //! Resolve an authenticated request only against the executing owner's current run.
 use crate::{
-    checked_run_result::{scope, sealed_bytes, serving_witness, sha256, REFERENCE, REPOSITORY},
+    checked_run_result::{
+        scope, sealed_bytes, serving_witness, sha256, verified_answer, REFERENCE, REPOSITORY,
+    },
     evidence::regular,
     result_access::{self as access, Assertion, Attempt, Operation},
 };
-use pg_worker_core::run::record::run_dir;
+use pg_worker_core::run::{record::run_dir, review_signal::is_origin_copy};
 use serde_json::{json, Value};
 use std::{
     io::{Read, Write},
@@ -49,8 +51,7 @@ fn serve(
     let now = read()?;
     if bind(&now, request)? != attempt
         || now[REFERENCE] != record[REFERENCE]
-        || now["status"] != record["status"]
-        || scope(&now) != scope(&record)
+        || !same_terminal(&now, &record)
     {
         return Err("result moved while being read");
     }
@@ -70,6 +71,31 @@ fn serve(
         .map_err(|_| "result reply write failed")
 }
 
+/// Compare all terminal facts that authorize the bytes read from the owner.
+fn same_terminal(current: &Value, prior: &Value) -> bool {
+    scope(current) == scope(prior)
+        && [
+            "status",
+            "exit_code",
+            "survivors",
+            "review_binding_error",
+            "review_binding",
+            "completion",
+            "item_key",
+            "item_keys",
+        ]
+        .iter()
+        .all(|key| current[*key] == prior[*key])
+        && current["attempts"]
+            .as_array()
+            .and_then(|rows| rows.last())
+            .and_then(serving_witness)
+            == prior["attempts"]
+                .as_array()
+                .and_then(|rows| rows.last())
+                .and_then(serving_witness)
+}
+
 /// Verify current run placement, generation, item, head and attempt against the assertion.
 fn bind(record: &Value, request: &Assertion) -> Result<Attempt, &'static str> {
     let head = scope(record).ok_or("result review scope is unavailable")?.1;
@@ -81,7 +107,7 @@ fn bind(record: &Value, request: &Assertion) -> Result<Attempt, &'static str> {
     if record["run_id"] != request.run_id
         || record["role"] != "review"
         || record["host"] != request.audience_host
-        || record["overflow_remote"] == true
+        || is_origin_copy(record)
         || !record[REPOSITORY].is_string()
         || record["generation"] != json!(request.generation)
         || head != request.scope.head
@@ -120,10 +146,11 @@ pub(crate) fn load(
         .ok_or(refused)?;
     let witness = serving_witness(active).ok_or(refused)?;
     let reference = &record[REFERENCE];
-    if record["status"] != "completed"
+    if record["role"] != "review"
+        || record["status"] != "completed"
         || record["exit_code"] != 0
         || !record["survivors"].is_null()
-        || record["overflow_remote"] == true
+        || is_origin_copy(record)
         || !record["review_binding_error"].is_null()
         || (part.is_null() && record["completion"]["review_binding"] != record["review_binding"])
         || reference["version"] != 1
@@ -166,10 +193,8 @@ pub(crate) fn load(
     {
         return Err(refused);
     }
-    let decision = pg_worker_core::review_text::classify_answer(record, answer).ok_or(refused)?;
-    if decision != pg_worker_core::review_text::AnswerDecision::Review(decision.verdict())
-        || result["verdict"] != decision.verdict().as_str()
-    {
+    let verdict = verified_answer(record, answer, head).ok_or(refused)?;
+    if result["verdict"] != verdict.as_str() {
         return Err(refused);
     }
     Ok(bytes)
@@ -180,12 +205,19 @@ pub(crate) fn local_bytes(state: &Path, observed: &Value) -> Result<Vec<u8>, Str
     let run = observed["run_id"].as_str().ok_or("review run ID missing")?;
     let current = crate::records::read_local_record(state, run)
         .map_err(|_| "local checked review record missing")?;
+    let local = crate::prompt::local_host().ok_or("local review owner identity unavailable")?;
+    if current["host"] != local || is_origin_copy(&current) {
+        return Err("checked review record is outside the local owner".into());
+    }
     for field in [
         "run_id",
         "host",
         "generation",
         "head_sha",
         "review_group",
+        "review_binding",
+        "item_key",
+        "item_keys",
         REPOSITORY,
         REFERENCE,
     ] {
@@ -222,8 +254,11 @@ fn remote_result(observed: &Value) -> Result<Value, String> {
         .as_str()
         .or_else(|| observed["item_keys"].as_array()?.first()?.as_str())
         .ok_or(missing)?;
-    let value = pg_worker_core::review_split::checked_review(run, item, head)?;
     let proof = &observed[REFERENCE];
+    if !proof.is_null() && (!proof.is_object() || proof["version"] != 1) {
+        return Err("invalid checked review reference".into());
+    }
+    let value = pg_worker_core::review_split::checked_review(run, item, head)?;
     if value["repository"] != observed[REPOSITORY]
         || value["owner"] != observed["host"]
         || value["generation"] != observed["generation"]
@@ -241,14 +276,15 @@ fn remote_result(observed: &Value) -> Result<Value, String> {
 
 /// Hydrate the existing join evaluator without allowing a registered seat to fall back to a tail.
 pub(crate) fn hydrate_join(state: &Path, record: &mut Value) {
-    if !record[REPOSITORY].is_string() {
+    if !crate::checked_run_result::requires_checked(record) {
         crate::review_health::retain_answer(state, record);
         return;
     }
-    if !pg_worker_core::review_text::completed_seat(record) {
-        return;
-    }
-    let answer = review_answer(state, record);
+    let answer = if pg_worker_core::review_text::completed_seat(record) {
+        review_answer(state, record)
+    } else {
+        Err("checked review is incomplete".into())
+    };
     record["stdout_tail"] = Value::Null;
     match answer {
         Ok(answer) => record["rendered_review_answer"] = json!(answer),

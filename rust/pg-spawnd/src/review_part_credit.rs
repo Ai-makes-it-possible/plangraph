@@ -5,10 +5,11 @@ use crate::{
 };
 use pg_worker_core::{
     host_command,
-    lockfile::lock_for,
+    lockfile::lock_private,
     review_split::{
-        measure_review_patches_and_ownership, required_review_leg, unquoted_lines, ReviewManifest,
-        ReviewOwnership, ReviewPathOwnership, REQUIRED_SEATS,
+        measure_review_patches_and_ownership, part_delivery_id, required_review_leg,
+        unquoted_lines, ReviewManifest, ReviewOwnership, ReviewPathOwnership, ReviewPlan,
+        ReviewReaderEdge, REQUIRED_SEATS,
     },
     run::record_io::{atomic_write_private, ensure_private_dir},
 };
@@ -25,6 +26,8 @@ pub(crate) struct Admission {
     repository: String,
     membership: ReviewOwnership,
     bindings: BTreeMap<String, Binding>,
+    unmatched: BTreeSet<String>,
+    integration: BTreeMap<usize, Vec<ReviewReaderEdge>>,
     proof_root: PathBuf,
     url: String,
 }
@@ -47,7 +50,8 @@ struct Finding {
 
 struct Vote {
     outcome: Value,
-    findings: Vec<Finding>,
+    findings: Vec<(Finding, BTreeSet<String>)>,
+    holds: BTreeSet<String>,
     family: String,
     index: usize,
     run: String,
@@ -60,7 +64,7 @@ struct Vote {
 pub(crate) fn admit(
     args: &Args,
     cwd: &Path,
-    manifest: &ReviewManifest,
+    plan: &ReviewPlan,
 ) -> Result<Option<Admission>, String> {
     let Some(proof_root) = std::env::var_os("PG_PART_REVIEW_PROOF_ROOT").map(PathBuf::from) else {
         return Ok(None);
@@ -71,15 +75,16 @@ pub(crate) fn admit(
     let url = std::env::var("PG_URL").map_err(|_| "Keeper service URL unavailable")?;
     let repository = crate::checked_run_result::repository(&args["card"], cwd)
         .ok_or("split review repository is unregistered")?;
-    let (_, membership) =
-        measure_review_patches_and_ownership(cwd, &manifest.base, &manifest.head, None)?;
-    let measured: BTreeSet<_> = membership
-        .values()
-        .map(|owner| match owner {
-            ReviewPathOwnership::Owned(item) => Ok(item.as_str()),
-            ReviewPathOwnership::Ambiguous { .. } => Err("split review ownership is ambiguous"),
-        })
-        .collect::<Result<_, _>>()?;
+    let manifest = &plan.manifest;
+    let path_scope = crate::review_part_scope::scoped_paths(&args["card"]["diff_ref"])
+        .map_err(|error| error.into_error_data().message.to_string())?;
+    let (_, membership) = measure_review_patches_and_ownership(
+        cwd,
+        &manifest.base,
+        &manifest.head,
+        path_scope.as_deref(),
+    )?;
+    let measured: BTreeSet<_> = membership.values().flat_map(owners).collect();
     let card = &args["card"];
     let requested: BTreeSet<_> = card["item_keys"]
         .as_array()
@@ -88,20 +93,24 @@ pub(crate) fn admit(
         .chain(std::iter::once(&card["item_key"]))
         .filter_map(Value::as_str)
         .collect();
-    if requested.is_empty() || requested != measured {
+    if requested.is_empty() || !measured.is_subset(&requested) {
         return Err("requested items differ from measured split review ownership".into());
     }
     for path in membership.keys() {
         if !manifest
             .parts
             .iter()
-            .any(|part| part.name.is_none() && part.paths.contains(path))
+            .any(|part| !is_integration(part.name.as_deref()) && part.paths.contains(path))
         {
             return Err("split review manifest omits a measured path".into());
         }
     }
+    let unmatched = requested
+        .difference(&measured)
+        .map(|key| (*key).to_owned())
+        .collect();
     let mut bindings = BTreeMap::new();
-    for key in requested {
+    for key in measured {
         let binding: Binding =
             serde_json::from_slice(&installed(&["part-credit-context", &url, key])?)
                 .map_err(|_| "Keeper part binding is malformed")?;
@@ -114,49 +123,46 @@ pub(crate) fn admit(
         repository,
         membership,
         bindings,
+        unmatched,
+        integration: plan.integration.clone(),
         proof_root,
         url,
     }))
 }
 
 /// Publish the full checked pair before enqueueing any Keeper delivery.
-pub(crate) fn publish(state: &Path, admission: Admission, group: &mut Value) -> Result<(), String> {
+pub(crate) fn publish(
+    state: &Path,
+    admission: Admission,
+    group: &mut Value,
+    delivered: &BTreeMap<String, usize>,
+) -> Result<(), String> {
     let manifest: ReviewManifest = serde_json::from_value(group["manifest"].clone())
         .map_err(|_| "invalid part review manifest")?;
     let manifest_digest = manifest.digest();
     if group["manifest_digest"] != manifest_digest || group["verdict"] == "NOREVIEW" {
         return Err("split review did not deliver a bound verdict".into());
     }
-    let mut votes = group["seats"]
+    let seats = group["seats"]
         .as_array()
-        .ok_or("missing active part assignments")?
+        .ok_or("missing active part assignments")?;
+    let mut votes = delivered
         .iter()
-        .map(|record| vote(state, record, &admission, &manifest, &manifest_digest))
+        .map(|(run, index)| {
+            let observed = seats
+                .iter()
+                .find(|seat| seat["run_id"] == run.as_str())
+                .ok_or("validated part assignment is missing")?;
+            vote(state, observed, &admission, &manifest, *index)
+        })
         .collect::<Result<Vec<_>, _>>()?;
     votes.sort_by(|a, b| (&a.family, a.index).cmp(&(&b.family, b.index)));
-    let by_family: BTreeMap<_, Vec<_>> =
-        votes
-            .iter()
-            .fold(BTreeMap::<_, Vec<_>>::new(), |mut rows, vote| {
-                rows.entry(vote.family.as_str()).or_default().push(vote);
-                rows
-            });
-    if by_family.len() != REQUIRED_SEATS
-        || !by_family.values().all(|rows| {
-            rows.len() == manifest.parts.len()
-                && rows
-                    .iter()
-                    .enumerate()
-                    .all(|(index, vote)| vote.index == index)
-        })
-    {
-        return Err("checked review roster does not cover the complete manifest".into());
-    }
     let roster = votes.iter().map(|row| json!({"family":row.family,"index":row.index+1,"run_id":row.run,
         "attempt_id":row.attempt,"record_digest":row.record_digest,"delivery_digest":row.delivery_digest}))
         .collect::<Vec<_>>();
     let membership = json!({"version":1,"repository":admission.repository,"base":manifest.base,
         "head":manifest.head,"manifest_digest":manifest_digest,"paths":admission.membership,
+        "integration":admission.integration,
         "bindings":admission.bindings});
     let roster_digest = hash(&roster)?;
     let membership_digest = hash(&membership)?;
@@ -167,30 +173,27 @@ pub(crate) fn publish(state: &Path, admission: Admission, group: &mut Value) -> 
         manifest_digest,
         roster_digest
     ]))?;
-    let mut requests = Vec::new();
-    for binding in admission.bindings.values() {
-        let families = by_family
-            .iter()
-            .map(|(family, votes)| family_row(family, votes, binding, &admission.membership))
-            .collect::<Result<Vec<_>, _>>()?;
-        requests.push(json!({"version":1,"key":binding.key,"head":binding.head,"epoch":binding.epoch,
-            "round":binding.round,"manifest_digest":manifest_digest,"membership_digest":membership_digest,
-            "roster_digest":roster_digest,"families":families}));
-    }
+    let (requests, holds) = requests_for(
+        &admission,
+        &manifest,
+        &votes,
+        &manifest_digest,
+        &membership_digest,
+        &roster_digest,
+    )?;
     let directory = state.join("review-parts").join(&identity);
     ensure_private_dir(&directory).map_err(|_| "cannot create private review history")?;
-    let _lock = lock_for(&directory.join("publish.lock"), Duration::from_secs(2))
+    let _lock = lock_private(&directory.join("publish.lock"), Duration::from_secs(2))
         .map_err(|_| "part review history is busy")?;
     let full = serde_json::to_vec(&json!({"version":1,"key":identity,"membership":membership,"roster":roster,
         "manifest":manifest,"checked_results":votes.iter().map(|row| &row.outcome).collect::<Vec<_>>(),
-        "requests":requests})).map_err(|_| "cannot encode part review history")?;
+        "requests":requests,"holds":holds,"reuse_manifest":group["reuse_manifest"]})).map_err(|_| "cannot encode part review history")?;
     let compact = json!({"version":1,"key":identity,"locator":"full.json","digest":sha256(&full)});
     immutable(&directory.join("full.json"), &full)?;
     immutable(
         &directory.join("compact.json"),
         &serde_json::to_vec(&compact).unwrap(),
     )?;
-    group["part_credit_history"] = compact;
     let bytes =
         serde_json::to_vec(&requests).map_err(|_| "cannot encode reconciliation requests")?;
     immutable(&directory.join("requests.json"), &bytes)?;
@@ -198,11 +201,29 @@ pub(crate) fn publish(state: &Path, admission: Admission, group: &mut Value) -> 
         .proof_root
         .join(format!("{roster_digest}-{membership_digest}.json"));
     immutable(&proof, &bytes)?;
+    group["part_credit_history"] = compact;
+    if !holds.is_empty() {
+        group["part_credit_gap"] = json!({"kind":"item_review_unresolved","items":holds});
+    }
     drop(_lock);
+    if requests.is_empty() {
+        return Ok(());
+    }
     let bundle = directory
         .to_str()
         .ok_or("part credit directory must be UTF-8")?;
-    let _receipts = installed(&["part-credit", &admission.url, bundle])?;
+    let receipts: Vec<Value> =
+        serde_json::from_slice(&installed(&["part-credit", &admission.url, bundle])?)
+            .map_err(|_| "Keeper returned invalid part receipts")?;
+    let refused: Vec<_> = receipts
+        .iter()
+        .filter(|row| row["result"] != "ok")
+        .collect();
+    if !refused.is_empty() {
+        group["part_credit_gap"] =
+            json!({"kind":"item_delivery_unsettled","items":holds,"deliveries":refused});
+    }
+
     Ok(())
 }
 
@@ -212,29 +233,33 @@ fn vote(
     record: &Value,
     admission: &Admission,
     manifest: &ReviewManifest,
-    manifest_digest: &str,
+    index: usize,
 ) -> Result<Vote, String> {
-    let proof = &record[REFERENCE];
-    let attempt = proof["attempt"]
+    let run = record["run_id"]
+        .as_str()
+        .ok_or("missing delivered source run")?;
+    // A reused seat in the compact join can omit terminal fields. Its checked
+    // reference still has to match the immutable original owner record.
+    let current = crate::records::read_local_record(state, run)
+        .map_err(|_| "delivered owner record is unavailable")?;
+    for key in ["head_sha", "host", "generation", "review_group", REFERENCE] {
+        if current[key] != record[key] {
+            return Err("delivered source changed after join evaluation".into());
+        }
+    }
+    let attempt = current[REFERENCE]["attempt"]
         .as_u64()
         .ok_or("missing checked part attempt")?;
-    let bytes = crate::result_owner::local_bytes(state, record)?;
+    let bytes = crate::result_owner::local_bytes(state, &current)?;
     let outcome: Value =
         serde_json::from_slice(&bytes).map_err(|_| "checked result is malformed")?;
     let scope = &outcome["part"];
-    let index = scope["index"]
-        .as_u64()
-        .and_then(|index| index.checked_sub(1))
-        .and_then(|index| usize::try_from(index).ok())
-        .ok_or("missing delivered part index")?;
     let part = manifest
         .parts
         .get(index)
         .ok_or("delivered part index is outside its manifest")?;
     if outcome["repository"] != admission.repository
-        || outcome["head"] != manifest.head
         || outcome["base"] != manifest.base
-        || scope["manifest_digest"] != manifest_digest
         || scope["patch_digest"] != part.digest
         || scope["paths"] != json!(part.paths)
     {
@@ -257,27 +282,12 @@ fn vote(
     let answer = outcome["answer"]
         .as_str()
         .ok_or("missing delivered source answer")?;
-    let findings = unquoted_lines(answer)
-        .filter_map(finding)
-        .collect::<Result<Vec<_>, _>>()?;
-    if findings.iter().any(|finding| {
-        !part.paths.contains(&finding.path)
-            || !matches!(
-                admission.membership.get(&finding.path),
-                Some(ReviewPathOwnership::Owned(_))
-            )
-    }) {
-        return Err("split review dissent has no proved item owner".into());
-    }
-    let dissent = findings.iter().any(|finding| finding.severity != "LOW");
-    if dissent != (outcome["verdict"] != "PASS") {
-        return Err("split review verdict lacks matching typed findings".into());
-    }
+    let (findings, holds) = attribution(admission, index, part, answer, &outcome["verdict"]);
     let record_digest = sha256(&bytes);
     let delivery_digest = hash(&json!([
-        manifest_digest,
-        index + 1,
-        part.digest,
+        scope["manifest_digest"],
+        scope["index"],
+        scope["patch_digest"],
         scope["seat_group"],
         run,
         attempt,
@@ -286,6 +296,7 @@ fn vote(
     Ok(Vote {
         outcome,
         findings,
+        holds,
         family: leg.family.into(),
         index,
         run,
@@ -295,91 +306,9 @@ fn vote(
     })
 }
 
-/// Accept only explicit structured findings outside quoted examples.
-fn finding(line: &str) -> Option<Result<Finding, String>> {
-    let (severity, rest) = line.split_once(char::is_whitespace)?;
-    if !matches!(severity, "HIGH" | "MED" | "LOW") {
-        return None;
-    }
-    Some((|| {
-        let (location, description) = rest
-            .trim()
-            .split_once(" - ")
-            .ok_or("finding has no explicit location")?;
-        let (path, line) = location
-            .trim_matches('`')
-            .rsplit_once(':')
-            .ok_or("finding has no file and line")?;
-        let line = line
-            .parse::<u64>()
-            .ok()
-            .filter(|line| *line > 0)
-            .ok_or("invalid finding line")?;
-        let description = description.trim();
-        if !pg_worker_core::review_split::valid_diff_path(path) || description.is_empty() {
-            return Err("invalid scoped finding".into());
-        }
-        Ok(Finding {
-            severity: severity.into(),
-            path: path.into(),
-            line,
-            description: description.into(),
-        })
-    })())
-}
-
-/// Reconcile each family using only findings attributed to this item's measured paths.
-fn family_row(
-    family: &str,
-    votes: &[&Vote],
-    binding: &Binding,
-    membership: &ReviewOwnership,
-) -> Result<Value, String> {
-    let owned = |path: &str| matches!(membership.get(path), Some(ReviewPathOwnership::Owned(item)) if item == &binding.key);
-    let mut contributing: Vec<_> = votes
-        .iter()
-        .filter(|vote| {
-            vote.outcome["part"]["name"].is_string()
-                || vote.outcome["part"]["paths"]
-                    .as_array()
-                    .is_some_and(|paths| paths.iter().any(|path| path.as_str().is_some_and(owned)))
-        })
-        .collect();
-    contributing.sort_by(|a, b| a.run.cmp(&b.run));
-    let findings: Vec<_> = contributing
-        .iter()
-        .flat_map(|vote| &vote.findings)
-        .filter(|finding| owned(&finding.path))
-        .collect();
-    let negative = findings.iter().any(|finding| finding.severity != "LOW");
-    if contributing.is_empty()
-        || (!negative
-            && contributing.iter().any(|vote| {
-                vote.outcome["verdict"] != "PASS" && !vote.outcome["part"]["name"].is_string()
-            }))
-    {
-        return Err("part review has incomplete item-specific family coverage".into());
-    }
-    let source_ids: Vec<_> = contributing.iter().map(|vote| &vote.run).collect();
-    let source_proofs: Vec<_> = contributing.iter().map(|vote| json!({"run_id":vote.run,
-        "attempt_id":vote.attempt,"record_digest":vote.record_digest,"delivery_digest":vote.delivery_digest})).collect();
-    let mut delivery = Vec::new();
-    for field in [
-        &binding.key,
-        &binding.epoch.to_string(),
-        &binding.round.to_string(),
-        &binding.head,
-        &family.to_owned(),
-    ] {
-        delivery.extend_from_slice(&(field.len() as u64).to_be_bytes());
-        delivery.extend_from_slice(field.as_bytes());
-    }
-    Ok(
-        json!({"family":family,"verdict":if negative {"REQUEST_CHANGES"} else {"PASS"},
-        "findings_digest":hash(&findings)?,"findings":findings,"delivery_id":sha256(&delivery),
-        "source_run_ids":source_ids,"source_proofs":source_proofs}),
-    )
-}
+#[path = "review_part_credit_attribution.rs"]
+mod attribution;
+use attribution::{attribution, is_integration, owners, requests_for};
 
 /// Hash a compact serialization of an ordered record.
 fn hash(value: &impl Serialize) -> Result<String, String> {
@@ -415,4 +344,34 @@ fn installed(args: &[&str]) -> Result<Vec<u8>, String> {
         return Err("Keeper part outbox refused reconciliation".into());
     }
     Ok(output.stdout)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An interrupted proof publication leaves no advertised replay locator.
+    #[test]
+    fn review_part_credit_history_requires_the_complete_generation() {
+        let root = tempfile::tempdir().unwrap();
+        let manifest: ReviewManifest = serde_json::from_value(json!({
+            "base":"a".repeat(40),"head":"b".repeat(40),"parts":[]
+        }))
+        .unwrap();
+        let mut group = json!({"manifest":manifest,"manifest_digest":manifest.digest(),"verdict":"PENDING","seats":[]});
+        let admission = Admission {
+            repository: "demo".into(),
+            membership: Default::default(),
+            bindings: Default::default(),
+            unmatched: Default::default(),
+            integration: Default::default(),
+            proof_root: root.path().join("unavailable"),
+            url: String::new(),
+        };
+        assert_eq!(
+            publish(root.path(), admission, &mut group, &BTreeMap::new()).unwrap_err(),
+            "part review proof directory is unavailable"
+        );
+        assert!(group.get("part_credit_history").is_none());
+    }
 }
