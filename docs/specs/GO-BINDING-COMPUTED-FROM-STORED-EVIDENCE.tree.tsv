@@ -26,3 +26,4 @@ docs-map.d/<go-binding>.map	write	1	Map rust/plangraph-cli/src/landing/go_bindin
 docs-map.d/<go-binding-collector>.map	write	1	Map rust/plangraph-cli/src/landing/go_binding/collect.rs to docs/keeper-operations.md	new
 docs-map.d/<go-binding-keeper>.map	write	1	Map rust/plangraph-cli/src/keeper_policy/refresh_preview/python/go_binding.rs to docs/keeper-operations.md	new
 docs-map.d/<go-binding-tests>.map	write	1	Map rust/plangraph-cli/tests/go_binding.rs to docs/keeper-operations.md	new
+docs-map.d/unmapped.json	write	1	Remove rust/plangraph-cli/src/landing.rs when its mapping lands and preserve all other sorted entries	changed

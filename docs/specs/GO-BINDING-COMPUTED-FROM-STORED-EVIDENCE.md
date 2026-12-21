@@ -2,8 +2,8 @@
 
 - plan_source: Supplied batch item `plangraph:GO-BINDING-COMPUTED-FROM-STORED-EVIDENCE`, D-7406 and the pipeline-plan-1106 incident ruling.
 - base commit: `deb5b62c82c9`
-- card SHA-256: 12a74dc1a8e2ae80c811946401fa185bbfd3184c9b9da2bcbec4fed400a26c8b
-- tree SHA-256: 2660d62a9029fca3f2524c99191f77ac2088e0b0b211b3fac4c76dd4dcf82e32
+- card SHA-256: a2cd4fbb23838c015f2eea2b87159e7a14c9d2f9b6dc410889e61b25c4cf804f
+- tree SHA-256: 94c2ba35c32c073b01d9294f650ec16fd7a7ebcf9057cb22cc9d850716d678ce
 - evidence_after_deploy: Capture an authorized queue admission and the scheduled Keeper close for one ordinary PR. Record the repository, PR, reviewed head, merge commit, item keys, accepted run references and required check results. Show an admission refusal before any forge write for a second fixture missing stored reviews.
 
 ## Objective
@@ -60,7 +60,7 @@ Changing branch protection, CI workflows, direct merge privileges, review settle
 
 ## Acceptance
 
-Run the card's integration target. Every test exercises a failure that exists at this base, including the missing ordinary arming door, false GO flags and unseen merge content. After merge and green CI, deploy through the existing release manifest and collect the header's evidence. Map new Rust sources to their public docs with the existing `rust/worker-core/src/writer_docs_map.rs::fragment_path` helper. The card's map entries stand for individual source mappings. Resolve them against the pinned source paths before implementation dispatch.
+Run the card's integration target. Every test exercises a failure that exists at this base, including the missing ordinary arming door, false GO flags and unseen merge content. After merge and green CI, deploy through the existing release manifest and collect the header's evidence. Map new Rust sources to their public docs with the existing `rust/worker-core/src/writer_docs_map_snapshot.rs:55` helper. The callable export remains `rust/worker-core/src/writer_docs_map.rs:5`. The card's map entries stand for individual source mappings. Resolve them against the pinned source paths before implementation dispatch. When the landing dispatcher mapping lands, remove only its path from `docs-map.d/unmapped.json` in the same change. The coverage gate rejects a mapped path that remains in the inventory (`rust/worker-core/src/writer_docs_coverage.rs:135`). Serialize that inventory edit with the Keeper reversal lane.
 
 ## Open questions
 
