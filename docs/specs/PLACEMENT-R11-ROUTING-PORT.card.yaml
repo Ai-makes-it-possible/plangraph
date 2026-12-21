@@ -111,7 +111,18 @@
         "tests/test_spawnd_tools_fixture.py",
         "rust/pg-spawnd/tests/serve_cli.rs",
         "docs/specs/LEG-STATE-REPROBED-SO-NO-LEG-STAYS-DOWN-ON-OLD-EVIDENCE.md",
-        "rust/pg-spawnd/src/placement_validation_tests.rs"
+        "rust/pg-spawnd/src/placement_validation_tests.rs",
+        "rust/pg-spawnd/src/review_part_cli.rs",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/pg-spawnd/src/transport_unix.rs",
+        "rust/pg-spawnd/src/transport_windows.rs",
+        "rust/pg-spawnd/src/errors.rs",
+        "rust/worker-core/src/run/group.rs",
+        "rust/worker-core/src/run/supervise.rs",
+        "rust/worker-core/src/run/supervisor.rs",
+        "rust/worker-core/src/run/monitor.rs",
+        "src/plangraph/spawner/probe_cleanup.py",
+        "tests/test_spawn_cli_probe_text.py"
       ],
       "write_set": [
         "rust/pg-spawnd/src/lib.rs",
@@ -139,7 +150,9 @@
         "docs-map.d/<fragment-1>.map",
         "docs/spawner/ROUTING-PORT.md",
         "rust/pg-spawnd/tests/serve_cli.rs",
-        "rust/pg-spawnd/src/placement_validation_tests.rs"
+        "rust/pg-spawnd/src/placement_validation_tests.rs",
+        "rust/pg-spawnd/src/review_part_cli.rs",
+        "rust/pg-spawnd/src/runs.rs"
       ],
       "forbid_paths": [
         ".github/",
@@ -151,9 +164,10 @@
         "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_tools -- --list | rg -F 'route_and_launch_shadow_leave_live_state_untouched: test' # E3 new",
         "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_spawn -- --list | rg -F 'native_route_and_launch_run_without_python_adapter: test' # E4 new",
         "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_tools -- --list | rg -F 'installed_review_probe_preserves_all_reviewers_selector: test' # E5 new",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd -- --list | rg -F 'probe_sweep_budget_scales_with_selected_legs: test' # E6 new"
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd -- --list | rg -F 'probe_sweep_budget_scales_with_selected_legs: test' # E6 new",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd -- --list | rg -F 'probe_sweep_watchdog_cancels_owned_run_and_defers_cleanup: test' # E7 new"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_route_policy --test benchmark_rows --test placement_tools --test placement_spawn --test serve_cli && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd tools::tests && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd probe_sweep_budget_scales_with_selected_legs",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_route_policy --test benchmark_rows --test placement_tools --test placement_spawn --test serve_cli && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd tools::tests && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd probe_sweep_",
       "window_class": "256k",
       "risk_tags": [
         "migration",
