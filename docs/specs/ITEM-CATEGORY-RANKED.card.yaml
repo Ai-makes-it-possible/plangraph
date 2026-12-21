@@ -67,7 +67,8 @@
         "docs-map.d/087ee7da5fe9cf39badad586a2a7e8c0bfacc489f95f9515685ee4b145db42f3.map",
         "docs-map.d/40e8e154c9eb672a5390e1f5a1d053aa9b1a75cf475c22f47ca7fdfbf0a198e1.map",
         "docs-map.d/2d5d7d474cc7bac71b430d27e4cc0e55a63e47b2b2df0d41cba79dae233c2e25.map",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/category_bindings.rs"
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/category_bindings.rs",
+        "configuration/keeper-native-migrations.toml"
       ],
       "exports": [
         "category-add",
