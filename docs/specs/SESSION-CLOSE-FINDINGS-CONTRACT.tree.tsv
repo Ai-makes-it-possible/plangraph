@@ -1,0 +1,25 @@
+path	disposition	required	row IDs	label
+rust/pg-session-resume/src/contract.rs	write	yes	E1 E2	changed
+rust/pg-session-resume/src/deliver.rs	write	yes	E1	new
+rust/pg-session-resume/src/lib.rs	write	yes	E1	changed
+rust/pg-session-resume/src/engine.rs	write	yes	E2	changed
+rust/pg-session-resume/src/main.rs	write	yes	E1	changed
+rust/pg-session-resume/tests/deliver.rs	write	yes	E1 B1 X1 X2 X4	new
+docs/SESSION-LIFECYCLE.md	write	yes	E1 E2	changed
+capabilities.toml	write	yes	E1	changed
+changelog.d/SESSION-CLOSE-FINDINGS-CONTRACT.md	write	yes	B1 B2	new
+rust/pg-session-resume/tests/findings_reap.rs	write	yes	E2 B2 X3	new
+rust/pg-session-resume/tests/contract.rs	write	yes	E2 B2 X5	new
+rust/pg-session-resume/src/lock.rs	write	yes	E1 E2	changed
+rust/pg-session-resume/src/lock.rs	read	yes	E1	reference
+rust/pg-session-resume/src/record.rs	read	yes	E1 E2	reference
+rust/pg-session-resume/src/persist.rs	read	yes	E1	reference
+rust/pg-session-resume/tests/common/mod.rs	read	yes	E1	reference
+rust/pg-session-resume/src/contract.rs	read	yes	E1	reference
+rust/pg-session-resume/src/lib.rs	read	yes	E1	reference
+rust/pg-session-resume/src/engine.rs	read	yes	E1	reference
+rust/pg-session-resume/src/main.rs	read	yes	E1	reference
+rust/pg-session-resume/tests/lifecycle.rs	read	yes	E1	reference
+docs/SESSION-LIFECYCLE.md	read	yes	E1	reference
+capabilities.toml	read	yes	E1	reference
+rust/pg-session-resume/src/system.rs	read	yes	E2	reference

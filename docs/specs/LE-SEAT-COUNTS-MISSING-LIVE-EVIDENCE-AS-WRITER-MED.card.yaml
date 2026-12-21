@@ -1,0 +1,114 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-SEAT-COUNTS-MISSING-LIVE-EVIDENCE-AS-WRITER-MED": {
+      "outcome": "Report post-deploy evidence gaps without charging writer fix-round counts.",
+      "read_set": [
+        "docs/specs/FIX-ROUNDS-ESCALATE-AFTER-THREE.md",
+        "rust/worker-core/src/writer_families.rs",
+        "rust/pg-spawnd/src/pre_review.rs",
+        "skills/review/SKILL.md",
+        "src/plangraph/review/review_brief.md",
+        "rust/pg-spawnd/src/native_writer_review.rs",
+        "rust/pg-spawnd/src/round_progress_verdict.rs",
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/worker-core/src/review_text.rs",
+        "rust/pg-spawnd/src/round_progress_tests.rs",
+        "rust/worker-core/src/review_text_tests.rs",
+        "rust/pg-spawnd/src/native_writer_host_review_tests.rs",
+        "docs/REVIEW-METHOD.md",
+        "docs/native-writer-progress-admission.md",
+        "docs/native-codex-writer.md",
+        "docs/SPAWNER.md",
+        "rust/worker-core/src/review_split.rs",
+        "rust/pg-spawnd/src/native_review_verdict.rs",
+        "rust/pg-spawnd/src/review_artifacts.rs"
+      ],
+      "write_set": [
+        "skills/review/SKILL.md",
+        "src/plangraph/review/review_brief.md",
+        "rust/pg-spawnd/src/native_writer_review.rs",
+        "rust/pg-spawnd/src/round_progress_verdict.rs",
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/worker-core/src/review_text.rs",
+        "rust/pg-spawnd/src/round_progress_tests.rs",
+        "rust/worker-core/src/review_text_tests.rs",
+        "rust/pg-spawnd/src/native_writer_host_review_tests.rs",
+        "docs/REVIEW-METHOD.md",
+        "docs/native-writer-progress-admission.md",
+        "docs/native-codex-writer.md",
+        "changelog.d/LE-SEAT-COUNTS-MISSING-LIVE-EVIDENCE-AS-WRITER-MED.md",
+        "rust/pg-spawnd/src/native_review_verdict.rs"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "(for selected in 'binary(=pg-spawnd) & test(=round_progress::tests::evidence_only_counts_zero_without_request_changes)' 'binary(=pg-spawnd) & test(=native_writer_host::review_tests::review_prompt_includes_head_bound_route_and_fast_check_paths)' 'binary(=pg-spawnd) & test(=native_review_verdict::tests::native_review_evidence_only_obligation_keeps_head_and_guard_binding)'; do cargo nextest run --offline --locked --manifest-path rust/Cargo.toml --no-tests=fail -p pg-spawnd -E \"$selected\" || exit $?; done) && (cargo nextest run --offline --locked --manifest-path rust/Cargo.toml --no-tests=fail -p pg-worker-core -E 'binary(=pg_worker_core) & test(=review_text::tests::standalone_evidence_does_not_override_code_or_guard_failure)')",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 15500
+    }
+  },
+  "spec_facts": {
+    "verification": [
+      {
+        "id": "X1",
+        "entry": [
+          "E2"
+        ],
+        "acceptance": "B1",
+        "path": "rust/pg-spawnd/src/round_progress_tests.rs",
+        "name": "evidence_only_counts_zero_without_request_changes",
+        "label": "new",
+        "detail": "Drive structured admission with new evidence-only, mixed and legacy verdicts. Prove effective writer disposition, zero blockers for evidence-only output, retained evidence and unchanged legacy replay.",
+        "cargo_target": "pg-spawnd",
+        "test_path": "round_progress::tests::evidence_only_counts_zero_without_request_changes"
+      },
+      {
+        "id": "X2",
+        "entry": [
+          "E2"
+        ],
+        "acceptance": "B1",
+        "path": "rust/worker-core/src/review_text_tests.rs",
+        "name": "standalone_evidence_does_not_override_code_or_guard_failure",
+        "label": "new",
+        "detail": "Drive the shared verdict boundary. A standalone post-deploy evidence line contributes no blocking finding, and cannot override an uninspected diff, actual code/test blocker or quoted record.",
+        "cargo_target": "pg_worker_core",
+        "test_path": "review_text::tests::standalone_evidence_does_not_override_code_or_guard_failure"
+      },
+      {
+        "id": "X3",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-spawnd/src/native_writer_host_review_tests.rs",
+        "name": "review_prompt_includes_head_bound_route_and_fast_check_paths",
+        "label": "new",
+        "detail": "Verify the Rust composer adds the exact reviewed-head route dry run and fast-check output paths without relying on new Python substitutions, and rejects reuse of stale paths.",
+        "cargo_target": "pg-spawnd",
+        "test_path": "native_writer_host::review_tests::review_prompt_includes_head_bound_route_and_fast_check_paths"
+      },
+      {
+        "id": "X4",
+        "entry": [
+          "E2"
+        ],
+        "acceptance": "B1",
+        "path": "rust/pg-spawnd/src/native_review_verdict.rs",
+        "name": "native_review_evidence_only_obligation_keeps_head_and_guard_binding",
+        "label": "new",
+        "detail": "Use the native verdict boundary to prove evidence-only output with valid changed-file proof retains the deploy obligation without requesting writer changes. Wrong-head, failed execution and absent changed-file proof cannot gain review credit.",
+        "cargo_target": "pg-spawnd",
+        "test_path": "native_review_verdict::tests::native_review_evidence_only_obligation_keeps_head_and_guard_binding"
+      }
+    ]
+  }
+}
