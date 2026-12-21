@@ -5,7 +5,14 @@ mod batch;
 pub(super) mod budget_test;
 mod daemon;
 mod delivery;
+mod frozen_apply;
+#[cfg(test)]
+pub(super) mod frozen_apply_tests;
+mod reconcile;
+#[cfg(test)]
+pub(super) mod reconcile_tests;
 mod release;
+pub(super) mod request_rss;
 mod trace;
 
 use libc::{c_char, c_int, c_long, c_void, wchar_t};
@@ -92,6 +99,7 @@ python_api! {
     string: "PyUnicode_FromStringAndSize" => unsafe extern "C" fn(*const c_char, isize) -> Raw,
     utf8: "PyUnicode_AsUTF8AndSize" => unsafe extern "C" fn(Raw, *mut isize) -> *const c_char,
     integer: "PyLong_FromLong" => unsafe extern "C" fn(c_long) -> Raw,
+    integer_value: "PyLong_AsLongLongAndOverflow" => unsafe extern "C" fn(Raw, *mut c_int) -> libc::c_longlong,
     incref: "Py_IncRef" => unsafe extern "C" fn(Raw),
     decref: "Py_DecRef" => unsafe extern "C" fn(Raw),
     clear: "PyErr_Clear" => unsafe extern "C" fn(),
@@ -104,9 +112,10 @@ python_api! {
     tuple_item: "PyTuple_GetItem" => unsafe extern "C" fn(Raw, isize) -> Raw,
     tuple_size: "PyTuple_Size" => unsafe extern "C" fn(Raw) -> isize,
     dict_item: "PyDict_GetItemWithError" => unsafe extern "C" fn(Raw, Raw) -> Raw,
+    error_matches: "PyErr_ExceptionMatches" => unsafe extern "C" fn(Raw) -> c_int,
     error_set: "PyErr_Occurred" => unsafe extern "C" fn() -> Raw,
-    set_error: "PyErr_SetString" => unsafe extern "C" fn(Raw, *const c_char),
     set_exception: "PyErr_SetObject" => unsafe extern "C" fn(Raw, Raw),
+    instance_method: "PyInstanceMethod_New" => unsafe extern "C" fn(Raw) -> Raw,
     new_function: "PyCFunction_NewEx" => unsafe extern "C" fn(*const MethodDef, Raw, Raw) -> Raw,
     truth: "PyObject_IsTrue" => unsafe extern "C" fn(Raw) -> c_int,
 }
