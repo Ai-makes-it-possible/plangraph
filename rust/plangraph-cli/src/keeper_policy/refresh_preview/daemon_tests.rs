@@ -392,3 +392,5 @@ fn git(path: &Path, args: &[&str]) -> String {
 fn commit(path: &Path, subject: &str) {
     git(path, &["commit", "--allow-empty", "-qm", subject]);
 }
+
+include!("daemon_tests/messages_wait.rs");
