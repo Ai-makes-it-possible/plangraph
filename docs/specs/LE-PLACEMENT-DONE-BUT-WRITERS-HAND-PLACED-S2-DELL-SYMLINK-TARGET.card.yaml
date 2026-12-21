@@ -1,0 +1,99 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-PLACEMENT-DONE-BUT-WRITERS-HAND-PLACED-S2-DELL-SYMLINK-TARGET": {
+      "outcome": "Launch native writers on verified relocated Cargo directories and persist typed, bounded launch failures in Rust.",
+      "read_set": [
+        "docs/specs/WS-WORK-DRIVES-BUILD-POOL.md",
+        "docs/native-codex-writer.md",
+        "docs/host-tools.md",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/spawn.rs",
+        "rust/pg-spawnd/src/native_writer_remote_resume.rs",
+        "rust/pg-spawnd/src/native_writer_flow.rs",
+        "rust/pg-spawnd/src/native_writer_timing.rs",
+        "rust/pg-spawnd/src/native_writer_sandbox.rs",
+        "rust/pg-spawnd/src/writer_control.rs",
+        "rust/pg-spawnd/tests/native_writer.rs",
+        "rust/pg-spawnd/tests/native_writer_fixture/placement.rs",
+        "rust/worker-core/src/cargo_build_target.rs",
+        "rust/worker-core/src/cargo_build_profile.rs",
+        "rust/worker-core/src/cargo_pool_trim.rs",
+        "rust/worker-core/src/workspace_launch.rs",
+        "rust/worker-core/src/writer_docs_map.rs",
+        "rust/worker-core/src/run/lifecycle.rs",
+        "src/plangraph/spawner/probe_cleanup.py",
+        "src/plangraph/spawner/service.py",
+        "src/plangraph/spawner/overflow.py",
+        "src/plangraph/spawner/exit_outcome.py",
+        "rust/plangraph-cli/src/fast_check_target.rs",
+        "deploy/manifest.toml",
+        "rust/worker-core/src/host_command.rs",
+        "tests/test_harness_recorded_per_run.py",
+        "rust/pg-spawnd/src/hand_run.rs",
+        "rust/pg-spawnd/src/native_writer_scope.rs",
+        "docs/specs/LE-NATIVE-ADMISSION-TIMEOUT-LEAVES-A-RUNNING-ORPHAN-RECORD.md",
+        "docs/specs/LE-NATIVE-ADMISSION-TIMEOUT-LEAVES-A-RUNNING-ORPHAN-RECORD.tree.tsv",
+        "docs/specs/LE-SPAWN-CLI-STALE-CHECKOUT-ADMISSION-TIMEOUT.md",
+        "rust/pg-spawnd/src/native_admission_recovery.rs",
+        "rust/pg-spawnd/src/run_owner_client.rs",
+        "tests/test_claude_child_env.py"
+      ],
+      "exports": [
+        "native writer verified Cargo directory lease",
+        "launch_failure.stage, launch_failure.type, launch_failure.message",
+        "typed local_fault on the shared native admission record"
+      ],
+      "forbid_paths": [
+        "deploy/manifest.toml",
+        "rust/plangraph-cli/src/fast_check_target.rs"
+      ],
+      "smoke_checks": [
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_writer_relocation -- --list # E1 B1 B2",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_tools -- --list # X2",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_spawn_handoff -- --list # X1 B3 X3",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_version_timeout_reports_unknown -- --list # X4"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_writer_relocation && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_writer_host::cargo::tests && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test cargo_run_target && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_tools --test native_spawn_handoff && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_version_timeout_reports_unknown",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 45000,
+      "write_set": [
+        "rust/pg-spawnd/src/native_writer_cargo.rs",
+        "rust/pg-spawnd/src/native_writer_cargo_tests.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/src/native_admission.rs",
+        "rust/worker-core/src/run/native_launch_failure.rs",
+        "rust/worker-core/src/run/mod.rs",
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/pg-spawnd/src/native_writer_tools.rs",
+        "rust/pg-spawnd/src/native_writer_tools_tests.rs",
+        "rust/worker-core/src/cargo_target_links.rs",
+        "rust/worker-core/src/cargo_cache.rs",
+        "rust/worker-core/src/cargo_run_target.rs",
+        "rust/worker-core/src/cargo_pool.rs",
+        "rust/worker-core/src/cargo_run_target_sweep.rs",
+        "rust/pg-spawnd/tests/native_writer_relocation.rs",
+        "rust/pg-spawnd/tests/native_tools.rs",
+        "rust/pg-spawnd/tests/native_spawn_handoff.rs",
+        "src/plangraph/spawner/exit_outcome.py",
+        "tests/test_harness_recorded_per_run.py",
+        "docs/native-codex-writer.md",
+        "docs/host-tools.md",
+        "deploy/systemd/README.md",
+        "docs/SPAWNER.md",
+        "capabilities.toml",
+        "changelog.d/native-cargo-relocation.md",
+        "docs-map.d/<native-cargo-test-fragment>.map",
+        "docs-map.d/<native-writer-tools-test-fragment>.map",
+        "docs-map.d/<native-launch-failure-source-fragment>.map",
+        "docs-map.d/<native-relocation-test-fragment>.map",
+        "docs-map.d/<native-spawn-handoff-test-fragment>.map"
+      ]
+    }
+  }
+}
