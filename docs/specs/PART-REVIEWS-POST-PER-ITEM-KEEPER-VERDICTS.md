@@ -41,7 +41,7 @@ In `review_part_families.rs::dispatch`, enqueue after validated history C06 and 
 
 ## Reuse
 
-Use `review_part_families.rs::dispatch/save_join_history`, the split Git measurement and the G3/G4/G0b validators (typed findings: `rust/pg-spawnd/src/pre_review.rs::finding_head`; join roster and per-part votes: `rust/worker-core/src/review_part_acceptance.rs::validate_review_join_with_families`; reuse them, add no second parser or vote rule), and the existing Rust `keeper_outbox` queue, locking and transport. Send findings for positive and negative source rows. Keep original immutable payloads beside the protected receipt and join source run IDs against the existing acceptance reporting path.
+Use `review_part_families.rs::dispatch/save_join_history`, the split Git measurement and the G3/G4/G0b validators (typed findings: the parser in `rust/pg-spawnd/src/pre_review.rs::finding_head`, which is private to the pg-spawnd binary, moves to `pg-worker-core` (listed in the card's write set) and both callers use that one copy; join roster and per-part votes: `rust/worker-core/src/review_part_acceptance.rs::validate_review_join_with_families`; reuse them, add no second parser or vote rule), and the existing Rust `keeper_outbox` queue, locking and transport. Send findings for positive and negative source rows. Keep original immutable payloads beside the protected receipt and join source run IDs against the existing acceptance reporting path.
 
 ## Tests
 
