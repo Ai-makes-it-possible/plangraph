@@ -1,156 +1,307 @@
-//! Apply each selected delivery through the authoritative writer.
+//! Use the committed view for preparation and borrow the writer only at Store transaction entry.
 use super::{
     batch::{invoke, method},
+    delivery::refused,
     MethodDef, Object, Python, Raw, Result,
 };
 
-static APPLY: MethodDef = method(c"native_merge_apply_delivery", apply);
+static WRITE: MethodDef = method(c"native_merge_write", write);
+static RESTORE: MethodDef = method(c"native_merge_restore_reader", restore);
+static CANDIDATE: MethodDef = method(c"native_merge_candidate", candidate);
+static PENDING: MethodDef = method(c"native_merge_pending", pending);
+static FROZEN: MethodDef = method(c"native_merge_frozen_fact", frozen_fact);
+static UNBIND: MethodDef = method(c"native_merge_unbind_reader", unbind);
+
+const APPLY_HOOKS: [&str; 5] = [
+    "_write",
+    "_auto_close_one",
+    "_deploy_pending_result",
+    "_merged_auto_proofs",
+    "_merged_cited_parts",
+];
 
 impl Python {
-    /// Identify the Store path that supports selection and applying one delivery independently.
+    /// Identify Stores with the split between selection and transaction entry.
     pub(in super::super) fn split_close(&self, store: &Object<'_>) -> Result<bool> {
         self.module("builtins")?
             .method("hasattr", &[store, &self.text("_auto_close_one")?])?
             .truth()
     }
 
-    /// Evaluate candidates in the reader and delegate only mutations to the writer.
-    pub(in super::super) fn bind_frozen_apply<'py>(
+    /// Set up the reader's close policy and detach its bound callbacks when the reader closes.
+    pub(in super::super) fn merge_reader_hooks<'py>(
+        &'py self,
+        stack: &Object<'py>,
+        server: &Object<'py>,
+        view: &Object<'py>,
+        apply: Option<&Object<'py>>,
+    ) -> Result<()> {
+        let fields = view.attr("__dict__")?;
+        let previous = fields.method("copy", &[])?;
+        let hooks: Vec<&str> = ["_live_status", "_record_evidence"]
+            .into_iter()
+            .chain(apply.into_iter().flat_map(|_| APPLY_HOOKS))
+            .collect();
+        let payload = self.arguments(&[&fields, &previous, &self.json(&hooks)?])?;
+        stack.method("callback", &[&self.scoped_callable(&UNBIND, &payload)?])?;
+        super::super::release::install_gate(self, view)?;
+        if let Some(principal) = apply {
+            self.bind_frozen_apply(server, view, principal)?;
+        }
+        Ok(())
+    }
+
+    /// Bind ordinary automatic close policy to the detached reader until it writes.
+    fn bind_frozen_apply<'py>(
         &'py self,
         server: &Object<'py>,
         view: &Object<'py>,
-        bundle: &Object<'py>,
+        principal: &Object<'py>,
     ) -> Result<()> {
-        let store = server.attr("store")?;
-        let overlay = bundle.method("copy", &[])?;
-        let yes = self.module("builtins")?.attr("True")?;
-        overlay.method("__setitem__", &[&self.text("_frozen_lanes")?, &yes])?;
-        for name in ["_auto_close_one", "_note_merged_parts"] {
-            let operation = store.attr(name)?;
-            let close = self.json(&(name == "_auto_close_one"))?;
-            let data = self.arguments(&[server, &store, &overlay, &operation, &close])?;
-            view.set(name, &self.scoped_callable(&APPLY, &data)?)?;
+        let state = self.dict()?;
+        let write = self.arguments(&[server, view, principal, &state, &view.attr("_write")?])?;
+        view.set("_write", &self.scoped_callable(&WRITE, &write)?)?;
+        for (name, callback) in [
+            ("_auto_close_one", &CANDIDATE),
+            ("_deploy_pending_result", &PENDING),
+            ("_merged_auto_proofs", &FROZEN),
+            ("_merged_cited_parts", &FROZEN),
+        ] {
+            let payload = self.arguments(&[view, &state, &view.attr(name)?, &self.text(name)?])?;
+            view.set(name, &self.scoped_callable(callback, &payload)?)?;
         }
         Ok(())
     }
 }
 
-/// Recheck the principal and apply one frozen close or partial note under the writer lock.
-unsafe extern "C" fn apply(payload: Raw, args: Raw) -> Raw {
-    invoke(payload, args, |py, payload, args| {
-        let server = payload.tuple_at(0)?;
-        let store = payload.tuple_at(1)?;
-        let overlay = payload.tuple_at(2)?;
-        let method = payload.tuple_at(3)?;
-        let close = payload.tuple_at(4)?.truth()?;
+/// Drop callbacks that hold the private view and restore the reader's original methods.
+unsafe extern "C" fn unbind(payload: Raw, args: Raw) -> Raw {
+    invoke(payload, args, |py, data, _| {
+        let (fields, previous) = (data.tuple_at(0)?, data.tuple_at(1)?);
+        let hooks: Vec<String> = data.tuple_at(2)?.decode_json()?;
         let none = py.module("builtins")?.attr("None")?;
+        for hook in hooks {
+            let key = py.text(&hook)?;
+            let result = if previous.method("__contains__", &[&key])?.truth()? {
+                fields.method(
+                    "__setitem__",
+                    &[&key, &previous.method("__getitem__", &[&key])?],
+                )
+            } else {
+                fields.method("pop", &[&key, &none])
+            };
+            if let Err(error) = result {
+                eprintln!("keeper: merge close reader hook restore failed: {error}");
+            }
+        }
+        Ok(Some(none))
+    })
+}
+
+/// Keep immutable evidence local to a single candidate, including refusal paths.
+unsafe extern "C" fn candidate(payload: Raw, args: Raw) -> Raw {
+    invoke(payload, args, |py, data, args| {
+        let state = data.tuple_at(1)?;
+        state.method("__setitem__", &[&py.text("item")?, &args.tuple_at(1)?])?;
+        data.tuple_at(2)?
+            .forward_preserving_error(&args, || state.method("clear", &[]).map(|_| ()))
+    })
+}
+
+/// Remember the untagged committed row before any pending alert can write.
+unsafe extern "C" fn pending(payload: Raw, args: Raw) -> Raw {
+    invoke(payload, args, |py, data, args| {
+        let view = data.tuple_at(0)?;
+        let state = data.tuple_at(1)?;
+        let key = args
+            .tuple_at(0)?
+            .method("__getitem__", &[&py.text("key")?])?;
+        let Some(row) = view
+            .attr("_get_or_refuse")?
+            .call_preserving_error(&[&key], || Ok(()))?
+        else {
+            return Ok(None);
+        };
+        state.method("__setitem__", &[&py.text("pending_row")?, &row])?;
+        data.tuple_at(2)?.forward_preserving_error(&args, || Ok(()))
+    })
+}
+
+/// During revalidation reuse exactly the prepared Git facts for the same pin and PR heads.
+unsafe extern "C" fn frozen_fact(payload: Raw, args: Raw) -> Raw {
+    invoke(payload, args, |py, data, args| {
+        let (view, state, original, name) = (
+            data.tuple_at(0)?,
+            data.tuple_at(1)?,
+            data.tuple_at(2)?,
+            data.tuple_at(3)?,
+        );
+        let item = args.tuple_at(0)?;
+        let key = item.method("__getitem__", &[&py.text("key")?])?;
+        let head = item.method("get", &[&py.text("_close_head")?])?;
+        let project = view.method("_merge_project", &[&item])?;
+        let builtins = py.module("builtins")?;
+        let cited = if py.decode(&name)? == "_merged_cited_parts" {
+            builtins.method("tuple", &[&args.tuple_at(1)?])?
+        } else {
+            builtins.attr("None")?
+        };
+        let identity = py.arguments(&[&name, &key, &project, &head, &cited])?;
+        if state.method("__contains__", &[&identity])?.truth()? {
+            return state.method("__getitem__", &[&identity]).map(Some);
+        }
+        if state.method("get", &[&py.text("writing")?])?.truth()? {
+            return refused(
+                py,
+                "conflict",
+                "merge close evidence changed before the write",
+            );
+        }
+        let fact = original.forward_preserving_error(&args, || Ok(()))?;
+        if let Some(fact) = &fact {
+            state.method("__setitem__", &[&identity, fact])?;
+        }
+        Ok(fact)
+    })
+}
+
+/// Switch only the private view to the writer, then enter the original Store transaction.
+unsafe extern "C" fn write(payload: Raw, args: Raw) -> Raw {
+    invoke(payload, args, |py, data, _| {
+        let (server, view, principal, state, original) = (
+            data.tuple_at(0)?,
+            data.tuple_at(1)?,
+            data.tuple_at(2)?,
+            data.tuple_at(3)?,
+            data.tuple_at(4)?,
+        );
+        let stack = py.module("contextlib")?.method("ExitStack", &[])?;
         let timing = py.module("plangraph.keeper.timing")?;
         let lock = timing.method(
             "lock_scope",
             &[&server.attr("lock")?, &py.text("merge_close_apply")?],
         )?;
-        lock.method("__enter__", &[])?;
-        let setup = (|| {
-            let fields = store.attr("__dict__")?;
-            let previous = fields.method("copy", &[])?;
-            let keys = py
-                .module("builtins")?
-                .method("list", &[&overlay.method("keys", &[])?])?;
-            let keys: Vec<String> = keys.decode_json()?;
-            Ok((fields, previous, keys))
-        })();
-        let (fields, previous, keys) = match setup {
-            Ok(setup) => setup,
-            Err(error) => {
-                lock.method("__exit__", &[&none, &none, &none])?;
-                return Err(error);
+        stack.method("enter_context", &[&lock])?;
+        let entered = (|| {
+            let store = server.attr("store")?;
+            let fields = view.attr("__dict__")?;
+            let previous = py.dict()?;
+            let none = py.module("builtins")?.attr("None")?;
+            let wiring = [
+                ("conn", store.attr("conn")?),
+                ("_read_gen", none.owned()),
+                ("_writing", store.attr("_writing")?),
+                ("_audit", store.attr("_audit")?),
+            ];
+            for (name, _) in &wiring {
+                let key = py.text(name)?;
+                let old = fields.method("get", &[&key, &none])?;
+                previous.method("__setitem__", &[&key, &old])?;
             }
-        };
-        let cleanup = || {
-            let restored = (|| {
-                for name in &keys {
-                    let key = py.text(name)?;
-                    if previous.method("__contains__", &[&key])?.truth()? {
-                        fields.method(
-                            "__setitem__",
-                            &[&key, &previous.method("__getitem__", &[&key])?],
-                        )?;
-                    } else {
-                        fields.method("pop", &[&key, &none])?;
-                    }
-                }
-                Ok(())
-            })();
-            lock.method("__exit__", &[&none, &none, &none])?;
-            if store
-                .attr("conn")
-                .and_then(|conn| conn.attr("lost"))
-                .and_then(|lost| lost.truth())
-                .unwrap_or(false)
-            {
-                server.method("fail", &[&py.text("postgres connection lost")?])?;
+            let restore = py.arguments(&[&server, &fields, &previous, &wiring[0].1, &state])?;
+            stack.method("callback", &[&py.scoped_callable(&RESTORE, &restore)?])?;
+            for (name, value) in &wiring {
+                view.set(name, value)?;
             }
-            restored
-        };
-        let prepared = (|| {
-            fields.method("update", &[&overlay])?;
-            let principal = args.tuple_at(0)?;
-            let allowed = store
+            state.method("__setitem__", &[&py.text("writing")?, &py.int(1)?])?;
+            if view
                 .attr("_check_principal")?
-                .call_preserving_error(&[&principal], || Ok(()))?;
-            if allowed.is_none() {
-                return Ok(false);
+                .call_preserving_error(&[&principal], || Ok(()))?
+                .is_none()
+                || check_current(py, &view, &state)?.is_none()
+            {
+                return Ok(None);
             }
-            if close {
-                return check_current(py, &store, &args.tuple_at(1)?);
-            }
-            Ok(true)
+            let Some(transaction) = original.call_preserving_error(&[], || Ok(()))? else {
+                return Ok(None);
+            };
+            stack
+                .attr("enter_context")?
+                .call_preserving_error(&[&transaction], || Ok(()))
         })();
-        match prepared {
-            Ok(true) => method.forward_preserving_error(&args, cleanup),
-            Ok(false) => py.preserve_error(cleanup),
+        match entered {
+            Ok(Some(_)) => Ok(Some(stack)),
+            Ok(None) => py.preserve_error(|| stack.method("close", &[]).map(|_| ())),
             Err(error) => {
-                cleanup()?;
+                stack.method("close", &[])?;
                 Err(error)
             }
         }
     })
 }
 
-/// Reject a stale selected row before the apply policy can record an alert or close evidence.
-fn check_current<'py>(py: &'py Python, store: &Object<'py>, item: &Object<'py>) -> Result<bool> {
-    let builtins = py.module("builtins")?;
-    let get = py.text("_get_or_refuse")?;
-    if !builtins.method("hasattr", &[store, &get])?.truth()? {
-        return Ok(true);
-    }
-    let key = item.method("__getitem__", &[&py.text("key")?])?;
-    let Some(current) = store
-        .attr("_get_or_refuse")?
-        .call_preserving_error(&[&key], || Ok(()))?
-    else {
-        return Ok(false);
-    };
-    let comparable = |row: &Object<'py>| -> Result<Object<'py>> {
-        let row = row.method("copy", &[])?;
-        let none = builtins.attr("None")?;
-        for name in [
-            "updated_at",
-            "lease_until",
-            "_merge_project",
-            "_close_head",
-            "_no_runtime",
-        ] {
-            row.method("pop", &[&py.text(name)?, &none])?;
+/// Recheck sensitive status and prevent a pending alert for a row the reader no longer owns.
+fn check_current<'py>(
+    py: &'py Python,
+    view: &Object<'py>,
+    state: &Object<'py>,
+) -> Result<Option<Object<'py>>> {
+    let none = py.module("builtins")?.attr("None")?;
+    let item = state.method("get", &[&py.text("item")?])?;
+    if item.value != none.value {
+        let Some(sensitive) = view
+            .attr("_card_requires_non_anthropic_seats")?
+            .call_preserving_error(&[&item], || Ok(()))?
+        else {
+            return Ok(None);
+        };
+        if sensitive.truth()? {
+            return refused(
+                py,
+                "forbidden",
+                "sensitive_card_needs_router_close: auth/secrets risk tag",
+            );
         }
-        Ok(row)
-    };
-    if comparable(item)?
-        .method("__eq__", &[&comparable(&current)?])?
-        .truth()?
-    {
-        return Ok(true);
     }
-    super::reconcile::refuse(py, "conflict", "item changed during merge close selection")?;
-    Ok(false)
+    let expected = state.method("get", &[&py.text("pending_row")?])?;
+    if expected.value != none.value {
+        let key = expected.method("__getitem__", &[&py.text("key")?])?;
+        let Some(current) = view
+            .attr("_get_or_refuse")?
+            .call_preserving_error(&[&key], || Ok(()))?
+        else {
+            return Ok(None);
+        };
+        if !expected.method("__eq__", &[&current])?.truth()? {
+            return refused(
+                py,
+                "conflict",
+                "item changed before recording a merge close alert",
+            );
+        }
+    }
+    Ok(Some(none))
+}
+
+/// Restore the reader after commit or rollback without discarding a committed reply.
+unsafe extern "C" fn restore(payload: Raw, args: Raw) -> Raw {
+    invoke(payload, args, |py, data, _| {
+        let (server, fields, previous, conn, state) = (
+            data.tuple_at(0)?,
+            data.tuple_at(1)?,
+            data.tuple_at(2)?,
+            data.tuple_at(3)?,
+            data.tuple_at(4)?,
+        );
+        let result = (|| -> Result<bool> {
+            fields.method("update", &[&previous])?;
+            let none = py.module("builtins")?.attr("None")?;
+            state.method("pop", &[&py.text("writing")?, &none])?;
+            conn.attr_or_none("lost")?.truth()
+        })();
+        let fatal = match result {
+            Ok(true) => Some("postgres connection lost"),
+            Ok(false) => None,
+            Err(error) => {
+                eprintln!("keeper: merge close reader restore failed: {error}");
+                Some("merge close reader restore failed")
+            }
+        };
+        if let Some(message) = fatal {
+            if let Err(error) = server.method("fail", &[&py.text(message)?]) {
+                eprintln!("keeper: merge close could not mark writer failed: {error}");
+            }
+        }
+        py.module("builtins")?.attr("None").map(Some)
+    })
 }

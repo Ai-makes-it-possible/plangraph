@@ -33,6 +33,13 @@ impl Python {
 }
 
 impl<'py> Object<'py> {
+    /// Read an optional attribute without displaying an AttributeError on ordinary absence.
+    pub(in super::super) fn attr_or_none(&self, name: &str) -> Result<Self> {
+        let py = self.python;
+        let builtins = py.module("builtins")?;
+        builtins.method("getattr", &[self, &py.text(name)?, &builtins.attr("None")?])
+    }
+
     /// Leave a Python exception set for the native callback's caller after restoring its adapter.
     pub(in super::super) fn call_preserving_error(
         &self,
@@ -60,6 +67,11 @@ impl<'py> Object<'py> {
 }
 
 impl<'py> Python {
+    /// Consume an exception already classified at a native report boundary.
+    pub(in super::super) fn discard_exception(&self) {
+        unsafe { (self.0.clear)() };
+    }
+
     /// Let the current Python exception reach the caller after releasing native resources.
     pub(super) fn preserve_error(
         &self,
@@ -67,7 +79,9 @@ impl<'py> Python {
     ) -> Result<Option<Object<'py>>> {
         let (mut kind, mut error, mut trace) = (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
         unsafe { (self.0.fetch_error)(&mut kind, &mut error, &mut trace) };
-        let _ = cleanup();
+        if let Err(error) = cleanup() {
+            eprintln!("keeper: merge callback cleanup failed: {error}");
+        }
         unsafe { (self.0.restore_error)(kind, error, trace) };
         Ok(None)
     }

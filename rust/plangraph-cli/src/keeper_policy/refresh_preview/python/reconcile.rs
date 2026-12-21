@@ -34,12 +34,7 @@ unsafe extern "C" fn report(data: Raw, args: Raw) -> Raw {
         let input: Value = body.decode_json()?;
         let watched = input["watch"] == true;
         let builtins = py.module("builtins")?;
-        let configured = builtins
-            .method(
-                "getattr",
-                &[&server, &py.text("read_path")?, &builtins.attr("None")?],
-            )?
-            .truth()?;
+        let configured = server.attr_or_none("read_path")?.truth()?;
         let apply = input["apply"] == true || input.get("apply").is_none();
         if !(input["apply"] == false || apply && py.split_close(&store)?)
             || input.get("repos_only").is_some_and(|value| value != false)
@@ -66,17 +61,11 @@ unsafe extern "C" fn report(data: Raw, args: Raw) -> Raw {
         let manager = timing.method("outside_request_lock", &[&server.attr("lock")?])?;
         stack.method("enter_context", &[&manager])?;
         let result = (|| {
-            let yes = py.module("builtins")?.attr("True")?;
-            let reader = server
-                .attr("read_store")?
-                .call(&[], &[("defer_audit", &yes)])?;
-            let view = stack.method("enter_context", &[&reader])?;
+            let Some(view) = py.open_merge_reader(&stack, &server)? else {
+                return py.preserve_error(|| stack.method("close", &[]).map(|_| ()));
+            };
             view.attr("__dict__")?.method("update", &[&bundle])?;
-            if apply {
-                py.bind_frozen_apply(&server, &view, &bundle)?;
-            } else {
-                super::super::release::install_gate(py, &view)?;
-            }
+            py.merge_reader_hooks(&stack, &server, &view, apply.then_some(&principal))?;
             if watched && !apply {
                 let none = builtins.attr("None")?;
                 view.set("_watch_merged_open", &py.select_page(&none)?)?;
@@ -99,7 +88,7 @@ unsafe extern "C" fn report(data: Raw, args: Raw) -> Raw {
             let current = fields.method("get", &[&warmed])?;
             let pinned = bundle.method("get", &[&warmed])?;
             if current.value != pinned.value {
-                return refuse(
+                return super::delivery::refused(
                     py,
                     "conflict",
                     "merge index changed during the watched preview",
@@ -117,14 +106,41 @@ unsafe extern "C" fn report(data: Raw, args: Raw) -> Raw {
     })
 }
 
-/// Raise the same domain refusal the HTTP dispatcher already understands.
-pub(super) fn refuse<'py>(
-    py: &'py Python,
-    code: &str,
-    detail: &str,
-) -> Result<Option<Object<'py>>> {
-    let class = py.module("plangraph.keeper.errors")?.attr("Refused")?;
-    let error = class.call(&[&py.text(code)?, &py.text(detail)?], &[])?;
-    unsafe { (py.0.set_exception)(class.value, error.value) };
-    Ok(None)
+impl Python {
+    /// Enter the committed reader without printing expected connection errors.
+    pub(in super::super) fn open_merge_reader<'py>(
+        &'py self,
+        stack: &Object<'py>,
+        server: &Object<'py>,
+    ) -> Result<Option<Object<'py>>> {
+        let yes = self.module("builtins")?.attr("True")?;
+        let runtime = self.module("builtins")?.attr("RuntimeError")?;
+        let operational = self
+            .module("plangraph.keeper.db_errors")?
+            .attr("OPERATIONAL")?;
+        let factory = self
+            .module("functools")?
+            .attr("partial")?
+            .call(&[&server.attr("read_store")?], &[("defer_audit", &yes)])?;
+        let view = match factory.call_preserving_error(&[], || Ok(()))? {
+            Some(reader) => stack
+                .attr("enter_context")?
+                .call_preserving_error(&[&reader], || Ok(()))?,
+            None => None,
+        };
+        if view.is_none()
+            && unsafe {
+                (self.0.error_matches)(runtime.value) != 0
+                    || (self.0.error_matches)(operational.value) != 0
+            }
+        {
+            unsafe { (self.0.clear)() };
+            return super::delivery::refused(
+                self,
+                "unavailable",
+                "keeper read connection unavailable",
+            );
+        }
+        Ok(view)
+    }
 }

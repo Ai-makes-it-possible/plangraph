@@ -73,6 +73,36 @@ fn watched_reconcile_reuses_published_index_without_holding_writer_lock() {
         .unwrap();
 }
 
+/// Quiet timing paths do not print tracebacks or modify a previous timing line.
+#[test]
+fn keeper_rss_ignores_unsampled_and_suppressed_timing_lines() {
+    let Some(py) = test_interpreter("keeper_rss_ignores_unsampled_and_suppressed_timing_lines")
+    else {
+        return;
+    };
+    crate::keeper_policy::refresh_preview::python::request_rss::exercise_emissions(&py).unwrap();
+}
+
+/// Exercise the native scoped apply route with an unlocked proof and a stale row rollback.
+#[test]
+fn scoped_apply_prepares_evidence_unlocked_and_restores_the_reader() {
+    let Some(py) =
+        test_interpreter("scoped_apply_prepares_evidence_unlocked_and_restores_the_reader")
+    else {
+        return;
+    };
+    let fixture = Fixture::new(&py, false);
+    crate::keeper_policy::refresh_preview::python::frozen_apply_tests::configure(
+        &py,
+        &fixture.namespace,
+        &fixture.tip,
+    )
+    .unwrap();
+    let report = fixture.pass();
+    assert_eq!(report["scan"], "ready", "{report}");
+    assert_eq!(report["closed"], json!(["demo:NEW"]), "{report}");
+}
+
 /// Reject a broken exact selector even though libtest returns success with zero tests.
 #[test]
 fn bootstrap_reexec_rejects_zero_selected_tests() {

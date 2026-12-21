@@ -6,11 +6,13 @@ pub(super) mod budget_test;
 mod daemon;
 mod delivery;
 mod frozen_apply;
+#[cfg(test)]
+pub(super) mod frozen_apply_tests;
 mod reconcile;
 #[cfg(test)]
 pub(super) mod reconcile_tests;
 mod release;
-mod request_rss;
+pub(super) mod request_rss;
 mod trace;
 
 use libc::{c_char, c_int, c_long, c_void, wchar_t};
@@ -109,6 +111,7 @@ python_api! {
     tuple_item: "PyTuple_GetItem" => unsafe extern "C" fn(Raw, isize) -> Raw,
     tuple_size: "PyTuple_Size" => unsafe extern "C" fn(Raw) -> isize,
     dict_item: "PyDict_GetItemWithError" => unsafe extern "C" fn(Raw, Raw) -> Raw,
+    error_matches: "PyErr_ExceptionMatches" => unsafe extern "C" fn(Raw) -> c_int,
     error_set: "PyErr_Occurred" => unsafe extern "C" fn() -> Raw,
     set_error: "PyErr_SetString" => unsafe extern "C" fn(Raw, *const c_char),
     set_exception: "PyErr_SetObject" => unsafe extern "C" fn(Raw, Raw),

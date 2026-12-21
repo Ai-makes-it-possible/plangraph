@@ -371,7 +371,7 @@ fn apply_page<'py>(
             fields.method("pop", &[&key, &session.none])?;
         }
     }
-    if result.is_err() && store.attr("conn")?.attr("lost")?.truth()? {
+    if result.is_err() && store.attr_or_none("conn")?.attr_or_none("lost")?.truth()? {
         session
             .server
             .method("fail", &[&py.text("postgres connection lost")?])?;

@@ -58,31 +58,50 @@ unsafe extern "C" fn emit(original: Raw, args: Raw) -> Raw {
             args.tuple_at(3)?,
             args.tuple_at(4)?,
         ];
+        let forward = || {
+            original
+                .call_preserving_error(&[&args[0], &args[1], &args[2], &args[3], &args[4]], || {
+                    Ok(())
+                })
+        };
+        if py.decode(&args[0])? != "request_timing" {
+            return forward();
+        }
         let parts = &args[4];
         let sample = parts
-            .attr("_rss_kib")
-            .and_then(|value| value.decode_json::<i64>())
-            .ok();
-        let result = original
-            .call_preserving_error(&[&args[0], &args[1], &args[2], &args[3], parts], || Ok(()))?;
-        if result.is_some() {
-            if let Some(delta) = sample.and_then(|before| rss_kib().map(|after| after - before)) {
-                let _ = append(py, parts, delta);
+            .attr_or_none("_rss_kib")?
+            .decode_json::<Option<i64>>()?;
+        let Some(before) = sample else {
+            return forward();
+        };
+        let pending = parts.attr_or_none("pending")?;
+        let list = py.module("builtins")?.attr("list")?;
+        if !py
+            .module("builtins")?
+            .method("isinstance", &[&pending, &list])?
+            .truth()?
+        {
+            return forward();
+        }
+        let count = pending.method("__len__", &[])?.decode_json::<i64>()?;
+        let result = forward()?;
+        if result.is_some() && pending.method("__len__", &[])?.decode_json::<i64>()? > count {
+            if let Some(after) = rss_kib() {
+                append(py, &pending, count, after - before)?;
             }
         }
         Ok(result)
     })
 }
 
-/// Change the queued request timing line without changing the existing emission policy.
-fn append(py: &Python, parts: &Object<'_>, delta: i64) -> Result<()> {
-    let pending = parts.attr("pending")?;
-    let last = py.int(-1)?;
-    let line = py.decode(&pending.method("__getitem__", &[&last])?)?;
+/// Append the delta only to the line newly queued by the original emitter.
+fn append(py: &Python, pending: &Object<'_>, index: i64, delta: i64) -> Result<()> {
+    let index = py.int(index as _)?;
+    let line = py.decode(&pending.method("__getitem__", &[&index])?)?;
     if line.starts_with("keeper: request_timing ") {
         pending.method(
             "__setitem__",
-            &[&last, &py.text(&format!("{line} rss_delta_kib={delta}"))?],
+            &[&index, &py.text(&format!("{line} rss_delta_kib={delta}"))?],
         )?;
     }
     Ok(())
@@ -96,4 +115,61 @@ fn rss_kib() -> Option<i64> {
     (bytes > 0)
         .then(|| pages.checked_mul(bytes).map(|bytes| bytes / 1024))
         .flatten()
+}
+
+/// Suppressed requests and maintenance timings must leave stderr and queued lines alone.
+#[cfg(test)]
+pub(in super::super) fn exercise_emissions<'py>(py: &'py Python) -> Result<()> {
+    let timing = py.module("plangraph.keeper.timing")?;
+    let sys = py.module("sys")?;
+    let stderr = sys.attr("stderr")?;
+    let capture = py.module("io")?.method("StringIO", &[])?;
+    sys.set("stderr", &capture)?;
+    let result = (|| {
+        install(py)?;
+        let parts = timing.method("_Parts", &[])?;
+        let pending = py.json(&Vec::<String>::new())?;
+        let zero = py.int(0)?;
+        let request = py.text("request_timing")?;
+        let write = py.text("write")?;
+        let parts_class = timing.attr("_Parts")?;
+        let writer = py.text("writer_timing")?;
+        let emit = |event: &Object<'py>, parts: &Object<'py>| {
+            timing.method("_emit", &[event, &write, &zero, &zero, parts])
+        };
+        parts.set("pending", &pending)?;
+        let unsampled = parts_class.call(&[], &[])?;
+        unsampled.set("pending", &pending)?;
+        emit(&writer, &unsampled)?;
+        parts.set("_rss_kib", &zero)?;
+        parts.set("verb", &py.text("quiet_fixture")?)?;
+        assert_eq!(pending.method("__len__", &[])?.decode_json::<usize>()?, 1);
+        // A suppressed event must not annotate an earlier queued request.
+        pending.method("clear", &[])?;
+        let previous = "keeper: request_timing fixture";
+        pending.method("append", &[&py.text(previous)?])?;
+        emit(&request, &parts)?;
+        assert_eq!(pending.decode_json::<Vec<String>>()?, [previous]);
+        pending.method("clear", &[])?;
+        emit(&request, &parts)?;
+        assert!(pending.decode_json::<Vec<String>>()?.is_empty());
+        parts.set("pending", &py.module("builtins")?.attr("None")?)?;
+        emit(&request, &parts)?;
+        parts.set("pending", &py.text("not a list")?)?;
+        emit(&request, &parts)?;
+        parts.set("pending", &pending)?;
+        parts.set("verb", &py.text("close_merged_auto")?)?;
+        parts.set("total_ms", &zero)?;
+        emit(&request, &parts)?;
+        if cfg!(target_os = "linux") {
+            let lines = pending.decode_json::<Vec<String>>()?;
+            assert_eq!(lines.len(), 1);
+            assert!(lines[0].contains(" rss_delta_kib="), "{lines:?}");
+        }
+        let messages = py.decode(&capture.method("getvalue", &[])?)?;
+        assert!(messages.is_empty(), "{messages}");
+        Ok(())
+    })();
+    sys.set("stderr", &stderr)?;
+    result
 }

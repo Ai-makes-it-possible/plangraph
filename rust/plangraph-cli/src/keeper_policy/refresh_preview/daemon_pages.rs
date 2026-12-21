@@ -62,18 +62,18 @@ pub(super) fn apply_committed<'py>(
 ) -> Result<Object<'py>> {
     let py = session.py;
     let yes = py.module("builtins")?.attr("True")?;
-    let manager = session
-        .server
-        .attr("read_store")?
-        .call(&[], &[("defer_audit", &yes)])?;
-    py.with(&manager, |view| {
+    let stack = py.module("contextlib")?.method("ExitStack", &[])?;
+    let result = (|| {
+        let Some(view) = py.open_merge_reader(&stack, &session.server)? else {
+            return Ok(None);
+        };
         view.attr("__dict__")?.method("update", &[bundle])?;
-        py.bind_frozen_apply(&session.server, &view, bundle)?;
+        py.merge_reader_hooks(&stack, &session.server, &view, Some(principal))?;
         if let Some(scope) = scope {
             scope.bind_page(session, &view, &session.none, after)?;
         }
-        view.attr("close_merged_auto")?.call(
-            &[principal],
+        let close = py.module("functools")?.attr("partial")?.call(
+            &[&view.attr("close_merged_auto")?, principal],
             &[
                 ("apply", &yes),
                 ("frozen", &yes),
@@ -81,6 +81,12 @@ pub(super) fn apply_committed<'py>(
                 ("after", after),
                 ("require_seats", seats),
             ],
-        )
-    })
+        )?;
+        close.call_preserving_error(&[], || Ok(()))
+    })();
+    if matches!(result, Ok(None)) {
+        py.discard_exception();
+    }
+    stack.method("close", &[])?;
+    result?.ok_or_else(|| "keeper committed merge close failed".into())
 }
