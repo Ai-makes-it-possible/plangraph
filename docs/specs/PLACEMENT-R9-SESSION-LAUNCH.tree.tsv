@@ -1,0 +1,4 @@
+path	write	budget	entry_points	new_or_changed
+rust/pg-spawnd/tests/fleet_launch_parity.rs	edit	75	E1 verify_interrupted_launch_fixture_projection	new
+docs/spawner-sessions.md	edit	35	document the decision, refusal, recovery and acceptance contract	changed
+changelog.d/PLACEMENT-R9-SESSION-LAUNCH.md	add	5	changelog	new

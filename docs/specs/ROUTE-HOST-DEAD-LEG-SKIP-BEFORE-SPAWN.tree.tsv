@@ -1,0 +1,12 @@
+path	write	budget	entry_points	new_or_changed
+rust/pg-spawnd/src/review_health.rs	edit	140	observe availability revision and refusal class	changed
+rust/pg-spawnd/src/review_part_cli.rs	edit	140	carry exact eligible head/part route identity	changed
+rust/pg-spawnd/src/runs.rs	edit	140	prepare runs, bind admission and publish run evidence	changed
+rust/plangraph-cli/src/route_shadow/mod.rs	edit	140	session launch or route report dispatch	changed
+rust/plangraph-cli/src/route_shadow/text.rs	edit	140	render replay evidence, denominator and guardrails	changed
+docs/routing.md	edit	35	document the decision, refusal, recovery and acceptance contract	changed
+docs/spawner-seats.md	edit	35	document the decision, refusal, recovery and acceptance contract	changed
+rust/pg-spawnd/tests/recorded_route_health.rs	edit	75	E1 availability_refusal_deduplicates_until_semantic_state_change	new
+rust/plangraph-cli/tests/route_shadow.rs	edit	75	E2 refusal_trial_counts_all_eligible_parts_and_reports_guardrails	new
+changelog.d/ROUTE-HOST-DEAD-LEG-SKIP-BEFORE-SPAWN.md	add	5	changelog	new
+docs/SPAWNER.md	edit	20	mapped documentation for review_part_cli.rs	changed

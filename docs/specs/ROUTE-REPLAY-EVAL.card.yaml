@@ -1,0 +1,40 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "ROUTE-REPLAY-EVAL": {
+      "outcome": "Compute paired route replay metrics and record one routing disposition per task class.",
+      "read_set": [
+        "rust/plangraph-cli/src/route_shadow/input.rs",
+        "rust/plangraph-cli/src/route_shadow/text.rs",
+        "rust/plangraph-cli/src/router_ruling.rs",
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/route_shadow/mod.rs",
+        "docs/routing.md",
+        "rust/plangraph-cli/tests/route_shadow.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/route_shadow/mod.rs",
+        "rust/plangraph-cli/src/route_shadow/replay.rs",
+        "docs/routing.md",
+        "rust/plangraph-cli/tests/route_shadow.rs",
+        "changelog.d/ROUTE-REPLAY-EVAL.md",
+        "docs-map.d/<fragment-1>.map"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test route_shadow -- --list | rg -F 'paired_twenty_card_replay_matches_hand_calculation' # E1",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test route_shadow -- --list | rg -F 'replay_handles_sparse_cells_and_threshold_edges' # E2"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test route_shadow",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 11500
+    }
+  }
+}

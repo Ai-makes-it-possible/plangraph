@@ -1,0 +1,76 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PLACEMENT-R10-CUTOVER": {
+      "outcome": "Resolve every session's spawner MCP entry to the daemon shim under the cutover policy.",
+      "read_set": [
+        "rust/pg-spawnd/src/shim.rs",
+        "rust/pg-spawnd/src/session/restart/cli.rs",
+        "rust/pg-spawnd/src/run_owner_client.rs",
+        "src/plangraph/spawner/mcp.py",
+        "docs/session-cutover-model.md",
+        ".mcp.json",
+        "rust/pg-spawnd/src/session/policy.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/session/remote.rs",
+        "rust/pg-spawnd/src/session/storage.rs",
+        "rust/pg-spawnd/src/serve.rs",
+        "rust/pg-spawnd/src/tools.rs",
+        "rust/pg-spawnd/src/lifecycle_cli.rs",
+        "rust/pg-spawnd/src/run_query_cli.rs",
+        "rust/pg-spawnd/src/jobs.rs",
+        "docs/spawner-sessions.md",
+        "docs/SPAWNER.md",
+        "rust/pg-spawnd/tests/fleet_launch_parity.rs",
+        "rust/pg-spawnd/tests/mcp_run_receipts.rs",
+        "rust/pg-spawnd/tests/session_lifecycle.rs",
+        "docs/SESSION-LIFECYCLE.md",
+        "tests/test_spawn_mcp.py",
+        "tests/test_spawner_mcp_reload.py",
+        "tests/test_spawner_mcp_source_guard.py",
+        "tests/test_spawner_mcp_stdio.py",
+        "tests/test_spawner_sessions_mcp.py"
+      ],
+      "write_set": [
+        ".mcp.json",
+        "src/plangraph/spawner/mcp.py",
+        "rust/pg-spawnd/src/session/policy.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/session/remote.rs",
+        "rust/pg-spawnd/src/session/storage.rs",
+        "rust/pg-spawnd/src/serve.rs",
+        "rust/pg-spawnd/src/tools.rs",
+        "rust/pg-spawnd/src/lifecycle_cli.rs",
+        "rust/pg-spawnd/src/run_query_cli.rs",
+        "rust/pg-spawnd/src/jobs.rs",
+        "docs/spawner-sessions.md",
+        "docs/SPAWNER.md",
+        "rust/pg-spawnd/tests/fleet_launch_parity.rs",
+        "rust/pg-spawnd/tests/mcp_run_receipts.rs",
+        "rust/pg-spawnd/tests/session_lifecycle.rs",
+        "changelog.d/PLACEMENT-R10-CUTOVER.md",
+        "docs/SESSION-LIFECYCLE.md",
+        "tests/test_mcp_json_spawner.py"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity # E1 stale_local_and_remote_mcp_configs_resolve_to_selected_endpoint (harness-free fixture)",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test mcp_run_receipts -- --list | rg -F 'daemon_cutover_reads_old_and_remote_runs_after_restart' # E2",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test session_lifecycle -- --list | rg -F 'session_mutations_require_router_or_watchdog_identity' # E3",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test mcp_run_receipts -- --list | rg -F 'project_mcp_config_uses_shim_and_preserves_gateway_precedence' # E4"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity --test mcp_run_receipts --test session_lifecycle",
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "migration",
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 11000
+    }
+  }
+}

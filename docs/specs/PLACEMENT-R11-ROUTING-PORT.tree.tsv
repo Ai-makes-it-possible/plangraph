@@ -1,0 +1,36 @@
+path	write	budget	entry_points	new_or_changed
+rust/pg-spawnd/src/lib.rs	edit	140	register Rust broker, planner or client module	changed
+rust/pg-spawnd/src/route_planner.rs	add	140	plan route from catalog and policy, with typed score and evidence	new
+rust/pg-spawnd/src/adapter.rs	edit	140	transition compatibility commands to the Rust entry	changed
+rust/pg-spawnd/src/placement.rs	edit	140	route selection, placement or job admission boundary	changed
+rust/pg-spawnd/src/launch.rs	edit	140	validate process request then enter its exec barrier	changed
+rust/pg-spawnd/src/leg_ref.rs	edit	140	resolve registered leg and catalog identity	changed
+rust/pg-spawnd/src/run_query_cli.rs	edit	140	installed spawn and durable status, wait and result doors	changed
+rust/pg-spawnd/src/tools.rs	edit	140	dispatch daemon MCP route, catalog and job calls	changed
+rust/plangraph-cli/src/base_fresh.rs	edit	140	call the native base-fresh query	changed
+rust/plangraph-cli/src/feeder/adapters.rs	edit	140	dispatch feeder spawn and inventory through native door	changed
+rust/plangraph-cli/src/land/delta.rs	edit	140	migrate landing delta spawn invocation	changed
+rust/plangraph-cli/src/review.rs	edit	140	migrate installed review invocation	changed
+rust/plangraph-cli/src/writer_launch.rs	edit	140	migrate writer-launch invocation	changed
+deploy/systemd/plangraph-review-probe.service	edit	35	switch scheduled catalog probe to native door	changed
+deploy/bootstrap.sh	edit	35	move installed catalog and watchdog callers after parity	changed
+deploy/bootstrap.ps1	edit	35	move Windows catalog and watchdog callers after parity	changed
+src/plangraph/planner/routing.py	delete after callers migrate	200	route planner bridge or retired implementation deletion	changed
+src/plangraph/planner/legs.py	delete after callers migrate	200	retire migrated leg resolver after last caller	changed
+src/plangraph/planner/review_order.py	delete after callers migrate	200	retire migrated review ordering after last caller	changed
+src/plangraph/planner/route_policy.py	delete after callers migrate	200	retire migrated policy reader after last caller	changed
+src/plangraph/planner/benchmarks.py	delete after callers migrate	200	retire migrated catalog lookup after last caller	changed
+src/plangraph/spawner/launch_spec.py	delete after callers migrate	200	retire migrated launch-spec builder after last caller	changed
+docs/SPAWNER.md	edit	20	mapped documentation for launch_spec.py, review_route_policy.rs, run_query_cli.rs	changed
+docs/routing.md	edit	20	mapped documentation for benchmarks.py, legs.py, review_order.py, route_policy.py, routing.py	changed
+docs/spawner-benchmarks.md	edit	35	document the decision, refusal, recovery and acceptance contract	changed
+deploy/systemd/README.md	edit	35	contract or configuration	changed
+rust/pg-spawnd/tests/review_route_policy.rs	edit	75	E1 rust_planner_matches_legacy_route_for_review_writer_and_research	new
+rust/pg-spawnd/tests/benchmark_rows.rs	edit	75	E2 route_port_preserves_benchmark_identity_and_refusal_evidence	new
+rust/pg-spawnd/tests/placement_tools.rs	edit	75	E3 route_and_launch_shadow_leave_live_state_untouched	new
+rust/pg-spawnd/tests/placement_spawn.rs	edit	75	E4 native_route_and_launch_run_without_python_adapter	new
+changelog.d/PLACEMENT-R11-ROUTING-PORT.md	add	5	changelog	new
+docs/REVIEW-METHOD.md	edit	20	mapped documentation for base_fresh.rs, review.rs	changed
+docs/operations/spawner-writer-launch.md	edit	20	mapped documentation for writer_launch.rs	changed
+deploy/README.md	edit	20	mapped documentation for bootstrap.ps1	changed
+docs-map.d/<fragment-1>.map	add	1	rust/pg-spawnd/src/route_planner.rs	new

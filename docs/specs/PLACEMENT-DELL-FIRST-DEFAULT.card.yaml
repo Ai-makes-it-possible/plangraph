@@ -1,0 +1,52 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PLACEMENT-DELL-FIRST-DEFAULT": {
+      "outcome": "Select and record a RAM-admitted default host on session and spawn routes.",
+      "read_set": [
+        "rust/pg-spawnd/src/host_policy.rs",
+        "rust/worker-core/src/slots/policy.rs",
+        "rust/pg-spawnd/src/session/placement.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/place.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "docs/spawner-sessions.md",
+        "docs/placement-rules.md",
+        "src/plangraph/spawner/overflow.py",
+        "rust/worker-core/src/package_placement.rs",
+        "rust/pg-spawnd/tests/fleet_launch_parity.rs",
+        "rust/pg-spawnd/tests/placement_tools.rs",
+        "docs/SPAWNER.md"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/session/placement.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/place.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "docs/spawner-sessions.md",
+        "docs/placement-rules.md",
+        "src/plangraph/spawner/overflow.py",
+        "rust/worker-core/src/package_placement.rs",
+        "rust/pg-spawnd/tests/fleet_launch_parity.rs",
+        "rust/pg-spawnd/tests/placement_tools.rs",
+        "changelog.d/PLACEMENT-DELL-FIRST-DEFAULT.md",
+        "docs/SPAWNER.md"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity # E1 unnamed_session_selects_best_admitted_host (harness-free fixture)",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_tools -- --list | rg -F 'route_reports_selected_host_and_memory_refusal' # E2"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity --test placement_tools",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 11000
+    }
+  }
+}

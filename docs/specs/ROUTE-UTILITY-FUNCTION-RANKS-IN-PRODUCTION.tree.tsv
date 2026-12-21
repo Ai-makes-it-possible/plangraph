@@ -1,0 +1,14 @@
+path	write	budget	entry_points	new_or_changed
+rust/pg-spawnd/src/route_planner.rs	edit	140	plan route from catalog and policy, with typed score and evidence	changed
+rust/pg-spawnd/src/placement.rs	edit	140	route selection, placement or job admission boundary	changed
+rust/pg-spawnd/src/review_route.rs	edit	140	apply score inside eligible review policy bands	changed
+rust/plangraph-cli/src/bench_fetch.rs	edit	140	produce exact-cell measured or typed prior inputs	changed
+rust/plangraph-cli/src/bench_fetch/catalog.rs	edit	140	publish measurements and approved prior generation	changed
+src/plangraph/planner/route_policy.json	edit	35	keep policy constraints explicit for production activation	changed
+docs/routing.md	edit	20	mapped documentation for bench_fetch.rs, bench_fetch.rs, catalog.rs, review_route.rs, route_policy.json	changed
+docs/spawner-benchmarks.md	edit	35	document the decision, refusal, recovery and acceptance contract	changed
+rust/pg-spawnd/tests/benchmark_rows.rs	edit	75	E1 live_route_uses_scored_measured_and_prior_candidates	new
+rust/pg-spawnd/tests/review_route_policy.rs	edit	75	E2 utility_preserves_required_review_coverage_and_hard_constraints	new
+rust/plangraph-cli/tests/bench_fetch.rs	edit	75	E3 catalog_publishes_provenanced_priors_for_enabled_cells	new
+changelog.d/ROUTE-UTILITY-FUNCTION-RANKS-IN-PRODUCTION.md	add	5	changelog	new
+docs/SPAWNER.md	edit	20	mapped documentation for review_route_policy.rs	changed

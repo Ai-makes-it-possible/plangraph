@@ -1,0 +1,20 @@
+path	write	budget	entry_points	new_or_changed
+.mcp.json	edit	35	shim command for project sessions	changed
+rust/pg-spawnd/src/session/policy.rs	edit	140	resolve endpoint or role admission policy	changed
+rust/pg-spawnd/src/session/mod.rs	edit	140	session launch or route report dispatch	changed
+rust/pg-spawnd/src/session/remote.rs	edit	140	stage target-side launch or respawn config	changed
+rust/pg-spawnd/src/session/storage.rs	edit	140	persist effective session config identity beside launch data	changed
+rust/pg-spawnd/src/serve.rs	edit	140	configure daemon identity, admission or keeper polling before listening	changed
+rust/pg-spawnd/src/tools.rs	edit	140	dispatch daemon MCP route, catalog and job calls	changed
+rust/pg-spawnd/src/lifecycle_cli.rs	edit	140	authorize session launch, stop and relaunch	changed
+rust/pg-spawnd/src/run_query_cli.rs	edit	140	installed spawn and durable status, wait and result doors	changed
+rust/pg-spawnd/src/jobs.rs	edit	140	project durable job and publication status	changed
+docs/spawner-sessions.md	edit	35	document the decision, refusal, recovery and acceptance contract	changed
+docs/SPAWNER.md	edit	20	mapped documentation for mcp_run_receipts.rs, run_query_cli.rs	changed
+rust/pg-spawnd/tests/fleet_launch_parity.rs	edit	75	E1 stale_local_and_remote_mcp_configs_resolve_to_selected_endpoint	new
+rust/pg-spawnd/tests/mcp_run_receipts.rs	edit	75	E2 daemon_cutover_reads_old_and_remote_runs_after_restart; E4 project_mcp_config_uses_shim_and_preserves_gateway_precedence	new
+rust/pg-spawnd/tests/session_lifecycle.rs	edit	75	E3 session_mutations_require_router_or_watchdog_identity	new
+changelog.d/PLACEMENT-R10-CUTOVER.md	add	5	changelog	new
+docs/SESSION-LIFECYCLE.md	edit	20	mapped documentation for session_lifecycle.rs	changed
+src/plangraph/spawner/mcp.py	delete after GO	100	E2 compatibility server retirement	changed
+tests/test_mcp_json_spawner.py	delete after Rust port	100	E4 port project MCP config and gateway-input coverage	changed

@@ -1,0 +1,35 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PLACEMENT-R9-SESSION-LAUNCH": {
+      "outcome": "Finish audited launcher parity and the authorized host-by-host Rust session swap.",
+      "read_set": [
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/session/remote.rs",
+        "rust/pg-spawnd/src/session/restart/cli.rs",
+        "rust/pg-spawnd/tests/fleet_launch/interrupted.rs",
+        "rust/pg-spawnd/tests/fleet_launch/remote.rs",
+        "rust/pg-spawnd/tests/fleet_launch_parity.rs",
+        "docs/spawner-sessions.md"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/tests/fleet_launch_parity.rs",
+        "docs/spawner-sessions.md",
+        "changelog.d/PLACEMENT-R9-SESSION-LAUNCH.md"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity # E1 verify_interrupted_launch_fixture_projection (harness-free fixture)"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 11000
+    }
+  }
+}
