@@ -1,0 +1,46 @@
+# X1 E1 B1 new rust/pg-spawnd/tests/review_stall_budget.rs silent_review_group_is_reaped_then_route_advances
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-REVIEW-RUN-SILENT-PAST-STALL-MIN-NOT-ENDED": {
+      "outcome": "Stop an inactive review attempt at its admitted stall threshold and advance eligible routing after group cleanup.",
+      "read_set": [
+        "src/plangraph/spawner/run_watchdog_limits.py",
+        "src/plangraph/spawner/service.py",
+        "rust/worker-core/src/run/capture.rs",
+        "rust/pg-spawnd/src/cli_review_checkout.rs",
+        "rust/plangraph-cli/src/review_dispatch.rs",
+        "docs/spawner-operations.md",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs"
+      ],
+      "write_set": [
+        "rust/worker-core/src/run/review_silence.rs",
+        "rust/worker-core/src/run/monitor.rs",
+        "rust/worker-core/src/run/finalize.rs",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "docs/SPAWNER.md",
+        "docs/routing.md",
+        "docs/stall-watchdog.md",
+        "capabilities.toml",
+        "rust/pg-spawnd/tests/review_stall_budget.rs",
+        "changelog.d/LE-REVIEW-RUN-SILENT-PAST-STALL-MIN-NOT-ENDED.md",
+        "docs-map.d/<fragment>.map"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "src/plangraph/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_stall_budget silent_review_group_is_reaped_then_route_advances -- --exact",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 35000
+    }
+  }
+}

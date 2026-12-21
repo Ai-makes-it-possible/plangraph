@@ -1,0 +1,31 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/place.rs	write	yes	E1 E2	changed
+rust/pg-spawnd/src/placement_admission.rs	write	yes	E1 E2	changed
+rust/pg-spawnd/src/health_cli.rs	write	yes	E1 E2	changed
+rust/plangraph-cli/src/fast_check_dispatch.rs	write	yes	E1 E2	changed
+rust/plangraph-cli/src/review.rs	write	yes	E1 E2	changed
+rust/plangraph-cli/src/review_git.rs	write	yes	E1 E2	changed
+rust/plangraph-cli/src/review_dispatch.rs	write	yes	E1 E2	changed
+deploy/systemd/plangraph-keeper.service	write	yes	E1 E2	changed
+docs/keeper-operations.md	write	yes	E1 E2	changed
+docs/placement-rules.md	write	yes	E1 E2	changed
+docs/REVIEW-METHOD.md	write	yes	E1 E2	changed
+docs/SPAWNER.md	write	yes	E1 E2	changed
+docs/host-tools.md	write	yes	E1 E2	changed
+capabilities.toml	write	yes	E1 E2	changed
+rust/plangraph-cli/src/fast_check_fleet.rs	write	yes	E1 E2	changed
+docs/spawner-reliability.md	write	yes	E1 E2	changed
+rust/pg-spawnd/tests/review_keeper_placement.rs	write	yes	E1 B1 X1	new
+rust/plangraph-cli/tests/review_keeper_store.rs	write	yes	E2 B2 X2	new
+changelog.d/LE-REVIEW-SEATS-LOAD-KEEPER-HOST.md	write	yes	E1 E2	new
+docs-map.d/<fragment>.map	write	yes	E1 E2	new
+rust/pg-spawnd/src/placement.rs	read	yes	E1 E2	observed
+rust/pg-spawnd/src/health_report_placement.rs	read	yes	E1 E2	observed
+rust/worker-core/src/host_probe.rs	read	yes	E1 E2	observed
+rust/plangraph-cli/src/base_fresh.rs	read	yes	E1 E2	observed
+src/plangraph/spawner/base_fresh.py	read	yes	E1 E2	observed
+docs/specs/NATIVE-REVIEW-PLACEMENT-REMOTE-SWITCH.md	read	yes	E1 E2	observed
+src/plangraph/keeper/timing.py	read	yes	E1 E2	observed
+rust/pg-spawnd/src/lane_admit.rs	read	yes	E1 E2	observed
+rust/plangraph-cli/src/keeper_define.rs	read	yes	E1 E2	observed
+rust/worker-core/src/writer_docs_map_snapshot.rs	read	yes	E1 E2	observed

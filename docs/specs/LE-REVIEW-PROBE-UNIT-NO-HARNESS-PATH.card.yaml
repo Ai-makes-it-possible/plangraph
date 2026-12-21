@@ -1,0 +1,38 @@
+# X1 E1 B1 changed rust/pg-spawnd/tests/review_probe_path.rs systemd_harness_launch_inventory_enforces_path_resolution
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-REVIEW-PROBE-UNIT-NO-HARNESS-PATH": {
+      "outcome": "Guard all systemd harness entry points against regressing the landed user-manager PATH resolution.",
+      "read_set": [
+        "src/plangraph/spawner/host_ready.py",
+        "src/plangraph/spawner/launch_spec.py",
+        "src/plangraph/routing_support/clients.py",
+        "deploy/systemd/plangraph-review-probe.service",
+        "deploy/systemd/claude-daemon.service",
+        "deploy/systemd/pg-fleet-lifecycle.service"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/tests/review_probe_path.rs",
+        "deploy/systemd/README.md",
+        "docs/SPAWNER.md",
+        "changelog.d/LE-REVIEW-PROBE-UNIT-NO-HARNESS-PATH.md"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "src/plangraph/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_probe_path systemd_harness_launch_inventory_enforces_path_resolution -- --exact",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 19000
+    }
+  }
+}

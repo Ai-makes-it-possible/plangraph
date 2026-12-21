@@ -1,0 +1,17 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/native_writer_base.rs	write	yes	E1 E2	changed
+rust/pg-spawnd/src/native_writer_review.rs	write	yes	E1 E2	changed
+rust/pg-spawnd/src/native_batch_steps_actions.rs	write	yes	E1 E2	changed
+rust/pg-spawnd/src/native_writer_flow.rs	write	yes	E1 E2	changed
+docs/native-codex-writer.md	write	yes	E1 E2	changed
+docs/REVIEW-METHOD.md	write	yes	E1 E2	changed
+capabilities.toml	write	yes	E1 E2	changed
+rust/pg-spawnd/tests/review_fix_floor.rs	write	yes	E1 B1 X1 E2 B2 X2	new
+changelog.d/LE-REVIEW-FIX-ADMISSION-MAIN-FLOOR.md	write	yes	E1 E2	new
+docs-map.d/<fragment>.map	write	yes	E1 E2	new
+src/plangraph/spawner/base_fresh.py	read	yes	E1 E2	observed
+rust/pg-spawnd/src/native_writer.rs	read	yes	E1 E2	observed
+rust/pg-spawnd/src/native_writer_review_record.rs	read	yes	E1 E2	observed
+rust/plangraph-cli/src/base_fresh.rs	read	yes	E1 E2	observed
+docs/specs/NATIVE-REVIEW-PLACEMENT-REMOTE-SWITCH.md	read	yes	E1 E2	observed
+rust/worker-core/src/writer_docs_map_snapshot.rs	read	yes	E1 E2	observed

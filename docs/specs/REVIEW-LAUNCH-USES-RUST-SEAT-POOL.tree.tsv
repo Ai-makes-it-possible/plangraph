@@ -1,0 +1,27 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/runs.rs	write	yes	E1	changed
+rust/pg-spawnd/src/cli_review_checkout.rs	write	yes	E1	changed
+rust/pg-spawnd/src/cli_review.rs	write	yes	E1	changed
+rust/pg-spawnd/src/review_retry.rs	write	yes	E1	changed
+rust/pg-spawnd/src/review_seat_lease.rs	write	yes	E1	new
+rust/pg-spawnd/src/main.rs	write	yes	E1	changed
+docs/SPAWNER.md	write	yes	E1	changed
+docs/spawner-operations.md	write	yes	E1	changed
+capabilities.toml	write	yes	E1	changed
+rust/pg-spawnd/tests/review_seat_lease.rs	write	yes	E1 B1 X1	new
+changelog.d/REVIEW-LAUNCH-USES-RUST-SEAT-POOL.md	write	yes	E1	new
+docs-map.d/<fragment>.map	write	yes	E1	new
+src/plangraph/spawner/service.py	read	yes	E1	observed
+src/plangraph/spawner/exit_outcome.py	read	yes	E1	observed
+rust/worker-core/src/seat_pool.rs	read	yes	E1	observed
+rust/worker-core/src/slots.rs	read	yes	E1	observed
+rust/worker-core/src/writer_cleanup.rs	read	yes	E1	observed
+rust/pg-spawnd/src/seat_admission.rs	read	yes	E1	observed
+rust/pg-spawnd/src/review_part_launch.rs	read	yes	E1	observed
+rust/pg-spawnd/src/selected_review.rs	read	yes	E1	observed
+docs/specs/NATIVE-REVIEW-PLACEMENT-REMOTE-SWITCH.md	read	yes	E1	observed
+rust/worker-core/src/slots/policy.rs	read	yes	E1	observed
+rust/worker-core/src/run/slot_bind.rs	read	yes	E1	observed
+src/plangraph/spawner/seat_spawn.py	read	yes	E1	observed
+rust/pg-spawnd/src/native_writer_host.rs	read	yes	E1	observed
+rust/worker-core/src/writer_docs_map_snapshot.rs	read	yes	E1	observed

@@ -1,0 +1,48 @@
+# X1 E1 B1 new rust/pg-spawnd/tests/review_provider_refusal.rs provider_refusal_is_terminal_and_keeps_leg_health
+# X2 E1 B1 new rust/plangraph-cli/tests/review_provider_refusal_cli.rs review_dispatch_reports_provider_refusal_without_fallback
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-REVIEW-RUN-ENDED-BY-THE-PROVIDER-CONTENT-FILTER-READ-AS-NO-VERDICT": {
+      "outcome": "Record a provider content-filter refusal as a terminal review outcome with an attended handoff.",
+      "read_set": [
+        "rust/worker-core/src/review_text.rs",
+        "rust/pg-spawnd/src/gateway_witness_rows.rs",
+        "src/plangraph/spawner/exit_outcome.py",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/review_retry.rs",
+        "rust/pg-spawnd/src/attempt_outcome.rs",
+        "rust/plangraph-cli/src/review_outcome.rs",
+        "rust/plangraph-cli/src/review_dispatch.rs",
+        "docs/REVIEW-METHOD.md",
+        "docs/SPAWNER.md",
+        "docs/spawner-operations.md",
+        "capabilities.toml",
+        "rust/plangraph-cli/src/review_fallback.rs",
+        "rust/plangraph-cli/src/review_no_verdict.rs",
+        "rust/pg-spawnd/src/review_part_executor.rs",
+        "docs/spawner-seats.md",
+        "rust/pg-spawnd/tests/review_provider_refusal.rs",
+        "rust/plangraph-cli/tests/review_provider_refusal_cli.rs",
+        "changelog.d/LE-REVIEW-RUN-ENDED-BY-THE-PROVIDER-CONTENT-FILTER-READ-AS-NO-VERDICT.md",
+        "docs-map.d/<fragment>.map"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "src/plangraph/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_provider_refusal provider_refusal_is_terminal_and_keeps_leg_health -- --exact && cargo test --manifest-path rust/Cargo.toml --locked -p plangraph-cli --test review_provider_refusal_cli review_dispatch_reports_provider_refusal_without_fallback -- --exact",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 43000
+    }
+  }
+}

@@ -1,0 +1,59 @@
+# X1 E1 B1 new rust/pg-spawnd/tests/review_keeper_placement.rs worker_hosts_own_review_checkout_and_keeper_load_refuses
+# X2 E2 B2 new rust/plangraph-cli/tests/review_keeper_store.rs authorized_stale_review_reaches_authoritative_store
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-REVIEW-SEATS-LOAD-KEEPER-HOST": {
+      "outcome": "Protect Keeper latency by admitting review work on worker hosts and bounding load on the Keeper host.",
+      "read_set": [
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/health_report_placement.rs",
+        "rust/worker-core/src/host_probe.rs",
+        "rust/plangraph-cli/src/base_fresh.rs",
+        "src/plangraph/spawner/base_fresh.py",
+        "docs/specs/NATIVE-REVIEW-PLACEMENT-REMOTE-SWITCH.md",
+        "src/plangraph/keeper/timing.py",
+        "rust/pg-spawnd/src/lane_admit.rs",
+        "rust/plangraph-cli/src/keeper_define.rs",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/place.rs",
+        "rust/pg-spawnd/src/placement_admission.rs",
+        "rust/pg-spawnd/src/health_cli.rs",
+        "rust/plangraph-cli/src/fast_check_dispatch.rs",
+        "rust/plangraph-cli/src/review.rs",
+        "rust/plangraph-cli/src/review_git.rs",
+        "rust/plangraph-cli/src/review_dispatch.rs",
+        "deploy/systemd/plangraph-keeper.service",
+        "docs/keeper-operations.md",
+        "docs/placement-rules.md",
+        "docs/REVIEW-METHOD.md",
+        "docs/SPAWNER.md",
+        "docs/host-tools.md",
+        "capabilities.toml",
+        "rust/plangraph-cli/src/fast_check_fleet.rs",
+        "docs/spawner-reliability.md",
+        "rust/pg-spawnd/tests/review_keeper_placement.rs",
+        "rust/plangraph-cli/tests/review_keeper_store.rs",
+        "changelog.d/LE-REVIEW-SEATS-LOAD-KEEPER-HOST.md",
+        "docs-map.d/<fragment>.map"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "src/plangraph/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_keeper_placement worker_hosts_own_review_checkout_and_keeper_load_refuses -- --exact && cargo test --manifest-path rust/Cargo.toml --locked -p plangraph-cli --test review_keeper_store authorized_stale_review_reaches_authoritative_store -- --exact",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 51000
+    }
+  }
+}
