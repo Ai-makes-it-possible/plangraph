@@ -1,0 +1,6 @@
+path	write	budget	entry points	new or changed
+rust/og-memory/tests/binary_scan.rs	write	-	B1 later_file_scans_after_outage_without_duplicate_graph_facts	changed
+rust/pg-spawnd/src/memory_legs_tests.rs	write	-	E1 enabled_non_claude_writer_recalls_and_submits_on_shared_mock	changed
+docs/og-memory-contract.md	write	-	canary procedure and graph verification	changed
+docs/native-codex-writer.md	write	-	non-Claude launch and submission evidence	changed
+changelog.d/og-mem-e2e-follow-up.md	write	-	document proof coverage and the separate live step	new

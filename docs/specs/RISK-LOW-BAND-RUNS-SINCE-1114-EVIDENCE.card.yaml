@@ -1,0 +1,32 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "RISK-LOW-BAND-RUNS-SINCE-1114-EVIDENCE": {
+      "outcome": "Attach a reproducible read-only inventory of rule 3.3 changes run at low risk since November 14 to the classifier item.",
+      "read_set": [
+        "docs/routing.md",
+        "rust/pg-spawnd/src/records.rs",
+        "src/plangraph/keeper/store.py",
+        "src/plangraph/routing_support/risk.py"
+      ],
+      "write_set": [],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check",
+        "pg-ctx context plangraph:LE-RISK-CLASSIFIER-RATES-KEEPER-API-AND-GATE-FILES-LOW # E1, B1, X1"
+      ],
+      "check_cmd": "pg-ctx context plangraph:LE-RISK-CLASSIFIER-RATES-KEEPER-API-AND-GATE-FILES-LOW",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 5000,
+      "check_kind": "regression"
+    }
+  }
+}

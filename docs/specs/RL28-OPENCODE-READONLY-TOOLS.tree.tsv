@@ -1,0 +1,23 @@
+path	write	budget	entry points	new or changed
+rust/worker-core/src/lib.rs	write	-	register and export seat_tools	changed
+rust/worker-core/src/seat_tools.rs	write	-	new shared render, effective policy verification and repository privacy projection	new
+rust/pg-spawnd/src/launch.rs	write	-	validate OpenCode review config before returning launch specification	changed
+rust/pg-spawnd/src/runs.rs	write	-	persist policy refusal and permission_denied classification	changed
+src/plangraph/spawner/opencode_isolation.py	write	-	delete the replaced policy body and invoke the Rust policy once	changed
+rust/pg-spawnd/tests/opencode_review_permissions.rs	write	-	E1 opencode_review_allows_checkout_reads; B1 opencode_review_refuses_extra_allow; X1 opencode_review_denies_writes_and_external_directories	new
+docs/operations/spawner-mimo-seats.md	write	-	read-only config, isolation and permission-denied result	changed
+docs/routing.md	write	-	policy command boundary and repository-derived privacy	changed
+docs/SPAWNER.md	write	-	update the existing review tools pointer within the line cap	changed
+capabilities.toml	write	-	update or register the user-facing command or behavior	changed
+docs-map.d/<fragment-for-seat-tools>.map	write	1	rust/worker-core/src/seat_tools.rs -> docs/operations/spawner-mimo-seats.md	new
+docs-map.d/<fragment-for-opencode-review-permissions-test>.map	write	1	rust/pg-spawnd/tests/opencode_review_permissions.rs -> docs/operations/spawner-mimo-seats.md	new
+changelog.d/RL28-OPENCODE-READONLY-TOOLS.md	write	-	document behavior and deploy evidence	new
+rust/plangraph-cli/src/lib.rs	write	-	register the compatibility command module already scoped by the navigation spec	changed
+rust/plangraph-cli/src/port_commands.rs	write	-	dispatch OpenCode review permission command	changed
+rust/plangraph-cli/src/opencode_review_permissions.rs	write	-	compatibility command delegating to shared seat_tools	new
+rust/plangraph-cli/tests/opencode_review_permissions.rs	write	-	E2 opencode_review_compatibility_uses_the_shared_policy	new
+rust/worker-core/src/events/opencode.rs	write	-	expose the shared permission-denial event classifier	changed
+rust/worker/src/opencode_events.rs	write	-	use the shared classifier for existing worker telemetry	changed
+docs-map.d/<fragment-for-opencode-review-permissions-cli>.map	write	1	rust/plangraph-cli/src/opencode_review_permissions.rs -> docs/SPAWNER.md	new
+docs-map.d/<fragment-for-opencode-review-permissions-cli-test>.map	write	1	rust/plangraph-cli/tests/opencode_review_permissions.rs -> docs/SPAWNER.md	new
+docs/TESTING.md	write	-	document the focused command regression	changed

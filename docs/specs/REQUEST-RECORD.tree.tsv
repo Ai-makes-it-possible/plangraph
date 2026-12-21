@@ -1,0 +1,12 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/lib.rs	write	-	register the proposed Rust request module	changed
+rust/plangraph-cli/src/port_commands.rs	write	-	proposed request command dispatch through the existing CLI	changed
+rust/plangraph-cli/src/keeper_requests.rs	write	-	proposed request service, persistence and transactional conversion	new
+rust/plangraph-cli/tests/keeper_requests.rs	write	-	E1 request_migration_preserves_existing_keeper; B1 request_dedup_returns_canonical_record; B2 request_convert_retry_creates_once; X1 request_rollback_preserves_planned_state	new
+docs/KEEPER.md	write	-	request lifecycle, conversion and telemetry query	changed
+docs/keeper-postgres.md	write	-	migration, deployment and rollback contract	changed
+capabilities.toml	write	-	update or register the user-facing command or behavior	changed
+docs-map.d/<fragment-for-keeper-requests>.map	write	1	rust/plangraph-cli/src/keeper_requests.rs -> docs/keeper-postgres.md	new
+docs-map.d/<fragment-for-keeper-requests-test>.map	write	1	rust/plangraph-cli/tests/keeper_requests.rs -> docs/keeper-postgres.md	new
+changelog.d/REQUEST-RECORD.md	write	-	document behavior and deploy evidence	new
+docs/TESTING.md	write	-	document the focused command regression	changed

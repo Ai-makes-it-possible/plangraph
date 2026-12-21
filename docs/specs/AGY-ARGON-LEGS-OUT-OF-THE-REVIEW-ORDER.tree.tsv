@@ -1,0 +1,18 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/routing_policy.rs	write	-	review-order command and output contract	changed
+rust/plangraph-cli/tests/review_order.rs	write	-	E1 review_order_drives_planner_and_probe; B1 review_order_refuses_missing_agy_roster; X1 review_order_preserves_supported_policy	new
+src/plangraph/planner/legs.py	write	-	delete the literal order and retired declarations; one Rust call for the order	changed
+src/plangraph/planner/routing.py	write	-	delete retired imports and ordering branch	changed
+src/plangraph/planner/review_order.py	write	-	delete retired score aliases	changed
+src/plangraph/planner/seats.py	write	-	delete retired smart-review candidates	changed
+tests/test_review_gpt_native_codex_leg.py	write	-	delete retired-only assertions or cases covered by E1	changed
+tests/test_route_free_first.py	write	-	delete the superseded hard-coded order case covered by E1	changed
+docs/routing.md	write	-	record Rust ownership and replace obsolete Argon-last wording	changed
+docs/SPAWNER.md	write	-	record probe ordering ownership within the existing cap	changed
+tests/test_leg_probe_w1.py	write	-	delete superseded Argon-dependent or removed fallback-symbol cases after X1	changed
+tests/test_route_order_d5696.py	write	-	delete superseded route fixtures after X1	changed
+tests/test_route_claude_effort_legs.py	write	-	delete direct use of retired fallback symbol after X1	changed
+capabilities.toml	write	-	update or register the user-facing command or behavior	changed
+docs-map.d/<fragment-for-review-order-test>.map	write	1	rust/plangraph-cli/tests/review_order.rs -> docs/routing.md	new
+changelog.d/agy-argon-legs-out-of-the-review-order-follow-up.md	write	-	document behavior and deploy evidence	new
+tests/test_route_order_d6652.py	write	-	delete the obsolete Argon-as-candidate quota case after X1	changed

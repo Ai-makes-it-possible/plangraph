@@ -1,0 +1,62 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "REQUEST-RECORD": {
+      "outcome": "Store intake requests separately from keeper items and make conversion to planned items atomic and idempotent.",
+      "read_set": [
+        "capabilities.toml",
+        "docs/KEEPER.md",
+        "docs/TESTING.md",
+        "docs/keeper-postgres.md",
+        "rust/plangraph-cli/src/land/keeper_schema.rs",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/port_commands.rs",
+        "rust/plangraph-cli/tests/keeper_storage_schema.rs",
+        "rust/test_support/keeper_postgres.rs",
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/item_fields.py",
+        "src/plangraph/keeper/schema_pg.py",
+        "src/plangraph/keeper/store.py",
+        "src/plangraph/keeper/store_create.py"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/port_commands.rs",
+        "rust/plangraph-cli/src/keeper_requests.rs",
+        "rust/plangraph-cli/tests/keeper_requests.rs",
+        "docs/KEEPER.md",
+        "docs/keeper-postgres.md",
+        "capabilities.toml",
+        "docs-map.d/<fragment-for-keeper-requests>.map",
+        "docs-map.d/<fragment-for-keeper-requests-test>.map",
+        "changelog.d/REQUEST-RECORD.md",
+        "docs/TESTING.md"
+      ],
+      "exports": [
+        "keeper request lifecycle",
+        "idempotent request conversion"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check",
+        "rg -n -F -e 'fn request_migration_preserves_existing_keeper(' -- rust/plangraph-cli/tests/keeper_requests.rs # E1 new",
+        "rg -n -F -e 'fn request_dedup_returns_canonical_record(' -- rust/plangraph-cli/tests/keeper_requests.rs # B1 new",
+        "rg -n -F -e 'fn request_convert_retry_creates_once(' -- rust/plangraph-cli/tests/keeper_requests.rs # B2 new",
+        "rg -n -F -e 'fn request_rollback_preserves_planned_state(' -- rust/plangraph-cli/tests/keeper_requests.rs # X1 new"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_requests",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "auth",
+        "public-contract"
+      ],
+      "estimate_tokens": 26500
+    }
+  }
+}

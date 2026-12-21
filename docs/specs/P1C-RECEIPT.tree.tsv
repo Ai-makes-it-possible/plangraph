@@ -1,0 +1,19 @@
+path	write	budget	entry points	new or changed
+rust/pg-spawnd/src/runs.rs	write	-	ordinary attempt completion and receipt persistence	changed
+rust/pg-spawnd/src/review_retry.rs	write	-	retry and direct review fallback completion	changed
+rust/pg-spawnd/src/cli_review.rs	write	-	native reviewer witness adapter and terminal path	changed
+rust/pg-spawnd/src/gateway_witness.rs	write	-	gateway witness adapter and explicit states	changed
+rust/pg-spawnd/src/native_writer.rs	write	-	native writer attempt completion	changed
+rust/pg-spawnd/src/review_part_executor.rs	write	-	consume the witness on the accepted attempt	changed
+rust/pg-spawnd/src/main.rs	write	-	register shared receipt module	changed
+rust/pg-spawnd/src/harness_receipt.rs	write	-	new shared receipt projection and test module	new
+rust/pg-spawnd/src/harness_receipt_tests.rs	write	-	E1 receipt_distinguishes_missing_unreachable_and_harness_reported; B1 receipt_rejects_wrong_served_family; X1 receipt_stays_bound_to_its_attempt	new
+rust/worker-core/src/review_part_acceptance.rs	write	-	enforce served family on split review voting	changed
+docs/REVIEW-METHOD.md	write	-	witness semantics and the family fence	changed
+docs/spawner-seats.md	write	-	receipt fields and observed status	changed
+docs/SPAWNER.md	write	-	update the existing serving receipt pointer within the line cap	changed
+capabilities.toml	write	-	update or register the user-facing command or behavior	changed
+docs-map.d/<fragment-for-harness-receipt>.map	write	1	rust/pg-spawnd/src/harness_receipt.rs -> docs/REVIEW-METHOD.md	new
+docs-map.d/<fragment-for-harness-receipt-tests>.map	write	1	rust/pg-spawnd/src/harness_receipt_tests.rs -> docs/REVIEW-METHOD.md	new
+changelog.d/P1C-RECEIPT.md	write	-	document behavior and deploy evidence	new
+docs/native-codex-writer.md	write	-	document native writer receipt evidence	changed

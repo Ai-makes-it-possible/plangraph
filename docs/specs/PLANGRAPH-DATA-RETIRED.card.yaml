@@ -1,0 +1,35 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PLANGRAPH-DATA-RETIRED": {
+      "outcome": "Close the retirement gate after every dependent lane is done and every active data-repository dependency is removed.",
+      "read_set": [
+        "deploy/manifest.toml",
+        "docs/host-tools.md",
+        "docs/site-config.md",
+        "docs/specs/DATA-RULES-DECISIONS-LESSONS-IN-OMNIGRAPH.md",
+        "docs/specs/HANDOFF-CHECK-INTO-PLANGRAPH.md",
+        "docs/specs/OG-MEM-SYNC.md"
+      ],
+      "write_set": [],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check",
+        "pg-ctx context plangraph:PLANGRAPH-DATA-RETIRED # E1, B1, X1"
+      ],
+      "check_cmd": "pg-ctx context plangraph:PLANGRAPH-DATA-RETIRED",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 6500,
+      "check_kind": "regression"
+    }
+  }
+}

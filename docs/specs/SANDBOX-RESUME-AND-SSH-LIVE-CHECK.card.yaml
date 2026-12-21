@@ -1,0 +1,36 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SANDBOX-RESUME-AND-SSH-LIVE-CHECK": {
+      "outcome": "Prove that one genuinely resumed native writer preserves fixture path denial and SSH fetch.",
+      "read_set": [
+        "docs/native-codex-writer.md",
+        "docs/rust-hooks.md",
+        "rust/pg-spawnd/src/native_writer_sandbox.rs",
+        "rust/pg-spawnd/tests/native_resume_route.rs",
+        "src/plangraph/config/secret_paths.json",
+        "tools/hooks/install_hooks.sh"
+      ],
+      "write_set": [
+        "docs/evidence/SANDBOX-RESUME-AND-SSH-LIVE-CHECK.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check",
+        "awk -F '|' '/^\\| canary \\| DENIED \\| FETCH-OK \\|/ { if (NF < 8 || $0 ~ /\\|[[:space:]]*\\|/) bad=1; n++ } END { exit !(n==1 && !bad) }' docs/evidence/SANDBOX-RESUME-AND-SSH-LIVE-CHECK.md # E1, B1"
+      ],
+      "check_cmd": "awk -F '|' '/^\\| canary \\| DENIED \\| FETCH-OK \\|/ { if (NF < 8 || $0 ~ /\\|[[:space:]]*\\|/) bad=1; n++ } END { exit !(n==1 && !bad) }' docs/evidence/SANDBOX-RESUME-AND-SSH-LIVE-CHECK.md",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "auth",
+        "live-step"
+      ],
+      "estimate_tokens": 6500
+    }
+  }
+}

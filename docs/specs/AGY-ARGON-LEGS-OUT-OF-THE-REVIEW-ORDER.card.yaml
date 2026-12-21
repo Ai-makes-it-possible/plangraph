@@ -1,0 +1,74 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "AGY-ARGON-LEGS-OUT-OF-THE-REVIEW-ORDER": {
+      "outcome": "Serve the planner and all-reviewers probe from one Rust review order that omits retired Argon legs.",
+      "read_set": [
+        "capabilities.toml",
+        "deploy/systemd/plangraph-review-probe.service",
+        "docs/SPAWNER.md",
+        "docs/routing.md",
+        "docs/specs/LE-HAND-RESEARCH-RUNS-EXHAUSTED-ARGON-REVIEW-QUOTA.md",
+        "rust/pg-spawnd/src/review_route.rs",
+        "rust/plangraph-cli/src/routing_policy.rs",
+        "rust/worker-core/src/review_part_acceptance.rs",
+        "rust/worker-core/src/review_split.rs",
+        "src/plangraph/planner/legs.py",
+        "src/plangraph/planner/review_order.py",
+        "src/plangraph/planner/routing.py",
+        "src/plangraph/planner/seats.py",
+        "src/plangraph/routing_support/catalog_seed.py",
+        "src/plangraph/spawner/cli.py",
+        "src/plangraph/spawner/leg_probe.py",
+        "tests/test_leg_probe_w1.py",
+        "tests/test_review_gpt_native_codex_leg.py",
+        "tests/test_route_claude_effort_legs.py",
+        "tests/test_route_free_first.py",
+        "tests/test_route_order_d5696.py",
+        "tests/test_route_order_d6652.py",
+        "tests/test_spawner_doctor.py"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/routing_policy.rs",
+        "rust/plangraph-cli/tests/review_order.rs",
+        "src/plangraph/planner/legs.py",
+        "src/plangraph/planner/routing.py",
+        "src/plangraph/planner/review_order.py",
+        "src/plangraph/planner/seats.py",
+        "tests/test_review_gpt_native_codex_leg.py",
+        "tests/test_route_free_first.py",
+        "docs/routing.md",
+        "docs/SPAWNER.md",
+        "tests/test_leg_probe_w1.py",
+        "tests/test_route_order_d5696.py",
+        "tests/test_route_claude_effort_legs.py",
+        "capabilities.toml",
+        "docs-map.d/<fragment-for-review-order-test>.map",
+        "changelog.d/agy-argon-legs-out-of-the-review-order-follow-up.md",
+        "tests/test_route_order_d6652.py"
+      ],
+      "exports": [
+        "Rust review-order projection",
+        "REVIEW_ORDER compatibility projection"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check",
+        "rg -n -F -e 'fn review_order_drives_planner_and_probe(' -- rust/plangraph-cli/tests/review_order.rs # E1 new",
+        "rg -n -F -e 'fn review_order_refuses_missing_agy_roster(' -- rust/plangraph-cli/tests/review_order.rs # B1 new",
+        "rg -n -F -e 'fn review_order_preserves_supported_policy(' -- rust/plangraph-cli/tests/review_order.rs # X1 new"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test review_order review_order_",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 18000
+    }
+  }
+}
