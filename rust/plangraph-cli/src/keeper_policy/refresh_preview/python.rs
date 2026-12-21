@@ -3,6 +3,7 @@
 mod batch;
 #[cfg(test)]
 pub(super) mod budget_test;
+mod claim;
 mod daemon;
 mod delivery;
 mod frozen_apply;

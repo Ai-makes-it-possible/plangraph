@@ -1,4 +1,5 @@
 //! Run the existing Keeper refresh and close preview in a private, read-only view.
+mod claim_landings;
 mod daemon;
 mod installation;
 mod lanes;

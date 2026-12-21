@@ -176,7 +176,7 @@ separate, indented Needs reconcile, In progress and Unknown sections; only
 startable rows retain the top-level `key | ...` line format. `-n` caps only
 startable work. `ready --needs-reconcile` prints only dropped rows and their
 reconciliation reasons (also available as JSON); it requires the keeper.
-Untouched age and superseded-premise context remain informational, matching claim.
+Untouched age, superseded-premise context and [spec landings](specs/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.md#decision-sources) remain informational, matching claim.
 Merged trailers, branch topology and open PR heads share a per-repository cached
 index (10 seconds), refreshed from origin. All candidate rows are checked;
 ready performs no per-item git/gh calls. Failed origin fetches never classify

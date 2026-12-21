@@ -1,6 +1,7 @@
 //! Attribute changed paths to the authored commits of one immutable landing.
 use super::plain::PlainLanding;
 use crate::keeper_policy::deploy_snapshot::{objects::Objects, topology::Topology, History};
+use crate::keeper_policy::refresh_preview::claim_landings::is_spec_path;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -58,7 +59,7 @@ pub(super) fn classify<'a>(
                     .first_parent_diff(commit)
                     .ok()?
                     .iter()
-                    .any(|(_, path)| !spec_path(path));
+                    .any(|(_, path)| !is_spec_path(path));
                 if code {
                     delivery.untagged_code |= names.is_empty();
                     delivery.code.extend(names.iter().cloned());
@@ -67,13 +68,4 @@ pub(super) fn classify<'a>(
             Some((sha.as_str(), delivery))
         })
         .collect()
-}
-
-/// Treat only the specification tree and its supporting fragments as spec paths.
-fn spec_path(path: &str) -> bool {
-    path.starts_with("docs/specs/")
-        || path.starts_with("changelog.d/")
-        || path
-            .strip_prefix("docs-map.d/")
-            .is_some_and(|name| name.ends_with(".map") && !name.contains('/'))
 }
