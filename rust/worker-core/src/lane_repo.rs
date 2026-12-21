@@ -1,7 +1,7 @@
 //! The repository the lane deletes read and push in: one canonical host and `OWNER/NAME` for
 //! the fetch URL, the effective push URL (`pushurl` and `insteadOf` applied) and the pull request reads.
 use crate::lane_delete::run_git;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// `host` is empty for a local path, whose `path` is then the canonical absolute directory (two
 /// mirrors with the same `owner/name` tail are different repositories); a hosted repository's
@@ -46,27 +46,61 @@ fn hosted_host(authority: &str, scheme: Option<&str>) -> Option<String> {
     })
 }
 
-fn local(path: &str) -> Option<RepoId> {
-    let raw = std::path::Path::new(path);
-    let canonical = std::fs::canonicalize(raw).unwrap_or_else(|_| raw.to_path_buf());
+/// Recognize drive-qualified Windows paths before interpreting a colon as an scp separator.
+fn windows_drive(path: &str) -> bool {
+    matches!(
+        path.as_bytes(),
+        [b'A'..=b'Z' | b'a'..=b'z', b':', b'/' | b'\\', ..]
+    )
+}
+
+/// Resolve a local URL with the checkout as its base when that context is supplied.
+fn local(path: &str, base: Option<&Path>) -> Option<RepoId> {
+    if path.is_empty() {
+        return None;
+    }
+    let raw = match base {
+        Some(base) if !Path::new(path).is_absolute() && !windows_drive(path) => base.join(path),
+        _ => PathBuf::from(path),
+    };
+    let canonical = raw.canonicalize().unwrap_or(raw);
     let text = canonical
         .to_string_lossy()
         .trim_end_matches('/')
         .to_string();
-    (text.starts_with('/') || text.contains(":\\")).then(|| RepoId {
-        host: String::new(),
-        path: text,
-    })
+    (!text.is_empty() && (canonical.is_absolute() || text.starts_with('/') || windows_drive(path)))
+        .then(|| RepoId {
+            host: String::new(),
+            path: text,
+        })
 }
 
+/// Parse a Git URL into its hosted identity or absolute local path.
 pub fn parse(url: &str) -> Option<RepoId> {
+    parse_url(url, None)
+}
+
+/// Parse the URL with the checkout as the base for relative local paths.
+#[cfg(target_os = "linux")]
+pub(crate) fn parse_at(repo: &Path, url: &str) -> Option<RepoId> {
+    parse_url(url, Some(repo))
+}
+
+/// Apply one URL grammar with optional checkout context for local paths.
+fn parse_url(url: &str, base: Option<&Path>) -> Option<RepoId> {
     let url = url.trim();
     if let Some(rest) = url.strip_prefix("file://") {
-        return local(rest);
+        return local(rest, base);
     }
-    if let Some((_, rest)) = url.split_once("://") {
+    if Path::new(url).is_absolute() || windows_drive(url) {
+        return local(url, base);
+    }
+    if let Some((scheme, rest)) = url
+        .split_once("://")
+        .filter(|(scheme, _)| !scheme.contains('/'))
+    {
         let (authority, path) = rest.split_once('/')?;
-        let scheme = url.split_once("://")?.0.to_lowercase();
+        let scheme = scheme.to_lowercase();
         let host = hosted_host(authority.rsplit('@').next()?, Some(&scheme))?;
         let path = hosted_path(path)?;
         return Some(RepoId { host, path });
@@ -76,7 +110,7 @@ pub fn parse(url: &str) -> Option<RepoId> {
         let path = hosted_path(path)?;
         return Some(RepoId { host, path });
     }
-    local(url)
+    local(url, base)
 }
 
 /// Every fetch URL and every push URL of `remote` (`pushurl`, `insteadOf` applied) must reduce to

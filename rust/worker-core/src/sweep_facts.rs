@@ -192,17 +192,17 @@ pub(crate) fn origin_branch_pulls(
         #[serde(rename = "isCrossRepository")]
         cross_repository: bool,
     }
-    // Git treats a colon as a host separator only before the first slash in a path.
-    let separator = fetch_url.iter().find(|&&byte| matches!(byte, b':' | b'/'));
-    if fetch_url.starts_with(b"file://") || separator != Some(&b':') {
+    let expected = crate::lane_repo::parse_at(repo, &String::from_utf8_lossy(fetch_url))
+        .ok_or_else(|| io::Error::other("origin repository identity unavailable"))?;
+    if expected.host.is_empty() {
         return Err(io::Error::other(NoHostedOrigin));
     }
     let origin = crate::lane_repo::destination(repo, "origin")
         .map_err(|_| io::Error::other("origin repository identity unavailable"))?;
-    if origin.host.is_empty() {
-        return Err(io::Error::other(NoHostedOrigin));
+    if origin != expected {
+        return Err(io::Error::other("origin repository identity changed"));
     }
-    let target = crate::lane_repo::target(&origin.host, &origin.path);
+    let target = origin.gh_target();
     let rows: Vec<OriginPull> =
         serde_json::from_str(&pull_json(repo, Some(branch), Some(&target))?)?;
     validate_pulls(rows.iter().map(|row| &row.pull))?;

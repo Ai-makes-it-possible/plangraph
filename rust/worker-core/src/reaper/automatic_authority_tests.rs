@@ -3,7 +3,7 @@ use super::*;
 use std::process::{Command, Output};
 
 /// Require the exact child to run a fixture and expose any failure.
-fn assert_child(output: Output) {
+pub(super) fn assert_child(output: Output) {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         output.status.success() && stdout.contains("test result: ok. 1 passed;"),
@@ -66,8 +66,31 @@ fn hand_writer_rechecks_publication_and_pr_at_unlink() {
 /// Exact project names protect directories without mistaking an artifact for a project.
 #[test]
 fn hand_writer_keeps_configured_projects_nested_under_a_candidate() {
+    const CHILD: &str = "PG_TEST_HAND_WRITER_SITE_PROTECTION";
+    if env::var_os(CHILD).is_none() {
+        let config_home = tempfile::tempdir().unwrap();
+        let site = config_home.path().join("plangraph");
+        fs::create_dir(&site).unwrap();
+        fs::write(site.join("cargo-target-cap-gb"), "1").unwrap();
+        fs::write(
+            site.join("protected-projects.json"),
+            br#"["fixture-project"]"#,
+        )
+        .unwrap();
+        let output = Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "automatic_reap::tests::authority_cases::hand_writer_keeps_configured_projects_nested_under_a_candidate",
+            ])
+            .env(CHILD, "1")
+            .env("XDG_CONFIG_HOME", config_home.path())
+            .env("PLANGRAPH_HAND_WRITER_APPLY", "1")
+            .output()
+            .unwrap();
+        assert_child(output);
+        return;
+    }
     let fixture = Fixture::new();
-    fs::write(&fixture.config, br#"["fixture-project"]"#).unwrap();
     let source = fixture.clone("one");
     let cached = fixture.clone("two");
     let artifacts = fixture.clone("three");
@@ -81,7 +104,15 @@ fn hand_writer_keeps_configured_projects_nested_under_a_candidate() {
     fs::create_dir(target.join("fixture-project")).unwrap();
     let artifact_target = cache(&artifacts);
     fs::write(artifact_target.join("fixture-project"), "compiled binary").unwrap();
-    let report = fixture.reap(Mode::ClonesAndTargets, None);
+    let cleanup = fixture.cleanup(&|_, _| Ok(false));
+    let mut report = Report::default();
+    cleanup.hand_writers(
+        &fixture.roots,
+        Mode::ClonesAndTargets,
+        &|_, _, _| Ok(closed()),
+        &mut report,
+    );
+    assert!(report.error.is_none(), "{report:?}");
     for path in [&source, &target] {
         assert!(path.exists(), "{report:?}");
         kept(&report, path, "protected project");

@@ -22,6 +22,7 @@
         "rust/worker-core/tests/reaper.rs",
         "rust/worker-core/tests/reaper/scheduled.rs",
         "rust/worker-core/src/sweep_facts.rs",
+        "rust/worker-core/src/lane_repo.rs",
         "rust/worker-core/src/shared_target.rs",
         "rust/worker-core/src/bin/pg-worktree-sweep.rs",
         "deploy/systemd/pg-worktree-sweep.service",

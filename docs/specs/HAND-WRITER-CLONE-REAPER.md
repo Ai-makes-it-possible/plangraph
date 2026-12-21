@@ -2,8 +2,8 @@
 
 plan_source: batch b4r-1093, D-7318 and the Round 5 safety pass in D-7336
 base commit: a1261dee0b455560305f7285e19146c4c019211d
-card SHA-256: 525e8b0bac75ae0e08b62444f861e75f987206b959c48a323559527016a507a3
-tree SHA-256: 65d36dc528637b6cc693e18186bfaea16aadeeb7888a387809244c1e721c9266
+card SHA-256: 974fb1b82b20a390a941c8c42b90c3f2098120db50d1c8208be0dc43304ee17a
+tree SHA-256: 90c3d6124695ba0bae8b324beeff08ac5208dedd61bd5fa3047809e6a4576d1a
 evidence_after_deploy: Verify a journal summary on each configured Linux host and compare work-mount free bytes before and after the timer.
 
 ## Objective
@@ -29,7 +29,7 @@ The timer invokes `pg-worktree-sweep --reap-hand-writers` as a service pre-start
 
 ## Reuse
 
-Both modes share the sweep's GitHub pull reader and the automatic reaper's path, process, lease and journal gates. Host-sync keeps its terminal-run cache pass and adds the hand-writer cache pass under the same lock. [rust/worker-core/src/sweep_facts.rs::pull_inventory; rust/worker-core/src/reaper/automatic.rs::Cleanup; rust/worker-core/src/reaper/finished_targets.rs::reap_finished_targets]
+Both modes share the sweep's GitHub pull reader, the lane cleanup Git URL parser, and the automatic reaper's path, process, lease and journal gates. Resolve relative local origins from the clone. Host-sync keeps its terminal-run cache pass and adds the hand-writer cache pass under the same lock. [rust/worker-core/src/sweep_facts.rs::pull_inventory; rust/worker-core/src/lane_repo.rs::parse_at; rust/worker-core/src/reaper/automatic.rs::Cleanup; rust/worker-core/src/reaper/finished_targets.rs::reap_finished_targets]
 
 ## Tests
 
@@ -39,6 +39,7 @@ Both modes share the sweep's GitHub pull reader and the automatic reaper's path,
 - The gate fixtures exercise PR reader errors and empty rows, absent and invalid project config, invalid status and ignored or untracked changes, empty and failed remote advertisements, and empty and failed process inventories.
 - The report-only fixture verifies that source, cache and journal paths stay in place. Scheduled tests cover JSON mode, pre-start ordering and the difference between lock contention and unavailable authority.
 - Local Git fixtures exercise clone-local skips and keep clean clones with history held only by notes, replace, custom or tracking refs or by the reflog. The scheduled CLI test verifies a failed branch probe produces a report error and a nonzero exit.
+- The reaper fixtures distinguish hosted scp, HTTPS and SSH origins from file URLs, absolute and relative paths, and Windows drive paths. They also exercise unborn HEAD on older Git, the default site policy path, and a clone that vanishes before measurement.
 
 ## Non-goals
 

@@ -78,8 +78,13 @@ pub(crate) fn checkout_head(
     }
     if output.status.code() == Some(1) {
         let branch_ref = format!("refs/heads/{branch}");
-        let reference = git_status(tree, &["show-ref", "--exists", &branch_ref], end, None)?;
-        if reference.status.code() == Some(2) {
+        let reference = git_status(
+            tree,
+            &["show-ref", "--verify", "--quiet", &branch_ref],
+            end,
+            None,
+        )?;
+        if reference.status.code() == Some(1) {
             return Ok(None);
         }
     }
