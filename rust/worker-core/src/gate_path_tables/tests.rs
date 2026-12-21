@@ -105,3 +105,22 @@ fn offline_gate_reads_both_door_tables_with_legacy_globs() {
         assert!(!doors.matches(path), "{path}");
     }
 }
+
+/// Range pruning can expose a class negator that was originally a literal.
+#[test]
+fn offline_globs_handle_negation_exposed_by_backwards_ranges() {
+    for (glob, matches, misses) in [
+        ("[c-b!c]", "a", Some("c")),
+        ("[z-a!a]", "c", Some("a")),
+        ("[z-a!]", "a", None),
+        ("[!z-a]", "a", None),
+        ("[z-a!-~]", "a", Some("~")),
+    ] {
+        let source = replace(SOURCE, NAMES[1], &format!("('x/{glob}',)"));
+        let doors = DoorPaths::read(&source).unwrap();
+        assert!(doors.matches(&format!("x/{matches}")), "{glob}");
+        if let Some(path) = misses {
+            assert!(!doors.matches(&format!("x/{path}")), "{glob}");
+        }
+    }
+}

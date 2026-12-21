@@ -166,11 +166,6 @@ pub(super) fn seats(value: &Value) -> Option<&[Value]> {
     .then_some(seats)
 }
 
-/// Check the canonical head syntax without accepting Unicode lookalikes.
-pub(super) fn sha(text: &str) -> bool {
-    text.len() == 40 && text.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
-}
-
 /// Check the one- or two-component PLAN key grammar and its reserved word.
 pub(super) fn plan_key(key: &str) -> bool {
     /// A single key component must be a nonplaceholder ASCII identifier.

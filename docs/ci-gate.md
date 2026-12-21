@@ -200,6 +200,8 @@ The `changelog-docs` job builds `pg-policy` from the checked-out revision and ch
 The [offline merge gate](offline-merge-gate.md) evaluates the release's CI floor
 and protected-path policy in process. Changes to `.docs-map` or `docs-map.d/`
 fail the protected-path check even when the required jobs are green.
+Door globs follow Python's `fnmatch` rules, including negation exposed when a
+backwards character range is discarded.
 
 Preflight uses the Rust policy cache key for `pg-policy`. It incorporates workspace and Cargo configuration files, shared checker sources, and the policy crate. If preflight cannot resolve the key, it reports a named policy build failure and runs the independent checks. The cache fixture publishes an old executable with the shared fixture writer and checks that preflight stops selecting it when a build input changes.
 

@@ -225,22 +225,19 @@ fn escaped(regex: &mut String, c: char) {
 
 /// Translate fnmatch character classes, discarding backwards ranges as Python does.
 fn class(regex: &mut String, chars: &[char]) {
-    let (negated, items) = chars
-        .strip_prefix(&['!'])
-        .map_or((false, chars), |rest| (true, rest));
     let mut groups = Vec::new();
     let mut start = 0;
-    let mut cursor = 1;
-    while cursor + 1 < items.len() {
-        if items[cursor] == '-' {
-            groups.push(items[start..cursor].to_vec());
+    let mut cursor = 1 + usize::from(chars.first() == Some(&'!'));
+    while cursor + 1 < chars.len() {
+        if chars[cursor] == '-' {
+            groups.push(chars[start..cursor].to_vec());
             start = cursor + 1;
             cursor += 3;
         } else {
             cursor += 1;
         }
     }
-    groups.push(items[start..].to_vec());
+    groups.push(chars[start..].to_vec());
     for i in (1..groups.len()).rev() {
         if groups[i - 1].last() > groups[i].first() {
             groups[i - 1].pop();
@@ -248,7 +245,12 @@ fn class(regex: &mut String, chars: &[char]) {
             groups[i - 1].extend_from_slice(&tail[1..]);
         }
     }
-    if groups.iter().all(Vec::is_empty) {
+    // A removed range may leave a formerly literal '!' at the start of the class.
+    let negated = groups[0].first() == Some(&'!');
+    if negated {
+        groups[0].remove(0);
+    }
+    if groups.len() == 1 && groups[0].is_empty() {
         regex.push_str(if negated { "." } else { "[a&&b]" });
         return;
     }

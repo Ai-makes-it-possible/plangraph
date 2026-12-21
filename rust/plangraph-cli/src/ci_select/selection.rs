@@ -6,6 +6,7 @@ use pg_worker_core::git::git_bytes;
 use regex::Regex;
 
 use super::inputs::{contains as rust_input, worker_input};
+use super::is_full_sha;
 use crate::deploy_manifest::scan::UNIT_EXTENSIONS;
 
 pub(super) const SUITES: [&str; 6] = [
@@ -40,12 +41,7 @@ static DOCS_ONLY: LazyLock<(Regex, Regex)> = LazyLock::new(|| {
 
 /// Check the event's committed range against the workflow's file rules and Rust inputs.
 pub(super) fn docs_only(root: &Path, event: &str, base: &str, head: &str) -> bool {
-    if ![base, head].into_iter().all(|sha| {
-        sha.len() == 40
-            && sha
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    }) {
+    if ![base, head].into_iter().all(is_full_sha) {
         return false;
     }
     let range = match event {

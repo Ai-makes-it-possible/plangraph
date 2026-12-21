@@ -12,7 +12,8 @@ use pg_worker_core::{
 use serde_json::Value;
 use std::{collections::BTreeSet, fs};
 
-use facts::{plan_key, sha, strings, unique};
+use super::is_full_sha;
+use facts::{plan_key, strings, unique};
 use policy::Policy;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -89,7 +90,9 @@ pub(super) fn run(args: &[String]) -> i32 {
 fn render(result: Option<Decision<'_>>, facts: &Value) -> (String, i32) {
     let (code, detail) = match result {
         Some(Decision::Go(head))
-            if sha(head) && facts["head_sha_now"] == head && facts["head_sha_at_check"] == head =>
+            if is_full_sha(head)
+                && facts["head_sha_now"] == head
+                && facts["head_sha_at_check"] == head =>
         {
             return (format!("GO {head}"), 0)
         }
@@ -106,7 +109,7 @@ fn decide<'a>(facts: &'a Value, policy: Option<&Policy>) -> Decision<'a> {
     }
     let Some(head) = facts["head_sha_now"]
         .as_str()
-        .filter(|head| sha(head) && facts["head_sha_at_check"] == *head)
+        .filter(|head| is_full_sha(head) && facts["head_sha_at_check"] == *head)
     else {
         return Refuse(HeadMoved, "head changed or unverified");
     };
