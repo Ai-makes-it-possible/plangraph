@@ -1,0 +1,49 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SPAWNER-CLI-ONLY-MCP-SERVER-DISABLED": {
+      "outcome": "Use the installed CLI for launches and remove the project-local spawner MCP registration.",
+      "read_set": [
+        "rust/pg-spawnd/src/run_query_cli.rs",
+        "rust/plangraph-cli/src/review.rs",
+        "tools/plangraph-spawn"
+      ],
+      "write_set": [
+        ".mcp.json",
+        "docs/SPAWNER.md",
+        "skills/attended-implementer/SKILL.md",
+        "skills/attended-implementer/references/coordination.md",
+        "skills/attended-implementer/references/operating-model.md",
+        "skills/attended-implementer/references/placement.md",
+        "skills/plangraph-spawn/SKILL.md",
+        "skills/route-question/SKILL.md",
+        "skills/router-heartbeat/SKILL.md",
+        "skills/router-launch/SKILL.md",
+        "skills/routing-registry/SKILL.md",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/spawner_cli_skill_tests.rs",
+        "changelog.d/SPAWNER-CLI-ONLY-MCP-SERVER-DISABLED.md"
+      ],
+      "exports": [
+        "plangraph-spawn spawn",
+        "plangraph-spawn status",
+        "plangraph-spawn result",
+        "plangraph-spawn wait"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib spawner_cli_only_",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 17600
+    }
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SPAWN-DOOR-ENFORCED": {
+      "outcome": "Enforce verified daemon launch authority and reject added alternate launchers through the active repository gate.",
+      "read_set": [
+        "rust/pg-hook/src/bash_input.rs",
+        "rust/pg-policy/src/main.rs",
+        "rust/pg-spawnd/src/host_policy.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/serve.rs",
+        "rust/pg-spawnd/src/spawn.rs",
+        "rust/pg-spawnd/src/session/request.rs",
+        "rust/pg-spawnd/src/launch_authority.rs",
+        ".claude/settings.json",
+        "rust/pg-hook/src/guard_hook.rs",
+        "rust/pg-hook/tests/guard_hook.rs",
+        "rust/pg-policy/src/lib.rs",
+        "rust/pg-policy/src/launch_door.rs",
+        "rust/pg-policy/tests/launch_door.rs",
+        "skills/plangraph-spawn/SKILL.md",
+        "skills/router-launch/SKILL.md",
+        "docs/guard-hooks.md",
+        "changelog.d/SPAWN-DOOR-ENFORCED.md"
+      ],
+      "exports": [
+        "pg_policy::check",
+        "guard-hook"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd spawn_door_ && cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test guard_hook spawn_door_ && cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test launch_door spawn_door_",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 18500
+    }
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SPAWNER-REAP-DEAD-RUNNING-RECORDS": {
+      "outcome": "Settle dead running records through owner reconciliation on ps, reap and status reads.",
+      "read_set": [
+        "rust/pg-spawnd/src/records.rs",
+        "rust/pg-spawnd/src/records_ps.rs",
+        "rust/pg-spawnd/src/records_inventory.rs",
+        "rust/worker-core/src/run/lifecycle.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/reconcile_supervisors.rs",
+        "rust/pg-spawnd/src/records_reap.rs",
+        "rust/pg-spawnd/src/run_owner_client.rs",
+        "rust/pg-spawnd/src/run_query_cli.rs",
+        "rust/pg-spawnd/src/tools.rs",
+        "rust/pg-spawnd/tests/reconcile_supervisors.rs",
+        "docs/operations/spawner-run-queries.md",
+        "changelog.d/SPAWNER-REAP-DEAD-RUNNING-RECORDS.md"
+      ],
+      "exports": [
+        "ps",
+        "reap",
+        "status",
+        "dead_pid",
+        "pid_gone"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test reconcile_supervisors dead_pid_",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 12200
+    }
+  }
+}

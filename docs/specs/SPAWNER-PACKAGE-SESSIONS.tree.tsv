@@ -1,0 +1,16 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/main.rs	write	yes	E1	changed (4 lines)
+rust/pg-spawnd/src/cli.rs	write	yes	E1	changed (32 lines)
+rust/pg-spawnd/src/tools.rs	write	yes	E1	changed (28 lines)
+rust/pg-spawnd/src/tools_list.json	write	yes	E1	changed (45 lines)
+rust/pg-spawnd/src/package.rs	write	yes	E1 E2	new (170 lines)
+rust/pg-spawnd/src/package_transport.rs	write	yes	E2	new (180 lines)
+rust/pg-spawnd/src/package_tests.rs	write	yes	E1 E2 E3	new (150 lines)
+rust/pg-spawnd/src/records_ps.rs	write	yes	E3	changed (20 lines)
+rust/pg-spawnd/src/session/mod.rs	write	yes	E2	changed (20 lines)
+rust/pg-spawnd/src/session/remote.rs	write	yes	E2	changed (24 lines)
+docs/spawner-sessions.md	write	yes	E3	changed (25 lines)
+changelog.d/SPAWNER-PACKAGE-SESSIONS.md	write	yes	E1	new (8 lines)
+rust/pg-spawnd/src/host_policy.rs	read	yes	E2	existing
+rust/pg-spawnd/src/lane_keeper.rs	read	yes	E1	existing
+rust/pg-spawnd/src/session/storage.rs	read	yes	E2	existing

@@ -1,0 +1,20 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/main.rs	write	yes	E2	changed (4 lines)
+rust/pg-spawnd/src/fleet_registry.rs	write	yes	E1 E2	new (240 lines)
+rust/pg-spawnd/src/session/request.rs	write	yes	E1	changed (52 lines)
+rust/pg-spawnd/src/session/mod.rs	write	yes	E1	changed (55 lines)
+rust/pg-spawnd/src/session/storage.rs	write	yes	E1	changed (45 lines)
+rust/pg-spawnd/src/session/remote.rs	write	yes	E1	changed (28 lines)
+rust/pg-spawnd/src/serve.rs	write	yes	E2	changed (40 lines)
+rust/pg-spawnd/src/tools.rs	write	yes	E2	changed (30 lines)
+rust/pg-spawnd/src/spawn.rs	write	yes	E2	changed (40 lines)
+rust/pg-spawnd/src/run_query_cli.rs	write	yes	E2	changed (22 lines)
+rust/pg-spawnd/src/session/restart/lifecycle.rs	write	yes	E3	changed (90 lines)
+rust/pg-spawnd/tests/fleet_launch_parity.rs	write	yes	E1 E2 E3	changed (8 lines)
+rust/pg-spawnd/tests/fleet_launch/registry.rs	write	yes	E1 E2 E3	new (185 lines)
+rust/plangraph-cli/src/ci_watch/batch_failure.rs	write	yes	E3	changed (30 lines)
+rust/plangraph-cli/src/ci_watch/batch_delivery_tests.rs	write	yes	E3	changed (65 lines)
+docs/spawner-sessions.md	write	yes	E1 E3	changed (30 lines)
+changelog.d/SPAWN-FLEET-REGISTRY.md	write	yes	E1	new (8 lines)
+rust/pg-spawnd/src/native_batch_admission.rs	read	yes	E2	existing
+rust/worker-core/src/run/lifecycle.rs	read	yes	E2	existing

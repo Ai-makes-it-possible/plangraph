@@ -1,0 +1,13 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/reconcile_supervisors.rs	write	yes	E1 E2	changed (75 lines)
+rust/pg-spawnd/src/records_reap.rs	write	yes	E1	changed (26 lines)
+rust/pg-spawnd/src/run_owner_client.rs	write	yes	E2	changed (25 lines)
+rust/pg-spawnd/src/run_query_cli.rs	write	yes	E1 E2	changed (45 lines)
+rust/pg-spawnd/src/tools.rs	write	yes	E2	changed (18 lines)
+rust/pg-spawnd/tests/reconcile_supervisors.rs	write	yes	E1 E2	changed (105 lines)
+docs/operations/spawner-run-queries.md	write	yes	E1 E2	changed (14 lines)
+changelog.d/SPAWNER-REAP-DEAD-RUNNING-RECORDS.md	write	yes	E1	new (8 lines)
+rust/pg-spawnd/src/records.rs	read	yes	E2	existing
+rust/pg-spawnd/src/records_ps.rs	read	yes	E1	existing
+rust/pg-spawnd/src/records_inventory.rs	read	yes	E1	existing
+rust/worker-core/src/run/lifecycle.rs	read	yes	E1	existing

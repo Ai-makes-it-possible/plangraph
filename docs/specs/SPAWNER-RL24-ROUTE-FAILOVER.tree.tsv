@@ -1,0 +1,14 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/route_groups.json	write	yes	E1	new (8 lines)
+rust/pg-spawnd/src/main.rs	write	yes	E1	changed (3 lines)
+rust/pg-spawnd/src/routes.rs	write	yes	E1 E2	new (175 lines)
+rust/pg-spawnd/src/spawn.rs	write	yes	E1	changed (38 lines)
+rust/pg-spawnd/src/seat_fallback.rs	write	yes	E1	changed (25 lines)
+rust/pg-spawnd/src/review_retry.rs	write	yes	E2	changed (45 lines)
+rust/pg-spawnd/src/runs.rs	write	yes	E2	changed (20 lines)
+docs/spawner-reliability.md	write	yes	E2	changed (15 lines)
+changelog.d/route-failover.md	write	yes	E1	new (8 lines)
+rust/pg-spawnd/src/leg_ref.rs	read	yes	E1	existing
+src/plangraph/mimo_policy.py	read	yes	E1	existing
+tests/test_mimo_provider_policy.py	read	yes	E1	existing
+rust/plangraph-cli/src/route_shadow/groups.rs	read	yes	E1	existing

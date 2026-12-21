@@ -1,0 +1,18 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/runs.rs	write	yes	E1	changed (38 lines)
+rust/pg-spawnd/src/run_caps.rs	write	yes	E1	new (110 lines)
+rust/pg-spawnd/src/main.rs	write	yes	E1	changed (3 lines)
+rust/pg-spawnd/src/run_caps_tests.rs	write	yes	E1	new (90 lines)
+rust/worker-core/src/run/monitor.rs	write	yes	E2	changed (100 lines)
+rust/worker-core/src/run/supervise.rs	write	yes	E2	changed (28 lines)
+rust/worker-core/src/run/run_caps_tests.rs	write	yes	E2	new (145 lines)
+rust/worker-core/src/run/resource.rs	write	yes	E2	changed (42 lines)
+rust/worker-core/src/events/mod.rs	write	yes	E2	changed (24 lines)
+rust/worker-core/src/events/agy.rs	write	yes	E2	changed (18 lines)
+rust/worker-core/src/events/claude.rs	write	yes	E2	changed (18 lines)
+rust/worker-core/src/events/opencode.rs	write	yes	E2	changed (18 lines)
+docs/spawner-reliability.md	write	yes	E2	changed (20 lines)
+changelog.d/SPAWNER-RUN-CAPS.md	write	yes	E1	new (8 lines)
+src/plangraph/spawner/run_watchdog_limits.py	read	yes	E1	existing
+src/plangraph/spawner/stall_probe.py	read	yes	E2	existing
+rust/worker-core/src/watch_supervise.rs	read	yes	E2	existing

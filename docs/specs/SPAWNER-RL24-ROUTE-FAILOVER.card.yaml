@@ -1,0 +1,45 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SPAWNER-RL24-ROUTE-FAILOVER": {
+      "outcome": "Validate and audit approved same-model route substitutes with an empty default registry.",
+      "read_set": [
+        "rust/pg-spawnd/src/leg_ref.rs",
+        "src/plangraph/mimo_policy.py",
+        "tests/test_mimo_provider_policy.py",
+        "rust/plangraph-cli/src/route_shadow/groups.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/route_groups.json",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/routes.rs",
+        "rust/pg-spawnd/src/spawn.rs",
+        "rust/pg-spawnd/src/seat_fallback.rs",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "rust/pg-spawnd/src/runs.rs",
+        "docs/spawner-reliability.md",
+        "changelog.d/route-failover.md"
+      ],
+      "exports": [
+        "expand_routes",
+        "route_failover",
+        "route_substitution"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd rl24_",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 13100
+    }
+  }
+}

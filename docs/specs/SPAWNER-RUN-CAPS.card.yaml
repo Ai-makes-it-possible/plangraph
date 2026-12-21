@@ -1,0 +1,48 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SPAWNER-RUN-CAPS": {
+      "outcome": "Enforce role run caps and stop proven tool loops and idle process trees in the Rust launch monitor.",
+      "read_set": [
+        "src/plangraph/spawner/run_watchdog_limits.py",
+        "src/plangraph/spawner/stall_probe.py",
+        "rust/worker-core/src/watch_supervise.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/pg-spawnd/src/run_caps.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/run_caps_tests.rs",
+        "rust/worker-core/src/run/monitor.rs",
+        "rust/worker-core/src/run/supervise.rs",
+        "rust/worker-core/src/run/run_caps_tests.rs",
+        "rust/worker-core/src/run/resource.rs",
+        "rust/worker-core/src/events/mod.rs",
+        "rust/worker-core/src/events/agy.rs",
+        "rust/worker-core/src/events/claude.rs",
+        "rust/worker-core/src/events/opencode.rs",
+        "docs/spawner-reliability.md",
+        "changelog.d/SPAWNER-RUN-CAPS.md"
+      ],
+      "exports": [
+        "RunSpec",
+        "tool_loop",
+        "stuck"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd run_caps_ && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib run_caps_",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 17600
+    }
+  }
+}

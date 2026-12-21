@@ -1,0 +1,19 @@
+path	disposition	required	row IDs	label
+deploy/systemd/pg-spawnd.service	write	yes	E2	new (22 lines)
+deploy/systemd/README.md	write	yes	E2	changed (15 lines)
+deploy/manifest.toml	write	yes	E2	changed (14 lines)
+rust/pg-spawnd/src/main.rs	write	yes	E1	changed (4 lines)
+rust/pg-spawnd/src/ready.rs	write	yes	E1	new (105 lines)
+rust/pg-spawnd/src/serve.rs	write	yes	E1	changed (22 lines)
+rust/pg-spawnd/src/serve_tests.rs	write	yes	E1	changed (75 lines)
+rust/pg-spawnd/src/cli.rs	write	yes	E1	changed (30 lines)
+rust/pg-spawnd/src/tools.rs	write	yes	E1	changed (15 lines)
+rust/pg-spawnd/src/tools_list.json	write	yes	E1	changed (12 lines)
+rust/pg-spawnd/src/worker_liveness.rs	write	yes	E3	changed (85 lines)
+rust/plangraph-cli/src/host_sync_release/rollout_health.rs	write	yes	E2	changed (56 lines)
+rust/plangraph-cli/tests/host_sync_rollout.rs	write	yes	E2	changed (90 lines)
+changelog.d/SPAWND-HOST-UNIT.md	write	yes	E1	new (8 lines)
+deploy/systemd/pg-worker-liveness.service	read	yes	E3	existing
+rust/pg-spawnd/src/adapter.rs	read	yes	E1	existing
+rust/pg-spawnd/src/reconcile_serve.rs	read	yes	E1	existing
+rust/plangraph-cli/src/host_sync_release/unit_plan.rs	read	yes	E2	existing

@@ -1,0 +1,50 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SPAWND-HOST-UNIT": {
+      "outcome": "Install a managed pg-spawnd service on each registered host and verify launch readiness through its serving instance.",
+      "read_set": [
+        "deploy/systemd/pg-worker-liveness.service",
+        "rust/pg-spawnd/src/adapter.rs",
+        "rust/pg-spawnd/src/reconcile_serve.rs",
+        "rust/plangraph-cli/src/host_sync_release/unit_plan.rs"
+      ],
+      "write_set": [
+        "deploy/systemd/pg-spawnd.service",
+        "deploy/systemd/README.md",
+        "deploy/manifest.toml",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/ready.rs",
+        "rust/pg-spawnd/src/serve.rs",
+        "rust/pg-spawnd/src/serve_tests.rs",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/tools.rs",
+        "rust/pg-spawnd/src/tools_list.json",
+        "rust/pg-spawnd/src/worker_liveness.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_health.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout.rs",
+        "changelog.d/SPAWND-HOST-UNIT.md"
+      ],
+      "exports": [
+        "pg-spawnd.service",
+        "ready"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd spawnd_ready_ && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout spawnd_host_unit_rollout_checks_ready",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step",
+        "secrets"
+      ],
+      "estimate_tokens": 17600
+    }
+  }
+}

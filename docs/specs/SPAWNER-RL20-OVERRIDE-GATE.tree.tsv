@@ -1,0 +1,13 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/main.rs	write	yes	E1	changed (3 lines)
+rust/pg-spawnd/src/spawn.rs	write	yes	E1 E2	changed (65 lines)
+rust/pg-spawnd/src/override_gate.rs	write	yes	E1	new (100 lines)
+rust/pg-spawnd/src/placement.rs	write	yes	E2	changed (25 lines)
+rust/pg-spawnd/src/run_query_cli.rs	write	yes	E2	changed (20 lines)
+rust/pg-spawnd/src/runs.rs	write	yes	E1	changed (20 lines)
+docs/spawner-reliability.md	write	yes	E1	changed (12 lines)
+changelog.d/SPAWNER-RL20-OVERRIDE-GATE.md	write	yes	E1	new (8 lines)
+rust/pg-spawnd/src/evidence.rs	read	yes	E1	existing
+rust/pg-spawnd/src/leg_ref.rs	read	yes	E1	existing
+rust/pg-spawnd/src/health_report.rs	read	yes	E1	existing
+rust/worker-core/src/health_until.rs	read	yes	E1	existing

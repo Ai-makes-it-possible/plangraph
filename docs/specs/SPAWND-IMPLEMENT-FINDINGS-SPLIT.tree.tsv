@@ -1,0 +1,13 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/main.rs	write	yes	E1	changed (3 lines)
+rust/pg-spawnd/src/spawn.rs	write	yes	E1	changed (70 lines)
+rust/pg-spawnd/src/placement.rs	write	yes	E1	changed (40 lines)
+rust/pg-spawnd/src/runs.rs	write	yes	E1	changed (35 lines)
+rust/pg-spawnd/src/fixer_split.rs	write	yes	E1	new (190 lines)
+src/plangraph/spawner/seat_spawn.py	write	yes	E2	cleanup-pending (17 lines)
+src/plangraph/planner/routing.py	write	yes	E2	cleanup-pending (4 lines)
+tests/test_review_method.py	write	yes	E2	cleanup-pending (34 lines)
+changelog.d/SPAWND-IMPLEMENT-FINDINGS-SPLIT.md	write	yes	E1	new (8 lines)
+src/plangraph/settings.py	read	yes	E1	existing
+src/plangraph/routing_support/fixer.py	read	yes	E1	existing
+rust/plangraph-cli/src/review_git.rs	read	yes	E1	existing
