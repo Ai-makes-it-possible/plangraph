@@ -32,7 +32,16 @@
         "rust/pg-policy/src/line_policy/port_invocation.rs",
         "deploy/manifest.toml",
         "rust/worker-core/src/host_command.rs",
-        "tests/test_harness_recorded_per_run.py"
+        "tests/test_harness_recorded_per_run.py",
+        "rust/pg-spawnd/src/hand_run.rs",
+        "rust/pg-spawnd/src/native_writer_scope.rs",
+        "rust/pg-spawnd/src/records.rs",
+        "rust/pg-spawnd/src/records_inventory.rs",
+        "rust/pg-spawnd/src/lifecycle_cli.rs",
+        "rust/worker-core/src/run/finalize.rs",
+        "src/plangraph/spawner/host_ready_source.py",
+        "src/plangraph/spawner/seat_spawn.py",
+        "src/plangraph/spawner/stall_watchdog.py"
       ],
       "exports": [
         "native writer verified Cargo directory lease",
@@ -46,9 +55,10 @@
       "smoke_checks": [
         "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_writer_relocation -- --list # E1 B1 B2",
         "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test native_launch_failure -- --list # X1",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_tools -- --list # X2"
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_tools -- --list # X2",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_spawn_handoff -- --list # B3 X3"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_writer_relocation && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_writer_host::cargo::tests && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test cargo_run_target && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test native_launch_failure && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_tools",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_writer_relocation && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_writer_host::cargo::tests && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test cargo_run_target && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test native_launch_failure && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_tools && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_spawn_handoff",
       "window_class": "128k",
       "risk_tags": [
         "public-contract",
@@ -59,6 +69,8 @@
         "rust/pg-spawnd/src/native_writer_cargo.rs",
         "rust/pg-spawnd/src/native_writer_cargo_tests.rs",
         "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/src/native_writer_policy.rs",
+        "rust/pg-spawnd/src/reconcile_supervisors.rs",
         "rust/worker-core/src/run/native_launch_failure.rs",
         "rust/worker-core/src/run/mod.rs",
         "rust/pg-spawnd/src/writer_control.rs",
@@ -74,10 +86,12 @@
         "rust/pg-spawnd/tests/native_writer_relocation.rs",
         "rust/plangraph-cli/tests/native_launch_failure.rs",
         "rust/pg-spawnd/tests/native_tools.rs",
+        "rust/pg-spawnd/tests/native_spawn_handoff.rs",
         "src/plangraph/spawner/overflow.py",
         "src/plangraph/spawner/exit_outcome.py",
         "tests/test_harness_recorded_per_run.py",
         "docs/native-codex-writer.md",
+        "docs/placement-rules.md",
         "docs/host-tools.md",
         "deploy/systemd/README.md",
         "docs/ci-gate.md",
@@ -87,7 +101,8 @@
         "docs-map.d/<native-cargo-test-fragment>.map",
         "docs-map.d/<native-launch-failure-source-fragment>.map",
         "docs-map.d/<native-launch-failure-test-fragment>.map",
-        "docs-map.d/<native-relocation-test-fragment>.map"
+        "docs-map.d/<native-relocation-test-fragment>.map",
+        "docs-map.d/<native-spawn-handoff-test-fragment>.map"
       ]
     }
   }
