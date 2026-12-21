@@ -9,13 +9,12 @@ rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	yes	E2 E4	c
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/project_access.rs	write	yes	E2 E3 E5	new, 280 line budget
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/project_access/identity.rs	write	yes	E2 E3	new, 375 line budget
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/project_access/storage.rs	write	yes	E1 E2 E4 E5	new, 375 line budget
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/project_access/reads.rs	write	yes	E3	new, 375 line budget
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/project_access/reads.rs	write	yes	E3 E5	new, 375 line budget
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/project_access/writes.rs	write	yes	E3 E5	new, 375 line budget
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/project_access/close.rs	write	yes	E3	new, 375 line budget
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/project_access/migration.rs	write	yes	E4	new, 375 line budget
-configuration/keeper-native-migrations.toml	write	yes	E4	new, 20 line budget
-rust/plangraph-cli/src/land/keeper_schema.rs	write	yes	E4	changed, 55 line budget
-rust/plangraph-cli/src/keeper_restart.rs	write	yes	E4	changed, 90 line budget
+configuration/keeper-native-migrations.toml	write	yes	E4	changed after LE-MERGE-LOCK-UNORDERED-STARVES-A-BATCH, append next native migration, 20 line budget
+rust/plangraph-cli/src/keeper_restart.rs	write	yes	E4	changed after LE-MERGE-LOCK-UNORDERED-STARVES-A-BATCH, extend native restart phase, 90 line budget
 rust/plangraph-cli/tests/keeper_project_access.rs	write	yes	E1 E2 E5 B1 B2 B5 X1 X2 X8	changed
 rust/plangraph-cli/tests/keeper_project_access/fixture.rs	write	yes	E1 E2 E3 E4 E5	new, 350 line budget
 rust/plangraph-cli/tests/keeper_project_access/enforcement.rs	write	yes	E3 B3 X3 X4 X5 X6	changed
@@ -30,7 +29,7 @@ docs/contract/keeper-contract-v1-routes.md	write	yes	E1 E2 E3	changed, 40 line b
 docs/contract/keeper-contract-v1.json	write	yes	E1 E3	changed, 45 line budget
 capabilities.toml	write	yes	E1 E4	changed, 18 line budget
 docs-map.d/unmapped.json	write	yes	E1 E4	changed, 2 line budget
-docs-map.d/<fragment>.map	write	yes	E1 E2 E3 E4 E5	new, 7 line budget
+docs-map.d/*.map	write	yes	E1 E2 E3 E4 E5	new, only the canonical mappings listed in Acceptance
 changelog.d/KEEPER-PRINCIPAL-PROJECT-SCOPE-EDIT.md	write	yes	E1 E2 E3 E4 E5	new, 8 line budget
 AGENTS.md	read	yes	E1 E2 E3	base
 CONTRIBUTING.md	read	yes	E1 E2 E3	base
@@ -49,25 +48,29 @@ rust/plangraph-cli/src/keeper_policy/refresh_preview/installation.rs	read	yes	E1
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch.rs	read	yes	E1 E2 E3	base
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs	read	yes	E1 E2 E3	base
 rust/plangraph-cli/src/land/go_verify.rs	read	yes	E1 E2 E3	base
+rust/plangraph-cli/src/land/keeper_schema.rs	read	yes	E4	base; reuse reader delivered by migration prerequisite
 rust/plangraph-cli/src/land/keeper_schema_tests.rs	read	yes	E4	base
 rust/plangraph-cli/src/land/require_migration.rs	read	yes	E4	base
 rust/plangraph-cli/src/main.rs	read	yes	E1 E2 E3	base
 rust/plangraph-cli/src/site/mod.rs	read	yes	E1 E2 E3	base
 rust/test_support/python.rs	read	yes	E1 E2 E3	base
+rust/worker-core/src/confine.rs	read	yes	E1 E2 E3 E4 E5	base
 rust/worker-core/src/test_postgres.rs	read	yes	E1 E2 E3	base
+rust/worker-core/src/writer_docs_map_snapshot.rs	read	yes	E1 E2 E3 E4 E5	base
 src/plangraph/inbox/routes.py	read	yes	E1 E2 E3	base
 src/plangraph/keeper/api.py	read	yes	E1 E2 E3	base
 src/plangraph/keeper/api_routes.py	read	yes	E1 E2 E3	base
 src/plangraph/keeper/auth.py	read	yes	E1 E2 E3	base
-src/plangraph/keeper/cli_admin.py	read	yes	E1 E2 E3	base
+src/plangraph/keeper/cli_admin.py	read	yes	E1 E2 E3 E5	base
 src/plangraph/keeper/credential_guard.py	read	yes	E1 E2 E3	base
 src/plangraph/keeper/daemon.py	read	yes	E1 E2 E3	base
 src/plangraph/keeper/db.py	read	yes	E4	base
 src/plangraph/keeper/db_pg.py	read	yes	E4	base
-src/plangraph/keeper/events.py	read	yes	E1 E2 E3	base
+src/plangraph/keeper/events.py	read	yes	E1 E2 E3 E5	base
 src/plangraph/keeper/evidence_git.py	read	yes	E1 E2 E3	base
 src/plangraph/keeper/messages_poll.py	read	yes	E1 E2 E3	base
 src/plangraph/keeper/oversight_policy.py	read	yes	E1 E2 E3	base
+src/plangraph/keeper/schema.py	read	yes	E5	base
 src/plangraph/keeper/schema_pg.py	read	yes	E4	base
 src/plangraph/keeper/schema_pg_baseline.py	read	yes	E4	base
 src/plangraph/keeper/snapshot_filter.py	read	yes	E1 E2 E3	base

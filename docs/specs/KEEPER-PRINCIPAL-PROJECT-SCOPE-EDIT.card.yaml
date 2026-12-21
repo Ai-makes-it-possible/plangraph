@@ -21,12 +21,15 @@
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs",
         "rust/plangraph-cli/src/land/go_verify.rs",
+        "rust/plangraph-cli/src/land/keeper_schema.rs",
         "rust/plangraph-cli/src/land/keeper_schema_tests.rs",
         "rust/plangraph-cli/src/land/require_migration.rs",
         "rust/plangraph-cli/src/main.rs",
         "rust/plangraph-cli/src/site/mod.rs",
         "rust/test_support/python.rs",
+        "rust/worker-core/src/confine.rs",
         "rust/worker-core/src/test_postgres.rs",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
         "src/plangraph/inbox/routes.py",
         "src/plangraph/keeper/api.py",
         "src/plangraph/keeper/api_routes.py",
@@ -40,6 +43,7 @@
         "src/plangraph/keeper/evidence_git.py",
         "src/plangraph/keeper/messages_poll.py",
         "src/plangraph/keeper/oversight_policy.py",
+        "src/plangraph/keeper/schema.py",
         "src/plangraph/keeper/schema_pg.py",
         "src/plangraph/keeper/schema_pg_baseline.py",
         "src/plangraph/keeper/snapshot_filter.py",
@@ -100,7 +104,6 @@
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/project_access/close.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/project_access/migration.rs",
         "configuration/keeper-native-migrations.toml",
-        "rust/plangraph-cli/src/land/keeper_schema.rs",
         "rust/plangraph-cli/src/keeper_restart.rs",
         "rust/plangraph-cli/tests/keeper_project_access.rs",
         "rust/plangraph-cli/tests/keeper_project_access/fixture.rs",
@@ -116,19 +119,21 @@
         "docs/contract/keeper-contract-v1.json",
         "capabilities.toml",
         "docs-map.d/unmapped.json",
-        "docs-map.d/<fragment>.map",
+        "docs-map.d/*.map",
         "changelog.d/KEEPER-PRINCIPAL-PROJECT-SCOPE-EDIT.md"
       ],
       "exports": [
         "plangraph keeper --as ROLE project-access grant|change|revoke",
         "POST /v1/project_access",
+        "POST /v1/close_own",
+        "plangraph keeper --as ROLE whoami",
         "GET /v1/whoami project_rights",
         "keeper-policy project-access-schema",
         "project_access_changed"
       ],
       "forbid_paths": [
-        "src/plangraph/keeper",
-        "src/plangraph/inbox",
+        "src/plangraph/keeper/**",
+        "src/plangraph/inbox/**",
         "tools/new_code_allowlist.txt",
         "deploy/systemd/plangraph-keeper.service"
       ],
@@ -150,14 +155,15 @@
   "spec_facts": {
     "scope": [
       "The paired tree names the implementation paths. Test rows marked changed are new tests in the new integration target and its modules.",
-      "The documentation fragment placeholder names only the mappings enumerated in Acceptance."
+      "The docs-map.d/*.map scope allows generated filenames for only the source rules enumerated in Acceptance."
     ],
     "scope_exclusions": [
       "Python source and tests remain frozen. The deployed unit and proxy retain their existing entry points."
     ],
     "decisions": [
       "Review tier high. This is a strict auth part requiring two distinct non-writer reviewer families under protected-base review policy. A strict fix tail requires a delta vote.",
-      "D-7370 selects explicit per-project rights. Apply grants confer only the existing batch authority."
+      "D-7370 selects explicit per-project rights. Apply grants confer only the existing batch authority.",
+      "Required implementation dependency plangraph:LE-MERGE-LOCK-UNORDERED-STARVES-A-BATCH. Start after its native migration registry, version reader and restart phase land. Append the next migration after merge_lock_queue, 31 if it is still the tip."
     ],
     "open_approvals": [],
     "verification": [
