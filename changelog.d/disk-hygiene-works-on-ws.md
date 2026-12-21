@@ -10,3 +10,5 @@ disk units, and host-sync supplies its commented template on first install.
 Hygiene continues when optional pressure floors are unavailable and honors
 selector scratch leases before generic age rules. The sampler retries build
 stops during a hold and gives the direct Cargo target setting precedence.
+Recovery and opt-out can release recorded builds when sampler ancestry is
+unavailable.

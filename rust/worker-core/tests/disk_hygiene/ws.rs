@@ -3,12 +3,62 @@ use super::*;
 /// Even a fixture configured to apply must clear inherited site roots.
 #[test]
 fn hygiene_fixtures_clear_site_roots() {
+    const SITE: &str = "PG_TEST_HYGIENE_SITE";
+    const TEST: &str = "ws::hygiene_fixtures_clear_site_roots";
+    let settings = [
+        ("PLANGRAPH_HAND_WRITER_ROOTS", "writers"),
+        ("PLANGRAPH_BUILD_MOUNTS", "offline-build"),
+        ("PLANGRAPH_WORKTREE_MOUNTS", "offline-worktree"),
+        ("PLANGRAPH_CARGO_TARGET_DIR", "shared"),
+        ("XDG_CACHE_HOME", "cache"),
+        ("XDG_CONFIG_HOME", "config"),
+        ("PG_DISK_FLOOR_GIB", "invalid"),
+        ("PG_DISK_HOLD_GIB", "invalid"),
+        ("PG_DISK_RESUME_GIB", "invalid"),
+    ];
+    let Some(site) = std::env::var_os(SITE).map(PathBuf::from) else {
+        let (tmp, repo, _) = fixture();
+        let site = tmp.path().join("site");
+        let writers = site.join("writers");
+        fs::create_dir_all(&writers).unwrap();
+        let untouched = idle_writer_target(&repo, &writers.join("fixture"));
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        child
+            .args(["--exact", TEST, "--nocapture"])
+            .env(SITE, &site);
+        for (name, value) in settings {
+            child.env(name, site.join(value));
+        }
+        let output =
+            pg_worker_core::host_command::capture(&mut child, Duration::from_secs(90)).unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(untouched.is_dir());
+        return;
+    };
+
+    let (tmp, repo, roots) = fixture();
+    let target = aged_rust_target(&roots.join("clean"), 8192);
+    let reader = pg_worker_core::executable_test_support::write_script(
+        tmp.path(),
+        "references",
+        "#!/bin/sh\necho '{\"version\":1,\"cwds\":[],\"open_paths\":[],\"cargo_targets\":[]}'\n",
+    );
+    let output = run_pressure_cli(tmp.path(), &repo, &roots, &reader, "state", "--apply");
+    let row = successful_report(&output);
+    assert!(!target.exists(), "{row:#}");
+    assert!(!row.to_string().contains(site.to_str().unwrap()), "{row:#}");
+
     let command = hygiene_command();
-    for key in [
-        "PLANGRAPH_HAND_WRITER_ROOTS",
-        "PLANGRAPH_BUILD_MOUNTS",
-        "PLANGRAPH_WORKTREE_MOUNTS",
-    ] {
+    for (key, value) in settings {
+        assert_eq!(
+            std::env::var_os(key).map(PathBuf::from),
+            Some(site.join(value))
+        );
         assert!(
             command
                 .get_envs()
@@ -16,6 +66,38 @@ fn hygiene_fixtures_clear_site_roots() {
             "{key}"
         );
     }
+}
+
+fn successful_report(output: &std::process::Output) -> serde_json::Value {
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let row: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(row.get("error"), Some(&serde_json::Value::Null), "{row:#}");
+    row
+}
+
+fn idle_writer_target(repo: &Path, clone: &Path) -> PathBuf {
+    git(
+        repo,
+        &[
+            "clone",
+            "-q",
+            repo.to_str().unwrap(),
+            clone.to_str().unwrap(),
+        ],
+    );
+    let target = aged_rust_target(clone, 8192);
+    let tag = target.join("CACHEDIR.TAG");
+    fs::write(&tag, "Signature: 8a477f597d28d172789f06886806bc55").unwrap();
+    let old = SystemTime::now() - Duration::from_secs(3600);
+    for path in [&tag, &target] {
+        fs::File::open(path).unwrap().set_modified(old).unwrap();
+    }
+    target
 }
 
 /// An optional pressure ledger must never disable the disk cleanup pass.
@@ -56,7 +138,7 @@ fn unusable_pressure_floors_do_not_disable_hygiene() {
             }
         }
         let output = command.output().unwrap();
-        let row: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let row = successful_report(&output);
         assert!(!target.exists(), "{condition}: {row:#}");
         assert!(
             row["skipped"].as_array().unwrap().iter().any(|entry| {
@@ -86,24 +168,7 @@ fn hand_writer_hygiene_leaves_idle_checkout_clean() {
     let [busy, idle, young, tracked, leased] =
         ["busy", "idle", "young", "tracked", "leased"].map(|name| {
             let clone = writers.join(name);
-            git(
-                &repo,
-                &[
-                    "clone",
-                    "-q",
-                    repo.to_str().unwrap(),
-                    clone.to_str().unwrap(),
-                ],
-            );
-            let target = aged_rust_target(&clone, 8192);
-            let tag = target.join("CACHEDIR.TAG");
-            fs::write(&tag, "Signature: 8a477f597d28d172789f06886806bc55").unwrap();
-            for path in [&tag, &target] {
-                fs::File::open(path)
-                    .unwrap()
-                    .set_modified(SystemTime::now() - Duration::from_secs(3600))
-                    .unwrap();
-            }
+            let target = idle_writer_target(&repo, &clone);
             if name == "young" {
                 fs::write(target.join("debug/output"), "fresh").unwrap();
             }
@@ -141,7 +206,7 @@ fn hand_writer_hygiene_leaves_idle_checkout_clean() {
         assert!(status.is_empty(), "{status}");
     };
     let dry_run = run("--dry-run");
-    let dry: serde_json::Value = serde_json::from_slice(&dry_run.stdout).unwrap();
+    let dry = successful_report(&dry_run);
     assert!(
         dry["actions"].as_array().unwrap().iter().any(|row| {
             row.as_str().is_some_and(|action| {
@@ -153,7 +218,7 @@ fn hand_writer_hygiene_leaves_idle_checkout_clean() {
     assert!(idle.is_dir());
     clean();
     let output = run("--apply");
-    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let report = successful_report(&output);
     assert!(!idle.exists(), "{report:#}");
     assert!(checkout.join(".git").is_dir());
     clean();
@@ -250,7 +315,7 @@ fn tmp_scratch_uses_family_age_and_keeps_unknown_entries() {
         "#!/bin/sh\noutput='{\"version\":1,\"cwds\":[],\"open_paths\":[],\"cargo_targets\":[]}'\nprintf '%s\\n' \"$output\"\n",
     );
     let output = run_pressure_cli(tmp.path(), &repo, &roots, &reader, "state", "--apply");
-    let row: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let row = successful_report(&output);
     for (path, remains) in entries {
         assert_eq!(path.exists(), remains, "{}: {row:#}", path.display());
     }

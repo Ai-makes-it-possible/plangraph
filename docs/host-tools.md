@@ -114,6 +114,9 @@ shared target and marked `pg-affected-*` directories under scratch. The
 `pg-affected-*` family and its contents require the selector's marker and
 in-directory `.lease` before removal, even at the generic scratch age.
 The keep report can include active Cargo allocations beyond the shallow cache scan.
+The cleanup CLI tests plant an idle cache in a separate writer checkout and
+verify that a fixture run reclaims its own idle target while leaving the
+inherited writer root untouched.
 Linux may hide cwds of non-dumpable user services even from their owner. Install
 `pg-process-cwds` root-owned at `/usr/local/libexec/pg-process-cwds` with only
 `cap_sys_ptrace=ep` (operator installation: `install -o root -g root -m 0755`

@@ -134,9 +134,14 @@ build's current directory, in that order. Paused builds keep their leases.
 While held, the sampler retries stops for recorded tasks that are still running
 or blocked in disk I/O and visits their newly observed descendants. It resumes
 recorded tasks after recovery or opt-out, including tasks with a pending stop.
+Releasing recorded tasks uses their saved identities and works even when
+the sampler cannot inspect its own process ancestry.
 If the pause journal cannot be read, the sampler logs a warning, preserves it
 and retries on the next tick. Only verified task identities receive signals.
 The sampler excludes its own process and ancestor builds from pause selection.
+The pressure CLI smoke test uses a disposable Cargo process and a local
+cleanup-command fixture to exercise hold, opt-in and opt-out through
+`pg-disk-hygiene --sample-pressure`.
 
 ## Build caches
 

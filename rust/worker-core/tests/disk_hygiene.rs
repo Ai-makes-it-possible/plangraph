@@ -79,20 +79,7 @@ fn aged_rust_target(tree: &Path, size: usize) -> PathBuf {
 
 /// Construct every cleanup CLI fixture through the same environment boundary.
 fn hygiene_command() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_pg-disk-hygiene"));
-    for name in [
-        "PLANGRAPH_HAND_WRITER_ROOTS",
-        "PLANGRAPH_BUILD_MOUNTS",
-        "PLANGRAPH_WORKTREE_MOUNTS",
-        "PLANGRAPH_CARGO_TARGET_DIR",
-        "XDG_CACHE_HOME",
-        "PG_DISK_FLOOR_GIB",
-        "PG_DISK_HOLD_GIB",
-        "PG_DISK_RESUME_GIB",
-    ] {
-        command.env_remove(name);
-    }
-    command
+    support::hygiene_command(env!("CARGO_BIN_EXE_pg-disk-hygiene"))
 }
 
 /// Execute cleanup with an isolated checkout, scratch root and process reader.

@@ -38,6 +38,15 @@ struct Paused {
 
 /// Reconcile pauses after the pressure sample has been saved and cleanup requested.
 pub fn control_builds(state: &Path, roots: &[PathBuf], enabled: bool) -> io::Result<()> {
+    control_with_ancestry(state, roots, enabled, sampler_ancestry)
+}
+
+fn control_with_ancestry(
+    state: &Path,
+    roots: &[PathBuf],
+    enabled: bool,
+    probe_ancestry: impl FnOnce() -> io::Result<BTreeSet<u32>>,
+) -> io::Result<()> {
     let journal = state.join(JOURNAL);
     if !enabled && matches!(journal.try_exists(), Ok(false)) {
         return Ok(());
@@ -82,7 +91,13 @@ pub fn control_builds(state: &Path, roots: &[PathBuf], enabled: bool) -> io::Res
         |paused: &Paused| record_io::atomic_write_private(&journal, &serde_json::to_vec(paused)?);
     // SAFETY: geteuid takes no arguments.
     let uid = unsafe { libc::geteuid() };
-    let ancestry = sampler_ancestry()?;
+    let selecting = !held.is_empty() && !roots.is_empty();
+    let retrying = paused.tasks.iter().any(|task| held.contains(&task.device));
+    let ancestry = if selecting || retrying {
+        probe_ancestry()?
+    } else {
+        BTreeSet::new()
+    };
     let mut recovery_error = None;
     paused.tasks.retain(|task| {
         let held = held.contains(&task.device) && !ancestry.contains(&task.pid);
@@ -110,7 +125,7 @@ pub fn control_builds(state: &Path, roots: &[PathBuf], enabled: bool) -> io::Res
     if let Some(error) = recovery_error {
         return Err(error);
     }
-    if held.is_empty() || roots.is_empty() {
+    if !selecting {
         return Ok(());
     }
 

@@ -1,9 +1,11 @@
 #![cfg(target_os = "linux")]
+#[path = "support/disk_hygiene.rs"]
+#[allow(dead_code)] // The threshold tests have a smaller repository fixture.
+mod support;
 use pg_worker_core::disk_hygiene::{sweep, Guards, Thresholds};
 use std::{
     fs,
     path::Path,
-    process::Command,
     time::{Duration, SystemTime},
 };
 
@@ -111,7 +113,7 @@ fn cli_rejects_invalid_byte_thresholds() {
         vec!["--alarm-free-bytes", "0"],
         vec!["--alarm-free-bytes", "11", "--cleanup-free-bytes", "10"],
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_pg-disk-hygiene"))
+        let output = support::hygiene_command(env!("CARGO_BIN_EXE_pg-disk-hygiene"))
             .args([
                 "--repo", "/missing", "--root", "/missing", "--pins", "/missing", "--state",
             ])

@@ -1,6 +1,40 @@
 use super::*;
 use std::{cell::Cell, process::Command};
 
+#[test]
+fn ancestry_is_only_required_for_held_build_work() {
+    let fixture = tempfile::tempdir().unwrap();
+    let state = fixture.path();
+    let roots = [state.to_path_buf()];
+    let unavailable = || Err(io::Error::other("ancestor stat unavailable"));
+    assert!(control_with_ancestry(state, &roots, true, unavailable).is_ok());
+
+    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+    let device = state.metadata().unwrap().dev();
+    let journal = state.join(JOURNAL);
+    fs::write(
+        &journal,
+        serde_json::to_vec(&Paused {
+            boot,
+            tasks: vec![Task {
+                pid: std::process::id(),
+                started: u64::MAX,
+                device,
+            }],
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    let limits = super::super::Limits::new(1, 2, 3).unwrap();
+    super::super::record(state, 1, BTreeMap::from([(device, 1)]), limits).unwrap();
+    assert!(control_with_ancestry(state, &roots, false, unavailable).is_ok());
+    let saved: Paused = serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
+    assert!(saved.tasks.is_empty());
+    assert!(control_with_ancestry(state, &[], true, unavailable).is_ok());
+    let error = control_with_ancestry(state, &roots, true, unavailable).unwrap_err();
+    assert_eq!(error.to_string(), "ancestor stat unavailable");
+}
+
 /// A journaled task that is still running must receive another stop during a hold.
 #[test]
 fn reasserts_an_undelivered_or_cancelled_stop() {
@@ -110,6 +144,7 @@ fn sampler_never_selects_its_cargo_ancestor_tree() {
             let held = BTreeSet::from([device]);
             let ancestry = sampler_ancestry().unwrap();
             let sampler = std::process::id();
+            let scan_deadline = Instant::now() + Duration::from_secs(70);
             let sample = |recorded: &[Task], excluded: &BTreeSet<u32>| {
                 youngest_builds(
                     &held,
@@ -117,12 +152,14 @@ fn sampler_never_selects_its_cargo_ancestor_tree() {
                     recorded,
                     excluded,
                     uid,
-                    Instant::now() + Duration::from_secs(25),
+                    scan_deadline,
                 )
                 .unwrap()
             };
             let baseline = sample(&[], &BTreeSet::new());
-            let cargo = baseline[0];
+            let cargo = *baseline
+                .first()
+                .expect("positive control must select the fixture Cargo tree");
             assert_ne!(cargo.pid, sampler);
             assert!(ancestry.contains(&cargo.pid));
             assert!(baseline.iter().any(|task| task.pid == sampler));
