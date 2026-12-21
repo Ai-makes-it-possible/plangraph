@@ -1,0 +1,4 @@
+path	disposition	budget	entry_points	label
+docs/state-shadow.md	write	32	E1 B1 cutover results and transcript measurements	changed
+docs/session-cutover-model.md	write	28	E2 E3 B2 B3 activation and handoff evidence	changed
+changelog.d/SESSION-STATE-AUTOMATION.md	write	8	B3 deployment evidence reference	new

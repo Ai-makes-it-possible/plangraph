@@ -1,0 +1,8 @@
+path	disposition	budget	entry_points	label
+skills/unattended-orchestration/cards/batch.md	write	24	E1 fleet delivery	changed
+skills/phase-batch-orchestration/SKILL.md	write	19	E1 phase handoff	changed
+skills/batch-writer/SKILL.md	write	18	E1 same-session follow-up	changed
+skills/batch-writer/references/procedures.md	write	24	E1 head-bound fix steps	changed
+docs/skills/rule-disposition.md	write	12	B1 align applicable rule references	changed
+changelog.d/SESSION-AUTO-CLOSE-S5.md	write	8	B1 document publishing step	new
+docs/general-skills.md	write	8	E1 fleet delivery procedure pointer	changed

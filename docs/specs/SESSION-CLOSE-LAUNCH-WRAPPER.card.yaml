@@ -1,0 +1,111 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SESSION-CLOSE-LAUNCH-WRAPPER": {
+      "outcome": "Record the claim wrapper and child identity durably before findings can be accepted.",
+      "read_set": [
+        "rust/pg-session-resume/src/record.rs",
+        "rust/pg-session-resume/src/lock.rs",
+        "rust/pg-session-resume/src/persist.rs",
+        "deploy/systemd/pg-session-resume.service",
+        "rust/pg-session-resume/src/lib.rs",
+        "rust/pg-session-resume/src/agent.rs",
+        "rust/pg-session-resume/src/host.rs",
+        "rust/pg-session-resume/src/system.rs",
+        "rust/pg-session-resume/src/main.rs",
+        "docs/SESSION-LIFECYCLE.md",
+        "capabilities.toml"
+      ],
+      "write_set": [
+        "rust/pg-session-resume/src/launch.rs",
+        "rust/pg-session-resume/src/lib.rs",
+        "rust/pg-session-resume/src/agent.rs",
+        "rust/pg-session-resume/src/host.rs",
+        "rust/pg-session-resume/src/system.rs",
+        "rust/pg-session-resume/src/main.rs",
+        "rust/pg-session-resume/tests/launch.rs",
+        "docs/SESSION-LIFECYCLE.md",
+        "capabilities.toml",
+        "docs-map.d/<fragment>.map",
+        "changelog.d/SESSION-CLOSE-LAUNCH-WRAPPER.md"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-session-resume --test launch",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 15800
+    }
+  },
+  "spec_facts": {
+    "verification": [
+      {
+        "id": "X1",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B1",
+        "path": "rust/pg-session-resume/tests/launch.rs",
+        "name": "sidecar_has_wrapper_identity_before_child_argv_is_delivered",
+        "label": "new"
+      },
+      {
+        "id": "X2",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-session-resume/tests/launch.rs",
+        "name": "killed_tick_leaves_a_recoverable_launch",
+        "label": "new"
+      },
+      {
+        "id": "X3",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B1",
+        "path": "rust/pg-session-resume/tests/launch.rs",
+        "name": "sidecar_records_child_exit_after_writer_exited",
+        "label": "new"
+      },
+      {
+        "id": "X4",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-session-resume/tests/launch.rs",
+        "name": "unrelated_shell_with_handle_and_resume_flag_is_never_adopted",
+        "label": "new"
+      },
+      {
+        "id": "X5",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-session-resume/tests/launch.rs",
+        "name": "adoption_needs_claim_env_cwd_and_start_time",
+        "label": "new"
+      },
+      {
+        "id": "X6",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-session-resume/tests/launch.rs",
+        "name": "sidecar_is_not_loaded_as_a_launch_record",
+        "label": "new"
+      }
+    ]
+  }
+}

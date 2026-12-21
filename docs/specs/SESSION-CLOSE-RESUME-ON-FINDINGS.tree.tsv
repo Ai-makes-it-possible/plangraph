@@ -1,0 +1,16 @@
+path	disposition	budget	entry_points	label
+rust/pg-session-resume/src/resume.rs	write	305	E1 E2 claim transitions and selection	new
+rust/pg-session-resume/src/transcript.rs	write	150	E2 complete message parser	new
+rust/pg-session-resume/src/lib.rs	write	6	E1 E2 module declarations	changed
+rust/pg-session-resume/src/system.rs	write	55	E1 E2 runtime queries	changed
+rust/pg-session-resume/src/host.rs	write	30	E1 E2 runtime interfaces	changed
+rust/pg-session-resume/src/record.rs	write	40	E1 E2 claim fields	changed
+rust/pg-session-resume/src/persist.rs	write	60	E1 E2 lane marker transitions and repair	changed
+rust/pg-session-resume/src/engine.rs	write	30	E1 stop/tick coordination	changed
+rust/pg-session-resume/src/main.rs	write	25	E1 tick entry	changed
+rust/pg-session-resume/tests/resume.rs	write	250	X1 E1 B1 eligible_round_resumes_same_handle_and_refuses_stale_head_or_worktree / X2 E2 B2 claim_only_advances_on_exact_user_message_or_bound_exec / X3 E1 E2 B2 failed_launch_retries_three_times_without_consuming_the_round / X6 E1 E2 B2 startup_activity_without_prompt_acceptance_does_not_consume_the_round / X7 E1 E2 B2 live_launcher_that_ignores_argv_does_not_consume_the_round_after_grace / X8 E1 E2 B2 ack_after_writer_exited_keeps_identity_and_later_stop_records_gone	new
+docs/SESSION-LIFECYCLE.md	write	65	E1 E2 state, receipts and marker schema	changed
+capabilities.toml	write	5	E1 tick resume behavior	changed
+docs-map.d/<fragment>.map	write	6	E1 E2 new source and test mappings, resolve canonical paths before dispatch	new
+changelog.d/SESSION-CLOSE-RESUME-ON-FINDINGS.md	write	8	B1 B2 deploy step	new
+rust/pg-session-resume/tests/transcript.rs	write	100	X4 E2 B2 multipart_message_quoting_the_findings_is_not_a_receipt / X5 E2 B2 tool_result_and_assistant_quote_are_not_receipts	new

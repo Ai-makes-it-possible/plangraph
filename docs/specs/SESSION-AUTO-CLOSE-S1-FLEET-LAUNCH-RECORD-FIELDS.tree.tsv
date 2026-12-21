@@ -1,0 +1,11 @@
+path	disposition	budget	entry_points	label
+rust/pg-spawnd/src/session/external_run.rs	write	55	E1 run association	changed
+rust/pg-spawnd/src/session/arguments.rs	write	45	E1 typed input	changed
+rust/pg-spawnd/src/session/mod.rs	write	65	E1 destination launch	changed
+rust/pg-spawnd/src/session/storage.rs	write	60	E1 atomic launch-record publication	changed
+rust/pg-spawnd/src/session/remote.rs	write	35	E1 destination argument forwarding	changed
+rust/pg-spawnd/tests/fleet_launch/records.rs	write	100	X1 E1 B1 codex_and_opencode_launch_records_feed_idle_reap	changed
+docs/spawner-sessions.md	write	28	E1 launch contract	changed
+changelog.d/SESSION-AUTO-CLOSE-S1.md	write	8	B1 deploy step	new
+rust/pg-spawnd/src/session/runtime_record.rs	write	100	E1 runtime fields and marker input	new
+docs-map.d/<fragment>.map	write	2	E1 new runtime record mapping, resolve canonical path before dispatch	new

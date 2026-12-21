@@ -1,0 +1,14 @@
+path	disposition	budget	entry_points	label
+rust/pg-spawnd/src/batch_writer_brief.rs	write	44	E1 expand and validate review context	changed
+rust/pg-spawnd/src/cli_review.rs	write	25	E1 E2 dispatch	changed
+rust/pg-spawnd/src/cli_review_checkout.rs	write	34	E2 checkout binding	changed
+rust/pg-spawnd/src/review_read_only.rs	write	150	E2 search command policy	new
+rust/pg-spawnd/src/review_retry.rs	write	25	E1 E2 fallback enforcement	changed
+rust/pg-spawnd/src/cli_review_tests.rs	write	65	X1 E1 B1 unfilled_item_key_is_refused_before_seat_spawn	changed
+rust/pg-spawnd/tests/agy_review_spawn.rs	write	90	X2 E2 B2 review_seat_can_search_checkout_but_cannot_write	changed
+docs/SPAWNER.md	write	20	E1 E2 review launch permissions	changed
+docs/REVIEW-METHOD.md	write	18	E1 E2 review context and search	changed
+capabilities.toml	write	5	E2 seat search behavior	changed
+docs-map.d/<fragment>.map	write	2	E2 new source map, resolve canonical path before dispatch	new
+changelog.d/LE-SEAT-BRIEF-FILLED-AND-READ-ONLY-SEARCH.md	write	8	B1 B2 review launcher deploy	new
+rust/pg-spawnd/src/main.rs	write	4	E2 module declaration	changed

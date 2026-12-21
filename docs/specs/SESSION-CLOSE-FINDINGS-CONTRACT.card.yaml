@@ -1,0 +1,102 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SESSION-CLOSE-FINDINGS-CONTRACT": {
+      "outcome": "Publish numbered exact-head findings atomically and keep sessions with pending eligible work alive.",
+      "read_set": [
+        "rust/pg-session-resume/src/lock.rs",
+        "rust/pg-session-resume/src/record.rs",
+        "rust/pg-session-resume/src/persist.rs",
+        "rust/pg-session-resume/tests/common/mod.rs",
+        "rust/pg-session-resume/src/contract.rs",
+        "rust/pg-session-resume/src/lib.rs",
+        "rust/pg-session-resume/src/engine.rs",
+        "rust/pg-session-resume/src/main.rs",
+        "rust/pg-session-resume/tests/lifecycle.rs",
+        "docs/SESSION-LIFECYCLE.md",
+        "capabilities.toml"
+      ],
+      "write_set": [
+        "rust/pg-session-resume/src/contract.rs",
+        "rust/pg-session-resume/src/deliver.rs",
+        "rust/pg-session-resume/src/lib.rs",
+        "rust/pg-session-resume/src/engine.rs",
+        "rust/pg-session-resume/src/main.rs",
+        "rust/pg-session-resume/tests/deliver.rs",
+        "docs/SESSION-LIFECYCLE.md",
+        "capabilities.toml",
+        "docs-map.d/<fragment>.map",
+        "changelog.d/SESSION-CLOSE-FINDINGS-CONTRACT.md",
+        "rust/pg-session-resume/tests/findings_reap.rs",
+        "rust/pg-session-resume/tests/contract.rs"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-session-resume",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 15700
+    }
+  },
+  "spec_facts": {
+    "verification": [
+      {
+        "id": "X1",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B1",
+        "path": "rust/pg-session-resume/tests/deliver.rs",
+        "name": "deliver_numbers_rounds_and_writes_the_sidecar",
+        "label": "new"
+      },
+      {
+        "id": "X2",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B1",
+        "path": "rust/pg-session-resume/tests/deliver.rs",
+        "name": "concurrent_producers_never_share_a_round",
+        "label": "new"
+      },
+      {
+        "id": "X3",
+        "entry": [
+          "E2"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-session-resume/tests/findings_reap.rs",
+        "name": "pending_round_keeps_session_from_reaping",
+        "label": "new"
+      },
+      {
+        "id": "X4",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B1",
+        "path": "rust/pg-session-resume/tests/deliver.rs",
+        "name": "deliver_refuses_bad_input",
+        "label": "new"
+      },
+      {
+        "id": "X5",
+        "entry": [
+          "E2"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-session-resume/tests/contract.rs",
+        "name": "malformed_latest_head_authorizes_nothing",
+        "label": "new"
+      }
+    ]
+  }
+}

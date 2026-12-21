@@ -1,0 +1,48 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SESSION-CLOSE-SYSTEMD-TICK-TEST": {
+      "outcome": "Prove the deployed timer tick leaves a resumed writer alive with the exact findings after the service exits.",
+      "read_set": [
+        "deploy/systemd/pg-session-resume.service",
+        "deploy/systemd/pg-session-resume.timer",
+        "rust/pg-session-resume/src/main.rs",
+        "rust/pg-session-resume/src/system.rs",
+        "docs/SESSION-LIFECYCLE.md"
+      ],
+      "write_set": [
+        "rust/pg-session-resume/tests/systemd.rs",
+        "docs/SESSION-LIFECYCLE.md",
+        "docs-map.d/<fragment>.map",
+        "changelog.d/SESSION-CLOSE-SYSTEMD-TICK-TEST.md"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-session-resume --test systemd -- --nocapture",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 8100
+    }
+  },
+  "spec_facts": {
+    "verification": [
+      {
+        "id": "X1",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B1",
+        "path": "rust/pg-session-resume/tests/systemd.rs",
+        "name": "resumed_writer_survives_transient_user_tick_and_receives_findings",
+        "label": "new"
+      }
+    ]
+  }
+}

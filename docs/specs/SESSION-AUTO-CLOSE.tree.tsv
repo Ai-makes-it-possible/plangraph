@@ -1,0 +1,3 @@
+path	disposition	budget	entry_points	label
+docs/SESSION-LIFECYCLE.md	write	24	E1 B1 index the integrated evidence	changed
+changelog.d/SESSION-AUTO-CLOSE-evidence.md	write	8	B1 deployment evidence reference	new

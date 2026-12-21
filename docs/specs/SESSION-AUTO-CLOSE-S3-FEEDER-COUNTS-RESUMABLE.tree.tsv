@@ -1,0 +1,11 @@
+path	disposition	budget	entry_points	label
+rust/plangraph-cli/src/feeder/sources.rs	write	65	E1 marker join and occupancy	changed
+rust/plangraph-cli/src/feeder/mod.rs	write	20	E1 run and capacity facts	changed
+rust/plangraph-cli/src/feeder/capacity.rs	write	10	E1 initialize capacity facts	changed
+rust/plangraph-cli/src/feeder/runtime/capacity_line.rs	write	15	E1 resumable count	changed
+rust/plangraph-cli/tests/feeder.rs	write	100	X1 E1 B1 stopped_lane_releases_slot_and_retains_ownership	changed
+docs/writer-feeder.md	write	25	E1 marker and output contract	changed
+changelog.d/SESSION-AUTO-CLOSE-S3.md	write	8	B1 feeder deploy step	new
+rust/plangraph-cli/tests/feeder_support/mod.rs	write	10	E1 initialize test capacity facts	changed
+rust/plangraph-cli/src/feeder/resume_markers.rs	write	105	E1 marker validation and deduplicated join	new
+docs-map.d/<fragment>.map	write	2	E1 new marker source mapping, resolve canonical path before dispatch	new

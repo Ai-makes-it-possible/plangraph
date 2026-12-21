@@ -1,0 +1,15 @@
+path	disposition	budget	entry_points	label
+skills/review/SKILL.md	write	18	E1 evidence class	changed
+src/plangraph/review/review_brief.md	write	22	E1 evidence policy and context	changed
+rust/pg-spawnd/src/native_writer_review.rs	write	35	E1 exact-head evidence context	changed
+rust/pg-spawnd/src/round_progress_verdict.rs	write	44	E2 structured verdict reduction	changed
+rust/pg-spawnd/src/native_writer.rs	write	20	E2 native count and disposition	changed
+rust/worker-core/src/review_text.rs	write	49	E2 review verdict normalization	changed
+rust/pg-spawnd/src/round_progress_tests.rs	write	70	X1 E2 B1 evidence_only_counts_zero_without_request_changes	changed
+rust/worker-core/src/review_text_tests.rs	write	65	X2 E2 B1 standalone_evidence_does_not_override_code_or_guard_failure	changed
+rust/pg-spawnd/src/native_writer_host_review_tests.rs	write	65	X3 E1 B2 review_prompt_includes_head_bound_route_and_fast_check_paths	changed
+docs/REVIEW-METHOD.md	write	20	E1 E2 evidence distinction	changed
+docs/native-writer-progress-admission.md	write	20	E2 backwards compatible verdict schema	changed
+docs/native-codex-writer.md	write	17	E2 native count behavior	changed
+docs/SPAWNER.md	write	15	E1 context producer	changed
+changelog.d/LE-SEAT-COUNTS-MISSING-LIVE-EVIDENCE-AS-WRITER-MED.md	write	8	B1 B2 release step	new

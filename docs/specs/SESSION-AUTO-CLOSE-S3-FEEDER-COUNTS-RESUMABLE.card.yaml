@@ -1,0 +1,59 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SESSION-AUTO-CLOSE-S3-FEEDER-COUNTS-RESUMABLE": {
+      "outcome": "Keep stopped lanes resumable while releasing their running capacity.",
+      "read_set": [
+        "rust/pg-session-resume/src/persist.rs",
+        "rust/plangraph-cli/src/feeder/lanes.rs",
+        "rust/plangraph-cli/src/feeder/selection.rs",
+        "rust/plangraph-cli/src/feeder/sources.rs",
+        "rust/plangraph-cli/src/feeder/mod.rs",
+        "rust/plangraph-cli/src/feeder/capacity.rs",
+        "rust/plangraph-cli/src/feeder/runtime/capacity_line.rs",
+        "rust/plangraph-cli/tests/feeder.rs",
+        "docs/writer-feeder.md",
+        "rust/plangraph-cli/tests/feeder_support/mod.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/feeder/sources.rs",
+        "rust/plangraph-cli/src/feeder/mod.rs",
+        "rust/plangraph-cli/src/feeder/capacity.rs",
+        "rust/plangraph-cli/src/feeder/runtime/capacity_line.rs",
+        "rust/plangraph-cli/tests/feeder.rs",
+        "docs/writer-feeder.md",
+        "changelog.d/SESSION-AUTO-CLOSE-S3.md",
+        "rust/plangraph-cli/tests/feeder_support/mod.rs",
+        "rust/plangraph-cli/src/feeder/resume_markers.rs",
+        "docs-map.d/<fragment>.map"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 11700
+    }
+  },
+  "spec_facts": {
+    "verification": [
+      {
+        "id": "X1",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B1",
+        "path": "rust/plangraph-cli/tests/feeder.rs",
+        "name": "stopped_lane_releases_slot_and_retains_ownership",
+        "label": "changed"
+      }
+    ]
+  }
+}

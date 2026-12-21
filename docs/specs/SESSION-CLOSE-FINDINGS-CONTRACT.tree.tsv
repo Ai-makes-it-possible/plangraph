@@ -1,0 +1,13 @@
+path	disposition	budget	entry_points	label
+rust/pg-session-resume/src/contract.rs	write	115	E1 E2 round and head pairing	changed
+rust/pg-session-resume/src/deliver.rs	write	150	E1 producer and lock	new
+rust/pg-session-resume/src/lib.rs	write	3	E1 module declaration	changed
+rust/pg-session-resume/src/engine.rs	write	35	E2 reap eligibility	changed
+rust/pg-session-resume/src/main.rs	write	35	E1 CLI entry	changed
+rust/pg-session-resume/tests/deliver.rs	write	110	X1 E1 B1 deliver_numbers_rounds_and_writes_the_sidecar / X2 E1 B1 concurrent_producers_never_share_a_round / X4 E1 B1 deliver_refuses_bad_input	new
+docs/SESSION-LIFECYCLE.md	write	35	E1 E2 file protocol	changed
+capabilities.toml	write	5	E1 deliver registry	changed
+docs-map.d/<fragment>.map	write	4	E1 new source and test mappings, resolve canonical paths before dispatch	new
+changelog.d/SESSION-CLOSE-FINDINGS-CONTRACT.md	write	8	B1 B2 package deployment	new
+rust/pg-session-resume/tests/findings_reap.rs	write	105	X3 E2 B2 pending_round_keeps_session_from_reaping	new
+rust/pg-session-resume/tests/contract.rs	write	68	X5 E2 B2 malformed_latest_head_authorizes_nothing	new

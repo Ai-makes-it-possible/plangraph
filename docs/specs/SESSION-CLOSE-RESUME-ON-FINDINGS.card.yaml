@@ -1,0 +1,141 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SESSION-CLOSE-RESUME-ON-FINDINGS": {
+      "outcome": "Resume the stopped writer on its reviewed-head findings and advance the round only on a claim-bound receipt.",
+      "read_set": [
+        "rust/pg-session-resume/src/contract.rs",
+        "rust/pg-session-resume/src/lock.rs",
+        "docs/specs/FIX-ROUND-RESUME-THROUGH-SPAWNER.md",
+        "docs/specs/LE-WRITER-RESPAWN-STARTS-FRESH-SESSION.md",
+        "rust/pg-session-resume/src/lib.rs",
+        "rust/pg-session-resume/src/system.rs",
+        "rust/pg-session-resume/src/host.rs",
+        "rust/pg-session-resume/src/record.rs",
+        "rust/pg-session-resume/src/persist.rs",
+        "rust/pg-session-resume/src/engine.rs",
+        "rust/pg-session-resume/src/main.rs",
+        "docs/SESSION-LIFECYCLE.md",
+        "capabilities.toml"
+      ],
+      "write_set": [
+        "rust/pg-session-resume/src/resume.rs",
+        "rust/pg-session-resume/src/transcript.rs",
+        "rust/pg-session-resume/src/lib.rs",
+        "rust/pg-session-resume/src/system.rs",
+        "rust/pg-session-resume/src/host.rs",
+        "rust/pg-session-resume/src/record.rs",
+        "rust/pg-session-resume/src/persist.rs",
+        "rust/pg-session-resume/src/engine.rs",
+        "rust/pg-session-resume/src/main.rs",
+        "rust/pg-session-resume/tests/resume.rs",
+        "docs/SESSION-LIFECYCLE.md",
+        "capabilities.toml",
+        "docs-map.d/<fragment>.map",
+        "changelog.d/SESSION-CLOSE-RESUME-ON-FINDINGS.md",
+        "rust/pg-session-resume/tests/transcript.rs"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-session-resume",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 19600
+    }
+  },
+  "spec_facts": {
+    "verification": [
+      {
+        "id": "X1",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B1",
+        "path": "rust/pg-session-resume/tests/resume.rs",
+        "name": "eligible_round_resumes_same_handle_and_refuses_stale_head_or_worktree",
+        "label": "new"
+      },
+      {
+        "id": "X2",
+        "entry": [
+          "E2"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-session-resume/tests/resume.rs",
+        "name": "claim_only_advances_on_exact_user_message_or_bound_exec",
+        "label": "new"
+      },
+      {
+        "id": "X3",
+        "entry": [
+          "E1",
+          "E2"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-session-resume/tests/resume.rs",
+        "name": "failed_launch_retries_three_times_without_consuming_the_round",
+        "label": "new"
+      },
+      {
+        "id": "X4",
+        "entry": [
+          "E2"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-session-resume/tests/transcript.rs",
+        "name": "multipart_message_quoting_the_findings_is_not_a_receipt",
+        "label": "new"
+      },
+      {
+        "id": "X5",
+        "entry": [
+          "E2"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-session-resume/tests/transcript.rs",
+        "name": "tool_result_and_assistant_quote_are_not_receipts",
+        "label": "new"
+      },
+      {
+        "id": "X6",
+        "entry": [
+          "E1",
+          "E2"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-session-resume/tests/resume.rs",
+        "name": "startup_activity_without_prompt_acceptance_does_not_consume_the_round",
+        "label": "new"
+      },
+      {
+        "id": "X7",
+        "entry": [
+          "E1",
+          "E2"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-session-resume/tests/resume.rs",
+        "name": "live_launcher_that_ignores_argv_does_not_consume_the_round_after_grace",
+        "label": "new"
+      },
+      {
+        "id": "X8",
+        "entry": [
+          "E1",
+          "E2"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-session-resume/tests/resume.rs",
+        "name": "ack_after_writer_exited_keeps_identity_and_later_stop_records_gone",
+        "label": "new"
+      }
+    ]
+  }
+}

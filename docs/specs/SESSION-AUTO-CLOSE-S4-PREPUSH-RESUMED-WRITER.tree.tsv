@@ -1,0 +1,6 @@
+path	disposition	budget	entry_points	label
+rust/pg-hook/src/pre_push.rs	write	37	E1 gate dispatch	changed
+rust/pg-hook/src/pre_push/resumed_writer.rs	write	135	E1 resume evidence verification	new
+rust/pg-hook/tests/pre_push.rs	write	95	X1 E1 B1 resumed_lane_writer_requires_a_matching_findings_receipt	changed
+docs/rust-hooks.md	write	25	E1 lane gate and refusal contract	changed
+changelog.d/SESSION-AUTO-CLOSE-S4.md	write	8	B1 gate rollout	new

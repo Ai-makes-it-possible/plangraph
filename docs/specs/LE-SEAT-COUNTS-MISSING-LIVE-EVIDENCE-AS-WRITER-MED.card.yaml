@@ -1,0 +1,90 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-SEAT-COUNTS-MISSING-LIVE-EVIDENCE-AS-WRITER-MED": {
+      "outcome": "Report post-deploy evidence gaps without charging writer fix-round counts.",
+      "read_set": [
+        "docs/specs/FIX-ROUNDS-ESCALATE-AFTER-THREE.md",
+        "rust/worker-core/src/writer_families.rs",
+        "rust/pg-spawnd/src/pre_review.rs",
+        "skills/review/SKILL.md",
+        "src/plangraph/review/review_brief.md",
+        "rust/pg-spawnd/src/native_writer_review.rs",
+        "rust/pg-spawnd/src/round_progress_verdict.rs",
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/worker-core/src/review_text.rs",
+        "rust/pg-spawnd/src/round_progress_tests.rs",
+        "rust/worker-core/src/review_text_tests.rs",
+        "rust/pg-spawnd/src/native_writer_host_review_tests.rs",
+        "docs/REVIEW-METHOD.md",
+        "docs/native-writer-progress-admission.md",
+        "docs/native-codex-writer.md",
+        "docs/SPAWNER.md",
+        "rust/worker-core/src/review_split.rs"
+      ],
+      "write_set": [
+        "skills/review/SKILL.md",
+        "src/plangraph/review/review_brief.md",
+        "rust/pg-spawnd/src/native_writer_review.rs",
+        "rust/pg-spawnd/src/round_progress_verdict.rs",
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/worker-core/src/review_text.rs",
+        "rust/pg-spawnd/src/round_progress_tests.rs",
+        "rust/worker-core/src/review_text_tests.rs",
+        "rust/pg-spawnd/src/native_writer_host_review_tests.rs",
+        "docs/REVIEW-METHOD.md",
+        "docs/native-writer-progress-admission.md",
+        "docs/native-codex-writer.md",
+        "docs/SPAWNER.md",
+        "changelog.d/LE-SEAT-COUNTS-MISSING-LIVE-EVIDENCE-AS-WRITER-MED.md"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-spawnd round_progress && cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-spawnd review_prompt_includes_head_bound_route_and_fast_check_paths && cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-worker-core review_text",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 15500
+    }
+  },
+  "spec_facts": {
+    "verification": [
+      {
+        "id": "X1",
+        "entry": [
+          "E2"
+        ],
+        "acceptance": "B1",
+        "path": "rust/pg-spawnd/src/round_progress_tests.rs",
+        "name": "evidence_only_counts_zero_without_request_changes",
+        "label": "changed"
+      },
+      {
+        "id": "X2",
+        "entry": [
+          "E2"
+        ],
+        "acceptance": "B1",
+        "path": "rust/worker-core/src/review_text_tests.rs",
+        "name": "standalone_evidence_does_not_override_code_or_guard_failure",
+        "label": "changed"
+      },
+      {
+        "id": "X3",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-spawnd/src/native_writer_host_review_tests.rs",
+        "name": "review_prompt_includes_head_bound_route_and_fast_check_paths",
+        "label": "changed"
+      }
+    ]
+  }
+}

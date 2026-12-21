@@ -1,0 +1,61 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SESSION-AUTO-CLOSE-S1-FLEET-LAUNCH-RECORD-FIELDS": {
+      "outcome": "Publish complete launch-owned runtime identity and idle markers for Codex and OpenCode.",
+      "read_set": [
+        "rust/pg-session-resume/src/record.rs",
+        "rust/pg-session-resume/src/system.rs",
+        "rust/pg-session-resume/tests/system_reap.rs",
+        "rust/pg-spawnd/src/session/request.rs",
+        "rust/pg-spawnd/src/session/remote.rs",
+        "rust/pg-spawnd/src/session/external_run.rs",
+        "rust/pg-spawnd/src/session/arguments.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/session/storage.rs",
+        "rust/pg-spawnd/tests/fleet_launch/records.rs",
+        "docs/spawner-sessions.md"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/session/external_run.rs",
+        "rust/pg-spawnd/src/session/arguments.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/session/storage.rs",
+        "rust/pg-spawnd/src/session/remote.rs",
+        "rust/pg-spawnd/tests/fleet_launch/records.rs",
+        "docs/spawner-sessions.md",
+        "changelog.d/SESSION-AUTO-CLOSE-S1.md",
+        "rust/pg-spawnd/src/session/runtime_record.rs",
+        "docs-map.d/<fragment>.map"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 11700
+    }
+  },
+  "spec_facts": {
+    "verification": [
+      {
+        "id": "X1",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B1",
+        "path": "rust/pg-spawnd/tests/fleet_launch/records.rs",
+        "name": "codex_and_opencode_launch_records_feed_idle_reap",
+        "label": "changed"
+      }
+    ]
+  }
+}

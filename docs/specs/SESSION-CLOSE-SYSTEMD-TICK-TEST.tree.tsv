@@ -1,0 +1,5 @@
+path	disposition	budget	entry_points	label
+rust/pg-session-resume/tests/systemd.rs	write	210	X1 E1 B1 resumed_writer_survives_transient_user_tick_and_receives_findings	new
+docs/SESSION-LIFECYCLE.md	write	24	E1 host test and evidence	changed
+docs-map.d/<fragment>.map	write	2	E1 test mapping, resolve canonical path before dispatch	new
+changelog.d/SESSION-CLOSE-SYSTEMD-TICK-TEST.md	write	8	B1 evidence acquisition	new

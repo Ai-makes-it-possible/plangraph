@@ -1,0 +1,39 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SESSION-STATE-AUTOMATION": {
+      "outcome": "Close the staged state-service cutover after both roles meet the digest, event and handoff evidence requirements.",
+      "read_set": [
+        "rust/plangraph-cli/src/state_shadow/mod.rs",
+        "rust/plangraph-cli/src/state_shadow/journal.rs",
+        "rust/plangraph-cli/src/state_shadow/wake.rs",
+        "rust/pg-spawnd/src/session/restart/successor.rs",
+        "docs/specs/SSA-CUT-TIME-BUDGET.md",
+        "docs/state-shadow.md",
+        "docs/session-cutover-model.md"
+      ],
+      "write_set": [
+        "docs/state-shadow.md",
+        "docs/session-cutover-model.md",
+        "changelog.d/SESSION-STATE-AUTOMATION.md"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-session-cutover-model",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 6800
+    }
+  },
+  "spec_facts": {
+    "verification": []
+  }
+}

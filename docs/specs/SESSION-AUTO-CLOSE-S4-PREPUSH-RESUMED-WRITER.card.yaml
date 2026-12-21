@@ -1,0 +1,54 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SESSION-AUTO-CLOSE-S4-PREPUSH-RESUMED-WRITER": {
+      "outcome": "Recognize a proved same-session fix round at the writer’s pre-push gate.",
+      "read_set": [
+        "tools/hooks/pre-push",
+        "tools/ci_commit_gate.py",
+        "rust/plangraph-cli/src/land/beta_push.rs",
+        "rust/pg-hook/Cargo.toml",
+        "rust/pg-session-resume/src/record.rs",
+        "docs/specs/FIX-ROUND-RESUME-THROUGH-SPAWNER.md",
+        "rust/pg-hook/src/pre_push.rs",
+        "rust/pg-hook/tests/pre_push.rs",
+        "docs/rust-hooks.md"
+      ],
+      "write_set": [
+        "rust/pg-hook/src/pre_push.rs",
+        "rust/pg-hook/src/pre_push/resumed_writer.rs",
+        "rust/pg-hook/tests/pre_push.rs",
+        "docs/rust-hooks.md",
+        "changelog.d/SESSION-AUTO-CLOSE-S4.md"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-hook --test pre_push",
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "public-contract"
+      ],
+      "estimate_tokens": 8700
+    }
+  },
+  "spec_facts": {
+    "verification": [
+      {
+        "id": "X1",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B1",
+        "path": "rust/pg-hook/tests/pre_push.rs",
+        "name": "resumed_lane_writer_requires_a_matching_findings_receipt",
+        "label": "changed"
+      }
+    ]
+  }
+}
