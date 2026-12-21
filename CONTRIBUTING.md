@@ -230,7 +230,7 @@ selection, which can still select the full suite for some inputs. Pushes of
 merges whose first-parent diff is only eligible skill text and docs run the fast
 jobs (D-7122).
 
-Title and description corrections use the isolated `ci-pr-description` policy check. The legacy landing reader looks up attempt 1 when metadata evidence omits the attempt or reports null. Base edits still run normal CI (see [CI gate](docs/ci-gate.md)). Ordinary draft lane checks report a literal `ci-gate` without test proof. The legacy landing readers exclude this check from CI admission.
+Title, description, and base edits leave the existing `ci-gate` result in place (see [CI gate](docs/ci-gate.md)). The legacy landing reader looks up attempt 1 when historical metadata evidence omits the attempt or reports null. Ordinary draft lane checks report a literal `ci-gate` without test proof. The legacy landing readers exclude this check from CI admission.
 Marking a draft ready starts no run; `merge_batch land` names a pending required check and exits. `land` also asks `plangraph main-state --admit` and refuses with `main_red`, `main_pending`, `state_unknown` or `ref_not_forward_only` while main is not green (`EXCEPTION:main-red-fix` passes only while red; see docs/ci-parallel.md).
 
 Every writer commit fixing keeper items needs one `Plan-Item` trailer per fixed
