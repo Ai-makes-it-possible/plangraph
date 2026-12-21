@@ -1,0 +1,22 @@
+path	disposition	budget (changed lines)	entry and row IDs	new or changed
+rust/worker-core/src/lib.rs	write	4	E1 E2 E3	changed
+rust/worker-core/src/nextest_archive.rs	write	340	E1 E2 E3	new
+rust/worker-core/tests/nextest_archive.rs	write	220	X1 E1 B1 | X4 E3 B4	X1 concurrent_archive_consumers_build_once_without_target_lock new | X4 archive_runs_after_build_source_and_target_are_unavailable new
+rust/plangraph-cli/src/fast_checks.rs	write	95	E1 E2 E3	changed
+rust/plangraph-cli/src/fast_check_nextest.rs	write	90	E1 E2 E3	changed
+rust/plangraph-cli/src/fast_check_target.rs	write	240	E1 B5	changed
+rust/plangraph-cli/src/fast_check_retry.rs	write	95	E1 E2 E3	changed
+rust/plangraph-cli/tests/fast_checks/nextest.rs	write	200	X2 E1 B2	X2 fast_checks_replay_archived_rust_without_changing_python_replay new
+rust/pg-spawnd/src/review_cargo.rs	write	130	E1 E2 E3	changed
+rust/pg-spawnd/src/cli_review.rs	write	50	E1 E2 E3	changed
+rust/pg-spawnd/tests/review_nextest_archive.rs	write	160	X3 E2 B3	X3 review_uses_same_pinned_archive_for_two_seats new
+docs/TESTING.md	write	55	E1 E2 E3	changed
+docs/native-codex-writer.md	write	28	E1 E2 E3	changed
+docs/landing-train.md	write	20	E1 E2 E3	changed
+CONTRIBUTING.md	write	14	E1 E2 E3	changed
+capabilities.toml	write	8	E1 E2 E3	changed
+changelog.d/rust-tests-run-from-one-archive-per-head-without-a-cargo-lock-followup.md	write	30	E1 E2 E3	new
+docs-map.d/64746ec874593cd0cd76bee20da5697ce8e953b37a852e328c3be0032830452e.map	write	3	E1 E2	new
+docs-map.d/7b28a3ca0b4ee718fa867c1a2a9fdae6b2f83eef000ddb813842ad401179d314.map	write	3	E1 E3	new
+docs-map.d/dd8a333be0094aba6310b365c7d2c95015fed8e63d0fe92ea6f88428dd4639cb.map	write	3	E2	new
+rust/plangraph-cli/src/fast_check_target_tests.rs	write	180	X5 E1 B5	X5 rust_test_steps_require_a_positive_test_summary changed
