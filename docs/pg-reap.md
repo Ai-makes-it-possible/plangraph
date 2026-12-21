@@ -238,6 +238,8 @@ pin and run protection. A target is eligible after 30 minutes without writes
 while its device is under pressure or six idle hours during routine maintenance.
 Hygiene honors existing Cargo leases without creating a lock file in the
 checkout during either a dry run or apply.
+Hygiene samples the configured roots even when they contain no eligible targets.
+It skips ordinary files, symlinks and checkouts without a Cargo target layout.
 The source checkout stays in place, including work on an open or unpublished
 branch. The `PLANGRAPH_HAND_WRITER_APPLY` switch controls the separate source
 reaper and host-sync cache pass.

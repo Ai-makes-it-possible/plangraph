@@ -39,27 +39,37 @@ struct Paused {
 /// Reconcile pauses after the pressure sample has been saved and cleanup requested.
 pub fn control_builds(state: &Path, roots: &[PathBuf], enabled: bool) -> io::Result<()> {
     let journal = state.join(JOURNAL);
-    if !enabled && !journal.try_exists()? {
+    if !enabled && matches!(journal.try_exists(), Ok(false)) {
         return Ok(());
     }
     let _lock = lockfile::try_lock(&state.join(LOCK))
         .map_err(io::Error::other)?
         .ok_or_else(|| io::Error::other("disk pressure sampler already running"))?;
-    let snapshot = read(state)?;
-    let held: BTreeSet<_> = snapshot
-        .devices
-        .into_iter()
-        .filter_map(|(device, row)| (enabled && row.held_since.is_some()).then_some(device))
-        .collect();
+    let held: BTreeSet<_> = if enabled {
+        read(state)?
+            .devices
+            .into_iter()
+            .filter_map(|(device, row)| row.held_since.is_some().then_some(device))
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
 
     let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
-    let mut paused = match fs::read(&journal) {
-        Ok(bytes) => serde_json::from_slice::<Paused>(&bytes)?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Paused {
+    let saved = match fs::read(&journal) {
+        Ok(bytes) => serde_json::from_slice::<Paused>(&bytes).map_err(io::Error::from),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Paused {
             boot: boot.clone(),
             tasks: Vec::new(),
-        },
-        Err(error) => return Err(error),
+        }),
+        Err(error) => Err(error),
+    };
+    let mut paused = match saved {
+        Ok(paused) => paused,
+        Err(error) => {
+            eprintln!("disk pressure: pause journal unavailable, retrying next tick: {error}");
+            return Ok(());
+        }
     };
     let had_tasks = !paused.tasks.is_empty();
     if paused.boot != boot {
@@ -72,16 +82,19 @@ pub fn control_builds(state: &Path, roots: &[PathBuf], enabled: bool) -> io::Res
         |paused: &Paused| record_io::atomic_write_private(&journal, &serde_json::to_vec(paused)?);
     // SAFETY: geteuid takes no arguments.
     let uid = unsafe { libc::geteuid() };
+    let ancestry = sampler_ancestry()?;
     let mut recovery_error = None;
     paused.tasks.retain(|task| {
-        let result = keep_paused(task.open(uid), held.contains(&task.device), |fd| {
-            if signal(fd, libc::SIGCONT)? {
+        let held = held.contains(&task.device) && !ancestry.contains(&task.pid);
+        let result = keep_paused(task.open(uid), held, |fd, kind| {
+            let signalled = signal(fd, kind)?;
+            if signalled && kind == libc::SIGCONT {
                 eprintln!(
                     "disk pressure: resumed build task {} on device {}",
                     task.pid, task.device
                 );
             }
-            Ok(())
+            Ok(signalled)
         });
         match result {
             Ok(keep) => keep,
@@ -101,9 +114,8 @@ pub fn control_builds(state: &Path, roots: &[PathBuf], enabled: bool) -> io::Res
         return Ok(());
     }
 
-    let recorded: BTreeSet<_> = paused.tasks.iter().map(Task::identity).collect();
     let end = Instant::now() + Duration::from_secs(4);
-    for build in youngest_builds(&held, roots, &recorded, uid, end)? {
+    for build in youngest_builds(&held, roots, &paused.tasks, &ancestry, uid, end)? {
         if Instant::now() >= end {
             break;
         }
@@ -137,16 +149,20 @@ pub fn control_builds(state: &Path, roots: &[PathBuf], enabled: bool) -> io::Res
 fn keep_paused<T>(
     current: io::Result<Option<(T, ProcStat)>>,
     held: bool,
-    resume: impl FnOnce(&T) -> io::Result<()>,
+    signal: impl FnOnce(&T, libc::c_int) -> io::Result<bool>,
 ) -> io::Result<bool> {
-    let Some((handle, _)) = current? else {
+    let Some((handle, stat)) = current? else {
         return Ok(false);
     };
     if held {
-        return Ok(true);
+        return if matches!(stat.state, b'T' | b't') {
+            Ok(true)
+        } else {
+            signal(&handle, libc::SIGSTOP)
+        };
     }
     // SIGCONT also cancels a SIGSTOP that is pending while the task is in disk sleep.
-    resume(&handle)?;
+    signal(&handle, libc::SIGCONT)?;
     Ok(false)
 }
 
@@ -226,15 +242,21 @@ fn sampler_ancestry() -> io::Result<BTreeSet<u32>> {
     Ok(ancestry)
 }
 
-/// Identify one running Cargo build per held device, youngest first, with its existing children.
+/// Find new descendants of recorded tasks, then one new Cargo build per held device.
 fn youngest_builds(
     held: &BTreeSet<u64>,
     roots: &[PathBuf],
-    recorded: &BTreeSet<(u32, u64)>,
+    recorded: &[Task],
+    ancestry: &BTreeSet<u32>,
     uid: u32,
     end: Instant,
 ) -> io::Result<Vec<Task>> {
-    let ancestry = sampler_ancestry()?;
+    let recorded: BTreeMap<_, _> = recorded
+        .iter()
+        .filter(|task| held.contains(&task.device))
+        .map(|task| (task.identity(), *task))
+        .collect();
+    let mut held_tasks = Vec::new();
     let mut youngest = BTreeMap::<u64, Task>::new();
     let mut children = BTreeMap::<u32, Vec<Task>>::new();
     for entry in fs::read_dir("/proc")? {
@@ -259,16 +281,17 @@ fn youngest_builds(
         let Some(stat) = owned_task(&path, uid).ok().flatten() else {
             continue;
         };
-        if matches!(stat.state, b'T' | b't') {
-            continue;
-        }
         let mut task = Task {
             pid,
             started: stat.started,
             device: 0,
         };
         children.entry(stat.parent).or_default().push(task);
-        if recorded.contains(&task.identity())
+        if let Some(recorded) = recorded.get(&task.identity()) {
+            held_tasks.push(*recorded);
+            continue;
+        }
+        if matches!(stat.state, b'T' | b't')
             || fs::read_link(path.join("exe"))
                 .ok()
                 .as_deref()
@@ -300,13 +323,13 @@ fn youngest_builds(
     }
     let mut tasks = Vec::new();
     let mut seen = BTreeSet::new();
-    for root in youngest.into_values() {
+    for root in held_tasks.into_iter().chain(youngest.into_values()) {
         let mut pending = vec![root];
         while let Some(task) = pending.pop() {
             if !seen.insert(task.pid) {
                 continue;
             }
-            if !recorded.contains(&task.identity()) {
+            if !recorded.contains_key(&task.identity()) {
                 tasks.push(task);
             }
             if let Some(rows) = children.get(&task.pid) {
@@ -342,11 +365,11 @@ fn cargo_path(pid: &Path) -> io::Result<PathBuf> {
         }
     }
     let env = fs::read(pid.join("environ"))?;
-    for field in env.split(|&byte| byte == 0) {
-        if let Some(target) = field
-            .strip_prefix(b"CARGO_TARGET_DIR=")
-            .or_else(|| field.strip_prefix(b"CARGO_BUILD_TARGET_DIR="))
-            .filter(|target| !target.is_empty())
+    for key in [b"CARGO_TARGET_DIR=".as_slice(), b"CARGO_BUILD_TARGET_DIR="] {
+        if let Some(target) = env
+            .split(|&byte| byte == 0)
+            .filter_map(|field| field.strip_prefix(key))
+            .find(|value| !value.is_empty())
         {
             return process_cargo_path(pid, Path::new(OsStr::from_bytes(target)));
         }

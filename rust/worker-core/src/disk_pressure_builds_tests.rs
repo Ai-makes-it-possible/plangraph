@@ -1,9 +1,33 @@
 use super::*;
 use std::{cell::Cell, process::Command};
 
+/// A journaled task that is still running must receive another stop during a hold.
+#[test]
+fn reasserts_an_undelivered_or_cancelled_stop() {
+    let sent = Cell::new(0);
+    let kept = keep_paused(
+        Ok(Some((
+            (),
+            ProcStat {
+                state: b'S',
+                parent: 1,
+                started: 2,
+            },
+        ))),
+        true,
+        |_, signal| {
+            sent.set(signal);
+            Ok(true)
+        },
+    )
+    .unwrap();
+    assert!(kept);
+    assert_eq!(sent.get(), libc::SIGSTOP);
+}
+
 /// Keep an undelivered stop in the journal and cancel it when the hold clears.
 #[test]
-fn pending_disk_sleep_stop_is_retained_and_cancelled_on_release() {
+fn modeled_disk_sleep_stop_is_retried_and_cancelled_on_release() {
     let current = || {
         Ok(Some((
             (),
@@ -14,15 +38,44 @@ fn pending_disk_sleep_stop_is_retained_and_cancelled_on_release() {
             },
         )))
     };
-    let continued = Cell::new(0);
-    let resume = |_: &()| {
-        continued.set(continued.get() + 1);
-        Ok(())
+    let sent = Cell::new(0);
+    let signal = |_: &(), kind| {
+        sent.set(kind);
+        Ok(true)
     };
-    let kept = keep_paused(current(), true, resume).unwrap();
-    assert_eq!(continued.get(), 0);
-    let released = keep_paused(current(), false, resume).unwrap();
-    assert_eq!((kept, released, continued.get()), (true, false, 1));
+    assert!(keep_paused(current(), true, signal).unwrap());
+    assert_eq!(sent.get(), libc::SIGSTOP);
+    assert!(!keep_paused(current(), false, signal).unwrap());
+    assert_eq!(sent.get(), libc::SIGCONT);
+}
+
+#[test]
+fn cargo_target_environment_takes_precedence_in_either_order() {
+    let fixture = tempfile::tempdir().unwrap();
+    let proc = fixture.path().join("process");
+    fs::create_dir(&proc).unwrap();
+    std::os::unix::fs::symlink("/", proc.join("root")).unwrap();
+    fs::write(proc.join("cmdline"), b"cargo\0build\0").unwrap();
+    let explicit = fixture.path().join("explicit");
+    let direct = fixture.path().join("direct");
+    let configured = fixture.path().join("configured");
+    let direct_env = format!("CARGO_TARGET_DIR={}\0", direct.display());
+    let config_env = format!("CARGO_BUILD_TARGET_DIR={}\0", configured.display());
+    for env in [
+        format!("{config_env}{direct_env}"),
+        format!("{direct_env}{config_env}"),
+    ] {
+        fs::write(proc.join("environ"), env).unwrap();
+        assert_eq!(cargo_path(&proc).unwrap(), direct);
+    }
+    fs::write(proc.join("environ"), config_env).unwrap();
+    assert_eq!(cargo_path(&proc).unwrap(), configured);
+    fs::write(
+        proc.join("cmdline"),
+        format!("cargo\0build\0--target-dir\0{}\0", explicit.display()),
+    )
+    .unwrap();
+    assert_eq!(cargo_path(&proc).unwrap(), explicit);
 }
 
 /// A sampler launched by Cargo must exclude its entire ancestor build from pause selection.
@@ -41,7 +94,7 @@ fn sampler_never_selects_its_cargo_ancestor_tree() {
                 Command::new(sampler)
                     .args(["--exact", TEST, "--nocapture"])
                     .env_remove(SAMPLER),
-                Duration::from_secs(10),
+                Duration::from_secs(85),
             )
             .unwrap();
             assert!(
@@ -54,19 +107,35 @@ fn sampler_never_selects_its_cargo_ancestor_tree() {
             let device = root.metadata().unwrap().dev();
             // SAFETY: geteuid takes no arguments.
             let uid = unsafe { libc::geteuid() };
-            let sampled = youngest_builds(
-                &BTreeSet::from([device]),
-                &[root],
-                &BTreeSet::new(),
-                uid,
-                Instant::now() + Duration::from_secs(4),
-            )
-            .unwrap();
+            let held = BTreeSet::from([device]);
+            let ancestry = sampler_ancestry().unwrap();
+            let sampler = std::process::id();
+            let sample = |recorded: &[Task], excluded: &BTreeSet<u32>| {
+                youngest_builds(
+                    &held,
+                    std::slice::from_ref(&root),
+                    recorded,
+                    excluded,
+                    uid,
+                    Instant::now() + Duration::from_secs(25),
+                )
+                .unwrap()
+            };
+            let baseline = sample(&[], &BTreeSet::new());
+            let cargo = baseline[0];
+            assert_ne!(cargo.pid, sampler);
+            assert!(ancestry.contains(&cargo.pid));
+            assert!(baseline.iter().any(|task| task.pid == sampler));
+            let repaired = sample(&[cargo], &BTreeSet::new());
+            assert!(repaired.iter().any(|task| task.pid == sampler));
+            assert!(!repaired.iter().any(|task| task.pid == cargo.pid));
+            let sampled = sample(&[cargo], &ancestry);
             assert!(
                 sampled.is_empty(),
                 "selected PIDs {:?}",
                 sampled.iter().map(|task| task.pid).collect::<Vec<_>>()
             );
+            assert!(sample(&[], &ancestry).is_empty());
         }
         return;
     }
@@ -81,8 +150,9 @@ fn sampler_never_selects_its_cargo_ancestor_tree() {
             .args(["--exact", TEST, "--nocapture"])
             .env(ROOT, &root)
             .env(SAMPLER, &driver)
-            .env("CARGO_TARGET_DIR", &root),
-        Duration::from_secs(15),
+            .env("CARGO_TARGET_DIR", &root)
+            .env_remove("CARGO_BUILD_TARGET_DIR"),
+        Duration::from_secs(95),
     )
     .unwrap();
     assert!(

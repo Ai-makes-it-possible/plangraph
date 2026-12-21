@@ -7,7 +7,7 @@ use crate::{
     disk_hygiene::Device,
     idle_targets,
 };
-use std::{os::unix::fs::MetadataExt, time::SystemTime};
+use std::{collections::BTreeMap, os::unix::fs::MetadataExt, time::SystemTime};
 #[path = "disk_hygiene_shm.rs"]
 mod shm;
 #[path = "disk_hygiene_plan_site_roots.rs"]
@@ -102,6 +102,7 @@ impl Layout<'_> {
             (&[], &[]),
             self.shared.first().map(PathBuf::as_path),
             None,
+            &[],
         )
     }
 
@@ -120,6 +121,7 @@ impl Layout<'_> {
         ),
         legacy_primary: Option<&Path>,
         state: Option<&Path>,
+        hand_writer_roots: &[PathBuf],
     ) -> io::Result<Vec<Candidate>> {
         let clock = budget.clock;
         let tick = clock();
@@ -139,7 +141,6 @@ impl Layout<'_> {
         let mut review_targets = Vec::new();
         let policy = crate::cleanup_policy::Policy::load()?;
         let (builds, skipped) = build_inventory;
-        let hand_writer_roots = crate::automatic_reap::hand_writer_roots();
         let unavailable_mounts: Vec<_> = crate::work_disks::configured_mounts()
             .into_iter()
             .chain(skipped.iter().map(|row| row.mount.clone()))
@@ -147,7 +148,7 @@ impl Layout<'_> {
             .filter(|mount| crate::disk_pressure::validate_work_mount(mount).is_err())
             .collect();
         let writer_roots = site_roots::hand_writer_targets(
-            &hand_writer_roots,
+            hand_writer_roots,
             &unavailable_mounts,
             &policy,
             report,
@@ -288,7 +289,7 @@ impl Layout<'_> {
                     &excluded,
                     &mut permit,
                     idle,
-                    site_roots::uses_selector_lease,
+                    affected_scratch::is_run,
                     &mut keep,
                 )?);
             }
@@ -315,6 +316,15 @@ impl Layout<'_> {
                 report.keep_boundary(boundary.clone(), "discovery_budget");
             }
             for target in targets {
+                if scratch
+                    && target
+                        .strip_prefix(&boundary)
+                        .ok()
+                        .and_then(|relative| relative.iter().next())
+                        .is_some_and(|name| affected_scratch::is_run(Path::new(name)))
+                {
+                    continue;
+                }
                 let fast_check =
                     fast_check_cache && idle_targets::is_legacy_fast_check(&target, &boundary);
                 if only_fast_checks && !fast_check {
@@ -407,8 +417,22 @@ impl Layout<'_> {
         }
         let shm = self.shm.and_then(|root| root.canonicalize().ok());
         let held_floors = state
-            .map(crate::disk_pressure::held_cleanup_floors)
-            .transpose()?
+            .map(
+                |state| match crate::disk_pressure::held_cleanup_floors(state) {
+                    Ok(floors) => floors,
+                    Err(error) => {
+                        report
+                            .summary
+                            .skipped
+                            .push(format!("disk pressure floors unavailable: {error}"));
+                        report.keep_boundary(
+                            state.join(crate::disk_pressure::FILE),
+                            "pressure_floors_unavailable",
+                        );
+                        BTreeMap::new()
+                    }
+                },
+            )
             .unwrap_or_default();
         for path in builds
             .iter()
@@ -476,9 +500,6 @@ impl Layout<'_> {
         let policy = crate::cleanup_policy::Policy::load()?;
         if policy.protects_path(&item.path) {
             return Ok(Some("protected_project"));
-        }
-        if item.legacy_scratch && site_roots::uses_selector_lease(&item.path) {
-            return Ok(Some("leased"));
         }
         if item.run_target {
             let id = item

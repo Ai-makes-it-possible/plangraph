@@ -9,7 +9,7 @@ mod builds;
 #[cfg(target_os = "linux")]
 pub use builds::control_builds;
 
-const FILE: &str = "disk-build-pressure.json";
+pub(crate) const FILE: &str = "disk-build-pressure.json";
 const LOCK: &str = "disk-build-pressure.lock";
 const HORIZON_S: u128 = 600;
 const MAX_SAMPLE_GAP_S: u64 = 60;

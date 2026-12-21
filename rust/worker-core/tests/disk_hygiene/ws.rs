@@ -1,5 +1,82 @@
 use super::*;
 
+/// Even a fixture configured to apply must clear inherited site roots.
+#[test]
+fn hygiene_fixtures_clear_site_roots() {
+    let command = hygiene_command();
+    for key in [
+        "PLANGRAPH_HAND_WRITER_ROOTS",
+        "PLANGRAPH_BUILD_MOUNTS",
+        "PLANGRAPH_WORKTREE_MOUNTS",
+    ] {
+        assert!(
+            command
+                .get_envs()
+                .any(|(name, value)| name == key && value.is_none()),
+            "{key}"
+        );
+    }
+}
+
+/// An optional pressure ledger must never disable the disk cleanup pass.
+#[test]
+fn unusable_pressure_floors_do_not_disable_hygiene() {
+    use pg_worker_core::disk_pressure::{self, Limits};
+    use std::{collections::BTreeMap, os::unix::fs::MetadataExt};
+
+    let (tmp, repo, roots) = fixture();
+    let state = tmp.path().join("state");
+    fs::create_dir(&state).unwrap();
+    let clean = roots.join("clean");
+    let reader = pg_worker_core::executable_test_support::write_script(
+        tmp.path(),
+        "references",
+        "#!/bin/sh\necho '{\"version\":1,\"cwds\":[],\"open_paths\":[],\"cargo_targets\":[]}'\n",
+    );
+    let ledger = state.join("disk-build-pressure.json");
+    for condition in ["bad config", "corrupt ledger", "unreadable ledger"] {
+        let target = aged_rust_target(&clean, 8192);
+        let mut command = pressure_cli(tmp.path(), &repo, &roots, &reader, "state", "--apply");
+        match condition {
+            "bad config" => {
+                let device = roots.metadata().unwrap().dev();
+                disk_pressure::record(
+                    &state,
+                    1,
+                    BTreeMap::from([(device, 1)]),
+                    Limits::new(1, 2, 3).unwrap(),
+                )
+                .unwrap();
+                command.env("PG_DISK_RESUME_GIB", "invalid");
+            }
+            "corrupt ledger" => fs::write(&ledger, "{").unwrap(),
+            _ => {
+                fs::remove_file(&ledger).unwrap();
+                fs::create_dir(&ledger).unwrap();
+            }
+        }
+        let output = command.output().unwrap();
+        let row: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(!target.exists(), "{condition}: {row:#}");
+        assert!(
+            row["skipped"].as_array().unwrap().iter().any(|entry| {
+                entry
+                    .as_str()
+                    .unwrap()
+                    .contains("disk pressure floors unavailable")
+            }),
+            "{condition}: {row:#}"
+        );
+        assert!(
+            row["kept"].as_array().unwrap().iter().any(|entry| {
+                entry["path"] == ledger.to_str().unwrap()
+                    && entry["reason"] == "pressure_floors_unavailable"
+            }),
+            "{condition}: {row:#}"
+        );
+    }
+}
+
 /// An idle sibling gives back space and stays clean in both dry-run and apply modes.
 #[test]
 fn hand_writer_hygiene_leaves_idle_checkout_clean() {
@@ -48,33 +125,9 @@ fn hand_writer_hygiene_leaves_idle_checkout_clean() {
         "references",
         &format!("#!/bin/sh\nprintf '%s\\n' '{references}'\n"),
     );
-    let pins = tmp.path().join("pins.json");
-    fs::write(&pins, "[]").unwrap();
     let run = |mode| {
-        Command::new(env!("CARGO_BIN_EXE_pg-disk-hygiene"))
-            .args([
-                mode,
-                "--cleanup-free-bytes",
-                &u64::MAX.to_string(),
-                "--repo",
-            ])
-            .arg(&repo)
-            .arg("--root")
-            .arg(&roots)
-            .arg("--pins")
-            .arg(&pins)
-            .arg("--tmp-root")
-            .arg(tmp.path().join("scratch"))
-            .arg("--state")
-            .arg(tmp.path().join("state"))
-            .env("HOME", tmp.path())
-            .env_remove("XDG_CACHE_HOME")
+        pressure_cli(tmp.path(), &repo, &roots, &reader, "state", mode)
             .env("PLANGRAPH_HAND_WRITER_ROOTS", &writers)
-            .env_remove("PLANGRAPH_BUILD_MOUNTS")
-            .env_remove("PLANGRAPH_WORKTREE_MOUNTS")
-            .env("PLANGRAPH_CARGO_TARGET_DIR", tmp.path().join("shared"))
-            .env("PG_PROCESS_INVENTORY", "reader")
-            .env("PG_PROCESS_CWD_READER", &reader)
             .output()
             .unwrap()
     };
@@ -133,45 +186,86 @@ fn hand_writer_hygiene_leaves_idle_checkout_clean() {
 /// Incident scratch obeys its absolute age even on a device below the cleanup floor.
 #[test]
 fn tmp_scratch_uses_family_age_and_keeps_unknown_entries() {
+    use pg_worker_core::run::record_io::create_private_dir;
+    use std::os::fd::AsRawFd;
+
     let (tmp, repo, roots) = fixture();
     let scratch = tmp.path().join("scratch");
     fs::create_dir(&scratch).unwrap();
+    let leased = scratch.join("pg-affected-leased");
+    create_private_dir(&leased).unwrap();
+    let lease_path = leased.join(".lease");
+    fs::write(&lease_path, "plangraph-affected-pytest-v1\n").unwrap();
+    let lease = fs::File::open(&lease_path).unwrap();
+    // SAFETY: the file keeps a valid descriptor open throughout the fixture.
+    assert_eq!(
+        unsafe { libc::flock(lease.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
+        0
+    );
+    let old = SystemTime::now() - Duration::from_secs(25 * 3600);
+    lease.set_modified(old).unwrap();
+    fs::File::open(&leased).unwrap().set_modified(old).unwrap();
+
     let entries = [
-        ("pg-route-policy-fixture", 7, true),
-        ("memgraph-fixture", 7, false),
-        ("run-old", 25, true),
-        ("tmp.old", 25, false),
-        ("pg-affected-legacy", 7, true),
-        ("run-recent", 7, true),
-        ("pg-recent", 1, true),
-        ("unrelated", 30, true),
+        ("pg-route-policy-fixture", 6 * 60 + 2, true, false),
+        ("memgraph-fixture", 6 * 60 + 2, false, false),
+        ("native-writer-e2e-fixture", 6 * 60 + 2, true, false),
+        ("alphafix-fixture", 6 * 60 + 2, true, false),
+        ("run-old", 24 * 60 + 2, true, false),
+        ("tmp.old", 24 * 60 + 2, false, false),
+        ("pg-affected-legacy", 25 * 60, true, true),
+        ("run-recent", 24 * 60 - 2, true, true),
+        ("pg-recent", 6 * 60 - 2, true, true),
+        ("unrelated", 30 * 60, true, true),
     ]
-    .map(|(name, hours, directory)| {
+    .map(|(name, minutes, directory, remains)| {
         let path = scratch.join(name);
         let file = if directory {
-            fs::create_dir(&path).unwrap();
+            create_private_dir(&path).unwrap();
             path.join("output")
         } else {
             path.clone()
         };
         fs::write(&file, [1u8; 8192]).unwrap();
-        let old = SystemTime::now() - Duration::from_secs(hours * 3600);
+        let old = SystemTime::now() - Duration::from_secs(minutes * 60);
         for entry in [&file, &path] {
             fs::File::open(entry).unwrap().set_modified(old).unwrap();
         }
-        path
+        (path, remains)
     });
+    let unleased = scratch.join("pg-affected-legacy");
+    let nested = unleased.join("target");
+    fs::create_dir(&nested).unwrap();
+    fs::write(nested.join(".rustc_info.json"), "{}").unwrap();
+    for path in [
+        nested.join(".rustc_info.json"),
+        nested.clone(),
+        unleased.clone(),
+    ] {
+        fs::File::open(path).unwrap().set_modified(old).unwrap();
+    }
     let reader = pg_worker_core::executable_test_support::write_script(
         tmp.path(),
         "references",
         "#!/bin/sh\noutput='{\"version\":1,\"cwds\":[],\"open_paths\":[],\"cargo_targets\":[]}'\nprintf '%s\\n' \"$output\"\n",
     );
     let output = run_pressure_cli(tmp.path(), &repo, &roots, &reader, "state", "--apply");
-    assert_eq!(
-        entries.map(|path| path.exists()),
-        [false, false, false, false, false, true, true, true],
-        "{}",
-        String::from_utf8_lossy(&output.stdout)
-    );
+    let row: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    for (path, remains) in entries {
+        assert_eq!(path.exists(), remains, "{}: {row:#}", path.display());
+    }
+    assert!(leased.is_dir());
+    assert!(nested.is_dir(), "{row:#}");
+    for (path, reason) in [
+        (leased, "leased"),
+        (scratch.join("pg-affected-legacy"), "unrecognized"),
+    ] {
+        assert!(
+            row["kept"].as_array().unwrap().iter().any(|entry| {
+                entry["path"] == path.to_str().unwrap() && entry["reason"] == reason
+            }),
+            "{row:#}"
+        );
+    }
     assert!(!scratch.join("tmp.old.plangraph-lock").exists());
 }

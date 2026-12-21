@@ -117,8 +117,10 @@ sample retires device IDs that disappeared after a mount was reconfigured.
 
 The hold closes native and child Cargo placement and requests
 `pg-disk-hygiene.service` immediately. Hygiene raises the cleanup floor on
-the held device to at least its resume line. The normal timer still performs
-periodic maintenance. The sampler keeps its latest device readings in
+the held device to at least its resume line. If reading the pressure ledger
+or its configured limits fails, hygiene reports the error and uses its ordinary
+cleanup floors. The normal timer still performs periodic maintenance.
+The sampler keeps its latest device readings in
 `disk-build-pressure.json` under `PLANGRAPH_SPAWN_STATE` and queues hold, resume
 and floor alerts for both routing and the attended inbox through the existing
 host-link bridge. Both inboxes receive independent delivery receipts. Give the
@@ -126,11 +128,14 @@ sampler, hygiene, builds and watchdog the same state directory.
 
 Set `PG_DISK_PAUSE_BUILDS=1` to pause running builds on held work devices. Each
 tick selects the youngest running Cargo build under a verified configured work
-root on each held device and pauses its observed process tree. It uses the
-explicit Cargo destination when available, or the build's current directory.
-Paused builds keep their leases. The sampler records the tasks it paused and
-resumes them after the device recovers or on the first tick after opt-out.
-The record survives a pending stop while a task is blocked in disk I/O.
+root on each held device and pauses its observed process tree. It uses
+`--target-dir`, `CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET_DIR`, then the
+build's current directory, in that order. Paused builds keep their leases.
+While held, the sampler retries stops for recorded tasks that are still running
+or blocked in disk I/O and visits their newly observed descendants. It resumes
+recorded tasks after recovery or opt-out, including tasks with a pending stop.
+If the pause journal cannot be read, the sampler logs a warning, preserves it
+and retries on the next tick. Only verified task identities receive signals.
 The sampler excludes its own process and ancestor builds from pause selection.
 
 ## Build caches

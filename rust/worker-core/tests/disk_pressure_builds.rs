@@ -1,9 +1,11 @@
 #![cfg(target_os = "linux")]
 
-use pg_worker_core::disk_runtime;
+use pg_worker_core::disk_pressure::{self, Limits};
 use std::{
+    collections::BTreeMap,
     fs,
     io::{BufRead, BufReader, Read, Write},
+    os::unix::fs::MetadataExt,
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
@@ -24,9 +26,18 @@ impl Build {
         let status = fs::read_to_string(format!("/proc/{}/status", self.0.id())).unwrap();
         status.lines().any(|line| line.starts_with("State:\tT"))
     }
+
+    /// Allow scheduling time for a real stop or continue to reach the fixture.
+    fn wait_for_stop_state(&self, stopped: bool) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while self.stopped() != stopped && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(self.stopped(), stopped);
+    }
 }
 
-/// Exercise the deployed tick without starting a real cleanup or pausing another process.
+/// Drive the real pause controller with deterministic device samples and disposable builds.
 #[test]
 fn held_device_pauses_youngest_cargo_and_resumes_it() {
     if std::env::var_os("PG_FIXTURE_BUILD").is_some() {
@@ -53,6 +64,7 @@ fn held_device_pauses_youngest_cargo_and_resumes_it() {
                     ])
                     .env("PG_FIXTURE_BUILD", "1")
                     .env("CARGO_TARGET_DIR", root)
+                    .env_remove("CARGO_BUILD_TARGET_DIR")
                     .current_dir(root)
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped()),
@@ -69,48 +81,43 @@ fn held_device_pauses_youngest_cargo_and_resumes_it() {
     std::thread::sleep(Duration::from_millis(30));
     let younger = spawn();
 
-    let bin = root.join("bin");
-    fs::create_dir(&bin).unwrap();
-    pg_worker_core::executable_test_support::write_script(&bin, "systemctl", "#!/bin/sh\nexit 0\n");
-    let output = |hold: u64, resume: u64, pause: bool| {
-        let result = Command::new(env!("CARGO_BIN_EXE_pg-disk-hygiene"))
-            .arg("--sample-pressure")
-            .env("PATH", &bin)
-            .env("PLANGRAPH_SPAWN_STATE", root.join("state"))
-            .env("PLANGRAPH_HAND_WRITER_ROOTS", root)
-            .env("PG_DISK_PAUSE_BUILDS", if pause { "1" } else { "0" })
-            .env("PG_DISK_FLOOR_GIB", "1")
-            .env("PG_DISK_HOLD_GIB", hold.to_string())
-            .env("PG_DISK_RESUME_GIB", resume.to_string())
-            .env_remove("PLANGRAPH_BUILD_MOUNTS")
-            .env_remove("PLANGRAPH_WORKTREE_MOUNTS")
-            .env("HOME", root)
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        String::from_utf8(result.stdout).unwrap()
+    let state = root.join("state");
+    let roots = [root.canonicalize().unwrap()];
+    let device = root.metadata().unwrap().dev();
+    let limits = Limits::new(1, 2, 3).unwrap();
+    let tick = |at, free| {
+        let sample =
+            disk_pressure::record(&state, at, BTreeMap::from([(device, free)]), limits).unwrap();
+        disk_pressure::control_builds(&state, &roots, true).unwrap();
+        sample.cleanup_needed()
     };
-    let free = disk_runtime::disk_space(root).unwrap().free >> 30;
-    let tick = output(free + 2, free + 3, true);
-    assert!(tick.contains("cleanup_needed=true"));
-    let end = Instant::now() + Duration::from_secs(1);
-    while !younger.stopped() && Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(younger.stopped(), "{tick}");
-    assert!(!older.stopped(), "{tick}");
+    assert!(tick(100, 2));
+    younger.wait_for_stop_state(true);
+    assert!(!older.stopped());
 
-    let recovered = output(2, 3, free >= 3);
-    if free >= 3 {
-        assert!(recovered.contains("cleanup_needed=false"), "{recovered}");
-    }
-    let end = Instant::now() + Duration::from_secs(1);
-    while younger.stopped() && Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(!younger.stopped());
+    // SAFETY: this PID is the live child owned and reaped by the fixture.
+    assert_eq!(
+        unsafe { libc::kill(younger.0.id() as libc::pid_t, libc::SIGCONT) },
+        0
+    );
+    younger.wait_for_stop_state(false);
+    assert!(tick(120, 2));
+    younger.wait_for_stop_state(true);
+
+    let journal = state.join("disk-paused-builds.json");
+    let saved = fs::read(&journal).unwrap();
+    fs::write(&journal, "{").unwrap();
+    disk_pressure::control_builds(&state, &roots, false).unwrap();
+    assert_eq!(fs::read(&journal).unwrap(), b"{");
+    assert!(younger.stopped());
+    fs::write(&journal, saved).unwrap();
+    disk_pressure::control_builds(&state, &roots, false).unwrap();
+    younger.wait_for_stop_state(false);
+    older.wait_for_stop_state(false);
+
+    assert!(tick(140, 2));
+    younger.wait_for_stop_state(true);
+    assert!(!tick(160, 3));
+    younger.wait_for_stop_state(false);
+    older.wait_for_stop_state(false);
 }

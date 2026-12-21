@@ -47,9 +47,13 @@ pub(super) fn hand_writer_targets(
                 continue;
             };
             let tree = entry.path();
-            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                report.keep_boundary(tree, "unsafe");
-                continue;
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => {}
+                Ok(_) => continue,
+                Err(_) => {
+                    report.keep_boundary(tree, "probe_unavailable");
+                    continue;
+                }
             }
             let target = tree.join("rust/target");
             match Candidate::new(target.clone(), root.clone(), now - IDLE_SCRATCH) {
@@ -58,7 +62,11 @@ pub(super) fn hand_writer_targets(
                     item.hand_writer = true;
                     found.push(item);
                 }
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                    ) => {}
                 Err(_) => report.keep_boundary(target, "probe_unavailable"),
             }
         }
@@ -90,21 +98,10 @@ pub(super) fn hand_writer_protection(item: &Candidate, end: Instant) -> Option<&
     }
 }
 
-/// Keep the selector's special age and fixture privileges for directories with a lease.
-pub(super) fn uses_selector_lease(path: &Path) -> bool {
-    crate::affected_scratch::is_run(path)
-        && !path.join(".lease").symlink_metadata().is_err_and(|error| {
-            matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-            )
-        })
-}
-
 /// Return the minimum age of top-level legacy scratch, preserving specialized lease rules.
 pub(super) fn scratch_age(path: &Path) -> Option<Duration> {
     let name = path.file_name()?.to_str()?;
-    if name.ends_with(".plangraph-lock") || uses_selector_lease(path) {
+    if name.ends_with(".plangraph-lock") || crate::affected_scratch::is_run(path) {
         return None;
     }
     let has_prefix = |prefixes: &[&str]| {

@@ -294,6 +294,91 @@ fn partial_progress_below_alarm_floor_enqueues_and_reports_end_sample() {
 
 #[path = "../../../tests/support/disk_hygiene.rs"]
 pub(super) mod support;
+
+#[test]
+fn hand_writer_root_is_sampled_empty_and_calm_cleanup_uses_six_hours() {
+    let (tmp, repo, trees) = support::fixture();
+    let home = tmp.path().canonicalize().unwrap();
+    let writers = home.join("writers");
+    fs::create_dir_all(writers.join("no-target")).unwrap();
+    fs::write(writers.join("no-target/rust"), "").unwrap();
+    fs::write(writers.join("notes"), "").unwrap();
+    std::os::unix::fs::symlink(&repo, writers.join("alias")).unwrap();
+    let pins = home.join("pins.json");
+    fs::write(&pins, "[]").unwrap();
+    let args = [
+        "--repo",
+        repo.to_str().unwrap(),
+        "--root",
+        trees.to_str().unwrap(),
+        "--pins",
+        pins.to_str().unwrap(),
+        "--apply",
+    ]
+    .map(str::to_owned);
+    let run = || {
+        super::execute_with(
+            &args,
+            &home,
+            &home,
+            &home.join("units"),
+            vec![],
+            std::slice::from_ref(&writers),
+            &Budget::new(Instant::now(), &Instant::now),
+            Duration::ZERO,
+            |_| Ok(HygieneInventory::default()),
+            |_| {
+                Ok(pg_worker_core::disk_runtime::DiskSpace {
+                    free: 90 << 30,
+                    total: 100 << 30,
+                })
+            },
+            || Ok((vec![], vec![], None)),
+            Default::default(),
+        )
+        .unwrap()
+    };
+    let empty = run();
+    let device = writers.metadata().unwrap().dev();
+    assert_eq!(empty.devices[&device].root, writers);
+    assert!(
+        !empty.kept.iter().any(|row| row.path.starts_with(&writers)),
+        "{empty:?}"
+    );
+
+    let [younger, older] = [6 * 60 - 2, 6 * 60 + 2].map(|minutes| {
+        let clone = writers.join(format!("writer-{minutes}"));
+        support::git(
+            &repo,
+            &[
+                "clone",
+                "-q",
+                repo.to_str().unwrap(),
+                clone.to_str().unwrap(),
+            ],
+        );
+        let target = clone.join("rust/target");
+        let idle_since = SystemTime::now() - Duration::from_secs(minutes * 60);
+        pg_worker_core::private_targets::seed_cargo_fixture(&target, idle_since, true).unwrap();
+        fs::write(
+            target.join("CACHEDIR.TAG"),
+            "Signature: 8a477f597d28d172789f06886806bc55",
+        )
+        .unwrap();
+        age_tree(&target, idle_since);
+        target
+    });
+    let calm = run();
+    assert!(!older.exists(), "{calm:?}");
+    assert!(younger.is_dir());
+    assert!(
+        calm.kept
+            .iter()
+            .any(|row| row.path == younger && row.reason == "young"),
+        "{calm:?}"
+    );
+}
+
 #[test]
 fn rebuildable_classes_keep_only_protected_paths() {
     use pg_worker_core::{
@@ -679,6 +764,7 @@ fn discovers_all_mounted_build_pools() {
         root,
         &root.join("units"),
         vec![],
+        &[],
         &budget,
         Duration::ZERO,
         |_| Ok(HygieneInventory::default()),
@@ -762,6 +848,7 @@ fn finished_run_sweep_preserves_worktree_referenced_by_unit_alias() {
         &root,
         &units,
         vec![],
+        &[],
         &budget,
         Duration::ZERO,
         |_| Ok(HygieneInventory::default()),

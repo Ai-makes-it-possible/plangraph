@@ -107,7 +107,7 @@ fn tick_with(
             );
             continue;
         }
-        match sample(&path, kind, &mut free) {
+        match sample(&path, kind, &mut free, disk_pressure::validate_work_mount) {
             Ok(()) if !matches!(kind, Filesystem::Ordinary) => {
                 if let Ok(root) = path.canonicalize() {
                     pause_roots.push(root);
@@ -151,7 +151,12 @@ fn request_cleanup() -> io::Result<()> {
 }
 
 /// Accept only a stable device identity across the free-space measurement.
-fn sample(path: &Path, kind: Filesystem, free: &mut BTreeMap<u64, u64>) -> io::Result<()> {
+fn sample(
+    path: &Path,
+    kind: Filesystem,
+    free: &mut BTreeMap<u64, u64>,
+    validate_mount: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
     if matches!(kind, Filesystem::HandWriter) {
         automatic_reap::validate_hand_writer_root(path)?;
     }
@@ -164,7 +169,7 @@ fn sample(path: &Path, kind: Filesystem, free: &mut BTreeMap<u64, u64>) -> io::R
         }
     }
     if matches!(kind, Filesystem::Mountpoint) {
-        disk_pressure::validate_work_mount(path)?;
+        validate_mount(path)?;
         let space = disk_runtime::disk_space(path)?;
         require_device(path, device)?;
         free.entry(device).or_insert(space.free);
@@ -195,20 +200,40 @@ mod tests {
     /// A mounted filesystem can be sampled without creating a worktree container on it.
     #[test]
     fn samples_a_mount_without_a_worktree_container() {
-        let mount = Path::new("/dev/shm");
-        if !mount.is_dir() || work_disks::mounted_space(mount).is_ok() {
-            return;
-        }
+        let fixture = tempfile::tempdir().unwrap();
+        let mount = fixture.path().canonicalize().unwrap();
+        assert!(!work_disks::worktree_root(&mount).exists());
         let mut free = BTreeMap::new();
-        if Command::new("mountpoint")
-            .args(["-q", "--"])
-            .arg(mount)
-            .status()
-            .is_ok_and(|status| status.success())
-        {
-            sample(mount, Filesystem::Mountpoint, &mut free).unwrap();
-            assert!(free.contains_key(&mount.metadata().unwrap().dev()));
-        }
+        let validated = Cell::new(false);
+        sample(&mount, Filesystem::Mountpoint, &mut free, |path| {
+            assert_eq!(path, mount);
+            validated.set(true);
+            Ok(())
+        })
+        .unwrap();
+        assert!(validated.get());
+        assert!(free.contains_key(&mount.metadata().unwrap().dev()));
+    }
+
+    #[test]
+    fn mountpoint_sample_rejects_a_symlink() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let mount = root.join("mount");
+        let alias = root.join("alias");
+        fs::create_dir(&mount).unwrap();
+        std::os::unix::fs::symlink(&mount, &alias).unwrap();
+
+        let mut free = BTreeMap::new();
+        let error = sample(
+            &alias,
+            Filesystem::Mountpoint,
+            &mut free,
+            disk_pressure::validate_work_mount,
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "invalid work mount");
+        assert!(free.is_empty());
     }
 
     #[test]
