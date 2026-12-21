@@ -2,7 +2,7 @@
 
 - plan_source. Supplied item `plangraph:LOCAL-SPAWNER-RECORDS-FORGEABLE-BEFORE-REQUIRE-SEATS`, owner words D-7358 and D-7360 (2026-12-21), relayed in the spec brief.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`.
-- card SHA-256. `6d8d470c599f5d3550b9bf5bb56decb5aa1ba08eda438af2771c7b3432c571ad`.
+- card SHA-256. `343ef572f287ff2cc220643af28e27e9415a44208a11d279d77a80c68848a789`.
 - tree SHA-256. `ba47985dfa6d80db5cb88064195bf663af85b3945b4bbc3a67bd3e52b967a964`.
 - evidence_after_deploy. Replay the supplied 16-key would-close cohort and report the baseline 14 seats_missing rows, the new result for each key with a valid witness, and reason counts for remaining refusals. Use anonymized aggregate counts in public evidence.
 

@@ -55,8 +55,7 @@
         "docs/keeper-operations.md",
         "docs/SPAWNER.md",
         "docs/landing-train.md",
-        "docs/REVIEW-METHOD.md",
-        "rust/plangraph-cli/tests/review_part.rs"
+        "docs/REVIEW-METHOD.md"
       ],
       "write_set": [
         "catalog/ai-registry.json",
@@ -95,10 +94,8 @@
         "rust/plangraph-cli/tests/review_part.rs"
       ],
       "exports": [
-        "placement::route",
-        "gemini-helium-high",
-        "muse-ember-1.1 max",
-        "claude-sonnet-5-5 high"
+        "rust/pg-spawnd/src/placement.rs:route",
+        "rust/worker-core/src/review_part_acceptance.rs:required_review_leg"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",
@@ -109,7 +106,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "# E1 B1 X1 review_roster_has_only_owner_order (changed, review_route_policy)\n# E1 B1 X2 booked_429_reenters_owner_order_at_reset (changed, review_route_policy)\n# E1 B1 X3 native_and_cli_review_use_same_route (changed, review_route_policy)\n# E1 B1 X4 review_compatibility_consumers_use_the_rust_roster (changed, review_route_policy)\n# E1 B1 X5 required_pair_joins_and_lands_from_the_same_admitted_roster (changed, review_part)\n# E1 B1 X6 shared_review_roster_preserves_join_coverage (changed, pg_worker_core)\n# E1 B1 X7 fallback_uses_admitted_roster_order (changed, pg-spawnd)\n# E1 B1 X8 review_join_refuses_excluded_spare (changed, pg-spawnd)\n# E1 B1 X9 go_row_refuses_out_of_roster_review (changed, plangraph_cli)\n# E1 B1 X10 landing_rejects_live_seat_from_retired_roster (changed, plangraph_cli)\n# E1 B1 X11 keeper_required_review_predicates_use_authoritative_roster (changed, plangraph_cli)\npg_spec_test() { cargo test --locked --manifest-path rust/Cargo.toml \"$@\"; }\npg_spec_test -p pg-spawnd --test review_route_policy && pg_spec_test -p plangraph-cli --test review_part && pg_spec_test -p pg-worker-core --lib shared_review_roster_preserves_join_coverage && pg_spec_test -p pg-spawnd --bin pg-spawnd fallback_uses_admitted_roster_order && pg_spec_test -p pg-spawnd --bin pg-spawnd review_join_refuses_excluded_spare && pg_spec_test -p plangraph-cli --lib go_row_refuses_out_of_roster_review && pg_spec_test -p plangraph-cli --lib landing_rejects_live_seat_from_retired_roster && pg_spec_test -p plangraph-cli --lib keeper_required_review_predicates_use_authoritative_roster",
+      "check_cmd": "sh -ec '# E1 B1 X1 review_roster_has_only_owner_order (changed, review_route_policy)\n# E1 B1 X2 booked_429_reenters_owner_order_at_reset (changed, review_route_policy)\n# E1 B1 X3 native_and_cli_review_use_same_route (changed, review_route_policy)\n# E1 B1 X4 review_compatibility_consumers_use_the_rust_roster (changed, review_route_policy)\n# E1 B1 X5 required_pair_joins_and_lands_from_the_same_admitted_roster (changed, review_part)\n# E1 B1 X6 shared_review_roster_preserves_join_coverage (changed, pg_worker_core)\n# E1 B1 X7 fallback_uses_admitted_roster_order (changed, pg-spawnd)\n# E1 B1 X8 review_join_refuses_excluded_spare (changed, pg-spawnd)\n# E1 B1 X9 go_row_refuses_out_of_roster_review (changed, plangraph_cli)\n# E1 B1 X10 landing_rejects_live_seat_from_retired_roster (changed, plangraph_cli)\n# E1 B1 X11 keeper_required_review_predicates_use_authoritative_roster (changed, plangraph_cli)\npg_spec_test() { cargo test --locked --manifest-path rust/Cargo.toml \"$@\"; }\npg_exact() { n=$1; shift; l=$(pg_spec_test \"$@\" -- --list); f=$(printf \"%s\\n\" \"$l\" | rg \"(^|::)$n: test$\"); r=$(pg_spec_test \"$@\" -- --exact \"${f%: test}\"); printf \"%s\\n\" \"$r\" | rg \"^test result: ok[.] 1 passed; 0 failed; 0 ignored;\"; }\npg_spec_test -p pg-spawnd --test review_route_policy && pg_spec_test -p plangraph-cli --test review_part && pg_exact shared_review_roster_preserves_join_coverage -p pg-worker-core --lib && pg_exact fallback_uses_admitted_roster_order -p pg-spawnd --bin pg-spawnd && pg_exact review_join_refuses_excluded_spare -p pg-spawnd --bin pg-spawnd && pg_exact go_row_refuses_out_of_roster_review -p plangraph-cli --lib && pg_exact landing_rejects_live_seat_from_retired_roster -p plangraph-cli --lib && pg_exact keeper_required_review_predicates_use_authoritative_roster -p plangraph-cli --lib'",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

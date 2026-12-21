@@ -31,9 +31,7 @@
         "docs/ci-watch.md"
       ],
       "exports": [
-        "ci-gate",
-        "runner admission",
-        "CI Watch job queue and runtime"
+        "rust/plangraph-cli/src/runner/mod.rs:run"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
@@ -41,7 +39,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "# E1 B1 X1 public_events_and_fork_lineage_never_admit_self_hosted (new, ci_runner_balance)\n# E1 B1 X2 runner_fallback_respects_controller_reserve (new, ci_runner_balance)\n# E1 B1 X3 timing_compares_attempts_and_runner_kinds (new, ci_runner_balance)\npg_spec_test() { cargo test --locked --manifest-path rust/Cargo.toml \"$@\"; }\npg_spec_test -p plangraph-cli --test ci_runner_balance",
+      "check_cmd": "sh -ec '# E1 B1 X1 public_events_and_fork_lineage_never_admit_self_hosted (new, ci_runner_balance)\n# E1 B1 X2 runner_fallback_respects_controller_reserve (new, ci_runner_balance)\n# E1 B1 X3 timing_compares_attempts_and_runner_kinds (new, ci_runner_balance)\npg_spec_test() { cargo test --locked --manifest-path rust/Cargo.toml \"$@\"; }\npg_spec_test -p plangraph-cli --test ci_runner_balance'",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

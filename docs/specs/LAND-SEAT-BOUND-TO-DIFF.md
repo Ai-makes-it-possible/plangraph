@@ -2,7 +2,7 @@
 
 - plan_source. Supplied item `plangraph:LAND-SEAT-BOUND-TO-DIFF`, owner words D-7358 and D-7360 (2026-12-21), relayed in the spec brief.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`.
-- card SHA-256. `276ef9031d2ad7cec60c017ee35c931c2e77083d84a5ca8564f78046e068c1ae`.
+- card SHA-256. `c223f2992c3c6e4ac1e6fa8d78db2fde9353b19ef447c9ea96da80d6d772924f`.
 - tree SHA-256. `57a958a9e8c4da0ca041e3dff9ccb80d5ad33dfb8470bb3118c1cfe9a727e115`.
 - evidence_after_deploy. Record one successful multi-part close and a refusal after a reviewed change is altered, with only public or redacted identifiers in the evidence.
 

@@ -1,7 +1,9 @@
 path	write	budget	entry points	new or changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview.rs	write	80	E1 B1 native serve wrapper calls the independent ledger installer before Python daemon startup	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/ledger_close.rs	write	680	E1 B1 wrap raw decision adapter per store view, preserve snapshot and decision-book contract, bind direct-close globals	new
-rust/plangraph-cli/tests/keeper_ledger_archive.rs	write	390	E1 B1 decision close; owner answer; archive-independent path / X1 structured_closes_replace_md_sync, X2 ledger_adapter_preserves_consumer_contract_at_startup, X3 archive_gate_refuses_incomplete_close_parity, X4 archive_gate_accepts_complete_native_readback	new
+rust/plangraph-cli/tests/keeper_ledger_archive.rs	write	390	E1 B1 decision close; owner answer; archive-independent path / X1 structured_closes_replace_md_sync, X2 ledger_adapter_preserves_consumer_contract_at_startup, X3 archive_gate_refuses_incomplete_close_parity, X4 archive_gate_accepts_complete_native_readback, X5 archive_docs_map_bundle_matches_source_plan	new
 docs/keeper-operations.md	write	125	E1 B1 private cutover and rollback runbook	changed
 changelog.d/keeper-ledger-archive.md	write	20	E1 B1 release notes	new
-docs-map.d	write	75	E1 B1 only the deterministic new-source fragments listed in the batch mapping table	changed
+docs-map.d/*.map	write	75	E1 B1 only the deterministic new-source fragments listed in the batch mapping table	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	15	E1 B1 declare the child FFI module	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/ledger_close.rs	write	420	E1 B1 scoped Rust callables and direct decision context authority	new

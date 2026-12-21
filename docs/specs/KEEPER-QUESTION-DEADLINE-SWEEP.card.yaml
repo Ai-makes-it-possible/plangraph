@@ -26,7 +26,9 @@
         "src/plangraph/keeper/snapshot_io.py",
         "src/plangraph/keeper/config.py",
         "deploy/systemd/plangraph-keeper.service",
-        "docs/keeper-operations.md"
+        "docs/keeper-operations.md",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
@@ -36,11 +38,7 @@
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/question_deadline.rs"
       ],
       "exports": [
-        "question_timeout",
-        "question_resolved",
-        "question_overdue",
-        "PG_KEEPER_QUESTION_SWEEP_PROJECTS",
-        "native pre-run bootstrap hook"
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs:serve_with"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",
@@ -49,7 +47,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "# E1 B1 X1 scheduled_sweep_answers_due_owner_question_once (new, keeper_question_deadline)\n# E1 B1 X2 owner_only_and_temporal_questions_are_not_defaulted_by_sweep (new, keeper_question_deadline)\n# E1 B1 X3 owner_answer_and_timeout_race_commit_one_resolution (new, keeper_question_deadline)\npg_spec_test() { cargo test --locked --manifest-path rust/Cargo.toml \"$@\"; }\npg_spec_test -p plangraph-cli --test keeper_question_deadline",
+      "check_cmd": "sh -ec '# E1 B1 X1 scheduled_sweep_answers_due_owner_question_once (new, keeper_question_deadline)\n# E1 B1 X2 owner_only_and_temporal_questions_are_not_defaulted_by_sweep (new, keeper_question_deadline)\n# E1 B1 X3 owner_answer_and_timeout_race_commit_one_resolution (new, keeper_question_deadline)\npg_spec_test() { cargo test --locked --manifest-path rust/Cargo.toml \"$@\"; }\npg_spec_test -p plangraph-cli --test keeper_question_deadline'",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

@@ -29,9 +29,7 @@
         "changelog.d/stored-review-witness.md"
       ],
       "exports": [
-        "review --repo CHECKOUT --head SHA --seats",
-        "run record completion",
-        "keeper spawner record mirror"
+        "rust/pg-spawnd/src/cli_review.rs:finish"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
@@ -39,7 +37,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "# E1 B1 X1 native_seat_closes_through_keeper_with_a_stored_witness (new, stored_review_witness)\n# E1 B1 X2 stored_seat_requires_authoritative_terminal_evidence (new, stored_review_witness)\npg_spec_test() { cargo test --locked --manifest-path rust/Cargo.toml \"$@\"; }\npg_spec_test -p pg-spawnd --test stored_review_witness",
+      "check_cmd": "sh -ec '# E1 B1 X1 native_seat_closes_through_keeper_with_a_stored_witness (new, stored_review_witness)\n# E1 B1 X2 stored_seat_requires_authoritative_terminal_evidence (new, stored_review_witness)\npg_spec_test() { cargo test --locked --manifest-path rust/Cargo.toml \"$@\"; }\npg_spec_test -p pg-spawnd --test stored_review_witness'",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

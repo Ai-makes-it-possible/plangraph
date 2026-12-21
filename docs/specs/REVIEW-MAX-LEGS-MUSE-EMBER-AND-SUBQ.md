@@ -2,7 +2,7 @@
 
 - plan_source. Supplied item `plangraph:REVIEW-MAX-LEGS-MUSE-EMBER-AND-SUBQ`, owner words D-7358 and D-7360 (2026-12-21), relayed in the spec brief.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`.
-- card SHA-256. `4c7752538d4aa8ccef708639148fa20926049112d906dbadc4b4ab98bab54cbc`.
+- card SHA-256. `70c524839fd20b8564542c63acfd7f356688578a58fe07d9e8ad4c6b99b01acc`.
 - tree SHA-256. `8c00327735af45b9ad94c5aae6a16b244dd6c99e2e62e96a7b1edc8a6cf314df`.
 - evidence_after_deploy. Record a sanitized route and dispatch trace from the configured runtime, including the exact served model and effort where observed and a reentry at the booked reset.
 

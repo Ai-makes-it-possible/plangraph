@@ -7,4 +7,4 @@ rust/plangraph-cli/src/main.rs	write	30	E1 B1 dispatch keeper data command	chang
 rust/plangraph-cli/tests/keeper_data_migration.rs	write	380	E1 B1 keeper data import; authenticated snapshot/page / X1 keeper_data_import_is_repeatable_and_projects_real_state, X2 snapshot_binding_is_native_only, X3 conflicting_or_advanced_source_blocks_cutover, X4 keeper_page_filters_private_decision_question_and_plan_fields	new
 docs/KEEPER.md	write	100	E1 B1 keeper authority and web view contract	changed
 changelog.d/keeper-data-migration.md	write	20	E1 B1 release notes	new
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	205	E1 B1 install authenticated snapshot wrapper while constructing the Rust readiness callback, before keeper run	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	225	E1 B1 native keeper run with scoped and idempotent snapshot installation	changed

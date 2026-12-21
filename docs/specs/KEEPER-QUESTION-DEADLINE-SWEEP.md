@@ -2,7 +2,7 @@
 
 - plan_source. Supplied item `plangraph:KEEPER-QUESTION-DEADLINE-SWEEP`, owner words D-7358 and D-7360 (2026-12-21), relayed in the spec brief.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`.
-- card SHA-256. `146162b6565a2660ced0b2e197c55d729e95de766507753c164177085a3b52d3`.
+- card SHA-256. `9f8581950046d622b02cbf243b0053d56a7dae34f1923a31f8c31f70bfefb71a`.
 - tree SHA-256. `adc79848e667defd5278acbb7efd1f665012cac2aa7e31798f5c06cd21893082`.
 - evidence_after_deploy. Report one deadline transition and one owner-required overdue case with anonymized identifiers, then show repeat sweep and restart produce no duplicate answer.
 
@@ -34,7 +34,7 @@ Under keeper's request lock, revalidate the candidate and invoke the existing in
 
 After any committed timeout, and after exiting the write transaction and releasing the request lock, call the native daemon's existing `publish_snapshot` logic. Refactor that helper within the Rust daemon module to accept the interpreter and server so both the automatic-close pass and the sweep call it. Mark the existing debounced writer, or call the existing synchronous writer with the system principal when there is no debouncer. The inbox dispatcher itself does not perform the HTTP post-write step. Preview and refusal produce no new publication request. If publication fails after commit, retry publication independently of the answer, with startup rebuild as crash recovery. The signed snapshot must show the resolved row without any unrelated write (`src/plangraph/keeper/api.py:183`, `src/plangraph/keeper/api.py:192`, `src/plangraph/keeper/api.py:312`, `src/plangraph/keeper/snapshot_writer.py::mark`, `src/plangraph/keeper/daemon.py:136`, `rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs::publish_snapshot`).
 
-Expose a crate-internal native bootstrap hook `daemon::serve_with` for RIN-LEDGER-ARCHIVE-FLIP. The existing native entry keeps its default behavior, and the hook runs after config load but before `keeper.daemon.run`, with the initialized interpreter and keeper config. A hook error returns before Python starts either snapshot publication or HTTP. The sweep uses readiness for recurring work only (`rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs:67`, `rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs:71`, `src/plangraph/keeper/daemon.py:164`).
+Expose `pub(super) fn serve_with(args: &[String], before_run: impl for<'py> FnOnce(&'py Python, &Object<'py>) -> Result<()>) -> i32`. Use `refresh_preview::python::{Python, Object, Result}`, with `Result<()> = std::result::Result<(), String>`. The hook receives the initialized interpreter and the loaded keeper config once before startup. An error flows to the existing native startup error path and exits with status 1 before publication or HTTP. Retain `serve` as the adapter calling `serve_with` with a no-op hook until RIN-LEDGER-ARCHIVE-FLIP supplies its installer. After a successful hook, call DATA-REPO-INTO-KEEPER's `Python::run_keeper_daemon` with that config and the serialized launcher settings. That helper installs and restores the scoped snapshot binding around the existing Python run. RIN-LEDGER-ARCHIVE-FLIP consumes this interface. The sweep uses post-listen readiness for recurring work only (`rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs:67`, `rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs:71`, `src/plangraph/keeper/daemon.py:164`).
 
 
 ## Reuse
