@@ -1,0 +1,62 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "ROUTE-UTILITY-FUNCTION-RANKS-IN-PRODUCTION": {
+      "outcome": "Rank eligible live-route legs by utility within approved policy constraints.",
+      "read_set": [
+        "src/plangraph/planner/benchmarks.py",
+        "src/plangraph/routing_support/resolver.py",
+        "rust/plangraph-cli/benchmark_legs.toml",
+        "docs/specs/LEG-BENCHMARKS-FETCHED-PER-EFFORT-AND-UTILITY-SHADOWED.md",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/review_route.rs",
+        "rust/plangraph-cli/src/bench_fetch.rs",
+        "rust/plangraph-cli/src/bench_fetch/catalog.rs",
+        "src/plangraph/planner/route_policy.json",
+        "docs/routing.md",
+        "docs/spawner-benchmarks.md",
+        "rust/pg-spawnd/tests/benchmark_rows.rs",
+        "rust/pg-spawnd/tests/review_route_policy.rs",
+        "rust/plangraph-cli/tests/bench_fetch.rs",
+        "docs/SPAWNER.md",
+        "src/plangraph/routing_support/catalog_schema.sql",
+        "rust/plangraph-cli/src/route_shadow/input.rs",
+        "rust/plangraph-cli/src/route_shadow/log.rs",
+        "rust/pg-spawnd/src/route_planner.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/route_planner.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/review_route.rs",
+        "rust/plangraph-cli/src/bench_fetch.rs",
+        "rust/plangraph-cli/src/bench_fetch/catalog.rs",
+        "src/plangraph/planner/route_policy.json",
+        "docs/routing.md",
+        "docs/spawner-benchmarks.md",
+        "rust/pg-spawnd/tests/benchmark_rows.rs",
+        "rust/pg-spawnd/tests/review_route_policy.rs",
+        "rust/plangraph-cli/tests/bench_fetch.rs",
+        "changelog.d/ROUTE-UTILITY-FUNCTION-RANKS-IN-PRODUCTION.md",
+        "rust/plangraph-cli/src/bench_fetch/route_priors.sql",
+        "docs/spawner/UTILITY-RANKING.md"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "test -f rust/pg-spawnd/src/route_planner.rs",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test benchmark_rows -- --list | rg -F 'live_route_uses_scored_measured_and_prior_candidates: test' # E1",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_route_policy -- --list | rg -F 'utility_preserves_required_review_coverage_and_hard_constraints: test' # E2",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test bench_fetch -- --list | rg -F 'catalog_publishes_provenanced_priors_for_enabled_cells: test' # E3"
+      ],
+      "check_cmd": "test -f rust/pg-spawnd/src/route_planner.rs && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test benchmark_rows --test review_route_policy && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test bench_fetch",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 18000
+    }
+  }
+}

@@ -1,0 +1,14 @@
+path	write	budget	entry_points	new_or_changed
+rust/pg-spawnd/src/cli.rs	edit	140	register or dispatch the slot transaction verbs	changed
+rust/pg-spawnd/src/main.rs	edit	140	dispatch Rust command entry point	changed
+rust/pg-spawnd/src/launch.rs	edit	140	validate process request then enter its exec barrier	changed
+rust/pg-spawnd/src/runs.rs	edit	140	prepare runs, bind admission and publish run evidence	changed
+rust/worker-core/src/run/finalize.rs	edit	140	settle executable result and publication with recorded evidence	changed
+rust/worker-core/src/run/supervisor.rs	edit	140	enqueue, grant, cancel and release through the shared gate	changed
+docs/native-codex-writer.md	edit	35	document the decision, refusal, recovery and acceptance contract	changed
+docs/placement-rules.md	edit	35	document the decision, refusal, recovery and acceptance contract	changed
+rust/pg-spawnd/tests/placement_admission.rs	edit	200	E1 launch_barrier_refuses_missing_forged_or_consumed_grant	changed
+rust/worker-core/src/run/supervisor_admission_tests.rs	edit	230	E2 host_policy_queues_by_disk_worktree_cap_and_parent; E4 incomplete_kill_keeps_worktree_until_process_exit	changed
+rust/pg-spawnd/tests/native_writer_mcp.rs	edit	130	E3 writer_canary_finalizes_through_local_result_store	changed
+changelog.d/r6b-daemon-canary.md	add	5	changelog	new
+docs/spawner/DAEMON-ADMISSION.md	add	55	Document the amended spawner contract through the area fragment	new
