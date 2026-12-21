@@ -181,3 +181,52 @@ fn route_keeps_planner_order_for_sensitive_or_unreadable_diff() {
         assert_eq!(plan["first_leg"]["id"], expected, "{plan}");
     }
 }
+
+/// Reuse the admitted planner's exact registered writer identities.
+#[test]
+fn review_order_uses_planner_coverage_for_registered_writer_aliases() {
+    use serde_json::json;
+    for writer in [
+        "opencode-big-pickle",
+        "opencode/big-pickle",
+        "omniroute/spark-1.3-contributor",
+    ] {
+        let request = json!({"role":"review","writer_families":[writer,"gpt"],"card":{}});
+        let family = if writer.contains("pickle") {
+            "zhipu"
+        } else {
+            "meta"
+        };
+        let mut plan = json!({"seat_coverage":[{"leg":"fixture","covers":["openai",family]}]});
+        let output = prepare_review_order(&request, &json!({}), &mut plan)
+            .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+        assert_eq!(
+            output
+                .iter()
+                .map(String::as_str)
+                .collect::<std::collections::BTreeSet<_>>(),
+            std::collections::BTreeSet::from([family, "openai"])
+        );
+        assert!(crate::cli_review::policy::preserve_order(&plan));
+    }
+}
+
+/// A malformed exclusion list refuses before it can be replaced by roster data.
+#[test]
+fn malformed_writer_exclusions_cannot_be_discarded() {
+    use serde_json::json;
+    let state = tempfile::tempdir().unwrap();
+    for malformed in [
+        json!("openai"),
+        json!({"openai":true}),
+        json!(17),
+        json!([false]),
+    ] {
+        let request = json!({"role":"review","writer_families":malformed,"card":{}});
+        assert!(
+            crate::launch::prepare_writers(state.path(), &request, &Default::default()).is_err()
+        );
+        let mut plan = json!({"seat_coverage":[{"leg":"fixture","covers":["openai"]}]});
+        assert!(prepare_review_order(&request, &json!({}), &mut plan).is_err());
+    }
+}

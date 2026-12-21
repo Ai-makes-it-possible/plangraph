@@ -600,3 +600,23 @@ fn lab_checks_the_resolved_diff_when_no_paths_are_listed_on_the_card() {
         .message
         .contains("denied data path"));
 }
+
+/// A comparison must name both revisions and a well-formed path filter.
+#[test]
+fn route_paths_refuses_missing_revisions_and_malformed_filters() {
+    let (root, _, diff) = fixture();
+    let reference = serde_json::json!({"repo":root,"base":diff.base_sha,"head":diff.head_sha});
+    assert_eq!(route_paths(&reference).unwrap(), ["file"]);
+    for (field, value) in [
+        ("base", serde_json::json!("")),
+        ("head", serde_json::json!("")),
+        ("paths", serde_json::json!("file")),
+        ("paths", serde_json::json!([0])),
+        ("paths", serde_json::json!([])),
+    ] {
+        let mut malformed = reference.clone();
+        malformed[field] = value;
+        assert!(route_paths(&malformed).is_err(), "{field}");
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

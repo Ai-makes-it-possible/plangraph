@@ -266,7 +266,14 @@ fn route_plan(state: &Path, args: &Args) -> Result<String, ToolError> {
         card["required_review_pair"] = Value::Bool(false);
         card["repository_review_required"] = Value::Bool(true);
     }
-    let mut argv = route_args_for_card(args, card.clone())?;
+    let mut request = Value::Object(args.clone());
+    if role == "review" {
+        request = crate::launch::prepare_writers(state, &request, &crate::prompt::repos())?;
+        if let Some(head) = request["card"]["diff_ref"]["head"].as_str() {
+            card["diff_ref"]["head"] = head.into();
+        }
+    }
+    let mut argv = route_args_for_card(request.as_object().unwrap(), card.clone())?;
     let fallback = std::env::current_dir().map_err(|e| ToolError::Internal(e.to_string()))?;
     let repo = args["card"]
         .get("repo")
@@ -286,34 +293,26 @@ fn route_plan(state: &Path, args: &Args) -> Result<String, ToolError> {
             .unwrap_or("implement"),
     );
     let prepared = run(state, argv, Duration::from_secs(30), false)?;
-    let request = Value::Object(args.clone());
     let (request, text) = if role == "review" || native_muse || crate::muse::pinned(args) {
         let mut plan: Value =
             serde_json::from_str(&prepared).map_err(|_| parameter("invalid route plan"))?;
-        let request = if role == "review" {
-            prepare_review_order(state, &request, card, &mut plan)?
-        } else {
-            request
-        };
+        let mut projection = request.clone();
+        if role == "review" {
+            let families = prepare_review_order(&request, &card, &mut plan)?;
+            projection["writer_families"] = serde_json::json!(families);
+        }
         let text = if native_muse || crate::muse::pinned(args) {
             project_muse_plan(
                 plan,
-                request.as_object().unwrap(),
+                projection.as_object().unwrap(),
                 installed,
                 native_pair,
-                || {
-                    // Reapply the legacy pair policy when native Muse was ineligible.
-                    let mut legacy = route_args(args)?;
-                    if mode == pg_worker_core::work_mode::WorkMode::Auto {
-                        legacy.push("--writer-snapshot".into());
-                    }
-                    run(state, legacy, Duration::from_secs(30), false)
-                },
+                || route_prepared_review(state, request.as_object().unwrap(), mode),
             )?
         } else {
             plan.to_string()
         };
-        (request, text)
+        (projection, text)
     } else {
         (request, prepared)
     };
@@ -360,37 +359,44 @@ fn route_plan(state: &Path, args: &Args) -> Result<String, ToolError> {
     Ok(plan.to_string())
 }
 
-/// Capture writer exclusions and comparison sensitivity before inserting a native seat.
-fn prepare_review_order(
+/// Reapply the planner's required-pair policy with the captured writer exclusions.
+fn route_prepared_review(
     state: &Path,
-    request: &Value,
-    mut card: Value,
-    plan: &mut Value,
-) -> Result<Value, ToolError> {
-    use crate::cli_review::policy;
-    let mut request = crate::launch::prepare_writers(state, request, &crate::prompt::repos())?;
-    let reference = &mut card["diff_ref"];
-    if let Some(head) = request["card"]["diff_ref"]["head"].as_str() {
-        reference["head"] = head.into();
+    args: &Args,
+    mode: pg_worker_core::work_mode::WorkMode,
+) -> Result<String, ToolError> {
+    let mut legacy = route_args(args)?;
+    if mode == pg_worker_core::work_mode::WorkMode::Auto {
+        legacy.push("--writer-snapshot".into());
     }
+    run(state, legacy, Duration::from_secs(30), false)
+}
+
+/// Preserve comparison sensitivity and the admitted writer-family order.
+fn prepare_review_order(
+    request: &Value,
+    card: &Value,
+    plan: &mut Value,
+) -> Result<Vec<String>, ToolError> {
+    use crate::cli_review::policy;
+    let reference = &card["diff_ref"];
     if !reference.is_null() {
         let comparison = crate::prompt_git::route_paths(reference);
         if comparison
             .as_ref()
-            .map_or(true, |paths| policy::sensitive(&card, paths))
+            .map_or(true, |paths| policy::sensitive(card, paths))
         {
             plan[policy::PROTECTED] = Value::Bool(true);
         }
     }
-    let canonical = policy::canonical_writers(&request["writer_families"])?;
+    let canonical = policy::canonical_writers(&request["writer_families"], plan)?;
     let mut guarded = request.as_object().unwrap().clone();
     guarded.insert("writer_families".into(), serde_json::json!(canonical));
-    guarded.insert("card".into(), card);
+    guarded.insert("card".into(), card.clone());
     if policy::guarded(&guarded, plan) {
         plan[policy::PROTECTED] = Value::Bool(true);
     }
-    request["writer_families"] = serde_json::json!(canonical);
-    Ok(request)
+    Ok(canonical)
 }
 
 /// Record the catalog ceilings in each routed review leg.

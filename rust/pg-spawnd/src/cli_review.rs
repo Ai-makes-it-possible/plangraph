@@ -26,7 +26,7 @@ pub(crate) use route::{kind, policy, select, selector_unavailable, SONNET_HIGH_M
 pub(crate) fn eligible(leg: &Value) -> bool {
     crate::muse::is_muse(leg)
         || (leg["harness"] == "agy" && leg["model"] == "gemini-4-neon-high")
-        || (route::eligible(leg) && leg["model"] != "gemini-4-neon-medium")
+        || route::eligible(leg)
 }
 pub(crate) fn cwd(
     args: &Args,

@@ -15,6 +15,14 @@ pub(crate) fn prepare_writers(
     repos: &RepoMap,
 ) -> Result<Value, ToolError> {
     let mut request = request.clone();
+    if request["role"] == "review" {
+        writer_family_entries(&request["writer_families"])?;
+        if let Some(fields) = request.as_object_mut() {
+            fields.retain(|key, value| {
+                !matches!(key.as_str(), "writer_families" | "review_of") || !value.is_null()
+            });
+        }
+    }
     add_reviewed_run_writers(state, &mut request)?;
     add_registered_head_writers(&mut request, repos)?;
     add_local_head_writers(&mut request)?;
@@ -44,22 +52,31 @@ fn add_registered_head_writers(request: &mut Value, repos: &RepoMap) -> Result<(
         .ok_or_else(|| spawn_refused("unknown registered repository in diff_ref"))?;
     let writers = crate::prompt_git::head_writers(repo, &diff)
         .map_err(|_| spawn_refused("cannot read the Writer trailer of the registered head"))?;
-    add_writers(request, writers);
+    add_writers(request, writers)?;
     Ok(())
 }
 
 /// Keep the caller's exclusions alongside the writers determined from the pinned head.
-fn add_writers(request: &mut Value, writers: Vec<String>) {
-    let mut families = request["writer_families"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
+fn add_writers(request: &mut Value, writers: Vec<String>) -> Result<(), ToolError> {
+    let mut families = writer_family_entries(&request["writer_families"])?.to_vec();
     for writer in writers {
         if !families.iter().any(|f| f == &Value::from(writer.as_str())) {
             families.push(Value::from(writer));
         }
     }
     request["writer_families"] = Value::Array(families);
+    Ok(())
+}
+
+/// Validate writer exclusions before merging any additional identity sources.
+pub(crate) fn writer_family_entries(value: &Value) -> Result<&[Value], ToolError> {
+    match value {
+        Value::Null => Ok(&[]),
+        Value::Array(entries) if entries.iter().all(Value::is_string) => Ok(entries),
+        _ => Err(crate::placement::parameter(
+            "writer_families must be an array of strings",
+        )),
+    }
 }
 
 /// Pin a local review ref before reading its trailers or rendering its payload.
@@ -112,8 +129,7 @@ fn add_local_head_writers(request: &mut Value) -> Result<(), ToolError> {
     let writers = crate::prompt_git::local_head_writers(repo, head, deadline)
         .map_err(|_| spawn_refused("cannot read the Writer trailer of the local head"))?;
     request["card"]["diff_ref"]["head"] = head.into();
-    add_writers(request, writers);
-    Ok(())
+    add_writers(request, writers)
 }
 
 /// Carry the reviewed run's writer exclusions in the same snapshot as the launch request.
@@ -148,8 +164,8 @@ fn add_reviewed_run_writers(state: &Path, request: &mut Value) -> Result<(), Too
     if writers.is_empty() {
         return Err(refused());
     }
-    add_writers(request, writers);
+    add_writers(request, writers)?;
     // The adapter already receives the captured set, even if the source run changes later.
-    request["review_of"] = Value::Null;
+    request.as_object_mut().unwrap().remove("review_of");
     Ok(())
 }

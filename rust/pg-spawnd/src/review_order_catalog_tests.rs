@@ -120,3 +120,29 @@ fn policy_prioritizes_available_legs_and_preserves_required_slots() {
     );
     assert!(policy.native.unlisted + 1 < policy.native.ranks["agy-gemini-4-argon-low"]);
 }
+
+/// Aliases must project distinct planner IDs and carry their late ranks with them.
+#[test]
+fn planner_aliases_preserve_late_ranks_and_refuse_collisions() {
+    let mut registry: Registry = serde_json::from_str(BUILTIN_CATALOG).unwrap();
+    let planner_id = helium().planner_leg.clone();
+    registry
+        .policy
+        .spawner_review_order
+        .push(Seat::Leg(planner_id.clone()));
+    assert!(compile(&registry.policy).is_err());
+    registry.policy.spawner_review_order.pop();
+    registry.policy.spawner_review_late.push(HELIUM_LEG.into());
+    let projection = compile(&registry.policy).unwrap();
+    assert!(projection.native.ranks[HELIUM_LEG] >= projection.native.unlisted);
+    assert!(projection.required.ranks[planner_id.as_str()] >= projection.required.unlisted);
+    let probe_position = |id| {
+        projection
+            .probe
+            .ids
+            .iter()
+            .position(|candidate| *candidate == id)
+            .unwrap()
+    };
+    assert!(probe_position(planner_id.as_str()) > probe_position("opencode-go-kimi-k3.1-pro"));
+}

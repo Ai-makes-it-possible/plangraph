@@ -372,6 +372,12 @@ fn queued_review_uses_weak_pair_when_a_selector_becomes_unavailable() {
             "claude-cli would change the first leg of a protected review route",
         ),
         (
+            crate::review_order_catalog::HELIUM_LEG,
+            json!({"risk_tags":["auth"]}),
+            json!({"first_leg":subq,"legs":[subq,agy]}).to_string(),
+            "agy-gemini-helium-high would change the first leg of a protected review route",
+        ),
+        (
             "agy-cli",
             json!({}),
             String::from("invalid"),
@@ -382,26 +388,17 @@ fn queued_review_uses_weak_pair_when_a_selector_becomes_unavailable() {
         let error = crate::cli_review::select(args.as_object().unwrap(), reroute)
             .expect_err("queued selector no longer has an available seat");
         assert!(matches!(&error, ToolError::Refused {message, ..} if message == diagnostic));
-        match admit(
+        match admit_review_route_with_ports(
             state.path(),
+            args.as_object().unwrap(),
             plan(&[HYDROGEN], 1, 600.0),
             &mut NoLeg(1000.0, Some(error)),
         ) {
             Err(error) if diagnostic == "invalid review route" => {
                 assert_eq!(error.into_error_data().message, diagnostic);
             }
-            Err(error) => {
-                assert!(
-                    is_queue_refusal(&error),
-                    "{}",
-                    error.into_error_data().message
-                );
-                assert!(error
-                    .into_error_data()
-                    .message
-                    .starts_with("seat_leg_limited:"));
-            }
-            Ok(_) => panic!("a selector refusal must not reserve a seat"),
+            Ok(ReviewRoute::WeakPair) if diagnostic != "invalid review route" => {}
+            _ => panic!("unexpected fallback result for {diagnostic}"),
         }
     }
     drop(full);

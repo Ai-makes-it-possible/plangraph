@@ -168,10 +168,7 @@ fn fallback_seats(
         .enumerate()
         .skip_while(|(_, leg)| leg["id"] != refused_id)
         .skip(1)
-        .filter(|(_, leg)| {
-            crate::cli_review::policy::witness_boundary(leg)
-                || smart.as_ref().is_none_or(|ids| ids.contains(&leg["id"]))
-        });
+        .filter(|(_, leg)| smart.as_ref().is_none_or(|ids| ids.contains(&leg["id"])));
     // Keep the failed attempt separately when the adapter refused before a run id existed.
     loop {
         let reason = review_host_refusal(&error).expect("named launch refusal");

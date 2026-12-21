@@ -28,11 +28,11 @@ mod opencode;
 mod opencode_tests;
 #[path = "launch_writers.rs"]
 mod writers;
-pub(crate) use writers::prepare_writers;
 #[cfg(all(test, unix))]
 pub(crate) use writers::with_head_writers;
 #[cfg(all(test, unix))]
 use writers::RepoMap;
+pub(crate) use writers::{prepare_writers, writer_family_entries};
 
 pub(crate) struct LaunchAdapter {
     program: Option<std::ffi::OsString>,

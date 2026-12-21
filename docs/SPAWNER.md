@@ -336,6 +336,7 @@ Native review placement keeps admitted order when comparison paths are sensitive
 or the comparison cannot be read. A native Muse seat stays behind admitted
 gateway-witness candidates that precede its fallback position. See
 [review routing](routing.md) for the ordinary preference and the protected cases.
+The route records when protected ordering or witness precedence withholds native Muse.
 Dry runs plan the manifest locally from the requested commits and configured
 limits, without requiring a checkout of the reviewed head or preparing seats.
 Live dispatch uses the selected legs' limits. Each seat receives its assigned

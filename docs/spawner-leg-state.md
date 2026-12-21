@@ -165,6 +165,7 @@ max, SubQ, then Sonnet among admitted legs. The review-only Helium alias uses
 the Hydrogen template and its existing AGY quota booking. Native CLI selectors
 keep the admitted order within their harness and honor protected precedence.
 Required and witnessed review paths keep their seat policy.
+The renderer preserves late ranks under planner aliases and rejects duplicate planner seat IDs.
 After a catalog edit, use
 `pg-spawnd render-review-order catalog/ai-registry.json` to regenerate
 `src/plangraph/config/spawner-review-order.json`. The Rust projection test

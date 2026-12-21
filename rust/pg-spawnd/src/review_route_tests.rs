@@ -230,3 +230,101 @@ fn helium_candidate_scores_survive_attempt_and_shadow_projection() {
     assert_eq!(attempt["route"]["top5"][0]["u_core"], 0.75);
     assert_eq!(routed["writer_snapshot"], plan["writer_snapshot"]);
 }
+
+/// A protected selector refuses malformed route objects before setting policy fields.
+#[test]
+fn protected_selector_refuses_non_object_plan() {
+    let args = json!({"role":"review","card":{"witness_required":true}});
+    for text in ["[]", "true", "null", "42", r#""plan""#] {
+        let error = select(args.as_object().unwrap(), text.into()).unwrap_err();
+        assert_eq!(error.into_error_data().message, "invalid review route");
+    }
+}
+
+/// The ordinary transport order cannot revive the operator-held Neon seat.
+#[test]
+fn held_neon_cannot_precede_sonnet_in_ordinary_review() {
+    let neon =
+        json!({"id":"agy-gemini-4-neon-medium","model":"gemini-4-neon-medium","harness":"agy"});
+    let sonnet =
+        json!({"id":"claude-sonnet-5-5-high","model":"claude-sonnet-5-5-high","harness":"claude"});
+    let plan = json!({"first_leg":sonnet,"legs":[sonnet,neon],"review_seats":[neon,sonnet],
+        "seat_coverage":[{"leg":neon["id"]},{"leg":sonnet["id"]}]});
+    let args = json!({"role":"review"});
+    let routed = select(args.as_object().unwrap(), plan.to_string())
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    let output: Value = serde_json::from_str(&routed).unwrap();
+    assert_eq!(output["first_leg"], sonnet);
+    assert_eq!(output["legs"], json!([sonnet]));
+    assert_eq!(output["review_seats"], json!([sonnet]));
+    assert_eq!(output["seat_coverage"], json!([{"leg":sonnet["id"]}]));
+}
+
+/// Smart retry retains native Muse and skips unselected gateway legs.
+#[test]
+fn smart_route_includes_native_muse_without_promoting_gateway_legs() {
+    let hydrogen =
+        json!({"id":"agy-gemini-4-hydrogen-high","harness":"agy","model":"gemini-4-hydrogen-high"});
+    let mimo = json!({"id":"mimo-v2.6-flash","model":"mimo/mimo-v2.6-flash"});
+    let muse = crate::muse::leg();
+    let go = json!({"id":"opencode-go-muse-ember","harness":"opencode"});
+    let plan = json!({"first_leg":hydrogen,"legs":[hydrogen,muse,go,mimo],
+        "smart_review_candidates":[hydrogen["id"]]});
+    let args = json!({"role":"review"});
+    let routed = select(args.as_object().unwrap(), plan.to_string())
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    let output: Value = serde_json::from_str(&routed).unwrap();
+    assert_eq!(
+        output["smart_review_candidates"],
+        json!([HELIUM_LEG, muse["id"], go["id"]])
+    );
+}
+
+/// A weak pair promoted to one smart seat carries one matching coverage slot.
+#[test]
+fn weak_pair_promoted_to_single_helium_slot() {
+    let hydrogen =
+        json!({"id":"agy-gemini-4-hydrogen-high","harness":"agy","model":"gemini-4-hydrogen-high"});
+    let subq = json!({"id":"opencode-go-subq-savant","family":"subq"});
+    let flash = json!({"id":"opencode-go-deepseek-v4-flash","family":"deepseek"});
+    let plan = json!({"first_leg":subq,"legs":[subq,flash,hydrogen],"review_seats":[subq,flash],
+        "reasons":["smart_review_weak_pair"],
+        "seat_coverage":[{"leg":subq["id"],"covers":["anthropic"]},{"leg":flash["id"],"covers":["anthropic"]}]});
+    let args = json!({"role":"review"});
+    let routed = select(args.as_object().unwrap(), plan.to_string())
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    let output: Value = serde_json::from_str(&routed).unwrap();
+    assert_eq!(output["reasons"], json!(["smart_review_seat"]));
+    assert_eq!(output["review_seats"], json!([output["first_leg"]]));
+    assert_eq!(
+        output["seat_coverage"],
+        json!([{"leg":HELIUM_LEG,"covers":["anthropic"]}])
+    );
+
+    let muse = crate::muse::leg();
+    let pair = json!({"first_leg":muse,"legs":[muse,subq,hydrogen],
+        "review_seats":[muse,subq],"reasons":["smart_review_weak_pair"],
+        "seat_coverage":[{"leg":muse["id"],"covers":["anthropic"]},
+                         {"leg":subq["id"],"covers":["anthropic"]}]});
+    let routed = select(args.as_object().unwrap(), pair.to_string())
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    let output: Value = serde_json::from_str(&routed).unwrap();
+    assert_eq!(output["reasons"], json!(["smart_review_muse_seat"]));
+    assert_eq!(output["review_seats"], json!([output["first_leg"], muse]));
+    assert_eq!(
+        output["seat_coverage"],
+        json!([{"leg":HELIUM_LEG,"covers":["anthropic"]},
+                                               {"leg":muse["id"],"covers":["anthropic"]}])
+    );
+}
+
+/// A null leg does not mask an explicit retired model.
+#[test]
+fn null_leg_does_not_mask_retired_model() {
+    let args = json!({"role":"review","leg":null,"model":"gemini-4-argon-low"});
+    let err = select(args.as_object().unwrap(), "{}".into()).unwrap_err();
+    assert_eq!(
+        err.into_error_data().message,
+        "Argon is retired from the review route"
+    );
+}

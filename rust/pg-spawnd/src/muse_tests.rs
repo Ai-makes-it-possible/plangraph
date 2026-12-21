@@ -456,4 +456,13 @@ fn native_muse_does_not_cross_witness_precedence() {
     assert_eq!(plan["first_leg"], substitute);
     assert_eq!(plan["review_seats"][0], substitute);
     assert_eq!(plan["seat_coverage"][0]["leg"], substitute["id"]);
+
+    let mut protected = json!({"first_leg":witness,"legs":[witness,substitute],
+        "review_order_protected":true});
+    extend_route(&mut protected, args.as_object().unwrap(), true);
+    assert_eq!(protected["legs"], json!([witness, substitute]));
+    assert_eq!(
+        protected["skipped"],
+        json!([{"leg":leg()["id"],"reason":"review_order_protected"}])
+    );
 }

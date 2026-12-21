@@ -61,6 +61,7 @@ pub(crate) fn extend_route(plan: &mut Value, args: &Args, installed: bool) {
         )
         .filter_map(Value::as_str)
         .any(muse_writer_identity);
+    let protected_order = crate::cli_review::policy::preserve_order(plan);
     let reason = if !installed {
         "client_missing"
     } else if role == "review" && excluded {
@@ -81,20 +82,13 @@ pub(crate) fn extend_route(plan: &mut Value, args: &Args, installed: bool) {
         "benchmark_unmeasured"
     } else if card["estimate_tokens"].as_u64() > LEG["max_request_tokens"].as_u64() {
         "max_request_tokens"
+    } else if role == "review" && protected_order && card["required_review_pair"] != true {
+        "review_order_protected"
     } else {
         ""
     };
     if !reason.is_empty() {
-        if plan["skipped"].is_null() {
-            plan["skipped"] = json!([]);
-        }
-        if let Some(skips) = plan["skipped"].as_array_mut() {
-            skips.push(json!({"leg":LEG["id"],"reason":reason}));
-        }
-        return;
-    }
-    let policy = crate::cli_review::policy::preserve_order(plan);
-    if role == "review" && policy && card["required_review_pair"] != true {
+        skip_muse(plan, reason);
         return;
     }
     let before = |id: &Value| LEG["before"].as_array().unwrap().contains(id);
@@ -118,7 +112,10 @@ pub(crate) fn extend_route(plan: &mut Value, args: &Args, installed: bool) {
             .iter()
             .rposition(crate::cli_review::policy::witness_boundary)
         {
-            Some(_) if selected || card["required_review_pair"] == true => return,
+            Some(_) if selected || card["required_review_pair"] == true => {
+                skip_muse(plan, "gateway_witness_precedence");
+                return;
+            }
             Some(witness) => {
                 index = index.max(witness + 1);
                 witness + 1
@@ -150,6 +147,16 @@ pub(crate) fn extend_route(plan: &mut Value, args: &Args, installed: bool) {
         if card["required_review_pair"] == true {
             require_pair(plan, args);
         }
+    }
+}
+
+/// Record why the native Muse seat was withheld.
+fn skip_muse(plan: &mut Value, reason: &str) {
+    if plan["skipped"].is_null() {
+        plan["skipped"] = json!([]);
+    }
+    if let Some(skips) = plan["skipped"].as_array_mut() {
+        skips.push(json!({"leg":LEG["id"],"reason":reason}));
     }
 }
 

@@ -163,6 +163,16 @@ pub(crate) fn admit_review_route(
     args: &crate::placement::Args,
     plan: Value,
 ) -> Result<ReviewRoute, ToolError> {
+    admit_review_route_with_ports(state, args, plan, &mut Live { state, args })
+}
+
+/// Apply single-seat and weak-pair policy to an admitted route and its reroute source.
+fn admit_review_route_with_ports(
+    state: &Path,
+    args: &crate::placement::Args,
+    plan: Value,
+    ports: &mut impl Ports,
+) -> Result<ReviewRoute, ToolError> {
     let no_fallthrough = args.get("no_fallthrough") == Some(&json!(true));
     if automatic_review(args) && !crate::cli_review::policy::preserve_order(&plan) {
         let tags = plan["reasons"].as_array().map_or(&[][..], Vec::as_slice);
@@ -180,7 +190,7 @@ pub(crate) fn admit_review_route(
             };
         }
     }
-    match admit(state, plan, &mut Live { state, args }) {
+    match admit(state, plan, ports) {
         Ok((plan, slot)) => Ok(ReviewRoute::Single(plan, slot)),
         Err(error) if !no_fallthrough && is_queue_refusal(&error) => Ok(ReviewRoute::WeakPair),
         Err(error) => Err(error),

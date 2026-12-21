@@ -138,8 +138,14 @@ pub(crate) fn route_paths(reference: &serde_json::Value) -> Result<Vec<String>, 
         .map(Path::new)
         .filter(|root| root.is_absolute())
         .ok_or(InlineDiffError::Git)?;
-    let base = reference["base"].as_str().ok_or(InlineDiffError::Git)?;
-    let head = reference["head"].as_str().ok_or(InlineDiffError::Git)?;
+    let revision = |field| {
+        reference[field]
+            .as_str()
+            .filter(|rev| !rev.trim().is_empty())
+            .ok_or(InlineDiffError::InvalidDiffRef)
+    };
+    let base = revision("base")?;
+    let head = revision("head")?;
     let mut cmd = workspace_resolver::git_command(root);
     cmd.args([
         "--no-replace-objects",
@@ -156,9 +162,17 @@ pub(crate) fn route_paths(reference: &serde_json::Value) -> Result<Vec<String>, 
         &format!("{base}...{head}"),
         "--",
     ]);
-    if let Some(paths) = reference["paths"].as_array() {
+    if let Some(paths) = reference.get("paths") {
+        let paths = paths
+            .as_array()
+            .filter(|paths| !paths.is_empty())
+            .ok_or(InlineDiffError::InvalidDiffRef)?;
         for path in paths {
-            cmd.arg(path.as_str().ok_or(InlineDiffError::Git)?);
+            cmd.arg(
+                path.as_str()
+                    .filter(|path| pg_worker_core::review_split::valid_diff_path(path))
+                    .ok_or(InlineDiffError::InvalidDiffRef)?,
+            );
         }
     }
     cmd.stdout(Stdio::piped()).stderr(Stdio::null());

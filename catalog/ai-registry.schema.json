@@ -543,14 +543,24 @@
             "required": ["model", "harness", "roles", "web_access"],
             "properties": {
               "model": { "type": "string", "pattern": "^[^/]+/.+$" },
-              "harness": { "const": "opencode" },
+              "harness": { "enum": ["opencode", "agy"] },
               "roles": {
                 "type": "array",
                 "minItems": 1,
                 "uniqueItems": true,
                 "items": { "enum": ["review", "research", "implement"] }
               },
-              "web_access": { "type": "boolean" }
+              "web_access": { "type": "boolean" },
+              "tool_mode": { "const": "tools" },
+              "planner_leg": { "type": "string", "minLength": 1 }
+            },
+            "if": { "properties": { "harness": { "const": "agy" } } },
+            "then": {
+              "required": ["planner_leg"],
+              "properties": { "roles": { "const": ["review"] } }
+            },
+            "else": {
+              "not": { "anyOf": [{ "required": ["planner_leg"] }, { "required": ["tool_mode"] }] }
             }
           }
         },

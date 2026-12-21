@@ -325,6 +325,14 @@ mod tests {
         assert_eq!(plan["review_health_alerts"][0]["no_verdict"], 4);
         assert_eq!(plan["review_health_alerts"][0]["leg"], "a");
 
+        let mut protected = json!({
+            "first_leg":{"id":"a"},"legs":[{"id":"a"},{"id":"b"}],
+            "review_order_protected":true
+        });
+        demote(Path::new(""), &mut protected, &records);
+        assert_eq!(protected["first_leg"]["id"], "a");
+        assert_eq!(protected["review_health_alerts"][0]["no_verdict"], 4);
+
         let mut smart = json!({
             "first_leg": {"id":"a"}, "legs": [{"id":"a"},{"id":"weak"},{"id":"b"}],
             "review_seats": [{"id":"a"}], "seat_coverage": [{"leg":"a","covers":["claude"]}],

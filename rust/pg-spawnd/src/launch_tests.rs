@@ -555,15 +555,29 @@ fn review_route_mimo_not_served_on_host_advances_to_next_seat() {
         );
         return;
     }
+    for smart in [false, true] {
+        run_mimo_host_refusal_fixture(CHILD, smart);
+    }
+}
+
+/// Run the same host refusal with protected ordering and with automatic smart fallthrough.
+fn run_mimo_host_refusal_fixture(child: &str, smart: bool) {
     let (dir, _, request) = repo_with_writer_trailer(Some("codex"));
     let refs = &request["card"]["diff_ref"];
-    let args = json!({"prompt":"fixture","role":"review","writer_families":["gpt"],"wait_seconds":2,
+    let writers = if smart { ["claude"] } else { ["gpt"] };
+    let args = json!({"prompt":"fixture","role":"review","writer_families":writers,"wait_seconds":2,
         "card":{"estimate_tokens":1000,"diff_ref":{"repo":dir.0,"base":refs["base_sha"],"head":refs["head_sha"]}}});
     std::fs::write(dir.join("args"), args.to_string()).unwrap();
     let mimo = json!({"id":"mimo-v2.6-pro","model":"mimo/mimo-v2.6-pro","harness":"opencode","family":"mimo","tool_mode":"inline-only"});
     let next = json!({"id":"next","model":"fixture/next","harness":"claude","family":"deepseek","tool_mode":"tools"});
-    let plan = json!({"first_leg":mimo,"legs":[mimo,next],"skipped":[],
+    let mut plan = json!({"first_leg":mimo,"legs":[mimo,next],"skipped":[],
         "seat_admission":{"legs":{"mimo-v2.6-pro":1,"next":1}}});
+    if smart {
+        let flash =
+            json!({"id":"mimo-v2.6-flash","model":"mimo/mimo-v2.6-flash","harness":"opencode"});
+        plan["legs"] = json!([mimo, flash, next]);
+        plan["smart_review_candidates"] = json!([mimo["id"], next["id"]]);
+    }
     std::fs::write(dir.join("plan"), plan.to_string()).unwrap();
     let route = dir.join("route");
     let launch = dir.join("launch");
@@ -605,7 +619,7 @@ print(json.dumps(dict(argv=['/bin/echo', 'VERDICT: PASS\nFILES READ: f'], cwd=re
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .current_dir(&*dir)
         .args(["--exact", &test_name, "--nocapture"])
-        .env(CHILD, &dir.0)
+        .env(child, &dir.0)
         .env("PG_SPAWND_ADAPTER", route)
         .env("PG_SPAWND_LAUNCH_CMD", launch)
         .env(

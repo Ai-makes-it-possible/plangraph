@@ -27,7 +27,7 @@ pub(crate) fn eligible(leg: &Value) -> bool {
     }
     matches!(
         (leg["harness"].as_str(), leg["model"].as_str()),
-        (Some("agy"), Some("gemini-4-hydrogen-high" | NEON_MEDIUM))
+        (Some("agy"), Some("gemini-4-hydrogen-high"))
             | (Some("agy" | "claude"), Some(SONNET_HIGH_MODEL))
     )
 }
@@ -55,18 +55,18 @@ pub(crate) fn select(args: &Args, text: String) -> Result<String, ToolError> {
     }
     let requested = args
         .get("leg")
-        .or_else(|| args.get("model"))
-        .and_then(Value::as_str);
+        .and_then(Value::as_str)
+        .or_else(|| args.get("model").and_then(Value::as_str));
     if requested.is_some_and(retired_argon_review) {
         return Err(parameter("Argon is retired from the review route"));
     }
     let helium = review_order_catalog::helium();
     let pinned = requested.is_some_and(|name| name == HELIUM_LEG || name == helium.model());
-    let mut plan: Value =
-        serde_json::from_str(&text).map_err(|_| parameter("invalid review route"))?;
+    let mut plan =
+        Value::Object(serde_json::from_str(&text).map_err(|_| parameter("invalid review route"))?);
     let had_leg = !plan["first_leg"].is_null()
         || plan["legs"].as_array().is_some_and(|legs| !legs.is_empty());
-    remove_retired_review_legs(&mut plan);
+    remove_unavailable_review_legs(&mut plan);
     let guarded = policy::guarded(args, &plan);
     if guarded {
         plan[policy::PROTECTED] = json!(true);
@@ -83,7 +83,7 @@ pub(crate) fn select(args: &Args, text: String) -> Result<String, ToolError> {
             "claude"
         };
         select_transport(&mut plan, selector, guarded, |leg| {
-            eligible(leg) && leg["harness"] == harness && leg["model"] != NEON_MEDIUM
+            eligible(leg) && leg["harness"] == harness
         })?;
     } else if pinned {
         select_transport(&mut plan, HELIUM_LEG, guarded, |leg| {
@@ -178,9 +178,9 @@ fn apply_ordinary_order(plan: &mut Value) {
     policy::order_between_witnesses(legs, rank);
     let first = legs[0].clone();
     let order: Vec<_> = legs.iter().map(|leg| leg["id"].clone()).collect();
-    let witnesses: Vec<_> = legs
+    let muse_ids: Vec<_> = legs
         .iter()
-        .filter(|leg| policy::witness_boundary(leg))
+        .filter(|leg| muse_rank_id(leg).is_some())
         .map(|leg| leg["id"].clone())
         .collect();
     if bind_alias {
@@ -202,10 +202,7 @@ fn apply_ordinary_order(plan: &mut Value) {
         if let Some(rows) = rows_mut(plan, field) {
             rows.sort_by_key(|row| position(&row[key]));
             if field == "candidates" {
-                for row in rows
-                    .iter_mut()
-                    .filter(|row| review_order_catalog::muse_rank(row["leg"].as_str()))
-                {
+                for row in rows.iter_mut().filter(|row| muse_ids.contains(&row["leg"])) {
                     row["effort"] = json!("max");
                 }
             }
@@ -216,9 +213,8 @@ fn apply_ordinary_order(plan: &mut Value) {
             .iter()
             .filter(|id| {
                 smart.contains(id)
-                    || witnesses.contains(id)
                     || *id == HELIUM_LEG
-                    || review_order_catalog::muse_rank(id.as_str())
+                    || muse_ids.contains(id)
                     || *id == pg_worker_core::review_split::REQUIRED_LEGS[1].id
             })
             .cloned()
@@ -228,27 +224,48 @@ fn apply_ordinary_order(plan: &mut Value) {
 
 /// Use the newly preferred smart seat when the old planner would fall back to its weak pair.
 fn bind_smart_first(plan: &mut Value, first: &Value) {
-    let has_muse = plan["review_seats"]
+    let muse = plan["review_seats"]
         .as_array()
         .into_iter()
         .flatten()
-        .any(|leg| muse_rank_id(leg).is_some());
+        .find(|leg| muse_rank_id(leg).is_some())
+        .cloned();
     let weak_pair = rows_mut(plan, "reasons")
         .into_iter()
         .flatten()
         .find(|reason| **reason == "smart_review_weak_pair")
         .filter(|_| first["id"] == HELIUM_LEG);
     if let Some(reason) = weak_pair {
-        *reason = json!(if has_muse {
+        *reason = json!(if muse.is_some() {
             "smart_review_muse_seat"
         } else {
             "smart_review_seat"
         });
         plan["smart_review_candidates"] = json!([HELIUM_LEG]);
-    }
-    if crate::seat_fallback::smart_alternates(plan).is_some() {
+        promote_weak_pair(plan, first, muse);
+    } else if crate::seat_fallback::smart_alternates(plan).is_some() {
         crate::review_health::rebind_first_seat(plan, first);
     }
+}
+
+/// Promote Helium with the weak pair's writer coverage and retain its seated Muse companion.
+fn promote_weak_pair(plan: &mut Value, first: &Value, muse: Option<Value>) {
+    let previous = plan["first_leg"]["id"].clone();
+    if let Some(coverage) = rows_mut(plan, "seat_coverage") {
+        let first_coverage = coverage
+            .iter()
+            .find(|row| row["leg"] == previous)
+            .or_else(|| coverage.first())
+            .cloned();
+        coverage.retain(|row| muse.as_ref().is_some_and(|leg| row["leg"] == leg["id"]));
+        if let Some(Value::Object(mut row)) = first_coverage {
+            row.insert("leg".into(), first["id"].clone());
+            coverage.insert(0, Value::Object(row));
+        }
+    }
+    plan["review_seats"] = json!(std::iter::once(first.clone())
+        .chain(muse)
+        .collect::<Vec<_>>());
 }
 
 /// Keep identity-based joins on the serving seat while leaving writer snapshots intact.
@@ -304,9 +321,12 @@ fn muse_rank_id(leg: &Value) -> Option<&str> {
     }
 }
 
-/// Drop retired seats from the route and its candidate, slot, and fallback projections.
-fn remove_retired_review_legs(plan: &mut Value) {
-    let retired = |row: &Value| {
+/// Drop retired or held seats from selectable slots and fallback projections.
+fn remove_unavailable_review_legs(plan: &mut Value) {
+    let unavailable = |id: &str| {
+        retired_argon_review(id) || matches!(id, NEON_MEDIUM | "agy-gemini-4-neon-medium")
+    };
+    let matches_identity = |row: &Value, predicate: fn(&str) -> bool| {
         [
             row.as_str(),
             row["id"].as_str(),
@@ -315,24 +335,28 @@ fn remove_retired_review_legs(plan: &mut Value) {
         ]
         .into_iter()
         .flatten()
-        .any(retired_argon_review)
+        .any(predicate)
     };
+    let withheld = |row: &Value| matches_identity(row, unavailable);
     let Some(fields) = plan.as_object_mut() else {
         return;
     };
     for field in [
         "legs",
         "review_seats",
+        "muse_pair_slots",
         "seat_coverage",
         "smart_review_candidates",
         "candidates",
-        "skipped",
     ] {
         if let Some(legs) = fields.get_mut(field).and_then(Value::as_array_mut) {
-            legs.retain(|row| !retired(row));
+            legs.retain(|row| !withheld(row));
         }
     }
-    if fields.get("first_leg").is_some_and(retired) {
+    if let Some(rows) = fields.get_mut("skipped").and_then(Value::as_array_mut) {
+        rows.retain(|row| !matches_identity(row, retired_argon_review));
+    }
+    if fields.get("first_leg").is_some_and(withheld) {
         let first = fields
             .get("legs")
             .and_then(|legs| legs.get(0))
@@ -340,7 +364,7 @@ fn remove_retired_review_legs(plan: &mut Value) {
             .unwrap_or(Value::Null);
         fields.insert("first_leg".into(), first);
     }
-    if fields.get("static_v0").is_some_and(retired) {
+    if fields.get("static_v0").is_some_and(withheld) {
         fields.remove("static_v0");
     }
     if let Some(limits) = fields
@@ -348,7 +372,7 @@ fn remove_retired_review_legs(plan: &mut Value) {
         .and_then(|policy| policy.get_mut("legs"))
         .and_then(Value::as_object_mut)
     {
-        limits.retain(|leg, _| !retired_argon_review(leg));
+        limits.retain(|leg, _| !unavailable(leg));
     }
 }
 

@@ -21,6 +21,7 @@ Native review placement resolves writer exclusions from the request, the
 reviewed run and the pinned head before applying its ordering policy. The
 resolved families also fence native Muse eligibility. Review launch resolves
 the same sources before preparing the selected transport.
+Placement uses the planner's validated coverage families to preserve registered writer aliases.
 
 The train review policy stores these entries under `_train_part_single_seat`.
 The landing gate checks this evidence against the rule for the exact reviewed

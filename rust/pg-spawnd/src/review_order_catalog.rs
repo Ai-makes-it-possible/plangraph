@@ -110,18 +110,25 @@ fn compile(policy: &Policy) -> Result<Projection<'_>, String> {
     }
     let reserved: BTreeSet<&str> = slots.clone().collect();
     // Legacy ranks and probes use the installed planner identity of each native alias.
-    let planner = Order::new(
-        ids.iter()
-            .map(|id| {
-                policy
-                    .spawner_seats
-                    .get(*id)
-                    .and_then(|seat| seat["planner_leg"].as_str())
-                    .unwrap_or(id)
-            })
-            .collect(),
-        &late,
-    );
+    let planner_id = |id| {
+        policy
+            .spawner_seats
+            .get(id)
+            .and_then(|seat| seat["planner_leg"].as_str())
+            .unwrap_or(id)
+    };
+    let planner_ids: Vec<_> = ids.iter().copied().map(planner_id).collect();
+    let planner_late: BTreeSet<_> = late.iter().copied().map(planner_id).collect();
+    let planner_unique: BTreeSet<_> = planner_ids.iter().copied().collect();
+    if planner_unique.len() != planner_ids.len()
+        || !reserved.is_subset(&planner_unique)
+        || !reserved.is_disjoint(&planner_late)
+    {
+        return Err(
+            "invalid planner review order or required review seats after alias mapping".into(),
+        );
+    }
+    let planner = Order::new(planner_ids, &planner_late);
     let required = slots
         .chain(
             planner
@@ -154,7 +161,7 @@ fn compile(policy: &Policy) -> Result<Projection<'_>, String> {
     probe.sort_by_key(|id| planner.ranks.get(id).copied().unwrap_or(planner.unlisted));
     Ok(Projection {
         native,
-        required: Order::new(required, &late),
+        required: Order::new(required, &planner_late),
         probe: Order::new(probe, &BTreeSet::new()),
     })
 }

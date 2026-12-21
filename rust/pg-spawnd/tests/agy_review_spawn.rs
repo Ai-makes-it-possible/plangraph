@@ -216,6 +216,7 @@ fn run_review(retry: bool, sonnet_harness: Option<&str>, mode: &str) {
     let stamps = repo.join(".git/fast-checks");
     std::fs::create_dir(&stamps).unwrap();
     std::fs::write(stamps.join(&head), "green").unwrap();
+    let writers = request["arguments"]["writer_families"].clone();
     let reply = client.request("tools/call", request);
     let record = payload(&reply);
     assert_eq!(record["status"], "completed", "{reply}");
@@ -286,7 +287,7 @@ fn run_review(retry: bool, sonnet_harness: Option<&str>, mode: &str) {
     assert_eq!(saved["head_sha"], head);
     assert_eq!(saved["item_key"], "demo:AGY");
     assert_eq!(saved["item_keys"], json!(["demo:AGY", "demo:SECOND"]));
-    assert_eq!(saved["given_writer_families"], json!(["openai"]));
+    assert_eq!(saved["given_writer_families"], writers);
     assert_eq!(saved["effort_decision"], "D-42");
     let prompt = std::fs::read_to_string(run_dir.join("prompt.txt")).unwrap();
     assert!(prompt.contains(&format!("Read-only repository review of HEAD {head}")));

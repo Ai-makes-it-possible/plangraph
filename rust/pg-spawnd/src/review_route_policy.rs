@@ -5,6 +5,7 @@ use crate::{
 };
 use pg_worker_core::writer_families::{keeper_family_table, python_command};
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 pub(crate) const PROTECTED: &str = "review_order_protected";
 const LARGE_CONTEXT: u64 = 1_048_576;
@@ -29,20 +30,25 @@ pub(crate) fn guarded(args: &Args, plan: &Value) -> bool {
         })
 }
 
-/// Normalize resolved writer sources through the same family table used by Keeper.
-pub(crate) fn canonical_writers(values: &Value) -> Result<Vec<String>, ToolError> {
-    let names: Vec<_> = values
+/// Use planner-validated writer identities when its review coverage is available.
+pub(crate) fn canonical_writers(values: &Value, plan: &Value) -> Result<Vec<String>, ToolError> {
+    let entries = crate::launch::writer_family_entries(values)?;
+    let covered: BTreeSet<_> = plan["seat_coverage"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|name| !name.is_null())
-        .map(|name| {
-            name.as_str()
-                .map(str::trim)
-                .ok_or_else(|| parameter("invalid writer family"))
-        })
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
+        .filter_map(|row| row["covers"].as_array())
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if !covered.is_empty() {
+        return Ok(covered.into_iter().map(str::to_owned).collect());
+    }
+    // Coverage-free adapter output still needs canonical family names for the local guard.
+    let names: Vec<_> = entries
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::trim)
         .filter(|name| !name.is_empty())
         .map(str::to_owned)
         .collect();
