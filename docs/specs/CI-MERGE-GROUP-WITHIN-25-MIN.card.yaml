@@ -9,12 +9,13 @@ cards:
       - tools/new_code_decisions_index.txt
       - tools/affected_tests.py
       - tests/_split_ci_environment.py
+      - tests/test_ci_job_names.py
+      - rust/plangraph-cli/src/ci_watch/flake_artifact/layout_tests.rs
       - rust/pg-policy/src/lib.rs
       - rust/plangraph-cli/src/ci_select/inputs.rs
       - rust/plangraph-cli/src/ci_select/policy_key.rs
       - rust/plangraph-cli/src/ci_select/rust-inputs.txt
       - rust/plangraph-cli/src/ci_watch/keeper.rs
-      - rust/plangraph-cli/src/ci_watch/flake_artifact/mod.rs
       - rust/plangraph-cli/src/ci_watch/flake_artifact/producer.rs
       - rust/plangraph-cli/src/runner/mod.rs
       - rust/plangraph-cli/src/runner/template.rs
@@ -29,17 +30,24 @@ cards:
       - docs/specs/LE-CI-FLAKE-RETRY-QUARANTINE-WIRING.tree.tsv
     write_set:
       - .github/workflows/tests.yml
+      - .github/workflows/ci-queue-support.yml
       - rust/plangraph-cli/src/ci_select/mod.rs
       - rust/plangraph-cli/src/ci_select/command.rs
       - rust/plangraph-cli/src/ci_select/selection.rs
       - rust/plangraph-cli/src/ci_select/docs-only.patterns
       - rust/plangraph-cli/src/ci_select/gate.rs
       - rust/plangraph-cli/src/ci_select/queue.rs
+      - rust/plangraph-cli/src/ci_watch/flake_artifact/mod.rs
+      - rust/plangraph-cli/src/ci_watch/flake_artifact/partitions.rs
+      - docs-map.d/6d347ebf45b2d7a22dd761f53e99a39e7a8d6da45fdd463352b9b1d1562a080b.map
       - rust/plangraph-cli/src/ci_watch/flake_artifact/tests.rs
       - rust/plangraph-cli/tests/ci_workflow_rules.rs
       - rust/plangraph-cli/tests/ci_workflow_rules/docs_only.rs
       - rust/plangraph-cli/tests/ci_workflow_rules/tree_reuse.rs
       - rust/plangraph-cli/tests/ci_workflow_rules/pytest_selection.rs
+      - rust/plangraph-cli/tests/ci_workflow_rules/toolchain.rs
+      - tests/test_pr887_regressions.py
+      - tests/test_ci_rust_toolchain.py
       - rust/test_support/ci_workflow_selection.rs
       - rust/pg-spawnd/tests/ci_merge_policy.rs
       - rust/pg-spawnd/tests/ci_merge_policy/full_tier.rs
@@ -56,7 +64,7 @@ cards:
       - rust/plangraph-cli/src/ci_select/command.rs:run
       - rust/plangraph-cli/src/ci_select/command.rs:select
       - rust/plangraph-cli/src/ci_select/command.rs:gate
-    forbid_paths: [src/, tests/, tools/]
+    forbid_paths: [src/, tools/]
     smoke_checks:
       - 'cargo nextest list --locked --manifest-path rust/Cargo.toml -p plangraph-cli -E "binary(=ci_workflow_rules) & test(=tree_reuse::only_the_queue_forces_full_selection)" # E1'
       - 'cargo nextest list --locked --manifest-path rust/Cargo.toml -p plangraph-cli -E "binary(=ci_workflow_rules) & test(=tree_reuse::queue_gate_requires_fresh_full_coverage)" # E2'
@@ -69,6 +77,8 @@ cards:
       - 'cargo nextest list --locked --manifest-path rust/Cargo.toml -p pg-spawnd -E "binary(=ci_merge_policy) & test(=full_tier_needs_every_workflow_job)" # E9'
       - 'cargo nextest list --locked --manifest-path rust/Cargo.toml -p plangraph-cli -E "test(=ci_select::queue::tests::queue_retry_executes_failed_identity_once)" # E10'
       - 'cargo nextest list --locked --manifest-path rust/Cargo.toml -p plangraph-cli -E "test(=land::main_gh_tests::the_matrix_file_names_every_job_of_the_workflow)" # E11'
+      - 'cargo nextest list --locked --manifest-path rust/Cargo.toml -p plangraph-cli -E "binary(=ci_workflow_rules) & test(=only_the_expected_jobs_may_run_on_a_workstation_runner)" # E12'
+      - 'cargo nextest list --locked --manifest-path rust/Cargo.toml -p plangraph-cli -E "binary(=ci_workflow_rules) & test(=toolchain::self_hosted_rust_jobs_use_local_target_and_skip_cache)" # E13'
     check_cmd: >-
       bash -ec '
       run_case() { cargo nextest run --locked --manifest-path rust/Cargo.toml -p "$1" --no-tests=fail -E "$2"; };
@@ -82,7 +92,9 @@ cards:
       run_case plangraph-cli "binary(=ci_workflow_rules) & test(=pytest_selection::the_queue_keeper_matrix_preserves_historical_tiers)";
       run_case pg-spawnd "binary(=ci_merge_policy) & test(=full_tier_needs_every_workflow_job)";
       run_case plangraph-cli "test(=ci_select::queue::tests::queue_retry_executes_failed_identity_once)";
-      run_case plangraph-cli "test(=land::main_gh_tests::the_matrix_file_names_every_job_of_the_workflow)"'
+      run_case plangraph-cli "test(=land::main_gh_tests::the_matrix_file_names_every_job_of_the_workflow)";
+      run_case plangraph-cli "binary(=ci_workflow_rules) & test(=only_the_expected_jobs_may_run_on_a_workstation_runner)";
+      run_case plangraph-cli "binary(=ci_workflow_rules) & test(=toolchain::self_hosted_rust_jobs_use_local_target_and_skip_cache)"'
     heldout_check: >-
       cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --no-tests=fail
       -E 'binary(=ci_workflow_rules) & test(=every_job_has_a_distinct_name_and_every_pinned_name_exists)'
