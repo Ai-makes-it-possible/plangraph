@@ -95,7 +95,13 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
     invoke(settings, args, |py, settings, args| {
         let server = args.tuple_at(0)?;
         py.bind_delivery_gate()?;
-        super::super::release::install_gate(py, &server.attr("store")?)?;
+        let store = server.attr("store")?;
+        let builtins = py.module("builtins")?;
+        let none = builtins.attr("None")?;
+        let config = builtins.method("getattr", &[&server, &py.text("config")?, &none])?;
+        let raw = builtins.method("getattr", &[&config, &py.text("_data")?, &py.dict()?])?;
+        py.bind_plain_merge_projects(&store, &raw.decode_json()?)?;
+        super::super::release::install_gate(py, &store)?;
         let refresh = server.attr("merge_refresh")?;
         let original = refresh.attr("control")?;
         let failure = py.capture_scan_failures(&refresh)?;

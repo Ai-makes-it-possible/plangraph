@@ -1,0 +1,7 @@
+rust/plangraph-cli/tests/apply_batch_support/offline.rs	write	-	batch_dry_runs_with_pinned_source	changed
+rust/plangraph-cli/src/ci_select/rust-inputs.txt	write	-	checked-in batch and pinned source	changed
+rust/plangraph-cli/src/ci_select/policy_tests.rs	write	-	ci_select_selection_golden	changed
+tests/test_split_examples.py	write	-	remove migrated test function	changed
+docs/BATCH.md	write	-	example fixture behavior	changed
+docs/ci-gate.md	write	-	Rust input registration	changed
+changelog.d/SPLIT-EXAMPLES-DRY-RUN-HERMETIC-IN-RUST.md	write	-	change entry	new

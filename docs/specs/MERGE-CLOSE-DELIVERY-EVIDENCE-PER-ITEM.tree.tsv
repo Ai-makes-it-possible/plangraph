@@ -1,0 +1,9 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/keeper_policy/deploy_snapshot.rs	write	4	Shared pinned topology module	changed
+rust/plangraph-cli/src/keeper_policy/deploy_snapshot/topology.rs	write	18	Pinned landing range and parent lookup	changed
+rust/plangraph-cli/src/keeper_policy/deploy_snapshot/objects.rs	write	4	Raw Plan-Item trailers and first-parent diff	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs	write	75	Warming and frozen proof filtering	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs	write	135	Per-item delivery classifier	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery.rs	write	140	Mixed, refresh-only, and single-item landing fixtures	changed
+docs/keeper-operations.md	write	7	Scheduled Keeper delivery policy	changed
+changelog.d/MERGE-CLOSE-DELIVERY-EVIDENCE-PER-ITEM.md	write	1	Release note	new

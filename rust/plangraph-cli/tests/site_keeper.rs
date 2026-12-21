@@ -4,6 +4,81 @@ use plangraph_cli::site::keeper_as::{absolute_file_args, plan};
 use std::fs;
 use std::path::Path;
 
+/// Send router evidence through the real CLI with a fixture transport.
+#[cfg(unix)]
+fn router_evidence_command(role: &str) -> (std::process::Output, Option<String>) {
+    let (dir, _) = world(true);
+    let p = dir.path();
+    let curl_args = p.join("curl-args");
+    let fake = p.join("fake-python");
+    pg_worker_core::executable_test_support::write_executable(&fake, "#!/bin/sh\nexit 7\n");
+    pg_worker_core::executable_test_support::write_executable(
+        p.join("curl"),
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$KEEPER_FIXTURE_ARGS\"\nprintf '%s\\n200\\napplication/json\\n17' '{\"verified\":true}'\n",
+    );
+    fs::write(
+        p.join("site.toml"),
+        format!(
+            "[paths]\ncheckout = \"{}\"\n[keeper]\nurl = \"http://keeper.invalid:1\"\npython = \"{}\"\n[keeper.profiles.router]\ntoken_file = \"~/po.token\"\n[keeper.profiles.l1]\ntoken_file = \"~/po.token\"\n",
+            p.join("checkout").display(),
+            fake.display(),
+        ),
+    ).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .args([
+            "keeper",
+            "--as",
+            role,
+            "evidence",
+            "--router",
+            "demo:ITEM",
+            "--kind",
+            "commit",
+            "--commit",
+            &"a".repeat(40),
+        ])
+        .env("HOME", p)
+        .env("XDG_STATE_HOME", p.join("state"))
+        .env("PLANGRAPH_SITE_CONFIG", p.join("site.toml"))
+        .env("KEEPER_FIXTURE_ARGS", &curl_args)
+        .env("PATH", p)
+        .output()
+        .unwrap();
+    (out, fs::read_to_string(curl_args).ok())
+}
+
+/// The router profile sends the existing route without a claimant epoch.
+#[cfg(unix)]
+#[test]
+fn router_evidence_sends_existing_route_and_reference() {
+    let (out, args) = router_evidence_command("router");
+    assert!(out.status.success(), "{out:?}");
+    let args = args.unwrap();
+    assert!(args
+        .lines()
+        .any(|arg| arg.ends_with("/v1/add_evidence_router")));
+    let body: serde_json::Value = serde_json::from_str(args.lines().last().unwrap()).unwrap();
+    assert_eq!(
+        body,
+        serde_json::json!({"key":"demo:ITEM","kind":"commit","ref":{"commit":"a".repeat(40)}})
+    );
+    let reply: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(reply, serde_json::json!({"verified":true}));
+}
+
+/// A different profile cannot send a router evidence request.
+#[cfg(unix)]
+#[test]
+fn router_evidence_refuses_non_router_profile() {
+    let (out, args) = router_evidence_command("l1");
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("router_profile_required"),
+        "{out:?}"
+    );
+    assert!(args.is_none());
+}
+
 fn strings(v: &[&str]) -> Vec<String> {
     v.iter().map(|s| s.to_string()).collect()
 }

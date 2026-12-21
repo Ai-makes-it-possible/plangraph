@@ -347,8 +347,8 @@ the release receipt. If a privileged staging step fails, the release can
 activate with the existing root reader and an oversight finding for the owner.
 `host-sync --check-release` includes the privileged reader's protocol readback
 in `process_reader_current`.
-The controller's `host-sync --release-receipts` verifies the installed release
-artifacts concurrently within the fleet deadline.
+The controller's `host-sync --release-receipts` verifies artifacts concurrently
+within the fleet deadline using each host's installed Plangraph client.
 
 A release that changes the push gate goes binary first: stage the approved
 head in a disposable checkout, run `host-sync --install-release` and then

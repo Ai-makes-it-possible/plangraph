@@ -1,0 +1,6 @@
+rust/pg-hook/src/commit_msg.rs	write	-	commit-msg staged validation	changed
+rust/pg-hook/src/writer_commit.rs	write	-	check_docs and staged_tip	changed
+rust/pg-hook/tests/git_install.rs	write	-	installed commit hook regression	changed
+capabilities.toml	write	-	Git commit docs-map check	changed
+docs/rust-hooks.md	write	-	user-facing behavior	changed
+changelog.d/COMMIT-GATE-RUNS-DOCS-MAP-CHECK.md	write	-	change entry	new
