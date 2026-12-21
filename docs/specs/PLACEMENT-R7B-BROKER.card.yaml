@@ -1,0 +1,64 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PLACEMENT-R7B-BROKER": {
+      "outcome": "Serve authenticated keeper job operations with one transactionally live attempt per run.",
+      "read_set": [
+        "src/plangraph/keeper/schema_pg_spawner.py",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/auth.py",
+        "rust/pg-receipts/src/lib.rs",
+        "rust/test_support/keeper_postgres.rs",
+        "src/plangraph/planner/worker_claim.py",
+        "rust/pg-spawnd/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust/pg-spawnd/src/lib.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "deploy/keeper-proxy/nginx.conf",
+        "deploy/manifest.toml",
+        "deploy/systemd/README.md",
+        "docs/ext-action-receipts-adopters.md",
+        "docs/keeper-operations.md"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust/pg-spawnd/src/lib.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/keeper_broker.rs",
+        "rust/pg-spawnd/src/keeper_broker.sql",
+        "deploy/systemd/pg-spawner-broker.service",
+        "deploy/keeper-proxy/nginx.conf",
+        "deploy/manifest.toml",
+        "deploy/systemd/README.md",
+        "docs/ext-action-receipts-adopters.md",
+        "docs/keeper-operations.md",
+        "rust/pg-spawnd/tests/keeper_broker.rs",
+        "changelog.d/PLACEMENT-R7B-BROKER.md",
+        "docs-map.d/<fragment-1>.map",
+        "docs-map.d/<fragment-2>.map",
+        "docs-map.d/<fragment-3>.map",
+        "docs-map.d/<fragment-4>.map"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test keeper_broker -- --list | rg -F 'broker_distinguishes_credentials_and_scopes_reads: test' # E1 new",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test keeper_broker -- --list | rg -F 'submission_replay_requires_same_payload_and_owner: test' # E2 new",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test keeper_broker -- --list | rg -F 'poll_withdraw_resolve_and_replace_have_one_live_winner: test' # E3 new",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test keeper_broker -- --list | rg -F 'probe_poll_and_wait_apply_body_rate_and_deadline_limits: test' # E4 new"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test keeper_broker",
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "migration",
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 34000
+    }
+  }
+}

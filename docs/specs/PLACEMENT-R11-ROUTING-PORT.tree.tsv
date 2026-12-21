@@ -1,0 +1,40 @@
+path	write	budget	entry_points	new_or_changed
+rust/pg-spawnd/src/lib.rs	edit	140	register Rust broker, planner or client module	changed
+rust/pg-spawnd/src/route_planner.rs	add	140	plan route from catalog and policy, with typed score and evidence	new
+rust/pg-spawnd/src/adapter.rs	edit	140	transition compatibility commands to the Rust entry	changed
+rust/pg-spawnd/src/placement.rs	edit	140	Delegate native probe to the shared sweep and retire the fixed adapter clamp	changed
+rust/pg-spawnd/src/launch.rs	edit	140	validate process request then enter its exec barrier	changed
+rust/pg-spawnd/src/leg_ref.rs	edit	140	resolve registered leg and catalog identity	changed
+rust/pg-spawnd/src/run_query_cli.rs	edit	100	Send native probe requests over the local daemon transport and delegate typed replies to probe_output	changed
+rust/pg-spawnd/src/tools.rs	edit	140	Expose native probe selector and return completed sweep envelopes	changed
+rust/plangraph-cli/src/base_fresh.rs	edit	140	call the native base-fresh query	changed
+rust/plangraph-cli/src/feeder/adapters.rs	edit	100	dispatch feeder spawn and inventory through native door	changed
+rust/plangraph-cli/src/land/delta.rs	edit	140	migrate landing delta spawn invocation	changed
+rust/plangraph-cli/src/review.rs	edit	140	migrate installed review invocation	changed
+rust/plangraph-cli/src/writer_launch.rs	edit	140	migrate writer-launch invocation	changed
+docs/routing.md	edit	20	mapped documentation for benchmarks.py, legs.py, review_order.py, route_policy.py, routing.py	changed
+docs/spawner-benchmarks.md	edit	35	document the decision, refusal, recovery and acceptance contract	changed
+rust/pg-spawnd/tests/review_route_policy.rs	edit	150	E1 new rust_planner_matches_legacy_route_for_review_writer_and_research	changed
+rust/pg-spawnd/tests/benchmark_rows.rs	edit	135	E2 new route_port_preserves_benchmark_identity_and_refusal_evidence	changed
+rust/pg-spawnd/tests/placement_tools.rs	edit	160	E3 new route_and_launch_shadow_leave_live_state_untouched	changed
+rust/pg-spawnd/tests/placement_spawn.rs	edit	160	E4 new native_route_and_launch_run_without_python_adapter	changed
+changelog.d/PLACEMENT-R11-ROUTING-PORT.md	add	5	changelog	new
+docs/REVIEW-METHOD.md	edit	20	mapped documentation for base_fresh.rs, review.rs	changed
+docs/operations/spawner-writer-launch.md	edit	20	mapped documentation for writer_launch.rs	changed
+docs-map.d/<fragment-1>.map	add	1	rust/pg-spawnd/src/route_planner.rs	new
+docs/spawner/ROUTING-PORT.md	add	90	Document the native probe executor, shared bookings and amended spawner contract	new
+rust/pg-spawnd/tests/serve_cli.rs	edit	45	Verify discovery advertises the Rust probe selector and preserves shared catalogue parity	changed
+rust/pg-spawnd/src/placement_validation_tests.rs	edit	260	E6 new probe_sweep_budget_scales_with_selected_legs; E7 new probe_sweep_watchdog_cancels_owned_run_and_defers_cleanup	changed
+rust/pg-spawnd/src/review_part_cli.rs	edit	95	Share native local supervisor request transport and preserve typed probe replies	changed
+rust/pg-spawnd/src/runs.rs	edit	135	Bind native probe scratch and launch cancellation to the supervised execution scope	changed
+rust/pg-spawnd/src/main.rs	edit	5	Register the four daemon probe modules	changed
+rust/pg-spawnd/Cargo.toml	edit	5	Use bundled rusqlite from the existing workspace resolution	changed
+rust/Cargo.lock	edit	5	Record the existing rusqlite resolution in the pg-spawnd dependency list	changed
+rust/pg-spawnd/src/probe_sweep.rs	add	330	Own selectors, outcomes and manage-key check, monotonic watchdog and executor handoff	new
+rust/pg-spawnd/src/probe_leg.rs	add	450	Prepare one real harness task, classify its result and reconcile scratch with the supervisor	new
+rust/pg-spawnd/src/probe_state.rs	add	470	Read and book shared SQLite leg state, apply installed Rust policy folds and reserve quota recovery transactionally	new
+rust/pg-spawnd/src/probe_output.rs	add	220	Render CLI refusals, outcomes and reset times; E8 new probe_reset_matches_cpython_binary64	new
+rust/pg-spawnd/tests/native_probe.rs	add	435	E5 new installed_review_probe_preserves_all_reviewers_selector	new
+rust/pg-spawnd/tests/native_probe_state.rs	add	520	E9 new native_probe_books_shared_leg_state	new
+docs-map.d/<fragment-2>.map	add	1	rust/pg-spawnd/src/probe_*.rs	new
+docs-map.d/<fragment-3>.map	add	1	rust/pg-spawnd/tests/native_probe*.rs	new
