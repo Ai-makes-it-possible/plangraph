@@ -24,8 +24,7 @@
         "rust/plangraph-cli/src/route_shadow/log.rs",
         "rust/pg-spawnd/src/route_planner.rs",
         "src/plangraph/spawner/bench_entry.py",
-        "src/plangraph/planner/routing.py",
-        "docs/specs/ROUTE-UTILITY-LIVE.md"
+        "src/plangraph/planner/routing.py"
       ],
       "write_set": [
         "rust/pg-spawnd/src/route_planner.rs",
@@ -48,13 +47,11 @@
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "test -f rust/pg-spawnd/src/route_planner.rs",
-        "test -f docs/specs/ROUTE-UTILITY-LIVE.md",
         "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test benchmark_rows -- --list | rg -F 'live_route_uses_scored_measured_and_prior_candidates: test' # E1 new",
         "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_route_policy -- --list | rg -F 'utility_preserves_required_review_coverage_and_hard_constraints: test' # E2 new",
         "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test bench_fetch -- --list | rg -F 'catalog_publishes_provenanced_priors_for_enabled_cells: test' # E3 new"
       ],
-      "check_cmd": "test -f docs/specs/ROUTE-UTILITY-LIVE.md && test -f rust/pg-spawnd/src/route_planner.rs && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test benchmark_rows --test review_route_policy && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test bench_fetch",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test benchmark_rows --test review_route_policy && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test bench_fetch",
       "window_class": "128k",
       "risk_tags": [
         "public-contract",

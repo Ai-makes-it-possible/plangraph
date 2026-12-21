@@ -12,10 +12,8 @@ rust/plangraph-cli/src/feeder/adapters.rs	edit	140	dispatch feeder spawn and inv
 rust/plangraph-cli/src/land/delta.rs	edit	140	migrate landing delta spawn invocation	changed
 rust/plangraph-cli/src/review.rs	edit	140	migrate installed review invocation	changed
 rust/plangraph-cli/src/writer_launch.rs	edit	140	migrate writer-launch invocation	changed
-deploy/systemd/plangraph-review-probe.service	edit	35	switch scheduled catalog probe to native door	changed
 docs/routing.md	edit	20	mapped documentation for benchmarks.py, legs.py, review_order.py, route_policy.py, routing.py	changed
 docs/spawner-benchmarks.md	edit	35	document the decision, refusal, recovery and acceptance contract	changed
-deploy/systemd/README.md	edit	35	contract or configuration	changed
 rust/pg-spawnd/tests/review_route_policy.rs	edit	150	E1 new rust_planner_matches_legacy_route_for_review_writer_and_research	changed
 rust/pg-spawnd/tests/benchmark_rows.rs	edit	135	E2 new route_port_preserves_benchmark_identity_and_refusal_evidence	changed
 rust/pg-spawnd/tests/placement_tools.rs	edit	240	E3 new route_and_launch_shadow_leave_live_state_untouched; E5 new installed_review_probe_preserves_all_reviewers_selector	changed

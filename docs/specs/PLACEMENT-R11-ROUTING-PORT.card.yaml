@@ -109,7 +109,8 @@
         "rust/worker-core/src/worktree_disk_tests.rs",
         "rust/pg-spawnd/src/tools_list.json",
         "tests/test_spawnd_tools_fixture.py",
-        "rust/pg-spawnd/tests/serve_cli.rs"
+        "rust/pg-spawnd/tests/serve_cli.rs",
+        "docs/specs/LEG-STATE-REPROBED-SO-NO-LEG-STAYS-DOWN-ON-OLD-EVIDENCE.md"
       ],
       "write_set": [
         "rust/pg-spawnd/src/lib.rs",
@@ -125,10 +126,8 @@
         "rust/plangraph-cli/src/land/delta.rs",
         "rust/plangraph-cli/src/review.rs",
         "rust/plangraph-cli/src/writer_launch.rs",
-        "deploy/systemd/plangraph-review-probe.service",
         "docs/routing.md",
         "docs/spawner-benchmarks.md",
-        "deploy/systemd/README.md",
         "rust/pg-spawnd/tests/review_route_policy.rs",
         "rust/pg-spawnd/tests/benchmark_rows.rs",
         "rust/pg-spawnd/tests/placement_tools.rs",

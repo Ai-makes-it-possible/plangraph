@@ -2,7 +2,7 @@
 
 plan_source: Supplied item contract for plangraph:PLACEMENT-R7C-KEEPER-CLIENT, batch sb11-1102
 base commit: 38e38aaee
-card SHA-256: e01ec96c31e7b8450b3be0f039bedb0a5055b2f48e1ba590f4a4626dac40dda5
+card SHA-256: d78003005cd936857e62ce78b78299a5936242a4851dd60c8c455b9f421d5b60
 tree SHA-256: 31e403ae38946cdb4ce9fd250e3e2d9157ed5e4a1ed0d1c4eb3bf4e3bb3f8f45
 evidence_after_deploy: After R6B, R7B and TEMPORAL-G2-HOLD, attach an authorized exact-SHA run with a stale generation denied, an empty-group cancel acknowledgement and publication read-back by a replacement finalizer. Require two independent non-writer families and judge for the live step.
 
@@ -47,8 +47,8 @@ Document this cut in `docs/spawner/KEEPER-LEASE.md`. The spawner area fragment c
 
 ## Acceptance
 
-Run `test -f rust/pg-spawnd/src/keeper_broker.rs && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_jobs --test serve_cli && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd tools::tests` and the card smoke checks. Verify every listed E-row runs at its named target. Attach green CI and the item's required independent review.
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_jobs --test serve_cli && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd tools::tests` and the card smoke checks. Verify every listed E-row runs at its named target. Attach green CI and the item's required independent review.
 
 Resolve each docs-map placeholder before writer scope is installed. Derive the canonical filename from the corresponding source pattern using `rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path`. New patterns cover `rust/pg-spawnd/src/keeper_job_client.rs`. Map to the affected documentation already listed in the write set.
 
-R7B must land before R7C is admitted. The broker contract is a required read input and the card gates on its presence. All broker route and schema edits belong to R7B.
+Make R7B a Keeper predecessor and require the broker implementation to land before admitting R7C. Read the landed broker contract during implementation. All broker route and schema edits belong to R7B.

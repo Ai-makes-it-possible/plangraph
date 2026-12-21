@@ -2,7 +2,7 @@
 
 plan_source: Supplied item contract for plangraph:ROUTE-UTILITY-FUNCTION-RANKS-IN-PRODUCTION, batch sb11-1102
 base commit: 38e38aaee
-card SHA-256: 0c8e57826c6b5a27b7c6199d7c185d3735fccb282cc55b5c90597fde26854abd
+card SHA-256: bf74d063844fac853cad9a5b3b2370b3e376561fa4d051aae585fbed6b07a466
 tree SHA-256: 43e66b7862f2641bd689ab9578e36122dc687531c270ac4702d555cccf2f5500
 evidence_after_deploy: After authorized host sync, attach implement, review and research route output for each host's current policy generation. Verify every eligible row carries a scored measurement or prior and that a better eligible measured score ranks first within its band.
 
@@ -48,8 +48,8 @@ Document this cut in `docs/spawner/UTILITY-RANKING.md`. The spawner area fragmen
 
 ## Acceptance
 
-Run `test -f docs/specs/ROUTE-UTILITY-LIVE.md && test -f rust/pg-spawnd/src/route_planner.rs && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test benchmark_rows --test review_route_policy && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test bench_fetch` and the card smoke checks. Verify every listed E-row runs at its named target. Attach green CI and the item's required independent review.
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test benchmark_rows --test review_route_policy && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test bench_fetch` and the card smoke checks. Verify every listed E-row runs at its named target. Attach green CI and the item's required independent review.
 
-Before import, recover and amend the earlier reviewed ROUTE-UTILITY-LIVE triplet on its original lane. Record that item and R11 as keeper predecessors, with the LIVE-FENCE activation receipt contract. Both the required planner path and the recovered shadow specification are readiness inputs. A missing predecessor or evidence receipt blocks activation.
+Before dispatch, record R11 and ROUTE-UTILITY-LIVE as Keeper predecessors and require both implementations to be complete. Recover and amend the earlier reviewed shadow triplet on its original lane. Verify that its shared scorer and reviewed evidence are available, then rebase and audit the card against the landed planner. The implementation checks exercise runtime behavior. LIVE-FENCE requires the reviewed evidence receipt before activation.
 
 ROUTE-UTILITY-LIVE owns the retired-source guard, any required one-call D-7207 bridge in `src/plangraph/planner/routing.py::plan_spawn`, and the D-5696 ordering fixture. Its reviewed repair must verify the existing model mapping at `src/plangraph/spawner/bench_entry.py:10`, audit callers before deleting resolver definitions, and prove the fixed xhigh order in an offline fixture. The production cut consumes that Rust score and evidence. It owns neither a second shadow producer nor a second Python bridge. The fixture verifies the fixed default and exercises the approved-generation branch explicitly. Host activation follows that separate GO.
