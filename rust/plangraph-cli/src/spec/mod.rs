@@ -1,5 +1,9 @@
 //! Build and render the spec set for a Keeper key.
 
+mod packet;
+pub(crate) mod prerequisite_git;
+mod prerequisite_report;
+pub(crate) mod prerequisites;
 mod render;
 mod rows;
 mod start;
@@ -29,9 +33,15 @@ pub fn run(env: &BTreeMap<String, String>, args: &[String]) -> i32 {
             })
         }
         [verb, key, options @ ..] if verb == "render" => render::render(key, options),
+        [verb, flag, rev, file_flag, file]
+            if verb == "prerequisites-report" && flag == "--rev" && file_flag == "--snapshot" =>
+        {
+            prerequisite_report::report(Path::new("."), rev, Path::new(file))
+        }
         _ => Err(concat!(
             "usage: plangraph spec start PROJECT:KEY PLAN_REPO PLAN_PATH [--link]\n",
-            "       plangraph spec render KEY [--head SHA] [--round N] [--findings FILE]"
+            "       plangraph spec render KEY [--strict] [--head SHA] [--round N] [--findings FILE]\n",
+            "       plangraph spec prerequisites-report --rev REV --snapshot FILE"
         )
         .into()),
     };

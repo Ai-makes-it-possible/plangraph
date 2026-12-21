@@ -168,14 +168,13 @@ record can count only when the caller has requested head-based evidence.
 
 [Per-item checkpoint and status notes](checkpoints/). Add new notes there, one file per item, rather than appending here.
 
-`ready` uses the claim guard's merged-work and newer-decision checks. Its JSON
-reply separates startable `items`, `needs_reconcile` rows (with `reason`), and
-`in_progress` rows (shown as `in_review` with `prs`, the open PR numbers), and `unknown` rows when
-remote facts cannot be verified. Text and CLI print startable rows first, then
-separate, indented Needs reconcile, In progress and Unknown sections; only
-startable rows retain the top-level `key | ...` line format. `-n` caps only
-startable work. `ready --needs-reconcile` prints only dropped rows and their
-reconciliation reasons (also available as JSON); it requires the keeper.
+`ready` projects startable `items`, `needs_reconcile` rows with reasons,
+`in_progress` rows with open PRs, `unknown` rows and `spec_blocked` lanes.
+Text adds `Spec blocked KEY` lines with the reasons. Only startable rows
+use the `key | ...` format, and `-n` caps them after spec filtering.
+Definition updates materialize required spec edges from the registered default
+revision. See [prerequisite drift](spec-tools.md#report-prerequisite-drift) for
+migration evidence. `ready --needs-reconcile` selects reconciliation rows.
 Untouched age, superseded-premise context and [spec landings](specs/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.md#decision-sources) remain informational, matching claim.
 Merged trailers, branch topology and open PR heads share a per-repository cached
 index (10 seconds), refreshed from origin. All candidate rows are checked;

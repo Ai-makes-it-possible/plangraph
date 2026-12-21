@@ -36,12 +36,17 @@ from before the audience migration lack recipient membership.
 Any role. Query: `n` (default 10), `all` (any value: no limit), `project`,
 `owner`, `mine` (`1`/`true`: items whose `owner` is the caller), `agent`
 (`1`/`true`: drop operator items). Default text. `fmt=json` gives
-`{items: [Item], needs_reconcile: [Item], merged_count: count, unblocks: {key: count}}`
+`{items: [Item], needs_reconcile: [Item], spec_blocked: [{key, reasons}], merged_count: count, unblocks: {key: count}}`
 [Ready]. `items` contains claimable work, ordered by priority desc, `unblocks`
 desc, `estimate_h`, and key. For JSON, `include_merged=1` includes work already
 merged on the default branch in `needs_reconcile`. Merged work stays out of
 `items`. `merged_count` counts merged rows among the selected candidates before applying `n`
-and is independent of `include_merged`. A non-integer `n` returns `400`.
+and is independent of `include_merged`. A non-integer `n` returns `400`. The native
+server filters spec-blocked lanes before applying `n`. The reason codes are
+`missing_edge`, `unmet_prerequisite`, `open_question`, `held_at_dispatch`,
+`legacy_classification_needed` and `unverified_packet`. Edge reasons include
+`prerequisite` and `state`. Question reasons include the spec-local `id`.
+Text uses `Spec blocked KEY` lines.
 
 ### `GET /v1/close_pending`
 Any role. Optional `project` filter. Returns JSON
@@ -134,6 +139,12 @@ Router, or l1 for its own projects. Body `{items:[ItemDef]}` or a bare array
 description is missing. State starts `open`. Errors: `400 validation|cycle`,
 `403` (project scope, cross-project dependency, tier), `409 conflict|locked`
 (key exists). Atomic: any failure creates nothing.
+
+Native definition creates and edits union canonical item prerequisites from
+the verified spec into `depends_on`. Edits preserve caller edges and use
+the same rule in `apply_ops`. Removing a mandatory edge returns a validation
+refusal such as `demo:WORK: cannot remove mandatory spec prerequisite
+demo:PREDECESSOR`. A changed policy ref returns a retryable conflict.
 
 Set `check: true` in the object body to validate a create batch with the same
 authorisation and graph checks. Success returns `{checked:[keys]}`. Independent

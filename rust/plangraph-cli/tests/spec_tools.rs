@@ -1,46 +1,8 @@
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
-/// Run the installed CLI shape with an isolated working directory and configuration.
-fn spec(repo: &Path, args: &[&str]) -> Output {
-    spec_command(repo, args).output().unwrap()
-}
-
-/// Prepare a CLI invocation so a fixture can supply its own Keeper endpoint.
-fn spec_command(repo: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
-    command
-        .current_dir(repo)
-        .env("PLANGRAPH_ENV_FILE", repo.join("isolated.env"))
-        .args(["spec"])
-        .args(args);
-    command
-}
-
-/// Create a base commit in a private repository for staged spec files.
-fn fixture_repo() -> tempfile::TempDir {
-    let repo = tempfile::tempdir().unwrap();
-    let root = repo.path();
-    for args in [
-        ["init", "-q"].as_slice(),
-        &["commit", "--allow-empty", "-qm", "base"],
-    ] {
-        assert!(Command::new("git")
-            .envs([
-                ("GIT_AUTHOR_NAME", "Fixture"),
-                ("GIT_AUTHOR_EMAIL", "fixture@example.test"),
-                ("GIT_COMMITTER_NAME", "Fixture"),
-                ("GIT_COMMITTER_EMAIL", "fixture@example.test"),
-            ])
-            .current_dir(root)
-            .args(args)
-            .status()
-            .unwrap()
-            .success());
-    }
-    repo
-}
+use prerequisite_fixture::{repo as fixture_repo, spec};
 
 /// Start a spec from one YAML item, preserving its link and identifying missing design inputs.
 #[test]
@@ -86,78 +48,7 @@ fn spec_start_generates_rows_and_names_missing_inputs() {
 /// Link both references with one edit while preserving the existing multiline note.
 #[test]
 fn spec_start_links_keeper_references_without_replacing_the_note() {
-    use serde_json::{json, Value};
-    use std::io::{BufRead as _, BufReader, Read as _, Write as _};
-    use std::net::TcpListener;
-
-    let repo = fixture_repo();
-    let root = repo.path();
-    fs::write(
-        root.join("plan.yaml"),
-        "items: [{id: SAMPLE, title: Fixture}]\n",
-    )
-    .unwrap();
-    let token_file = root.join("fixture-token");
-    fs::write(&token_file, "fixture-token\n").unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = std::thread::spawn(move || {
-        let responses = [
-            (
-                "GET /v1/snapshot?",
-                json!({"head_seq": 43, "items": [
-                    {"key": "demo:SAMPLE", "state": "open", "note": "line one\nplan_source: old.yaml#SAMPLE\nline two"}
-                ]}),
-            ),
-            ("POST /v1/apply_ops?", json!({"applied": 1})),
-        ];
-        for (route, response) in responses {
-            let (stream, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(stream);
-            let mut first = String::new();
-            reader.read_line(&mut first).unwrap();
-            assert!(first.starts_with(route), "{first}");
-            let mut length = 0;
-            for header in reader
-                .by_ref()
-                .lines()
-                .map(Result::unwrap)
-                .take_while(|line| !line.is_empty())
-            {
-                if let Some(value) = header.strip_prefix("Content-Length: ") {
-                    length = value.parse::<usize>().unwrap();
-                }
-            }
-            if route.starts_with("POST") {
-                let mut request = vec![0; length];
-                reader.read_exact(&mut request).unwrap();
-                let request: Value = serde_json::from_slice(&request).unwrap();
-                assert_eq!(
-                    request,
-                    json!({"base_seq": 43, "ops": [{"op": "edit", "key": "demo:SAMPLE", "fields": {
-                        "design_ref": "docs/specs/SAMPLE.md",
-                        "note": "line one\nline two\nplan_source: plan.yaml#SAMPLE"
-                    }}]})
-                );
-            }
-            let body = response.to_string();
-            write!(reader.into_inner(),
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()).unwrap();
-        }
-    });
-    let result = spec_command(root, &["start", "demo:SAMPLE", ".", "plan.yaml", "--link"])
-        .env("PG_URL", format!("http://{address}"))
-        .env("PG_TOKEN_FILE", token_file)
-        .env("NO_PROXY", "*")
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    server.join().unwrap();
+    prerequisite_fixture::check_reference_link();
 }
 
 /// Compute the digest independently over the exact plan document bytes.
@@ -325,4 +216,158 @@ fn spec_render_rejects_invalid_rows_and_digests() {
             && stderr.contains("dangling link E99"),
         "{stderr}"
     );
+}
+
+#[path = "keeper_merge_refresh/prerequisites/fixture.rs"]
+mod prerequisite_fixture;
+
+/// Refuse disagreement, invalid typed entries and declarations outside the section.
+#[test]
+fn spec_render_checks_dispatch_prerequisites() {
+    use prerequisite_fixture::{declarations, govern, repo, scaffold};
+    use serde_json::json;
+    let repo = repo();
+    let root = repo.path();
+    scaffold(root, "demo:SAMPLE");
+    let flags = ["render", "demo:SAMPLE", "--strict"];
+    assert!(spec(root, &flags).status.success());
+    let path = root.join("docs/specs/SAMPLE.md");
+    let crlf = fs::read_to_string(&path).unwrap().replace('\n', "\r\n");
+    fs::write(&path, crlf).unwrap();
+    govern(root, "SAMPLE", &["demo:FIRST"], &["Q1"], true);
+    let mut markdown = fs::read_to_string(&path).unwrap();
+    markdown.push_str("\n## Background\n\n- Item demo:EXAMPLE is a background example.\n");
+    fs::write(path, markdown).unwrap();
+    assert!(spec(root, &flags).status.success());
+    let hold = json!({"kind":"held_at_dispatch","value":false});
+    let dep = json!({"kind":"item","key":"demo:FIRST"});
+    let question = json!({"kind":"operator_question","id":"Q1"});
+    let false_hold = "- Held at dispatch false";
+    for (entries, prose) in [
+        (json!([hold]), "- Held at dispatch true"),
+        (json!([hold]), "- Item demo:FIRST\n- Held at dispatch false"),
+        (json!([dep, hold]), false_hold),
+        (
+            json!([dep, dep, hold]),
+            "- Item demo:FIRST\n- Held at dispatch false",
+        ),
+        (
+            json!([question, question, hold]),
+            "- Operator question Q1\n- Held at dispatch false",
+        ),
+        (
+            json!([{"kind":"held_at_dispatch","value":"false"}]),
+            false_hold,
+        ),
+        (
+            json!([hold]),
+            "- Held at dispatch false\n\n## Background\n\n- Item demo:FIRST",
+        ),
+    ] {
+        declarations(root, "SAMPLE", Some(entries), prose);
+        assert!(!spec(root, &flags).status.success(), "{prose}");
+    }
+    declarations(root, "SAMPLE", None, "");
+    assert!(!spec(root, &flags).status.success());
+    assert!(spec(root, &flags[..2]).status.success());
+}
+
+/// Scaffold an explicit false hold and preserve a subsequent author's edits.
+#[test]
+fn spec_start_emits_explicit_empty_prerequisites() {
+    let repo = prerequisite_fixture::repo();
+    let root = repo.path();
+    prerequisite_fixture::scaffold(root, "demo:SAMPLE");
+    let md = root.join("docs/specs/SAMPLE.md");
+    let mut authored = fs::read_to_string(&md).unwrap();
+    assert!(authored.contains("## Dispatch prerequisites\n\n- Held at dispatch false\n"));
+    assert!(spec(root, &["render", "demo:SAMPLE", "--strict"])
+        .status
+        .success());
+    authored.push_str("\n## Notes\n\nAn authored note.\n");
+    fs::write(&md, &authored).unwrap();
+    assert!(!spec(root, &["start", "demo:SAMPLE", ".", "plan.yaml"])
+        .status
+        .success());
+    assert_eq!(fs::read_to_string(md).unwrap(), authored);
+}
+
+/// Report pinned drift before and after the snapshot records authorized corrections.
+#[test]
+fn prerequisites_report_lists_spec_keeper_drift() {
+    use prerequisite_fixture::{declarations, git, govern, repo, scaffold};
+    use serde_json::{json, Value};
+    let repo = repo();
+    let root = repo.path();
+    scaffold(root, "demo:SAMPLE");
+    govern(root, "SAMPLE", &["demo:OLD", "demo:TWO"], &["Q1"], true);
+    scaffold(root, "demo:ORPHAN");
+    scaffold(root, "demo:LEGACY");
+    declarations(root, "LEGACY", None, "");
+    fs::write(root.join("docs/specs/PARTIAL.md"), "# PARTIAL\n").unwrap();
+    git(root, &["add", "docs"]);
+    git(root, &["commit", "-qm", "reviewed spec"]);
+    let rev = git(root, &["rev-parse", "HEAD"]);
+    govern(root, "SAMPLE", &[], &[], false);
+    let mut snapshot = json!({"route":"/v1/snapshot?fmt=json","record_count":3,"snapshot":{"head_seq":40,"aliases":{"demo:OLD":"demo:OLDER","demo:OLDER":"demo:ONE"},"items":[{"key":"demo:SAMPLE","kind":"lane","state":"open","depends_on":[]},{"key":"demo:ONE","kind":"gate","state":"done","depends_on":[]},{"key":"demo:TWO","kind":"gate","state":"open","depends_on":[]}]}});
+    let mut chain = vec!["demo:OLD".to_owned()];
+    chain.extend((0..15).map(|number| format!("demo:ALIAS-{number}")));
+    chain.push("demo:ONE".into());
+    snapshot["snapshot"]["aliases"] = Value::Object(
+        chain
+            .windows(2)
+            .map(|step| (step[0].clone(), json!(step[1])))
+            .collect(),
+    );
+    let run = |snapshot: &Value| {
+        fs::write(root.join("export.json"), snapshot.to_string()).unwrap();
+        spec(
+            root,
+            &[
+                "prerequisites-report",
+                "--rev",
+                &rev,
+                "--snapshot",
+                "export.json",
+            ],
+        )
+    };
+    let observed = |out: Output| {
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(result["revision"], rev);
+        result["findings"].as_array().unwrap().clone()
+    };
+    let findings = observed(run(&snapshot));
+    let missing = |rows: Vec<Value>| {
+        rows.into_iter()
+            .filter(|row| row["reason"] == "missing_edge")
+            .collect::<Vec<_>>()
+    };
+    for code in [
+        "open_question",
+        "held_at_dispatch",
+        "orphan_packet",
+        "legacy_classification_needed",
+        "ambiguous_requirements",
+        "incomplete_packet",
+    ] {
+        assert!(findings.iter().any(|row| row["reason"] == code), "{code}");
+    }
+    assert_eq!(
+        missing(findings),
+        [
+            json!({"key":"demo:SAMPLE","prerequisite":"demo:ONE","state":"done","reason":"missing_edge"}),
+            json!({"key":"demo:SAMPLE","prerequisite":"demo:TWO","state":"open","reason":"missing_edge"})
+        ]
+    );
+    snapshot["snapshot"]["head_seq"] = json!(41);
+    snapshot["snapshot"]["items"][0]["depends_on"] = json!(["demo:ONE", "demo:TWO"]);
+    assert!(missing(observed(run(&snapshot))).is_empty());
+    snapshot["record_count"] = json!(4);
+    assert!(!run(&snapshot).status.success());
 }

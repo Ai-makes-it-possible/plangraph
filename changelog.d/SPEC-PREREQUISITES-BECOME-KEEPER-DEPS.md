@@ -1,0 +1,1 @@
+- Keeper records verified spec prerequisites as dependencies and explains which spec gates exclude lanes from ready. Spec tools validate paired declarations and report drift against a pinned Keeper export.

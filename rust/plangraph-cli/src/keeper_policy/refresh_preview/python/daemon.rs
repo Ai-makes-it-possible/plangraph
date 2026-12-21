@@ -96,6 +96,7 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         let server = args.tuple_at(0)?;
         py.bind_delivery_gate()?;
         let store = server.attr("store")?;
+        super::spec_prerequisites::install(py, &store)?;
         let builtins = py.module("builtins")?;
         let none = builtins.attr("None")?;
         let config = builtins.method("getattr", &[&server, &py.text("config")?, &none])?;
