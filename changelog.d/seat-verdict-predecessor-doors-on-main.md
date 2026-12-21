@@ -1,1 +1,1 @@
-- Record complete, witnessed answers for eligible local review attempts and preserve measured item ownership across split review patches.
+Capture witnessed terminal review answers in Rust and expose a scoped, signed owner wire for checked attempts. Add per-item split-review bundles, a dedicated Keeper outbox and transactional reconciliation receipts with authorized read-back.

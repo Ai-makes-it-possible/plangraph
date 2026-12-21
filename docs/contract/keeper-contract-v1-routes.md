@@ -352,3 +352,33 @@ evidence_unverified|bad_state`.
 Router. `{key, kind:"question"|"operator_task"}` for an `open` `lane`; sets
 `operator` true and the kind's default `wait`. `200 {key, kind, was:"lane"}`
 [SetKind]. `400 validation|bad_state`.
+
+### `POST /v1/part_review_context`
+
+The configured split-review dispatcher submits `{key}` for its own project.
+The route returns `{key, epoch, round, head}` for the item's current review
+round and verified submitted head. Capture this binding before assigning the
+review seats.
+
+### `POST /v1/part_review_reconcile`
+
+The scoped dispatcher submits the version 1 item binding, manifest, membership
+and roster digests, with sorted family rows and their delivery and source
+proofs. The Keeper native ready hook verifies the matching protected dispatcher
+publication and the binding under the existing item write lock. A scoped
+negative takes precedence. Keeper stores the outcome and exact receipt
+atomically. An identical retry returns that receipt. A different payload for
+the same delivery identity is refused as a conflict.
+
+The response includes the item binding, each canonical family's delivery ID,
+persisted run contributors and disposition. Positive acceptance includes its
+head, timestamp and contributing run IDs.
+
+### `POST /v1/part_review_receipts`
+
+An all-project router, spawner or system principal submits `{project, since,
+until}` with an exclusive upper bound and a window of at most 31 days. The
+response includes the versioned window, source revision, completeness, count
+and durable receipt references, plus a digest of the window. A bounded window
+containing legacy outcomes whose family proof is unavailable is marked
+incomplete. The legacy receipt read retains its existing response shape.

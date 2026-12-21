@@ -17,6 +17,8 @@ pub fn compact_receipt(group: &Value) -> Value {
         serde_json::json!({
             "run_id": seat["run_id"], "head_sha": seat["head_sha"], "host":seat["host"],
             "role": seat["role"], "status":seat["status"], "exit_code":seat["exit_code"],
+            "generation":seat["generation"], "checked_review_repository":seat["checked_review_repository"],
+            "checked_review_result":seat["checked_review_result"],
             "verdict": seat["verdict"],
             "review_group":seat["review_group"], "chosen_leg":seat["chosen_leg"],
             "served_family":seat["served_family"], "served_model":seat["served_model"],
@@ -35,7 +37,15 @@ pub fn compact_receipt(group: &Value) -> Value {
         "receipt_run_id":group["receipt_run_id"], "seats":seats, "reused":group["reused"],
         "reuse_manifest":group["reuse_manifest"],
     });
-    for field in ["status", "passed", "reason", "verdict", "spare_refusals"] {
+    for field in [
+        "status",
+        "passed",
+        "reason",
+        "verdict",
+        "spare_refusals",
+        "part_credit_history",
+        "part_credit_gap",
+    ] {
         if let Some(value) = group.get(field) {
             receipt[field] = value.clone();
         }

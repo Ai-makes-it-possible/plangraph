@@ -19,6 +19,13 @@ pub fn run(args: &[String]) -> i32 {
 }
 
 fn execute(args: &[String]) -> io::Result<Value> {
+    if let Some((command, arguments)) = args.split_first() {
+        match command.as_str() {
+            "part-credit" => return super::part_credit::execute(arguments),
+            "part-credit-context" => return super::part_credit::context(arguments),
+            _ => {}
+        }
+    }
     if let [command, id, decision] = args {
         if command == "resolve" {
             let path = std::env::var_os("PG_OUTBOX")
@@ -64,7 +71,7 @@ fn execute(args: &[String]) -> io::Result<Value> {
         .ok_or_else(|| io::Error::other(format!("{verb} queued ({id})")))
 }
 
-fn queue_path(fingerprint: &str) -> io::Result<PathBuf> {
+pub(super) fn queue_path(fingerprint: &str) -> io::Result<PathBuf> {
     if let Some(path) = std::env::var_os("PG_OUTBOX").filter(|path| !path.is_empty()) {
         return Ok(PathBuf::from(path));
     }
@@ -97,14 +104,14 @@ impl Queue {
     }
 }
 
-struct Transport<'a> {
+pub(super) struct Transport<'a> {
     agent: ureq::Agent,
     url: &'a str,
     authorization: String,
 }
 
 impl<'a> Transport<'a> {
-    fn new(url: &'a str, token: &str) -> Self {
+    pub(super) fn new(url: &'a str, token: &str) -> Self {
         let config = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(15)))
             .max_redirects(0)
@@ -160,6 +167,53 @@ impl<'a> Transport<'a> {
             }
         }
         Err(io::Error::other(format!("keeper HTTP {status}")))
+    }
+
+    /// Keep the exact queued request pending until the protected receipt matches.
+    pub(super) fn send_part(&self, entry: &Entry) -> io::Result<Value> {
+        use super::part_credit::{Request, VERB};
+        if entry.legacy || entry.verb != VERB {
+            return Err(io::Error::other("invalid part reconciliation queue entry"));
+        }
+        let request: Request = serde_json::from_value(entry.body.clone())?;
+        request.validate()?;
+        if entry.id != request.receipt_id() {
+            return Err(io::Error::other(
+                "part reconciliation queue identity mismatch",
+            ));
+        }
+        let mut response = self
+            .agent
+            .post(format!("{}/v1/{VERB}", self.url))
+            .header("Authorization", &self.authorization)
+            .send_json(&entry.body)
+            .map_err(http_error)?;
+        if response.status().as_u16() != 200 {
+            return Err(io::Error::other(format!(
+                "keeper HTTP {}",
+                response.status().as_u16()
+            )));
+        }
+        let receipt: Value = response.body_mut().read_json().map_err(http_error)?;
+        request.check_receipt(&receipt)?;
+        Ok(json!({"id":entry.id,"result":"ok","reply":receipt}))
+    }
+
+    /// Read the exact admission binding through the scoped service credential.
+    pub(super) fn part_context(&self, key: &str) -> io::Result<Value> {
+        let mut response = self
+            .agent
+            .post(format!("{}/v1/part_review_context", self.url))
+            .header("Authorization", &self.authorization)
+            .send_json(json!({"key":key}))
+            .map_err(http_error)?;
+        if response.status().as_u16() != 200 {
+            return Err(io::Error::other(format!(
+                "keeper HTTP {}",
+                response.status().as_u16()
+            )));
+        }
+        response.body_mut().read_json().map_err(http_error)
     }
 
     fn context(&self, key: &str) -> io::Result<Value> {

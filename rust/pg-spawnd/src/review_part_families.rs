@@ -53,6 +53,7 @@ pub(crate) fn dispatch(
     {
         return Err(parameter("split review checkout does not match its head"));
     }
+    let credit = (!dry).then(|| crate::review_part_credit::admit(args, cwd, &scopes.plan.manifest));
     if let Some(previous) = args["card"]["review_previous_head"]
         .as_str()
         .filter(|head| pg_worker_core::lane_delete::valid_sha(head))
@@ -199,6 +200,18 @@ pub(crate) fn dispatch(
         return Ok(result);
     };
     save_join_history(state, &mut result, &head, verdict)?;
+    match credit {
+        Some(Ok(Some(admission))) => {
+            if let Err(error) = crate::review_part_credit::publish(state, admission, &mut result) {
+                result["part_credit_gap"] = json!(error);
+            }
+        }
+        Some(Err(error)) => result["part_credit_gap"] = json!(error),
+        _ => {}
+    }
+    if result.get("part_credit_history").is_some() || result.get("part_credit_gap").is_some() {
+        save_join_history(state, &mut result, &head, verdict)?;
+    }
     if verdict == core::SeatVerdict::Pass.as_str() {
         core::publish_review_join(state, &result, &head, &writers).map_err(parameter)?;
         crate::review_part_keeper::publish_anchor(state, &result)?;
@@ -285,7 +298,7 @@ fn refresh_seats(state: &Path, groups: &mut [Value]) {
                 *seat = record;
             }
         }
-        crate::review_health::retain_answer(state, seat);
+        crate::result_owner::hydrate_join(state, seat);
     }
 }
 

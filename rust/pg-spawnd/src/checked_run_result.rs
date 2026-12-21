@@ -63,7 +63,7 @@ pub(crate) fn same_repository(record: &Value, card: &Value, checkout: &Path) -> 
 }
 
 /// Bind either the measured split part or the fully verified CLI comparison.
-fn scope(record: &Value) -> Option<(&str, &str, &str, &Value)> {
+pub(crate) fn scope(record: &Value) -> Option<(&str, &str, &str, &Value)> {
     let part = &record["review_group"];
     let diff = &record["review_binding"];
     let (base, head, digest) = if part.is_null() {
@@ -103,7 +103,7 @@ fn valid_digest(value: &str) -> bool {
 }
 
 /// Use only the final attempt's verified serving witness.
-fn serving_witness(attempt: &Value) -> Option<Value> {
+pub(crate) fn serving_witness(attempt: &Value) -> Option<Value> {
     let kind = attempt["witness_kind"].as_str()?;
     let model = attempt["served_model"].as_str()?;
     let family = attempt["served_family"].as_str()?;
@@ -172,12 +172,12 @@ fn result(record: &Value, answer: &str, allow_shas: &BTreeSet<String>) -> Option
 }
 
 /// Hash exact bytes for storage and read-back.
-fn sha256(bytes: &[u8]) -> String {
+pub(crate) fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
 /// Read an existing sealed artifact within the run record size limit.
-fn sealed_bytes(path: &Path) -> Result<Vec<u8>, std::io::Error> {
+pub(crate) fn sealed_bytes(path: &Path) -> Result<Vec<u8>, std::io::Error> {
     let mut bytes = Vec::new();
     open_record(path)?
         .take(MAX_RECORD_BYTES + 1)

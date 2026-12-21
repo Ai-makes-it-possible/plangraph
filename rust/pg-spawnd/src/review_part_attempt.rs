@@ -40,7 +40,7 @@ pub(super) fn inspect(
             // A reserved ID without a saved record was interrupted before launch.
             continue;
         };
-        crate::review_health::retain_answer(state, &mut record);
+        crate::result_owner::hydrate_join(state, &mut record);
         latest = Some(record.clone());
         if !crate::runs::terminal(&record) {
             active_since = Some(attempt.dispatched);

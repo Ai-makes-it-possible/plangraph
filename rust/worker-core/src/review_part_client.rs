@@ -1,4 +1,8 @@
 //! Shared entry point for submitting a pinned review to the split executor.
+#[path = "review_part_client/result.rs"]
+mod result;
+pub use result::{checked_review, take_result_handle};
+
 use super::{measure_review_patches, plan_review_parts, ReviewLimits};
 use crate::batch_steps::{ReviewRouteCause, ReviewRouteKind, ReviewRouteStage};
 use crate::run::record::{normalize_item_key, valid_item_key};

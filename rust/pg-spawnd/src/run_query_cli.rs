@@ -3,7 +3,7 @@ use crate::{adapter, errors::ToolError, run_owner_client as owner};
 use serde_json::Value;
 use std::{ffi::OsString, io::Write, time::Duration};
 
-const QUERY_USAGE: &str = "usage: plangraph-spawn [--state PATH] wait|status|result RUN_ID [--timeout SECONDS] [--local] [--verbose]\n       plangraph-spawn [--state PATH] ps [--local|--all-hosts] [--active]";
+const QUERY_USAGE: &str = "usage: plangraph-spawn [--state PATH] wait|status|result RUN_ID [--timeout SECONDS] [--local] [--verbose]\n       plangraph-spawn result RUN_ID --checked-item ITEM --checked-head HEAD\n       plangraph-spawn [--state PATH] ps [--local|--all-hosts] [--active]";
 
 /// Identify read verbs after an optional global state override.
 pub(crate) fn command(args: &[OsString]) -> Option<&str> {
@@ -60,6 +60,8 @@ pub(crate) fn execute(args: &[OsString], out: &mut dyn Write) -> Result<i32, Str
     let mut timeout = None;
     let mut scope = None;
     let mut id = None;
+    let mut checked_item = None;
+    let mut checked_head = None;
     let mut active = false;
     let mut flags = rest.iter().copied();
     while let Some(flag) = flags.next() {
@@ -82,9 +84,25 @@ pub(crate) fn execute(args: &[OsString], out: &mut dyn Write) -> Result<i32, Str
             "--all-hosts" if verb == "ps" && scope.is_none() => scope = Some(false),
             "--active" if verb == "ps" && !active => active = true,
             "--verbose" => {}
+            "--checked-item" if verb == "result" && checked_item.is_none() => {
+                checked_item = Some(flags.next().ok_or(QUERY_USAGE)?);
+            }
+            "--checked-head" if verb == "result" && checked_head.is_none() => {
+                checked_head = Some(flags.next().ok_or(QUERY_USAGE)?);
+            }
             _ if verb != "ps" && !flag.starts_with('-') && id.is_none() => id = Some(flag),
             _ => return Err(QUERY_USAGE.into()),
         }
+    }
+    match (checked_item, checked_head) {
+        (Some(item), Some(head)) if scope.is_none() && state.is_none() => {
+            let result =
+                pg_worker_core::review_split::checked_review(id.ok_or(QUERY_USAGE)?, item, head)?;
+            write_json(out, &result)?;
+            return Ok(0);
+        }
+        (None, None) => {}
+        _ => return Err(QUERY_USAGE.into()),
     }
     let timeout = match timeout {
         Some(seconds) if seconds < 0.0 => {

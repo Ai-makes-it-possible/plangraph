@@ -29,3 +29,25 @@ attempt, including the manifest and part for split reviews. Its reference
 records the answer length and digest after the supervisor reads the artifact
 back. Retries clear the prior current reference. The installed queries continue
 to return run metadata.
+
+## Checked review owner wire
+
+`pg-spawnd result-owner --stdio` resolves and fetches exact review attempts on
+the executing owner. The request is a version 1 JSON envelope with
+`assertion_b64` and `signature_b64`. The owner verifies the original assertion
+bytes with the OpenSSH `plangraph-result-v1` namespace. Service-managed
+`result-trust.json` pins each `issuer_host` to one principal and Ed25519 key.
+The private `result-grants.json` records the active issuer, principal, grant,
+item and head. Both files live in the spawner's existing host config directory.
+
+The response starts with a big-endian 32-bit JSON header length, then the header
+and the number of bytes it declares. Resolve identifies the current attempt.
+Fetch requires that attempt and returns the complete digest-checked artifact.
+The owner rechecks the record, current grant and validity period before returning
+the frame. Refusals return a nonzero status and omit the response frame.
+
+A trusted Unix launcher can pass a connected result channel on descriptor 3
+and select it with `PLANGRAPH_RESULT_HANDLE=3`. The installed command
+`plangraph-spawn result RUN_ID --checked-item ITEM --checked-head HEAD` uses
+that channel and checks the returned scope and both digests. Ordinary status,
+wait and run-result metadata queries need no result grant.

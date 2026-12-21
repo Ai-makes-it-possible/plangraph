@@ -378,3 +378,9 @@ documentation = "docs/host-tools.md#worker-environment-from-host-profiles"
 
 ["pg-worktree-sweep --reap-hand-writers"]
 documentation = "docs/pg-reap.md#scheduled-hand-writer-cleanup"
+
+["pg-spawnd result-owner"]
+documentation = "docs/operations/spawner-run-queries.md#checked-review-owner-wire"
+
+["plangraph keeper-outbox part-credit"]
+documentation = "docs/keeper-operations.md#split-review-receipt-read-back"

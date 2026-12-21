@@ -774,10 +774,14 @@ pub(super) fn printed_record(stdout: &str) -> Option<Value> {
         })
         .filter(|record| record["run_id"].is_string() || record["seat_group"].is_string())
 }
-/// Read the rendered group answer, the live log, or the record's saved output.
+/// Verify registered review answers before applying the native decision checks.
 pub(crate) fn review_run_text(state: &Path, record: &Value) -> Result<String, String> {
     if let Some(error) = record["review_binding_error"].as_str() {
         return Err(error.to_owned());
+    }
+    if record[crate::checked_run_result::REPOSITORY].is_string() {
+        return crate::result_owner::review_answer(state, record)
+            .map(|answer| crate::review_artifacts::with_sandbox_test_status(record, answer));
     }
     if let Some(tail) = record["rendered_review_answer"].as_str().or_else(|| {
         (record["overflow_remote"] == true)

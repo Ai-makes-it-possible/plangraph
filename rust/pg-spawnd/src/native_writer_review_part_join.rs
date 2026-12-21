@@ -11,6 +11,13 @@ pub(crate) fn verdict(
     head: &str,
     writers: &[String],
 ) -> Result<Value, String> {
+    let mut hydrated = group.clone();
+    if let Some(rows) = hydrated["seats"].as_array_mut() {
+        for seat in rows {
+            crate::result_owner::hydrate_join(state, seat);
+        }
+    }
+    let group = &hydrated;
     let joined = validate_review_join(group, head, writers)?;
     let mut seats = Vec::new();
     let mut seen = BTreeSet::new();
