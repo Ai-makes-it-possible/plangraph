@@ -1,0 +1,1 @@
+Ordinary native reviews prefer Gemini Helium high, Muse Ember max, SubQ, then Sonnet among admitted seats. Helium uses the existing AGY Hydrogen quota identity. Protected reviews retain planner and witness precedence, and a queued seat can reach weak-pair fallback after any CLI selector availability refusal.

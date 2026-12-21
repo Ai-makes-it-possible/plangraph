@@ -17,9 +17,10 @@ The caller records the same event with `helper_call_failed` if it cannot obtain
 a valid reply. Landing checks that the completed seat used the
 requested effort and that the recorded writer families, including those of
 any reviewed run, are distinct from the served reviewer family.
-Native Muse placement supplies the registered head's writer exclusions when
-projecting the route plan. Muse is eligible for a reviewer seat only when its
-family is outside the pinned head's writer exclusions.
+Native review placement resolves writer exclusions from the request, the
+reviewed run and the pinned head before applying its ordering policy. The
+resolved families also fence native Muse eligibility. Review launch resolves
+the same sources before preparing the selected transport.
 
 The train review policy stores these entries under `_train_part_single_seat`.
 The landing gate checks this evidence against the rule for the exact reviewed

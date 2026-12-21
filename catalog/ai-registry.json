@@ -597,6 +597,21 @@
       "tier": "subscription",
       "tool_calls": "unproven"
     },
+    "gemini-helium-high": {
+      "$comment": "D-7362/D-7363/D-7425: native AGY review seat. The request ceiling and quota identity come from the Hydrogen review template.",
+      "client_bound": "agy",
+      "context_advertised": 1000000,
+      "context_usable": { "source": "default", "tokens": 900000 },
+      "effort_ladder": ["high"],
+      "family": "google",
+      "id": "gemini-helium-high",
+      "output_max": 0,
+      "price_in": 0.0,
+      "price_out": 0.0,
+      "reasoning": true,
+      "tier": "subscription",
+      "tool_calls": "unproven"
+    },
     "gemini-4-neon-high": {
       "$comment": "D-7215, 2026-12-15: native agy 1.5.31 model. Replaces retired Argon. The planner's 900000-token request cap is a default; the output cap is unmeasured.",
       "client_bound": "agy",
@@ -1833,7 +1848,7 @@
   },
   "policy": {
     "spawner_review_order": [
-      "agy-gemini-4-hydrogen-high",
+      "agy-gemini-helium-high",
       "opencode-go-muse-ember",
       "opencode-meta-muse-ember",
       "opencode-go-subq-savant",
@@ -1854,6 +1869,14 @@
       "agy-gemini-4-argon-medium"
     ],
     "spawner_seats": {
+      "agy-gemini-helium-high": {
+        "model": "antigravity/gemini-helium-high",
+        "harness": "agy",
+        "roles": ["review"],
+        "tool_mode": "tools",
+        "web_access": false,
+        "planner_leg": "agy-gemini-4-hydrogen-high"
+      },
       "opencode-go-kimi-k3.1-pro": {
         "model": "opencode-go/kimi-k3.1-pro",
         "harness": "opencode",

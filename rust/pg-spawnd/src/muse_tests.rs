@@ -441,3 +441,19 @@ fn alpha_regression_silent_muse_pair_primary_can_be_replaced() {
     assert_eq!(group["seats"][0]["run_id"], fallback["id"]);
     assert_eq!(group["seats"][1]["run_id"], subq["id"]);
 }
+
+/// Insert an available native Muse seat behind the admitted witness boundary.
+#[test]
+fn native_muse_does_not_cross_witness_precedence() {
+    let witness = json!({"id":"mimo-v2.6-pro","harness":"opencode","model":"mimo/mimo-v2.6-pro"});
+    let substitute = seat("opencode-go-muse-ember", "meta");
+    let mut plan = json!({"first_leg":substitute,"legs":[substitute,witness],
+        "review_seats":[substitute],"seat_coverage":[{"leg":substitute["id"],"covers":["openai"]}]});
+    let args = json!({"role":"review","card":{}});
+    extend_route(&mut plan, args.as_object().unwrap(), true);
+    assert_eq!(plan["legs"][1], witness);
+    assert!(is_muse(&plan["legs"][2]));
+    assert_eq!(plan["first_leg"], substitute);
+    assert_eq!(plan["review_seats"][0], substitute);
+    assert_eq!(plan["seat_coverage"][0]["leg"], substitute["id"]);
+}

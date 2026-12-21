@@ -18,7 +18,9 @@ pub(crate) use binding::{completed as binding_completed, Dispatch};
 
 #[path = "review_route.rs"]
 mod route;
-pub(crate) use route::{kind, select, NO_LEG, SONNET_HIGH_MODEL};
+#[cfg(test)]
+pub(crate) use route::NO_LEG;
+pub(crate) use route::{kind, policy, select, selector_unavailable, SONNET_HIGH_MODEL};
 
 /// Admit the native review transports once the route has selected a leg.
 pub(crate) fn eligible(leg: &Value) -> bool {
@@ -193,6 +195,7 @@ pub(crate) fn reported_claude_model(record: &RunRecord) -> Option<String> {
     models.pop_first()
 }
 
+/// Book AGY review quota against the same model used to admit the seat.
 fn quota_args(record: &RunRecord, leg: &Value, card: &Value) -> Option<Vec<String>> {
     // stderr remains useful when logging failed, was disabled, or rotated away.
     let log = read_log(record).unwrap_or_default();
@@ -244,7 +247,12 @@ fn quota_args(record: &RunRecord, leg: &Value, card: &Value) -> Option<Vec<Strin
     let mut argv = vec![
         "quota-result".into(),
         "--model".into(),
-        leg["model"].as_str()?.into(),
+        if leg["id"] == crate::review_order_catalog::HELIUM_LEG {
+            crate::review_order_catalog::helium().planner_model()
+        } else {
+            leg["model"].as_str()?
+        }
+        .into(),
         "--harness".into(),
         leg["harness"].as_str()?.into(),
         "--error".into(),

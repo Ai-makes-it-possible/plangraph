@@ -28,7 +28,8 @@ mod opencode;
 mod opencode_tests;
 #[path = "launch_writers.rs"]
 mod writers;
-use writers::prepare_writers;
+pub(crate) use writers::prepare_writers;
+#[cfg(all(test, unix))]
 pub(crate) use writers::with_head_writers;
 #[cfg(all(test, unix))]
 use writers::RepoMap;
@@ -72,6 +73,25 @@ fn spawn_refused(message: &str) -> ToolError {
 }
 fn invalid() -> ToolError {
     internal("launch adapter returned an invalid launch spec")
+}
+
+/// Retarget exactly the model flag from the vetted AGY launch template.
+fn bind_helium_model(spec: &mut LaunchSpec) -> Result<(), ToolError> {
+    let alias = crate::review_order_catalog::helium();
+    let mut flags = spec
+        .argv
+        .iter()
+        .enumerate()
+        .skip(1)
+        .filter(|(_, arg)| *arg == "--model");
+    let (index, _) = flags.next().ok_or_else(invalid)?;
+    if flags.next().is_some()
+        || spec.argv.get(index + 1).map(String::as_str) != Some(alias.planner_model())
+    {
+        return Err(invalid());
+    }
+    spec.argv[index + 1] = alias.model().into();
+    Ok(())
 }
 fn parse(bytes: &[u8]) -> Result<LaunchSpec, ToolError> {
     let value: Value = serde_json::from_slice(bytes).map_err(|_| invalid())?;
@@ -280,6 +300,18 @@ impl LaunchAdapter {
             }
             return Ok(launch.into());
         }
+        let helium = request["leg"]["id"] == crate::review_order_catalog::HELIUM_LEG;
+        if helium {
+            let alias = crate::review_order_catalog::helium();
+            if request["role"] != "review"
+                || request["leg"]["harness"] != "agy"
+                || request["leg"]["model"] != alias.model()
+            {
+                return Err(crate::placement::parameter("invalid Helium review leg"));
+            }
+            request["leg"]["id"] = alias.planner_leg.as_str().into();
+            request["leg"]["model"] = alias.planner_model().into();
+        }
         let python = crate::placement::split_review_python(state, &request["card"])?;
         let defer_inline = request
             .as_object_mut()
@@ -356,6 +388,9 @@ impl LaunchAdapter {
             0 if stdout.len() <= MAX_ADAPTER_BYTES => {
                 #[allow(unused_mut)]
                 let mut launch = PreparedLaunch::from(parse(&stdout)?);
+                if helium {
+                    bind_helium_model(&mut launch.spec)?;
+                }
                 if request["role"] == "review" && request["leg"]["harness"] == "opencode" {
                     let managed = opencode::managed_config_dir(&launch.spec.env);
                     opencode::prepare(&mut launch.spec, &self.opencode_config_dirs, &managed)

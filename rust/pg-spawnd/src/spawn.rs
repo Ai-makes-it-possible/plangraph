@@ -157,7 +157,8 @@ fn fallback_seats(
     let mut retry_args = args.clone();
     retry_args.remove(crate::seat_admission::TOKEN_FIELD);
     let legs = plan["legs"].as_array().cloned().unwrap_or_default();
-    let smart = crate::seat_admission::automatic_review(args)
+    let protected = crate::cli_review::policy::preserve_order(&plan);
+    let smart = (crate::seat_admission::automatic_review(args) && !protected)
         .then(|| crate::seat_fallback::smart_alternates(&plan))
         .flatten()
         .map(<[Value]>::to_vec);
@@ -167,7 +168,10 @@ fn fallback_seats(
         .enumerate()
         .skip_while(|(_, leg)| leg["id"] != refused_id)
         .skip(1)
-        .filter(|(_, leg)| smart.as_ref().is_none_or(|ids| ids.contains(&leg["id"])));
+        .filter(|(_, leg)| {
+            crate::cli_review::policy::witness_boundary(leg)
+                || smart.as_ref().is_none_or(|ids| ids.contains(&leg["id"]))
+        });
     // Keep the failed attempt separately when the adapter refused before a run id existed.
     loop {
         let reason = review_host_refusal(&error).expect("named launch refusal");

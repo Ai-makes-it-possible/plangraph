@@ -160,8 +160,11 @@ harness-aware quota key as dispatch. The helper lives in routing support;
 `leg_probe.key` remains its compatibility alias.
 
 The Rust review-order projection reads `policy.spawner_review_order` in
-`catalog/ai-registry.json`. Native CLI selectors keep the admitted route's
-order. Required and witnessed review paths keep their seat policy.
+`catalog/ai-registry.json`. Ordinary native routes rank Helium high, Muse Ember
+max, SubQ, then Sonnet among admitted legs. The review-only Helium alias uses
+the Hydrogen template and its existing AGY quota booking. Native CLI selectors
+keep the admitted order within their harness and honor protected precedence.
+Required and witnessed review paths keep their seat policy.
 After a catalog edit, use
 `pg-spawnd render-review-order catalog/ai-registry.json` to regenerate
 `src/plangraph/config/spawner-review-order.json`. The Rust projection test

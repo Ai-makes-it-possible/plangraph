@@ -332,6 +332,10 @@ The receipt records the current leg and canonical family after a retry and prese
 The shared split-review client sends its pinned request to `pg-spawnd review-parts` on standard input and returns supervisor diagnostics.
 An expired supervisor deadline defers the native batch review. The client reads patch entries in one Git diff and keeps both paths for each rename.
 Native Muse routing excludes its registered model ID from reviewer eligibility when it appears in a Writer trailer. An explicit Muse writer checkout must be an existing absolute directory.
+Native review placement keeps admitted order when comparison paths are sensitive
+or the comparison cannot be read. A native Muse seat stays behind admitted
+gateway-witness candidates that precede its fallback position. See
+[review routing](routing.md) for the ordinary preference and the protected cases.
 Dry runs plan the manifest locally from the requested commits and configured
 limits, without requiring a checkout of the reviewed head or preparing seats.
 Live dispatch uses the selected legs' limits. Each seat receives its assigned

@@ -237,6 +237,17 @@ mod admission_tests;
 pub(crate) trait LegCatalog {
     fn legs(&self) -> Result<Vec<LegRef>, crate::errors::ToolError>;
 }
+
+/// Register the Helium serving identity only for the roles in its native catalog row.
+pub(crate) fn helium_review_ref() -> LegRef {
+    let alias = crate::review_order_catalog::helium();
+    LegRef {
+        id: crate::review_order_catalog::HELIUM_LEG.into(),
+        model: alias.model().into(),
+        roles: alias.roles.clone(),
+    }
+}
+
 pub(crate) struct AdapterCatalog<'a> {
     state: &'a Path,
 }
@@ -246,6 +257,7 @@ impl<'a> AdapterCatalog<'a> {
     }
 }
 impl LegCatalog for AdapterCatalog<'_> {
+    /// Load the planner inventory and register native aliases with their own roles.
     fn legs(&self) -> Result<Vec<LegRef>, crate::errors::ToolError> {
         use std::sync::Mutex;
         use std::time::{Duration, Instant};
@@ -266,6 +278,7 @@ impl LegCatalog for AdapterCatalog<'_> {
         rows.push(
             serde_json::from_value(crate::muse::leg().clone()).expect("valid Muse leg reference"),
         );
+        rows.push(helium_review_ref());
         *cached = Some((self.state.into(), Instant::now(), rows.clone()));
         Ok(rows)
     }

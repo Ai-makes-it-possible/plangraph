@@ -164,7 +164,7 @@ pub(crate) fn admit_review_route(
     plan: Value,
 ) -> Result<ReviewRoute, ToolError> {
     let no_fallthrough = args.get("no_fallthrough") == Some(&json!(true));
-    if automatic_review(args) {
+    if automatic_review(args) && !crate::cli_review::policy::preserve_order(&plan) {
         let tags = plan["reasons"].as_array().map_or(&[][..], Vec::as_slice);
         if tags.iter().any(|tag| tag == "smart_review_weak_pair") {
             return Ok(ReviewRoute::WeakPair);
@@ -244,15 +244,14 @@ pub(crate) fn admit<P: Ports>(
         }
         plan = match routed {
             Ok(plan) => plan,
-            // The `agy-cli` selector found no agy leg left: the queued leg was limited and nothing of
-            // its harness is routable, which is the same-harness case below, not a bad request.
+            // A queued selector can lose its permitted seat while admission is waiting.
             Err(ToolError::Refused {
                 kind: crate::errors::RefusalKind::Parameter,
                 message,
                 ..
-            }) if message == crate::cli_review::NO_LEG => {
+            }) if crate::cli_review::selector_unavailable(&message) => {
                 return Err(refused(format!(
-                    "seat_leg_limited: {id} left the route while the seat queued and no leg of its harness is routable; use the fallback seats"
+                    "seat_leg_limited: {id} left the route while the seat queued ({message}); use the fallback seats"
                 )));
             }
             Err(error) => return Err(error),

@@ -177,8 +177,10 @@ pub(crate) fn report(state: &Path, records: &[Value], since: i64, until: i64) ->
     json!(view)
 }
 
+/// Report health on all admitted seats and demote only within ordinary precedence boundaries.
 pub(crate) fn demote(state: &Path, plan: &mut Value, records: &[Value]) {
     let smart = crate::seat_fallback::smart_alternates(plan).map(|ids| ids.to_vec());
+    let protected = crate::cli_review::policy::preserve_order(plan);
     let weak_pair = plan["reasons"]
         .as_array()
         .is_some_and(|tags| tags.iter().any(|tag| tag == "smart_review_weak_pair"));
@@ -205,15 +207,15 @@ pub(crate) fn demote(state: &Path, plan: &mut Value, records: &[Value]) {
             );
         }
     }
-    if !alerts.is_empty() && !weak_pair {
-        legs.sort_by_key(|leg| {
+    if !alerts.is_empty() && !weak_pair && !protected {
+        crate::cli_review::policy::order_between_witnesses(legs, |leg| {
             let other = smart.as_ref().is_some_and(|ids| !ids.contains(&leg["id"]));
             let unhealthy = leg["id"].as_str().is_some_and(|id| alerts.contains_key(id));
             (other, unhealthy)
         });
         if let Some(first) = legs.first().cloned() {
             if smart.is_some() {
-                rebind_healthy_seat(plan, &first);
+                rebind_first_seat(plan, &first);
             }
             plan["first_leg"] = first;
         }
@@ -222,7 +224,7 @@ pub(crate) fn demote(state: &Path, plan: &mut Value, records: &[Value]) {
 }
 
 /// Move the selected smart seat and its coverage without dropping any other seat.
-fn rebind_healthy_seat(plan: &mut Value, first: &Value) {
+pub(crate) fn rebind_first_seat(plan: &mut Value, first: &Value) {
     let previous = plan["first_leg"]["id"].clone();
     let Some(seats) = plan["review_seats"].as_array_mut() else {
         return;

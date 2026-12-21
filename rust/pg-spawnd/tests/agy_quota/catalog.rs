@@ -36,14 +36,14 @@ fn review_probes_share_catalog_route_rank_and_visit_each_leg_once() {
 
 /// D-7215 carries catalog priority for ordinary native reviews and preserves D-7192 seats.
 #[test]
-fn native_review_prefers_hydrogen_then_muse_then_subq() {
+fn native_review_prefers_helium_then_muse_then_subq() {
     let temp = tempfile::tempdir().unwrap();
     let missing = temp.path().join("review-order.json");
     let projection = review_order(&["--load", missing.to_str().unwrap(), "gpt-6.2-sol-medium"]);
     assert_eq!(
         projection["native"]["ids"].as_array().unwrap()[..5],
         [
-            "agy-gemini-4-hydrogen-high",
+            "agy-gemini-helium-high",
             "opencode-go-muse-ember",
             "opencode-meta-muse-ember",
             "opencode-go-subq-savant",

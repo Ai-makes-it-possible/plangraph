@@ -46,3 +46,138 @@ fn batch_fix_route_adapter_refuses_an_invalid_lab_profile_before_admission() {
         .into_error_data();
     assert_eq!(error.message, "invalid lab site config");
 }
+
+/// Use placement's real route entry with controlled adapter candidates and Git comparisons.
+#[cfg(unix)]
+#[test]
+fn route_keeps_planner_order_for_sensitive_or_unreadable_diff() {
+    use serde_json::json;
+    const FIXTURE: &str = "PG_REVIEW_COMPARISON_FIXTURE";
+    let Some(root) = std::env::var_os(FIXTURE) else {
+        let temp = tempfile::tempdir().unwrap();
+        let adapter = temp.path().join("adapter");
+        let hydrogen = json!({"id":"agy-gemini-4-hydrogen-high","harness":"agy",
+                              "model":"gemini-4-hydrogen-high","family":"gemini"});
+        let sonnet = json!({"id":"claude-sonnet-5-5-high","harness":"claude",
+                            "model":"claude-sonnet-5-5-high","family":"claude"});
+        pg_worker_core::executable_test_support::write_private_executable(
+            &adapter,
+            format!(
+                "#!/bin/sh\nprintf '%s' '{}'\n",
+                json!({"first_leg":sonnet,"legs":[sonnet,hydrogen]})
+            ),
+        );
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                std::thread::current().name().unwrap(),
+                "--nocapture",
+            ])
+            .env(FIXTURE, temp.path())
+            .env("PG_SPAWND_ADAPTER", adapter)
+            .env(
+                "PYTHONPATH",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/../../src"),
+            )
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    };
+    let root = Path::new(&root);
+    let git = |args: &[&str]| {
+        let output = pg_worker_core::git_test_support::command(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    let commit = |message| {
+        git(&[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            message,
+        ])
+    };
+    commit("base");
+    let base = git(&["rev-parse", "HEAD"]);
+    std::fs::write(root.join("change.rs"), "changed").unwrap();
+    git(&["add", "change.rs"]);
+    commit("clean\n\nWriter: cx-gpt-6.2-sol");
+    let clean = git(&["rev-parse", "HEAD"]);
+    std::fs::write(root.join("credentials.rs"), "changed").unwrap();
+    git(&["add", "credentials.rs"]);
+    commit("sensitive\n\nWriter: cx-gpt-6.2-sol");
+    let sensitive = git(&["rev-parse", "HEAD"]);
+    let run = root.join("runs/run-fixture");
+    std::fs::create_dir_all(&run).unwrap();
+    std::fs::write(
+        run.join("record.json"),
+        json!({
+            "run_id":"run-fixture","given_writer_families":["gpt"]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    for (base, head, writers, expected) in [
+        (
+            base.as_str(),
+            clean.as_str(),
+            json!(["sonnet"]),
+            "agy-gemini-helium-high",
+        ),
+        (
+            base.as_str(),
+            clean.as_str(),
+            json!([]),
+            "claude-sonnet-5-5-high",
+        ),
+        (
+            base.as_str(),
+            sensitive.as_str(),
+            json!(["sonnet"]),
+            "claude-sonnet-5-5-high",
+        ),
+        (
+            "invalid-ref",
+            clean.as_str(),
+            json!(["sonnet"]),
+            "claude-sonnet-5-5-high",
+        ),
+    ] {
+        let args = json!({"role":"review","writer_families":writers,"card":{
+            "estimate_tokens":1000,"diff_ref":{"repo":root,"base":base,"head":head}
+        }});
+        let output = route(root, args.as_object().unwrap())
+            .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+        let plan: Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(plan["first_leg"]["id"], expected, "{plan}");
+    }
+    for (writers, expected) in [
+        (json!([]), "claude-sonnet-5-5-high"),
+        (json!(["sonnet"]), "agy-gemini-helium-high"),
+    ] {
+        let args = json!({"role":"review","review_of":"run-fixture",
+            "writer_families":writers,"card":{"estimate_tokens":1000}});
+        let output = route(root, args.as_object().unwrap())
+            .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+        let plan: Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(plan["first_leg"]["id"], expected, "{plan}");
+    }
+}

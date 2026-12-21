@@ -48,6 +48,7 @@ fn claude_cli_selects_the_subscription_sonnet_from_the_same_route() {
 #[test]
 fn quota_retry_between_agy_models_keeps_stamped_cli_provenance() {
     run_review(true, None, "on");
+    run_review(true, None, "guarded-host");
 }
 #[test]
 fn quota_retry_from_other_transport_prepares_sonnet_cli_review() {
@@ -62,6 +63,8 @@ fn stamped_cli_reviews_keep_their_transport_with_inline_rollout_off_or_shadow() 
     }
 }
 fn run_review(retry: bool, sonnet_harness: Option<&str>, mode: &str) {
+    let guarded_host = mode == "guarded-host";
+    let helium_retry = retry && sonnet_harness.is_none() && !guarded_host;
     let state = TempDir::new();
     let repo = state.path().join("repo");
     std::fs::create_dir(&repo).unwrap();
@@ -107,6 +110,8 @@ fn run_review(retry: bool, sonnet_harness: Option<&str>, mode: &str) {
         ]
     } else if retry {
         vec![hydrogen, leg.clone()]
+    } else if subscription {
+        vec![claude_sonnet, agy_sonnet]
     } else if sonnet_harness.is_some() {
         vec![agy_sonnet, claude_sonnet]
     } else {
@@ -147,10 +152,14 @@ fn run_review(retry: bool, sonnet_harness: Option<&str>, mode: &str) {
     );
     let launch = state.path().join("launch");
     let spec = json!({"argv":[program, "--input-format", "stream-json"], "cwd":repo, "env":{}, "stdin":format!("{}\n", json!({"event":"user", "message":{"role":"user", "content":"review"}})), "prompt":"review"});
-    let bad = json!({"argv":["/bin/sh", "-c", "echo 'RESOURCE_EXHAUSTED (code 429): Individual quota reached' >&2; exit 1"],
+    let bad = json!({"argv":["/bin/sh", "-c", "echo 'RESOURCE_EXHAUSTED (code 429): Individual quota reached' >&2; exit 1",
+                            "--model","gemini-4-hydrogen-high"],
         "cwd":repo, "env":{}, "stdin":"review", "prompt":"review"});
     let quote = |v: &Value| format!("'{}'", v.to_string().replace('\'', "'\\''"));
-    let launch_text = if retry {
+    let launch_text = if guarded_host {
+        format!("#!/bin/sh\nrequest=$(cat)\ncase \"$request\" in *{}*) printf '%s' {};; *) echo not_served_on_host >&2; exit 10;; esac\n",
+            leg["model"].as_str().unwrap(), quote(&spec))
+    } else if retry {
         format!("#!/bin/sh\nrequest=$(cat)\ncase \"$request\" in *{}*) printf '%s' {};; *) printf '%s' {};; esac\n",
             leg["model"].as_str().unwrap(), quote(&spec), quote(&bad))
     } else {
@@ -166,7 +175,10 @@ fn run_review(retry: bool, sonnet_harness: Option<&str>, mode: &str) {
         .env("PG_SPAWND_ADAPTER", &route)
         .env("PG_SPAWND_LAUNCH_CMD", &launch)
         .env("PLANGRAPH_RELIABILITY_LEG_REF", "on")
-        .env("PLANGRAPH_RELIABILITY_INLINE_REVIEW_DIFF", mode)
+        .env(
+            "PLANGRAPH_RELIABILITY_INLINE_REVIEW_DIFF",
+            if guarded_host { "on" } else { mode },
+        )
         .spawn()
         .unwrap();
     let _guard = ChildGuard { child };
@@ -177,6 +189,9 @@ fn run_review(retry: bool, sonnet_harness: Option<&str>, mode: &str) {
         "role":"review", "writer_families":["openai"], "prompt":"review",
         "card":{"item_key":"demo:AGY", "item_keys":["demo:AGY", "demo:SECOND"], "estimate_tokens":1000, "cwd":repo, "diff_ref":{"repo":repo, "base":"HEAD~1", "head":head}, "effort_decision":"D-42"}, "wait_seconds":20, "verbose":true
     }});
+    if helium_retry {
+        request["arguments"]["writer_families"] = json!(["subq"]);
+    }
     if subscription {
         request["arguments"]["card"]
             .as_object_mut()
@@ -223,12 +238,19 @@ fn run_review(retry: bool, sonnet_harness: Option<&str>, mode: &str) {
         assert!(!clone.exists(), "completed review must clean up its clone");
     }
     let attempts = record["attempts"].as_array().unwrap();
-    assert_eq!(attempts.len(), if retry { 2 } else { 1 });
-    if retry {
+    assert_eq!(attempts.len(), if retry && !guarded_host { 2 } else { 1 });
+    if guarded_host {
+        assert_eq!(
+            record["plan"]["skipped"][0]["leg"],
+            "agy-gemini-4-hydrogen-high"
+        );
+        assert_eq!(record["plan"]["skipped"][0]["reason"], "not_served_on_host");
+        assert_eq!(attempts[0]["leg"]["id"], leg["id"]);
+    } else if retry {
         let primary = if subscription {
             "free"
         } else {
-            "agy-gemini-4-hydrogen-high"
+            "agy-gemini-helium-high"
         };
         assert_eq!(record["plan"]["first_leg"]["id"], primary, "{record}");
         assert_eq!(attempts[0]["leg"]["id"], primary, "{record}");

@@ -5,6 +5,9 @@ fn published_review_order_matches_catalog() {
     let catalog = include_str!("../../../catalog/ai-registry.json");
     let projection = include_str!("../../../src/plangraph/config/spawner-review-order.json");
     assert_eq!(render(catalog).unwrap(), projection.trim_end());
+    let policy: Value = serde_json::from_str(projection).unwrap();
+    assert_eq!(policy["native"]["ids"][0], "agy-gemini-helium-high");
+    assert_eq!(policy["required"]["ids"][4], "agy-gemini-4-hydrogen-high");
 }
 
 /// A missing or damaged packaged rank file falls back to the compiled catalog.
@@ -19,7 +22,7 @@ fn review_order_load_recovers_unusable_package_data() {
         let mut output = Vec::new();
         execute(&["--load".into(), path.display().to_string()], &mut output).unwrap();
         let policy: serde_json::Value = serde_json::from_slice(&output).unwrap();
-        assert_eq!(policy["native"]["ids"][0], "agy-gemini-4-hydrogen-high");
+        assert_eq!(policy["native"]["ids"][0], HELIUM_LEG);
         assert_eq!(policy["required"]["ids"][0], "opencode-go-muse-ember");
     }
 }
@@ -95,13 +98,13 @@ fn policy_prioritizes_available_legs_and_preserves_required_slots() {
     let mut available = [
         "opencode-go-subq-savant",
         "opencode-go-muse-ember",
-        "agy-gemini-4-hydrogen-high",
+        HELIUM_LEG,
     ];
     available.sort_by_key(|leg| policy.native.ranks[leg]);
     assert_eq!(
         available,
         [
-            "agy-gemini-4-hydrogen-high",
+            HELIUM_LEG,
             "opencode-go-muse-ember",
             "opencode-go-subq-savant"
         ]

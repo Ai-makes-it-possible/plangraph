@@ -1,7 +1,7 @@
 {
   "native": {
     "ids": [
-      "agy-gemini-4-hydrogen-high",
+      "agy-gemini-helium-high",
       "opencode-go-muse-ember",
       "opencode-meta-muse-ember",
       "opencode-go-subq-savant",
@@ -22,8 +22,8 @@
       "agy-claude-sonnet-5-5-high": 9,
       "agy-gemini-4-argon-low": 30,
       "agy-gemini-4-argon-medium": 31,
-      "agy-gemini-4-hydrogen-high": 0,
       "agy-gemini-4-neon-medium": 8,
+      "agy-gemini-helium-high": 0,
       "claude-sonnet-5-5-high": 11,
       "codex": 5,
       "mimo-v2.6-flash": 12,

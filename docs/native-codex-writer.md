@@ -844,7 +844,11 @@ and stores the report in the run record. Graph access and promotion use the
 ### Review admission deadline
 
 When `PLANGRAPH_NATIVE_REVIEW_CLI` selects a review CLI, native writer route
-preview and ordinary seat launch use that command.
+preview and ordinary seat launch use that command. An admitted AGY Helium review
+uses the existing Hydrogen launch template and quota key. The spawner binds the
+Helium model argument before starting the CLI and records the actual review seat.
+Protected routes retain their admitted first seat and witness precedence during
+selection and launch fallthrough.
 
 The native writer shares one deadline across route and seat attempts, receipt
 locks and remote refreshes. Set `PLANGRAPH_NATIVE_REVIEW_SECONDS` on the writer

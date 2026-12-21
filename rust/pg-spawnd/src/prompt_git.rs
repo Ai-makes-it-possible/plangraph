@@ -115,6 +115,11 @@ pub(crate) fn list_changed_files(
         InlineDiffError::TooLarge => InlineDiffError::Git,
         other => other,
     })?;
+    changed_names(bytes)
+}
+
+/// Decode Git's NUL-delimited names without losing bytes that could affect policy.
+fn changed_names(bytes: Vec<u8>) -> Result<Vec<String>, InlineDiffError> {
     bytes
         .split(|b| *b == 0)
         .filter(|s| !s.is_empty())
@@ -124,6 +129,49 @@ pub(crate) fn list_changed_files(
                 .map_err(|_| InlineDiffError::Git)
         })
         .collect()
+}
+
+/// Read names from the adapter's local merge-base comparison under a byte and time bound.
+pub(crate) fn route_paths(reference: &serde_json::Value) -> Result<Vec<String>, InlineDiffError> {
+    let root = reference["repo"]
+        .as_str()
+        .map(Path::new)
+        .filter(|root| root.is_absolute())
+        .ok_or(InlineDiffError::Git)?;
+    let base = reference["base"].as_str().ok_or(InlineDiffError::Git)?;
+    let head = reference["head"].as_str().ok_or(InlineDiffError::Git)?;
+    let mut cmd = workspace_resolver::git_command(root);
+    cmd.args([
+        "--no-replace-objects",
+        "--literal-pathspecs",
+        "-c",
+        "core.fsmonitor=false",
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--name-only",
+        "--no-renames",
+        "-z",
+        "--end-of-options",
+        &format!("{base}...{head}"),
+        "--",
+    ]);
+    if let Some(paths) = reference["paths"].as_array() {
+        for path in paths {
+            cmd.arg(path.as_str().ok_or(InlineDiffError::Git)?);
+        }
+    }
+    cmd.stdout(Stdio::piped()).stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    changed_names(collect_diff(
+        cmd.spawn().map_err(|_| InlineDiffError::Git)?,
+        16 * 1024 * 1024,
+        Duration::from_secs(10),
+    )?)
 }
 
 pub(crate) fn collect_diff(

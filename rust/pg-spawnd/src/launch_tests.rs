@@ -608,6 +608,10 @@ print(json.dumps(dict(argv=['/bin/echo', 'VERDICT: PASS\nFILES READ: f'], cwd=re
         .env(CHILD, &dir.0)
         .env("PG_SPAWND_ADAPTER", route)
         .env("PG_SPAWND_LAUNCH_CMD", launch)
+        .env(
+            "PYTHONPATH",
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src"),
+        )
         .env("XDG_CONFIG_HOME", dir.join("config"))
         .output()
         .unwrap();
@@ -689,4 +693,45 @@ assert writer_env == {}
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+/// Bind only the AGY model argument and keep the planner's Hydrogen template.
+#[test]
+fn helium_review_launch_keeps_agy_quota_and_binds_exact_model_arg() {
+    use crate::leg_ref::{helium_review_ref, resolve_leg, RefError};
+    let catalog = [helium_review_ref()];
+    assert_eq!(
+        resolve_leg("gemini-helium-high", "review", &catalog).unwrap(),
+        "agy-gemini-helium-high"
+    );
+    assert_eq!(
+        resolve_leg("agy-gemini-helium-high", "implement", &catalog),
+        Err(RefError::Role)
+    );
+    let (dir, mut spec) = fixture();
+    let hydrogen = "gemini-4-hydrogen-high";
+    spec["argv"] = json!(["agy", "--model", hydrogen, "--label", hydrogen]);
+    std::fs::write(dir.join("spec"), spec.to_string()).unwrap();
+    let adapter = script(
+        &dir,
+        &format!("cd '{}' || exit 1; cat > request; cat spec", dir.display()),
+    );
+    for (role, model, id) in [
+        ("review", "gemini-helium-high", "agy-gemini-helium-high"),
+        ("implement", hydrogen, "agy-gemini-4-hydrogen-high"),
+    ] {
+        let mut req = json!({"role":role,"leg":{"id":id,"model":model,"harness":"agy"}});
+        let result = adapter
+            .request_for_launch(&dir, &mut req, Duration::from_secs(5))
+            .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+        assert_eq!(
+            result.spec.argv,
+            ["agy", "--model", model, "--label", hydrogen]
+        );
+        let passed: Value =
+            serde_json::from_slice(&std::fs::read(dir.join("request")).unwrap()).unwrap();
+        assert_eq!(passed["leg"]["model"], hydrogen);
+        assert_eq!(passed["leg"]["id"], "agy-gemini-4-hydrogen-high");
+        assert_eq!(req["leg"]["id"], id);
+    }
 }

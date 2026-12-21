@@ -441,9 +441,25 @@ fn cli_kind_cannot_select_a_skipped_model() {
 fn stderr_quota_survives_missing_log_and_sonnet_uses_the_model_store() {
     let dir = tempfile::tempdir().unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    for (harness, model) in [
-        ("agy", "gemini-4-hydrogen-high"),
-        ("claude", "claude-sonnet-5-5-high"),
+    for (leg_id, harness, model, quota_model) in [
+        (
+            "agy-gemini-4-hydrogen-high",
+            "agy",
+            "gemini-4-hydrogen-high",
+            "gemini-4-hydrogen-high",
+        ),
+        (
+            "agy-gemini-helium-high",
+            "agy",
+            "gemini-helium-high",
+            "gemini-4-hydrogen-high",
+        ),
+        (
+            "claude-sonnet-5-5-high",
+            "claude",
+            "claude-sonnet-5-5-high",
+            "claude-sonnet-5-5-high",
+        ),
     ] {
         let id = new_run_id();
         let record = crate::runs::create(dir.path(), &id, "fixture", json!({
@@ -452,10 +468,11 @@ fn stderr_quota_survives_missing_log_and_sonnet_uses_the_model_store() {
         assert!(!record.path().with_file_name("live.log").exists());
         let argv = quota_args(
             &record,
-            &json!({"harness":harness,"model":model}),
+            &json!({"id":leg_id,"harness":harness,"model":model}),
             &json!({"account":"fixture-A"}),
         )
         .unwrap();
+        assert_eq!(argv[2], quota_model);
         let output = test_python::command()
             .current_dir(&root)
             .env("PYTHONPATH", root.join("src"))
@@ -652,7 +669,7 @@ fn routed_review_excludes_argon_from_primary_and_fallback_slots() {
     let low = argon("low");
     let medium = argon("medium");
     let muse = json!({"id":"opencode-go-muse-ember","harness":"opencode",
-        "model":"opencode-go/muse-ember-1.1-free"});
+        "model":"opencode-go/muse-ember-1.1-free","effort":"max"});
     let args = json!({"role":"review"});
     let plan = json!({"first_leg":low,"legs":[low,muse,medium],
         "review_seats":[low,muse],"seat_coverage":[{"leg":low["id"]},{"leg":muse["id"]}],
@@ -673,20 +690,23 @@ fn agy_cli_selector_refuses_a_stale_neon_route() {
     assert!(select(args.as_object().unwrap(), route.to_string()).is_err());
 }
 
+/// An ordinary AGY selection uses Helium and removes the retired Argon rows.
 #[test]
-fn agy_cli_selector_keeps_hydrogen_and_drops_retired_argon() {
+fn agy_cli_selector_binds_helium_and_drops_retired_argon() {
     let args = json!({"leg":"agy-cli"});
     let neon =
         json!({"id":"agy-gemini-4-neon-high", "harness":"agy", "model":"gemini-4-neon-high"});
     let hydrogen = json!({"id":"agy-gemini-4-hydrogen-high", "harness":"agy", "model":"gemini-4-hydrogen-high"});
     let retired =
         json!({"id":"agy-gemini-4-argon-low", "harness":"agy", "model":"gemini-4-argon-low"});
+    let helium =
+        json!({"id":"agy-gemini-helium-high", "harness":"agy", "model":"gemini-helium-high"});
     let route = json!({"first_leg":retired, "legs":[retired, neon, hydrogen]});
     let selected = select(args.as_object().unwrap(), route.to_string())
         .ok()
-        .expect("Hydrogen remains eligible");
+        .expect("Hydrogen admission supplies the Helium seat");
     assert_eq!(
         serde_json::from_str::<Value>(&selected).unwrap(),
-        json!({"first_leg":hydrogen, "legs":[hydrogen]})
+        json!({"first_leg":helium, "legs":[helium]})
     );
 }

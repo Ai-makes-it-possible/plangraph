@@ -362,13 +362,21 @@ writer family. `opencode-go-deepseek-v4-flash` can substitute for SubQ.
 `missing_key: META_API_KEY` while the key is absent). `opencode-go-subq-savant`
 (`opencode-go/subq-savant-1.4-free`, family `subq`, 4,194,304-token window, `benchmark_optional=True`)
 serves research and review and participates in the D-7340 required chain. Cards whose
-estimate exceeds the `1m` window class prefer it first while smaller cards do not. Rule 3.66(f10), D-6738 and D-6787,
-route ordinary Claude heads to Hydrogen-high and use eligible smart legs for other heads.
+estimate exceeds the `1m` window class prefer it first. Ordinary native reviews
+prefer admitted Gemini Helium high, Muse Ember max, SubQ Savant, then Sonnet.
+High or critical risk and unrelated tags retain this preference and the planner's
+coverage requirements. Explicit or inferred `auth` and `secrets` tags, an unreadable
+comparison, verified train-delta reviews, required witnesses, D-6804 and OpenAI
+writers without Anthropic preserve the admitted order. Required pairs, review parts,
+large-context reviews, and explicit seats retain their own constraints.
 When the preferred smart seat is limited or its native admission slots are full, the
 two weak seats launch as a group. A smart run with no verdict tries eligible smart
 alternates first. The protected credential, train, and separate GPT-head policies keep their own routes.
 For an exact GPT-head diff, Hydrogen-high and MiMo Pro (bounded repository tools)
-precede eligible Claude fallbacks.
+precede eligible Claude fallbacks. Native Muse insertion, health demotion and
+launch fallthrough respect gateway-witness precedence. The `agy-cli` and
+`claude-cli` selectors refuse when selecting a CLI seat would cross that boundary
+or change the first leg of a protected route.
 A review route that cannot seat its families refuses before any run is queued, base admission or context pack, with `two distinct review families unavailable: seated <families>; missing <family> (<leg>: <skip reason>), ...` (`planner.seats.plan_refusal_reason`).
 An ordinary required review pair takes the first two distinct canonical families
 from the admitted route, outside the writer and caller exclusions. A shortage
@@ -552,7 +560,10 @@ The native route reports active review records in
 When a catalog bucket fills, a queued review reserves only the first leg of
 the current route and asks the planner again at each poll. If the planner
 moves the review to another leg on the same harness, admission returns
-`seat_leg_limited` for the existing fallback path. A smart review with no
+`seat_leg_limited` for the existing fallback path. The same result applies when
+a queued reroute finds no admitted CLI leg or a selector refuses to cross a
+witness boundary or change a protected first leg. Late reroutes return
+`seat_queue_timeout`, and other parameter errors propagate. A smart review with no
 available slot goes to the weak pair. `route_policy.json` supplies the
 queue timing and limits for legs outside the catalog rules. A contended bucket
 lock uses the remaining admission budget and returns `seat_queue_timeout` when

@@ -9,7 +9,7 @@ use std::{
 pub(super) type RepoMap = std::collections::BTreeMap<String, pg_worker_core::hosts::RepoEntry>;
 
 /// Resolve each required writer source once before the launch adapter sees the card.
-pub(super) fn prepare_writers(
+pub(crate) fn prepare_writers(
     state: &Path,
     request: &Value,
     repos: &RepoMap,
@@ -21,7 +21,8 @@ pub(super) fn prepare_writers(
     Ok(request)
 }
 
-/// Supply registered head exclusions for native Muse route planning.
+/// Supply registered head exclusions independently for compatibility tests.
+#[cfg(all(test, unix))]
 pub(crate) fn with_head_writers(request: &Value, repos: &RepoMap) -> Result<Value, ToolError> {
     let mut request = request.clone();
     add_registered_head_writers(&mut request, repos)?;

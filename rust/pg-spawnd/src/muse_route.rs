@@ -93,11 +93,15 @@ pub(crate) fn extend_route(plan: &mut Value, args: &Args, installed: bool) {
         }
         return;
     }
+    let policy = crate::cli_review::policy::preserve_order(plan);
+    if role == "review" && policy && card["required_review_pair"] != true {
+        return;
+    }
     let before = |id: &Value| LEG["before"].as_array().unwrap().contains(id);
     let Some(legs) = plan["legs"].as_array_mut() else {
         return;
     };
-    let index = legs
+    let mut index = legs
         .iter()
         .position(|leg| before(&leg["id"]))
         .unwrap_or_else(|| {
@@ -109,6 +113,26 @@ pub(crate) fn extend_route(plan: &mut Value, args: &Args, installed: bool) {
                 legs.len()
             }
         });
+    let witness_floor = if role == "review" {
+        match legs
+            .iter()
+            .rposition(crate::cli_review::policy::witness_boundary)
+        {
+            Some(_) if selected || card["required_review_pair"] == true => return,
+            Some(witness) => {
+                index = index.max(witness + 1);
+                witness + 1
+            }
+            None => 0,
+        }
+    } else {
+        0
+    };
+    let replaceable: Vec<_> = legs[witness_floor..]
+        .iter()
+        .filter(|leg| before(&leg["id"]))
+        .map(|leg| leg["id"].clone())
+        .collect();
     if selected {
         legs.insert(0, leg().clone());
         if args.get("no_fallthrough") == Some(&json!(true)) {
@@ -122,7 +146,7 @@ pub(crate) fn extend_route(plan: &mut Value, args: &Args, installed: bool) {
         plan["error"] = Value::Null;
     }
     if role == "review" {
-        replace_seat(plan, before);
+        replace_seat(plan, |id| replaceable.contains(id));
         if card["required_review_pair"] == true {
             require_pair(plan, args);
         }

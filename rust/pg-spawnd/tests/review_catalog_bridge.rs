@@ -47,7 +47,7 @@ fn review_projection_transport_failure_keeps_packaged_data() {
     let catalog = checkout.join("catalog/ai-registry.json");
     let load = |file: &std::path::Path| projection(&["--load"], file, &["gpt-6.2-sol-medium"]);
     let packaged = load(&checkout.join("src/plangraph/config/spawner-review-order.json"));
-    assert_eq!(packaged["native"]["ids"][0], "agy-gemini-4-hydrogen-high");
+    assert_eq!(packaged["native"]["ids"][0], "agy-gemini-helium-high");
     let catalog = projection(&["--catalog"], &catalog, &[]);
     assert!(catalog["models"]
         .as_object()
@@ -130,10 +130,9 @@ const PLANNER_LEAD: &[&str] = &[
     "agy-gemini-4-hydrogen-high",
 ];
 
-/// Compare Python probes with the legacy route and native probes with the catalog ranks.
-#[test]
-fn test_review_probe_coverage_equals_review_route() {
-    let result = planner_fixture(
+/// Observe the frozen planner's review route and probe inventory from the same fixture.
+fn frozen_planner_probe_fixture() -> Value {
+    planner_fixture(
         r#"
 from plangraph.routing_support.leg_state import LegStateStore
 plan = route('openai', LegStateStore(root / 'legs.sqlite'))
@@ -146,7 +145,13 @@ print(json.dumps({
                      if leg not in unconfigured],
 }))
 "#,
-    );
+    )
+}
+
+/// Compare Python probes with the legacy route and native probes with the catalog ranks.
+#[test]
+fn test_review_probe_coverage_equals_review_route() {
+    let result = frozen_planner_probe_fixture();
     assert_eq!(result["route"], result["eligible_probes"]);
     assert_eq!(result["all_probes"], result["probe_policy"]);
     let route = result["route"].as_array().unwrap();
@@ -355,4 +360,31 @@ print(json.dumps({
     }
     assert_eq!(result["recovered"], true);
     assert_eq!(result["status_after"], "ok");
+}
+
+/// The Rust catalog exposes Helium while the frozen planner still admits Hydrogen.
+#[test]
+fn native_helium_order_preserves_frozen_planner_compatibility() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+        .args(["render-review-order", "--catalog"])
+        .arg(root.join("catalog/ai-registry.json"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let catalog: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let alias = &catalog["policy"]["spawner_seats"]["agy-gemini-helium-high"];
+    assert_eq!(alias["roles"], serde_json::json!(["review"]));
+    assert_eq!(alias["planner_leg"], "agy-gemini-4-hydrogen-high");
+    let result = frozen_planner_probe_fixture();
+    assert!(result["route"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|id| id == "agy-gemini-4-hydrogen-high"));
+    assert!(result["route"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|id| id != "agy-gemini-helium-high"));
 }

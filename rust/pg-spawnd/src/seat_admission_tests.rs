@@ -197,9 +197,7 @@ fn a_limit_that_leaves_only_sibling_legs_of_the_harness_is_refused() {
 #[test]
 fn the_agy_cli_selector_keeps_secondary_agy_legs_out_of_the_queue_fallback() {
     let state = tempfile::tempdir().unwrap();
-    let _full = admit(state.path(), plan(&[HYDROGEN], 1, 600.0), &mut quiet())
-        .okay()
-        .1;
+    let helium = crate::review_order_catalog::HELIUM_LEG;
     // `leg: agy-cli` filters the route to the eligible agy legs before admission.
     let args: crate::placement::Args = serde_json::from_value(json!({"leg": "agy-cli"})).unwrap();
     let sonnet = leg("agy-claude-sonnet-5-5-high");
@@ -209,7 +207,11 @@ fn the_agy_cli_selector_keeps_secondary_agy_legs_out_of_the_queue_fallback() {
         "seat_admission": {"legs": {HYDROGEN: 1}, "queue_wait_seconds": 0.0}});
     let selected = crate::cli_review::select(&args, routed.to_string()).okay();
     let selected: Value = serde_json::from_str(&selected).unwrap();
-    assert_eq!(selected["legs"], json!([leg(HYDROGEN), sonnet]));
+    assert_eq!(selected["legs"], json!([leg(helium), sonnet]));
+    let _full = admit(state.path(), selected.clone(), &mut quiet())
+        .okay()
+        .1
+        .unwrap();
     match admit(state.path(), selected, &mut quiet()) {
         Err(ToolError::Refused { message, .. }) => {
             assert!(message.starts_with("seat_queue_timeout:"), "{message}")
@@ -327,11 +329,11 @@ fn a_stale_reservation_no_record_names_stops_counting_after_the_ttl() {
 }
 
 #[test]
-fn a_route_with_no_leg_of_the_harness_left_while_queued_is_leg_limited() {
-    struct NoLeg(f64);
+fn queued_review_uses_weak_pair_when_a_selector_becomes_unavailable() {
+    struct NoLeg(f64, Option<ToolError>);
     impl Ports for NoLeg {
         fn route(&mut self) -> Result<Value, ToolError> {
-            Err(crate::placement::parameter(crate::cli_review::NO_LEG))
+            Err(self.1.take().expect("one queued reroute"))
         }
         fn now(&self) -> f64 {
             self.0
@@ -341,19 +343,70 @@ fn a_route_with_no_leg_of_the_harness_left_while_queued_is_leg_limited() {
         }
     }
     let state = tempfile::tempdir().unwrap();
-    let _full = admit(state.path(), plan(&[HYDROGEN], 1, 600.0), &mut quiet())
+    let full = admit(state.path(), plan(&[HYDROGEN], 1, 600.0), &mut quiet())
         .okay()
-        .1;
-    match admit(
-        state.path(),
-        plan(&[HYDROGEN], 1, 600.0),
-        &mut NoLeg(1000.0),
-    ) {
-        Err(ToolError::Refused { message, .. }) => {
-            assert!(message.starts_with("seat_leg_limited:"), "{message}")
+        .1
+        .unwrap();
+    let agy = leg(HYDROGEN);
+    let witness = json!({"id":"mimo-v2.6-pro","harness":"opencode","model":"mimo/mimo-v2.6-pro"});
+    let subq = leg("opencode-go-subq-savant");
+    let sonnet =
+        json!({"id":"claude-sonnet-5-5-high","harness":"claude","model":"claude-sonnet-5-5-high"});
+    for (selector, card, reroute, diagnostic) in [
+        (
+            "agy-cli",
+            json!({}),
+            json!({"first_leg":subq,"legs":[subq]}).to_string(),
+            crate::cli_review::NO_LEG,
+        ),
+        (
+            "agy-cli",
+            json!({}),
+            json!({"first_leg":witness,"legs":[witness,agy]}).to_string(),
+            "agy-cli would place an unwitnessed review leg ahead of a witness-capable leg",
+        ),
+        (
+            "claude-cli",
+            json!({"risk_tags":["auth"]}),
+            json!({"first_leg":subq,"legs":[subq,sonnet]}).to_string(),
+            "claude-cli would change the first leg of a protected review route",
+        ),
+        (
+            "agy-cli",
+            json!({}),
+            String::from("invalid"),
+            "invalid review route",
+        ),
+    ] {
+        let args = json!({"role":"review","leg":selector,"card":card});
+        let error = crate::cli_review::select(args.as_object().unwrap(), reroute)
+            .expect_err("queued selector no longer has an available seat");
+        assert!(matches!(&error, ToolError::Refused {message, ..} if message == diagnostic));
+        match admit(
+            state.path(),
+            plan(&[HYDROGEN], 1, 600.0),
+            &mut NoLeg(1000.0, Some(error)),
+        ) {
+            Err(error) if diagnostic == "invalid review route" => {
+                assert_eq!(error.into_error_data().message, diagnostic);
+            }
+            Err(error) => {
+                assert!(
+                    is_queue_refusal(&error),
+                    "{}",
+                    error.into_error_data().message
+                );
+                assert!(error
+                    .into_error_data()
+                    .message
+                    .starts_with("seat_leg_limited:"));
+            }
+            Ok(_) => panic!("a selector refusal must not reserve a seat"),
         }
-        _ => panic!("an emptied harness route must refuse as leg limited"),
     }
+    drop(full);
+    let (count, _) = occupied(state.path(), &[], HYDROGEN, 1010.0);
+    assert_eq!(count, 0);
 }
 
 /// Each group of a split review needs its own slot, so a split larger than the bound is capped too.
