@@ -323,16 +323,16 @@ fn duplicate_run_preserves_live_and_finished_ownership() {
     until(|| read(&s, 0)["first_heartbeat_at"].is_number());
     let counts = s.counts();
     let mut duplicate = spec(d.path(), 0, "exit 0");
-    duplicate
-        .base
-        .insert("owner".into(), "duplicate-owner".into());
+    duplicate.base.insert("owner".into(), "other".into());
     assert!(matches!(
         s.start(duplicate),
         Err(SupervisorError::DuplicateRun)
     ));
     let after = read(&s, 0);
-    for field in ["run_id", "owner", "job_id", "pid", "proc", "status"] {
-        assert_eq!(after[field], record[field], "duplicate changed {field}");
+    for field in ["run_id", "owner", "host", "job_id", "pid", "proc", "status"] {
+        let (before, after) = (&record[field], &after[field]);
+        assert!(!before.is_null() && !after.is_null(), "missing {field}");
+        assert_eq!(after, before, "duplicate changed {field}");
     }
     assert_eq!(s.counts(), counts);
     assert_eq!(s.cancel("run-0"), CancelOutcome::Requested);

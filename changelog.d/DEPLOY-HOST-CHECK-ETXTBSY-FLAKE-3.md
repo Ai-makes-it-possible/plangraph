@@ -1,0 +1,1 @@
+- Verify the host command runner retries busy executables and duplicate run refusals preserve host ownership.
