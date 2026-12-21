@@ -2,8 +2,8 @@
 
 plan_source: Supplied item contract for plangraph:ROUTE-UTILITY-FUNCTION-RANKS-IN-PRODUCTION, batch sb11-1102
 base commit: 38e38aaee
-card SHA-256: 62ece454916b8a0ac69b79435be253baf4a1ba842d033a68d5b1acb45940616c
-tree SHA-256: 5cd98e834a0722dc090ffb3436a384e819fd334ad4a4b0c7df821fff454c4a02
+card SHA-256: 0c8e57826c6b5a27b7c6199d7c185d3735fccb282cc55b5c90597fde26854abd
+tree SHA-256: 43e66b7862f2641bd689ab9578e36122dc687531c270ac4702d555cccf2f5500
 evidence_after_deploy: After authorized host sync, attach implement, review and research route output for each host's current policy generation. Verify every eligible row carries a scored measurement or prior and that a better eligible measured score ranks first within its band.
 
 ## Objective
@@ -36,9 +36,9 @@ Reuse exact benchmark identity, own-run aggregation, existing rank rules and the
 
 ## Tests
 
-- **E1**, changed, `rust/pg-spawnd/tests/benchmark_rows.rs`, `live_route_uses_scored_measured_and_prior_candidates` drives implement, review and research route JSON with measured, prior and missing-cost cells. Verify off uses the fixed order, on uses utility, and invalid coverage yields one structured whole-route fallback.
-- **E2**, changed, `rust/pg-spawnd/tests/review_route_policy.rs`, `utility_preserves_required_review_coverage_and_hard_constraints` drives review route with high-scoring but ineligible candidates.
-- **E3**, changed, `rust/plangraph-cli/tests/bench_fetch.rs`, `catalog_publishes_provenanced_priors_for_enabled_cells` drives a real SQLite upgrade and two publications. Check same-cell measured precedence, score penalty and provenance, and prove a malformed generation leaves the previous one readable.
+- **E1**, new test in a changed file, `rust/pg-spawnd/tests/benchmark_rows.rs`, `live_route_uses_scored_measured_and_prior_candidates` drives implement, review and research route JSON with measured, prior and missing-cost cells. Verify off uses the fixed order, on uses utility, and invalid coverage yields one structured whole-route fallback.
+- **E2**, new test in a changed file, `rust/pg-spawnd/tests/review_route_policy.rs`, `utility_preserves_required_review_coverage_and_hard_constraints` drives review route with high-scoring but ineligible candidates.
+- **E3**, new test in a changed file, `rust/plangraph-cli/tests/bench_fetch.rs`, `catalog_publishes_provenanced_priors_for_enabled_cells` drives a real SQLite upgrade and two publications. Check same-cell measured precedence, score penalty and provenance, and prove a malformed generation leaves the previous one readable.
 
 ## Non-goals
 
@@ -48,6 +48,8 @@ Document this cut in `docs/spawner/UTILITY-RANKING.md`. The spawner area fragmen
 
 ## Acceptance
 
-Run `test -f rust/pg-spawnd/src/route_planner.rs && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test benchmark_rows --test review_route_policy && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test bench_fetch` and the card smoke checks. Verify every listed E-row runs at its named target. Attach green CI and the item's required independent review.
+Run `test -f docs/specs/ROUTE-UTILITY-LIVE.md && test -f rust/pg-spawnd/src/route_planner.rs && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test benchmark_rows --test review_route_policy && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test bench_fetch` and the card smoke checks. Verify every listed E-row runs at its named target. Attach green CI and the item's required independent review.
 
-The required planner path in the card blocks readiness until R11 lands. Before import, record the reviewed utility-shadow revision and the LIVE-FENCE owner and activation receipt contract in the keeper dependencies. The fixture verifies the fixed default and exercises the approved-generation branch explicitly. Host activation follows that separate GO.
+Before import, recover and amend the earlier reviewed ROUTE-UTILITY-LIVE triplet on its original lane. Record that item and R11 as keeper predecessors, with the LIVE-FENCE activation receipt contract. Both the required planner path and the recovered shadow specification are readiness inputs. A missing predecessor or evidence receipt blocks activation.
+
+ROUTE-UTILITY-LIVE owns the retired-source guard, any required one-call D-7207 bridge in `src/plangraph/planner/routing.py::plan_spawn`, and the D-5696 ordering fixture. Its reviewed repair must verify the existing model mapping at `src/plangraph/spawner/bench_entry.py:10`, audit callers before deleting resolver definitions, and prove the fixed xhigh order in an offline fixture. The production cut consumes that Rust score and evidence. It owns neither a second shadow producer nor a second Python bridge. The fixture verifies the fixed default and exercises the approved-generation branch explicitly. Host activation follows that separate GO.

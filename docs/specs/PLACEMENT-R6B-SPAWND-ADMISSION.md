@@ -2,8 +2,8 @@
 
 plan_source: Supplied item contract for plangraph:PLACEMENT-R6B-SPAWND-ADMISSION, batch sb11-1102
 base commit: 38e38aaee
-card SHA-256: 58e249c69e565527a274e31ebaa77181ae38e81a04fdd0bc1f4e30d67791d447
-tree SHA-256: da597160b63269e50564d9052e2d66e2adfa9793167961cbf5896a1919e000d3
+card SHA-256: 36b064948534b9ee64aa519734bbcdd7304dd6a86fc65d490c1a2f96300c3aef
+tree SHA-256: 0af21156f07c87cf603a2162e250c008423fc39eb386f0f9733189e0865e07e7
 evidence_after_deploy: On the scoped SHA, capture one local writer run with pending, bound, group end, bundle and final publication receipts. Record daily queue wait per parent, admission refusals, incomplete kills and finalizer outcomes through the approved canary interval.
 
 ## Objective
@@ -33,10 +33,10 @@ Keep the landed S1A record-before-ticket, positive-death restart proof and share
 
 ## Tests
 
-- **E1**, changed, `rust/pg-spawnd/tests/placement_admission.rs`, `launch_barrier_refuses_missing_forged_or_consumed_grant` drives admit, bind, exec and release through the installed binary.
-- **E2**, changed, `rust/worker-core/src/run/supervisor_admission_tests.rs`, `host_policy_queues_by_disk_worktree_cap_and_parent` drives daemon admission with mixed parents and limits.
-- **E3**, changed, `rust/pg-spawnd/tests/native_writer_mcp.rs`, `writer_canary_finalizes_through_local_result_store` drives one local writer with a fixture remote and local bundle.
-- **E4**, changed, `rust/worker-core/src/run/supervisor_admission_tests.rs`, `incomplete_kill_keeps_worktree_until_process_exit` drives supervisor kill timeout followed by confirmed process exit.
+- **E1**, new test in a changed file, `rust/pg-spawnd/tests/placement_admission.rs`, `launch_barrier_refuses_missing_forged_or_consumed_grant` drives admit, bind, exec and release through the installed binary.
+- **E2**, new test in a changed file, `rust/worker-core/src/run/supervisor_admission_tests.rs`, `host_policy_queues_by_disk_worktree_cap_and_parent` drives daemon admission with mixed parents and limits.
+- **E3**, new test in a changed file, `rust/pg-spawnd/tests/native_writer_mcp.rs`, `writer_canary_finalizes_through_local_result_store` drives one local writer with a fixture remote and local bundle.
+- **E4**, new test in a changed file, `rust/worker-core/src/run/supervisor_admission_tests.rs`, `incomplete_kill_keeps_worktree_until_process_exit` drives supervisor kill timeout followed by confirmed process exit.
 
 ## Non-goals
 

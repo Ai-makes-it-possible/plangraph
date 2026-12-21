@@ -106,7 +106,10 @@
         "rust/plangraph-cli/tests/loaded_catalog_seed.rs",
         "rust/plangraph-cli/tests/review_part.rs",
         "rust/plangraph-cli/tests/routing_policy.rs",
-        "rust/worker-core/src/worktree_disk_tests.rs"
+        "rust/worker-core/src/worktree_disk_tests.rs",
+        "rust/pg-spawnd/src/tools_list.json",
+        "tests/test_spawnd_tools_fixture.py",
+        "rust/pg-spawnd/tests/serve_cli.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/lib.rs",
@@ -134,21 +137,21 @@
         "docs/REVIEW-METHOD.md",
         "docs/operations/spawner-writer-launch.md",
         "docs-map.d/<fragment-1>.map",
-        "rust/pg-spawnd/src/bin/plangraph-spawn.rs",
-        "docs/spawner/ROUTING-PORT.md"
+        "docs/spawner/ROUTING-PORT.md",
+        "rust/pg-spawnd/tests/serve_cli.rs"
       ],
       "forbid_paths": [
         ".github/",
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_route_policy -- --list | rg -F 'rust_planner_matches_legacy_route_for_review_writer_and_research: test' # E1",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test benchmark_rows -- --list | rg -F 'route_port_preserves_benchmark_identity_and_refusal_evidence: test' # E2",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_tools -- --list | rg -F 'route_and_launch_shadow_leave_live_state_untouched: test' # E3",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_spawn -- --list | rg -F 'native_route_and_launch_run_without_python_adapter: test' # E4",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_tools -- --list | rg -F 'installed_review_probe_preserves_all_reviewers_selector: test' # E5"
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_route_policy -- --list | rg -F 'rust_planner_matches_legacy_route_for_review_writer_and_research: test' # E1 new",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test benchmark_rows -- --list | rg -F 'route_port_preserves_benchmark_identity_and_refusal_evidence: test' # E2 new",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_tools -- --list | rg -F 'route_and_launch_shadow_leave_live_state_untouched: test' # E3 new",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_spawn -- --list | rg -F 'native_route_and_launch_run_without_python_adapter: test' # E4 new",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_tools -- --list | rg -F 'installed_review_probe_preserves_all_reviewers_selector: test' # E5 new"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_route_policy --test benchmark_rows --test placement_tools --test placement_spawn",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_route_policy --test benchmark_rows --test placement_tools --test placement_spawn --test serve_cli && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd tools::tests",
       "window_class": "256k",
       "risk_tags": [
         "migration",

@@ -46,8 +46,8 @@
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd -- --list | rg -F 'availability_refusal_deduplicates_until_semantic_state_change: test' # E1",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test route_shadow -- --list | rg -F 'refusal_trial_counts_all_eligible_parts_and_reports_guardrails: test' # E2"
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd -- --list | rg -F 'availability_refusal_deduplicates_until_semantic_state_change: test' # E1 new",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test route_shadow -- --list | rg -F 'refusal_trial_counts_all_eligible_parts_and_reports_guardrails: test' # E2 new"
       ],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd availability_refusal_deduplicates_until_semantic_state_change && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test route_shadow",
       "window_class": "128k",

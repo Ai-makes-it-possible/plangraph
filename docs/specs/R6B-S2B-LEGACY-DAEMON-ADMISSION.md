@@ -2,8 +2,8 @@
 
 plan_source: Supplied item contract for plangraph:R6B-S2B-LEGACY-DAEMON-ADMISSION, batch sb11-1102
 base commit: 38e38aaee
-card SHA-256: 2cfaa36a41ddab9d568e49fde617bfb34cd0892d0c811a8d1cd6aa6db32e3c8d
-tree SHA-256: ba52b9763fa840e7e6798228de52c5d587460baf9559a62f37a328f7bbbb9a01
+card SHA-256: 31694a51c33d344316ce746277b9ca491284b3eaa5e547f546ad53fcecc75686
+tree SHA-256: 3c65659eec16e5c5875ad8edb733a1104f82f5918eb20705461e2820cbc3d3a7
 evidence_after_deploy: No live step. Attach the named test results and the review and CI receipts required by the item.
 
 ## Objective
@@ -30,9 +30,9 @@ Use the same admission engine as daemon start. Reuse the adapter transport shape
 
 ## Tests
 
-- **E1**, changed, `rust/pg-spawnd/tests/placement_spawn.rs`, `flagged_legacy_spawn_requires_bound_run` drives CLI explicit and routed compatibility spawn.
-- **E2**, changed, `rust/pg-spawnd/tests/placement_spawn.rs`, `split_legacy_spawn_uses_the_same_exec_barrier` drives split legacy spawn through a simulated daemon.
-- **E3**, changed, `rust/pg-spawnd/tests/placement_spawn.rs`, `legacy_bridge_off_preserves_process_creation` drives same entry with bridge disabled.
+- **E1**, new test in a changed file, `rust/pg-spawnd/tests/placement_spawn.rs`, `flagged_legacy_spawn_requires_bound_run` drives CLI explicit and routed compatibility spawn.
+- **E2**, new test in a changed file, `rust/pg-spawnd/tests/placement_spawn.rs`, `split_legacy_spawn_uses_the_same_exec_barrier` drives split legacy spawn through a simulated daemon.
+- **E3**, new test in a changed file, `rust/pg-spawnd/tests/placement_spawn.rs`, `legacy_bridge_off_preserves_process_creation` drives same entry with bridge disabled.
 
 ## Non-goals
 

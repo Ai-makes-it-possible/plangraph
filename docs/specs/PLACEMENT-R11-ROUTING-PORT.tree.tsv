@@ -5,7 +5,7 @@ rust/pg-spawnd/src/adapter.rs	edit	140	transition compatibility commands to the 
 rust/pg-spawnd/src/placement.rs	edit	140	route selection, placement or job admission boundary	changed
 rust/pg-spawnd/src/launch.rs	edit	140	validate process request then enter its exec barrier	changed
 rust/pg-spawnd/src/leg_ref.rs	edit	140	resolve registered leg and catalog identity	changed
-rust/pg-spawnd/src/run_query_cli.rs	edit	140	installed spawn and durable status, wait and result doors	changed
+rust/pg-spawnd/src/run_query_cli.rs	edit	140	Dispatch installed all-reviewers probe and native run queries	changed
 rust/pg-spawnd/src/tools.rs	edit	140	dispatch daemon MCP route, catalog and job calls	changed
 rust/plangraph-cli/src/base_fresh.rs	edit	140	call the native base-fresh query	changed
 rust/plangraph-cli/src/feeder/adapters.rs	edit	140	dispatch feeder spawn and inventory through native door	changed
@@ -16,13 +16,13 @@ deploy/systemd/plangraph-review-probe.service	edit	35	switch scheduled catalog p
 docs/routing.md	edit	20	mapped documentation for benchmarks.py, legs.py, review_order.py, route_policy.py, routing.py	changed
 docs/spawner-benchmarks.md	edit	35	document the decision, refusal, recovery and acceptance contract	changed
 deploy/systemd/README.md	edit	35	contract or configuration	changed
-rust/pg-spawnd/tests/review_route_policy.rs	edit	150	E1 rust_planner_matches_legacy_route_for_review_writer_and_research	changed
-rust/pg-spawnd/tests/benchmark_rows.rs	edit	135	E2 route_port_preserves_benchmark_identity_and_refusal_evidence	changed
-rust/pg-spawnd/tests/placement_tools.rs	edit	240	E3 route_and_launch_shadow_leave_live_state_untouched; E5 installed_review_probe_preserves_all_reviewers_selector	changed
-rust/pg-spawnd/tests/placement_spawn.rs	edit	160	E4 native_route_and_launch_run_without_python_adapter	changed
+rust/pg-spawnd/tests/review_route_policy.rs	edit	150	E1 new rust_planner_matches_legacy_route_for_review_writer_and_research	changed
+rust/pg-spawnd/tests/benchmark_rows.rs	edit	135	E2 new route_port_preserves_benchmark_identity_and_refusal_evidence	changed
+rust/pg-spawnd/tests/placement_tools.rs	edit	240	E3 new route_and_launch_shadow_leave_live_state_untouched; E5 new installed_review_probe_preserves_all_reviewers_selector	changed
+rust/pg-spawnd/tests/placement_spawn.rs	edit	160	E4 new native_route_and_launch_run_without_python_adapter	changed
 changelog.d/PLACEMENT-R11-ROUTING-PORT.md	add	5	changelog	new
 docs/REVIEW-METHOD.md	edit	20	mapped documentation for base_fresh.rs, review.rs	changed
 docs/operations/spawner-writer-launch.md	edit	20	mapped documentation for writer_launch.rs	changed
 docs-map.d/<fragment-1>.map	add	1	rust/pg-spawnd/src/route_planner.rs	new
-rust/pg-spawnd/src/bin/plangraph-spawn.rs	edit	65	Expose native probe through the installed CLI dispatcher	changed
 docs/spawner/ROUTING-PORT.md	add	55	Document the amended spawner contract through the area fragment	new
+rust/pg-spawnd/tests/serve_cli.rs	edit	45	Verify discovery advertises the Rust probe selector and preserves shared catalogue parity	changed

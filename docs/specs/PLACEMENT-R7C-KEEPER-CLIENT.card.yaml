@@ -22,7 +22,12 @@
         "docs/ext-action-receipts-adopters.md",
         "rust/pg-spawnd/tests/placement_jobs.rs",
         "rust/pg-spawnd/src/keeper_broker.rs",
-        "docs/routing.md"
+        "docs/routing.md",
+        "rust/pg-spawnd/src/tools_list.json",
+        "tests/test_spawnd_tools_fixture.py",
+        "rust/worker-core/src/writer_blob.rs",
+        "rust/pg-spawnd/tests/serve_cli.rs",
+        "docs/spawner-ps.md"
       ],
       "write_set": [
         "rust/pg-spawnd/src/lib.rs",
@@ -42,7 +47,10 @@
         "docs-map.d/<fragment-1>.map",
         "rust/worker-core/src/run/monitor.rs",
         "docs/spawner/KEEPER-LEASE.md",
-        "docs/routing.md"
+        "docs/routing.md",
+        "rust/pg-spawnd/src/run_owner_client.rs",
+        "rust/pg-spawnd/tests/serve_cli.rs",
+        "docs/spawner-ps.md"
       ],
       "forbid_paths": [
         ".github/",
@@ -50,12 +58,12 @@
       ],
       "smoke_checks": [
         "test -f rust/pg-spawnd/src/keeper_broker.rs",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_jobs -- --list | rg -F 'keeper_client_fences_every_stale_execution_write: test' # E1",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_jobs -- --list | rg -F 'keeper_cancel_waits_for_proof_and_expiry_remains_unknown: test' # E2",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_jobs -- --list | rg -F 'replacement_finalizer_reconciles_durable_steps_and_preserves_conflict_blob: test' # E3",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_jobs -- --list | rg -F 'implement_wait_and_result_require_published_state: test' # E4"
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_jobs -- --list | rg -F 'keeper_client_fences_every_stale_execution_write: test' # E1 new",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_jobs -- --list | rg -F 'keeper_cancel_waits_for_proof_and_expiry_remains_unknown: test' # E2 new",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_jobs -- --list | rg -F 'replacement_finalizer_reconciles_durable_steps_and_preserves_conflict_blob: test' # E3 new",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_jobs -- --list | rg -F 'implement_wait_and_result_require_published_state: test' # E4 new"
       ],
-      "check_cmd": "test -f rust/pg-spawnd/src/keeper_broker.rs && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_jobs",
+      "check_cmd": "test -f rust/pg-spawnd/src/keeper_broker.rs && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_jobs --test serve_cli && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd tools::tests",
       "window_class": "128k",
       "risk_tags": [
         "auth",

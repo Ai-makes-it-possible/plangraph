@@ -58,10 +58,10 @@
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity -- --list | rg -Fx 'stale_local_and_remote_mcp_configs_resolve_to_selected_endpoint: test' && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity -- --exact stale_local_and_remote_mcp_configs_resolve_to_selected_endpoint | rg -Fx 'stale_local_and_remote_mcp_configs_resolve_to_selected_endpoint passed' # E1",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test mcp_run_receipts -- --list | rg -F 'daemon_cutover_reads_old_and_remote_runs_after_restart: test' # E2",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test session_lifecycle -- --list | rg -F 'session_mutations_require_router_or_watchdog_identity: test' # E3",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test mcp_run_receipts -- --list | rg -F 'project_mcp_config_uses_shim_and_preserves_gateway_precedence: test' # E4"
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity -- --list | rg -Fx 'stale_local_and_remote_mcp_configs_resolve_to_selected_endpoint: test' && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity -- --exact stale_local_and_remote_mcp_configs_resolve_to_selected_endpoint | rg -Fx 'stale_local_and_remote_mcp_configs_resolve_to_selected_endpoint passed' # E1 new",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test mcp_run_receipts -- --list | rg -F 'daemon_cutover_reads_old_and_remote_runs_after_restart: test' # E2 new",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test session_lifecycle -- --list | rg -F 'session_mutations_require_router_or_watchdog_identity: test' # E3 new",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test mcp_run_receipts -- --list | rg -F 'project_mcp_config_uses_shim_and_preserves_gateway_precedence: test' # E4 new"
       ],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity --test mcp_run_receipts --test session_lifecycle",
       "window_class": "128k",

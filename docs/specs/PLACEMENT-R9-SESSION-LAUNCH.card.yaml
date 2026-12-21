@@ -22,7 +22,7 @@
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity -- --list | rg -Fx 'verify_interrupted_launch_fixture_projection: test' && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity -- --exact verify_interrupted_launch_fixture_projection | rg -Fx 'verify_interrupted_launch_fixture_projection passed' # E1"
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity -- --list | rg -Fx 'verify_interrupted_launch_fixture_projection: test' && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity -- --exact verify_interrupted_launch_fixture_projection | rg -Fx 'verify_interrupted_launch_fixture_projection passed' # E1 new"
       ],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity",
       "window_class": "128k",

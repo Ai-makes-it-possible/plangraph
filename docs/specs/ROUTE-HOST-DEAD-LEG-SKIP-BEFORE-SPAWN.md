@@ -2,8 +2,8 @@
 
 plan_source: Supplied item contract for plangraph:ROUTE-HOST-DEAD-LEG-SKIP-BEFORE-SPAWN, batch sb11-1102
 base commit: 38e38aaee
-card SHA-256: d4d77e2e236008eb1057a4c883def7467332ae76a9327c82672c7ee094d100df
-tree SHA-256: 8496ac83c36556bc519b39a011b93b3026f25199010c92433f1b8a5dfee2f716
+card SHA-256: 8d75e112e9e4c2db74a601c3fbed4e156a444ec14f47b4de398d7d29abb70b3a
+tree SHA-256: 3d1d105853a69b8a1ebbd98bf158f97faef0c6128f58c4aad12a28a071d1de76
 evidence_after_deploy: Attach the preregistration, eligibility query and two UTC baseline weeks before activation. Compare the same denominator over two trial weeks. Record harm and benefit and the keep/drop outcome including censored eligible work.
 
 ## Objective
@@ -32,8 +32,8 @@ Keep route state and existing refusal booking separate from coalescing the repor
 
 ## Tests
 
-- **E1**, changed, `rust/pg-spawnd/src/review_part_executor_tests.rs`, `availability_refusal_deduplicates_until_semantic_state_change` drives the real review-part executor using controlled availability input and the established binary test fixtures. Assert a single refusal for an unchanged eligible head, part and route, and immediate renewed admission or refusal when that state changes.
-- **E2**, changed, `rust/plangraph-cli/tests/route_shadow.rs`, `refusal_trial_counts_all_eligible_parts_and_reports_guardrails` drives offline prospective baseline and trial replay.
+- **E1**, new test in a changed file, `rust/pg-spawnd/src/review_part_executor_tests.rs`, `availability_refusal_deduplicates_until_semantic_state_change` drives the real review-part executor using controlled availability input and the established binary test fixtures. Assert a single refusal for an unchanged eligible head, part and route, and immediate renewed admission or refusal when that state changes.
+- **E2**, new test in a changed file, `rust/plangraph-cli/tests/route_shadow.rs`, `refusal_trial_counts_all_eligible_parts_and_reports_guardrails` drives offline prospective baseline and trial replay.
 
 ## Non-goals
 

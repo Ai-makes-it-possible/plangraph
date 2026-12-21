@@ -2,8 +2,8 @@
 
 plan_source: Supplied item contract for plangraph:ROUTE-REPLAY-EVAL, batch sb11-1102
 base commit: 38e38aaee
-card SHA-256: 3b5c3d2ea99b0630dbb26095200cbbccac0ec54efb43600ef4c8eac63ab3c80e
-tree SHA-256: 19594db93fb2b11048140c2c4e548cbbfed6eb4b2817472e4789d7b5acc5047f
+card SHA-256: 1113b64ad9b9c16abf8b63285f3e00e4a44bb46614717573ddbd4d72d751e8dc
+tree SHA-256: 57ef97b4fcaab91d6250a5f2672abe614dea23dfa7a5bd942a7adf15962300c0
 evidence_after_deploy: Attach input manifests, matched and excluded counts, the replay output and one recorded router disposition per class.
 
 ## Objective
@@ -31,8 +31,8 @@ Retain the route-shadow live metrics and existing structured router ruling conve
 
 ## Tests
 
-- **E1**, changed, `rust/plangraph-cli/tests/route_shadow.rs`, `paired_twenty_card_replay_matches_hand_calculation` drives installed plangraph route-replay on paired outcomes and live rows.
-- **E2**, changed, `rust/plangraph-cli/tests/route_shadow.rs`, `replay_handles_sparse_cells_and_threshold_edges` drives 19-card, exact ten point, and missing cost fixtures.
+- **E1**, new test in a changed file, `rust/plangraph-cli/tests/route_shadow.rs`, `paired_twenty_card_replay_matches_hand_calculation` drives installed plangraph route-replay on paired outcomes and live rows.
+- **E2**, new test in a changed file, `rust/plangraph-cli/tests/route_shadow.rs`, `replay_handles_sparse_cells_and_threshold_edges` drives 19-card, exact ten point, and missing cost fixtures.
 
 ## Non-goals
 

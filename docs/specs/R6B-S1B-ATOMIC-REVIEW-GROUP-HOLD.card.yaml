@@ -46,9 +46,9 @@
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd -- --list | rg -F 'review_group_binds_all_required_members_before_launch: test' # E1",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib -- --list | rg -F 'group_refusal_releases_every_hold_before_any_launch: test' # E2",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd -- --list | rg -F 'startup_reclaims_only_proven_unstarted_group_members: test' # E3"
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd -- --list | rg -F 'review_group_binds_all_required_members_before_launch: test' # E1 new",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib -- --list | rg -F 'group_refusal_releases_every_hold_before_any_launch: test' # E2 new",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd -- --list | rg -F 'startup_reclaims_only_proven_unstarted_group_members: test' # E3 new"
       ],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib group_refusal_releases_every_hold && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd group_",
       "window_class": "128k",

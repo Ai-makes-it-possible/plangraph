@@ -2,8 +2,8 @@
 
 plan_source: Supplied item contract for plangraph:PLACEMENT-R9-SESSION-LAUNCH, batch sb11-1102
 base commit: 38e38aaee
-card SHA-256: 62591b174adcc1cec5cb4798b93aebb5fbc389b1f6d46fb6f0583cd534814d1c
-tree SHA-256: 170cba2d0982ddf1945dcb17d0317f4f89fdd475e433864443834fbb968f0580
+card SHA-256: 933a447cef39f863b2450d1ecaa298ebd04a8cf1b2f0064103a6b74cd6065584
+tree SHA-256: 4d0181fa2ed41fdc4597fb6fce4a9ad42dbe7a335ad9adbe28e7892a4a150762
 evidence_after_deploy: Attach the 57-row parity cross-reference, interruption fixture outputs and a shadow log with no unexplained diff. Attach one Q6 record each for the workstation, the Dell worker and the shared coding host, with one quiet swap at a time. Verify the rollback window, old session MCP tools disabled at the approved step and separate authorization per SHA.
 
 ## Objective
@@ -30,7 +30,7 @@ Use the landed Rust verb and fixtures. If a fixture or shadow mismatch reveals a
 
 ## Tests
 
-- **E1**, changed, `rust/pg-spawnd/tests/fleet_launch_parity.rs`, `verify_interrupted_launch_fixture_projection` drives installed session verb, counter and interrupted SSH fixture coverage.
+- **E1**, new test in a changed file, `rust/pg-spawnd/tests/fleet_launch_parity.rs`, `verify_interrupted_launch_fixture_projection` drives installed session verb, counter and interrupted SSH fixture coverage.
 
 ## Non-goals
 

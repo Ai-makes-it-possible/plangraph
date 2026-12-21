@@ -26,8 +26,8 @@
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test route_shadow -- --list | rg -F 'paired_twenty_card_replay_matches_hand_calculation: test' # E1",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test route_shadow -- --list | rg -F 'replay_handles_sparse_cells_and_threshold_edges: test' # E2"
+        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test route_shadow -- --list | rg -F 'paired_twenty_card_replay_matches_hand_calculation: test' # E1 new",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test route_shadow -- --list | rg -F 'replay_handles_sparse_cells_and_threshold_edges: test' # E2 new"
       ],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test route_shadow",
       "window_class": "128k",

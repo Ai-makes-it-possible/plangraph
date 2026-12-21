@@ -2,8 +2,8 @@
 
 plan_source: Supplied item contract for plangraph:PLACEMENT-R11-ROUTING-PORT, batch sb11-1102
 base commit: 38e38aaee
-card SHA-256: d1ee644d8271e5a0d5a6b28e05b040c2b6ea89680197a8cb8ac9befea18739ad
-tree SHA-256: 2eb11db778260cae5ea821b0c87ec80e924289df204e99a7b8eca534644c0c6b
+card SHA-256: 988ba89ec5fc9e4c9f39704e58bb79360bf0db1f802f7cd3a4e595bc6c90c1e7
+tree SHA-256: 39ad15b4e53fb210312f636b93445baa12ee714215dba37ab3d44565750d5423
 evidence_after_deploy: Record the compared function, input generation, covered CLI and daemon entries, and resolved mismatches for every cut. Attach final dependency and deployed import read-back before removing the adapter.
 
 ## Objective
@@ -28,7 +28,7 @@ E3. Preserve the response and side-effect ordering at `rust/pg-spawnd/src/launch
 
 E4. Migrate the Rust CLI callers in this card and exercise the installed daemon with no Python adapter for native route and launch. Use the verified Python consumers in the read set as compatibility controls, including tools, embedded Python and package-level imports. A fresh full import inventory is a prerequisite of any later deletion card. Check remaining imports and deployed consumers when planning later deletion.
 
-E5. Add `probe --all-reviewers` to the native installed spawn CLI dispatcher and forward the same typed selector from the MCP probe through `rust/pg-spawnd/src/placement.rs`. Match the scheduled command at `deploy/systemd/plangraph-review-probe.service:11` for timeout, JSON envelope and exit status. Share selector validation across both doors, including the all-writers control and mutual exclusion with explicit legs. Switch the unit only after E5 proves it can run the native form. The bootstrap and watchdog files are read-only boundary evidence.
+E5. Add `probe --all-reviewers` to `rust/pg-spawnd/src/run_query_cli.rs::installed`. The shipped executable forwards argv to the daemon at `rust/pg-spawnd/src/bin/plangraph-spawn.rs:19`. Keep one dispatch path. Add the optional boolean `all_reviewers` to Rust-only MCP probe discovery in `rust/pg-spawnd/src/tools.rs::tools` and forward it through the same typed selector in `rust/pg-spawnd/src/placement.rs`. Match the scheduled command at `deploy/systemd/plangraph-review-probe.service:11` for timeout, JSON envelope and exit status. Share selector validation across both doors, including the all-writers control and mutual exclusion with explicit legs. Switch the unit only after E5 proves it can run the native form. Verify the advertised selector and update the existing Rust catalogue parity assertions. The embedded shared catalogue stays compatible with frozen Python consumers. The bootstrap and watchdog files are read-only boundary evidence.
 
 ## Reuse
 
@@ -36,12 +36,12 @@ Use the existing transport and JSON contracts, catalog schema and route-policy d
 
 ## Tests
 
-- **E1**, changed, `rust/pg-spawnd/tests/review_route_policy.rs`, `rust_planner_matches_legacy_route_for_review_writer_and_research` drives daemon route with matching fixed inputs and an isolated parity process.
-- **E2**, changed, `rust/pg-spawnd/tests/benchmark_rows.rs`, `route_port_preserves_benchmark_identity_and_refusal_evidence` drives tuple lookup, role eligibility and distinct failure classes.
-- **E3**, changed, `rust/pg-spawnd/tests/placement_tools.rs`, `route_and_launch_shadow_leave_live_state_untouched` drives adapter route and launch-spec requests with disposable state.
-- **E4**, changed, `rust/pg-spawnd/tests/placement_spawn.rs`, `native_route_and_launch_run_without_python_adapter` drives installed CLI and daemon after compatibility migration.
+- **E1**, new test in a changed file, `rust/pg-spawnd/tests/review_route_policy.rs`, `rust_planner_matches_legacy_route_for_review_writer_and_research` drives daemon route with matching fixed inputs and an isolated parity process.
+- **E2**, new test in a changed file, `rust/pg-spawnd/tests/benchmark_rows.rs`, `route_port_preserves_benchmark_identity_and_refusal_evidence` drives tuple lookup, role eligibility and distinct failure classes.
+- **E3**, new test in a changed file, `rust/pg-spawnd/tests/placement_tools.rs`, `route_and_launch_shadow_leave_live_state_untouched` drives adapter route and launch-spec requests with disposable state.
+- **E4**, new test in a changed file, `rust/pg-spawnd/tests/placement_spawn.rs`, `native_route_and_launch_run_without_python_adapter` drives installed CLI and daemon after compatibility migration.
 
-- **E5**, changed, `rust/pg-spawnd/tests/placement_tools.rs`, `installed_review_probe_preserves_all_reviewers_selector` drives the native CLI and MCP probe with fixture reviewers, timeout and JSON checks, and verifies the unit invokes that supported command.
+- **E5**, new test in a changed file, `rust/pg-spawnd/tests/placement_tools.rs`, `installed_review_probe_preserves_all_reviewers_selector` drives the installed CLI and MCP probe with fixture reviewers, timeout and JSON checks. Verify the Rust `tools/list` selector and that the unit invokes the supported command.
 
 ## Non-goals
 
@@ -51,6 +51,6 @@ Document this cut in `docs/spawner/ROUTING-PORT.md`. The spawner area fragment c
 
 ## Acceptance
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_route_policy --test benchmark_rows --test placement_tools --test placement_spawn` and the card smoke checks. Verify every listed E-row runs at its named target. Attach green CI and the item's required independent review.
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_route_policy --test benchmark_rows --test placement_tools --test placement_spawn --test serve_cli && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd tools::tests` and the card smoke checks. Verify every listed E-row runs at its named target. Attach green CI and the item's required independent review.
 
 Resolve each docs-map placeholder before writer scope is installed. Derive the canonical filename from the corresponding source pattern using `rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path`. New patterns cover `rust/pg-spawnd/src/route_planner.rs`. Map to the affected documentation already listed in the write set.

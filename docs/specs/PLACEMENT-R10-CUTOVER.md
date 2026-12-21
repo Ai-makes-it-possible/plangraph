@@ -2,8 +2,8 @@
 
 plan_source: Supplied item contract for plangraph:PLACEMENT-R10-CUTOVER, batch sb11-1102
 base commit: 38e38aaee
-card SHA-256: 21a87086bb544300275d16f0763a0c60ef00c83cb80a73b603a0c277e2152f8a
-tree SHA-256: 8d25eb8537b743892a51771527c8c2d9025e31d3fd85f056784e7b5e5d44f0bf
+card SHA-256: 23bab1570dd00e0a07d15ed5ba8a82d1a775fee98cf8c445872bb9bbf0c3c2a0
+tree SHA-256: bee32b6e25f34be511c2f3dfb05194394e8448c6099c104501e5d16268c99e19
 evidence_after_deploy: Record drain by host, caller-check read-back, one admitted CLI and MCP run each with shared seat accounting, old/remote lookup across restart, and config read-back after each recycle. Under the cleanup GO, attach seven consecutive days without legacy use and confirm no Python MCP process remains.
 
 ## Objective
@@ -35,11 +35,11 @@ Keep the shim, launcher record, remote staging and owner lookup. R11 owns the pl
 
 ## Tests
 
-- **E1**, changed, `rust/pg-spawnd/tests/fleet_launch_parity.rs`, `stale_local_and_remote_mcp_configs_resolve_to_selected_endpoint` drives fresh session and saved-config respawn.
-- **E2**, changed, `rust/pg-spawnd/tests/mcp_run_receipts.rs`, `daemon_cutover_reads_old_and_remote_runs_after_restart` drives real shim round-trip around daemon restart.
-- **E3**, changed, `rust/pg-spawnd/tests/session_lifecycle.rs`, `session_mutations_require_router_or_watchdog_identity` drives ordinary session and authorized caller controls.
+- **E1**, new test in a changed file, `rust/pg-spawnd/tests/fleet_launch_parity.rs`, `stale_local_and_remote_mcp_configs_resolve_to_selected_endpoint` drives fresh session and saved-config respawn.
+- **E2**, new test in a changed file, `rust/pg-spawnd/tests/mcp_run_receipts.rs`, `daemon_cutover_reads_old_and_remote_runs_after_restart` drives real shim round-trip around daemon restart.
+- **E3**, new test in a changed file, `rust/pg-spawnd/tests/session_lifecycle.rs`, `session_mutations_require_router_or_watchdog_identity` drives ordinary session and authorized caller controls.
 
-- **E4**, changed, `rust/pg-spawnd/tests/mcp_run_receipts.rs`, `project_mcp_config_uses_shim_and_preserves_gateway_precedence` drives the committed project MCP config and the daemon's gateway input resolution.
+- **E4**, new test in a changed file, `rust/pg-spawnd/tests/mcp_run_receipts.rs`, `project_mcp_config_uses_shim_and_preserves_gateway_precedence` drives the committed project MCP config and the daemon's gateway input resolution.
 
 ## Non-goals
 

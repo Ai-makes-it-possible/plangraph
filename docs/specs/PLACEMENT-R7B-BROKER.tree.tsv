@@ -11,7 +11,7 @@ deploy/manifest.toml	edit	35	register the serving unit and installed command	cha
 deploy/systemd/README.md	edit	20	mapped documentation for manifest.toml	changed
 docs/ext-action-receipts-adopters.md	edit	35	document the decision, refusal, recovery and acceptance contract	changed
 docs/keeper-operations.md	edit	35	document the decision, refusal, recovery and acceptance contract	changed
-rust/pg-spawnd/tests/keeper_broker.rs	add	480	E1 broker_distinguishes_credentials_and_scopes_reads; E2 submission_replay_requires_same_payload_and_owner; E3 poll_withdraw_resolve_and_replace_have_one_live_winner; E4 probe_poll_and_wait_apply_body_rate_and_deadline_limits	new
+rust/pg-spawnd/tests/keeper_broker.rs	add	480	E1 new broker_distinguishes_credentials_and_scopes_reads; E2 new submission_replay_requires_same_payload_and_owner; E3 new poll_withdraw_resolve_and_replace_have_one_live_winner; E4 new probe_poll_and_wait_apply_body_rate_and_deadline_limits	new
 changelog.d/PLACEMENT-R7B-BROKER.md	add	5	changelog	new
 docs-map.d/<fragment-1>.map	add	1	rust/pg-spawnd/src/keeper_broker.rs	new
 docs-map.d/<fragment-2>.map	add	1	rust/pg-spawnd/src/keeper_broker.sql	new
