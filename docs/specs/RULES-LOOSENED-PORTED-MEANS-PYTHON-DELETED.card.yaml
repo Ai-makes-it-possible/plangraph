@@ -50,7 +50,11 @@
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "git diff --check"
+        "git diff --check",
+        "git grep -q -F 'fn port_gate_rejects_live_original_and_importers(' -- rust/pg-policy/tests/python_ports.rs",
+        "git grep -q -F 'fn policy_checks_changed_python_with_both_tools(' -- rust/pg-policy/tests/python_quality.rs",
+        "git grep -q -F 'fn docs_policy_caps_lines_and_limits_required_mapping(' -- rust/pg-policy/tests/changelog_docs.rs",
+        "git grep -q -F 'fn weekly_python_source_count_uses_pinned_tree(' -- rust/plangraph-cli/tests/python_source_trend.rs"
       ],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test python_quality && cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test python_ports && cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test changelog_docs && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test python_source_trend",
       "heldout_check": null,

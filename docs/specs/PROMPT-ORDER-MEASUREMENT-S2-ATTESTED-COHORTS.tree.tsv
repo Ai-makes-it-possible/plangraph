@@ -2,7 +2,7 @@ path	disposition	budget	entry points	status
 rust/pg-spawnd/src/health_cli.rs	write	27	register review-order replay	changed
 rust/pg-spawnd/src/review_order.rs	write	300	resolve and classify independently attested attempts	new
 rust/pg-spawnd/src/main.rs	write	6	register the measurement module	changed
-rust/pg-spawnd/tests/review_order.rs	write	180	CLI cutoff, binding and query fixtures	new
+rust/pg-spawnd/tests/review_order.rs	write	180	CLI cutoff, binding and query fixtures | Tests: review_order_cli_excludes_unmarked_and_prelaunch_from_cutoff, review_order_cli_requires_exact_worker_producer_and_dispatched_attempt, review_order_cli_query_matches_classifier_and_counts	new
 docs/spawner-reliability.md	write	35	publish attested sample and replay	changed
 capabilities.toml	write	10	register read-only health measurement	changed
 changelog.d/prompt-order-measurement-s2.md	write	6	measurement and replay evidence	new

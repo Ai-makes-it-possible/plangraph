@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb7 order of 2026-12-21, `plangraph:PLACEMENT-R8-POLICY`.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`
-- card SHA-256. `8f3fd50b6eb9817e0f521664e18906eec42d2544c080e80cd306de5c55a6d089`
-- tree SHA-256. `1db5b9d00f89456f0461cfd8d0d4a5ba4abb915499a9a088f9cb8e6644447dbe`
+- card SHA-256. `817bb40a01f07539db31d70bed4d7790e7569d6a66a6c7805cf8685eb45a1bf4`
+- tree SHA-256. `bbe986859990f1521094078941be8233bd46d2293196b6c95cce1c1021adbc92`
 - evidence_after_deploy. Publish daily admitted agent-hours by configured host role, p90 queue wait, lower-tail memory and OOMs during shadow and each role activation, then retain the exact reviewed green change.
 
 ## Objective
@@ -22,13 +22,19 @@ Write a pure ordered-hosts and reason decision over declared role, effective leg
 
 Declare the pure policy once in `rust/pg-spawnd/src/lib.rs` as `pg_spawnd::placement_policy`. The binary's `rust/pg-spawnd/src/placement.rs::route` imports the library policy and is called by the MCP tool `plangraph_agent_route` in `rust/pg-spawnd/src/tools.rs`. The library's `rust/pg-spawnd/src/session/placement.rs::choose` and `::fallback` use the same function. Keep the module portable and role inputs in the existing profile. Feed native review/tool/research/implement and tests through this ranking where policy permits. Use the existing `pg-spawnd health report --json` placement fields and `health sample-placement` producer in `rust/pg-spawnd/src/health_cli.rs::execute` for metrics. Sample both hosting roles daily and preserve denominators and missing data. Compare shadow with applied placement, measure whether the 10–30 minute ticket-aging settings keep p90 queue wait at or below five minutes, and record memory p5 against 3 GB and OOM target zero.
 
-Write each planned docs-map fragment as the single canonical rule shown in its tree row. Update the applicable existing mapped documents in the same implementation change.
+Write each planned docs-map fragment as the single rule shown in its tree row. The name `docs-map.d/<fragment>.map` uses the lowercase SHA-256 of the trimmed source path. Update the applicable existing mapped documents in the same implementation change.
 
 ## Reuse
 
 Reuse `rust/worker-core/src/slots/policy.rs` ticket aging and `rust/pg-spawnd/tests/placement_shadow.rs` production replay shape. Use `health_report_placement.rs::read_refusals` for existing reasons.
 
 ## Tests
+
+| Test ID | File | File status |
+| --- | --- | --- |
+| `placement_r8_orders_roles_by_owner_policy` | `rust/pg-spawnd/tests/placement_r8.rs` | new |
+| `placement_r8_forwarded_spawn_uses_receiving_admission` | `rust/pg-spawnd/tests/placement_r8.rs` | new |
+| `placement_r8_shadow_records_daily_metrics_without_moving_runs` | `rust/pg-spawnd/tests/placement_r8.rs` | new |
 
 `placement_r8_orders_roles_by_owner_policy` covers role, leg and workspace combinations, including delegation-server refusal and workstation fallback. `placement_r8_forwarded_spawn_uses_receiving_admission` rejects a stale optimistic caller probe until the receiver admits. `placement_r8_shadow_records_daily_metrics_without_moving_runs` requires both role sources and checks missing metrics. The base tests headroom and fallback without this complete role rollout contract.
 
@@ -38,7 +44,7 @@ Keep capacity enforcement on the receiving host and use existing slot ownership.
 
 ## Acceptance
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_r8`. Verify that all named fixtures are selected and compare the recorded live evidence to the pinned inputs where required. Resolve the open questions that affect implementation or live acceptance before enabling the corresponding behavior.
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_r8`. Confirm every test ID in the table appears in the corresponding suite’s `-- --list` output and compare the recorded live evidence to the pinned inputs where required. Resolve the open questions that affect implementation or live acceptance before enabling the corresponding behavior.
 
 ## Open questions
 

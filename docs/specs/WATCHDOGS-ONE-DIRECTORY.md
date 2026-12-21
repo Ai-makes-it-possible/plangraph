@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb7 order of 2026-12-21, `plangraph:WATCHDOGS-ONE-DIRECTORY`.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`
-- card SHA-256. `90cf374b6c52756995993abea722e486b7c8edb15c1a767b75dee29c7b17ec33`
-- tree SHA-256. `8182fa2abc141f1286a9532ef0f6f0aab878453e15513a20a7e2e659b9dfbd68`
+- card SHA-256. `43ad95e5d43d06eb9eeb7def49da4c6fe01f8486c73cc4326f43ac44f7ae58f2`
+- tree SHA-256. `cb2a8732139d1c8fc26f023f3b76dcaa5c0343ab3cae7cdaf4d66041b3cdf314`
 - evidence_after_deploy. Verify the generated inventory against deployed units and check one ruled-review-leg outage, recovery and repeated outage. Record each retirement and cutover before calling consolidation complete.
 
 ## Objective
@@ -24,7 +24,7 @@ The shared `worker-core` directory owns pure migrated condition implementations 
 
 Move the ruled-review-leg predicate into the shared directory and have the flow binary call it, retaining its outage state and delivery. The Oversight command reads the existing check configuration and condition descriptors to emit an inventory with telemetry source and active aliases. Reuse the existing enqueue boundary for timers. Add the location check to the current required Rust policy gate. Reconcile each service and installer through its owning migration before enforcing the full directory rule. A reported runtime alias must resolve to an active check and authoritative condition.
 
-Write each planned docs-map fragment as the single canonical rule shown in its tree row. Update the applicable existing mapped documents in the same implementation change.
+Write each planned docs-map fragment as the single rule shown in its tree row. The name `docs-map.d/<fragment>.map` uses the lowercase SHA-256 of the trimmed source path. Update the applicable existing mapped documents in the same implementation change.
 
 ## Reuse
 
@@ -32,7 +32,13 @@ Inside `plangraph-cli::oversight` only, continue using `rust/plangraph-cli/src/o
 
 ## Tests
 
-`watchdog_inventory_lists_running_checks_and_telemetry` validates the generated inventory against a declared runtime fixture. `watchdog_guard_rejects_new_out_of_directory_condition` drives the existing policy gate with a planted check. Extend the existing flow watchdog test with repeated observation, recovery, and second outage. Base has specific deduplication but lacks the consolidated inventory and path guard.
+| Test ID | File | File status |
+| --- | --- | --- |
+| `watchdog_inventory_lists_running_checks_and_telemetry` | `rust/plangraph-cli/tests/watchdog_inventory.rs` | new |
+| `watchdog_guard_rejects_new_out_of_directory_condition` | `rust/pg-policy/tests/watchdog_paths.rs` | new |
+| `ruled_review_leg_alerts_once_after_an_hour_of_reviews_elsewhere` | `rust/worker-core/tests/flow_watchdog.rs` | changed |
+
+`watchdog_inventory_lists_running_checks_and_telemetry` validates the generated inventory against a declared runtime fixture. `watchdog_guard_rejects_new_out_of_directory_condition` drives the existing policy gate with a planted check. Extend `ruled_review_leg_alerts_once_after_an_hour_of_reviews_elsewhere` with repeated observation, recovery, and a second outage. Base has specific deduplication but lacks the consolidated inventory and path guard.
 
 ## Non-goals
 
@@ -40,7 +46,7 @@ Keep alert thresholds stable during moves. External project files and direct Pyt
 
 ## Acceptance
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test flow_watchdog && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test watchdog_inventory && cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test watchdog_paths`. Verify that all named fixtures are selected and compare the recorded live evidence to the pinned inputs where required. Resolve the open questions that affect implementation or live acceptance before enabling the corresponding behavior.
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test flow_watchdog && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test watchdog_inventory && cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test watchdog_paths`. Confirm every test ID in the table appears in the corresponding suite’s `-- --list` output and compare the recorded live evidence to the pinned inputs where required. Resolve the open questions that affect implementation or live acceptance before enabling the corresponding behavior.
 
 ## Open questions
 

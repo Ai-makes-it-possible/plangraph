@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb7 order of 2026-12-21, `plangraph:SUBQ-SAVANT-EVALUATED-KEEP-OR-DROP-AFTER-FREE-PERIOD`.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`
-- card SHA-256. `6097dfc2d0e7c0ce9c649a4c0e84c54bc639b8735d9c784932dcbd8b9c7fb346`
-- tree SHA-256. `be7fdc15b35110140a19c381a6a71976c08425a5d84dfe96df55690ee21175f5`
+- card SHA-256. `374ad06bc756c1da4879f2786ef11f544360105c83ce79dfc9dd4d423fb8a10c`
+- tree SHA-256. `b6d61526dc30fb483ad1f203703714c96d0de74a1e5e9e5211da0453fa4d3f01`
 - evidence_after_deploy. Record actual free-access windows and the decision clock, verify registry state against the owner’s recorded decision, and report any expired timing requirement.
 
 ## Objective
@@ -24,7 +24,7 @@ Freeze task/head/artifact and comparison rubric before any newly authorized draw
 
 Use five matched task kinds from the brief: repository audit with known defects, landed claim-to-evidence check, cross-PR verification of a train, long-transcript handoff recovery, and large-diff review. Compare SubQ Savant against at least two authorized references drawn from Muse Ember, DeepSeek Flash and Claude Sonnet. Review existing trial receipts first. Publish a decision row: keep with allowed roles and authorized paid leg ID, or drop with the D-id and disabled effective route. Verify both ordinary route and required review selection after the separately authorized cutover.
 
-Write each planned docs-map fragment as the single canonical rule shown in its tree row. Update the applicable existing mapped documents in the same implementation change.
+Write each planned docs-map fragment as the single rule shown in its tree row. The name `docs-map.d/<fragment>.map` uses the lowercase SHA-256 of the trimmed source path. Update the applicable existing mapped documents in the same implementation change.
 
 ## Reuse
 
@@ -32,7 +32,14 @@ Read persisted `served_model`, `served_family`, `witness_kind` and mismatch disp
 
 ## Tests
 
-`savant_evaluation_requires_five_matched_task_kinds` checks coverage, confirmed misses and duplicate attempt exclusion. `savant_evaluation_cost_and_timeouts_bind_the_served_attempt` checks paid-cost arithmetic and missing evidence. `savant_decision_agrees_with_effective_routes` covers both authorized dispositions and a stale selectable reference. The base records trial registration without this adjudication evidence.
+| Test ID | File | File status |
+| --- | --- | --- |
+| `savant_evaluation_requires_five_matched_task_kinds` | `rust/plangraph-cli/tests/savant_evaluation.rs` | new |
+| `savant_evaluation_cost_and_timeouts_bind_the_served_attempt` | `rust/plangraph-cli/tests/savant_evaluation.rs` | new |
+| `savant_decision_agrees_with_effective_routes` | `rust/plangraph-cli/tests/savant_evaluation.rs` | new |
+| `round3_review_leg_limits_only_tighten_catalog_values` | `rust/worker-core/src/review_leg_limits.rs` | changed |
+
+`savant_evaluation_requires_five_matched_task_kinds` checks coverage, confirmed misses and duplicate attempt exclusion. `savant_evaluation_cost_and_timeouts_bind_the_served_attempt` checks paid-cost arithmetic and missing evidence. `savant_decision_agrees_with_effective_routes` covers both authorized dispositions and a stale selectable reference. `round3_review_leg_limits_only_tighten_catalog_values` preserves the active limit contract or verifies that the retired key no longer resolves. The base records trial registration without this adjudication evidence.
 
 ## Non-goals
 
@@ -40,7 +47,7 @@ Keep trial status separate from the paid decision. New evaluation or deployment 
 
 ## Acceptance
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib review_leg_limits && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test savant_evaluation`. Verify that all named fixtures are selected and compare the recorded live evidence to the pinned inputs where required. Resolve the open questions that affect implementation or live acceptance before enabling the corresponding behavior.
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib review_leg_limits && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test savant_evaluation`. Confirm every test ID in the table appears in the corresponding suite’s `-- --list` output and compare the recorded live evidence to the pinned inputs where required. Resolve the open questions that affect implementation or live acceptance before enabling the corresponding behavior.
 
 ## Open questions
 

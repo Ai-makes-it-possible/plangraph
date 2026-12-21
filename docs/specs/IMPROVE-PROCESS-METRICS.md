@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb7 order of 2026-12-21, `plangraph:IMPROVE-PROCESS-METRICS`.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`
-- card SHA-256. `ac9627aacce201e1f05c2aa71f4f997a94438e1a71e4ad97ac2a962e9c620c37`
-- tree SHA-256. `972a55d77bf8be222283e1164859d915ef961a3afc75e14d2429c8ba4b412f89`
+- card SHA-256. `8f918cc3ba5dea4e585e11d1cbf606b7641c541b398038c3971213b5a9485763`
+- tree SHA-256. `452b09d665debc68c873993a8d0c5f4608af1b676ac6f92fbdb9908723c5f71f`
 - evidence_after_deploy. Check the first completed live UTC week against the input receipts and publish coverage and missing outcomes.
 
 ## Objective
@@ -24,13 +24,19 @@ The improvement report is a derived, read-only one-row projection keyed by proje
 
 Expose the row via the existing `plangraph oversight` command family. Consume the same versioned cell and attribution inputs as the surface sibling via its published contract when available, with no extra writer or store. Keep wave classifications unavailable until the propagation owner supplies them. Publish JSON for replay or the ordinary report mechanism and use the same read path for historical runs.
 
-Write each planned docs-map fragment as the single canonical rule shown in its tree row. Update the applicable existing mapped documents in the same implementation change.
+Write each planned docs-map fragment as the single rule shown in its tree row. The name `docs-map.d/<fragment>.map` uses the lowercase SHA-256 of the trimmed source path. Update the applicable existing mapped documents in the same implementation change.
 
 ## Reuse
 
 Use the UTC-window conventions of `rust/plangraph-cli/src/throughput/weekly.rs::run`. Keep `weekly::report` private. Add a `pub(crate)` function on the `throughput` facade that returns owned typed usage rows keyed by witnessed attempt, with tokens and coverage. Implement the projection over `rust/plangraph-cli/src/throughput/runs.rs::Inputs::load` within `throughput` so the private `Inputs` and raw records stay internal. Reuse its native run and mirrored-receipt exclusion and surface missing attempt identity rather than inferring it from an aggregate. The Oversight report joins those rows to the prerequisite's investigations and the sibling's typed cell data.
 
 ## Tests
+
+| Test ID | File | File status |
+| --- | --- | --- |
+| `improve_week_counts_missing_retention_outcomes` | `rust/plangraph-cli/tests/oversight_improve_weekly.rs` | new |
+| `improve_week_deduplicates_attempts_and_counts_le_levels` | `rust/plangraph-cli/tests/oversight_improve_weekly.rs` | new |
+| `improve_week_reports_coverage_with_zero_denominators` | `rust/plangraph-cli/tests/oversight_improve_weekly.rs` | new |
 
 `improve_week_counts_missing_retention_outcomes` drives a fixture with verified changes older than 30 days, unknowns and reverts. `improve_week_deduplicates_attempts_and_counts_le_levels` covers retries, missing usage, above-object share and unknown levels. `improve_week_reports_coverage_with_zero_denominators` covers no-telemetry cells and unavailable elapsed time. The base weekly throughput report lacks these fields.
 
@@ -40,7 +46,7 @@ Keep item creation, investigations and Wave M collection with their existing own
 
 ## Acceptance
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight_improve_weekly`. Verify that all named fixtures are selected and compare the recorded live evidence to the pinned inputs where required. Resolve the open questions that affect implementation or live acceptance before enabling the corresponding behavior.
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight_improve_weekly`. Confirm every test ID in the table appears in the corresponding suite’s `-- --list` output and compare the recorded live evidence to the pinned inputs where required. Resolve the open questions that affect implementation or live acceptance before enabling the corresponding behavior.
 
 ## Open questions
 

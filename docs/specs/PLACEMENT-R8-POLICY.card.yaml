@@ -38,7 +38,10 @@
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "git diff --check"
+        "git diff --check",
+        "git grep -q -F 'fn placement_r8_orders_roles_by_owner_policy(' -- rust/pg-spawnd/tests/placement_r8.rs",
+        "git grep -q -F 'fn placement_r8_forwarded_spawn_uses_receiving_admission(' -- rust/pg-spawnd/tests/placement_r8.rs",
+        "git grep -q -F 'fn placement_r8_shadow_records_daily_metrics_without_moving_runs(' -- rust/pg-spawnd/tests/placement_r8.rs"
       ],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_r8",
       "heldout_check": null,

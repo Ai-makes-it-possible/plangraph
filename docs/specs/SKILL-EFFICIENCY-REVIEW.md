@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb7 order of 2026-12-21, `plangraph:SKILL-EFFICIENCY-REVIEW`.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`
-- card SHA-256. `a7e461b18003885753e36c1a4833ff16499a816eefcef76b41a8526b1e903966`
-- tree SHA-256. `1785d6ac905dda157c8cd97c48160e1ef914d4cd4b6830438b04e7a5c976e168`
+- card SHA-256. `36b568c109a6a72e8e93d0da6b2bedf65a39e517464f7b3cedc1a6defe2927ef`
+- tree SHA-256. `fe2da6e587841b84f160df4cbb0c49633af529fb5f1cf26eee2447c146ad502d`
 - evidence_after_deploy. No deploy needed. Require a worked current-window reading, exact-head authorized first review and green documentation checks before landing.
 
 ## Objective
@@ -28,7 +28,12 @@ Use `skills/skill-writer/SKILL.md` for the skill and eval shape, `docs/evidence/
 
 ## Tests
 
-Write two or three evals with unique IDs, prompts, and 1–3 `must` and `must_not` phrases each, as verified by `tests/test_skill_evals.py:32`. Cover a worked efficiency reading with missing usage, a partial day and mixed PR dispositions, and a near-miss outside the skill trigger. Verify comparable windows, exact commands, a report of at most twelve lines and explicit gaps. Use the skill-writer Done check for lint, the four suites, line and word results, AGENTS trigger, inventory and the separately authorized review. Independently replay the worked reading from its stored input references.
+| Test ID | File | File status |
+| --- | --- | --- |
+| `efficiency-review-current-window` | `skills/efficiency-review/evals/evals.json` | new |
+| `efficiency-review-near-miss` | `skills/efficiency-review/evals/evals.json` | new |
+
+Write the two named evals with unique IDs, prompts, and 1–3 `must` and `must_not` phrases each, as verified by `tests/test_skill_evals.py:32`. Cover a worked efficiency reading with missing usage, a partial day and mixed PR dispositions, and a near-miss outside the skill trigger. Verify comparable windows, exact commands, a report of at most twelve lines and explicit gaps. Use the skill-writer Done check for lint, the four suites, line and word results, AGENTS trigger, inventory and the separately authorized review. Independently replay the worked reading from its stored input references.
 
 ## Non-goals
 

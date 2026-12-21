@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb7 order of 2026-12-21, `plangraph:USAGE-LIMIT-EVIDENCE-NEVER-OLDER-THAN-6-HOURS`.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`
-- card SHA-256. `3459707405ea84b1aa34a40cf84323ae0c330e18a98e1f9eab38d59ca8872316`
-- tree SHA-256. `d8dc47ad6e9806bb0645ecb37c3e10b8255967e255e8dfe60bc9f3a809754aca`
+- card SHA-256. `8005042f2c50075fcac1cb871401da6157154f30b0f9b26d6594ce3d5bc01d6a`
+- tree SHA-256. `0cd0556087089bb02bbd8f982f0396289b55dbca35433b30dcb1c904a36b1aec`
 - evidence_after_deploy. Verify the effective deployed consumers against 7-hour-old evidence, a valid recent measuring receipt, and the remeasured or removed OpenCode catalog cap.
 
 ## Objective
@@ -24,13 +24,19 @@ Every limit observation carries measured_at in UTC, stable source identity, scop
 
 Apply one Rust age predicate to the leg-state and quota ingress readers, native feeder decision and per-seat/receiving-host recheck. Ask the existing probe owner on stale input and apply the configured fallback/refusal policy with explicit unknown evidence. Carry measurement dates through publication without refreshing timestamps. Run the catalog check in the existing required Rust policy gate. Reject undated limits and dated limits older than their maximum with no valid probe source. Recheck at decision time even if a catalog entry has a probe source. The acceptance review must enumerate all active direct Python readers and attest retirement or the approved bridge before calling rollout complete.
 
-Write each planned docs-map fragment as the single canonical rule shown in its tree row. Update the applicable existing mapped documents in the same implementation change.
+Write each planned docs-map fragment as the single rule shown in its tree row. The name `docs-map.d/<fragment>.map` uses the lowercase SHA-256 of the trimmed source path. Update the applicable existing mapped documents in the same implementation change.
 
 ## Reuse
 
 Reuse `rust/plangraph-cli/src/feeder/quota.rs::stamp_ns` semantics, the quota-window identity and current probe/fallthrough disposition. Keep legacy SQLite and publication schemas readable while migrating evidence and caller ownership.
 
 ## Tests
+
+| Test ID | File | File status |
+| --- | --- | --- |
+| `usage_limits_reject_expired_future_and_undated_evidence` | `rust/pg-spawnd/tests/usage_evidence.rs` | new |
+| `stale_capacity_probes_and_cannot_admit_or_exclude_on_old_value` | `rust/pg-spawnd/tests/usage_evidence.rs` | new |
+| `catalog_limits_require_dates_and_viable_probe_sources` | `rust/pg-policy/tests/catalog_limits.rs` | new |
 
 `usage_limits_reject_expired_future_and_undated_evidence` covers the 7-hour regression, exact six-hour boundary and shorter configured TTL. `stale_capacity_probes_and_cannot_admit_or_exclude_on_old_value` exercises route, receiving admission, and seat paths. `catalog_limits_require_dates_and_viable_probe_sources` drives the protected policy command with planted new and expired entries. The base policy accepts the catalog entry without a structured measurement date and lacks the end-to-end guard.
 
@@ -40,7 +46,7 @@ Keep outage reasons separate from measured quota, and keep quota values scoped t
 
 ## Acceptance
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test catalog_limits && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test usage_evidence`. Verify that all named fixtures are selected and compare the recorded live evidence to the pinned inputs where required. Resolve the open questions that affect implementation or live acceptance before enabling the corresponding behavior.
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test catalog_limits && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test usage_evidence`. Confirm every test ID in the table appears in the corresponding suite’s `-- --list` output and compare the recorded live evidence to the pinned inputs where required. Resolve the open questions that affect implementation or live acceptance before enabling the corresponding behavior.
 
 ## Open questions
 

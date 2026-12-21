@@ -37,7 +37,10 @@
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "git diff --check"
+        "git diff --check",
+        "git grep -q -F 'fn merge_ledger_collect_records_all_attributed_fields(' -- rust/plangraph-cli/tests/merge_telemetry_ledger.rs",
+        "git grep -q -F 'fn merge_ledger_backfills_idempotently_from_november_eighth(' -- rust/plangraph-cli/tests/merge_telemetry_ledger.rs",
+        "git grep -q -F 'fn merge_ledger_size_query_feeds_the_sizing_consumer(' -- rust/plangraph-cli/tests/merge_telemetry_ledger.rs"
       ],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test merge_telemetry_ledger",
       "heldout_check": null,

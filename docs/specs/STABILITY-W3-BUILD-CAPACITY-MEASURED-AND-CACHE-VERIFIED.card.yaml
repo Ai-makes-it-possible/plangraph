@@ -18,7 +18,10 @@
         "docs-map.d/b6a8d3f3a1d91ade1b41139ef8781d0df6fe29be07146fc112f1d0596acbd8d9.map",
         "docs-map.d/d6aa2b051c07c6bed0296c83d48f2ef2858b594768e0aba89e73e603300f62cf.map",
         "docs-map.d/f86e4076461b7fff2107be6750e0d20b20a446c478da1d3cb1d201bf705acb96.map",
-        "rust/Cargo.toml"
+        "rust/Cargo.toml",
+        "tools/check_file_size.py",
+        "rust/plangraph-cli/tests/ci_select_entry.rs",
+        "docs-map.d/453ebdf9c27b4e055605e5d0862ff971559dd0919bf3282bdea6df8d5cf30d0f.map"
       ],
       "write_set": [
         "rust/worker-core/src/cargo_pool.rs",
@@ -38,13 +41,14 @@
         "rust/plangraph-cli/src/ci_select/preflight_cargo.rs",
         "rust/plangraph-cli/src/fast_check_queue.rs",
         "rust/plangraph-cli/src/fast_check_target.rs",
-        "rust/plangraph-cli/tests/fast_checks.rs",
         "rust/plangraph-cli/tests/fast_checks/pool.rs",
         "docs/TESTING.md",
         "docs/ci-gate.md",
         "docs/native-codex-writer.md",
         "docs-map.d/5bb287fcb60543533348b8a1f98060298f17f83f861e614623c4cb8ccadacecf.map",
-        "docs-map.d/4002e918d6f92ff53af2c6bc387156a37c762f8467b7665574fcbd3ac2332fdc.map"
+        "docs-map.d/4002e918d6f92ff53af2c6bc387156a37c762f8467b7665574fcbd3ac2332fdc.map",
+        "rust/plangraph-cli/src/fast_check_target_tests.rs",
+        "rust/plangraph-cli/tests/ci_select_entry/execute.rs"
       ],
       "exports": [
         "configured_slot_count",
@@ -55,9 +59,16 @@
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "git diff --check"
+        "git diff --check",
+        "git grep -q -F 'fn cargo_pool_capacity_allows_zero_and_honors_host_cap(' -- rust/worker-core/tests/cargo_pool.rs",
+        "git grep -q -F 'fn cargo_pool_reclaim_cannot_touch_live_lease(' -- rust/worker-core/tests/cargo_pool.rs",
+        "git grep -q -F 'fn fast_checks_zero_admission_never_launches_or_creates_temp_target(' -- rust/plangraph-cli/tests/fast_checks/pool.rs",
+        "git grep -q -F 'fn resolve_cargo_target_uses_shared_pool_instead_of_worktree_target(' -- rust/plangraph-cli/src/fast_check_target_tests.rs",
+        "git grep -q -F 'fn policy_prebuild_rechecks_measured_capacity_before_lease(' -- rust/plangraph-cli/tests/ci_select_entry/execute.rs",
+        "git grep -q -F 'fn native_build_primary_users_share_schedule(' -- rust/pg-spawnd/tests/native_build_capacity.rs",
+        "git grep -q -F 'fn native_checks_publish_cache_stats(' -- rust/plangraph-cli/tests/sccache.rs"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test cargo_pool && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test fast_checks --test sccache && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_build_capacity",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test cargo_pool && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test fast_checks --test sccache --test ci_select_entry && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_build_capacity && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib resolve_cargo_target_uses_shared_pool_instead_of_worktree_target",
       "heldout_check": null,
       "window_class": null,
       "risk_tags": [

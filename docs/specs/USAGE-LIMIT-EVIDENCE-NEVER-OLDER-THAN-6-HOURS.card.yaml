@@ -45,7 +45,10 @@
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "git diff --check"
+        "git diff --check",
+        "git grep -q -F 'fn usage_limits_reject_expired_future_and_undated_evidence(' -- rust/pg-spawnd/tests/usage_evidence.rs",
+        "git grep -q -F 'fn stale_capacity_probes_and_cannot_admit_or_exclude_on_old_value(' -- rust/pg-spawnd/tests/usage_evidence.rs",
+        "git grep -q -F 'fn catalog_limits_require_dates_and_viable_probe_sources(' -- rust/pg-policy/tests/catalog_limits.rs"
       ],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test catalog_limits && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test usage_evidence",
       "heldout_check": null,

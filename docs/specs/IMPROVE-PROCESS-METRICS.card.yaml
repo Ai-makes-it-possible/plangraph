@@ -35,7 +35,10 @@
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "git diff --check"
+        "git diff --check",
+        "git grep -q -F 'fn improve_week_counts_missing_retention_outcomes(' -- rust/plangraph-cli/tests/oversight_improve_weekly.rs",
+        "git grep -q -F 'fn improve_week_deduplicates_attempts_and_counts_le_levels(' -- rust/plangraph-cli/tests/oversight_improve_weekly.rs",
+        "git grep -q -F 'fn improve_week_reports_coverage_with_zero_denominators(' -- rust/plangraph-cli/tests/oversight_improve_weekly.rs"
       ],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight_improve_weekly",
       "heldout_check": null,

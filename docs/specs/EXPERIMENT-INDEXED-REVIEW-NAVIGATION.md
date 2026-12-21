@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb7 order of 2026-12-21, `plangraph:EXPERIMENT-INDEXED-REVIEW-NAVIGATION`.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`
-- card SHA-256. `2228068e8720faca23b189baa97c294a7c781d4e0ea1c325b442268f643ca603`
-- tree SHA-256. `9116779855504f80038520bae9c9815d58ca0d980e1507b1d1fbaa7c11b0047d`
+- card SHA-256. `1771ef5ca05036c0f639e638f90e96fbc3f5daf70a7aeffe360cf5c2e3ce960c`
+- tree SHA-256. `5f3fd74f08cd052b696b6660132618d5309a3acb55e1c1718a70c2783cb69398`
 - evidence_after_deploy. No deploy needed for the protocol. Publish the four-week aggregate, the frozen protocol, and the decision with sample coverage.
 
 ## Objective
@@ -24,13 +24,19 @@ The experiment owner keeps one versioned assignment and scoring artifact under t
 
 Add `plangraph evidence review-navigation` at `rust/plangraph-cli/src/evidence.rs::run` and take a pinned experiment export as input. Drive the existing navigation benchmark procedure for indexed and unindexed tool-capable seats using equivalent task inputs and counterbalanced assignment. Define a lookup as success only when it reaches the verified symbol/path at the sealed head. Count whole-file reads from actual tool payloads, duplicate introductions from candidate changes where applicable, confirmed findings and independently audited misses. Verify the inline delivery separately by matching the delivered patch and required header fragments to the scoped artifact and exact attempt.
 
-Write each planned docs-map fragment as the single canonical rule shown in its tree row. Update the applicable existing mapped documents in the same implementation change.
+Write each planned docs-map fragment as the single rule shown in its tree row. The name `docs-map.d/<fragment>.map` uses the lowercase SHA-256 of the trimmed source path. Update the applicable existing mapped documents in the same implementation change.
 
 ## Reuse
 
 Reuse the existing navigation tasks and definition probes and the report conventions in `rust/plangraph-cli/src/evidence.rs::process`. Treat `rust/pg-spawnd/src/review_artifacts.rs::review_text` as the producer’s evidence boundary. The authorized experiment owner exports resolved delivery receipts with attempt, head, scope and artifact digest. The `plangraph-cli` evidence checker validates the exported records locally. It calls no pg-spawnd internals.
 
 ## Tests
+
+| Test ID | File | File status |
+| --- | --- | --- |
+| `navigation_review_requires_frozen_matched_arms` | `rust/plangraph-cli/tests/review_navigation_evidence.rs` | new |
+| `navigation_review_scores_observed_reads_and_quality` | `rust/plangraph-cli/tests/review_navigation_evidence.rs` | new |
+| `navigation_review_checks_inline_delivery_separately` | `rust/plangraph-cli/tests/review_navigation_evidence.rs` | new |
 
 Add a Rust report fixture and checks `navigation_review_requires_frozen_matched_arms`, `navigation_review_scores_observed_reads_and_quality`, and `navigation_review_checks_inline_delivery_separately`. Exercise missing trace, missing audit, duplicate reads, drop and inconclusive outcomes. The base benchmark does not validate a four-week matched review cohort.
 
@@ -40,7 +46,7 @@ Keep tooling, routing and admission policy unchanged during the trial. Inline-on
 
 ## Acceptance
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test review_navigation_evidence`. Verify that all named fixtures are selected and compare the recorded live evidence to the pinned inputs where required. Resolve the open questions that affect implementation or live acceptance before enabling the corresponding behavior.
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test review_navigation_evidence`. Confirm every test ID in the table appears in the corresponding suite’s `-- --list` output and compare the recorded live evidence to the pinned inputs where required. Resolve the open questions that affect implementation or live acceptance before enabling the corresponding behavior.
 
 ## Open questions
 

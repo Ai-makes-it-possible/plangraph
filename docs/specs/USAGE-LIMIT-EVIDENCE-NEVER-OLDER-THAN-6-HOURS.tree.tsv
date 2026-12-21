@@ -9,8 +9,8 @@ rust/pg-spawnd/src/review_route.rs	write	22	enforce freshness at native seat rou
 rust/pg-spawnd/src/placement_admission.rs	write	22	recheck measured admission evidence	changed
 rust/pg-policy/src/lib.rs	write	15	invoke catalog freshness validation	changed
 rust/pg-policy/src/catalog_limits.rs	write	100	test dated capability records in current gate	new
-rust/pg-policy/tests/catalog_limits.rs	write	125	policy entry point and stale catalog controls	new
-rust/pg-spawnd/tests/usage_evidence.rs	write	170	route, admission and seat stale evidence fixtures	new
+rust/pg-policy/tests/catalog_limits.rs	write	125	policy entry point and stale catalog controls | Tests: catalog_limits_require_dates_and_viable_probe_sources	new
+rust/pg-spawnd/tests/usage_evidence.rs	write	170	route, admission and seat stale evidence fixtures | Tests: usage_limits_reject_expired_future_and_undated_evidence, stale_capacity_probes_and_cannot_admit_or_exclude_on_old_value	new
 docs/spawner-leg-state.md	write	30	measurement, probe and rollout contract	changed
 changelog.d/usage-limit-freshness.md	write	6	current measurement and deployed readback	new
 docs/ci-gate.md	write	15	update the mapped documentation for the affected entry point	changed

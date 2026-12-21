@@ -58,7 +58,10 @@
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "git diff --check"
+        "git diff --check",
+        "git grep -q -F 'fn watchdog_inventory_lists_running_checks_and_telemetry(' -- rust/plangraph-cli/tests/watchdog_inventory.rs",
+        "git grep -q -F 'fn watchdog_guard_rejects_new_out_of_directory_condition(' -- rust/pg-policy/tests/watchdog_paths.rs",
+        "git grep -q -F 'fn ruled_review_leg_alerts_once_after_an_hour_of_reviews_elsewhere(' -- rust/worker-core/tests/flow_watchdog.rs"
       ],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test flow_watchdog && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test watchdog_inventory && cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test watchdog_paths",
       "heldout_check": null,

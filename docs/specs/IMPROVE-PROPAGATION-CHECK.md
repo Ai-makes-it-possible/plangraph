@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb7 order of 2026-12-21, `plangraph:IMPROVE-PROPAGATION-CHECK`.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`
-- card SHA-256. `b23e0cea3c101d5e23d54ff181b5e34125983ec93eb44dbb9926a57679214f49`
-- tree SHA-256. `dfb49898159ec48fc92923cfacf8ca06f68af7304b2f96d7f61d82df49c4da3f`
+- card SHA-256. `fd59a01fcaefdb430ac4fb53df194dbcdca5546d16106a113aeedcb23b77cc64`
+- tree SHA-256. `7fb785a443e505adddabac888e865bbcd20fd5a0935c14375803700b11a14d6b`
 - evidence_after_deploy. Publish one real change article and one wave article with replayed source windows, coverage, tolerance bands and excluded-day sensitivity.
 
 ## Objective
@@ -24,13 +24,19 @@ The improvement loop owns verified changes and wave membership. Stage comparison
 
 Make the read-only check available to Oversight and feed its verified rows through `rust/plangraph-cli/src/evidence.rs::process` for article publication. Use one frozen oriented comparison for classification. Both metrics inside their bands are non-regression. Improvement outside a band with the other within bounds can qualify as system gain under the frozen table. Record the approved third class and how regressions or opposing results are handled. Recalculate with the recorded excluded days and publish both values and bands beside the result. A change article explicitly defers system effect to its wave.
 
-Write each planned docs-map fragment as the single canonical rule shown in its tree row. Update the applicable existing mapped documents in the same implementation change.
+Write each planned docs-map fragment as the single rule shown in its tree row. The name `docs-map.d/<fragment>.map` uses the lowercase SHA-256 of the trimmed source path. Update the applicable existing mapped documents in the same implementation change.
 
 ## Reuse
 
 Reuse stage chronology and critical path calculation from `rust/plangraph-cli/src/land/timeline.rs::report`, the weekly measurement outputs, and established article validation in `rust/plangraph-cli/src/evidence/front_matter.rs`.
 
 ## Tests
+
+| Test ID | File | File status |
+| --- | --- | --- |
+| `propagation_inside_both_bands_is_non_regression` | `rust/plangraph-cli/tests/oversight_propagation.rs` | new |
+| `propagation_recomputes_stage_after_verified_change` | `rust/plangraph-cli/tests/oversight_propagation.rs` | new |
+| `propagation_wave_replays_excluded_days_and_reports_gaps` | `rust/plangraph-cli/tests/oversight_propagation.rs` | new |
 
 `propagation_inside_both_bands_is_non_regression` drives the wave command. `propagation_recomputes_stage_after_verified_change` uses paired timeline rows with a moved bottleneck and rejects an unmatched stage result. `propagation_wave_replays_excluded_days_and_reports_gaps` checks both values, both bands, missing data and exclusion sensitivity. The base lacks an improvement propagation judgment.
 
@@ -40,7 +46,7 @@ Keep the stage collector and investigation lifecycle with their owners. A rollin
 
 ## Acceptance
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight_propagation`. Verify that all named fixtures are selected and compare the recorded live evidence to the pinned inputs where required. Resolve the open questions that affect implementation or live acceptance before enabling the corresponding behavior.
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight_propagation`. Confirm every test ID in the table appears in the corresponding suite’s `-- --list` output and compare the recorded live evidence to the pinned inputs where required. Resolve the open questions that affect implementation or live acceptance before enabling the corresponding behavior.
 
 ## Open questions
 

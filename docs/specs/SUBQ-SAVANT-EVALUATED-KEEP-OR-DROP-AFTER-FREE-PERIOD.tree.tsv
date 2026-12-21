@@ -1,14 +1,14 @@
 path	disposition	budget	entry points	status
 rust/plangraph-cli/src/evidence.rs	write	10	register evaluation and cutover evidence	changed
 rust/plangraph-cli/src/evidence/savant_evaluation.rs	write	160	validate and score trial evidence	new
-rust/plangraph-cli/tests/savant_evaluation.rs	write	115	trial and decision fixtures	new
+rust/plangraph-cli/tests/savant_evaluation.rs	write	115	trial and decision fixtures | Tests: savant_evaluation_requires_five_matched_task_kinds, savant_evaluation_cost_and_timeouts_bind_the_served_attempt, savant_decision_agrees_with_effective_routes	new
 docs/evidence/subq-savant-evaluation.md	write	110	approved protocol, matched observations and decision	new
 catalog/ai-registry.json	write	22	add an authorized paid gateway model only if the keep path needs one	changed
 rust/worker-core/src/review_part_acceptance.rs	write	22	honor approved effective review eligibility	changed
 docs/routing.md	write	18	record decision and route evidence	changed
 changelog.d/subq-savant-evaluation.md	write	6	registry readback and decision	new
 catalog/review-leg-limits.json	write	12	retire or rekey the measured leg's limits on authorized cutover	changed
-rust/worker-core/src/review_leg_limits.rs	write	10	keep limit lookup and fixture aligned with the authorized leg	changed
+rust/worker-core/src/review_leg_limits.rs	write	10	keep limit lookup and fixture aligned with the authorized leg | Tests: round3_review_leg_limits_only_tighten_catalog_values	changed
 docs/SPAWNER.md	write	15	update the mapped documentation for the affected entry point	changed
 docs/operations/windows-popup-diagnostics.md	write	15	update the mapped documentation for the affected entry point	changed
 docs-map.d/5aacf1a8e3e271734602c197e0caeb33903914a2b24f91aba0a8c40bdcaadeb1.map	write	1	rust/plangraph-cli/src/evidence/savant_evaluation.rs -> docs/evidence/subq-savant-evaluation.md	new

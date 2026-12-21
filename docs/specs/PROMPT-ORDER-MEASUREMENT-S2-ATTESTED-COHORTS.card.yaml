@@ -31,7 +31,10 @@
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "git diff --check"
+        "git diff --check",
+        "git grep -q -F 'fn review_order_cli_excludes_unmarked_and_prelaunch_from_cutoff(' -- rust/pg-spawnd/tests/review_order.rs",
+        "git grep -q -F 'fn review_order_cli_requires_exact_worker_producer_and_dispatched_attempt(' -- rust/pg-spawnd/tests/review_order.rs",
+        "git grep -q -F 'fn review_order_cli_query_matches_classifier_and_counts(' -- rust/pg-spawnd/tests/review_order.rs"
       ],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_order",
       "heldout_check": null,

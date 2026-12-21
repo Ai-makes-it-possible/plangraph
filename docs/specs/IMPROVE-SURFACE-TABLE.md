@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb7 order of 2026-12-21, `plangraph:IMPROVE-SURFACE-TABLE`.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`
-- card SHA-256. `ff31368ceb5e0df8306269391c9c7b039386a9ec074fe4f5f1917198abc6893e`
-- tree SHA-256. `c6218a4a28c2c2d191b81903fc72e56805714f244534ec4ef0369d40b22d5523`
+- card SHA-256. `c57cb6168c084f422801378dc9ad652715b3ef16272b84ab490372f66f8ca3d4`
+- tree SHA-256. `963107b83ded3b95b1e8a9a1c8d6b887584445dc0ecaf093cf1233b7bb01ee97`
 - evidence_after_deploy. Generate the first table from the deployed Wave M and investigation inputs. Publish revision, reproducible command, input coverage and unassigned share.
 
 ## Objective
@@ -24,13 +24,19 @@ Consume an immutable Keeper item census, versioned cell registry and classifier,
 
 Add the read-only surface report to `plangraph oversight`. Accept the pinned input revisions and output a complete deterministic table with classifier version, input key list, row counts and unassigned share. Validate source coverage before computing verified yield. Supply the resulting cell census to the weekly metrics report as a versioned interface.
 
-Write each planned docs-map fragment as the single canonical rule shown in its tree row. Update the applicable existing mapped documents in the same implementation change.
+Write each planned docs-map fragment as the single rule shown in its tree row. The name `docs-map.d/<fragment>.map` uses the lowercase SHA-256 of the trimmed source path. Update the applicable existing mapped documents in the same implementation change.
 
 ## Reuse
 
 Consume the investigation owner’s published projection rather than reclassifying its stored outcomes. Use `rust/plangraph-cli/src/oversight/inbox.rs::read_json` for read-only local evidence where applicable and `rust/plangraph-cli/src/land/timeline.rs::load` to deserialize stage rows. The loader does not validate stage names. Use the pinned registry for the approved stage vocabulary, reconciling it with the stage vocabulary documented at `rust/plangraph-cli/src/land/timeline.rs:15`.
 
 ## Tests
+
+| Test ID | File | File status |
+| --- | --- | --- |
+| `surface_report_rebuild_is_byte_identical` | `rust/plangraph-cli/tests/oversight_surface.rs` | new |
+| `surface_report_assigns_each_key_once` | `rust/plangraph-cli/tests/oversight_surface.rs` | new |
+| `surface_report_keeps_empty_and_telemetry_missing_cells` | `rust/plangraph-cli/tests/oversight_surface.rs` | new |
 
 `surface_report_rebuild_is_byte_identical` permutes input ordering and repeats the production report. `surface_report_assigns_each_key_once` covers ambiguous classifier outputs and tracks the unassigned share. `surface_report_keeps_empty_and_telemetry_missing_cells` covers empty owner cells and incomplete verification. The base exposes no typed cell report.
 
@@ -40,7 +46,7 @@ Keep the item graph, assignments, telemetry producers and investigation lifecycl
 
 ## Acceptance
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight_surface`. Verify that all named fixtures are selected and compare the recorded live evidence to the pinned inputs where required. Resolve the open questions that affect implementation or live acceptance before enabling the corresponding behavior.
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight_surface`. Confirm every test ID in the table appears in the corresponding suite’s `-- --list` output and compare the recorded live evidence to the pinned inputs where required. Resolve the open questions that affect implementation or live acceptance before enabling the corresponding behavior.
 
 ## Open questions
 

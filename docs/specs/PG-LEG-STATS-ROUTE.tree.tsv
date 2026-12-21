@@ -1,8 +1,10 @@
 path	disposition	budget	entry points	status
 rust/plangraph-cli/src/routing_policy.rs	write	28	share static selection and measured plan provenance	changed
 rust/plangraph-cli/src/routing_policy/leg_stats.rs	write	235	replay-gated performance and cascade projection	new
-rust/plangraph-cli/tests/leg_stats_route.rs	write	180	mixed authorization and numeric fixtures	new
+rust/plangraph-cli/tests/leg_stats_route.rs	write	180	mixed authorization and numeric fixtures | Tests: leg_stats_requires_build_class_and_verified_served_model, leg_stats_uses_frozen_decay_bounds_and_stable_order, leg_stats_cascade_requires_cost_gain_without_success_harm, leg_stats_promotions_are_proposals_only	new
 docs/routing.md	write	28	describe rollout and promotion criteria	changed
 changelog.d/leg-stats-route.md	write	6	record build/cancel rollout	new
 docs-map.d/201eb7765db9ec63c5cb82a85fa0755e60dcc7d8580fe43f0c6bb4d4ac767587.map	write	1	rust/plangraph-cli/src/routing_policy/leg_stats.rs -> docs/routing.md	new
 docs-map.d/127409a8f73a66c73665db03555ca8262085ddfb8ca714ed65243ce40bf83d4e.map	write	1	rust/plangraph-cli/tests/leg_stats_route.rs -> docs/routing.md	new
+rust/plangraph-cli/src/oversight/mod.rs	write	25	publish route proposals through the crate-visible Inbox facade	changed
+docs/host-tools.md	write	10	document the weekly promotion advisory	changed

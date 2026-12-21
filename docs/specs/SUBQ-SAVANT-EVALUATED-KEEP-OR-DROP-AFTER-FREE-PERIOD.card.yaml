@@ -46,7 +46,11 @@
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "git diff --check"
+        "git diff --check",
+        "git grep -q -F 'fn savant_evaluation_requires_five_matched_task_kinds(' -- rust/plangraph-cli/tests/savant_evaluation.rs",
+        "git grep -q -F 'fn savant_evaluation_cost_and_timeouts_bind_the_served_attempt(' -- rust/plangraph-cli/tests/savant_evaluation.rs",
+        "git grep -q -F 'fn savant_decision_agrees_with_effective_routes(' -- rust/plangraph-cli/tests/savant_evaluation.rs",
+        "git grep -q -F 'fn round3_review_leg_limits_only_tighten_catalog_values(' -- rust/worker-core/src/review_leg_limits.rs"
       ],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib review_leg_limits && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test savant_evaluation",
       "heldout_check": null,

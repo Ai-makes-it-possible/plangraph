@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb7 order of 2026-12-21, `plangraph:PROMPT-ORDER-MEASUREMENT-S2-ATTESTED-COHORTS`.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`
-- card SHA-256. `7e92f4a0a87e6ad983903a10ac77b94a52960444c41164f7d551cbd4be8dfc4c`
-- tree SHA-256. `355e7e86f1cfc5337945c9d2aed6ddc1823efb32612da3887e21fdcdfca175a4`
+- card SHA-256. `e28a36b17bcfe23e535cfae65d9d56c57a7d3948da14cf4e371b620d0c1e867c`
+- tree SHA-256. `6d1600acd8e64f7d05f42b8efa4a5c2a299b3665dda7fe8ef631ed2bed2e8b9f`
 - evidence_after_deploy. An independent operator attests and replays a real immutable coding-worker sample, including both nonempty cohorts and exact source receipt binding. Publish the replay command with logical input names and a counted review with zero HIGH.
 
 ## Objective
@@ -24,13 +24,19 @@ Use read-only saved run evidence and a versioned, independently issued attestati
 
 Register `pg-spawnd health review-order --state STATE --host WORKER --since START --until END --attestation FILE` on the existing health dispatcher. Use half-open UTC bounds. The first attested changed-layout dispatch after activation establishes the worker exposure boundary. Before requires an explicitly marked prior layout from the earlier producer and an attested dispatch before activation. After requires the deployed producer and explicit changed layout. An unmarked byte-identical prompt, unchanged pre-rollout closing prompt, or pre-launch refusal with saved prompt cannot count or set cutoff. Determine exposure before optional leg and display-window filters. Group by dispatched attempt and serving leg. Emit matched and unmatched rows, verdict and usage counts, missing/mixed usage, cached and total input with equal denominator coverage, exclusions and a query description that follows the classifier rules.
 
-Write each planned docs-map fragment as the single canonical rule shown in its tree row. Update the applicable existing mapped documents in the same implementation change.
+Write each planned docs-map fragment as the single rule shown in its tree row. The name `docs-map.d/<fragment>.map` uses the lowercase SHA-256 of the trimmed source path. Update the applicable existing mapped documents in the same implementation change.
 
 ## Reuse
 
 Lift compatible usage/verdict calculations from the historical slice. Reuse `rust/pg-spawnd/src/health_cli.rs::timestamp`, `rust/pg-spawnd/src/evidence.rs::regular`, `rust/pg-spawnd/src/review_health.rs::classify` and the saved record iteration already used by health.
 
 ## Tests
+
+| Test ID | File | File status |
+| --- | --- | --- |
+| `review_order_cli_excludes_unmarked_and_prelaunch_from_cutoff` | `rust/pg-spawnd/tests/review_order.rs` | new |
+| `review_order_cli_requires_exact_worker_producer_and_dispatched_attempt` | `rust/pg-spawnd/tests/review_order.rs` | new |
+| `review_order_cli_query_matches_classifier_and_counts` | `rust/pg-spawnd/tests/review_order.rs` | new |
 
 `review_order_cli_excludes_unmarked_and_prelaunch_from_cutoff` reproduces the unmarked, unchanged and saved-refused false exposures and preserves a later valid reorderable review. `review_order_cli_requires_exact_worker_producer_and_dispatched_attempt` rejects copied artifacts, wrong worker, mixed or conflicting attestations. `review_order_cli_query_matches_classifier_and_counts` checks cutoff invariance and published counters. The historical implementation misclassifies the controls and current main lacks the endpoint.
 
@@ -40,7 +46,7 @@ Keep prompt production, rollout, route and parent trial adjudication separate. T
 
 ## Acceptance
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_order`. Verify that all named fixtures are selected and compare the recorded live evidence to the pinned inputs where required. Resolve the open questions that affect implementation or live acceptance before enabling the corresponding behavior.
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_order`. Confirm every test ID in the table appears in the corresponding suite’s `-- --list` output and compare the recorded live evidence to the pinned inputs where required. Resolve the open questions that affect implementation or live acceptance before enabling the corresponding behavior.
 
 ## Open questions
 

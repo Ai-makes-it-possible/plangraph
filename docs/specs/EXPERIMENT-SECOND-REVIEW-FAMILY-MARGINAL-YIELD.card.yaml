@@ -34,7 +34,10 @@
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "git diff --check"
+        "git diff --check",
+        "git grep -q -F 'fn second_family_requires_blind_preordered_matched_parts(' -- rust/plangraph-cli/tests/review_family_yield.rs",
+        "git grep -q -F 'fn second_family_counts_only_incremental_validated_highs(' -- rust/plangraph-cli/tests/review_family_yield.rs",
+        "git grep -q -F 'fn second_family_checks_no_extra_dispatch_and_frozen_thresholds(' -- rust/plangraph-cli/tests/review_family_yield.rs"
       ],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test review_family_yield",
       "heldout_check": null,

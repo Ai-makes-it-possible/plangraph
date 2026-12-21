@@ -1,7 +1,7 @@
 path	disposition	budget	entry points	status
 rust/plangraph-cli/src/oversight/mod.rs	write	9	dispatch improvement weekly report	changed
 rust/plangraph-cli/src/oversight/improve_weekly.rs	write	235	aggregate one verified weekly row	new
-rust/plangraph-cli/tests/oversight_improve_weekly.rs	write	160	retention, levels and coverage fixtures	new
+rust/plangraph-cli/tests/oversight_improve_weekly.rs	write	160	retention, levels and coverage fixtures | Tests: improve_week_counts_missing_retention_outcomes, improve_week_deduplicates_attempts_and_counts_le_levels, improve_week_reports_coverage_with_zero_denominators	new
 docs/operations/improve-weekly.md	write	70	describe production row and evidence	new
 capabilities.toml	write	10	register improvement weekly command	changed
 changelog.d/improve-weekly.md	write	6	first weekly readback	new

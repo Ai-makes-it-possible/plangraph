@@ -5,21 +5,22 @@ rust/worker-core/src/host_profile.rs	write	20	validate host cap	changed
 rust/worker-core/src/lib.rs	write	5	register native capacity helper	changed
 rust/worker-core/src/shared_target.rs	write	15	retain exclusive cleanup guard under revised admission	changed
 rust/worker-core/src/cargo_pool_telemetry.rs	write	40	record occupancy and build identity	changed
-rust/worker-core/tests/cargo_pool.rs	write	65	sizing and leased reclaim fixtures	changed
+rust/worker-core/tests/cargo_pool.rs	write	65	sizing and leased reclaim fixtures | Tests: cargo_pool_capacity_allows_zero_and_honors_host_cap, cargo_pool_reclaim_cannot_touch_live_lease	changed
 rust/pg-spawnd/src/native_writer_session.rs	write	26	admit and measure native writer turns	changed
 rust/pg-spawnd/src/native_writer_review.rs	write	25	measure native check and gate usage	changed
-rust/plangraph-cli/tests/sccache.rs	write	65	verify native check statistics	changed
+rust/plangraph-cli/tests/sccache.rs	write	65	verify native check statistics | Tests: native_checks_publish_cache_stats	changed
 docs/host-tools.md	write	30	capacity and compiler-cache replay	changed
 docs/evidence/build-capacity-w3.md	write	90	baseline and ramp results	new
 changelog.d/build-capacity-w3.md	write	6	kept slots and rollout evidence	new
-rust/pg-spawnd/tests/native_build_capacity.rs	write	110	production scheduling and lease fixtures	new
+rust/pg-spawnd/tests/native_build_capacity.rs	write	110	production scheduling and lease fixtures | Tests: native_build_primary_users_share_schedule	new
 rust/plangraph-cli/src/ci_select/preflight_cargo.rs	write	22	recheck capacity in PolicyBuild selection and lease retries	changed
 rust/plangraph-cli/src/fast_check_queue.rs	write	35	apply zero-capacity to timed and immediate fast-check admission	changed
-rust/plangraph-cli/src/fast_check_target.rs	write	15	adapt zero-capacity callers and replace empty-slot test assumptions	changed
-rust/plangraph-cli/tests/fast_checks.rs	write	5	register pool admission integration cases	changed
-rust/plangraph-cli/tests/fast_checks/pool.rs	write	60	test timed, immediate and recovered zero capacity	changed
+rust/plangraph-cli/src/fast_check_target.rs	write	2	move the existing pool fixture, adapt admission callers and cap the final file at 980 lines	changed
+rust/plangraph-cli/tests/fast_checks/pool.rs	write	60	test timed, immediate and recovered zero capacity | Tests: fast_checks_zero_admission_never_launches_or_creates_temp_target	changed
 docs/TESTING.md	write	15	update the mapped documentation for the affected entry point	changed
 docs/ci-gate.md	write	15	update the mapped documentation for the affected entry point	changed
 docs/native-codex-writer.md	write	15	update the mapped documentation for the affected entry point	changed
 docs-map.d/5bb287fcb60543533348b8a1f98060298f17f83f861e614623c4cb8ccadacecf.map	write	1	rust/worker-core/src/cargo_pool_capacity.rs -> docs/host-tools.md	new
 docs-map.d/4002e918d6f92ff53af2c6bc387156a37c762f8467b7665574fcbd3ac2332fdc.map	write	1	rust/pg-spawnd/tests/native_build_capacity.rs -> docs/host-tools.md	new
+rust/plangraph-cli/src/fast_check_target_tests.rs	write	55	receive and adapt the existing shared-pool fixture | Tests: resolve_cargo_target_uses_shared_pool_instead_of_worktree_target	changed
+rust/plangraph-cli/tests/ci_select_entry/execute.rs	write	55	exercise the policy prebuild measured-admission retry | Tests: policy_prebuild_rechecks_measured_capacity_before_lease	changed

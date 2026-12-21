@@ -22,20 +22,23 @@
         "CONTRIBUTING.md",
         "rust/worker-core/src/writer_docs_map_snapshot.rs",
         "docs-map.d/7bfd1a2eb66e0e55fe9a403bd340378ffc4122cc174ca48b09eb44d2403ba898.map",
-        "rust/Cargo.toml"
+        "rust/Cargo.toml",
+        "docs-map.d/unmapped.json",
+        "rust/worker-core/src/writer_docs_coverage.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/category_metrics.rs",
         "rust/plangraph-cli/tests/keeper_category_metrics.rs",
-        "docs/KEEPER.md",
         "changelog.d/category-telemetry.md",
         "capabilities.toml",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
         "rust/plangraph-cli/src/keeper_policy/category/experiment.rs",
         "docs/keeper-operations.md",
         "rust/plangraph-cli/src/keeper_policy/category.rs",
-        "docs-map.d/cf8237eac4fd6b0d18a9bd389fd0a6be4801afaf9caae72135269305929123f9.map"
+        "docs-map.d/cf8237eac4fd6b0d18a9bd389fd0a6be4801afaf9caae72135269305929123f9.map",
+        "docs-map.d/39407f44ccfb58d4daf49c7ec5e6b1af47a65121fb326f5bac36ea97d6632279.map",
+        "docs-map.d/09387a9ad71b6f2ae57d3a470492f25597ef6883f932e49f70aacd738e330ac4.map"
       ],
       "exports": [
         "Keeper reap",
@@ -46,7 +49,12 @@
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "git diff --check"
+        "git diff --check",
+        "git grep -q -F 'fn category_reap_binding_precedes_reaper_and_http(' -- rust/plangraph-cli/tests/keeper_category_metrics.rs",
+        "git grep -q -F 'fn category_reap_uses_keeper_ready_status(' -- rust/plangraph-cli/tests/keeper_category_metrics.rs",
+        "git grep -q -F 'fn category_reap_counts_merged_items_outside_ready_groups(' -- rust/plangraph-cli/tests/keeper_category_metrics.rs",
+        "git grep -q -F 'fn category_reap_upserts_project_scoped_daily_metrics(' -- rust/plangraph-cli/tests/keeper_category_metrics.rs",
+        "git grep -q -F 'fn category_reap_alerts_at_48_hours_with_ready_work(' -- rust/plangraph-cli/tests/keeper_category_metrics.rs"
       ],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_category_metrics",
       "heldout_check": null,

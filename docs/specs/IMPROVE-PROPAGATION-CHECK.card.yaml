@@ -35,7 +35,10 @@
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "git diff --check"
+        "git diff --check",
+        "git grep -q -F 'fn propagation_inside_both_bands_is_non_regression(' -- rust/plangraph-cli/tests/oversight_propagation.rs",
+        "git grep -q -F 'fn propagation_recomputes_stage_after_verified_change(' -- rust/plangraph-cli/tests/oversight_propagation.rs",
+        "git grep -q -F 'fn propagation_wave_replays_excluded_days_and_reports_gaps(' -- rust/plangraph-cli/tests/oversight_propagation.rs"
       ],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight_propagation",
       "heldout_check": null,

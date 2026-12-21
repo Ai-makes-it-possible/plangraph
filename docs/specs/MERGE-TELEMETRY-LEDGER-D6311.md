@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb7 order of 2026-12-21, `plangraph:MERGE-TELEMETRY-LEDGER-D6311`.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`
-- card SHA-256. `78f04453a498751c6ca292bed844ff5f18fd98d33b61e05db88686acf464f7e4`
-- tree SHA-256. `9d6356ae29509c9d8ef73783bedf9d30b50715829604e4968087cf78cb1fb97a`
+- card SHA-256. `66e7eb1360e04d8cdaa867f29994114114b1afb800058b447040ebada0cd90d1`
+- tree SHA-256. `21e1408dc61fd1e9686a15051fc9003ff805e2e3b3b74a332fb49d8638f4102b`
 - evidence_after_deploy. Reconcile the backfill census from 2026-11-08 UTC with forge and archived landing evidence, then verify one ordinary queue merge and one available historical multipart batch.
 
 ## Objective
@@ -24,13 +24,19 @@ Extend the existing landing database and receipt import. Own the ledger schema, 
 
 The existing Rust landing collector consumes verified landing receipts and writes the ledger row for the confirmed merge. A bounded explicit backfill uses forge records, Git and previously recorded CI/review/usage evidence without changing the forge. A read-only size query groups by proved part count and exposes denominator coverage and distributions for lines, time, review, CI and cost. Bind MERGE-BATCH-SPLIT-AND-SIZE to this output and require the chosen sample policy before deriving any threshold.
 
-Write each planned docs-map fragment as the single canonical rule shown in its tree row. Update the applicable existing mapped documents in the same implementation change.
+Write each planned docs-map fragment as the single rule shown in its tree row. The name `docs-map.d/<fragment>.map` uses the lowercase SHA-256 of the trimmed source path. Update the applicable existing mapped documents in the same implementation change.
 
 ## Reuse
 
 Use `rust/plangraph-cli/src/throughput/landings.rs::collect` for proven membership, `rust/plangraph-cli/src/landing_ci.rs::import` for CI attempt identity, and `rust/plangraph-cli/src/throughput/runs.rs` for run linkage. Preserve the historical Python merge helper as an evidence source.
 
 ## Tests
+
+| Test ID | File | File status |
+| --- | --- | --- |
+| `merge_ledger_collect_records_all_attributed_fields` | `rust/plangraph-cli/tests/merge_telemetry_ledger.rs` | new |
+| `merge_ledger_backfills_idempotently_from_november_eighth` | `rust/plangraph-cli/tests/merge_telemetry_ledger.rs` | new |
+| `merge_ledger_size_query_feeds_the_sizing_consumer` | `rust/plangraph-cli/tests/merge_telemetry_ledger.rs` | new |
 
 `merge_ledger_collect_records_all_attributed_fields` drives the normal landing collector with a receipt-rich fixture. `merge_ledger_backfills_idempotently_from_november_eighth` checks mixed formats, duplicate attempts and explicit gaps. `merge_ledger_size_query_feeds_the_sizing_consumer` verifies disjoint part-count cohorts, red/split counts and insufficient evidence. The base landing report has no complete ledger or size distribution.
 
@@ -40,7 +46,7 @@ Keep the historical merge helper, queue settings and batch mutation outside the 
 
 ## Acceptance
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test merge_telemetry_ledger`. Verify that all named fixtures are selected and compare the recorded live evidence to the pinned inputs where required. Resolve the open questions that affect implementation or live acceptance before enabling the corresponding behavior.
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test merge_telemetry_ledger`. Confirm every test ID in the table appears in the corresponding suite’s `-- --list` output and compare the recorded live evidence to the pinned inputs where required. Resolve the open questions that affect implementation or live acceptance before enabling the corresponding behavior.
 
 ## Open questions
 

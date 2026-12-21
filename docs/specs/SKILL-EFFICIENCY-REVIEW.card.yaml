@@ -30,7 +30,9 @@
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "git diff --check"
+        "git diff --check",
+        "git grep -q -F '\"efficiency-review-current-window\"' -- skills/efficiency-review/evals/evals.json",
+        "git grep -q -F '\"efficiency-review-near-miss\"' -- skills/efficiency-review/evals/evals.json"
       ],
       "check_cmd": "git diff --check && python3 tools/skill-rules.py lint skills/efficiency-review && python3 -m pytest -q tests/test_skill_evals.py tests/test_skills_roles.py tests/test_skill_rules.py tests/test_skill_rule_disposition.py && wc -l -w skills/efficiency-review/SKILL.md",
       "heldout_check": null,
