@@ -1,0 +1,100 @@
+project: plangraph
+cards:
+  KEEPER-LEGACY-REVIEW-LABEL:
+    outcome: "Expose a durable legacy-review label for the two owner-authorized close cohorts and require stored seats for ordinary seated merge closes."
+    read_set:
+      - deploy/systemd/plangraph-keeper.service
+      - src/plangraph/keeper/daemon.py
+      - src/plangraph/keeper/api.py
+      - src/plangraph/keeper/api_routes.py
+      - src/plangraph/keeper/cli.py
+      - src/plangraph/keeper/cli_admin.py
+      - src/plangraph/keeper/cli_verbs.py
+      - src/plangraph/keeper/cli_output_verbs.py
+      - src/plangraph/keeper/cli_local.py
+      - src/plangraph/keeper/fmt.py
+      - src/plangraph/keeper/store.py
+      - src/plangraph/keeper/store_legacy.py
+      - src/plangraph/keeper/store_waiver.py
+      - src/plangraph/keeper/store_close.py
+      - src/plangraph/keeper/store_decision_close.py
+      - src/plangraph/keeper/store_runs.py
+      - src/plangraph/keeper/store_review.py
+      - src/plangraph/keeper/store_support.py
+      - src/plangraph/keeper/store_verbs.py
+      - src/plangraph/keeper/store_read.py
+      - src/plangraph/keeper/snapshot_filter.py
+      - src/plangraph/keeper/snapshot_io.py
+      - src/plangraph/keeper/snapshot_pull.py
+      - src/plangraph/keeper/config.py
+      - src/plangraph/keeper/db.py
+      - src/plangraph/keeper/db_pg.py
+      - src/plangraph/keeper/schema_pg_baseline.py
+      - src/plangraph/keeper/evidence_decisions.py
+      - src/plangraph/keeper/evidence_spawner.py
+      - src/plangraph/keeper/store_create.py
+      - src/plangraph/keeper/store_merge_locks.py
+      - src/plangraph/keeper/landing_trains.sql
+      - tests/test_keeper_close_merged_review_fixes.py
+      - tools/apply_batch.py
+      - tools/merge_batch_build.py
+      - tools/merge_batch_land.py
+      - rust/plangraph-cli/src/keeper_deploy.rs
+      - rust/plangraph-cli/Cargo.toml
+      - rust/plangraph-cli/src/merge_close/daemon.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/installation.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/release.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs
+      - rust/test_support/keeper_postgres.rs
+      - rust/test_support/python.rs
+      - rust/worker-core/src/test_postgres.rs
+      - rust/worker-core/src/test_process.rs
+      - docs/specs/KEEPER-EVENT-FOLD-AND-TERMINAL-LOCK-IN-RUST.md
+      - docs/specs/KEEPER-REVERT-FALSE-CLOSE.md
+      - docs/specs/KEEPER-MERGED-OPEN-RECONCILE-TIMER.md
+    write_set:
+      - rust/plangraph-cli/src/keeper_policy.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/legacy_review.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/legacy_review.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/legacy_review/authority.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/legacy_review/storage.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/legacy_review/backfill.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/legacy_review/tested_ff.rs
+      - rust/plangraph-cli/tests/keeper_events.rs
+      - rust/plangraph-cli/tests/keeper_events/close_local.rs
+      - rust/plangraph-cli/tests/keeper_events/contract.rs
+      - docs/KEEPER.md
+      - docs/keeper-operations.md
+      - docs/operations/spawner-land-go.md
+      - docs/keeper-legacy-review.md
+      - capabilities.toml
+      - changelog.d/KEEPER-LEGACY-REVIEW-LABEL.md
+    exports: []
+    forbid_paths: ["**/*.py", "deploy/systemd/"]
+    smoke_checks:
+      - git diff --check
+    check_cmd: >-
+      sh -eu -c 'out=$(mktemp); trap "rm -f \"$out\"" EXIT;
+      cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_events --
+      --exact --format pretty --color never --show-output "$@" >"$out" 2>&1 || { rc=$?; cat "$out"; exit "$rc"; };
+      cat "$out"; if grep -Fq "SKIP keeper fixture" "$out"; then exit 1; fi;
+      for name do grep -Fxq "test $name ... ok" "$out" || exit 1; done' sh
+      close_local::e1_router_merged_close_labels_atomically
+      close_local::e2_decision_closes_do_not_write_live_labels
+      close_local::e3_missing_seats_refuse_new_merges
+      contract::e4_label_projects_to_show_snapshot_and_count
+      close_local::e5_merged_pr_missing_preserves_landing_gate
+      close_local::e6_deploy_pending_preserves_in_review_item
+      close_local::e7_tested_ff_uses_recorded_seats
+      contract::b1_backfill_joins_both_decision_cohorts
+      contract::b2_backfill_retries_without_rewriting_history
+      contract::x1_fresh_and_existing_schema_publish_labels
+    heldout_check: null
+    window_class: 128k
+    risk_tags: [public-contract, live-step]
+    estimate_tokens: 42000

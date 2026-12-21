@@ -1,0 +1,88 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "MERGE-GATE-OFFLINE-RUST-PORT": {
+      "outcome": "The native offline CLI preserves shadow merge decisions on the supported facts wire and replaces the Python command at every active caller.",
+      "read_set": [
+        "docs/specs/SEAT-VERDICT-RECORD-IN-RUST.md",
+        "skills/coding-principles/SKILL.md",
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/ci_select/gate.rs",
+        "rust/plangraph-cli/src/ci_select/selection.rs",
+        "rust/worker-core/src/review_split.rs",
+        "rust/worker-core/src/review_text.rs",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "rust/pg-spawnd/src/batch_writer_brief.rs",
+        "rust/pg-spawnd/src/native_writer_review.rs",
+        "tools/seat_verdict.py",
+        "tools/ci_commit_gate.py",
+        "src/plangraph/config/improve_protected_paths.json",
+        "deploy/manifest.toml",
+        "docs-map.d/unmapped.json",
+        "rust/worker-core/src/writer_file_size.rs",
+        "rust/Cargo.lock"
+      ],
+      "exports": [
+        "plangraph ci merge-gate FACTS (Q1 default)",
+        "worker-core offline seat parsing and coverage",
+        "worker-core literal gate path tables"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/ci_commit_gate.py",
+        "tools/seat_verdict.py",
+        "tools/seat_record.py",
+        "tools/seat_backfill.py",
+        "src/plangraph/config/improve_protected_paths.json",
+        "deploy/manifest.toml"
+      ],
+      "smoke_checks": [
+        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test merge_gate --test docsmap_policy_adapters -- --list # E1 B1 B2 X1 X2",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib ci_select::merge_gate -- --list # B3",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib offline_ -- --list # X3 X4"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test merge_gate --test docsmap_policy_adapters && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib ci_select::merge_gate && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib offline_ && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib brief_gate_paths",
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "public-contract"
+      ],
+      "estimate_tokens": 50000,
+      "write_set": [
+        "rust/plangraph-cli/src/ci_select/mod.rs",
+        "rust/plangraph-cli/src/ci_select/facts.rs",
+        "rust/plangraph-cli/src/ci_select/preflight.rs",
+        "rust/plangraph-cli/src/ci_select/merge_gate.rs",
+        "rust/plangraph-cli/src/ci_select/merge_gate/facts.rs",
+        "rust/plangraph-cli/src/ci_select/merge_gate/policy.rs",
+        "rust/plangraph-cli/src/ci_select/merge_gate/tests.rs",
+        "rust/plangraph-cli/tests/merge_gate.rs",
+        "rust/plangraph-cli/tests/fixtures/merge-gate-parity.json",
+        "rust/plangraph-cli/tests/docsmap_policy_adapters.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/offline_seat.rs",
+        "rust/worker-core/src/offline_seat/tests.rs",
+        "rust/worker-core/src/gate_path_tables.rs",
+        "rust/worker-core/src/gate_path_tables/tests.rs",
+        "rust/pg-spawnd/src/brief_gate_paths.rs",
+        "tools/merge_gate.py",
+        "tools/merge_gate_core.py",
+        "tests/_merge_gate_support.py",
+        "tests/test_merge_gate.py",
+        "tests/test_merge_gate_fail_closed.py",
+        "tools/new_code_allowlist.txt",
+        "capabilities.toml",
+        "CONTRIBUTING.md",
+        "docs/ci-gate.md",
+        "docs/offline-merge-gate.md",
+        "changelog.d/merge-gate-offline-rust-port.md",
+        "docs-map.d/<fragment-merge-gate-test>.map",
+        "docs-map.d/<fragment-merge-gate-parity>.map",
+        "docs-map.d/<fragment-offline-seat-source>.map",
+        "docs-map.d/<fragment-offline-seat-tests>.map",
+        "docs-map.d/<fragment-gate-path-source>.map",
+        "docs-map.d/<fragment-gate-path-tests>.map"
+      ]
+    }
+  }
+}
