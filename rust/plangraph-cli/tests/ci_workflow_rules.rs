@@ -121,7 +121,6 @@ fn every_job_has_a_distinct_name_and_every_pinned_name_exists() {
         );
     }
     assert!(pinned.is_empty(), "pinned jobs missing: {pinned:?}");
-    assert_eq!(wf["jobs"]["ci-gate"]["if"], json!("${{ always() }}"));
     for (id, prefix) in python_table("SHARD_DISPLAY") {
         let name = all
             .get(&id)

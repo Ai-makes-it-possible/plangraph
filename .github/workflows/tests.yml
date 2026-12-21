@@ -1751,7 +1751,7 @@ jobs:
     name: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title) && 'ci-pr-description' || 'ci-gate' }}
     runs-on: ubuntu-24.04
     needs: [select, scrub, file-size, new-code-lang, changelog-docs, helper, pytest, postgres-fixtures, pytest-postgres, rust, rust-lint, rust-cross, rust-test, rust-worker, rust-worker-guard, rust-spike, rust-windows, rust-windows-core, browser]
-    if: ${{ always() }}
+    if: ${{ always() && !(github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && needs['select'].outputs.base == '') }}
     permissions:
       contents: read
       statuses: write

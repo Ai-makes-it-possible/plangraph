@@ -122,7 +122,6 @@ def test_only_a_draft_lane_pull_request_runs_no_job():
 def test_draft_lane_pr_skips_the_required_ci_gate_too():
     # The real Gate step stays skipped inside the literal check job.
     context = {"event": "pull_request", "action": "opened", "head": "lane/b", "draft": True}
-    assert JOBS["ci-gate"]["if"] == "${{ always() }}"
     assert _render(JOBS["ci-gate"]["name"], **context) == "ci-gate"
     assert _render(WORKFLOW["run-name"], **context) == "Draft lane check 42"
     executed = [step.get("name", step.get("uses")) for step in JOBS["ci-gate"]["steps"]

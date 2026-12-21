@@ -164,6 +164,22 @@ fn selector_publishes_the_explicit_base_across_output_paths() {
     }
 }
 
+/// A refused main dispatch cannot start the status-writing job.
+#[test]
+fn ci_gate_skips_a_main_dispatch_without_a_comparison_base() {
+    let workflow = workflow();
+    let gate = &workflow["jobs"]["ci-gate"];
+    assert_eq!(
+        gate["if"],
+        "${{ always() && !(github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && needs['select'].outputs.base == '') }}"
+    );
+    assert_eq!(gate["permissions"]["statuses"], "write");
+    assert_eq!(
+        workflow["jobs"]["select"]["outputs"]["base"],
+        "${{ steps.docs-only.outputs.base || steps.sel.outputs.base }}"
+    );
+}
+
 /// Exercise the Git probe and gate for both pull requests and queue candidates.
 pub(super) fn replay() {
     let workflow = workflow();
