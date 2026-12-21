@@ -283,6 +283,7 @@ At serve startup, on `ps` and before local admission counts, Rust checks local p
 
 Installed `spawn --wait` refreshes admitted writers together within one deadline. Compatibility queue acknowledgements return immediately.
 Supervised MCP spawns with a wait budget read the saved run while it is queued. Review admission retains the wait budget for seat replacement.
+Review launch preparation does not need a build mount or an admitted Cargo pin.
 A group consisting only of queued seats exits with failure. Negative spawn waits submit immediately. A negative explicit `wait --timeout`
 returns a value error with exit 1. Native and checkout MCP spawns validate the
 adapter duration before admission and use the requested budget after admission.
@@ -333,11 +334,9 @@ scope and the manifest digest. Joined receipts store each seat once and share
 one prior manifest across reused witnesses. The validator also reads older
 receipts with a prior manifest embedded in each witness. Dispatch releases
 the patch plan before validating and writing the joined receipt.
-On a host with build mounts, the launch adapter takes an admitted Cargo
-placement from Rust. Launch preparation revalidates the pin before assigning
-the review's Cargo target. The request refuses an unavailable mount before
-starting the adapter. On Unix, adapter pipes close at the capture deadline
-even when a descendant still holds its pipe ends.
+On Unix, the review launch adapter uses Cargo admission's build mount configuration: with mounts it prepares a private target in the run's launch scratch, releases discarded targets (split planning included), and the supervisor reclaims received targets after their process groups exit.
+Hosts without build mounts keep the adapter's existing target; probe and compatibility launches keep the Cargo admission and lease path.
+On Unix, adapter pipes close at the capture deadline even when a descendant still holds its pipe ends.
 
 The executor reserves free slots before preparing a launch. It reconciles and
 counts one local run record at a time. Pinned family slots

@@ -167,6 +167,7 @@ such as `pg-train-model` omit that target.
 For a direct local run, build the CLI first with
 `cargo build -p plangraph-cli --bin plangraph` in `rust/`, then run
 `cargo test -p pg-spawnd --test review_prompt_argv_limit`.
+The Agy fixture checks that the review child receives a target under its own launch scratch and that the supervisor reclaims it at terminal status.
 
 A non-doc change satisfies the changelog check with a new or edited direct-child `changelog.d/<ITEM-KEY>.md` fragment that adds an entry line against the merge-base (excluding README.md). Ordinary PRs must not edit `CHANGELOG.md`, even for docs-only changes or with a skip trailer. `tools/changelog_fold.py` folds fragments in a release commit recognized by a nonempty `Release: <version or description>` trailer in its final trailer paragraph. CI and the Rust writer gate check each commit, including merge-resolution edits.
 
