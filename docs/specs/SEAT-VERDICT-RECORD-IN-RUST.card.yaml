@@ -71,7 +71,8 @@
         "tests/test_seat_path_fixes.py",
         "tests/test_spawner_item_key.py",
         "tests/test_spawner_review_tools_inline_launch_boundary.py",
-        "tests/test_spawner_seat_cwd.py"
+        "tests/test_spawner_seat_cwd.py",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs"
       ],
       "exports": [
         "plangraph-spawn seat-verdict",
@@ -87,9 +88,10 @@
       "smoke_checks": [
         "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test seat_verdict_record -- --list # E1 E2 B1 B2",
         "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test seat_verdict_compatibility -- --list # X1 X3",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd -- --list # X2 X4"
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd -- --list # X2 X4",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib ci_select_registered_input_cases -- --list # X5"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test seat_verdict_record --test seat_verdict_compatibility && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd actual_seat_verdict_dry_run_reads_pair && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd keeper_keeps_strict_binding_for_a_historical_cli_reported_record",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test seat_verdict_record --test seat_verdict_compatibility && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd actual_seat_verdict_dry_run_reads_pair && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd keeper_keeps_strict_binding_for_a_historical_cli_reported_record && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib ci_select_registered_input_cases",
       "window_class": "256k",
       "risk_tags": [
         "auth",
@@ -114,6 +116,7 @@
         "rust/pg-spawnd/src/cli_review_tests.rs",
         "rust/pg-policy/tests/seat_operator_order.rs",
         "rust/plangraph-cli/src/ci_select/rust-inputs.txt",
+        "rust/plangraph-cli/src/ci_select/input_tests.rs",
         "tools/new_code_allowlist.txt",
         "tools/seat_record.py",
         "tools/seat_verdict.py",
@@ -161,6 +164,7 @@
         "docs-map.d/<seat-verdict-cli-source-fragment>.map",
         "docs-map.d/<seat-verdict-record-test-fragment>.map",
         "docs-map.d/<seat-verdict-compatibility-test-fragment>.map",
+        "docs-map.d/<retired-seat-record-finish-fragment>.map",
         "docs-map.d/unmapped.json"
       ]
     }

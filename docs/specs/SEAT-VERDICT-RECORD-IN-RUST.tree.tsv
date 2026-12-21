@@ -12,7 +12,8 @@ rust/pg-spawnd/tests/seat_verdict_compatibility.rs	write	340	X1 native_seat_verd
 rust/pg-spawnd/src/review_artifacts_tests.rs	write	18	X2 actual_seat_verdict_dry_run_reads_pair	changed
 rust/pg-spawnd/src/cli_review_tests.rs	write	35	X4 keeper_keeps_strict_binding_for_a_historical_cli_reported_record	changed
 rust/pg-policy/tests/seat_operator_order.rs	write	0	Move legacy operator-order contract coverage to native integration suite	deleted
-rust/plangraph-cli/src/ci_select/rust-inputs.txt	write	4	Retire obsolete seat tools as Rust test inputs	changed
+rust/plangraph-cli/src/ci_select/rust-inputs.txt	write	4	Retire obsolete seat tools and register tests/fixtures/real/seat_records/** for X1	changed
+rust/plangraph-cli/src/ci_select/input_tests.rs	write	10	X5 ci_select_registered_input_cases	changed
 tools/new_code_allowlist.txt	write	0	Delete the retired backfill tool entry	changed
 tools/seat_record.py	write	0	retired extractor	deleted
 tools/seat_verdict.py	write	0	retired verifier and CLI	deleted
@@ -56,8 +57,9 @@ docs/ci-gate.md	write	8	Mapped documentation for the Rust input selector update	
 docs/seat-verdict-backfill-diagnosis.md	write	34	Native discovery and repost command	changed
 capabilities.toml	write	9	Installed native verifier capability	changed
 changelog.d/SEAT-VERDICT-RECORD-IN-RUST.md	write	8	Seat-record release note	new
-docs-map.d/<seat-verdict-record-source-fragment>.map	write	1	Map exact seat_verdict_record.rs source path	new
-docs-map.d/<seat-verdict-cli-source-fragment>.map	write	1	Map exact seat_verdict_cli.rs source path	new
-docs-map.d/<seat-verdict-record-test-fragment>.map	write	1	Map exact seat_verdict_record.rs integration test path	new
-docs-map.d/<seat-verdict-compatibility-test-fragment>.map	write	1	Map exact seat_verdict_compatibility.rs integration test path	new
+docs-map.d/<seat-verdict-record-source-fragment>.map	write	1	Map exact source rust/pg-spawnd/src/seat_verdict_record.rs	new
+docs-map.d/<seat-verdict-cli-source-fragment>.map	write	1	Map exact source rust/pg-spawnd/src/seat_verdict_cli.rs	new
+docs-map.d/<seat-verdict-record-test-fragment>.map	write	1	Map exact source rust/pg-spawnd/tests/seat_verdict_record.rs	new
+docs-map.d/<seat-verdict-compatibility-test-fragment>.map	write	1	Map exact source rust/pg-spawnd/tests/seat_verdict_compatibility.rs	new
+docs-map.d/<retired-seat-record-finish-fragment>.map	write	0	Delete exact source mapping tests/test_seat_record_finish.py -> CONTRIBUTING.md	deleted
 docs-map.d/unmapped.json	write	1	Remove the deleted pg-policy regression source from inventory	changed

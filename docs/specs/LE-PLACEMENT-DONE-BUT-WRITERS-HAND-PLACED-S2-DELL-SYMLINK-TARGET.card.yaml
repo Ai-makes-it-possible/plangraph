@@ -30,7 +30,9 @@
         "rust/plangraph-cli/src/fast_check_target.rs",
         "rust/pg-policy/src/line_policy.rs",
         "rust/pg-policy/src/line_policy/port_invocation.rs",
-        "deploy/manifest.toml"
+        "deploy/manifest.toml",
+        "rust/worker-core/src/host_command.rs",
+        "tests/test_harness_recorded_per_run.py"
       ],
       "exports": [
         "native writer verified Cargo directory lease",
@@ -43,9 +45,10 @@
       ],
       "smoke_checks": [
         "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_writer_relocation -- --list # E1 B1 B2",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test native_launch_failure -- --list # X1"
+        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test native_launch_failure -- --list # X1",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_tools -- --list # X2"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_writer_relocation && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_writer_host::cargo::tests && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test cargo_run_target && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test native_launch_failure",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_writer_relocation && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_writer_host::cargo::tests && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test cargo_run_target && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test native_launch_failure && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_tools",
       "window_class": "128k",
       "risk_tags": [
         "public-contract",
@@ -62,6 +65,7 @@
         "rust/plangraph-cli/src/port_commands.rs",
         "rust/pg-spawnd/src/native_writer.rs",
         "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/pg-spawnd/src/native_writer_tools.rs",
         "rust/worker-core/src/cargo_target_links.rs",
         "rust/worker-core/src/cargo_cache.rs",
         "rust/worker-core/src/cargo_run_target.rs",
@@ -69,8 +73,10 @@
         "rust/worker-core/src/cargo_run_target_sweep.rs",
         "rust/pg-spawnd/tests/native_writer_relocation.rs",
         "rust/plangraph-cli/tests/native_launch_failure.rs",
+        "rust/pg-spawnd/tests/native_tools.rs",
         "src/plangraph/spawner/overflow.py",
         "src/plangraph/spawner/exit_outcome.py",
+        "tests/test_harness_recorded_per_run.py",
         "docs/native-codex-writer.md",
         "docs/host-tools.md",
         "deploy/systemd/README.md",
