@@ -1,0 +1,43 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/launch_writers.rs	write	yes	E1	changed
+rust/pg-spawnd/src/prompt_git.rs	write	yes	E1	changed
+rust/plangraph-cli/src/review_git.rs	write	yes	E1	changed
+rust/worker-core/src/writer_families.rs	write	yes	E1	changed
+skills/review/SKILL.md	write	yes	E1	changed
+docs/REVIEW-METHOD.md	write	yes	E1	changed
+capabilities.toml	write	yes	E1	changed
+rust/worker-core/src/review_merge_writers.rs	write	yes	E1	new
+rust/worker-core/src/lib.rs	write	yes	E1	changed
+docs/spawner-reliability.md	write	yes	E1	changed
+rust/pg-spawnd/tests/review_merge_writers.rs	write	yes	E1 B1 X1	new
+changelog.d/LE-REVIEW-SEAT-FRESH-HEAD-NEEDS-A-MERGE-THAT-COUNTS-AS-THE-WRITER.md	write	yes	E1	new
+docs-map.d/<fragment>.map	write	yes	E1	new
+src/plangraph/planner/seats.py	write	yes	E1	changed
+docs/spawner/LE-REVIEW-SEAT-FRESH-HEAD-NEEDS-A-MERGE-THAT-COUNTS-AS-THE-WRITER.md	write	yes	E1	new
+docs/routing.md	write	yes	E1	changed
+rust/plangraph-cli/src/port_commands.rs	write	yes	E1	changed
+docs/TESTING.md	write	yes	E1	changed
+tests/test_spawner_launch_spec.py	write	yes	E1	changed
+rust/plangraph-cli/tests/review_head_writer_python.rs	write	yes	E1 B1 X2 X3 X4	new
+src/plangraph/spawner/service.py	read	yes	E1	observed
+src/plangraph/spawner/base_fresh.py	read	yes	E1	observed
+rust/worker-core/src/git.rs	read	yes	E1	observed
+rust/pg-spawnd/src/launch.rs	read	yes	E1	observed
+rust/pg-spawnd/src/cli_review_binding.rs	read	yes	E1	observed
+rust/worker-core/src/writer_docs_map_snapshot.rs	read	yes	E1	observed
+src/plangraph/spawner/launch_spec.py	read	yes	E1	observed
+rust/worker-core/src/workspace_resolver.rs	read	yes	E1	observed
+rust/plangraph-cli/src/base_fresh.rs	read	yes	E1	observed
+src/plangraph/routing_errors.py	read	yes	E1	observed
+rust/pg-policy/src/line_policy.rs	read	yes	E1	observed
+rust/pg-policy/src/line_policy/port_invocation.rs	read	yes	E1	observed
+docs/ci-gate.md	read	yes	E1	observed
+rust/pg-spawnd/src/cli.rs	read	yes	E1	observed
+tests/test_spawner_host_bench.py	read	yes	E1	observed
+tests/test_harness_own_first_route.py	read	yes	E1	observed
+tests/test_spawner_review_tools_inline.py	read	yes	E1	observed
+tests/test_spawner_review_tools_inline_launch_boundary.py	read	yes	E1	observed
+rust/test_support/python.rs	read	yes	E1	observed
+.github/actions/fleet-helper/action.yml	read	yes	E1	observed
+requirements-ci.txt	read	yes	E1 B1 X2	observed
+rust/test_support/checkout_binary.rs	read	yes	E1 B1 X2 X3 X4	observed
