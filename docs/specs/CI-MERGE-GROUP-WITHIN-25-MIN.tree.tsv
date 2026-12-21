@@ -1,16 +1,11 @@
 path	write	budget	entry points	new or changed
 .github/workflows/tests.yml	write	175	Protected publication first, then selection, timing, guards, tests, ci-gate, and labeled canaries	changed
 rust/plangraph-cli/src/ci_select/mod.rs	write	2	Register queue policy module	changed
-rust/plangraph-cli/src/ci_select/command.rs	write	3	Keep select and gate adapters thin by moving queue handling into queue.rs	changed
+rust/plangraph-cli/src/ci_select/command.rs	write	-8	Move queue comparison and event handling out of the dispatch file, reserving headroom for the retry owner	changed
 rust/plangraph-cli/src/ci_select/selection.rs	write	65	Shared committed-range classification and code suite union	changed
 rust/plangraph-cli/src/ci_select/docs-only.patterns	write	4	Positive text and exact decision-index policy	changed
 rust/plangraph-cli/src/ci_select/gate.rs	write	75	Independently recompute the queue tier and required jobs	changed
-rust/plangraph-cli/src/ci_select/queue.rs	write	350	E7 queue_policy_rejects_untrusted_artifacts in the first slice, E10 queue_retry_executes_failed_identity_once in the retry slice	new
-rust/plangraph-cli/src/ci_watch/scan.rs	write	9	Call the flake artifact queue adapter for verified merge-group attempts	changed
-rust/plangraph-cli/src/ci_watch/flake_artifact/mod.rs	write	-20	Move suite identity and queue-attempt parsing to the child module, retain the artifact verifier entry point	changed
-rust/plangraph-cli/src/ci_watch/flake_artifact/queue.rs	write	180	Verify merge-group attempt coordinates and suite identity for artifact observation	new
-docs-map.d/ae1b56bff2d82bef84ffef5c5e5b5484eb73447934d90a22b159ce6d570ff4b4.map	write	1	Map the queue watcher module to docs/ci-gate.md	new
-rust/plangraph-cli/src/ci_watch/flake_artifact/producer.rs	write	90	Verify exact first and retry execution records	changed
+rust/plangraph-cli/src/ci_select/queue.rs	write	350	E7 queue_policy_rejects_untrusted_artifacts and E10 queue_retry_executes_failed_identity_once through the separately owned command, protected queue routing	new
 rust/plangraph-cli/src/ci_watch/flake_artifact/tests.rs	write	65	E6 attributed_queue_retry_is_delivered_once	changed
 rust/plangraph-cli/tests/ci_workflow_rules.rs	write	35	E4 docs_only_skips_build_steps_and_readme_container and shared gate graph and runner routing assertions	changed
 rust/plangraph-cli/tests/ci_workflow_rules/docs_only.rs	write	35	Real-range replay fixtures	changed
@@ -19,9 +14,12 @@ rust/plangraph-cli/tests/ci_workflow_rules/pytest_selection.rs	write	135	E3 work
 rust/test_support/ci_workflow_selection.rs	write	105	Shared token-free replay and scoped fixture inputs for both crates	changed
 rust/pg-spawnd/tests/ci_merge_policy.rs	write	21	E9 full_tier_needs_every_workflow_job, delegate replay details to shared Rust fixture support	changed
 rust/pg-spawnd/tests/ci_merge_policy/full_tier.rs	write	-4	Update the existing full-tier consumer inventory for queue timing and matrix paths, retaining legacy coverage	changed
+rust/plangraph-cli/src/land/main_gh_tests.rs	write	-40	E11 the_matrix_file_names_every_job_of_the_workflow delegates to the extracted matrix assertion helper	changed
+rust/plangraph-cli/src/land/main_gh_tests/workflow_matrix.rs	write	115	Extract current matrix assertions and cover queue workflow jobs without growing the parent	new
+docs-map.d/8af7d700a86a9edf528f71d6bf48e44747bd9a172773c2d43ac733b710a677be.map	write	1	Map the extracted workflow matrix assertions to docs/ci-gate.md	new
 deploy/ci-watch/matrix.toml	write	25	Queue Keeper matrix and timing, policy and canary job labels	changed
 capabilities.toml	write	8	Queue CI and retry diagnostic capability entries	changed
 docs/ci-gate.md	write	0	Replace queue policy and critical-path text without growing the existing file	changed
 docs/TESTING.md	write	0	Replace obsolete full queue instructions with scoped replay and weighted shards without growth	changed
-docs/operations/ci-runners.md	write	28	Repository registration, labeled canary proof and hosted fallback	changed
+docs/operations/ci-runners.md	write	28	Host plan, install and check, separate persistent enrollment, per-runner canaries, shared pool label and hosted fallback	changed
 changelog.d/CI-MERGE-GROUP-WITHIN-25-MIN.md	write	5	Operator-visible queue CI change	new
