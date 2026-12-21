@@ -10,15 +10,14 @@
         "rust/plangraph-cli/src/host_sync_release/refresh_main.rs",
         "rust/plangraph-cli/src/host_sync_release/rollout_cli.rs",
         "rust/plangraph-cli/src/host_sync_release/rollout_config.rs",
-        "rust/plangraph-cli/src/host_sync_release/rollout_markers.rs",
         "rust/plangraph-cli/src/host_sync_release/rollout_restore.rs",
         "rust/plangraph-cli/src/host_sync_release/rollout_unit_owner.rs",
         "rust/plangraph-cli/src/host_sync_release/units.rs",
         "rust/plangraph-cli/src/oversight/finding.rs",
-        "rust/plangraph-cli/src/oversight/mod.rs",
         "rust/worker-core/src/host_command.rs",
         "rust/plangraph-cli/tests/host_sync_rollout.rs",
         "deploy/systemd/plangraph-host-sync.service",
+        "deploy/systemd/plangraph-host-sync.timer",
         "docs/specs/HOST-UNITS-ON-CURRENT.md",
         "docs/specs/HOST-SYNC-OLD-CLI-INSTALLS-NEXT-RELEASE.md",
         "docs/specs/HOST-SYNC-TIMER-CANARY-FIRST.md",
@@ -30,7 +29,9 @@
         "rust/plangraph-cli/src/host_sync_release/rollout.rs",
         "rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs",
         "rust/plangraph-cli/src/host_sync_release/rollout_preview.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_markers.rs",
         "rust/plangraph-cli/src/oversight/release.rs",
+        "rust/plangraph-cli/src/oversight/mod.rs",
         "rust/plangraph-cli/src/oversight/inbox.rs",
         "rust/plangraph-cli/src/host_sync_release/process_reader.rs",
         "rust/plangraph-cli/tests/host_sync_rollout/false_alarm.rs",
@@ -43,7 +44,7 @@
       ],
       "exports": [
         "E1 B1 B2 B3 plangraph host-sync run [CONFIG]",
-        "E2 B4 plangraph oversight inbox --role attended-impl --json --open",
+        "E2 B3 B4 plangraph oversight inbox --role attended-impl --json --open",
         "E3 B5 plangraph host-sync run --dry-run [CONFIG]",
         "X1 transient_unit_failure_keeps_candidate_release",
         "X2 reports_only_units_that_first_fail_after_activation",
@@ -54,7 +55,9 @@
         "X7 first_start_failure_does_not_restore_previous_release",
         "X8 host_sync_inbox_waits_for_lock_until_deadline",
         "X9 dry_run_previews_the_exact_release_without_writing_files",
-        "X10 process_reader_refusal_stages_release_with_one_alert"
+        "X10 process_reader_refusal_stages_release_with_one_alert",
+        "X11 indeterminate_unit_is_reprobed_on_next_live_sync",
+        "X12 unit_reruns_share_one_observation_deadline"
       ],
       "forbid_paths": [
         ".github/",
@@ -66,13 +69,13 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib process_reader_refusal_stages_release_with_one_alert",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib process_reader_refusal_stages_release_with_one_alert && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib unit_reruns_share_one_observation_deadline",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [
         "live-step"
       ],
-      "estimate_tokens": 18000
+      "estimate_tokens": 24000
     }
   }
 }
