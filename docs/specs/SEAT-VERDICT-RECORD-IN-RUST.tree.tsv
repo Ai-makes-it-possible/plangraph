@@ -1,0 +1,63 @@
+path	disposition	budget	entry points	status
+rust/pg-spawnd/src/main.rs	write	2	Register native seat-verdict owner module	changed
+rust/pg-spawnd/src/cli.rs	write	6	Dispatch installed seat-verdict verb	changed
+rust/pg-spawnd/src/runs.rs	write	28	Schedule forward verdict after durable terminal publication	changed
+rust/pg-spawnd/src/cli_review.rs	write	18	Native and resumed CLI review finalization	changed
+rust/pg-spawnd/src/lifecycle_cli.rs	write	32	Legacy owner publication and recovery through the checked result seam	changed
+rust/pg-spawnd/src/review_artifacts.rs	write	26	Persist the owner seat outcome and failure classification	changed
+rust/pg-spawnd/src/seat_verdict_record.rs	write	345	Exact binding, checked decision, immutable queue request	new
+rust/pg-spawnd/src/seat_verdict_cli.rs	write	350	Verify, inspect, discover, apply and replay through the owner verifier	new
+rust/pg-spawnd/tests/seat_verdict_record.rs	write	300	E1 routed_seats_count_on_their_admitted_head; E2 routed_empty_and_zero_findings_fail_before_delivery; B1 keeper_bound_seat_replays_its_original_decision; B2 routed_seat_rejects_unproven_attempts_and_credit	new
+rust/pg-spawnd/tests/seat_verdict_compatibility.rs	write	340	X1 native_seat_verdict_compatibility_and_backfill; X3 operator_order_record_guard_survives_native_cutover	new
+rust/pg-spawnd/src/review_artifacts_tests.rs	write	18	X2 actual_seat_verdict_dry_run_reads_pair	changed
+rust/pg-spawnd/src/cli_review_tests.rs	write	35	X4 keeper_keeps_strict_binding_for_a_historical_cli_reported_record	changed
+rust/pg-policy/tests/seat_operator_order.rs	write	0	Move legacy operator-order contract coverage to native integration suite	deleted
+rust/plangraph-cli/src/ci_select/rust-inputs.txt	write	4	Retire obsolete seat tools as Rust test inputs	changed
+tools/new_code_allowlist.txt	write	0	Delete the retired backfill tool entry	changed
+tools/seat_record.py	write	0	retired extractor	deleted
+tools/seat_verdict.py	write	0	retired verifier and CLI	deleted
+tools/seat_backfill.py	write	0	retired queue and replay client	deleted
+src/plangraph/spawner/seat_spawn.py	write	0	Delete superseded Python seat admission arm	changed
+src/plangraph/spawner/notify.py	write	0	Delete verdict admission and forward delivery functions	changed
+src/plangraph/spawner/runner.py	write	0	Delete Python verdict delivery invocation after owner publication cutover	changed
+tests/test_seat_backfill.py	write	0	Retire direct Python-only coverage after equivalent native regression passes	deleted
+tests/test_seat_backfill_helpers.py	write	0	Retire direct Python-only coverage after equivalent native regression passes	deleted
+tests/test_seat_backfill_replay.py	write	0	Retire direct Python-only coverage after equivalent native regression passes	deleted
+tests/test_seat_backfill_round2.py	write	0	Retire direct Python-only coverage after equivalent native regression passes	deleted
+tests/test_seat_backfill_round3.py	write	0	Retire direct Python-only coverage after equivalent native regression passes	deleted
+tests/test_seat_record_finish.py	write	0	Retire direct Python-only coverage after equivalent native regression passes	deleted
+tests/test_seat_record_fixes.py	write	0	Retire direct Python-only coverage after equivalent native regression passes	deleted
+tests/test_seat_record_opencode.py	write	0	Retire direct Python-only coverage after equivalent native regression passes	deleted
+tests/test_seat_verdict.py	write	0	Retire direct Python-only coverage after equivalent native regression passes	deleted
+tests/test_seat_verdict_identity.py	write	0	Retire Python identity cases after equivalent native regression passes	deleted
+tests/test_seat_verdict_paths.py	write	0	Retire direct Python-only coverage after equivalent native regression passes	deleted
+tests/test_seat_verdict_postable.py	write	0	Retire direct Python-only coverage after equivalent native regression passes	deleted
+tests/test_seat_verdict_record.py	write	0	Retire direct Python-only coverage after equivalent native regression passes	deleted
+tests/test_seat_verdict_words.py	write	0	Retire direct Python-only coverage after equivalent native regression passes	deleted
+tests/test_spawner_runner_verdict.py	write	0	Retire direct Python-only coverage after equivalent native regression passes	deleted
+tests/test_claude_stream_render.py	write	0	Delete only retired seat tool references and migrated cases	changed
+tests/test_keeper_run_tokens_doors.py	write	0	Delete only retired seat tool references and migrated cases	changed
+tests/test_keeper_seat_coverage.py	write	0	Delete only retired seat tool references and migrated cases	changed
+tests/test_leg_grok_muse.py	write	0	Delete only retired seat tool references and migrated cases	changed
+tests/test_required_url_env.py	write	0	Delete only retired seat tool references and migrated cases	changed
+tests/test_review_family.py	write	0	Delete only retired seat tool references and migrated cases	changed
+tests/test_review_predeploy.py	write	0	Delete only retired seat tool references and migrated cases	changed
+tests/test_review_seat.py	write	0	Delete only retired seat tool references and migrated cases	changed
+tests/test_review_verdict.py	write	0	Delete only retired seat tool references and migrated cases	changed
+tests/test_seat_artifact.py	write	0	Delete only retired seat tool references and migrated cases	changed
+tests/test_seat_path_fixes.py	write	0	Delete only retired seat tool references and migrated cases	changed
+tests/test_spawner_item_key.py	write	0	Delete only retired seat tool references and migrated cases	changed
+tests/test_spawner_review_tools_inline_launch_boundary.py	write	0	Delete only retired seat tool references and migrated cases	changed
+tests/test_spawner_seat_cwd.py	write	0	Delete only retired seat tool references and migrated cases	changed
+CONTRIBUTING.md	write	48	Native seat command and guarded replay procedures	changed
+docs/SPAWNER.md	write	12	Route ownership and native completion	changed
+docs/REVIEW-METHOD.md	write	16	Checked native finding and credit criteria	changed
+docs/ci-gate.md	write	8	Mapped documentation for the Rust input selector update	changed
+docs/seat-verdict-backfill-diagnosis.md	write	34	Native discovery and repost command	changed
+capabilities.toml	write	9	Installed native verifier capability	changed
+changelog.d/SEAT-VERDICT-RECORD-IN-RUST.md	write	8	Seat-record release note	new
+docs-map.d/<seat-verdict-record-source-fragment>.map	write	1	Map exact seat_verdict_record.rs source path	new
+docs-map.d/<seat-verdict-cli-source-fragment>.map	write	1	Map exact seat_verdict_cli.rs source path	new
+docs-map.d/<seat-verdict-record-test-fragment>.map	write	1	Map exact seat_verdict_record.rs integration test path	new
+docs-map.d/<seat-verdict-compatibility-test-fragment>.map	write	1	Map exact seat_verdict_compatibility.rs integration test path	new
+docs-map.d/unmapped.json	write	1	Remove the deleted pg-policy regression source from inventory	changed

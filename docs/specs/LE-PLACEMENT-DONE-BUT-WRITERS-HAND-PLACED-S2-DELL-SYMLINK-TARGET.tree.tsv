@@ -1,0 +1,30 @@
+path	disposition	budget	entry points	status
+rust/pg-spawnd/src/native_writer_cargo.rs	write	95	Resolve and retain one canonical target, split inline tests out	changed
+rust/pg-spawnd/src/native_writer_cargo_tests.rs	write	225	Relocate existing cargo module tests without changing assertions	new
+rust/pg-spawnd/src/native_writer_commands.rs	write	35	Record native request preparation failure at the owner	changed
+rust/worker-core/src/run/native_launch_failure.rs	write	180	Typed bounded launch failure and stdin projection	new
+rust/worker-core/src/run/mod.rs	write	2	Register the shared failure projection and supervisor guard	changed
+rust/pg-spawnd/src/writer_control.rs	write	5	Reuse the same native supervisor guard as the failure projection	changed
+rust/plangraph-cli/src/port_commands.rs	write	15	Dispatch native-launch-failure Rust bridge	changed
+rust/pg-spawnd/src/native_writer.rs	write	22	Keep last typed writer-turn cause across retries and terminal persistence	changed
+rust/pg-spawnd/src/native_writer_host.rs	write	20	Carry verified path and typed Cargo/Codex spawn failure	changed
+rust/worker-core/src/cargo_target_links.rs	write	95	Resolve only pinned-root relocations and record identity	changed
+rust/worker-core/src/cargo_cache.rs	write	32	Canonical launch guard and mount-anchored path handoff	changed
+rust/worker-core/src/cargo_run_target.rs	write	42	Lease, seed and reclaim the verified physical target	changed
+rust/worker-core/src/cargo_pool.rs	write	49	Pass canonical physical pool to existing pool operations	changed
+rust/worker-core/src/cargo_run_target_sweep.rs	write	30	Sweep managed leaves through the verified physical pool	changed
+rust/pg-spawnd/tests/native_writer_relocation.rs	write	360	E1 native_writer_launches_with_relocated_cargo_target; B1 native_writer_refuses_unverified_cargo_relocations; B2 native_launch_failure_preserves_type_and_message	new
+rust/plangraph-cli/tests/native_launch_failure.rs	write	130	X1 native_launch_failure_port_records_original_error	new
+src/plangraph/spawner/overflow.py	write	1	Replace the deleted launch recorder call with one Rust invocation	changed
+src/plangraph/spawner/exit_outcome.py	write	0	Delete superseded native failure recorder	changed
+docs/native-codex-writer.md	write	25	Native symlink and failure semantics	changed
+docs/host-tools.md	write	15	Verified work mount relocation and cleanup boundary	changed
+deploy/systemd/README.md	write	8	Mapped documentation for the pool sweep change	changed
+docs/ci-gate.md	write	8	Mapped documentation for the Rust command bridge	changed
+docs/SPAWNER.md	write	12	Owner records of native placement failure	changed
+capabilities.toml	write	9	Native failure projection and drive relocation capability	changed
+changelog.d/native-cargo-relocation.md	write	8	Incident fix release note	new
+docs-map.d/<native-cargo-test-fragment>.map	write	1	Map exact native_writer_cargo_tests.rs path	new
+docs-map.d/<native-launch-failure-source-fragment>.map	write	1	Map exact native_writer_launch_failure.rs path	new
+docs-map.d/<native-launch-failure-test-fragment>.map	write	1	Map exact native_launch_failure.rs CLI integration test path	new
+docs-map.d/<native-relocation-test-fragment>.map	write	1	Map exact native_writer_relocation.rs path	new
