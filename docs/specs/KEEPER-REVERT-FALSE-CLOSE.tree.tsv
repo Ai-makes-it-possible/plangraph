@@ -10,13 +10,18 @@ rust/pg-keeper-state/src/lib.rs	write	20	Expose typed recovery projection on the
 rust/pg-keeper-state/src/registry.rs	write	8	Register the recovery as known and state-writing	changed
 rust/pg-keeper-state/src/fold.rs	write	95	Apply and verify typed restore against the pre-close fold	changed
 rust/pg-keeper-state/src/lock.rs	write	36	Read the migration-owned effective terminal predicate	changed
-rust/plangraph-cli/tests/keeper_events/contract.rs	write	315	Exercise route, storage authorization, restore and reporting residuals	changed
+rust/plangraph-cli/tests/keeper_events/contract.rs	write	315	Exercise route, storage authorization, restore, shared migration and reporting | Tests: false_close_revert_restores_pre_close_fold, false_close_revert_rejects_unauthorized_insert, false_close_revert_reclose_locks_again, false_close_migration_up_down_preserve_history, false_close_revert_legacy_read_residuals, false_close_reverted_legacy_store_contract	changed
 rust/plangraph-cli/src/site/mod.rs	write	12	`keeper_cli` dispatches the native write	changed
 rust/plangraph-cli/src/site/keeper_as.rs	write	35	`profile_env` and native write reexports	changed
 rust/plangraph-cli/src/site/keeper_as/router_write.rs	write	55	Share the `evidence` transport with recovery	changed
 docs/keeper-operations.md	write	38	Scheduled keeper merge-close, recovery authority and historical reporting	changed
+docs/KEEPER.md	write	3	Link the Keeper event contract to false-close recovery guidance	changed
+docs/site-config.md	write	5	Document router recovery profile and authority	changed
+docs/landing-train.md	write	8	Document false-close up and rollback through the protected migration procedure	changed
 capabilities.toml	write	6	Router recovery capability beside router evidence	changed
 changelog.d/KEEPER-REVERT-FALSE-CLOSE.md	write	1	Release note	new
-docs-map.d/KEEPER-REVERT-FALSE-CLOSE.map	write	8	Map migration, route and fixture coverage	new
-rust/plangraph-cli/src/keeper_restart.rs	write	25	Protected keeper migration entry point	changed
-rust/plangraph-cli/src/keeper_restart/false_close.rs	write	355	Versioned guards, restricted write function, indexes, up and down	new
+configuration/keeper-native-migrations.toml	write	12	Append false-close identity and next version to the shared native manifest	changed
+rust/plangraph-cli/src/keeper_merge_lock/migration.rs	write	35	Dispatch the false-close step and validate a protected tail rollback	changed
+rust/plangraph-cli/src/keeper_policy/native_migrations.rs	write	8	Declare the false-close SQL step module	changed
+rust/plangraph-cli/src/keeper_policy/native_migrations/false_close.rs	write	355	Versioned guards, restricted write function, indexes, up and down	new
+docs-map.d/1e7d992b0623dbc0d41790cf47a3af20a259716b3c76db8705ef17f003b3c163.map	write	1	rust/plangraph-cli/src/keeper_policy/native_migrations/false_close.rs -> docs/keeper-operations.md	new

@@ -2,7 +2,7 @@ path	write	budget	entry points	new or changed
 rust/plangraph-cli/src/keeper_policy.rs	write	48	category CLI and request dispatch	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	12	dispatch the single pre-start factory installer	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	12	register category_bindings and expose existing callback handles	changed
-rust/plangraph-cli/src/keeper_policy/native_migrations.rs	write	70	register category SQL with the shared dispatcher introduced by investigation	changed
+rust/plangraph-cli/src/keeper_policy/native_migrations.rs	write	70	define the category SQL step beside the investigation step	changed
 rust/plangraph-cli/src/keeper_policy/category.rs	write	345	category commands and transactions	new
 rust/plangraph-cli/src/keeper_policy/category/ready.rs	write	350	shared ready comparator and eligibility port	new
 rust/plangraph-cli/src/keeper_policy/category/experiment.rs	write	330	backfill and daily experiment reports	new
@@ -37,3 +37,5 @@ docs-map.d/40e8e154c9eb672a5390e1f5a1d053aa9b1a75cf475c22f47ca7fdfbf0a198e1.map	
 docs-map.d/2d5d7d474cc7bac71b430d27e4cc0e55a63e47b2b2df0d41cba79dae233c2e25.map	write	1	rust/plangraph-cli/tests/item_categories.rs -> docs/keeper-operations.md	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/category_bindings.rs	write	300	own the sole factory wrapper and per-store request bindings	new
 configuration/keeper-native-migrations.toml	write	12	append category SQL identity and next version to the shared native manifest	changed
+rust/plangraph-cli/src/keeper_merge_lock/migration.rs	write	8	dispatch the registered category step through the shared native executor	changed
+docs/landing-train.md	write	5	document the new step in the mapped protected migration procedure	changed

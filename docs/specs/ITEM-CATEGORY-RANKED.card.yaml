@@ -28,7 +28,9 @@
         "docs/specs/IMPROVE-INVESTIGATION-RECORD.md",
         "docs-map.d/954c0ffff084651bd7bbe4b4da39350f3163cc162f1d39bef5a67766976d34fd.map",
         "rust/worker-core/src/confine.rs",
-        "src/plangraph/planner/context_pack.py"
+        "src/plangraph/planner/context_pack.py",
+        "docs/specs/LE-MERGE-LOCK-UNORDERED-STARVES-A-BATCH.tree.tsv",
+        "docs/specs/KEEPER-REVERT-FALSE-CLOSE.md"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy.rs",
@@ -68,7 +70,9 @@
         "docs-map.d/40e8e154c9eb672a5390e1f5a1d053aa9b1a75cf475c22f47ca7fdfbf0a198e1.map",
         "docs-map.d/2d5d7d474cc7bac71b430d27e4cc0e55a63e47b2b2df0d41cba79dae233c2e25.map",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/category_bindings.rs",
-        "configuration/keeper-native-migrations.toml"
+        "configuration/keeper-native-migrations.toml",
+        "rust/plangraph-cli/src/keeper_merge_lock/migration.rs",
+        "docs/landing-train.md"
       ],
       "exports": [
         "category-add",

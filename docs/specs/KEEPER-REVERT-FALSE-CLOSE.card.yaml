@@ -20,6 +20,13 @@ cards:
       - src/plangraph/keeper/store_needs.py
       - src/plangraph/keeper/anchor.py
       - src/plangraph/keeper/changelog.py
+      - src/plangraph/keeper/store_support.py
+      - docs/specs/KEEPER-EVENT-FOLD-AND-TERMINAL-LOCK-IN-RUST.md
+      - docs/specs/KEEPER-EVENT-FOLD-AND-TERMINAL-LOCK-IN-RUST.tree.tsv
+      - docs/specs/LE-MERGE-LOCK-UNORDERED-STARVES-A-BATCH.tree.tsv
+      - docs/specs/IMPROVE-INVESTIGATION-RECORD.md
+      - docs/specs/IMPROVE-INVESTIGATION-RECORD.tree.tsv
+      - docs/specs/ITEM-CATEGORY-RANKED.md
     write_set:
       - rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs
       - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs
@@ -35,19 +42,31 @@ cards:
       - rust/plangraph-cli/src/site/keeper_as.rs
       - rust/plangraph-cli/src/site/keeper_as/router_write.rs
       - docs/keeper-operations.md
+      - docs/KEEPER.md
+      - docs/site-config.md
+      - docs/landing-train.md
       - capabilities.toml
       - changelog.d/KEEPER-REVERT-FALSE-CLOSE.md
-      - docs-map.d/KEEPER-REVERT-FALSE-CLOSE.map
-      - rust/plangraph-cli/src/keeper_restart.rs
-      - rust/plangraph-cli/src/keeper_restart/false_close.rs
+      - configuration/keeper-native-migrations.toml
+      - rust/plangraph-cli/src/keeper_merge_lock/migration.rs
+      - rust/plangraph-cli/src/keeper_policy/native_migrations.rs
+      - rust/plangraph-cli/src/keeper_policy/native_migrations/false_close.rs
+      - docs-map.d/1e7d992b0623dbc0d41790cf47a3af20a259716b3c76db8705ef17f003b3c163.map
     exports:
       - "plangraph keeper --as router revert-false-close KEY --decision D-NNN"
       - "Keeper write route revert_false_close"
-    forbid_paths: ["src/plangraph/keeper/"]
+    forbid_paths: ["tools/new_code_allowlist.txt"]
     smoke_checks:
       - git diff --check
+      - git grep -q -F 'fn false_close_revert_restores_pre_close_fold(' -- rust/plangraph-cli/tests/keeper_events/contract.rs
+      - git grep -q -F 'fn false_close_revert_rejects_unauthorized_insert(' -- rust/plangraph-cli/tests/keeper_events/contract.rs
+      - git grep -q -F 'fn false_close_revert_reclose_locks_again(' -- rust/plangraph-cli/tests/keeper_events/contract.rs
+      - git grep -q -F 'fn false_close_migration_up_down_preserve_history(' -- rust/plangraph-cli/tests/keeper_events/contract.rs
+      - git grep -q -F 'fn false_close_revert_legacy_read_residuals(' -- rust/plangraph-cli/tests/keeper_events/contract.rs
+      - git grep -q -F 'fn false_close_reverted_legacy_store_contract(' -- rust/plangraph-cli/tests/keeper_events/contract.rs
     check_cmd: >-
-      cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_events
+      cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_events &&
+      cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_events contract::false_close_reverted_legacy_store_contract -- --ignored --exact
     heldout_check: null
     window_class: 128k
     risk_tags: [auth, migration, public-contract, live-step]

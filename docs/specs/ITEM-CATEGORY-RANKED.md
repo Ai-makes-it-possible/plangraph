@@ -2,8 +2,8 @@
 
 - plan_source: Keeper item `plangraph:ITEM-CATEGORY-RANKED` (Keeper digest, D-6686, D-7088, router rules 3.59 and 3.76).
 - base commit: `e75569ca3`.
-- card SHA-256: `f14ccbd64821b8d33726f4d4423e7335dce5faafa86222b108afaf7461d65b44`.
-- tree SHA-256: `d5225184ae7bfb9b2b716011615f692d4796637c312aae287a29f0a65d6d3529`.
+- card SHA-256: `ad394e88fa60fe0f68aec863298bb6333d478b4b4d058d9d3a3294c6b8777632`.
+- tree SHA-256: `45682986fa720d7e60281c963319e15fcb663dd02c81863fa2787297a7ef7ec3`.
 - evidence_after_deploy: Record activation revision, classified and uncategorized totals, seven days of per-category merge and ready counts, and any 48-hour alerts before deciding on a reserved share.
 
 ## Objective
@@ -18,7 +18,7 @@ Land `plangraph:IMPROVE-INVESTIGATION-RECORD` before this item and inherit the s
 
 ## State and ownership
 
-Keeper owns a per-project catalog and one versioned permutation of all registered category keys. Adding a unique canonical slug appends it in the same transaction. Reordering checks the previous revision and validates an exact complete permutation. Unknown, duplicate or cross-project entries fail atomically. Editing the nullable item category validates project and category under the same item and rank snapshot. Integrate category into define (including batch), definition edit and read responses before publishing. Persist event/provenance for category mutation and backfill using existing Keeper owner and audit semantics. Land IMPROVE-INVESTIGATION-RECORD first. Append the category entry to `configuration/keeper-native-migrations.toml` using the next contiguous version from the landed registry, and register its SQL in the existing Rust dispatcher. The registry is an existing file at that implementation base. Seed existing projects idempotently and leave old items nullable until an authorized dry-run backfill is reviewed. Rollback of the experiment disables category precedence with the recorded policy switch and retains category data.
+Keeper owns a per-project catalog and one versioned permutation of all registered category keys. Adding a unique canonical slug appends it in the same transaction. Reordering checks the previous revision and validates an exact complete permutation. Unknown, duplicate or cross-project entries fail atomically. Editing the nullable item category validates project and category under the same item and rank snapshot. Integrate category into define (including batch), definition edit and read responses before publishing. Persist event/provenance for category mutation and backfill using existing Keeper owner and audit semantics. Land IMPROVE-INVESTIGATION-RECORD first. Append the category entry to `configuration/keeper-native-migrations.toml` using the next contiguous version from the landed registry. Define the category SQL step in `rust/plangraph-cli/src/keeper_policy/native_migrations.rs` and register its dispatch case in the shared executor at `rust/plangraph-cli/src/keeper_merge_lock/migration.rs`. All three files exist at the implementation base. Serialize these edits with KEEPER-REVERT-FALSE-CLOSE under the ordering question in that spec. Seed existing projects idempotently and leave old items nullable until an authorized dry-run backfill is reviewed. Rollback of the experiment disables category precedence with the recorded policy switch and retains category data.
 
 ## Call paths
 
@@ -28,7 +28,7 @@ Render a category column, category filters and a ranked project catalog above th
 
 The tree budget is a maximum of net added lines per implementation path relative to that part’s implementation base. A new file starts at zero. The generated lockfile has its own dependency-update budget. Keep the category factory and request-local logic within the named new modules and the changed caller files within their explicit integration budgets.
 
-ITEM-CATEGORY-RANKED owns the first landing of the category modules, browser code, renderer and item-category fixtures. Create the canonical `docs-map.d/<fragment>.map` rules listed in this tree in the same implementation change as the sources and update `docs/keeper-operations.md` and `docs/host-tools.md`. These first-landing sources stay outside the unmapped inventory. The telemetry follow-up inherits the category rules. Use the manifest introduced by LE-MERGE-LOCK-UNORDERED-STARVES-A-BATCH and the registered SQL and canonical documentation rule introduced by IMPROVE-INVESTIGATION-RECORD. Update the same Keeper operations target alongside the category step.
+ITEM-CATEGORY-RANKED owns the first landing of the category modules, browser code, renderer and item-category fixtures. Create the canonical `docs-map.d/<fragment>.map` rules listed in this tree in the same implementation change as the sources. These first-landing sources stay outside the unmapped inventory. The telemetry follow-up inherits the category rules. Use the manifest and executor coverage introduced by LE-MERGE-LOCK-UNORDERED-STARVES-A-BATCH and the SQL module and its coverage introduced by IMPROVE-INVESTIGATION-RECORD. Update `docs/keeper-operations.md`, `docs/landing-train.md` and `docs/host-tools.md` alongside the category step.
 
 ## Reuse
 
@@ -43,7 +43,7 @@ Use existing inherited priority, feeder repair classes, project auth and table s
 | `category_table_preserves_filters_and_experiment_reports_starvation` | `rust/plangraph-cli/tests/item_categories.rs` | new |
 
 - `category_ready_and_feeder_rank_after_repair_before_priority` drives ready-group truncation with indexed live PRs, then feeder repair ordering, related-group splitting and actual launch order with inherited priorities, nulls, equal timestamps and two projects.
-- `category_order_and_backfill_are_versioned_and_project_scoped` drives create, edit, CLI and API, web reorder intent, stale order conflicts, per-item review and concurrent edit protection.
+- `category_order_and_backfill_are_versioned_and_project_scoped` starts at the landed Keeper native tail, runs the shared migrate command twice and verifies one category ledger row with the prior rows intact. It drives create, edit, CLI and API, web reorder intent, stale order conflicts, per-item review and concurrent edit protection.
 - `category_table_preserves_filters_and_experiment_reports_starvation` drives the Rust web model and browser binding for drag, keyboard, manual sort and filter. Feed seven UTC days of receipts including shortages and uncategorized rows. Count landed Plan-Item merges per category/day at category-at-merge, plus ready waiting by category, using existing merge/ready inputs. A category with ready items and no merge for 48 hours alerts once until recovery.
 
 ## Non-goals

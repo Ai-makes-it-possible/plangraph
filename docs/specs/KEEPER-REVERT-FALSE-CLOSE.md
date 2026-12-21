@@ -2,8 +2,8 @@
 
 - plan_source: Supplied Keeper brief for `plangraph:KEEPER-REVERT-FALSE-CLOSE`, D-7320, D-7337, the pipeline-plan-1095 decisions at 17:48 and 18:02 UTC, D-7344 and the first design review.
 - base commit: `ccf0887f5691d1eb2b1a3271871dacdc8ebe7245`
-- card SHA-256: 08462dc3d1bf2215dcf080480001ecc845740ad6eb319a4e137e93efd186a029
-- tree SHA-256: 178026b84794c0605a86503219ca45f58f17cacf0771f55e1452552b4a30b9f3
+- card SHA-256: 2b70d6285c3aa1199d37f714207a2b26ae888b869c357fc42fb746b09d5ea97b
+- tree SHA-256: f3655377907c098e23a91014684daa7e01c9bfa805d4539054e5f6a75bb0afa3
 - evidence_after_deploy: Record the migration version, unchanged key, close sequence, restored lifecycle fields and decision reference. Exercise fixture PostgreSQL in this build. Live deployment and writes require separate authorization.
 
 ## Objective
@@ -13,6 +13,10 @@ Restore a falsely closed item to its pre-close lifecycle state under the same ke
 ## Decision sources
 
 D-7344 requires [plangraph:KEEPER-EVENT-FOLD-AND-TERMINAL-LOCK-IN-RUST](KEEPER-EVENT-FOLD-AND-TERMINAL-LOCK-IN-RUST.md). Both the Rust `EVENT_TYPES` and `STATE_EVENT_TYPES` must be in use before adding this event. Register `false_close_reverted` as known and state-writing in Rust so the Python compatibility exports and `store_exec.py::ExecMixin._exec_state_after_owner` see it without a Python edit.
+
+Land `plangraph:IMPROVE-INVESTIGATION-RECORD` before opening this implementation. Its shared registry and protected migrate command supersede the proposed dedicated false-close restart step. The merge-lock predecessor owns the manifest and executor's first landing. This item owns the false-close SQL and rollback test.
+
+Ordering question for the plan owner when this item and `plangraph:ITEM-CATEGORY-RANKED` are both ready. Options are category first or false-close first. Default to category first. Give the shared manifest, SQL module and executor to one writer at a time. The second writer rebases on the first landing and takes the next contiguous version. If false-close lands first, a later registration must be rolled back before false-close can be rolled back.
 
 `store_waiver.py::_auto_close_one` records an `evidence_added` event whose commit reference carries `source=merge-close`, landing proofs and the close head. Require that proof, the corresponding terminal `review_passed` with `released`, and one unambiguous close batch for the same key and actor. Use the existing per-item delivery classifier on every closing landing. Refuse an unknown, code-bearing, manually recorded or otherwise ineligible close. Use the authenticated router principal and the recorded-decision lookup and `D-[0-9]+` syntax check in `store_reopen.py:43–57`. Keep the close and evidence in the original history.
 
@@ -24,7 +28,7 @@ D-7344 requires [plangraph:KEEPER-EVENT-FOLD-AND-TERMINAL-LOCK-IN-RUST](KEEPER-E
 - **Restore point.** Hold the existing schema writer lock and recheck the terminal sequence before replay. Use the contiguous, identifiable automatic-close batch ending at that sequence. `store_waiver.py::_auto_close_one` can emit deploy evidence and a pending-probe note before `_land_merged`. That function can add review backfill, clear exec ownership and synthesize `submitted` before commit evidence and `store_review.py::_pass`. A prefix ending just before `review_passed` can therefore already describe `in_review`. Derive the restore point from the prefix before the entire proven close batch. Check the exact evidence reference, event order, actor, timestamps and allowed sequence of events from the existing close path. If the historical rows do not distinguish a unique batch boundary, refuse with `ambiguous_close_history`. Do not infer prior state from a same-second neighbor or from caller input.
 - **Restore payload.** Carry a typed `restored` record with `state`, `epoch`, `round`, `claimed_by`, `delegate`, `reviewer`, `lease_until` and `review_waiver`, plus `close_seq`, the prefix boundary, decision reference and cause. This follows the explicit replay contract of `events.py:249–259` for `item_reopened`. Compare the supplied restore record to the Rust prefix fold before committing. This uses the reconstructable lease from history, with its original deadline rather than extending it. Retain unrelated cache metadata and immutable evidence and token history. Keep any exec retirement recorded by `store_exec.py::_exec_clear`; recovery does not revive retired exec owners or revoked authority.
 - **Atomic write.** Under that same writer transaction, append the authorized reversal with its event hash and audience, then apply the identical restored fields to the one affected item and record the audit row. The later update in the same transaction sees the inserted reversal and its now-effective lock state. Reject a concurrent close, changed witness, failed guard or second reversal and roll back the entire transaction. The original terminal event remains independently verifiable.
-- **Migration and down.** The versioned up step under `keeper_restart.rs::restart` replaces the function and insert trigger and records its version under the migration lock. The second run is a no-op. Down acquires the writer fence and refuses if any reversal event exists, including after a later re-close. In that case keep both the Rust fold that understands the event and the migrated lock in service. With no reversal history, down restores the exact prior function and trigger and removes the recovery objects and reversible grants. The rollback artifact pair may then return to the prior fold and lock together.
+- **Migration and down.** Append the next contiguous version to `configuration/keeper-native-migrations.toml`. Declare the false-close SQL module under `rust/plangraph-cli/src/keeper_policy/native_migrations.rs` and dispatch its up step through `rust/plangraph-cli/src/keeper_merge_lock/migration.rs`. The existing protected `keeper-policy migrate-native` invocation applies it before restart. Up replaces the function and insert trigger and records its version in the shared ledger under the migration lock. The second run is a no-op. Expose the down step to the shared executor for an explicit protected rollback. It must target the installed tail and use the same migration lock and schema writer fence. Refuse if any reversal event exists, including after a later re-close. In that case keep both the Rust fold that understands the event and the migrated lock in service. With no reversal history, down restores the exact prior function and trigger, removes the recovery objects and reversible grants, and removes only this step's ledger row in that transaction. The rollback artifact pair may then return to the prior fold and lock together. Normal restart runs only the shared up path.
 
 ## Call paths
 
@@ -42,18 +46,29 @@ The following are accepted historical-reporting residuals for the build. The nor
 
 Call this distinction out in the router operation's documentation. Before any live recovery, the operator must account for consumers interpreting these historical fields as current. Changes to these legacy projections require separate authorization or a follow-up Rust port.
 
+Update the mapped Keeper operations, landing-train, Keeper overview and site configuration docs with the implementation. Use the landed source coverage from the migration and state-fold prerequisites, including the state crate sources. Add the single canonical per-source `docs-map.d/<fragment>.map` rule in the tree for the new false-close SQL module. Keep its mapped operations guidance in the same change.
+
 ## Reuse
 
 Reuse `keeper_policy/refresh_preview/python/delivery/classify.rs::classify` and its per-item attribution, shared with `delivery.rs::Python::warm_delivery_classes`. The automatic close gate in `delivery.rs::delivery_proofs` filters out spec-only proofs, so recovery uses the recorded proofs as classifier inputs. Reuse the recorded-decision resolver, the protected restart migration credentials, the schema writer lock in `db_pg.py::PgConnection._control` and the canonical event/hash and audience contract in `events.py::append_event` and `store_support.py::SupportMixin._append`. Use the Rust fold and registry from the prerequisite and a single PostgreSQL predicate for the application and DB guards. Document the command beside the landing-classification rules in `docs/keeper-operations.md#scheduled-keeper-merge-close` and register it in `capabilities.toml` beside the existing router evidence command.
 
 ## Tests
 
+| Test ID | File | File status |
+| --- | --- | --- |
+| `false_close_revert_restores_pre_close_fold` | `rust/plangraph-cli/tests/keeper_events/contract.rs` | changed |
+| `false_close_revert_rejects_unauthorized_insert` | `rust/plangraph-cli/tests/keeper_events/contract.rs` | changed |
+| `false_close_revert_reclose_locks_again` | `rust/plangraph-cli/tests/keeper_events/contract.rs` | changed |
+| `false_close_migration_up_down_preserve_history` | `rust/plangraph-cli/tests/keeper_events/contract.rs` | changed |
+| `false_close_revert_legacy_read_residuals` | `rust/plangraph-cli/tests/keeper_events/contract.rs` | changed |
+| `false_close_reverted_legacy_store_contract` | `rust/plangraph-cli/tests/keeper_events/contract.rs` | changed |
+
 1. `false_close_revert_restores_pre_close_fold` exercises the authorized route and actual automatic close shapes from `open`, `claimed` and `in_review`. Check exact persisted restored fields, `verify_integrity() == []` and the event chain. Keep historical evidence and retirements. Include deployment evidence or a synthetic submit before the terminal event and reject an ambiguous older history without changing the item.
 2. `false_close_revert_rejects_unauthorized_insert` refuses a missing, malformed and unrecorded decision, non-router principal, true code close, forged router-role insert by the ordinary database writer, wrong key or sequence, and an execution attempt by a database role without recovery grants. Ordinary terminal event and item edits stay refused. A scratch test exercises both the authenticated route and direct DB permissions as their separate principals.
 3. `false_close_revert_reclose_locks_again` checks repeat refusal with no new mutation or reversal, then a subsequent legitimate close and both lock boundaries. An attempt to reverse the old close after re-close is refused.
-4. `false_close_migration_up_down_preserve_history` tests two up calls, compares prior SQL definitions after down on an empty reversal history, and verifies that a refusal to roll back with any audited reversal leaves both migration and schema intact.
+4. `false_close_migration_up_down_preserve_history` drives the protected shared executor twice on up and checks exactly one false-close entry after the predecessor ledger rows. Compare prior SQL definitions after explicit down on an empty reversal history. Verify that a non-tail rollback or any audited reversal leaves both ledger and schema intact.
 5. `false_close_revert_legacy_read_residuals` checks show/snapshot current state alongside historical fields and date selection, the digest close count, the answer timestamp, done anchoring, changelog history and the raw event's decision. Fixture scope only.
-6. `contract::false_close_reverted_legacy_store_contract` is the original ignored red diagnostic in `rust/plangraph-cli/tests/keeper_events/contract.rs`. It records the failed replay and guard of the old Python store. The recovery implementation updates its fixture for the structured restored payload and the migrated PostgreSQL predicate and demonstrates green through the same entry points. Until then it stays ignored in regular CI. The earlier PostgreSQL fixture could not bind its private Unix socket in the sandbox.
+6. `false_close_reverted_legacy_store_contract` is the ignored red diagnostic assigned to the state-fold prerequisite. It records the failed replay and guard of the old Python store. The recovery implementation updates its fixture for the structured restored payload and the migrated PostgreSQL predicate and demonstrates green through the same entry points. Until then it stays ignored in regular CI. The earlier PostgreSQL fixture could not bind its private Unix socket in the sandbox.
 
 ## Non-goals
 
