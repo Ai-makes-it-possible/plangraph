@@ -4,8 +4,9 @@ Make pg-spawnd review fixtures independent of host inventory and installed revie
 
 - plan_source. Supplied sb14-1102 item brief and the sb14f-1102 review order. Reviewed item specification SHA-256 8dce43c5a9d4cc5d9c2462e1c10a705c71472e059993b1eb1b22658dd4ec3f3c.
 - base commit. 38e38aaeec06debd679eec24dfd8741763d6d1ad
-- card SHA-256. 3c730e8a2492a28c9147c7f31ad5d25a09af69de3e5ab7046d05d9207740545c
+- card SHA-256. 086338b3372185ba949a6590d7882bce74c0ceb706257009f316f994a9b19e4d
 - tree SHA-256. df0fab3ac1cef2470cb21c78d6949778616d8ab154516a1a041229cb2dd08702
+- spec format. typed-facts
 - evidence_after_deploy. Record the same target and passing counts under an empty host/tool environment and with synthetic inventory and executable stubs. Retain the two explicit refusal diagnostics.
 
 ## Objective
@@ -33,9 +34,9 @@ Extract an opt-in inventory and child-environment helper in the file that owns `
 
 ## Tests
 
-- X1. E1, changed. cargo target agy_review_spawn::review_kind_spawns_a_stamped_repository_review_and_records_it. Asserts B1's result. File `rust/pg-spawnd/tests/agy_review_spawn.rs` (changed). Run with isolated inventory and explicit review stub. Prove a conflicting ambient installation cannot change the result and assert a completed, bound seat.
-- X2. E2, changed. cargo target native_tools::native_spawn_refuses_each_missing_tool_before_record_creation. Asserts B2's result. File `rust/pg-spawnd/tests/native_tools.rs` (changed). Run from the fixture tool path with an installed-reviewer sentinel outside it. Assert the named missing tool before run/worktree creation.
-- X3. E2, changed. cargo target placement_spawn::fixture_unknown_host_is_refused. Asserts B2's result. File `rust/pg-spawnd/tests/placement_spawn.rs` (new). Start the common fixture with nonempty private inventory under its XDG config. Request a host present only in the ambient configuration. Require a named unknown-host refusal and zero launch attempts.
+- X1. E1, changed. cargo target agy_review_spawn::review_kind_spawns_a_stamped_repository_review_and_records_it. Asserts B1's result. File `rust/pg-spawnd/tests/agy_review_spawn.rs` (changed). Test changed. Run with isolated inventory and explicit review stub. Prove a conflicting ambient installation cannot change the result and assert a completed, bound seat.
+- X2. E2, changed. cargo target native_tools::native_spawn_refuses_each_missing_tool_before_record_creation. Asserts B2's result. File `rust/pg-spawnd/tests/native_tools.rs` (changed). Test changed. Run from the fixture tool path with an installed-reviewer sentinel outside it. Assert the named missing tool before run/worktree creation.
+- X3. E2, changed. cargo target placement_spawn::fixture_unknown_host_is_refused. Asserts B2's result. File `rust/pg-spawnd/tests/placement_spawn.rs` (changed). Test new. Start the common fixture with nonempty private inventory under its XDG config. Request a host present only in the ambient configuration. Require a named unknown-host refusal and zero launch attempts.
 
 ## Non-goals
 

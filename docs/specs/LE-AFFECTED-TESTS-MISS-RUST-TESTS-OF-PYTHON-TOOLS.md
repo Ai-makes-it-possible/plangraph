@@ -4,8 +4,9 @@ Verify Rust test selection for changes to retained Python tools
 
 - plan_source. Supplied sb14-1102 item brief and the sb14f-1102 review order. Reviewed item specification SHA-256 74aac71028b16e7b58784bf3ec0904772e3642e8f7a371ac015a85100915fd5c.
 - base commit. 38e38aaeec06debd679eec24dfd8741763d6d1ad
-- card SHA-256. 2b257b3b0c9d195067eaa74aba9d8f194b916bcd8da071e0d94bc730e302f8e7
+- card SHA-256. 3ec74f89e21add7a01251720218c8cf7b1485bdead5fb1831fcd8e3b2731907a
 - tree SHA-256. a20a416281db132912d261d9e8f60b64df061330853f3cf04ef85c78c4e44827
+- spec format. typed-facts
 - evidence_after_deploy. Record the affected-run plan and selected target results for a change limited to the incident's Python utility.
 
 ## Objective
@@ -35,8 +36,8 @@ Keep `rust/plangraph-cli/src/fast_check_affected.rs::targets` as the Cargo targe
 
 ## Tests
 
-- X1. E1, changed. cargo target fast_checks::paths::python_tool_change_selects_its_rust_landing_consumer. Asserts B1's result. File `rust/plangraph-cli/tests/fast_checks/paths.rs` (new). Drive the production local fast-check plan with only tools/merge_batch_util.py changed and selector hints for both Rust and Python false. The base skips reference discovery in this case. Require landing_report in the Cargo argv and exercise its target. Use the hosted Rust test plan as a parity control because it already scans independently of those hints.
-- X2. E2, changed. cargo target plangraph_cli::fast_checks::selector::affected_rust::tests::python_launch_inventory_rejects_unaccounted_dynamic_paths. Asserts B2's result. File `rust/plangraph-cli/src/fast_check_affected.rs` (new). Add a tracked fixture Rust consumer with a dynamic invocation and require the diagnostic until its exact input is registered. Verify a tracked path or explicit import resolves without an override.
+- X1. E1, changed. cargo target fast_checks::paths::python_tool_change_selects_its_rust_landing_consumer. Asserts B1's result. File `rust/plangraph-cli/tests/fast_checks/paths.rs` (changed). Test new. Drive the production local fast-check plan with only tools/merge_batch_util.py changed and selector hints for both Rust and Python false. The base skips reference discovery in this case. Require landing_report in the Cargo argv and exercise its target. Use the hosted Rust test plan as a parity control because it already scans independently of those hints.
+- X2. E2, changed. cargo target plangraph_cli::fast_checks::selector::affected_rust::tests::python_launch_inventory_rejects_unaccounted_dynamic_paths. Asserts B2's result. File `rust/plangraph-cli/src/fast_check_affected.rs` (changed). Test new. Add a tracked fixture Rust consumer with a dynamic invocation and require the diagnostic until its exact input is registered. Verify a tracked path or explicit import resolves without an override.
 
 ## Non-goals
 

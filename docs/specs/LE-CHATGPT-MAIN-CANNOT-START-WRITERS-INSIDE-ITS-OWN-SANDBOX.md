@@ -4,8 +4,9 @@ Route attended writer requests to the existing host-side spawner
 
 - plan_source. Supplied sb14-1102 item brief and the sb14f-1102 review order. Reviewed item specification SHA-256 60b89f3eab17f09f1aa7ad015e70035031a8d9b8944293e87d6f11f6ce1d6cc3.
 - base commit. 38e38aaeec06debd679eec24dfd8741763d6d1ad
-- card SHA-256. a4c2f0b25116add5eff9779ea4ab21f8df2238635e24da902a7d7870e8a0d808
-- tree SHA-256. 3803174535f8750ee7219199d228ec78242a92da8e298e4ab3f8a3681694ed51
+- card SHA-256. 0d4cf7c79dab5bb644cf5c3de5ff1dd04aa4451e494341dbf1c1e0f11400c7b0
+- tree SHA-256. a7eab2a1a77ca740bc754706fdcd2f0ee8c378d7da14a617fff49913ab437554
+- spec format. typed-facts
 - evidence_after_deploy. From the attended caller submit one normal writer request for the authorized workstation guest. Record its host-side native-tools sandbox result, accepted run ID, bound worktree, first commit and recorded refusal for an unavailable service.
 
 ## Objective
@@ -40,7 +41,7 @@ Source changes, new permissions and sandbox policy changes are outside this oper
 
 ## Acceptance
 
-The wrapper owner attaches an accepted run, sandbox_ok=true from the launching host and the first commit on the admitted checkout. Record the invocation and the service response bound to the original request. The card has no implementation write scope and its check refuses automated completion.
+The wrapper owner attaches an accepted run, sandbox_ok=true from the launching host and the first commit on the admitted checkout. Record the invocation and the service response bound to the original request. The sole documentary scope is `docs/operations/spawner-remote-placement.md` for the approved external wrapper service binding, under owner authority. The owner records operational evidence on the Keeper item. The current card denies automated writes and deliberately fails its implementation check. Before publishing this card to the feeder's checkout, the router must flag the item for operator handling and verify its absence in the agent-ready inventory. The feeder requests that inventory in `rust/plangraph-cli/src/feeder/form.rs::ready_for_project`, and `src/plangraph/views.py::ready` applies the operator exclusion.
 
 | ID | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |

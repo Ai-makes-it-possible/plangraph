@@ -1,8 +1,3 @@
-# E1 B1 X1
-# X1 changed rust/pg-spawnd/tests/agy_review_spawn.rs review_kind_spawns_a_stamped_repository_review_and_records_it
-# E2 B2 X2 X3
-# X2 changed rust/pg-spawnd/tests/native_tools.rs native_spawn_refuses_each_missing_tool_before_record_creation
-# X3 new rust/pg-spawnd/tests/placement_spawn.rs fixture_unknown_host_is_refused
 {
   "project": "plangraph",
   "cards": {
@@ -38,5 +33,37 @@
       "risk_tags": [],
       "estimate_tokens": 8500
     }
+  },
+  "spec_facts": {
+    "scope_exclusions": [],
+    "scope": [],
+    "decisions": [],
+    "open_approvals": [],
+    "verification": [
+      {
+        "label": "X1 E1 B1",
+        "parts": [
+          {
+            "text": "agy_review_spawn::review_kind_spawns_a_stamped_repository_review_and_records_it in rust/pg-spawnd/tests/agy_review_spawn.rs (file changed, test changed)."
+          }
+        ]
+      },
+      {
+        "label": "X2 E2 B2",
+        "parts": [
+          {
+            "text": "native_tools::native_spawn_refuses_each_missing_tool_before_record_creation in rust/pg-spawnd/tests/native_tools.rs (file changed, test changed)."
+          }
+        ]
+      },
+      {
+        "label": "X3 E2 B2",
+        "parts": [
+          {
+            "text": "placement_spawn::fixture_unknown_host_is_refused in rust/pg-spawnd/tests/placement_spawn.rs (file changed, test new)."
+          }
+        ]
+      }
+    ]
   }
 }

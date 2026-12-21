@@ -10,7 +10,6 @@ rust/plangraph-cli/tests/review_missing_cmd.rs	write	yes	E3 B3 X3	changed | X3 c
 changelog.d/LE-UNREVIEWED-WORK-REACHES-THE-TRAIN.md	write	yes	E1	changed
 docs/SPAWNER.md	write	yes	E1	changed
 rust/plangraph-cli/src/fast_check_lane_gate.rs	write	yes	E2	changed
-rust/plangraph-cli/src/land/cli.rs	write	yes	E2	changed
 rust/plangraph-cli/tests/fast_checks/merge_candidate.rs	write	yes	E2 B2 X2	changed | X2 new main_queue_review_names_uncovered_strict_parts
 rust/plangraph-cli/src/review_part_report.rs	write	yes	E2	changed
 CONTRIBUTING.md	write	yes	E2	changed
@@ -29,3 +28,8 @@ rust/plangraph-cli/src/review.rs	read	yes	E1	base input
 rust/plangraph-cli/src/review.rs	write	yes	E2	changed
 rust/plangraph-cli/src/fast_checks.rs	write	yes	E2	changed
 docs/native-codex-writer.md	write	yes	E2	changed
+docs/specs/LE-PARALLEL-LANDERS-VOID-EACH-OTHERS-GO-UNDER-STRICT-PROTECTION.md	read	yes	E1	base input
+rust/plangraph-cli/src/land/cli.rs	read	yes	E1	base input
+rust/worker-core/src/review_part_plan.rs	read	yes	E1	base input
+rust/worker-core/src/review_part_receipt.rs	read	yes	E1	base input
+rust/worker-core/src/review_part_acceptance.rs	write	yes	E2 B2	changed

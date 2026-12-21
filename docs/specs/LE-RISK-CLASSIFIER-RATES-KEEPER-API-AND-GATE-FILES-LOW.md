@@ -4,8 +4,9 @@ Audit sampled non-strict review classes and escalate repeatable misses
 
 - plan_source. Supplied sb14-1102 item brief and the sb14f-1102 review order. Reviewed item specification SHA-256 04bb93b684e0f342fd3a1c647624729913170afd4a5c9f539f8a4322019c163d.
 - base commit. 38e38aaeec06debd679eec24dfd8741763d6d1ad
-- card SHA-256. 5673d1d3b9f08bdaabd78612ae7a6a824e86b0e1b19b842890a1c079d5e16359
-- tree SHA-256. ec3670e9ef07e223bdf944fbc6054d6990aab7a3a5a886642fefcedb933671c1
+- card SHA-256. 75c3139c5608ae90e5ed965ca1d8e334717c53b8c249958e144899859bf4cf51
+- tree SHA-256. 96a46f330453c39a3b38bb830f4df1a40134076e49bcfb7cfdc5498f44ec0442
+- spec format. typed-facts
 - evidence_after_deploy. Publish sampled and eligible counts, completed/lapsed/quota-exhausted outcomes, independent family pairs for V7 and the exact strict-class readback.
 
 ## Objective
@@ -24,17 +25,17 @@ Key records by repo, candidate, part identity and policy class. Commit the seed,
 
 - E1. At first review of a part, sample and assign in `rust/pg-spawnd/src/review_part_families.rs::dispatch` before the original verdict is visible.
 - E2. Consume the verified receipt or deadline once. Persist the exact candidate disposition and make it visible to the queue owner and protected policy owner.
-- E3. Extend the crate-visible candidate verifier introduced by the counted-review prerequisite. The main queue-admit caller consumes its typed audit result after that prerequisite lands. A pending audit permits admission. A known actionable result needs disposition before admission. Between admission and merge, use the attended queue owner's hold or withdrawal procedure. After merge, route a repair. Persist the corresponding receipt and recheck strict coverage. Keep the historical alpha-to-beta review gate as a read-only reference.
+- E3. Extend the crate-visible candidate verifier introduced by the counted-review prerequisite. The selected main admission caller consumes its typed audit result after the counted-review prerequisite lands. A pending audit permits admission. A known actionable result needs disposition before admission. Between admission and merge, use the attended queue owner's hold or withdrawal procedure. After merge, route a repair. Persist the corresponding receipt and recheck strict coverage. Keep the historical alpha-to-beta review gate as a read-only reference.
 
 ## Reuse
 
-Use `rust/worker-core/src/review_part_acceptance.rs::validate_review_join_with_families` for existing counted-seat proof and the quota decision recorded by review dispatch. `rust/pg-train-model/src/audit.rs` supplies simulation behavior for comparison. Its private model API is not the production service.
+Use `rust/worker-core/src/review_part_acceptance.rs::validate_review_join_with_families` for existing counted-seat proof and the quota decision recorded by review dispatch. Exclude original counted families using the validated per-part result from LE-UNREVIEWED-WORK-REACHES-THE-TRAIN. `rust/pg-train-model/src/audit.rs` supplies simulation behavior for comparison. Its private model API is not the production service.
 
 ## Tests
 
-- X1. E1, changed. cargo target pg-spawnd::review_audit_tests::audit_draw_survives_restart_without_duplicate_seats. Asserts B1's result. File `rust/pg-spawnd/src/review_audit_tests.rs` (new). Seed the draw and prove deterministic 10%, no second dispatch and blind eligible families.
-- X2. E2, changed. cargo target pg-spawnd::review_audit_tests::audit_deadlines_reseats_and_sampling_transition. Asserts B2's result. File `rust/pg-spawnd/src/review_audit_tests.rs` (new). Exercise before expiry and at the first expired tick without a receipt, confirmed HIGH, the 48 active hour and 24 cumulative deferred hour limits, and refusal of a third replacement. Sampling changes only after both trial prerequisites pass. Quota replay preserves accumulated time.
-- X3. E3, changed. cargo target fast_checks_foreign_repo::merge_candidate::audit_disposition_checks_queue_and_postmerge_actions. Asserts B3's result. File `rust/plangraph-cli/tests/fast_checks/merge_candidate.rs` (new). Drive the main queue-admit preflight with a recording forge and persistent disposition fixture. A pending audit permits admission. A known actionable result blocks admission or follows the attended hold or post-merge repair path and rechecks strict coverage. Require exact candidate identity and one recorded disposition.
+- X1. E1, changed. cargo target pg-spawnd::review_audit_tests::audit_draw_survives_restart_without_duplicate_seats. Asserts B1's result. File `rust/pg-spawnd/src/review_audit_tests.rs` (new). Test new. Seed the draw and prove deterministic 10%, no second dispatch and blind eligible families.
+- X2. E2, changed. cargo target pg-spawnd::review_audit_tests::audit_deadlines_reseats_and_sampling_transition. Asserts B2's result. File `rust/pg-spawnd/src/review_audit_tests.rs` (new). Test new. Exercise before expiry and at the first expired tick without a receipt, confirmed HIGH, the 48 active hour and 24 cumulative deferred hour limits, and refusal of a third replacement. Sampling changes only after both trial prerequisites pass. Quota replay preserves accumulated time.
+- X3. E3, changed. cargo target fast_checks_foreign_repo::merge_candidate::audit_disposition_checks_queue_and_postmerge_actions. Asserts B3's result. File `rust/plangraph-cli/tests/fast_checks/merge_candidate.rs` (changed). Test new. After caller selection, drive the authoritative main admission preflight with a recording forge and persistent disposition fixture. A pending audit permits admission. A known actionable result blocks admission or follows the attended hold or post-merge repair path and rechecks strict coverage. Require exact candidate identity and one recorded disposition.
 
 ## Non-goals
 
@@ -56,11 +57,11 @@ After activation, run the exact Rust selections below. Replay the same seed on r
 
 ## Questions
 
-- Which main queue owner can activate audit disposition? Option A (default) would bind the attended caller to queue-admit after the prerequisite lands. Option B would keep audit admission unactivated pending an approved replacement entry point.
+- Which admission implementation will consume audit disposition? Use the same selected owner, signature and forge seam as LE-UNREVIEWED-WORK-REACHES-THE-TRAIN. Default is to hold activation until that decision and its Rust entry point are verified.
 - Which published trial thresholds and protected source authorize automatic 5% and strict class updates? Option A (default) would retain 10% and publish escalation for the protected policy owner until the authority record is supplied. Option B would enable transitions from an approved typed policy record.
 
 ## Activation
 
 The current card forbids every implementation edit until an approved activation revision removes the temporary denial and enables the exact checks. The write set records the candidate scope for review.
 
-The base has a read-only candidate verifier at `rust/plangraph-cli/src/fast_check_lane_gate.rs::require_candidate`. It does not enqueue. `docs/specs/LE-DEPLOY-GUARD-CLOSED-UNBUILT.md` owns the proposed main queue-admit entry point in `rust/plangraph-cli/src/land/cli.rs`. The current attended procedure owns the enqueue operation. Before dispatch, the owner must record the active admission caller and land the Rust queue-admit prerequisite, or authorize and scope a different caller in a revised card. The listed queue caller is the default after that prerequisite, not a live entry point on the base. Replace the deliberate failing card command with the exact Rust checks below when that decision is recorded. Wait for LE-UNREVIEWED-WORK-REACHES-THE-TRAIN to land its protected reviewer proof before enabling audit on that path. Serialize the shared candidate verifier and queue caller changes with LE-ACCEPTED-HEAD-DROPPED-FROM-TRAIN-ON-CHECKS-NO-WRITER-OR-SEAT-RAN.
+The base candidate verifier in `rust/plangraph-cli/src/fast_check_lane_gate.rs::require_candidate` performs read-only checks. Three related specs propose different enqueue contracts. `docs/specs/LE-DEPLOY-GUARD-CLOSED-UNBUILT.md:29` proposes queue-admit with an explicit base. `docs/specs/LE-PARALLEL-LANDERS-VOID-EACH-OTHERS-GO-UNDER-STRICT-PROTECTION.md:25` proposes queue-admit with parts and acceptance inputs. `docs/specs/PIPELINE-REVIEW-CHOKE-POINTS.md:57` proposes queue-reviewed with a manifest and a managed queue owner. The queue owner, command signature and forge seam are open. Before dispatch, the attended owner must record one authoritative caller and signature, reconcile the other proposals, and revise the read and write sets and integration test invocation to match the landed implementation. The current scope owns the proposed candidate-verifier work only. It authorizes no enqueue adapter changes. Wait for the counted-review prerequisite and serialize the shared candidate verifier change with LE-ACCEPTED-HEAD-DROPPED-FROM-TRAIN-ON-CHECKS-NO-WRITER-OR-SEAT-RAN.

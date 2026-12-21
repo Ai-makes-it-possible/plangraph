@@ -1,9 +1,8 @@
-# E1 B1
 {
   "project": "plangraph",
   "cards": {
     "LE-20261215-PIPELINE-STALLED-FOR-A-DAY": {
-      "outcome": "Close the incident umbrella after its dependency protections are deployed and a complete 24-hour oversight replay verifies them.",
+      "outcome": "Owner decision or evidence. Close the incident umbrella after its dependency protections are deployed and a complete 24-hour oversight replay verifies them.",
       "read_set": [
         "AGENTS.md",
         "skills/attended-implementer/references/operating-model.md",
@@ -11,13 +10,18 @@
         "rust/plangraph-cli/src/oversight/timers.toml",
         "rust/worker/tests/e2e.rs",
         "docs/specs/CI-TRAIN-REDS-FOUND-BEFORE-CI.md",
-        "docs/specs/OVERSIGHT-ALARMS-FOR-LANDING-AND-WRITER-HEALTH.md"
+        "docs/specs/OVERSIGHT-ALARMS-FOR-LANDING-AND-WRITER-HEALTH.md",
+        "src/plangraph/views.py",
+        "rust/plangraph-cli/src/feeder/form.rs"
       ],
-      "write_set": [],
+      "write_set": [
+        "docs/operations/oversight-inbox.md"
+      ],
       "exports": [],
       "forbid_paths": [
         ".github",
-        "tools/new_code_allowlist.txt"
+        "tools/new_code_allowlist.txt",
+        "**"
       ],
       "smoke_checks": [],
       "check_cmd": "printf '%s\\n' 'Owner verification of Keeper evidence required' >&2 && false",
@@ -28,5 +32,21 @@
       ],
       "estimate_tokens": 0
     }
+  },
+  "spec_facts": {
+    "scope_exclusions": [],
+    "scope": [],
+    "decisions": [],
+    "open_approvals": [],
+    "verification": [
+      {
+        "label": "E1 B1",
+        "parts": [
+          {
+            "text": "The responsible owner records the judged acceptance evidence."
+          }
+        ]
+      }
+    ]
   }
 }

@@ -1,9 +1,3 @@
-# E1 B1 X1 X3 X4
-# X1 new rust/plangraph-cli/tests/keeper_merge_lock.rs paused_report_serves_whoami_and_commits_no_item
-# X3 new rust/plangraph-cli/tests/keeper_merge_lock.rs ordinary_dry_run_stays_under_global_lock_budget
-# X4 new rust/plangraph-cli/tests/keeper_merge_lock.rs apply_revalidates_state_and_bounds_global_lock_hold
-# E2 B2 X2
-# X2 new rust/plangraph-cli/tests/keeper_merge_lock.rs unchanged_merge_generation_is_reused
 {
   "project": "plangraph",
   "cards": {
@@ -47,5 +41,45 @@
       ],
       "estimate_tokens": 17000
     }
+  },
+  "spec_facts": {
+    "scope_exclusions": [],
+    "scope": [],
+    "decisions": [],
+    "open_approvals": [],
+    "verification": [
+      {
+        "label": "X1 E1 B1",
+        "parts": [
+          {
+            "text": "keeper_merge_lock::paused_report_serves_whoami_and_commits_no_item in rust/plangraph-cli/tests/keeper_merge_lock.rs (file new, test new)."
+          }
+        ]
+      },
+      {
+        "label": "X2 E2 B2",
+        "parts": [
+          {
+            "text": "keeper_merge_lock::unchanged_merge_generation_is_reused in rust/plangraph-cli/tests/keeper_merge_lock.rs (file new, test new)."
+          }
+        ]
+      },
+      {
+        "label": "X3 E1 B1",
+        "parts": [
+          {
+            "text": "keeper_merge_lock::ordinary_dry_run_stays_under_global_lock_budget in rust/plangraph-cli/tests/keeper_merge_lock.rs (file new, test new)."
+          }
+        ]
+      },
+      {
+        "label": "X4 E1 B1",
+        "parts": [
+          {
+            "text": "keeper_merge_lock::apply_revalidates_state_and_bounds_global_lock_hold in rust/plangraph-cli/tests/keeper_merge_lock.rs (file new, test new)."
+          }
+        ]
+      }
+    ]
   }
 }

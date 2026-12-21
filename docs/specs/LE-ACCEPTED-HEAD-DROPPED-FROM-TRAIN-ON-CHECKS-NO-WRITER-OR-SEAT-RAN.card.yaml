@@ -1,9 +1,3 @@
-# E1 B1 X1
-# X1 new rust/plangraph-cli/tests/fast_checks/merge_candidate.rs candidate_preflight_covers_seeded_per_part_failures
-# E2 B2 X2
-# X2 new rust/pg-hook/tests/per_part_check_inventory.rs push_refuses_missing_required_per_part_check
-# E3 B3 X3
-# X3 new rust/plangraph-cli/tests/fast_checks/merge_candidate.rs queue_receipt_records_writer_coverage_for_each_check
 {
   "project": "plangraph",
   "cards": {
@@ -54,5 +48,37 @@
       ],
       "estimate_tokens": 17200
     }
+  },
+  "spec_facts": {
+    "scope_exclusions": [],
+    "scope": [],
+    "decisions": [],
+    "open_approvals": [],
+    "verification": [
+      {
+        "label": "X1 E1 B1",
+        "parts": [
+          {
+            "text": "fast_checks_foreign_repo::merge_candidate::candidate_preflight_covers_seeded_per_part_failures in rust/plangraph-cli/tests/fast_checks/merge_candidate.rs (file changed, test new)."
+          }
+        ]
+      },
+      {
+        "label": "X2 E2 B2",
+        "parts": [
+          {
+            "text": "per_part_check_inventory::push_refuses_missing_required_per_part_check in rust/pg-hook/tests/per_part_check_inventory.rs (file new, test new)."
+          }
+        ]
+      },
+      {
+        "label": "X3 E3 B3",
+        "parts": [
+          {
+            "text": "fast_checks_foreign_repo::merge_candidate::queue_receipt_records_writer_coverage_for_each_check in rust/plangraph-cli/tests/fast_checks/merge_candidate.rs (file changed, test new)."
+          }
+        ]
+      }
+    ]
   }
 }

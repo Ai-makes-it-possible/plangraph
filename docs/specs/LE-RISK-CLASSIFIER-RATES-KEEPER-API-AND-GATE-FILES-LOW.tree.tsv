@@ -9,7 +9,6 @@ rust/pg-spawnd/src/review_audit_tests.rs	write	yes	E1 B1 X1 E2 B2 X2	new | X1 ne
 changelog.d/LE-RISK-CLASSIFIER-RATES-KEEPER-API-AND-GATE-FILES-LOW.md	write	yes	E1	new
 docs/SPAWNER.md	write	yes	E1	changed
 rust/plangraph-cli/src/fast_check_lane_gate.rs	write	yes	E3	changed
-rust/plangraph-cli/src/land/cli.rs	write	yes	E3	changed
 rust/plangraph-cli/tests/fast_checks/merge_candidate.rs	write	yes	E3 B3 X3	changed | X3 new audit_disposition_checks_queue_and_postmerge_actions
 CONTRIBUTING.md	write	yes	E3	changed
 docs/ci-gate.md	write	yes	E3	changed
@@ -31,3 +30,6 @@ rust/plangraph-cli/tests/fast_checks_foreign_repo.rs	read	yes	E1	base input
 skills/attended-implementer/references/operating-model.md	read	yes	E1	base input
 rust/worker-core/src/lib.rs	read	yes	E1	base input
 docs/specs/LE-UNREVIEWED-WORK-REACHES-THE-TRAIN.md	read	yes	E1	base input
+docs/specs/LE-PARALLEL-LANDERS-VOID-EACH-OTHERS-GO-UNDER-STRICT-PROTECTION.md	read	yes	E1	base input
+docs/specs/PIPELINE-REVIEW-CHOKE-POINTS.md	read	yes	E1	base input
+rust/plangraph-cli/src/land/cli.rs	read	yes	E1	base input

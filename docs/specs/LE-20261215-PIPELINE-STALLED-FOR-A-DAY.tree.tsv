@@ -6,3 +6,6 @@ rust/plangraph-cli/src/oversight/timers.toml	read	yes	E1	base input
 rust/worker/tests/e2e.rs	read	yes	E1	base input
 docs/specs/CI-TRAIN-REDS-FOUND-BEFORE-CI.md	read	yes	E1	base input
 docs/specs/OVERSIGHT-ALARMS-FOR-LANDING-AND-WRITER-HEALTH.md	read	yes	E1	base input
+docs/operations/oversight-inbox.md	write	yes	E1 B1	changed
+src/plangraph/views.py	read	yes	E1	base input
+rust/plangraph-cli/src/feeder/form.rs	read	yes	E1	base caller

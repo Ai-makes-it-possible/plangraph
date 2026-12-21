@@ -1,8 +1,3 @@
-# E1 B1 X1 X2
-# X1 new rust/plangraph-cli/tests/keeper_claim_idle.rs idle_claim_alerts_once_then_releases_with_incident
-# X2 new rust/plangraph-cli/tests/keeper_claim_idle.rs verified_trailer_commit_resets_idle_window
-# E2 B2 X3
-# X3 new rust/plangraph-cli/src/oversight/checks/keeper_tests.rs keeper_digest_reports_idle_age_and_epoch
 {
   "project": "plangraph",
   "cards": {
@@ -49,5 +44,37 @@
       ],
       "estimate_tokens": 14400
     }
+  },
+  "spec_facts": {
+    "scope_exclusions": [],
+    "scope": [],
+    "decisions": [],
+    "open_approvals": [],
+    "verification": [
+      {
+        "label": "X1 E1 B1",
+        "parts": [
+          {
+            "text": "keeper_claim_idle::idle_claim_alerts_once_then_releases_with_incident in rust/plangraph-cli/tests/keeper_claim_idle.rs (file new, test new)."
+          }
+        ]
+      },
+      {
+        "label": "X2 E1 B1",
+        "parts": [
+          {
+            "text": "keeper_claim_idle::verified_trailer_commit_resets_idle_window in rust/plangraph-cli/tests/keeper_claim_idle.rs (file new, test new)."
+          }
+        ]
+      },
+      {
+        "label": "X3 E2 B2",
+        "parts": [
+          {
+            "text": "plangraph_cli::oversight::checks::keeper_tests::keeper_digest_reports_idle_age_and_epoch in rust/plangraph-cli/src/oversight/checks/keeper_tests.rs (file changed, test new)."
+          }
+        ]
+      }
+    ]
   }
 }

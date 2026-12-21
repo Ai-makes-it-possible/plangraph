@@ -4,8 +4,9 @@ Detect and release idle high-priority claims kept alive by heartbeats
 
 - plan_source. Supplied sb14-1102 item brief and the sb14f-1102 review order. Reviewed item specification SHA-256 8686e7e1c279283babcc93b8ff4dfb2ac91b195b9c85b42c2af950f145171020.
 - base commit. 38e38aaeec06debd679eec24dfd8741763d6d1ad
-- card SHA-256. b81173a81453232476dbf182fbee58132378a4e1e2e874ec932f4c4c54166f24
+- card SHA-256. 533acd432853267578a5aba34bec99bf0a98d43fe612f19584bfec860adf2cbf
 - tree SHA-256. 88060f2ac61b728b9f5b22971ac1e7c6b117cff326fb1bdcf2f69eec60ae3b91
+- spec format. typed-facts
 - evidence_after_deploy. The workstation/controller oversight digest reports current idle claims and hours idle with matching Keeper claim epoch, alert and release incident.
 
 ## Objective
@@ -35,9 +36,9 @@ Use the established FFI callback pattern in `rust/plangraph-cli/src/keeper_polic
 
 ## Tests
 
-- X1. E1, changed. cargo target keeper_claim_idle::idle_claim_alerts_once_then_releases_with_incident. Asserts B1's result. File `rust/plangraph-cli/tests/keeper_claim_idle.rs` (new). Drive a real fixture reaper at 3 h and 6 h with successful renewals, assert one alert and one p10 release, and verify dated hold, p8 and changed epoch are protected.
-- X2. E1, changed. cargo target keeper_claim_idle::verified_trailer_commit_resets_idle_window. Asserts B1's result. File `rust/plangraph-cli/tests/keeper_claim_idle.rs` (new). Verify a trailer commit on another registered lane resets the current epoch's age, while stale events and heartbeat-only activity do not. Simulate unavailable Git facts and require no release.
-- X3. E2, changed. cargo target plangraph_cli::oversight::checks::keeper_tests::keeper_digest_reports_idle_age_and_epoch. Asserts B2's result. File `rust/plangraph-cli/src/oversight/checks/keeper_tests.rs` (new). Project the fixture heartbeat summary in the digest with exact idle age and epoch; distinguish no idle rows from unavailable observation.
+- X1. E1, changed. cargo target keeper_claim_idle::idle_claim_alerts_once_then_releases_with_incident. Asserts B1's result. File `rust/plangraph-cli/tests/keeper_claim_idle.rs` (new). Test new. Drive a real fixture reaper at 3 h and 6 h with successful renewals, assert one alert and one p10 release, and verify dated hold, p8 and changed epoch are protected.
+- X2. E1, changed. cargo target keeper_claim_idle::verified_trailer_commit_resets_idle_window. Asserts B1's result. File `rust/plangraph-cli/tests/keeper_claim_idle.rs` (new). Test new. Verify a trailer commit on another registered lane resets the current epoch's age, while stale events and heartbeat-only activity do not. Simulate unavailable Git facts and require no release.
+- X3. E2, changed. cargo target plangraph_cli::oversight::checks::keeper_tests::keeper_digest_reports_idle_age_and_epoch. Asserts B2's result. File `rust/plangraph-cli/src/oversight/checks/keeper_tests.rs` (changed). Test new. Project the fixture heartbeat summary in the digest with exact idle age and epoch; distinguish no idle rows from unavailable observation.
 
 ## Non-goals
 

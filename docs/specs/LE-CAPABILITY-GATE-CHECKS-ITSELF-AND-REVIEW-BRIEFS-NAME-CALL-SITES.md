@@ -4,8 +4,9 @@ Exercise the capability checker on itself and require review evidence to trace c
 
 - plan_source. Supplied sb14-1102 item brief and the sb14f-1102 review order. Reviewed item specification SHA-256 aecaa4e3b97cf96d1a8239a9f84ecb1085711d8d4fdc264f94fb59c207717e7f.
 - base commit. 38e38aaeec06debd679eec24dfd8741763d6d1ad
-- card SHA-256. 0cb320bf0ae3f359e1cfaa9da2c81375f28f4fb2b4346a7422b3ab31554f9dda
+- card SHA-256. a7fb3eb2c963624934671f8b0e67013230b18766c92c69928404452c9a48d96a
 - tree SHA-256. 898a9df50a33575c4e2dcb54735544bffbb6187f89b51df96dca94d55221da90
+- spec format. typed-facts
 - evidence_after_deploy. Retain the positive self-scan, seeded duplicate refusal, review evidence disposition and stock passing/failing commands for each activated ownership rule.
 
 ## Objective
@@ -36,9 +37,9 @@ Use the canonical capability ownership rules from DUP-GATES, the repository's po
 
 ## Tests
 
-- X1. E1, changed. cargo target capability_self::capability_gate_checks_its_own_crate. Asserts B1's result. File `rust/pg-policy/tests/capability_self.rs` (new). Invoke the landed capability gate against stock pg-policy and a planted duplicate in a fixture tree. Assert actual scanning and named refusal.
-- X2. E2, changed. cargo target pg-spawnd::native_review_verdict::tests::untraced_review_finding_is_not_counted. Asserts B2's result. File `rust/pg-spawnd/src/native_review_verdict.rs` (new). Drive native review ingestion with valid and missing/stale/unrelated caller fields. Keep the review from becoming PASS from dropping an untraced blocking finding.
-- X3. E3, changed. cargo target pg-spawnd::review_check_receipt_tests::compile_failure_is_not_behavioral_red. Asserts B3's result. File `rust/pg-spawnd/src/review_check_receipt_tests.rs` (new). Replay a real failed compile with no selected test execution and a compiled assertion failure. Only the latter contributes named red evidence.
+- X1. E1, changed. cargo target capability_self::capability_gate_checks_its_own_crate. Asserts B1's result. File `rust/pg-policy/tests/capability_self.rs` (new). Test new. Invoke the landed capability gate against stock pg-policy and a planted duplicate in a fixture tree. Assert actual scanning and named refusal.
+- X2. E2, changed. cargo target pg-spawnd::native_review_verdict::tests::untraced_review_finding_is_not_counted. Asserts B2's result. File `rust/pg-spawnd/src/native_review_verdict.rs` (changed). Test new. Drive native review ingestion with valid and missing/stale/unrelated caller fields. Keep the review from becoming PASS from dropping an untraced blocking finding.
+- X3. E3, changed. cargo target pg-spawnd::review_check_receipt_tests::compile_failure_is_not_behavioral_red. Asserts B3's result. File `rust/pg-spawnd/src/review_check_receipt_tests.rs` (changed). Test new. Replay a real failed compile with no selected test execution and a compiled assertion failure. Only the latter contributes named red evidence.
 
 ## Non-goals
 

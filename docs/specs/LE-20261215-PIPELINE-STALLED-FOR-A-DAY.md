@@ -4,8 +4,9 @@ Verify the December 15 pipeline lessons across one day of operations
 
 - plan_source. Supplied sb14-1102 item brief and the sb14f-1102 review order. Reviewed item specification SHA-256 1f899a0d3c3c81f0e9a9c0acdc6e820f784d19aee55c73f61e3933dfe12303f1.
 - base commit. 38e38aaeec06debd679eec24dfd8741763d6d1ad
-- card SHA-256. efa280177075653e837bc631640c1a44df1b562a00e6ce36c83f150239156e4e
-- tree SHA-256. d3da7236c3550cae7cbe3ad56323501d01e5c5b63fc5a9316b6694c82553c46e
+- card SHA-256. 915155307960317a22af39630a1ed4527e04ff8f6e251d0b67d273d82cb10aef
+- tree SHA-256. 86b139d35c684fdb965cd499a819b95f57d64df6bdc9cb629398f763872e2e03
+- spec format. typed-facts
 - evidence_after_deploy. Attach the dependency-to-check matrix, the CI evidence for the worker e2e recurrence and the post-landing 24-hour digest.
 
 ## Objective
@@ -50,7 +51,7 @@ Each dependency owns its tests, source files and deploy changes. The aggregate p
 
 ## Acceptance
 
-The attended owner verifies the complete dependency matrix against the item and reads the already-published oversight digest. Record the final applicable rollout time and the 24-hour digest IDs. Each dependency must have verified prevention evidence, every expected digest must arrive, and no listed failure class may recur. Attach the signed-off evidence to the Keeper item. Incomplete evidence leaves the item open. This card has an empty write scope and intentionally refuses implementation checks. Running an oversight cycle on demand is outside this verification.
+The attended owner verifies the complete dependency matrix against the item and reads the already-published oversight digest. Record the final applicable rollout time and the 24-hour digest IDs. Each dependency must have verified prevention evidence, every expected digest must arrive, and no listed failure class may recur. Attach the signed-off evidence to the Keeper item. Incomplete evidence leaves the item open. The sole documentary scope is `docs/operations/oversight-inbox.md` for a lasting clarification of the oversight handoff, under owner authority. The owner records operational evidence on the Keeper item. The current card denies automated writes and deliberately fails its implementation check. Before publishing this card to the feeder's checkout, the router must flag the item for operator handling and verify its absence in the agent-ready inventory. The feeder requests that inventory in `rust/plangraph-cli/src/feeder/form.rs::ready_for_project`, and `src/plangraph/views.py::ready` applies the operator exclusion. Running an oversight cycle on demand is outside this verification.
 
 | ID | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |

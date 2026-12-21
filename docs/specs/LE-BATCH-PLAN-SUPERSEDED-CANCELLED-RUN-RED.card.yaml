@@ -1,9 +1,8 @@
-# E1 B1
 {
   "project": "plangraph",
   "cards": {
     "LE-BATCH-PLAN-SUPERSEDED-CANCELLED-RUN-RED": {
-      "outcome": "Blocked pending an operator decision on batch-plan compatibility and its single Rust owner.",
+      "outcome": "Owner decision or evidence. Blocked pending an operator decision on batch-plan compatibility and its single Rust owner.",
       "read_set": [
         "AGENTS.md",
         "tools/merge_batch.py",
@@ -13,13 +12,18 @@
         "docs/ci-gate.md",
         "rust/plangraph-cli/src/wait_ci_rollup.rs",
         "rust/plangraph-cli/src/wait_ci.rs",
-        "docs/specs/DUP-GATES.md"
+        "docs/specs/DUP-GATES.md",
+        "src/plangraph/views.py",
+        "rust/plangraph-cli/src/feeder/form.rs"
       ],
-      "write_set": [],
+      "write_set": [
+        "docs/landing-train.md"
+      ],
       "exports": [],
       "forbid_paths": [
         ".github",
-        "tools/new_code_allowlist.txt"
+        "tools/new_code_allowlist.txt",
+        "**"
       ],
       "smoke_checks": [],
       "check_cmd": "printf '%s\\n' 'Activation blocked pending the surviving batch-plan caller decision' >&2 && false",
@@ -30,5 +34,21 @@
       ],
       "estimate_tokens": 0
     }
+  },
+  "spec_facts": {
+    "scope_exclusions": [],
+    "scope": [],
+    "decisions": [],
+    "open_approvals": [],
+    "verification": [
+      {
+        "label": "E1 B1",
+        "parts": [
+          {
+            "text": "The responsible owner records the judged acceptance evidence."
+          }
+        ]
+      }
+    ]
   }
 }

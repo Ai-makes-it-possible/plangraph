@@ -1,9 +1,3 @@
-# E1 B1 X1
-# X1 new rust/pg-spawnd/tests/review_quota.rs one_eligible_family_starts_while_second_family_waits
-# E2 B2 X2
-# X2 new rust/plangraph-cli/tests/fast_checks/merge_candidate.rs main_queue_review_names_uncovered_strict_parts
-# E3 B3 X3
-# X3 changed rust/plangraph-cli/tests/review_missing_cmd.rs review_missing_ranks_paths_and_matches_counted_seats_by_repository_head_and_item
 {
   "project": "plangraph",
   "cards": {
@@ -19,7 +13,11 @@
         "docs/specs/LE-DEPLOY-GUARD-CLOSED-UNBUILT.md",
         "rust/plangraph-cli/tests/fast_checks_foreign_repo.rs",
         "skills/attended-implementer/references/operating-model.md",
-        "rust/plangraph-cli/src/review.rs"
+        "rust/plangraph-cli/src/review.rs",
+        "docs/specs/LE-PARALLEL-LANDERS-VOID-EACH-OTHERS-GO-UNDER-STRICT-PROTECTION.md",
+        "rust/plangraph-cli/src/land/cli.rs",
+        "rust/worker-core/src/review_part_plan.rs",
+        "rust/worker-core/src/review_part_receipt.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/review_part_families.rs",
@@ -33,7 +31,6 @@
         "changelog.d/LE-UNREVIEWED-WORK-REACHES-THE-TRAIN.md",
         "docs/SPAWNER.md",
         "rust/plangraph-cli/src/fast_check_lane_gate.rs",
-        "rust/plangraph-cli/src/land/cli.rs",
         "rust/plangraph-cli/tests/fast_checks/merge_candidate.rs",
         "rust/plangraph-cli/src/review_part_report.rs",
         "CONTRIBUTING.md",
@@ -41,7 +38,8 @@
         "skills/attended-implementer/references/operating-model.md",
         "rust/plangraph-cli/src/review.rs",
         "rust/plangraph-cli/src/fast_checks.rs",
-        "docs/native-codex-writer.md"
+        "docs/native-codex-writer.md",
+        "rust/worker-core/src/review_part_acceptance.rs"
       ],
       "exports": [],
       "forbid_paths": [
@@ -59,5 +57,37 @@
       ],
       "estimate_tokens": 20000
     }
+  },
+  "spec_facts": {
+    "scope_exclusions": [],
+    "scope": [],
+    "decisions": [],
+    "open_approvals": [],
+    "verification": [
+      {
+        "label": "X1 E1 B1",
+        "parts": [
+          {
+            "text": "review_quota::one_eligible_family_starts_while_second_family_waits in rust/pg-spawnd/tests/review_quota.rs (file changed, test new)."
+          }
+        ]
+      },
+      {
+        "label": "X2 E2 B2",
+        "parts": [
+          {
+            "text": "fast_checks_foreign_repo::merge_candidate::main_queue_review_names_uncovered_strict_parts in rust/plangraph-cli/tests/fast_checks/merge_candidate.rs (file changed, test new)."
+          }
+        ]
+      },
+      {
+        "label": "X3 E3 B3",
+        "parts": [
+          {
+            "text": "review_missing_cmd::review_missing_ranks_paths_and_matches_counted_seats_by_repository_head_and_item in rust/plangraph-cli/tests/review_missing_cmd.rs (file changed, test changed)."
+          }
+        ]
+      }
+    ]
   }
 }

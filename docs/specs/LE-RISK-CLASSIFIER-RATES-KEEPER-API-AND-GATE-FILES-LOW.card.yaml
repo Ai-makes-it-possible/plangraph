@@ -1,9 +1,3 @@
-# E1 B1 X1
-# X1 new rust/pg-spawnd/src/review_audit_tests.rs audit_draw_survives_restart_without_duplicate_seats
-# E2 B2 X2
-# X2 new rust/pg-spawnd/src/review_audit_tests.rs audit_deadlines_reseats_and_sampling_transition
-# E3 B3 X3
-# X3 new rust/plangraph-cli/tests/fast_checks/merge_candidate.rs audit_disposition_checks_queue_and_postmerge_actions
 {
   "project": "plangraph",
   "cards": {
@@ -22,7 +16,10 @@
         "rust/plangraph-cli/tests/fast_checks_foreign_repo.rs",
         "skills/attended-implementer/references/operating-model.md",
         "rust/worker-core/src/lib.rs",
-        "docs/specs/LE-UNREVIEWED-WORK-REACHES-THE-TRAIN.md"
+        "docs/specs/LE-UNREVIEWED-WORK-REACHES-THE-TRAIN.md",
+        "docs/specs/LE-PARALLEL-LANDERS-VOID-EACH-OTHERS-GO-UNDER-STRICT-PROTECTION.md",
+        "docs/specs/PIPELINE-REVIEW-CHOKE-POINTS.md",
+        "rust/plangraph-cli/src/land/cli.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/review_part_families.rs",
@@ -35,7 +32,6 @@
         "changelog.d/LE-RISK-CLASSIFIER-RATES-KEEPER-API-AND-GATE-FILES-LOW.md",
         "docs/SPAWNER.md",
         "rust/plangraph-cli/src/fast_check_lane_gate.rs",
-        "rust/plangraph-cli/src/land/cli.rs",
         "rust/plangraph-cli/tests/fast_checks/merge_candidate.rs",
         "CONTRIBUTING.md",
         "docs/ci-gate.md",
@@ -61,5 +57,37 @@
       ],
       "estimate_tokens": 22000
     }
+  },
+  "spec_facts": {
+    "scope_exclusions": [],
+    "scope": [],
+    "decisions": [],
+    "open_approvals": [],
+    "verification": [
+      {
+        "label": "X1 E1 B1",
+        "parts": [
+          {
+            "text": "pg-spawnd::review_audit_tests::audit_draw_survives_restart_without_duplicate_seats in rust/pg-spawnd/src/review_audit_tests.rs (file new, test new)."
+          }
+        ]
+      },
+      {
+        "label": "X2 E2 B2",
+        "parts": [
+          {
+            "text": "pg-spawnd::review_audit_tests::audit_deadlines_reseats_and_sampling_transition in rust/pg-spawnd/src/review_audit_tests.rs (file new, test new)."
+          }
+        ]
+      },
+      {
+        "label": "X3 E3 B3",
+        "parts": [
+          {
+            "text": "fast_checks_foreign_repo::merge_candidate::audit_disposition_checks_queue_and_postmerge_actions in rust/plangraph-cli/tests/fast_checks/merge_candidate.rs (file changed, test new)."
+          }
+        ]
+      }
+    ]
   }
 }

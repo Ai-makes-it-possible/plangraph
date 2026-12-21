@@ -4,8 +4,9 @@ Use the latest same-check attempt when evaluating batch CI
 
 - plan_source. Supplied sb14-1102 item brief and the sb14f-1102 review order. Reviewed item specification SHA-256 22b537c28a8ae7fc4a672edfb9e59aa919ea6031fccc834d83630e1216af80a5.
 - base commit. 38e38aaeec06debd679eec24dfd8741763d6d1ad
-- card SHA-256. 4896d0f304227789a7dd4cf789f04fb6aa38e5f094225baab43875bfb4593c20
-- tree SHA-256. dcd79adf68e22df4c7c11a2be9925a133bcfc81da76de755734a8ec46da0bf2d
+- card SHA-256. 73e1a18c2132a6efad41e3cb336c41beadabeb5c5e648d03681aa3d5f83c4156
+- tree SHA-256. db58cb9bca3deb38118406e5b86e51ebd08aaa28800e728b623f46977f0edd82
+- spec format. typed-facts
 - evidence_after_deploy. Record a replay of the two incident orderings plus the pending/ambiguous cases with normalized PR head and winning check identities.
 
 ## Objective
@@ -20,7 +21,7 @@ D-6298 and D-6336 govern the supplied batch-plan incident. `tools/merge_batch_ut
 
 Activation requires a recorded decision naming an authorized surviving caller and the exact compatibility entry point. Keep the current card non-dispatchable until that decision and a replacement card with the complete caller set are recorded. Follow the existing decision-before-activation pattern in `docs/specs/DUP-GATES.md`.
 
-If compatibility is retained, the replacement card owns one migration. Route every live caller through the Rust owner and remove the replaced Python normalization in the same landing. The replacement card must first confirm how the call sites can be migrated under D-7207. If compatibility is retired, record the disposition on the item and close the implementation lane. This card authorizes no implementation in either case.
+If compatibility is retained, the replacement card owns one migration. Route every live caller through the Rust owner and remove the replaced Python normalization in the same landing. The replacement card must first confirm how the call sites can be migrated under D-7207. If compatibility is retired, record the disposition on the item and close the implementation lane. The sole documentary scope is `docs/landing-train.md` for the approved compatibility or retirement note, under owner authority. The owner records operational evidence on the Keeper item. The current card denies automated writes and deliberately fails its implementation check. Before publishing this card to the feeder's checkout, the router must flag the item for operator handling and verify its absence in the agent-ready inventory. The feeder requests that inventory in `rust/plangraph-cli/src/feeder/form.rs::ready_for_project`, and `src/plangraph/views.py::ready` applies the operator exclusion.
 
 ## Call paths
 
@@ -42,7 +43,7 @@ A parallel Rust CI-state authority is outside the migration contract.
 
 ## Acceptance
 
-The planning owner records the surviving caller and approves a single-owner migration with an exact Rust test target, or records retirement. Until then the check refuses dispatch and completion. The historical requirement remains open.
+The planning owner records the surviving caller and approves a single-owner migration with an exact Rust test target, or records retirement. Until then agent-ready exclusion controls dispatch and the card check refuses automated completion. The historical requirement remains open.
 
 | ID | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |

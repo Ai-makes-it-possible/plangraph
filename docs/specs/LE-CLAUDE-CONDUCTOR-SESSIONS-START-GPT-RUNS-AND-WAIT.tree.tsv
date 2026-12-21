@@ -33,3 +33,4 @@ rust/pg-spawnd/src/named_host_spawn_tests.rs	read	yes	E1 E2	base caller
 rust/pg-spawnd/src/serve_rss_tests.rs	read	yes	E1 E2	base caller
 rust/pg-spawnd/src/launch_tests.rs	read	yes	E1 E2	base caller
 rust/pg-spawnd/src/leg_ref_admission_tests.rs	read	yes	E1 E2	base caller
+rust/pg-spawnd/src/placement.rs	read	yes	E1	base input

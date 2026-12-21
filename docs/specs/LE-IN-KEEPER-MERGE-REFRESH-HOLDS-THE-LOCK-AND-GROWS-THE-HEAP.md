@@ -4,8 +4,9 @@ Bound Keeper merge-close lock holds and measure heap growth
 
 - plan_source. Supplied sb14-1102 item brief and the sb14f-1102 review order. Reviewed item specification SHA-256 92736373bc5f0a29789b9048859e62f16a05deb05109c439791e7a88682c8ec3.
 - base commit. 38e38aaeec06debd679eec24dfd8741763d6d1ad
-- card SHA-256. 504f110f5d8acf6b932d970288be71703f6ac7279a9c24f9ef80d60197c4aaf4
+- card SHA-256. 951dbf5dcd036698206357d306adf9a80365eb1e9e95be893bc0aca415570ad1
 - tree SHA-256. f614e3badf53db6b5c0ec77cb34d99521f4ca612749076b08322b70cf8c442db
+- spec format. typed-facts
 - evidence_after_deploy. Attach fixture timing for watch, ordinary dry run and apply, plus the baseline allocation attribution and six-hour controller readback, with request counts, refresh generation counts and lock-wait coverage. Exercise a host-sync whoami during a refresh under its deployed timeout before changing the timer posture.
 
 ## Objective
@@ -35,10 +36,10 @@ Use `rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs::control` as
 
 ## Tests
 
-- X1. E1, changed. cargo target keeper_merge_lock::paused_report_serves_whoami_and_commits_no_item. Asserts B1's result. File `rust/plangraph-cli/tests/keeper_merge_lock.rs` (new). Start the installed serve entry point against a fixture database, block proposal evaluation using a barrier, exercise actual HTTP whoami, assert no item mutation and verify one bounded watcher update after resume. Run for both existing SQLite and production Postgres fixtures. Assert total hold, including any reacquisition, is below the bound.
-- X2. E2, changed. cargo target keeper_merge_lock::unchanged_merge_generation_is_reused. Asserts B2's result. File `rust/plangraph-cli/tests/keeper_merge_lock.rs` (new). Run two report requests on one generation, count scans and shared-lock scopes, then force a stale generation and confirm retry without partial proposal or apply. Predictable contention supplies the base failure.
-- X3. E1, changed. cargo target keeper_merge_lock::ordinary_dry_run_stays_under_global_lock_budget. Asserts B1's result. File `rust/plangraph-cli/tests/keeper_merge_lock.rs` (new). Call the actual HTTP verb with apply=false and watch absent. Pause outside-lock work and assert a concurrent whoami completes. Time the global lock, including reacquisition, and require no item, watcher, or snapshot mutation.
-- X4. E1, changed. cargo target keeper_merge_lock::apply_revalidates_state_and_bounds_global_lock_hold. Asserts B1's result. File `rust/plangraph-cli/tests/keeper_merge_lock.rs` (new). Call the actual HTTP verb with apply=true. On one run apply a verified candidate once. On a second run change its state while preparation is paused and require retry or refusal without stale close. Sum all global lock holds per request and require under 2,000 ms on both runs. Use deterministic barriers for prepare and apply.
+- X1. E1, changed. cargo target keeper_merge_lock::paused_report_serves_whoami_and_commits_no_item. Asserts B1's result. File `rust/plangraph-cli/tests/keeper_merge_lock.rs` (new). Test new. Start the installed serve entry point against a fixture database, block proposal evaluation using a barrier, exercise actual HTTP whoami, assert no item mutation and verify one bounded watcher update after resume. Run for both existing SQLite and production Postgres fixtures. Assert total hold, including any reacquisition, is below the bound.
+- X2. E2, changed. cargo target keeper_merge_lock::unchanged_merge_generation_is_reused. Asserts B2's result. File `rust/plangraph-cli/tests/keeper_merge_lock.rs` (new). Test new. Run two report requests on one generation, count scans and shared-lock scopes, then force a stale generation and confirm retry without partial proposal or apply. Predictable contention supplies the base failure.
+- X3. E1, changed. cargo target keeper_merge_lock::ordinary_dry_run_stays_under_global_lock_budget. Asserts B1's result. File `rust/plangraph-cli/tests/keeper_merge_lock.rs` (new). Test new. Call the actual HTTP verb with apply=false and watch absent. Pause outside-lock work and assert a concurrent whoami completes. Time the global lock, including reacquisition, and require no item, watcher, or snapshot mutation.
+- X4. E1, changed. cargo target keeper_merge_lock::apply_revalidates_state_and_bounds_global_lock_hold. Asserts B1's result. File `rust/plangraph-cli/tests/keeper_merge_lock.rs` (new). Test new. Call the actual HTTP verb with apply=true. On one run apply a verified candidate once. On a second run change its state while preparation is paused and require retry or refusal without stale close. Sum all global lock holds per request and require under 2,000 ms on both runs. Use deterministic barriers for prepare and apply.
 
 ## Non-goals
 
