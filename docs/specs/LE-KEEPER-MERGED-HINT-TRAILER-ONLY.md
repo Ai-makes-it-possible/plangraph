@@ -4,9 +4,9 @@ plan_source — Supplied LE-KEEPER-MERGED-HINT-TRAILER-ONLY item contract for sb
 
 base commit — `38e38aaee`
 
-card SHA-256 — `789f220f1b089d64e6ad00cff418603af19b24369d13f2293a78994d11d49dd3`
+card SHA-256 — `ba771cf0eaa28d4ceecd33ec91e2c4acb4e7cdf54b24fa7012b4d40cf9e007a4`
 
-tree SHA-256 — `73638cee96ea09f2c79a241f0d9cbc08dab61376817977b612f716418ffa6bd1`
+tree SHA-256 — `5f6d4be21fc83118b26bef273f9da61e7fd3acb5f347796e0ddf01bad8c67db5`
 
 evidence_after_deploy — Read the four incident keys through `rk.sh show`, capture the trailer-only label, subject and changed paths, and verify a spec-only claim through the normal Keeper door before releasing the test lease.
 
@@ -38,7 +38,7 @@ Extend the classifier in `rust/plangraph-cli/src/keeper_policy/refresh_preview/p
 
 - X1 · E1 · B1 · new · `rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs` · `keeper_show_and_stale_ready_label_unverified_trailers`. Serve via the native Keeper daemon with one irrelevant code trailer and one exact verified done reference. Assert subject and paths, no merged hint for the former, and a merge hint for the latter.
 - X2 · E2 · B2 · new · `rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs` · `keeper_claim_ignores_spec_only_landings_for_single_and_batch`. Drive both commands with spec, changelog and docs-map-only commits, an older qualifying change shadowed by a newer spec landing, an unrelated item in a mixed merge, and an unavailable diff.
-- X3 · E3 · B3 · new · `rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery.rs` · `manual_and_automatic_close_share_item_delivery_proof`. Call this fixture from the existing scope harness. Exercise a disjoint trailer commit and a matching commit with accepted done evidence through the real manual and auto-close entry points on separate fixture items.
+- X3 · E3 · B3 · new · `rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery.rs` · `manual_and_automatic_close_share_item_delivery_proof`. Register X3 as a standalone Rust test in the existing delivery module. Initialize the embedded Keeper using the setup in `rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs:10`. Drive manual and automatic close on separate fixture items with a disjoint trailer commit and a matching commit with accepted done evidence. Verify replan receives only proven delivery and retains the trailer-only diagnostic. The card first requires X3 to appear in the test inventory, then executes it by its exact module-qualified name.
 
 ## Non-goals
 
@@ -48,7 +48,7 @@ The close authorization model, required reviewer count and plan event schema sta
 
 B1 requires that only verified completion enters the merged hint. B2 requires both claim doors to admit spec-only items while preserving the code-delivery refusal and the existing non-delivery gates. B3 requires parity across close paths and a replan digest that does not treat a trailer as proof.
 
-For implementation, record the deploy step in `changelog.d/le-keeper-merged-hint-trailer-only-followup.md`. The card's `docs-map.d/<fragment>.map` stands for the source-named rule fragment(s) generated according to `CONTRIBUTING.md:517`. Run the card check command on the designated work host.
+For implementation, record the deploy step in `changelog.d/le-keeper-merged-hint-trailer-only-followup.md`. The existing docs-map rules already cover the new paths. Run the card check command on the designated work host.
 
 ## Open questions
 

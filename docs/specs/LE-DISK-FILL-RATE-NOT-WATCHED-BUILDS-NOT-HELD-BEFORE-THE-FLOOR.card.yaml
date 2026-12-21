@@ -13,8 +13,9 @@
         "deploy/systemd/pg-disk-hygiene.service",
         "docs/specs/FILESYSTEM-DISK-ALERTS.md",
         "docs/specs/PLACEMENT-DISK-ADMISSION-COUNTS-A-COLD-PRIVATE-TARGET.md",
-        "docs/specs/DEPLOY-\u0046\u0033-DISK-\u0048YGIENE-\u0049NSTALLABLE.md",
-        "docs/specs/HAND-WRITER-CLONE-REAPER.md"
+        "docs/specs/DEPLOY-F3-DISK-HYGIENE-INSTALLABLE.md",
+        "docs/specs/HAND-WRITER-CLONE-REAPER.md",
+        "rust/worker-core/src/disk_runtime.rs"
       ],
       "write_set": [
         "rust/worker-core/src/lib.rs",
@@ -36,9 +37,14 @@
         "docs/placement-rules.md",
         "docs/operations/oversight-inbox.md",
         "capabilities.toml",
-        "docs-map.d/<fragment>.map",
         "changelog.d/le-disk-fill-rate-not-watched-builds-not-held-before-the-floor-followup.md",
-        "docs/ci-gate.md"
+        "docs/ci-gate.md",
+        "docs-map.d/8d50945c00724e227f23fee362ed79a03417b2d9abc05e010b322883c7466411.map",
+        "docs-map.d/99171c6c0a3a8e7b86eca4f4719fa660091e3f9374b06a9e31cf9e2998f71d93.map",
+        "docs-map.d/bff63d175d8aa4b1d98dace60971ff7da17789113da967eaa0dd421fd12d0b15.map",
+        "docs-map.d/e82cd382036dcefe8e15c1a00f57eebd2f9ccd748e3ce799faacc638fa2fa441.map",
+        "rust/worker-core/src/host_profile/drive_policy.rs",
+        "docs/operations/spawner-disk-admission.md"
       ],
       "exports": [
         "E1 Installed disk sampler and cleanup trigger",
@@ -51,9 +57,10 @@
       "smoke_checks": [
         "cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --test disk_fill_guard # X1 E1 B1 X3 E2 B3",
         "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd placement_refuses_held_build_device_but_keeps_healthy_peer # X2 E2 B2",
-        "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib disk_hold_and_resume_reach_the_attended_inbox # X4 E3 B4"
+        "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib disk_hold_and_resume_reach_the_attended_inbox # X4 E3 B4",
+        "cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --lib fill_guard_uses_effective_admission_floor_and_rejects_bad_order # X5 E1 B5"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --test disk_fill_guard && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd placement_refuses_held_build_device_but_keeps_healthy_peer && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib disk_hold_and_resume_reach_the_attended_inbox",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --test disk_fill_guard && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd placement_refuses_held_build_device_but_keeps_healthy_peer && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib disk_hold_and_resume_reach_the_attended_inbox && cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --lib fill_guard_uses_effective_admission_floor_and_rejects_bad_order",
       "window_class": "128k",
       "risk_tags": [
         "live-step",

@@ -20,7 +20,9 @@
         "docs/host-tools.md",
         "docs/operations/oversight-inbox.md",
         "changelog.d/host-sync-timer-canary-first-followup.md",
-        "rust/plangraph-cli/src/host_sync_release/rollout_cli.rs"
+        "rust/plangraph-cli/src/host_sync_release/rollout_cli.rs",
+        "rust/plangraph-cli/src/host_sync_profile.rs",
+        "rust/plangraph-cli/src/oversight/inbox_tests.rs"
       ],
       "exports": [
         "E1 Shipped host-sync timer command",
@@ -30,9 +32,11 @@
         ".github/"
       ],
       "smoke_checks": [
-        "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout timer_canary # X1 E1 B1 X2 E2 B2"
+        "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout timer_canary # X1 E1 B1 X2 E2 B2 X3 E2 B3",
+        "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib profile_report_does_not_propagate_a_broken_inbox # X4 E2 B4",
+        "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib release_observations_distinguish_lock_contention_from_invalid_storage # X5 E2 B5"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout timer_canary",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout timer_canary && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib profile_report_does_not_propagate_a_broken_inbox && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib release_observations_distinguish_lock_contention_from_invalid_storage",
       "window_class": "128k",
       "risk_tags": [
         "live-step"

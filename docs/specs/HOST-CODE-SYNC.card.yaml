@@ -19,7 +19,11 @@
         "docs/specs/HOST-UNITS-ON-CURRENT.md",
         "docs/specs/HOST-SYNC-TIMER-CANARY-FIRST.md",
         "docs/specs/HOST-SYNC-DISK-CHECK-FREES-TARGETS.md",
-        "docs/specs/HAND-WRITER-CLONE-REAPER.md"
+        "docs/specs/HAND-WRITER-CLONE-REAPER.md",
+        "rust/plangraph-cli/src/keeper_deploy/startup.rs",
+        "deploy/systemd/pg-merge-close.service",
+        "deploy/systemd/pg-merge-close-continue.service",
+        "rust/worker-core/src/lockfile.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/host_sync_release/rollout_cli.rs",
@@ -41,8 +45,13 @@
         "deploy/systemd/keeper-deploy.md",
         "docs/host-tools.md",
         "capabilities.toml",
-        "docs-map.d/<fragment>.map",
-        "changelog.d/host-code-sync-followup.md"
+        "changelog.d/host-code-sync-followup.md",
+        "rust/plangraph-cli/src/keeper_deploy.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/merge_close_unit.rs",
+        "rust/plangraph-cli/src/merge_close.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_keeper.rs",
+        "docs/keeper-operations.md"
       ],
       "exports": [
         "E1 Installed timer, preview and release gate",

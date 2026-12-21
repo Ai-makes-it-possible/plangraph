@@ -34,8 +34,11 @@
         "docs/landing-train.md",
         "CONTRIBUTING.md",
         "capabilities.toml",
-        "docs-map.d/<fragment>.map",
-        "changelog.d/rust-tests-run-from-one-archive-per-head-without-a-cargo-lock-followup.md"
+        "changelog.d/rust-tests-run-from-one-archive-per-head-without-a-cargo-lock-followup.md",
+        "docs-map.d/64746ec874593cd0cd76bee20da5697ce8e953b37a852e328c3be0032830452e.map",
+        "docs-map.d/7b28a3ca0b4ee718fa867c1a2a9fdae6b2f83eef000ddb813842ad401179d314.map",
+        "docs-map.d/dd8a333be0094aba6310b365c7d2c95015fed8e63d0fe92ea6f88428dd4639cb.map",
+        "rust/plangraph-cli/src/fast_check_target_tests.rs"
       ],
       "exports": [
         "E1 Fast checks, exact retries and the lander",
@@ -48,9 +51,10 @@
       "smoke_checks": [
         "cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --test nextest_archive # X1 E1 B1 X4 E3 B4",
         "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test fast_checks nextest # X2 E1 B2",
-        "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_nextest_archive # X3 E2 B3"
+        "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_nextest_archive # X3 E2 B3",
+        "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib fast_checks::target # X5 E1 B5"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --test nextest_archive && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test fast_checks nextest && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_nextest_archive",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --test nextest_archive && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test fast_checks nextest && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_nextest_archive && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib fast_checks::target",
       "window_class": "256k",
       "risk_tags": [
         "live-step",

@@ -1,12 +1,12 @@
 path	disposition	budget (changed lines)	entry and row IDs	new or changed
 rust/plangraph-cli/src/host_sync_release/rollout_cli.rs	write	44	E1 E2 E3	changed
-rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs	write	110	E1 E2 E3	changed
+rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs	write	145	E1 E2 B5	changed
 rust/plangraph-cli/src/host_sync_release/rollout_health.rs	write	90	E1 E2 E3	changed
 rust/plangraph-cli/src/host_sync_release/rollout_artifacts.rs	write	65	E1 E2 E3	changed
 rust/plangraph-cli/src/host_sync_release/rollout_restore.rs	write	75	E1 E2 E3	changed
-rust/plangraph-cli/src/host_sync_release/rollout.rs	write	120	E1 E2 E3	changed
+rust/plangraph-cli/src/host_sync_release/rollout.rs	write	145	E1 E2 E3 B5	changed
 rust/plangraph-cli/src/host_sync_release/rollout_onboard.rs	write	240	E1 E2 E3	new
-rust/plangraph-cli/src/host_sync_release/rollout_config.rs	write	65	E1 E2 E3	changed
+rust/plangraph-cli/src/host_sync_release/rollout_config.rs	write	90	E1 E2 E3 B5	changed
 rust/plangraph-cli/src/host_sync_env.rs	write	36	E1 E2 E3	changed
 rust/plangraph-cli/src/oversight/checks/ready_gate.rs	write	105	E1 E2 E3	changed
 rust/plangraph-cli/tests/host_sync_rollout.rs	write	10	E1 E2 E3	changed
@@ -18,5 +18,10 @@ deploy/systemd/README.md	write	48	E1 E2 E3	changed
 deploy/systemd/keeper-deploy.md	write	14	E1 E2 E3	changed
 docs/host-tools.md	write	28	E1 E2 E3	changed
 capabilities.toml	write	12	E1 E2 E3	changed
-docs-map.d/<fragment>.map	write	6	E1 E2 E3	changed
 changelog.d/host-code-sync-followup.md	write	30	E1 E2 E3	new
+rust/plangraph-cli/src/keeper_deploy.rs	write	96	E2 B5	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	34	E2 B5	changed
+rust/plangraph-cli/src/merge_close_unit.rs	write	75	E2 B5	changed
+rust/plangraph-cli/src/merge_close.rs	write	55	E2 B5	changed
+rust/plangraph-cli/src/host_sync_release/rollout_keeper.rs	write	170	E2 B5	new
+docs/keeper-operations.md	write	22	E2 B5	changed

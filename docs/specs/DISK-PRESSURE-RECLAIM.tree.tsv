@@ -6,3 +6,6 @@ rust/worker-core/src/bin/pg-disk-hygiene.rs	write	25	E1 E2	changed
 rust/worker-core/src/bin/pg_disk_hygiene/tests.rs	write	195	X1 E2 B1 | X2 E2 B2 | X3 E1 B3	X1 bind_mount_at_target_keeps_source_data new | X2 mount_added_before_the_locked_recheck_blocks_cleanup new | X3 reclaim_on_one_device_does_not_hide_another_below_its_floor new
 docs/host-tools.md	write	28	E1 E2	changed
 changelog.d/disk-pressure-reclaim-followup.md	write	30	E1 E2	new
+rust/worker-core/src/reap_journal.rs	write	55	E2 B1 B2 B4	changed
+rust/worker-core/src/lib.rs	write	8	E2 B1 B2	changed
+rust/worker-core/src/cargo_pool_trim_tests.rs	write	62	X4 E2 B4	X4 guarded_remove_rechecks_mount_after_confirm new
