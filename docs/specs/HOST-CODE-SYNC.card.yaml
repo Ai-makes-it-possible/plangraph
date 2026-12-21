@@ -1,0 +1,68 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "HOST-CODE-SYNC": {
+      "outcome": "Advance each host to the same eligible main release with verifiable bootstrap, activation and recovery.",
+      "read_set": [
+        "rust/plangraph-cli/src/host_sync.rs",
+        "rust/plangraph-cli/src/host_sync_release.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_config.rs",
+        "rust/plangraph-cli/src/host_sync_release/refresh_main.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_markers.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_revert.rs",
+        "rust/plangraph-cli/src/host_sync_release/unit_plan.rs",
+        "rust/plangraph-cli/src/keeper_restart.rs",
+        "rust/plangraph-cli/src/ci_watch/github.rs",
+        "rust/worker-core/src/host_profile.rs",
+        "deploy/systemd/plangraph-host-sync.service",
+        "deploy/systemd/plangraph-keeper.service",
+        "docs/specs/HOST-UNITS-ON-CURRENT.md",
+        "docs/specs/HOST-SYNC-TIMER-CANARY-FIRST.md",
+        "docs/specs/HOST-SYNC-DISK-CHECK-FREES-TARGETS.md",
+        "docs/specs/HAND-WRITER-CLONE-REAPER.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/host_sync_release/rollout_cli.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_health.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_artifacts.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_restore.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_onboard.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_config.rs",
+        "rust/plangraph-cli/src/host_sync_env.rs",
+        "rust/plangraph-cli/src/oversight/checks/ready_gate.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/first_cycle.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/recovery.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/release_contract.rs",
+        "deploy/manifest.toml",
+        "deploy/systemd/README.md",
+        "deploy/systemd/keeper-deploy.md",
+        "docs/host-tools.md",
+        "capabilities.toml",
+        "docs-map.d/<fragment>.map",
+        "changelog.d/host-code-sync-followup.md"
+      ],
+      "exports": [
+        "E1 Installed timer, preview and release gate",
+        "E2 Activation, recovery and Keeper handoff",
+        "E3 Host onboarding and bootstrap"
+      ],
+      "forbid_paths": [
+        ".github/"
+      ],
+      "smoke_checks": [
+        "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout # X1 E1 B1 X2 E2 B2 X3 E2 B3 X4 E3 B4 X5 E2 B5"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout",
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 102000
+    }
+  }
+}

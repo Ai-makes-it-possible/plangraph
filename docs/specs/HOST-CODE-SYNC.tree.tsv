@@ -1,0 +1,22 @@
+path	disposition	budget (changed lines)	entry and row IDs	new or changed
+rust/plangraph-cli/src/host_sync_release/rollout_cli.rs	write	44	E1 E2 E3	changed
+rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs	write	110	E1 E2 E3	changed
+rust/plangraph-cli/src/host_sync_release/rollout_health.rs	write	90	E1 E2 E3	changed
+rust/plangraph-cli/src/host_sync_release/rollout_artifacts.rs	write	65	E1 E2 E3	changed
+rust/plangraph-cli/src/host_sync_release/rollout_restore.rs	write	75	E1 E2 E3	changed
+rust/plangraph-cli/src/host_sync_release/rollout.rs	write	120	E1 E2 E3	changed
+rust/plangraph-cli/src/host_sync_release/rollout_onboard.rs	write	240	E1 E2 E3	new
+rust/plangraph-cli/src/host_sync_release/rollout_config.rs	write	65	E1 E2 E3	changed
+rust/plangraph-cli/src/host_sync_env.rs	write	36	E1 E2 E3	changed
+rust/plangraph-cli/src/oversight/checks/ready_gate.rs	write	105	E1 E2 E3	changed
+rust/plangraph-cli/tests/host_sync_rollout.rs	write	10	E1 E2 E3	changed
+rust/plangraph-cli/tests/host_sync_rollout/first_cycle.rs	write	55	X4 E3 B4	X4 onboarding_bootstraps_own_units_and_verifies_registry_settings new
+rust/plangraph-cli/tests/host_sync_rollout/recovery.rs	write	55	X3 E2 B3	X3 retires_only_verified_restored_journal_after_checkout_move new
+rust/plangraph-cli/tests/host_sync_rollout/release_contract.rs	write	260	X1 E1 B1 | X2 E2 B2 | X5 E2 B5	X1 timer_uses_only_eligible_release_ci_and_refuses_missing_interpreter new | X2 timer_executes_candidate_activation_at_pinned_clean_main new | X5 keeper_restart_waits_for_merge_close_and_preserves_schema_hold new
+deploy/manifest.toml	write	20	E1 E2 E3	changed
+deploy/systemd/README.md	write	48	E1 E2 E3	changed
+deploy/systemd/keeper-deploy.md	write	14	E1 E2 E3	changed
+docs/host-tools.md	write	28	E1 E2 E3	changed
+capabilities.toml	write	12	E1 E2 E3	changed
+docs-map.d/<fragment>.map	write	6	E1 E2 E3	changed
+changelog.d/host-code-sync-followup.md	write	30	E1 E2 E3	new

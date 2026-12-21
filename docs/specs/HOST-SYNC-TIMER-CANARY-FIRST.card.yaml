@@ -1,0 +1,43 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "HOST-SYNC-TIMER-CANARY-FIRST": {
+      "outcome": "Preserve exact-revision canary rollout and report a busy oversight inbox as a wait without changing the release outcome.",
+      "read_set": [
+        "deploy/systemd/plangraph-host-sync.service",
+        "rust/plangraph-cli/src/atomic.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/host_sync_release/rollout.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_config.rs",
+        "rust/plangraph-cli/src/host_sync_release/process_reader.rs",
+        "rust/plangraph-cli/src/oversight/inbox.rs",
+        "rust/plangraph-cli/src/oversight/release.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/timer_canary.rs",
+        "deploy/systemd/README.md",
+        "docs/host-tools.md",
+        "docs/operations/oversight-inbox.md",
+        "changelog.d/host-sync-timer-canary-first-followup.md",
+        "rust/plangraph-cli/src/host_sync_release/rollout_cli.rs"
+      ],
+      "exports": [
+        "E1 Shipped host-sync timer command",
+        "E2 Host-sync inbox observations"
+      ],
+      "forbid_paths": [
+        ".github/"
+      ],
+      "smoke_checks": [
+        "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout timer_canary # X1 E1 B1 X2 E2 B2"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout timer_canary",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 28000
+    }
+  }
+}

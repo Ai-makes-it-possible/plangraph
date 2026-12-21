@@ -1,0 +1,65 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-DISK-FILL-RATE-NOT-WATCHED-BUILDS-NOT-HELD-BEFORE-THE-FLOOR": {
+      "outcome": "Detect fast loss of free space per work filesystem, hold affected builds and start cleanup before the configured floor.",
+      "read_set": [
+        "rust/worker-core/src/disk_growth.rs",
+        "rust/worker-core/src/disk_watermark.rs",
+        "rust/worker-core/src/work_disks.rs",
+        "rust/worker-core/src/cargo_build_target.rs",
+        "rust/worker-core/src/fleet_alarm_delivery.rs",
+        "rust/worker-core/src/bin/pg-disk-hygiene.rs",
+        "deploy/systemd/pg-disk-hygiene.service",
+        "docs/specs/FILESYSTEM-DISK-ALERTS.md",
+        "docs/specs/PLACEMENT-DISK-ADMISSION-COUNTS-A-COLD-PRIVATE-TARGET.md",
+        "docs/specs/DEPLOY-\u0046\u0033-DISK-\u0048YGIENE-\u0049NSTALLABLE.md",
+        "docs/specs/HAND-WRITER-CLONE-REAPER.md"
+      ],
+      "write_set": [
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/disk_fill_guard.rs",
+        "rust/worker-core/src/host_profile.rs",
+        "rust/worker-core/src/host_profile/tests.rs",
+        "rust/worker-core/src/cargo_build_target.rs",
+        "rust/worker-core/src/bin/pg-disk-fill-guard.rs",
+        "rust/worker-core/tests/disk_fill_guard.rs",
+        "rust/pg-spawnd/src/placement_admission.rs",
+        "rust/pg-spawnd/src/placement_admission_tests.rs",
+        "rust/pg-spawnd/src/fleet_snapshot.rs",
+        "rust/plangraph-cli/src/oversight/checks/disk.rs",
+        "rust/plangraph-cli/src/oversight/checks/disk_tests.rs",
+        "deploy/systemd/pg-disk-fill-guard.service",
+        "deploy/manifest.toml",
+        "deploy/systemd/README.md",
+        "docs/host-tools.md",
+        "docs/placement-rules.md",
+        "docs/operations/oversight-inbox.md",
+        "capabilities.toml",
+        "docs-map.d/<fragment>.map",
+        "changelog.d/le-disk-fill-rate-not-watched-builds-not-held-before-the-floor-followup.md",
+        "docs/ci-gate.md"
+      ],
+      "exports": [
+        "E1 Installed disk sampler and cleanup trigger",
+        "E2 Build admission and owned pause",
+        "E3 Fleet and attended reporting"
+      ],
+      "forbid_paths": [
+        ".github/"
+      ],
+      "smoke_checks": [
+        "cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --test disk_fill_guard # X1 E1 B1 X3 E2 B3",
+        "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd placement_refuses_held_build_device_but_keeps_healthy_peer # X2 E2 B2",
+        "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib disk_hold_and_resume_reach_the_attended_inbox # X4 E3 B4"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --test disk_fill_guard && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd placement_refuses_held_build_device_but_keeps_healthy_peer && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib disk_hold_and_resume_reach_the_attended_inbox",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 95000
+    }
+  }
+}
