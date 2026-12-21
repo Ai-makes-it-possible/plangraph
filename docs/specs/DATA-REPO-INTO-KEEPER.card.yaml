@@ -4,6 +4,7 @@
     "DATA-REPO-INTO-KEEPER": {
       "outcome": "Move private decisions, owner questions and plans into the keeper database and render them on the authenticated keeper page.",
       "read_set": [
+        "src/plangraph/inbox/routes.py",
         "docs/KEEPER.md",
         "src/plangraph/keeper/schema_pg.py",
         "src/plangraph/keeper/schema_pg_baseline.py",
@@ -19,7 +20,10 @@
         "src/plangraph/keeper/snapshot_io.py",
         "src/plangraph/keeper/item_fields.py",
         "src/plangraph/keeper/api.py",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs"
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "src/plangraph/keeper/daemon.py",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/release.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_data.rs",
@@ -30,8 +34,7 @@
         "rust/plangraph-cli/tests/keeper_data_migration.rs",
         "docs/KEEPER.md",
         "changelog.d/keeper-data-migration.md",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
-        "src/plangraph/keeper/store_read.py"
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs"
       ],
       "exports": [
         "keeper data import",
@@ -42,7 +45,9 @@
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",
-        "src/plangraph/keeper/snapshot_filter.py"
+        "src/plangraph/keeper/snapshot_filter.py",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/keeper/daemon.py"
       ],
       "smoke_checks": [
         "git diff --check"

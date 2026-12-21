@@ -2,8 +2,8 @@
 
 - plan_source. Supplied item `plangraph:LAND-SEAT-BOUND-TO-DIFF`, owner words D-7358 and D-7360 (2026-12-21), relayed in the spec brief.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`.
-- card SHA-256. `78af11d6709091475b358ebd323198df0d679a497a3513482018b93d1918bf2f`.
-- tree SHA-256. `d940826369209f131abd2c81c2434a6ffe621d51dcc67ced1649042f1e9ae027`.
+- card SHA-256. `8ddc80bbebed629b50ce8f9113489d09fec42327239e3772d22547e28f536afb`.
+- tree SHA-256. `0b2d74755852ab7cb27e59cb4c5e4cbd4e8436d0fcd63df25237afca718457d1`.
 - evidence_after_deploy. Record one successful multi-part close and a refusal after a reviewed change is altered, with only public or redacted identifiers in the evidence.
 
 ## Objective
@@ -23,9 +23,7 @@ Spawner stamps and confirms the reviewed range. Keeper derives the expected rang
 
 ## Call paths
 
-Use the same canonical identity at dispatch and for each verified landed contribution. Wire land merge-body and keeper manual merged close plus automatic preview/apply to that rule. In `WaiverMixin._merged_backfill`, retain the Git/head and introducing-part attribution, the decision row text, transcript verification and the per-head family accounting. Replace only the three-line `witnessed.extend(...review_seats(...))` statement with one call into the registered Rust landed-seat method. That method receives the scoped item, original landing/part heads and citations, legacy decision text and permission flags. It derives the expected diff independently, then invokes the existing trusted-record predicate for each expected binding through the existing store adapter, and returns only verified spawner seats. Keep the current refusal mapping and transcript checks. No Python implementation of the comparison (`src/plangraph/keeper/store_waiver.py:417`, `src/plangraph/keeper/store_waiver.py:457`, `src/plangraph/keeper/evidence_spawner.py::review_seats`, `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs::bind_delivery_gate`, `rust/plangraph-cli/src/land/merge_body.rs:168`).
-
-D-7207 and the D-7358 valve permit the narrow deletion and one-line Rust call only when necessary to unblock a merge. The four-line budget counts the deleted lines and the replacement together against the cap of ten changed Python lines per PR. The installed Rust keeper service binds the callable before enabling the path. Use the existing merged-close fixture to verify the binding and failure path; `src/plangraph/keeper/store_close.py:504` shows the existing one-line keeper policy boundary.
+Use the same canonical identity at dispatch and for each verified landed contribution. Wire land merge-body and keeper manual merged close plus automatic preview/apply to that rule. Install a Rust wrapper at `WaiverMixin._merged_backfill` using the class-binding pattern in `bind_delivery_gate`. Invoke the original once to retain introducing-part attribution, transcript proof, refusal mapping and per-head family accounting. The existing spawner lookup is the statement at lines 459 through 461. Before returning its result to either caller, recheck each accepted spawner seat through the existing trusted-reader predicate, supplying the independently derived expected binding for its run and cited part. Require the same serving identity and coverage. Leave validated transcript seats on their existing proof path. Classify witness sources from verified provenance and refuse ambiguity. Fail closed on missing, changed or unreadable binding. Keep Python source frozen (`src/plangraph/keeper/store_waiver.py:417`, `src/plangraph/keeper/store_waiver.py:459`, `src/plangraph/keeper/store_waiver.py:461`, `src/plangraph/keeper/store_waiver.py:462`, `src/plangraph/keeper/evidence_spawner.py::review_seats`, `rust/pg-seat-evidence/src/main.rs:178`, `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs::bind_delivery_gate`, `rust/plangraph-cli/src/land/merge_body.rs:168`).
 
 
 ## Reuse

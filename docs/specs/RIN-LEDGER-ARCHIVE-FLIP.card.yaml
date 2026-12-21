@@ -4,6 +4,8 @@
     "RIN-LEDGER-ARCHIVE-FLIP": {
       "outcome": "Replace the Closes import with verified keeper-native decision closes before archiving the private data repository read-only.",
       "read_set": [
+        "docs/KEEPER.md",
+        "src/plangraph/keeper/api_routes.py",
         "docs/keeper-operations.md",
         "docs/keeper/keeper-decision-close.md",
         "src/plangraph/keeper/evidence_decisions.py",
@@ -16,7 +18,12 @@
         "src/plangraph/keeper/store_close.py",
         "src/plangraph/keeper/store_decision_close.py",
         "src/plangraph/keeper/store_answer.py",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs"
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "src/plangraph/keeper/store_support.py",
+        "src/plangraph/keeper/evidence.py",
+        "src/plangraph/keeper/evidence_types.py",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/release.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview.rs",
@@ -24,7 +31,7 @@
         "rust/plangraph-cli/tests/keeper_ledger_archive.rs",
         "docs/keeper-operations.md",
         "changelog.d/keeper-ledger-archive.md",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs"
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/release.rs"
       ],
       "exports": [
         "close_on_decision",

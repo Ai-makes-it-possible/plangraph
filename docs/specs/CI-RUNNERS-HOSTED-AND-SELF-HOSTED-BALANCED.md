@@ -2,7 +2,7 @@
 
 - plan_source. Supplied item `plangraph:CI-RUNNERS-HOSTED-AND-SELF-HOSTED-BALANCED`, owner words D-7358 and D-7360 (2026-12-21), relayed in the spec brief.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`.
-- card SHA-256. `11c7e2f0b53eb66b29f76ab9d7ac128ab05a85dae57331b8c6190ab274431b21`.
+- card SHA-256. `b61199b3e0c20582c655f2b79e8e3d4aae29ba13cd19d5841e3296a0ff5d10ff`.
 - tree SHA-256. `90025be3ee573d49aa8b7ac7cd2931f6af3e9c6e0f8ae8972250b985d365d49f`.
 - evidence_after_deploy. Capture externally enforced admission readbacks, anonymous runner-role capacity checks and equivalent hosted/split cohorts. Report queue and run percentiles, workflow wall time, failures and the resulting routing decision.
 

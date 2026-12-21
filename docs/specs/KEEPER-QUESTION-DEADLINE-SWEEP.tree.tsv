@@ -1,6 +1,6 @@
 path	write	budget	entry points	new or changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	90	declare question_deadline child; schedule after keeper daemon readiness	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	125	declare child and register an in-process keeper maintenance task	changed
 rust/plangraph-cli/tests/keeper_question_deadline.rs	write	330	keeper scheduled question sweep and owner answer	new
 docs/contract/keeper-contract-v1-routes.md	write	75	owner question deadlines and outcomes	changed
 changelog.d/keeper-question-deadline.md	write	20	release notes	new
-rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/question_deadline.rs	write	310	keeper-owned deadline candidate scan and existing timeout API call	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/question_deadline.rs	write	365	scope owner candidates under keeper lock and invoke the existing answer route	new

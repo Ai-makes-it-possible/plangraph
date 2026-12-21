@@ -2,8 +2,8 @@
 
 - plan_source. Supplied item `plangraph:DATA-REPO-INTO-KEEPER`, owner words D-7358 and D-7360 (2026-12-21), relayed in the spec brief.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`.
-- card SHA-256. `1ee51936423c51e089c02b4ed8d6e6b3c49b47cbac01401a6074d3fd8d7c7b38`.
-- tree SHA-256. `ab9d2fd6d93235d7886b3b89f33eb5deae44db6d6828d9a3e17280f945521d5b`.
+- card SHA-256. `1c3e60a2a146625675ccac55dfcf8731f16686e37d1773906f719235947a6053`.
+- tree SHA-256. `eba45ac10f10a7335eabe144491bf21a28f731a85b0f9a00b0d01257542cef7e`.
 - evidence_after_deploy. Keep private migration inventory and readback receipts under keeper access. Publish only redacted counts and test status. Record matching counts and stable IDs for decisions, questions, plans and graph edges.
 
 ## Objective
@@ -24,13 +24,13 @@ Keeper owns stable identities and write transactions. Use one pinned source revi
 
 ## Call paths
 
-Provide an authorized private preview/apply for decision, question and plan import. Use ordinary keeper writes for plan items and the structured owner-question link. In `ReadMixin.snapshot`, retain `_run(principal, "snapshot", ...)` and replace its inner lambda line with one call into the Rust snapshot method, receiving the authenticated principal, store, keeper clock and raw filters. Register it on the keeper Store class in the native daemon-ready binding so writers, committed read stores and signed snapshot capture use the same implementation. Expose the same pure Rust projection as `plangraph keeper data snapshot-project` for authorized fixture/readback use. Take no authorization claims from JSON input on the live path (`src/plangraph/keeper/store_read.py:242`, `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs::ready`, `src/plangraph/keeper/snapshot_io.py::_capture`).
+Provide an authorized private preview/apply for decision, question and plan import. Use ordinary keeper writes for plan items and the structured owner-question link. In the Rust daemon-ready hook, bind a keyword-aware Rust wrapper to `ReadMixin.snapshot` before the native server accepts requests. The wrapper receives the store, the authenticated principal and raw filters. Run the existing `_run(principal, "snapshot", ...)` authorization and audit wrapper with a Rust callback that receives the keeper clock. Use the same class binding for committed read stores and signed snapshot capture, with row access limited to the existing principal or approved private publication scope. Expose the same pure Rust projection as `plangraph keeper data snapshot-project` for authorized fixture/readback use. Take no authorization claims from JSON input on the live path (`src/plangraph/keeper/store_read.py:242`, `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs::ready`, `src/plangraph/keeper/snapshot_io.py::_capture`).
 
 The Rust bridge parses the extended block selectors before calling the legacy snapshot builder for existing fields and blocks. Reuse the same committed read view and item selection. Add explicit `questions` and `decisions` in Rust for full snapshots and honor explicit block selection. Do not return either group for an omitted explicit block. Filter question rows by the visible owner item and decision rows by authorized project/audience even without an item evidence citation. If access cannot be derived, exclude the row or refuse the scoped read. Never place private blocks in a wider publication target. Keep generation, event head, views, filtering and errors compatible for legacy callers (`src/plangraph/keeper/snapshot_filter.py:21`, `src/plangraph/keeper/snapshot_filter.py::build`, `src/plangraph/keeper/snapshot_filter.py::_full`, `src/plangraph/keeper/api.py:694`).
 
 Render one owner queue from the authoritative join. Answered/timed-out status comes from the operational row. Include a plain-text rendering of structured choices and deadline in the existing visible question text field. The browser editor saves local drafts; only keeper answers alter the authoritative queue. RIN-LEDGER-ARCHIVE-FLIP owns decision-close cutover. KEEPER-QUESTION-DEADLINE-SWEEP owns deadline execution (`src/plangraph/web/page_model.js:246`, `src/plangraph/web/page_qa.js:4`, `src/plangraph/web/page_qa.js:175`).
 
-Leave `snapshot_filter.py`, including `BLOCKS`, unchanged. The only Python edit is the two-line diff at the snapshot lambda (one deletion and one Rust call), allowed solely to unblock a merge under D-7207 and D-7358. Apply the ten-changed-Python-line cap across each PR.
+The standalone Python daemon and direct `Store.snapshot()` calls in an interpreter without the Rust readiness hook retain the existing legacy snapshot contract, including the legacy block set. They require no native method. Keep those callers usable for compatibility and fixtures. Require native startup and a successful private readback before this migration becomes authoritative. Standalone snapshots cannot be promoted to the authoritative migrated view. Python source remains frozen (`src/plangraph/keeper/daemon.py:111`, `src/plangraph/keeper/daemon.py:244`, `src/plangraph/keeper/daemon.py:249`, `src/plangraph/keeper/store_read.py:242`).
 
 
 ## Reuse
@@ -40,6 +40,7 @@ Reuse the completed RIN-LEDGER-VIEWS exporter from the brief, keeper item and ca
 ## Tests
 
 - `keeper_data_import_is_repeatable_and_projects_real_state` drives preview/apply and the authenticated snapshot/page on synthetic decisions, one owner queue and a plan graph. Assert decisions with no prior evidence citation still appear, question options/default/deadline survive, order and edges are stable, and repeat apply adds no duplicate.
+- `snapshot_binding_is_native_only` drives `Store.snapshot()` in a standalone interpreter, the standalone daemon, and the native keeper daemon. Assert the first two preserve the legacy block contract and only the native service exposes the new authorized blocks and qualifies for cutover. The base has no native projection.
 - `conflicting_or_advanced_source_blocks_cutover` exercises conflict, changed revision, interrupted apply and resumption. Preview and refusals leave the database unchanged by the refused operation.
 - `keeper_page_filters_private_decision_question_and_plan_fields` drives the same snapshot with authorized and unauthorized principals. Check unfiltered and explicit block responses, old block selection, exports and safe diagnostics as well as visible rows. Request each new block with reduced scope, request an unrelated block, and verify private rows never appear in either result.
 

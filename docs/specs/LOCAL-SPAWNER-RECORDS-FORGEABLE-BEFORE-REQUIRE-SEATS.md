@@ -2,7 +2,7 @@
 
 - plan_source. Supplied item `plangraph:LOCAL-SPAWNER-RECORDS-FORGEABLE-BEFORE-REQUIRE-SEATS`, owner words D-7358 and D-7360 (2026-12-21), relayed in the spec brief.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`.
-- card SHA-256. `0a14124de505e7b637f7875d72c7e826b2d59590374be9211c7de59a09405136`.
+- card SHA-256. `4781da1f626aa6083d398591717fec2d4655bfceb2c37f5e0e5c4a3e61d95e49`.
 - tree SHA-256. `7c0abe4bceb68f171e83a7d0d1c9c74235c6866d238e733780eea5c1b5e259f1`.
 - evidence_after_deploy. Replay the supplied 16-key would-close cohort and report the baseline 14 seats_missing rows, the new result for each key with a valid witness, and reason counts for remaining refusals. Use anonymized aggregate counts in public evidence.
 
@@ -23,7 +23,7 @@ The Rust spawner owns the terminal run record and its attempt lineage. Keeper re
 
 ## Call paths
 
-Drive `plangraph review --repo CHECKOUT --head SHA --seats` with the immutable range resolved by the CLI. `--run WRITER_RUN --seats` is the equivalent writer-run entry point (`rust/plangraph-cli/src/review_args.rs:97`, `rust/plangraph-cli/src/review_git.rs::writer_run_range`). Cover the ordinary native terminal attempt and any accepted fallback that completes the slot. Publish the record to the established keeper lookup, then use genuine keeper citations through merged-close preview and apply. Preserve per-family and per-landed-part policy. This item supplies the record shape and custody. LAND-SEAT-BOUND-TO-DIFF consumes that shape and owns independent landed-diff comparison (`rust/plangraph-cli/src/review_dispatch.rs::spawn_one_seat`, `rust/pg-spawnd/src/cli_review_binding.rs::completed`, `src/plangraph/keeper/store_waiver.py:455`, `docs/KEEPER.md:503`).
+Drive `plangraph review --repo CHECKOUT --head SHA --seats` with the immutable range resolved by the CLI. `--run WRITER_RUN --seats` is the equivalent writer-run entry point (`rust/plangraph-cli/src/review_args.rs:78`, `rust/plangraph-cli/src/review_args.rs:86`, `rust/plangraph-cli/src/review_git.rs::writer_run_range`). Cover the ordinary native terminal attempt and any accepted fallback that completes the slot. Publish the record to the established keeper lookup, then use genuine keeper citations through merged-close preview and apply. Preserve per-family and per-landed-part policy. This item supplies the record shape and custody. LAND-SEAT-BOUND-TO-DIFF consumes that shape and owns independent landed-diff comparison (`rust/plangraph-cli/src/review_dispatch.rs::spawn_one_seat`, `rust/pg-spawnd/src/cli_review_binding.rs::completed`, `src/plangraph/keeper/store_waiver.py:455`, `docs/KEEPER.md:503`).
 
 ## Reuse
 

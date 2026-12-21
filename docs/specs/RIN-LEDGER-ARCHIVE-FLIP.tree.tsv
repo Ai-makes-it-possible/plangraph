@@ -4,4 +4,4 @@ rust/plangraph-cli/src/keeper_policy/refresh_preview/ledger_close.rs	write	590	s
 rust/plangraph-cli/tests/keeper_ledger_archive.rs	write	390	decision close; owner answer; archive-independent path	new
 docs/keeper-operations.md	write	125	private cutover and rollback runbook	changed
 changelog.d/keeper-ledger-archive.md	write	20	release notes	new
-rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs	write	60	install Rust decision resolver for keeper close and answer	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/release.rs	write	40	call separate ledger installer from unconditional daemon readiness binding	changed

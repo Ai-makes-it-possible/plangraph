@@ -4,6 +4,7 @@
     "CI-RUNNERS-HOSTED-AND-SELF-HOSTED-BALANCED": {
       "outcome": "Choose hosted or eligible self-hosted Linux execution per CI job and measure its effect on delivery time without running fork code on a self-hosted runner.",
       "read_set": [
+        "rust/plangraph-cli/src/ci_watch/github.rs",
         "docs/ci-gate.md",
         "docs/operations/ci-runners.md",
         "docs/specs/CI-WORKSTATION-RUNNER.md",

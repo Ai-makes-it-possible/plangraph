@@ -4,6 +4,7 @@
     "REVIEW-MAX-LEGS-MUSE-EMBER-AND-SUBQ": {
       "outcome": "Select and dispatch review seats through the spawner using the owner-ordered roster and reset-aware admission.",
       "read_set": [
+        "rust/pg-spawnd/src/cli_review.rs",
         "docs/spawner-leg-state.md",
         "catalog/ai-registry.json",
         "src/plangraph/planner/legs.py",
@@ -29,7 +30,28 @@
         "src/plangraph/planner/routing.py",
         "rust/plangraph-cli/src/routing_policy.rs",
         "rust/pg-spawnd/Cargo.toml",
-        "rust/Cargo.lock"
+        "rust/Cargo.lock",
+        "rust/worker-core/src/review_part_acceptance.rs",
+        "rust/worker-core/src/review_part_receipt.rs",
+        "rust/worker-core/src/review_split.rs",
+        "rust/worker-core/src/review_part_acceptance_tests.rs",
+        "rust/pg-spawnd/src/seat_fallback.rs",
+        "rust/pg-spawnd/src/seat_fallback_tests.rs",
+        "rust/pg-spawnd/src/review_part_families.rs",
+        "rust/pg-spawnd/src/review_part_families_tests.rs",
+        "rust/plangraph-cli/src/router_batch.rs",
+        "rust/plangraph-cli/src/router_batch_tests.rs",
+        "rust/plangraph-cli/src/land/accept.rs",
+        "rust/plangraph-cli/src/land/accept_policy.rs",
+        "rust/plangraph-cli/src/land/accept_tests.rs",
+        "rust/plangraph-cli/src/review.rs",
+        "rust/pg-spawnd/src/review_part_attempt.rs",
+        "rust/pg-spawnd/src/review_part_cli.rs",
+        "rust/plangraph-cli/tests/review_part.rs",
+        "src/plangraph/spawner/service.py",
+        "src/plangraph/routing_support/leg_state_flag.py",
+        "src/plangraph/keeper/store_review.py",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/plain.rs"
       ],
       "write_set": [
         "catalog/ai-registry.json",
@@ -41,15 +63,26 @@
         "rust/plangraph-cli/src/review_dispatch.rs",
         "rust/pg-spawnd/tests/review_route_policy.rs",
         "changelog.d/review-route-owner-order.md",
-        "src/plangraph/planner/legs.py",
-        "src/plangraph/planner/seats.py",
-        "src/plangraph/planner/routing.py",
         "rust/plangraph-cli/src/routing_policy.rs",
         "rust/pg-spawnd/src/review_route/quota.rs",
         "docs/spawner-leg-state.md",
         "rust/pg-spawnd/src/launch.rs",
         "rust/pg-spawnd/Cargo.toml",
-        "rust/Cargo.lock"
+        "rust/Cargo.lock",
+        "rust/worker-core/src/review_part_acceptance.rs",
+        "rust/worker-core/src/review_split.rs",
+        "rust/worker-core/src/review_part_acceptance_tests.rs",
+        "rust/pg-spawnd/src/seat_fallback.rs",
+        "rust/pg-spawnd/src/seat_fallback_tests.rs",
+        "rust/pg-spawnd/src/review_part_families.rs",
+        "rust/pg-spawnd/src/review_part_families_tests.rs",
+        "rust/plangraph-cli/src/router_batch.rs",
+        "rust/plangraph-cli/src/router_batch_tests.rs",
+        "rust/plangraph-cli/src/land/accept.rs",
+        "rust/plangraph-cli/src/land/accept_policy.rs",
+        "rust/plangraph-cli/src/land/accept_tests.rs",
+        "rust/plangraph-cli/src/review.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/plain.rs"
       ],
       "exports": [
         "placement::route",
@@ -58,7 +91,10 @@
         "claude-sonnet-5-5 high"
       ],
       "forbid_paths": [
-        "tools/new_code_allowlist.txt"
+        "tools/new_code_allowlist.txt",
+        "src/plangraph/planner/legs.py",
+        "src/plangraph/planner/seats.py",
+        "src/plangraph/planner/routing.py"
       ],
       "smoke_checks": [
         "git diff --check"
@@ -69,7 +105,7 @@
       "risk_tags": [
         "public-contract"
       ],
-      "estimate_tokens": 19500
+      "estimate_tokens": 26000
     }
   }
 }

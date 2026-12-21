@@ -17,7 +17,11 @@
         "src/plangraph/keeper/schema_pg.py",
         "src/plangraph/keeper/schema_pg_baseline.py",
         "src/plangraph/keeper/item_fields.py",
-        "src/plangraph/keeper/daemon.py"
+        "src/plangraph/keeper/daemon.py",
+        "src/plangraph/keeper/auth.py",
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/worker_policy.py",
+        "src/plangraph/keeper/timing.py"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",

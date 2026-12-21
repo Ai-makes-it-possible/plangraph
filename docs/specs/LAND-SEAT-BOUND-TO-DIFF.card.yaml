@@ -16,7 +16,8 @@
         "rust/plangraph-cli/src/keeper_policy.rs",
         "src/plangraph/keeper/store_waiver.py",
         "src/plangraph/keeper/store_close.py",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs"
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs",
+        "rust/pg-seat-evidence/src/main.rs"
       ],
       "write_set": [
         "rust/worker-core/src/lib.rs",
@@ -25,7 +26,6 @@
         "rust/plangraph-cli/src/land/merge_body.rs",
         "rust/plangraph-cli/src/keeper_policy.rs",
         "rust/plangraph-cli/src/keeper_policy/land_seat.rs",
-        "src/plangraph/keeper/store_waiver.py",
         "rust/plangraph-cli/tests/land_seat_diff.rs",
         "changelog.d/land-seat-diff.md",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs"
@@ -37,7 +37,8 @@
         "Review-Run"
       ],
       "forbid_paths": [
-        "tools/new_code_allowlist.txt"
+        "tools/new_code_allowlist.txt",
+        "src/plangraph/keeper/store_waiver.py"
       ],
       "smoke_checks": [
         "git diff --check"

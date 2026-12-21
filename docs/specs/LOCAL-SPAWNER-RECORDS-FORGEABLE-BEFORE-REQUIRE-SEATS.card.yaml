@@ -4,6 +4,7 @@
     "LOCAL-SPAWNER-RECORDS-FORGEABLE-BEFORE-REQUIRE-SEATS": {
       "outcome": "Give keeper a trusted terminal Rust spawner witness for each eligible passing repository review seat.",
       "read_set": [
+        "docs/KEEPER.md",
         "rust/pg-spawnd/src/cli_review_binding.rs",
         "rust/pg-spawnd/src/gateway_witness.rs",
         "rust/pg-spawnd/src/records.rs",
@@ -13,7 +14,10 @@
         "rust/pg-spawnd/src/cli_review.rs",
         "rust/pg-spawnd/src/runs.rs",
         "rust/pg-spawnd/src/review_retry.rs",
-        "rust/plangraph-cli/src/review_args.rs"
+        "rust/plangraph-cli/src/review_args.rs",
+        "rust/plangraph-cli/src/review_git.rs",
+        "rust/pg-spawnd/src/cli_review_tests.rs",
+        "src/plangraph/keeper/evidence_spawner.py"
       ],
       "write_set": [
         "rust/pg-spawnd/src/cli_review.rs",
