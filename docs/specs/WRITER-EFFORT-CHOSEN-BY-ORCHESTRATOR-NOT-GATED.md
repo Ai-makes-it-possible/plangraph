@@ -2,8 +2,8 @@
 
 plan_source: Supplied item `plangraph:WRITER-EFFORT-CHOSEN-BY-ORCHESTRATOR-NOT-GATED`, sb4 order, 2026-12-21 10:33 UTC.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: c77c3fd6cb7e2ee874fa674ff6fbe9d92b3561c999d7db53aaa5b80cd9a2177b
-tree SHA-256: 89909b9bb4d1fe5aef7311fb0bff0ba72da44daff6ff780ec664478ffdb77ba0
+card SHA-256: 7d750610ef0aeaead4cb1f275dd7344a1f69a386f62136fdd9877e52799c3e37
+tree SHA-256: 7616f0bc2bb47b26af8bd34b6433a52682033aefb6a087e012410daa82f6caae
 evidence_after_deploy: No separate deploy beyond the normal spawner binary and its shipped model configuration.
 
 ## Objective
@@ -12,7 +12,7 @@ Allow every supported native writer effort unless its model configuration limits
 
 ## Decision sources
 
-The supplied 15 December owner instruction supersedes the earlier writer decision requirement. Main's `rust/pg-spawnd/src/native_writer_host.rs::writer_effort` uses high as of D-7223, requires an effort decision for other values and rejects max. The item says unchanged default and also names medium. `catalog/ai-registry.json:129` has an empty Sol model effort ladder. Represent the four named supported values explicitly under approved registry policy. Read typed `card.effort`.
+The supplied 15 December owner instruction supersedes the earlier writer decision requirement. Main's `rust/pg-spawnd/src/native_writer_host.rs::writer_effort` uses high as of D-7223, requires an effort decision for other values and rejects max. The item says unchanged default and also names medium. `catalog/ai-registry.json:129` has an empty Sol model effort ladder. Populate the model's existing `effort_ladder` with the four supported values and read typed `card.effort`. If routing confirms the catalog location, add an optional nonempty, unique `writer_allowed_efforts` list to the model schema. The model rejects undeclared properties (`catalog/ai-registry.schema.json:295`) and already defines the supported effort ladder separately (line 322). Rust rejects any configured value outside the model's ladder.
 
 ## State and ownership
 
@@ -29,7 +29,7 @@ Use the shipped registry and the parent session propagation represented in `rust
 ## Tests
 
 - `writer_effort_all_supported_values_launch_without_decision` drives normal host launch and checks medium, high, xhigh and max.
-- `writer_effort_allowlist_refuses_other_supported_values_with_choices` checks omitted, invalid and valid lists.
+- `writer_effort_allowlist_refuses_other_supported_values_with_choices` checks omitted, invalid and valid lists. Exercise the existing catalog schema validation and assert the Rust loader rejects a value outside the model ladder.
 - `writer_effort_keeps_authorized_default_and_records_parent` covers omitted and null effort, argv, owner record and resume.
 
 ## Non-goals

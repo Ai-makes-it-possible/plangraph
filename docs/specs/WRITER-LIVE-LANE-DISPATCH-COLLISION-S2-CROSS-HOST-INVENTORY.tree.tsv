@@ -9,4 +9,4 @@ rust/pg-spawnd/tests/lane_admit/cross_host_inventory.rs	write	255	concurrent CAS
 docs/native-writer-progress-admission.md	write	27	lease, outage, release and receipt contract	changed
 docs-map.d/d4dec8adf942f6e531900c597b147bc984f589d0a777d708873729b24b9cab79.map	write	1	map rust/pg-spawnd/tests/lane_admit/cross_host_inventory.rs to the affected guide	new
 capabilities.toml	write	8	update the existing capability or document the new surface	changed
-changelog.d/WRITER-LIVE-LANE-DISPATCH-COLLISION-S2-CROSS-HOST-INVENTORY.md	write	4	implementation and deploy disposition	new
+changelog.d/cross-host-writer-claim.md	write	4	implementation and deploy disposition	new

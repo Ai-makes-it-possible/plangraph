@@ -9,8 +9,10 @@ rust/plangraph-cli/src/feeder/runtime/live_tests.rs	write	170	Production live ti
 rust/plangraph-cli/src/feeder/runtime/tests.rs	write	35	Replace historical count reasons with resource cases	changed
 rust/plangraph-cli/src/feeder/sources.rs	write	60	Facts import and resource gate fixtures	changed
 rust/plangraph-cli/src/feeder/windows_ram.rs	write	105	Delegate WSL physical sampling and freshness to worker core	changed
-rust/pg-spawnd/src/native_writer_policy.rs	write	155	Replace hardware_writer_places and count admission actions with Rust resource call	changed
-rust/pg-spawnd/src/native_writer_policy_tests.rs	write	130	Ninth writer, old count fields and typed refusal factors	changed
+rust/pg-spawnd/src/native_writer_policy.rs	write	155	Replace hardware_writer_places and count admission actions with Rust resource call and inline tests for the retired formula and typed measured refusals	changed
+rust/pg-spawnd/src/placement.rs	write	90	Move installed native placement off the legacy compatibility adapter	changed
+rust/pg-spawnd/src/spawn.rs	write	28	Use the Rust native entry uniformly for direct, queued and forwarded dispatch	changed
+rust/pg-spawnd/src/main.rs	write	6	Register focused native placement and target admission modules	changed
 rust/pg-spawnd/src/native_writer_commands.rs	write	65	execute and resume use the same live target decision before start	changed
 rust/pg-spawnd/src/native_writer_cargo.rs	write	50	Build-heavy pre-exec decision and existing lease wait	changed
 rust/pg-spawnd/src/placement_admission.rs	write	115	measure, cap-free readiness and wait evidence	changed
@@ -22,7 +24,6 @@ rust/pg-spawnd/tests/placement_admission.rs	write	100	Placement evidence and reg
 rust/pg-spawnd/tests/placement_spawn.rs	write	145	Target recheck, retries and build-heavy floor through actual spawn	changed
 rust/pg-spawnd/tests/native_writer.rs	write	55	Native start fixtures and controller identity	changed
 rust/pg-spawnd/tests/native_writer_fixture/card.rs	write	20	Resource-aware native writer fixture	changed
-rust/pg-spawnd/tests/native_writer_fixture/codex.rs	write	32	Retire legacy writer_places handshake via Rust fixtures	changed
 rust/pg-spawnd/tests/native_evidence.rs	write	28	Measured launch evidence fixture	changed
 rust/pg-spawnd/tests/empty_diff_spawn.rs	write	8	Registry fixture migration	changed
 rust/pg-spawnd/tests/review_diff_split.rs	write	8	Registry fixture migration	changed
@@ -74,14 +75,7 @@ rust/plangraph-cli/src/fast_check_dispatch.rs	write	44	Delegate writer fast-chec
 rust/plangraph-cli/src/feeder/run.rs	write	18	Read legacy release marker only for existing run telemetry and waits	changed
 rust/plangraph-cli/src/feeder/shadow.rs	write	28	Replace idle-slot capacity output with measured readiness	changed
 rust/plangraph-cli/src/oversight/checks/feeder_shadow.rs	write	32	Read measured readiness and legacy shadow rows compatibly	changed
-src/plangraph/spawner/overflow.py	write	155	Delete count/hardware helpers and delegate target admission to Rust	changed
-src/plangraph/spawner/seat_spawn.py	write	110	Replace writer count branches with Rust calls and leave the shared routing seam	changed
 src/plangraph/web/page_hosts.js	write	12	Remove obsolete cap display and keep measured readiness projection	changed
-tests/test_admission_overflow.py	write	48	Delete superseded fixed-count cases after Rust coverage lands	changed
-tests/test_claude_child_env.py	write	8	Delete obsolete cap mocks and preserve child-environment assertions	changed
-tests/test_placement_planning.py	write	18	Delete the obsolete hardware override case after Rust coverage lands	changed
-tests/test_spawner_overflow_caps.py	write	28	Retire obsolete writer subcap tests after Rust coverage lands	changed
-tests/test_ui_hosts.py	write	14	Retire the legacy cap display assertion once measured evidence is covered	changed
 examples/rendered/demo.html	write	15	Regenerate the rendered host view	changed
 configuration/hosts/example-host.toml	write	26	Document configured CPU, memory and selected disk floors	changed
 docs/schemas/hosts.schema.json	write	28	Remove legacy count fields and update per-class limits	changed
@@ -96,4 +90,8 @@ docs/SPAWNER.md	write	15	Link the measured admission and target recheck contract
 docs/PUBLIC.md	write	6	Document measured fleet view example	changed
 skills/attended-implementer/references/operating-model.md	write	20	Remove fixed host and project writer limits	changed
 capabilities.toml	write	20	Update public feeder and placement capability references	changed
-changelog.d/WRITER-PLACES-FROM-MEASURED-USE-NOT-A-FIXED-FORMULA.md	write	8	Record the one-PR cutover and deployment sequence	new
+changelog.d/measured-writer-admission.md	write	8	Document measured writer admission and deploy disposition	new
+rust/pg-spawnd/src/native_writer_admission.rs	write	245	Shared Rust target preflight, registration and rollback	new
+docs-map.d/f30e512ba51350a1231c9e2cf445ec05a0c08dcf3adce2488d1b2182aeffd8de.map	write	1	Map the new native writer source to the placement and spawner guide	new
+rust/pg-spawnd/src/native_writer_placement.rs	write	280	Rust placement, forwarding and retry delegation for native writers	new
+docs-map.d/273f543e7fa80169a225824f3bc1804cd049bf4859b2743b6eda406347ec1bba.map	write	1	Map the new native writer source to the placement and spawner guide	new

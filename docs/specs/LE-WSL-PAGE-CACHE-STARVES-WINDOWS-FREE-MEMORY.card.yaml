@@ -10,7 +10,8 @@
         "rust/plangraph-cli/src/host_sync.rs",
         "deploy/systemd/pg-wsl-cache-guard.service",
         "deploy/systemd/pg-wsl-cache-guard.timer",
-        "deploy/manifest.toml"
+        "deploy/manifest.toml",
+        "docs/specs/PLACEMENT-READS-CPU-LOAD-AND-DISK-ON-THE-SPAWNER-PATH.md"
       ],
       "write_set": [
         "rust/plangraph-cli/src/host_sync_release/rollout.rs",
@@ -27,7 +28,7 @@
         "rust/plangraph-cli/tests/affected_test_run.rs",
         "rust/plangraph-cli/tests/site_host_run.rs",
         "docs/operations/worker-disks.md",
-        "changelog.d/LE-WSL-PAGE-CACHE-STARVES-WINDOWS-FREE-MEMORY-RECLAIM.md",
+        "changelog.d/wsl-cache-reclaim.md",
         "docs-map.d/c25cbaad2cbb9d0ea652434141f9644165cf184abfaea9778299ff651d079f4a.map"
       ],
       "exports": [

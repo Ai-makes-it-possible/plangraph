@@ -1,15 +1,1 @@
 path	disposition	budget	entry points	new or changed
-tools/ci_commit_gate.py	write	1	main → single Rust report invocation, subject to approval	changed
-tools/merge_batch_land.py	write	6	cmd_go_req → single Rust invocation replacing line assembly, subject to approval	changed
-rust/plangraph-cli/src/land/mod.rs	write	4	module registration	changed
-rust/plangraph-cli/src/land/cli.rs	write	12	read-only report and GO formatting dispatch extracted into focused module	changed
-rust/plangraph-cli/src/land/lane_test_drops.rs	write	240	new report, ancestry and test inventory	new
-rust/plangraph-cli/src/land/lane_test_drop_go.rs	write	140	new typed GO facts and format adapter	new
-rust/plangraph-cli/src/land/lane_test_drop_tests.rs	write	250	gate and GO entry point fixtures	new
-docs/ci-gate.md	write	22	warning, input and evidence contract	changed
-docs/landing-train.md	write	12	head-bound GO facts before PLAN	changed
-docs-map.d/64da2ad5b496edc69de622cc9294c121d2d89fdb1e00c66bd001ed56bc300636.map	write	1	map rust/plangraph-cli/src/land/lane_test_drops.rs to the affected guide	new
-docs-map.d/e6415129d3d5fd07a36405278d2774781d18231e238f89e145ca046254912e80.map	write	1	map rust/plangraph-cli/src/land/lane_test_drop_go.rs to the affected guide	new
-docs-map.d/dbb3a561bcfd0b6cd292c4f836261c62867b704f4f2f7aa40833428679ab7772.map	write	1	map rust/plangraph-cli/src/land/lane_test_drop_tests.rs to the affected guide	new
-capabilities.toml	write	8	update the existing capability or document the new surface	changed
-changelog.d/TRAIN-GATE-REPORT-LANE-TEST-DROPS.md	write	4	implementation and deploy disposition	new

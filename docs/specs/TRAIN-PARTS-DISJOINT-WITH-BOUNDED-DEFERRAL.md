@@ -2,8 +2,8 @@
 
 plan_source: Supplied item `plangraph:TRAIN-PARTS-DISJOINT-WITH-BOUNDED-DEFERRAL`, sb4 order, 2026-12-21 10:33 UTC.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: 539e762b6501512669ffcedece4a4231c1bde1cacaa87952173302d7a7b533cf
-tree SHA-256: a83beefd4b14275cc9b9c487f470194855d01b8e9aa139f9a6787badd4bdb66d
+card SHA-256: b368975e42827c06907447afd0418c43aa69bb6db94aeb0e0f160366e1fa9deb
+tree SHA-256: e79256d9ef6f5ef36d279d134aa6e5f9f38d3f6b8745d07690cd7a359c05e600
 evidence_after_deploy: On an authorized replay or rollout, report shared-path pair fraction, longest overlap or target wait, conflicts and every above-target candidate's reason.
 
 ## Objective
@@ -12,7 +12,7 @@ Record a verifiable disposition for every ready part and readmit overlap-deferre
 
 ## Decision sources
 
-Start only after routing records D-6679 decision 5, `plangraph:LAND-ROLLOUT-SHADOW-CUTOVER` has landed and `plangraph:LE-APPEND-ONLY-FILES-RECONFLICT-EVERY-PR` and `plangraph:TRAIN-SELECTION-MODEL` prerequisites are satisfied. A shared path is a path both parts change against the same base, including documentation. `rust/plangraph-cli/src/land/build.rs::part_paths` has a documentation-filtering context. Use a common path extractor with an explicit mode for deferral. `rust/pg-train-model/src/dynamics/rules.rs` captures policy (a) and alternative target/overlap choices. The hard cap is 100. Verify landed parents from recorded inclusion and retained contribution, using the train-10 revert reproducer described in the item.
+Start only after routing records D-6679 decision 5, `plangraph:LAND-ROLLOUT-SHADOW-CUTOVER` has landed and `plangraph:LE-APPEND-ONLY-FILES-RECONFLICT-EVERY-PR` and `plangraph:TRAIN-SELECTION-MODEL` prerequisites are satisfied. A shared path is a path both parts change against the same base, including documentation. Use the unfiltered path set from `rust/plangraph-cli/src/land/build.rs::part_paths` (lines 113–139). The source-only filter in `part_path_owners` and `shared_part_paths` (lines 86 and 99) continues to serve those callers. `rust/pg-train-model/src/dynamics/rules.rs` captures policy (a) and alternative target/overlap choices. The hard cap is 100. Verify landed parents from recorded inclusion and retained contribution, using the train-10 revert reproducer described in the item.
 
 ## State and ownership
 
@@ -24,12 +24,12 @@ Compute from the authoritative READY selection before build and recheck at `rust
 
 ## Reuse
 
-Use the model's dispositions and verification cases, Git path replay, manifest freeze equality and `rust/plangraph-cli/src/land/admission.rs::select`. Keep the special documentation behavior of existing consumers scoped to those consumers.
+Add the workspace `pg-train-model` path dependency to the landing CLI and update the lockfile. Adapt the pinned production snapshot to `pg_train_model::dynamics::Pool` and call `choose` and `place`, re-exported by `rust/pg-train-model/src/dynamics/mod.rs`. Map `Left` to the manifest and independently replay the decisions in the verifier. Reuse Git path replay, manifest freeze equality and `rust/plangraph-cli/src/land/admission.rs::select`. Keep path filtering in its existing callers.
 
 ## Tests
 
 - `bounded_deferral_nine_common_path_parts_land_one_one_seven` drives the builder with policy (a), including a shared documentation path.
-- `bounded_deferral_caps_101_due_parts_with_one_cap_reason` checks stable ordering and reentry of the last part.
+- `bounded_deferral_caps_101_due_parts_with_one_cap_reason` uses `target = cap = 100` and checks stable ordering and reentry of the last part. With a lower target, the model returns Target after the target is filled even for due parts (`rust/pg-train-model/src/dynamics/rules.rs:95`). Add `bounded_deferral_matches_model_at_target_and_cap` to compare both cases at the production selection and verification doors.
 - `bounded_deferral_verifier_requires_every_ready_reason` deletes or alters a disposition after build and proves refusal.
 - `bounded_deferral_persists_age_and_refuses_reverted_train_10_parent` restarts between selections and uses a parent included then reverted while its SHA remains an ancestor.
 

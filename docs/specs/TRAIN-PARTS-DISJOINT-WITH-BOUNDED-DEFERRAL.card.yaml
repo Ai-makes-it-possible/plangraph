@@ -6,10 +6,15 @@
       "read_set": [
         "rust/pg-train-model/src/dynamics/rules.rs",
         "rust/pg-train-model/src/dynamics/verify.rs",
-        "rust/pg-train-model/tests/dynamics_dispositions.rs"
+        "rust/pg-train-model/tests/dynamics_dispositions.rs",
+        "rust/pg-train-model/src/dynamics/mod.rs",
+        "rust/plangraph-cli/src/batch_size.rs",
+        "rust/pg-train-model/tests/dynamics_selection.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/land/admission.rs",
+        "rust/plangraph-cli/Cargo.toml",
+        "rust/Cargo.lock",
         "rust/plangraph-cli/src/land/train.rs",
         "rust/plangraph-cli/src/land/build.rs",
         "rust/plangraph-cli/src/land/mod.rs",
@@ -23,9 +28,8 @@
         "changelog.d/TRAIN-PARTS-DISJOINT-WITH-BOUNDED-DEFERRAL.md"
       ],
       "exports": [
-        "rust/plangraph-cli/src/land/admission.rs (selection and path-set use)",
-        "rust/plangraph-cli/src/land/train.rs (typed reasons and parent settlement proof)",
-        "rust/plangraph-cli/src/land/build.rs (wire existing build, path helper and manifest verification to a focused module)"
+        "pg_train_model::dynamics::{Pool, choose, place, Left}",
+        "land train manifest READY dispositions"
       ],
       "forbid_paths": [
         ".github/",

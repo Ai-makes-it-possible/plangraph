@@ -5,6 +5,7 @@ rust/pg-spawnd/src/session/arguments.rs	write	12	require card for fresh writer r
 rust/pg-spawnd/src/records_ps.rs	write	40	owner-derived batch projection	changed
 rust/pg-spawnd/tests/fleet_ps.rs	write	105	multi-host roster fixture	changed
 rust/pg-spawnd/tests/fleet_launch/records.rs	write	110	launch and duplicate batch fixtures	changed
+rust/pg-spawnd/tests/fleet_launch_parity.rs	write	32	List and dispatch the exact writer_batch_ledger_launch test via the custom harness	changed
 rust/plangraph-cli/src/handoff_form.rs	write	65	join handoff Writers to live child roster	changed
 rust/plangraph-cli/src/handoff_form_tests.rs	write	95	missing child and incomplete roster cases	changed
 skills/fleet-handoff/SKILL.md	write	15	roster-backed Writers field	changed

@@ -2,8 +2,8 @@
 
 plan_source: Supplied keeper digest, D-6967 and owner orders D-7362 and D-7363, 2026-12-21.
 base commit: 1121cd96ab8169b5f2060d398bba54f26ec64fad
-card SHA-256: d6e69b793d2899bc1139bded381608cf8f6074c2e3d63c7b41d7a806449a8cc9
-tree SHA-256: d246ac830f8fba7936aa3816d7ef5dc7409b678144d4340b1880d3224662ed98
+card SHA-256: b7051a23997d38095a40d63ab81757ef5dc330b02c343b05a0b4a18b077bfc14
+tree SHA-256: c223c67be97bd45aa5c6ffe71dfd7e355151e483754408337173133bcf963abc
 evidence_after_deploy: Place three build-capable review seats away from a keeper/controller host whose measured load per core meets or exceeds its configured build threshold, and retain all candidate decisions with the run receipts.
 
 ## Objective
@@ -24,8 +24,8 @@ The writer-cap PR owns the reader, threshold semantics, writer start integration
 
 ## Call paths
 
-- Publish the typed observation on the existing host-ready path in `src/plangraph/spawner/host_ready_source.py::probe_host` and `host_ready.py`, including the local host. Use `pg-spawnd probe` via the current local/SSH transport, extending the Rust projection in `rust/pg-spawnd/src/cli.rs::parse_probe` and `::execute` as needed. Keep existing identity, route, transport, trust and non-resource readiness checks. Missing load, disk or RAM evidence produces an unavailable result on an upgraded consumer.
-- Call Rust selection from the spawner CLI and MCP entry in `rust/pg-spawnd/src/placement.rs::spawn_adapter` and the shared admission interface introduced by the writer PR. Candidate and final target decisions apply to pinned, remote-first, local-first, fallback, forwarded and retry paths. Use the existing Rust seam installed by the writer PR; migrate replaced readiness Python logic by deletion and a single Rust call under D-7207. Give the writer PR sole ownership of `overflow.py` and `seat_spawn.py`, including the adapter payload for subsequent routing. No second local RAM-only fast path.
+- Publish the typed observation through a Rust `pg-spawnd probe` readiness mode on local and remote targets. Use the bounded local/SSH transport pattern and preserve the existing readiness record location and identity, route, trust and non-resource checks represented by `src/plangraph/spawner/host_ready_source.py::probe_host` and `host_ready.py`. Read the typed records in `rust/plangraph-cli/src/feeder/sources.rs`. Missing load, disk or RAM evidence produces an unavailable result on an upgraded consumer.
+- Call Rust selection from the spawner CLI and MCP entry in `rust/pg-spawnd/src/placement.rs::spawn_adapter` and the shared admission interface introduced by the writer PR. Candidate and final target decisions apply to pinned, remote-first, local-first, fallback, forwarded and retry paths. Use the Rust seam installed by the writer PR. Treat the frozen Python callers as compatibility references and keep the old capacity tuple isolated from managed placement. If a managed launch or publisher still requires a Python port, keep that activation pending a Rust entry point. Use the shared measured decision for the local path as well.
 - Make `rust/worker-core/src/package_placement.rs::refusal` delegate resource checks to the shared reader's decision for this spawner use. Retain typed package-specific eligibility and record retention. During staggered deployment older readiness rows defer or are refreshed through the existing bounded probe. They cannot pass with invented default readings.
 
 ## Reuse

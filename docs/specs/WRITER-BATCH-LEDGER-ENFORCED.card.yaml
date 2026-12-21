@@ -6,7 +6,8 @@
       "read_set": [
         "rust/pg-spawnd/src/records_inventory.rs",
         "rust/pg-spawnd/src/native_batch_admission.rs",
-        "rust/pg-spawnd/src/writer_control.rs"
+        "rust/pg-spawnd/src/writer_control.rs",
+        "rust/pg-spawnd/Cargo.toml"
       ],
       "write_set": [
         "rust/pg-spawnd/src/session/mod.rs",
@@ -15,6 +16,7 @@
         "rust/pg-spawnd/src/records_ps.rs",
         "rust/pg-spawnd/tests/fleet_ps.rs",
         "rust/pg-spawnd/tests/fleet_launch/records.rs",
+        "rust/pg-spawnd/tests/fleet_launch_parity.rs",
         "rust/plangraph-cli/src/handoff_form.rs",
         "rust/plangraph-cli/src/handoff_form_tests.rs",
         "skills/fleet-handoff/SKILL.md",
@@ -36,7 +38,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd writer_batch_ledger && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli handoff_writer_roster && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test landing_hosts writer_batch_ledger",
+      "check_cmd": "bash -o pipefail -c 'cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity -- --list --format terse | grep -Fx \"writer_batch_ledger_launch: test\" && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity -- --exact writer_batch_ledger_launch | grep -Fx \"writer_batch_ledger_launch passed\" && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_ps writer_batch_ledger && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib handoff_writer_roster && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test landing_hosts writer_batch_ledger'",
       "heldout_check": null,
       "window_class": "256k",
       "risk_tags": [

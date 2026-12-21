@@ -1,7 +1,6 @@
 path	disposition	budget	entry points	new or changed
-src/plangraph/spawner/host_ready.py	write	2	local_disk_admission busy return → one Rust invocation subject to owner valve	changed
-rust/pg-spawnd/src/host_tools.rs	write	22	target-side narrow admission trim adapter	changed
-rust/pg-spawnd/src/native_writer_policy_tests.rs	write	105	production entry busy-cap retry tests	changed
+rust/pg-spawnd/src/native_writer_commands.rs	write	28	Trigger the narrow trim from native target cargo admission	changed
+rust/pg-spawnd/tests/host_tools.rs	write	105	Exercise native-writer target preflight and its busy-cap retry	changed
 rust/worker-core/src/bin/pg-disk-hygiene.rs	write	25	dispatch writer-only trim mode through focused module	changed
 rust/worker-core/src/bin/pg_disk_hygiene/writer_trim.rs	write	150	independent slot lease and final protection	new
 rust/worker-core/src/bin/pg_disk_hygiene/writer_trim_tests.rs	write	165	leased, primary and review fixtures	new

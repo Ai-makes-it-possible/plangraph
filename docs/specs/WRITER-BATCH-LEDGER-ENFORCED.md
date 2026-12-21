@@ -2,8 +2,8 @@
 
 plan_source: Supplied item `plangraph:WRITER-BATCH-LEDGER-ENFORCED`, sb4 order, 2026-12-21 10:33 UTC.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: 8fe87f3bd134e4e253175d2ed91f2f748a5c25fbac3f347ef87c148565491ca2
-tree SHA-256: 7a56a7212b5c985e63995452bcade302543ed080ad42be1b5e8cbd6f06bdec63
+card SHA-256: 112b7b03bba65f81906547a5998058df3e0d2d92bdfd7ce40d29903b8f6b6fb6
+tree SHA-256: a7ad07a17c7b39267054c6b53bf0e81d4a9c57bf999c5307f05e437026ca9354
 evidence_after_deploy: After a handoff, record the successor's fix sent to the original writer and confirm that no writer of the merged batch remains live after ten minutes.
 
 ## Objective
@@ -30,7 +30,7 @@ Use owner projection, existing launch records, `rust/pg-spawnd/src/native_batch_
 
 - `writer_batch_ledger_refuses_writer_launch_without_card_or_batch` uses local and remote fixtures and a verified resume.
 - `writer_batch_ledger_lists_live_writers_with_batch_and_host` includes a remote owner and its origin duplicate.
-- `writer_batch_ledger_refuses_duplicate_batch_without_reason` verifies an applied reason in the admitted record.
+- `writer_batch_ledger_refuses_duplicate_batch_without_reason` verifies an applied reason in the admitted record. Explicitly list and dispatch these launch and duplicate cases under `writer_batch_ledger_launch` in the `harness = false` target (`rust/pg-spawnd/tests/fleet_launch_parity.rs:52`, `:70`, `rust/pg-spawnd/Cargo.toml:66`).
 - `handoff_writer_roster_fails_for_unlisted_live_child` covers an omitted, stale or misattributed child, an unknown host and a complete handoff.
 - `writer_batch_ledger_retires_only_the_merged_batch_owners` tests settlement against matching, unrelated and stale owner records.
 
@@ -40,7 +40,7 @@ No second tracking service. Any deployed external wrapper change belongs to the 
 
 ## Acceptance
 
-Run the card commands in order. For the attended handoff, keep the original writer identity, matched batch, successor fix receipt and ten-minute retirement evidence.
+Run the card commands in order. Require the custom harness listing to include `writer_batch_ledger_launch: test` and the exact run to print its success marker only after both launch cases execute. For the attended handoff, keep the original writer identity, matched batch, successor fix receipt and ten-minute retirement evidence.
 
 ## Open questions
 

@@ -2,8 +2,8 @@
 
 plan_source: Supplied item `plangraph:TRAIN-PART-SINGLE-SEAT-SET-FROM-RULE-CONFIG`, sb4 order, 2026-12-21 10:33 UTC.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: 780070c7a701719bf1c2d640c29af29784dc6741ed1305058bbfea64125fd763
-tree SHA-256: 05556d0c40f9acce2e4f9608300d33fe426739f76c27a93bbd3bd8ce9793dcba
+card SHA-256: 1f457f44fad0bafaf12360d99a96aba8aff158768df9a7473cafd6760e47434c
+tree SHA-256: 2729a98ed1a43efb75ee5d79e381c28bdadc239b71b4f4ec2dfa27a2ef62335d
 evidence_after_deploy: No separate deploy beyond the installed landing binary. On the next authorized build retain the manifest rule per part and the selected rule source.
 
 ## Objective
@@ -12,7 +12,7 @@ Make train single-seat configuration provenance and fallback observable through 
 
 ## Decision sources
 
-Main already loads `_train_part_single_seat` from `src/plangraph/planner/route_policy.json:4` or the runtime policy in `rust/plangraph-cli/src/land/accept_policy.rs::SingleSeats::configured`. Rules support exact leg or resolved family, different writer family, required effort and effort decision, and expiry. `rust/plangraph-cli/src/land/train.rs::Manifest` already records the admitting rule per part. The remaining contract calls for a logged fallback and a `docs/SPAWNER.md` consistency check. Current `docs/landing-train.md:60` explicitly refuses a configured missing file or a missing rules entry.
+Main already loads `_train_part_single_seat` from `src/plangraph/planner/route_policy.json:6` or the runtime policy in `rust/plangraph-cli/src/land/accept_policy.rs::SingleSeats::configured`. Rules support exact leg or resolved family, different writer family, required effort and effort decision, and expiry. `rust/plangraph-cli/src/land/train.rs::Manifest` already records the admitting rule per part. The remaining contract calls for a logged fallback and a `docs/SPAWNER.md` consistency check. Current `docs/landing-train.md:61` explicitly refuses a configured missing file or a missing rules entry.
 
 ## State and ownership
 

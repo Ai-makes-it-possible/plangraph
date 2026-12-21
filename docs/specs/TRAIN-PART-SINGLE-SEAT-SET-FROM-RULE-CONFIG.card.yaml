@@ -18,9 +18,8 @@
         "changelog.d/TRAIN-PART-SINGLE-SEAT-SET-FROM-RULE-CONFIG.md"
       ],
       "exports": [
-        "rust/plangraph-cli/src/land/accept_policy.rs (SingleSeats::configured and source, fallback and docs tests)",
-        "rust/plangraph-cli/src/land/accept.rs (gate source plumbing and output)",
-        "rust/plangraph-cli/src/land/accept_tests.rs (end-to-end default and override coverage)"
+        "AcceptGate::configured",
+        "SingleSeats::configured and effective policy source"
       ],
       "forbid_paths": [
         ".github/",

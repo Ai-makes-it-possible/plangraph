@@ -1,5 +1,7 @@
 path	disposition	budget	entry points	new or changed
 rust/plangraph-cli/src/land/admission.rs	write	42	selection and path-set use	changed
+rust/plangraph-cli/Cargo.toml	write	3	Add the workspace pg-train-model dependency	changed
+rust/Cargo.lock	write	2	Record the landing CLI dependency on the existing model package	changed
 rust/plangraph-cli/src/land/train.rs	write	47	typed reasons and parent settlement proof	changed
 rust/plangraph-cli/src/land/build.rs	write	35	wire existing build, path helper and manifest verification to a focused module	changed
 rust/plangraph-cli/src/land/mod.rs	write	4	module registration	changed

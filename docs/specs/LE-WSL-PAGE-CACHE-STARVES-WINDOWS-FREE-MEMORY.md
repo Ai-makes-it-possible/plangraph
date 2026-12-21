@@ -2,8 +2,8 @@
 
 plan_source: Supplied keeper digest and 2026-12-21 incident under D-7362/D-7363, with D-6480, D-6495, D-6612, D-6649, D-7028, D-7032 and D-7034.
 base commit: 1121cd96ab8169b5f2060d398bba54f26ec64fad
-card SHA-256: d6433ec5fc067ee77cf0ffef24df84a4671588e07387388f2bd519b5ff4f2290
-tree SHA-256: c38bfd72c28db296af8bace4aafa8937c1fd23c394274d0e4da52725d9870547
+card SHA-256: de1526fe7b60d0489276cd96f27c852e9cce63bb6507c376a350eca2cda1f22e
+tree SHA-256: 2cff05767ead6ab91193078aad7b735ba3fbe25dc886bd0f7cc2a493dbf37e5d
 evidence_after_deploy: On an owner-approved Windows-memory host, capture release and timer readback, automatic reclaim telemetry and writer/test wait and recovery receipts during a sustained WSL test workload.
 
 ## Objective
@@ -24,7 +24,7 @@ memory=64GB
 autoMemoryReclaim=gradual
 ```
 
-**Operator only.** Changing those lines in the Windows user's `.wslconfig`, and restarting with `wsl --shutdown` if needed, require the owner's express instruction on the workstation shared with basic-analysis. Preserve the other keys. If the owner authorizes a restart, preserve the persistent Windows keep-alive, wait for the WSL user bus and services, restore transient units via the existing host procedure and record readback of the cap, keep-alive and service health. The default watchdog rollout applies no Windows configuration change.
+**Operator only.** Changing those lines in the Windows user's `.wslconfig`, and restarting with `wsl --shutdown` if needed, require the owner's express instruction on the shared workstation. Preserve the other keys. If the owner authorizes a restart, preserve the persistent Windows keep-alive, wait for the WSL user bus and services, restore transient units via the existing host procedure and record readback of the cap, keep-alive and service health. The default watchdog rollout applies no Windows configuration change.
 
 ## State and ownership
 
@@ -36,7 +36,7 @@ Install the checked release binary and units on the target, atomically reconcile
 
 - Wire `rust/plangraph-cli/src/host_sync_release/rollout.rs::activate` to the existing guard installer and the target service runner before release settlement. Keep the existing staging CLI `host-sync --install-wsl-guard`. Reuse `deploy/systemd/pg-wsl-cache-guard.service` and `pg-wsl-cache-guard.timer`, already declared in `deploy/manifest.toml`. The system timer supplies the required privilege automatically.
 - `rust/pg-spawnd/src/host_tools.rs::wsl_guard` samples live Windows free physical memory using the low-level Windows probe shared with the admission reader. Below the reclaim floor, `::reclaim` syncs then drops page cache, and resamples immediately. On interop failure it logs a named skip and changes no cache. Log every attempt/result in the service journal with host, timestamp, threshold and before/after values or missing reason, including the outcome when the post-reclaim measurement fails.
-- Writer starts, including retries, use item 1's live target admission and wait telemetry. Wire managed long-test launches through that same pre-exec call on the actual runner from `rust/plangraph-cli/src/affected_test_run.rs::execute` and `rust/plangraph-cli/src/site/host_run.rs::run`. Use explicit managed test/build intent even for a legacy test workload. Do this immediately before starting a child, including remote execution. Under the Windows floor, or while its required reading is unavailable, book a typed wait and recheck with the existing retry bounds. No parent-side cached success permits the target to start. Record every wait with the owner/run or invocation ID and sample details, and link the eventual start or timeout to the wait. The test wrapper consumes the shared decision and wait recording from item 1. It contains no memory reader or second set of floors.
+- Writer starts, including retries, use item 1's live target admission and wait telemetry. Wire managed long-test launches through that same pre-exec call on the actual runner from `rust/plangraph-cli/src/affected_test_run.rs::execute` and `rust/plangraph-cli/src/site/host_run.rs::run`. Use explicit managed test/build intent even for a legacy test workload. Do this immediately before starting a child, including remote execution. Under the Windows floor, or while its required reading is unavailable, book a typed wait and recheck with the existing retry bounds. No parent-side cached success permits the target to start. Record every wait with the owner/run or invocation ID and sample details, and link the eventual start or timeout to the wait. The test wrapper consumes the shared Rust decision and wait recording from item 1, including the typed Windows RAM refusal. The legacy capacity tuple carries no preflight evidence. It contains no memory reader or second set of floors.
 
 ## Reuse
 

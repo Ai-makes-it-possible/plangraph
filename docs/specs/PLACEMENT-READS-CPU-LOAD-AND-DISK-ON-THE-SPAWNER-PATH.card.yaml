@@ -11,24 +11,28 @@
         "rust/plangraph-cli/src/fast_check_fleet.rs",
         "rust/plangraph-cli/src/fast_check_dispatch.rs",
         "src/plangraph/spawner/overflow.py",
-        "src/plangraph/spawner/seat_spawn.py"
+        "src/plangraph/spawner/seat_spawn.py",
+        "src/plangraph/spawner/host_ready_source.py",
+        "src/plangraph/spawner/host_ready.py"
       ],
       "write_set": [
         "rust/pg-spawnd/src/placement.rs",
         "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/placement_readiness.rs",
+        "rust/plangraph-cli/src/feeder/sources.rs",
         "rust/worker-core/src/package_placement.rs",
         "rust/worker-core/src/package_placement_resources.rs",
         "rust/worker-core/tests/package_placement.rs",
-        "src/plangraph/spawner/host_ready_source.py",
-        "src/plangraph/spawner/host_ready.py",
         "rust/pg-spawnd/tests/placement_resources.rs",
         "docs/host-tools.md",
-        "changelog.d/PLACEMENT-READS-CPU-LOAD-AND-DISK-ON-THE-SPAWNER-PATH.md",
-        "docs-map.d/5d8a17501293137678af7c2d02a2d7244f3c4e895b657a45efcc39fd212cf1d0.map"
+        "changelog.d/spawner-resource-placement.md",
+        "docs-map.d/5d8a17501293137678af7c2d02a2d7244f3c4e895b657a45efcc39fd212cf1d0.map",
+        "docs-map.d/9b680ded7a6571e69b6f0ada2d018a443b29c6cdbf95eb5702ac306c2b162bb0.map"
       ],
       "exports": [
-        "pg-spawnd probe --json --host-id ID (versioned resource readiness)",
-        "pg_worker_core::package_placement::ranked (shared resource decision for spawner selection)"
+        "pg-spawnd probe readiness observation",
+        "shared managed spawner resource-placement interface"
       ],
       "forbid_paths": [
         ".github/",

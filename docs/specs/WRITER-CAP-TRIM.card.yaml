@@ -6,12 +6,12 @@
       "read_set": [
         "tests/test_cargo_cap_dead_runs.py",
         "rust/worker-core/src/disk_hygiene_plan_discovery.rs",
-        "rust/worker-core/src/disk_runtime.rs"
+        "rust/worker-core/src/disk_runtime.rs",
+        "src/plangraph/spawner/host_ready.py"
       ],
       "write_set": [
-        "src/plangraph/spawner/host_ready.py",
-        "rust/pg-spawnd/src/host_tools.rs",
-        "rust/pg-spawnd/src/native_writer_policy_tests.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/tests/host_tools.rs",
         "rust/worker-core/src/bin/pg-disk-hygiene.rs",
         "rust/worker-core/src/bin/pg_disk_hygiene/writer_trim.rs",
         "rust/worker-core/src/bin/pg_disk_hygiene/writer_trim_tests.rs",
@@ -22,9 +22,8 @@
         "changelog.d/WRITER-CAP-TRIM.md"
       ],
       "exports": [
-        "src/plangraph/spawner/host_ready.py (local_disk_admission busy return)",
-        "rust/pg-spawnd/src/host_tools.rs (target-side narrow admission trim adapter)",
-        "rust/pg-spawnd/src/native_writer_policy_tests.rs (production entry busy-cap retry tests)"
+        "native_writer_commands::cargo_admission",
+        "pg-disk-hygiene writer-only trim mode"
       ],
       "forbid_paths": [
         ".github/",
@@ -33,7 +32,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd busy_cap && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd test_busy_primary_build_units_survive_admission_trim && cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --bin pg-disk-hygiene writer_trim_mode",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test host_tools test_busy_ && cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --bin pg-disk-hygiene writer_trim_mode",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

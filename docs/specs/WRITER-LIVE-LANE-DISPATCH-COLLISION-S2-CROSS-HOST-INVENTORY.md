@@ -2,8 +2,8 @@
 
 plan_source: Supplied item `plangraph:WRITER-LIVE-LANE-DISPATCH-COLLISION-S2-CROSS-HOST-INVENTORY`, sb4 order, 2026-12-21 10:33 UTC.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: aba7b080fd0c61d61c9ef552af4bf9691d3361e7ccc60934558cecc4639af40a
-tree SHA-256: 49b19acd0c3aebc58ea9a69d791658c719b4c0054c18eee7bf9d23408f552c0c
+card SHA-256: 31691b46044ce3637fb6f9e789e3b4ba31ddd4e8127fd5207150d9941eb446a7
+tree SHA-256: 2c425bdff1d469cfe5e80bb867dd262d02e18f3720cd14dcdee8d7ccfed5045c
 evidence_after_deploy: After authorized Keeper deployment, record a two-host dry run using one fixture key, the named refusal and claim release or expiry evidence.
 
 ## Objective
@@ -20,7 +20,7 @@ Keeper exclusively owns the conditional claim. The writer placement request carr
 
 ## Call paths
 
-Route native launch and fleet registration through the shared `rust/pg-spawnd/src/lane_launch.rs` guard at the execution host. Keep the same-host serialization at registration. Brief preview may perform the read check but cannot acquire a lasting lease. Retry the same verified key/host/request tuple after ambiguous network responses. Recheck remotely issued receipts before exec and bind cancellation and failed launch at `rust/pg-spawnd/src/external_run.rs`.
+Route native launch and fleet registration through the shared `rust/pg-spawnd/src/lane_launch.rs` guard at the execution host. Keep the same-host serialization at registration. Build on the typed admission and applied-override receipt flow in `WRITER-LIVE-LANE-DISPATCH-COLLISION`. Rebind this card after that change lands so the lease extends the same ownership flow. Brief preview may perform the read check but cannot acquire a lasting lease. Retry the same verified key/host/request tuple after ambiguous network responses. Recheck remotely issued receipts before exec and bind cancellation and failed launch at `rust/pg-spawnd/src/external_run.rs`.
 
 ## Reuse
 

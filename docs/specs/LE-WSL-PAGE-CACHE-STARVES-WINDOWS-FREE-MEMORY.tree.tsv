@@ -13,5 +13,5 @@ rust/plangraph-cli/tests/host_sync_rollout/wsl_guard.rs	write	185	Windows instal
 rust/plangraph-cli/tests/affected_test_run.rs	write	45	Observe shared memory wait before the local test child	changed
 rust/plangraph-cli/tests/site_host_run.rs	write	65	Observe shared memory wait before remote test execution	changed
 docs/operations/worker-disks.md	write	55	Cover reclaim evidence, floors, owner-only procedure and test waits	changed
-changelog.d/LE-WSL-PAGE-CACHE-STARVES-WINDOWS-FREE-MEMORY-RECLAIM.md	write	8	Record automation and pre-start integration	new
+changelog.d/wsl-cache-reclaim.md	write	8	Record automation and pre-start integration	new
 docs-map.d/c25cbaad2cbb9d0ea652434141f9644165cf184abfaea9778299ff651d079f4a.map	write	1	Map the new rollout fixture to worker disks operations documentation	new

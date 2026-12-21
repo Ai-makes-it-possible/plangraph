@@ -7,14 +7,16 @@
         "rust/worker/src/attempt.rs",
         "rust/pg-spawnd/src/attempt_coverage.rs",
         "rust/plangraph-cli/src/feeder/attempts.rs",
-        "rust/plangraph-cli/src/feeder/shadow.rs"
+        "rust/plangraph-cli/src/feeder/shadow.rs",
+        "rust/plangraph-cli/src/feeder/run.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/feeder/mod.rs",
-        "rust/plangraph-cli/src/feeder/run.rs",
+        "rust/plangraph-cli/src/feeder/runtime.rs",
         "rust/plangraph-cli/src/feeder/writer_cascade.rs",
         "rust/plangraph-cli/src/feeder/writer_cascade_tests.rs",
         "rust/pg-spawnd/src/native_writer_sandbox.rs",
+        "rust/pg-spawnd/src/native_writer_sandbox_tests.rs",
         "rust/pg-spawnd/src/native_writer_commands.rs",
         "docs/writer-feeder.md",
         "docs-map.d/fa47247aa77420f4f3839487d7e85c9653c0eac4b3b79fa9d637c71d874466c0.map",
@@ -23,9 +25,8 @@
         "changelog.d/WRITER-CASCADE-SHADOW.md"
       ],
       "exports": [
-        "rust/plangraph-cli/src/feeder/mod.rs (register campaign module)",
-        "rust/plangraph-cli/src/feeder/run.rs (opt-in shadow campaign intake and report delegation)",
-        "rust/plangraph-cli/src/feeder/writer_cascade.rs (cohort journal, attempt projection and summary)"
+        "feeder/runtime.rs::run",
+        "writer_cascade campaign and paired report"
       ],
       "forbid_paths": [
         ".github/",
@@ -34,7 +35,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib writer_cascade_shadow",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib writer_cascade_shadow && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd writer_cascade_shadow",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

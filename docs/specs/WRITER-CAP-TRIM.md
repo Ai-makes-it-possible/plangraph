@@ -2,8 +2,8 @@
 
 plan_source: Supplied item `plangraph:WRITER-CAP-TRIM`, sb4 order, 2026-12-21 10:33 UTC.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: e1fbde68fcbd01f6a2a91a0893b6678026a80b48d72ce5ca7d9ed648bcd31690
-tree SHA-256: 5b87afe94f18896fdd2d38027e6815635acb534b80dfae453c885e9bc1622e72
+card SHA-256: cab1892e0663c5238bd980a543acdf06e19048fc1014a4be0da0d934c7df1c2d
+tree SHA-256: b9597260ecb7b739e382653d486c103a2d3e5ad961da62e4aad8befe5c5bab4a
 evidence_after_deploy: Record the deploy disposition and a before/after busy-cap report if the installed admission path is rolled out.
 
 ## Objective
@@ -20,7 +20,7 @@ Under the existing admission window, one Rust attempt leases each eligible whole
 
 ## Call paths
 
-The existing native target admission triggers this mode, including forwarded launches. Scope trim to the measured device and remaining deadline. Dispatch through `rust/worker-core/src/bin/pg-disk-hygiene.rs::execute_with` and use `rust/worker-core/src/disk_hygiene_plan.rs::reclaim_with_final_protection`. Keep before/after bytes, actual reason and refusal class.
+After the native Rust caller prerequisite lands, wire the trim into that admission door, including forwarded launches. Extend `rust/pg-spawnd/src/native_writer_commands.rs::cargo_admission` and exercise it through the `pg-spawnd native-writer` entry used by `rust/pg-spawnd/tests/host_tools.rs:243`. The frozen `host_ready.py` path is a read-only reference. Scope trim to the measured device and remaining deadline. Dispatch through `rust/worker-core/src/bin/pg-disk-hygiene.rs::execute_with` and use `rust/worker-core/src/disk_hygiene_plan.rs::reclaim_with_final_protection`. Keep before/after bytes, actual reason and refusal class.
 
 ## Reuse
 
@@ -42,4 +42,4 @@ Run the card checks in order and verify an admission succeeds only after remeasu
 
 ## Open questions
 
-- How does the native admission caller switch? The options are land the Rust caller prerequisite, or a one-line invocation using a specifically authorized D-7358 merge-unblock valve. The proposed default is the Rust caller prerequisite. For the second option, stay within ten changed Python lines across the PR and limit edits to deletions and the one invocation.
+- How does the native admission caller switch? The options are land the Rust caller prerequisite, or a one-line invocation using a specifically authorized D-7358 merge-unblock valve. The card scopes the Rust caller prerequisite and subsequent Rust-only change. The second option would require fresh owner authorization and a revised card. It is outside the approved scope.

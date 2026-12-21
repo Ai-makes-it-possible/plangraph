@@ -2,8 +2,8 @@
 
 plan_source: Supplied item `plangraph:WRITER-CASCADE-SHADOW`, sb4 order, 2026-12-21 10:33 UTC.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: 14e53721dcc33c2f9e8484c7312553777bff8e8c0dc9e912afc679bf1aa580d1
-tree SHA-256: d9e137d5818a67c9026bf0194eaad2261ab649b83c43a7da3efc60f13ff8ce1d
+card SHA-256: b42a7d8bb5e66f95b14037d1bbcdd583e688a938ec620897bf1a74d6ffe1170b
+tree SHA-256: 0ce9efa77bce9d476514a3c0cc8534368f5f8837ea8d812c0167ffec75bfa532
 evidence_after_deploy: After attempt-row coverage is confirmed, publish the pinned cohort report with samples, missing held-out checks and cost, time and round metrics.
 
 ## Objective
@@ -20,7 +20,7 @@ Persist a cohort with a lifetime cap of 30 distinct batch identities. Claim each
 
 ## Call paths
 
-Use the feeder to admit shadow work and the native launcher to enforce separate output. Use the same report for both arms. Record total cost and cost per verified candidate, with explicit denominators, time and tokens per round and escalation, and rounds to accepted verification after strong-review findings. Unknown or absent verification is “no held-out check.”
+Add opt-in intake and report delegation to `rust/plangraph-cli/src/feeder/runtime.rs::run` and its decision path, beside the existing dry-run and shadow-record handling (lines 345–386). Keep `feeder/run.rs::Run` as the run-record view. Use the feeder to admit shadow work and the native launcher to enforce separate output. Use the same report for both arms. Record total cost and cost per verified candidate, with explicit denominators, time and tokens per round and escalation, and rounds to accepted verification after strong-review findings. Unknown or absent verification is “no held-out check.”
 
 ## Reuse
 
@@ -28,7 +28,7 @@ Use `rust/worker/src/attempt.rs::AttemptResult`, `rust/plangraph-cli/src/feeder/
 
 ## Tests
 
-- `writer_cascade_shadow_never_publishes_to_production_refs` drives the default shadow launch with a fixture forge and checks the unchanged production branch refs and route table.
+- `writer_cascade_shadow_never_publishes_to_production_refs` drives the default shadow launch with a fixture forge and checks the unchanged production branch refs and route table. Pair the feeder fixture with a native launcher test of the production-ref denial.
 - `writer_cascade_shadow_caps_distinct_batches_across_restart` retries an ambiguous dispatch and rejects a 31st batch.
 - `writer_cascade_shadow_reports_attempt_cost_and_missing_held_out_check` covers paired passes, failure, escalation and absent cost or verification, with per-class denominators.
 

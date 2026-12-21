@@ -6,13 +6,19 @@
       "read_set": [
         "rust/pg-train-model/dynamics.md",
         "rust/plangraph-cli/src/land/failure_attribution.rs",
-        "rust/plangraph-cli/src/land/ci_full.rs"
+        "rust/plangraph-cli/src/land/ci_full.rs",
+        "rust/plangraph-cli/src/land/driver_test_fixture.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/land/tick_recovery.rs",
+        "rust/plangraph-cli/src/land/tick_forge.rs",
+        "rust/plangraph-cli/src/land/tick.rs",
+        "rust/plangraph-cli/src/land/tick_tests.rs",
         "rust/plangraph-cli/src/land/tick_plan.rs",
         "rust/plangraph-cli/src/land/train_pace.rs",
         "rust/plangraph-cli/src/land/driver_recovery.rs",
+        "rust/plangraph-cli/src/land/driver.rs",
+        "rust/plangraph-cli/src/land/driver_tests.rs",
         "rust/plangraph-cli/src/land/split.rs",
         "rust/plangraph-cli/src/land/go_verify.rs",
         "rust/plangraph-cli/src/land/mod.rs",
@@ -23,9 +29,8 @@
         "changelog.d/TRAIN-RED-ESCALATION-AFTER-TWO-ROUNDS.md"
       ],
       "exports": [
-        "rust/plangraph-cli/src/land/tick_recovery.rs (recover)",
-        "rust/plangraph-cli/src/land/tick_plan.rs (replace and settle recovery idempotently)",
-        "rust/plangraph-cli/src/land/train_pace.rs (lineage and round persistence alongside pace)"
+        "LandingForge::red_recovery",
+        "Pace lineage round journal and replayable recovery outcome"
       ],
       "forbid_paths": [
         ".github/",

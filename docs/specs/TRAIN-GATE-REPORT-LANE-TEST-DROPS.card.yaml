@@ -2,33 +2,18 @@
   "project": "plangraph",
   "cards": {
     "TRAIN-GATE-REPORT-LANE-TEST-DROPS": {
-      "outcome": "Report the same head-bound lane-only test losses in both the commit gate and the GO request while preserving the gate result.",
+      "outcome": "Verify the canonical lane-only test-drop report in the train gate and GO request.",
       "read_set": [
-        "tools/merge_batch_util.py",
-        "rust/plangraph-cli/src/land/train.rs",
-        "tests/test_ci_commit_gate_merges.py"
-      ],
-      "write_set": [
+        "docs/specs/LE-INHERITED-LANE-SYNC-TEST-DROP-UNCHECKED.md",
+        "docs/specs/LE-INHERITED-LANE-SYNC-TEST-DROP-UNCHECKED.card.yaml",
+        "rust/pg-spawnd/tests/land_test_drop.rs",
+        "rust/plangraph-cli/tests/landing_report.rs",
         "tools/ci_commit_gate.py",
-        "tools/merge_batch_land.py",
-        "rust/plangraph-cli/src/land/mod.rs",
-        "rust/plangraph-cli/src/land/cli.rs",
-        "rust/plangraph-cli/src/land/lane_test_drops.rs",
-        "rust/plangraph-cli/src/land/lane_test_drop_go.rs",
-        "rust/plangraph-cli/src/land/lane_test_drop_tests.rs",
-        "docs/ci-gate.md",
-        "docs/landing-train.md",
-        "docs-map.d/64da2ad5b496edc69de622cc9294c121d2d89fdb1e00c66bd001ed56bc300636.map",
-        "docs-map.d/e6415129d3d5fd07a36405278d2774781d18231e238f89e145ca046254912e80.map",
-        "docs-map.d/dbb3a561bcfd0b6cd292c4f836261c62867b704f4f2f7aa40833428679ab7772.map",
-        "capabilities.toml",
-        "changelog.d/TRAIN-GATE-REPORT-LANE-TEST-DROPS.md"
+        "tools/merge_batch_util.py",
+        "tools/merge_batch_land.py"
       ],
-      "exports": [
-        "tools/ci_commit_gate.py (main)",
-        "tools/merge_batch_land.py (cmd_go_req)",
-        "rust/plangraph-cli/src/land/mod.rs (module registration)"
-      ],
+      "write_set": [],
+      "exports": [],
       "forbid_paths": [
         ".github/",
         "tools/new_code_allowlist.txt"
@@ -36,14 +21,19 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib lane_test_drop",
+      "check_cmd": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test land_test_drop",
       "heldout_check": null,
       "window_class": "256k",
       "risk_tags": [
         "public-contract",
         "live-step"
       ],
-      "estimate_tokens": 49764
+      "estimate_tokens": 12000,
+      "check_kind": "regression",
+      "check_reads": [
+        "rust/pg-spawnd/tests/land_test_drop.rs",
+        "rust/plangraph-cli/tests/landing_report.rs"
+      ]
     }
   }
 }
