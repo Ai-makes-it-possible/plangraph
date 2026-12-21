@@ -10,11 +10,16 @@ use pg_worker_core::{
     offline_seat,
 };
 use serde_json::Value;
-use std::{collections::BTreeSet, fs};
+use std::collections::BTreeSet;
 
 use super::is_full_sha;
 use facts::{plan_key, strings, unique};
 use policy::Policy;
+
+#[cfg(not(test))]
+use std::fs::read_to_string as read_facts;
+#[cfg(test)]
+use tests::read_facts;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Reason {
@@ -72,15 +77,15 @@ const STALE: Decision<'static> = Refuse(
 /// Read exactly one facts file and print exactly one validated decision.
 pub(super) fn run(args: &[String]) -> i32 {
     let facts = match args {
-        [file] => fs::read_to_string(file)
-            .ok()
-            .and_then(|text| facts::decode(&text)),
+        [file] => read_facts(file).ok().and_then(|text| facts::decode(&text)),
         _ => None,
     };
     let result = facts.as_ref().map(|facts| {
         let policy = Policy::release(&facts["changed_paths"]);
         decide(facts, policy.as_ref())
     });
+    #[cfg(test)]
+    let result = tests::overridden_result(result);
     let (line, status) = render(result, facts.as_ref().unwrap_or(&Value::Null));
     println!("{line}");
     status
@@ -116,7 +121,10 @@ fn decide<'a>(facts: &'a Value, policy: Option<&Policy>) -> Decision<'a> {
     if let Err(refusal) = check_ci(facts, policy, head) {
         return refusal;
     }
-    if let Err(refusal) = check_seats(facts, offline_seat::parse_verdict, offline_seat::coverage) {
+    let coverage: Coverage = offline_seat::coverage;
+    #[cfg(test)]
+    let coverage = tests::overridden_coverage(coverage);
+    if let Err(refusal) = check_seats(facts, offline_seat::parse_verdict, coverage) {
         return refusal;
     }
     let Some(paths) = paths(&facts["changed_paths"]).filter(|paths| {

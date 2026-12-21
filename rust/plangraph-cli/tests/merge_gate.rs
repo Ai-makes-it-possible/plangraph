@@ -86,14 +86,14 @@ fn offline_gate_rejects_invalid_wire_input_on_one_line() {
     assert_line(gate_bytes(deep.as_bytes()), BAD_WIRE);
 
     let mut facts = baseline()["cases"][0]["facts"].clone();
-    for field in ["tier", "name", "pinned"] {
-        let json = facts.to_string();
-        let needle = format!("\"{field}\":");
-        let duplicate = format!("\"{field}\":null,\"{field}\":");
-        assert_line(
-            gate_bytes(json.replacen(&needle, &duplicate, 1).as_bytes()),
-            BAD_WIRE,
-        );
+    #[rustfmt::skip]
+    let duplicate_fields = [("tier", "/tier"), ("name", "/ci_checks/0/name"), ("pinned", "/seats/0/pinned")];
+    for (field, pointer) in duplicate_fields {
+        let entry = format!("\"{field}\":{}", facts.pointer(pointer).unwrap());
+        let duplicate = facts
+            .to_string()
+            .replacen(&entry, &format!("{entry},{entry}"), 1);
+        assert_line(gate_bytes(duplicate.as_bytes()), BAD_WIRE);
     }
 
     // CPython used to reach head_moved for these well-formed heads and skipped fields.
@@ -141,13 +141,7 @@ const STALE: &str = "REFUSE stale_green main production delta overlaps PR or is 
 fn mutation(facts: &Value, pointer: &str, value: Value, expected: &str) {
     let mut facts = facts.clone();
     *facts.pointer_mut(pointer).unwrap() = value;
-    let output = gate_facts(&facts);
-    assert_eq!(
-        output.stdout,
-        format!("{expected}\n").as_bytes(),
-        "{pointer}: {facts}"
-    );
-    assert_line(output, expected);
+    assert_line(gate_facts(&facts), expected);
 }
 
 /// Check exact schemas, all stage-local value types, and the legacy semantic matrix.
@@ -170,9 +164,11 @@ fn offline_gate_preserves_refusal_order_and_codes() {
                 mutation(facts, pointer, modified.into(), code);
             }
         }
-        let mut extra = record.clone();
-        extra.insert("future_blocker".into(), json!(true));
-        mutation(facts, pointer, extra.into(), code);
+        for key in ["future_blocker", "7"] {
+            let mut extra = record.clone();
+            extra.insert(key.into(), json!(false));
+            mutation(facts, pointer, extra.into(), code);
+        }
     }
 
     #[rustfmt::skip]
@@ -277,6 +273,10 @@ fn offline_gate_preserves_refusal_order_and_codes() {
         mutation(&evidence, "/plan_key", json!(key), PLAN);
     }
 
+    let mut low = facts.clone();
+    low["seats"][0]["open_findings"] = json!(["LOW"]);
+    low["main_changed_production_paths"] = json!(["src/other.rs"]);
+    assert_line(gate_facts(&low), GO);
     competing_and_mixed_facts(facts);
     required_job_floor(facts);
 }
@@ -368,23 +368,28 @@ fn required_job_floor(facts: &Value) {
         .iter()
         .map(|name| name.as_str().unwrap())
         .collect::<Vec<_>>();
+    let without_job = |omitted| {
+        all.iter()
+            .copied()
+            .filter(|job| *job != omitted)
+            .collect::<Vec<_>>()
+    };
     #[rustfmt::skip]
-    let missing_jobs = [
-        ("src/example.rs", "scrub"), ("src/example.rs", "file-size"), ("src/example.rs", "pytest"),
-        ("src/example.rs", "pytest-postgres"), ("src/example.rs", "ci-gate"), ("src/example.rs", "select"),
+    let base_jobs = ["scrub", "file-size", "pytest", "pytest-postgres", "ci-gate", "select"];
+    for omitted in base_jobs {
+        assert_line(gate_facts(&with_jobs(&without_job(omitted))), PENDING);
+    }
+    for (path, omitted) in [
         ("rust/worker-core/src/lib.rs", "rust-worker"),
         ("rust/pg-probe/src/lib.rs", "rust"),
         ("rust/spikes/demo/src/lib.rs", "rust-spike"),
         ("src/EXAMPLE.MD", "pytest"),
         ("SRC/example.rs", "rust"),
-    ];
-    for (path, omitted) in missing_jobs {
-        let jobs = all
-            .iter()
-            .copied()
-            .filter(|job| *job != omitted)
-            .collect::<Vec<_>>();
-        mutation(&with_jobs(&jobs), "/changed_paths", json!([path]), PENDING);
+    ] {
+        let mut evidence = facts.clone();
+        evidence["changed_paths"] = json!([path]);
+        evidence["required_checks"] = json!(without_job(omitted));
+        assert_line(gate_facts(&evidence), PENDING);
     }
     let mut docs = with_jobs(&all[..6]);
     docs["changed_paths"] = json!(["docs/example.md"]);
