@@ -1,6 +1,5 @@
 //! Policy for verified evidence assembled by Keeper.
 
-mod claim_landings;
 mod deploy_snapshot;
 mod lane_ancestry;
 mod local;
@@ -107,8 +106,6 @@ pub fn run(args: &[String]) -> i32 {
             .map(|deployment| json!(deployment.proof())),
         Some("local-ref") => serde_json::from_reader(input).map(|input| local::reference(&input)),
         Some("local-check") => serde_json::from_reader(input).map(|input| local::verify(&input)),
-        Some("claim-landings") => serde_json::from_reader::<_, claim_landings::Request>(input)
-            .map(claim_landings::Request::read),
         Some("refresh-merged-default-ref") => {
             return match serde_json::from_reader::<_, merge_refresh::Refresh>(input) {
                 Ok(request) => request.run(),
@@ -167,7 +164,7 @@ pub fn run(args: &[String]) -> i32 {
             };
         }
         _ => {
-            eprintln!("usage: plangraph keeper-policy required-deploy-hosts|host-sync-proof|local-ref|local-check|claim-landings|refresh-merged-default-ref|order-merge-refresh-projects|close-scan-projects|batch-deploy-snapshot|batch-lane-ancestry|batch-refresh-observations|batch-merged-prs|merge-refresh|merge-scope");
+            eprintln!("usage: plangraph keeper-policy required-deploy-hosts|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|order-merge-refresh-projects|close-scan-projects|batch-deploy-snapshot|batch-lane-ancestry|batch-refresh-observations|batch-merged-prs|merge-refresh|merge-scope");
             return 2;
         }
     };

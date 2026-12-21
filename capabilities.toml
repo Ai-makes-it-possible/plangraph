@@ -127,9 +127,6 @@ documentation = "docs/keeper-operations.md#merge-refresh-readback"
 ["plangraph keeper-policy batch-merged-prs"]
 documentation = "docs/keeper-operations.md#merge-refresh-readback"
 
-["plangraph keeper-policy claim-landings"]
-documentation = "docs/specs/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.md#call-paths"
-
 ["plangraph keeper-policy merge-refresh --dry-run"]
 documentation = "docs/keeper-operations.md#read-only-keeper-merge-refresh"
 
@@ -138,6 +135,9 @@ documentation = "docs/keeper-operations.md#read-only-keeper-merge-refresh"
 
 ["plangraph keeper-policy serve-merge-refresh"]
 documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
+
+["Keeper spec-only claim hints"]
+documentation = "docs/KEEPER.md#cli-pg"
 
 ["plangraph merge-close --keeper-scope"]
 documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"

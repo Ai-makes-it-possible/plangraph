@@ -309,11 +309,10 @@ class ContextMixin:
     def _work(self, item, fetch, fresh_lanes=False):
         gitad = self._adapter("git")
         with timing.outside_request_lock():
-            hints = src._landing_hints(src._repo_ref(gitad, item["project"])[0], {item["key"]: (commits := src.plan_item_commits(gitad, item["project"], item["key"], fetch=fetch, limit=None))}, key=item["key"], limit=src.COMMIT_LIMIT)
+            commits = src.plan_item_commits(gitad, item["project"], item["key"], fetch=fetch)
             closed = []
             lanes = src.open_lanes(gitad, item["project"], item["key"], fresh_lanes, closed=closed)
         return {"commits": commits, "lanes": lanes,
-                **(hints or {"commits": commits[:src.COMMIT_LIMIT] if commits is not None else None}),
                 **({"closed_pr_lanes": closed} if closed else {})}
 
     # ----------------------------------------------------------- context
@@ -362,7 +361,6 @@ class ContextMixin:
         commits = (ctx.get("work_exists") or {}).get("commits")
         if commits and item.get("state") not in views.TERMINAL:
             why.append(f"already merged {commits[0]['sha'][:8]}")
-        elif (hint := (ctx.get("work_exists") or {}).get("spec_landed")) and item.get("state") not in views.TERMINAL: why.append(hint)
         return "; ".join(why) or None
 
     def _brief_context(self, brief, item, index):
@@ -449,9 +447,7 @@ class ContextMixin:
 
     def _indexed_delivery(self, indexes, key, project, book):
         """The trailer commits, else a decision-only delivery."""
-        indexes = {name: {**entry, "commits": entry["claim_commits"]} if entry and "claim_commits" in entry else entry for name, entry in indexes.items()}
         work = self._indexed_trailer_work(indexes, key, project)
-        if hint := next((value for name, entry in indexes.items() if entry and not entry.get("origin_stale") for item_key in ((key, src._split(key)[1]) if name == project else (key,)) if (value := entry.get("spec_hints", {}).get(item_key))), None): work["spec_landed"] = hint
         if not work["commits"] and (proof := merged_decision_delivery(indexes, book, key, project)):
             work["commits"] = [proof]
         return work

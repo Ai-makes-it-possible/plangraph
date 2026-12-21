@@ -1,7 +1,7 @@
 //! Attribute changed paths to the authored commits of one immutable landing.
 use super::plain::PlainLanding;
-use crate::keeper_policy::claim_landings::is_spec_path;
 use crate::keeper_policy::deploy_snapshot::{objects::Objects, topology::Topology, History};
+use crate::keeper_policy::refresh_preview::claim_landings::is_spec_path;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
