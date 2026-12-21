@@ -334,15 +334,9 @@ scope and the manifest digest. Joined receipts store each seat once and share
 one prior manifest across reused witnesses. The validator also reads older
 receipts with a prior manifest embedded in each witness. Dispatch releases
 the patch plan before validating and writing the joined receipt.
-On Unix, the review launch adapter uses the same build mount configuration as
-Cargo admission. When mounts are configured, it prepares a private target in
-the run's launch scratch. Preparation releases
-discarded targets, including those from split planning. The supervisor reclaims
-the targets it receives after their process groups exit. Hosts without configured
-build mounts retain the adapter's existing target. Probe and compatibility
-launches keep the existing Cargo admission and lease path.
-On Unix, adapter pipes close at the capture deadline
-even when a descendant still holds its pipe ends.
+On Unix, the review launch adapter uses Cargo admission's build mount configuration: with mounts it prepares a private target in the run's launch scratch, releases discarded targets (split planning included), and the supervisor reclaims received targets after their process groups exit.
+Hosts without build mounts keep the adapter's existing target; probe and compatibility launches keep the Cargo admission and lease path.
+On Unix, adapter pipes close at the capture deadline even when a descendant still holds its pipe ends.
 
 The executor reserves free slots before preparing a launch. It reconciles and
 counts one local run record at a time. Pinned family slots
