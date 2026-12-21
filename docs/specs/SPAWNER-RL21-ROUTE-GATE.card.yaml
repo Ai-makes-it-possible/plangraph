@@ -25,7 +25,7 @@
         "rust/worker-core/src/run/supervise_tests.rs",
         "rust/pg-spawnd/src/serve.rs",
         "docs/routing.md",
-        "docs-map.d/2d69015d9029e7e933c9a4df1dfa2db5d4ebeaf4f8c372700640bde0a76f45bd.map",
+        "docs-map.d/<route_gate.rs>.map",
         "capabilities.toml"
       ],
       "exports": [

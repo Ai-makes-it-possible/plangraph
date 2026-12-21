@@ -27,7 +27,7 @@
         "rust/pg-spawnd/src/gateway_witness_rows.rs",
         "rust/pg-spawnd/src/gateway_witness_tests.rs",
         "docs/REVIEW-METHOD.md",
-        "docs-map.d/f24540fde19e7e6e6f253f8c85be065d6ab38c55045458d23c9bfaa7f96d5c00.map",
+        "docs-map.d/<routes.rs>.map",
         "capabilities.toml"
       ],
       "exports": [

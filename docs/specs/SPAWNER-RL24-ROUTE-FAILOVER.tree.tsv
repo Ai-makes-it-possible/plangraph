@@ -1,7 +1,7 @@
 path	disposition	required	row IDs	label
 rust/pg-spawnd/route_groups.json	write	yes	E1	new (8 lines)
 rust/pg-spawnd/src/main.rs	write	yes	E1	changed (3 lines)
-rust/pg-spawnd/src/routes.rs	write	yes	E1 E2	new (175 lines)
+rust/pg-spawnd/src/routes.rs	write	yes	E1 E2 X1 X2	new (175 lines)
 rust/pg-spawnd/src/spawn.rs	write	yes	E1	changed (38 lines)
 rust/pg-spawnd/src/seat_fallback.rs	write	yes	E1	changed (25 lines)
 rust/pg-spawnd/src/review_retry.rs	write	yes	E2	changed (45 lines)
@@ -10,9 +10,9 @@ docs/spawner-reliability.md	write	yes	E2	changed (15 lines)
 changelog.d/route-failover.md	write	yes	E1	new (8 lines)
 rust/pg-spawnd/src/gateway_witness.rs	write	yes	E2	changed (46 lines)
 rust/pg-spawnd/src/gateway_witness_rows.rs	write	yes	E2	changed (24 lines)
-rust/pg-spawnd/src/gateway_witness_tests.rs	write	yes	E2	changed (75 lines)
+rust/pg-spawnd/src/gateway_witness_tests.rs	write	yes	E2 X3	changed (75 lines)
 docs/REVIEW-METHOD.md	write	yes	E2	changed (8 lines)
-docs-map.d/f24540fde19e7e6e6f253f8c85be065d6ab38c55045458d23c9bfaa7f96d5c00.map	write	yes	E1 E2	new (1 line)
+docs-map.d/<routes.rs>.map	write	yes	E1 E2	new (1 line)
 capabilities.toml	write	yes	E1 E2	changed (4 lines)
 rust/pg-spawnd/src/leg_ref.rs	read	yes	E1	existing
 src/plangraph/mimo_policy.py	read	yes	E1	existing

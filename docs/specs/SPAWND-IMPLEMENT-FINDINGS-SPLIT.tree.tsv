@@ -1,18 +1,20 @@
 path	disposition	required	row IDs	label
 rust/pg-spawnd/src/main.rs	write	yes	E1	changed (3 lines)
-rust/pg-spawnd/src/spawn.rs	write	yes	E1	changed (70 lines)
-rust/pg-spawnd/src/placement.rs	write	yes	E1	changed (40 lines)
+rust/pg-spawnd/src/spawn.rs	write	yes	E1 X1 X2	changed (70 lines)
 rust/pg-spawnd/src/runs.rs	write	yes	E1	changed (35 lines)
 rust/pg-spawnd/src/fixer_split.rs	write	yes	E1	new (190 lines)
 changelog.d/SPAWND-IMPLEMENT-FINDINGS-SPLIT.md	write	yes	E1	new (8 lines)
-rust/pg-spawnd/src/run_query_cli.rs	write	yes	E2	changed (32 lines)
 docs/operations/spawner-writer-launch.md	write	yes	E1 E2	changed (14 lines)
 docs/SPAWNER.md	write	yes	E2	changed (8 lines)
-docs-map.d/b4cfa2aac788566abeee9e7ea7b461091fd346b68c7cbca157cb291073aaba21.map	write	yes	E1	new (1 line)
+docs-map.d/<fixer_split.rs>.map	write	yes	E1	new (1 line)
 capabilities.toml	write	yes	E1 E2	changed (4 lines)
+rust/pg-spawnd/tests/implement_findings_spawn.rs	write	yes	E2 X3	new (85 lines)
+docs-map.d/<implement_findings_spawn.rs>.map	write	yes	E2	new (1 line)
 src/plangraph/settings.py	read	yes	E1	existing
 src/plangraph/routing_support/fixer.py	read	yes	E1	existing
 rust/plangraph-cli/src/review_git.rs	read	yes	E1	existing
 src/plangraph/spawner/seat_spawn.py	read	yes	E2	existing
 src/plangraph/planner/routing.py	read	yes	E2	existing
 tests/test_review_method.py	read	yes	E2	existing
+rust/pg-spawnd/src/run_query_cli.rs	read	yes	E2	existing
+rust/pg-spawnd/src/placement.rs	read	yes	E1	existing

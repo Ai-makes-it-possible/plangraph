@@ -2,8 +2,8 @@
 
 - plan_source. sb1 item contract from the attended batch order, D-3676, D-1442 and reliability design rev 3.10 sections 4.3, 4.4, 5 and 7.1–7.3. SHA-256 a2a6eb3a2b9cfe0f09bb22691a58075cf58cf51cfe689a61dd402e00155704c6
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 91193a0c7c9cbf1f8ab3f05d8b07fd2569e8d7b71d73261f4af70f26fb17b26f
-- tree SHA-256. b6187a81f1432491d2844a34a04f05c34973155de2871785d1180dd105016fb0
+- card SHA-256. 7e30811831f16098743c11d793193d895c8bff4942068a587f9d1dbb12449599
+- tree SHA-256. a8da19c5b4e15e4f516ba528ef3f9fd3c88f4e008f8c4e7b0098c9bdd19391bd
 - evidence_after_deploy. Run C4 with three approved starts on one route, a two-daemon race and overlapping half-open probes; save the results and obtain GO on the exact reviewed SHA.
 
 ## Objective
@@ -16,12 +16,12 @@ The source digest covers this UTF-8 contract locator, without a trailing newline
 
 > SPAWNER-RL21-ROUTE-GATE — Enforce the route launch gap and single-flight HALF_OPEN probes at daemon admission. D-3676, D-1442 and reliability design rev 3.10 sections 4.3, 4.4, 5 and 7.1–7.3
 
-The inspected design is `spawner-reliability-design.md`, rev 3.10 in the November 2 proposal directory of the decision repository. SHA-256 2f0745848f2581e59d3142349d034e8316de9f05d5003f58bc6fd7671aa3d486.
+The inspected design is `spawner-reliability-design.md`, rev 3.10 in the November 2 proposal directory of the decision repository.
 
 - D1. Read policy per route, with a route-level minimum launch gap and route breaker reset independent of the leg's probe state. Use the fold's latest `until` as an absolute reset (invariant 16); report `wait_s = reset - now` for an active reset. A healthy sibling obeys the launch gap and can start while a probe remains in flight.
 - D2. Key the slot by `(route_key, leg_key)` under the shared owner state and publish it in the same transaction as the launch reservation. Use process start identity and group evidence when binding to the attempt. Reclaim an abandoned bound slot only after reconciliation settles ownership; reconcile off disables stale reclaim (invariant 10). See `rust/pg-spawnd/src/reconcile_serve.rs::configured`.
 - D3. A review-only leg or family cannot admit an implement request. Check the selected leg's role and family from the trusted planner's serialized Leg rows (`src/plangraph/planner/legs.py::Leg` and `routing.py::SpawnPlan::to_dict`). Resolve named ids/aliases and role strictly through `leg_ref.rs::resolve_leg` over the catalog's roles independently of the off/warn reference switch, then require a matching eligible family from the admitted plan. Inconsistent or missing role evidence refuses implement before reservation.
-- D4. Use RL18a's shared `leg_ref.rs::switch_value` raw lookup. Read `PLANGRAPH_RELIABILITY_ROUTE_GATE` before scalar or per-role `route_gate` in `reliability.json`; absent or invalid is off, shadow observes without holding slots, and on enforces. Land the shared helper from RL18a before this slice, then C4, green CI, D-1442 review and router GO before on. Health enforcement stays off until this gate is on. RL22 owns durable tickets.
+- D4. Use the shared raw switch lookup planned by RL18a. Read `PLANGRAPH_RELIABILITY_ROUTE_GATE` before scalar or per-role `route_gate` in `reliability.json`; absent or invalid is off, shadow observes without holding slots, and on enforces. Land the shared helper from RL18a before this slice, then C4, green CI, D-1442 review and router GO before on. Health enforcement stays off until this gate is on. RL22 owns durable tickets.
 
 ## State and ownership
 
@@ -45,13 +45,15 @@ Create the listed one-rule fragments using the exact source path as the pattern.
 
 Register route gap and probe admission in `capabilities.toml` against its section in `docs/spawner-reliability.md`.
 
+Before dispatch, replace each docs-map placeholder in the card and tree with the canonical fragment path derived from the mapped source pattern by SHA-256. Recompute both spec digests after expansion. The placeholder identifies one fragment.
+
 ## Tests
 
-- X1. E1, changed. cargo target pg-spawnd::route_gate::rl21_daemons_share_gap_and_probe_slot. Asserts B1's race, sibling and role checks.
-- X2. E2, changed. cargo target pg-spawnd::route_gate::rl21_attempts_respect_gap_and_latest_reset. Asserts B2's deadline checks.
-- X3. E3, changed. cargo target pg-spawnd::route_gate::rl21_reclaim_follows_reconcile. Asserts B3's recovery checks.
+- X1. E1, changed. cargo target pg-spawnd::route_gate::rl21_daemons_share_gap_and_probe_slot. Asserts B1's race, sibling and role checks. Test files: `rust/pg-spawnd/src/route_gate.rs` (new).
+- X2. E2, changed. cargo target pg-spawnd::route_gate::rl21_attempts_respect_gap_and_latest_reset. Asserts B2's deadline checks. Test files: `rust/pg-spawnd/src/route_gate.rs` (new).
+- X3. E3, changed. cargo target pg-spawnd::route_gate::rl21_reclaim_follows_reconcile. Asserts B3's recovery checks. Test files: `rust/pg-spawnd/src/route_gate.rs` (new).
 
-- X4. E2, changed. cargo target pg_worker_core::run::supervise::tests::rl21_attempt_permit_is_reacquired_on_replacement. Asserts B2's monitor/launcher boundary and guard lifetime.
+- X4. E2, changed. cargo target pg_worker_core::run::supervise_tests::rl21_attempt_permit_is_reacquired_on_replacement. Asserts B2's monitor/launcher boundary and guard lifetime. Test files: `rust/worker-core/src/run/supervise_tests.rs` (changed).
 
 ## Non-goals
 

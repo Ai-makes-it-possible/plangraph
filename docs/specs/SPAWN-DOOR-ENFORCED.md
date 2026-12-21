@@ -2,8 +2,8 @@
 
 - plan_source. sb1 item contract from the attended batch order, D-6524, D-6528, rule 3.65 and one-door plan v9 step 8. SHA-256 58a6eaddf0bfc0b8c50bb2a70519299151a49a158f694b7e89f3cbdac46f6bf3
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. fa7f8f35e98f39df01e598a160229f4c332cc46677aab9d3a9a555f42bc494a7
-- tree SHA-256. 4ccd25ae2ecc103fbf70dfcdfdc9a973e0cb58323a597d3a19edab668f83a213
+- card SHA-256. 4771bd3979fabf80a574719921061b514079113c0d7ef3a5ff2455db65f340fd
+- tree SHA-256. 83f2e773e2f4ad57a139ab6cba7124d523d48ddc20322a4b66fc8a4556ce726b
 - evidence_after_deploy. Capture authorization decisions for routing and L1, shell guard and CI ratchet receipts, and an inventory showing the retired Python launcher absent from hosts.
 
 ## Objective
@@ -42,11 +42,13 @@ Create the listed one-rule fragments using the exact source path as the pattern.
 
 Link the launch authorization and shell guard capability to the new section in `docs/guard-hooks.md`.
 
+Before dispatch, replace each docs-map placeholder in the card and tree with the canonical fragment path derived from the mapped source pattern by SHA-256. Recompute both spec digests after expansion. The placeholder identifies one fragment.
+
 ## Tests
 
-- X1. E1, changed. cargo target pg-spawnd::spawn::tests::spawn_door_verifies_submitter_and_role. Asserts B1's daemon decision checks.
-- X2. E2, changed. cargo target guard_hook::spawn_door_shell_policy. Asserts B2's guard input cases.
-- X3. E3, changed. cargo target launch_door::spawn_door_ratchet_checks_changed_invocations. Asserts B3's protected-base policy checks.
+- X1. E1, changed. cargo target pg-spawnd::spawn::tests::spawn_door_verifies_submitter_and_role. Asserts B1's daemon decision checks. Test files: `rust/pg-spawnd/src/spawn.rs` (changed).
+- X2. E2, changed. cargo target guard_hook::spawn_door_shell_policy. Asserts B2's guard input cases. Test files: `rust/pg-hook/tests/guard_hook.rs` (changed).
+- X3. E3, changed. cargo target launch_door::spawn_door_ratchet_checks_changed_invocations. Asserts B3's protected-base policy checks. Test files: `rust/pg-policy/tests/launch_door.rs` (new).
 
 ## Non-goals
 

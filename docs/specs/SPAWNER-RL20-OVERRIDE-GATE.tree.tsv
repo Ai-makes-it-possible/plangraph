@@ -1,16 +1,18 @@
 path	disposition	required	row IDs	label
 rust/pg-spawnd/src/main.rs	write	yes	E1	changed (3 lines)
-rust/pg-spawnd/src/spawn.rs	write	yes	E1 E2	changed (65 lines)
+rust/pg-spawnd/src/spawn.rs	write	yes	E1 E2 X1	changed (65 lines)
 rust/pg-spawnd/src/override_gate.rs	write	yes	E1	new (100 lines)
-rust/pg-spawnd/src/placement.rs	write	yes	E2	changed (25 lines)
-rust/pg-spawnd/src/run_query_cli.rs	write	yes	E2	changed (20 lines)
 rust/pg-spawnd/src/runs.rs	write	yes	E1	changed (20 lines)
 docs/spawner-reliability.md	write	yes	E1	changed (12 lines)
 changelog.d/SPAWNER-RL20-OVERRIDE-GATE.md	write	yes	E1	new (8 lines)
 rust/pg-spawnd/src/leg_ref.rs	write	yes	E1 E2	changed (30 lines)
 docs/operations/spawner-run-queries.md	write	yes	E2	changed (10 lines)
-docs-map.d/b4315fed6532c7e89eaf287291467cc14bce546e85d38affb04432c81f6151dd.map	write	yes	E1	new (1 line)
+docs-map.d/<override_gate.rs>.map	write	yes	E1	new (1 line)
 capabilities.toml	write	yes	E1 E2	changed (4 lines)
+rust/pg-spawnd/tests/placement_spawn.rs	write	yes	E2 X2	changed (75 lines)
 rust/pg-spawnd/src/evidence.rs	read	yes	E1	existing
 rust/pg-spawnd/src/health_report.rs	read	yes	E1	existing
 rust/worker-core/src/health_until.rs	read	yes	E1	existing
+rust/pg-spawnd/src/placement.rs	read	yes	E2	existing
+rust/pg-spawnd/src/run_query_cli.rs	read	yes	E2	existing
+src/plangraph/spawner/service.py	read	yes	E1	existing

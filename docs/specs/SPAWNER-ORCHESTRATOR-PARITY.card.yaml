@@ -26,7 +26,9 @@
         "changelog.d/SPAWNER-ORCHESTRATOR-PARITY.md",
         "docs/SPAWNER.md",
         "docs/operations/spawner-run-queries.md",
-        "capabilities.toml"
+        "capabilities.toml",
+        "rust/pg-spawnd/tests/orchestrator_parity.rs",
+        "docs-map.d/<orchestrator_parity.rs>.map"
       ],
       "exports": [
         "plan_order_launch::run",
@@ -40,7 +42,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test plan_order_launch parity_ && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd orchestrator_parity_",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test plan_order_launch parity_ && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd orchestrator_parity_ && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test orchestrator_parity orchestrator_parity_installed_transport_reaches_owner",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

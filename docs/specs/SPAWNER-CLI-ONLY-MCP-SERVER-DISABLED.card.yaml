@@ -2,17 +2,19 @@
   "project": "plangraph",
   "cards": {
     "SPAWNER-CLI-ONLY-MCP-SERVER-DISABLED": {
-      "outcome": "Use the installed CLI for launches and remove the project-local spawner MCP registration.",
+      "outcome": "Prepare the installed CLI guidance and a regression check for the project MCP cutover.",
       "read_set": [
         "rust/pg-spawnd/src/run_query_cli.rs",
         "rust/plangraph-cli/src/review.rs",
         "tools/plangraph-spawn",
         "rust/pg-policy/tests/repository_configuration.rs",
         "rust/pg-spawnd/src/bin/plangraph-spawn.rs",
-        "changelog.d/MCP-SPAWNER-PROJECT-SERVER.md"
+        "changelog.d/MCP-SPAWNER-PROJECT-SERVER.md",
+        ".mcp.json",
+        ".claude/settings.json",
+        "tests/test_mcp_json_spawner.py"
       ],
       "write_set": [
-        ".mcp.json",
         "docs/SPAWNER.md",
         "skills/attended-implementer/SKILL.md",
         "skills/attended-implementer/references/coordination.md",
@@ -26,9 +28,7 @@
         "rust/plangraph-cli/src/lib.rs",
         "rust/plangraph-cli/src/spawner_cli_skill_tests.rs",
         "changelog.d/SPAWNER-CLI-ONLY-MCP-SERVER-DISABLED.md",
-        ".claude/settings.json",
-        "tests/test_mcp_json_spawner.py",
-        "docs-map.d/e02195c366b105155cf1ec736b967690e2798b72eace76b21261e3d5a598592a.map",
+        "docs-map.d/<spawner_cli_skill_tests.rs>.map",
         "capabilities.toml"
       ],
       "exports": [

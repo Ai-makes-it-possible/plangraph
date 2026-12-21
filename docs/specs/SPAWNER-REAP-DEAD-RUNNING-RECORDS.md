@@ -3,7 +3,7 @@
 - plan_source. sb1 item contract from the attended batch order, Batch 7 and the LE-RUN-RECORD-PID-RECONCILE acceptance amendment. SHA-256 26e933174cf4bafa65df85c6f7564f6cbfd3a2e696ad11cd235226ed60cd5a86
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
 - card SHA-256. 08236cd16543bd6466d6e16cc88341ac9fb0c9da4db0d7bc4dcbc0020d594fd5
-- tree SHA-256. ded8f51e277fbd807a89b9b4d365b2af5ba8cd8215802779b38613e1bc172154
+- tree SHA-256. 4b35c6f7fceaf46c404b599893a4f6eaac64b3b61783e48b85fec9cd6ff768d7
 - evidence_after_deploy. Record before and after owner reads for a proven dead run and a living run; collect a non-writer ACCEPT.
 
 ## Objective
@@ -31,14 +31,14 @@ Only the owning host reconciles. Re-read under the existing record lock and publ
 
 ## Reuse
 
-- R1. Reuse `rust/pg-spawnd/src/reconcile_supervisors.rs::gone` and the guarded read and lifecycle publisher. Use `rust/pg-spawnd/src/records.rs::read_local_record_at` for local snapshots and `rust/pg-spawnd/src/run_owner_client.rs` for remote ownership.
+- R1. Use the existing proof inside the records module. The `rust/pg-spawnd/src/records.rs::supervisor_gone` wrapper exposes it to sibling modules. Reuse the guarded read and lifecycle publisher. Use `rust/pg-spawnd/src/records.rs::read_local_record_at` for local snapshots and `rust/pg-spawnd/src/run_owner_client.rs` for remote ownership.
 
 Document the status-only projection in `docs/spawner-ps.md`, the durable reap transition in `docs/SPAWNER.md`, and the existing reconciliation command in `docs/operations/spawner-run-queries.md`. Link the command's `capabilities.toml` row to that section.
 
 ## Tests
 
-- X1. E1, changed. cargo target reconcile_supervisors::dead_pid_ps_and_reap_only_settle_proven_owner. Asserts B1's persistent state checks.
-- X2. E2, changed. cargo target reconcile_supervisors::dead_pid_status_first_reconciles_owner. Asserts B2's status and interleaving checks.
+- X1. E1, changed. cargo target reconcile_supervisors::dead_pid_ps_and_reap_only_settle_proven_owner. Asserts B1's persistent state checks. Test files: `rust/pg-spawnd/tests/reconcile_supervisors.rs` (changed).
+- X2. E2, changed. cargo target reconcile_supervisors::dead_pid_status_first_reconciles_owner. Asserts B2's status and interleaving checks. Test files: `rust/pg-spawnd/tests/reconcile_supervisors.rs` (changed).
 
 ## Non-goals
 

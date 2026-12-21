@@ -38,10 +38,10 @@
         "capabilities.toml",
         "docs/SPAWNER.md",
         "docs/routing.md",
-        "docs-map.d/81002be8047889c3e9c232f6bf0401232e4bc92484c280ce913d3a77db6bd1e4.map",
-        "docs-map.d/a8d3e5e11c37f66b654335c5cba65336512ee43f86ab0c72915380f0ab6db4a0.map",
-        "docs-map.d/d1305bd7dc255187931e11a5a89435dd2f02304d07c3383518474b62cd2026c5.map",
-        "docs-map.d/f31a91f802b75362b7b81b0e5085494b2fa249cf2900b9c4f5de85e6fd8e9dd3.map"
+        "docs-map.d/<spawnd-run_caps_tests.rs>.map",
+        "docs-map.d/<worker-run_caps_tests.rs>.map",
+        "docs-map.d/<run_caps.rs>.map",
+        "docs-map.d/<codex.rs>.map"
       ],
       "exports": [
         "run_hard_timeout",

@@ -2,8 +2,8 @@
 
 - plan_source. sb1 item contract from the attended batch order, D-6524, D-6528 and one-door step 9 amendment 1 v12 sections C4, E2, E3B and E5. SHA-256 e05927e961e8cbe92e1aab809c04e82f7c7601c9793865c2b83ef536c0a2ae68
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 2388c1de4bfd717f60cb71376626df2bd266ddb944b1c7e382da837d2aa9b5ab
-- tree SHA-256. df38cd20db849d281d6c929eed9e6a69701f8546d3ff819a23c543e01d06b55b
+- card SHA-256. 80b36f85014ef97c29d05203474d51b6893128af714c7d1dd3070073d6c5833b
+- tree SHA-256. 211a5c6ee077b58d03cd31eeb5dc130ec36d5a552ed6e00a9ceeabad449311d1
 - evidence_after_deploy. Record concurrent cross-host starts, mixed-verb ownership refusal, mixed-version activation block, interrupted recycle recovery and CI delivery to the recorded writer.
 
 ## Objective
@@ -43,12 +43,14 @@ Create the listed one-rule fragments using the exact source path as the pattern.
 
 Document installed client admission and permit receipts in `docs/spawner-sessions.md` and link the capability entry there.
 
+Before dispatch, replace each docs-map placeholder in the card and tree with the canonical fragment path derived from the mapped source pattern by SHA-256. Recompute both spec digests after expansion. The placeholder identifies one fragment.
+
 ## Tests
 
-- X1. E1, changed. cargo target fleet_launch_parity::fleet_registry_rejects_old_clients_and_allocates_once. Asserts B1's activation and counter checks. Register this exact name in the custom harness's list and dispatch.
-- X2. E2, changed. cargo target fleet_launch_parity::fleet_registry_mixed_verbs_share_one_owner. Asserts B2's cross-verb checks.
-- X3. E3, changed. cargo target fleet_launch_parity::fleet_registry_durable_recycle. Asserts B3's recycle checks.
-- X4. E3, changed. cargo target plangraph_cli::ci_watch::batch_delivery_tests::fleet_registry_ci_repair_uses_owner. Asserts B4's delivery destination.
+- X1. E1, changed. cargo target fleet_launch_parity::fleet_registry_rejects_old_clients_and_allocates_once. Asserts B1's activation and counter checks. Register this exact name in the custom harness's list and dispatch. Test files: `rust/pg-spawnd/tests/fleet_launch/registry.rs` (new), `rust/pg-spawnd/tests/fleet_launch_parity.rs` (changed).
+- X2. E2, changed. cargo target fleet_launch_parity::fleet_registry_mixed_verbs_share_one_owner. Asserts B2's cross-verb checks. Test files: `rust/pg-spawnd/tests/fleet_launch/registry.rs` (new), `rust/pg-spawnd/tests/fleet_launch_parity.rs` (changed).
+- X3. E3, changed. cargo target fleet_launch_parity::fleet_registry_durable_recycle. Asserts B3's recycle checks. Test files: `rust/pg-spawnd/tests/fleet_launch/registry.rs` (new), `rust/pg-spawnd/tests/fleet_launch_parity.rs` (changed).
+- X4. E3, changed. cargo target plangraph_cli::ci_watch::batch_delivery_tests::fleet_registry_ci_repair_uses_owner. Asserts B4's delivery destination. Test files: `rust/plangraph-cli/src/ci_watch/batch_delivery_tests.rs` (changed).
 
 ## Non-goals
 

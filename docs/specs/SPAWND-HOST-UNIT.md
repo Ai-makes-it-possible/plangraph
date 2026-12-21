@@ -2,8 +2,8 @@
 
 - plan_source. sb1 item contract from the attended batch order, D-6524, D-6528 and one-door plan v9 step 1. SHA-256 5452e68f4e0ad2dd931749faac0b3bfa72c3bb0065bb24423b10d78e779c7c20
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 3ac7710c4f5f514164dabcee4e7e4329a966d7481dbd899baa415bc887f1964c
-- tree SHA-256. bc0cb767fd2f840595e06f3ded7ed85a4d3c144f641dbeba7b6040ec0f2dcb32
+- card SHA-256. b57c78c1faf3720ad59cfe3188d5c9e269fc10c034b7c9b4e742b9612a9d3aaf
+- tree SHA-256. 15f6fc892b5b6e07f93c2c7cdc749c38a1e244a6254a97d82fceea7deec030ba
 - evidence_after_deploy. Collect controller-to-SSH readiness on the three registered hosts, one restart reconciliation receipt, per-host unit versions from host sync and a watchdog missing-readiness alert.
 
 ## Objective
@@ -38,13 +38,15 @@ The service owns its canonical host state and local transport endpoint. Readines
 
 Create the listed one-rule fragments using the exact source path as the pattern. Map `deploy/systemd/pg-spawnd-serve.service` to `docs/SPAWNER.md`. Map `rust/pg-spawnd/src/ready.rs` to `docs/SPAWNER.md`.
 
+Before dispatch, replace each docs-map placeholder in the card and tree with the canonical fragment path derived from the mapped source pattern by SHA-256. Recompute both spec digests after expansion. The placeholder identifies one fragment.
+
 ## Tests
 
-- X1. E1, changed. cargo target pg-spawnd::serve::tests::spawnd_ready_checks_actual_launch_environment. Asserts B1's required prerequisites.
-- X2. E2, changed. cargo target host_sync_rollout::spawnd_host_unit_rollout_checks_ready. Asserts B2's managed rollout and restart proof.
-- X3. E3, changed. cargo target pg-spawnd::worker_liveness::tests::spawnd_ready_alerts_on_missing_daemon. Asserts B3's watchdog transitions.
+- X1. E1, changed. cargo target pg-spawnd::serve::tests::spawnd_ready_checks_actual_launch_environment. Asserts B1's required prerequisites. Test files: `rust/pg-spawnd/src/serve_tests.rs` (changed).
+- X2. E2, changed. cargo target host_sync_rollout::spawnd_host_unit_rollout_checks_ready. Asserts B2's managed rollout and restart proof. Test files: `rust/plangraph-cli/tests/host_sync_rollout.rs` (changed).
+- X3. E3, changed. cargo target pg-spawnd::worker_liveness::tests::spawnd_ready_alerts_on_missing_daemon. Asserts B3's watchdog transitions. Test files: `rust/pg-spawnd/src/worker_liveness.rs` (changed).
 
-- X4. E3, changed. cargo target worker_host_liveness::spawnd_ready_outbox_deduplicates_and_recovers. Asserts B3's readiness/outbox transitions.
+- X4. E3, changed. cargo target worker_host_liveness::spawnd_ready_outbox_deduplicates_and_recovers. Asserts B3's readiness/outbox transitions. Test files: `rust/worker-core/tests/worker_host_liveness.rs` (changed).
 
 ## Non-goals
 
