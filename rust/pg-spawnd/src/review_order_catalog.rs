@@ -88,18 +88,34 @@ struct Projection<'a> {
 pub(crate) fn preferred_review_rank(id: &str) -> usize {
     static PREFERRED: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
         let registry: Registry = serde_json::from_str(BUILTIN_CATALOG).expect("valid AI registry");
-        registry
-            .policy
-            .spawner_review_order
+        preferred_review_ids(&registry.policy)
             .into_iter()
-            .take(6)
-            .map(|seat| seat.key().to_owned())
+            .map(str::to_owned)
             .collect()
     });
     PREFERRED
         .iter()
         .position(|preferred| preferred == id)
         .unwrap_or(usize::MAX)
+}
+
+fn preferred_review_ids(policy: &Policy) -> Vec<&str> {
+    policy
+        .spawner_review_order
+        .iter()
+        .map(Seat::key)
+        .filter(|id| {
+            matches!(
+                *id,
+                "agy-gemini-helium-high"
+                    | "opencode-go-subq-savant"
+                    | "opencode-go-muse-ember"
+                    | "opencode-meta-muse-ember"
+                    | "claude-sonnet-5-5-high"
+                    | "agy-claude-sonnet-5-5-high"
+            )
+        })
+        .collect()
 }
 
 /// Compile native priorities, protected priorities and the active probe candidate order.

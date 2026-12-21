@@ -161,6 +161,7 @@ pub(crate) enum ReviewRoute {
 pub(crate) fn automatic_review(args: &crate::placement::Args) -> bool {
     args.get("no_fallthrough") != Some(&json!(true))
         && args.get("leg").is_none_or(Value::is_null)
+        && !crate::cli_review::helium_pinned(args)
         && !crate::muse::pinned(args)
         && args.get(crate::seat_fallback::FLAG) != Some(&json!(true))
 }
@@ -172,6 +173,7 @@ pub(crate) fn admit_review_route(
     mut plan: Value,
 ) -> Result<ReviewRoute, ToolError> {
     let no_fallthrough = args.get("no_fallthrough") == Some(&json!(true));
+    let preserve_route_order = crate::cli_review::preserve_order(args, &plan);
     if automatic_review(args) {
         let tags = plan["reasons"].as_array().map_or(&[][..], Vec::as_slice);
         if tags.iter().any(|tag| tag == "smart_review_weak_pair") {
@@ -189,7 +191,13 @@ pub(crate) fn admit_review_route(
                     let began = ports.monotonic();
                     if let Some(bucket) = policy.bucket(&plan["first_leg"]) {
                         match available_alternative(
-                            state, &mut plan, &mut ports, &policy, &bucket, began, None,
+                            state,
+                            &mut plan,
+                            &mut ports,
+                            &policy,
+                            &bucket,
+                            began,
+                            preserve_route_order.then_some(&[]),
                         ) {
                             Ok(Some(slot)) => return Ok(ReviewRoute::Single(plan, slot)),
                             Err(error) if !is_queue_refusal(&error) => return Err(error),
@@ -202,12 +210,6 @@ pub(crate) fn admit_review_route(
             };
         }
     }
-    let preserve_route_order = args.get("card").is_some_and(|card| {
-        card["witness_required"] == true
-            || card["risk_tags"]
-                .as_array()
-                .is_some_and(|tags| !tags.is_empty())
-    });
     let order = if preserve_route_order {
         &[]
     } else {
@@ -370,7 +372,7 @@ fn available_alternative(
         let legs = plan["legs"].as_array_mut().expect("validated route legs");
         let leg = legs.remove(index);
         legs.insert(0, leg.clone());
-        plan["first_leg"] = leg;
+        crate::cli_review::bind_first(plan, leg);
         return Ok(Some(slot));
     }
     Ok(None)

@@ -273,11 +273,11 @@ fn repo_with_writer_trailer(trailer: Option<&str>) -> (TestDir, crate::launch::R
 #[test]
 fn a_registered_repository_review_adds_the_head_writer_trailer_families() {
     let (_dir, repos, request) =
-        repo_with_writer_trailer(Some("gemini-helium-high run-1 (writer)"));
+        repo_with_writer_trailer(Some("gemini-4-hydrogen-high run-1 (writer)"));
     let out = ok(with_head_writers(&request, &repos));
     assert_eq!(
         out["writer_families"],
-        json!(["openai", "gemini-helium-high"])
+        json!(["openai", "gemini-4-hydrogen-high"])
     );
     // Idempotent: a family already named is not repeated.
     assert_eq!(ok(with_head_writers(&out, &repos)), out);
@@ -313,7 +313,7 @@ fn a_head_without_trailer_or_a_card_without_registered_ref_is_unchanged() {
 #[test]
 fn an_unreadable_registered_head_refuses_instead_of_assuming_no_writer() {
     let (_dir, repos, mut request) =
-        repo_with_writer_trailer(Some("gemini-helium-high run-1 (writer)"));
+        repo_with_writer_trailer(Some("gemini-4-hydrogen-high run-1 (writer)"));
     request["card"]["diff_ref"]["head_sha"] = json!("0".repeat(40));
     let error = with_head_writers(&request, &repos).unwrap_err();
     assert!(

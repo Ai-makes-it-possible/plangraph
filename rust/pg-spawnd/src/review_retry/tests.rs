@@ -250,12 +250,12 @@ fn non_cli_fallthrough_clears_previous_diff_binding() {
 #[test]
 fn a_retry_into_a_saturated_leg_is_skipped_and_a_free_leg_keeps_its_slot_on_the_record() {
     let state = tempfile::tempdir().unwrap();
-    let hydrogen =
+    let helium =
         json!({"id":"agy-gemini-helium-high","harness":"agy","model":"gemini-helium-high"});
     let weak = json!({"id":"opencode-go-deepseek-v4-flash","harness":"opencode"});
     let policy = json!({"legs":{"agy-gemini-helium-high":1},"queue_wait_seconds":900.0});
-    // Another seat holds the one hydrogen slot.
-    let held = crate::seat_admission::reserve_now(state.path(), &hydrogen, &policy)
+    // Another seat holds the one helium slot.
+    let held = crate::seat_admission::reserve_now(state.path(), &helium, &policy)
         .ok()
         .unwrap()
         .unwrap();
@@ -266,7 +266,7 @@ fn a_retry_into_a_saturated_leg_is_skipped_and_a_free_leg_keeps_its_slot_on_the_
         "fixture",
         json!({
             "role":"review","cwd":state.path(),
-            "plan":{"first_leg":weak,"legs":[weak,hydrogen],"seat_admission":policy},
+            "plan":{"first_leg":weak,"legs":[weak,helium],"seat_admission":policy},
             "attempts":[{"leg":weak,"status":"failed","skip_reason":"quota"}],
         }),
         Status::Failed,
@@ -289,7 +289,7 @@ fn a_retry_into_a_saturated_leg_is_skipped_and_a_free_leg_keeps_its_slot_on_the_
     // The occupant still holds its slot: the refused retry took none.
     drop(held);
     assert!(
-        crate::seat_admission::reserve_now(state.path(), &hydrogen, &policy)
+        crate::seat_admission::reserve_now(state.path(), &helium, &policy)
             .ok()
             .unwrap()
             .is_some()

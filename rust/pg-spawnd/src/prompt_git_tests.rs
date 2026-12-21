@@ -574,6 +574,12 @@ fn group_file_list_and_diff_use_the_merge_base_range_when_the_base_advanced() {
         list_changed_files(&repo, &moved).unwrap(),
         vec!["file".to_string()]
     );
+    assert_eq!(
+        route_changed_files(&serde_json::json!({
+            "repo":repo.root, "base":moved.base_sha, "head":moved.head_sha
+        })),
+        Some(vec!["file".to_string()])
+    );
     let text = String::from_utf8_lossy(&read_diff(&repo, &moved, 262144).unwrap()).into_owned();
     assert!(
         text.contains("after") && !text.contains("base-side-change"),

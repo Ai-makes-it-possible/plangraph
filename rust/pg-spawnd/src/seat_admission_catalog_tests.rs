@@ -21,11 +21,11 @@ fn six_catalog_reviews_share_paid_opencode_go_and_agy() {
                       "harness":"opencode", "tier":"subscription", "family":"muse"});
     let subq = json!({"id": SUBQ, "model": "opencode-go/subq-savant-1.4-free",
                       "harness":"opencode", "tier":"subscription", "family":"subq"});
-    let hydrogen = json!({"id": AGY, "model":"gemini-helium-high",
+    let helium = json!({"id": AGY, "model":"gemini-helium-high",
                           "harness":"agy", "tier":"subscription", "family":"gemini"});
     let plan = |first: &Value| {
         json!({
-            "first_leg":first, "legs":[first, hydrogen],
+            "first_leg":first, "legs":[first, helium],
             "seat_admission":{"queue_wait_seconds":60, "poll_seconds":1}
         })
     };
@@ -52,7 +52,7 @@ fn a_catalog_review_leg_can_lead_the_native_fallback() {
         "id": MUSE, "model": "opencode-go/muse-ember-1.1-free",
         "harness": "opencode", "tier": "subscription", "family": "muse"
     });
-    let hydrogen = json!({
+    let helium = json!({
         "id": AGY, "model": "gemini-helium-high",
         "harness": "agy", "tier": "subscription", "family": "gemini"
     });
@@ -65,7 +65,7 @@ fn a_catalog_review_leg_can_lead_the_native_fallback() {
     registry["policy"]["review_fallback_order"] = json!(["absent-review-leg", new_leg["id"], AGY]);
     let catalog: catalog::Catalog = serde_json::from_value(registry).unwrap();
     let plan = json!({
-        "first_leg": original, "legs": [original, hydrogen, new_leg],
+        "first_leg": original, "legs": [original, helium, new_leg],
         "seat_admission": {"queue_wait_seconds": 60}
     });
     let limit = catalog_bucket(&original).expect("catalog plan").limit;
@@ -79,7 +79,7 @@ fn a_catalog_review_leg_can_lead_the_native_fallback() {
 
     let (legacy, slot) = admit_with_order(state.path(), plan.clone(), &mut Immediate, &[])
         .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
-    assert_eq!(legacy["first_leg"], hydrogen);
+    assert_eq!(legacy["first_leg"], helium);
     assert!(slot.is_some());
     drop(slot);
 
@@ -91,7 +91,7 @@ fn a_catalog_review_leg_can_lead_the_native_fallback() {
     )
     .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
     assert_eq!(admitted["first_leg"], new_leg);
-    assert_eq!(admitted["legs"], json!([new_leg, original, hydrogen]));
+    assert_eq!(admitted["legs"], json!([new_leg, original, helium]));
     assert!(slot.is_some());
     drop(slot);
 
@@ -104,7 +104,7 @@ fn a_catalog_review_leg_can_lead_the_native_fallback() {
         catalog.review_fallback_order(),
     )
     .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
-    assert_eq!(admitted["first_leg"], hydrogen);
+    assert_eq!(admitted["first_leg"], helium);
     assert!(slot.is_some());
     drop(held);
 }

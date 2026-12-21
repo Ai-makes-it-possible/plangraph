@@ -17,7 +17,23 @@ fn diff_command(
     options: &[&str],
 ) -> Result<Command, InlineDiffError> {
     ensure_diff_commits(repo, diff)?;
-    let mut cmd = workspace_resolver::git_command(Path::new(&repo.root));
+    Ok(review_diff_command(
+        Path::new(&repo.root),
+        &diff.base_sha,
+        &diff.head_sha,
+        diff.paths.iter().flatten().map(String::as_str),
+        options,
+    ))
+}
+
+fn review_diff_command<'a>(
+    root: &Path,
+    base: &str,
+    head: &str,
+    paths: impl Iterator<Item = &'a str>,
+    options: &[&str],
+) -> Command {
+    let mut cmd = workspace_resolver::git_command(root);
     cmd.args([
         "--no-replace-objects",
         "--literal-pathspecs",
@@ -30,17 +46,16 @@ fn diff_command(
         "--no-textconv",
     ]);
     cmd.args(options)
-        .args([&format!("{}...{}", diff.base_sha, diff.head_sha), "--"]);
-    if let Some(paths) = &diff.paths {
-        cmd.args(paths);
-    }
+        .arg(format!("{base}...{head}"))
+        .arg("--")
+        .args(paths);
     cmd.stdout(Stdio::piped()).stderr(Stdio::null());
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
-    Ok(cmd)
+    cmd
 }
 
 pub(crate) fn has_diff(repo: &RepoEntry, diff: &DiffRef) -> Result<bool, InlineDiffError> {
@@ -105,7 +120,44 @@ pub(crate) fn list_changed_files(
     repo: &RepoEntry,
     diff: &DiffRef,
 ) -> Result<Vec<String>, InlineDiffError> {
-    let mut cmd = diff_command(repo, diff, &["--no-renames", "--name-only", "-z"])?;
+    changed_files(diff_command(
+        repo,
+        diff,
+        &["--no-renames", "--name-only", "-z"],
+    )?)
+}
+
+/// Read paths for the already validated adapter route using the same merge-base range.
+pub(crate) fn route_changed_files(reference: &serde_json::Value) -> Option<Vec<String>> {
+    let root = Path::new(reference["repo"].as_str()?);
+    let base = reference["base"].as_str()?;
+    let head = reference["head"].as_str()?;
+    if !root.is_absolute()
+        || [base, head].iter().any(|revision| {
+            !revision
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_alphanumeric)
+        })
+    {
+        return None;
+    }
+    let paths = reference["paths"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str);
+    changed_files(review_diff_command(
+        root,
+        base,
+        head,
+        paths,
+        &["--no-renames", "--name-only", "-z"],
+    ))
+    .ok()
+}
+
+fn changed_files(mut cmd: Command) -> Result<Vec<String>, InlineDiffError> {
     let bytes = collect_diff(
         cmd.spawn().map_err(|_| InlineDiffError::Git)?,
         16 * 1024 * 1024,

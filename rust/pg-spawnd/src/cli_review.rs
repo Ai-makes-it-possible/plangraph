@@ -19,8 +19,9 @@ pub(crate) use binding::{completed as binding_completed, Dispatch};
 #[path = "review_route.rs"]
 mod route;
 pub(crate) use route::{
-    bind_helium_argv, eligible, helium_catalog_leg, kind, legacy_helium_launch, select, NO_LEG,
-    SONNET_HIGH_MODEL,
+    bind_first, bind_helium_argv, eligible, guarded_review, guarded_single_review,
+    helium_catalog_leg, helium_pinned, kind, legacy_helium_launch, preserve_order, select,
+    sensitive_path, witnessed_leg, HELIUM_ID, NO_LEG, SONNET_HIGH_MODEL,
 };
 pub(crate) fn cwd(
     args: &Args,

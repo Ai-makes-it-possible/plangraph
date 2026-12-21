@@ -621,7 +621,7 @@ print(json.dumps(dict(argv=argv, status=record['status'])))
 }
 
 #[test]
-fn agy_hydrogen_and_neon_high_are_eligible_but_argon_and_carbon_are_not() {
+fn agy_helium_and_neon_high_are_eligible_but_argon_and_carbon_are_not() {
     let catalog: Value = serde_json::from_str(include_str!("../../../catalog/ai-registry.json"))
         .expect("AI registry is valid JSON");
     for model in ["gemini-helium-high", "gemini-4-neon-high"] {

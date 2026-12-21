@@ -582,6 +582,21 @@
       "reasoning": false,
       "tool_calls": "proven"
     },
+    "gemini-4-hydrogen-high": {
+      "$comment": "D-7215, 2026-12-15: native agy 1.5.31 model. The planner's 900000-token request cap is a default; the output cap is unmeasured.",
+      "client_bound": "agy",
+      "context_advertised": 1000000,
+      "context_usable": { "source": "default", "tokens": 900000 },
+      "effort_ladder": ["high"],
+      "family": "google",
+      "id": "gemini-4-hydrogen-high",
+      "output_max": 0,
+      "price_in": 0.0,
+      "price_out": 0.0,
+      "reasoning": true,
+      "tier": "subscription",
+      "tool_calls": "unproven"
+    },
     "gemini-helium-high": {
       "$comment": "D-7362/D-7363, 2026-12-21: native Helium review seat in agy. The planner's 900000-token request cap is a default; the output cap is unmeasured.",
       "client_bound": "agy",
