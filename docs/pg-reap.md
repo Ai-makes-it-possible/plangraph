@@ -82,7 +82,7 @@ branch), then `git worktree add PATH SHORT_BRANCH`. For detached rows (branch
 recorded SHA, and a remote SHA lease. The timer never passes it. A missing PR does
 not relax ancestry or push safety. `--apply --dry-run` is a refusal.
 
-The `pg-worktree-sweep.timer` invokes the report-only reaper daily. Disk checks stay
+The `pg-worktree-sweep.timer` runs the approved reaper in report mode daily. Disk checks stay
 on their 30-minute timer. Install both sweep units and both binaries. See
 `deploy/systemd/disk-hygiene.env.example` for all four roots, pins, and the
 claims-reader settings (`PG_SWEEP_CLAIMS_READER`, `PG_URL`, `PG_TOKEN_FILE`).
@@ -107,7 +107,7 @@ batch-closed PRs, after fresh claims/PR checks and origin/main containment. Each
 remote deletion writes and syncs a restore row and uses
 `--force-with-lease=refs/heads/BRANCH:SHA`; an advanced remote branch survives.
 Restore remote rows (path `-`) with `git push origin SHA:refs/heads/BRANCH`.
-Cleanup errors are printed without failing land. The daily timer only reports. Missing authorities protect. Configure and inspect a dry run
+Cleanup errors are printed without failing land. Missing authorities protect. Configure and inspect a dry run
 before enabling. Repository validation does not install timers or clean live host
 trees. Keep build/start scheduling quiescent during host maintenance; the separate
 spawner admission gate owns concurrent start prevention.
@@ -175,7 +175,7 @@ approval, original path, quarantine path and logical bytes for each deletion.
 The common `STATE/cleanup.ndjson` filesystem journal records those removals
 with their paths, repositories, rules and timestamps.
 A move interrupted before the retention timestamp is recorded stays in
-quarantine for manual inspection. The daily timer remains report-only.
+quarantine for manual inspection. The timer reports quarantine candidates for approval.
 
 Before deleting an approved quarantined worktree, the reaper verifies the
 recorded Git commit and object database. The check has a 30-second operation
@@ -188,3 +188,47 @@ This check covers planning and the final inspection before mutation.
 After Git object verification, approved worktree deletion refreshes process,
 unit, claim, and pull-request evidence and checks the checkout again. A
 consumer that appears during verification keeps the quarantined worktree.
+
+## Scheduled hand-writer cleanup
+
+On each Linux host, set `PLANGRAPH_HAND_WRITER_ROOTS` to a colon-separated list
+of canonical absolute directories in the user configuration file
+`plangraph/hand-writer-reaper.env`. Each root contains the writer clones as
+immediate children. With the setting absent, the scheduled pass has no candidates.
+See [the environment example](../deploy/systemd/hand-writer-reaper.env.example).
+The timer runs `pg-worktree-sweep --reap-hand-writers` before the worktree
+approval report. Unavailable hand-writer safety evidence fails this pre-start
+command and stops the approval report for that timer run. The pass uses GitHub
+authentication for each clone's origin and the existing privileged process
+reader where needed.
+
+The scheduled and disk-pressure hand-writer passes start in report-only mode.
+Inspect `would_remove` and `kept` in the journal after the first pass on each
+host. Set `PLANGRAPH_HAND_WRITER_APPLY=1` in the environment file to enable
+deletion on that host. Report-only mode leaves the proposed paths in place
+and reports zero freed bytes.
+
+Both passes require a merged or closed PR without an open PR, the site project
+policy, a clean checkout, published commits, and complete idle-process
+evidence, in that order. Install `plangraph/protected-projects.json` in the user
+configuration directory. Use `[]` to opt into the built-in project names alone.
+The site policy covers the configured root, protected project ancestors and
+nested directories. A regular file can share an exact configured project name.
+The reserved default substrings protect paths that contain them.
+
+The clean checkout check includes untracked and ignored files. It allows only
+verified ignored Cargo caches marked with `CACHEDIR.TAG` at `target`,
+`rust/target`, or `rust/worker/target`. Commits held by HEAD, any local ref
+or a reflog must be reachable from currently advertised origin refs. An unborn
+HEAD, a missing origin or a local-path origin keeps that clone and lets the
+pass continue. Local origins include relative paths resolved from the checkout,
+absolute paths, file URLs, and drive paths. Hosted origins use the same Git URL
+parser as lane cleanup. A failed branch probe fails the scheduled command.
+The pass refreshes process references and
+checks the PR, project policy, clean status, publication, branch and HEAD at
+unlink. A kept cache also keeps its enclosing clone. The disk-pressure pass
+considers only the caches.
+
+The summary reports `removed`, `would_remove`, `kept`, `freed_bytes` and
+`error`. Missing roots, protection refusals, elapsed inspection budgets and
+lock contention are skips. The cleanup journal records deletions in apply mode.

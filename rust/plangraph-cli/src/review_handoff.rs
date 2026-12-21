@@ -2,10 +2,9 @@
 use pg_worker_core::{
     review_run::read_live_log,
     review_split::{
-        has_files_read, key_tail, parse_test_gaming_text, parse_verdict_text, unquoted_lines,
-        SeatVerdict, TestGaming,
+        has_files_read, key_tail, parse_test_gaming_text, unquoted_lines, SeatVerdict, TestGaming,
     },
-    review_text::render_review,
+    review_text::{answer_verdict, render_review},
     run::record::{run_dir, valid_run_id},
 };
 use serde::{Deserialize, Serialize};
@@ -83,7 +82,7 @@ fn valid_head(head: &str) -> bool {
 }
 
 /// Check the candidate echo, final decision and passing seat requirements.
-fn decision(text: &str, head: &str) -> Result<SeatVerdict> {
+fn decision(record: &Value, text: &str, head: &str) -> Result<SeatVerdict> {
     let mut heads = unquoted_lines(text)
         .filter_map(|line| key_tail(line, "HEAD"))
         .map(|value| value.trim().trim_end_matches(['*', '_', '`']).trim_end());
@@ -98,7 +97,7 @@ fn decision(text: &str, head: &str) -> Result<SeatVerdict> {
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .last();
-    let verdict = parse_verdict_text(text);
+    let verdict = answer_verdict(record, text);
     match (last, verdict) {
         (Some("VERDICT: ACCEPT" | "VERDICT: PASS"), Some(SeatVerdict::Pass))
             if has_files_read(text) && parse_test_gaming_text(text) == TestGaming::No =>
@@ -166,7 +165,7 @@ fn publish(state: &Path, id: &str, head: &str, output: &Path) -> Result<Receipt>
     let log = read(&log_path)?;
     let text =
         render_review(&record, &log).ok_or_else(|| format!("{id}: final answer unavailable"))?;
-    let verdict = decision(&text, head)?;
+    let verdict = decision(&record, &text, head)?;
     if record["exit_code"] != 0
         && !(record["exit_code"] == 1 && verdict == SeatVerdict::RequestChanges)
     {
@@ -214,7 +213,7 @@ fn verify(seat: &Seat, head: &str) -> Result<(SeatVerdict, String)> {
     if text.lines().next() != Some(expected.as_str()) {
         return Err("seat artifact run ID mismatch".into());
     }
-    let verdict = decision(&text, head)?;
+    let verdict = decision(&Value::Null, &text, head)?;
     if verdict.as_str() != receipt.verdict {
         return Err("seat artifact verdict mismatch".into());
     }

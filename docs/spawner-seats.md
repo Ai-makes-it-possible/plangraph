@@ -100,6 +100,10 @@ in the review state directory. Two distinct runs with the same normalized cause
 within 30 minutes produce a `no_verdict_repeat` incident in `alerts.jsonl`.
 The deferred finisher books terminal outcomes for seats that started pending,
 and a repeated booking preserves the seat's original terminal time.
+A completed seat with an effective review verdict stays out of this journal
+even if its exit code is nonzero. Booking uses the run's verdict guards and
+the rendered answer, so a diagnostic reporting unavailable scope can still
+be booked as a no-verdict outcome.
 
 Back: [SPAWNER.md](SPAWNER.md).
 
@@ -190,3 +194,20 @@ registered non-inventory host carrying the admitted repository.
 
 Require this verified host evidence at the integration head before offering it
 for landing. Lane fast-check receipts and hosted CI reports cannot satisfy it.
+
+## Split review spares
+
+Split review selects repository-capable families. When a review finishes without
+a verdict or remains pending at the wait deadline, the next admitted family can
+cover scopes that still need a witness. A capacity or availability refusal at a
+spare preserves earlier groups and is recorded in `spare_refusals`. Other
+launch errors, including a concurrent dispatch lock, are returned to the caller.
+A reserved attempt records its launch error before returning. On retry, the dispatcher reconciles
+earlier attempts, including those on scopes that have since received two passes.
+Reused passes count toward their destination scope in the new manifest. A
+witnessed negative vote blocks approval even after two passes and stops further
+spare dispatch, including a negative verdict recovered from an archived answer.
+A guard-rejected pass records FAIL without contributing a family vote. A seat
+that could not read the diff or run tools leaves its scope eligible for a spare.
+An outstanding seat defers joined approval. The manifest and reviewed head
+stay bound to every attempt.

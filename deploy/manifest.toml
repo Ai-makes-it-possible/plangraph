@@ -37,7 +37,7 @@ first_run = "the timer journals one cargo.cache line and the worker's oversight 
 name = "plangraph-host-sync"
 files = ["plangraph-host-sync.service", "plangraph-host-sync.timer"]
 hosts = ["all"]
-env_files = ["host-sync.env"]
+env_files = ["host-sync.env", "hand-writer-reaper.env"]
 first_run = "the host-sync timer reports an installed SHA or a finding in the attended inbox"
 
 [[unit]]
@@ -146,7 +146,7 @@ first_run = "systemctl --user start og-memory-copy.service exits 0 and og-memory
 name = "pg-worktree-sweep"
 files = ["pg-worktree-sweep.service", "pg-worktree-sweep.timer"]
 hosts = ["all"]
-env_files = ["disk-hygiene.env"]
+env_files = ["disk-hygiene.env", "hand-writer-reaper.env"]
 first_run = "systemctl --user start pg-worktree-sweep.service exits 0 and journals the swept count"
 
 [[unit]]

@@ -231,7 +231,7 @@ fn ordinary_smart_review_without_a_verdict_starts_the_weak_pair_after_its_altern
     let mut f = Fixture::with_launch_scratch("exit 1", json!("review"), &[]);
     let leg = |id, model, family| json!({"id":id,"harness":"claude","model":model,"family":family});
     let first = leg("agy-gemini-4-hydrogen-high", "fixture-first", "google");
-    let alternate = leg("agy-gemini-4-argon-medium", "fixture-alternate", "google");
+    let alternate = leg("fixture-smart-alternate", "fixture-alternate", "google");
     let deepseek = leg(
         "opencode-go-deepseek-v4-flash",
         "fixture-deepseek",

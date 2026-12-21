@@ -34,13 +34,7 @@ pub struct Part {
     pub seats: Vec<Seat>,
 }
 
-/// Seats every part needs (D-6652, rule 3.66 (f)).
-const REQUIRED_SEATS: usize = 2;
-/// The two required review slots (`REVIEW_REQUIRED` and `REVIEW_SEAT_SUBSTITUTES` in
-/// `plangraph.planner.legs`, D-7192): a part is covered by one seat of family muse (Go leg or its
-/// Meta fallback) plus one seat of family subq or deepseek. A slot is waived only when the writer
-/// family is every family it accepts (a writer never reviews its own work).
-pub(crate) use pg_worker_core::review_split::REQUIRED_LEGS;
+use pg_worker_core::review_split::{required_review_leg, REQUIRED_LEGS, REQUIRED_SEATS};
 
 #[derive(Debug, Deserialize)]
 pub struct GoInput {
@@ -118,7 +112,7 @@ fn review_refusal(text: &str, head: &str) -> Option<&'static str> {
 /// The one GO row of a batch PR in the decisions-log schema (`| ID | project | decision | by |
 /// why |`): the decision cell holds the GO and its binding (`GO #PR GO-HEAD head`), the why
 /// cell the per-part evidence table. Refuses, naming the part, when a head is not 40 hex, CI is
-/// not green, the part has fewer than two review seats, a seat's review file is missing,
+/// not green, the part has fewer than two required chain seats, a seat's review file is missing,
 /// unreadable, not for the part's head, not an ACCEPT or without FILES READ, a reviewer family is
 /// the writer's, or two seats share a review file or a keeper family. `read` returns the text of
 /// a review file; `family` maps a family name to its keeper family (claude and anthropic are one,
@@ -173,18 +167,8 @@ pub fn go_row(
                 .any(|b| a.review_file == b.review_file)
         }) {
             Some("review seats share a review file")
-        } else if REQUIRED_LEGS.iter().any(|(leg, families)| {
-            !families
-                .iter()
-                .all(|name| family(name) == family(&part.writer_family))
-                && !part
-                    .seats
-                    .iter()
-                    .any(|seat| leg.contains(&seat.leg.as_str()))
-        }) {
-            Some("required review seat missing (muse, and subq or deepseek)")
         } else {
-            None
+            required_seat_refusal(&part.seats, family)
         };
         if let Some(why) = why {
             return Err(format!("part {}: {why}", part.name));
@@ -219,6 +203,20 @@ pub fn go_row(
         input.parts.len(),
         table.join("; ")
     ))
+}
+
+/// Count chain legs towards the required pair and verify every claimed chain identity.
+fn required_seat_refusal(seats: &[Seat], family: &dyn Fn(&str) -> String) -> Option<&'static str> {
+    let mut count = 0;
+    for seat in seats {
+        if let Some(leg) = required_review_leg(&seat.leg) {
+            if family(leg.family) != family(&seat.reviewer_family) {
+                return Some("serving family differs from its review leg");
+            }
+            count += 1;
+        }
+    }
+    (count < REQUIRED_SEATS).then_some("required review seat missing from the chain")
 }
 
 /// Rows for several lanes in one row file, one line per grant, in input order.
@@ -294,7 +292,7 @@ fn keeper_family_table(
 ) -> Result<std::collections::HashMap<String, String>, String> {
     let mut names: Vec<String> = REQUIRED_LEGS
         .iter()
-        .flat_map(|(_, families)| families.iter().map(|name| name.to_string()))
+        .map(|leg| leg.family.to_owned())
         .chain(input.parts.iter().flat_map(|p| {
             std::iter::once(p.writer_family.clone())
                 .chain(p.seats.iter().map(|s| s.reviewer_family.clone()))

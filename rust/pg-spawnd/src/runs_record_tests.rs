@@ -354,7 +354,7 @@ fn gateway_attempt_reports_missing_call_log_integration() {
         assert_eq!(
             value["attempts"][0]["served_witness_reason"],
             if model == "omniroute/agy/gemini-3.8-flash-high" {
-                "pg-spawnd gateway call-log witness integration unavailable"
+                "gateway launch was not bound to the attempt"
             } else {
                 "no authenticated harness telemetry; skipped or unobserved leg"
             }

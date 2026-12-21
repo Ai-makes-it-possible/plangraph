@@ -203,4 +203,4 @@ pub mod orphan_keepalives;
 
 #[cfg(target_os = "linux")]
 #[path = "reaper/automatic.rs"]
-mod automatic_reap;
+pub mod automatic_reap;

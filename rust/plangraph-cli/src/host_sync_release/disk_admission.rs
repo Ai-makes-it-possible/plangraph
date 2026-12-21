@@ -12,12 +12,19 @@ pub(super) fn admit_with_reclaim<T>(
         result => return result,
     }
     let cleanup = match reclaim() {
-        Ok(report) => serde_json::json!({
-            "freed_bytes": report.freed_bytes,
-            "removed": report.actions,
-            "kept": report.skipped,
-            "error": report.error,
-        }),
+        Ok(report) => {
+            let (would_remove, removed): (Vec<_>, Vec<_>) = report
+                .actions
+                .into_iter()
+                .partition(|action| action.starts_with("would remove "));
+            serde_json::json!({
+                "freed_bytes": report.freed_bytes,
+                "removed": removed,
+                "would_remove": would_remove,
+                "kept": report.skipped,
+                "error": report.error,
+            })
+        }
         Err(error) => serde_json::json!({"freed_bytes": 0, "cleanup_error": error.to_string()}),
     };
     match sample() {
@@ -69,7 +76,10 @@ mod tests {
                     } else {
                         Ok(Report {
                             freed_bytes: 4096,
-                            actions: vec!["removed finished/target".into()],
+                            actions: vec![
+                                "removed finished/target".into(),
+                                "would remove hand-writer/target".into(),
+                            ],
                             skipped: vec!["busy/target: live run".into()],
                             error: Some("process inventory unavailable".into()),
                             ..Report::default()
@@ -95,6 +105,14 @@ mod tests {
                     let (_, cleanup) = message.split_once("; release disk reclaim ").unwrap();
                     let cleanup: serde_json::Value = serde_json::from_str(cleanup).unwrap();
                     assert_eq!(cleanup["error"], "process inventory unavailable");
+                    assert_eq!(
+                        cleanup["removed"],
+                        serde_json::json!(["removed finished/target"])
+                    );
+                    assert_eq!(
+                        cleanup["would_remove"],
+                        serde_json::json!(["would remove hand-writer/target"])
+                    );
                 }
             } else {
                 assert_eq!(result.unwrap(), "selected mount");

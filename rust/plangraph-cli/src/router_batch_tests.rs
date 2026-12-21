@@ -76,14 +76,14 @@ fn go_row_ok(input: &GoInput) -> Result<String, String> {
 #[test]
 fn a_batch_pr_with_two_parts_yields_one_go_row_naming_both_heads_reviews_and_families() {
     let row = go_row_ok(&go(vec![
-        part("alpha", H, "claude", "gemini"),
+        part("alpha", H, "claude", "deepseek"),
         part("beta", G, "claude", "deepseek"),
     ]))
     .unwrap();
     assert_eq!(row.lines().count(), 1);
     assert!(row.starts_with("| D-6400 | demo | GO #1090 GO-HEAD 0123456789abcdef"));
     for needle in [
-        format!("alpha head {H} ci green writer claude review review-alpha-1.txt leg opencode-go-deepseek-v4-flash reviewer gemini review review-alpha-2.txt leg opencode-go-muse-ember reviewer muse"),
+        format!("alpha head {H} ci green writer claude review review-alpha-1.txt leg opencode-go-deepseek-v4-flash reviewer deepseek review review-alpha-2.txt leg opencode-go-muse-ember reviewer muse"),
         format!("beta head {G} ci green writer claude review review-beta-1.txt leg opencode-go-deepseek-v4-flash reviewer deepseek review review-beta-2.txt leg opencode-go-muse-ember reviewer muse"),
         "parts 2".to_string(),
     ] {
@@ -93,10 +93,10 @@ fn a_batch_pr_with_two_parts_yields_one_go_row_naming_both_heads_reviews_and_fam
 
 #[test]
 fn any_bad_part_refuses_the_whole_row_and_names_the_part() {
-    let mut red = part("beta", G, "claude", "gemini");
+    let mut red = part("beta", G, "claude", "deepseek");
     red.ci = "failing".into();
     assert_eq!(
-        go_row_ok(&go(vec![part("alpha", H, "claude", "gemini"), red])).unwrap_err(),
+        go_row_ok(&go(vec![part("alpha", H, "claude", "deepseek"), red])).unwrap_err(),
         "part beta: CI is not green"
     );
     assert_eq!(
@@ -104,7 +104,7 @@ fn any_bad_part_refuses_the_whole_row_and_names_the_part() {
         "part alpha: reviewer family is the writer family"
     );
     assert_eq!(
-        go_row_ok(&go(vec![part("alpha", "abc", "claude", "gemini")])).unwrap_err(),
+        go_row_ok(&go(vec![part("alpha", "abc", "claude", "deepseek")])).unwrap_err(),
         "part alpha: head is not 40 hex"
     );
     assert_eq!(
@@ -113,10 +113,10 @@ fn any_bad_part_refuses_the_whole_row_and_names_the_part() {
     );
     // Meta and muse map to the same keeper family, so a meta writer cannot seat muse.
     assert_eq!(
-        go_row_ok(&go(vec![part("alpha", H, "meta", "gemini")])).unwrap_err(),
+        go_row_ok(&go(vec![part("alpha", H, "meta", "deepseek")])).unwrap_err(),
         "part alpha: reviewer family is the writer family"
     );
-    assert!(go_row_ok(&go(vec![part("alpha", H, "claude", "gemini")])).is_ok());
+    assert!(go_row_ok(&go(vec![part("alpha", H, "claude", "deepseek")])).is_ok());
     assert!(go_row_ok(&go(vec![])).is_err());
     let mut bad_head = go(vec![part("a", H, "x", "y")]);
     bad_head.head = "short".into();
@@ -197,7 +197,7 @@ fn the_router_skill_holds_the_batch_section_for_every_successor() {
 
 #[test]
 fn a_review_file_that_is_missing_for_another_head_or_not_an_accept_refuses_the_part() {
-    let one = go(vec![part("alpha", H, "claude", "gemini")]);
+    let one = go(vec![part("alpha", H, "claude", "deepseek")]);
     let missing = go_row(&one, &|p| Err(format!("{p}: No such file or directory")));
     assert!(missing
         .unwrap_err()
@@ -234,7 +234,7 @@ fn a_review_file_that_is_missing_for_another_head_or_not_an_accept_refuses_the_p
     let no_head = go_row(&one, &|_| Ok("VERDICT: ACCEPT\n".into()));
     assert!(no_head.unwrap_err().contains("not for this head"));
     // The same path through the real file reader: a missing path is refused.
-    let nowhere = part("alpha", H, "claude", "gemini");
+    let nowhere = part("alpha", H, "claude", "deepseek");
     let mut input = go(vec![nowhere]);
     input.parts[0].seats[1].review_file = "/nonexistent/review-alpha.txt".into();
     assert!(go_row(&input, &read_review)
@@ -242,40 +242,49 @@ fn a_review_file_that_is_missing_for_another_head_or_not_an_accept_refuses_the_p
         .contains("review file unreadable"));
 }
 
+/// Extra seats can accompany a chain pair but do not fill its required slots.
 #[test]
-fn both_required_opencode_legs_must_be_among_the_seats() {
-    // A gemini seat beside the muse seat is not the two required seats.
-    let mut gemini_muse = part("alpha", H, "claude", "gemini");
-    gemini_muse.seats[0].leg = "agy-gemini-4-hydrogen-high".into();
-    assert_eq!(
-        go_row_ok(&go(vec![gemini_muse])).unwrap_err(),
-        "part alpha: required review seat missing (muse, and subq or deepseek)"
-    );
-    // Both required legs plus a credential-diff Sonnet seat pass.
-    let mut with_sonnet = part("alpha", H, "gpt", "deepseek");
-    with_sonnet
+fn route_counts_only_chain_legs_towards_the_required_pair() {
+    let mut with_extra = part("alpha", H, "gpt", "deepseek");
+    with_extra
         .seats
-        .push(seat("alpha", 3, "claude-sonnet-5-5-high", "claude"));
+        .push(seat("alpha", 3, "agy-gemini-4-hydrogen-high", "google"));
+    let mut input = go(vec![with_extra]);
+    let row = go_row_ok(&input).unwrap();
+    assert!(
+        row.contains("leg agy-gemini-4-hydrogen-high reviewer google"),
+        "{row}"
+    );
+    input.parts[0].seats.remove(1);
+    assert_eq!(
+        go_row_ok(&input).unwrap_err(),
+        "part alpha: required review seat missing from the chain"
+    );
+}
+
+/// Later chain families can form the pair and the declared family must match its leg.
+#[test]
+fn route_accepts_sonnet_without_the_first_family() {
+    let mut with_sonnet = part("alpha", H, "gpt", "deepseek");
+    with_sonnet.seats[1] = seat("alpha", 2, "claude-sonnet-5-5-high", "claude");
     let row = go_row_ok(&go(vec![with_sonnet])).unwrap();
     assert!(
         row.contains("leg claude-sonnet-5-5-high reviewer claude"),
         "{row}"
     );
-    // A deepseek-written part cannot seat the deepseek leg: muse plus the subq seat passes.
-    let mut writer_deepseek = part("alpha", H, "deepseek", "gemini");
+    let mut writer_deepseek = part("alpha", H, "deepseek", "subq");
     writer_deepseek.seats[0].leg = SUBQ.into();
     assert!(go_row_ok(&go(vec![writer_deepseek])).is_ok());
-    // But the muse leg cannot be dropped for it.
-    let mut no_muse = part("alpha", H, "deepseek", "gemini");
-    no_muse.seats[0].leg = "agy-gemini-4-hydrogen-high".into();
-    no_muse.seats[1].leg = "gpt-6.2-sol-medium".into();
-    assert!(go_row_ok(&go(vec![no_muse])).is_err());
+    assert_eq!(
+        go_row_ok(&go(vec![part("alpha", H, "claude", "gpt")])).unwrap_err(),
+        "part alpha: serving family differs from its review leg"
+    );
 }
 
 #[test]
 fn two_seats_need_two_review_files_and_two_keeper_families() {
     // The same review file cited twice is one seat.
-    let mut same_file = part("alpha", H, "claude", "gemini");
+    let mut same_file = part("alpha", H, "claude", "deepseek");
     same_file.seats[1].review_file = same_file.seats[0].review_file.clone();
     assert_eq!(
         go_row_ok(&go(vec![same_file])).unwrap_err(),
@@ -289,25 +298,24 @@ fn two_seats_need_two_review_files_and_two_keeper_families() {
         "part alpha: review seats share a family"
     );
     // Nor can a spelling hide the writer: an anthropic seat for a claude writer is the writer.
-    let mut writer = part("alpha", H, "claude", "gemini");
+    let mut writer = part("alpha", H, "claude", "deepseek");
     writer.seats[1].reviewer_family = "anthropic".into();
     assert_eq!(
         go_row_ok(&go(vec![writer])).unwrap_err(),
         "part alpha: reviewer family is the writer family"
     );
-    assert!(go_row_ok(&go(vec![part("alpha", H, "claude", "gpt")])).is_ok());
 }
 
 #[test]
 fn a_part_needs_both_required_seats_to_accept_with_files_read() {
     // One seat, even a good one, is not a part (rule 3.66 (f)).
-    let mut single = part("alpha", H, "claude", "gemini");
+    let mut single = part("alpha", H, "claude", "deepseek");
     single.seats.truncate(1);
     assert_eq!(
         go_row_ok(&go(vec![single])).unwrap_err(),
         "part alpha: needs two required review seats"
     );
-    let two = go(vec![part("alpha", H, "claude", "gemini")]);
+    let two = go(vec![part("alpha", H, "claude", "deepseek")]);
     // An ACCEPT without a FILES READ line, or one that read only the diff, is no seat.
     for text in [
         format!("HEAD: {H}\nVERDICT: ACCEPT\n"),
@@ -355,7 +363,7 @@ fn a_part_needs_both_required_seats_to_accept_with_files_read() {
 #[test]
 fn the_generated_go_row_is_read_by_the_keepers_parser_as_a_go_bound_to_pr_and_head() {
     let row = go_row_ok(&go(vec![
-        part("alpha", H, "claude", "gemini"),
+        part("alpha", H, "claude", "deepseek"),
         part("beta", G, "claude", "deepseek"),
     ]))
     .unwrap();
@@ -393,14 +401,17 @@ fn the_generated_go_row_is_read_by_the_keepers_parser_as_a_go_bound_to_pr_and_he
 }
 
 #[test]
-fn a_muse_seat_served_by_the_meta_fallback_leg_fills_the_muse_slot() {
-    let mut meta = part("alpha", H, "claude", "gemini");
+fn the_meta_transport_cannot_fill_a_review_seat() {
+    let mut meta = part("alpha", H, "claude", "deepseek");
     meta.seats[1] = seat("alpha", 2, "opencode-meta-muse-ember", "muse");
-    assert!(go_row_ok(&go(vec![meta])).is_ok());
+    assert_eq!(
+        go_row_ok(&go(vec![meta])).unwrap_err(),
+        "part alpha: required review seat missing from the chain"
+    );
 }
 
 #[test]
-fn the_second_required_seat_is_subq_or_deepseek_and_muse_cannot_be_dropped() {
+fn subq_and_deepseek_can_cover_the_part_without_muse() {
     let mut muse_subq = part("alpha", H, "claude", "subq");
     muse_subq.seats[0].leg = SUBQ.into();
     assert!(go_row_ok(&go(vec![muse_subq])).is_ok());
@@ -409,8 +420,5 @@ fn the_second_required_seat_is_subq_or_deepseek_and_muse_cannot_be_dropped() {
     no_muse.seats[0].leg = SUBQ.into();
     no_muse.seats[1].leg = DEEPSEEK.into();
     no_muse.seats[1].reviewer_family = "deepseek".into();
-    assert_eq!(
-        go_row_ok(&go(vec![no_muse])).unwrap_err(),
-        "part alpha: required review seat missing (muse, and subq or deepseek)"
-    );
+    assert!(go_row_ok(&go(vec![no_muse])).is_ok());
 }
