@@ -243,8 +243,8 @@ receipt permits a local build. An unreadable source or corrupt matching
 release stops the cycle. The controller copies binaries from a matching receipt.
 
 Only the exact main tip with green required checks can roll out. The canary
-publishes a shared receipt after health passes.
-Each failed binary, Keeper
+publishes a shared receipt after health passes. Every follower's timer cycle
+checks that receipt for the same candidate revision before installing. Each failed binary, Keeper
 whoami, or dry-run spawn probe gets one retry after a short pause. The installed
 `pg-spawnd` runs a read-only state-directory probe within the command timeout.
 Host sync counts a unit failure against rollout health when the unit was running,
