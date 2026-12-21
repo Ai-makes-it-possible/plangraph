@@ -1,0 +1,76 @@
+project: plangraph
+cards:
+  KEEPER-LEGACY-REVIEW-LABEL:
+    outcome: "Expose a durable legacy-review label for the two owner-authorized close cohorts and require stored seats for ordinary seated merge closes."
+    read_set:
+      - deploy/systemd/plangraph-keeper.service
+      - src/plangraph/keeper/daemon.py
+      - src/plangraph/keeper/api.py
+      - src/plangraph/keeper/api_routes.py
+      - src/plangraph/keeper/cli_verbs.py
+      - src/plangraph/keeper/cli_output_verbs.py
+      - src/plangraph/keeper/cli_local.py
+      - src/plangraph/keeper/fmt.py
+      - src/plangraph/keeper/store.py
+      - src/plangraph/keeper/store_legacy.py
+      - src/plangraph/keeper/store_waiver.py
+      - src/plangraph/keeper/store_close.py
+      - src/plangraph/keeper/store_decision_close.py
+      - src/plangraph/keeper/store_runs.py
+      - src/plangraph/keeper/store_review.py
+      - src/plangraph/keeper/store_support.py
+      - src/plangraph/keeper/store_verbs.py
+      - src/plangraph/keeper/store_read.py
+      - src/plangraph/keeper/snapshot_filter.py
+      - src/plangraph/keeper/snapshot_io.py
+      - src/plangraph/keeper/snapshot_pull.py
+      - src/plangraph/keeper/config.py
+      - src/plangraph/keeper/db.py
+      - src/plangraph/keeper/db_pg.py
+      - src/plangraph/keeper/schema_pg_baseline.py
+      - src/plangraph/keeper/evidence_decisions.py
+      - tools/apply_batch.py
+      - rust/plangraph-cli/src/keeper_deploy.rs
+      - rust/plangraph-cli/src/merge_close/daemon.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/release.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs
+      - rust/test_support/keeper_postgres.rs
+      - rust/test_support/python.rs
+      - docs/specs/KEEPER-EVENT-FOLD-AND-TERMINAL-LOCK-IN-RUST.md
+      - docs/specs/KEEPER-REVERT-FALSE-CLOSE.md
+      - docs/specs/KEEPER-MERGED-OPEN-RECONCILE-TIMER.md
+    write_set:
+      - rust/plangraph-cli/src/keeper_policy.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/legacy_review.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/legacy_review.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/legacy_review/authority.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/legacy_review/storage.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/legacy_review/backfill.rs
+      - rust/plangraph-cli/tests/keeper_legacy_review.rs
+      - docs/KEEPER.md
+      - docs/keeper-operations.md
+      - docs/keeper-legacy-review.md
+      - capabilities.toml
+      - changelog.d/KEEPER-LEGACY-REVIEW-LABEL.md
+      - "docs-map.d/*.map"
+    exports:
+      - "legacy_review in the evidence projection of Keeper show and snapshot"
+      - "plangraph keeper-policy legacy-review install|preview|apply|count --config FILE"
+    forbid_paths: ["**/*.py", "deploy/systemd/"]
+    smoke_checks:
+      - git diff --check
+    check_cmd: >-
+      cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_legacy_review --
+      --exact e1_router_merged_close_labels_atomically e2_both_decision_close_paths_label
+      e3_missing_seats_refuse_new_merges e4_label_projects_to_show_snapshot_and_count
+      b1_backfill_joins_both_decision_cohorts b2_backfill_retries_without_rewriting_history
+      x1_install_validates_schema_and_startup_snapshot
+    heldout_check: null
+    window_class: 128k
+    risk_tags: [migration, public-contract, live-step]
+    estimate_tokens: 42000
