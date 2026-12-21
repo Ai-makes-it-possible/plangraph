@@ -88,7 +88,7 @@ impl RealSys {
 
 impl Sys for RealSys {
     fn run(&self, argv: &[&str]) -> Result<(bool, String), String> {
-        self.run_with_retry_pause(argv, std::thread::sleep)
+        self.run_with_retry_pause(argv, pg_worker_core::stall::pause_host_command_retry)
     }
     fn home(&self) -> PathBuf {
         std::env::var_os("HOME")

@@ -498,7 +498,9 @@ Binary install and readback retry briefly when a host command is still open
 for writing. Other startup errors retain their normal handling.
 The host command runner test holds the executable open in a separate
 process and releases it from the first retry callback. The deployment
-integration test checks install and readback through the CLI.
+integration test starts the CLI with a busy executable for both install
+and readback. The test-support retry callback waits for the fixture to
+release its writer before the CLI retries.
 
 The tests workflow reports affected checks on the pull request's `ci-gate`.
 The merge group receives a separate `ci-gate` for the full suite before GitHub
