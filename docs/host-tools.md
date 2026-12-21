@@ -176,6 +176,20 @@ under the service UID. Linux can hide paths held by other UIDs. The report
 includes an advisory in `skipped` when this inventory is used. Pressure and
 zero-progress alarms still use the measured disk readings.
 
+The process reader skips kernel threads and exited tasks. Live userspace
+processes still require the evidence appropriate to the configured inventory.
+
+### Temporary filesystem quota cleanup
+
+The periodic hygiene pass checks top-level temporary entries owned by the
+service UID. The minimum age is six hours for `pg-*`, `memgraph-*`,
+`native-writer-e2e-*` and `alphafix-*`, and 24 hours for `tmp.*` and `run-*`.
+The age applies to the entry and its contents. Existing lease-aware rules
+continue to cover selector scratch and recognized Cargo targets. Hygiene
+checks literal `/tmp` even when writer and test `TMPDIR` points to a work disk.
+These periodic age rules also reclaim a user's share when a tmpfs quota fills
+ahead of its filesystem-wide free-space floor.
+
 Every invocation with a usable state destination replaces
 `~/.local/state/plangraph/disk-hygiene.json` and appends `disk-hygiene.ndjson`.
 Collection failures write `alarm:true` and `error` and exit nonzero, replacing

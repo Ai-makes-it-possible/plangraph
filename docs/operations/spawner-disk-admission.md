@@ -37,6 +37,9 @@ while builds are paused. See the
 [child placement](../../rust/worker-core/src/cargo_build_target.rs#L86-L105),
 and [startup writability probe](../../rust/pg-spawnd/src/host_tools.rs#L73-L78).
 
+The pressure sampler reports its hold, resume and floor transitions to
+routing and the attended inbox using the host-link bridge.
+
 Each build run keeps its admitted primary at `<mount>/plangraph/cargo-target`.
 Build slots use the sibling `cargo-target-pool`. Reviews use a private Cargo target
 under their launch directory. A later build may choose a

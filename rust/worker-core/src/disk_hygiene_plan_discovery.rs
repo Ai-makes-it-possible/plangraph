@@ -10,6 +10,8 @@ use crate::{
 use std::{os::unix::fs::MetadataExt, time::SystemTime};
 #[path = "disk_hygiene_shm.rs"]
 mod shm;
+#[path = "disk_hygiene_plan_site_roots.rs"]
+mod site_roots;
 use shm::pytest_run;
 pub(super) fn rank_candidate(
     row: &mut Ranked,
@@ -99,10 +101,12 @@ impl Layout<'_> {
             initial,
             (&[], &[]),
             self.shared.first().map(PathBuf::as_path),
+            None,
         )
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Find eligible units, sampling each device including empty configured cleanup roots.
     pub fn discover_with_build_mounts(
         &self,
         report: &mut HygieneReport,
@@ -115,6 +119,7 @@ impl Layout<'_> {
             &[crate::cargo_build_target::Sample],
         ),
         legacy_primary: Option<&Path>,
+        state: Option<&Path>,
     ) -> io::Result<Vec<Candidate>> {
         let clock = budget.clock;
         let tick = clock();
@@ -133,6 +138,24 @@ impl Layout<'_> {
         let mut sweep = vec![];
         let mut review_targets = Vec::new();
         let policy = crate::cleanup_policy::Policy::load()?;
+        let (builds, skipped) = build_inventory;
+        let hand_writer_roots = crate::automatic_reap::hand_writer_roots();
+        let unavailable_mounts: Vec<_> = crate::work_disks::configured_mounts()
+            .into_iter()
+            .chain(skipped.iter().map(|row| row.mount.clone()))
+            .filter(|mount| hand_writer_roots.iter().any(|root| root.starts_with(mount)))
+            .filter(|mount| crate::disk_pressure::validate_work_mount(mount).is_err())
+            .collect();
+        let writer_roots = site_roots::hand_writer_targets(
+            &hand_writer_roots,
+            &unavailable_mounts,
+            &policy,
+            report,
+            &mut found,
+            &mut permit,
+            now,
+        );
+        sweep.extend(0..found.len());
         let protected_repo = policy.protects_repo(self.repo)?;
         for (tree, locked, detached) in super::super::fast_worktrees::registered(
             self.repo,
@@ -185,7 +208,6 @@ impl Layout<'_> {
                 }
             }
         }
-        let (builds, skipped) = build_inventory;
         let build_paths = builds.iter().map(|row| row.primary.clone());
         let default = crate::cargo_cache::default_shared_target(self.home);
         // A displaced default can still have pool slots after the primary was removed.
@@ -251,7 +273,11 @@ impl Layout<'_> {
                 if path == boundary && std::mem::replace(&mut boundary_kept, true) {
                     return;
                 }
-                if reason != "unrecognized" || (scratch && !affected_scratch::is_run(path)) {
+                if reason != "unrecognized"
+                    || (scratch
+                        && !affected_scratch::is_run(path)
+                        && site_roots::scratch_age(path).is_none())
+                {
                     report.keep_boundary(path.to_path_buf(), reason);
                 }
             };
@@ -262,7 +288,7 @@ impl Layout<'_> {
                     &excluded,
                     &mut permit,
                     idle,
-                    affected_scratch::is_run,
+                    site_roots::uses_selector_lease,
                     &mut keep,
                 )?);
             }
@@ -327,6 +353,14 @@ impl Layout<'_> {
             }
             if scratch {
                 sweep.extend((first..found.len()).filter(|&index| found[index].cap.is_none()));
+                site_roots::legacy_scratch(
+                    &boundary,
+                    &excluded,
+                    report,
+                    &mut found,
+                    &mut permit,
+                    now,
+                )?;
             }
         }
         let writable = builds.iter().filter(|row| row.writable);
@@ -372,9 +406,14 @@ impl Layout<'_> {
             report.keep_boundary(row.mount.clone(), "read_only");
         }
         let shm = self.shm.and_then(|root| root.canonicalize().ok());
+        let held_floors = state
+            .map(crate::disk_pressure::held_cleanup_floors)
+            .transpose()?
+            .unwrap_or_default();
         for path in builds
             .iter()
             .map(|row| row.mount.as_path())
+            .chain(writer_roots.iter().map(PathBuf::as_path))
             .chain(self.roots.iter().map(PathBuf::as_path))
             .chain([self.repo])
             .chain(self.scratch.iter().map(PathBuf::as_path))
@@ -385,11 +424,11 @@ impl Layout<'_> {
             let Ok(root) = path.canonicalize() else {
                 continue;
             };
-            let Ok(id) = root.metadata().map(|meta| meta.dev()) else {
+            let Ok(measured_device) = root.metadata().map(|meta| meta.dev()) else {
                 continue;
             };
             let build = builds.iter().find(|row| row.mount == path);
-            let id = build.map_or(id, |row| row.device);
+            let id = build.map_or(measured_device, |row| row.device);
             if report.devices.contains_key(&id) {
                 continue;
             }
@@ -397,6 +436,13 @@ impl Layout<'_> {
                 report.keep_boundary(root, "root_unavailable");
                 continue;
             };
+            if !root
+                .metadata()
+                .is_ok_and(|meta| meta.dev() == measured_device)
+            {
+                report.keep_boundary(root, "root_unavailable");
+                continue;
+            }
             // A RAM-backed shm root is far smaller than the work disk: its floors are shares.
             let limits = match &shm {
                 Some(shm) if root.starts_with(shm) => crate::disk_hygiene::Thresholds {
@@ -405,7 +451,10 @@ impl Layout<'_> {
                 },
                 _ => thresholds,
             };
-            let limits = limits.for_filesystem(space.total);
+            let mut limits = limits.for_filesystem(space.total);
+            if let Some(resume) = held_floors.get(&id) {
+                limits.cleanup_free_bytes = limits.cleanup_free_bytes.max(*resume);
+            }
             report
                 .devices
                 .insert(id, Device::new(id, root, Some(space.free), limits));
@@ -417,6 +466,7 @@ impl Layout<'_> {
         Ok(found)
     }
 
+    /// Prove the candidate is still an eligible cache or scratch unit before removal.
     pub fn protection(
         &self,
         item: &Candidate,
@@ -426,6 +476,9 @@ impl Layout<'_> {
         let policy = crate::cleanup_policy::Policy::load()?;
         if policy.protects_path(&item.path) {
             return Ok(Some("protected_project"));
+        }
+        if item.legacy_scratch && site_roots::uses_selector_lease(&item.path) {
+            return Ok(Some("leased"));
         }
         if item.run_target {
             let id = item
@@ -457,6 +510,9 @@ impl Layout<'_> {
                 return Ok(Some("leased"));
             }
             return crate::main_target::hygiene_artifact(item, end);
+        }
+        if item.hand_writer {
+            return Ok(site_roots::hand_writer_protection(item, end));
         }
         if item.path == item.boundary.join("rust/target") {
             if !crate::main_target::identified(&item.path) {
@@ -747,7 +803,7 @@ pub(super) fn rank_slices(
 pub struct FinalProof {
     pub(super) item: Candidate,
     uid: u32,
-    _lease: ExclusiveLease,
+    _lease: Option<ExclusiveLease>,
     walk: ArtifactWalk,
 }
 

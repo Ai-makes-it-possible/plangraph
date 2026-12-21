@@ -74,7 +74,7 @@ with freed bytes. Give the heartbeat collector the newest `disk-hygiene.json`
 report for that host and surface its `alarm` or failure.
 
 The hygiene report's `free_bytes` is the lowest final free-space sample. The
-`devices` rows show start and end samples and reclaimed or projected bytes for
+`devices` rows name the sampled path as `root` and show start and end samples and reclaimed or projected bytes for
 each filesystem. The `kept` rows give the paths and reasons for retained caches.
 In apply mode, zero bytes reclaimed below a device's cleanup floor queues a
 Keeper routing alert and makes the run fail. Positive reclamation that leaves
@@ -104,7 +104,8 @@ watchdog reads these rows locally (see `docs/flow-watchdog.md`).
 
 The manifest ships `pg-disk-pressure.timer` as a user unit. Every 20 seconds it
 runs `pg-disk-hygiene --sample-pressure`, which samples the root and configured
-worktree and build filesystems by device. Oversight checks the sampler's timer
+worktree, hand-writer and build filesystems by device. A configured mount is
+measured even when its worktree container has yet to be created. Oversight checks the sampler's timer
 for failures and late ticks. Set `PG_DISK_FLOOR_GIB`,
 `PG_DISK_HOLD_GIB`, and `PG_DISK_RESUME_GIB` in the disk hygiene environment
 to override the default 5, 10 and 15 GiB lines. The hold starts at the hold line
@@ -115,12 +116,20 @@ preserves an established hold. A complete
 sample retires device IDs that disappeared after a mount was reconfigured.
 
 The hold closes native and child Cargo placement and requests
-`pg-disk-hygiene.service` immediately. The normal timer still performs periodic
-maintenance. The sampler keeps its latest device readings in
+`pg-disk-hygiene.service` immediately. Hygiene raises the cleanup floor on
+the held device to at least its resume line. The normal timer still performs
+periodic maintenance. The sampler keeps its latest device readings in
 `disk-build-pressure.json` under `PLANGRAPH_SPAWN_STATE` and queues hold, resume
-and floor alerts for the existing host-link bridge. Give the sampler and build
-processes the same state directory. Running builds retain their leases and use
-the existing runtime floor checks.
+and floor alerts for both routing and the attended inbox through the existing
+host-link bridge. Both inboxes receive independent delivery receipts. Give the
+sampler, hygiene, builds and watchdog the same state directory.
+
+Set `PG_DISK_PAUSE_BUILDS=1` to pause running builds on held work devices. Each
+tick selects the youngest running Cargo build under a verified configured work
+root on each held device and pauses its observed process tree. It uses the
+explicit Cargo destination when available, or the build's current directory.
+Paused builds keep their leases. The sampler records the tasks it paused and
+resumes them after the device recovers or on the first tick after opt-out.
 
 ## Build caches
 

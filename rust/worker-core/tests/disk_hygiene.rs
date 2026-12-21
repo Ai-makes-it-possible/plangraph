@@ -779,3 +779,6 @@ fn outbox_failure_keeps_the_pressure_report() {
 
 #[path = "disk_hygiene/protected_projects.rs"]
 mod protected_projects;
+
+#[path = "disk_hygiene/ws.rs"]
+mod ws;

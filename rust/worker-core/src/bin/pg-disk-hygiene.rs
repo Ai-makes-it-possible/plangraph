@@ -242,6 +242,7 @@ fn execute_with(
         initial.as_ref().ok(),
         (&mounted, &skipped),
         legacy_primary.as_deref(),
+        Some(state),
     )?;
     let initial = std::cell::RefCell::new(Some(initial));
     let inventory = |end| {

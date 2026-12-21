@@ -20,8 +20,9 @@ mod hand_writer;
 #[path = "automatic_tests.rs"]
 mod tests;
 
-pub(crate) use hand_writer::hand_writer_roots;
-pub use hand_writer::{hand_writer_apply, reap_hand_writers};
+pub use hand_writer::{
+    hand_writer_apply, hand_writer_roots, reap_hand_writers, validate_hand_writer_root,
+};
 
 const CARGO_TARGETS: &[&str] = &["target", "rust/target", "rust/worker/target"];
 type PullReader<'a> = dyn Fn(&Path, &str, &[u8]) -> io::Result<Vec<Pull>> + 'a;

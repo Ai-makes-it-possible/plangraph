@@ -202,7 +202,7 @@ command and stops the approval report for that timer run. The pass uses GitHub
 authentication for each clone's origin and the existing privileged process
 reader where needed.
 
-The scheduled and disk-pressure hand-writer passes start in report-only mode.
+The scheduled reaper and host-sync cache pass start in report-only mode.
 Inspect `would_remove` and `kept` in the journal after the first pass on each
 host. Set `PLANGRAPH_HAND_WRITER_APPLY=1` in the environment file to enable
 deletion on that host. Report-only mode leaves the proposed paths in place
@@ -226,8 +226,19 @@ absolute paths, file URLs, and drive paths. Hosted origins use the same Git URL
 parser as lane cleanup. A failed branch probe fails the scheduled command.
 The pass refreshes process references and
 checks the PR, project policy, clean status, publication, branch and HEAD at
-unlink. A kept cache also keeps its enclosing clone. The disk-pressure pass
+unlink. A kept cache also keeps its enclosing clone. The host-sync pass
 considers only the caches.
+
+### Hand-writer target hygiene
+
+`pg-disk-hygiene --apply` uses the same configured roots for rebuildable
+`rust/target` directories. It verifies the Cargo cache tag and Git's ignored,
+untracked status for the entire target. The checkout is the scope for process,
+pin and run protection. A target is eligible after 30 minutes without writes
+while its device is under pressure or six idle hours during routine maintenance.
+The source checkout stays in place, including work on an open or unpublished
+branch. The `PLANGRAPH_HAND_WRITER_APPLY` switch controls the separate source
+reaper and host-sync cache pass.
 
 The summary reports `removed`, `would_remove`, `kept`, `freed_bytes` and
 `error`. Missing roots, protection refusals, elapsed inspection budgets and

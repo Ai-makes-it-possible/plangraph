@@ -81,10 +81,23 @@ pub fn disk_hygiene_alert_host() -> io::Result<String> {
 }
 
 #[cfg(target_os = "linux")]
+/// Queue disk hygiene for routing with the established event identity.
 pub(crate) fn enqueue_disk_hygiene(
     root: &Path,
     started: Duration,
     host: &str,
+    event: Value,
+) -> io::Result<()> {
+    enqueue_disk_hygiene_to(root, started, host, "routing", event)
+}
+
+#[cfg(target_os = "linux")]
+/// Queue an independently acknowledged disk alert for a specific inbox.
+pub(crate) fn enqueue_disk_hygiene_to(
+    root: &Path,
+    started: Duration,
+    host: &str,
+    recipient: &str,
     mut event: Value,
 ) -> io::Result<()> {
     let rule = event["rule"]
@@ -95,13 +108,15 @@ pub(crate) fn enqueue_disk_hygiene(
         .ok_or_else(|| io::Error::other("disk hygiene device unavailable"))?;
     let nanos = started.as_nanos();
     let since = started.as_secs();
-    let id = format!(
-        "{:x}",
-        Sha256::digest(format!("disk-hygiene:{rule}:{nanos}:{device}:{host}"))
-    );
+    let mut identity = format!("disk-hygiene:{rule}:{nanos}:{device}:{host}");
+    if recipient != "routing" {
+        identity.push(':');
+        identity.push_str(recipient);
+    }
+    let id = format!("{:x}", Sha256::digest(identity));
     let filename = format!("{since:020}-{rule}-{id}.json");
     event["kind"] = json!("alert");
-    event["recipient"] = json!("routing");
+    event["recipient"] = json!(recipient);
     if let Some(row) = event.as_object_mut() {
         row.entry("item_key").or_insert_with(|| {
             json!("plangraph:LE-DISK-HYGIENE-DEFERS-ALL-CLEANUP-WHILE-ANY-BUILD-RUNS")
