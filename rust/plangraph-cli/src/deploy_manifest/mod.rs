@@ -87,6 +87,14 @@ pub struct UnitEntry {
     /// The `host-sync --install-env` family that creates the env files from documented defaults; an env
     /// file without one is reported by name for the operator (a secret is never created).
     pub env_family: Option<String>,
+    /// Additional site-owned inputs under the unit's Plangraph config directory.
+    #[serde(default)]
+    pub config_files: Vec<String>,
+    /// Withhold activation and report missing inputs instead of blocking the release.
+    #[serde(default)]
+    pub skip_unconfigured: bool,
+    /// A marker under the user's Plangraph config directory that holds this family's timer.
+    pub hold_file: Option<String>,
     /// What proves the unit works after the first start; the status also reads the last run result.
     pub first_run: Option<String>,
     pub not_deployed: Option<String>,

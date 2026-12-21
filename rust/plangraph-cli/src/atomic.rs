@@ -215,6 +215,14 @@ pub(crate) fn copy(from: &Path, to: &Path) -> io::Result<()> {
 /// Stage file contents next to their destination before replacing the name.
 fn replace_with(path: &Path, prepare: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
     regular(path)?;
+    stage_replacement(path, prepare)
+}
+
+/// Atomically publish a staged file after the caller validates the destination type.
+pub(crate) fn stage_replacement(
+    path: &Path,
+    prepare: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("missing parent"))?;

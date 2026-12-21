@@ -41,7 +41,12 @@ impl Selection {
         let fetch_time = fetch_started.elapsed();
         let mut pins = BTreeMap::new();
         let mut keys = BTreeSet::new();
-        for project in order_projects(options.cursors.keys().cloned().collect()) {
+        let projects = if options.bootstrap.is_some() {
+            registered.clone()
+        } else {
+            order_projects(options.cursors.keys().cloned().collect())
+        };
+        for project in projects {
             if !registered.contains(&project) {
                 eprintln!("merge scope repository {project} is absent from the Keeper scan");
                 continue;
@@ -57,10 +62,20 @@ impl Selection {
             if let Some(saved) = ledger.and_then(|state| state.repositories().get(&project)) {
                 unresolved.extend(saved.unresolved.iter().cloned());
             }
+            let cursor = if let Some(recorded) = &options.bootstrap {
+                // Before the first ledger, older unresolved deliveries can predate the seed.
+                unresolved.extend(active_keys.iter().cloned());
+                py.native(|| {
+                    let tip = merge_scope::pin(&repo, &reference, deadline)?;
+                    merge_scope::bootstrap_cursor(&repo, &tip, recorded, deadline)
+                })?
+            } else {
+                options.cursors[&project].clone()
+            };
             let request = merge_scope::Request {
                 repo: repo.clone(),
                 reference: reference.clone(),
-                cursor: options.cursors[&project].clone(),
+                cursor,
                 active_keys: active_keys.clone(),
                 unresolved,
             };

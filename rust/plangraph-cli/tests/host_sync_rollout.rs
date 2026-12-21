@@ -23,6 +23,8 @@ mod mirror_drift;
 mod recovery;
 #[path = "host_sync_rollout/review.rs"]
 mod review;
+#[path = "host_sync_rollout/unit_regressions.rs"]
+mod unit_regressions;
 
 struct Fixture {
     temp: tempfile::TempDir,

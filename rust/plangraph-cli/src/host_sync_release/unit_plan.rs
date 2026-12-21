@@ -1,11 +1,12 @@
 //! Plan publication from one pinned manifest and the host's deployment roles.
 use super::rollout::restore::unit_dir;
-use super::ReleaseStamp;
+use super::{unit_preconditions, units::unit_destination, ReleaseStamp};
 use crate::deploy_manifest::stamp::{committed_blob, UnitRecord, UnitRecords};
 use crate::deploy_manifest::unit_activation::Activation;
 use crate::deploy_manifest::{
     report, retired_unit, scan, Manifest, MANIFEST_PATH, RETIRED_UNIT_FILES,
 };
+use crate::land::deploy_host::{RealSys, Sys};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
@@ -19,6 +20,7 @@ pub(super) struct Plan {
     pub(super) writes: BTreeMap<PathBuf, Vec<u8>>,
     pub(super) records: UnitRecords,
     pub(super) activate: Vec<(String, String)>,
+    pub(super) disarm: BTreeSet<String>,
     pub(super) retired: Vec<PathBuf>,
 }
 
@@ -30,7 +32,7 @@ pub(super) fn preview(
     explicit: &[String],
 ) -> io::Result<Vec<String>> {
     let release = ReleaseStamp::from_revision(repo, head)?;
-    let plan = prepare(repo, &release, home, explicit)?;
+    let plan = prepare(repo, &release, home, explicit, &RealSys)?;
     let mut actions = Vec::new();
     for path in &plan.retired {
         actions.push(format!("disarm and remove retired {}", path.display()));
@@ -38,21 +40,45 @@ pub(super) fn preview(
     for path in plan.writes.keys() {
         actions.push(format!("copy committed unit to {}", path.display()));
     }
-    if !plan.writes.is_empty() || !plan.activate.is_empty() || !plan.retired.is_empty() {
+    if !plan.writes.is_empty()
+        || !plan.activate.is_empty()
+        || !plan.retired.is_empty()
+        || !plan.disarm.is_empty()
+    {
         actions.push("systemctl --user daemon-reload".into());
     }
-    for (family, unit) in plan.activate {
-        if crate::deploy_manifest::live::unit_owner_hold(&family, home) {
-            actions.push(format!(
-                "systemctl --user disable --now {unit} (owner_hold)"
-            ));
-        } else {
-            actions.push(format!(
-                "enable {unit} if disabled and start --no-block if inactive and enabled"
-            ));
+    for unit in plan.disarm {
+        actions.push(format!(
+            "systemctl --user disable --now {unit} (owner_hold)"
+        ));
+    }
+    for (_, unit) in plan.activate {
+        actions.push(format!(
+            "enable {unit} if disabled and start --no-block if inactive and enabled"
+        ));
+    }
+    for (family, records) in plan.records {
+        if let Some(reason) = records.values().find_map(|row| {
+            row.skipped.as_deref().filter(|reason| {
+                *reason == crate::deploy_manifest::live::OWNER_HOLD
+                    || reason.starts_with(unit_preconditions::MISSING_INPUTS)
+            })
+        }) {
+            actions.push(format!("skip {family}: {reason}"));
         }
     }
     Ok(actions)
+}
+
+/// Refuse an invalid candidate before the rollout starts its mutation journal.
+pub(super) fn preflight(
+    repo: &Path,
+    head: &str,
+    home: &Path,
+    explicit: &[String],
+) -> io::Result<()> {
+    let release = ReleaseStamp::from_revision(repo, head)?;
+    prepare(repo, &release, home, explicit, &RealSys).map(|_| ())
 }
 
 /// Validate sources, destinations and the role map before publishing release files.
@@ -61,6 +87,7 @@ pub(super) fn prepare(
     release: &ReleaseStamp,
     home: &Path,
     explicit: &[String],
+    sys: &dyn Sys,
 ) -> io::Result<Plan> {
     let body = committed_blob(repo, &release.head, MANIFEST_PATH)?
         .ok_or_else(|| io::Error::other(format!("{MANIFEST_PATH} is missing from the release")))?;
@@ -82,10 +109,12 @@ pub(super) fn prepare(
         writes: BTreeMap::new(),
         records: UnitRecords::new(),
         activate: Vec::new(),
+        disarm: BTreeSet::new(),
         retired: retired_files(&dir)?,
     };
     let mut destinations = BTreeSet::new();
     let mut managed = BTreeSet::new();
+    let mut blocked = Vec::new();
     for entry in &manifest.unit {
         if retired_unit(&entry.name) || entry.files.iter().any(|name| retired_unit(name)) {
             return Err(io::Error::other(format!(
@@ -103,15 +132,55 @@ pub(super) fn prepare(
             Activation::NoEnableUnit => Some("no_unit_to_enable"),
             _ if applicable.contains(entry.name.as_str()) => None,
             _ if roles.is_empty() => {
-                return Err(io::Error::other(format!("host roles are unknown for unit family {}. Set PG_HOST_ROLES, host-roles, or the local registry role", entry.name)));
+                blocked.push(format!("{}: host roles are unknown. Set PG_HOST_ROLES, host-roles, or the local registry role", entry.name));
+                Some("unknown_roles")
             }
             _ => Some("role_not_applicable"),
         };
+        let mut sources = BTreeMap::new();
+        for member in &entry.files {
+            let named = source_dir == "deploy/systemd" && explicit.contains(member);
+            if skip.is_none() || named {
+                sources.insert(
+                    member.as_str(),
+                    source_bytes(repo, release, &format!("{source_dir}/{member}"))?,
+                );
+            }
+        }
+        let mut withheld = None;
+        if let (None, Activation::Direct(target)) = (skip, &activation) {
+            let held = unit_preconditions::hold_marker(entry, home, target)?;
+            if held.is_some() || unit_preconditions::disabled_timer(entry, &dir, sys)? {
+                plan.disarm.extend(held);
+                withheld = Some(crate::deploy_manifest::live::OWNER_HOLD.to_owned());
+            } else {
+                let missing = unit_preconditions::missing(entry, home, &sources);
+                if !missing.is_empty() {
+                    let mut reason = format!(
+                        "{}: {}",
+                        unit_preconditions::MISSING_INPUTS,
+                        missing.join(", ")
+                    );
+                    if let Some(family) = &entry.env_family {
+                        reason.push_str(&format!(" (host-sync --install-env {family})"));
+                    }
+                    if !entry.skip_unconfigured {
+                        blocked.push(format!("{}: {reason}", entry.name));
+                    }
+                    withheld = Some(reason);
+                }
+            }
+        }
         let family = plan.records.entry(entry.name.clone()).or_default();
         for member in &entry.files {
             managed.insert(member.as_str());
             let named = source_dir == "deploy/systemd" && explicit.contains(member);
             let record = if let Some(reason) = skip.filter(|_| !named) {
+                UnitRecord::skipped(reason)
+            } else if let Some(reason) = withheld
+                .as_deref()
+                .filter(|reason| *reason != crate::deploy_manifest::live::OWNER_HOLD)
+            {
                 UnitRecord::skipped(reason)
             } else {
                 if !destinations.insert(member.as_str()) {
@@ -119,17 +188,14 @@ pub(super) fn prepare(
                         "duplicate unit destination {member}"
                     )));
                 }
-                queue_file(
-                    repo,
-                    release,
-                    &format!("{source_dir}/{member}"),
-                    dir.join(member),
-                    &mut plan.writes,
-                )?;
+                let bytes = sources
+                    .remove(member.as_str())
+                    .expect("selected unit source");
+                queue_file(bytes, dir.join(member), &mut plan.writes)?;
                 UnitRecord::installed(if skip.is_some() {
                     EXPLICIT_COPY
                 } else {
-                    "family_member"
+                    withheld.as_deref().unwrap_or("family_member")
                 })
             };
             family.insert(member.clone(), record);
@@ -139,20 +205,24 @@ pub(super) fn prepare(
                 validate_name(target)?;
                 family.insert(target.into(), UnitRecord::installed("instance_required"));
             }
-            (None, Activation::Direct(target)) => {
+            (None, Activation::Direct(target)) if withheld.is_none() => {
                 validate_name(target)?;
                 plan.activate.push((entry.name.clone(), target.to_owned()));
             }
             _ => {}
         }
     }
+    if !blocked.is_empty() {
+        return Err(io::Error::other(format!(
+            "unit activation preflight refused: {}",
+            blocked.join("; ")
+        )));
+    }
     for name in explicit {
         if !retired_unit(name) && !managed.contains(name.as_str()) && destinations.insert(name) {
             validate_name(name)?;
             queue_file(
-                repo,
-                release,
-                &format!("deploy/systemd/{name}"),
+                source_bytes(repo, release, &format!("deploy/systemd/{name}"))?,
                 dir.join(name),
                 &mut plan.writes,
             )?;
@@ -200,23 +270,25 @@ fn retired_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-/// Read a pinned source and stage a replacement only when the installed bytes differ.
+/// Read the definition from the same committed release as its manifest row.
+fn source_bytes(repo: &Path, release: &ReleaseStamp, source: &str) -> io::Result<Vec<u8>> {
+    committed_blob(repo, &release.head, source)?
+        .ok_or_else(|| io::Error::other(format!("{source} is missing from the release")))
+}
+
+/// Stage a replacement if the destination differs or is a symlink.
 fn queue_file(
-    repo: &Path,
-    release: &ReleaseStamp,
-    source: &str,
+    bytes: Vec<u8>,
     target: PathBuf,
     writes: &mut BTreeMap<PathBuf, Vec<u8>>,
 ) -> io::Result<()> {
-    let bytes = committed_blob(repo, &release.head, source)?
-        .ok_or_else(|| io::Error::other(format!("{source} is missing from the release")))?;
     let at_target = |error| io::Error::other(format!("{}: {error}", target.display()));
-    crate::atomic::regular(&target).map_err(at_target)?;
-    match fs::read(&target) {
-        Ok(installed) if installed == bytes => return Ok(()),
-        Ok(_) => {}
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-        Err(err) => return Err(at_target(err)),
+    if unit_destination(&target)
+        .map_err(at_target)?
+        .is_some_and(|metadata| metadata.is_file())
+        && fs::read(&target).map_err(at_target)? == bytes
+    {
+        return Ok(());
     }
     if writes.insert(target.clone(), bytes).is_some() {
         return Err(io::Error::other(format!(

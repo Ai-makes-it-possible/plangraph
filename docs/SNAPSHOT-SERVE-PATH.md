@@ -10,6 +10,8 @@ forced command to install; `python3 -m plangraph.keeper.snapshot_serve_path chec
 --authorized-keys FILE` flags snapshot-serve lines whose PYTHONPATH dir is missing or under
 `.claude/worktrees/` (exit 1 on problems, 0 clean).
 
+Both reader services require the site's `reader.json`. Host sync records
+the missing file on each family member and withholds activation on that host.
 The reader's `pg-snapshot-pull.service` starts `pg-snapshot-pull-health.service` on
 failure. The health service runs `plangraph snapshot-health READER_CONFIG` and
 logs an alert when the local copy is missing, its age cannot be determined, or

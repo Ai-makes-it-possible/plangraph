@@ -382,6 +382,8 @@ compatibility error goes to the [routing alert outbox](omnigraph/operations.md).
 
 On Linux, `plangraph bootstrap-memory-copy` installs `og-memory-copy.timer`
 to run `og-memory snapshot-pull` every fifteen minutes.
+Host sync ships the supporting CLI in the same release and reports missing
+Omnigraph site inputs in the unit receipt before activation.
 Pulls have three minutes and interactive requests have ten seconds.
 Configure `OG_MEMORY_BASE_URL` and `OG_MEMORY_TOKEN_FILE` with the graph's export grant.
 The pull sends `POST changes/baseline` to the `plangraph` graph using Omnigraph HTTP 0.13.

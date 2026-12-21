@@ -688,3 +688,17 @@ Host sync records these findings in the oversight inbox so each distinct drift
 can be tracked until the profile recovers.
 The native Codex readiness commit probe creates its source and linked checkout
 under the managed project runs directory when the host has a configured work root.
+
+## Host release activation
+
+Host sync checks deployment roles and required unit inputs before advancing the
+checkout or publishing binaries. A refusal lists every blocking family and its
+missing inputs. Set `PG_HOST_ROLES`, write `host-roles`, or set the local registry
+entry's `env.PG_HOST_ROLES` when the role cannot be resolved. The release receipt
+names missing site files for families configured to skip, and records
+`owner_hold` for held timers. Use `host-sync --check-release REPO HEAD` to read
+the unit dispositions.
+
+The timer uses the default `host-sync.json` policy. Each follower waits for
+the configured canary's healthy receipt for the exact candidate revision.
+See the [host release runbook](../deploy/systemd/README.md#host-release-binaries).

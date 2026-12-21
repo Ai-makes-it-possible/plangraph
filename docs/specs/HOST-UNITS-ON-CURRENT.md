@@ -2,8 +2,8 @@
 
 - plan_source. plangraph:HOST-UNITS-ON-CURRENT, pipeline-plan-1092, D-7331.
 - base commit. `76956b0489fa3f5dfd2a588bea92a342439e70b3`.
-- card SHA-256. `7b9fe68a37c163b2b15e8b2660888d6df2e79e6223a0bcf3fa0e8c8e8275dac0`.
-- tree SHA-256. `ed5ce15eb6c41074408fce3f6153a27c483054d49ed7eb5fc00099643ab34a25`.
+- card SHA-256. `ebbeac19be8fedc5965e859f1bff4756b32dce7d027e9b3a3b8903e23c09b54e`.
+- tree SHA-256. `8bbabe15c7ea043a191ffa0c68389fdcfbc642200a6df6ae3ef2bdfa6d6a1a15`.
 - evidence_after_deploy. Rule 3.112 (D-7047) applies because activation starts timers. Release to the controller first. Read back the installed unit states, the feeder hold, and the next merge-close pass closing items. Roll out to the remaining worker hosts after this readback, with a separate authorization and readback for each host.
 
 ## Objective
@@ -47,3 +47,25 @@ Privileged units and rendered unit families keep their existing provisioning pat
 ## Acceptance
 
 Run the card's targeted Rust tests, the touched crate's tests and clippy with warnings denied, formatting, commit gate, changelog/docs check and scrub. Record the per-host rollout evidence on the item after authorization.
+
+## D-7347 rollout incidents
+
+Validate the complete pinned unit plan before checkout advance, hooks or
+binary publication. Refuse a candidate with unresolved roles or blocking
+inputs and report the affected families together. Families with
+`skip_unconfigured` report each missing site file or setting in the release
+receipt. The snapshot family includes the pull and the failure-health service.
+The production checkout alarm requires its site-provided alert command, and
+the Omnigraph snapshot timer ships with the same release as its supporting CLI.
+
+Replace a unit's checkout symlink with the committed copy and capture the old
+link in the rollback journal. An already disabled or masked timer holds its
+family. The `merge-close.off` marker holds both merge-close timers. A first
+scheduled Keeper merge-close pass initializes its cursor from recorded merge
+evidence and includes older pending work.
+
+Compare failed units against the activities and journal results observed before
+publication. First-start failures leave the installed release in service. A
+confirmed regression attributes the revert to the GitHub PR owning the
+first-parent landing whose diff changed the failing unit's manifest row or
+unit file. Conflicting or missing attribution withholds the revert.

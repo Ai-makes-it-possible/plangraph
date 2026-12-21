@@ -445,6 +445,10 @@ for the restarted invocation. Verify that record before comparing scan counts.
 
 `pg-merge-close.service` calls `plangraph merge-close --keeper-scope` with the Keeper system credential.
 It warms the range before locking, closes in pages, and publishes or queues the snapshot after unlocking.
+A first scheduled pass reads verified merge-close evidence from Keeper and
+takes the newest recorded merge on each repository's first-parent history.
+The pass also revisits earlier pending deliveries and initializes repositories
+without a recorded merge from the verified scan.
 A complete apply advances the private state directory's cursors for successful repositories and retains pending keys.
 Failed repositories retain their cursors. The journal reports partial deliveries as `merged-part`.
 

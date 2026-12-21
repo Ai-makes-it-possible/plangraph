@@ -29,6 +29,8 @@ mod preflight;
 mod preview;
 #[path = "rollout_revert.rs"]
 mod revert;
+#[path = "rollout_unit_owner.rs"]
+mod unit_owner;
 pub(in crate::host_sync) use cli::run;
 
 #[path = "rollout_config.rs"]
@@ -127,7 +129,13 @@ impl Cycle<'_> {
         self.step = "dry-run-spawn";
         retry(self.step, || spawn_health(repo, &config.spawn))?;
         self.step = "failed-units-after";
-        let newly_failed = failed_before.newly_failed(repo, &config.non_release_health_units)?;
+        let newly_failed = failed_before.newly_failed(repo, |unit| {
+            config
+                .non_release_health_units
+                .iter()
+                .any(|entry| entry == unit)
+                || units::withheld(&release, unit)
+        })?;
         if !newly_failed.is_empty() {
             self.step = "newly-failed-units";
             return Err(format!("units newly failed: {}", newly_failed.join(", ")));
@@ -201,10 +209,16 @@ impl Cycle<'_> {
         }
     }
 
-    /// Reconcile the revert request before leaving an already-fenced release.
+    /// Reconcile the revert against the landing that owns the recorded failure.
     fn request_revert(&self, shared: &Path, gh: &mut Gh) {
-        let requested = shared.join(format!("{}.revert-requested", self.sha));
-        if let Err(error) = revert::request_once(gh, &self.sha, &requested) {
+        let result = fs::read_to_string(shared.join(format!("{}.bad", self.sha)))
+            .map_err(|error| error.to_string())
+            .and_then(|reason| unit_owner::revert_revision(&self.config.repo, &self.sha, &reason))
+            .and_then(|owner| {
+                let requested = shared.join(format!("{owner}.revert-requested"));
+                revert::request_once(gh, &owner, &requested)
+            });
+        if let Err(error) = result {
             self.finding("revert", &error);
         }
     }

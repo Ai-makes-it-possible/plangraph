@@ -5,6 +5,8 @@
 # ~/.config/plangraph/host-roles or its host registry environment.
 # env_family names the `host-sync --install-env` family that creates the env files from documented defaults;
 # without it a missing env file is reported by name for the operator (secrets are never created).
+# config_files declares additional Plangraph config files. skip_unconfigured reports the missing inputs
+# without activating the family. hold_file names an operator marker to disarm its timer.
 # dir names the directory under deploy/ that holds the unit files when it is not deploy/systemd ("." is deploy/ itself).
 # installer names the script and step that render a template unit (*.in, or @ROOT@ placeholders) into the installed
 # units, the unit names it writes (renders) and the one it enables (enable); the files above are sources, not installed names.
@@ -38,6 +40,7 @@ name = "plangraph-host-sync"
 files = ["plangraph-host-sync.service", "plangraph-host-sync.timer"]
 hosts = ["all"]
 env_files = ["host-sync.env"]
+config_files = ["host-sync.json"]
 first_run = "the host-sync timer reports an installed SHA or a finding in the attended inbox"
 
 [[unit]]
@@ -104,6 +107,7 @@ files = ["pg-throughput.service", "pg-throughput.timer"]
 hosts = ["keeper"]
 env_files = ["throughput.env"]
 env_family = "throughput"
+skip_unconfigured = true
 first_run = "systemctl --user start pg-throughput.service exits 0; the throughput snapshot file is written"
 
 [[unit]]
@@ -111,6 +115,7 @@ name = "pg-throughput-ready"
 files = ["pg-throughput-ready.service", "pg-throughput-ready.timer"]
 hosts = ["keeper"]
 env_files = ["plangraph.env", "throughput.env"]
+skip_unconfigured = true
 first_run = "systemctl --user start pg-throughput-ready.service logs a written observation with gap=null"
 
 [[unit]]
@@ -118,6 +123,7 @@ name = "pg-five-numbers"
 files = ["pg-five-numbers.service", "pg-five-numbers.timer"]
 hosts = ["keeper"]
 env_files = ["plangraph.env", "throughput.env", "five-numbers.env"]
+skip_unconfigured = true
 first_run = "systemctl --user start pg-five-numbers.service exits 0 and publishes the weekly report to telemetry and the evidence directory"
 
 [[unit]]
@@ -140,6 +146,7 @@ name = "og-memory-copy"
 files = ["og-memory-copy.service", "og-memory-copy.timer"]
 hosts = ["all"]
 env_files = ["og-memory.env"]
+skip_unconfigured = true
 first_run = "systemctl --user start og-memory-copy.service exits 0 and og-memory doctor prints the snapshot commit and age"
 
 [[unit]]
@@ -162,6 +169,7 @@ name = "plangraph-prod-checkout"
 files = ["plangraph-prod-checkout.service", "plangraph-prod-checkout.timer"]
 hosts = ["all"]
 env_files = ["prod-checkout.env"]
+skip_unconfigured = true
 first_run = "systemctl --user start plangraph-prod-checkout.service exits 0 (the checkout is on the default branch, clean)"
 
 [[unit]]
@@ -169,6 +177,7 @@ name = "plangraph-crit-path-stall"
 files = ["plangraph-crit-path-stall.service", "plangraph-crit-path-stall.timer"]
 hosts = ["keeper"]
 env_files = ["crit-path-stall.env"]
+skip_unconfigured = true
 first_run = "systemctl --user start plangraph-crit-path-stall.service exits 0 and journals the critical-path verdict"
 
 [[unit]]
@@ -203,13 +212,15 @@ name = "pg-merge-close"
 files = ["pg-merge-close.service", "pg-merge-close.timer"]
 hosts = ["keeper"]
 env_files = ["plangraph.env"]
-first_run = "plangraph merge-close --keeper-scope --full seeds the cursor; systemctl --user start pg-merge-close.service journals a merged-not-done line"
+hold_file = "merge-close.off"
+first_run = "systemctl --user start pg-merge-close.service seeds the cursor from Keeper and journals a merged-not-done line"
 
 [[unit]]
 name = "pg-merge-close-continue"
 files = ["pg-merge-close-continue.service", "pg-merge-close-continue.timer"]
 hosts = ["keeper"]
 env_files = ["plangraph.env"]
+hold_file = "merge-close.off"
 first_run = "pg-merge-close-continue.timer is active and its service exits successfully when no scan is pending"
 
 [[unit]]
@@ -243,6 +254,8 @@ name = "pg-snapshot-pull"
 files = ["pg-snapshot-pull.service", "pg-snapshot-pull.timer", "pg-snapshot-pull-health.service"]
 # Readers pull the snapshot that the keeper publishes (D-818).
 hosts = ["worker", "wsl"]
+config_files = ["reader.json"]
+skip_unconfigured = true
 first_run = "systemctl --user start pg-snapshot-pull.service exits 0 and the local plan copy is newer"
 
 [[unit]]
@@ -284,6 +297,7 @@ files = ["plangraph-quota-alarms.service", "plangraph-quota-alarms.timer"]
 hosts = ["keeper"]
 env_files = ["quota-alarms.env"]
 env_family = "quota-alarms"
+skip_unconfigured = true
 first_run = "systemctl --user start plangraph-quota-alarms.service exits 0 (QUOTA_SNAPSHOT_DB is set in the env file)"
 
 [[unit]]

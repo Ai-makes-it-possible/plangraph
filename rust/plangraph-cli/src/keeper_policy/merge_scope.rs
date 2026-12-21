@@ -185,6 +185,36 @@ fn check_cursor(
     tip: &str,
     deadline: Instant,
 ) -> Result<()> {
+    find_cursor(repo, tip, deadline, |commit| commit == base)?
+        .map(|_| ())
+        .ok_or_else(|| "merge scope cursor is outside the retained first-parent history".into())
+}
+
+/// Take the newest recorded merge actually on this repository's default history.
+pub(super) fn bootstrap_cursor(
+    repo: &Path,
+    tip: &str,
+    recorded: &BTreeSet<ObjectId>,
+    deadline: Instant,
+) -> Result<String> {
+    if recorded.is_empty() {
+        return Ok(tip.to_owned());
+    }
+    let repo = gix::open_opts(repo, gix::open::Options::isolated())
+        .map_err(|_| "cannot open merge scope repository")?;
+    Ok(
+        find_cursor(&repo, tip, deadline, |commit| recorded.contains(&commit))?
+            .map_or_else(|| tip.to_owned(), |seed| seed.to_string()),
+    )
+}
+
+/// Walk the bounded first-parent history shared by normal and automatic cursor selection.
+fn find_cursor(
+    repo: &gix::Repository,
+    tip: &str,
+    deadline: Instant,
+    matches: impl Fn(ObjectId) -> bool,
+) -> Result<Option<ObjectId>> {
     let mut current = ObjectId::from_hex(tip.as_bytes()).map_err(|_| "invalid pinned tip")?;
     for _ in 0..=MAX_COMMITS {
         if Instant::now() >= deadline {
@@ -193,15 +223,15 @@ fn check_cursor(
         let commit = repo
             .find_commit(current)
             .map_err(|_| "merge scope history is incomplete")?;
-        if current == base {
-            return Ok(());
+        if matches(current) {
+            return Ok(Some(current));
         }
         let Some(parent) = commit.parent_ids().next() else {
             break;
         };
         current = parent.detach();
     }
-    Err("merge scope cursor is outside the retained first-parent history".into())
+    Ok(None)
 }
 
 pub(super) fn pin(repo: &Path, reference: &str, deadline: Instant) -> Result<String> {

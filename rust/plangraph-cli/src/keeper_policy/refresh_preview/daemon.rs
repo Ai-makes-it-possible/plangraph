@@ -1,5 +1,11 @@
 //! Run scoped automatic closes inside Keeper's existing authenticated writer.
-use super::{installation, repos, scope, Ledger, Object, Options, Python, Result, Session};
+use super::{installation, repos, scope, seed, Ledger, Object, Options, Python, Result, Session};
+#[path = "daemon_pages.rs"]
+mod daemon_pages;
+use daemon_pages::Pages;
+#[cfg(test)]
+#[path = "daemon_tests.rs"]
+pub(super) mod tests;
 use pg_worker_core::{lockfile, run::record_io};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -85,6 +91,7 @@ fn options(settings: &Settings, full: bool) -> Options {
         retry_keys: BTreeSet::new(),
         full,
         cursor_state: None,
+        bootstrap: None,
     }
 }
 
@@ -128,7 +135,8 @@ fn run_pass(
     };
     let ledger = Ledger::read(&settings.cursor_state)?;
     options.cursors = std::mem::take(&mut request.since);
-    if !options.full {
+    let bootstrap = !options.full && options.cursors.is_empty() && ledger.repositories().is_empty();
+    if !options.full && !bootstrap {
         options.resume_cursor(&ledger)?;
     }
     let scratch;
@@ -146,6 +154,9 @@ fn run_pass(
         repos::Repositories::new(scratch.path()).project(&mut config)?;
         Session::new(py, &settings.config, &config)?
     };
+    if bootstrap {
+        options.bootstrap = Some(seed::recorded_merges(&session)?);
+    }
     let failure = py.capture_scan_failures(&session.refresh)?;
     let started = std::time::Instant::now();
     let mut scope = session.refresh(&options, Some(&ledger), false)?;
@@ -177,7 +188,7 @@ fn run_pass(
     let report = report?;
     if request.apply {
         let bundle = session.refresh.attr("_bundle")?;
-        if let Some(scope) = scope {
+        if let Some(scope) = scope.filter(|_| !bootstrap) {
             scope.verify(&session)?;
             scope.settle_applied(&ledger, &settings.cursor_state, &report.closed)?;
         } else {
@@ -226,17 +237,6 @@ fn lock_pass(path: &Path) -> Result<lockfile::LockGuard> {
     lockfile::try_lock(&parent.join(format!("{name}.pass.lock")))
         .map_err(|error| format!("lock merge close pass: {error}"))?
         .ok_or_else(|| "merge close pass already running".into())
-}
-
-#[derive(Default)]
-struct Pages {
-    closed: BTreeSet<String>,
-    pending: BTreeSet<String>,
-    listed: Vec<Value>,
-    would_close: Vec<Value>,
-    deployments: Vec<Value>,
-    parts: Vec<Value>,
-    errors: BTreeMap<String, Value>,
 }
 
 /// Keep each authoritative applying page under the daemon's ordinary writer lock.
@@ -379,40 +379,4 @@ fn publish_snapshot(session: &Session<'_>) -> Result<()> {
             .method("write_snapshot", &[server, &server.attr("system")?])?;
     }
     Ok(())
-}
-
-impl Pages {
-    fn add(&mut self, page: &Value) -> Result<()> {
-        let rows = |field: &str| {
-            page[field]
-                .as_array()
-                .ok_or_else(|| format!("Keeper close reply omitted {field}"))
-        };
-        for row in rows("closed")? {
-            let key = row["key"]
-                .as_str()
-                .ok_or("Keeper close reply omitted a key")?;
-            self.closed.insert(key.to_owned());
-            self.pending.remove(key);
-        }
-        for field in ["listed", "deployment_pending", "parts", "would_close"] {
-            for row in rows(field)? {
-                let key = row["key"]
-                    .as_str()
-                    .ok_or("Keeper close reply omitted a key")?;
-                if !self.closed.contains(key) {
-                    self.pending.insert(key.to_owned());
-                }
-            }
-        }
-        self.listed.extend_from_slice(rows("listed")?);
-        self.deployments
-            .extend_from_slice(rows("deployment_pending")?);
-        self.parts.extend_from_slice(rows("parts")?);
-        self.would_close.extend_from_slice(rows("would_close")?);
-        if let Some(errors) = page["scan_errors"].as_object() {
-            self.errors.extend(errors.clone());
-        }
-        Ok(())
-    }
 }

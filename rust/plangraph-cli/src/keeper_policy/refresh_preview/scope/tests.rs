@@ -12,6 +12,7 @@ fn scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch() {
     let command = crate::test_python::command();
     let interpreter = PathBuf::from(command.get_program());
     let py = Python::new(&shared_library(&interpreter).unwrap(), &interpreter).unwrap();
+    super::super::daemon::tests::assert_automatic_cursor_bootstrap(&py);
     let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src");
     py.module("sys")
         .unwrap()
@@ -225,6 +226,7 @@ fn prepare_and_settle_real_refs(py: &Python, session: &Session<'_>, scan: &Objec
         retry_keys: BTreeSet::from(["demo:WAIT".into()]),
         full: false,
         cursor_state: None,
+        bootstrap: None,
     };
     let selection = Selection::prepare(session, &options, Some(&ledger)).unwrap();
     assert_eq!(

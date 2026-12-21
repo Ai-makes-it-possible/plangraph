@@ -8,6 +8,7 @@ use crate::land::deploy_host::{RealSys, Sys};
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
+    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -46,13 +47,11 @@ pub(super) fn install(
         writes,
         mut records,
         activate: targets,
+        disarm,
         retired,
     } = plan;
     let dir = unit_dir(host.home);
-    #[cfg(target_os = "linux")]
-    let sys = host.sys;
-    #[cfg(not(target_os = "linux"))]
-    let sys = &RealSys;
+    let sys = host.systemd();
     let reload = !writes.is_empty() || !targets.is_empty() || !retired.is_empty();
     remove_retired(sys, &retired)?;
     if !writes.is_empty() {
@@ -61,7 +60,7 @@ pub(super) fn install(
         }
         fs::create_dir_all(&dir)?;
         for (path, bytes) in writes {
-            crate::atomic::write_keeping_permissions(&path, &bytes)
+            write_unit(&path, &bytes)
                 .map_err(|error| io::Error::other(format!("{}: {error}", path.display())))?;
         }
     }
@@ -69,19 +68,57 @@ pub(super) fn install(
         systemctl(sys, &["daemon-reload"])?;
     }
 
+    for unit in disarm {
+        systemctl(sys, &["disable", "--now", &unit])?;
+    }
     for (family, name) in targets {
-        let record = if crate::deploy_manifest::live::unit_owner_hold(&family, host.home) {
-            systemctl(sys, &["disable", "--now", &name])?;
-            UnitRecord::installed(crate::deploy_manifest::live::OWNER_HOLD)
-        } else {
-            activate(sys, &name, snapshot.as_deref_mut())?
-        };
+        let record = activate(sys, &name, snapshot.as_deref_mut())?;
         records
             .get_mut(&family)
             .expect("manifest family")
             .insert(name, record);
     }
     Ok(records)
+}
+
+/// Inspect a unit destination while accepting a checkout link as a replaceable entry.
+pub(super) fn unit_destination(path: &Path) -> io::Result<Option<fs::Metadata>> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() || metadata.is_symlink() => Ok(Some(metadata)),
+        Ok(_) => Err(io::Error::other(
+            "unit target must be a regular file or symlink",
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Publish a unit without following its old symlink or taking permissions from its referent.
+fn write_unit(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let permissions = unit_destination(path)?
+        .filter(fs::Metadata::is_file)
+        .map(|metadata| metadata.permissions());
+    crate::atomic::stage_replacement(path, |file| {
+        file.write_all(bytes)?;
+        if let Some(permissions) = permissions {
+            file.set_permissions(permissions)?;
+        }
+        Ok(())
+    })
+}
+
+/// Restore the link entry that was present before publishing a unit.
+#[cfg(unix)]
+pub(super) fn restore_unit_link(path: &Path, link: &Path) -> io::Result<()> {
+    unit_destination(path)?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::other("missing parent"))?;
+    let stage = tempfile::tempdir_in(parent)?;
+    let staged = stage.path().join("unit");
+    std::os::unix::fs::symlink(link, &staged)?;
+    fs::rename(staged, path)?;
+    fs::File::open(parent)?.sync_all()
 }
 
 /// Check installed definitions and the reported disposition for the current roles and hold.
@@ -101,8 +138,9 @@ pub(super) fn verify(
         writes,
         mut records,
         activate,
+        disarm,
         retired,
-    } = prepare(repo, release, home, &explicit)?;
+    } = prepare(repo, release, home, &explicit, &RealSys)?;
     if let Some(path) = retired.first() {
         return Err(io::Error::other(format!(
             "retired unit remains installed at {}",
@@ -115,20 +153,18 @@ pub(super) fn verify(
             path.display()
         )));
     }
+    for name in disarm {
+        let (_, state) = query(&RealSys, &["is-enabled", &name])?;
+        let (_, activity) = query(&RealSys, &["is-active", &name])?;
+        if !held_inactive(Some(state.trim()), Some(activity.trim())) {
+            return Err(io::Error::other(format!(
+                "{name} is not confirmed disabled and inactive during owner_hold"
+            )));
+        }
+    }
     for (family, name) in activate {
-        let disposition = if crate::deploy_manifest::live::unit_owner_hold(&family, home) {
-            let (_, state) = query(&RealSys, &["is-enabled", &name])?;
-            let (_, activity) = query(&RealSys, &["is-active", &name])?;
-            if !held_inactive(Some(state.trim()), Some(activity.trim())) {
-                return Err(io::Error::other(format!(
-                    "{name} is not confirmed disabled and inactive during owner_hold"
-                )));
-            }
-            UnitRecord::installed(crate::deploy_manifest::live::OWNER_HOLD)
-        } else {
-            disposition(&RealSys, &name)?
-                .ok_or_else(|| io::Error::other(format!("{name} is not enabled")))?
-        };
+        let disposition = disposition(&RealSys, &name)?
+            .ok_or_else(|| io::Error::other(format!("{name} is not enabled")))?;
         records
             .get_mut(&family)
             .expect("manifest family")
@@ -140,6 +176,18 @@ pub(super) fn verify(
         ));
     }
     Ok(())
+}
+
+/// Exclude intentionally withheld units from release-health attribution.
+pub(super) fn withheld(receipt: &serde_json::Value, unit: &str) -> bool {
+    receipt["units"].as_object().is_some_and(|families| {
+        families.values().any(|family| {
+            family[unit]["skipped"].as_str().is_some_and(|reason| {
+                reason == crate::deploy_manifest::live::OWNER_HOLD
+                    || reason.starts_with(super::unit_preconditions::MISSING_INPUTS)
+            })
+        })
+    })
 }
 
 /// Return the observed enablement, or indicate that the unit needs enabling.
@@ -227,7 +275,7 @@ fn systemctl(sys: &dyn Sys, args: &[&str]) -> io::Result<()> {
 }
 
 /// Invoke the user systemd manager through the host runner.
-fn query(sys: &dyn Sys, args: &[&str]) -> io::Result<(bool, String)> {
+pub(super) fn query(sys: &dyn Sys, args: &[&str]) -> io::Result<(bool, String)> {
     let mut argv = vec!["systemctl", "--user"];
     argv.extend(args);
     sys.run(&argv).map_err(io::Error::other)

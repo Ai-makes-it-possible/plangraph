@@ -1,5 +1,7 @@
 //! Durable restore set for a host release cycle.
-use super::super::units::{restore_activation, UndoActivation};
+#[cfg(unix)]
+use super::super::units::restore_unit_link;
+use super::super::units::{restore_activation, unit_destination, UndoActivation};
 use super::{git, health_checks::command, recovery_receipt, stamp_path, state_path, Config};
 use crate::atomic;
 use serde::{Deserialize, Serialize};
@@ -14,6 +16,8 @@ use std::{
 struct FileBackup {
     target: PathBuf,
     copy: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    link: Option<PathBuf>,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -197,6 +201,17 @@ impl Snapshot {
         paths: &[PathBuf],
     ) -> io::Result<()> {
         self.reload = true;
+        for path in paths {
+            if !self.files.iter().any(|backup| &backup.target == path)
+                && unit_destination(path)?.is_some_and(|metadata| metadata.is_symlink())
+            {
+                self.files.push(FileBackup {
+                    target: path.clone(),
+                    copy: None,
+                    link: Some(fs::read_link(path)?),
+                });
+            }
+        }
         self.capture_paths(paths).map_err(io::Error::other)
     }
 
@@ -243,6 +258,11 @@ impl Snapshot {
         }
         restore_activation(&self.activation).map_err(|error| error.to_string())?;
         for backup in &self.files {
+            #[cfg(unix)]
+            if let Some(link) = &backup.link {
+                restore_unit_link(&backup.target, link).map_err(|error| error.to_string())?;
+                continue;
+            }
             if let Some(copy) = &backup.copy {
                 replace(copy, &backup.target)?;
             } else {
@@ -287,7 +307,11 @@ impl Snapshot {
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error.to_string()),
         };
-        self.files.push(FileBackup { target, copy });
+        self.files.push(FileBackup {
+            target,
+            copy,
+            link: None,
+        });
         Ok(())
     }
 

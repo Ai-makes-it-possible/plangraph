@@ -1,5 +1,6 @@
 [Unit]
 Description=Alarm on detached, wrong-branch or tracked-dirty production checkout
+ConditionPathExists=%h/.config/plangraph/prod-checkout.env
 
 [Service]
 Type=oneshot

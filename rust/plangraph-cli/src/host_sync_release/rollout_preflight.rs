@@ -1,5 +1,5 @@
 //! Gate a candidate revision and choose its activation source.
-use super::super::{object_id, refresh_main::fetch_main, ReleaseStamp};
+use super::super::{object_id, refresh_main::fetch_main, unit_plan, ReleaseStamp};
 use super::health_checks::failed_units;
 use super::{
     atomic, binary_dir, defer, git, markers, preview, readback, receipt, receipt_path, restore,
@@ -40,10 +40,6 @@ impl Cycle<'_> {
         let mut gh = Gh {
             repo: config.github_repo.clone(),
         };
-        if !self.dry_run {
-            self.step = "host-profile";
-            crate::host_sync::host_profile::observe_rollout(repo, self.home, &config.host);
-        }
         self.step = "fetch";
         self.sha = if self.dry_run {
             preview::remote_tip(repo)?
@@ -176,6 +172,14 @@ impl Cycle<'_> {
             "OK schema",
             format!("Keeper schema version {after} unchanged"),
         );
+        self.step = "unit-preflight";
+        unit_plan::preflight(repo, &self.sha, self.home, &config.units)
+            .map_err(|error| error.to_string())?;
+        self.trace("OK unit-preflight", "validated candidate unit inputs");
+        if !self.dry_run {
+            self.step = "host-profile";
+            crate::host_sync::host_profile::observe_rollout(repo, self.home, &config.host);
+        }
         let bin = binary_dir(self.home);
         let local_receipt = receipt_path(&shared, &self.sha, &config.host);
         self.step = "host-receipts";
