@@ -87,7 +87,7 @@ fn run_review(retry: bool, sonnet_harness: Option<&str>, mode: &str) {
     git(&repo, &["add", "changed.txt"]);
     commit("fixture");
     let head = git(&repo, &["rev-parse", "HEAD"]);
-    let hydrogen = json!({"id":"agy-gemini-helium-high", "model":"gemini-helium-high", "harness":"agy", "family":"gemini"});
+    let helium = json!({"id":"agy-gemini-helium-high", "model":"gemini-helium-high", "harness":"agy", "family":"gemini"});
     let agy_sonnet = json!({"id":"agy-claude-sonnet-5-5-high", "model":"claude-sonnet-5-5-high", "harness":"agy", "family":"claude"});
     let claude_sonnet = json!({"id":"claude-sonnet-5-5-high", "model":"claude-sonnet-5-5-high", "harness":"claude", "family":"claude"});
     let subscription = sonnet_harness == Some("claude");
@@ -97,16 +97,16 @@ fn run_review(retry: bool, sonnet_harness: Option<&str>, mode: &str) {
         None if retry => {
             json!({"id":"agy-gemini-4-neon-high", "model":"gemini-4-neon-high", "harness":"agy", "family":"gemini"})
         }
-        None => hydrogen.clone(),
+        None => helium.clone(),
         Some(harness) => panic!("unexpected Sonnet harness {harness}"),
     };
     let legs = if retry && subscription {
         vec![
-            json!({"id":"free", "model":"free", "harness":"free", "family":"deepseek"}),
             leg.clone(),
+            json!({"id":"opencode-go-muse-ember", "model":"fixture-muse", "harness":"free", "family":"muse"}),
         ]
     } else if retry {
-        vec![hydrogen, leg.clone()]
+        vec![helium, leg.clone()]
     } else if sonnet_harness.is_some() {
         vec![agy_sonnet, claude_sonnet]
     } else {
@@ -224,6 +224,22 @@ fn run_review(retry: bool, sonnet_harness: Option<&str>, mode: &str) {
     }
     let attempts = record["attempts"].as_array().unwrap();
     assert_eq!(attempts.len(), if retry { 2 } else { 1 });
+    if retry {
+        let primary = if subscription {
+            "opencode-go-muse-ember"
+        } else {
+            "agy-gemini-helium-high"
+        };
+        assert_eq!(record["plan"]["first_leg"]["id"], primary);
+        assert_eq!(attempts[0]["leg"]["id"], primary);
+        assert!(attempts[0]["skip_reason"]
+            .as_str()
+            .unwrap()
+            .contains("RESOURCE_EXHAUSTED"));
+        if subscription {
+            assert_eq!(attempts[0]["leg"]["effort"], "max");
+        }
+    }
     let final_attempt = attempts.last().unwrap();
     assert_eq!(final_attempt["status"], "completed");
     assert_eq!(final_attempt["leg"]["id"], leg["id"]);

@@ -127,8 +127,8 @@ fn policy_prioritizes_available_legs_and_preserves_required_slots() {
         available,
         [
             "agy-gemini-helium-high",
-            "opencode-go-subq-savant",
-            "opencode-go-muse-ember"
+            "opencode-go-muse-ember",
+            "opencode-go-subq-savant"
         ]
     );
     assert_eq!(

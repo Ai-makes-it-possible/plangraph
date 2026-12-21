@@ -170,9 +170,9 @@ print(json.dumps({
         &ids[..5],
         serde_json::json!([
             "agy-gemini-helium-high",
-            "opencode-go-subq-savant",
             "opencode-go-muse-ember",
             "opencode-meta-muse-ember",
+            "opencode-go-subq-savant",
             "claude-sonnet-5-5-high",
         ])
         .as_array()

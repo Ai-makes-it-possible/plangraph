@@ -361,9 +361,8 @@ writer family. `opencode-go-deepseek-v4-flash` can substitute for SubQ.
 `missing_key: META_API_KEY` while the key is absent). `opencode-go-subq-savant`
 (`opencode-go/subq-savant-1.4-free`, family `subq`, 4,194,304-token window, `benchmark_optional=True`)
 serves research and review and participates in the D-7340 required review chain.
-D-7362/D-7363 prefer Helium high for ordinary native reviews, followed by SubQ
-or Muse Ember at max effort.
-Sonnet high follows when Helium and the SubQ/Muse alternatives are unavailable.
+D-7362/D-7363 prefer Helium high for ordinary native reviews, followed by
+Muse Ember at max effort, then SubQ Savant. Sonnet high follows those seats.
 Protected, witnessed and paired reviews keep their own seat requirements.
 A review route that cannot seat its families refuses before any run is queued, base admission or context pack, with `two distinct review families unavailable: seated <families>; missing <family> (<leg>: <skip reason>), ...` (`planner.seats.plan_refusal_reason`).
 An ordinary required review pair takes the first two distinct canonical families

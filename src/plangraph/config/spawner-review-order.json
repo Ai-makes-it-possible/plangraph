@@ -2,9 +2,9 @@
   "native": {
     "ids": [
       "agy-gemini-helium-high",
-      "opencode-go-subq-savant",
       "opencode-go-muse-ember",
       "opencode-meta-muse-ember",
+      "opencode-go-subq-savant",
       "claude-sonnet-5-5-high",
       "agy-claude-sonnet-5-5-high",
       "opencode-go-deepseek-v4-flash",
@@ -30,9 +30,9 @@
       "mimo-v2.6-pro": 8,
       "opencode-deepseek-v4.1-flash-free": 9,
       "opencode-go-deepseek-v4-flash": 6,
-      "opencode-go-muse-ember": 2,
-      "opencode-go-subq-savant": 1,
-      "opencode-meta-muse-ember": 3
+      "opencode-go-muse-ember": 1,
+      "opencode-go-subq-savant": 3,
+      "opencode-meta-muse-ember": 2
     },
     "unlisted": 15
   },
@@ -76,9 +76,9 @@
   "probe": {
     "ids": [
       "agy-gemini-helium-high",
-      "opencode-go-subq-savant",
       "opencode-go-muse-ember",
       "opencode-meta-muse-ember",
+      "opencode-go-subq-savant",
       "claude-sonnet-5-5-high",
       "agy-claude-sonnet-5-5-high",
       "opencode-go-deepseek-v4-flash",
@@ -106,9 +106,9 @@
       "opencode-deepseek-v4.1-flash-free": 9,
       "opencode-go-deepseek-v4-flash": 6,
       "opencode-go-kimi-k3.1-pro": 13,
-      "opencode-go-muse-ember": 2,
-      "opencode-go-subq-savant": 1,
-      "opencode-meta-muse-ember": 3
+      "opencode-go-muse-ember": 1,
+      "opencode-go-subq-savant": 3,
+      "opencode-meta-muse-ember": 2
     },
     "unlisted": 16
   }

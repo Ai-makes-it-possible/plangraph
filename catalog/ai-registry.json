@@ -1849,9 +1849,9 @@
   "policy": {
     "spawner_review_order": [
       "agy-gemini-helium-high",
-      "opencode-go-subq-savant",
       "opencode-go-muse-ember",
       "opencode-meta-muse-ember",
+      "opencode-go-subq-savant",
       "claude-sonnet-5-5-high",
       "agy-claude-sonnet-5-5-high",
       "opencode-go-deepseek-v4-flash",
@@ -2068,9 +2068,9 @@
     },
     "review_fallback_order": [
       "agy-gemini-helium-high",
-      "opencode-go-subq-savant",
       "opencode-go-muse-ember",
       "opencode-meta-muse-ember",
+      "opencode-go-subq-savant",
       "claude-sonnet-5-5-high",
       "agy-claude-sonnet-5-5-high",
       "opencode-go-deepseek-v4-flash",

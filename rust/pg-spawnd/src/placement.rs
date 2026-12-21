@@ -288,18 +288,7 @@ fn route_plan(state: &Path, args: &Args) -> Result<String, ToolError> {
             .unwrap_or("implement"),
     );
     let prepared = run(state, argv, Duration::from_secs(30), false)?;
-    let reference = &review_args["card"]["diff_ref"];
-    if role == "review"
-        && reference.is_object()
-        && !crate::cli_review::guarded_review(&review_args)
-        && crate::prompt_git::route_changed_files(reference).is_none_or(|paths| {
-            paths
-                .iter()
-                .any(|path| crate::cli_review::sensitive_path(path))
-        })
-    {
-        review_args.get_mut("card").unwrap()["privacy_sensitive"] = Value::Bool(true);
-    }
+    protect_review_diff(&mut review_args);
     let text = if native_muse || crate::muse::pinned(args) {
         let plan: Value =
             serde_json::from_str(&prepared).map_err(|_| parameter("invalid route plan"))?;
@@ -366,6 +355,24 @@ fn route_plan(state: &Path, args: &Args) -> Result<String, ToolError> {
     );
     crate::review_health::demote(state, &mut plan, &records);
     Ok(plan.to_string())
+}
+
+/// Guard review ranking when the diff contains sensitive paths or Git cannot list them.
+fn protect_review_diff(args: &mut Args) {
+    let Some(reference) = args.get("card").and_then(|card| card.get("diff_ref")) else {
+        return;
+    };
+    if args.get("role").is_some_and(|role| role == "review")
+        && reference.is_object()
+        && !crate::cli_review::guarded_review(args)
+        && crate::prompt_git::route_changed_files(reference).is_none_or(|paths| {
+            paths
+                .iter()
+                .any(|path| crate::cli_review::sensitive_path(path))
+        })
+    {
+        args.get_mut("card").unwrap()["privacy_sensitive"] = Value::Bool(true);
+    }
 }
 
 /// Record the catalog ceilings in each routed review leg.

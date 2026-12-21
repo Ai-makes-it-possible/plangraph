@@ -83,12 +83,18 @@ pub(crate) fn select(args: &Args, text: String) -> Result<String, ToolError> {
         .collect();
     let first = legs.first().ok_or_else(|| parameter(NO_LEG))?;
     let mut before_first = admitted.iter().take_while(|leg| leg["id"] != first["id"]);
-    if before_first.any(witnessed_leg)
-        || (first["id"] == HELIUM_ID
-            && first["id"] != plan["first_leg"]["id"]
-            && plan["review_order_protected"] == true)
+    if before_first.any(witnessed_leg) {
+        return Err(parameter(format!(
+            "{kind} would place an unwitnessed review leg ahead of a witness-capable leg"
+        )));
+    }
+    if first["id"] == HELIUM_ID
+        && first["id"] != plan["first_leg"]["id"]
+        && plan["review_order_protected"] == true
     {
-        return Err(parameter(NO_LEG));
+        return Err(parameter(format!(
+            "{kind} would change the first leg of a protected review route"
+        )));
     }
     bind_first(&mut plan, first.clone());
     plan["legs"] = json!(legs);
@@ -118,14 +124,16 @@ fn project_helium(plan: &mut Value) {
             project_leg(leg);
         }
     }
-    for row in plan
-        .get_mut("seat_coverage")
-        .and_then(Value::as_array_mut)
-        .into_iter()
-        .flatten()
-    {
-        if row["leg"] == LEGACY_ID {
-            row["leg"] = json!(HELIUM_ID);
+    for field in ["seat_coverage", "candidates"] {
+        for row in plan
+            .get_mut(field)
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            if row["leg"] == LEGACY_ID {
+                row["leg"] = json!(HELIUM_ID);
+            }
         }
     }
     for id in plan

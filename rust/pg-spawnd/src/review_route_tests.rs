@@ -2,7 +2,7 @@ use super::*;
 
 /// Priority uses only the legs admitted by the serving route.
 #[test]
-fn ordinary_review_prefers_helium_then_gateway_then_sonnet() {
+fn ordinary_review_prefers_helium_then_muse_then_subq_then_sonnet() {
     let args = json!({"role":"review"});
     let helium = json!({"id":LEGACY_ID,"model":LEGACY_MODEL,"harness":"agy"});
     let subq = json!({"id":"opencode-go-subq-savant","harness":"opencode"});
@@ -16,6 +16,10 @@ fn ordinary_review_prefers_helium_then_gateway_then_sonnet() {
         ),
         (
             vec![sonnet.clone(), muse.clone(), subq.clone()],
+            "opencode-go-muse-ember",
+        ),
+        (
+            vec![sonnet.clone(), subq.clone()],
             "opencode-go-subq-savant",
         ),
         (vec![sonnet.clone(), muse.clone()], "opencode-go-muse-ember"),
@@ -37,7 +41,7 @@ fn ordinary_review_prefers_helium_then_gateway_then_sonnet() {
 }
 
 fn planned_review() -> Value {
-    let sonnet = json!({"id":SONNET_HIGH_MODEL,"harness":"claude","family":"anthropic"});
+    let sonnet = json!({"id":SONNET_HIGH_MODEL,"harness":"claude","model":SONNET_HIGH_MODEL,"family":"anthropic"});
     let helium = json!({"id":LEGACY_ID,"model":LEGACY_MODEL,"harness":"agy","family":"gemini"});
     let subq = json!({"id":"opencode-go-subq-savant","harness":"opencode","family":"subq"});
     json!({
@@ -166,6 +170,64 @@ fn projection_does_not_rewrite_writer_snapshot_or_diagnostics() {
         plan["review_seats"][1]["id"]
     );
     assert_eq!(output["seat_coverage"][1], plan["seat_coverage"][1]);
+}
+
+#[test]
+fn helium_candidate_scores_survive_attempt_and_shadow_projection() {
+    let mut plan = planned_review();
+    plan["candidates"] = json!([
+        {"leg":LEGACY_ID,"u_core":0.75,"p_source":"measured","n":13,"note":LEGACY_ID},
+        {"leg":SONNET_HIGH_MODEL,"u_core":0.4}
+    ]);
+    let output = routed(json!({"role":"review"}), &plan);
+    assert_eq!(output["candidates"][0]["leg"], HELIUM_ID);
+    assert_eq!(output["candidates"][0]["note"], LEGACY_ID);
+    assert_eq!(output["candidates"][1], plan["candidates"][1]);
+    let shadow = crate::route_utility_shadow::line("review", &output, 1.0);
+    assert_eq!(shadow["u_core"][HELIUM_ID], 0.75);
+    assert_eq!(shadow["utility"][0], HELIUM_ID);
+    let receipt = crate::attempt_outcome::project(json!({
+        "run_id":"run-fixture","host":"fixture","role":"review","status":"completed",
+        "ended":1,"exit_code":0,"chosen_leg":output["first_leg"],"plan":output
+    }))
+    .unwrap();
+    assert_eq!(
+        receipt["route"]["top5"][0],
+        json!({"leg":HELIUM_ID,"u_core":0.75,"p_source":"measured","n":13,"effort":null})
+    );
+}
+
+#[test]
+fn cli_selectors_report_witness_precedence_for_both_harnesses() {
+    for model in ["omniroute/example/reviewer", "mimo/reviewer"] {
+        let mut plan = planned_review();
+        let witness = json!({"id":"witness","harness":"opencode","model":model});
+        plan["legs"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, witness.clone());
+        plan["first_leg"] = witness;
+        for kind in ["agy-cli", "claude-cli"] {
+            let args = json!({"role":"review","leg":kind});
+            let error = select(args.as_object().unwrap(), plan.to_string()).unwrap_err();
+            assert_eq!(
+                error.into_error_data().message,
+                format!(
+                    "{kind} would place an unwitnessed review leg ahead of a witness-capable leg"
+                )
+            );
+        }
+    }
+}
+
+#[test]
+fn cli_selector_reports_protected_first_leg() {
+    let args = json!({"role":"review","leg":"agy-cli","card":{"risk_tags":["auth"]}});
+    let error = select(args.as_object().unwrap(), planned_review().to_string()).unwrap_err();
+    assert_eq!(
+        error.into_error_data().message,
+        "agy-cli would change the first leg of a protected review route"
+    );
 }
 
 #[test]

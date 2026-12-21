@@ -4,15 +4,14 @@ fn exercise_failover(first_command: &str, startup_fault: &str) -> serde_json::Va
     let mut fixture = Fixture::new("exit 1", json!("review"), &[]);
     let leg = |id, model, family| json!({"id":id,"harness":"claude","model":model,"family":family});
     let first = leg("agy-gemini-helium-high", "fixture-first", "google");
-    let alternate = leg("claude-sonnet", "fixture-alternate", "anthropic");
+    let alternate = leg("opencode-go-muse-ember", "fixture-muse", "muse");
     let deepseek = leg(
         "opencode-go-deepseek-v4-flash",
         "fixture-deepseek",
         "deepseek",
     );
-    let muse = leg("opencode-go-muse-ember", "fixture-muse", "muse");
     let plan = json!({
-        "first_leg":first, "legs":[first,alternate,deepseek,muse], "review_seats":[first],
+        "first_leg":first, "legs":[first,deepseek,alternate], "review_seats":[first],
         "smart_review_candidates":[first["id"],alternate["id"]], "reasons":["smart_review_seat"]
     });
     let state = fixture.state.path();
@@ -36,7 +35,12 @@ fn exercise_failover(first_command: &str, startup_fault: &str) -> serde_json::Va
 request=$(cat)
 case "$request" in
   *fixture-first*) printf '%s' {first};;
-  *fixture-alternate*)
+  *fixture-muse*)
+    if [ -f {state}/muse-retried ]; then
+        printf '%s' {other}
+        exit 0
+    fi
+    touch {state}/muse-retried || exit 5
     if [ {fault} = archive ]; then
         run=$(printf '%s' "$request" | sed -nE 's/.*"run_id"[[:space:]]*:[[:space:]]*"(run-[a-zA-Z0-9]+)".*/\1/p')
         test -n "$run" || exit 2
@@ -74,7 +78,9 @@ fn timed_out_or_stalled_smart_reviews_retry_an_independent_family() {
         let run = exercise_failover(command, "none");
         assert_eq!(run["status"], "completed", "{command}: {run}");
         assert_eq!(run["attempts"][0]["leg"]["family"], "google", "{run}");
-        assert_eq!(run["chosen_leg"]["family"], "anthropic", "{run}");
+        assert_eq!(run["chosen_leg"]["id"], "opencode-go-muse-ember", "{run}");
+        assert_eq!(run["chosen_leg"]["family"], "muse", "{run}");
+        assert_eq!(run["attempts"][1]["leg"]["effort"], "max", "{run}");
         assert_eq!(run["attempts"].as_array().unwrap().len(), 2, "{run}");
     }
 }
@@ -87,7 +93,16 @@ fn a_retry_that_cannot_start_keeps_the_pair_and_first_attempt() {
         let run = exercise_failover("printf 'incomplete review\\n'; exit 1", startup_fault);
         assert_eq!(run["status"], "failed", "{startup_fault}: {run}");
         assert_eq!(run["attempts"][0]["skip_reason"], "harness exit 1", "{run}");
-        assert_eq!(run["attempts"][1]["leg"]["family"], "anthropic", "{run}");
+        assert_eq!(
+            run["attempts"][0]["leg"]["id"], "agy-gemini-helium-high",
+            "{run}"
+        );
+        assert_eq!(
+            run["attempts"][1]["leg"]["id"], "opencode-go-muse-ember",
+            "{run}"
+        );
+        assert_eq!(run["attempts"][1]["leg"]["family"], "muse", "{run}");
+        assert_eq!(run["attempts"][1]["leg"]["effort"], "max", "{run}");
         assert_eq!(
             run["attempts"][1]["status"],
             if startup_fault == "archive" {
