@@ -1,0 +1,35 @@
+project: plangraph
+cards:
+  MERGE-COMMIT-EVIDENCE-FOR-FLAGGED-PROJECTS:
+    outcome: "Allow opted-in peer projects to use their trailed plain first-parent main merges as automatic close landing evidence."
+    read_set:
+      - "src/plangraph/keeper/config.py"
+      - "src/plangraph/keeper/context_sources.py"
+      - "src/plangraph/keeper/store_waiver.py"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/observations.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs"
+    write_set:
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/plain.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery.rs"
+      - "docs/keeper-operations.md"
+      - "capabilities.toml"
+      - "changelog.d/MERGE-COMMIT-EVIDENCE-FOR-FLAGGED-PROJECTS.md"
+      - "rust/plangraph-cli/src/keeper_policy/deploy_snapshot.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/observations.rs"
+      - "docs/site-config.md"
+    exports:
+      - "Keeper site config repos.PROJECT.allow_plain_merge_landing"
+    forbid_paths:
+      - "src/plangraph/keeper/"
+    smoke_checks:
+      - git diff --check
+    check_cmd: >-
+      cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch
+    heldout_check: null
+    window_class: 128k
+    risk_tags: [public-contract, live-step]
+    estimate_tokens: 18000

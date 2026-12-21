@@ -1,0 +1,13 @@
+path	disposition	budget	entry_points	label
+.github/workflows/tests.yml	write	-	verified guard execution for affected CI and full queue	changed
+rust/plangraph-cli/src/ci_select/command.rs	write	-	guard command dispatch and affected selection	changed
+rust/plangraph-cli/src/ci_select/guards.rs	write	-	expected set, subprocess observation and receipt verification	new
+rust/plangraph-cli/src/ci_select/gate.rs	write	-	required general pytest result	changed
+rust/plangraph-cli/src/ci_select/mod.rs	write	-	register guard module	changed
+rust/plangraph-cli/src/ci_select/policy_tests.rs	write	-	selector and gate requirements	changed
+rust/plangraph-cli/tests/ci_workflow_rules/pytest_selection.rs	write	-	full and affected invocation coverage	changed
+rust/plangraph-cli/tests/ci_select_entry/selection.rs	write	-	compiled guard commands	changed
+docs/ci-gate.md	write	-	required observation	changed
+docs/TESTING.md	write	-	guard fixture and reproduction	changed
+changelog.d/LE-WRITER-FAST-CHECKS-SKIP-TREE-WIDE-GUARD-TESTS.md	write	-	release note	new
+rust/plangraph-cli/src/ci_select/gate-golden.json	write	-	required, skipped, text-only and tested-reuse gate cases	changed

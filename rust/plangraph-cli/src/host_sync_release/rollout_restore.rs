@@ -1,4 +1,9 @@
 //! Durable restore set for a host release cycle.
+#[cfg(unix)]
+use super::super::unit_files::restore_unit_link;
+#[cfg(unix)]
+use super::super::unit_files::unit_destination;
+use super::super::units::{restore_activation, UndoActivation};
 use super::{git, health_checks::command, recovery_receipt, stamp_path, state_path, Config};
 use crate::atomic;
 use serde::{Deserialize, Serialize};
@@ -13,6 +18,8 @@ use std::{
 struct FileBackup {
     target: PathBuf,
     copy: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    link: Option<PathBuf>,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -31,6 +38,8 @@ pub(in crate::host_sync::release) struct Snapshot {
     sha: String,
     files: Vec<FileBackup>,
     reload: bool,
+    #[serde(default)]
+    activation: Vec<UndoActivation>,
     #[serde(default)]
     restore_process_reader: bool,
     #[serde(default)]
@@ -56,7 +65,7 @@ impl Snapshot {
             config.with_keeper_backup,
             base,
             sha,
-            Some((&config.units, receipt)),
+            Some(receipt),
         )
     }
 
@@ -68,15 +77,15 @@ impl Snapshot {
         keeper: bool,
         base: &str,
         sha: &str,
-        rollout: Option<(&[String], &Path)>,
+        rollout: Option<&Path>,
     ) -> Result<Self, String> {
-        let (units, completion) = rollout
-            .map_or((&[][..], Completion::Manual), |(units, receipt)| {
-                (units, Completion::Rollout(receipt.into()))
-            });
+        let completion = rollout.map_or(Completion::Manual, |receipt| {
+            Completion::Rollout(receipt.into())
+        });
         #[cfg(target_os = "linux")]
-        let restore_process_reader = super::super::readback(repo, base, home, keeper, true)
-            .is_ok_and(|receipt| receipt["process_reader_current"] == true);
+        let restore_process_reader =
+            super::super::readback(repo, base, home, keeper, super::super::Readback::Reader)
+                .is_ok_and(|receipt| receipt["process_reader_current"] == true);
         #[cfg(not(target_os = "linux"))]
         let restore_process_reader = false;
         let mut snapshot = Self {
@@ -85,7 +94,8 @@ impl Snapshot {
             base: base.into(),
             sha: sha.into(),
             files: Vec::new(),
-            reload: !units.is_empty(),
+            reload: false,
+            activation: Vec::new(),
             restore_profile: false,
             completion,
             restore_process_reader,
@@ -97,11 +107,7 @@ impl Snapshot {
         fs::create_dir(&dir).map_err(|e| e.to_string())?;
         let state = state_path(home);
         let stamp = stamp_path(&state, keeper);
-        let installed_units = unit_dir(home);
-        let paths = [stamp.clone(), stamp.with_extension("json")]
-            .into_iter()
-            .chain(units.iter().map(|name| installed_units.join(name)));
-        for path in paths {
+        for path in [stamp.clone(), stamp.with_extension("json")] {
             snapshot.capture(path)?;
         }
         snapshot.save()?;
@@ -191,22 +197,34 @@ impl Snapshot {
         self.capture_paths(paths)
     }
 
-    /// Publish tracked unit files through same-directory replacement.
-    pub(super) fn install_units(&self, config: &Config, home: &Path) -> Result<(), String> {
-        if config.units.is_empty() {
-            return Ok(());
-        }
-        let target = unit_dir(home);
-        fs::create_dir_all(&target).map_err(|e| e.to_string())?;
-        for name in &config.units {
-            let from = self.repo.join("deploy/systemd").join(name);
-            let mode = fs::symlink_metadata(&from).map_err(|e| e.to_string())?;
-            if !mode.is_file() || mode.file_type().is_symlink() {
-                return Err(format!("{name}: candidate unit is not a regular file"));
+    /// Capture unit definitions before writing them and reload when rolling back.
+    pub(in crate::host_sync::release) fn capture_unit_files(
+        &mut self,
+        paths: &[PathBuf],
+    ) -> io::Result<()> {
+        self.reload = true;
+        #[cfg(unix)]
+        for path in paths {
+            if !self.files.iter().any(|backup| &backup.target == path)
+                && unit_destination(path)?.is_some_and(|metadata| metadata.is_symlink())
+            {
+                self.files.push(FileBackup {
+                    target: path.clone(),
+                    copy: None,
+                    link: Some(fs::read_link(path)?),
+                });
             }
-            replace(&from, &target.join(name))?;
         }
-        reload(&self.repo)
+        self.capture_paths(paths).map_err(io::Error::other)
+    }
+
+    /// Record how to undo a new start or enable before contacting systemd.
+    pub(in crate::host_sync::release) fn capture_activation(
+        &mut self,
+        change: UndoActivation,
+    ) -> io::Result<()> {
+        self.activation.push(change);
+        self.save().map_err(io::Error::other)
     }
 
     /// Roll the pinned checkout and each captured file back, keeping the journal on any failure.
@@ -241,7 +259,20 @@ impl Snapshot {
         } else if current != self.base {
             return Err("checkout moved outside the host rollout transaction".into());
         }
+        restore_activation(&self.activation).map_err(|error| error.to_string())?;
         for backup in &self.files {
+            if let Some(link) = &backup.link {
+                #[cfg(not(unix))]
+                return Err(format!(
+                    "unit link restore is unsupported: {}",
+                    link.display()
+                ));
+                #[cfg(unix)]
+                {
+                    restore_unit_link(&backup.target, link).map_err(|error| error.to_string())?;
+                    continue;
+                }
+            }
             if let Some(copy) = &backup.copy {
                 replace(copy, &backup.target)?;
             } else {
@@ -286,7 +317,11 @@ impl Snapshot {
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error.to_string()),
         };
-        self.files.push(FileBackup { target, copy });
+        self.files.push(FileBackup {
+            target,
+            copy,
+            link: None,
+        });
         Ok(())
     }
 
@@ -298,7 +333,7 @@ impl Snapshot {
 }
 
 /// Resolve the user service directory under the same XDG root systemd reads.
-pub(super) fn unit_dir(home: &Path) -> PathBuf {
+pub(in crate::host_sync::release) fn unit_dir(home: &Path) -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
         .filter(|path| !path.is_empty())
         .map_or_else(|| home.join(".config"), PathBuf::from)

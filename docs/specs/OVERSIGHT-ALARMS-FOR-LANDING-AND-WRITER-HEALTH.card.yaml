@@ -1,0 +1,44 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "OVERSIGHT-ALARMS-FOR-LANDING-AND-WRITER-HEALTH": {
+      "outcome": "Detect stalled queue landings, anomalous provenance, short writer runs, overdue reviews, excessive CI attempts and stalled Keeper closures.",
+      "read_set": [
+        "rust/plangraph-cli/src/oversight/checks/operational.rs",
+        "rust/plangraph-cli/src/oversight/checks/operational_sources.rs",
+        "rust/plangraph-cli/src/oversight/checks.toml",
+        "rust/plangraph-cli/src/oversight/runner.rs",
+        "rust/plangraph-cli/src/oversight/inbox.rs",
+        "rust/plangraph-cli/src/throughput/items_landed.rs",
+        ".github/workflows/tests.yml",
+        "AGENTS.md",
+        "rust/plangraph-cli/src/land/main_gh.rs",
+        "docs/specs/LAND-FREEZE-ON-RED-MAIN.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/oversight/checks/operational.rs",
+        "rust/plangraph-cli/src/oversight/checks/operational_sources.rs",
+        "rust/plangraph-cli/src/oversight/checks/operational_tests.rs",
+        "rust/plangraph-cli/src/oversight/checks.toml",
+        "rust/plangraph-cli/tests/oversight_operational.rs"
+      ],
+      "exports": [
+        "plangraph oversight run --due",
+        "plangraph oversight inbox",
+        "landing.queue-stall",
+        "landing.queue-provenance"
+      ],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight_operational",
+      "window_class": null,
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 27000
+    }
+  }
+}

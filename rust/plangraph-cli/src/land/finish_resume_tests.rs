@@ -5,6 +5,57 @@ const BRANCH: &str = "land/d7171-go-1347";
 const KEY_A: &str = "plangraph:CI-WAIT-RETURNS-WHEN-CI-ENDS";
 const KEY_B: &str = "plangraph:B";
 
+/// A merged PR needs positive ancestry evidence before any settlement takes place.
+#[test]
+fn finish_refuses_merge_outside_main_before_settlement() {
+    let fx = fixture();
+    let mut host = Fake::new();
+    for status in ["behind", "diverged", ""] {
+        host.merge_status = status;
+        let error = finish(&args(&fx, true), &mut host).unwrap_err();
+        assert!(error.contains("merge not verified on main"), "{error}");
+        for effect in ["go-row", "POST", "PUT", "evidence", "merge-close"] {
+            assert!(!host.called(&[effect]), "{effect}");
+        }
+    }
+    host.merge_status = "identical";
+    assert!(finish(&args(&fx, false), &mut host).is_ok());
+    host.merge_status = "ahead";
+    assert!(finish(&args(&fx, false), &mut host).is_ok());
+}
+
+/// Data-main and pending data rows are both bound to the merge recorded in the GO cell.
+#[test]
+fn finish_refuses_a_saved_row_for_a_different_merge() {
+    let fx = fixture();
+    let mut first = Fake::new();
+    first.data_checks = Outcome::Red {
+        detail: "red".into(),
+    };
+    assert!(finish(&args(&fx, true), &mut first).is_err());
+    sh_git(&fx.data, &["fetch", "-q", "origin"]);
+    sh_git(
+        &fx.data,
+        &["checkout", "-qb", BRANCH, &format!("origin/{BRANCH}")],
+    );
+    let path = fx.data.join(row::DECISIONS_LOG);
+    let log = fs::read_to_string(&path).unwrap();
+    fs::write(&path, log.replace(MERGE, PREVIOUS)).unwrap();
+    sh_git(&fx.data, &["commit", "-qam", "change saved merge"]);
+    sh_git(&fx.data, &["push", "-q", "origin", BRANCH]);
+    for published in [false, true] {
+        if published {
+            sh_git(&fx.data, &["push", "-q", "origin", "HEAD:main"]);
+        }
+        let mut host = Fake::new();
+        let error = finish(&args(&fx, true), &mut host).unwrap_err();
+        assert!(error.contains("saved GO row merge mismatch"), "{error}");
+        for effect in ["go-row", "POST", "PUT", "evidence", "merge-close"] {
+            assert!(!host.called(&[effect]), "{effect}");
+        }
+    }
+}
+
 /// A project-wide close waits until each train key has its deploy receipt.
 #[test]
 fn review_followup_failed_deploy_evidence_stops_merge_close() {
@@ -53,8 +104,8 @@ fn finish_resumes_a_go_row_after_the_project_history_was_rewritten() {
     ];
     land_on_main(&fx, row::DECISIONS_LOG, |log| {
         format!(
-            "{log}\n| D-7171 | other | GO #1347 GO-HEAD {old_head} |\n\
-             | D-7172 | plangraph | GO #1347 GO-HEAD {old_head} |\n"
+            "{log}\n| D-7171 | other | GO #1347 GO-HEAD {old_head} merged as {MERGE} (CI 123 green) |\n\
+             | D-7172 | plangraph | GO #1347 GO-HEAD {old_head} merged as {MERGE} (CI 123 green) |\n"
         )
     });
     let text = finish(&f, &mut host).unwrap().join("\n");
@@ -81,7 +132,9 @@ fn finish_resumes_a_go_row_after_the_project_history_was_rewritten() {
     );
 
     land_on_main(&fx, row::DECISIONS_LOG, |log| {
-        format!("{log}\n| D-7173 | plangraph | GO #1347 GO-HEAD {HEAD} |\n")
+        format!(
+            "{log}\n| D-7173 | plangraph | GO #1347 GO-HEAD {HEAD} merged as {MERGE} (CI 123 green) |\n"
+        )
     });
     let text = finish(&f, &mut host).unwrap().join("\n");
     assert!(text.starts_with("APPLY D-7173 GO #1347"), "{text}");

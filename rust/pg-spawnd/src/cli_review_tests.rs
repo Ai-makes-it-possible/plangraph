@@ -223,7 +223,10 @@ fn precondition_binds_exact_stamped_head_and_rejects_dirty_tree() {
     )
     .is_err());
 }
-fn completed_agy_fixture(dir: &Path) -> (RunRecord, String, String) {
+const AGY_PASS: &str = "No findings in src/lib.rs:1.\nVERDICT: PASS\nTEST_GAMING: no\n";
+
+/// Finish a bound Agy review with the supplied answer text.
+pub(super) fn completed_agy_fixture(dir: &Path, answer: &str) -> (RunRecord, String, String) {
     git_ok(dir, &["init", "-q"]);
     git_ok(
         dir,
@@ -253,7 +256,6 @@ fn completed_agy_fixture(dir: &Path) -> (RunRecord, String, String) {
         .ok()
         .unwrap();
     let log = record.path().with_file_name("live.log");
-    let answer = "No findings in src/lib.rs:1.\nVERDICT: PASS\nTEST_GAMING: no\n";
     std::fs::write(
         &log,
         format!(
@@ -271,7 +273,7 @@ fn completed_agy_fixture(dir: &Path) -> (RunRecord, String, String) {
 #[test]
 fn successful_agy_run_keeps_the_request_but_reports_no_served_witness() {
     let dir = tempfile::tempdir().unwrap();
-    let (record, head, _) = completed_agy_fixture(dir.path());
+    let (record, head, _) = completed_agy_fixture(dir.path(), AGY_PASS);
     let value = record.to_value();
     assert_eq!(value["request_side_model"], "gemini-4-hydrogen-high");
     assert_eq!(value["served_model"], "unwitnessed");
@@ -287,7 +289,7 @@ fn successful_agy_run_keeps_the_request_but_reports_no_served_witness() {
 #[test]
 fn keeper_keeps_strict_binding_for_a_historical_cli_reported_record() {
     let dir = tempfile::tempdir().unwrap();
-    let (mut record, head, id) = completed_agy_fixture(dir.path());
+    let (mut record, head, id) = completed_agy_fixture(dir.path(), AGY_PASS);
     let mut attempts = record.get("attempts").cloned().unwrap();
     for (field, value) in [
         ("served_model", "gemini-4-hydrogen-high"),
@@ -619,7 +621,7 @@ print(json.dumps(dict(argv=argv, status=record['status'])))
 }
 
 #[test]
-fn agy_argon_and_neon_review_legs_are_eligible() {
+fn agy_hydrogen_and_neon_high_are_eligible_but_argon_and_carbon_are_not() {
     let catalog: Value = serde_json::from_str(include_str!("../../../catalog/ai-registry.json"))
         .expect("AI registry is valid JSON");
     for model in ["gemini-4-hydrogen-high", "gemini-4-neon-high"] {
@@ -638,6 +640,29 @@ fn agy_argon_and_neon_review_legs_are_eligible() {
             );
         }
     }
+}
+
+/// An admitted plan from the legacy adapter cannot publish an Argon review leg.
+#[test]
+fn routed_review_excludes_argon_from_primary_and_fallback_slots() {
+    let argon = |effort| {
+        json!({"id":format!("agy-gemini-4-argon-{effort}"),
+        "harness":"agy","model":format!("gemini-4-argon-{effort}")})
+    };
+    let low = argon("low");
+    let medium = argon("medium");
+    let muse = json!({"id":"opencode-go-muse-ember","harness":"opencode",
+        "model":"opencode-go/muse-ember-1.1-free"});
+    let args = json!({"role":"review"});
+    let plan = json!({"first_leg":low,"legs":[low,muse,medium],
+        "review_seats":[low,muse],"seat_coverage":[{"leg":low["id"]},{"leg":muse["id"]}],
+        "smart_review_candidates":[medium["id"],muse["id"]],
+        "candidates":[{"leg":medium["id"],"score":5},{"leg":muse["id"],"score":4}]});
+    let routed = select(args.as_object().unwrap(), plan.to_string())
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    let routed: Value = serde_json::from_str(&routed).unwrap();
+    assert_eq!(routed["first_leg"], muse);
+    assert!(!routed.to_string().contains("agy-gemini-4-argon"));
 }
 
 #[test]

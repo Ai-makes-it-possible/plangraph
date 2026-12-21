@@ -112,7 +112,7 @@ fn run_review(retry: bool, sonnet_harness: Option<&str>, mode: &str) {
     } else {
         vec![leg.clone()]
     };
-    let tests = if sonnet_harness.is_some() {
+    let tests = if leg["model"] == "claude-sonnet-5-5-high" {
         "TESTS: cargo test -p fixture: ok\n"
     } else {
         ""

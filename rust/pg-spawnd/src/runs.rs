@@ -1,6 +1,6 @@
 //! Local runs; review quota fallthrough is supported; writer checks/continuation, delivery,
 //! dispatch refusal and D3622 liveness remain unported; packs/env use Python.
-use crate::{errors::ToolError, placement::Args};
+use crate::{errors::ToolError, launch::PreparedLaunch, placement::Args};
 use pg_worker_core::run::{
     record::{new_job_id, new_run_id, RunRecord, Status},
     slot_bind::BindError,
@@ -48,17 +48,14 @@ impl Runs {
             crate::launch::LaunchAdapter::from_env().request_for_launch(state, request, timeout)
         })
     }
-    fn spawn_using(
+    fn spawn_using<L: Into<PreparedLaunch>>(
         &self,
         state: &Path,
         args: &Args,
         host: &str,
         role: Value,
         plan: Value,
-        mut launch_adapter: impl FnMut(
-            &Path,
-            &mut Value,
-        ) -> Result<crate::launch::LaunchSpec, ToolError>,
+        mut launch_adapter: impl FnMut(&Path, &mut Value) -> Result<L, ToolError>,
     ) -> Result<Value, ToolError> {
         crate::lab::guard_prompt(args)?;
         let (run_id, job_id) = (new_run_id(), new_job_id());
@@ -98,9 +95,10 @@ impl Runs {
             "review_of":args.get("review_of"),
             "prompt":args["prompt"],"card":args["card"],"cwd":cwd.to_string_lossy(),"state":state.to_string_lossy()
         });
-        let mut launch = launch_adapter(state, &mut launch_req)?;
+        let mut launch = launch_adapter(state, &mut launch_req)?.into();
         if role == "review" && shadow.is_none() {
-            if let Some(scopes) = crate::review_part_scope::plan(args, &leg, &launch)? {
+            if let Some(scopes) = crate::review_part_scope::plan(args, &leg, &launch.spec)? {
+                drop(launch);
                 drop(admission);
                 return crate::review_part_executor::run(
                     self,
@@ -117,7 +115,7 @@ impl Runs {
                 );
             }
         }
-        let review = crate::prompt::prepare_launch(args, &leg, &mut launch, dry)?;
+        let review = crate::prompt::prepare_launch(args, &leg, &mut launch.spec, dry)?;
         crate::launch::verify_review_head(&launch_req, review.as_ref())?;
         let mut args = args.clone();
         args.insert(
@@ -168,12 +166,16 @@ impl Runs {
         leg: &Value,
         run_id: &str,
         job_id: &str,
-        mut launch: crate::launch::LaunchSpec,
+        launch: impl Into<PreparedLaunch>,
         review: Option<&crate::cli_review::Dispatch>,
         admission_fields: &Value,
         dry: bool,
         part: Option<&crate::review_part_scope::PartDispatch<'_>>,
     ) -> Result<Value, ToolError> {
+        let PreparedLaunch {
+            spec: mut launch,
+            cargo_target,
+        } = launch.into();
         let lab = crate::lab::Lab::load_or_warn();
         if lab.enabled {
             let repos = crate::prompt::repos();
@@ -344,6 +346,11 @@ impl Runs {
         }
         let allow_shas = allow_shas(args, &launch, &pre_isolate_cwd, base["head_sha"].as_str());
         store_prompt(state, run_id, &mut launch, &mut base, dry, &allow_shas)?;
+        let gateway = if dry {
+            None
+        } else {
+            crate::gateway_witness::prepare(&mut launch, leg, run_id, job_id)
+        };
         if let Some(warnings) = launch.warnings {
             base["warnings"] = json!(warnings);
         }
@@ -407,9 +414,16 @@ impl Runs {
                 allow_shas.clone(),
                 None,
                 followup,
+                gateway,
             );
             if role == "review" {
-                finish = crate::review_cargo::finishing(state, run_id, &launch.env, finish);
+                finish = crate::review_cargo::finishing(
+                    state,
+                    run_id,
+                    &launch.env,
+                    cargo_target,
+                    finish,
+                );
             }
             let home = std::env::home_dir().unwrap_or_default();
             let uv_env = pg_spawnd::uv_guard::project_environment(&launch.cwd, &home)
@@ -707,8 +721,10 @@ pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, attemp
         attempt_id,
         &BTreeSet::new(),
         &Value::Null,
+        None,
     );
 }
+/// Finalize the serving attempt before publishing its rendered answer and evidence.
 pub(crate) fn finish_with_allowlist(
     record: &mut RunRecord,
     status: Status,
@@ -716,6 +732,7 @@ pub(crate) fn finish_with_allowlist(
     attempt_id: u32,
     allow_shas: &BTreeSet<String>,
     card: &Value,
+    gateway: Option<&crate::gateway_witness::Attempt>,
 ) {
     if crate::cli_review::binding_completed(record) {
         return;
@@ -755,15 +772,19 @@ pub(crate) fn finish_with_allowlist(
     } else {
         status
     };
+    let gateway = gateway.filter(|_| status == Status::Completed);
     if status == Status::Completed {
         crate::memory_legs::after_run(record, &crate::memory_legs::Cli);
+    }
+    if let Some(gateway) = gateway {
+        gateway.record(record, leg);
     }
     let (dry, unwitnessed) = (status == Status::DryRun, json!("unwitnessed"));
     let completion = json!({"leg":leg,"status":status.as_str(),
         "served_model":if dry { &leg["model"] } else { &unwitnessed },
         "served_family":if dry { &leg["family"] } else { &unwitnessed },
         "served_witness_reason":if leg["model"].as_str().is_some_and(|m| m.split('/').next() == Some("omniroute")) {
-            "pg-spawnd gateway call-log witness integration unavailable"
+            crate::gateway_witness::UNBOUND
         } else { "no authenticated harness telemetry; skipped or unobserved leg" },
         "request_side_model":null,"witness_kind":null,
         "skip_reason":if status == Status::Completed || dry { None } else { record.get("reason") },
@@ -782,6 +803,18 @@ pub(crate) fn finish_with_allowlist(
             "witness_kind",
             "finish_reason",
             "verdict",
+        ] {
+            completion[key] = record.get(key).cloned().unwrap_or(Value::Null);
+        }
+    }
+    if gateway.is_some() {
+        for key in [
+            "served_model",
+            "served_family",
+            "witness_kind",
+            "served_witness_reason",
+            "served_model_mismatch",
+            "finish_reason",
         ] {
             completion[key] = record.get(key).cloned().unwrap_or(Value::Null);
         }

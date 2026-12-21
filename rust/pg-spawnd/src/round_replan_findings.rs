@@ -59,7 +59,7 @@ fn review_findings(
             return None;
         }
         return (record["round_cause"] == "review_finding"
-            && pg_worker_core::review_split::parse_verdict_text(output)
+            && pg_worker_core::review_text::answer_verdict(&serde_json::Value::Null, output)
                 == Some(pg_worker_core::review_split::SeatVerdict::RequestChanges)
             && !findings.is_empty())
         .then_some(findings);

@@ -3,7 +3,8 @@
 mod silence;
 pub(crate) use silence::suppress as suppress_silent;
 
-use pg_worker_core::{review_split::parse_verdict_text, review_text::record_answer};
+use pg_worker_core::review_split::SeatVerdict;
+use pg_worker_core::review_text::{answer_verdict, completed_seat, record_answer};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
 
@@ -18,6 +19,7 @@ pub(crate) fn timeout(record: &Value) -> bool {
         )
 }
 
+/// Classify delivery and evidence for a review attempt.
 pub(crate) fn classify(record: &Value, text: &str) -> &'static str {
     let reason = record["reason"].as_str().unwrap_or("");
     let events = record["events"].as_array().into_iter().flatten();
@@ -61,12 +63,11 @@ pub(crate) fn classify(record: &Value, text: &str) -> &'static str {
         "timeout"
     } else if reason.contains("client_missing") {
         "client_missing"
-    } else if record["review_status"] != "no_verdict"
-        && (matches!(
-            record["status"].as_str(),
-            Some("completed" | "terminated_after_answer" | "succeeded")
-        ) || record["exit_code"].as_i64().is_none_or(|code| code == 0))
-        && parse_verdict_text(text).is_some()
+    } else if (matches!(
+        record["status"].as_str(),
+        Some("completed" | "terminated_after_answer" | "succeeded")
+    ) || record["exit_code"].as_i64().is_none_or(|code| code == 0))
+        && answer_verdict(record, text).is_some()
     {
         "verdict"
     } else if events
@@ -122,16 +123,34 @@ fn samples<'a>(state: &Path, records: &'a [Value]) -> BTreeMap<&'a str, Vec<Samp
     legs
 }
 
+/// Prefer the complete archived answer for scoped seats whose saved tail can be truncated.
 pub(crate) fn answer(state: &Path, record: &Value) -> String {
-    record_answer(record).unwrap_or_else(|| {
-        crate::review_artifacts::review_text(state, record)
-            .ok()
-            .filter(|text| {
-                text != crate::review_artifacts::DIAGNOSTIC_REVIEW_TEXT
-                    && !text.starts_with("Agy review unavailable:")
-            })
-            .unwrap_or_default()
-    })
+    let archived = || crate::review_artifacts::archived_answer(state, record);
+    if record["review_group"]["manifest_digest"].is_string()
+        && record["rendered_review_answer"].is_null()
+    {
+        return archived()
+            .or_else(|| record_answer(record))
+            .unwrap_or_default();
+    }
+    record_answer(record).or_else(archived).unwrap_or_default()
+}
+
+/// Carry a recovered rendered answer in group transport without reinterpreting it as NDJSON.
+pub(crate) fn retain_answer(state: &Path, record: &mut Value) {
+    if completed_seat(record) {
+        let text = answer(state, record);
+        if !text.trim().is_empty() && record_answer(record).as_deref() != Some(text.as_str()) {
+            // Older receipt readers must still see recovered dissent in the saved tail.
+            if matches!(
+                answer_verdict(record, &text),
+                Some(SeatVerdict::Fail | SeatVerdict::RequestChanges)
+            ) {
+                record["stdout_tail"] = json!(format!("Archived review answer\n{text}"));
+            }
+            record["rendered_review_answer"] = json!(text);
+        }
+    }
 }
 
 pub(crate) fn report(state: &Path, records: &[Value], since: i64, until: i64) -> Value {

@@ -1,0 +1,24 @@
+path	write	budget	entry points	new or changed
+catalog/ai-registry.json	write	-	trial provider, models and role eligibility	changed
+catalog/ai-registry.schema.json	write	-	optional typed per-role leg projection and provider identity	changed
+src/plangraph/planner/legs.py	write	-	one Rust invocation at the changed leg projection seam	changed
+rust/plangraph-cli/src/registry_routes.rs	write	-	role projection, exact provider identity and rendering seam	new
+rust/plangraph-cli/src/lib.rs	write	-	native registry projection module	changed
+rust/plangraph-cli/src/main.rs	write	-	native registry projection dispatch	changed
+deploy/omniroute/combos.json	write	-	sanctioned combo render	changed
+catalog/ide-models.json	write	-	sanctioned IDE render	changed
+deploy/omniroute/clients/litellm/config.yaml	write	-	sanctioned LiteLLM render	changed
+deploy/omniroute/clients/openhands/tier-profiles.json	write	-	sanctioned profile render	changed
+deploy/omniroute/clients/models.md	write	-	sanctioned guide render	changed
+rust/plangraph-cli/tests/omniroute_registry_cutover.rs	write	-	render, provider and role fixtures	changed
+docs/routing.md	write	-	trial policy, proof and fallback	changed
+changelog.d/GEMINI-AI-PRO-TRIAL-LEGS-VIA-OMNIROUTE.md	write	-	Document implementation effect	new
+rust/plangraph-cli/src/registry_routes_tests.rs	write	-	provider qualification and selection fixtures	new
+rust/plangraph-cli/src/registry_omniroute.rs	write	-	Extend Rust renderer after GLM port for trial refs	new
+src/plangraph/planner/route_policy.py	write	-	One native predicate invocation in its own port commit	changed
+capabilities.toml	write	-	Declare registry-route planner-defaults and tool witness capability	changed
+rust/pg-policy/src/line_policy/port_invocation.rs	write	-	Protected exact registry-route module binding envelope	changed
+rust/pg-policy/src/line_policy.rs	write	-	Rust gate tests for one-line tuple binding	changed
+docs-map.d/7dbc1e0b40e572d57f31e366f8a973c5b9ca6bef3236d0950dce267915bf6046.map	write	-	Map rust/plangraph-cli/src/registry_routes.rs to the operator documentation	new
+docs-map.d/93da20a64e8aae1c8123ff4d484f344c223240f051f6cde93241d192dc5ab794.map	write	-	Map rust/plangraph-cli/src/registry_routes_tests.rs to the operator documentation	new
+docs-map.d/74696fd4ebccd20c3fcf5f9b8b4f3e179dbf1eaa2d1e3a499151519ae195e0d3.map	write	-	Map rust/plangraph-cli/src/registry_omniroute.rs to the operator documentation	new

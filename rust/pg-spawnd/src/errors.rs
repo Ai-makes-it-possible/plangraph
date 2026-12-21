@@ -3,6 +3,7 @@ use rmcp::{model::ErrorCode, ErrorData};
 use serde_json::{json, Value};
 
 #[allow(dead_code)] // Admission and launch callers arrive in the next slices.
+#[derive(Clone)]
 pub(crate) enum RefusalKind {
     Parameter,
     Spawn,
@@ -15,6 +16,7 @@ pub(crate) enum RefusalKind {
     ReviewRoute(pg_worker_core::batch_steps::ReviewRouteCause),
 }
 #[allow(dead_code)]
+#[derive(Clone)]
 pub(crate) enum ToolError {
     Refused {
         kind: RefusalKind,

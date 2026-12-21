@@ -1,0 +1,77 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "GEMINI-AI-PRO-TRIAL-LEGS-VIA-OMNIROUTE": {
+      "outcome": "Offer the two verified Gemini AI Pro trial legs alongside AGY for eligible Gemini implementations, reviews and research.",
+      "read_set": [
+        "catalog/ai-registry.schema.json",
+        "tools/registry.py",
+        "src/plangraph/planner/route_policy.py",
+        "src/plangraph/routing_support/catalog_seed.py",
+        "skills/routing-registry/SKILL.md",
+        "skills/routing-registry/references/tier-order.md",
+        "rust/plangraph-cli/src/probe_ledger.rs",
+        "catalog/ai-registry.json",
+        "src/plangraph/planner/legs.py",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/main.rs",
+        "deploy/omniroute/combos.json",
+        "catalog/ide-models.json",
+        "deploy/omniroute/clients/litellm/config.yaml",
+        "deploy/omniroute/clients/openhands/tier-profiles.json",
+        "deploy/omniroute/clients/models.md",
+        "rust/plangraph-cli/tests/omniroute_registry_cutover.rs",
+        "docs/routing.md",
+        "rust/pg-policy/src/line_policy/port_invocation.rs",
+        "src/plangraph/planner/routing.py"
+      ],
+      "write_set": [
+        "catalog/ai-registry.json",
+        "catalog/ai-registry.schema.json",
+        "src/plangraph/planner/legs.py",
+        "rust/plangraph-cli/src/registry_routes.rs",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/main.rs",
+        "deploy/omniroute/combos.json",
+        "catalog/ide-models.json",
+        "deploy/omniroute/clients/litellm/config.yaml",
+        "deploy/omniroute/clients/openhands/tier-profiles.json",
+        "deploy/omniroute/clients/models.md",
+        "rust/plangraph-cli/tests/omniroute_registry_cutover.rs",
+        "docs/routing.md",
+        "changelog.d/GEMINI-AI-PRO-TRIAL-LEGS-VIA-OMNIROUTE.md",
+        "rust/plangraph-cli/src/registry_routes_tests.rs",
+        "rust/plangraph-cli/src/registry_omniroute.rs",
+        "src/plangraph/planner/route_policy.py",
+        "capabilities.toml",
+        "rust/pg-policy/src/line_policy/port_invocation.rs",
+        "rust/pg-policy/src/line_policy.rs",
+        "docs-map.d/7dbc1e0b40e572d57f31e366f8a973c5b9ca6bef3236d0950dce267915bf6046.map",
+        "docs-map.d/93da20a64e8aae1c8123ff4d484f344c223240f051f6cde93241d192dc5ab794.map",
+        "docs-map.d/74696fd4ebccd20c3fcf5f9b8b4f3e179dbf1eaa2d1e3a499151519ae195e0d3.map"
+      ],
+      "exports": [
+        "gemini-ai-pro/gemini-4-neon",
+        "gemini-ai-pro/gemini-4-hydrogen",
+        "plangraph registry-route planner-defaults --registry FILE --json",
+        "plangraph registry-route opencode-review-tools --registry FILE --json"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test omniroute_registry_cutover && cargo run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- registry-omniroute render < catalog/ai-registry.json > /dev/null && python3 tools/combo-contract.py",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "secrets",
+        "money",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 28000
+    }
+  }
+}

@@ -1,10 +1,13 @@
 # The deploy manifest: every systemd unit file under deploy/ (any depth) and every binary target of the
 # workspace crates is named here, with the host roles it belongs on and what proves it works.
 #
-# Roles, not host names: `keeper` (the keeper host), `worker` (a spawn worker host), `wsl` (a WSL
-# worker host) and `all`. A host lists its roles in PG_HOST_ROLES or in ~/.config/plangraph/host-roles.
+# Roles are `keeper`, `worker`, `wsl` and `all`. A host lists its roles in PG_HOST_ROLES,
+# ~/.config/plangraph/host-roles or its host registry environment.
 # env_family names the `host-sync --install-env` family that creates the env files from documented defaults;
 # without it a missing env file is reported by name for the operator (secrets are never created).
+# config_files declares additional Plangraph config files. Host sync reports missing inputs without
+# activating the family. config_probe validates application-specific settings.
+# hold_file names an operator marker to disarm its timer.
 # dir names the directory under deploy/ that holds the unit files when it is not deploy/systemd ("." is deploy/ itself).
 # installer names the script and step that render a template unit (*.in, or @ROOT@ placeholders) into the installed
 # units, the unit names it writes (renders) and the one it enables (enable); the files above are sources, not installed names.
@@ -37,7 +40,8 @@ first_run = "the timer journals one cargo.cache line and the worker's oversight 
 name = "plangraph-host-sync"
 files = ["plangraph-host-sync.service", "plangraph-host-sync.timer"]
 hosts = ["all"]
-env_files = ["host-sync.env"]
+env_files = ["host-sync.env", "hand-writer-reaper.env"]
+config_files = ["host-sync.json"]
 first_run = "the host-sync timer reports an installed SHA or a finding in the attended inbox"
 
 [[unit]]
@@ -96,7 +100,7 @@ name = "pg-feeder"
 files = ["pg-feeder.service", "pg-feeder.timer"]
 hosts = ["keeper"]
 env_files = ["plangraph.env"]
-first_run = "systemctl --user start pg-feeder.service exits 0; journalctl --user -u pg-feeder shows a feed pass"
+first_run = "journalctl --user -u pg-feeder shows a dry-run shadow pass; feeder.off holds the timer"
 
 [[unit]]
 name = "pg-throughput"
@@ -140,13 +144,14 @@ name = "og-memory-copy"
 files = ["og-memory-copy.service", "og-memory-copy.timer"]
 hosts = ["all"]
 env_files = ["og-memory.env"]
+config_probe = "omnigraph_snapshot"
 first_run = "systemctl --user start og-memory-copy.service exits 0 and og-memory doctor prints the snapshot commit and age"
 
 [[unit]]
 name = "pg-worktree-sweep"
 files = ["pg-worktree-sweep.service", "pg-worktree-sweep.timer"]
 hosts = ["all"]
-env_files = ["disk-hygiene.env"]
+env_files = ["disk-hygiene.env", "hand-writer-reaper.env"]
 first_run = "systemctl --user start pg-worktree-sweep.service exits 0 and journals the swept count"
 
 [[unit]]
@@ -203,13 +208,15 @@ name = "pg-merge-close"
 files = ["pg-merge-close.service", "pg-merge-close.timer"]
 hosts = ["keeper"]
 env_files = ["plangraph.env"]
-first_run = "plangraph merge-close --keeper-scope --full seeds the cursor; systemctl --user start pg-merge-close.service journals a merged-not-done line"
+hold_file = "merge-close.off"
+first_run = "systemctl --user start pg-merge-close.service seeds the cursor from Keeper and journals a merged-not-done line"
 
 [[unit]]
 name = "pg-merge-close-continue"
 files = ["pg-merge-close-continue.service", "pg-merge-close-continue.timer"]
 hosts = ["keeper"]
 env_files = ["plangraph.env"]
+hold_file = "merge-close.off"
 first_run = "pg-merge-close-continue.timer is active and its service exits successfully when no scan is pending"
 
 [[unit]]
@@ -217,13 +224,6 @@ name = "pg-lane-cleanup"
 files = ["pg-lane-cleanup.service", "pg-lane-cleanup.timer"]
 env_files = ["disk-hygiene.env", "lane-cleanup.env"]
 not_deployed = "docs/lane-lifetime.md: activation requires the land App installation and lane deletion ruleset"
-
-[[unit]]
-name = "pg-land-train-tick"
-files = ["pg-land-train-tick.service", "pg-land-train-tick.timer"]
-hosts = ["keeper"]
-env_files = ["land-train-tick.env"]
-first_run = "not enabled by install (a tick opens pull requests): after PG_LAND_TICK_REPO and PG_LAND_TICK_CONFIG are set in land-train-tick.env, the operator runs systemctl --user enable --now pg-land-train-tick.timer"
 
 [[unit]]
 name = "pg-reconcile-merged"
@@ -248,7 +248,9 @@ first_run = "systemctl --user start pg-ci-watch.service exits 0 and journals the
 [[unit]]
 name = "pg-snapshot-pull"
 files = ["pg-snapshot-pull.service", "pg-snapshot-pull.timer", "pg-snapshot-pull-health.service"]
+# Readers pull the snapshot that the keeper publishes (D-818).
 hosts = ["worker", "wsl"]
+config_files = ["reader.json"]
 first_run = "systemctl --user start pg-snapshot-pull.service exits 0 and the local plan copy is newer"
 
 [[unit]]

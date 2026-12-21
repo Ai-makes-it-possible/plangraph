@@ -5,7 +5,8 @@
 //! does not name fails the build). The live reader uses the same inventory to inspect host evidence.
 //! An entry is either deployed (roles + first-run check) or `not_deployed = "<reason>"`; that is the
 //! only way to leave a unit or binary out. The file names roles, never host names, and only env file
-//! names, never values; a host learns its roles from `PG_HOST_ROLES` or `~/.config/plangraph/host-roles`.
+//! names, never values. A host reads roles from `PG_HOST_ROLES`, then the `host-roles` config file,
+//! then its registry entry's `env.PG_HOST_ROLES`.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -31,6 +32,7 @@ pub mod stamp;
 #[cfg(test)]
 mod stamp_tests;
 pub mod systemd;
+pub(crate) mod unit_activation;
 mod validate;
 
 pub use roles::{host_roles, this_host_roles};
@@ -41,6 +43,15 @@ pub const ALL: &str = "all";
 pub const ROLES: [&str; 3] = ["keeper", "worker", "wsl"];
 /// Where the manifest lives in the tree.
 pub const MANIFEST_PATH: &str = "deploy/manifest.toml";
+
+/// Retired timer first so cleanup disarms it before stopping the service.
+pub(crate) const RETIRED_UNIT_FILES: [&str; 2] =
+    ["pg-land-train-tick.timer", "pg-land-train-tick.service"];
+
+/// D-7331 retired the landing-train tick and both of its unit files.
+pub(crate) fn retired_unit(name: &str) -> bool {
+    name == "pg-land-train-tick" || RETIRED_UNIT_FILES.contains(&name)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -76,9 +87,25 @@ pub struct UnitEntry {
     /// The `host-sync --install-env` family that creates the env files from documented defaults; an env
     /// file without one is reported by name for the operator (a secret is never created).
     pub env_family: Option<String>,
+    /// Additional validation for site settings consumed by this family.
+    pub config_probe: Option<ConfigProbe>,
+    /// Additional site-owned inputs under the unit's Plangraph config directory.
+    #[serde(default)]
+    pub config_files: Vec<String>,
+    /// Accepted when reading manifests from older releases.
+    #[serde(default, rename = "skip_unconfigured")]
+    _skip_unconfigured: bool,
+    /// A marker under the user's Plangraph config directory that holds this family's timer.
+    pub hold_file: Option<String>,
     /// What proves the unit works after the first start; the status also reads the last run result.
     pub first_run: Option<String>,
     pub not_deployed: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfigProbe {
+    OmnigraphSnapshot,
 }
 
 /// The installer of a unit family whose files are templates, not units to copy verbatim.
@@ -297,6 +324,11 @@ impl Manifest {
         bins: &BTreeSet<(String, String)>,
     ) -> Vec<String> {
         let mut problems = Vec::new();
+        for entry in &self.unit {
+            if retired_unit(&entry.name) || entry.files.iter().any(|name| retired_unit(name)) {
+                problems.push(format!("{} is a retired unit family (D-7331)", entry.name));
+            }
+        }
         let named: BTreeSet<String> = self
             .unit
             .iter()

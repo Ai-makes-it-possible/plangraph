@@ -1,0 +1,16 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/main.rs	write	6	dispatch spawn-writer	changed
+rust/plangraph-cli/src/lib.rs	write	4	register writer-launch module	changed
+rust/plangraph-cli/src/writer_launch.rs	write	155	registered-repo writer CLI and machine-readable receipt	new
+rust/pg-spawnd/src/cli.rs	write	16	typed worker placement planning entry point	changed
+rust/pg-spawnd/src/writer_placement.rs	write	220	reuse ranked resource policy for actual launch and preview	new
+rust/pg-spawnd/src/main.rs	write	4	register writer placement adapter	changed
+src/plangraph/spawner/overflow.py	write	72	route existing chooser through the native placement operation	changed
+src/plangraph/spawner/seat_spawn.py	write	24	worker-first dispatch and preview through one Rust call	changed
+rust/plangraph-cli/tests/writer_launch.rs	write	150	CLI validation, harness and payload transport	new
+rust/pg-spawnd/tests/named_host_overflow.rs	write	110	real entry point and isolated remote fixtures	changed
+rust/plangraph-cli/tests/writer_launch_live.rs	write	95	validate attended destination readback	new
+docs/SPAWNER.md	write	28	caller, readiness and fallback	changed
+capabilities.toml	write	12	writer placement capability	changed
+.docs-map	write	6	map writer launcher and chooser	new
+changelog.d/LE-AGY-WRITERS-START-ON-CODING-VM.md	write	6	record the implementation outcome	new

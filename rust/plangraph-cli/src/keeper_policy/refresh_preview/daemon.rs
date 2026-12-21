@@ -1,5 +1,11 @@
 //! Run scoped automatic closes inside Keeper's existing authenticated writer.
 use super::{installation, repos, scope, Ledger, Object, Options, Python, Result, Session};
+#[path = "daemon_pages.rs"]
+mod daemon_pages;
+use daemon_pages::Pages;
+#[cfg(test)]
+#[path = "daemon_tests.rs"]
+pub(super) mod tests;
 use pg_worker_core::{lockfile, run::record_io};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -85,6 +91,7 @@ fn options(settings: &Settings, full: bool) -> Options {
         retry_keys: BTreeSet::new(),
         full,
         cursor_state: None,
+        bootstrap: false,
     }
 }
 
@@ -101,7 +108,7 @@ pub(super) fn control<'py>(
         return Err("a full rebuild does not take cursor seeds".into());
     }
     if request.apply && !request.since.is_empty() {
-        return Err("apply bootstrap requires a full rebuild".into());
+        return Err("apply does not accept explicit cursor seeds".into());
     }
     let lock = server.attr("lock")?;
     let manager = py
@@ -128,7 +135,8 @@ fn run_pass(
     };
     let ledger = Ledger::read(&settings.cursor_state)?;
     options.cursors = std::mem::take(&mut request.since);
-    if !options.full {
+    options.bootstrap = !options.full && options.cursors.is_empty();
+    if !options.full && (!options.bootstrap || !ledger.repositories().is_empty()) {
         options.resume_cursor(&ledger)?;
     }
     let scratch;
@@ -175,11 +183,19 @@ fn run_pass(
         }
     }
     let report = report?;
+    let mut seeded_from = BTreeMap::new();
     if request.apply {
         let bundle = session.refresh.attr("_bundle")?;
         if let Some(scope) = scope {
             scope.verify(&session)?;
-            scope.settle_applied(&ledger, &settings.cursor_state, &report.closed)?;
+            seeded_from = scope.seeded_from(&ledger);
+            scope.settle_applied(
+                &ledger,
+                &settings.cursor_state,
+                &report.closed,
+                &report.pending,
+                options.bootstrap,
+            )?;
         } else {
             let proven_pending = report
                 .deployments
@@ -205,6 +221,10 @@ fn run_pass(
         "scan_errors": report.errors, "deployment_pending": report.deployments,
         "parts": report.parts, "merged_not_done": report.pending.len(),
     });
+    if !seeded_from.is_empty() {
+        response["seeded_from"] = json!(seeded_from);
+    }
+    crate::merge_close::deploy_scan::classify(&mut response);
     if !request.apply {
         super::report::attach_dispositions(&session, &mut response)?;
     }
@@ -225,17 +245,6 @@ fn lock_pass(path: &Path) -> Result<lockfile::LockGuard> {
     lockfile::try_lock(&parent.join(format!("{name}.pass.lock")))
         .map_err(|error| format!("lock merge close pass: {error}"))?
         .ok_or_else(|| "merge close pass already running".into())
-}
-
-#[derive(Default)]
-struct Pages {
-    closed: BTreeSet<String>,
-    pending: BTreeSet<String>,
-    listed: Vec<Value>,
-    would_close: Vec<Value>,
-    deployments: Vec<Value>,
-    parts: Vec<Value>,
-    errors: BTreeMap<String, Value>,
 }
 
 /// Keep each authoritative applying page under the daemon's ordinary writer lock.
@@ -378,40 +387,4 @@ fn publish_snapshot(session: &Session<'_>) -> Result<()> {
             .method("write_snapshot", &[server, &server.attr("system")?])?;
     }
     Ok(())
-}
-
-impl Pages {
-    fn add(&mut self, page: &Value) -> Result<()> {
-        let rows = |field: &str| {
-            page[field]
-                .as_array()
-                .ok_or_else(|| format!("Keeper close reply omitted {field}"))
-        };
-        for row in rows("closed")? {
-            let key = row["key"]
-                .as_str()
-                .ok_or("Keeper close reply omitted a key")?;
-            self.closed.insert(key.to_owned());
-            self.pending.remove(key);
-        }
-        for field in ["listed", "deployment_pending", "parts", "would_close"] {
-            for row in rows(field)? {
-                let key = row["key"]
-                    .as_str()
-                    .ok_or("Keeper close reply omitted a key")?;
-                if !self.closed.contains(key) {
-                    self.pending.insert(key.to_owned());
-                }
-            }
-        }
-        self.listed.extend_from_slice(rows("listed")?);
-        self.deployments
-            .extend_from_slice(rows("deployment_pending")?);
-        self.parts.extend_from_slice(rows("parts")?);
-        self.would_close.extend_from_slice(rows("would_close")?);
-        if let Some(errors) = page["scan_errors"].as_object() {
-            self.errors.extend(errors.clone());
-        }
-        Ok(())
-    }
 }

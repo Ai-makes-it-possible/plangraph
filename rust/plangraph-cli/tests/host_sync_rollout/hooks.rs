@@ -1,9 +1,9 @@
 use super::*;
 
-const PATH: &str = ".local/share/hooks/fixture-bin";
+pub(super) const PATH: &str = ".local/share/hooks/fixture-bin";
 
 /// Add a hook only to the target revision, with a Git shim observing the checkout update.
-fn candidate(hook_bin: &str) -> Fixture {
+pub(super) fn candidate(hook_bin: &str) -> Fixture {
     let mut fixture = Fixture::new();
     Fixture::git_at(&fixture.repo, &["reset", "--keep", &fixture.tip]);
     fs::create_dir(fixture.repo.join(".claude")).unwrap();

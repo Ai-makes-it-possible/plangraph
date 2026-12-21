@@ -78,11 +78,11 @@ fn open_code_review_starts_no_globally_configured_mcp_servers() {
         let spec = adapter
             .request(root.path(), &request, Duration::from_secs(5))
             .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
-        let disabled = seat_config(&spec, &seat);
+        let disabled = seat_config(&spec.spec, &seat);
         assert!(!checkout.join("opencode.json").exists());
-        assert_eq!(spec.env["OPENCODE_DISABLE_PROJECT_CONFIG"], "1");
+        assert_eq!(spec.spec.env["OPENCODE_DISABLE_PROJECT_CONFIG"], "1");
         assert_eq!(
-            spec.env["OPENCODE_CONFIG_CONTENT"],
+            spec.spec.env["OPENCODE_CONFIG_CONTENT"],
             data["env"]["OPENCODE_CONFIG_CONTENT"].as_str().unwrap()
         );
         let mut expected = config.clone();
@@ -150,7 +150,7 @@ fn open_code_review_preserves_transport_and_omits_auth_settings() {
         .request(root.path(), &review, Duration::from_secs(5))
         .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
     assert_eq!(
-        seat_config(&spec, &seat),
+        seat_config(&spec.spec, &seat),
         json!({"mcp":{
             "local":{"type":"local", "command":["new", "/* literal */"], "enabled":false},
             "remote":{"type":"remote", "url":"{env:FIXTURE_MCP_URL}", "enabled":false}

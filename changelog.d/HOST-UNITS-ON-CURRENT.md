@@ -1,0 +1,1 @@
+- Host sync installs and enables manifest-managed user units for the host's roles and records each file's disposition in the release receipt. The feeder owner hold keeps the timer disabled and appears as `owner_hold` in deployment scans. Snapshot pull remains a reader-host service. D-7331 retires the scheduled landing-train tick.

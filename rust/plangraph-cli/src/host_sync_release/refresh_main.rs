@@ -1,6 +1,5 @@
 use super::{
-    binary_dir, claude_hooks, git, install_with, plan, readback, rollout, state_path, Env,
-    InstallHost,
+    claude_hooks, git, install_with, plan, readback, rollout, state_path, Env, InstallHost,
 };
 use rollout::restore::Snapshot;
 use std::{ffi::OsString, fs, io, path::Path};
@@ -101,6 +100,7 @@ fn refresh(
     let expected = fetch_main(repo)?;
     let base = git(repo, &["rev-parse", "HEAD"])?;
     git(repo, &["merge-base", "--is-ancestor", &base, &expected])?;
+    super::unit_plan::preflight(repo, &expected, home, &[])?;
     let mut snapshot =
         Snapshot::start_release(&pending, repo, home, keeper, &base, &expected, None)
             .map_err(io::Error::other)?;
@@ -138,15 +138,22 @@ fn activate(
     }
     let env = Env::from_process();
     let host = InstallHost::local(home, env.host_name.as_deref().unwrap_or("local"));
-    install_with(repo, &host, keeper, plan::plan, None, |names| {
-        snapshot
-            .capture_binaries(&binary_dir(home), names)
-            .map_err(io::Error::other)
-    })?;
+    install_with(
+        repo,
+        &host,
+        keeper,
+        plan::plan,
+        None,
+        super::units::Changes {
+            explicit: &[],
+            snapshot: Some(snapshot),
+        },
+        || Ok(()),
+    )?;
     super::super::host_profile::observe_local_release(repo, home, |paths| {
         snapshot.capture_profile(paths).map_err(io::Error::other)
     })?;
-    let receipt = readback(repo, expected, home, keeper, true)?;
+    let receipt = readback(repo, expected, home, keeper, super::Readback::Full)?;
     verify_current(repo, expected)?;
     let tree = receipt["rust_tree"]
         .as_str()

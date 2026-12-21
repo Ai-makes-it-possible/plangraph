@@ -34,6 +34,49 @@ pub(crate) struct ReleaseReceipt {
     pub activated_head: Option<String>,
     pub rust_tree: String,
     pub binaries: BTreeMap<String, ArtifactRecord>,
+    #[serde(default)]
+    pub units: UnitRecords,
+}
+
+pub(crate) type UnitRecords = BTreeMap<String, BTreeMap<String, UnitRecord>>;
+
+/// The release install's disposition for one manifest member or explicit unit copy.
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UnitRecord {
+    pub installed: bool,
+    pub enabled: bool,
+    pub skipped: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub explicit_copy_requested: bool,
+}
+
+impl UnitRecord {
+    /// Report a managed file whose activation was skipped.
+    pub(crate) fn installed(reason: &str) -> Self {
+        Self {
+            installed: true,
+            ..Self::skipped(reason)
+        }
+    }
+
+    /// Report a manifest member left to its role, operator or separate installer.
+    pub(crate) fn skipped(reason: &str) -> Self {
+        Self {
+            installed: false,
+            enabled: false,
+            skipped: Some(reason.into()),
+            explicit_copy_requested: false,
+        }
+    }
+
+    /// Update the observed disposition while retaining the explicit copy request.
+    pub(crate) fn observe(&mut self, observed: Self) {
+        *self = Self {
+            explicit_copy_requested: self.explicit_copy_requested,
+            ..observed
+        };
+    }
 }
 
 impl ReleaseReceipt {

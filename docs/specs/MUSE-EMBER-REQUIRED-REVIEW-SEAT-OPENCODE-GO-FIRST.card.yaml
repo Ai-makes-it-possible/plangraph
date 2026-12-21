@@ -1,0 +1,64 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "MUSE-EMBER-REQUIRED-REVIEW-SEAT-OPENCODE-GO-FIRST": {
+      "outcome": "Dispatch two eligible reviewer families in the D-7340 registry order, advancing when a preceding family is unavailable.",
+      "read_set": [
+        "catalog/ai-registry.json",
+        "src/plangraph/planner/routing.py",
+        "src/plangraph/planner/legs.py"
+      ],
+      "write_set": [
+        "capabilities.toml",
+        "changelog.d/MUSE-EMBER-REQUIRED-REVIEW-SEAT-OPENCODE-GO-FIRST.md",
+        "docs-map.d/1a882d8a1f0dd1ea0a711b9a81d72b24d2509dc5e10b722cb30c262a49c97f47.map",
+        "docs-map.d/7f0219bfbaff90cfad273475789f6cd5930ee2c7166cd0dfb46655b9542c6350.map",
+        "docs-map.d/unmapped.json",
+        "docs/REVIEW-METHOD.md",
+        "docs/SPAWNER.md",
+        "docs/landing-train.md",
+        "docs/routing.md",
+        "docs/specs/MUSE-EMBER-REQUIRED-REVIEW-SEAT-OPENCODE-GO-FIRST.card.yaml",
+        "docs/specs/MUSE-EMBER-REQUIRED-REVIEW-SEAT-OPENCODE-GO-FIRST.md",
+        "docs/specs/MUSE-EMBER-REQUIRED-REVIEW-SEAT-OPENCODE-GO-FIRST.tree.tsv",
+        "rust/pg-spawnd/src/review_part_attempt.rs",
+        "rust/pg-spawnd/src/review_part_executor.rs",
+        "rust/pg-spawnd/src/review_part_families.rs",
+        "rust/pg-spawnd/src/review_part_scope.rs",
+        "rust/pg-spawnd/src/review_split_tests.rs",
+        "rust/pg-spawnd/src/seat_admission.rs",
+        "rust/pg-spawnd/src/seat_fallback.rs",
+        "rust/pg-spawnd/src/seat_fallback_registry_tests.rs",
+        "rust/pg-spawnd/src/seat_fallback_tests.rs",
+        "rust/pg-spawnd/src/spawn.rs",
+        "rust/pg-spawnd/tests/review_part_memory.rs",
+        "rust/plangraph-cli/src/land/accept.rs",
+        "rust/plangraph-cli/src/land/accept_tests.rs",
+        "rust/plangraph-cli/src/router_batch.rs",
+        "rust/plangraph-cli/src/router_batch_tests.rs",
+        "rust/plangraph-cli/tests/review_part.rs",
+        "rust/worker-core/src/review_part_acceptance.rs",
+        "rust/worker-core/src/review_part_acceptance_tests.rs",
+        "rust/worker-core/src/review_part_receipt.rs",
+        "rust/worker-core/src/review_split.rs"
+      ],
+      "exports": [
+        "seat_fallback::seat_plans",
+        "seat_fallback::start_seats"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check",
+        "python3 tools/registry.py render omniroute --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd -- seat_fallback::",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "window_class": null,
+      "estimate_tokens": 8000
+    }
+  }
+}

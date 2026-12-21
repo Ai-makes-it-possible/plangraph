@@ -155,6 +155,25 @@ prove a path idle keeps the path. Apply reports a reader fault as a failed invoc
 and includes the named cause in the report and any associated pressure alert.
 Inspect the dry run after installing the bridge and binary, then enable apply.
 
+### Single-user process inventory
+
+On Linux hosts where one service UID owns the agent workloads on the cleanup
+roots, set `PG_PROCESS_INVENTORY=own-user` in the environment loaded by
+`pg-disk-hygiene.service`, such as `disk-hygiene.env`. The normal direct scan
+and working privileged reader take precedence. If they are unavailable, disk
+hygiene reads its user's live process paths and keeps any readable cwd or file
+reference from another UID. A referenced candidate reports `busy`. An
+unreadable live process belonging to the service UID still stops cleanup.
+For a visible foreign reference with inaccessible metadata, the inventory
+keeps the reported name and any host alias it can resolve, including after
+the referenced file was deleted. This includes aliases under a symlinked
+path to the work mount.
+
+This setting relies on the host keeping workloads that use the cleanup roots
+under the service UID. Linux can hide paths held by other UIDs. The report
+includes an advisory in `skipped` when this inventory is used. Pressure and
+zero-progress alarms still use the measured disk readings.
+
 Every invocation with a usable state destination replaces
 `~/.local/state/plangraph/disk-hygiene.json` and appends `disk-hygiene.ndjson`.
 Collection failures write `alarm:true` and `error` and exit nonzero, replacing
@@ -176,6 +195,9 @@ project protections. An absolute glob covers its resolved directory prefix as
 well as the configured spelling. A protected Git owner keeps linked worktrees
 at other locations. A protected repository in a run record keeps its per-run
 Cargo target after the run ends. Invalid site protection data blocks cleanup.
+
+The hand-writer reaper requires the site list for both clones and Cargo
+caches. See [scheduled hand-writer cleanup](pg-reap.md#scheduled-hand-writer-cleanup).
 
 Dry runs report eligible paths. Actual filesystem removals write to
 `cleanup.ndjson` in Plangraph state. Records contain `path`, `repo` (null
@@ -202,6 +224,12 @@ using local Git, ownership and complete process evidence. Run records and
 refs remain for the approved reaper. Retire the old site-local scheduled reaper
 after verifying the Rust dry run.
 
+When release-build admission measures a disk shortage, host-sync reuses
+the run ownership checks to reclaim tagged Cargo targets from terminal
+worktrees and private run pools. The pass preserves the checkouts and records.
+It also inspects finished hand-writer caches using the sweep timer's
+report-only default and host opt-in. See [scheduled hand-writer cleanup](pg-reap.md#scheduled-hand-writer-cleanup).
+
 Install the service and 30-minute timer under `~/.config/systemd/user/` and the
 binary under `~/.local/bin`. Set `PG_REPO`, `PG_WORKTREES`, `PG_PINS` in
 `~/.config/plangraph/disk-hygiene.env`. Review dry-run output before enabling.
@@ -220,8 +248,8 @@ stopping at 2 GiB free. The spawner owns admission and runtime stopping;
 this timer reports pressure and reclaims idle rebuildable state.
 Live deployment is separate from repository validation.
 
-The separate daily `pg-worktree-sweep.timer` invokes the report-only
-`pg-worktree-sweep --reap`.
+The daily `pg-worktree-sweep.timer` runs hand-writer cleanup before the
+`pg-worktree-sweep --reap` approval report.
 Install its service and timer, the binary, mint a mode-0600 unscoped `sweep`
 token at `~/.config/plangraph/sweep.token`, run `deploy/bootstrap.sh` to create
 `~/.config/plangraph/disk-hygiene.env` (with `PG_SWEEP_CLAIMS_READER`, `PG_URL`,
@@ -400,8 +428,15 @@ host's floor. The run record includes the selected host and placement reason.
 After merge, install the matching spawner and `pg-host-readiness` binaries on
 the three hosts and ensure noninteractive SSH can find them. Configure the
 registry on each host so `self` names that host. `host-sync --install-release`
-refreshes both projections during installation. After a registry-only edit,
+refreshes both projections and installs role-scoped user units during release
+activation. `host-sync --check-release` verifies and reports manifest unit
+members and explicit unit copies. After a registry-only edit,
 run `python3 -m plangraph.fleet_sync genconfig write` to refresh them immediately.
+Host sync, Oversight, and the flow snapshot share the deploy role resolver.
+It reads `PG_HOST_ROLES`, then the `host-roles` config file, then the local
+registry entry's `env.PG_HOST_ROLES`.
+Role files, the registry, and the generated host projections share
+`${XDG_CONFIG_HOME:-$HOME/.config}/plangraph`.
 Remote `ps` uses `genconfig sources-or-empty` for a bounded checkout lookup.
 The lookup checks `PATH` and the user installation and checkout release
 directories when the installed launcher has supplied no helper path.
@@ -608,6 +643,23 @@ capacity counters and keeps the last complete directory sample and its time.
 Host comparison uses the larger of one-minute CPU load per core and CPU pressure
 expressed as a fraction. Equal scores are ordered by load, then pressure.
 
+### Spawnd resident memory
+
+Linux `pg-spawnd serve` includes `rss` and `rss_over_cap` in `plangraph_agent_health`.
+It writes the sample to `spawnd-rss.json` when the state directory exists. It reads VmRSS
+from the serving process and binds the sample to the boot, PID and process start time. The local
+`host.memory` oversight check reports a cap crossing from a fresh sample of that instance.
+
+Set `PG_SPAWND_RSS_CAP_BYTES` in the service environment to the observed steady-state
+byte count when it exceeds the 1,000,000,000-byte default. Set
+`PG_SPAWND_RSS_RESTART=on` on the selected host to opt in. Above the cap, the daemon
+closes admission only after tool calls, supervisor handles and adopted-run slot releases
+settle and durable records release ownership. Surviving processes and pending Git recovery
+block replacement. The daemon verifies its user service manager, saves the decision in
+`spawnd-rss-restart.json` and exits for the manager to restart it. Busy or unverifiable
+instances continue serving and report the reason. On the first enabled host, read back a
+healthy new instance and compare it with the persisted restart decision before enabling another host.
+
 ### Host work root
 
 `plangraph work-root --project PROJECT --kind runs|clones|trains|review` prints
@@ -643,3 +695,21 @@ Host sync records these findings in the oversight inbox so each distinct drift
 can be tracked until the profile recovers.
 The native Codex readiness commit probe creates its source and linked checkout
 under the managed project runs directory when the host has a configured work root.
+
+## Host release activation
+
+Host sync checks deployment roles and site inputs before advancing the checkout
+or publishing binaries. An unresolved role refuses installation. Set
+`PG_HOST_ROLES`, write `host-roles`, or set the local registry entry's
+`env.PG_HOST_ROLES` when the role cannot be resolved. A family with missing site
+inputs waits for them while the rest of the release installs. The receipt names
+the missing inputs per family and records
+`owner_hold` for held timers. Use `host-sync --check-release REPO HEAD` to read
+the unit dispositions.
+The scheduled cycle verifies an installed and receipted release before running
+candidate preflight. A marker release restores timer enablement suspended by host
+sync, and a mask prevents writes to the entire family.
+
+The timer uses the default `host-sync.json` policy. Each follower waits for
+the configured canary's healthy receipt for the exact candidate revision.
+See the [host release runbook](../deploy/systemd/README.md#host-release-binaries).

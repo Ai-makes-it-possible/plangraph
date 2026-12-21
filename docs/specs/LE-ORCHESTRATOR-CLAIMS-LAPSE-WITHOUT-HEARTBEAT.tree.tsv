@@ -1,0 +1,14 @@
+path	disposition	budget	entry points	status
+rust/plangraph-cli/src/main.rs	write	400	E1	changed
+rust/plangraph-cli/src/claim_heartbeat.rs	write	400	E1 E2	new
+rust/plangraph-cli/src/claim_heartbeat_tests.rs	write	400	E1 E2	new
+deploy/manifest.toml	write	400	E2	changed
+deploy/systemd/plangraph-claim-heartbeat.service	write	400	E2	new
+deploy/systemd/plangraph-claim-heartbeat.timer	write	400	E2	new
+docs/keeper-operations.md	write	400	E1 E2	changed
+capabilities.toml	write	400	E1	changed
+rust/plangraph-cli/src/feeder/mod.rs	write	400	E1	changed
+rust/plangraph-cli/src/feeder/lanes.rs	write	400	E1	changed
+rust/plangraph-cli/src/feeder/adapters.rs	write	400	E1	changed
+changelog.d/LE-ORCHESTRATOR-CLAIMS-LAPSE-WITHOUT-HEARTBEAT.md	write	12	Acceptance	new
+deploy/systemd/plangraph-claim-heartbeat.env.example	write	400	E2	new

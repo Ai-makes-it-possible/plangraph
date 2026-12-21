@@ -1,0 +1,10 @@
+path	access	changed_lines_budget	entry_points	status
+catalog/ai-registry.json	write	26	model and native spawner seat row	changed
+catalog/ai-registry.schema.json	write	28	spawner_seats schema	changed
+pyproject.toml	write	8	installed registry data	changed
+src/plangraph/planner/legs.py	write	2	extend the final DEFAULT_LEGS assignment in one line	changed
+src/plangraph/planner/routing.py	write	2	one catalog eligibility call before the candidate loop	changed
+rust/plangraph-cli/src/routing_policy.rs	write	22	catalog-seats subcommand routing	changed
+rust/plangraph-cli/src/routing_policy/catalog_seats.rs	write	170	catalog seat decoding and exact eligibility	new
+rust/plangraph-cli/tests/routing_policy.rs	write	85	native catalog and installed data validation	changed
+rust/pg-spawnd/tests/benchmark_rows.rs	write	95	review and research route fixtures	changed

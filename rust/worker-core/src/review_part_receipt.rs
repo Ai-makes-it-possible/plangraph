@@ -1,18 +1,23 @@
-use super::SeatVerdict;
-use crate::review_split;
+use super::{validate_review_join, PartVote, ReviewManifest, SeatVerdict};
+use crate::review_split::{self, ReviewPart};
+use crate::review_text::{classify_answer, completed_seat_verdict, record_answer, AnswerDecision};
+use serde::Deserialize;
 use serde_json::Value;
 
 /// Keep the full manifest and witnessed seat identities alongside succinct verdict evidence.
 pub fn compact_receipt(group: &Value) -> Value {
     let seats: Vec<_> = group["seats"].as_array().into_iter().flatten().map(|seat| {
-        let text = crate::review_text::record_answer(seat).unwrap_or_default();
-        let evidence = serde_json::json!({
-            "files_read": review_split::files_read_text(&text),
-            "verdict": review_split::parse_verdict_text(&text).map(SeatVerdict::as_str),
-        });
+        let text = record_answer(seat).unwrap_or_default();
+        let answer_verdict = match classify_answer(seat, &text) {
+            Some(AnswerDecision::Review(verdict)) => verdict.as_str(),
+            // Preserve the original apparent pass so the stored guard still explains the FAIL.
+            Some(AnswerDecision::GuardFailure) => "PASS",
+            None => "NOREVIEW",
+        };
         serde_json::json!({
             "run_id": seat["run_id"], "head_sha": seat["head_sha"], "host":seat["host"],
             "role": seat["role"], "status":seat["status"], "exit_code":seat["exit_code"],
+            "verdict": seat["verdict"],
             "review_group":seat["review_group"], "chosen_leg":seat["chosen_leg"],
             "served_family":seat["served_family"], "served_model":seat["served_model"],
             "served_model_mismatch":seat["served_model_mismatch"],
@@ -20,9 +25,9 @@ pub fn compact_receipt(group: &Value) -> Value {
             "item_key":seat["item_key"], "started":seat["started"], "ended":seat["ended"],
             "stdout_tail":format!("HEAD: {}\nFILES READ: {}\nTEST-GAMING: {}\nVERDICT: {}\n",
                 review_split::parse_head_line_text(&text).unwrap_or_default(),
-                evidence["files_read"].as_str().unwrap_or("none"),
+                review_split::files_read_text(&text).as_deref().unwrap_or("none"),
                 review_split::parse_test_gaming_text(&text).as_str(),
-                evidence["verdict"].as_str().unwrap_or("PENDING")),
+                answer_verdict),
         })
     }).collect();
     let mut receipt = serde_json::json!({
@@ -30,10 +35,179 @@ pub fn compact_receipt(group: &Value) -> Value {
         "receipt_run_id":group["receipt_run_id"], "seats":seats, "reused":group["reused"],
         "reuse_manifest":group["reuse_manifest"],
     });
-    for field in ["status", "passed", "reason", "verdict"] {
+    for field in ["status", "passed", "reason", "verdict", "spare_refusals"] {
         if let Some(value) = group.get(field) {
             receipt[field] = value.clone();
         }
     }
     receipt
+}
+/// Persist an exact-head acceptance after verifying reviewer independence from the writers.
+pub fn publish_review_join(
+    state: &std::path::Path,
+    group: &Value,
+    head: &str,
+    writers: &[String],
+) -> Result<(), String> {
+    if validate_review_join(group, head, writers)? != SeatVerdict::Pass {
+        return Err("split review lacks independent acceptance".into());
+    }
+    let path = receipt_path(state, head)?;
+    let bytes = serde_json::to_vec(&compact_receipt(group)).map_err(|error| error.to_string())?;
+    crate::run::record_io::atomic_write_private(&path, &bytes).map_err(|error| error.to_string())
+}
+
+/// Reload, but never implicitly approve, the compact receipt for a reviewed head.
+pub fn read_review_join(state: &std::path::Path, head: &str) -> Result<Option<Value>, String> {
+    let path = receipt_path(state, head)?;
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|error| error.to_string()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Save immutable evidence from a fix round even when one part requested changes.
+pub fn save_review_history(
+    state: &std::path::Path,
+    group: &Value,
+    head: &str,
+) -> Result<(), String> {
+    let path = receipt_path(state, head)?.with_extension("history.json");
+    let bytes = serde_json::to_vec(&compact_receipt(group)).map_err(|error| error.to_string())?;
+    crate::run::record_io::atomic_write_private(&path, &bytes).map_err(|error| error.to_string())
+}
+
+/// Read earlier scoped witnesses for comparison with the new manifest.
+pub fn read_review_history(state: &std::path::Path, head: &str) -> Result<Option<Value>, String> {
+    let path = receipt_path(state, head)?.with_extension("history.json");
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|error| error.to_string()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn receipt_path(state: &std::path::Path, head: &str) -> Result<std::path::PathBuf, String> {
+    if !crate::lane_delete::valid_sha(head) {
+        return Err("invalid split review head".into());
+    }
+    Ok(state
+        .join("review-parts")
+        .join(format!("joined-{head}.json")))
+}
+
+/// Decode shared provenance or a legacy per-seat manifest and compute its digest.
+pub(super) fn prior_manifest(value: &Value) -> Result<Option<(ReviewManifest, String)>, String> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let manifest = ReviewManifest::deserialize(value)
+        .map_err(|_| "split review prior manifest is malformed")?;
+    let digest = manifest.digest();
+    Ok(Some((manifest, digest)))
+}
+
+/// Validate a reused seat and locate the scope its original witness covers today.
+pub(super) fn reused_index(
+    current: &ReviewManifest,
+    vote: &PartVote<'_>,
+    proof: &Value,
+    shared: Option<&(ReviewManifest, String)>,
+) -> Result<usize, String> {
+    let legacy;
+    let (prior, digest) = if let Some(shared) = shared {
+        shared
+    } else {
+        legacy =
+            prior_manifest(&proof["manifest"])?.ok_or("split review prior manifest is missing")?;
+        &legacy
+    };
+    let index = proof["index"]
+        .as_u64()
+        .and_then(|index| usize::try_from(index).ok())
+        .and_then(|index| index.checked_sub(1))
+        .ok_or("invalid reused part index")?;
+    let old = prior.parts.get(vote.index).ok_or("missing original part")?;
+    let new = current.parts.get(index).ok_or("missing destination part")?;
+    if prior.head != vote.head
+        || digest != vote.manifest_digest
+        || old.digest != vote.patch_digest
+        || vote.verdict != SeatVerdict::Pass
+        || !reusable(prior, old, current, new)
+    {
+        return Err("split review reuse differs in patch, callers or criteria".into());
+    }
+    Ok(index)
+}
+
+/// Find compatible witnesses. The caller carries the prior manifest once for the whole join.
+pub fn reusable_part_receipts(current: &ReviewManifest, prior: &Value) -> Vec<Value> {
+    let Ok(previous) = serde_json::from_value::<ReviewManifest>(prior["manifest"].clone()) else {
+        return Vec::new();
+    };
+    if current.base != previous.base
+        || current.criteria_digest.is_empty()
+        || current.criteria_digest != previous.criteria_digest
+    {
+        return Vec::new();
+    }
+    let digest = previous.digest();
+    let mut reused = Vec::new();
+    for record in prior["seats"].as_array().into_iter().flatten() {
+        if record["review_group"]["manifest_digest"] != digest {
+            continue;
+        }
+        let text = record_answer(record).unwrap_or_default();
+        if completed_seat_verdict(record, &text) != Some(AnswerDecision::Review(SeatVerdict::Pass))
+        {
+            continue;
+        }
+        let Some(index) = record["review_group"]["index"]
+            .as_u64()
+            .and_then(|index| usize::try_from(index).ok())
+            .and_then(|index| index.checked_sub(1))
+        else {
+            continue;
+        };
+        let Some(older) = previous.parts.get(index) else {
+            continue;
+        };
+        if older.hunks.is_empty() || older.dependency_digest.is_empty() {
+            continue;
+        }
+        if let Some(index) = current
+            .parts
+            .iter()
+            .position(|part| reusable(&previous, older, current, part))
+        {
+            reused.push(
+                serde_json::json!({"run_id":record["run_id"],"index":index+1,
+                "record":record}),
+            );
+        }
+    }
+    reused
+}
+
+/// Reuse only full patch evidence whose paths, bytes, criteria, and dependencies still match.
+fn reusable(
+    old_manifest: &ReviewManifest,
+    old: &ReviewPart,
+    new_manifest: &ReviewManifest,
+    new: &ReviewPart,
+) -> bool {
+    old_manifest.base == new_manifest.base
+        && !new_manifest.criteria_digest.is_empty()
+        && old_manifest.criteria_digest == new_manifest.criteria_digest
+        && !old.hunks.is_empty()
+        && !new.hunks.is_empty()
+        && old.paths == new.paths
+        && old.digest == new.digest
+        && !new.dependency_digest.is_empty()
+        && old.dependency_digest == new.dependency_digest
 }

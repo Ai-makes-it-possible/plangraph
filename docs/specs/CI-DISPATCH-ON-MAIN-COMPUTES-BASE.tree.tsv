@@ -1,0 +1,9 @@
+rust/plangraph-cli/src/ci_select/command.rs	write	-	select and output base	changed
+rust/plangraph-cli/src/ci_select/dispatch.rs	write	-	dispatch base resolution	changed
+rust/plangraph-cli/tests/ci_workflow_rules/docs_only.rs	write	-	main dispatch replay	changed
+.github/workflows/tests.yml	write	-	Rust selector invocation and required gate admission	changed
+capabilities.toml	write	-	CI dispatch on main	changed
+rust/plangraph-cli/tests/ci_workflow_rules/tree_reuse.rs	write	-	workflow selector output shim	changed
+docs/ci-gate.md	write	-	user-facing behavior	changed
+changelog.d/CI-DISPATCH-ON-MAIN-COMPUTES-BASE.md	write	-	change entry	new
+rust/plangraph-cli/src/ci_select/policy_tests.rs	write	-	explicit full selection unit regression	changed

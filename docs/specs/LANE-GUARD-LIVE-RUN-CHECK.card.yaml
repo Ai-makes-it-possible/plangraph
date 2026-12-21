@@ -1,0 +1,40 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LANE-GUARD-LIVE-RUN-CHECK": {
+      "outcome": "Fail closed at the destination's check-only native admission when a registered run holds a requested key or its ownership cannot be determined.",
+      "read_set": [
+        "rust/worker-core/src/run/record.rs",
+        "rust/pg-spawnd/src/lane_launch.rs",
+        "rust/pg-spawnd/src/record_file.rs",
+        "rust/pg-spawnd/src/lane_admit.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "src/plangraph/spawner/overflow.py"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/lane_guard.rs",
+        "rust/pg-spawnd/tests/lane_admit.rs",
+        "docs/SPAWNER.md",
+        "changelog.d/LANE-GUARD-LIVE-RUN-CHECK.md"
+      ],
+      "exports": [
+        "pg-spawnd lane-admit --state PATH",
+        "lane_unreadable",
+        "lane_collision"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test lane_admit && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --lib lane_guard",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 7500
+    }
+  }
+}

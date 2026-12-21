@@ -149,7 +149,7 @@ fn the_spawn_server_starts_the_replan_runner() {
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/serve.rs")).unwrap();
     let (_, prepare) = source.split_once("fn prepare_supervisor(").unwrap();
     let prepare = prepare.split("\n}\n").next().unwrap();
-    assert!(prepare.contains("round_replan_ports::start(state.into())"));
+    assert!(prepare.contains("round_replan_ports::start(state.into(), rss.clone())"));
     assert_eq!(
         source
             .matches("= prepare_supervisor(&state, cfg)?;")

@@ -31,9 +31,17 @@ use build::publish;
 pub(super) use readback::check;
 #[cfg(target_os = "linux")]
 use readback::current_readback;
-use readback::readback;
+use readback::{readback, Readback};
 #[path = "host_sync_release/rollout_artifacts.rs"]
 mod rollout_artifacts;
+#[path = "host_sync_release/unit_files.rs"]
+mod unit_files;
+#[path = "host_sync_release/unit_plan.rs"]
+mod unit_plan;
+#[path = "host_sync_release/unit_preconditions.rs"]
+mod unit_preconditions;
+#[path = "host_sync_release/units.rs"]
+mod units;
 use rollout_artifacts::BuildRelease;
 #[path = "host_sync_release/refresh_main.rs"]
 pub(super) mod refresh_main;
@@ -96,7 +104,18 @@ pub(crate) fn binary_dir(home: &Path) -> PathBuf {
 fn install(repo: &Path, home: &Path, keeper: bool) -> io::Result<()> {
     let env = Env::from_process();
     let host = InstallHost::local(home, env.host_name.as_deref().unwrap_or("local"));
-    install_with(repo, &host, keeper, plan::plan, None, |_| Ok(()))?;
+    install_with(
+        repo,
+        &host,
+        keeper,
+        plan::plan,
+        None,
+        units::Changes::default(),
+        || {
+            let head = git(repo, &["rev-parse", "HEAD"])?;
+            claude_hooks::install(repo, &head, home, None, |_| Ok(()))
+        },
+    )?;
     super::host_profile::observe_local_release(repo, home, |_| Ok(()))
 }
 
@@ -122,7 +141,8 @@ fn install_with<T>(
     keeper: bool,
     planner: Planner,
     source: Option<&BuildRelease<'_>>,
-    before_install: impl FnOnce(&[String]) -> io::Result<T>,
+    mut changes: units::Changes<'_>,
+    before_install: impl FnOnce() -> io::Result<T>,
 ) -> io::Result<(Vec<String>, T)> {
     let repo = repo.canonicalize()?;
     let home = host.home;
@@ -134,6 +154,9 @@ fn install_with<T>(
         .ok_or_else(|| io::Error::other("another host release install is running"))?;
     let stamp = stamp_path(&state, keeper);
     let release = ReleaseStamp::from_repo(&repo)?;
+    let explicit = changes.explicit;
+    let plan_units = || unit_plan::prepare(&repo, &release, home, explicit, host.systemd());
+    let unit_plan = plan_units()?;
     let tree = &release.rust_tree;
     if let Some(source) = source {
         source.receipt.verify(&release)?;
@@ -143,7 +166,8 @@ fn install_with<T>(
             ));
         }
         let names: Vec<_> = source.receipt.binaries.keys().cloned().collect();
-        let observation = before_install(&names)?;
+        changes.capture_binaries(&bin, &names)?;
+        let observation = before_install()?;
         publish_release(
             &repo,
             host,
@@ -151,7 +175,7 @@ fn install_with<T>(
             &release,
             source.bin,
             &names,
-            Some(&source.receipt),
+            (Some(&source.receipt), changes.snapshot, unit_plan),
         )?;
         return Ok((names, observation));
     }
@@ -176,17 +200,17 @@ fn install_with<T>(
                 "checkout changed during release verification",
             ));
         }
-        let observation = before_install(&names)?;
+        changes.capture_binaries(&bin, &names)?;
+        let observation = before_install()?;
         projections::refresh(home)?;
-        if receipt.activated_head() != release.head {
-            if ReleaseStamp::from_repo(&repo)? != release {
-                return Err(io::Error::other(
-                    "checkout changed during release activation",
-                ));
-            }
-            receipt.activated_head = Some(release.head.clone());
-            receipt.save(&stamp)?;
+        receipt.units = units::install(unit_plan, host, changes.snapshot)?;
+        if ReleaseStamp::from_repo(&repo)? != release {
+            return Err(io::Error::other(
+                "checkout changed during release activation",
+            ));
         }
+        receipt.activated_head = Some(release.head.clone());
+        receipt.save(&stamp)?;
         host.refresh_reader(&repo, &receipt)?;
         println!("SAME release {tree}");
         return Ok((names, observation));
@@ -205,8 +229,17 @@ fn install_with<T>(
         build::verify_artifacts(artifacts, &binaries)?;
         let installed: Vec<_> = binaries.iter().map(|(_, name)| name.clone()).collect();
         plan::check_installed(&metadata, &installed, keeper).map_err(io::Error::other)?;
-        let observation = before_install(&names)?;
-        publish_release(&repo, host, &stamp, &release, artifacts, &names, None)?;
+        changes.capture_binaries(&bin, &names)?;
+        let observation = before_install()?;
+        publish_release(
+            &repo,
+            host,
+            &stamp,
+            &release,
+            artifacts,
+            &names,
+            (None, changes.snapshot, plan_units()?),
+        )?;
         Ok((names, observation))
     })
 }
@@ -231,8 +264,6 @@ pub(super) fn run(args: &[OsString]) -> i32 {
         .ok_or_else(|| io::Error::other("HOME is not set"))
         .and_then(|home| {
             let repo = Path::new(repo);
-            let head = git(repo, &["rev-parse", "HEAD"])?;
-            claude_hooks::install(repo, &head, home, None, |_| Ok(()))?;
             install(repo, home, keeper)
         });
     match result {

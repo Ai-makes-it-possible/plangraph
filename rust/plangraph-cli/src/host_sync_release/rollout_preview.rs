@@ -1,9 +1,12 @@
 //! Observe rollout prerequisites and describe the effects that require a live cycle.
-use super::{atomic, cycle_lock, git, health_checks, redact, restore, BuildRelease, Cycle};
+use super::super::{unit_plan, unit_preconditions, ReleaseStamp};
+use super::{atomic, cycle_lock, git, health_checks, redact, BuildRelease, Cycle};
+use crate::land::deploy_host::RealSys;
 use std::{
     fmt::Display,
     fs,
     fs::File,
+    io,
     path::{Path, PathBuf},
 };
 
@@ -100,7 +103,6 @@ impl Cycle<'_> {
                 "no matching release; select local Cargo fallback",
             );
             let (cargo, target) = self.local_build_target("local fallback")?;
-            self.trace("OK cargo-target", target.display());
             format!(
                 "use {} and target {}; resolve marked binaries from candidate Cargo metadata and install to {} (Keeper backup = {})",
                 cargo.display(), target.display(), bin.display(), config.with_keeper_backup
@@ -109,7 +111,7 @@ impl Cycle<'_> {
         self.trace(
             "PLAN snapshot",
             format!(
-                "save {base}, release stamp, installed binaries and configured units to {}",
+                "save {base}, release stamp, installed binaries and affected units to {}",
                 pending.display()
             ),
         );
@@ -127,20 +129,15 @@ impl Cycle<'_> {
             "PLAN projections",
             "refresh generated host registry projections if configured",
         );
-        if !config.units.is_empty() {
-            self.trace(
-                "PLAN install-units",
-                format!(
-                    "copy {:?} from deploy/systemd to {} and run systemctl --user daemon-reload",
-                    config.units,
-                    restore::unit_dir(self.home).display()
-                ),
-            );
+        for action in preview_units(&config.repo, &self.sha, self.home, &config.units)
+            .map_err(|error| error.to_string())?
+        {
+            self.trace("PLAN install-units", action);
         }
         self.trace(
             "PLAN readback",
             format!(
-                "verify {} checkout, stamp and installed binary checksums",
+                "verify {} checkout, stamp, installed binary checksums and unit states",
                 self.sha
             ),
         );
@@ -207,8 +204,27 @@ impl Cycle<'_> {
                 cargo.display()
             ));
         }
-        let (_, target) =
-            super::super::build::target(&self.config.repo).map_err(|error| error.to_string())?;
+        let repo = &self.config.repo;
+        let target = match super::super::build::target(repo) {
+            Ok((_, target)) => {
+                self.trace("OK cargo-target", target.display());
+                target
+            }
+            #[cfg(target_os = "linux")]
+            Err(error) if error.kind() == std::io::ErrorKind::StorageFull => {
+                let configured =
+                    super::super::explicit_target(repo).map_err(|error| error.to_string())?;
+                self.trace(
+                    "PLAN disk reclaim",
+                    format!(
+                        "{purpose} measured {error}. Live admission will reclaim finished targets, remeasure and validate {} before building.",
+                        configured.display()
+                    ),
+                );
+                configured
+            }
+            Err(error) => return Err(error.to_string()),
+        };
         Ok((cargo, target))
     }
 }
@@ -227,4 +243,51 @@ pub(super) fn remote_tip(repo: &Path) -> Result<String, String> {
         (Some(sha), None) if super::super::object_id(sha) => Ok(sha.to_owned()),
         _ => Err("origin/main has no full revision".into()),
     }
+}
+
+/// Report the pinned candidate's file changes and manager actions without applying them.
+fn preview_units(
+    repo: &Path,
+    head: &str,
+    home: &Path,
+    explicit: &[String],
+) -> io::Result<Vec<String>> {
+    let release = ReleaseStamp::from_revision(repo, head)?;
+    let plan = unit_plan::prepare(repo, &release, home, explicit, &RealSys)?;
+    let mut actions = Vec::new();
+    for path in &plan.retired {
+        actions.push(format!("disarm and remove retired {}", path.display()));
+    }
+    for path in plan.writes.keys() {
+        actions.push(format!("copy committed unit to {}", path.display()));
+    }
+    if plan.reload() {
+        actions.push("systemctl --user daemon-reload".into());
+    }
+    for (unit, disarm) in &plan.disarm {
+        actions.push(format!(
+            "systemctl --user {} (owner_hold)",
+            disarm.args(unit).join(" ")
+        ));
+    }
+    for target in plan.activate {
+        if target.resume.is_some() {
+            let timer = target.companion_timer.as_deref().unwrap_or(&target.unit);
+            actions.push(format!("restore host-sync timer enablement for {timer}"));
+        }
+        let unit = target.unit;
+        actions.push(format!(
+            "enable {unit} if disabled and start --no-block if inactive and enabled"
+        ));
+    }
+    for (family, records) in plan.records {
+        if let Some(reason) = records
+            .values()
+            .filter_map(|row| row.skipped.as_deref())
+            .find(|reason| unit_preconditions::withheld(reason))
+        {
+            actions.push(format!("skip {family}: {reason}"));
+        }
+    }
+    Ok(actions)
 }

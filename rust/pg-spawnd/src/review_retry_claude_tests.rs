@@ -86,7 +86,7 @@ fn pinned_claude_requires_a_head_and_verdict() {
         record.set("head_sha", json!(head));
         record.set("cwd", json!(repo.path()));
         stream(&mut record, answer, "claude-sonnet-5-5");
-        let hook = hook_with_group(Args::new(), leg, 2, None, BTreeSet::new(), None, None);
+        let hook = hook_with_group(Args::new(), leg, 2, None, BTreeSet::new(), None, None, None);
         assert!(hook.run(&mut record, Status::Completed).is_none());
         assert_eq!(record.status(), Some(expected), "{answer}");
         let saved = record.to_value();
@@ -132,7 +132,8 @@ fn pinned_claude_retries_an_incomplete_stream_once_on_the_same_leg() {
                 events: None,
                 max_request_tokens: None,
                 split_inline_diff: false,
-            },
+            }
+            .into(),
             None,
             None,
         ))
@@ -152,6 +153,7 @@ fn pinned_claude_retries_an_incomplete_stream_once_on_the_same_leg() {
         1,
         None,
         BTreeSet::new(),
+        None,
         None,
         None,
         prepare_fixture,

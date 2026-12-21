@@ -2,7 +2,12 @@
 use crate::{
     errors::{RefusalKind, ToolError},
     placement::{parameter, Args},
+    review_part_scope::ScopePlan,
+    review_split::SeatVerdict,
     runs::Runs,
+};
+use pg_worker_core::review_split::{
+    evaluate_review_join, ReviewJoin, ReviewManifest, REQUIRED_SEATS,
 };
 use serde_json::{json, Value};
 use std::path::Path;
@@ -16,16 +21,31 @@ pub(crate) fn dispatch(
     route: &Value,
 ) -> Result<Value, ToolError> {
     use pg_worker_core::review_split as core;
-    let mut seat_plans = crate::seat_fallback::seat_plans(route)
-        .map_err(|error| required_family_refusal(route, error))?;
-    if args.get("no_fallthrough") != Some(&json!(true)) {
-        for plan in &mut seat_plans {
-            add_family_alternates(plan, route);
-        }
-    }
+    let deadline = std::time::Instant::now() + crate::runs::wait_duration(args.get("wait_seconds"));
+    let seat_plans =
+        repository_seat_plans(route).map_err(|error| required_family_refusal(route, error))?;
+    let (primary, spares) = seat_plans.split_at(REQUIRED_SEATS);
+    let dry = args.get("dry_run") == Some(&json!(true));
+    let fallback = !dry && args.get("no_fallthrough") != Some(&json!(true));
     let legs: Vec<_> = seat_plans
         .iter()
-        .flat_map(|plan| plan["legs"].as_array().into_iter().flatten().cloned())
+        .take(if fallback {
+            seat_plans.len()
+        } else {
+            primary.len()
+        })
+        .flat_map(|plan| {
+            plan["legs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(if args.get("no_fallthrough") == Some(&json!(true)) {
+                    1
+                } else {
+                    usize::MAX
+                })
+                .cloned()
+        })
         .collect();
     let mut scopes = crate::review_part_scope::joint_plan(args, &legs)?;
     let mut prior_manifest = Value::Null;
@@ -65,34 +85,39 @@ pub(crate) fn dispatch(
             }
         }
     }
+    let launch = |route: &Value, scopes: &ScopePlan| {
+        let mut args = args.clone();
+        args.insert(
+            "wait_seconds".into(),
+            json!(deadline
+                .saturating_duration_since(std::time::Instant::now())
+                .as_secs_f64()),
+        );
+        crate::review_part_executor::run(
+            runs,
+            state,
+            &args,
+            host,
+            &json!("review"),
+            route,
+            &route["first_leg"],
+            cwd,
+            dry,
+            scopes,
+            &mut |state, request| {
+                crate::launch::LaunchAdapter::from_env().request_for_launch(
+                    state,
+                    request,
+                    std::time::Duration::from_secs(30),
+                )
+            },
+        )
+    };
     let mut groups = std::thread::scope(|thread| {
         let scopes = &scopes;
-        let handles: Vec<_> = seat_plans
-            .into_iter()
-            .map(|route| {
-                thread.spawn(move || {
-                    let dry = args.get("dry_run") == Some(&json!(true));
-                    crate::review_part_executor::run(
-                        runs,
-                        state,
-                        args,
-                        host,
-                        &json!("review"),
-                        &route,
-                        &route["first_leg"],
-                        cwd,
-                        dry,
-                        scopes,
-                        &mut |state, request| {
-                            crate::launch::LaunchAdapter::from_env().request_for_launch(
-                                state,
-                                request,
-                                std::time::Duration::from_secs(30),
-                            )
-                        },
-                    )
-                })
-            })
+        let handles: Vec<_> = primary
+            .iter()
+            .map(|route| thread.spawn(move || launch(route, scopes)))
             .collect();
         handles
             .into_iter()
@@ -103,6 +128,35 @@ pub(crate) fn dispatch(
             })
             .collect::<Result<Vec<_>, _>>()
     })?;
+    let writers: Vec<_> = args
+        .get("writer_families")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    let spare_refusals = if fallback {
+        fill_uncovered(
+            state,
+            spares,
+            &mut groups,
+            &mut scopes,
+            &prior_manifest,
+            &writers,
+            launch,
+        )?
+    } else {
+        Vec::new()
+    };
+    let verdict = if dry {
+        None
+    } else {
+        refresh_seats(state, &mut groups);
+        let review = evaluate_groups(&scopes.plan.manifest, &groups, &prior_manifest, &writers)
+            .map_err(parameter)?;
+        Some(joined_verdict(&review))
+    };
     let head = scopes.plan.manifest.head.clone();
     drop(scopes);
     let manifest = groups[0]["manifest"].take();
@@ -134,31 +188,23 @@ pub(crate) fn dispatch(
         "reason":groups.iter().filter(|group| group["incomplete"] == true)
             .filter_map(|group| group["reason"].as_str())
             .find(|reason| *reason != "review_parts_incomplete")
+            .or_else(|| spare_refusals.first().and_then(|skip| skip["reason"].as_str()))
             .unwrap_or("review_parts_incomplete")
     });
     result["manifest"] = manifest;
     result["family_groups"] = Value::Array(groups);
+    if !spare_refusals.is_empty() {
+        result["spare_refusals"] = Value::Array(spare_refusals);
+    }
     result["seats"] = Value::Array(seats);
     result["reused"] = Value::Array(reused);
     result["reuse_manifest"] = prior_manifest;
-    if args.get("dry_run") == Some(&json!(true)) {
+    let Some(verdict) = verdict else {
         result["status"] = json!("dry_run");
         result["verdict"] = Value::Null;
         result["reason"] = Value::Null;
         return Ok(result);
-    }
-    let writers: Vec<_> = args
-        .get("writer_families")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
-        .collect();
-    let groups = result["family_groups"]
-        .as_array()
-        .expect("split family groups");
-    let verdict = joined_verdict(&result, groups, &head, &writers).map_err(parameter)?;
+    };
     save_join_history(state, &mut result, &head, verdict)?;
     if verdict == core::SeatVerdict::Pass.as_str() {
         core::publish_review_join(state, &result, &head, &writers).map_err(parameter)?;
@@ -194,18 +240,111 @@ fn required_family_refusal(route: &Value, error: ToolError) -> ToolError {
     }
 }
 
-/// Validate a joined review while retaining an all-NOREVIEW outcome in history.
-fn joined_verdict(
-    result: &Value,
-    groups: &[Value],
-    head: &str,
+/// Project the chain onto admitted repository-capable legs for both preview and execution.
+fn repository_seat_plans(route: &Value) -> Result<Vec<Value>, ToolError> {
+    let mut tools_route = route.clone();
+    tools_route["legs"] = json!(route["legs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|leg| leg["tool_mode"] == "tools")
+        .collect::<Vec<_>>());
+    crate::seat_fallback::seat_plans(&tools_route)
+}
+
+/// Fill remaining scopes in route order while retaining finished groups and spare refusals.
+fn fill_uncovered(
+    state: &Path,
+    spares: &[Value],
+    groups: &mut Vec<Value>,
+    scopes: &mut ScopePlan,
+    prior: &Value,
     writers: &[String],
-) -> Result<&'static str, String> {
-    use pg_worker_core::review_split::validate_review_join;
-    if groups.iter().all(|group| group["verdict"] == "NOREVIEW") {
-        return Ok("NOREVIEW");
+    mut launch: impl FnMut(&Value, &ScopePlan) -> Result<Value, ToolError>,
+) -> Result<Vec<Value>, ToolError> {
+    let mut refused = Vec::new();
+    for route in spares {
+        refresh_seats(state, groups);
+        let review =
+            evaluate_groups(&scopes.plan.manifest, groups, prior, writers).map_err(parameter)?;
+        if matches!(
+            review.verdict,
+            SeatVerdict::Fail | SeatVerdict::RequestChanges
+        ) {
+            break;
+        }
+        scopes.covered = review.covered;
+        scopes.spare = true;
+        // With no uncovered scopes the executor only reloads attempts from earlier calls.
+        match launch(route, scopes) {
+            Ok(Value::Null) => {}
+            Ok(mut group) => {
+                if let Some(Value::Array(mut refusals)) = group
+                    .as_object_mut()
+                    .and_then(|details| details.remove("spare_refusals"))
+                {
+                    refused.append(&mut refusals);
+                }
+                groups.push(group);
+            }
+            Err(error) if crate::seat_fallback::is_unavailable(&error) => {
+                refused.push(crate::spawn::route_skip(
+                    &route["first_leg"]["id"],
+                    &error.into_error_data().message,
+                    Value::Null,
+                ))
+            }
+            Err(error) => return Err(error),
+        }
     }
-    validate_review_join(result, head, writers).map(|verdict| verdict.as_str())
+    Ok(refused)
+}
+
+/// Refresh outstanding seats and keep each completed answer in the transport.
+fn refresh_seats(state: &Path, groups: &mut [Value]) {
+    for seat in groups
+        .iter_mut()
+        .filter_map(|group| group["seats"].as_array_mut())
+        .flatten()
+    {
+        if seat["status"]
+            .as_str()
+            .is_some_and(pg_worker_core::review_completion::live)
+        {
+            if let Some(record) = seat["run_id"]
+                .as_str()
+                .and_then(|id| crate::records::read_local_record(state, id).ok())
+            {
+                *seat = record;
+            }
+        }
+        crate::review_health::retain_answer(state, seat);
+    }
+}
+
+/// Evaluate the same bound votes before each spare and before publishing the joined receipt.
+fn evaluate_groups(
+    manifest: &ReviewManifest,
+    groups: &[Value],
+    prior: &Value,
+    writers: &[String],
+) -> Result<ReviewJoin, String> {
+    let records = groups
+        .iter()
+        .flat_map(|group| group["seats"].as_array().into_iter().flatten());
+    let reused = groups
+        .iter()
+        .flat_map(|group| group["reused"].as_array().into_iter().flatten());
+    evaluate_review_join(manifest, &manifest.head, writers, records, reused, prior)
+}
+
+/// Distinguish an all-NOREVIEW result from an incomplete review with usable evidence.
+fn joined_verdict(review: &ReviewJoin) -> &'static str {
+    if review.has_review {
+        review.verdict.as_str()
+    } else {
+        "NOREVIEW"
+    }
 }
 
 /// Persist the final status of the joined review before publishing any approval.
@@ -239,46 +378,6 @@ fn fix_bhxe_passing_join_persists_a_completed_history() {
     assert!(history.get("reason").unwrap().is_null());
 }
 
-/// Keep only routed repository-capable replacements from the same required review slot.
-fn add_family_alternates(plan: &mut Value, route: &Value) {
-    let selected = &plan["first_leg"];
-    let Some(id) = selected["id"].as_str() else {
-        return;
-    };
-    let Some((choices, _)) = pg_worker_core::review_split::REQUIRED_LEGS
-        .iter()
-        .find(|(choices, _)| choices.contains(&id))
-    else {
-        return;
-    };
-    let candidates = route["legs"].as_array().into_iter().flatten();
-    let alternatives = choices
-        .iter()
-        .skip_while(|&&candidate| candidate != id)
-        .skip(1)
-        .filter_map(|&id| {
-            candidates
-                .clone()
-                .find(|leg| leg["id"] == id && leg["tool_mode"] == "tools")
-        });
-    plan["legs"] = json!(std::iter::once(selected)
-        .chain(alternatives)
-        .collect::<Vec<_>>());
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fixround_all_no_review_families_produce_no_joined_approval() {
-        let mut groups = [json!({"verdict":"NOREVIEW"}), json!({"verdict":"NOREVIEW"})];
-        let head = "a".repeat(40);
-        assert_eq!(
-            joined_verdict(&Value::Null, &groups, &head, &[]).unwrap(),
-            "NOREVIEW"
-        );
-        groups[1]["verdict"] = json!("PASS");
-        assert!(joined_verdict(&Value::Null, &groups, &head, &[]).is_err());
-    }
-}
+#[path = "review_part_families_tests.rs"]
+mod tests;

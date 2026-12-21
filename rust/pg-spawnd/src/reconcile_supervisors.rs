@@ -247,7 +247,7 @@ mod tests {
             } else {
                 let request = rmcp::model::CallToolRequestParams::new("plangraph_agent_ps");
                 let result =
-                    crate::tools::dispatch(&request, state.path(), "fixture", None).unwrap();
+                    crate::tools::dispatch(&request, state.path(), "fixture", None, None).unwrap();
                 let payload: Value =
                     serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap();
                 let rows = payload["runs"].as_array().unwrap();

@@ -270,6 +270,13 @@ impl Supervisor {
             queued: s.queue.len(),
         }
     }
+    /// Include handles still finishing after releasing their running slot.
+    pub fn is_idle(&self) -> bool {
+        let mut runs = self.runs.lock().unwrap();
+        self.sweep(&mut runs);
+        let state = self.gate.state.0.lock().unwrap();
+        runs.is_empty() && state.held == 0 && state.queue.is_empty()
+    }
     pub fn wait_finished(&self, id: &str, timeout: Duration) -> bool {
         let began = Instant::now();
         loop {

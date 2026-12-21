@@ -183,6 +183,22 @@ These sources inform the planning defaults. They give no runtime measurement
 for this implementation.
 [Cisco and SmartBear case study](https://static0.smartbear.co/support/media/resources/cc/book/code-review-cisco-case-study.pdf), [Magistrate, Appendix B](https://openreview.net/attachment?id=V9pJJy2uRc&name=pdf), [Context Length Alone Hurts LLM Performance Despite Perfect Retrieval](https://aclanthology.org/2025.findings-emnlp.1264/)
 
+Counted split review requires two distinct serving families on each exact
+manifest scope. Different scopes may receive different pairs from the
+[required review seat chain](routing.md#required-review-seat-chain).
+A witnessed negative verdict still blocks a scope with two passes. Guard
+rejections block approval without family credit. A standalone scope diagnostic
+leaves that scope open for a spare. The review skill's `PROCESS no diff:` form
+and Markdown headings, lists, and emphasis are supported. The diagnostic can
+end with a period or carry a reason introduced by a colon, spaced dash, or
+opening parenthesis. Findings and quoted examples retain their verdicts.
+Inline quotation and backtick marks apply to their own line. Markdown block
+quotes and fenced examples can span lines. The latest spare refusal is retained
+for each scope until it starts or produces a verdict. Canonical CLI review metadata
+such as `TEST_GAMING` is read outside Markdown quotes and fences.
+The [split review invariants](specs/MUSE-EMBER-REQUIRED-REVIEW-SEAT-OPENCODE-GO-FIRST.md#split-review-invariants)
+define the join and fallback outcomes.
+
 Use `plangraph review --report` to read wall time, the slowest part, reviewer
 families, findings by severity and part, and repeated seats. Select a head with
 `--head SHA` or a run directory with `--state PATH`. A comparison receipt can
@@ -217,6 +233,12 @@ integration scope, including on large ranges. The gate counts the serving famili
 `approval-<head>.joined.json` after validating the join against the text
 approval's head, base and writer families.
 
+The gateway call-log witness makes up to three reads to allow for HTTP
+failures, malformed responses, and late terminal rows. A malformed response
+preserves any prior observation. A successful row for the bound session
+must establish the admitted model. When its latest row is a failed call,
+the attempt remains unwitnessed.
+
 The gate counts at most 300 changed lines (`--max-fix-lines`) across the commits
 after the review and outside `--base`. For a two-parent merge, it counts changes
 relative to Git's automatic remerge, so a clean merge of main adds zero lines.
@@ -238,9 +260,17 @@ unit of review and goes to alpha intake independently of the writer place.
 In a native batch, an expired supervisor deadline defers the same checked head
 and preserves its review checkpoint for a restart.
 
-A join requires authenticated serving witnesses. The current Rust launcher
-does not attach a response-side witness for the configured OpenCode Go legs.
-Their split groups remain unaccepted until those witnesses are available.
+A join requires authenticated serving witnesses. For OpenCode Go, Zen, or
+MiMo through OmniRoute, the Rust supervisor ties the gateway response to the
+selected provider and the exact run and attempt. It reads only qualified
+responses from the configured management endpoint. Client-direct launches
+cannot supply gateway call-log evidence.
+
+The gateway endpoint comes from `OMNIROUTE_BASE_URL`,
+`PLANGRAPH_GATEWAY_URL`, or the managed `omniroute-base-url` file. The trusted
+HTTP client imports `PLANGRAPH_GATEWAY_LOG_TOKEN` by name or uses the private
+management file. Curl 8.3 or newer supports credential expansion inside the
+HTTP client. [Curl variable documentation](https://curl.se/docs/manpage.html#Variables)
 
 ## Review a connected component
 

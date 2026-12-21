@@ -4,7 +4,7 @@ use crate::{
     errors::ToolError,
     placement::{parameter, Args},
 };
-use pg_worker_core::review_split::REQUIRED_LEGS;
+use pg_worker_core::review_split::{MUSE_REVIEW_ALTERNATES, REQUIRED_LEGS};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -133,11 +133,14 @@ pub(crate) fn extend_route(plan: &mut Value, args: &Args, installed: bool) {
 fn require_pair(plan: &mut Value, args: &Args) {
     let legs = plan["legs"].as_array().unwrap();
     let muse = legs.iter().find(|candidate| is_muse(candidate)).unwrap();
-    let [subq, substitutes @ ..] = REQUIRED_LEGS[1].0 else {
-        unreachable!("the required SubQ slot has a primary leg");
-    };
-    let routed_leg = |id| legs.iter().find(|leg| leg["id"] == id);
-    let second = routed_leg(*subq).or_else(|| substitutes.iter().find_map(|&id| routed_leg(id)));
+    let second = REQUIRED_LEGS.iter().skip(1).find_map(|seat| {
+        legs.iter().find(|leg| {
+            leg["id"] == seat.id
+                && leg["family"]
+                    .as_str()
+                    .is_some_and(|family| seat.matches_family(family))
+        })
+    });
     let seats: Vec<_> = std::iter::once(muse).chain(second).cloned().collect();
     let coverage: Vec<_> = seats
         .iter()
@@ -178,7 +181,7 @@ fn replace_seat(plan: &mut Value, before: impl Fn(&Value) -> bool) {
         }
     }
     if let Some(bounds) = plan["seat_admission"]["legs"].as_object_mut() {
-        if let Some(limit) = bounds.get(REQUIRED_LEGS[0].0[0]).cloned() {
+        if let Some(limit) = bounds.get(REQUIRED_LEGS[0].id).cloned() {
             bounds.insert(LEG["id"].as_str().unwrap().into(), limit);
         }
     }
@@ -266,18 +269,22 @@ fn admit_slot(
         .take(1)
         .collect();
     if args.get("no_fallthrough") != Some(&json!(true)) {
-        let substitutes = if is_muse(seat) {
-            REQUIRED_LEGS[0].0
+        let muse_ids = [REQUIRED_LEGS[0].id]
+            .into_iter()
+            .chain(MUSE_REVIEW_ALTERNATES);
+        let substitutes: Vec<_> = if is_muse(seat) || muse_ids.clone().any(|id| seat["id"] == id) {
+            muse_ids.collect()
         } else {
-            seat["id"]
-                .as_str()
-                .and_then(|id| REQUIRED_LEGS.iter().find(|(ids, _)| ids.contains(&id)))
-                .map_or(&[][..], |(ids, _)| *ids)
+            REQUIRED_LEGS
+                .iter()
+                .skip(1)
+                .skip_while(|candidate| seat["id"] != candidate.id)
+                .skip(1)
+                .map(|candidate| candidate.id)
+                .collect()
         };
-        for &id in substitutes {
-            if seat["id"] != id {
-                candidates.extend(routed.iter().find(|candidate| candidate["id"] == id));
-            }
+        for id in substitutes.into_iter().filter(|id| seat["id"] != *id) {
+            candidates.extend(routed.iter().find(|candidate| candidate["id"] == id));
         }
     }
     let mut refusal = None;

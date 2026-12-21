@@ -185,14 +185,17 @@ fn passing_group(card: &Value, prompt: &str) -> Value {
     add_integration_parts(&mut plan, checkout, &files, prompt, None);
     let digest = plan.manifest.digest();
     let mut seats = Vec::new();
-    for (legs, families) in REQUIRED_LEGS {
+    for seat in REQUIRED_LEGS
+        .iter()
+        .take(pg_worker_core::review_split::REQUIRED_SEATS)
+    {
         for (i, part) in plan.manifest.parts.iter().enumerate() {
             let path = part.paths.first().map_or("writer.txt", String::as_str);
             seats.push(json!({
                     "run_id":format!("run-fixtureseat{}", seats.len()), "head_sha":head,
                 "host":"fixture-review", "overflow_remote":true, "status":"completed", "role":"review", "exit_code":0,
-                    "served_model":legs[0], "served_family":families[0],
-                    "chosen_leg":{"id":legs[0], "family":families[0], "tool_mode":"tools", "harness":"opencode"},
+                    "served_model":seat.id, "served_family":seat.family,
+                    "chosen_leg":{"id":seat.id, "family":seat.family, "tool_mode":"tools", "harness":"opencode"},
                     "witness_kind":"response-side-gateway-call-log",
                     "review_group":{"head":head,"manifest_digest":digest,"patch_digest":part.digest,
                         "index":i+1, "paths":part.paths},

@@ -196,14 +196,20 @@ fn doctor_cli(home: &Path, cfg: &SiteConfig, args: &[String]) -> Result<i32, Str
     Ok(exit)
 }
 
+/// Run a Keeper verb using the selected profile and record the outcome.
 fn keeper_cli(home: &Path, cfg: &SiteConfig, args: &[String]) -> Result<i32, String> {
     let (role, rest) = args
         .split_first()
         .ok_or("usage: plangraph keeper --as ROLE ARGS...")?;
-    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let inv = keeper_as::plan(home, cfg, role, rest, &cwd)?;
     let started = std::time::Instant::now();
-    let exit = keeper_as::execute(&inv)?;
+    let exit = match keeper_as::evidence(home, cfg, role, rest) {
+        Some(result) => result?,
+        None => {
+            let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+            let inv = keeper_as::plan(home, cfg, role, rest, &cwd)?;
+            keeper_as::execute(&inv)?
+        }
+    };
     record(
         home,
         json!({"command": "keeper-as", "role": role, "verb": rest.first(),

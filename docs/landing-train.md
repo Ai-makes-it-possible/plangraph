@@ -307,8 +307,8 @@ admission. Retry a suspected flake with `gh run rerun RUN_ID --failed`.
 [--deploy host=H,unit=U[,is_active=active|installed]]... [--note TEXT] [--by TEXT] [--apply]`
 (rust/plangraph-cli/src/land/finish.rs) closes the delivered items from a merged pull request after its rollout:
 
-1. It reads the PR (merged into main), its head, its merge commit and the green `tests.yml` run of
-   the head, and the `GO-KEYS`: the delivered `Plan-Item` keys of the head not in the previous main,
+1. It verifies that the PR's exact merge commit is on main. It reads the green `tests.yml` run of
+   the PR head and the `GO-KEYS`: the delivered `Plan-Item` keys of the head not in the previous main,
    read by the keeper's own `train_trailer_keys`. A legacy bare trailer alongside its qualified
    twin contributes only the qualified key. A surviving bare key without a twin refuses the close
    and names the commit to inspect.
@@ -327,7 +327,7 @@ admission. Retry a suspected flake with `gh run rerun RUN_ID --failed`.
    pass waits until every delivered key has its deployment evidence.
 
 Run it again after any failure: it resumes and never writes a second row or decision id. A GO row
-for the same PR and head already on the data main is reused (its cell is checked again); a pushed
+for the same PR, head and merge already on the data main is reused (its cell is checked again); a pushed
 `land/d<n>-go-<pr>` branch is merged through its open PR (or a new one) with its own D-id, unless
 another row took that D-id on the data main meanwhile: then the row is written again with a fresh
 D-id on a new branch and the stale PR is closed. Keys the keeper shows `done` or `cancelled` are
@@ -548,13 +548,9 @@ the selection for the landing owner to diagnose.
 Parallel admission and the tick prefer native heads with valid writer receipts.
 Legacy parts remain eligible when no native receipt binds.
 
-The landing owner can install the user units `pg-land-train-tick.service` and
-`pg-land-train-tick.timer`. Set `PG_LAND_TICK_REPO` and `PG_LAND_TICK_CONFIG` in
-`~/.config/plangraph/land-train-tick.env`. The timer checks each minute. Its
-service requires the environment file, starts after `network-online.target`
-and has a 30-minute start timeout. The JSON mode controls whether each tick
-reports or applies its plan. A [computed-GO request](computed-go-landing.md)
-can verify a published GO in shadow mode or call the guarded land command.
+D-7331 retired the scheduled landing-train tick when alpha and trains stopped
+on December 18. The release ships without the timer and service. The remaining
+commands below describe the historical train workflow.
 
 In apply mode the tick observes red Tests attempts on its exact open train
 heads. If each failed target has one owner, it parks the implicated batch heads
@@ -616,9 +612,9 @@ When ancestry cannot be resolved, the line report starts with `INCOMPLETE`
 and lists the heads it could classify. The count command returns an error
 until the projection is complete.
 
-The `alpha.intake` check also uses fresh host readiness and configured writer
-caps. It reports a ready host with unused places after 30 minutes without a
-run while another host is at its writer cap.
+The `alpha.intake` check uses fresh host readiness and writer caps from the
+Oversight registry. It reports a ready host with unused places after 30 minutes
+without a run while another host is at its writer cap.
 
 Provide `--accept-dir DIR` and optionally `--single-seat LEGS` to compare the
 historical receipt with the current train seat policy. The oversight runner
@@ -632,6 +628,11 @@ the repository, head and counting policy. Dispatch it with
 `plangraph land-train review-queued --repo DIR --head SHA --accept-dir DIR`
 with the same seat settings. Dispatch rechecks the head and seat policy.
 A successful retry writes the exact-head joined review receipt under `--accept-dir`.
+The paired acceptance and GO checks recognize distinct serving families from the
+[required review seat chain](routing.md#required-review-seat-chain). The GO
+verifier binds each declared chain leg to its serving family and excludes the
+writer. Additional review seats can appear in the GO row alongside the required
+pair, with the same review-file and independence requirements.
 For an explicit follow-up to a prior verdict, pass its commit to
 `plangraph review --previous-head SHA`. This refuses a head that introduces
 no new commits before it schedules a seat.

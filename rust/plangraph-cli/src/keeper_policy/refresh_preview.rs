@@ -10,6 +10,10 @@ mod report;
 mod repos;
 mod scan;
 mod scope;
+mod seed;
+#[cfg(test)]
+#[path = "refresh_preview/scope/tests/writer.rs"]
+mod writer_tests;
 
 use super::merge_scope::cursor::Ledger;
 use installation::{interpreter, shared_library, validate_prefix};
@@ -94,6 +98,7 @@ fn preview(options: &Options, ledger: Option<&Ledger>) -> Result<bool> {
     sys.set("stderr", &capture)?;
     let result = (|| {
         validate_prefix(&py, &sys, &interpreter)?;
+        py.bind_delivery_gate()?;
         let session = Session::new(&py, &options.store, &config)?;
         let scope = session.refresh(options, ledger, true)?;
         let counters = py.decode(&capture.method("getvalue", &[])?)?;
@@ -182,6 +187,7 @@ impl<'py> Session<'py> {
         for field in ["merge_close_decision", "require_seats"] {
             store.set(field, &cfg.attr(field)?)?;
         }
+        py.bind_plain_merge_projects(&store, config)?;
         let namespace = py.module("types")?.attr("SimpleNamespace")?;
         let db = cfg.attr("db_options")?;
         let dsn = db.method("get", &[&py.text("dsn")?])?;
@@ -232,7 +238,7 @@ impl<'py> Session<'py> {
                 .set("SCAN_BUDGET_SECONDS", &self.py.module("math")?.attr("inf")?)?;
         }
         let started = self.py.module("time")?.method("monotonic", &[])?;
-        let scope = if options.cursors.is_empty() {
+        let scope = if options.cursors.is_empty() && !options.bootstrap {
             None
         } else {
             Some(scope::Selection::prepare(self, options, ledger)?)

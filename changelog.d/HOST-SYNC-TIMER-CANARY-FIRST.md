@@ -1,0 +1,1 @@
+- Verify through the shipped host-sync timer command that each follower waits for the canary's exact release receipt before installing.

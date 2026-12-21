@@ -76,6 +76,10 @@ journal. Before reconciliation, MCP status reports `exited` with reason
 count available writer places. Remote owners, confinement scopes, and recorded
 survivors keep their own reconciliation authority.
 
+Before a configured RSS replacement, the daemon checks local ownership records
+with admission closed. Any unsettled or unreadable record defers the restart.
+The check reads the saved records without reconciling or rewriting them.
+
 ### B16 bundle replay
 
 Replay an extracted bundle with the daemon from the release under test.

@@ -31,12 +31,48 @@ Cargo tracks changes in local dependencies, including retirement rules in
 worker-core. The command runs the test-source guard, language and retirement
 policy, and Class-Search validation for the supplied range.
 
-The `select` job (`plangraph ci select`) maps changed paths to the suites `pytest`, `pytest-postgres`, `rust`, `rust-worker`, `rust-spike` and `browser`; `scrub`, `file-size`, `new-code-lang` and `changelog-docs` run on every change. The hosted workflow runs Windows legs only for historical bases whose Python gate requires them. Unknown paths, or a change under `.github/`, `requirements-ci.txt`, or the legacy selector path, run every suite; a docs-only change runs only those four fast jobs and `ci-gate`, except a Rust input under `docs/` (`RUST_INPUTS`, for example `docs/flow-watchdog.md`), which also selects `rust`. A change only under `.github/workflows/` selects `pytest` and `rust`. An explicit `--full` selects every suite even with an event such as `workflow_dispatch`. The CI Rust command owns the repository input list. A draft `lane/*` pull request, and a title or body edit, skip `select` through the `if:` at `tests.yml:36`.
+The `select` job normally uses `plangraph ci select` to map changed paths to
+`pytest`, `pytest-postgres`, `rust`, `rust-worker`, `rust-spike` and `browser`.
+The normal affected tier also runs `scrub`, `file-size`, `new-code-lang` and
+`changelog-docs`. The hosted workflow runs Windows legs only for historical
+bases whose Python gate requires them. Unknown paths and shared CI inputs
+can select every suite. In the affected tier, edits to documentation select
+none of the suites unless they touch a registered Rust input such as
+`docs/flow-watchdog.md`. Changes confined to `.github/workflows/` select
+`pytest` and `rust`. An explicit `--full` selects every suite even with an
+event such as `workflow_dispatch`. A draft `lane/*` pull request or a title
+or body edit skips `select`.
 
-Merge groups run `plangraph ci select --full` on the queue candidate.
-The required `ci-gate` applies the comparison-base policy to the job rollup
-and requires fresh, full-workspace selection. [Workflow selector](../.github/workflows/tests.yml#L135-L143),
+GitHub merge groups outside the docs-only path select the full suite with
+`plangraph ci select --full` against the queue candidate. The required
+`ci-gate` verifies the job rollup with the comparison-base policy and
+requires a fresh, full-workspace selection. Rust tests replay a real Git diff
+to verify those outputs. [Workflow selector](../.github/workflows/tests.yml#L135-L143),
 [merge-group gate](../.github/workflows/tests.yml#L1737-L1752), and [queue CI spec](specs/CI-RUNS-ONCE-PER-TREE.md).
+
+### Docs-only workflow selection
+
+A nonempty PR or merge-group diff confined to `.md`, `.tsv` and `.card.yaml`
+files under `docs/specs/` and direct Markdown fragments under `changelog.d/`
+runs `scrub`, `file-size`, `new-code-lang`, `changelog-docs` and `ci-gate`.
+`changelog.d/README.md` falls outside the fragment class. Registered Rust
+inputs, including `.docs-map` and `docs-map.d/`, take the regular suite path.
+The selector uses Git before setting up Rust,
+comparing the PR merge base to the PR head or the queue base to the group
+head. Rename detection is disabled so both the old and new paths count.
+The base must contain the shared file rules and `rust-inputs.txt` registry
+before the shortcut is available. The workflow reads the registry that the
+Rust selector embeds. The Rust input inventory test requires registration
+for files embedded by Rust sources, including spec cards that a test reads
+with `include_str!`.
+Registry entries can be literal paths, use one `*`, or end in `/**` after a
+literal directory prefix. Entries prefixed with `worker ` use literal paths.
+The base-pinned Rust gate receives the event's base and head as `--base` and
+`--head`, recomputes the classification, and checks the selector's recorded
+coordinates and the always-on policy results. PR commit trailers are checked
+in `new-code-lang` with a fallback in `ci-gate`.
+
+### Event-based suite selection
 
 For a same-repository pull request targeting the default branch, `select`
 first tries to reuse a verified `workflow_dispatch` full run on the exact
@@ -46,8 +82,8 @@ It selects full CI for a `land/train-*` head or a PR labelled `ci-full`
 targeting `main`, with `land-part` taking precedence. Manual dispatches use
 the same event selector and request the full tier on train and batch refs.
 `land` accepts a verified dispatch on the exact head and records its attempts.
-Affected selection uses the PR diff or the push to `main` from
-`github.event.before` to `github.sha`. The Python jobs run
+The affected tier uses the PR diff or the push to `main` from
+`github.event.before` to `github.sha`. A manual dispatch on `main` uses the dispatched commit's first parent. The selector records explicit bases, including an empty value. The Python jobs run
 `tools/affected_tests.py --base <select base>`, and `rust-lint` applies Clippy
 to the packages named by `rust-packages`. The `rust` job replays affected
 tests or builds the full-run nextest archive. An empty package list uses the
@@ -69,7 +105,11 @@ artifacts so downstream jobs can download them by the published names.
 
 On self-hosted Linux runners (`CI_SELF_HOSTED=1` with `CI_LINUX_RUNNER_LABELS`, same condition as `runs-on`), the `rust`, `rust-worker` and `rust-spike` jobs set `CARGO_BUILD_JOBS` to the runner CPU count, build into a `CARGO_TARGET_DIR` and skip the `actions/cache` restore and save. Only a `push` to the default branch uses the persistent dir `$HOME/cargo-target/<repository>/<job>/<hash of the job's Cargo.lock and Cargo.toml files>` (keyed by the slot's OS user, since runners are single-use and the runner name changes every job); every other run, including same-repo pull requests, builds into an empty per-run dir under `RUNNER_TEMP`, so a pull request cannot plant artifacts that later main builds execute. The job's `CARGO_BUILD_JOBS` and `CARGO_TARGET_DIR` come only from `$GITHUB_ENV` steps (self-hosted or hosted), never from job-level `env`. The fork exclusion in the gate is expression-only and a fork pull request runs the workflow from its own merge commit, so it relies on the repository setting "Require approval for all outside collaborators' workflow runs" being on. `RUST_TEST_THREADS` is set to 8 there to avoid launch-test flakes on many-CPU runners. Directories of older hashes are deleted first, then the job's directory is deleted when it exceeds `vars.CI_CARGO_TARGET_CAP_GB` (default 40 GB; a non-numeric value counts as 40). `PG_JAIL_BIN` and the admission-guard target follow `CARGO_TARGET_DIR`. Hosted runners keep `CARGO_BUILD_JOBS=4` and the cache unchanged.
 
-The `ci-gate` job fails if any selected suite failed, was skipped, or was cancelled.
+Cargo mount admission reports measured shortages as `StorageFull`, so
+host-sync can run the cache reaper and measure again. Missing mounts and
+invalid disk configuration retain their diagnostic errors.
+
+The `ci-gate` job requires every selected suite to succeed. A full PR reuses a prior result only when its recorded attempt is current and Actions confirms the same completed conclusion. If either evidence lookup fails, the selector schedules a fresh full suite.
 
 The verdict and dispatch reuse proof use the comparison base’s CI policy.
 Bases containing the Rust port build the pinned CLI in a separate directory.
@@ -104,8 +144,8 @@ A change to `catalog/review-leg-limits.json` selects Rust checks because
 `pg-worker-core` embeds that catalog.
 Changes to `tests/fixtures/go_row_prefixes.json` select Rust checks for the
 GO verifier's parser parity test.
-The Rust selector also covers `.mcp.json` and the batch-writer procedures, which
-the policy tests read to validate MCP registrations and base failure trailers.
+The Rust selector covers the shipped example batch and its pinned source. It also
+tracks `.mcp.json` and the batch-writer procedures for the policy tests.
 Changes to `deploy/omniroute/README.md` and
 `docs/specs/TRAIN-SELECTION-MODEL.tree.tsv` also select Rust checks because the
 gateway cutover and train model tests embed those files.
@@ -134,6 +174,7 @@ such as `pg-train-model` omit that target.
 For a direct local run, build the CLI first with
 `cargo build -p plangraph-cli --bin plangraph` in `rust/`, then run
 `cargo test -p pg-spawnd --test review_prompt_argv_limit`.
+The Agy fixture checks that the review child receives a target under its own launch scratch and that the supervisor reclaims it at terminal status.
 
 A non-doc change satisfies the changelog check with a new or edited direct-child `changelog.d/<ITEM-KEY>.md` fragment that adds an entry line against the merge-base (excluding README.md). Ordinary PRs must not edit `CHANGELOG.md`, even for docs-only changes or with a skip trailer. `tools/changelog_fold.py` folds fragments in a release commit recognized by a nonempty `Release: <version or description>` trailer in its final trailer paragraph. CI and the Rust writer gate check each commit, including merge-resolution edits.
 
@@ -192,6 +233,9 @@ formatting and inspection run without compiler admission even with global Cargo
 options. Managed compilers use the checkout's Rust toolchain pin when the caller
 has no override. Ordinary Windows checks run in a job that
 terminates the tree when its supervisor exits.
+Private records are written atomically through the worker-core record helper. A
+caller that manages its own state directory, such as the spawner daemon's RSS
+samples, writes into that existing directory without recreating it.
 
 The Rust CLI regression tests hold the real cleanup lease to exercise cache
 contention, probe exclusive ownership during policy staging, and verify that
@@ -243,7 +287,7 @@ Duplicate and wasted work:
 - Repeat runs: 356 distinct pull request head shas, 37 of them with more than one run (46 extra runs, 11 percent); 255 branches averaged 1.58 runs, 26 branches ran three or more.
 - Failed runs: 118 of 402 pull request runs (29 percent); `ci-gate` is the failing job in 130 job rows, behind it the Postgres shards (55), Rust Linux (48), Windows (41) and the SQLite shards (97).
 
-Selection check (`python3 tools/ci_select.py select --files ...`): `docs/` and `*.md` select nothing, except the Rust inputs in `RUST_INPUTS` (`docs/flow-watchdog.md` selects `rust`); `skills/*/SKILL.md` selects `pytest`, plus `rust` for a skill that Rust embeds (`skills/batch-writer/SKILL.md`); `skills/*/evals/evals.json` alone selects `pytest`, and every suite with `full=true` beside a non-text path (D-7122); `tools/ci_select.py` selects every suite; `rust/plangraph-cli/**` selects `pytest`, `pytest-postgres` and `rust` (and Windows); `src/plangraph/**` or `tests/**` selects `pytest` and `pytest-postgres`.
+Selection check (`python3 tools/ci_select.py select --files ...`): `docs/` and `*.md` select nothing, except registered Rust inputs (`docs/flow-watchdog.md` selects `rust`); `skills/*/SKILL.md` selects `pytest`, plus `rust` for a skill that Rust embeds (`skills/batch-writer/SKILL.md`); `skills/*/evals/evals.json` alone selects `pytest`, and every suite with `full=true` beside a non-text path (D-7122); `tools/ci_select.py` selects every suite; `rust/plangraph-cli/**` selects `pytest`, `pytest-postgres` and `rust` (and Windows); `src/plangraph/**` or `tests/**` selects `pytest` and `pytest-postgres`.
 
 The Rust input inventory includes the MCP configuration and the batch writer
 procedures that the repository configuration tests embed. Editing the

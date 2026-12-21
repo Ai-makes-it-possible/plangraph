@@ -477,11 +477,26 @@ components). When an inline diff exceeds the leg limit, `pg-spawnd` and
 `plangraph review` split changed files by top-level directory into path-group seats
 over the same `base` and `head`, passing each group in `diff_ref.paths` and
 failing the review if any group returns `REQUEST_CHANGES` or a single file exceeds
-the leg cap. With `--seats`, each part gets the configured Muse and SubQ review
-slots. A capped or timed-out SubQ seat can use the configured DeepSeek substitute.
-The review requires two distinct families for every part. Native writer review
-rounds use the same slots. OpenCode seats receive the part's diff in the prompt.
+the leg cap.
 
+### Required review seat chain
+
+The Rust split-review and fallback dispatchers select the first two admitted
+families in D-7340 order. OpenCode Go Muse Ember 1.1 and SubQ Savant use max
+effort, followed by OpenCode Go DeepSeek V4.1 Flash and Claude Sonnet 5.5 at high
+effort. When an earlier family is unavailable, dispatch considers the remaining
+families in order. Split review fills each uncovered scope, including integration,
+with two distinct eligible families. Candidate admission still supplies the
+available legs and enforces the writer-family and host fences. The order lives in
+`rust/worker-core/src/review_part_acceptance.rs::REQUIRED_LEGS`.
+Selected and fallback review dispatch share the same host and queue refusal
+checks when advancing to another leg.
+
+The Rust review route drops retired Antigravity Argon low and medium legs from
+the adapter's route, score candidates, and fallback slots. If that leaves no
+admitted leg, the route is refused before launch. Historical Gemini
+quota bookings still apply. Legacy direct Antigravity command rendering keeps
+its restricted plan mode.
 
 A review route also reads the `Writer` trailer of the `diff_ref` head commit
 (`planner.seats.head_writer_families`): its family is excluded in addition to the

@@ -58,25 +58,39 @@ pub(super) fn spawner_listing(env: &Env, repo: &Path) -> Command {
 }
 
 pub(super) fn output(mut cmd: Command) -> Result<Value, String> {
+    output_before(&mut cmd, work_deadline())
+}
+
+/// Read and decode an adapter reply using the caller's deadline.
+fn output_before(cmd: &mut Command, deadline: Option<Instant>) -> Result<Value, String> {
     cmd.stdin(Stdio::null()).env("PYTHONDONTWRITEBYTECODE", "1");
-    let out = capture_output(&mut cmd, work_deadline())?;
+    let out = capture_output(cmd, deadline)?;
     if !out.status.success() {
         return Err("adapter returned failure".into());
     }
     serde_json::from_slice(&out.stdout).map_err(|_| "adapter returned invalid JSON".into())
 }
 pub(super) fn quota_snapshots(env: &Env, repo: &Path) -> Result<Value, String> {
-    snapshot_rows(env, repo, "id")
+    output(snapshot_rows(env, repo, "id"))
 }
 /// The same read-only source with every stored row, oldest id first, for readers that pick
 /// the newest observation themselves.
 pub(super) fn quota_snapshot_history(env: &Env, repo: &Path) -> Result<Value, String> {
-    snapshot_rows(env, repo, "all")
+    output(snapshot_rows(env, repo, "all"))
 }
-fn snapshot_rows(env: &Env, repo: &Path, latest: &str) -> Result<Value, String> {
+
+/// Publish history under an export-specific cap. The pool keeps its caller's deadline.
+pub(crate) fn quota_export_history(env: &Env, repo: &Path) -> Result<Value, String> {
+    let cap = Instant::now() + Duration::from_secs(20);
+    let deadline = work_deadline().map_or(cap, |end| end.min(cap));
+    output_before(&mut snapshot_rows(env, repo, "all"), Some(deadline))
+}
+
+/// Construct the existing read-only quota adapter for the requested projection.
+fn snapshot_rows(env: &Env, repo: &Path, latest: &str) -> Command {
     let mut cmd = python(env, repo);
     cmd.args(["-c", "import json, sys; from plangraph.routing_support.quota_snapshots import fetch_snapshot_rows; print(json.dumps(fetch_snapshot_rows(latest=sys.argv[1])))", latest]);
-    output(cmd)
+    cmd
 }
 pub trait Transport {
     fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String>;

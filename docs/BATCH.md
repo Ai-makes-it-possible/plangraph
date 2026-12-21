@@ -120,6 +120,8 @@ op at all. An unparseable or short 2xx reply from the keeper exits non-zero
 `applied N of N` on a guess.
 
 The Rust batch dry-run fixtures clone a private origin with a fixed main branch.
+The shipped example test copies the actual batch and its pinned source into
+that fixture and checks the offline operation counts.
 The freshness regression advances its private origin to exercise exit 4.
 Stateful cases use the shared Keeper PostgreSQL fixture, which checks for the
 database and Python driver. Each case runs in a child process with the fixture's

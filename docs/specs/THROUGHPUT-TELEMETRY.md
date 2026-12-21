@@ -2,7 +2,7 @@
 
 - plan_source. `plangraph:THROUGHPUT-TELEMETRY`, epoch 3, supplied Keeper digest. Imported from `e6a217012` (saved Keeper sequence 34218, plan v13 EXT-2). Rule 3.74 (D-6744), D-6790 and D-7266/D-7267.
 - base commit. `e75569ca3`
-- card SHA-256. `9a4c3de8f5872d579a4d5cdeae68d32c1e4e929ec762465e5c20e1c0a392c15c`
+- card SHA-256. `fa55e122484c1be8178143f2b03f4096a48b4ce36f0e8e1a08445c70ab27ab58`
 - tree SHA-256. `9880f197e4461c76836030f37da569a6e2c9871b7f98f7cb55d94cbe4d1fed6a`
 - evidence_after_deploy. `plangraph:DEPLOY-F8-THROUGHPUT-ENV` is done in the supplied digest. Verify existing service, input and database readback after authorized rollout of these additions. Record the comparable baseline, a later complete day with ordinary queue landings, a verified historical multipart receipt if available, and comparable paired subscription windows. Verify one day against Git and structured landing and production receipts. Missing historical evidence remains unknown.
 
@@ -88,6 +88,41 @@ before the receipt writer. The exact inventory input likewise stopped at the wor
 index's cached projection. The native readers in this rebase preserve the original
 checked landing outcomes and exact inventory binding. They supersede the earlier
 forwarding-line proposals under D-7207.
+
+## Amendment 2026-12-21: attempt lineage, readiness roster, quota gap
+
+Source: research rs-tt-1097 and pipeline-plan-1098 (owner replacement, D-7249), 2026-12-21.
+No THROUGHPUT writer round starts before this amendment is on main.
+
+- A1 attempt lineage. Every drop, move and fix of a train part is bound to the
+  original admitted batch ID, and to the original writer run ID where admission proves
+  it. The lander writes one immutable attempt receipt per attempt into its existing
+  state: old and new PR and head, train head, exact CI run and attempt, and a typed cause
+  with its evidence. History that no receipt proves stays unknown. Entry points:
+  `rust/plangraph-cli/src/land/train_pace.rs::ParkedPart`,
+  `rust/plangraph-cli/src/land/own_replay.rs::native_batches`,
+  `rust/plangraph-cli/src/landing_ci.rs::import`.
+- A2 readiness roster (extends E3). The Rust producer publishes the verified
+  `(repo, PR, head)` roster, its target and its verification status in the same work-index
+  cache entry that readiness reads. The tuples are captured before projection. Each
+  publication gets an ordered watermark. A bounded in-memory change log carries a restart
+  epoch. An expired cursor, a failed verification or an unobserved transition is recorded
+  as a named gap. Entry points:
+  `rust/plangraph-cli/src/keeper_policy/refresh_preview/scan.rs::read_index`,
+  `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch.rs::isolate_adapters`.
+  The Python `context_sources.py::work_index` is not changed (D-7207).
+- A3 quota observation gap (extends E4). This is an experiment. Two consecutive
+  observations of the same account, window and reset may be at most 900 s apart. The
+  source is the 900 s freshness limit in `rust/plangraph-cli/src/feeder/mod.rs::Policy::default`.
+  Measure the gap for 7 days. Keep 900 s if fewer than 5% of consecutive observations
+  exceed it; otherwise set it to the measured p95. A longer gap splits the window and is
+  reported as a gap. The 7-day result is recorded in the keeper item's evidence.
+- A4 owner-wait inputs. Three inputs wait for the owner, each as an operator leaf with a
+  gate edge: the quota attestor, the protected roster projection (A10/G0b) for review
+  rows, and the Keeper journal proof publication for landing membership. Until each one
+  is answered, the code reports `account-level estimate only` for subscription comparisons,
+  `unknown` for review rows without the protected projection, and `membership_unknown`
+  for landings without a digest-bound journal row. The code never guesses these values.
 
 ## Non-goals
 

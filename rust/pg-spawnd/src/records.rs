@@ -11,7 +11,8 @@ mod inventory;
 pub(crate) mod reap;
 use inventory::record_paths;
 pub(crate) use inventory::{
-    checked_runs, list_runs, local_writer_records, reconcile_supervisors, run_record_paths,
+    checked_runs, idle_for_restart, list_runs, local_writer_records, reconcile_supervisors,
+    run_record_paths,
 };
 #[path = "reconcile_supervisors.rs"]
 mod supervisors;
@@ -129,7 +130,8 @@ mod tests {
         let call = |name, arguments| {
             let request =
                 serde_json::from_value(json!({"name":name,"arguments":arguments})).unwrap();
-            let result = crate::tools::dispatch(&request, state.path(), "fixture", None).unwrap();
+            let result =
+                crate::tools::dispatch(&request, state.path(), "fixture", None, None).unwrap();
             let reply = serde_json::to_value(result).unwrap();
             serde_json::from_str::<Value>(reply["content"][0]["text"].as_str().unwrap()).unwrap()
         };

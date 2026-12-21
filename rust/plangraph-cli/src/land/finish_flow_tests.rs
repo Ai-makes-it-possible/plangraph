@@ -12,6 +12,7 @@ use repository_fixture::*;
 struct Fake {
     calls: Vec<Vec<String>>,
     pr_state: &'static str,
+    merge_status: &'static str,
     run: Run,
     check: Result<String, String>,
     data_checks: Outcome,
@@ -35,6 +36,7 @@ impl Fake {
         Fake {
             calls: Vec::new(),
             pr_state: "MERGED",
+            merge_status: "ahead",
             run: Run {
                 id: 47488100687,
                 status: "completed".into(),
@@ -83,6 +85,9 @@ impl Host for Fake {
                 Err("fixture checkout failed after creating Git state".into())
             }
             "git" => RealHost.run(command),
+            "gh" if has(&format!("repos/o/plangraph/compare/{MERGE}...main")) => {
+                Ok(self.merge_status.into())
+            }
             "gh" if call.iter().any(|a| a.contains("pulls?state=open&head=")) => {
                 Ok(match self.open_pr {
                     Some((branch, pr))
@@ -147,24 +152,6 @@ impl Host for Fake {
     }
     fn time(&self) -> String {
         "11:52".into()
-    }
-}
-
-fn args(fx: &Fixture, apply: bool) -> Finish {
-    Finish {
-        pr: 1347,
-        previous_main: PREVIOUS.into(),
-        repo: fx.train.clone(),
-        data_repo: fx.data.clone(),
-        deploys: vec![row::deploy_ref("host=build-1,unit=plangraph-keeper.service").unwrap()],
-        note: Some("rollout done, schema 29".into()),
-        by: "written by plangraph land-train finish".into(),
-        project: None,
-        keeper_router: vec!["keeper-router".into()],
-        keeper_l1: vec!["keeper-l1".into()],
-        data_workflow: "router-tests.yml".into(),
-        data_deadline: Duration::from_secs(60),
-        apply,
     }
 }
 

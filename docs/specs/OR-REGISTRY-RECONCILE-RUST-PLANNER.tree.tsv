@@ -1,0 +1,8 @@
+path	write	budget	entry points	new or changed
+rust/worker-core/src/lib.rs	write	2	register routing_policy	changed
+rust/worker-core/src/routing_policy.rs	write	230	LegTransportFacts, project_candidates and disabled skip serialization	new
+rust/worker-core/tests/gateway_route_plan.rs	write	245	gateway route plan fixture against project_candidates	new
+docs/routing.md	write	25	gateway transport eligibility and checkpoint boundaries	changed
+changelog.d/OR-REGISTRY-RECONCILE-RUST-PLANNER.md	write	5	Rust route-plan eligibility checkpoint	new
+docs-map.d/e0e0bfff20323810513ef16f91f2ba61617fe163e1273058702d3e4dc68f3948.map	write	1	rust/worker-core/src/routing_policy.rs -> docs/routing.md	new
+docs-map.d/faefbe19e66474cf9c375685095bcdbfcb199b9862d3e234f0e57c9a41ddd657.map	write	1	rust/worker-core/tests/gateway_route_plan.rs -> docs/routing.md	new

@@ -29,7 +29,7 @@ mod probe;
 #[path = "cargo_build_profile.rs"]
 mod profile;
 pub(crate) use probe::BuildMountProbe;
-pub use profile::{preview, resolve, resolve_native};
+pub use profile::{has_configured_mounts, preview, resolve, resolve_native};
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Placement {
@@ -264,10 +264,13 @@ fn resolve_with_policy(
                     .sample(mount)?
                     .meets_floor(policy.floor(i), minimum_percent(percent, true)?)
                 {
-                    return Err(io::Error::other(format!(
-                        "disk_low: pinned build mount below configured floor: {}",
-                        mount.display()
-                    )));
+                    return Err(io::Error::new(
+                        io::ErrorKind::StorageFull,
+                        format!(
+                            "disk_low: pinned build mount below configured floor: {}",
+                            mount.display()
+                        ),
+                    ));
                 }
             } else {
                 disks::select_with(&[mount], minimum_percent(percent, false)?, |path| {

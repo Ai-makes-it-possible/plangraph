@@ -88,6 +88,14 @@ impl Manifest {
                     ));
                 }
             }
+            for name in unit.config_files.iter().chain(&unit.hold_file) {
+                if name.is_empty()
+                    || matches!(name.as_str(), "." | "..")
+                    || name.contains(['/', '\\', '=', '\n', '%'])
+                {
+                    return Err(format!("{what}: invalid unit config file name {name:?}"));
+                }
+            }
             check_disposition(&what, &unit.hosts, &unit.first_run, &unit.not_deployed)?;
         }
         let mut bins = BTreeSet::new();

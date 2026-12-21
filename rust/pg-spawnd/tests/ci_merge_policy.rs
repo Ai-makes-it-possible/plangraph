@@ -7,6 +7,9 @@ mod test_python;
 mod draft_lane;
 #[path = "ci_merge_policy/full_tier.rs"]
 mod full_tier;
+#[cfg(target_os = "linux")]
+#[path = "../../test_support/ci_workflow_selection.rs"]
+mod selector_replay;
 use std::path::PathBuf;
 
 fn root() -> PathBuf {
@@ -72,6 +75,7 @@ with tempfile.TemporaryDirectory() as tmp:
     );
 }
 
+/// Require every gate dependency and replay the full selector on a queue candidate.
 #[test]
 fn full_tier_needs_every_workflow_job() {
     // A Windows checkout may carry CRLF line ends; the job scan below splits on LF.
@@ -126,10 +130,14 @@ fn full_tier_needs_every_workflow_job() {
         assert!(selection.contains(input), "missing {input}");
     }
     assert!(!selection.contains("PR_DRAFT"));
-    assert_eq!(selection.matches("--full").count(), 1);
-    assert!(selection.contains(
-        "if [ \"${{ github.event_name }}\" = merge_group ]; then\n            args=(--full)"
-    ));
+    #[cfg(target_os = "linux")]
+    {
+        let cli = test_python::cargo_binary("plangraph")
+            .expect("the workspace fixture build must include plangraph");
+        let selector = selector_replay::selector(&workflow);
+        let outputs = selector_replay::replay(&selector, &cli, "merge_group", "queue/fixture");
+        selector_replay::assert_fresh_full(&outputs);
+    }
     for input in ["--event", "--base-ref", "--head-ref", "--labels"] {
         assert!(gate.contains(input), "ci-gate missing {input}");
     }

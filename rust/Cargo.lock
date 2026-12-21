@@ -2561,6 +2561,7 @@ dependencies = [
  "syn 2.0.119",
  "tempfile",
  "tokio",
+ "url",
  "windows-sys 0.61.2",
 ]
 
@@ -2656,6 +2657,7 @@ dependencies = [
  "getrandom 0.3.4",
  "gix",
  "libc",
+ "og-memory",
  "pg-ctx",
  "pg-hook",
  "pg-session-resume",

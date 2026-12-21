@@ -1,6 +1,6 @@
 //! A Claude process exit is only a transport result for a pinned review.
 use super::{advance, state_of, Args, Preparer, RunRecord, RunSpec, Value};
-use pg_worker_core::review_split::{parse_head_line_text, parse_verdict_text};
+use pg_worker_core::{review_split::parse_head_line_text, review_text::classify_answer};
 use serde_json::json;
 
 /// Identify explicit Claude selections and seats with a persisted pin.
@@ -38,7 +38,7 @@ pub(super) fn missing_verdict(record: &RunRecord, args: &Args, leg: &Value) -> b
     .find(|head| pg_worker_core::lane_delete::valid_sha(head));
     let text = crate::review_artifacts::review_text(state_of(record), &value);
     !text.is_ok_and(|text| {
-        parse_verdict_text(&text).is_some()
+        classify_answer(&value, &text).is_some()
             && expected.is_some_and(|head| parse_head_line_text(&text).as_deref() == Some(head))
     })
 }

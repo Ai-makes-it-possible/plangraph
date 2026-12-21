@@ -12,7 +12,8 @@
 //! it by path. Without a manifest the keeper's rule applies: a unit file under `deploy/systemd`, an added
 //! binary entry point.
 use super::git;
-use crate::deploy_manifest::{is_template, BinaryEntry, Manifest, Scope, UnitEntry, MANIFEST_PATH};
+use crate::deploy_manifest::unit_activation::Activation;
+use crate::deploy_manifest::{BinaryEntry, Manifest, UnitEntry, MANIFEST_PATH};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -93,27 +94,18 @@ pub(crate) fn unit_family(entry: &UnitEntry) -> Family {
             .installed_service_unit()
             .filter(|s| !units.contains(s)),
     );
-    let skip = entry
-        .not_deployed
-        .as_ref()
-        .map(|r| format!("not deployed: {r}"))
-        .or_else(|| {
-            (entry.scope == Scope::System)
-                .then(|| "system unit: root installs it (operator step)".into())
-        })
-        .or_else(|| {
-            entry
-                .installer
-                .as_ref()
-                .map(|i| format!("rendered by {}: {}", i.via, i.step))
-        })
-        .or_else(|| {
-            units
-                .iter()
-                .any(|u| is_template(u) || u.ends_with(".in"))
-                .then(|| "template unit: its instances are host configuration".into())
-        })
-        .or_else(|| units.is_empty().then(|| "no unit to enable".into()));
+    let skip = match entry.activation() {
+        Activation::Direct(_) => None,
+        Activation::NotDeployed(reason) => Some(format!("not deployed: {reason}")),
+        Activation::System => Some("system unit: root installs it (operator step)".into()),
+        Activation::Rendered(installer) => {
+            Some(format!("rendered by {}: {}", installer.via, installer.step))
+        }
+        Activation::Template(_) => {
+            Some("template unit: its instances are host configuration".into())
+        }
+        Activation::NoEnableUnit => Some("no unit to enable".into()),
+    };
     Family {
         name: entry.name.clone(),
         units,

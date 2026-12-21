@@ -239,7 +239,16 @@ fn health_tool_returns_expected_payload() {
     let result = &response["result"];
     assert_eq!(result["isError"], false);
     let text = result["content"][0]["text"].as_str().expect("text");
-    let payload: serde_json::Value = serde_json::from_str(text).expect("payload");
+    let mut payload: serde_json::Value = serde_json::from_str(text).expect("payload");
+    let fields = payload.as_object_mut().expect("health object");
+    let rss: Option<pg_worker_core::run::spawnd_rss::Sample> =
+        serde_json::from_value(fields.remove("rss").expect("rss field")).expect("RSS sample");
+    assert_eq!(
+        fields.remove("rss_over_cap"),
+        Some(serde_json::json!(
+            rss.is_some_and(|sample| sample.over_cap())
+        ))
+    );
     assert_eq!(
         payload,
         serde_json::json!({

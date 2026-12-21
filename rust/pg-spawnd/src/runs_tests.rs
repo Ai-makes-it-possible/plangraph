@@ -28,7 +28,7 @@ fn muse_writer_refuses_invalid_explicit_checkout_before_launch() {
                 "fixture",
                 json!("implement"),
                 json!({"first_leg":crate::muse::leg()}),
-                |_, request| {
+                |_, request| -> Result<PreparedLaunch, ToolError> {
                     panic!(
                         "invalid checkout reached the launch adapter: {}",
                         request["cwd"]

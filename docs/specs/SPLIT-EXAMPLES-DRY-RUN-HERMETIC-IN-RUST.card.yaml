@@ -1,0 +1,37 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SPLIT-EXAMPLES-DRY-RUN-HERMETIC-IN-RUST": {
+      "outcome": "Validate the shipped, source-pinned example batch against a private fixed Git origin.",
+      "read_set": [
+        "tests/test_split_examples.py",
+        "examples/batch/demo-batch.yaml",
+        "examples/batch/demo-source.md",
+        "rust/plangraph-cli/tests/apply_batch_support/mod.rs",
+        "rust/plangraph-cli/tests/apply_batch_dry_run.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/tests/apply_batch_support/offline.rs",
+        "rust/plangraph-cli/src/ci_select/rust-inputs.txt",
+        "rust/plangraph-cli/src/ci_select/policy_tests.rs",
+        "tests/test_split_examples.py",
+        "docs/BATCH.md",
+        "docs/ci-gate.md",
+        "changelog.d/SPLIT-EXAMPLES-DRY-RUN-HERMETIC-IN-RUST.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test apply_batch_dry_run batch_dry_runs_with_pinned_source",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 8000
+    }
+  }
+}

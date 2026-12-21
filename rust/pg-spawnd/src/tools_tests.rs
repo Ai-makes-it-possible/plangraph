@@ -15,7 +15,7 @@ fn native_steer_mcp_queues_for_a_running_run_by_run_id() {
         "arguments":{"run_id":"run-fixture","message":"remove the sample item"}
     }))
     .unwrap();
-    assert!(dispatch(&request, state.path(), "fixture", None).is_ok());
+    assert!(dispatch(&request, state.path(), "fixture", None, None).is_ok());
     assert!(std::fs::read_to_string(run.join("steer.json"))
         .unwrap()
         .contains("remove the sample item"));
@@ -28,7 +28,7 @@ fn job_tools_require_registry() {
             "name":format!("plangraph_agent_{verb}"), "arguments":{}
         }))
         .unwrap();
-        let error = dispatch(&request, std::path::Path::new("."), "local", None).unwrap_err();
+        let error = dispatch(&request, std::path::Path::new("."), "local", None, None).unwrap_err();
         assert_eq!(error.message, "no run registry attached");
         assert_eq!(error.code, rmcp::model::ErrorCode::INTERNAL_ERROR);
     }
@@ -193,7 +193,7 @@ fn package_probe_reports_a_blocked_prompt() {
         "arguments":{"run":"run-fixture"}
     }))
     .unwrap();
-    let result = dispatch(&request, state.path(), "fixture", None).unwrap();
+    let result = dispatch(&request, state.path(), "fixture", None, None).unwrap();
     let reply = serde_json::to_value(result).unwrap();
     let payload: serde_json::Value =
         serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap();

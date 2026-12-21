@@ -1,0 +1,46 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-MULTI-HEAD-MERGE-WRITER-REFUSES-TO-MERGE": {
+      "outcome": "Run an explicitly authorized merge writer through the ordered merge operands in its assigned batch branch.",
+      "read_set": [
+        "AGENTS.md",
+        "skills/attended-implementer/references/operating-model.md",
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/pg-spawnd/src/session/external_run.rs",
+        "rust/pg-spawnd/src/native_batch_steps_actions.rs"
+      ],
+      "write_set": [
+        "skills/batch-writer/SKILL.md",
+        "rust/pg-spawnd/src/batch_writer_brief.rs",
+        "rust/pg-spawnd/src/role_header.rs",
+        "rust/pg-spawnd/src/native_writer_merge.rs",
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/src/batch_writer_brief_tests.rs",
+        "rust/pg-spawnd/src/native_writer_base_tests.rs",
+        "docs/SPAWNER.md",
+        "capabilities.toml",
+        "changelog.d/LE-MULTI-HEAD-MERGE-WRITER-REFUSES-TO-MERGE.md",
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/pg-spawnd/src/native_writer_flow.rs"
+      ],
+      "exports": [
+        "MERGE WRITER",
+        "card.merge"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --bin pg-spawnd merge_writer",
+      "window_class": null,
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 42000
+    }
+  }
+}

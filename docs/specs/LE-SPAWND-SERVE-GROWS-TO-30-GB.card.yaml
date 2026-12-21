@@ -1,0 +1,51 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-SPAWND-SERVE-GROWS-TO-30-GB": {
+      "outcome": "Report daemon RSS, enforce the configured alarm and replace an opted-in over-cap instance only when idle.",
+      "read_set": [
+        "rust/pg-spawnd/src/serve.rs",
+        "rust/pg-spawnd/src/tools.rs",
+        "rust/pg-spawnd/src/review_part_executor.rs",
+        "rust/pg-spawnd/src/review_part_scope.rs",
+        "rust/pg-spawnd/src/review_part_state.rs",
+        "rust/pg-spawnd/src/review_split.rs",
+        "rust/pg-spawnd/tests/review_part_memory.rs",
+        "rust/plangraph-cli/src/oversight/checks/memory.rs",
+        "rust/plangraph-cli/src/host_sync_release/restart_plan.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/serve.rs",
+        "rust/pg-spawnd/src/serve_tests.rs",
+        "rust/pg-spawnd/src/tools.rs",
+        "rust/pg-spawnd/src/records.rs",
+        "rust/pg-spawnd/src/records_inventory.rs",
+        "rust/pg-spawnd/src/serve_rss.rs",
+        "rust/pg-spawnd/src/serve_rss_tests.rs",
+        "rust/worker-core/src/run/mod.rs",
+        "rust/worker-core/src/run/supervisor.rs",
+        "rust/worker-core/src/run/spawnd_rss.rs",
+        "rust/plangraph-cli/src/oversight/checks/memory.rs",
+        "rust/plangraph-cli/src/oversight/checks/memory_tests.rs",
+        "docs/host-tools.md",
+        "changelog.d/LE-SPAWND-SERVE-RSS-RESTART.md",
+        "docs-map.d/27da474be7569b50d1651c41bfa46f5227524947d6244fe7e649336cd5bf99d0.map",
+        "docs-map.d/068fc3990b66619cea8a6a119b97eb2da7d7beedbd3157ab1c595e97251796a6.map",
+        "docs-map.d/b90b4f7dd47c207f91c1193b3bbe52e0d16e4c2c7cfdd6e65b74dbdadbcd41e1.map",
+        "rust/pg-spawnd/src/round_replan_ports.rs",
+        "rust/pg-spawnd/src/round_replan_ports_tests.rs",
+        "docs/spawner-ps.md"
+      ],
+      "exports": [],
+      "forbid_paths": [],
+      "smoke_checks": [],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd spawnd_rss && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib spawnd_rss",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 12000
+    }
+  }
+}

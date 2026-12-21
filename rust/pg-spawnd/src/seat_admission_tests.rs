@@ -202,13 +202,17 @@ fn the_agy_cli_selector_keeps_secondary_agy_legs_out_of_the_queue_fallback() {
         .1;
     // `leg: agy-cli` filters the route to the eligible agy legs before admission.
     let args: crate::placement::Args = serde_json::from_value(json!({"leg": "agy-cli"})).unwrap();
+    let sonnet = leg("agy-claude-sonnet-5-5-high");
     let routed = json!({"first_leg": leg(HYDROGEN), "legs": [
-        leg(HYDROGEN), leg("agy-gemini-4-neon-medium"), leg("agy-gemini-4-neon-high"),
-        leg("opencode-go-deepseek-v4-flash")],
+        leg(HYDROGEN), leg("agy-gemini-4-argon-medium"), leg("agy-gemini-4-argon-low"),
+        leg("agy-gemini-4-neon-medium"), leg("agy-gemini-4-neon-high"), sonnet, leg("opencode-go-deepseek-v4-flash")],
         "seat_admission": {"legs": {HYDROGEN: 1}, "queue_wait_seconds": 0.0}});
     let selected = crate::cli_review::select(&args, routed.to_string()).okay();
     let selected: Value = serde_json::from_str(&selected).unwrap();
-    assert_eq!(selected["legs"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        selected["legs"],
+        json!([leg(HYDROGEN), leg("agy-gemini-4-neon-high"), sonnet])
+    );
     match admit(state.path(), selected, &mut quiet()) {
         Err(ToolError::Refused { message, .. }) => {
             assert!(message.starts_with("seat_queue_timeout:"), "{message}")

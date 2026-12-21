@@ -1,0 +1,20 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/host_sync.rs	write	800	ordinary sync	changed
+rust/plangraph-cli/src/host_sync_release/projections.rs	write	350	release projection refresh	changed
+rust/plangraph-cli/src/host_sync_release/profile.rs	write	420	local projection and registry overlay	new
+rust/plangraph-cli/src/host_sync_release.rs	write	800	projection module	changed
+rust/worker-core/src/hosts.rs	write	800	generated registry traits	changed
+rust/worker-core/src/host_profile/environment.rs	write	420	role environment projection	changed
+rust/worker-core/src/package_placement.rs	write	800	trait refusal and ranking	changed
+rust/pg-spawnd/src/session/placement.rs	write	650	local and remote trait admission	changed
+rust/pg-spawnd/src/session/remote.rs	write	720	forwarded profile environment	changed
+rust/plangraph-cli/src/site/host_run.rs	write	800	explicit target profile environment	changed
+rust/worker-core/src/bin/pg-host-readiness.rs	write	800	profile drift	changed
+rust/plangraph-cli/tests/host_profile_enrollment.rs	write	550	generation, sets and drift	new
+rust/pg-spawnd/tests/host_profile_placement.rs	write	500	direct, overflow and forwarded placement	new
+docs/operations/worker-disks.md	write	620	installation and rollback	changed
+rust/worker-core/tests/package_placement.rs	write	800	existing candidate fixture with absent traits	changed
+rust/worker-core/tests/host_readiness.rs	write	800	existing candidate fixture with absent traits	changed
+rust/worker-core/tests/host_launch.rs	write	800	existing candidate fixture with absent traits	changed
+rust/worker-core/tests/host_overflow.rs	write	800	existing candidate fixture with absent traits	changed
+rust/pg-spawnd/tests/placement_admission.rs	write	800	existing candidate fixture with absent traits	changed

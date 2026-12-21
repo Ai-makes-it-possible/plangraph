@@ -1,6 +1,5 @@
 //! Read completed reviewer output from a saved spawner run without treating diagnostic text as a verdict.
-use crate::review_split::parse_verdict_text;
-use crate::review_text::{record_answer, render_review, review_leg};
+use crate::review_text::{answer_verdict, record_answer, render_review, review_leg};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{self, Read};
@@ -100,11 +99,11 @@ pub fn read_live_log(path: &Path) -> io::Result<Option<String>> {
 /// A saved tail can diagnose a lost verdict but cannot override a rendered response.
 pub fn report(record: &Value, answer: Option<&str>) -> Result<Value, String> {
     let id = record["run_id"].as_str().unwrap_or("unknown run");
-    let verdict = answer.and_then(parse_verdict_text);
+    let verdict = answer.and_then(|text| answer_verdict(record, text));
     if verdict.is_none()
         && record_answer(record)
             .as_deref()
-            .and_then(parse_verdict_text)
+            .and_then(|text| answer_verdict(record, text))
             .is_some()
     {
         return Err(format!(
@@ -150,6 +149,16 @@ pub fn inspect(state: &Path, id: &str) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The run report preserves a guard rejection of a rendered acceptance.
+    #[test]
+    fn review_run_reports_guard_failed_acceptance() {
+        let record = json!({"run_id":"run-test","verdict":"halt"});
+        assert_eq!(
+            report(&record, Some("VERDICT: PASS\n")).unwrap()["verdict"],
+            "FAIL"
+        );
+    }
 
     /// GPT reports carry the observed model or the Codex harness fallback.
     #[test]

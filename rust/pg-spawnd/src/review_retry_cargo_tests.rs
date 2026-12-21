@@ -185,7 +185,7 @@ fn review_resources_survive_until_group_exit(
             leg,
             (
                 new_job_id(),
-                launch,
+                launch.into(),
                 Some(crate::cli_review::Dispatch {
                     head,
                     binding: None,

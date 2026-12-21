@@ -1,0 +1,1 @@
+- The shipped batch and its pinned source are exercised by a Rust dry-run test against a private fixed origin.

@@ -88,12 +88,16 @@ source. An invalid file leaves the key unresolved. The renderer keeps an
 environment reference in the child configuration. This guidance carries
 forward attended commit `6376eec1a`.
 
-The management token for the gateway management API (call logs, the
-provider-state and quota-utilization readers in `quota_snapshots`) is read by `opencode_render.load_token`:
-`PLANGRAPH_GATEWAY_LOG_TOKEN`, then the file named by
-`PLANGRAPH_GATEWAY_LOG_TOKEN_FILE`, then `plangraph/omniroute-mgmt.key` under
-HOME/.config; the file must be a regular owner-only (0600) file. The gateway
-client key is never sent to a management endpoint, and neither the token nor its file path reaches a child process (harness children, `opencode models` discovery: `opencode_render.drop_parent_only_env`).
+The Rust call-log reader prefers a nonblank `PLANGRAPH_GATEWAY_LOG_TOKEN`.
+It then uses the file named by `PLANGRAPH_GATEWAY_LOG_TOKEN_FILE`, which
+accepts `~/` paths. The default is `plangraph/omniroute-mgmt.key` under
+`XDG_CONFIG_HOME` or `$HOME/.config`, alongside the configured endpoint file.
+The credential must be a regular owner-only (0600) file. The Python
+provider-state and quota-utilization readers in `quota_snapshots` use
+`opencode_render.load_token` with the same precedence and a `$HOME/.config`
+default. The gateway client key is never sent to a management endpoint.
+Harness children and model discovery receive neither the management token
+nor its file path.
 
 Shipped MiMo model cards in `configuration/opencode/providers.json` and the
 fallback `_mimo_template()` in `opencode_render` carry a `body.reasoning.max_tokens`

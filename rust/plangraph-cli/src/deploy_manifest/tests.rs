@@ -1,5 +1,30 @@
 use super::*;
 
+/// Attribution resolves an instance through its template and the same deployed source path.
+#[test]
+fn deploy_manifest_unit_source_maps_a_failed_instance_to_its_template() {
+    let manifest = Manifest::parse(
+        r#"
+[[unit]]
+name = "fixture"
+files = ["fixture@.service"]
+dir = "."
+hosts = ["keeper"]
+first_run = "fixture runs"
+"#,
+    )
+    .unwrap();
+    let (_, entry, file) = manifest
+        .unit_source("fixture@profile:active.service")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        format!("{}/{file}", entry.source_dir()),
+        "deploy/fixture@.service"
+    );
+    assert!(manifest.unit_source("fixture.service").unwrap().is_none());
+}
+
 const GOOD: &str = r#"
 [[unit]]
 name = "pg-a"

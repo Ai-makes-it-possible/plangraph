@@ -10,7 +10,7 @@ static LAND_AUTH: LazyLock<Regex> = LazyLock::new(|| {
 static CI_FULL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\Arun ([0-9]+) attempt ([0-9]+) tree ([0-9a-f]{40})\z").unwrap());
 static TRAIN_CI: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\A([0-9a-f]{40}) pr ([1-9][0-9]*) run ([1-9][0-9]*) attempt [1-9][0-9]*\z")
+    Regex::new(r"\A([0-9a-f]{40}) pr ([1-9][0-9]*) run ([1-9][0-9]*) attempt ([1-9][0-9]*)\z")
         .unwrap()
 });
 
@@ -48,9 +48,11 @@ pub(super) fn landing(statuses: &[Value], tree: &str, creator_id: u64) -> Option
         .then(|| format!("{} attempt {}", &auth[1], &auth[2]))
 }
 
-/// Return a finished full run of this workflow for the exact merge commit and PR.
+/// Reuse the latest earlier full gate receipt only if its attempt still has that conclusion.
 pub(super) fn duplicate<'a>(
     statuses: &'a [Value],
+    runs: &Value,
+    head: &str,
     merge: &str,
     pr: u64,
     run: u64,
@@ -58,25 +60,37 @@ pub(super) fn duplicate<'a>(
     if pr == 0 || run == 0 {
         return None;
     }
-    for status in statuses {
-        if status["context"] != "train-ci" || status["creator"]["login"] != "github-actions[bot]" {
-            continue;
-        }
-        if let Some(receipt) = status["description"]
-            .as_str()
-            .and_then(|text| TRAIN_CI.captures(text))
-        {
-            if receipt[1] == *merge
-                && receipt[2].parse() == Ok(pr)
-                && receipt[3].parse::<u64>().ok()? != run
-            {
-                return status["state"]
-                    .as_str()
-                    .filter(|state| matches!(*state, "success" | "failure"));
-            }
-        }
-    }
-    None
+    let (id, attempt, result) = statuses
+        .iter()
+        .filter(|status| {
+            status["context"] == "train-ci" && status["creator"]["login"] == "github-actions[bot]"
+        })
+        .filter_map(|status| {
+            let receipt = TRAIN_CI.captures(status["description"].as_str()?)?;
+            let id = receipt[3].parse::<u64>().ok()?;
+            let attempt = receipt[4].parse::<u64>().ok()?;
+            (receipt[1] == *merge && receipt[2].parse() == Ok(pr) && id < run).then_some((
+                id,
+                attempt,
+                &status["state"],
+            ))
+        })
+        .max_by_key(|&(id, attempt, _)| (id, attempt))?;
+    let result = result
+        .as_str()
+        .filter(|state| matches!(*state, "success" | "failure"))?;
+    let mut matching = runs["workflow_runs"]
+        .as_array()?
+        .iter()
+        .filter(|row| row["id"] == id);
+    let previous = matching.next()?;
+    (matching.next().is_none()
+        && previous["head_sha"] == head
+        && previous["event"] == "pull_request"
+        && previous["run_attempt"] == attempt
+        && previous["status"] == "completed"
+        && previous["conclusion"] == result)
+        .then_some(result)
 }
 
 /// Format the evidence posted for a full run whose tested tree equals its head tree.

@@ -105,7 +105,7 @@ fn round_refusal_is_saved_before_launch_and_does_not_consume_a_round() {
                 "fixture",
                 json!("implement"),
                 json!({}),
-                |_, _| panic!("refused writer launched"),
+                |_, _| -> Result<PreparedLaunch, ToolError> { panic!("refused writer launched") },
             )
             .ok()
             .unwrap();
@@ -161,7 +161,9 @@ fn stalled_writer_launches_after_the_planning_leg_delivers_the_replan() {
             "fixture",
             json!("implement"),
             plan.clone(),
-            |_, _| panic!("the writer launched before replan delivery"),
+            |_, _| -> Result<PreparedLaunch, ToolError> {
+                panic!("the writer launched before replan delivery")
+            },
         )
         .ok()
         .unwrap();
@@ -188,7 +190,7 @@ fn stalled_writer_launches_after_the_planning_leg_delivers_the_replan() {
             |_, request| {
                 assert_eq!(request["leg"]["id"], "routed-writer");
                 assert_eq!(request["prompt"], "Continue with the planned slice");
-                Err(crate::placement::parameter(
+                Err::<PreparedLaunch, _>(crate::placement::parameter(
                     "fixture captured writer launch",
                 ))
             },

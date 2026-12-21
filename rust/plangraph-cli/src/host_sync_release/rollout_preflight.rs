@@ -1,5 +1,5 @@
 //! Gate a candidate revision and choose its activation source.
-use super::super::{object_id, refresh_main::fetch_main, ReleaseStamp};
+use super::super::{object_id, refresh_main::fetch_main, unit_plan, ReleaseStamp};
 use super::health_checks::failed_units;
 use super::{
     atomic, binary_dir, defer, git, markers, preview, readback, receipt, receipt_path, restore,
@@ -40,10 +40,6 @@ impl Cycle<'_> {
         let mut gh = Gh {
             repo: config.github_repo.clone(),
         };
-        if !self.dry_run {
-            self.step = "host-profile";
-            crate::host_sync::host_profile::observe_rollout(repo, self.home, &config.host);
-        }
         self.step = "fetch";
         self.sha = if self.dry_run {
             preview::remote_tip(repo)?
@@ -179,25 +175,33 @@ impl Cycle<'_> {
         let bin = binary_dir(self.home);
         let local_receipt = receipt_path(&shared, &self.sha, &config.host);
         self.step = "host-receipts";
-        let prior_good = has_good_receipt(&shared, &config.host)?;
+        let prior_good = last_good_receipt(repo, &shared, &config.host, &self.sha)?;
         self.trace(
             "OK host-receipts",
-            format!("{} prior good receipt = {prior_good}", config.host),
+            format!(
+                "{} prior good receipt = {}",
+                config.host,
+                prior_good.is_some()
+            ),
         );
-        if base == self.sha && receipt(&shared, &self.sha, &config.host)? {
+        let already_receipted = base == self.sha && receipt(&shared, &self.sha, &config.host)?;
+        if already_receipted {
             self.step = "readback";
             match readback(
                 repo,
                 &self.sha,
                 self.home,
                 config.with_keeper_backup,
-                !self.dry_run,
+                super::super::Readback::Receipted {
+                    preview: self.dry_run,
+                },
             )
             .map_err(|error| error.to_string())
             {
                 Ok(release) => {
                     let tree = release["rust_tree"].as_str().unwrap_or_default();
                     self.trace("OK readback", format!("verified local release {tree}"));
+                    self.observe_profile();
                     return self.finish_cycle(&release);
                 }
                 Err(error) => self.trace(
@@ -209,10 +213,15 @@ impl Cycle<'_> {
                     ),
                 ),
             }
-            if !self.dry_run {
-                fs::remove_file(&local_receipt).map_err(|error| error.to_string())?;
-            }
         }
+        self.step = "unit-preflight";
+        unit_plan::preflight(repo, &self.sha, self.home, &config.units)
+            .map_err(|error| error.to_string())?;
+        self.trace("OK unit-preflight", "planned candidate units for this host");
+        if already_receipted && !self.dry_run {
+            fs::remove_file(&local_receipt).map_err(|error| error.to_string())?;
+        }
+        self.observe_profile();
 
         self.step = "build-host-release";
         let source = config
@@ -242,7 +251,7 @@ impl Cycle<'_> {
                 &bin,
                 source.as_ref(),
                 &local_receipt,
-                prior_good,
+                prior_good.is_some(),
             )?;
             return Ok(None);
         }
@@ -258,7 +267,7 @@ impl Cycle<'_> {
         let release = self
             .activate(&mut snapshot, &bin, source)
             .inspect_err(|error| {
-                self.fail_install(&snapshot, &shared, &mut gh, error, prior_good)
+                self.fail_install(&snapshot, &shared, &mut gh, error, prior_good.as_deref())
             })?;
         self.step = "publish-receipt";
         // Clear the failed health cycle before the receipt commits this activation.
@@ -269,22 +278,40 @@ impl Cycle<'_> {
                     .map_err(|error| error.to_string())
             });
         if let Err(error) = publish {
-            self.fail_install(&snapshot, &shared, &mut gh, &error, prior_good);
+            self.fail_install(&snapshot, &shared, &mut gh, &error, prior_good.as_deref());
             return Err(error);
         }
         snapshot.finish()?;
         self.finish_cycle(&release)
     }
+
+    /// Reconcile the local profile after admitting or verifying the release.
+    fn observe_profile(&mut self) {
+        if !self.dry_run {
+            self.step = "host-profile";
+            crate::host_sync::host_profile::observe_rollout(
+                &self.config.repo,
+                self.home,
+                &self.config.host,
+            );
+        }
+    }
 }
 
-/// Look for a valid receipt from this host, including revisions other than the candidate.
-fn has_good_receipt(shared: &Path, host: &str) -> Result<bool, String> {
+/// Select the newest earlier receipted revision on the candidate's first-parent history.
+fn last_good_receipt(
+    repo: &Path,
+    shared: &Path,
+    host: &str,
+    candidate: &str,
+) -> Result<Option<String>, String> {
     let entries = match fs::read_dir(shared) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.to_string()),
     };
     let suffix = format!(".{host}.good");
+    let mut valid = std::collections::BTreeSet::new();
     for entry in entries {
         let name = entry.map_err(|error| error.to_string())?.file_name();
         let Some(sha) = name
@@ -294,9 +321,17 @@ fn has_good_receipt(shared: &Path, host: &str) -> Result<bool, String> {
         else {
             continue;
         };
-        if receipt(shared, sha, host)? {
-            return Ok(true);
+        if sha != candidate && receipt(shared, sha, host)? {
+            valid.insert(sha.to_owned());
         }
     }
-    Ok(false)
+    if valid.is_empty() {
+        return Ok(None);
+    }
+    let history =
+        git(repo, &["rev-list", "--first-parent", candidate]).map_err(|error| error.to_string())?;
+    Ok(history
+        .lines()
+        .find(|sha| valid.contains(*sha))
+        .map(str::to_owned))
 }

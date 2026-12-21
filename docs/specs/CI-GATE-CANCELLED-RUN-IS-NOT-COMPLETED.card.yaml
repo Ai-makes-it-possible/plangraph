@@ -1,0 +1,41 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CI-GATE-CANCELLED-RUN-IS-NOT-COMPLETED": {
+      "outcome": "Verify full PR results against the current Actions attempt.",
+      "read_set": [
+        "rust/plangraph-cli/src/ci_select/evidence.rs",
+        "rust/plangraph-cli/src/ci_select/command.rs",
+        "rust/plangraph-cli/src/ci_select/policy_tests.rs",
+        "rust/plangraph-cli/tests/ci_workflow_rules/tree_reuse.rs",
+        ".github/workflows/tests.yml",
+        "capabilities.toml",
+        "docs/ci-gate.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/ci_select/evidence.rs",
+        "rust/plangraph-cli/src/ci_select/command.rs",
+        "rust/plangraph-cli/src/ci_select/policy_tests.rs",
+        "rust/plangraph-cli/tests/ci_workflow_rules/tree_reuse.rs",
+        ".github/workflows/tests.yml",
+        "capabilities.toml",
+        "docs/ci-gate.md",
+        "changelog.d/CI-GATE-CANCELLED-RUN-IS-NOT-COMPLETED.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test ci_workflow_rules full_pr_duplicate_requires_current_terminal_attempt",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 12000
+    }
+  }
+}

@@ -1,7 +1,7 @@
 //! Admit, persist and reconcile the attempts of each planned review part.
 use crate::{
     errors::ToolError,
-    launch::LaunchSpec,
+    launch::PreparedLaunch,
     placement::{parameter, Args},
     review_part_scope::{PartDispatch, ScopePlan},
     review_split::{admit_group, aggregate_group_seats, save_seat_group, SeatVerdict},
@@ -16,14 +16,13 @@ use pg_worker_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::Path,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const HEDGE_SECONDS: u64 = 25 * 60;
-/// Consecutive launch failures after which a group stops dispatching: a broken launch path fails every
-/// part the same way, and retrying each part of a large manifest floods the host with launch processes.
+/// Stop dispatch after repeated hard launch failures to avoid flooding the host.
 const LAUNCH_FAILURE_LIMIT: usize = 3;
 #[path = "review_part_attempt.rs"]
 mod attempt;
@@ -64,7 +63,7 @@ fn unix_seconds() -> u64 {
 
 /// Execute one family slot of a manifest under the spawner's normal admission policy.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn run(
+pub(crate) fn run<L: Into<PreparedLaunch>>(
     runs: &Runs,
     state: &Path,
     args: &Args,
@@ -75,7 +74,7 @@ pub(crate) fn run(
     cwd: &Path,
     dry: bool,
     scopes: &ScopePlan,
-    launch: &mut impl FnMut(&Path, &mut Value) -> Result<LaunchSpec, ToolError>,
+    launch: &mut impl FnMut(&Path, &mut Value) -> Result<L, ToolError>,
 ) -> Result<Value, ToolError> {
     let manifest = &scopes.plan.manifest;
     let manifest_digest = manifest.digest();
@@ -83,16 +82,7 @@ pub(crate) fn run(
     // Retry the same native slot when quota changes which route leg serves it.
     let leg_id = leg["id"].as_str().unwrap_or_default();
     let slot = if native {
-        let slots = pg_worker_core::review_split::REQUIRED_LEGS;
-        let id = if crate::muse::is_muse(leg) {
-            slots[0].0[0]
-        } else {
-            leg_id
-        };
-        slots
-            .iter()
-            .find(|(legs, _)| legs.contains(&id))
-            .map_or(id, |(legs, _)| legs[0])
+        pg_worker_core::review_split::required_review_leg(leg_id).map_or(leg_id, |seat| seat.id)
     } else {
         leg_id
     };
@@ -110,16 +100,32 @@ pub(crate) fn run(
     );
     let group = format!("seats-{}", &key[..32]);
     let directory = state.join("review-parts");
+    let path = directory.join(format!("{key}.json"));
+    let total = manifest.parts.len();
+    let target_count = total - scopes.covered.len();
+    if target_count == 0
+        && !path
+            .try_exists()
+            .map_err(|_| parameter("review part state is unavailable"))?
+    {
+        return Ok(Value::Null);
+    }
     std::fs::create_dir_all(&directory)
         .map_err(|_| parameter("review part state directory unavailable"))?;
     let _lock = try_lock(&directory.join(format!("{key}.lock")))
         .map_err(|_| parameter("review part lock unavailable"))?
         .ok_or_else(|| parameter("this review part group is already dispatching"))?;
-    let path = directory.join(format!("{key}.json"));
     let reused: Vec<_> = scopes
         .reused
         .iter()
-        .filter(|proof| proof["record"]["served_family"] == leg["family"])
+        .filter(|proof| proof["record"]["chosen_leg"]["id"] == leg["id"])
+        .filter(|proof| {
+            proof["index"]
+                .as_u64()
+                .and_then(|index| usize::try_from(index).ok())
+                .and_then(|index| index.checked_sub(1))
+                .is_some_and(|index| !scopes.covered.contains(&index))
+        })
         .collect();
     let reused_at = |index| {
         reused
@@ -127,7 +133,6 @@ pub(crate) fn run(
             .find(|proof| proof["index"] == json!(index + 1usize))
             .map(|proof| &proof["record"])
     };
-    let total = manifest.parts.len();
     let configured_attempts = scopes.limits.max_attempts_per_part;
     let attempt_limit = if native {
         configured_attempts.min(crate::native_writer::NO_VERDICT_ATTEMPTS)
@@ -142,10 +147,15 @@ pub(crate) fn run(
     let mut launch_failures = 0;
     let mut records = Vec::new();
     let mut full_legs = BTreeSet::new();
+    let mut unavailable = BTreeSet::new();
+    let mut spare_refusals = BTreeMap::new();
     loop {
         full_legs.clear();
         let mut complete = true;
         for index in 0..total {
+            if scopes.covered.contains(&index) {
+                continue;
+            }
             if let Some(record) = reused_at(index) {
                 if dry {
                     records.push(record.clone());
@@ -155,7 +165,8 @@ pub(crate) fn run(
             let attempts = &mut saved.attempts[index];
             let (accepted, active, latest) = inspect(state, attempts);
             if let Some((verdict, record)) = accepted {
-                complete &= active.is_none() || verdict == SeatVerdict::RequestChanges;
+                spare_refusals.remove(&index);
+                complete &= active.is_none() || verdict != SeatVerdict::Pass;
                 if dry {
                     records.push(record);
                 }
@@ -185,7 +196,12 @@ pub(crate) fn run(
                 index,
                 allow_fallthrough,
             )
-            .or_else(|| native.then_some(leg));
+            .or_else(|| native.then_some(leg))
+            .filter(|leg| {
+                leg["id"]
+                    .as_str()
+                    .is_none_or(|id| !unavailable.contains(id))
+            });
             let attempt_limit = if latest
                 .as_ref()
                 .is_some_and(|record| record["reason"] == "no_verdict")
@@ -235,6 +251,16 @@ pub(crate) fn run(
             ) {
                 Ok(child) => child,
                 Err(error) if is_queue_refusal(&error) => {
+                    if args["card"]["review_parts"] == true
+                        && crate::seat_admission::is_rate_limited(&error)
+                    {
+                        unavailable.insert(leg_id.to_owned());
+                    }
+                    if scopes.spare {
+                        let message = error.into_error_data().message;
+                        let skip = crate::spawn::route_skip(&next_leg["id"], &message, Value::Null);
+                        spare_refusals.insert(index, skip);
+                    }
                     full_legs.insert(leg_id);
                     continue;
                 }
@@ -271,19 +297,27 @@ pub(crate) fn run(
                 records.push(crate::records::read_record(state, &json!(id))?);
                 saved.save(&path)?;
             } else if let Err(error) = result {
-                let error = error.into_error_data();
-                let message = error.message.into_owned();
-                eprintln!("review part {} attempt {id}: {message}", index + 1);
-                let attempt = saved.attempts[index].last_mut().expect("attempt was saved");
-                attempt.failure = Some(message);
-                let refused = error.code == rmcp::model::ErrorCode::INVALID_PARAMS;
-                attempt.parameter_refused = refused;
-                saved.save(&path)?;
+                let data = error.clone().into_error_data();
+                let refused = saved.launch_failed(&path, index, &data)?;
+                let unavailable_here = crate::seat_fallback::is_unavailable(&error);
+                if scopes.spare {
+                    if !unavailable_here {
+                        return Err(error);
+                    }
+                    spare_refusals.insert(
+                        index,
+                        crate::spawn::route_skip(&next_leg["id"], &data.message, Value::Null),
+                    );
+                }
+                if args["card"]["review_parts"] == true && unavailable_here {
+                    unavailable.insert(leg_id.to_owned());
+                }
                 launch_failures = next_launch_failures(launch_failures, Some(refused));
                 if launch_failures >= LAUNCH_FAILURE_LIMIT {
                     break;
                 }
             } else {
+                spare_refusals.remove(&index);
                 launch_failures = next_launch_failures(launch_failures, None);
             }
         }
@@ -299,6 +333,7 @@ pub(crate) fn run(
     }
     let mut usable = records.len();
     let mut exhausted_parts = Vec::new();
+    let mut started = 0;
     if !dry {
         usable = 0;
         records = saved
@@ -306,17 +341,19 @@ pub(crate) fn run(
             .iter()
             .enumerate()
             .filter_map(|(index, attempts)| {
+                let targeted = !scopes.covered.contains(&index);
                 if let Some(record) = reused_at(index) {
                     usable += 1;
+                    started += 1;
                     return Some(record.clone());
                 }
                 let (verdict, active, latest) = inspect(state, attempts);
-                match verdict {
+                let record = match verdict {
                     Some((SeatVerdict::Pass, _)) if active.is_some() => {
                         latest.filter(|record| !crate::runs::terminal(record))
                     }
                     Some((_, record)) => {
-                        usable += 1;
+                        usable += usize::from(targeted);
                         Some(record)
                     }
                     None => {
@@ -330,7 +367,9 @@ pub(crate) fn run(
                         }
                         latest
                     }
-                }
+                };
+                started += usize::from(targeted && record.is_some());
+                record
             })
             .collect();
     }
@@ -339,6 +378,9 @@ pub(crate) fn run(
     envelope["manifest_digest"] = json!(manifest_digest);
     envelope["part_attempts"] = json!(saved.attempts);
     envelope["exhausted_parts"] = json!(exhausted_parts);
+    if !spare_refusals.is_empty() {
+        envelope["spare_refusals"] = Value::Array(spare_refusals.into_values().collect());
+    }
     envelope["reused"] = Value::Array(
         reused
             .into_iter()
@@ -348,26 +390,28 @@ pub(crate) fn run(
     // Only a consumer that joins every independently served family may accept this head.
     if !dry {
         envelope["passed"] = json!(false);
-        if usable != total || envelope["verdict"] == "PASS" {
+        if usable != target_count || envelope["verdict"] == "PASS" {
             if envelope["verdict"] != "REQUEST_CHANGES" && envelope["verdict"] != "NOREVIEW" {
                 envelope["verdict"] = json!("FAIL");
             }
-            if usable != total {
+            if usable != target_count {
                 envelope["incomplete"] = json!(true);
-                envelope["unstarted_groups"] = json!(total - records.len());
-                if records.len() < total {
+                envelope["unstarted_groups"] = json!(target_count - started);
+                if started < target_count {
                     envelope["status"] = json!("failed");
                 }
             }
             let reason = saved
                 .attempts
                 .iter()
-                .flatten()
+                .enumerate()
                 .rev()
+                .filter(|(index, _)| !scopes.covered.contains(index))
+                .filter_map(|(_, attempts)| attempts.last())
                 .find_map(|attempt| attempt.failure.as_deref())
                 .unwrap_or(if !full_legs.is_empty() {
                     "review_parts_waiting_for_slots"
-                } else if usable == total {
+                } else if usable == target_count {
                     "review_parts_need_family_join"
                 } else {
                     "review_parts_incomplete"

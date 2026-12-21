@@ -443,25 +443,46 @@ before embedded startup and print
 The deploy smoke requires `keeper: native merge refresh installed` in the journal
 for the restarted invocation. Verify that record before comparing scan counts.
 
-`pg-merge-close.service` calls `plangraph merge-close --keeper-scope` with the
-Keeper system credential. It warms the cursor range outside the writer lock
-and closes through Keeper in individual pages. A complete apply advances the
-per-repository cursor and retains keys that still need evidence. Failed
-repositories keep their preceding cursors. The cursor file is private to the
-Keeper service's state directory. The service journal includes `merged-part`
-lines for partial deliveries. Keeper publishes the snapshot after the close
-pages release the writer lock, or queues it if snapshot debounce is enabled.
+`pg-merge-close.service` calls `plangraph merge-close --keeper-scope` with the Keeper system credential.
+It warms the range before locking, closes in pages, and publishes or queues the snapshot after unlocking.
+A first scheduled pass reads verified merge-close evidence from Keeper and
+takes the newest recorded merge on each repository's first-parent history.
+The pass also revisits earlier pending deliveries and initializes repositories
+without a recorded merge from the verified scan.
+A complete apply advances the private state directory's cursors only for
+repositories whose pinned indexes were evaluated. A repo without a verified
+pin or warmed index stays eligible for bootstrap on the next scheduled pass.
+Applying reports expose initial seeds in `seeded_from` and retain evaluated
+pending keys. The journal reports partial deliveries as `merged-part`.
 
-Run `plangraph merge-close --keeper-scope --full` once to rebuild the historical
-index, apply eligible items, and seed the cursors. The same explicit command
-repairs a rewritten cursor and adds a newly registered repository. The full
+Throughput collection uses the same bounded forge association reader for
+first-parent commits on main. Its membership report keeps the merged PR's
+original head and landed commit separately. A single-parent landing requires
+a forge-proved single-commit PR to attribute that commit to the PR.
+
+Keeper reports `spec_only_landing` when no contributing commit touches a path outside
+`docs/specs/`, `changelog.d/` and `docs-map.d/*.map`. Multi-item landings require the
+item's own `Plan-Item` on contributing commits. Untagged commits count for a single item.
+Merges of main supply no paths. See [plain merge evidence](site-config.md#plain-merge-evidence).
+
+The deployment scan reports `owner_hold` for missing feeder units on the local
+host while `feeder.off` is present. It uses the deploy role map for missing
+host and unit pairs, so a keeper-only host has no snapshot-pull requirement.
+When a row contains additional missing evidence, the row stays deployment
+pending without a row-level reason, and the feeder pairs carry their own hold
+disposition. The listed refusal retains `deploy_pending`.
+The hold and role exclusions explain the refusal in the report. Closing an
+item still requires Keeper's deployment evidence.
+
+Run `plangraph merge-close --keeper-scope --full` to rebuild the historical
+index, apply eligible items, and repair rewritten cursors. The full
 generation runs outside the usual 180-second budget. A full apply retains
 pending keys even when an explicit revision hint or an early refusal leaves
 them without a repository index entry.
 
 For a read-only controller check use `plangraph merge-close --keeper-scope
---dry-run`. To check an unseeded repository, add `--since` followed by its
-registered name and full commit ID joined with an equals sign. Keeper fetches
+--dry-run`. Only previews accept `--since` with a registered name and full
+commit ID joined by an equals sign. Keeper fetches
 the preview into disposable refs and returns the refresh elapsed time and
 close dispositions. The journal records its refresh stages. Preview calls
 leave the cursor and item state untouched.

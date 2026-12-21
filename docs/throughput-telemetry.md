@@ -59,6 +59,25 @@ values from `PLANGRAPH_THROUGHPUT_REPO`, `PLANGRAPH_THROUGHPUT_PROJECT` and
 `PLANGRAPH_THROUGHPUT_SNAPSHOT`. The main ref and published keeper snapshot
 need to be refreshed by their owners.
 
+## Publish quota history
+
+Set `QUOTA_SNAPSHOT_DB` to the collector's read-only quota database and
+`PLANGRAPH_THROUGHPUT_QUOTA` to the destination JSON file. Run
+`plangraph throughput export-quota REPO_CHECKOUT` to publish the full history.
+It prints the row count and replaces the file atomically with private permissions.
+An empty database publishes an empty array. A refused export preserves the
+previous publication.
+
+Collection preserves original observations from the published array as
+`quota_samples` in the report. A provider, account and window can have several
+reset instants in one UTC hour. The original observations retain those resets,
+exact observation times, observed percentages and separate exhaustion flags.
+Rows with an unverified account, unobserved reset or conflicting values include
+an explicit reason. The export deadline applies to `export-quota`. The quota
+pool continues to use its caller's deadline. The report exposes account
+observations and marks comparisons `account-level estimate only` pending
+attestation. Campaign consumption per item stays unknown.
+
 ## Observed readiness waits
 
 The separate `pg-throughput-ready.timer` runs
@@ -116,3 +135,29 @@ first-parent arrival never replaces the row of the train that carried it. Rows m
 marked legacy and dropped once verified part rows exist for their landing, so re-collecting does not count a landing
 twice and collecting another window never brings a retired sample back. Hourly counts of items landed and batches
 merged stop at the hour's observed end (`through`), so a landing after a partial-hour cutoff is not counted.
+
+The queue collector checks first-parent commits against the forge's bounded
+PR association reader. It stores the association at the forge's merge time
+and reports it once that time falls within a captured hour. Commit totals
+continue to use the Git arrival clock. The `landing_membership` rows identify
+the landed SHA, original PR head and first-parent base. An ordinary merge
+with the exact second parent or a linear landing of a proved single-commit PR
+can identify introduced commits. Other linear landings leave the range unknown.
+`stored_envelope_digest` is the SHA-256 of the exact stored envelope bytes
+before the report adds coverage fields or suppresses unproved attribution.
+The checked journal roster stays
+`membership_unknown`, and protected review status stays `unknown` while
+the corresponding owner inputs are unavailable. `landing_membership_gaps`
+reports missing or conflicting forge associations only within captured hours.
+It uses the stored forge merge time when membership exists and the Git arrival
+time otherwise.
+
+Hourly and daily reports count verified queue batches once per PR and
+verified merged items once per key. The batch total still includes legacy
+landing summaries. Keeper closure counts use closure timestamps.
+`items_live` and `live_completions` use verified Keeper release receipts
+bound to the item epoch and the exact proved landing. An unknown item roster
+makes the merged and live item totals null for the affected period. The
+`items_merged_observed` and `items_live_observed` fields retain observed counts.
+`live_completion_gaps` lists unproved rosters and merged items with no verified
+receipt, including items already closed.

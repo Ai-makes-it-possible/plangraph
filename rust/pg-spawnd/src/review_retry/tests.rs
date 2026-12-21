@@ -76,6 +76,7 @@ fn fixround_missing_verdict_applies_only_to_review_runs() {
             BTreeSet::new(),
             None,
             None,
+            None,
         );
         assert!(finish.run(&mut record, Status::Completed).is_none());
         assert_eq!(
@@ -148,7 +149,7 @@ fn repeated_pinned_fallback_reclones_the_exact_head_and_rejects_dirty_output() {
             previous,
             attempt,
             leg.clone(),
-            (new_job_id(), launch, None, None),
+            (new_job_id(), launch.into(), None, None),
             None,
             None,
             &mut None,
@@ -230,7 +231,7 @@ fn non_cli_fallthrough_clears_previous_diff_binding() {
         &previous,
         1,
         leg.clone(),
-        (new_job_id(), launch, review, None),
+        (new_job_id(), launch.into(), review, None),
         None,
         None,
         &mut None,
@@ -354,7 +355,7 @@ fn advance_with_slot(break_save: bool) -> (tempfile::TempDir, Value, bool) {
         &previous,
         1,
         leg.clone(),
-        (new_job_id(), launch, review, None),
+        (new_job_id(), launch.into(), review, None),
         None,
         slot,
         &mut None,

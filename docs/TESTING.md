@@ -31,9 +31,9 @@ except for a change under `src/plangraph/spawner/`, `planner/` or `routing_suppo
 test that reaches it (the pre-push hook keeps the bound with `--keep-local-bound`).
 The Rust workflow test replays both pytest shard commands with a fixture runner to verify
 affected selection and the general and PostgreSQL test partition.
-The workflow tests cover push, merge queue, and manual dispatch triggers. They
-replay the selector to verify that merge groups use `plangraph ci select --full`
-and check that the queue gate rejects affected-only results after the
+The workflow tests cover push, merge queue, and manual dispatch triggers. The
+shared replay uses real Git commits to verify fresh full selection for ordinary
+merge groups. The queue gate test rejects affected-only results after the
 comparison-base policy accepts the job rollup. These jobs install the pinned
 Rust toolchain without loading compiler-cache settings from the PR checkout.
 The shared-helper test stages `pg-spawnd`, `plangraph`, and `pg-policy` from the configured
@@ -172,8 +172,10 @@ The push hook uses `--local --files-only` to keep up to 39 test files, giving
 priority to policy checks, changed tests and direct consumers. A changed package
 initializer selects local tests that explicitly import the package or a changed
 export. Local selection stops at re-export boundaries. The selector reports
-additional files deferred to CI. Workflow-only changes select CI regression tests
-in local preflight and the affected PR tier. Merge groups select the full suite.
+additional files deferred to CI. Workflow-only changes select CI regression
+tests in local preflight and the affected PR tier. GitHub merge groups use
+[the docs-only exception or the full suite](specs/CI-RUNS-ONCE-PER-TREE.md)
+on the queue candidate.
 A same-repository PR targeting the default branch can reuse a verified full
 dispatch. Otherwise, `land/train-*` or `ci-full` PRs targeting `main` request full
 coverage, with `land-part` taking precedence. [Workflow selector](../.github/workflows/tests.yml#L113-L143)

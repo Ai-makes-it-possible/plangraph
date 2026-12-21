@@ -390,7 +390,8 @@ printf '%s\n' '{"payload_type":"run.terminal.completed","payload":{"terminal":"c
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
-        pg_worker_core::review_split::parse_verdict_text(
+        pg_worker_core::review_text::answer_verdict(
+            &Value::Null,
             &pg_worker_core::muse::answer(&String::from_utf8(output.stdout).unwrap()).unwrap()
         ),
         Some(pg_worker_core::review_split::SeatVerdict::Pass)
@@ -402,7 +403,7 @@ printf '%s\n' '{"payload_type":"run.terminal.completed","payload":{"terminal":"c
 fn alpha_regression_silent_muse_pair_primary_can_be_replaced() {
     let state = tempfile::tempdir().unwrap();
     let subq = seat(SUBQ, "subq");
-    let fallback = seat(pg_worker_core::review_split::REQUIRED_LEGS[0].0[0], "muse");
+    let fallback = seat(pg_worker_core::review_split::REQUIRED_LEGS[0].id, "muse");
     let mut plan = json!({"review_seats":[leg(),subq],
         "first_leg":leg(),"legs":[leg(),subq,fallback]});
     let records: Vec<_> = (0..3)

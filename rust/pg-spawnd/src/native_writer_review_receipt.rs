@@ -1,5 +1,5 @@
 //! Bind completed review output to its recorded run, reviewer and head.
-use super::review_verdict;
+use crate::native_review_verdict::review_record_answer;
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -42,10 +42,8 @@ pub(in crate::native_writer_host) fn scoped_review_record_verdict(
     ) {
         json!({"verdict":"no_verdict","status":"no_verdict",
                "reason":"repository_review_tools_unavailable","head":head,"text":text})
-    } else if crate::muse::is_muse(chosen) {
-        crate::native_review_verdict::review_verdict_for_harness(&text, head, paths, true)
     } else {
-        review_verdict(&text, head, paths)
+        review_record_answer(record, &text, head, paths)
     };
     if verdict["verdict"] == "ACCEPT"
         && !crate::review_test_evidence::sufficient(&text, chosen, paths)
@@ -77,13 +75,13 @@ pub(crate) fn review_run_text(state: &Path, record: &Value) -> Result<String, St
     if let Some(error) = record["review_binding_error"].as_str() {
         return Err(error.to_owned());
     }
-    if record["overflow_remote"] == true {
-        let tail = record["stdout_tail"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
+    if let Some(tail) = record["rendered_review_answer"].as_str().or_else(|| {
+        (record["overflow_remote"] == true)
+            .then(|| record["stdout_tail"].as_str().unwrap_or_default())
+    }) {
         return Ok(crate::review_artifacts::with_sandbox_test_status(
-            record, tail,
+            record,
+            tail.to_owned(),
         ));
     }
     let rendered = crate::review_artifacts::review_text(state, record)

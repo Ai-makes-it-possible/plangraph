@@ -1,5 +1,6 @@
 [Unit]
 Description=plangraph local plan copy: pull + verify the keeper's signed snapshot (D-818)
+ConditionPathExists=%h/.config/plangraph/reader.json
 OnFailure=pg-snapshot-pull-health.service
 
 [Service]

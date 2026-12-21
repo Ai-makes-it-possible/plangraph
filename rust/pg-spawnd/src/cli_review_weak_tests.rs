@@ -1,4 +1,4 @@
-use super::tests::git_ok;
+use super::tests::{completed_agy_fixture, git_ok};
 use super::*;
 use pg_worker_core::run::record::new_run_id;
 
@@ -13,6 +13,22 @@ fn alpha_regression_cli_review_honors_the_neon_medium_cost_hold() {
     let docs = include_str!("../../../docs/spawner-operations.md");
     assert!(docs.contains("D-6957 holds Neon medium"));
     assert!(!docs.contains("`gemini-4-neon-medium`"));
+}
+
+/// CLI completion ignores quoted test-gaming metadata.
+#[test]
+fn cli_review_ignores_quoted_test_gaming_lines() {
+    for (field, gaming) in [
+        ("TEST_GAMING: no", false),
+        ("> TEST_GAMING: no", true),
+        ("```text\nTEST_GAMING: no\n```", true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let answer = format!("No findings in src/lib.rs:1.\nVERDICT: PASS\n{field}\n");
+        let (record, _, _) = completed_agy_fixture(dir.path(), &answer);
+        assert_eq!(record.get("verdict"), Some(&json!("pass")));
+        assert_eq!(record.get("test_gaming"), Some(&json!(gaming)), "{field}");
+    }
 }
 
 #[test]

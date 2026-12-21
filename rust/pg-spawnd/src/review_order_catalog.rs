@@ -1,5 +1,5 @@
 //! Compile the registry's native review priorities for the source and packaged planner.
-use pg_worker_core::review_split::REQUIRED_LEGS;
+use pg_worker_core::review_split::{MUSE_REVIEW_ALTERNATES, REQUIRED_LEGS};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -93,9 +93,11 @@ fn compile(policy: &Policy) -> Result<Projection<'_>, String> {
         .map(String::as_str)
         .collect();
     let registered: BTreeSet<&str> = ids.iter().copied().collect();
-    let slots = REQUIRED_LEGS
-        .iter()
-        .flat_map(|(choices, _)| choices.iter().copied());
+    // The legacy planner ranks its original pair and substitutes ahead of the native order.
+    let [muse, subq, deepseek, _] = &REQUIRED_LEGS;
+    let slots = std::iter::once(muse.id)
+        .chain(MUSE_REVIEW_ALTERNATES)
+        .chain([subq.id, deepseek.id]);
     if ids.is_empty()
         || registered.len() != ids.len()
         || late.len() != policy.spawner_review_late.len()

@@ -5,51 +5,20 @@ use crate::{
     placement::{parameter, Args},
 };
 use pg_worker_core::run::record::{RunRecord, Status};
+use pg_worker_core::{
+    review_split::{unquoted_lines, SeatVerdict},
+    review_text::{answer_verdict, is_diagnostic_review, last_verdict_line},
+};
 use serde_json::{json, Value};
 use std::{path::Path, time::Duration};
 
 #[path = "cli_review_binding.rs"]
 mod binding;
 pub(crate) use binding::{completed as binding_completed, Dispatch};
-pub(crate) const SONNET_HIGH_MODEL: &str = "claude-sonnet-5-5-high";
 
-pub(crate) fn kind(args: &Args) -> Option<&str> {
-    args.get("leg")
-        .and_then(Value::as_str)
-        .filter(|s| ["agy-cli", "claude-cli"].contains(s))
-}
-/// Check whether the leg supports native CLI review and provenance.
-pub(crate) fn eligible(leg: &Value) -> bool {
-    crate::muse::is_muse(leg)
-        || matches!(
-            (leg["harness"].as_str(), leg["model"].as_str()),
-            (
-                Some("agy"),
-                Some("gemini-4-hydrogen-high" | "gemini-4-neon-high")
-            ) | (Some("agy" | "claude"), Some(SONNET_HIGH_MODEL))
-        )
-}
-/// The refusal of `select` when the route has no leg of the selector's harness.
-pub(crate) const NO_LEG: &str = "no admitted CLI review leg";
-/// Keep the planner's admitted legs for the requested native review harness.
-pub(crate) fn select(args: &Args, text: String) -> Result<String, ToolError> {
-    let Some(kind) = kind(args) else {
-        return Ok(text);
-    };
-    let mut plan: Value =
-        serde_json::from_str(&text).map_err(|_| parameter("invalid review route"))?;
-    let harness = if kind == "agy-cli" { "agy" } else { "claude" };
-    let legs: Vec<_> = plan["legs"]
-        .as_array()
-        .ok_or_else(|| parameter("invalid review route"))?
-        .iter()
-        .filter(|l| eligible(l) && l["harness"] == harness)
-        .cloned()
-        .collect();
-    plan["first_leg"] = legs.first().cloned().ok_or_else(|| parameter(NO_LEG))?;
-    plan["legs"] = json!(legs);
-    Ok(plan.to_string())
-}
+#[path = "review_route.rs"]
+mod route;
+pub(crate) use route::{eligible, kind, select, NO_LEG, SONNET_HIGH_MODEL};
 pub(crate) fn cwd(
     args: &Args,
     fallback: std::path::PathBuf,
@@ -285,7 +254,7 @@ fn quota_args(record: &RunRecord, leg: &Value, card: &Value) -> Option<Vec<Strin
     Some(argv)
 }
 
-/// Bind a completed CLI review to its checked repository and reported result.
+/// Bind canonical native CLI verdicts to the verified checkout and reported model.
 pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, card: &Value) {
     if record.get("role").and_then(Value::as_str) != Some("review")
         || !eligible(leg)
@@ -305,7 +274,7 @@ pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, card: 
         return;
     };
     let text = crate::review_artifacts::review_text(&state, &value).unwrap_or_default();
-    let unavailable = leg["harness"] == "agy" && text.starts_with("Agy review unavailable:");
+    let unavailable = leg["harness"] == "agy" && is_diagnostic_review(&text);
     if unavailable {
         record.set("verdict", json!("fail"));
         record.set("findings", json!(text));
@@ -317,7 +286,7 @@ pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, card: 
     if unavailable
         || status != Status::Completed
         || text.is_empty()
-        || text.contains("VERDICT: HALT")
+        || last_verdict_line(&text).map(str::trim) == Some("VERDICT: HALT")
     {
         if let Some(argv) = quota_args(record, leg, card) {
             if !matches!(
@@ -358,15 +327,16 @@ pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, card: 
     } else {
         None
     };
-    let verdicts: Vec<_> = text
-        .lines()
+    let verdicts: Vec<_> = unquoted_lines(&text)
         .filter_map(|l| l.strip_prefix("VERDICT: "))
         .collect();
-    let verdict = match verdicts.as_slice() {
-        ["PASS"] => "pass",
-        ["FAIL"] => "fail",
-        ["ACCEPT"] if crate::muse::is_muse(leg) => "pass",
-        ["REQUEST_CHANGES"] if crate::muse::is_muse(leg) => "fail",
+    let verdict = match (verdicts.as_slice(), answer_verdict(&value, &text)) {
+        (["PASS"], Some(SeatVerdict::Pass)) => "pass",
+        (["FAIL"], Some(SeatVerdict::Fail)) => "fail",
+        (["ACCEPT"], Some(SeatVerdict::Pass)) if crate::muse::is_muse(leg) => "pass",
+        (["REQUEST_CHANGES"], Some(SeatVerdict::RequestChanges)) if crate::muse::is_muse(leg) => {
+            "fail"
+        }
         _ => return,
     };
     let paths = crate::review_citation::diff_paths(cwd, value["review_base"].as_str(), head);
@@ -384,8 +354,7 @@ pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, card: 
         record.set("reason", json!("weak_verdict"));
         return;
     }
-    let gaming: Vec<_> = text
-        .lines()
+    let gaming: Vec<_> = unquoted_lines(&text)
         .filter_map(|l| l.strip_prefix("TEST_GAMING: "))
         .collect();
     record.set("request_side_model", leg["model"].clone());

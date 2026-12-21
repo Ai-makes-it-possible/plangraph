@@ -3,6 +3,8 @@ use super::python::Result;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(super) const SPEC_ONLY_LANDING: &str = "spec_only_landing";
+
 /// Attach the same PR and refusal rows to the daemon's read-only response.
 pub(super) fn attach_dispositions(session: &super::Session<'_>, report: &mut Value) -> Result<()> {
     let mut proposals = Proposals::default();
@@ -151,9 +153,15 @@ impl Proposals {
         }
         for item in entries(report, "deployment_pending") {
             for reason in entries(item, "missing").filter_map(Value::as_str) {
+                let (disposition, gate) =
+                    if crate::merge_close::deploy_scan::held_pair(item, reason) {
+                        ("owner_hold", "owner_hold")
+                    } else {
+                        ("deployment_pending", deployment_gate(reason))
+                    };
                 self.dispositions.push(json!({
                     "key": item["key"], "project": null, "pr": null, "merge_sha": null,
-                    "disposition": "deployment_pending", "gate": deployment_gate(reason),
+                    "disposition": disposition, "gate": gate,
                     "reason": pg_worker_core::redact::redact(reason), "merged_at": item["merged_at"]
                 }));
             }
@@ -258,6 +266,7 @@ fn deployment_gate(reason: &str) -> &'static str {
     }
 }
 
+/// Give each named Keeper refusal its stable report class.
 fn refusal_gate(reason: &str) -> &'static str {
     let (code, detail) = reason.split_once(": ").unwrap_or((reason, ""));
     let detail = detail.split_once(':').map_or(detail, |(name, _)| name);
@@ -275,7 +284,10 @@ fn refusal_gate(reason: &str) -> &'static str {
         (_, "merged_pr_missing" | "merged_pr_proof_unavailable" | "merged_on_default_missing") => {
             "proof_missing"
         }
+        (_, SPEC_ONLY_LANDING) => SPEC_ONLY_LANDING,
         (_, "deploy_pending") => "deployment_pending",
+        (_, "owner_hold") => "owner_hold",
+        (_, "role_not_applicable") => "role_not_applicable",
         (_, "live_evidence_missing" | "no_deploy_reason_empty") => "live_evidence",
         (_, "deploy_scan_not_warm" | "deploy_scan_unreadable") => "deploy_snapshot",
         _ => "listed",
@@ -286,6 +298,31 @@ fn refusal_gate(reason: &str) -> &'static str {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A mixed row contributes separate hold and deploy dispositions.
+    #[test]
+    fn report_classifies_each_missing_pair_on_a_mixed_row() {
+        let report = json!({
+            "would_close": [],
+            "listed": [{"key":"demo:A", "reason":"evidence_unverified: role_not_applicable: fixture"}],
+            "deployment_pending": [{
+                "key":"demo:B",
+                "missing":["fixture:pg-feeder.timer","remote:pg-snapshot-pull.timer","live_evidence_missing"],
+                "owner_holds":["fixture:pg-feeder.timer"]
+            }]
+        });
+        let mut proposals = Proposals::default();
+        proposals.add(&report).unwrap();
+        assert_eq!(proposals.dispositions[0]["gate"], "role_not_applicable");
+        for (row, disposition, gate) in [
+            (1, "owner_hold", "owner_hold"),
+            (2, "deployment_pending", "deployment_pending"),
+            (3, "deployment_pending", "live_evidence"),
+        ] {
+            assert_eq!(proposals.dispositions[row]["disposition"], disposition);
+            assert_eq!(proposals.dispositions[row]["gate"], gate);
+        }
+    }
 
     #[test]
     fn refresh_report_uses_daemon_stages_and_groups_each_landing_across_pages() {
@@ -316,6 +353,7 @@ mod tests {
         );
     }
 
+    /// A spec-only landing keeps its refusal class in the structured preview.
     #[test]
     fn refresh_report_keeps_refusals_deployment_gates_and_partial_deliveries() {
         let mut report = Proposals::default();
@@ -326,7 +364,8 @@ mod tests {
                 {"key":"demo:B","state":"claimed","reason":"evidence_unverified: deploy_pending: live_evidence_missing, node:unit"},
                 {"key":"demo:C","state":"in_review","reason":"locked: item is DONE"},
                 {"key":"demo:D","state":"open","reason":"evidence_unverified: merged_pr_missing"},
-                {"key":"demo:E","state":"open","reason":"coverage: review seat evidence missing"}
+                {"key":"demo:E","state":"open","reason":"coverage: review seat evidence missing"},
+                {"key":"demo:G","state":"open","reason":"evidence_unverified: spec_only_landing"}
             ],
             "deployment_pending": [{"key":"demo:B","missing":["live_evidence_missing","node:unit"]}],
             "parts": [{"key":"demo:F","project":"demo","pr":27,"merge_sha":"part"}],
@@ -347,6 +386,7 @@ mod tests {
                 "proof_missing",
                 "seats",
                 "partial_delivery",
+                "spec_only_landing",
             ])
         );
         assert!(report

@@ -1,8 +1,7 @@
-//! The two fallback review seats (rule 3.66 f10): when the queued smart leg times out or is limited,
-//! the seat is replaced by one seat on each required OpenCode leg, and the answer is one seat group.
+//! The fallback review pair uses the ordered required-review chain and returns one seat group.
 use crate::errors::{RefusalKind, ToolError};
 use crate::placement::Args;
-use pg_worker_core::review_split::REQUIRED_LEGS;
+use pg_worker_core::review_split::{REQUIRED_LEGS, REQUIRED_SEATS};
 use pg_worker_core::run::supervisor::Supervisor;
 use serde_json::{json, Value};
 use std::{
@@ -15,8 +14,9 @@ use std::{
 /// start its own groups fails its group and never starts the fallback pair again.
 pub(crate) const FLAG: &str = "seat_fallback";
 
-/// Muse and SubQ, the two required seats (D-7192); both must start or none does.
-pub(crate) const LEGS: [&str; 2] = [REQUIRED_LEGS[0].0[0], REQUIRED_LEGS[1].0[0]];
+/// The first two seats when the entire chain is available.
+#[cfg(test)]
+const LEGS: [&str; REQUIRED_SEATS] = [REQUIRED_LEGS[0].id, REQUIRED_LEGS[1].id];
 
 pub(crate) fn smart_alternates(plan: &Value) -> Option<&[Value]> {
     plan["smart_review_candidates"]
@@ -107,36 +107,60 @@ fn refused(message: String) -> ToolError {
     }
 }
 
-/// One seat plan per fallback leg, taken from the route of the same request without the leg selector.
+/// Project the chain onto the admitted route before reserving any seats.
 pub(crate) fn seat_plans(open_route: &Value) -> Result<Vec<Value>, ToolError> {
     let legs = open_route["legs"].as_array().map_or(&[][..], Vec::as_slice);
-    REQUIRED_LEGS
+    let plans: Vec<_> = REQUIRED_LEGS
         .iter()
-        .enumerate()
-        .map(|(slot, (choices, _))| {
-            let native = (slot == 0).then(|| legs.iter().find(|leg| crate::muse::is_muse(leg))).flatten();
-            let leg = native.or_else(|| choices
-                .iter()
-                .find_map(|id| legs.iter().find(|leg| leg["id"] == *id)))
-                .ok_or_else(|| {
-                    let primary = choices[0];
-                    let message = format!(
-                        "seat_fallback_unavailable: {primary} is not in the review route; no fallback seat started"
-                    );
-                    refused(message)
-                })?;
+        .filter_map(|seat| {
+            let find = |id: &str| {
+                legs.iter().find(|leg| {
+                    leg["id"] == id
+                        && leg["family"]
+                            .as_str()
+                            .is_some_and(|family| seat.matches_family(family))
+                })
+            };
+            let primary = find(seat.id);
+            let mut candidates = Vec::new();
+            if seat.family == "muse" {
+                candidates.extend(
+                    legs.iter()
+                        .find(|leg| {
+                            crate::muse::is_muse(leg)
+                                && leg["family"]
+                                    .as_str()
+                                    .is_some_and(|family| seat.matches_family(family))
+                        })
+                        .cloned(),
+                );
+            }
+            candidates.extend(primary.cloned());
+            if seat.family == "muse" && !candidates.is_empty() {
+                candidates.extend(
+                    pg_worker_core::review_split::MUSE_REVIEW_ALTERNATES
+                        .iter()
+                        .filter_map(|id| find(id))
+                        .cloned(),
+                );
+            }
+            let leg = candidates.first_mut()?;
+            if let Some(effort) = seat.effort {
+                leg["effort"] = json!(effort);
+            }
             let mut plan = open_route.clone();
             plan["first_leg"] = leg.clone();
-            plan["legs"] = if native.is_some() {
-                json!(std::iter::once(leg).chain(choices.iter().filter_map(|id| {
-                    legs.iter().find(|candidate| candidate["id"] == *id)
-                })).collect::<Vec<_>>())
-            } else {
-                json!([leg])
-            };
-            Ok(plan)
+            plan["legs"] = json!(candidates);
+            Some(plan)
         })
-        .collect()
+        .collect();
+    if plans.len() < REQUIRED_SEATS {
+        let available = plans.len();
+        return Err(refused(format!(
+            "seat_fallback_unavailable: {available} independent review families in the route; need {REQUIRED_SEATS}"
+        )));
+    }
+    Ok(plans)
 }
 
 /// The run ids a seat launch answered with: one record, or a seat group when the seat split.
@@ -176,9 +200,8 @@ pub(crate) struct Started {
     pub failure: Option<ToolError>,
 }
 
-/// Starts both fallback seats through `start` (which launches one seat without waiting and answers
-/// with its record). A launch that fails after another seat started stops there and keeps the started
-/// run ids in `Started`; `Err` only when no seat could be planned, so nothing started.
+/// Start two fallback seats without waiting for their reviews. Availability refusals advance
+/// the chain. Other failures preserve every run already started in `Started`.
 pub(crate) fn start_seats(
     open_route: &Value,
     start: impl FnMut(Value) -> Result<Value, ToolError>,
@@ -195,12 +218,30 @@ fn start_plans(
         ids: vec![],
         failure: None,
     };
-    for plan in plans {
+    let mut launched = 0;
+    let mut refused_legs = Vec::new();
+    for mut plan in plans {
+        let leg_id = plan["first_leg"]["id"].clone();
+        if !refused_legs.is_empty() {
+            let mut skipped = plan["skipped"].as_array().cloned().unwrap_or_default();
+            skipped.extend(refused_legs.iter().cloned());
+            plan["skipped"] = json!(skipped);
+        }
         let answer = match start(plan) {
             Ok(answer) => answer,
             Err(error) => {
+                let retry = match &error {
+                    ToolError::Refused { message, .. } if is_unavailable(&error) => {
+                        refused_legs.push(crate::spawn::route_skip(&leg_id, message, Value::Null));
+                        true
+                    }
+                    _ => false,
+                };
                 started.failure = Some(error);
-                break;
+                if retry {
+                    continue;
+                }
+                return started;
             }
         };
         // A seat that split keeps every run it started, and its own failure to start the rest.
@@ -215,8 +256,19 @@ fn start_plans(
             started.failure = Some(error);
             break;
         }
+        launched += 1;
+        if launched == REQUIRED_SEATS {
+            started.failure = None;
+            break;
+        }
     }
     started
+}
+
+/// Retry only availability refusals, leaving other launch failures visible.
+pub(crate) fn is_unavailable(error: &ToolError) -> bool {
+    crate::seat_admission::is_queue_refusal(error)
+        || crate::spawn::review_host_refusal(error).is_some()
 }
 
 /// The request for a fallback seat: no leg selector, no reservation claim, and (for a split review)
@@ -284,3 +336,7 @@ pub(crate) const SELECTED_GROUP: &str = "selected_review_group";
 #[cfg(test)]
 #[path = "seat_fallback_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "seat_fallback_registry_tests.rs"]
+mod registry_tests;

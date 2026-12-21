@@ -1,5 +1,6 @@
 //! A bounded or refused review attempt may move to another eligible seat.
 use crate::{launch::LaunchAdapter, placement::Args, runs};
+use pg_worker_core::review_text::{answer_verdict, record_answer};
 use pg_worker_core::run::{
     record::{new_job_id, RunRecord, Status},
     supervise::{FinishHook, RunSpec},
@@ -13,6 +14,7 @@ mod claude;
 mod order;
 
 /// Finalize the seat and prepare any admitted replacement before releasing its checkout.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn hook_with_group(
     args: Args,
     leg: Value,
@@ -21,9 +23,10 @@ pub(crate) fn hook_with_group(
     allow_shas: BTreeSet<String>,
     group: Option<(usize, usize, Vec<String>)>,
     followup: Option<crate::seat_fallback::Followup>,
+    gateway: Option<crate::gateway_witness::Attempt>,
 ) -> FinishHook {
     hook_with_preparer(
-        args, leg, attempt, checkout, allow_shas, group, followup, prepare,
+        args, leg, attempt, checkout, allow_shas, group, followup, gateway, prepare,
     )
 }
 
@@ -37,6 +40,7 @@ fn hook_with_preparer(
     allow_shas: BTreeSet<String>,
     group: Option<(usize, usize, Vec<String>)>,
     mut followup: Option<crate::seat_fallback::Followup>,
+    gateway: Option<crate::gateway_witness::Attempt>,
     prepare_retry: Preparer,
 ) -> FinishHook {
     let checkout_path = checkout.as_ref().map(|checkout| checkout.path().to_owned());
@@ -153,6 +157,7 @@ fn hook_with_preparer(
             attempt,
             &allow_shas,
             args.get("card").unwrap_or(&Value::Null),
+            gateway.as_ref(),
         );
         if claude::pinned(record, &args, &leg) {
             claude::report_mismatch(record, &leg, attempt);
@@ -286,14 +291,15 @@ fn ordinary_no_verdict_exit(record: &RunRecord, status: Status) -> bool {
     };
     // The finalizer names an ordinary blank-stderr exit. Keep named safety
     // stops, kill failures and actual dissent outside this blank-exit path.
+    let value = record.to_value();
     status == Status::Failed
         && record.get("reason") == Some(&json!(format!("harness exit {code}")))
         && matches!(
             record.get("review_result").and_then(Value::as_str),
             Some("missing_verdict" | "empty_reply")
         )
-        && pg_worker_core::review_text::record_answer(&record.to_value())
-            .and_then(|answer| pg_worker_core::review_split::parse_verdict_text(&answer))
+        && record_answer(&value)
+            .and_then(|answer| answer_verdict(&value, &answer))
             .is_none()
 }
 
@@ -327,10 +333,10 @@ fn bounded_review_stop(record: &RunRecord, status: Status) -> bool {
         || crate::review_health::timeout(&value);
     exhausted
         && !matches!(
-            pg_worker_core::review_split::parse_verdict_text(&crate::review_health::answer(
-                state_of(record),
-                &value
-            )),
+            answer_verdict(
+                &value,
+                &crate::review_health::answer(state_of(record), &value)
+            ),
             Some(
                 pg_worker_core::review_split::SeatVerdict::RequestChanges
                     | pg_worker_core::review_split::SeatVerdict::Fail
@@ -347,7 +353,7 @@ fn harness_start_failed(record: &RunRecord, status: Status) -> bool {
 }
 
 fn weak_acceptance(record: &RunRecord) -> bool {
-    use pg_worker_core::review_split::{has_files_read, parse_verdict_text, SeatVerdict};
+    use pg_worker_core::review_split::{has_files_read, SeatVerdict};
     let Some(state) = record
         .path()
         .parent()
@@ -356,8 +362,9 @@ fn weak_acceptance(record: &RunRecord) -> bool {
     else {
         return false;
     };
-    crate::review_artifacts::review_text(state, &record.to_value()).is_ok_and(|text| {
-        parse_verdict_text(&text) == Some(SeatVerdict::Pass) && !has_files_read(&text)
+    let value = record.to_value();
+    crate::review_artifacts::review_text(state, &value).is_ok_and(|text| {
+        answer_verdict(&value, &text) == Some(SeatVerdict::Pass) && !has_files_read(&text)
     })
 }
 
@@ -504,7 +511,7 @@ fn state_of(record: &RunRecord) -> &Path {
 }
 type Prepared = (
     String,
-    crate::launch::LaunchSpec,
+    crate::launch::PreparedLaunch,
     Option<crate::cli_review::Dispatch>,
     Option<Value>,
 );
@@ -556,7 +563,7 @@ fn prepare(
             ));
         }
     }
-    let review = crate::prompt::prepare_launch_group(args, leg, &mut launch, false, group)?;
+    let review = crate::prompt::prepare_launch_group(args, leg, &mut launch.spec, false, group)?;
     crate::launch::verify_review_head(&request, review.as_ref())?;
     if let Some(dispatch) = &review {
         if value["head_sha"]
@@ -599,7 +606,11 @@ fn advance(
         .and_then(Path::parent)
         .unwrap();
     let run_id = value["run_id"].as_str().unwrap();
-    let (job_id, mut launch, review, writers) = prepared;
+    let (job_id, prepared_launch, review, writers) = prepared;
+    let crate::launch::PreparedLaunch {
+        spec: mut launch,
+        cargo_target,
+    } = prepared_launch;
     let mut metadata = json!({"cwd":launch.cwd,"review_checkout":null});
     let mut plan = value["plan"].clone();
     if crate::seat_fallback::bind_coverage(&mut plan, &value["seat_group"], &leg)? {
@@ -665,6 +676,7 @@ fn advance(
         false,
         &allow_shas,
     )?;
+    let gateway = crate::gateway_witness::prepare(&mut launch, &leg, run_id, &job_id);
     let log = record.path().with_file_name("live.log");
     let archive = record
         .path()
@@ -692,6 +704,7 @@ fn advance(
         "exit_code",
         "request_side_model",
         "witness_kind",
+        "served_model_mismatch",
         "verdict",
         "findings",
         "test_gaming",
@@ -755,9 +768,10 @@ fn advance(
         allow_shas.clone(),
         group,
         followup.take(),
+        gateway,
     );
     let finish = if value["role"] == "review" {
-        crate::review_cargo::finishing(state_of(record), run_id, &launch.env, finish)
+        crate::review_cargo::finishing(state_of(record), run_id, &launch.env, cargo_target, finish)
     } else {
         finish
     };

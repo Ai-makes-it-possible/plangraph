@@ -69,6 +69,7 @@ fn binary_probe(repo: &Path, exe: &Path, isolated: &Path, name: &str) -> Result<
         }
         "pg-keeper-backup" => (&["--help"][..], 2),
         "pg-ctx" | "turn-budget-hook" => (&["--help"][..], 0),
+        "og-memory" => (&["snapshot-pull", "--dry-run"][..], 0),
         _ => (&["--version"][..], 0),
     };
     let output = host_command::capture(
@@ -137,39 +138,64 @@ pub(super) fn spawn_health(repo: &Path, argv: &[String]) -> Result<(), String> {
 
 pub(super) struct UnitBaseline {
     failed: BTreeSet<String>,
+    running: BTreeSet<String>,
     cutoff: String,
 }
 
 impl UnitBaseline {
-    /// Capture failed units and the journal cutoff just before publication.
+    /// Capture running and failed units and the journal cutoff just before publication.
     pub(super) fn capture(repo: &Path) -> Result<Self, String> {
         let failed = failed_units(repo)?;
+        let mut running = list_units(repo, "--state=active")?;
+        running.extend(list_units(repo, "--state=activating")?);
         let time = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_err(|error| error.to_string())?;
         let cutoff = format!("--until=@{}.{:06}", time.as_secs(), time.subsec_micros());
-        Ok(Self { failed, cutoff })
+        Ok(Self {
+            failed,
+            running,
+            cutoff,
+        })
     }
 
     /// Confirm apparent new failures against results recorded before the install.
     pub(super) fn newly_failed(
         &self,
         repo: &Path,
-        excluded: &[String],
+        excluded: impl Fn(&str) -> bool,
     ) -> Result<Vec<String>, String> {
         let failed = failed_units(repo)?;
         let mut newly_failed = Vec::new();
         for unit in failed.difference(&self.failed) {
-            if !excluded.contains(unit) && !last_result_failed(repo, unit, &self.cutoff)? {
+            if excluded(unit) {
+                continue;
+            }
+            let previous = last_result(repo, unit, &self.cutoff)?;
+            if previous == Some(UnitResult::Failed) {
+                continue;
+            }
+            if self.running.contains(unit) || previous == Some(UnitResult::Ran) {
                 newly_failed.push(unit.clone());
+            } else {
+                eprintln!(
+                    "INFO host-sync first-start failure: {}",
+                    redact::redact(unit)
+                );
             }
         }
         Ok(newly_failed)
     }
 }
 
+#[derive(PartialEq, Eq)]
+enum UnitResult {
+    Failed,
+    Ran,
+}
+
 /// Read the latest completion from the user manager, even if the unit started again.
-fn last_result_failed(repo: &Path, unit: &str, cutoff: &str) -> Result<bool, String> {
+fn last_result(repo: &Path, unit: &str, cutoff: &str) -> Result<Option<UnitResult>, String> {
     const UNIT_FAILED: &str = "be02cf6855d2428ba40df7e9d022f03d";
     const UNIT_SUCCEEDED: &str = "7ad2d189f7e94e70a38c781354912448";
     const UNIT_STARTED: &str = "39f53479d3a045ac8e11786248231fbf";
@@ -192,22 +218,31 @@ fn last_result_failed(repo: &Path, unit: &str, cutoff: &str) -> Result<bool, Str
         ],
     )?;
     if result.trim().is_empty() {
-        return Ok(false);
+        return Ok(None);
     }
     let entry: serde_json::Value = serde_json::from_str(&result)
         .map_err(|error| format!("invalid completion record for {unit}: {error}"))?;
-    Ok(entry["MESSAGE_ID"] == UNIT_FAILED)
+    match entry["MESSAGE_ID"].as_str() {
+        Some(UNIT_FAILED) => Ok(Some(UnitResult::Failed)),
+        Some(UNIT_SUCCEEDED | UNIT_STARTED) => Ok(Some(UnitResult::Ran)),
+        _ => Err(format!("unknown completion record for {unit}")),
+    }
 }
 
 /// Capture failed unit names without systemd's optional status glyph.
 pub(super) fn failed_units(repo: &Path) -> Result<BTreeSet<String>, String> {
+    list_units(repo, "--state=failed")
+}
+
+/// Read unit names for one manager activity state.
+fn list_units(repo: &Path, state: &str) -> Result<BTreeSet<String>, String> {
     let result = command(
         repo,
         OsStr::new("systemctl"),
         &[
             "--user",
             "list-units",
-            "--state=failed",
+            state,
             "--plain",
             "--full",
             "--no-legend",
