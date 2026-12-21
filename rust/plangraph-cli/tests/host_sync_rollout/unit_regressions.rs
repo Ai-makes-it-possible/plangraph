@@ -45,14 +45,56 @@ fn release_metadata_includes_the_og_memory_snapshot_cli() {
         .iter()
         .find(|package| package["name"] == "og-memory")
         .unwrap();
+    let mut fixture = Fixture::new();
+    let families = [("og-memory-copy", "")];
+    publish_manifest_families(&mut fixture, &families);
+    let config = fixture.home.join(".config/plangraph");
+    fs::create_dir_all(&config).unwrap();
+    let credential = config.join("reader-credential");
+    fs::write(&credential, "").unwrap();
+    fs::write(
+        config.join("og-memory.env"),
+        format!(
+        "OG_MEMORY_BASE_URL=https://example.invalid/graphs/plangraph/\nOG_MEMORY_TOKEN_FILE={}\n",
+        credential.display(),
+    ),
+    )
+    .unwrap();
+    fs::write(
+        fixture.home.join("metadata.json"),
+        json!({"packages":[memory]}).to_string(),
+    )
+    .unwrap();
+    write_executable(
+        fixture.tools.join("cargo"),
+        r#"#!/bin/sh
+set -eu
+if [ "$1" = metadata ]; then
+  cat "$HOME/metadata.json"
+else
+  mkdir -p "$CARGO_TARGET_DIR/release"
+  printf '#!/bin/sh\n[ "$*" = "snapshot-pull --dry-run" ]\n' > "$CARGO_TARGET_DIR/release/og-memory"
+  chmod 755 "$CARGO_TARGET_DIR/release/og-memory"
+fi
+"#,
+    );
+    let manager = manifest_units::with_units();
+    write_executable(
+        fixture.tools.join("systemctl"),
+        fs::read_to_string(manager.tools.join("systemctl")).unwrap(),
+    );
+    let result = fixture.run();
+    assert!(result.status.success(), "{result:?}");
+    let receipt = manifest_units::receipt(&fixture);
+    assert!(receipt["binaries"]["og-memory"].is_string(), "{receipt}");
     assert_eq!(
-        memory["metadata"]["plangraph"]["host-binaries"],
-        json!(["og-memory"])
+        receipt["units"]["og-memory-copy"]["og-memory-copy.timer"]["enabled"],
+        true
     );
 }
 
 /// Publish extra candidate rows while retaining the host's current checkout.
-fn release_units(fixture: &mut Fixture, rows: &str, files: &[&str]) {
+pub(super) fn release_units(fixture: &mut Fixture, rows: &str, files: &[&str]) {
     Fixture::git_at(&fixture.repo, &["merge", "--ff-only", &fixture.tip]);
     let manifest = fixture.repo.join("deploy/manifest.toml");
     let old = fs::read_to_string(&manifest).unwrap();
@@ -82,8 +124,18 @@ fn release_units(fixture: &mut Fixture, rows: &str, files: &[&str]) {
 /// An unresolved role map keeps the current release without entering rollback.
 #[test]
 fn unknown_roles_refuse_before_rollout_mutation() {
-    let fixture = manifest_units::with_units();
-    fs::remove_file(fixture.home.join(".config/plangraph/host-roles")).unwrap();
+    let mut fixture = super::hooks::candidate("fixture-bin");
+    release_units(
+        &mut fixture,
+        r#"
+[[unit]]
+name = "fixture"
+files = ["fixture.service"]
+hosts = ["keeper"]
+first_run = "observer runs"
+"#,
+        &["fixture.service"],
+    );
     let output = fixture.run();
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "{output:?}");
@@ -91,6 +143,8 @@ fn unknown_roles_refuse_before_rollout_mutation() {
     assert!(error.contains("PG_HOST_ROLES"), "{error}");
     assert!(!error.contains("rollback"), "{error}");
     assert!(!fixture.home.join("commands").exists());
+    assert!(!fixture.home.join(super::hooks::PATH).exists());
+    assert!(!fixture.home.join(".local/bin/fixture-bin").exists());
     assert_eq!(
         Fixture::git_at(&fixture.repo, &["rev-parse", "HEAD"]),
         fixture.base
@@ -159,9 +213,9 @@ first_run = "reports the merge scan"
     }
 }
 
-/// Named prerequisites can skip a local family or block the entire candidate.
+/// Missing inputs withhold just the affected families and allow later reconciliation.
 #[test]
-fn preflight_refuses_all_missing_required_unit_inputs_together() {
+fn missing_site_inputs_skip_families_without_refusing_release() {
     let mut fixture = manifest_units::with_units();
     release_units(
         &mut fixture,
@@ -183,16 +237,41 @@ first_run = "runs"
         &["required-a.service", "required-b.service"],
     );
     let output = fixture.run();
-    assert!(!output.status.success(), "{output:?}");
-    let error = String::from_utf8_lossy(&output.stderr);
-    for word in ["required-a", "a.env", "required-b", "b.env"] {
-        assert!(error.contains(word), "{error}");
-    }
-    assert!(!error.contains("rollback"), "{error}");
-    assert!(!fixture.home.join("commands").exists());
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert_eq!(
         Fixture::git_at(&fixture.repo, &["rev-parse", "HEAD"]),
-        fixture.base
+        fixture.tip
+    );
+    assert!(fixture.home.join(".local/bin/fixture-bin").is_file());
+    let receipt = manifest_units::receipt(&fixture);
+    let commands = fs::read_to_string(fixture.home.join("commands")).unwrap();
+    for (family, input) in [("required-a", "a.env"), ("required-b", "b.env")] {
+        let service = format!("{family}.service");
+        let unit = &receipt["units"][family][&service];
+        assert_eq!(unit["installed"], false, "{receipt}");
+        assert_eq!(unit["enabled"], false, "{receipt}");
+        assert_eq!(unit["skipped"], format!("missing site inputs: {input}"));
+        assert!(
+            !commands.lines().any(|line| line.ends_with(&service)),
+            "{commands}"
+        );
+    }
+
+    fs::write(fixture.home.join(".config/plangraph/a.env"), "").unwrap();
+    let reconciled = fixture.run();
+    assert!(reconciled.status.success(), "{reconciled:?}");
+    let receipt = manifest_units::receipt(&fixture);
+    assert_eq!(
+        receipt["units"]["required-a"]["required-a.service"]["enabled"],
+        true
+    );
+    assert_eq!(
+        receipt["units"]["required-b"]["required-b.service"]["installed"],
+        false
     );
 }
 
@@ -200,64 +279,15 @@ first_run = "runs"
 #[test]
 fn missing_site_config_skips_activation_with_receipt_reasons() {
     let mut fixture = manifest_units::with_units();
-    let published = include_str!("../../../../deploy/manifest.toml");
     let entries = [
-        (
-            "plangraph-prod-checkout",
-            "prod-checkout.env",
-            &[
-                "plangraph-prod-checkout.service",
-                "plangraph-prod-checkout.timer",
-            ][..],
-        ),
-        (
-            "pg-snapshot-pull",
-            "reader.json",
-            &[
-                "pg-snapshot-pull.service",
-                "pg-snapshot-pull.timer",
-                "pg-snapshot-pull-health.service",
-            ][..],
-        ),
-        (
-            "pg-throughput-ready",
-            "throughput.env",
-            &["pg-throughput-ready.service", "pg-throughput-ready.timer"][..],
-        ),
-        (
-            "plangraph-crit-path-stall",
-            "crit-path-stall.env",
-            &[
-                "plangraph-crit-path-stall.service",
-                "plangraph-crit-path-stall.timer",
-            ][..],
-        ),
-        (
-            "plangraph-quota-alarms",
-            "quota-alarms.env",
-            &[
-                "plangraph-quota-alarms.service",
-                "plangraph-quota-alarms.timer",
-            ][..],
-        ),
-        (
-            "og-memory-copy",
-            "OG_MEMORY_TOKEN_FILE",
-            &["og-memory-copy.service", "og-memory-copy.timer"][..],
-        ),
+        ("plangraph-prod-checkout", "prod-checkout.env"),
+        ("pg-snapshot-pull", "reader.json"),
+        ("pg-throughput-ready", "throughput.env"),
+        ("plangraph-crit-path-stall", "crit-path-stall.env"),
+        ("plangraph-quota-alarms", "quota-alarms.env"),
+        ("og-memory-copy", "OG_MEMORY_TOKEN_FILE"),
     ];
-    let mut rows = String::new();
-    let mut files = Vec::new();
-    for (name, _, members) in entries {
-        let anchor = format!("\nname = \"{name}\"\n");
-        let (_, tail) = published.split_once(&anchor).unwrap();
-        rows.push_str(&format!(
-            "\n[[unit]]{anchor}{}\n",
-            tail.split("\n[[").next().unwrap()
-        ));
-        files.extend_from_slice(members);
-    }
-    release_units(&mut fixture, &rows, &files);
+    let manifest = publish_manifest_families(&mut fixture, &entries);
     let config = fixture.home.join(".config/plangraph");
     fs::write(config.join("host-roles"), "keeper worker").unwrap();
     fs::write(
@@ -269,8 +299,9 @@ fn missing_site_config_skips_activation_with_receipt_reasons() {
     assert!(output.status.success(), "{output:?}");
     let result = manifest_units::receipt(&fixture);
     let commands = fs::read_to_string(fixture.home.join("commands")).unwrap();
-    for (name, reason, members) in entries {
-        for member in members {
+    for (name, reason) in entries {
+        let family = manifest.unit.iter().find(|row| row.name == name).unwrap();
+        for member in &family.files {
             assert!(
                 result["units"][name][member]["skipped"]
                     .as_str()
@@ -287,6 +318,31 @@ fn missing_site_config_skips_activation_with_receipt_reasons() {
             );
         }
     }
+}
+
+/// Copy manifest rows with the fixture unit inventory derived from the same source.
+pub(super) fn publish_manifest_families(
+    fixture: &mut Fixture,
+    families: &[(&str, &str)],
+) -> plangraph_cli::deploy_manifest::Manifest {
+    let published = include_str!("../../../../deploy/manifest.toml");
+    let mut rows = String::new();
+    for (name, _) in families {
+        let anchor = format!("\nname = \"{name}\"\n");
+        let (_, tail) = published.split_once(&anchor).unwrap();
+        rows.push_str(&format!(
+            "\n[[unit]]{anchor}{}\n",
+            tail.split("\n[[").next().unwrap()
+        ));
+    }
+    let manifest = plangraph_cli::deploy_manifest::Manifest::parse(&rows).unwrap();
+    let files: Vec<_> = manifest
+        .unit
+        .iter()
+        .flat_map(|entry| entry.files.iter().map(String::as_str))
+        .collect();
+    release_units(fixture, &rows, &files);
+    manifest
 }
 
 /// A failure from a never-running unit leaves the new release in service.
@@ -334,8 +390,8 @@ esac
         "    printf '%s\\n' \"$*\" >> \"$HOME/requests\"",
     ).replace(
         "  *pulls\\?*)",
-        &format!("  *commits/{unit_change}/pulls\\?*) printf '[{{\"number\":18}}]\\n' ;;\n  pulls/18|*' api repos/example/fixture/pulls/18 '*) cat \"$HOME/owning-pull\" ;;\n  *pulls\\?*)"),
-    ).replace("  pulls/18|*' api repos/example/fixture/pulls/18 '*)", "  *pulls/18)");
+        &format!("  *commits/{unit_change}/pulls\\?*) printf '[{{\"number\":18}}]\\n' ;;\n  *pulls/18) cat \"$HOME/owning-pull\" ;;\n  *pulls\\?*)"),
+    );
     write_executable(gh, script);
     let pr = |merge: &str, node: &str| {
         json!({
@@ -354,6 +410,7 @@ esac
         pr(&fixture.tip, "unrelated-tip"),
     )
     .unwrap();
+    let mut runs = Vec::new();
     for _ in 0..2 {
         let output = fixture.run();
         assert!(!output.status.success(), "{output:?}");
@@ -361,7 +418,9 @@ esac
             String::from_utf8_lossy(&output.stderr).contains("units newly failed: fixture.service"),
             "{output:?}"
         );
+        runs.push(output);
     }
-    let request = fs::read_to_string(fixture.home.join("requests")).unwrap();
+    let request = fs::read_to_string(fixture.home.join("requests"))
+        .unwrap_or_else(|error| panic!("revert was not requested: {error}: {runs:?}"));
     assert!(request.contains("id=unit-owner"), "{request}");
 }

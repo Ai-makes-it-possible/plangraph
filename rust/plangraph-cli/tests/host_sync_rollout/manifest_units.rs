@@ -65,7 +65,7 @@ first_run = "observer runs"
         r#"#!/bin/sh
 printf '%s\n' "$*" >> "$HOME/commands"
 case "$*" in
-  *pg-merge-close.timer*)
+  *pg-merge-close*.timer*)
     case "$2" in
       is-enabled) printf 'disabled\n'; exit 1 ;;
       is-active) printf 'inactive\n'; exit 3 ;;

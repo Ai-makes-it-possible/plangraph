@@ -1,6 +1,7 @@
 //! Publish manifest unit definitions and apply their enablement under the release lock.
 use super::rollout::restore::{unit_dir, Snapshot};
-use super::unit_plan::{prepare, Plan, EXPLICIT_COPY};
+use super::unit_plan::{prepare_with_receipt, Plan, EXPLICIT_COPY};
+use super::unit_preconditions::{hold_state, MASKED};
 use super::{InstallHost, ReleaseStamp};
 use crate::deploy_manifest::stamp::{UnitRecord, UnitRecords};
 use crate::deploy_manifest::systemd::{enabled, held_inactive};
@@ -43,16 +44,17 @@ pub(super) fn install(
     host: &InstallHost<'_>,
     mut snapshot: Option<&mut Snapshot>,
 ) -> io::Result<UnitRecords> {
+    let reload = plan.reload();
     let Plan {
         writes,
         mut records,
         activate: targets,
         disarm,
+        mut resume,
         retired,
     } = plan;
     let dir = unit_dir(host.home);
     let sys = host.systemd();
-    let reload = !writes.is_empty() || !targets.is_empty() || !retired.is_empty();
     remove_retired(sys, &retired)?;
     if !writes.is_empty() {
         if let Some(snapshot) = snapshot.as_deref_mut() {
@@ -68,15 +70,32 @@ pub(super) fn install(
         systemctl(sys, &["daemon-reload"])?;
     }
 
-    for unit in disarm {
+    for (unit, mode) in disarm {
+        if let Some(runtime) = mode {
+            let path = hold_state(host.home, &unit);
+            fs::create_dir_all(path.parent().expect("hold-state directory"))?;
+            let mode = if runtime {
+                "enabled-runtime"
+            } else {
+                "enabled"
+            };
+            crate::atomic::write(&path, mode.as_bytes())?;
+        }
         systemctl(sys, &["disable", "--now", &unit])?;
     }
     for (family, name) in targets {
-        let record = activate(sys, &name, snapshot.as_deref_mut())?;
+        let record = if let Some(runtime) = resume.remove(&name) {
+            resume_timer(host.home, sys, &name, runtime, snapshot.as_deref_mut())?
+        } else {
+            activate(sys, &name, false, snapshot.as_deref_mut())?
+        };
         records
             .get_mut(&family)
             .expect("manifest family")
             .insert(name, record);
+    }
+    for (name, runtime) in resume {
+        resume_timer(host.home, sys, &name, runtime, snapshot.as_deref_mut())?;
     }
     Ok(records)
 }
@@ -127,6 +146,7 @@ pub(super) fn verify(
     release: &ReleaseStamp,
     home: &Path,
     installed: &UnitRecords,
+    receipted: bool,
 ) -> io::Result<()> {
     let explicit: Vec<_> = installed
         .values()
@@ -139,8 +159,16 @@ pub(super) fn verify(
         mut records,
         activate,
         disarm,
+        resume,
         retired,
-    } = prepare(repo, release, home, &explicit, &RealSys)?;
+    } = prepare_with_receipt(
+        repo,
+        release,
+        home,
+        &explicit,
+        &RealSys,
+        receipted.then_some(installed),
+    )?;
     if let Some(path) = retired.first() {
         return Err(io::Error::other(format!(
             "retired unit remains installed at {}",
@@ -153,9 +181,12 @@ pub(super) fn verify(
             path.display()
         )));
     }
-    for name in disarm {
-        let (_, state) = query(&RealSys, &["is-enabled", &name])?;
-        let (_, activity) = query(&RealSys, &["is-active", &name])?;
+    if !resume.is_empty() {
+        return Err(io::Error::other("released timer hold needs reconciliation"));
+    }
+    for name in disarm.keys() {
+        let (_, state) = query(&RealSys, &["is-enabled", name])?;
+        let (_, activity) = query(&RealSys, &["is-active", name])?;
         if !held_inactive(Some(state.trim()), Some(activity.trim())) {
             return Err(io::Error::other(format!(
                 "{name} is not confirmed disabled and inactive during owner_hold"
@@ -184,6 +215,7 @@ pub(super) fn withheld(receipt: &serde_json::Value, unit: &str) -> bool {
         families.values().any(|family| {
             family[unit]["skipped"].as_str().is_some_and(|reason| {
                 reason == crate::deploy_manifest::live::OWNER_HOLD
+                    || reason == MASKED
                     || reason.starts_with(super::unit_preconditions::MISSING_INPUTS)
             })
         })
@@ -213,7 +245,12 @@ fn disposition(sys: &dyn Sys, unit: &str) -> io::Result<Option<UnitRecord>> {
 }
 
 /// Enable and start the selected member while keeping existing enablement modes.
-fn activate(sys: &dyn Sys, unit: &str, snapshot: Option<&mut Snapshot>) -> io::Result<UnitRecord> {
+fn activate(
+    sys: &dyn Sys,
+    unit: &str,
+    runtime: bool,
+    snapshot: Option<&mut Snapshot>,
+) -> io::Result<UnitRecord> {
     let before = match disposition(sys, unit)? {
         Some(record) if !record.enabled => return Ok(record),
         other => other,
@@ -228,7 +265,11 @@ fn activate(sys: &dyn Sys, unit: &str, snapshot: Option<&mut Snapshot>) -> io::R
         })?;
     }
     if disable {
-        systemctl(sys, &["enable", unit])?;
+        if runtime {
+            systemctl(sys, &["enable", "--runtime", unit])?;
+        } else {
+            systemctl(sys, &["enable", unit])?;
+        }
     }
     let record = if let Some(record) = before {
         record
@@ -239,6 +280,27 @@ fn activate(sys: &dyn Sys, unit: &str, snapshot: Option<&mut Snapshot>) -> io::R
     if record.enabled && !active {
         // Some units start a service that orders itself after the running host-sync job.
         systemctl(sys, &["start", "--no-block", unit])?;
+    }
+    Ok(record)
+}
+
+/// Consume a released hold after its former enablement has been restored.
+fn resume_timer(
+    home: &Path,
+    sys: &dyn Sys,
+    name: &str,
+    runtime: bool,
+    mut snapshot: Option<&mut Snapshot>,
+) -> io::Result<UnitRecord> {
+    let path = hold_state(home, name);
+    if let Some(snapshot) = snapshot.as_deref_mut() {
+        snapshot
+            .capture_paths(std::slice::from_ref(&path))
+            .map_err(io::Error::other)?;
+    }
+    let record = activate(sys, name, runtime, snapshot)?;
+    if record.enabled {
+        fs::remove_file(path)?;
     }
     Ok(record)
 }
@@ -257,6 +319,9 @@ pub(in crate::host_sync::release) fn restore_activation(
         }
         if change.disable && state.trim() == "enabled" {
             systemctl(&RealSys, &["disable", &change.name])?;
+        }
+        if change.disable && state.trim() == "enabled-runtime" {
+            systemctl(&RealSys, &["disable", "--runtime", &change.name])?;
         }
     }
     Ok(())

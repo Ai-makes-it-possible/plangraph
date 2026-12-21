@@ -1,7 +1,9 @@
 //! Durable restore set for a host release cycle.
 #[cfg(unix)]
 use super::super::units::restore_unit_link;
-use super::super::units::{restore_activation, unit_destination, UndoActivation};
+#[cfg(unix)]
+use super::super::units::unit_destination;
+use super::super::units::{restore_activation, UndoActivation};
 use super::{git, health_checks::command, recovery_receipt, stamp_path, state_path, Config};
 use crate::atomic;
 use serde::{Deserialize, Serialize};
@@ -201,6 +203,7 @@ impl Snapshot {
         paths: &[PathBuf],
     ) -> io::Result<()> {
         self.reload = true;
+        #[cfg(unix)]
         for path in paths {
             if !self.files.iter().any(|backup| &backup.target == path)
                 && unit_destination(path)?.is_some_and(|metadata| metadata.is_symlink())
@@ -258,10 +261,17 @@ impl Snapshot {
         }
         restore_activation(&self.activation).map_err(|error| error.to_string())?;
         for backup in &self.files {
-            #[cfg(unix)]
             if let Some(link) = &backup.link {
-                restore_unit_link(&backup.target, link).map_err(|error| error.to_string())?;
-                continue;
+                #[cfg(not(unix))]
+                return Err(format!(
+                    "unit link restore is unsupported: {}",
+                    link.display()
+                ));
+                #[cfg(unix)]
+                {
+                    restore_unit_link(&backup.target, link).map_err(|error| error.to_string())?;
+                    continue;
+                }
             }
             if let Some(copy) = &backup.copy {
                 replace(copy, &backup.target)?;

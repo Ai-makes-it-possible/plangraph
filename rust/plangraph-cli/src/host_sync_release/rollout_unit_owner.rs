@@ -1,30 +1,56 @@
-//! Attribute a unit regression to the first-parent change that last shipped the unit.
-use super::git;
-use crate::deploy_manifest::{scan, stamp::committed_blob, MANIFEST_PATH};
+//! Attribute unit regressions to a first-parent change since the receipted release.
+use super::{git, RECEIPTED_BASE_PREFIX, UNIT_FAILURE_PREFIX, UNIT_FAILURE_STEP};
+use crate::deploy_manifest::{
+    scan,
+    stamp::{committed_blob, object_id},
+    Manifest, MANIFEST_PATH,
+};
 use serde::Deserialize;
 use std::{collections::BTreeSet, path::Path};
 
-const UNIT_FAILURE: &str = "newly-failed-units: units newly failed: ";
-
-/// Resolve one owning landing for every recorded unit failure, or withhold the revert.
+/// Resolve one owning landing across both failed cycles, or withhold the revert.
 pub(super) fn revert_revision(repo: &Path, tip: &str, reason: &str) -> Result<String, String> {
-    let units: BTreeSet<_> = reason
-        .lines()
-        .filter_map(|line| line.split_once(UNIT_FAILURE).map(|(_, units)| units))
-        .flat_map(|units| units.split(", "))
-        .collect();
-    if units.is_empty() {
-        if reason.contains("newly-failed-units:") {
-            return Err("unit failures have no attributable unit names".into());
-        }
+    let cycles: Vec<_> = if let Some(first) = reason.strip_prefix("first cycle: ") {
+        let (first, second) = first
+            .split_once("\nsecond cycle: ")
+            .ok_or("incomplete failed-cycle marker")?;
+        vec![first, second]
+    } else {
+        vec![reason]
+    };
+    let unit_cycle = |cycle: &str| {
+        cycle.lines().next().is_some_and(|line| {
+            line.split_once(':').map_or(line, |(step, _)| step).trim() == UNIT_FAILURE_STEP
+        })
+    };
+    if !cycles.iter().any(|cycle| unit_cycle(cycle)) {
         return Ok(tip.to_owned());
     }
+    if cycles.len() != 2 || !cycles.iter().all(|cycle| unit_cycle(cycle)) {
+        return Err("mixed or incomplete unit and non-unit failure cycles".into());
+    }
     let mut owners = BTreeSet::new();
-    for unit in units {
-        if unit.starts_with('-') || unit.contains(['/', '\\']) || !scan::is_unit_name(unit) {
-            return Err("cannot attribute an invalid failed unit name".into());
+    for cycle in cycles {
+        let units = cycle
+            .lines()
+            .next()
+            .and_then(|line| line.split_once(": ")?.1.strip_prefix(UNIT_FAILURE_PREFIX))
+            .filter(|units| !units.is_empty())
+            .ok_or("unit failures have no attributable unit names")?;
+        let base = cycle
+            .lines()
+            .find_map(|line| line.strip_prefix(RECEIPTED_BASE_PREFIX))
+            .filter(|base| object_id(base))
+            .ok_or("unit failure has no last receipted release")?;
+        if base == tip || git(repo, &["merge-base", "--is-ancestor", base, tip]).is_err() {
+            return Err("last receipted release is outside the candidate history".into());
         }
-        owners.insert(find_owner(repo, tip, unit)?);
+        for unit in units.split(", ") {
+            if unit.starts_with('-') || unit.contains(['/', '\\']) || !scan::is_unit_name(unit) {
+                return Err("cannot attribute an invalid failed unit name".into());
+            }
+            owners.insert(find_owner(repo, base, tip, unit)?);
+        }
     }
     if owners.len() != 1 {
         return Err("failed units have changes from different landings".into());
@@ -32,101 +58,87 @@ pub(super) fn revert_revision(repo: &Path, tip: &str, reason: &str) -> Result<St
     Ok(owners.pop_first().expect("attributed unit owner"))
 }
 
-/// Find the most recent main landing whose first-parent diff changed this family row or unit file.
-fn find_owner(repo: &Path, tip: &str, unit: &str) -> Result<String, String> {
-    let candidate = manifest_row(repo, tip, unit)?;
-    let dir = candidate
-        .as_ref()
-        .and_then(|row| row.dir.as_deref())
-        .unwrap_or("systemd");
-    let source = if dir == "." {
-        format!("deploy/{unit}")
-    } else {
-        format!("deploy/{dir}/{unit}")
+/// Find the newest landing that changed the unit in the failed release interval.
+fn find_owner(repo: &Path, base: &str, tip: &str, unit: &str) -> Result<String, String> {
+    let before = definition(repo, base, unit)?;
+    let candidate = definition(repo, tip, unit)?;
+    let paths = BTreeSet::from([before.source.as_str(), candidate.source.as_str()]);
+    let changed = |from, to| -> Result<bool, String> {
+        let mut args = vec!["--literal-pathspecs", "diff", "--name-only", from, to, "--"];
+        args.extend(paths.iter().copied());
+        git(repo, &args)
+            .map(|out| !out.is_empty())
+            .map_err(|error| error.to_string())
     };
-    let history = git(
-        repo,
-        &[
-            "--literal-pathspecs",
-            "log",
-            "--first-parent",
-            "--full-history",
-            "--format=%H %P",
-            tip,
-            "--",
-            MANIFEST_PATH,
-            &source,
-        ],
-    )
-    .map_err(|error| error.to_string())?;
+    let no_owner =
+        || format!("no landed unit file or manifest row change owns {unit} in the rollout range");
+    if before.row == candidate.row && !changed(base, tip)? {
+        return Err(no_owner());
+    }
+
+    let range = format!("{base}..{tip}");
+    let mut args = vec![
+        "--literal-pathspecs",
+        "log",
+        "--first-parent",
+        "--full-history",
+        "--format=%H %P",
+        &range,
+        "--",
+        MANIFEST_PATH,
+    ];
+    args.extend(paths.iter().copied());
+    let history = git(repo, &args).map_err(|error| error.to_string())?;
     for line in history.lines() {
         let mut objects = line.split_whitespace();
         let Some(sha) = objects.next() else { continue };
         let Some(parent) = objects.next() else {
             continue;
         };
-        let changed = git(
-            repo,
-            &[
-                "--literal-pathspecs",
-                "diff",
-                "--name-only",
-                parent,
-                sha,
-                "--",
-                &source,
-            ],
-        )
-        .map_err(|error| error.to_string())?;
-        if !changed.is_empty()
-            || manifest_row(repo, parent, unit)? != manifest_row(repo, sha, unit)?
+        if changed(parent, sha)?
+            || definition(repo, parent, unit)?.row != definition(repo, sha, unit)?.row
         {
             return Ok(sha.to_owned());
         }
     }
-    Err(format!(
-        "no landed unit file or manifest row change owns {unit}"
-    ))
+    Err(no_owner())
 }
 
 #[derive(Deserialize)]
-struct ManifestRows {
+struct ManifestSpans {
     #[serde(default)]
     unit: Vec<toml::Spanned<toml::Value>>,
 }
 
-#[derive(PartialEq, Eq)]
-struct Row {
-    dir: Option<String>,
-    text: String,
+struct Definition {
+    source: String,
+    row: Option<String>,
 }
 
-/// Read the unit's own TOML table including comments within the row.
-fn manifest_row(repo: &Path, sha: &str, unit: &str) -> Result<Option<Row>, String> {
+/// Read the installed unit's manifest row and pinned path using the manifest's source lookup.
+fn definition(repo: &Path, sha: &str, unit: &str) -> Result<Definition, String> {
+    let fallback = || Definition {
+        source: format!("deploy/systemd/{unit}"),
+        row: None,
+    };
     let Some(bytes) =
         committed_blob(repo, sha, MANIFEST_PATH).map_err(|error| error.to_string())?
     else {
-        return Ok(None);
+        return Ok(fallback());
     };
     let text = std::str::from_utf8(&bytes).map_err(|error| error.to_string())?;
-    let manifest: ManifestRows = toml::from_str(text).map_err(|error| error.to_string())?;
-    Ok(manifest
+    let manifest = Manifest::parse(text)?;
+    let Some((index, entry, file)) = manifest.unit_source(unit)? else {
+        return Ok(fallback());
+    };
+    let spans: ManifestSpans = toml::from_str(text).map_err(|error| error.to_string())?;
+    let span = spans
         .unit
-        .into_iter()
-        .find(|row| {
-            let row = row.get_ref();
-            row.get("enable").and_then(toml::Value::as_str) == Some(unit)
-                || row
-                    .get("files")
-                    .and_then(toml::Value::as_array)
-                    .is_some_and(|files| files.iter().any(|file| file.as_str() == Some(unit)))
-        })
-        .map(|row| Row {
-            dir: row
-                .get_ref()
-                .get("dir")
-                .and_then(toml::Value::as_str)
-                .map(str::to_owned),
-            text: text[row.span()].trim_end().to_owned(),
-        }))
+        .get(index)
+        .ok_or("manifest row span is missing")?
+        .span();
+    Ok(Definition {
+        source: format!("{}/{file}", entry.source_dir()),
+        row: Some(text[span].trim_end().to_owned()),
+    })
 }

@@ -1,8 +1,7 @@
 //! Configured HTTP host; startup failures never expose credential values.
+use og_memory::transport_config::configured_transport;
 use og_memory::{adapters, commands, io::Memory, local_copy};
 use std::io::{self, BufRead, Read};
-mod transport_config;
-use transport_config::configured_transport;
 
 const MAX_INPUT: u64 = 1024 * 1024;
 /// Give the bounded baseline export time to stream a full copy over a slow link.

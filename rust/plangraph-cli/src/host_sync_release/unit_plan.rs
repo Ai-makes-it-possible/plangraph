@@ -1,6 +1,7 @@
 //! Plan publication from one pinned manifest and the host's deployment roles.
 use super::rollout::restore::unit_dir;
 use super::{unit_preconditions, units::unit_destination, ReleaseStamp};
+use crate::deploy_manifest::live::OWNER_HOLD;
 use crate::deploy_manifest::stamp::{committed_blob, UnitRecord, UnitRecords};
 use crate::deploy_manifest::unit_activation::Activation;
 use crate::deploy_manifest::{
@@ -20,8 +21,19 @@ pub(super) struct Plan {
     pub(super) writes: BTreeMap<PathBuf, Vec<u8>>,
     pub(super) records: UnitRecords,
     pub(super) activate: Vec<(String, String)>,
-    pub(super) disarm: BTreeSet<String>,
+    pub(super) disarm: BTreeMap<String, Option<bool>>,
+    pub(super) resume: BTreeMap<String, bool>,
     pub(super) retired: Vec<PathBuf>,
+}
+
+impl Plan {
+    /// Determine whether publication needs a systemd definition reload.
+    pub(super) fn reload(&self) -> bool {
+        !self.writes.is_empty()
+            || !self.activate.is_empty()
+            || !self.retired.is_empty()
+            || !self.resume.is_empty()
+    }
 }
 
 /// Report the pinned candidate's file changes and manager actions without applying them.
@@ -40,17 +52,16 @@ pub(super) fn preview(
     for path in plan.writes.keys() {
         actions.push(format!("copy committed unit to {}", path.display()));
     }
-    if !plan.writes.is_empty()
-        || !plan.activate.is_empty()
-        || !plan.retired.is_empty()
-        || !plan.disarm.is_empty()
-    {
+    if plan.reload() {
         actions.push("systemctl --user daemon-reload".into());
     }
-    for unit in plan.disarm {
+    for unit in plan.disarm.keys() {
         actions.push(format!(
             "systemctl --user disable --now {unit} (owner_hold)"
         ));
+    }
+    for unit in plan.resume.keys() {
+        actions.push(format!("restore host-sync timer enablement for {unit}"));
     }
     for (_, unit) in plan.activate {
         actions.push(format!(
@@ -89,6 +100,18 @@ pub(super) fn prepare(
     explicit: &[String],
     sys: &dyn Sys,
 ) -> io::Result<Plan> {
+    prepare_with_receipt(repo, release, home, explicit, sys, None)
+}
+
+/// Build verification and installation plans from the same pinned unit policy.
+pub(super) fn prepare_with_receipt(
+    repo: &Path,
+    release: &ReleaseStamp,
+    home: &Path,
+    explicit: &[String],
+    sys: &dyn Sys,
+    already_activated: Option<&UnitRecords>,
+) -> io::Result<Plan> {
     let body = committed_blob(repo, &release.head, MANIFEST_PATH)?
         .ok_or_else(|| io::Error::other(format!("{MANIFEST_PATH} is missing from the release")))?;
     let manifest = Manifest::parse(std::str::from_utf8(&body).map_err(io::Error::other)?)
@@ -109,12 +132,13 @@ pub(super) fn prepare(
         writes: BTreeMap::new(),
         records: UnitRecords::new(),
         activate: Vec::new(),
-        disarm: BTreeSet::new(),
+        disarm: BTreeMap::new(),
+        resume: BTreeMap::new(),
         retired: retired_files(&dir)?,
     };
     let mut destinations = BTreeSet::new();
     let mut managed = BTreeSet::new();
-    let mut blocked = Vec::new();
+    let mut unknown_roles = Vec::new();
     for entry in &manifest.unit {
         if retired_unit(&entry.name) || entry.files.iter().any(|name| retired_unit(name)) {
             return Err(io::Error::other(format!(
@@ -132,7 +156,7 @@ pub(super) fn prepare(
             Activation::NoEnableUnit => Some("no_unit_to_enable"),
             _ if applicable.contains(entry.name.as_str()) => None,
             _ if roles.is_empty() => {
-                blocked.push(format!("{}: host roles are unknown. Set PG_HOST_ROLES, host-roles, or the local registry role", entry.name));
+                unknown_roles.push(format!("{}: host roles are unknown. Set PG_HOST_ROLES, host-roles, or the local registry role", entry.name));
                 Some("unknown_roles")
             }
             _ => Some("role_not_applicable"),
@@ -148,13 +172,52 @@ pub(super) fn prepare(
             }
         }
         let mut withheld = None;
+        if let Some(timer) = unit_preconditions::timer(entry)
+            .filter(|_| cfg!(target_os = "linux") && skip.is_some() && !sources.is_empty())
+        {
+            validate_name(timer)?;
+            let state = unit_preconditions::timer_state(&dir, sys, timer)?;
+            if state.masked() {
+                withheld = Some(unit_preconditions::MASKED.to_owned());
+            }
+        }
         if let (None, Activation::Direct(target)) = (skip, &activation) {
-            let held = unit_preconditions::hold_marker(entry, home, target)?;
-            if held.is_some() || unit_preconditions::disabled_timer(entry, &dir, sys)? {
-                plan.disarm.extend(held);
-                withheld = Some(crate::deploy_manifest::live::OWNER_HOLD.to_owned());
-            } else {
-                let missing = unit_preconditions::missing(entry, home, &sources);
+            validate_name(target)?;
+            let marker = unit_preconditions::hold_marker(entry, home, target)?;
+            let timer = unit_preconditions::timer(entry).or(marker.as_deref());
+            let mut resume = None;
+            if let Some(timer) = timer {
+                validate_name(timer)?;
+                let state = unit_preconditions::timer_state(&dir, sys, timer)?;
+                let suspended = unit_preconditions::resume_mode(home, timer)?;
+                if state.masked() {
+                    withheld = Some(unit_preconditions::MASKED.to_owned());
+                } else if marker.is_some() {
+                    let remember = match state.enabled.as_str() {
+                        "enabled-runtime" => Some(true),
+                        "enabled" => Some(false),
+                        _ if !state.present && timer.ends_with(".timer") => Some(false),
+                        _ => None,
+                    };
+                    plan.disarm
+                        .insert(timer.to_owned(), remember.filter(|_| suspended.is_none()));
+                    withheld = Some(OWNER_HOLD.to_owned());
+                } else if state.present && state.enabled == "disabled" && suspended.is_none() {
+                    withheld = Some(OWNER_HOLD.to_owned());
+                } else {
+                    resume = suspended.map(|mode| (timer.to_owned(), mode));
+                }
+            }
+            if withheld.is_none() {
+                let activated = already_activated
+                    .and_then(|families| families.get(&entry.name))
+                    .and_then(|family| family.get(*target))
+                    .is_some_and(|record| record.enabled);
+                let missing = if activated {
+                    Vec::new()
+                } else {
+                    unit_preconditions::missing(entry, home, &sources)
+                };
                 if !missing.is_empty() {
                     let mut reason = format!(
                         "{}: {}",
@@ -164,10 +227,9 @@ pub(super) fn prepare(
                     if let Some(family) = &entry.env_family {
                         reason.push_str(&format!(" (host-sync --install-env {family})"));
                     }
-                    if !entry.skip_unconfigured {
-                        blocked.push(format!("{}: {reason}", entry.name));
-                    }
                     withheld = Some(reason);
+                } else {
+                    plan.resume.extend(resume);
                 }
             }
         }
@@ -212,10 +274,10 @@ pub(super) fn prepare(
             _ => {}
         }
     }
-    if !blocked.is_empty() {
+    if !unknown_roles.is_empty() {
         return Err(io::Error::other(format!(
             "unit activation preflight refused: {}",
-            blocked.join("; ")
+            unknown_roles.join("; ")
         )));
     }
     for name in explicit {

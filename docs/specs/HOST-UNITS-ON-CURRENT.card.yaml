@@ -110,7 +110,19 @@
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/seed.rs",
         "rust/plangraph-cli/tests/host_sync_rollout/false_alarm.rs",
-        "rust/plangraph-cli/tests/host_sync_rollout/unit_regressions.rs"
+        "rust/plangraph-cli/tests/host_sync_rollout/unit_regressions.rs",
+        "changelog.d/HOST-UNITS-ON-CURRENT-review.md",
+        "docs-map.d/a706f72375199f6a94579cec96dfa4261e19e29f3871e305a0f2bea4bb86483a.map",
+        "rust/Cargo.lock",
+        "rust/og-memory/src/http.rs",
+        "rust/og-memory/src/lib.rs",
+        "rust/og-memory/src/main.rs",
+        "rust/og-memory/src/transport_config.rs",
+        "rust/plangraph-cli/Cargo.toml",
+        "rust/plangraph-cli/src/host_sync_release/rollout_markers.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/writer.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/hooks.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/review_units.rs"
       ],
       "exports": [
         "plangraph host-sync run",
@@ -125,7 +137,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test -p plangraph-cli host_sync && cargo test -p plangraph-cli deploy_manifest && cargo test -p plangraph-cli --test host_sync_rollout && cargo test -p plangraph-cli --lib scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch && cargo clippy -p plangraph-cli --all-targets -- -D warnings && cargo fmt --check",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli host_sync && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli deploy_manifest && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_policy::refresh_preview && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test runstate_generation -- owner_cardless_projection owner_release_layout_before_b16 owner_state_projection_fixtures && cargo clippy --locked --manifest-path rust/Cargo.toml -p plangraph-cli --all-targets -- -D warnings && cargo fmt --manifest-path rust/Cargo.toml --check",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

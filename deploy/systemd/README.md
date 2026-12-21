@@ -203,19 +203,22 @@ optional `units` array publishes additional tracked definitions from
 `deploy/systemd`, including files in that directory omitted by role selection.
 Families shipped in other directories keep their manifest scope. Release
 readback verifies explicit copies against the pinned definitions, with separate
-activation requirements. Missing role information and required inputs block
-the candidate before checkout advance. A family with `skip_unconfigured` waits
-for its site configuration and names the inputs in its receipt. This covers
+activation requirements. Missing role information blocks the candidate before
+checkout advance. Each family that lacks site configuration waits for those
+inputs and names them in its receipt. Host sync can reconcile the family on the
+same release once the inputs are available. This covers
 the production checkout alert handler in `prod-checkout.env`, the snapshot
 reader's `reader.json`, Omnigraph configuration in `og-memory.env`, and the
 throughput, critical-path and quota observer environment files. Provision
 the site values on the host. Host releases publish the current `og-memory` CLI
 alongside its snapshot timer.
 
-Host sync preserves an installed timer that the operator disabled or masked.
-`merge-close.off` under `~/.config/plangraph` holds both merge-close timers.
-An owner hold suppresses activation of the associated service. Host sync
-preserves runtime enablement and removes
+Host sync preserves operator-disabled timers and leaves masked families' files
+and activation untouched. `merge-close.off` under `~/.config/plangraph` holds
+both merge-close timers, even if the marker is a dangling link. Host sync
+records the enablement it suspends for a marker and restores it when the
+marker is lifted. An owner hold suppresses activation of the associated service.
+Host sync removes
 previously installed landing-train tick definitions after disarming the timer.
 The dry run shows unit operations from the candidate revision. The
 `with_keeper_backup` flag includes the Keeper backup binary. Set PATH and the
@@ -255,9 +258,10 @@ Oversight still monitors that service's failures. Set `[]` to include all units.
 
 Local activation errors restore the previous files and checkout for retry.
 Rollback restores the previous symlink when a unit lived in a checkout. A
-confirmed unit regression keys the revert request on the main landing that
-last changed the failed unit's definition or its manifest row. Unresolved or
-conflicting ownership withholds the revert.
+confirmed unit regression keys the revert request on a main landing between
+the last receipted release and the candidate that changed the failed unit's
+definition or its manifest row. An unchanged unit, conflicting ownership,
+or a mix of unit and other health failures withholds the revert.
 Once a host has a valid good receipt, the first health failure for a release
 writes a shared `<sha>.pending` marker and rolls back. The next eligible
 cycle tries that head again. Successful activation removes the pending marker.

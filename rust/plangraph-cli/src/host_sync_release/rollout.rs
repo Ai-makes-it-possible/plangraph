@@ -61,6 +61,10 @@ struct Cycle<'a> {
     dry_run: bool,
 }
 
+const UNIT_FAILURE_STEP: &str = "newly-failed-units";
+const UNIT_FAILURE_PREFIX: &str = "units newly failed: ";
+const RECEIPTED_BASE_PREFIX: &str = "last receipted release: ";
+
 impl Cycle<'_> {
     /// Advance mirrors and check freshness after publishing the healthy activation receipt.
     fn finish_cycle(&mut self, receipt: &serde_json::Value) -> Result<Option<String>, String> {
@@ -137,8 +141,8 @@ impl Cycle<'_> {
                 || units::withheld(&release, unit)
         })?;
         if !newly_failed.is_empty() {
-            self.step = "newly-failed-units";
-            return Err(format!("units newly failed: {}", newly_failed.join(", ")));
+            self.step = UNIT_FAILURE_STEP;
+            return Err(format!("{UNIT_FAILURE_PREFIX}{}", newly_failed.join(", ")));
         }
         Ok(release)
     }
@@ -186,16 +190,18 @@ impl Cycle<'_> {
         shared: &Path,
         gh: &mut Gh,
         error: &str,
-        prior_good: bool,
+        prior_good: Option<&str>,
     ) {
         let mut fenced = false;
-        if prior_good
-            && matches!(
+        if let Some(base) = prior_good.filter(|_| {
+            matches!(
                 self.step,
-                "binary-health" | "keeper-whoami" | "dry-run-spawn" | "newly-failed-units"
+                "binary-health" | "keeper-whoami" | "dry-run-spawn" | UNIT_FAILURE_STEP
             )
-        {
-            match markers::record_failure(shared, &self.sha, &format!("{}: {error}", self.step)) {
+        }) {
+            let reason = format!("{}: {error}", self.step);
+            let unit_base = (self.step == UNIT_FAILURE_STEP).then_some(base);
+            match markers::record_failure(shared, &self.sha, &reason, unit_base) {
                 Ok(bad) => fenced = bad,
                 Err(error) => self.finding("record-health-failure", &error),
             }
@@ -213,7 +219,10 @@ impl Cycle<'_> {
     fn request_revert(&self, shared: &Path, gh: &mut Gh) {
         let result = fs::read_to_string(shared.join(format!("{}.bad", self.sha)))
             .map_err(|error| error.to_string())
-            .and_then(|reason| unit_owner::revert_revision(&self.config.repo, &self.sha, &reason))
+            .and_then(|reason| {
+                unit_owner::revert_revision(&self.config.repo, &self.sha, &reason)
+                    .map_err(|error| format!("revert withheld: {error}"))
+            })
             .and_then(|owner| {
                 let requested = shared.join(format!("{owner}.revert-requested"));
                 revert::request_once(gh, &owner, &requested)

@@ -449,8 +449,11 @@ A first scheduled pass reads verified merge-close evidence from Keeper and
 takes the newest recorded merge on each repository's first-parent history.
 The pass also revisits earlier pending deliveries and initializes repositories
 without a recorded merge from the verified scan.
-A complete apply advances the private state directory's cursors for successful repositories and retains pending keys.
-Failed repositories retain their cursors. The journal reports partial deliveries as `merged-part`.
+A complete apply advances the private state directory's cursors only for
+repositories whose pinned indexes were evaluated. A repo without a verified
+pin or warmed index stays eligible for bootstrap on the next scheduled pass.
+Applying reports expose initial seeds in `seeded_from` and retain evaluated
+pending keys. The journal reports partial deliveries as `merged-part`.
 
 A landing whose changed paths are all under `docs/specs/`, `changelog.d/`,
 or `docs-map.d/*.map` supplies no delivery evidence. Keeper reports
@@ -466,9 +469,8 @@ disposition. The listed refusal retains `deploy_pending`.
 The hold and role exclusions explain the refusal in the report. Closing an
 item still requires Keeper's deployment evidence.
 
-Run `plangraph merge-close --keeper-scope --full` once to rebuild the historical
-index, apply eligible items, and seed the cursors. The same explicit command
-repairs a rewritten cursor and adds a newly registered repository. The full
+Run `plangraph merge-close --keeper-scope --full` to rebuild the historical
+index, apply eligible items, and repair rewritten cursors. The full
 generation runs outside the usual 180-second budget. A full apply retains
 pending keys even when an explicit revision hint or an early refusal leaves
 them without a repository index entry.

@@ -1,87 +1,325 @@
 use super::*;
+use crate::keeper_policy::refresh_preview::{shared_library, writer_tests};
 
-/// An empty ledger is initialized by the scheduled Keeper path without an operator seed.
-pub(in crate::keeper_policy) fn assert_automatic_cursor_bootstrap<'py>(py: &'py Python) {
-    let directory = tempfile::tempdir().unwrap();
-    let settings = Settings {
-        config: directory.path().join("keeper.json"),
-        cursor_state: directory.path().join("cursor.json"),
-    };
-    let server = py.module("builtins").unwrap().attr("None").unwrap();
-    let report = run_pass(
-        py,
-        &server,
-        &settings,
-        Request {
-            apply: false,
-            require_seats: None,
-            full: false,
-            since: BTreeMap::new(),
-        },
+/// Exercise a first scheduled apply through the authenticated native control.
+#[test]
+fn scheduled_bootstrap_uses_recorded_merge_and_closes_older_pending_work() {
+    let Some(py) = test_interpreter(
+        "keeper_policy::refresh_preview::daemon::tests::scheduled_bootstrap_uses_recorded_merge_and_closes_older_pending_work",
+    ) else { return };
+    let fixture = Fixture::new(&py, false);
+    let report = fixture.pass();
+    assert_eq!(report["scan"], "ready", "{report}");
+    assert_eq!(
+        report["closed"],
+        json!(["demo:NEW", "demo:WAIT"]),
+        "{report}"
     );
-    assert_eq!(report.unwrap_err(), "cannot read Keeper config");
+    assert_eq!(report["seeded_from"]["demo"], fixture.seed);
+    assert_eq!(fixture.ledger().repositories()["demo"].tip, fixture.tip);
+    assert!(fixture.ledger().repositories()["demo"]
+        .unresolved
+        .is_empty());
+}
 
-    let git = |args: &[&str]| {
-        let output = pg_worker_core::git_test_support::command(directory.path())
-            .args(args)
+/// A bad pin does not block other repos, and an unwarmed repo is retried after partial settlement.
+#[test]
+fn scheduled_bootstrap_retries_unseeded_repositories() {
+    let Some(py) = test_interpreter(
+        "keeper_policy::refresh_preview::daemon::tests::scheduled_bootstrap_retries_unseeded_repositories",
+    ) else { return };
+    let fixture = Fixture::new(&py, true);
+    fixture.warm(&json!({
+        "demo":{"target":fixture.tip, "commits":{}},
+        "peer":{"target":fixture.tip, "commits":{}},
+    }));
+    let report = fixture.pass();
+    assert_eq!(report["scan"], "ready", "{report}");
+    assert!(fixture.ledger().repositories().contains_key("demo"));
+    assert!(!fixture.ledger().repositories().contains_key("peer"));
+
+    commit(fixture.peer.path(), "repaired peer tip");
+    let peer_tip = git(fixture.peer.path(), &["rev-parse", "HEAD"]);
+    fixture.warm(&json!({"demo":{"target":fixture.tip}, "peer":{"target":peer_tip}}));
+    fixture.no_pending_pages();
+    let report = fixture.pass();
+    assert_eq!(report["scan"], "ready", "{report}");
+    assert_eq!(fixture.ledger().repositories()["peer"].tip, peer_tip);
+}
+
+/// A pinned project with no warmed index stays unseeded until a successful later cycle.
+#[test]
+fn scheduled_bootstrap_retries_a_repository_that_did_not_warm() {
+    let Some(py) = test_interpreter(
+        "keeper_policy::refresh_preview::daemon::tests::scheduled_bootstrap_retries_a_repository_that_did_not_warm",
+    ) else { return };
+    let fixture = Fixture::new(&py, true);
+    commit(fixture.peer.path(), "peer tip");
+    let peer_tip = git(fixture.peer.path(), &["rev-parse", "HEAD"]);
+    let report = fixture.pass();
+    assert_eq!(report["scan"], "ready", "{report}");
+    assert!(!fixture.ledger().repositories().contains_key("peer"));
+    fixture.warm(&json!({"demo":{"target":fixture.tip}, "peer":{"target":peer_tip}}));
+    fixture.no_pending_pages();
+    let report = fixture.pass();
+    assert_eq!(report["scan"], "ready", "{report}");
+    assert_eq!(fixture.ledger().repositories()["peer"].tip, peer_tip);
+}
+
+/// Isolate the embedded interpreter from other libtest threads.
+fn test_interpreter(name: &str) -> Option<Python> {
+    const CHILD: &str = "PG_KEEPER_BOOTSTRAP_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env(CHILD, "1")
             .output()
             .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        String::from_utf8(output.stdout).unwrap().trim().to_owned()
-    };
-    git(&["init", "-qb", "main"]);
-    git(&["commit", "--allow-empty", "-qm", "last processed merge"]);
-    let seed_sha = git(&["rev-parse", "HEAD"]);
-    git(&["commit", "--allow-empty", "-qm", "pending merge"]);
-    let tip = git(&["rev-parse", "HEAD"]);
-    let row = py
-        .json(&json!({"proofs": json!([
-        {"prs": [{"head": tip, "merge_sha": seed_sha}]},
-        {"prs": [{"merge_sha": "not an object id"}]},
-    ]).to_string()}))
-        .unwrap();
-    let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
-    let with_result = |value: &Object<'py>| mock.call(&[], &[("return_value", value)]).unwrap();
-    let cursor = mock.call(&[], &[]).unwrap();
-    cursor.set("fetchone", &with_result(&row)).unwrap();
-    let connection = mock.call(&[], &[]).unwrap();
-    let execute = with_result(&cursor);
-    connection.set("execute", &execute).unwrap();
-    let store = mock.call(&[], &[]).unwrap();
-    store.set("conn", &connection).unwrap();
-    let context = py
-        .module("contextlib")
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return None;
+    }
+    let command = crate::test_python::command();
+    let interpreter = PathBuf::from(command.get_program());
+    let py = Python::new(&shared_library(&interpreter).unwrap(), &interpreter).unwrap();
+    let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src");
+    py.module("sys")
         .unwrap()
-        .method("nullcontext", &[&store])
-        .unwrap();
-    let server = py
-        .module("types")
+        .attr("path")
         .unwrap()
-        .attr("SimpleNamespace")
-        .unwrap()
-        .call(&[], &[("read_store", &with_result(&context))])
+        .method(
+            "insert",
+            &[
+                &py.int(0).unwrap(),
+                &py.text(sources.to_str().unwrap()).unwrap(),
+            ],
+        )
         .unwrap();
-    let none = py.module("builtins").unwrap().attr("None").unwrap();
-    let session = Session {
-        py,
-        server,
-        refresh: none.owned(),
-        none,
-        no: py.module("builtins").unwrap().attr("False").unwrap(),
-    };
-    let recorded = seed::recorded_merges(&session).unwrap();
-    let selection = crate::keeper_policy::merge_scope::bootstrap_cursor(
-        directory.path(),
-        &tip,
-        &recorded,
-        std::time::Instant::now() + std::time::Duration::from_secs(5),
-    )
-    .unwrap();
-    assert_eq!(selection, seed_sha);
-    let count = execute
-        .attr("call_count")
-        .unwrap()
-        .decode_json::<usize>()
+    Some(py)
+}
+
+struct Fixture<'py> {
+    py: &'py Python,
+    _root: tempfile::TempDir,
+    peer: tempfile::TempDir,
+    namespace: Object<'py>,
+    cursor: PathBuf,
+    seed: String,
+    tip: String,
+    warm: Object<'py>,
+}
+
+impl<'py> Fixture<'py> {
+    /// Build real Git history and replace only the store, forge and index-builder boundaries.
+    fn new(py: &'py Python, include_peer: bool) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let peer = tempfile::tempdir().unwrap();
+        for path in [root.path(), peer.path()] {
+            git(path, &["init", "-qb", "main"]);
+        }
+        commit(root.path(), "older pending\n\nPlan-Item: demo:WAIT");
+        commit(root.path(), "recorded merge");
+        let seed = git(root.path(), &["rev-parse", "HEAD"]);
+        commit(root.path(), "new delivery\n\nPlan-Item: demo:NEW");
+        let tip = git(root.path(), &["rev-parse", "HEAD"]);
+        let cursor = root.path().join("cursor.json");
+        let namespace = py.dict().unwrap();
+        for (name, value) in [
+            ("root", py.text(root.path().to_str().unwrap()).unwrap()),
+            ("base", py.text(&seed).unwrap()),
+            (
+                "install_native",
+                py.daemon_ready(
+                    &py.json(&json!({
+                        "config":root.path().join("keeper.json"), "cursor_state":cursor
+                    }))
+                    .unwrap(),
+                )
+                .unwrap(),
+            ),
+        ] {
+            namespace
+                .method("__setitem__", &[&py.text(name).unwrap(), &value])
+                .unwrap();
+        }
+        let setup = writer_tests::BOOTSTRAP
+            .split_once("assert pages == []")
+            .unwrap()
+            .0;
+        py.module("builtins")
+            .unwrap()
+            .method("exec", &[&py.text(setup).unwrap(), &namespace])
+            .unwrap();
+        let get = |key| {
+            namespace
+                .method("__getitem__", &[&py.text(key).unwrap()])
+                .unwrap()
+        };
+        namespace
+            .method(
+                "__setitem__",
+                &[&py.text("tip").unwrap(), &py.text(&tip).unwrap()],
+            )
+            .unwrap();
+        get("closed")
+            .method("add", &[&py.text("demo:UNRELATED").unwrap()])
+            .unwrap();
+        let projects = if include_peer {
+            json!({"demo":root.path(),"peer":peer.path()})
+        } else {
+            json!({"demo":root.path()})
+        };
+        let adapter = py
+            .module("plangraph.keeper.evidence_git")
+            .unwrap()
+            .method("GitAdapter", &[&py.json(&projects).unwrap()])
+            .unwrap();
+        namespace
+            .method("__setitem__", &[&py.text("adapter").unwrap(), &adapter])
+            .unwrap();
+
+        let row = py
+            .json(&json!({"proofs":json!([{"prs":[{"merge_sha":seed}]}]).to_string()}))
+            .unwrap();
+        let mock = |value: &Object<'py>| {
+            py.module("unittest.mock")
+                .unwrap()
+                .attr("Mock")
+                .unwrap()
+                .call(&[], &[("return_value", value)])
+                .unwrap()
+        };
+        let db = mock(&row);
+        let query = mock(&row);
+        query.set("fetchone", &mock(&row)).unwrap();
+        db.set("execute", &mock(&query)).unwrap();
+        get("reader").set("conn", &db).unwrap();
+        let warm = py.dict().unwrap();
+        let fixture = Self {
+            py,
+            _root: root,
+            peer,
+            namespace,
+            cursor,
+            seed,
+            tip,
+            warm,
+        };
+        fixture.warm(&json!({"demo":{"target":fixture.tip, "commits":{}}}));
+        fixture
+    }
+
+    /// Return an empty close page after the first pass has processed both items.
+    fn no_pending_pages(&self) {
+        let py = self.py;
+        let store = self
+            .namespace
+            .method("__getitem__", &[&py.text("store").unwrap()])
+            .unwrap();
+        let page = py
+            .json(&json!({
+                "closed":[], "listed":[], "deployment_pending":[], "parts":[], "would_close":[]
+            }))
+            .unwrap();
+        store
+            .set(
+                "close_merged_auto",
+                &py.module("unittest.mock")
+                    .unwrap()
+                    .attr("Mock")
+                    .unwrap()
+                    .call(&[], &[("return_value", &page)])
+                    .unwrap(),
+            )
+            .unwrap();
+    }
+
+    /// Change which repository tips the scan completed for this generation.
+    fn warm(&self, indexes: &Value) {
+        self.warm.method("clear", &[]).unwrap();
+        self.warm
+            .method(
+                "update",
+                &[&self.py.json(&json!({"_warmed":indexes})).unwrap()],
+            )
+            .unwrap();
+    }
+
+    /// Dispatch the same applying request used by merge-close --keeper-scope.
+    fn pass(&self) -> Value {
+        let py = self.py;
+        let get = |key| {
+            self.namespace
+                .method("__getitem__", &[&py.text(key).unwrap()])
+                .unwrap()
+        };
+        let mock = |value: &Object<'py>| {
+            py.module("unittest.mock")
+                .unwrap()
+                .attr("Mock")
+                .unwrap()
+                .call(&[], &[("return_value", value)])
+                .unwrap()
+        };
+        let ns = py
+            .module("types")
+            .unwrap()
+            .attr("SimpleNamespace")
+            .unwrap()
+            .call(&[], &[])
+            .unwrap();
+        ns.set("state", &py.text("ready").unwrap()).unwrap();
+        ns.set("_bundle", &self.warm).unwrap();
+        ns.set("_build", &mock(&py.json(&Value::Null).unwrap()))
+            .unwrap();
+        ns.set("_read_candidates", &get("read_candidates")).unwrap();
+        let patch = get("patch").attr("object").unwrap();
+        let replace = patch
+            .call(
+                &[
+                    &get("api_routes"),
+                    &py.text("MergeRefresh").unwrap(),
+                    &mock(&ns),
+                ],
+                &[],
+            )
+            .unwrap();
+        let snapshot = get("patch")
+            .call(
+                &[&py.text("plangraph.fleet_snapshot.load_fleet").unwrap()],
+                &[("return_value", &py.json(&Value::Null).unwrap())],
+            )
+            .unwrap();
+        let request = || {
+            get("request")
+                .call(&[&py.json(&json!({"apply":true})).unwrap()], &[])?
+                .decode_json()
+        };
+        py.with(&replace, |_| py.with(&snapshot, |_| request()))
+            .unwrap()
+    }
+
+    /// Read the durable cursor published by the applying request.
+    fn ledger(&self) -> Ledger {
+        Ledger::read(&self.cursor).unwrap()
+    }
+}
+
+/// Run fixture Git without inheriting the host repository.
+fn git(path: &Path, args: &[&str]) -> String {
+    let output = pg_worker_core::git_test_support::command(path)
+        .args(args)
+        .output()
         .unwrap();
-    assert_eq!(count, 1);
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+/// Add a fixture landing to the default history.
+fn commit(path: &Path, subject: &str) {
+    git(path, &["commit", "--allow-empty", "-qm", subject]);
 }

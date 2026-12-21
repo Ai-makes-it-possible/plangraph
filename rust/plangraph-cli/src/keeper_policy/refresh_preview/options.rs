@@ -13,7 +13,7 @@ pub(super) struct Options {
     pub(super) retry_keys: BTreeSet<String>,
     pub(super) full: bool,
     pub(super) cursor_state: Option<PathBuf>,
-    pub(super) bootstrap: Option<BTreeSet<gix::ObjectId>>,
+    pub(super) bootstrap: bool,
 }
 
 impl Options {
@@ -79,7 +79,7 @@ impl Options {
             retry_keys,
             full,
             cursor_state,
-            bootstrap: None,
+            bootstrap: false,
         })
     }
 

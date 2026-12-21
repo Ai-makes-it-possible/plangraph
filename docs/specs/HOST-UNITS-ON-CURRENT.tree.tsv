@@ -48,8 +48,8 @@ rust/plangraph-cli/src/host_sync_release/unit_plan.rs	write	-	address host-unit 
 rust/plangraph-cli/src/oversight/mod.rs	write	-	address host-unit replay and deployment report review	changed
 rust/plangraph-cli/tests/merge_close.rs	write	-	address host-unit replay and deployment report review	changed
 docs/SPAWNER.md	write	-	keep fixture documentation within the lane document cap	changed
-rust/pg-spawnd/tests/runstate_generation/release.rs	write	-	install a complete fixture release and verify its units	changed
-docs/operations/spawner-run-queries.md	write	-	document the installed release fixture	changed
+rust/pg-spawnd/tests/runstate_generation/release.rs	write	-	provision the worker fixture's host-sync timer and verify enablement	changed
+docs/operations/spawner-run-queries.md	write	-	document the fixture's provided and withheld unit inputs	changed
 docs/operations/oversight-inbox.md	write	-	document the shared config directory and malformed registry refusal	changed
 rust/plangraph-cli/src/deploy_manifest/unit_activation.rs	write	-	share manifest activation exclusions	new
 rust/plangraph-cli/src/land/deploy_derive.rs	write	-	apply manifest activation exclusions in deploy derivation	changed
@@ -98,3 +98,15 @@ rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs	write	-	cove
 rust/plangraph-cli/src/keeper_policy/refresh_preview/seed.rs	write	-	bootstrap the scheduled merge cursor from Keeper evidence	new
 rust/plangraph-cli/tests/host_sync_rollout/false_alarm.rs	write	-	cover rollout incident and recovery behavior	changed
 rust/plangraph-cli/tests/host_sync_rollout/unit_regressions.rs	write	-	cover rollout incident and recovery behavior	new
+changelog.d/HOST-UNITS-ON-CURRENT-review.md	write	-	D-7347 review fixes and verification	new
+docs-map.d/a706f72375199f6a94579cec96dfa4261e19e29f3871e305a0f2bea4bb86483a.map	write	-	D-7347 review fixes and verification	new
+rust/Cargo.lock	write	-	D-7347 review fixes and verification	changed
+rust/og-memory/src/http.rs	write	-	D-7347 review fixes and verification	changed
+rust/og-memory/src/lib.rs	write	-	D-7347 review fixes and verification	changed
+rust/og-memory/src/main.rs	write	-	D-7347 review fixes and verification	changed
+rust/og-memory/src/transport_config.rs	write	-	D-7347 review fixes and verification	changed
+rust/plangraph-cli/Cargo.toml	write	-	D-7347 review fixes and verification	changed
+rust/plangraph-cli/src/host_sync_release/rollout_markers.rs	write	-	D-7347 review fixes and verification	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/writer.rs	write	-	D-7347 review fixes and verification	changed
+rust/plangraph-cli/tests/host_sync_rollout/hooks.rs	write	-	D-7347 review fixes and verification	changed
+rust/plangraph-cli/tests/host_sync_rollout/review_units.rs	write	-	D-7347 review fixes and verification	new

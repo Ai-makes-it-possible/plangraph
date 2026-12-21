@@ -1,0 +1,3 @@
+- Resume timers suspended by host sync when their marker is removed, while preserving operator disables and masks.
+- Retry unseeded Keeper repositories independently and bound unit reverts to changes since the last receipted release.
+- Name missing site inputs per unit family and install the release with those families withheld from activation.

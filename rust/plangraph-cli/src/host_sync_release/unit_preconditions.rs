@@ -1,6 +1,6 @@
 //! Site inputs and owner holds for user units in the pinned release.
 use super::units::{query, unit_destination};
-use crate::deploy_manifest::{live, scan, UnitEntry};
+use crate::deploy_manifest::{live, scan, ConfigProbe, UnitEntry};
 use crate::land::deploy_host::Sys;
 use std::{
     collections::BTreeMap,
@@ -19,28 +19,78 @@ pub(super) fn hold_marker(
     let marker = entry
         .hold_file
         .as_ref()
-        .map(|name| home.join(".config/plangraph").join(name).try_exists())
+        .map(|name| entry_exists(&home.join(".config/plangraph").join(name)))
         .transpose()?
         .unwrap_or(false);
     Ok((marker || live::unit_owner_hold(&entry.name, home))
         .then(|| timer(entry).unwrap_or(unit).to_owned()))
 }
 
-/// Detect a previously installed timer disabled by its operator.
-pub(super) fn disabled_timer(entry: &UnitEntry, dir: &Path, sys: &dyn Sys) -> io::Result<bool> {
-    let Some(timer) = timer(entry) else {
-        return Ok(false);
+/// Count the marker directory entry even when its link target is absent.
+fn entry_exists(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+pub(super) const MASKED: &str = "masked";
+
+pub(super) struct TimerState {
+    pub(super) present: bool,
+    pub(super) enabled: String,
+}
+
+impl TimerState {
+    /// Recognize both persistent and runtime masks.
+    pub(super) fn masked(&self) -> bool {
+        matches!(self.enabled.as_str(), MASKED | "masked-runtime")
+    }
+}
+
+/// Observe the user timer and preserve an explicit mask even without a manager response.
+pub(super) fn timer_state(dir: &Path, sys: &dyn Sys, name: &str) -> io::Result<TimerState> {
+    let path = dir.join(name);
+    let metadata = unit_destination(&path)?;
+    let masked = metadata.as_ref().is_some_and(fs::Metadata::is_symlink)
+        && fs::read_link(path)? == Path::new("/dev/null");
+    let enabled = if masked {
+        MASKED.into()
+    } else {
+        query(sys, &["is-enabled", name])?.1.trim().to_owned()
     };
-    // A timer absent before publication is eligible for initial enablement.
-    Ok(unit_destination(&dir.join(timer))?.is_some()
-        && matches!(
-            query(sys, &["is-enabled", timer])?.1.trim(),
-            "disabled" | "masked" | "masked-runtime"
-        ))
+    let present = metadata.is_some()
+        || (enabled == "disabled"
+            && !query(sys, &["show", "--property=FragmentPath", "--value", name])?
+                .1
+                .trim()
+                .is_empty());
+    Ok(TimerState { present, enabled })
+}
+
+/// Keep the enablement that host sync suspended independently of release rollback.
+pub(super) fn hold_state(home: &Path, name: &str) -> PathBuf {
+    super::state_path(home).join("unit-holds").join(name)
+}
+
+/// Read a durable enablement disposition left by host sync.
+pub(super) fn resume_mode(home: &Path, name: &str) -> io::Result<Option<bool>> {
+    let path = hold_state(home, name);
+    crate::atomic::regular(&path)?;
+    match fs::read_to_string(path) {
+        Ok(mode) if mode == "enabled-runtime" => Ok(Some(true)),
+        Ok(mode) if mode == "enabled" => Ok(Some(false)),
+        Ok(_) => Err(io::Error::other(format!(
+            "invalid host-sync hold state for {name}"
+        ))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// Select the timer associated with the family's service.
-fn timer(entry: &UnitEntry) -> Option<&str> {
+pub(super) fn timer(entry: &UnitEntry) -> Option<&str> {
     entry
         .files
         .iter()
@@ -76,8 +126,12 @@ pub(super) fn missing(
         })
         .cloned()
         .collect();
-    if entry.name == "og-memory-copy" && absent.is_empty() {
-        absent.extend(memory_inputs(home));
+    if matches!(entry.config_probe, Some(ConfigProbe::OmnigraphSnapshot)) && absent.is_empty() {
+        absent.extend(
+            og_memory::transport_config::missing_snapshot_inputs(&home.join(".config/plangraph"))
+                .into_iter()
+                .map(str::to_owned),
+        );
     }
     absent
 }
@@ -96,32 +150,4 @@ fn resolve(home: &Path, name: &str) -> PathBuf {
 /// Require a readable file and avoid opening a directory or special file.
 fn usable(path: &Path) -> bool {
     path.is_file() && fs::File::open(path).is_ok()
-}
-
-/// Validate the Omnigraph copy's graph and credential path without opening the credential.
-fn memory_inputs(home: &Path) -> Vec<String> {
-    let Ok(body) = fs::read_to_string(resolve(home, "og-memory.env")) else {
-        return vec!["readable og-memory.env".into()];
-    };
-    let Ok(fields) =
-        pg_worker_core::remote_steps::parse_env_file(body.trim_start_matches('\u{feff}'))
-    else {
-        return vec!["valid og-memory.env".into()];
-    };
-    let fields: BTreeMap<_, _> = fields.into_iter().collect();
-    let mut missing = Vec::new();
-    if fields
-        .get("OG_MEMORY_BASE_URL")
-        .and_then(|value| value.parse::<ureq::http::Uri>().ok())
-        .is_none_or(|url| url.path().trim_end_matches('/') != "/graphs/plangraph")
-    {
-        missing.push("OG_MEMORY_BASE_URL for the plangraph graph".into());
-    }
-    if fields.get("OG_MEMORY_TOKEN_FILE").is_none_or(|value| {
-        let path = Path::new(value);
-        !path.is_absolute() || !path.is_file()
-    }) {
-        missing.push("OG_MEMORY_TOKEN_FILE".into());
-    }
-    missing
 }

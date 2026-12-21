@@ -2,7 +2,6 @@ mod delivery;
 mod release;
 mod trace;
 mod warming;
-mod writer;
 use super::*;
 use crate::keeper_policy::refresh_preview::{shared_library, Python};
 
@@ -12,7 +11,6 @@ fn scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch() {
     let command = crate::test_python::command();
     let interpreter = PathBuf::from(command.get_program());
     let py = Python::new(&shared_library(&interpreter).unwrap(), &interpreter).unwrap();
-    super::super::daemon::tests::assert_automatic_cursor_bootstrap(&py);
     let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src");
     py.module("sys")
         .unwrap()
@@ -145,7 +143,7 @@ fn scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch() {
     release::exercise_legacy_frozen_close(&py);
     delivery::exercise_spec_only_landings(&py);
     trace::exercise_caught_worker_trace(&py);
-    writer::exercise_native_control(&py);
+    super::super::writer_tests::exercise_native_control(&py);
     super::super::python::budget_test::exercise_cold_scheduled_refresh(&py);
     warming::repository_reads_are_shared_by_twenty_four_candidates(&py);
 }
@@ -226,7 +224,7 @@ fn prepare_and_settle_real_refs(py: &Python, session: &Session<'_>, scan: &Objec
         retry_keys: BTreeSet::from(["demo:WAIT".into()]),
         full: false,
         cursor_state: None,
-        bootstrap: None,
+        bootstrap: false,
     };
     let selection = Selection::prepare(session, &options, Some(&ledger)).unwrap();
     assert_eq!(
@@ -259,7 +257,13 @@ fn prepare_and_settle_real_refs(py: &Python, session: &Session<'_>, scan: &Objec
     session.refresh.set("_bundle", &bundle).unwrap();
     selection.verify(session).unwrap();
     selection
-        .settle_applied(&ledger, &path, &BTreeSet::from(["demo:NEW".into()]))
+        .settle_applied(
+            &ledger,
+            &path,
+            &BTreeSet::from(["demo:NEW".into()]),
+            &BTreeSet::new(),
+            false,
+        )
         .unwrap();
     let latest = Ledger::read(&path).unwrap();
     assert_eq!(latest.repositories()["alias"].tip, tip);

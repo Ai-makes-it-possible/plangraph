@@ -152,7 +152,9 @@ fn install_with<T>(
         .ok_or_else(|| io::Error::other("another host release install is running"))?;
     let stamp = stamp_path(&state, keeper);
     let release = ReleaseStamp::from_repo(&repo)?;
-    let unit_plan = unit_plan::prepare(&repo, &release, home, changes.explicit, host.systemd())?;
+    let explicit = changes.explicit;
+    let plan_units = || unit_plan::prepare(&repo, &release, home, explicit, host.systemd());
+    let unit_plan = plan_units()?;
     let tree = &release.rust_tree;
     if let Some(source) = source {
         source.receipt.verify(&release)?;
@@ -234,7 +236,7 @@ fn install_with<T>(
             &release,
             artifacts,
             &names,
-            (None, changes.snapshot, unit_plan),
+            (None, changes.snapshot, plan_units()?),
         )?;
         Ok((names, observation))
     })

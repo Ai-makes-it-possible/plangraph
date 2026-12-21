@@ -1,5 +1,5 @@
 //! Run scoped automatic closes inside Keeper's existing authenticated writer.
-use super::{installation, repos, scope, seed, Ledger, Object, Options, Python, Result, Session};
+use super::{installation, repos, scope, Ledger, Object, Options, Python, Result, Session};
 #[path = "daemon_pages.rs"]
 mod daemon_pages;
 use daemon_pages::Pages;
@@ -91,7 +91,7 @@ fn options(settings: &Settings, full: bool) -> Options {
         retry_keys: BTreeSet::new(),
         full,
         cursor_state: None,
-        bootstrap: None,
+        bootstrap: false,
     }
 }
 
@@ -135,8 +135,8 @@ fn run_pass(
     };
     let ledger = Ledger::read(&settings.cursor_state)?;
     options.cursors = std::mem::take(&mut request.since);
-    let bootstrap = !options.full && options.cursors.is_empty() && ledger.repositories().is_empty();
-    if !options.full && !bootstrap {
+    options.bootstrap = !options.full && options.cursors.is_empty();
+    if !options.full && (!options.bootstrap || !ledger.repositories().is_empty()) {
         options.resume_cursor(&ledger)?;
     }
     let scratch;
@@ -154,9 +154,6 @@ fn run_pass(
         repos::Repositories::new(scratch.path()).project(&mut config)?;
         Session::new(py, &settings.config, &config)?
     };
-    if bootstrap {
-        options.bootstrap = Some(seed::recorded_merges(&session)?);
-    }
     let failure = py.capture_scan_failures(&session.refresh)?;
     let started = std::time::Instant::now();
     let mut scope = session.refresh(&options, Some(&ledger), false)?;
@@ -186,11 +183,19 @@ fn run_pass(
         }
     }
     let report = report?;
+    let mut seeded_from = BTreeMap::new();
     if request.apply {
         let bundle = session.refresh.attr("_bundle")?;
-        if let Some(scope) = scope.filter(|_| !bootstrap) {
+        if let Some(scope) = scope {
             scope.verify(&session)?;
-            scope.settle_applied(&ledger, &settings.cursor_state, &report.closed)?;
+            seeded_from = scope.seeded_from(&ledger);
+            scope.settle_applied(
+                &ledger,
+                &settings.cursor_state,
+                &report.closed,
+                &report.pending,
+                options.bootstrap,
+            )?;
         } else {
             let proven_pending = report
                 .deployments
@@ -216,6 +221,9 @@ fn run_pass(
         "scan_errors": report.errors, "deployment_pending": report.deployments,
         "parts": report.parts, "merged_not_done": report.pending.len(),
     });
+    if !seeded_from.is_empty() {
+        response["seeded_from"] = json!(seeded_from);
+    }
     crate::merge_close::deploy_scan::classify(&mut response);
     if !request.apply {
         super::report::attach_dispositions(&session, &mut response)?;

@@ -691,13 +691,17 @@ under the managed project runs directory when the host has a configured work roo
 
 ## Host release activation
 
-Host sync checks deployment roles and required unit inputs before advancing the
-checkout or publishing binaries. A refusal lists every blocking family and its
-missing inputs. Set `PG_HOST_ROLES`, write `host-roles`, or set the local registry
-entry's `env.PG_HOST_ROLES` when the role cannot be resolved. The release receipt
-names missing site files for families configured to skip, and records
+Host sync checks deployment roles and site inputs before advancing the checkout
+or publishing binaries. An unresolved role refuses installation. Set
+`PG_HOST_ROLES`, write `host-roles`, or set the local registry entry's
+`env.PG_HOST_ROLES` when the role cannot be resolved. A family with missing site
+inputs waits for them while the rest of the release installs. The receipt names
+the missing inputs per family and records
 `owner_hold` for held timers. Use `host-sync --check-release REPO HEAD` to read
 the unit dispositions.
+The scheduled cycle verifies an installed and receipted release before running
+candidate preflight. A marker release restores timer enablement suspended by host
+sync, and a mask prevents writes to the entire family.
 
 The timer uses the default `host-sync.json` policy. Each follower waits for
 the configured canary's healthy receipt for the exact candidate revision.
