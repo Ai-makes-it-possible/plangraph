@@ -193,6 +193,11 @@ unsafe extern "C" fn write(payload: Raw, args: Raw) -> Raw {
             data.tuple_at(4)?,
         );
         let stack = py.module("contextlib")?.method("ExitStack", &[])?;
+        let exit = stack.attr("__exit__")?;
+        let builtins = py.module("builtins")?;
+        let abort = builtins.attr("RuntimeError")?;
+        // Prepare rollback before acquiring the lock, including for Rust bridge errors.
+        let fallback = py.arguments(&[&abort, &abort.call(&[], &[])?, &builtins.attr("None")?])?;
         let timing = py.module("plangraph.keeper.timing")?;
         let lock = timing.method(
             "lock_scope",
@@ -247,10 +252,10 @@ unsafe extern "C" fn write(payload: Raw, args: Raw) -> Raw {
         })();
         match entered {
             Ok(Some(_)) => Ok(Some(stack)),
-            Ok(None) => py.unwind_error(&stack),
+            Ok(None) => py.unwind_error(&exit, &fallback),
             Err(error) => {
-                py.raise_runtime_error(&error)?;
-                py.unwind_error(&stack)
+                py.rollback(&exit, &fallback);
+                Err(error)
             }
         }
     })

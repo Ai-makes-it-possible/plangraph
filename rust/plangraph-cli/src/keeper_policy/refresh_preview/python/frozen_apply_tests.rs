@@ -128,16 +128,46 @@ pub(super) fn configure_reader<'py>(
     reader.set("close_merged_auto", &apply)
 }
 
-pub(in super::super) fn refuse_close<'py>(py: &'py Python, namespace: &Object<'py>) -> Result<()> {
+pub(in super::super) fn exercise_error_reports<'py>(
+    py: &'py Python,
+    namespace: &Object<'py>,
+    pass: impl Fn() -> serde_json::Value,
+) -> Result<()> {
     let reader = namespace.method("__getitem__", &[&py.text("reader")?])?;
-    let lost = py
-        .module("plangraph.keeper.errors")?
-        .method("ConnectionLost", &[&py.text("commit")?])?;
+    let errors = py.module("plangraph.keeper.errors")?;
     let mock = py.module("unittest.mock")?.attr("Mock")?;
-    reader.set(
-        "close_merged_auto",
-        &mock.call(&[], &[("side_effect", &lost)])?,
-    )
+    for (error, reason) in [
+        (
+            errors.method("ConnectionLost", &[&py.text("commit")?])?,
+            "ConnectionLost: commit",
+        ),
+        (
+            errors.method(
+                "Refused",
+                &[&py.text("conflict")?, &py.text("fixture refusal")?],
+            )?,
+            "conflict: fixture refusal",
+        ),
+        (
+            py.module("builtins")?.method(
+                "OSError",
+                &[&py.text("host=fixture.invalid dbname=fixture path=/example/private/keeper")?],
+            )?,
+            "OSError",
+        ),
+    ] {
+        reader.set(
+            "close_merged_auto",
+            &mock.call(&[], &[("side_effect", &error)])?,
+        )?;
+        let report = pass();
+        assert_eq!(report["scan"], "failed", "{report}");
+        assert_eq!(
+            report["reason"],
+            format!("keeper committed merge close failed: {reason}")
+        );
+    }
+    Ok(())
 }
 
 /// Drive stale pending, stale close, and a fresh close in the daemon's committed apply page.

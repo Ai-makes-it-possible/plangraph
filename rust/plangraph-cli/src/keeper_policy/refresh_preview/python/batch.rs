@@ -88,54 +88,58 @@ impl<'py> Python {
         ))
     }
 
-    /// Consume the pending error at a Rust boundary and retain a concise diagnostic.
+    /// Consume the pending error and report only its class and Keeper contract details.
     pub(in super::super) fn exception_summary(&self) -> Result<String> {
         let (kind, error, _) = self.take_exception()?;
         let name = self.decode(&kind.attr("__name__")?)?;
+        if !matches!(name.as_str(), "Refused" | "ConnectionLost") {
+            return Ok(name);
+        }
+        let errors = self.module("plangraph.keeper.errors")?;
+        if kind.value != errors.attr(&name)?.value {
+            return Ok(name);
+        }
+        let builtins = self.module("builtins")?;
         if name == "ConnectionLost" {
             let phase = error.attr_or_none("phase")?;
-            if phase.truth()? {
-                return Ok(format!("{name}: {}", self.decode(&phase)?));
+            let yes = builtins.attr("True")?;
+            for allowed in ["statement", "commit"] {
+                if self.text(allowed)?.method("__eq__", &[&phase])?.value == yes.value {
+                    return Ok(format!("{name}: {allowed}"));
+                }
             }
+            return Ok(name);
         }
-        let format = self.module("builtins")?.attr("str")?;
-        let message = match format.call_preserving_error(&[&error], || Ok(()))? {
-            Some(message) => self.decode(&message)?,
-            None => {
-                self.clear_exception();
-                return Ok(name);
-            }
+        let Some(message) = builtins
+            .attr("str")?
+            .call_preserving_error(&[&error], || Ok(()))?
+        else {
+            self.clear_exception();
+            return Ok(name);
         };
-        if name == "Refused" {
-            Ok(message)
-        } else if message.is_empty() {
-            Ok(name)
-        } else {
-            Ok(format!("{name}: {message}"))
-        }
+        self.decode(&message)
     }
 
     /// Pass the pending error into the transaction's exit handlers so a refusal rolls back.
-    pub(super) fn unwind_error(&self, stack: &Object<'_>) -> Result<Option<Object<'_>>> {
-        let (kind, error, trace) = self.take_exception()?;
-        let exit = (|| {
-            let none = self.module("builtins")?.attr("None")?;
-            let args = [&kind, &error, trace.as_ref().unwrap_or(&none)];
-            if stack
-                .attr("__exit__")?
-                .call_preserving_error(&args, || Ok(()))?
-                .is_none()
-            {
-                return Err(self.exception_summary()?);
-            }
-            Ok(())
+    pub(super) fn unwind_error<'a>(
+        &'a self,
+        exit: &Object<'a>,
+        fallback: &Object<'a>,
+    ) -> Result<Option<Object<'a>>> {
+        let prepared = (|| {
+            let (kind, error, trace) = self.take_exception()?;
+            let none = fallback.tuple_at(2)?;
+            let args = self.arguments(&[&kind, &error, trace.as_ref().unwrap_or(&none)])?;
+            Ok((kind, error, trace, args))
         })();
-        if let Err(error) = exit {
-            eprintln!(
-                "keeper: merge transaction cleanup failed: {}",
-                pg_worker_core::redact::redact(&error)
-            );
-        }
+        let (kind, error, trace, args) = match prepared {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                self.rollback(exit, fallback);
+                return Err(error);
+            }
+        };
+        self.rollback(exit, &args);
         let transfer = |object: Object<'_>| {
             let raw = object.value;
             std::mem::forget(object);
@@ -149,6 +153,22 @@ impl<'py> Python {
             )
         };
         Ok(None)
+    }
+
+    /// Run the ExitStack with an exception, keeping cleanup diagnostics separate.
+    pub(super) fn rollback<'a>(&'a self, exit: &Object<'a>, args: &Object<'a>) {
+        let result =
+            exit.forward_preserving_error(args, || Ok(()))
+                .and_then(|result| match result {
+                    Some(_) => Ok(()),
+                    None => Err(self.exception_summary()?),
+                });
+        if let Err(error) = result {
+            eprintln!(
+                "keeper: merge transaction cleanup failed: {}",
+                pg_worker_core::redact::redact(&error)
+            );
+        }
     }
 
     /// Expose a Rust callback error to the existing Python exception handlers.

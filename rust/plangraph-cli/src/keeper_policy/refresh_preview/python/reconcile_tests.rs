@@ -104,8 +104,10 @@ fn exercise_routes<'py>(py: &'py Python, timing: &Object<'py>, output: &Object<'
     assert!(request(false, false)?.unwrap()["alert"].is_null());
     assert_eq!(watcher.attr("call_count")?.decode_json::<usize>()?, 0);
     for _ in 0..2 {
+        output.method("reset_mock", &[])?;
         assert_eq!(request(true, false)?.unwrap()["alert"], false);
         assert!(!lock.method("locked", &[])?.truth()?);
+        assert_eq!(output.attr("call_count")?.decode_json::<usize>()?, 1);
         let call = output.attr("call_args")?;
         let line = py.decode(&call.attr("args")?.tuple_at(0)?)?;
         assert!(

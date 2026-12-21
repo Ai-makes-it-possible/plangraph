@@ -111,16 +111,10 @@ fn scoped_apply_keeps_python_error_in_the_report() {
     };
     let fixture = Fixture::new(&py, false);
     use crate::keeper_policy::refresh_preview::python::frozen_apply_tests::{
-        configure, refuse_close,
+        configure, exercise_error_reports,
     };
     configure(&py, &fixture.namespace, &fixture.tip).unwrap();
-    refuse_close(&py, &fixture.namespace).unwrap();
-    let report = fixture.pass();
-    assert_eq!(report["scan"], "failed", "{report}");
-    assert_eq!(
-        report["reason"],
-        "keeper committed merge close failed: ConnectionLost: commit"
-    );
+    exercise_error_reports(&py, &fixture.namespace, || fixture.pass()).unwrap();
 }
 
 /// Reject a broken exact selector even though libtest returns success with zero tests.
