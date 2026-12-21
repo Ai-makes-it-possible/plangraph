@@ -89,13 +89,16 @@
       "exports": [
         "rust/plangraph-cli/tests/category_publisher.rs:category_publisher_keeps_legacy_snapshot_without_bundle",
         "rust/plangraph-cli/tests/category_publisher.rs:category_publisher_embeds_bound_table_assets",
-        "rust/plangraph-cli/src/oversight/runner_tests/category_experiment.rs:category_experiment_reports_starvation"
+        "rust/plangraph-cli/src/oversight/runner_tests/category_experiment.rs:category_experiment_reports_starvation",
+        "rust/plangraph-cli/tests/category_publisher.rs:category_bundle_verifier_checks_release_stage",
+        "rust/plangraph-cli/tests/category_publisher.rs:category_publisher_resolves_export_abbreviation",
+        "rust/plangraph-cli/tests/category_publisher.rs:category_publisher_refuses_duplicate_marker_and_script_end_tag"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [],
-      "check_cmd": "sh -ec '\nrun() {\n  row=$1; test_name=$2; shift 2\n  output=$(cargo test --locked --manifest-path rust/Cargo.toml \"$@\" \"$test_name\" -- --exact --format pretty --color never) || { printf \"%s\\n\" \"$output\"; return 1; }\n  printf \"%s\\n\" \"$output\"\n  printf \"%s\\n\" \"$output\" | grep -Fxq \"test $test_name ... ok\" || { printf \"%s missing passing result: %s\\n\" \"$row\" \"$test_name\" >&2; return 1; }\n}\nrun X2 category_publisher_embeds_bound_table_assets -p plangraph-cli --test category_publisher\nrun X3 oversight::runner_tests::category_experiment::category_experiment_reports_starvation -p plangraph-cli --lib\n'",
+      "check_cmd": "sh -ec '\nrun() {\n  row=$1; test_name=$2; shift 2\n  output=$(cargo test --locked --manifest-path rust/Cargo.toml \"$@\" \"$test_name\" -- --exact --format pretty --color never) || { printf \"%s\\n\" \"$output\"; return 1; }\n  printf \"%s\\n\" \"$output\"\n  printf \"%s\\n\" \"$output\" | grep -Fxq \"test $test_name ... ok\" || { printf \"%s missing passing result: %s\\n\" \"$row\" \"$test_name\" >&2; return 1; }\n}\nrun X2 category_publisher_embeds_bound_table_assets -p plangraph-cli --test category_publisher\nrun X3 oversight::runner_tests::category_experiment::category_experiment_reports_starvation -p plangraph-cli --lib\nrun X4 category_bundle_verifier_checks_release_stage -p plangraph-cli --test category_publisher\nrun X5 category_publisher_resolves_export_abbreviation -p plangraph-cli --test category_publisher\nrun X6 category_publisher_refuses_duplicate_marker_and_script_end_tag -p plangraph-cli --test category_publisher\n'",
       "heldout_check": "sh -ec 'out=$(cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test category_publisher category_publisher_keeps_legacy_snapshot_without_bundle -- --exact --format pretty --color never); printf \"%s\\n\" \"$out\"; printf \"%s\\n\" \"$out\" | grep -Fxq \"test category_publisher_keeps_legacy_snapshot_without_bundle ... ok\"'",
       "window_class": "256k",
       "risk_tags": [

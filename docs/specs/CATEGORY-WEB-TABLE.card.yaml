@@ -17,6 +17,8 @@
         "docs/specs/CATEGORY-RANK-CORE.card.yaml",
         "docs/specs/ITEM-CATEGORY-RANKED.card.yaml",
         "docs/contract/category-table-bundle-v1.json",
+        "rust/plangraph-cli/src/render_category_page.rs",
+        "rust/plangraph-cli/src/main.rs",
         "deploy/systemd/plangraph-render.service"
       ],
       "write_set": [

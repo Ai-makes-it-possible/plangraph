@@ -3,7 +3,7 @@
 - plan_source. Supplied item contract in spec batch sb6. SHA-256 of the supplied title 3df6174e224e0401e5693b436e766897230badeb4a5b8b97651eb7ead7181e95
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
 - card SHA-256. 9666a37b417a25da6688d7720369a3eea9ed97969385ad299b2d4c758a4c806c
-- tree SHA-256. 535717a397c59d9bd7ec993df40ed77ac4b71368294cbe6d072434520d65bd47
+- tree SHA-256. c941b30d266794bde0953a4aabc1382eff385a5613622fbc9916fa3519043e53
 - evidence_after_deploy. Retain 24 hours of feeder decision rows with configured cap, backlog and family refusals, and category on each started batch.
 
 ## Objective

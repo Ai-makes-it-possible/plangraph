@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper digest for `plangraph:CATEGORY-WEB-TABLE` in batch sb19-1102. SHA-256 of the reviewed input eb67f1c7dbb072dc87f4f45ddfdead6f26569346ce75a7655cde40d03446131b
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. 4876f4d03253f6518bb170ebafbc748d89d9a7965268c7330d906474c9f8c46d
-- tree SHA-256. 3ec68d73a89ed3791482cc22c1f98f4dd76c8f53ccbc1504ec389208836378cb
+- card SHA-256. 822b417a5a3722af6e84aedf2edb8f5bbceafb32da9e3df15554f1a3700d6941
+- tree SHA-256. f762fd4aacce204a1455585b0b352b29ecb47c9651c39816a89410bc9f14f9ac
 - evidence_after_deploy. Publish an authorized snapshot fixture containing ranked and uncategorized rows and record browser and URL readback.
 
 ## Objective
@@ -26,11 +26,16 @@ The existing published page is assembled by `src/plangraph/render.py::render` wi
 
 - E1. Exercise `category_table_uses_rank_priority_and_age` at its entry point described below.
 - E2. Exercise `category_table_uses_catalog_and_uncategorized_bucket` at its entry point described below.
-- E3. Exercise `category_filter_round_trips_on_published_page` at its entry point described below.
+- E3. Exercise `category_filter_round_trips_on_published_page` through the publisher.
+- E4. Build a private release candidate and install it through the native verifier gate.
 
 ## Bundle production and release
 
-The table release builder owns artifact generation. Run the scoped host Rust packager `category-table-bundle --revision REV --glue FILE --wasm FILE --out DIR` after browser and packager checks on the candidate. It generates one self-contained `category-table.js` from the produced glue, embedded Wasm bytes and the single mount bootstrap. Emit its sibling `manifest.json` as the closed `category-table-v1` schema defined by ITEM-CATEGORY-RANKED. The packager uses the checked-out full commit ID and byte digest. It stages both files together in a temporary sibling directory and publishes the complete revision directory atomically into the render host’s installed bundle root. Build and deployment are release steps, not assets committed to Git. Inspect the exact code revision in the existing render CI gate, then require `plangraph verify-category-bundle --revision REV --dir DIR` and the published-page browser test before enabling the verified revision with `PLANGRAPH_CATEGORY_TABLE=1`. Refusals retain the installed page.
+The table release builder owns artifact generation. Run the scoped host Rust packager `category-table-bundle --revision REV --glue FILE --wasm FILE --out STAGE` to construct a candidate for the checked-out full commit ID. Write the self-contained `category-table.js` from the generated glue, inline Wasm bytes and mount bootstrap, plus its sibling `manifest.json` with the digest of those bytes. Follow ITEM-CATEGORY-RANKED's closed bundle schema. Build into a fresh private stage on the same filesystem as the installed root, outside its revision lookup paths.
+
+Use the same bounded binary's `install --revision REV --staged STAGE --root ROOT --plangraph BIN` entry in the release procedure. Supply the trusted installed publisher as an absolute path. The installer must call `BIN verify-category-bundle --revision REV --dir STAGE` and require success before making any entry at `ROOT/REV`. Use that verifier as the single implementation of bundle validation. Keep the stage under the release owner's exclusive control through verification and promotion. Atomically rename the exact verified directory to the revision path with no replacement. A failed verification, conflicting destination, or failed promotion leaves the existing installed revisions and published page intact. Release never copies or edits files at the final path. Document this sequence in the focused category guide.
+
+Use the existing render CI gate for the exact code revision, and require the published-page browser test before first enabling `PLANGRAPH_CATEGORY_TABLE=1`. Every later installation still verifies before promotion, including while category publication is already enabled. A subsequent render only loads the full export revision and rechecks the installed bundle through the same native validator.
 
 ## Reuse
 
@@ -44,7 +49,7 @@ Every named test below is new. The renderer’s `changed` marker applies to ever
 - X2. E2, changed. cargo target category_table::category_table_uses_catalog_and_uncategorized_bucket. Asserts B2's outcome. `rust/item-category-web/tests/category_table.rs` (new test, new file).
 - X3. E3, changed. cargo target category_browser::category_filter_round_trips_on_published_page. Asserts B3's outcome. `rust/item-category-web/tests/category_browser.rs` (new test, new file).
 
-- X4. E3, changed. cargo target category_bundle::category_bundle_binds_generated_assets_to_release_revision. Asserts B4's outcome. `rust/item-category-web/tests/category_bundle.rs` (new test, new file).
+- X4. E4, changed. cargo target category_bundle::category_bundle_binds_generated_assets_to_release_revision. Asserts B4's outcome. `rust/item-category-web/tests/category_bundle.rs` (new test, new file).
 
 ## Non-goals
 
@@ -59,7 +64,7 @@ No browser mutation in this slice. Keep effective priority calculation in Keeper
 | B1 | E1 | Load speed p8 and efficiency p10, then a reordered snapshot, and compare default and explicit sort output. | X1 |
 | B2 | E2 | Show a new catalog entry, the published count and uncategorized tail order with the legacy fixture retained. | X2 |
 | B3 | E3 | Launch the actual published page and exercise category filtering, reload and URL persistence with a legacy view as control. | X3 |
-| B4 | E3 | Assemble the generated components, verify the exact schema and revision, and reject a mismatched artifact before installation. | X4 |
+| B4 | E4 | Build the generated components into a private stage and exercise the real install entry with the umbrella verifier. A good stage appears at the final revision path only after verification. A refused stage stays invisible even with publication enabled, and a conflicting installation preserves the prior revision. | X4 |
 
 Run the card check from the checkout root.
 
@@ -72,7 +77,7 @@ if true; then printf '%s\n' 'UNCLAIMABLE - CATEGORY-RANK-CORE wire contract and 
 ```
 
 The activation check must run each named executable case with its exact target and test filter and require a passing result for each X row before release.
-After prerequisites land use cargo test --locked --manifest-path rust/Cargo.toml -p item-category-web --test category_table and the exact category_browser and category_bundle cases. Exercise the published HTML, not a model-only surrogate.
+After prerequisites land use cargo test --locked --manifest-path rust/Cargo.toml -p item-category-web --test category_table and the exact category_browser and category_bundle cases. Exercise the published HTML. In X4, install with the real verifier from the separately built umbrella package and assert both exit results and directory visibility. A verifier refusal must exercise the production install entry. A controlled verifier subprocess can additionally observe that the final path is absent at verification time. The activation amendment pins the build and trusted binary path before running X4.
 
 The heldout check carries the same hold. At activation replace it with an independent regression for this card’s declared risks and require a named passing result.
 

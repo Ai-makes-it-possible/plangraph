@@ -1,10 +1,10 @@
 path	disposition	required	row IDs	label
-docs/specs/ITEM-CATEGORY-RANKED.md	read	yes	E1	Pinned source or prerequisite
+docs/specs/ITEM-CATEGORY-RANKED.md	read	yes	E1 E2	Pinned observer and rollout dependency
 docs/specs/PRIORITY-INHERIT-EFFECTIVE.md	read	yes	E1	Pinned source or prerequisite
 src/plangraph/keeper/schema.py	read	yes	E1	Pinned source or prerequisite
 src/plangraph/keeper/schema_pg.py	read	yes	E1	Pinned source or prerequisite
 src/plangraph/keeper/store_create.py	read	yes	E1	Pinned source or prerequisite
-src/plangraph/keeper/store_read.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/store_read.py	read	yes	E1 E2	Current ready and snapshot transaction
 src/plangraph/keeper/store_input.py	read	yes	E1	Pinned source or prerequisite
 src/plangraph/views.py	read	yes	E1	Pinned source or prerequisite
 src/plangraph/keeper/cli_admin.py	read	yes	E1	Pinned source or prerequisite
@@ -16,23 +16,28 @@ rust/test_support/keeper_postgres.rs	read	yes	E1	Pinned source or prerequisite
 docs/keeper-postgres.md	read	yes	E1	Pinned source or prerequisite
 docs/specs/CATEGORY-BACKFILL-LIVE.md	read	yes	E1	Pinned source or regression fixture
 docs/specs/IMPROVE-INVESTIGATION-RECORD.md	read	yes	E1	Native migration registry prerequisite
+rust/plangraph-cli/src/merge_close.rs	read	yes	E2	Current native close client
+src/plangraph/keeper/store_close.py	read	yes	E2	Frozen authoritative close transaction to bind in the activation amendment
+rust/plangraph-cli/src/throughput/database.rs	read	yes	E2	Existing landed-item ledger timestamp and identity
 docs/specs/CATEGORY-RANK-CORE.md	write	yes	E1	changed. Activation amendment only [final line budget 86]
 docs/specs/CATEGORY-RANK-CORE.card.yaml	write	yes	E1	changed. Activation amendment only [final line budget 79]
 docs/specs/CATEGORY-RANK-CORE.tree.tsv	write	yes	E1	changed. Activation amendment only [final line budget 52]
 rust/plangraph-cli/src/keeper_policy.rs	write	yes	E1	changed. Register rank-ready and category dispatch with no parent growth [final line budget 251]
-rust/plangraph-cli/src/keeper_policy/category.rs	write	yes	E1	new. Own catalog transactions and category command interface [final line budget 400]
+rust/plangraph-cli/src/keeper_policy/category.rs	write	yes	E1 E2	new. Own catalog transactions and register landing producer [final line budget 400]
 rust/plangraph-cli/src/keeper_policy/category/ready.rs	write	yes	E1	new. Sole ready projection and comparator consumed by feeder [final line budget 400]
-rust/plangraph-cli/src/keeper_policy/native_migrations.rs	write	yes	E1	changed after prerequisite. Extend the verified migration registry in place [final line budget 400]
+rust/plangraph-cli/src/keeper_policy/category/landing.rs	write	yes	E2	new. Sole landing transaction and snapshot provenance projection [final line budget 240]
+rust/plangraph-cli/src/keeper_policy/native_migrations.rs	write	yes	E1 E2	changed after prerequisite. Register catalog and category_landing storage in place [final line budget 400]
 rust/plangraph-cli/src/feeder/mod.rs	write	yes	E1	changed. Add category facts in the existing task layout [final line budget 400]
 rust/plangraph-cli/src/feeder/selection.rs	write	yes	E1	changed. Delegate category ordering to the core comparator [legacy no-growth ceiling 402]
 rust/plangraph-cli/src/feeder/form.rs	write	yes	E1	changed. Carry the projected rank in batch selection [final line budget 225]
-rust/plangraph-cli/tests/item_categories.rs	write	yes	E1	new. Ready and catalog contract fixtures, including feeder extension seam [final line budget 400]
-docs/contract/keeper-contract-v1.json	write	yes	E1	changed. Add category projection wire and catalog revisions [legacy no-growth ceiling 135]
+rust/plangraph-cli/tests/item_categories.rs	write	yes	E1 E2 X1	new. Ready and catalog fixtures / X1 new test category_landing_preserves_merge_time_provenance [final line budget 400]
+docs/contract/keeper-contract-v1.json	write	yes	E1 E2	changed. Add rank, catalog revision and merge-time provenance wire fields [legacy no-growth ceiling 135]
 docs/keeper-operations.md	write	yes	E1	changed. Replace current ready summary with link to the focused catalog contract [legacy no-growth ceiling 516]
 docs/KEEPER.md	write	yes	E1	changed. Replace an existing ready-guide sentence with a link to the focused catalog contract [legacy no-growth ceiling 994]
-docs/keeper/category-rank.md	write	yes	E1	new. Central catalog, comparator, migration and publication contract [final line budget 180]
+docs/keeper/category-rank.md	write	yes	E1 E2	new. Catalog, comparator, migration and landing projection contract [final line budget 180]
 docs/writer-feeder.md	write	yes	E1	changed. Replace ready ordering summary with link to the focused catalog contract [legacy no-growth ceiling 400]
 changelog.d/CATEGORY-RANK-CORE.md	write	yes	E1	new. Ready projection and rank rollout [final line budget 14]
 docs-map.d/39407f44ccfb58d4daf49c7ec5e6b1af47a65121fb326f5bac36ea97d6632279.map	write	yes	E1	new. rust/plangraph-cli/src/keeper_policy/category.rs -> docs/keeper/category-rank.md [final line budget 1]
 docs-map.d/b6c7fe7939194b181c015e0a056b5e07f134a79afa7f964e0d29d3d1ca3f8143.map	write	yes	E1	new. rust/plangraph-cli/src/keeper_policy/category/ready.rs -> docs/KEEPER.md [final line budget 1]
 docs-map.d/2d5d7d474cc7bac71b430d27e4cc0e55a63e47b2b2df0d41cba79dae233c2e25.map	write	yes	E1	new. rust/plangraph-cli/tests/item_categories.rs -> docs/KEEPER.md [final line budget 1]
+docs-map.d/c76621398cda8b288b42fd381f2b2e9236c354288cf8636454c74f7e5bc10f76.map	write	yes	E2	new. rust/plangraph-cli/src/keeper_policy/category/landing.rs -> docs/keeper/category-rank.md [final line budget 1]

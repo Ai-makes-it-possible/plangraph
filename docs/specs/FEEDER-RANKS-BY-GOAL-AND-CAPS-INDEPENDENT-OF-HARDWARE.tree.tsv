@@ -11,7 +11,7 @@ rust/plangraph-cli/src/keeper_policy/category/ready.rs	read	yes	E1	Required prod
 docs/specs/FEEDER-ORDER-USES-PLAN-WAVE-AND-UNBLOCKS-COUNT.tree.tsv	read	yes	E1	Existing shared workflow and guide ceilings
 rust/plangraph-cli/src/feeder/workflow.rs	write	yes	E1	changed. Replace the existing start-row projection in place [final line budget 400, no net growth after predecessor]
 rust/plangraph-cli/src/feeder/runtime/live_tests.rs	write	yes	E1	changed. Move shared fixture code into the scoped test child before registering it [legacy no-growth ceiling 738]
-rust/plangraph-cli/tests/feeder_transport.rs	write	yes	E2	changed. Named rival-read test [final line budget 400]
+rust/plangraph-cli/tests/feeder_transport.rs	write	yes	E2 X2	changed. X2 new test rival_reads_a_fresh_snapshot_after_claim [final line budget 400]
 docs/writer-feeder.md	write	yes	E1 E2	changed. Replace the existing start evidence sentence in place [final line budget 400, no net growth after predecessor]
 changelog.d/FEEDER-RANKS-BY-GOAL-AND-CAPS-INDEPENDENT-OF-HARDWARE.md	write	yes	E1	changed, append the post-landing review delta
 rust/plangraph-cli/src/feeder/runtime/live_tests/start_category.rs	write	yes	E1 X1	new. Existing fixture helpers and the named category start-row case [final line budget 220]
