@@ -3,7 +3,7 @@ use serde_json::json;
 
 /// Scope diagnostics may carry a reason or use the split-review status format.
 #[test]
-fn review_scope_diagnostics_match_at_the_start_of_the_line() {
+fn review_scope_diagnostics_require_a_whole_statement() {
     for diagnostic in [
         "  Could not read the diff.  ",
         "Couldn't read the diff",
@@ -22,6 +22,8 @@ fn review_scope_diagnostics_match_at_the_start_of_the_line() {
         "1. **We could not access the diff**",
         "I could not read the diff: permission denied",
         "PROCESS no diff: could not read the diff - access refused",
+        "I could not access the diff — permission denied",
+        "We could not see the diff (permission denied)",
         "  Agy review unavailable: empty output.",
     ] {
         for verdict in ["PASS", "REQUEST_CHANGES"] {
@@ -35,13 +37,16 @@ fn review_scope_diagnostics_match_at_the_start_of_the_line() {
 #[test]
 fn review_scope_diagnostics_in_findings_and_examples_keep_the_vote() {
     for finding in [
+        "I could not read the diff until I opened the working tree",
+        "I could not read the diff. I then opened the working tree.",
         "I opened the working tree after the runner said it could not read the diff.",
         "\"could not read the diff\"",
-        "The runner printed \"an example:\nI could not read the diff.\n\"",
-        "The runner printed “an example:\nI could not read the diff.\n”",
+        "The runner printed \"I could not read the diff.\"",
+        "“I could not read the diff.”",
+        "> The runner printed an example:\n> I could not read the diff.",
         "> I could not read the diff.",
         "`could not read the diff`",
-        "The example was `\nI could not read the diff.\n`",
+        "The example was `I could not read the diff.`",
         "```text\nI could not read the diff.\n```",
         "FINDING: The runner's diagnostic is misleading.\n\n  I could not read the diff.",
         "FINDING: The runner said \"could not read the diff\" after opening it.",
@@ -54,6 +59,30 @@ fn review_scope_diagnostics_in_findings_and_examples_keep_the_vote() {
             Some(SeatVerdict::RequestChanges),
             "{finding}"
         );
+    }
+}
+
+/// Quoting on a prior line does not hide a later standalone diagnostic.
+#[test]
+fn review_scope_diagnostic_follows_unbalanced_inline_marks() {
+    for prose in [
+        r#"I checked the 5" ruler."#,
+        "The runner printed a ` marker.",
+    ] {
+        let answer = format!("{prose}\nI could not read the diff.\nVERDICT: PASS\n");
+        assert_eq!(answer_verdict(&Value::Null, &answer), None, "{prose}");
+    }
+}
+
+/// Diagnostic headings can use a status label or a first-person lead.
+#[test]
+fn review_scope_diagnostics_accept_markdown_headings() {
+    for heading in [
+        "## Scope status: could not read the diff",
+        "## I could not see the diff",
+    ] {
+        let answer = format!("{heading}\nVERDICT: REQUEST_CHANGES\n");
+        assert_eq!(answer_verdict(&Value::Null, &answer), None, "{heading}");
     }
 }
 

@@ -183,12 +183,14 @@ Counted split review requires two distinct serving families on each exact
 manifest scope. Different scopes may receive different pairs from the
 [required review seat chain](routing.md#required-review-seat-chain).
 A witnessed negative verdict still blocks a scope with two passes. Guard
-rejections block approval without family credit. A line that opens with a
-scope diagnostic leaves that scope open for a spare. The review skill's
-`PROCESS no diff:` form, Markdown decoration, and a reason after the diagnostic
-are supported. Findings and quoted examples can include these phrases and
-retain their verdicts. The latest spare refusal is retained for each scope
-until the scope starts or produces a verdict. Canonical CLI review metadata
+rejections block approval without family credit. A standalone scope diagnostic
+leaves that scope open for a spare. The review skill's `PROCESS no diff:` form
+and Markdown headings, lists, and emphasis are supported. The diagnostic can
+end with a period or carry a reason introduced by a colon, spaced dash, or
+opening parenthesis. Findings and quoted examples retain their verdicts.
+Inline quotation and backtick marks apply to their own line. Markdown block
+quotes and fenced examples can span lines. The latest spare refusal is retained
+for each scope until it starts or produces a verdict. Canonical CLI review metadata
 such as `TEST_GAMING` is read outside Markdown quotes and fences.
 The [split review invariants](specs/MUSE-EMBER-REQUIRED-REVIEW-SEAT-OPENCODE-GO-FIRST.md#split-review-invariants)
 define the join and fallback outcomes.

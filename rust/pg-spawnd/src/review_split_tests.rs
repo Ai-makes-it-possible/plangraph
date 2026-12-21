@@ -343,3 +343,7 @@ fn fixture_runs(state: &Path) -> crate::runs::Runs {
 
 #[path = "review_part_executor_tests.rs"]
 mod executor_tests;
+
+#[cfg(unix)]
+#[path = "review_part_spare_refusal_tests.rs"]
+mod spare_refusal_tests;

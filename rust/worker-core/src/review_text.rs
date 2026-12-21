@@ -38,54 +38,15 @@ pub fn last_verdict_line(answer: &str) -> Option<&str> {
 
 /// Recognize scope diagnostics outside findings and quoted material.
 fn missing_scope(answer: &str) -> bool {
-    let mut code_width = 0;
-    let mut quote_end = None;
     unquoted_lines(answer)
-        .filter(|line| starts_outside_scope_quote(line, &mut code_width, &mut quote_end))
         .map(scope_line_content)
         .take_while(|line| {
-            let header = line.trim_start_matches('#').trim_start();
-            !header.starts_with("finding:") && header.trim_end_matches(':').trim_end() != "findings"
+            !line.starts_with("finding:") && line.trim_end_matches(':').trim_end() != "findings"
         })
         .any(|line| scope_status(&line))
 }
 
-/// Track inline code and double-quoted examples that continue across lines.
-fn starts_outside_scope_quote(
-    line: &str,
-    code_width: &mut usize,
-    quote_end: &mut Option<char>,
-) -> bool {
-    let outside = *code_width == 0 && quote_end.is_none();
-    let mut chars = line.chars().peekable();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '\\' if *code_width == 0 => {
-                chars.next();
-            }
-            '`' if quote_end.is_none() => {
-                let mut width = 1;
-                while chars.next_if_eq(&'`').is_some() {
-                    width += 1;
-                }
-                if *code_width == width {
-                    *code_width = 0;
-                } else if *code_width == 0 {
-                    *code_width = width;
-                }
-            }
-            _ if *code_width != 0 => {}
-            '"' | '“' if quote_end.is_none() => {
-                *quote_end = Some(if ch == '"' { '"' } else { '”' });
-            }
-            _ if *quote_end == Some(ch) => *quote_end = None,
-            _ => {}
-        }
-    }
-    outside
-}
-
-/// Remove Markdown list and emphasis marks while keeping literal quote delimiters.
+/// Remove Markdown list, heading and emphasis marks while keeping literal quote delimiters.
 fn scope_line_content(line: &str) -> String {
     let line = line.trim();
     let (marker, body) = line.split_once(char::is_whitespace).unwrap_or(("", line));
@@ -97,10 +58,15 @@ fn scope_line_content(line: &str) -> String {
     } else {
         line
     };
-    content.replace(['*', '_'], "").trim().to_ascii_lowercase()
+    content
+        .replace(['*', '_'], "")
+        .trim()
+        .trim_start_matches('#')
+        .trim_start()
+        .to_ascii_lowercase()
 }
 
-/// Match the diagnostic prefix after an optional status label and first-person lead.
+/// Match a standalone scope diagnostic with an optional delimited reason.
 fn scope_status(line: &str) -> bool {
     let statement = ["scope status:", "process no diff:"]
         .into_iter()
@@ -124,9 +90,13 @@ fn scope_status(line: &str) -> bool {
     ]
     .into_iter()
     .any(|phrase| {
-        statement
-            .strip_prefix(phrase)
-            .is_some_and(|tail| !tail.starts_with(char::is_alphanumeric))
+        statement.strip_prefix(phrase).is_some_and(|tail| {
+            matches!(tail, "" | ".")
+                || tail.starts_with(':')
+                || tail.starts_with(" - ")
+                || tail.starts_with(" — ")
+                || tail.trim_start().starts_with('(')
+        })
     })
 }
 
