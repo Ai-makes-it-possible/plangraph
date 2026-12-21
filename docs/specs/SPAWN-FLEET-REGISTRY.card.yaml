@@ -1,0 +1,62 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SPAWN-FLEET-REGISTRY": {
+      "outcome": "Move session numbering, batch ownership and role locks to one daemon authority for all fleet starts.",
+      "read_set": [
+        "rust/pg-spawnd/src/native_batch_admission.rs",
+        "rust/worker-core/src/run/lifecycle.rs",
+        "rust/pg-spawnd/Cargo.toml",
+        "tests/test_spawnd_tools_fixture.py"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/fleet_registry.rs",
+        "rust/pg-spawnd/src/session/request.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/session/storage.rs",
+        "rust/pg-spawnd/src/session/remote.rs",
+        "rust/pg-spawnd/src/serve.rs",
+        "rust/pg-spawnd/src/tools.rs",
+        "rust/pg-spawnd/src/spawn.rs",
+        "rust/pg-spawnd/src/run_query_cli.rs",
+        "rust/pg-spawnd/src/session/restart/lifecycle.rs",
+        "rust/pg-spawnd/tests/fleet_launch/registry.rs",
+        "rust/plangraph-cli/src/ci_watch/batch_failure.rs",
+        "rust/plangraph-cli/src/ci_watch/batch_delivery_tests.rs",
+        "docs/spawner-sessions.md",
+        "changelog.d/SPAWN-FLEET-REGISTRY.md",
+        "rust/pg-spawnd/src/lib.rs",
+        "rust/pg-spawnd/tests/fleet_launch_parity.rs",
+        "docs/SPAWNER.md",
+        "docs-map.d/32c84815dd348c7838a7c688f30574426ee7240cf64fec906bc848aebb6130c4.map",
+        "docs-map.d/be75dc0512a65fd6f9eba689f9d1f054441d59481cb02545afbec454ff6e3e6a.map",
+        "capabilities.toml"
+      ],
+      "exports": [
+        "request_id",
+        "attempt",
+        "session_name",
+        "batch_reservation",
+        "role_lock"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "sb_registry_receipt=$(cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity -- --exact fleet_registry_rejects_old_clients_and_allocates_once) && printf '%s\\n' \"$sb_registry_receipt\" | grep -Fx 'fleet_registry_rejects_old_clients_and_allocates_once passed' && sb_registry_receipt=$(cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity -- --exact fleet_registry_mixed_verbs_share_one_owner) && printf '%s\\n' \"$sb_registry_receipt\" | grep -Fx 'fleet_registry_mixed_verbs_share_one_owner passed' && sb_registry_receipt=$(cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity -- --exact fleet_registry_durable_recycle) && printf '%s\\n' \"$sb_registry_receipt\" | grep -Fx 'fleet_registry_durable_recycle passed' && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib fleet_registry_ci_repair_",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "migration",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 20300
+    }
+  }
+}
