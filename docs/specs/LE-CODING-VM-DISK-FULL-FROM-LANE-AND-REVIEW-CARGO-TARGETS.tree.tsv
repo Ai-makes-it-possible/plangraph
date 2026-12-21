@@ -1,0 +1,19 @@
+path	disposition	budget	entry points	new or changed
+capabilities.toml	write	required	E1 B1 X1	changed
+changelog.d/LE-CODING-VM-DISK-FULL-FROM-LANE-AND-REVIEW-CARGO-TARGETS.md	write	required	E1 B1 X1	new
+configuration/hosts/example-host.toml	write	required	E1	changed
+deploy/systemd/README.md	write	required	E1 B1 X1	changed
+deploy/systemd/disk-hygiene.env.example	write	required	B1 X1	changed
+deploy/systemd/pg-disk-hygiene.service	write	required	B1 X1	changed
+docs-map.d/<fragment>.map	write	required	E1 B1 X1	new
+docs/host-tools.md	write	required	E1 B1 X1	changed
+docs/operations/spawner-disk-admission.md	write	required	E1 B1 X1	changed
+docs/operations/worker-disks.md	write	required	E1 B1 X1	changed
+rust/pg-spawnd/src/launch_io.rs	write	required	E1	changed
+rust/pg-spawnd/src/native_writer.rs	write	required	E1	changed
+rust/pg-spawnd/tests/placement_spawn.rs	write	required	E1	changed
+rust/worker-core/src/bin/pg-disk-hygiene.rs	write	required	B1 X1	changed
+rust/worker-core/src/bin/pg_disk_hygiene/build_pressure.rs	write	required	B1 X1	new
+rust/worker-core/src/disk_growth.rs	write	required	B1 X1	changed
+rust/worker-core/src/work_disks.rs	write	required	E1	changed
+rust/worker-core/src/work_disks/placement.rs	write	required	E1	changed

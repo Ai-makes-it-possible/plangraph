@@ -1,0 +1,50 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-DECISION-ONLY-ITEM-CLOSE-PATH": {
+      "outcome": "Close authorized router-owned decision-only settings without a claim and use the existing answer path for owner questions.",
+      "read_set": [
+        "capabilities.toml",
+        "docs/KEEPER.md",
+        "docs/keeper-operations.md",
+        "docs/keeper/keeper-decision-close.md",
+        "rust/plangraph-cli/src/keeper_define.rs",
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "rust/plangraph-cli/src/site/keeper_as/router_write.rs",
+        "skills/plangraph-planning/SKILL.md",
+        "skills/router-core/SKILL.md",
+        "src/plangraph/keeper/cli_verbs.py",
+        "src/plangraph/keeper/mcp_tools.py",
+        "src/plangraph/keeper/store_answer.py",
+        "src/plangraph/keeper/store_decision_close.py"
+      ],
+      "write_set": [
+        "capabilities.toml",
+        "changelog.d/LE-DECISION-ONLY-ITEM-CLOSE-PATH.md",
+        "docs-map.d/<fragment>.map",
+        "docs/KEEPER.md",
+        "docs/keeper-operations.md",
+        "docs/keeper/keeper-decision-close.md",
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "rust/plangraph-cli/src/keeper_policy/decision_close.rs",
+        "rust/plangraph-cli/tests/keeper_decision_close.rs",
+        "skills/router-core/SKILL.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "printf '%s\\n' 'E1 declared_router_setting_closes_directly_from_open' && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_decision_close declared_router_setting_closes_directly_from_open && printf '%s\\n' 'B1 decision_close_reports_token_tier_and_refusals_and_routes_questions' && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_decision_close decision_close_reports_token_tier_and_refusals_and_routes_questions",
+      "window_class": null,
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 45000
+    }
+  }
+}

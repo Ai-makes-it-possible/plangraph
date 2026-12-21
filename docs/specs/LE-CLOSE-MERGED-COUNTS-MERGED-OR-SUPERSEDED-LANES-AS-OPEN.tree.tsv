@@ -1,0 +1,12 @@
+path	disposition	budget	entry points	new or changed
+capabilities.toml	write	required	E1 B1	changed
+changelog.d/LE-CLOSE-MERGED-COUNTS-MERGED-OR-SUPERSEDED-LANES-AS-OPEN.md	write	required	E1 B1	new
+docs-map.d/<fragment>.map	write	required	E1 B1	new
+docs/keeper-operations.md	write	required	E1 B1	changed
+docs/keeper/keeper-decision-close.md	write	required	E1 B1	changed
+rust/plangraph-cli/src/keeper_policy.rs	write	required	E1 B1	changed
+rust/plangraph-cli/src/keeper_policy/lane_ancestry.rs	write	required	E1 B1	changed
+rust/plangraph-cli/src/keeper_policy/lane_classification.rs	write	required	E1 B1	new
+rust/plangraph-cli/src/merge_close.rs	write	required	B1	changed
+rust/plangraph-cli/tests/keeper_merge_refresh.rs	write	required	E1	changed
+rust/plangraph-cli/tests/merge_close.rs	write	required	B1	changed

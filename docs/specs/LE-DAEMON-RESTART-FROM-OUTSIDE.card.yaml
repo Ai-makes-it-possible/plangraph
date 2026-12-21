@@ -1,0 +1,45 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-DAEMON-RESTART-FROM-OUTSIDE": {
+      "outcome": "Run Claude daemon maintenance from an outside executor and surface confirmed restart losses in resume-digest.",
+      "read_set": [
+        "capabilities.toml",
+        "deploy/systemd/pg-fleet-lifecycle.service",
+        "docs/SESSION-LIFECYCLE.md",
+        "docs/site-config.md",
+        "rust/pg-spawnd/src/session/restart/cli.rs",
+        "rust/pg-spawnd/src/session/restart/lifecycle.rs",
+        "rust/plangraph-cli/src/site/mod.rs",
+        "rust/plangraph-cli/src/site/resume.rs",
+        "rust/plangraph-cli/tests/site_resume_cli.rs",
+        "skills/fleet-handoff/SKILL.md"
+      ],
+      "write_set": [
+        "capabilities.toml",
+        "changelog.d/LE-DAEMON-RESTART-FROM-OUTSIDE.md",
+        "docs-map.d/<fragment>.map",
+        "docs/SESSION-LIFECYCLE.md",
+        "docs/site-config.md",
+        "rust/plangraph-cli/src/site/mod.rs",
+        "rust/plangraph-cli/src/site/resume_restart.rs",
+        "rust/plangraph-cli/tests/site_resume_cli.rs"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "printf '%s\\n' 'E1 resume_digest_reports_daemon_restart_loss_and_recovery' && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test site_resume_cli resume_digest_reports_daemon_restart_loss_and_recovery && printf '%s\\n' 'B1 resume_digest_leaves_unproved_restart_loss_unknown' && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test site_resume_cli resume_digest_leaves_unproved_restart_loss_unknown",
+      "window_class": null,
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 45000
+    }
+  }
+}

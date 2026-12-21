@@ -1,0 +1,7 @@
+path	disposition	budget	entry points	new or changed
+capabilities.toml	write	required	E1	changed
+changelog.d/LE-CODING-VM-NATIVE-CODEX-NO-BWRAP-SANDBOX.md	write	required	E1	new
+docs/host-tools.md	write	required	E1	changed
+docs/native-codex-writer.md	write	required	E1	changed
+rust/plangraph-cli/src/codex_readiness.rs	write	required	E1	changed
+rust/plangraph-cli/src/codex_readiness_tests.rs	write	required	E1	changed
