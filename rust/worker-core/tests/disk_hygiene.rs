@@ -77,6 +77,12 @@ fn aged_rust_target(tree: &Path, size: usize) -> PathBuf {
     path
 }
 
+/// Construct every cleanup CLI fixture through the same environment boundary.
+fn hygiene_command() -> Command {
+    support::hygiene_command(env!("CARGO_BIN_EXE_pg-disk-hygiene"))
+}
+
+/// Execute cleanup with an isolated checkout, scratch root and process reader.
 fn run_pressure_cli(
     home: &Path,
     repo: &Path,
@@ -85,10 +91,24 @@ fn run_pressure_cli(
     state: &str,
     mode: &str,
 ) -> std::process::Output {
+    pressure_cli(home, repo, root, reader, state, mode)
+        .output()
+        .unwrap()
+}
+
+fn pressure_cli(
+    home: &Path,
+    repo: &Path,
+    root: &Path,
+    reader: &Path,
+    state: &str,
+    mode: &str,
+) -> Command {
     let pins = home.join("pins.json");
     fs::write(&pins, "[]").unwrap();
     let floor = u64::MAX.to_string();
-    Command::new(env!("CARGO_BIN_EXE_pg-disk-hygiene"))
+    let mut command = hygiene_command();
+    command
         .args([mode, "--cleanup-free-bytes", &floor, "--repo"])
         .arg(repo)
         .arg("--root")
@@ -100,13 +120,10 @@ fn run_pressure_cli(
         .arg("--state")
         .arg(home.join(state))
         .env("HOME", home)
-        .env_remove("XDG_CACHE_HOME")
         .env("PLANGRAPH_CARGO_TARGET_DIR", home.join("shared"))
-        .env_remove("PLANGRAPH_WORKTREE_MOUNTS")
         .env("PG_PROCESS_INVENTORY", "reader")
-        .env("PG_PROCESS_CWD_READER", reader)
-        .output()
-        .unwrap()
+        .env("PG_PROCESS_CWD_READER", reader);
+    command
 }
 
 #[test]
@@ -483,7 +500,7 @@ fn disk_hygiene_cli_errors_replace_stale_report() {
     let tmp = tempfile::tempdir().unwrap();
     let state = tmp.path();
     fs::write(state.join("disk-hygiene.json"), r#"{"alarm":false}"#).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_pg-disk-hygiene"))
+    let output = hygiene_command()
         .args([
             "--repo", "/missing", "--root", "/missing", "--pins", "/missing", "--state",
         ])
@@ -499,7 +516,7 @@ fn disk_hygiene_cli_errors_replace_stale_report() {
 #[test]
 fn disk_hygiene_cli_refuses_conflicting_modes() {
     let tmp = tempfile::tempdir().unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_pg-disk-hygiene"))
+    let output = hygiene_command()
         .args(["--apply", "--dry-run", "--state"])
         .arg(tmp.path())
         .output()
@@ -516,7 +533,7 @@ fn disk_hygiene_guard_failure_replaces_stale_healthy_report() {
     let pins = tmp.path().join("pins.json");
     fs::write(&pins, "[]").unwrap();
     fs::create_dir_all(tmp.path().join("runs/stray")).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_pg-disk-hygiene"))
+    let output = hygiene_command()
         .arg("--repo")
         .arg(tmp.path())
         .arg("--root")
@@ -685,7 +702,7 @@ fn disk_hygiene_cli_trims_over_cap_idle_pool_slots_beside_the_shared_target() {
         &reader,
         "#!/bin/sh\necho '{\"version\":1,\"cwds\":[],\"open_paths\":[],\"cargo_targets\":[]}'\n",
     );
-    let output = Command::new(env!("CARGO_BIN_EXE_pg-disk-hygiene"))
+    let output = hygiene_command()
         .args(["--apply", "--shared-target-cap-bytes", "2048", "--repo"])
         .arg(&repo)
         .arg("--root")
@@ -779,3 +796,6 @@ fn outbox_failure_keeps_the_pressure_report() {
 
 #[path = "disk_hygiene/protected_projects.rs"]
 mod protected_projects;
+
+#[path = "disk_hygiene/ws.rs"]
+mod ws;

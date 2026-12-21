@@ -283,14 +283,14 @@ pub use windows::{try_exclusive_lease, try_shared_lease};
 /// Keep the returned guard alive for the entire reclaim; never unlink the lock.
 #[cfg(unix)]
 pub fn try_exclusive_lease(target: &Path) -> io::Result<Option<ExclusiveLease>> {
-    try_lease(target, libc::LOCK_EX, false)
+    try_lease(target, libc::LOCK_EX, false, true)
 }
 
 /// Nonblocking shared flock on the same lock file: held by every user of the target, refused
 /// only while reclaim holds the exclusive one.
 #[cfg(unix)]
 pub fn try_shared_lease(target: &Path) -> io::Result<Option<ExclusiveLease>> {
-    try_lease(target, libc::LOCK_SH, false)
+    try_lease(target, libc::LOCK_SH, false, true)
 }
 
 /// Guard a writer from start through child exit using the same lease as preflight.
@@ -300,7 +300,7 @@ pub fn writer_lease(target: &Path) -> io::Result<CacheLease> {
         .parent()
         .ok_or_else(|| io::Error::other("cache root needs a parent"))?;
     std::fs::create_dir_all(parent)?;
-    try_lease(target, libc::LOCK_SH, false)?.ok_or_else(writer_busy)
+    try_lease(target, libc::LOCK_SH, false, true)?.ok_or_else(writer_busy)
 }
 
 #[cfg(target_os = "linux")]
@@ -312,13 +312,28 @@ fn writer_busy() -> io::Error {
 }
 
 #[cfg(target_os = "linux")]
+/// Acquire a shared or exclusive lease for a verified target on a mounted filesystem.
 pub(crate) fn try_mounted_lease(target: &Path, exclusive: bool) -> io::Result<Option<CacheLease>> {
     let mode = if exclusive {
         libc::LOCK_EX
     } else {
         libc::LOCK_SH
     };
-    try_lease(target, mode, true)
+    try_lease(target, mode, true, true)
+}
+
+/// Honor an existing producer lease without leaving a lock file in an unmanaged checkout.
+/// An absent lock is allowed and a held lock returns `WouldBlock`.
+#[cfg(target_os = "linux")]
+pub(crate) fn try_existing_exclusive_lease(target: &Path) -> io::Result<Option<CacheLease>> {
+    match try_lease(target, libc::LOCK_EX, true, false) {
+        Ok(None) => Err(io::Error::new(
+            io::ErrorKind::WouldBlock,
+            "Cargo target is leased",
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        result => result,
+    }
 }
 
 /// Resolve the lease filename shared with the Cargo cache's other callers.
@@ -394,16 +409,18 @@ pub fn try_preflight_lease(
 }
 
 #[cfg(unix)]
+/// Open and lock a target sidecar. Mounted leases reject redirected or non-regular files.
 fn try_lease(
     target: &Path,
     mode: libc::c_int,
     #[allow(unused_variables)] mounted: bool,
+    create: bool,
 ) -> io::Result<Option<CacheLease>> {
     let path = lease_lock_path(target)?;
     #[cfg(target_os = "linux")]
     let parent = path.parent().expect("lease path has a parent");
     let mut options = OpenOptions::new();
-    options.read(true).append(true).create(true);
+    options.read(true).append(true).create(create);
     #[cfg(target_os = "linux")]
     if mounted {
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);

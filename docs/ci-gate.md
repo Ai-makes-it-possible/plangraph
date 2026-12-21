@@ -92,6 +92,10 @@ whole workspace. Historical bases retain separate Windows jobs for
 
 The Omnigraph deployment tests embed `deploy/bootstrap.sh` and
 `deploy/bootstrap.ps1`. The selector registers both scripts as Rust inputs.
+An edit to `deploy/systemd/hand-writer-reaper.env.example` selects the
+`rust` job. Host-sync embeds the template to provision the environment
+shared by the disk hygiene and pressure services, and its installer test
+checks the installed contents.
 The `pg-policy` repository-configuration tests also read `.mcp.json` and
 `skills/batch-writer/references/procedures.md`, so the selector tracks both files.
 

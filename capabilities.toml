@@ -217,6 +217,15 @@ documentation = "docs/lane-lifetime.md"
 ["pg-disk-hygiene own-user process inventory"]
 documentation = "docs/host-tools.md#single-user-process-inventory"
 
+["pg-disk-hygiene hand-writer target cleanup"]
+documentation = "docs/pg-reap.md#hand-writer-target-hygiene"
+
+["pg-disk-hygiene temporary filesystem quota cleanup"]
+documentation = "docs/host-tools.md#temporary-filesystem-quota-cleanup"
+
+["pg-disk-hygiene pressure build pause"]
+documentation = "docs/operations/worker-disks.md#build-pressure-sampler"
+
 ["plangraph land-train drive"]
 documentation = "docs/landing-train.md#drive-observed-parallel-trains"
 

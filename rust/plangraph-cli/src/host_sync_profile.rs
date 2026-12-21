@@ -157,17 +157,16 @@ fn changed_keys(
         .collect())
 }
 
-/// Exclude profile defaults overridden by the installed unit's operator environment files.
+/// Exclude profile defaults overridden by the shipped unit's operator environment files.
 fn operator_keys(home: &Path, unit: &str) -> io::Result<std::collections::BTreeSet<String>> {
     let config = home.join(".config/plangraph");
     let base = projected_env(&read_optional(&config.join("plangraph.env"))?, "")?;
     let mut text = base;
     if unit == "pg-disk-hygiene.service" {
-        for file in [
-            "host-link.env",
-            "disk-hygiene.env",
-            "disk-hygiene-service.env",
-        ] {
+        let service = include_str!("../../../deploy/systemd/pg-disk-hygiene.service");
+        for (file, _) in crate::deploy_manifest::scan::environment_files(service)
+            .filter(|(file, _)| *file != "plangraph.env")
+        {
             text.push('\n');
             text.push_str(&read_optional(&config.join(file))?);
         }
@@ -363,6 +362,21 @@ pub(super) fn run(args: &[OsString]) -> i32 {
         eprintln!("FAIL host profile: {error}");
         1
     })
+}
+
+/// A shared hand-writer setting can override a hygiene profile default.
+#[test]
+fn disk_hygiene_profile_honors_hand_writer_site_settings() {
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join(".config/plangraph");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(
+        config.join("hand-writer-reaper.env"),
+        "PLANGRAPH_BUILD_MOUNTS=fixture\n",
+    )
+    .unwrap();
+    let keys = operator_keys(home.path(), "pg-disk-hygiene.service").unwrap();
+    assert!(keys.contains("PLANGRAPH_BUILD_MOUNTS"), "{keys:?}");
 }
 
 /// A locked or corrupt observation store cannot fence host profile processing.
