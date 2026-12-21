@@ -85,8 +85,8 @@ so its changelog check can run without a nested Cargo build.
 
 The `rust/pg-hook/**` rule maps the hook crate to this doc. The shared workspace
 manifest and lock file remain unmapped under the docs map's shared-file policy.
-The writer commit hook checks documentation against its proposed commit tree
-through the shared Rust checker.
+The commit hook checks the staged tree with CI's Rust docs-map policy. Its test publishes
+the gate script through the shared fixture writer. The writer gate also verifies the changelog.
 Merge policy tests retain the unique crate-local mapping and its existing doc,
 and preserve all workspace members in main's path order, including `pg-reap`.
 Hook ports, property tests, 14-day zero-diff observation, rollback canary and settings
@@ -192,7 +192,7 @@ into the checkout's `tools/hooks`, and sets worktree-scoped `core.hooksPath` to 
 (including its existing pre-push). Re-run after changing the Rust entry point or validator.
 The installer snapshots `tools/ci_commit_gate.py` into the ignored
 `tools/hooks/.commit-msg-gate`; the binary calls that installed validator: both CI and Git use `message_violations` for Writer, strict Hand-Edit,
-and `Changelog: skip (<reason>)` validation. An active merge (`MERGE_HEAD`) bypasses the hook.
+and `Changelog: skip (<reason>)` validation. An active merge (`MERGE_HEAD`) bypasses trailer checks and still runs the staged docs-map check.
 Missing files, interpreters, and failed Git probes refuse the commit.
 Git editor comments are stripped for validation with `git stripspace --strip-comments`
 (respecting `core.commentChar` and `core.commentString`); the original message file stays intact.
@@ -233,8 +233,8 @@ in [Public repository](PUBLIC.md). Native writers also get a staged whitespace
 check. The writer passes its assigned item keys in
 `PG_WRITER_PLAN_ITEMS`. The message hook validates the proposed index and
 message with the shared trailer, test-removal, documentation, and private-word
-checks, and checks formatting on the staged Rust tree. Setup refreshes its
-previous hook and keeps custom pre-commit hooks. The commit-message gate also
+checks, and checks formatting on the staged Rust tree. Setup recognizes managed pre-commit binaries
+by their installer and writer-gate strings and preserves custom hooks. The commit-message gate also
 checks staged whitespace. It checks the staged candidate with the shared
 language policy and the worker's pinned base. A Python freeze refusal names
 the affected file, gives the Rust port instructions, and records the diagnostic
@@ -371,18 +371,33 @@ such as `-E 'test(=checks::one_case)'` qualifies as a targeted run.
 
 ## Pre-push open PR check
 
-The Rust checker in `pg_hook::pre_push` checks incoming merge parents.
+The Git hook checks whitespace and trailers for each pushed branch tip.
+`plangraph pre-push-open-pr` then checks incoming merge parents in Rust.
 The exact destination `refs/heads/alpha` skips the check without querying
 GitHub. Writer refs may merge history reachable from their recorded launch
-base or published `origin/main`. The native writer can supply the immutable
-launch SHA in `PLANGRAPH_WRITER_LAUNCH_BASE`. The rule covers the first push,
+base or published `origin/main`. The native writer passes the immutable launch
+SHA in `PLANGRAPH_WRITER_LAUNCH_BASE`. The rule covers the first push,
 including before any PR exists or when GitHub is unavailable.
 
 Other branches use the live open-PR snapshot and exact folds from their
-recognized PR plan or local batch record. An advanced foreign PR still counts
-when it contains the merged parent. A malformed snapshot refuses the push.
+recognized PR plan or local batch record. A foreign PR counts if it contains
+the parent and lacks the merge itself. A malformed snapshot refuses the push.
 The checker accepts `--snapshot BASE HEAD OPEN_HEADS FOLDED_HEADS CWD` to
 evaluate the same ancestry policy with files. An empty folded-heads or
 working-directory argument uses no folded parts or the current directory.
-The `run_with_prior_ci` entry point lets the caller check CI evidence for the
-exact head of an existing same-repository PR.
+The commit gate reports snapshot refusals alongside trailer violations.
+
+The exact destinations `refs/heads/beta` and `refs/heads/beta-2` require the
+[land driver's candidate admission](landing-train.md#beta-push-admission).
+A first push of a manifest-backed `land/train-*` candidate uses the existing
+manifest check to stage it for CI. The hook passes the destination branch and
+pushed SHA independently of the heads file. Direct callers can pass `--branch`
+with any heads file or use the generated shared Git manifest.
+
+Updates to beta or an existing same-repository PR with a failed Tests attempt
+require the same head's [replay receipt](landing-train.md#replay-earlier-ci-failures).
+The refusal names the attempt and failed jobs. The checker exposes
+`pg_hook::pre_push::run_with_prior_ci` for the PR check.
+
+Pushed-tree fixtures link the Rust checker directly. The full-hook fixture
+uses the Cargo-built CLI and a local forge response.

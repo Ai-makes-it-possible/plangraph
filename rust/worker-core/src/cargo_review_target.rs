@@ -10,6 +10,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Prefix for the adapter's private review scratch directories.
+pub const REVIEW_SCRATCH_PREFIX: &str = "plangraph-claude-review-";
+
 /// The original private Cargo target selected by the adapter for one review attempt.
 #[derive(Clone)]
 pub struct ReviewCargoTarget {
@@ -20,18 +23,29 @@ pub struct ReviewCargoTarget {
 }
 
 impl ReviewCargoTarget {
+    /// Return the verified target path for launch handoff.
+    pub fn path(&self) -> &Path {
+        &self.target
+    }
+
+    /// Reclaim a private target the launcher still owns and has never given to a reviewer.
+    pub fn reclaim_before_launch(&self) -> io::Result<bool> {
+        self.reclaim_owned(None, "discarded-review-cargo-target")
+    }
+
     /// Capture the target identity before launching, under this run's private scratch boundary.
-    pub fn capture(state: &Path, run_id: &str, scratch: &Path, target: &Path) -> Option<Self> {
+    pub fn capture(state: &Path, run_id: &str, target: &Path) -> Option<Self> {
         if !valid_run_id(run_id) {
             return None;
         }
         let state = state.canonicalize().ok()?;
         let boundary = state.join("launch").join(run_id);
+        let scratch = target.parent()?;
         if scratch.parent()? != boundary
             || !scratch
                 .file_name()?
                 .to_str()?
-                .starts_with("plangraph-claude-review-")
+                .starts_with(REVIEW_SCRATCH_PREFIX)
             || target != scratch.join("cargo-target")
             || target.canonicalize().ok()? != target
         {
@@ -57,11 +71,15 @@ impl ReviewCargoTarget {
                 Some(&self.state),
             );
         }
+        self.reclaim_owned(repo, "reaped-review-cargo-target")
+    }
+
+    fn reclaim_owned(&self, repo: Option<&Path>, rule: &str) -> io::Result<bool> {
         reclaim_guarded(
             &self.boundary,
             &self.target,
             &self.original,
-            (repo, Some(&self.state), "reaped-review-cargo-target"),
+            (repo, Some(&self.state), rule),
             |_| true,
         )
     }

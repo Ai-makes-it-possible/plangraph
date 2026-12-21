@@ -1,0 +1,135 @@
+use super::{oversight, oversight_command};
+use serde_json::{json, Value};
+use std::{fs, path::Path};
+
+fn seed_feeder(home: &Path) {
+    let feeder = home.join(".local/state/plangraph/feeder");
+    fs::create_dir_all(&feeder).unwrap();
+    fs::write(
+        feeder.join("events.jsonl"),
+        include_str!("../fixtures/oversight/feeder-error.jsonl"),
+    )
+    .unwrap();
+}
+
+fn seed_registry(config: &Path, role: &str) {
+    let mut registry: Value = serde_json::from_str(include_str!(
+        "../../../../docs/schemas/examples/hosts.example.json"
+    ))
+    .unwrap();
+    let local = registry["self"].clone();
+    let hosts = registry["hosts"].as_array_mut().unwrap();
+    hosts.retain(|host| host["id"] == local);
+    hosts[0]["env"]["PG_HOST_ROLES"] = json!(role);
+    fs::create_dir_all(config).unwrap();
+    fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
+}
+
+#[test]
+fn due_check_uses_deploy_roles_with_environment_precedence() {
+    for (env_role, file_role, matches) in [
+        (Some("worker"), "wsl", true),
+        (Some("wsl"), "worker", false),
+        (Some(" \t "), "worker", true),
+        (None, "keeper", true),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().join(".config/plangraph");
+        let feeder = home.path().join(".local/state/plangraph/feeder");
+        fs::create_dir_all(&config).unwrap();
+        fs::create_dir_all(&feeder).unwrap();
+        fs::write(config.join("host-roles"), file_role).unwrap();
+        fs::write(
+            feeder.join("events.jsonl"),
+            include_str!("../fixtures/oversight/feeder-error.jsonl"),
+        )
+        .unwrap();
+        let mut command = oversight_command(home.path());
+        if let Some(role) = env_role {
+            command.env("PG_HOST_ROLES", role);
+        }
+        let output = command.args(["run", "--due"]).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let inbox = oversight(home.path(), &["inbox", "--role", "overseer"]);
+        assert_eq!(inbox.contains("feeder.error"), matches, "{inbox}");
+    }
+}
+
+#[test]
+fn due_check_refuses_unknown_env_or_file_role_before_heartbeat() {
+    for (env_role, file_role) in [(Some("wroker"), "worker"), (None, "wroker")] {
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().join(".config/plangraph");
+        fs::create_dir_all(&config).unwrap();
+        fs::write(config.join("host-roles"), file_role).unwrap();
+        let mut command = oversight_command(home.path());
+        if let Some(role) = env_role {
+            command.env("PG_HOST_ROLES", role);
+        }
+        let output = command.args(["run", "--due"]).output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains("unknown host role \"wroker\""), "{stderr}");
+        let inbox = oversight(home.path(), &["inbox", "--role", "overseer"]);
+        assert!(inbox.starts_with("RUNNER STALE"), "{inbox}");
+    }
+}
+
+#[test]
+fn due_checks_use_the_registry_fallback_when_xdg_is_empty() {
+    let home = tempfile::tempdir().unwrap();
+    seed_feeder(home.path());
+    seed_registry(&home.path().join(".config/plangraph"), "worker");
+    let output = oversight_command(home.path())
+        .env("XDG_CONFIG_HOME", "")
+        .args(["run", "--due"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(oversight(home.path(), &["inbox", "--role", "overseer"]).contains("feeder.error"));
+}
+
+#[test]
+fn xdg_roles_and_inventory_use_the_same_location() {
+    let home = tempfile::tempdir().unwrap();
+    seed_feeder(home.path());
+    let config = home.path().join(".config/plangraph");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(config.join("hosts.json"), "{").unwrap();
+    fs::write(config.join("host-roles"), "wsl").unwrap();
+    let xdg = home.path().join("xdg");
+    seed_registry(&xdg.join("plangraph"), "worker");
+    for args in [&["run", "--due"][..], &["inbox", "--hosts", "all"][..]] {
+        let output = oversight_command(home.path())
+            .env("XDG_CONFIG_HOME", &xdg)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    }
+    assert!(oversight(home.path(), &["inbox", "--role", "overseer"]).contains("feeder.error"));
+}
+
+#[test]
+fn due_checks_refuse_a_malformed_or_invalid_role_registry() {
+    for diagnostic in ["hosts.json", "unknown host role"] {
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().join(".config/plangraph");
+        seed_registry(&config, "invalid-role");
+        if diagnostic == "hosts.json" {
+            fs::write(config.join("hosts.json"), "{").unwrap();
+        }
+        let output = oversight_command(home.path())
+            .args(["run", "--due"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(diagnostic),
+            "{output:?}"
+        );
+        assert!(
+            oversight(home.path(), &["inbox", "--role", "overseer"]).starts_with("RUNNER STALE")
+        );
+    }
+}

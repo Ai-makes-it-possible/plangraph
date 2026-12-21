@@ -1,6 +1,25 @@
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{evidence, gate, selection};
+
+/// A manually dispatched workflow retains the caller's explicit full selection.
+#[test]
+fn review_regression_ci_full_on_an_explicit_event() {
+    let argv = [
+        "--full",
+        "--event",
+        "workflow_dispatch",
+        "--head-ref",
+        "refs/heads/feature",
+    ]
+    .map(str::to_owned);
+    let args = super::args::Args::parse(&argv, &["full"], &["event", "head-ref"]).unwrap();
+    assert_eq!(
+        super::command::selection_mode(&args, args.candidate().unwrap()),
+        (true, false)
+    );
+}
 
 #[test]
 fn ci_select_always_job_list_has_all_four_policy_checks() {
@@ -17,6 +36,79 @@ fn needs(outputs: Value, jobs: &[&str]) -> Value {
         needs[job] = json!({"result": "success"});
     }
     needs
+}
+
+/// Compare the saved Python decisions without requiring the pre-port Git history.
+#[test]
+fn ci_select_selection_golden() {
+    #[derive(Deserialize)]
+    struct Golden {
+        paths: Vec<(String, [bool; 7])>,
+    }
+    let archive = include_bytes!("selection-golden.zip");
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(archive)).unwrap();
+    let fixture: Golden =
+        serde_json::from_reader(archive.by_name("selection.json").unwrap()).unwrap();
+    assert_eq!(fixture.paths.len(), 5671);
+    for (path, mut expected) in fixture.paths {
+        if matches!(
+            path.as_str(),
+            "deploy/omniroute/clients/models.md"
+                | "deploy/omniroute/README.md" // The central gateway cutover test reads this guide.
+                | "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv"
+                | "AGENTS.md"
+                | "skills/fleet-handoff/SKILL.md"
+                | "skills/batch-writer/references/procedures.md"
+                | "skills/plangraph-planning/references/task-contract.md"
+                | "src/plangraph/review/writer_brief.md"
+                | "tools/affected_tests.py"
+                | "tools/merge_batch_plan.py"
+                | ".github/actions/fleet-helper/action.yml"
+                | "README.md"
+                | "catalog/ai-registry.json"
+                | "catalog/ai-registry.schema.json"
+                | "changelog.d/MCP-SPAWNER-PROJECT-SERVER.md"
+                | "deploy/omniroute/clients/litellm/config.yaml"
+                | "deploy/omniroute/combos.json"
+                | "docs/ci-gate.md"
+                | "docs/contract/keeper-contract-v1-routes.md"
+                | "docs/native-codex-writer.md"
+                | "docs/operations/spawner-card-routing.md"
+                | "docs/operations/spawner-disk-admission.md"
+                | "docs/spawner-operations.md"
+                | "src/plangraph/config/improve_protected_paths.json"
+                | "src/plangraph/fleet_sync/__main__.py"
+                | "src/plangraph/fleet_sync/genconfig.py"
+                | "tests/_split_ci_environment.py"
+                | "tests/merge_batch_env.py"
+                | "tests/test_spawner_overflow.py"
+                | "tests/test_fleet_snapshot.py"
+                | "tests/fixtures/go_row_prefixes.json"
+                | "tools/sync-openhands-profiles.py"
+                // Paired native review routing imports the planner's seat family lookup.
+                | "src/plangraph/planner/seats.py"
+                // GO verifier tests exercise the Keeper run and waiver adapters.
+                | "src/plangraph/keeper/store_runs.py"
+                | "src/plangraph/keeper/store_waiver.py"
+                // Apply-batch dry-run uses these Python policy and transport modules.
+                | "src/plangraph/keeper/api.py"
+                | "src/plangraph/keeper/store_create.py"
+                | "src/plangraph/keeper/store_input.py"
+                | "src/plangraph/keeper/store_tiers.py"
+                | "examples/batch/demo-source.md"
+                | "tools/apply_batch.py"
+                | "tools/apply_batch_atomic.py"
+                | "tools/apply_batch_transport.py"
+        ) {
+            // These paths gained Rust coverage after the Python snapshot.
+            expected[2] = true;
+        }
+        assert_eq!(
+            selection::select(std::slice::from_ref(&path)),
+            expected,
+            "{path}"
+        );
+    }
 }
 
 /// Cover path classes and mixed diffs that a per-path golden test cannot exercise.
@@ -203,12 +295,23 @@ fn ci_select_landing_and_duplicate_evidence() {
     assert!(evidence::landing(&[auth, built, refused], &tree, 12).is_none());
     let statuses = [json!({"context": "train-ci", "state": "success",
         "creator": {"login": "github-actions[bot]"}, "description": format!("{tree} pr 37 run 12 attempt 1")})];
+    let runs = json!({"workflow_runs": [{"id": 12, "head_sha": tree, "event": "pull_request",
+        "status": "completed", "conclusion": "success", "run_attempt": 1}]});
     assert_eq!(
-        evidence::duplicate(&statuses, &tree, 37, 15),
+        evidence::duplicate(&statuses, &runs, &tree, &tree, 37, 15),
         Some("success")
     );
-    assert_eq!(evidence::duplicate(&statuses, &tree, 37, 12), None);
-    assert_eq!(evidence::duplicate(&statuses, &tree, 36, 15), None);
+    for (runs, head, pr, run) in [
+        (&Value::Null, tree.as_str(), 37, 15),
+        (&runs, "wrong head", 37, 15),
+        (&runs, tree.as_str(), 37, 12),
+        (&runs, tree.as_str(), 36, 15),
+    ] {
+        assert_eq!(
+            evidence::duplicate(&statuses, runs, head, &tree, pr, run),
+            None
+        );
+    }
 }
 
 /// Replay the old gate's tests, with the approved removal of the Windows requirement.

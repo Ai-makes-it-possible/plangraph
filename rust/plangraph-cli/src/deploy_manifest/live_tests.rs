@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 #[derive(Default)]
 struct Facts {
+    home: Option<PathBuf>,
     files: BTreeMap<PathBuf, Vec<u8>>,
     proof: Option<UnitProof>,
     artifacts: BTreeMap<String, ArtifactRecord>,
@@ -27,7 +28,7 @@ impl HostFacts for Facts {
     }
 
     fn home(&self) -> &Path {
-        Path::new("/fixture-home")
+        self.home.as_deref().unwrap_or(Path::new("/fixture-home"))
     }
 
     fn release_stamp(&self) -> Option<&str> {
@@ -44,6 +45,52 @@ impl HostFacts for Facts {
         }
         self.read_file(path).map(|bytes| hash(&bytes))
     }
+}
+
+/// Report the hold only after observing a stopped, disabled feeder timer.
+#[test]
+fn read_live_reports_owner_hold_for_the_feeder() {
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join(".config/plangraph");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("feeder.off"), "").unwrap();
+    let manifest = Manifest::parse(
+        "[[unit]]\nname='pg-feeder'\nfiles=['pg-feeder.timer']\nhosts=['keeper']\nfirst_run='fixture'",
+    ).unwrap();
+    let observe = |properties: &str| {
+        read_live(
+            &manifest,
+            &BTreeSet::new(),
+            Path::new("checkout"),
+            &BTreeSet::from(["keeper".into()]),
+            &Manager {
+                user: BTreeMap::from([("pg-feeder.timer".into(), properties.into())]),
+                ..Default::default()
+            },
+            &Facts {
+                home: Some(home.path().into()),
+                ..Default::default()
+            },
+        )
+        .remove(0)
+    };
+    let entries = [observe(
+        "LoadState=loaded\nUnitFileState=disabled\nActiveState=inactive",
+    )];
+    assert_eq!(entries[0].key, "unit:pg-feeder");
+    assert_eq!(entries[0].reason, "owner_hold");
+    for (enablement, activity) in [
+        ("enabled", "inactive"),
+        ("disabled", "active"),
+        ("enabled-runtime", "activating"),
+    ] {
+        let drift = observe(&format!(
+            "LoadState=loaded\nUnitFileState={enablement}\nActiveState={activity}"
+        ));
+        assert!(drift.state.pending(), "{drift:?}");
+        assert!(drift.reason.contains("feeder.off"), "{drift:?}");
+    }
+    assert!(observe("LoadState=loaded").state.pending());
 }
 
 #[derive(Default)]

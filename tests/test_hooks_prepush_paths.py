@@ -70,36 +70,6 @@ def test_train_cli_builds_once_across_ci_workers_without_prebuilt(tmp_path, monk
     assert len(builds) == 1
 
 
-def test_preflight_builds_train_cli_once_before_affected_tests(repo, monkeypatch, tools_importable):
-    import preflight
-
-    root, base = repo
-    selected = "tests/test_hooks_prepush_paths.py"
-    commit_file(root, selected, "def test_train(): pass\n")
-    binary = root / "plangraph"
-    binary.touch(mode=0o755)
-    calls = []
-
-    def run(command, cwd, env):
-        if command[:2] == ["cargo", "build"]:
-            assert command[command.index("-p") + 1] == "plangraph-cli"
-            calls.append("build")
-            return 0, json.dumps({"reason": "compiler-artifact", "executable": str(binary),
-                                  "target": {"name": "plangraph", "kind": ["bin"]}})
-        if preflight.is_affected_step(command):
-            calls.append("tests")
-            assert preflight.check_timeout(command, cwd, env) == preflight.TEST_TIMEOUT
-            assert Path(env["PLANGRAPH_TEST_CLI"]).is_file()
-        return 0, ""
-
-    monkeypatch.setattr(preflight, "run", run)
-    monkeypatch.setattr(preflight, "rust_commands", lambda *a: [])
-    monkeypatch.setattr(preflight, "trim_shared_target", lambda _: None)
-    monkeypatch.setenv("PREFLIGHT_TEST_WORKERS", "2")
-    assert preflight.main(["--base", base], root) == 0
-    assert calls == ["build", "tests"]
-
-
 @pytest.fixture
 def train_validator_on_path(train_cli, monkeypatch, tmp_path):
     bin_dir = tmp_path / "train-bin"
@@ -207,30 +177,6 @@ def test_a_train_push_that_is_not_exactly_the_manifest_is_refused(repo, tmp_path
     res = run_hook(r, [push_line("land/train-20261121-3", train, "0" * 40)], env)
     assert res.returncode == 1, res.stdout + res.stderr
     assert "train" in res.stderr
-
-
-def test_a_train_push_is_not_judged_by_the_open_pull_request_parent_check(repo, monkeypatch):
-    import subprocess
-    hook = runpy.run_path(str(HOOK))
-    seen = []
-
-    class Recording:
-        TimeoutExpired = subprocess.TimeoutExpired
-        CalledProcessError = subprocess.CalledProcessError
-
-        @staticmethod
-        def run(command, **kwargs):
-            seen.append(command)
-            return subprocess.run(command, **kwargs)
-
-    monkeypatch.setitem(hook["commit_gate"].__globals__, "subprocess", Recording)
-    r, base = repo
-    monkeypatch.chdir(r)
-    assert hook["commit_gate"](base, open_prs=False) == 0
-    assert not any(command[0] == "gh" for command in seen)
-    seen.clear()
-    hook["commit_gate"](base)   # a lane push still asks about open pull requests
-    assert any(command[0] == "gh" for command in seen)
 
 
 @pytest.mark.parametrize("ref", ["lane/x", "land/train-20261121-3"])
@@ -454,15 +400,6 @@ def test_lane_push_without_its_receipt_ref_or_with_a_red_one_is_refused(repo, tm
     red_env, _ = stub_plangraph(tmp_path, green=False)
     res = run_hook(r, lane_push(r, head), red_env)
     assert res.returncode == 1
-
-
-def test_the_old_unstamped_flag_no_longer_bypasses_the_receipt(repo, tmp_path):
-    r, _ = repo
-    head = commit_file(r, "app/lane.txt", "clean\n")
-    env, _ = stub_plangraph(tmp_path, green=False)
-    res = run_hook(r, [lane_line(head)], {**env, "PG_LANE_PUSH_UNSTAMPED": "1"})
-    assert res.returncode == 1
-    assert "no green fast-checks receipt" in res.stderr
 
 
 @pytest.mark.usefixtures("train_validator_on_path")

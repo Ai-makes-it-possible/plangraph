@@ -4,9 +4,13 @@
 //! through the current binary. Other verbs run in the configured checkout. A relative
 //! `--file` argument is resolved from the caller's directory first. Exit 124 means timeout.
 use super::config::{expand, SiteConfig};
+use crate::feeder::Env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
+
+mod router_write;
+pub(super) use router_write::evidence;
 
 pub const TIMEOUT_EXIT: i32 = 124;
 
@@ -73,7 +77,11 @@ fn preview_args(mut args: &[String]) -> Option<Vec<String>> {
                 json = true;
                 args = rest;
             }
-            [flag, _, rest @ ..] if matches("--config", flag) => args = rest,
+            [flag, value, rest @ ..]
+                if matches("--config", flag) && (value == "-" || !value.starts_with('-')) =>
+            {
+                args = rest;
+            }
             [flag, rest @ ..]
                 if flag
                     .split_once('=')
@@ -113,14 +121,8 @@ fn preview_args(mut args: &[String]) -> Option<Vec<String>> {
     Some(native)
 }
 
-/// Resolve profile authentication and select the client for the requested verb.
-pub fn plan(
-    home: &Path,
-    cfg: &SiteConfig,
-    role: &str,
-    args: &[String],
-    cwd: &Path,
-) -> Result<Invocation, String> {
+/// Resolve the private credential path and time budget for either Keeper client.
+fn profile_env(home: &Path, cfg: &SiteConfig, role: &str) -> Result<(Env, Duration), String> {
     let profile =
         cfg.keeper.profiles.get(role).ok_or_else(|| {
             format!("site config has no keeper.profiles.{role} (needs token_file)")
@@ -132,8 +134,28 @@ pub fn plan(
         .ok_or("site config has no keeper.url")?;
     let token = expand(home, &profile.token_file);
     private_file(&token).map_err(|e| format!("keeper.profiles.{role}.token_file: {e}"))?;
+    let env = Env::from([
+        ("PG_URL".into(), url),
+        ("PG_TOKEN_FILE".into(), token.to_string_lossy().into_owned()),
+    ]);
+    Ok((
+        env,
+        Duration::from_secs(profile.timeout_s.unwrap_or(cfg.keeper.timeout_s)),
+    ))
+}
+
+/// Resolve profile authentication and select the client for the requested verb.
+pub fn plan(
+    home: &Path,
+    cfg: &SiteConfig,
+    role: &str,
+    args: &[String],
+    cwd: &Path,
+) -> Result<Invocation, String> {
+    let (mut env, timeout) = profile_env(home, cfg, role)?;
     let checkout = expand(home, &cfg.paths.checkout);
     let src = checkout.join("src");
+    env.insert("PYTHONPATH".into(), src.to_string_lossy().into_owned());
     let args = absolute_file_args(args, cwd);
     let (program, args, cwd) = if let Some(preview) = preview_args(&args) {
         let binary = std::env::current_exe().map_err(|error| error.to_string())?;
@@ -150,12 +172,8 @@ pub fn plan(
         program,
         args,
         cwd,
-        env: vec![
-            ("PG_URL".into(), url),
-            ("PG_TOKEN_FILE".into(), token.to_string_lossy().into_owned()),
-            ("PYTHONPATH".into(), src.to_string_lossy().into_owned()),
-        ],
-        timeout: Duration::from_secs(profile.timeout_s.unwrap_or(cfg.keeper.timeout_s)),
+        env: env.into_iter().collect(),
+        timeout,
     })
 }
 

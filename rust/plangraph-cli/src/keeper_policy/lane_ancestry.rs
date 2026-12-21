@@ -86,7 +86,7 @@ pub(super) fn memo(
 }
 
 /// Keep unsupported or unreadable Git ancestry out of the memo.
-fn codes<'a>(
+pub(super) fn codes<'a>(
     repo: &gix::Repository,
     target: &str,
     tips: &'a BTreeSet<String>,

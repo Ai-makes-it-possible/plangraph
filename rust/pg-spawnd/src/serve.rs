@@ -11,10 +11,14 @@ use rmcp::{ErrorData as McpError, RoleServer, ServerHandler};
 use std::future::Future;
 use std::sync::Arc;
 
+#[path = "serve_rss.rs"]
+pub(crate) mod rss;
+
 pub(crate) struct SpawndServer {
     state: std::path::PathBuf,
     host: String,
     runs: Arc<crate::runs::Runs>,
+    rss: Arc<rss::Watch>,
 }
 
 impl ServerHandler for SpawndServer {
@@ -31,6 +35,7 @@ impl ServerHandler for SpawndServer {
         std::future::ready(Ok(crate::tools::list_tools()))
     }
 
+    /// Hold admission while the dispatcher handles a request for this server.
     fn call_tool(
         &self,
         request: CallToolRequestParams,
@@ -39,9 +44,13 @@ impl ServerHandler for SpawndServer {
         let state = self.state.clone();
         let host = self.host.clone();
         let runs = self.runs.clone();
+        let rss = self.rss.clone();
         async move {
             tokio::task::spawn_blocking(move || {
-                crate::tools::dispatch(&request, &state, &host, Some(&runs))
+                let _admission = rss.enter().ok_or_else(|| {
+                    McpError::internal_error("daemon is checking idle RSS restart", None)
+                })?;
+                crate::tools::dispatch(&request, &state, &host, Some(&runs), Some(&rss))
             })
             .await
             .map_err(|_| McpError::internal_error("tool task failed", None))?
@@ -97,17 +106,26 @@ fn slot_bind_cfg(
     }))
 }
 
+/// Recover ownership and bind background work to the same admission fence as MCP.
 fn prepare_supervisor(
     state: &std::path::Path,
     mut cfg: SupervisorCfg,
-) -> Result<(crate::reconcile_serve::Guard, Arc<Supervisor>), String> {
+) -> Result<
+    (
+        crate::reconcile_serve::Guard,
+        Arc<Supervisor>,
+        Arc<rss::Watch>,
+    ),
+    String,
+> {
     pg_worker_core::run::lifecycle::recover(state).map_err(|error| error.to_string())?;
     cfg.run.state_dir = state.into();
-    let recovery = crate::reconcile_serve::configured(state)?;
+    let rss = Arc::new(rss::Watch::from_env(state)?);
+    let recovery = crate::reconcile_serve::configured(state, rss.clone())?;
     cfg.slot_bind = daemon_slot_binding(state, recovery.owns_reconciliation())?;
-    crate::round_replan_ports::start(state.into());
     let supervisor = Arc::new(Supervisor::new(cfg).map_err(|e| e.to_string())?);
-    Ok((recovery, supervisor))
+    crate::round_replan_ports::start(state.into(), rss.clone());
+    Ok((recovery, supervisor, rss))
 }
 
 /// Serve MCP connections until the process is killed.
@@ -118,9 +136,9 @@ pub(crate) fn run(
     cfg: SupervisorCfg,
 ) -> Result<(), String> {
     let host = cfg.run.host.clone();
-    let (_recovery, supervisor) = prepare_supervisor(&state, cfg)?;
+    let (_recovery, supervisor, rss) = prepare_supervisor(&state, cfg)?;
     let path = crate::transport_unix::resolve_socket_path(socket.as_deref())?;
-    runtime()?.block_on(serve_unix(&path, state, supervisor, host))
+    runtime()?.block_on(serve_unix(&path, state, supervisor, host, rss))
 }
 
 #[cfg(unix)]
@@ -129,23 +147,36 @@ async fn serve_unix(
     state: std::path::PathBuf,
     supervisor: Arc<Supervisor>,
     host: String,
+    rss: Arc<rss::Watch>,
 ) -> Result<(), String> {
     let listener = crate::transport_unix::bind_listener(path)?;
     let runs = Arc::new(crate::runs::Runs::new(supervisor.clone()));
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let listener = tokio::net::UnixListener::from_std(listener).map_err(|e| e.to_string())?;
-    loop {
-        let (stream, _peer) = match listener.accept().await {
-            Ok(pair) => pair,
-            Err(e) if retryable_accept(&e) => {
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-                continue;
-            }
-            Err(e) => return Err(format!("accept failed: {e}")),
-        };
-        // Handshake failures (liveness probes that connect and close) are not
-        // fatal to the server.
-        spawn_session(stream, state.clone(), host.clone(), runs.clone());
+    let serving = async {
+        loop {
+            let (stream, _peer) = match listener.accept().await {
+                Ok(pair) => pair,
+                Err(e) if retryable_accept(&e) => {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    continue;
+                }
+                Err(e) => return Err(format!("accept failed: {e}")),
+            };
+            // Handshake failures (liveness probes that connect and close) are not
+            // fatal to the server.
+            spawn_session(
+                stream,
+                state.clone(),
+                host.clone(),
+                runs.clone(),
+                rss.clone(),
+            );
+        }
+    };
+    tokio::select! {
+        result = serving => result,
+        result = rss.clone().watch(supervisor) => result,
     }
 }
 
@@ -157,11 +188,11 @@ pub(crate) fn run(
     cfg: SupervisorCfg,
 ) -> Result<(), String> {
     let host = cfg.run.host.clone();
-    let (_recovery, supervisor) = prepare_supervisor(&state, cfg)?;
+    let (_recovery, supervisor, rss) = prepare_supervisor(&state, cfg)?;
     if socket.is_some() {
         return Err("--socket is unsupported; use the per-user pg-spawnd pipe".into());
     }
-    runtime()?.block_on(serve_windows(state, supervisor, host))
+    runtime()?.block_on(serve_windows(state, supervisor, host, rss))
 }
 
 #[cfg(windows)]
@@ -169,16 +200,29 @@ async fn serve_windows(
     state: std::path::PathBuf,
     supervisor: Arc<Supervisor>,
     host: String,
+    rss: Arc<rss::Watch>,
 ) -> Result<(), String> {
     let mut first_instance = true;
     let runs = Arc::new(crate::runs::Runs::new(supervisor.clone()));
-    loop {
-        let server = crate::transport_windows::create_pipe_server(first_instance)?;
-        first_instance = false;
-        if server.connect().await.is_err() {
-            continue;
+    let serving = async {
+        loop {
+            let server = crate::transport_windows::create_pipe_server(first_instance)?;
+            first_instance = false;
+            if server.connect().await.is_err() {
+                continue;
+            }
+            spawn_session(
+                server,
+                state.clone(),
+                host.clone(),
+                runs.clone(),
+                rss.clone(),
+            );
         }
-        spawn_session(server, state.clone(), host.clone(), runs.clone());
+    };
+    tokio::select! {
+        result = serving => result,
+        result = rss.clone().watch(supervisor) => result,
     }
 }
 
@@ -187,13 +231,22 @@ fn spawn_session<S>(
     state: std::path::PathBuf,
     host: String,
     runs: Arc<crate::runs::Runs>,
+    rss: Arc<rss::Watch>,
 ) where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     tokio::spawn(async move {
         if let Ok(Ok(service)) = tokio::time::timeout(
             handshake_timeout(),
-            rmcp::serve_server(SpawndServer { state, host, runs }, stream),
+            rmcp::serve_server(
+                SpawndServer {
+                    state,
+                    host,
+                    runs,
+                    rss,
+                },
+                stream,
+            ),
         )
         .await
         {

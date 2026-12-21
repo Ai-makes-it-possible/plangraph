@@ -117,15 +117,32 @@ pub fn supervise(cmd: Command, opts: &Opts) -> io::Result<Supervised> {
 /// replaced by `CREATE_SUSPENDED | CREATE_NO_WINDOW` (the child is never
 /// interactive).
 pub fn supervise_with_cancel(
+    cmd: Command,
+    opts: &Opts,
+    cancelled: &dyn Fn() -> bool,
+) -> io::Result<Supervised> {
+    supervise_observed(cmd, opts, cancelled, |_| {})
+}
+
+/// Changes in ownership of the supervised child.
+pub enum ChildEvent {
+    Spawned(u32),
+    Reaped(std::process::ExitStatus),
+}
+
+/// Report child start and reap separately from output drainage and caller cleanup.
+pub fn supervise_observed(
     mut cmd: Command,
     opts: &Opts,
     cancelled: &dyn Fn() -> bool,
+    mut observe: impl FnMut(ChildEvent),
 ) -> io::Result<Supervised> {
     let (reader, writer) = io::pipe()?;
     crate::host_command::child_stdin(&mut cmd, None)
         .stdout(writer.try_clone()?)
         .stderr(writer);
     let (group, mut child) = platform::Group::spawn(&mut cmd)?;
+    observe(ChildEvent::Spawned(child.id()));
     drop(cmd); // closes our copies of the write end so the reader sees EOF
     let start = Instant::now();
     let last = Arc::new(AtomicU64::new(0));
@@ -144,7 +161,9 @@ pub fn supervise_with_cancel(
                 // the group on Unix, so the reader cannot block on a survivor.
                 group.kill();
                 // Concrete std::process::Child offers no try_wait error injection.
-                let _ = child.wait();
+                if let Ok(status) = child.wait() {
+                    observe(ChildEvent::Reaped(status));
+                }
                 // Dropping the Windows Group closes the job handle; the Unix
                 // one is a plain pgid, hence the lint allowance.
                 #[allow(clippy::drop_non_drop)]
@@ -184,6 +203,7 @@ pub fn supervise_with_cancel(
     };
     // Leave nothing behind (orphans would also keep the pipe open).
     group.kill();
+    observe(ChildEvent::Reaped(status));
     // Close the group before the join on every exit path: closing the job
     // handle sweeps any survivor (`KILL_ON_JOB_CLOSE`), so the reader can
     // never block on one (the Unix Group is a plain pgid, hence the lint

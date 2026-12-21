@@ -126,6 +126,7 @@ mod builds {
         assert!(!pin.primary.exists());
     }
 
+    /// Only a measured shortage can trigger the release's cache-reclaim retry.
     #[test]
     fn build_target_reports_every_mount_below_floor() {
         let (_temp, probe) = fixture();
@@ -133,7 +134,9 @@ mod builds {
         let admit = |percent| resolve(&probe, Some(&list), percent, None);
         let (a, b) = (probe.mounts[0].display(), probe.mounts[1].display());
         probe.free.set([4 * GIB, 8 * GIB]);
-        assert_eq!(admit(None).unwrap_err().to_string(), format!("disk_low: no work mount meets 5 GiB and 10% free ({a}: 4294967296 of 107374182400 bytes free; {b}: 8589934592 of 107374182400 bytes free)"));
+        let low = admit(None).unwrap_err();
+        assert_eq!(low.kind(), std::io::ErrorKind::StorageFull);
+        assert_eq!(low.to_string(), format!("disk_low: no work mount meets 5 GiB and 10% free ({a}: 4294967296 of 107374182400 bytes free; {b}: 8589934592 of 107374182400 bytes free)"));
         for (percent, reason) in [
             ("ten", "invalid free percentage"),
             ("0", "free percentage must be in 1..=99"),

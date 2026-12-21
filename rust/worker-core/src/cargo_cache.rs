@@ -15,6 +15,7 @@ mod review_target;
 #[cfg(unix)]
 pub use review_target::{
     reclaim_finished_review_target, reclaim_finished_review_target_for, ReviewCargoTarget,
+    REVIEW_SCRATCH_PREFIX,
 };
 
 pub fn shared_cache_roots() -> io::Result<Vec<PathBuf>> {
@@ -334,6 +335,62 @@ pub fn lease_lock_path(target: &Path) -> io::Result<PathBuf> {
         .parent()
         .ok_or_else(|| io::Error::other("cache root needs a parent"))?;
     Ok(parent.join(name))
+}
+
+/// Resolve the owning directory without following a redirected target leaf.
+pub fn physical_target(target: &Path) -> io::Result<PathBuf> {
+    let target = std::path::absolute(target)?;
+    let name = target
+        .file_name()
+        .ok_or_else(|| io::Error::other("cache root needs a name"))?;
+    let parent = target
+        .parent()
+        .ok_or_else(|| io::Error::other("cache root needs a parent"))?;
+    let physical = crate::workspace_launch::resolved(parent)
+        .map_err(io::Error::other)?
+        .join(name);
+    match physical.symlink_metadata() {
+        Ok(info) if !info.is_dir() || info.file_type().is_symlink() => Err(io::Error::other(
+            "Cargo target leaf must be a plain directory",
+        )),
+        Ok(_) => Ok(physical),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(physical),
+        Err(error) => Err(error),
+    }
+}
+
+/// Try the cleanup lock with the existing mount anchor for a mounted build.
+pub fn try_preflight_lease(
+    target: &Path,
+    pin: &crate::cargo_build_target::Placement,
+) -> io::Result<Option<ExclusiveLease>> {
+    let parent = target
+        .parent()
+        .ok_or_else(|| io::Error::other("cache root needs a parent"))?;
+    let name = target
+        .file_name()
+        .ok_or_else(|| io::Error::other("cache root needs a name"))?;
+    #[cfg(target_os = "linux")]
+    if pin.mount.is_some()
+        && pin
+            .primary
+            .parent()
+            .is_some_and(|root| parent.starts_with(root))
+    {
+        let mount = BuildMount::open(pin)?.ok_or_else(|| pin.lost_mount())?;
+        let parent = mount.directory(parent)?;
+        let anchored = crate::disk_runtime::fd_path(&parent).join(name);
+        let lease = try_mounted_lease(&anchored, true)?;
+        mount.revalidate()?;
+        return Ok(lease);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = name;
+    if pin.mount.is_some() {
+        pin.revalidate()?;
+    }
+    std::fs::create_dir_all(parent)?;
+    try_exclusive_lease(target)
 }
 
 #[cfg(unix)]

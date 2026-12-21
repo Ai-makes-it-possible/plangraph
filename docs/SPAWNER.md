@@ -72,8 +72,8 @@ family to a single owner. A route with fewer than two eligible families refuses
 before booking, and a failed seat in the initial group prevents approval.
 
 A native writer places its fast checks on the least-loaded eligible fleet host (see [native writer run contract](native-codex-writer.md#fast-check-placement)); `plangraph-spawn resume RUN_ID --prompt-file PATH` resumes a fix round on the owning host ([resume](native-codex-writer.md#resume-a-fix-round)).
-The placement probe receives the writer's Cargo target reservation. The check runner configures Cargo on the host that executes the check.
-The writer also passes its previous named fast-check failures to that host so the tests can replay before the affected suite.
+The placement probe receives the writer's Cargo target reservation. The check runner configures Cargo on the host that executes the check. Standalone native preflight uses the mount settings carried by its request when it has no launcher pin.
+The writer passes its previous named fast-check failures to that host for replay before the affected suite and retries on its own host when the remote check times out under load.
 
 Python spawn identity removes repeated copies of the same project prefix before launching (for example, `demo:demo:KEY` becomes `demo:KEY`); other colon-qualified IDs remain intact. Record-derived completion SHAs must be exactly 40 hex characters, without trailing newlines; malformed heads refuse immediately rather than entering the persistence retry budget.
 The `evidence.json` manual path also refuses any supplied `item_key` or `key` that differs from `--key`, including null or conflicting aliases, before reading reviewer tokens or posting. Missing-seat events are deduplicated against launch events and remain persisted on dry runs and queue refusals.
@@ -114,9 +114,9 @@ from the worker-core hosts registry (`$XDG_CONFIG_HOME/plangraph/hosts.json`,
 or `~/.config/plangraph/hosts.json`), the same location used by fleet-sync.
 Local identity is `PLANGRAPH_HOST_NAME` when set, otherwise registry `self`;
 IDs and aliases resolve case-insensitively. The registry also supplies SSH
-routes, eligible roles, and the `public_repos` list of approved repository
-IDs (default `plangraph`). A public repository is matched by its Git common
-directory, so a linked worktree at any depth counts as the registered
+routes, eligible roles, and the `public_repos` list of approved repository IDs (default `plangraph`).
+The spawner derives routes through the Rust registry projection. Remote `ps` keeps its `ps-hosts.json` routes when the bounded lookup cannot return valid route maps.
+A public repository is matched by its Git common directory, so a linked worktree at any depth counts as the registered
 checkout it belongs to. A host takes remote work only with `remote_placement: true`. Missing registry caps exclude a host from overflow. Local admission uses
 conservative defaults of floor 3000 MB and role 2048 MB when the registry is
 unavailable. The independent OOM guard (D-5057/D-5075) still applies.
@@ -171,7 +171,7 @@ An implement run can place an explicit cwd on a ready registry worker when the c
 
 ### Installed run queries
 
-See [installed spawner run queries](operations/spawner-run-queries.md) for the launcher, owner receipts, and bounded waits.
+See [installed spawner run queries](operations/spawner-run-queries.md) for the launcher, owner receipts, bounded waits, and the release fixture.
 
 A queued admission is rechecked for cancellation before placement, removed when a host accepts it, and finalized as failed if admission raises an exception. A native writer waiting for a build host records each worker refusal in its queue entry.
 An acceptance needs a `FILES READ:` line naming an opened repository file. Missing file evidence advances to the next leg in the same run, as do quota refusals, including zero-exit CLI refusals. `--no-fallthrough` stops after the failed leg and retains its reason. See [review quota fallthrough](review-quota-fallthrough.md).
@@ -217,7 +217,7 @@ and retains ordered creation evidence in `worktree_attempts`; `base_sha` is the
 attempt's starting commit (main head or continuation tip). A failed fixer creation
 records no worktree and a null cwd, never its parent's path. Runner `JobInfo.cwd`,
 process cwd and child PWD use that path. With the flag off, cwd is unchanged;
-dry runs create nothing. Admission fetches origin's default branch (an `origin/HEAD` that names a branch the remote lacks, as in a clone of a lane checkout, is unknown and the default is `main`) and refuses stale workers and continuations (`base_stale`); a review or judge of a `diff_ref` head is admitted on a lagging checkout or head when that head merges into the fetched origin tip without a conflict (`git merge-tree`; the run records `base_behind`), and refused `base_stale` on a conflict or a failed fetch; a card `base_decision` needs scoped operator proof from the configured decision authority to waive known lag; cleanup removes only unadmitted attempts created by this run and never continuations; detached CLI waits for admission (180-second timeout: `base_admission_timeout`, exit 1); the pre-launch leg probes inside that wait get a third of the timeout each and half in all per spawn (`leg_probe.ProbeBudget`), so a dispatched probe timeout books a probe failure and the spawn can fail over until it refuses `probe_budget_exhausted`; no pg-reap lock sharing is
+dry runs create nothing. Admission fetches origin's default branch (an `origin/HEAD` that names a branch the remote lacks, as in a clone of a lane checkout, is unknown and the default is `main`) and refuses stale workers and continuations (`base_stale`); a review or judge of a `diff_ref` head is admitted on a lagging checkout or head when that head merges into the fetched origin tip without a conflict (`pg-spawnd base-fresh --merges-cleanly` runs Git merge-tree; the run records `base_behind`), and refused `base_stale` on a conflict or a failed fetch; a card `base_decision` needs scoped operator proof from the configured decision authority to waive known lag; cleanup removes only unadmitted attempts created by this run and never continuations; detached CLI waits for admission (180-second timeout: `base_admission_timeout`, exit 1); the pre-launch leg probes inside that wait get a third of the timeout each and half in all per spawn (`leg_probe.ProbeBudget`), so a dispatched probe timeout books a probe failure and the spawn can fail over until it refuses `probe_budget_exhausted`; no pg-reap lock sharing is
 implemented, and enabling by default and the Rust port remain later slices. A refusal record names the refused card (`card_hash`, and `diff_head` for a `diff_ref`). A failed run that launched no spawner leg (native Codex, an external harness) keeps its own `reason` as `error` instead of the unlaunched legs' `run_terminated_before_leg` label.
 
 Session `launch` uses the same fetched-base admission before preparing launch arguments, reserving its counter or writing its prompt. A stale checkout refuses with the spawn `base_stale` reason and leaves only the session refusal audit.
@@ -283,6 +283,7 @@ At serve startup, on `ps` and before local admission counts, Rust checks local p
 
 Installed `spawn --wait` refreshes admitted writers together within one deadline. Compatibility queue acknowledgements return immediately.
 Supervised MCP spawns with a wait budget read the saved run while it is queued. Review admission retains the wait budget for seat replacement.
+Review launch preparation does not need a build mount or an admitted Cargo pin.
 A group consisting only of queued seats exits with failure. Negative spawn waits submit immediately. A negative explicit `wait --timeout`
 returns a value error with exit 1. Native and checkout MCP spawns validate the
 adapter duration before admission and use the requested budget after admission.
@@ -316,6 +317,13 @@ attachment uses the request cap of the prepared launch.
 Split review requests use the running spawner's seat admission. Reviewers read
 their assigned patch from an ignored file in the review checkout. The spawner
 saves attempt identities before launch and keeps a usable verdict for each part.
+The review client previews the supervisor's route through `pg-spawnd review-route`; its Unix
+fixture hosts the socket in a private `plangraph` directory under `XDG_RUNTIME_DIR` and checks
+that the client calls `plangraph_agent_route` and returns the route the supervisor supplied.
+Paired native launches use the compatibility slot allocator. Each slot owns its spare families
+and records a refusal once its launch options run out. The receipt names the current attempt's
+leg and canonical family, also after a retry, keeps the slot's original family reservation, and
+leaves the other slot's run and outcome unchanged.
 The shared split-review client sends its pinned request to `pg-spawnd review-parts`
 on standard input and passes the supervisor diagnostic to the caller.
 It reads patch entries in one Git diff and keeps each rename with both paths.
@@ -326,11 +334,9 @@ scope and the manifest digest. Joined receipts store each seat once and share
 one prior manifest across reused witnesses. The validator also reads older
 receipts with a prior manifest embedded in each witness. Dispatch releases
 the patch plan before validating and writing the joined receipt.
-On a host with build mounts, the launch adapter takes an admitted Cargo
-placement from Rust. Launch preparation revalidates the pin before assigning
-the review's Cargo target. The request refuses an unavailable mount before
-starting the adapter. On Unix, adapter pipes close at the capture deadline
-even when a descendant still holds its pipe ends.
+On Unix, the review launch adapter uses Cargo admission's build mount configuration: with mounts it prepares a private target in the run's launch scratch, releases discarded targets (split planning included), and the supervisor reclaims received targets after their process groups exit.
+Hosts without build mounts keep the adapter's existing target; probe and compatibility launches keep the Cargo admission and lease path.
+On Unix, adapter pipes close at the capture deadline even when a descendant still holds its pipe ends.
 
 The executor reserves free slots before preparing a launch. It reconciles and
 counts one local run record at a time. Pinned family slots
@@ -656,6 +662,6 @@ maintenance. Fixture Git failures retain stderr; Windows fixture subprocesses
 use CREATE_NO_WINDOW. The cache-survival assertion also runs in a 50-iteration
 stress test. Windows CI and recorded reruns provide platform evidence.
 
-Native writer progress admission: [run contract](native-writer-progress-admission.md). Restart reclaims a pre-launch slot only with proven owner death, a matching queued record and evidence that no launch scope started. The Linux supervisor writes sampled `peak_rss_mb` and `cpu_seconds` to the terminal run record when measurements are available. Review seat admission per leg: [seat admission](checkpoints/LE-SEAT-BURST-DRAINS-SMART-REVIEW-LEG.md). Disk floor guards, allocated Cargo cap accounting and cleanup-before-refusal: [disk admission](operations/spawner-disk-admission.md).
+Native writer progress admission: [run contract](native-writer-progress-admission.md). Restart reclaims a pre-launch slot only with proven owner death, a matching queued record and evidence that no launch scope started. The Linux supervisor writes sampled `peak_rss_mb` and `cpu_seconds` to the terminal run record when measurements are available. The `plangraph_agent_health` tool reports the serve daemon's sampled `rss` and `rss_over_cap` through one dispatcher for daemon and standalone requests; tests that dispatch tools without a daemon pass no sample. Review seat admission per leg: [seat admission](checkpoints/LE-SEAT-BURST-DRAINS-SMART-REVIEW-LEG.md). Disk floor guards, allocated Cargo cap accounting and cleanup-before-refusal: [disk admission](operations/spawner-disk-admission.md).
 
 [Per-item checkpoint and status notes](checkpoints/), e.g. [keeper-refused completion deliveries](checkpoints/LE-KEEPER-REFUSED-CALL-LOOPS.md). Add new notes there, one file per item, rather than appending here. A Codex writer of any role except review gets `--add-dir` for its cwd's git common directory and the cargo pool root (`spawner/git_guard.py::codex_writer_dirs`); the spawn is refused before launch when either is not writable. A native run supervisor holds the shared cargo lease only while it launches the writer. MiMo Pro reviews with OpenCode's read-only tools (read, glob, grep, list; shell only for plain `git diff/show/status/log/rev-parse`, `cargo test` and `pytest`, with deny rules for shell metacharacters, redirects and git output, exec and config options); implement and orchestrate stay inline-only. Tools that run cargo find it in `$CARGO_HOME/bin` or `~/.cargo/bin` when PATH lacks it. A Claude writer (implement or fix) runs with `--permission-mode acceptEdits`, Read, Grep, Glob, Edit, Write and Bash only for `git status/diff/log/show/rev-parse/add/commit`, pytest and `cargo test/check/fmt/clippy`; push, config, reset, rebase, checkout, switch, worktree and hook skips are denied, and it gets no MCP server (`routing_support/claude_seat.py::claude_access_args`). It keeps the run's git identity, so an exit 0 without a commit or tree change ends `writer_no_changes`. Research and orchestrate runs stay in plan mode.

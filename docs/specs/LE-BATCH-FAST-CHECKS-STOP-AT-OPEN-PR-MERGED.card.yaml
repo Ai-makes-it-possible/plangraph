@@ -1,0 +1,33 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-BATCH-FAST-CHECKS-STOP-AT-OPEN-PR-MERGED": {
+      "outcome": "Allow shared integration merges in stacked pushes.",
+      "read_set": [
+        "rust/pg-hook/src/pre_push/ancestry.rs",
+        "rust/plangraph-cli/tests/pre_push_open_pr/policy.rs",
+        "docs/rust-hooks.md"
+      ],
+      "write_set": [
+        "rust/pg-hook/src/pre_push/ancestry.rs",
+        "rust/plangraph-cli/tests/pre_push_open_pr/policy.rs",
+        "docs/rust-hooks.md",
+        "changelog.d/LE-BATCH-FAST-CHECKS-STOP-AT-OPEN-PR-MERGED.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test pre_push_open_pr stacked_tranche_shares_a_merge_without_folding_the_open_pr",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 12000
+    }
+  }
+}

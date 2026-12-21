@@ -1,0 +1,10 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/site/keeper_as.rs	write	160	Profile selection and authenticated principal verification	changed
+rust/plangraph-cli/src/site/config.rs	write	55	Map profile to expected principal from site configuration	changed
+rust/plangraph-cli/src/site/mod.rs	write	85	Role-aware Keeper entry and digest	changed
+rust/pg-spawnd/src/session/mod.rs	write	45	Propagate canonical session role	changed
+rust/plangraph-cli/tests/site_keeper.rs	write	160	CLI profile selection and mismatch refusal	changed
+rust/plangraph-cli/tests/site_resume_cli.rs	write	100	Digest verified identity	changed
+docs/site-config.md	write	60	One role-aware Keeper invocation and migration	changed
+changelog.d/keeper-session-identity.md	write	5	Release note	new
+rust/plangraph-cli/src/main.rs	write	45	Route native Keeper verbs through resolved session profile	changed

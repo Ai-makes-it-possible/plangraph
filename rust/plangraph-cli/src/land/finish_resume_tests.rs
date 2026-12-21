@@ -5,6 +5,57 @@ const BRANCH: &str = "land/d7171-go-1347";
 const KEY_A: &str = "plangraph:CI-WAIT-RETURNS-WHEN-CI-ENDS";
 const KEY_B: &str = "plangraph:B";
 
+/// A merged PR needs positive ancestry evidence before any settlement takes place.
+#[test]
+fn finish_refuses_merge_outside_main_before_settlement() {
+    let fx = fixture();
+    let mut host = Fake::new();
+    for status in ["behind", "diverged", ""] {
+        host.merge_status = status;
+        let error = finish(&args(&fx, true), &mut host).unwrap_err();
+        assert!(error.contains("merge not verified on main"), "{error}");
+        for effect in ["go-row", "POST", "PUT", "evidence", "merge-close"] {
+            assert!(!host.called(&[effect]), "{effect}");
+        }
+    }
+    host.merge_status = "identical";
+    assert!(finish(&args(&fx, false), &mut host).is_ok());
+    host.merge_status = "ahead";
+    assert!(finish(&args(&fx, false), &mut host).is_ok());
+}
+
+/// Data-main and pending data rows are both bound to the merge recorded in the GO cell.
+#[test]
+fn finish_refuses_a_saved_row_for_a_different_merge() {
+    let fx = fixture();
+    let mut first = Fake::new();
+    first.data_checks = Outcome::Red {
+        detail: "red".into(),
+    };
+    assert!(finish(&args(&fx, true), &mut first).is_err());
+    sh_git(&fx.data, &["fetch", "-q", "origin"]);
+    sh_git(
+        &fx.data,
+        &["checkout", "-qb", BRANCH, &format!("origin/{BRANCH}")],
+    );
+    let path = fx.data.join(row::DECISIONS_LOG);
+    let log = fs::read_to_string(&path).unwrap();
+    fs::write(&path, log.replace(MERGE, PREVIOUS)).unwrap();
+    sh_git(&fx.data, &["commit", "-qam", "change saved merge"]);
+    sh_git(&fx.data, &["push", "-q", "origin", BRANCH]);
+    for published in [false, true] {
+        if published {
+            sh_git(&fx.data, &["push", "-q", "origin", "HEAD:main"]);
+        }
+        let mut host = Fake::new();
+        let error = finish(&args(&fx, true), &mut host).unwrap_err();
+        assert!(error.contains("saved GO row merge mismatch"), "{error}");
+        for effect in ["go-row", "POST", "PUT", "evidence", "merge-close"] {
+            assert!(!host.called(&[effect]), "{effect}");
+        }
+    }
+}
+
 /// A project-wide close waits until each train key has its deploy receipt.
 #[test]
 fn review_followup_failed_deploy_evidence_stops_merge_close() {
@@ -35,6 +86,70 @@ fn go_rows(fx: &Fixture) -> usize {
     )
     .matches("GO #1347 ")
     .count()
+}
+
+/// A rehearsal reads rewritten history, while live closure requires a literal Keeper GO.
+#[cfg(unix)]
+#[test]
+fn finish_resumes_a_go_row_after_the_project_history_was_rewritten() {
+    let fx = fixture();
+    let old_head = "a".repeat(40);
+    let old_base = "b".repeat(40);
+    let mut f = args(&fx, false);
+    let base = std::mem::replace(&mut f.previous_main, old_base.clone());
+    let mut host = Fake::new();
+    host.rewrite = vec![
+        (old_head.clone(), HEAD.into()),
+        (old_base.clone(), base.clone()),
+    ];
+    land_on_main(&fx, row::DECISIONS_LOG, |log| {
+        format!(
+            "{log}\n| D-7171 | other | GO #1347 GO-HEAD {old_head} merged as {MERGE} (CI 123 green) |\n\
+             | D-7172 | plangraph | GO #1347 GO-HEAD {old_head} merged as {MERGE} (CI 123 green) |\n"
+        )
+    });
+    let text = finish(&f, &mut host).unwrap().join("\n");
+    assert!(
+        text.starts_with("DRY-RUN D-7172 GO #1347 keys=2 (row already on main)"),
+        "{text}"
+    );
+    assert!(host.called(&["go-row", "check", "--exclude", &base, "--head", HEAD]));
+    assert!(!host.called(&["--exclude", &old_base]));
+    assert!(
+        text.contains("apply blocked: Keeper closure requires a literal GO head"),
+        "{text}"
+    );
+
+    f.apply = true;
+    host.calls.clear();
+    let error = finish(&f, &mut host).unwrap_err();
+    assert!(
+        error.contains("Keeper closure requires a literal GO head"),
+        "{error}"
+    );
+    assert!(
+        !host.called(&["go-row"]) && !host.called(&["evidence"]) && !host.called(&["merge-close"])
+    );
+
+    land_on_main(&fx, row::DECISIONS_LOG, |log| {
+        format!(
+            "{log}\n| D-7173 | plangraph | GO #1347 GO-HEAD {HEAD} merged as {MERGE} (CI 123 green) |\n"
+        )
+    });
+    let text = finish(&f, &mut host).unwrap().join("\n");
+    assert!(text.starts_with("APPLY D-7173 GO #1347"), "{text}");
+    assert!(host.called(&["merge-close"]));
+
+    host.calls.clear();
+    host.rewrite.push((HEAD.into(), "c".repeat(40)));
+    let error = finish(&f, &mut host).unwrap_err();
+    assert!(
+        error.contains("Keeper closure requires a literal GO head"),
+        "{error}"
+    );
+    assert!(
+        !host.called(&["go-row"]) && !host.called(&["evidence"]) && !host.called(&["merge-close"])
+    );
 }
 
 #[test]

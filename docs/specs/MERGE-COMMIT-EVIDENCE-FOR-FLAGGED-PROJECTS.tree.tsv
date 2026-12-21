@@ -1,0 +1,13 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview.rs	write	15	Read Keeper site repo flags for offline preview	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	15	Read the runtime repo flags at startup	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs	write	40	Merge plain proofs with normal frozen proofs	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs	write	45	Pin plain merge parent, date and trailer identity	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/plain.rs	write	200	Flag validation and native plain-merge proof path	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery.rs	write	85	Flagged and unflagged project fixtures	changed
+docs/keeper-operations.md	write	18	Keeper site config and merge evidence policy	changed
+capabilities.toml	write	4	Flagged plain merge capability	changed
+changelog.d/MERGE-COMMIT-EVIDENCE-FOR-FLAGGED-PROJECTS.md	write	1	Release note	new
+rust/plangraph-cli/src/keeper_policy/deploy_snapshot.rs	write	6	Pinned commit date and association	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/observations.rs	write	2	Pass the configured store to delivery warming	changed
+docs/site-config.md	write	9	Document the Keeper site opt-in	changed

@@ -2,6 +2,10 @@
 
 ## Build mounts
 
+A measured shortage on an eligible build drive returns `StorageFull`,
+including when refreshing a saved pin. An unavailable mount reports its
+probe error. Drives excluded by the placement rule do not trigger reclamation.
+
 Fast checks and suites use the shared compiler cache with incremental mode off.
 A leased numbered slot retains its checkout and Cargo target between runs.
 Writers use their own target on the admitted build mount and retain incremental
@@ -33,8 +37,9 @@ while builds are paused. See the
 [child placement](../../rust/worker-core/src/cargo_build_target.rs#L86-L105),
 and [startup writability probe](../../rust/pg-spawnd/src/host_tools.rs#L73-L78).
 
-Each run keeps its admitted primary at `<mount>/plangraph/cargo-target`. Ordinary
-and review slots use the sibling `cargo-target-pool`. A later run may choose a
+Each build run keeps its admitted primary at `<mount>/plangraph/cargo-target`.
+Build slots use the sibling `cargo-target-pool`. Reviews use a private Cargo target
+under their launch directory. A later build may choose a
 different disk and use the idle or empty cache already there. Disk hygiene
 discovers all configured, present build pools, including disks below the build
 admission floor. It reports offline or read-only roots and keeps paths protected
@@ -43,7 +48,8 @@ about 192 GiB, plus private outputs, review caches and transient overshoot.
 
 Writers record `cargo_build` with the chosen mount, primary and admission
 samples. Fresh admission rechecks current headroom when it keeps a previewed
-mount. A resume retains its placement and rechecks the filesystem identity
+mount. Preview leaves the round-robin placement cursor at its current position.
+A resume retains its placement and rechecks the filesystem identity
 and admission floor. A running build rechecks identity at managed operations.
 If that identity is lost, it reports `disk_low: pinned work mount unavailable:`
 with the mount path. Keep retired mounts configured until their caches are
@@ -89,7 +95,7 @@ A refusal reports `disk_low` and measured GB and uses RAM's overflow
 or queue mechanism. Remote readiness uses `disk_floor_gb` (default 5) and
 optional `work_drives`; the receiving spawner also checks live disk before launching.
 
-Writers, fixers, and reviews without a worker lease receive the admitted Cargo
+Writers and fixers without a worker lease receive the admitted Cargo
 placement in `CARGO_TARGET_DIR`.
 Spawned builds also use host-configured cache variables. See the sccache
 settings in [Worker disk rollout](worker-disks.md).
@@ -105,9 +111,19 @@ profiles. Over-cap busy hosts refuse a building role with
 `cargo_target_cap`, which names the measured cache path. If a conflicting lease
 blocks native push preflight, the receipt identifies the holder PIDs visible to
 the Linux worker. The receipt reports when the worker cannot verify a PID.
-Native writer reviews use
-a disposable Cargo target alongside the exact-head checkout on a worker. The
-free-space floor applies to reviews, which are exempt from the shared cap. Idle hosts clear the shared cache before
+On Unix, the review launch adapter uses Cargo admission's mount configuration
+from the environment, host registry, or host profile. When mounts are configured,
+it gives the Cargo environment builder a private `cargo-target` inside the run's
+`state/launch` directory. Without configured build mounts, review
+preparation keeps the adapter's existing target. A Claude test sandbox can supply
+its own target within the same run directory. Discarded launches release their
+private targets before dispatch or on start failure. The supervisor reclaims the
+selected target after the review process group exits, using the existing
+directory-identity and lease checks. Compatibility launches and review liveness
+probes keep the existing Cargo admission and lease paths.
+A lease timeout records a host-local fault. Cancellation closes the dispatch gate.
+Checkout and supervisor disk floors still apply.
+Idle hosts clear the shared cache before
 checking free space. A run keeps the
 host busy only while a recorded child or supervisor pid is alive (or it has survivors): ended,
 `timed_out`, `stalled` and `queued` records, and `running` records whose recorded pids are all gone, do
@@ -159,8 +175,9 @@ The native supervisor can reclaim an adapter's private `cargo-target` once it
 records the review exit, reaps the child, and confirms that its process group
 is empty. It captures the original directory before launch and checks the
 directory identity, exclusive lease, mount and cleanup policy at removal.
-This leaves the rest of the review scratch available for diagnosis. Cleanup
-without this supervision evidence requires a complete host process inventory.
+This leaves the rest of the review scratch available for diagnosis. The launcher
+can reclaim a private target it has never handed to a reviewer. A dispatched
+attempt without supervision evidence requires a complete host process inventory.
 
 ### Fast-checks Cargo pool admission
 

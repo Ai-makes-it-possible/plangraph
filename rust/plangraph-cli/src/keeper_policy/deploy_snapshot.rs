@@ -1,6 +1,6 @@
 //! Batch deployment tree reads against the Keeper's pinned default-branch index.
 pub(super) mod objects;
-mod topology;
+pub(super) mod topology;
 
 use objects::{Change, Objects, Read};
 use serde::Deserialize;
@@ -15,7 +15,7 @@ use std::{
 };
 use topology::Topology;
 
-type History = BTreeMap<String, (Vec<String>, Option<Commit>)>;
+pub(super) type History = BTreeMap<String, (Vec<String>, Option<Commit>)>;
 type Paths = BTreeSet<Change>;
 type RangeCache<'a> = HashMap<(&'a str, &'a str, bool), Rc<HashSet<&'a str>>>;
 
@@ -30,13 +30,14 @@ pub(super) struct Request {
 }
 
 #[derive(Deserialize)]
-struct Commit {
+pub(super) struct Commit {
     subject: String,
-    merge: Option<Merge>,
+    pub(super) date: Option<String>,
+    pub(super) merge: Option<Merge>,
 }
 
 #[derive(Deserialize)]
-struct Merge {
+pub(super) struct Merge {
     sha: String,
 }
 
@@ -55,7 +56,7 @@ impl Request {
 
     /// Return completed proofs within the batch's remaining budget.
     pub(super) fn read_until(self, deadline: Instant) -> Read<Value> {
-        let mut objects = Objects::open(&self.repo)?;
+        let mut objects = Objects::open(&self.repo, deadline)?;
         objects.commit_tree(&self.head)?;
         let mut scan = Scan {
             request: &self,
@@ -337,7 +338,7 @@ impl<'a> Scan<'a> {
 
 /// Attach part host declarations only to units touched by that part's own landed diff.
 fn part_hosts(
-    objects: &Objects,
+    objects: &mut Objects,
     parts: &BTreeMap<&str, (&str, Paths)>,
 ) -> Read<BTreeMap<String, BTreeSet<String>>> {
     static UNIT: LazyLock<regex::Regex> = LazyLock::new(|| {

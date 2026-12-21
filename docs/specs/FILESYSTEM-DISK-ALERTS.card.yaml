@@ -1,0 +1,43 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "FILESYSTEM-DISK-ALERTS": {
+      "outcome": "Deliver one top-five consumer alert for each measured filesystem crossing, with a fail-safe bare alert for older inputs.",
+      "read_set": [
+        "rust/worker-core/src/disk_watermark.rs",
+        "rust/worker-core/src/bin/flow_watchdog_hosts/local.rs",
+        "rust/worker-core/src/bin/flow_watchdog_hosts/key.rs",
+        "rust/worker-core/src/bin/flow_watchdog_hosts/transitions.rs",
+        "deploy/manifest.toml",
+        "rust/worker-core/src/bin/flow_watchdog_hosts/mod.rs",
+        "rust/worker-core/src/bin/flow_watchdog_hosts/disks.rs",
+        "rust/worker-core/tests/flow_watchdog_hosts.rs",
+        "docs/flow-watchdog.md"
+      ],
+      "write_set": [
+        "rust/worker-core/src/bin/flow_watchdog_hosts/mod.rs",
+        "rust/worker-core/src/bin/flow_watchdog_hosts/disks.rs",
+        "rust/worker-core/tests/flow_watchdog_hosts.rs",
+        "docs/flow-watchdog.md",
+        "changelog.d/FILESYSTEM-DISK-ALERTS.md"
+      ],
+      "exports": [
+        "flow-watchdog",
+        "hosts[].disks"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test flow_watchdog_hosts",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 17000
+    }
+  }
+}

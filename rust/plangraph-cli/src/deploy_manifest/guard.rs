@@ -120,6 +120,7 @@ pub fn check(fleet: Option<&FleetView<'_>>, exceptions: &[Exception], now: i64) 
         for row in rows {
             let age = row.not_live_age(ledger.written_at, now);
             let reason = match (row.entry.state, age) {
+                (Live::OwnerHold, _) => continue,
                 (Live::Live, _) if row.not_live_since.is_none() => continue,
                 (Live::Live | Live::Unknown, _) | (_, None) => {
                     "deployment state or age is unverified".into()

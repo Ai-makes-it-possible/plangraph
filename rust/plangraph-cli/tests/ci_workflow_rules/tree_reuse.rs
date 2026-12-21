@@ -1,16 +1,12 @@
 //! Exercise the workflow's exact-tree reuse, merge-group selection, and required gate.
 use super::{json, step_named, steps, workflow, Value};
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::process::Command;
 
-const SUITES: [&str; 6] = [
-    "pytest",
-    "pytest-postgres",
-    "rust",
-    "rust-worker",
-    "rust-spike",
-    "browser",
-];
+#[path = "../../../test_support/ci_workflow_selection.rs"]
+mod selector_replay;
+use selector_replay::SUITES;
 const TIER_OUTPUTS: [(&str, &str); 5] = [
     ("full", "SELECT_FULL"),
     ("affected", "SELECT_AFFECTED"),
@@ -22,24 +18,10 @@ const TIER_OUTPUTS: [(&str, &str); 5] = [
 /// Replay the workflow with the real CLI and a token-free Cargo shim.
 #[test]
 fn only_the_queue_forces_full_selection() {
-    let workflow = workflow();
-    let selector = steps(&workflow["jobs"]["select"])
-        .into_iter()
-        .find(|step| step["id"] == "sel")
-        .unwrap()["run"]
-        .as_str()
-        .unwrap();
-    let fixture = tempfile::tempdir().unwrap();
-    let output = fixture.path().join("github-output");
-    let shim = r#"
-        env() {
-          [[ "$1 $2 $3" = "-u GH_TOKEN cargo" ]] || return 22
-          shift 3
-          while [[ $# -gt 0 && "$1" != -- ]]; do shift; done
-          shift
-          command env -u GH_TOKEN "$POLICY" "$@"
-        }
-    "#;
+    let source =
+        std::fs::read_to_string(super::root().join(".github/workflows/tests.yml")).unwrap();
+    let selector = selector_replay::selector(&source);
+    let cli = Path::new(env!("CARGO_BIN_EXE_plangraph"));
     for (event, head_ref, full) in [
         ("merge_group", "queue/fixture", "true"),
         ("pull_request", "feature/fixture", "false"),
@@ -48,47 +30,10 @@ fn only_the_queue_forces_full_selection() {
         ("workflow_dispatch", "main", "false"),
         ("push", "main", "false"),
     ] {
-        let script = selector
-            .replace("${{ github.event_name }}", event)
-            .replace("${{ github.repository }}", "owner/repo")
-            .replace("${{ github.sha }}", "head");
-        std::fs::write(&output, "").unwrap();
-        let result = Command::new("bash")
-            .args(["-e", "-o", "pipefail", "-c", &format!("{shim}\n{script}")])
-            .current_dir(fixture.path())
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("POLICY", env!("CARGO_BIN_EXE_plangraph"))
-            .env("CI_BASE_POLICY", env!("CARGO_BIN_EXE_plangraph"))
-            .env("GITHUB_OUTPUT", &output)
-            .env("BASE_SHA", "base")
-            .env("HEAD_SHA", "head")
-            .env("PR_BASE_REF", "main")
-            .env("PR_HEAD_REF", head_ref)
-            .env("PR_LABELS", "[]")
-            .env("PR_ACTION", "synchronize")
-            .env("REUSE_FULL", "false")
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "{event} {head_ref}: {}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        let recorded = std::fs::read_to_string(&output).unwrap();
-        let outputs: BTreeMap<_, _> = recorded
-            .lines()
-            .map(|line| line.split_once('=').unwrap())
-            .collect();
-        assert_eq!(outputs["base"], "base", "{event}");
-        assert_eq!(outputs["full"], full, "{event} {head_ref}: {recorded}");
+        let outputs = selector_replay::replay(&selector, cli, event, head_ref);
+        assert_eq!(outputs["full"], full, "{event} {head_ref}: {outputs:?}");
         if event == "merge_group" {
-            for suite in SUITES {
-                assert_eq!(outputs[suite], "true", "{suite}: {recorded}");
-            }
-            for (output, _) in TIER_OUTPUTS.into_iter().skip(1) {
-                assert!(!outputs.contains_key(output), "{recorded}");
-            }
+            selector_replay::assert_fresh_full(&outputs);
         }
     }
 }
@@ -125,7 +70,7 @@ fn queue_gate_requires_fresh_full_coverage() {
         cases.push(("merge_group", inconsistent, false));
     }
     for (event, outputs, succeeds) in cases {
-        let result = run_gate(gate, event, &outputs, "success");
+        let result = run_gate(gate, event, "feature/fixture", &outputs, "success");
         let stderr = String::from_utf8_lossy(&result.stderr);
         assert_eq!(
             result.status.success(),
@@ -137,7 +82,7 @@ fn queue_gate_requires_fresh_full_coverage() {
             assert!(stderr.contains("Wrong CI tier for merge_group"), "{stderr}");
         }
     }
-    let result = run_gate(gate, "merge_group", &full, "skipped");
+    let result = run_gate(gate, "merge_group", "feature/fixture", &full, "skipped");
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("rust-test: skipped"));
     for (output, variable) in TIER_OUTPUTS {
@@ -149,7 +94,13 @@ fn queue_gate_requires_fresh_full_coverage() {
 }
 
 /// Run the gate step against the local policy binary as the comparison-base stand-in.
-fn run_gate(gate: &Value, event: &str, outputs: &Value, archive: &str) -> std::process::Output {
+fn run_gate(
+    gate: &Value,
+    event: &str,
+    head_ref: &str,
+    outputs: &Value,
+    archive: &str,
+) -> std::process::Output {
     let mut needs = json!({"select": {"result": "success", "outputs": outputs}});
     for job in ["scrub", "file-size", "new-code-lang", "changelog-docs"]
         .into_iter()
@@ -166,13 +117,122 @@ fn run_gate(gate: &Value, event: &str, outputs: &Value, archive: &str) -> std::p
         .env("CI_BASE_POLICY", env!("CARGO_BIN_EXE_plangraph"))
         .env("EVENT", event)
         .env("PR_BASE_REF", "main")
-        .env("PR_HEAD_REF", "feature/fixture")
+        .env("PR_HEAD_REF", head_ref)
         .env("PR_LABELS", "[]")
         .env("NEEDS_JSON", needs.to_string());
     for (output, variable) in TIER_OUTPUTS {
         command.env(variable, outputs[output].as_str().unwrap_or(""));
     }
     command.output().unwrap()
+}
+
+/// A new full run trusts only a terminal result from the recorded current attempt.
+#[test]
+fn full_pr_duplicate_requires_current_terminal_attempt() {
+    let workflow = workflow();
+    let selector = step_named(&workflow["jobs"]["select"], "Select test suites").unwrap()["run"]
+        .as_str()
+        .unwrap()
+        .replace("${{ github.event_name }}", "pull_request");
+    let gate = step_named(&workflow["jobs"]["ci-gate"], "Gate").unwrap();
+    let fixture = tempfile::tempdir().unwrap();
+    let merge = "a".repeat(40);
+    let head = "b".repeat(40);
+    let output = fixture.path().join("output");
+    let shims = r#"
+        gh() {
+          case "$2" in
+            */statuses\?*) cat statuses ;;
+            */actions/workflows/tests.yml/runs\?*) cat runs ;;
+            *) return 22 ;;
+          esac
+        }
+        env() {
+          while [[ $# -gt 0 && "$1" != -- ]]; do shift; done
+          shift
+          command env -u GH_TOKEN "$POLICY" "$@"
+        }
+    "#;
+    for (conclusion, attempt, expected) in [
+        ("unavailable", 1, true),
+        ("cancelled", 1, true),
+        ("failure", 1, false),
+        ("failure", 2, true),
+    ] {
+        let runs = json!({"total_count": 1, "workflow_runs": [{"id": 11,
+            "head_sha": head, "event": "pull_request", "run_attempt": attempt,
+            "status": "completed", "conclusion": conclusion}]});
+        let statuses = json!([{"context": "train-ci", "state": "failure",
+            "creator": {"login": "github-actions[bot]"},
+            "description": format!("{merge} pr 37 run 11 attempt 1")}]);
+        if conclusion != "unavailable" {
+            std::fs::write(fixture.path().join("runs"), runs.to_string()).unwrap();
+        }
+        std::fs::write(fixture.path().join("statuses"), statuses.to_string()).unwrap();
+        std::fs::write(&output, "").unwrap();
+        let result = Command::new("bash")
+            .args([
+                "-e",
+                "-o",
+                "pipefail",
+                "-c",
+                &format!("{shims}\n{selector}"),
+            ])
+            .current_dir(fixture.path())
+            .env_clear()
+            .envs([
+                ("PATH", "/usr/bin:/bin"),
+                ("REUSE_FULL", "false"),
+                ("BASE_SHA", "base"),
+                ("PR_ACTION", "labeled"),
+                ("PR_BASE_REF", "main"),
+                ("PR_HEAD_REF", "land/train-fixture"),
+                ("PR_LABELS", "[]"),
+                ("GITHUB_REPOSITORY", "fixture/repo"),
+                ("PR_NUMBER", "37"),
+                ("GITHUB_RUN_ID", "12"),
+            ])
+            .env("POLICY", env!("CARGO_BIN_EXE_plangraph"))
+            .env("HEAD_SHA", &head)
+            .env("GITHUB_SHA", &merge)
+            .env("RUNNER_TEMP", fixture.path())
+            .env("GITHUB_OUTPUT", &output)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let outputs: BTreeMap<_, _> = std::fs::read_to_string(&output)
+            .unwrap()
+            .lines()
+            .filter_map(|line| line.split_once('='))
+            .map(|(key, value)| (key.to_owned(), value.to_owned()))
+            .collect();
+        if expected {
+            assert_eq!(outputs.get("full").map(String::as_str), Some("true"));
+            assert!(!outputs.contains_key("duplicate"));
+        }
+        let result = run_gate(
+            gate,
+            "pull_request",
+            "land/train-fixture",
+            &json!(outputs),
+            "success",
+        );
+        assert_eq!(
+            result.status.success(),
+            expected,
+            "{conclusion}, attempt {attempt}: {result:?}"
+        );
+        if !expected {
+            assert!(String::from_utf8_lossy(&result.stderr)
+                .contains("the completed full run of this pull request and head failed"));
+        }
+    }
+}
+
+/// Replay the build-free probe and the base-pinned verdict against real event commits.
+#[test]
+fn change_class_selects_docs_and_rejects_unverified_claims() {
+    super::docs_only::replay();
 }
 
 /// Reuse needs both a proof from the base policy and a passing archive check.
@@ -205,6 +265,7 @@ fn exact_tree_reuse_or_full_ci() {
         env() {
           [[ "$*" == '-u GH_TOKEN cargo run '*'ci select --event pull_request '* ]] || return 25
           echo fresh=true >> "$GITHUB_OUTPUT"
+          echo "base=$BASE_SHA" >> "$GITHUB_OUTPUT"
         }
     "#;
     for (reuse, proof, archive, expected) in [

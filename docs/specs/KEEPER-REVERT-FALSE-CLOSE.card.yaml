@@ -1,0 +1,38 @@
+project: plangraph
+cards:
+  KEEPER-REVERT-FALSE-CLOSE:
+    outcome: "Let an authorized router reopen a done item whose recorded automatic close had only spec-only delivery."
+    read_set:
+      - "src/plangraph/keeper/store_waiver.py"
+      - "src/plangraph/keeper/store.py"
+      - "src/plangraph/keeper/store_reopen.py"
+      - "src/plangraph/keeper/store_legacy.py"
+      - "src/plangraph/keeper/events.py"
+      - "src/plangraph/keeper/api.py"
+      - "rust/plangraph-cli/src/site/keeper_as.rs"
+    write_set:
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/revert_close.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs"
+      - "rust/plangraph-cli/tests/keeper_revert_false_close.rs"
+      - "rust/plangraph-cli/src/site/mod.rs"
+      - "rust/plangraph-cli/src/site/keeper_as.rs"
+      - "rust/plangraph-cli/src/site/keeper_as/router_write.rs"
+      - "docs/keeper-operations.md"
+      - "capabilities.toml"
+      - "changelog.d/KEEPER-REVERT-FALSE-CLOSE.md"
+      - "src/plangraph/keeper/schema_pg.py"
+    exports:
+      - "plangraph keeper --as router revert-false-close KEY --decision D-NNN"
+      - "Keeper write route revert_false_close"
+    forbid_paths: []
+    smoke_checks:
+      - git diff --check
+    check_cmd: >-
+      cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_revert_false_close
+    heldout_check: null
+    window_class: 128k
+    risk_tags: [auth, public-contract, live-step]
+    estimate_tokens: 18000

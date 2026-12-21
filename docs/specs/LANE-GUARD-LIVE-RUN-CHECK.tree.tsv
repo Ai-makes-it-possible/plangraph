@@ -1,0 +1,5 @@
+path	disposition	budget	entry points	new or changed
+rust/pg-spawnd/src/lane_guard.rs	write	30	distinguish a disappeared run from a present run with missing record	changed
+rust/pg-spawnd/tests/lane_admit.rs	write	85	destination entry point with incomplete, vanished and terminal records	changed
+docs/SPAWNER.md	write	12	local run ownership failure reasons and restart	changed
+changelog.d/LANE-GUARD-LIVE-RUN-CHECK.md	write	6	record the implementation outcome	changed

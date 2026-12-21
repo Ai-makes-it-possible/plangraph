@@ -2,6 +2,7 @@
 use super::{Object, Options, Python, Result};
 use pg_worker_core::host_command::capture_with_environment_until;
 use std::{
+    ffi::CStr,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -42,7 +43,7 @@ pub(super) fn validate_prefix(py: &Python, sys: &Object<'_>, executable: &Path) 
     Ok(())
 }
 
-/// Locate the shared library belonging to the Python interpreter used by Keeper.
+/// Locate the Keeper interpreter's library after verifying its version against the linked runtime.
 pub(super) fn shared_library(executable: &Path) -> Result<PathBuf> {
     let mut command = Command::new(executable);
     command.args(["-m", "sysconfig"]).stdin(Stdio::null());
@@ -66,9 +67,37 @@ pub(super) fn shared_library(executable: &Path) -> Result<PathBuf> {
             (name == key).then_some(value.trim_matches(['"', '\'']))
         })
     };
+    let keeper = get("py_version_short")
+        .filter(|version| {
+            version.split_once('.').is_some_and(|(major, minor)| {
+                [major, minor]
+                    .iter()
+                    .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+            })
+        })
+        .ok_or("Keeper Python did not report a valid major.minor version")?;
+    let linked = linked_version()?;
+    if linked != keeper {
+        return Err(format!(
+            "python_version_mismatch linked={linked} keeper={keeper}"
+        ));
+    }
     let directory = get("LIBDIR").ok_or("Keeper Python has no library directory")?;
     let name = get("INSTSONAME")
         .or_else(|| get("LDLIBRARY"))
         .ok_or("Keeper Python has no shared library")?;
     Ok(Path::new(directory).join(name))
+}
+
+/// Read the runtime already linked by PyO3 without initializing an interpreter.
+fn linked_version() -> Result<String> {
+    // Py_GetVersion is valid before initialization and returns a static version string.
+    let version = unsafe { CStr::from_ptr(pyo3::ffi::Py_GetVersion()) }
+        .to_str()
+        .map_err(|_| "invalid linked Python version")?;
+    version
+        .match_indices('.')
+        .nth(1)
+        .map(|(end, _)| version[..end].to_owned())
+        .ok_or_else(|| "invalid linked Python version".into())
 }

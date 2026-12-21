@@ -1,0 +1,9 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/feeder/runtime.rs	write	-	run and terminal observation	changed
+rust/plangraph-cli/src/feeder/shadow.rs	write	-	Shadow and record	changed
+rust/plangraph-cli/src/oversight/checks/feeder_shadow.rs	write	-	evaluate and comparison	changed
+rust/plangraph-cli/src/oversight/collect.rs	write	-	expected feeder host coverage	changed
+rust/plangraph-cli/tests/feeder_safety.rs	write	-	feed entry fixture	changed
+rust/plangraph-cli/tests/oversight.rs	write	-	attended comparison fixture	changed
+skills/plangraph-oversight/SKILL.md	write	-	attended comparison and effective-unit readback	changed
+changelog.d/FEEDER-DRY-RUN-SHADOW-CHECKED-BY-OVERSIGHT-followup.md	write	-	Document implementation effect	new

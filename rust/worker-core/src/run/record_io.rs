@@ -12,7 +12,7 @@ pub fn ensure_private_dir(path: &Path) -> io::Result<()> {
 }
 
 /// Create a fresh owner-only directory without accepting an existing path.
-pub(crate) fn create_private_dir(path: &Path) -> io::Result<()> {
+pub fn create_private_dir(path: &Path) -> io::Result<()> {
     private_directory_builder().create(path)
 }
 

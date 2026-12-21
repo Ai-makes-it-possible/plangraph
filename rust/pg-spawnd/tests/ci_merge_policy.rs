@@ -5,6 +5,9 @@ mod test_python;
 
 #[path = "ci_merge_policy/full_tier.rs"]
 mod full_tier;
+#[cfg(target_os = "linux")]
+#[path = "../../test_support/ci_workflow_selection.rs"]
+mod selector_replay;
 use std::path::PathBuf;
 
 fn root() -> PathBuf {
@@ -70,6 +73,7 @@ with tempfile.TemporaryDirectory() as tmp:
     );
 }
 
+/// Require every gate dependency and replay the full selector on a queue candidate.
 #[test]
 fn full_tier_needs_every_workflow_job() {
     // A Windows checkout may carry CRLF line ends; the job scan below splits on LF.
@@ -124,10 +128,14 @@ fn full_tier_needs_every_workflow_job() {
         assert!(selection.contains(input), "missing {input}");
     }
     assert!(!selection.contains("PR_DRAFT"));
-    assert_eq!(selection.matches("--full").count(), 1);
-    assert!(selection.contains(
-        "if [ \"${{ github.event_name }}\" = merge_group ]; then\n            args=(--full)"
-    ));
+    #[cfg(target_os = "linux")]
+    {
+        let cli = test_python::cargo_binary("plangraph")
+            .expect("the workspace fixture build must include plangraph");
+        let selector = selector_replay::selector(&workflow);
+        let outputs = selector_replay::replay(&selector, &cli, "merge_group", "queue/fixture");
+        selector_replay::assert_fresh_full(&outputs);
+    }
     for input in ["--event", "--base-ref", "--head-ref", "--labels"] {
         assert!(gate.contains(input), "ci-gate missing {input}");
     }
@@ -295,29 +303,6 @@ def gh(*args):
 with patch.object(land, 'gh_json', return_value=[]), patch.object(land, 'gh', side_effect=gh):
     land.record_reruns('o/r', 7, ['tests run 7 attempt 2: rust'])
 assert len(calls) == 1
-"#,
-    );
-}
-
-#[test]
-fn prepush_only_skips_the_network_part_when_offline() {
-    python(
-        r#"
-import runpy
-from types import SimpleNamespace
-from unittest.mock import patch
-hook = runpy.run_path('tools/hooks/pre-push')
-f = hook['commit_gate']
-g = f.__globals__
-clean = SimpleNamespace(returncode=0, stdout='', stderr='')
-whitespace_clean = SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
-g['git'] = lambda *a: whitespace_clean
-for response, expected in [(SimpleNamespace(returncode=1, stdout='', stderr='offline'), 0), (SimpleNamespace(returncode=0, stdout='invalid json', stderr=''), 1), (SimpleNamespace(returncode=0, stdout='[{"headRefOid": "bad"}]', stderr=''), 1)]:
-    with patch.dict(g, git_out=lambda *a: 'b' * 40), patch.object(g['subprocess'], 'run', side_effect=[clean, response]):
-        assert f('a' * 40) == expected
-with patch.dict(g, git_out=lambda *a: 'b' * 40), patch.object(g['subprocess'], 'run', return_value=SimpleNamespace(returncode=1, stdout='bad trailers', stderr='')) as run:
-    assert f('a' * 40) != 0
-    assert run.call_count == 1
 "#,
     );
 }

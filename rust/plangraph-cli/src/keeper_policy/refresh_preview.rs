@@ -1,12 +1,14 @@
 //! Run the existing Keeper refresh and close preview in a private, read-only view.
 mod daemon;
 mod installation;
+mod lanes;
 mod observations;
 mod options;
 mod python;
 mod release;
 mod report;
 mod repos;
+mod scan;
 mod scope;
 
 use super::merge_scope::cursor::Ledger;
@@ -92,6 +94,7 @@ fn preview(options: &Options, ledger: Option<&Ledger>) -> Result<bool> {
     sys.set("stderr", &capture)?;
     let result = (|| {
         validate_prefix(&py, &sys, &interpreter)?;
+        py.bind_delivery_gate()?;
         let session = Session::new(&py, &options.store, &config)?;
         let scope = session.refresh(options, ledger, true)?;
         let counters = py.decode(&capture.method("getvalue", &[])?)?;
@@ -180,6 +183,7 @@ impl<'py> Session<'py> {
         for field in ["merge_close_decision", "require_seats"] {
             store.set(field, &cfg.attr(field)?)?;
         }
+        py.bind_plain_merge_projects(&store, config)?;
         let namespace = py.module("types")?.attr("SimpleNamespace")?;
         let db = cfg.attr("db_options")?;
         let dsn = db.method("get", &[&py.text("dsn")?])?;
@@ -243,6 +247,7 @@ impl<'py> Session<'py> {
                 .py
                 .batch_snapshot(&self.refresh.attr("_read_candidates")?)?,
         )?;
+        self.py.bind_release_snapshot(&self.refresh)?;
         let run = || {
             build.call(&[&self.py.int(0)?, &started], &[])?;
             Ok(scope)
@@ -253,6 +258,7 @@ impl<'py> Session<'py> {
             run()
         };
         self.refresh.delete("_read_candidates")?;
+        self.refresh.delete("_read_release_coverage")?;
         result
     }
 

@@ -205,6 +205,7 @@ fn run_pass(
         "scan_errors": report.errors, "deployment_pending": report.deployments,
         "parts": report.parts, "merged_not_done": report.pending.len(),
     });
+    crate::merge_close::deploy_scan::classify(&mut response);
     if !request.apply {
         super::report::attach_dispositions(&session, &mut response)?;
     }
@@ -308,6 +309,7 @@ fn pages(
     }
 }
 
+/// Apply a page against the frozen bundle and restore the writer's previous view.
 fn apply_page<'py>(
     session: &Session<'py>,
     scope: Option<&scope::Selection>,
@@ -330,18 +332,16 @@ fn apply_page<'py>(
         if let Some(scope) = scope {
             scope.bind_page(session, &store, &session.none, after)?;
         }
-        super::release::with_gate(py, &store, || {
-            store.attr("close_merged_auto")?.call(
-                &[principal],
-                &[
-                    ("apply", yes),
-                    ("frozen", yes),
-                    ("limit", &py.int(scope::PAGE_SIZE as _)?),
-                    ("after", after),
-                    ("require_seats", seats),
-                ],
-            )
-        })
+        store.attr("close_merged_auto")?.call(
+            &[principal],
+            &[
+                ("apply", yes),
+                ("frozen", yes),
+                ("limit", &py.int(scope::PAGE_SIZE as _)?),
+                ("after", after),
+                ("require_seats", seats),
+            ],
+        )
     })();
     for name in names
         .iter()

@@ -1,0 +1,6 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/host_sync_release/fleet.rs	write	90	Local and remote installed receipt command and Rust collector fixture	changed
+docs/KEEPER.md	write	4	Host-sync release readback	changed
+changelog.d/LOCAL-RELEASE-RECEIPT-READ-INSIDE-KEEPER.md	write	1	Release note	new
+rust/plangraph-cli/tests/host_sync_release/refresh_main.rs	write	2	Connect installed fixture CLI to the real release check	changed
+deploy/systemd/README.md	write	2	Fleet verification documentation	changed

@@ -28,7 +28,7 @@ use finding::Finding;
 use inbox::Store;
 use probe::SystemProbe;
 use runner::{run_checks, runner_line, Runtime};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -62,6 +62,7 @@ fn command(
     clock: &dyn Clock,
 ) -> Result<(), String> {
     let store = Store::new(&home.join(".local/state/plangraph/oversight"));
+    let config_dir = crate::paths::config_from_env(home, env);
     let host = ["PLANGRAPH_HOST_NAME", "HOSTNAME"]
         .into_iter()
         .filter_map(|name| env.get(name))
@@ -81,7 +82,10 @@ fn command(
                 config: load_config(env)?,
                 env: env.clone(),
                 host: host.into(),
-                roles: host_roles(home, env)?,
+                roles: crate::deploy_manifest::roles::resolve_host_roles(
+                    &config_dir,
+                    env.get("PG_HOST_ROLES").map(String::as_str),
+                )?,
                 home: home.into(),
                 probe: Arc::new(SystemProbe { env: env.clone() }),
             };
@@ -105,6 +109,7 @@ fn command(
                 }
                 if row.check == checks::ready::ID
                     || row.check == checks::ALPHA_ID
+                    || row.check == checks::run_failures::ID
                     || (row.check == "feeder.error" && row.key.contains(":writer-places:"))
                 {
                     println!("{}", row.summary);
@@ -118,7 +123,7 @@ fn command(
                 &store,
                 "overseer",
                 clock.now(),
-                &collect::targets(home)?,
+                &collect::targets(&config_dir)?,
                 collect::remote,
             )? {
                 println!("{}", report.line);
@@ -149,7 +154,7 @@ fn command(
                     &store,
                     target,
                     clock.now(),
-                    &collect::targets(home)?,
+                    &collect::targets(&config_dir)?,
                     collect::remote,
                 )?,
                 None => Vec::new(),
@@ -221,7 +226,7 @@ fn command(
                 Ok(true)
             })?;
             if !local {
-                let targets = collect::targets(home)?;
+                let targets = collect::targets(&config_dir)?;
                 let target = match collect::cached_target(&store, role, id, &targets)? {
                     Some(target) => target,
                     None => collect::fresh_target(&targets, role, id, collect::remote)?
@@ -330,18 +335,4 @@ fn load_config(env: &BTreeMap<String, String>) -> Result<Config, String> {
         Some(path) => Config::parse(&fs::read_to_string(path).map_err(|e| e.to_string())?),
         None => Config::parse(BUILTIN),
     }
-}
-
-fn host_roles(home: &Path, env: &BTreeMap<String, String>) -> Result<BTreeSet<String>, String> {
-    let configured = env.get("PG_HOST_ROLES").map(String::as_str);
-    let file = if configured.is_some_and(|roles| !roles.trim().is_empty()) {
-        None
-    } else {
-        match fs::read_to_string(home.join(".config/plangraph/host-roles")) {
-            Ok(value) => Some(value),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error.to_string()),
-        }
-    };
-    crate::deploy_manifest::host_roles(configured, file.as_deref())
 }

@@ -1,10 +1,12 @@
 //! Read trees from the pinned repository and share exact immutable tree comparisons.
+use super::topology::check;
 use gix::ObjectId;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::Path,
     rc::Rc,
     sync::LazyLock,
+    time::Instant,
 };
 
 pub(super) type Change = (char, String);
@@ -18,17 +20,20 @@ struct Entry {
     mode: u16,
 }
 
-pub(super) struct Objects {
+pub(in crate::keeper_policy) struct Objects {
     repo: gix::Repository,
     commits: HashMap<String, ObjectId>,
     trees: HashMap<ObjectId, Rc<Tree>>,
     diffs: HashMap<(Option<ObjectId>, ObjectId), Diff>,
     plans: HashMap<String, Rc<Vec<String>>>,
+    messages: HashMap<String, Rc<str>>,
+    deadline: Instant,
 }
 
 impl Objects {
     /// Open the object store without inheriting repository redirects or running Git.
-    pub(super) fn open(path: &Path) -> Read<Self> {
+    pub(in crate::keeper_policy) fn open(path: &Path, deadline: Instant) -> Read<Self> {
+        check(deadline)?;
         let mut repo = gix::open_opts(path, gix::open::Options::isolated())
             .map_err(|_| "cannot open deploy repository")?;
         repo.object_cache_size_if_unset(16 * 1024 * 1024);
@@ -38,11 +43,14 @@ impl Objects {
             trees: HashMap::new(),
             diffs: HashMap::new(),
             plans: HashMap::new(),
+            messages: HashMap::new(),
+            deadline,
         })
     }
 
     /// Read and cache the tree named by an exact commit object.
     pub(super) fn commit_tree(&mut self, sha: &str) -> Read<ObjectId> {
+        check(self.deadline)?;
         if let Some(id) = self.commits.get(sha) {
             return Ok(*id);
         }
@@ -77,6 +85,20 @@ impl Objects {
         Ok(diff)
     }
 
+    /// Read the net changes a landing introduced on the default ref.
+    pub(in crate::keeper_policy) fn first_parent_diff(&mut self, sha: &str) -> Read<Diff> {
+        check(self.deadline)?;
+        let id = ObjectId::from_hex(sha.as_bytes()).map_err(|_| "invalid landing commit")?;
+        let parent = self
+            .repo
+            .find_commit(id)
+            .map_err(|_| "missing landing commit")?
+            .parent_ids()
+            .next()
+            .map(|parent| parent.to_string());
+        self.diff(parent.as_deref(), sha)
+    }
+
     /// Count distinct tree pairs compared in this repository invocation.
     pub(super) fn diff_count(&self) -> usize {
         self.diffs.len()
@@ -90,6 +112,7 @@ impl Objects {
         let tree = self.repo.find_tree(id).map_err(|_| "missing deploy tree")?;
         let mut entries = Tree::new();
         for entry in tree.iter() {
+            check(self.deadline)?;
             let entry = entry.map_err(|_| "invalid deploy tree")?;
             let name = std::str::from_utf8(entry.filename().as_ref())
                 .map_err(|_| "invalid deploy path")?;
@@ -114,6 +137,7 @@ impl Objects {
         path: &str,
         out: &mut Vec<Change>,
     ) -> Read<()> {
+        check(self.deadline)?;
         if before == after {
             return Ok(());
         }
@@ -153,7 +177,7 @@ impl Objects {
     }
 
     /// Read Deploy trailers from the same immutable merge or topic commit as its diff.
-    pub(super) fn deployment_hosts(&self, sha: &str) -> Read<BTreeSet<String>> {
+    pub(super) fn deployment_hosts(&mut self, sha: &str) -> Read<BTreeSet<String>> {
         Ok(trailer_values(&self.message(sha)?, "Deploy")
             .iter()
             .flat_map(|value| value.split(|c: char| c.is_whitespace() || c == ','))
@@ -168,7 +192,7 @@ impl Objects {
     }
 
     /// Read original plan trailers when the work index suppresses cancellation metadata.
-    pub(super) fn raw_plan_items(&mut self, sha: &str) -> Read<Rc<Vec<String>>> {
+    pub(in crate::keeper_policy) fn raw_plan_items(&mut self, sha: &str) -> Read<Rc<Vec<String>>> {
         if let Some(items) = self.plans.get(sha) {
             return Ok(Rc::clone(items));
         }
@@ -177,16 +201,22 @@ impl Objects {
         Ok(items)
     }
 
-    /// Read the exact commit message from the opened object store.
-    pub(super) fn message(&self, sha: &str) -> Read<String> {
+    /// Read each exact commit message once across the repository's candidate proofs.
+    pub(super) fn message(&mut self, sha: &str) -> Read<Rc<str>> {
+        check(self.deadline)?;
+        if let Some(message) = self.messages.get(sha) {
+            return Ok(Rc::clone(message));
+        }
         let id = ObjectId::from_hex(sha.as_bytes()).map_err(|_| "invalid deploy commit")?;
         let commit = self
             .repo
             .find_commit(id)
             .map_err(|_| "missing deploy commit")?;
-        std::str::from_utf8(commit.message_raw_sloppy().as_ref())
-            .map(str::to_owned)
-            .map_err(|_| "invalid deploy commit message")
+        let message: Rc<str> = std::str::from_utf8(commit.message_raw_sloppy().as_ref())
+            .map(Rc::from)
+            .map_err(|_| "invalid deploy commit message")?;
+        self.messages.insert(sha.to_owned(), Rc::clone(&message));
+        Ok(message)
     }
 }
 

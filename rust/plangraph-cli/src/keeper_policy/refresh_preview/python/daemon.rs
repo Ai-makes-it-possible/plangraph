@@ -94,15 +94,24 @@ impl Python {
 unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
     invoke(settings, args, |py, settings, args| {
         let server = args.tuple_at(0)?;
+        py.bind_delivery_gate()?;
+        let store = server.attr("store")?;
+        let builtins = py.module("builtins")?;
+        let none = builtins.attr("None")?;
+        let config = builtins.method("getattr", &[&server, &py.text("config")?, &none])?;
+        let raw = builtins.method("getattr", &[&config, &py.text("_data")?, &py.dict()?])?;
+        py.bind_plain_merge_projects(&store, &raw.decode_json()?)?;
+        super::super::release::install_gate(py, &store)?;
         let refresh = server.attr("merge_refresh")?;
         let original = refresh.attr("control")?;
         let failure = py.capture_scan_failures(&refresh)?;
-        // The background start/resume builder must batch cold deployment reads
-        // just as the scoped builder does, before it reaches the next default ref.
+        // Start/resume and scoped refreshes use the same bounded scan.
         let read = refresh.attr("_read_candidates")?;
         refresh.set("_read_candidates", &py.batch_snapshot(&read)?)?;
+        py.bind_release_snapshot(&refresh)?;
         let data = py.arguments(&[&server, &settings, &original, &failure])?;
         refresh.set("control", &py.scoped_callable(&CONTROL, &data)?)?;
+        eprintln!("{}", crate::keeper_policy::NATIVE_REFRESH_READY);
         Ok(Some(py.module("builtins")?.attr("None")?))
     })
 }

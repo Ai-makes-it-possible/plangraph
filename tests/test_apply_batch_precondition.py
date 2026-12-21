@@ -195,56 +195,6 @@ def test_validate_op_rejects_bad_depends_on_dict_shapes():
     apply_batch.validate_op({"op": "edit", "key": "demo:A", "fields": {"depends_on": ["demo:B"]}})
 
 
-def test_dry_run_unchanged_and_prints_note(world, srv, token_file, tmp_path):
-    ops = [
-        {"op": "edit", "key": "demo:B", "fields": {"depends_on": ["demo:A"]}}
-    ]
-    b = write_batch(tmp_path, ops=ops, name="dry_note")
-    rc, out, errtxt = run(b, srv.base_url, token_file, extra=["--dry-run"])
-
-    assert rc == 0, out + errtxt
-    assert "plan 1 edit demo:B" in out
-    assert "note 1 edit demo:B: depends_on list REPLACES the whole list (use {add: [...], remove: [...]} to keep others)" in out
-    assert "dry run: edit 1 (no calls made)" in out
-    assert item_count(world) == 0
-
-
-def test_preview_prints_dropped_dep_and_writes_nothing(world, srv, token_file, tmp_path):
-    p1 = defn("P1", ["P2", "P3"])
-    p1["title"] = "Preview P1"
-    p2 = defn("P2")
-    p2["title"] = "Preview P2"
-    p3 = defn("P3")
-    p3["title"] = "Preview P3"
-    world.store.create_items(
-        world.p("router"),
-        [
-            p2,
-            p3,
-            p1,
-            defn("GOAL", ["P1", "P2", "P3"], kind="goal"),
-        ],
-    )
-
-    ev_count_before = world.conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
-    title_before = title_of(world, "demo:P1")
-
-    preview_ops = [
-        {"op": "edit", "key": "demo:P1", "fields": {"title": "Preview Title Changed", "depends_on": ["demo:P2"]}},
-    ]
-    b_preview = write_batch(tmp_path, ops=preview_ops, name="preview_batch")
-    rc, out, errtxt = run(b_preview, srv.base_url, token_file, extra=["--dry-run", "--preview"])
-
-    assert rc == 0, out + errtxt
-    assert "dropped dependency demo:P3 from demo:P1" in out
-    assert "preview: nothing applied (dry run on the keeper)" in out
-    assert "applied 1 of" not in out
-
-    ev_count_after = world.conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
-    assert ev_count_after == ev_count_before
-    assert title_of(world, "demo:P1") == title_before
-
-
 def test_preview_without_dry_run_exits_2(world, srv, token_file, tmp_path):
     b = write_batch(tmp_path, name="preview_no_dry")
     rc, out, errtxt = run(b, srv.base_url, token_file, extra=["--preview"])

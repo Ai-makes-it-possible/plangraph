@@ -307,8 +307,7 @@ pub fn reclaim_run_target_for(
     if owner.protected {
         return Err(crate::cleanup_policy::protected());
     }
-    let mut cargo_locks = None;
-    remove_guarded_if(
+    remove_idle_target(
         root,
         path,
         true,
@@ -317,129 +316,29 @@ pub fn reclaim_run_target_for(
             Some(state),
             "terminal-run-cargo-target",
         ),
-        |target| {
-            if !crate::cargo_pool_trim::target_has_no_references(target) {
-                return false;
-            }
-            // Inspect references before our own Cargo lock descriptors enter the target.
-            cargo_locks = hold_cargo_locks(target);
-            cargo_locks.is_some()
-        },
     )
 }
 
-/// Remove the targets of dead runs: no lock held, no live run record, idle past its grace.
-/// Requires run state and returns the bytes freed (or that would be, without `apply`).
-pub fn sweep_run_targets(
-    primary: &Path,
-    state: Option<&Path>,
+/// Recheck process references before taking Cargo locks and hold them through removal.
+fn remove_idle_target(
+    root: &Path,
+    path: &Path,
     apply: bool,
-    report: &mut Report,
-) -> io::Result<u64> {
-    sweep_at(primary, state, apply, SystemTime::now(), report)
+    journal: (Option<&Path>, Option<&Path>, &str),
+) -> io::Result<bool> {
+    let mut cargo_locks = None;
+    remove_guarded_if(root, path, apply, journal, |target| {
+        if !crate::cargo_pool_trim::target_has_no_references(target) {
+            return false;
+        }
+        // Inspect references before our own Cargo lock descriptors enter the target.
+        cargo_locks = hold_cargo_locks(target);
+        cargo_locks.is_some()
+    })
 }
 
-#[doc(hidden)]
-pub fn sweep_at_for_tests(
-    primary: &Path,
-    state: Option<&Path>,
-    apply: bool,
-    now: SystemTime,
-    report: &mut Report,
-) -> io::Result<u64> {
-    sweep_at(primary, state, apply, now, report)
-}
-
-fn sweep_at(
-    primary: &Path,
-    state: Option<&Path>,
-    apply: bool,
-    now: SystemTime,
-    report: &mut Report,
-) -> io::Result<u64> {
-    let Some(state) = state else {
-        return Ok(0);
-    };
-    let root = cargo_pool::pool_root(primary)?;
-    let mut freed = 0;
-    for dir in run_targets(primary)
-        .into_iter()
-        .chain(seed_scratch_dirs(&root))
-    {
-        let Some(name) = dir.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
-            continue;
-        };
-        let Some(_lock) = try_exclusive_lease(&dir)? else {
-            report.skipped.push(format!("{} (busy)", dir.display()));
-            continue;
-        };
-        let stamp = fs::metadata(dir.join(STAMP))
-            .or_else(|_| fs::metadata(&dir))
-            .and_then(|m| m.modified())
-            .unwrap_or(now);
-        let age = now.duration_since(stamp).unwrap_or_default();
-        let cancelled = age < TERMINAL_GRACE && crate::sweep_runs::cancelled_target(state, &name);
-        if age < MISSING_GRACE && !cancelled {
-            report
-                .skipped
-                .push(format!("{} (idle grace)", dir.display()));
-            continue;
-        }
-        let policy = crate::cleanup_policy::Policy::load()?;
-        let owner = crate::sweep_runs::target_run_ownership(state, &name, None, &policy)?;
-        if owner.protected {
-            report
-                .skipped
-                .push(format!("{} (protected project)", dir.display()));
-            continue;
-        }
-        let grace = if owner.known {
-            TERMINAL_GRACE
-        } else {
-            MISSING_GRACE
-        };
-        if owner.active {
-            report.skipped.push(format!("{} (live run)", dir.display()));
-            continue;
-        }
-        if age < grace && !cancelled {
-            report
-                .skipped
-                .push(format!("{} (idle grace)", dir.display()));
-            continue;
-        }
-        let bytes = slot_size(&dir).unwrap_or(0);
-        let mut cargo_locks = None;
-        let outcome = remove_guarded_if(
-            &root,
-            &dir,
-            apply,
-            (owner.repo.as_deref(), Some(state), "dead-run-cargo-target"),
-            |target| {
-                if !crate::cargo_pool_trim::target_has_no_references(target) {
-                    return false;
-                }
-                cargo_locks = hold_cargo_locks(target);
-                cargo_locks.is_some()
-            },
-        );
-        if let Err(error) = &outcome {
-            report.skipped.push(format!("{} ({error})", dir.display()));
-            continue;
-        }
-        if outcome? {
-            freed += bytes;
-            report.actions.push(format!(
-                "{} {} (dead run target)",
-                if apply { "removed" } else { "would-remove" },
-                dir.display()
-            ));
-        } else {
-            report.skipped.push(format!(
-                "{} (active reference or process evidence unavailable)",
-                dir.display()
-            ));
-        }
-    }
-    Ok(freed)
-}
+#[path = "cargo_run_target_sweep.rs"]
+mod sweep;
+#[cfg(target_os = "linux")]
+pub(crate) use sweep::sweep_run_targets_under_pressure;
+pub use sweep::{sweep_at_for_tests, sweep_run_targets};

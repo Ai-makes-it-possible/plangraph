@@ -179,8 +179,9 @@ also enumerate named live checks that the worker skipped.
 Native affected checks use the fleet dispatcher to choose the least-loaded
 eligible host. Before that host returns a red pytest check, it retries failed
 nodes in files outside the writer diff once with parallel workers disabled.
-An unchanged failure that passes this retry clears the initial failure when
-every red node recovered and the original run completed collection and execution.
+The retry uses the checkout's pinned Rust toolchain and requires a reported pass
+for the named node. It clears the initial failure when every red node recovered
+and the original run completed collection and execution.
 The run record also keeps the previous attempt's named pytest and Cargo failures
 for the next check host. That host runs those exact tests first on the new head.
 If any still fail, the worker reports those failures before running the affected
@@ -201,9 +202,12 @@ The review seat follows the current spawner route. A card can pin a seat with
 `review_leg` and an audited `review_override_reason` of at least ten characters.
 The review record includes the selected leg and its harness. Before each
 automatic review attempt, the worker checks the host's route for repository-capable seats.
-An empty route records `review_status: deferred_to_batch_seat` and the per-leg
-`review_causes`, exits successfully after final gates, and leaves the head for
-the batch review. Once a seat is admitted, normal verdict retries apply.
+A deferred review records `review_status: deferred_to_batch_seat`.
+`review_causes` copies the `skipped` entries from the review route plan. Each
+entry has `leg`, `reason` and `evidence` fields. When a quota reset time is
+available, it appears at `evidence.reset_at`. Before handing the head to batch
+review, the worker runs fast checks and verifies the head again.
+`writer_checks_only` records that head and the check acceptance time.
 The card's `review_dir` selects a target-host directory; the default is
 `<worktree>/reviews`. The run record stores `writer_status_path` and
 `writer_slices_path`. A card can set either path explicitly using an absolute
@@ -451,7 +455,8 @@ and can serve non-incremental compilations from the host cache. The policy
 build probes the compiler afresh with the same wrapper settings.
 
 Fast checks run affected Python files and named Rust integration targets or unit
-modules. Shared configuration can request broader coverage. The selector records
+modules. Prior-CI replay uses the same Cargo test target parser for failure hints.
+Shared configuration can request broader coverage. The selector records
 that deferral and keeps the affected plan. Use `plangraph fast-checks --train` on a
 checked-out `batch/*`, `train/*` or `land/train-*` branch for full selection.
 A changed Rust support file under a package's `tests` directory selects unit
@@ -487,7 +492,8 @@ remain open and the writer reports a `BLOCKED` reason, the supervisor records
 that reason with the outstanding keys and ends the attempt before review or
 checks.
 
-After the lint and build steps pass, fast checks run each selected test step.
+After lint and build pass, fast checks run each selected test step. For Rust unit
+tests in support files, selection follows the source module's actual include path.
 A red receipt lists the failed steps, and the closing test block names the
 reported Cargo targets and pytest node IDs. If pytest discovery fails, the run
 records a failed Python step alongside the Rust results. A wall time beyond the
@@ -515,6 +521,10 @@ is the fallback when no host qualifies. The selected host starts the check
 with an idle warm Cargo slot or an isolated temporary target. Remote checks run through `plangraph host-run`
 and the writer imports the validated green receipt for the exact head before
 review or push.
+
+An affected-test timeout on a loaded check host leaves a red receipt there.
+The native writer retries the same head on its own host after a remote timeout
+of this kind. Local loaded-host timeouts use the build-capacity backoff.
 
 When build capacity forces a retry, the writer records the affected build host
 and the start of the backoff, releasing its writer place while it waits. Its

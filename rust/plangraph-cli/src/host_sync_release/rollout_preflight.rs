@@ -1,8 +1,9 @@
 //! Gate a candidate revision and choose its activation source.
 use super::super::{object_id, refresh_main::fetch_main, ReleaseStamp};
+use super::health_checks::failed_units;
 use super::{
-    atomic, binary_dir, defer, failed_units, git, markers, preview, readback, receipt,
-    receipt_path, restore, state_path, Cycle, Gh,
+    atomic, binary_dir, defer, git, markers, preview, readback, receipt, receipt_path, restore,
+    state_path, Cycle, Gh,
 };
 use crate::{land::keeper_schema, oversight::release_gate};
 use std::{fs, io, path::Path, process::Command};
@@ -19,16 +20,7 @@ impl Cycle<'_> {
         if !local_available {
             return defer("another local rollout is running");
         }
-        let mut gh = Gh {
-            repo: config.github_repo.clone(),
-        };
-        self.step = "shared-state";
-        let shared = config.shared()?;
-        let (fleet_available, _fleet) = self.lock(&shared, "rollout")?;
-        if !fleet_available {
-            return defer("another fleet rollout is running");
-        }
-
+        let shared = config.shared_dir();
         self.step = "checkout";
         if git(repo, &["symbolic-ref", "--quiet", "HEAD"]).map_err(|e| e.to_string())?
             != "refs/heads/main"
@@ -38,6 +30,20 @@ impl Cycle<'_> {
         self.trace("OK checkout", format!("{} is on main", repo.display()));
         let pending = state.join("rollout-restore.json");
         self.recover(&pending, &shared)?;
+
+        self.step = "shared-state";
+        let shared = config.shared()?;
+        let (fleet_available, _fleet) = self.lock(&shared, "rollout")?;
+        if !fleet_available {
+            return defer("another fleet rollout is running");
+        }
+        let mut gh = Gh {
+            repo: config.github_repo.clone(),
+        };
+        if !self.dry_run {
+            self.step = "host-profile";
+            crate::host_sync::host_profile::observe_rollout(repo, self.home, &config.host);
+        }
         self.step = "fetch";
         self.sha = if self.dry_run {
             preview::remote_tip(repo)?
@@ -185,7 +191,11 @@ impl Cycle<'_> {
                 &self.sha,
                 self.home,
                 config.with_keeper_backup,
-                !self.dry_run,
+                if self.dry_run {
+                    super::super::Readback::Preview
+                } else {
+                    super::super::Readback::Full
+                },
             )
             .map_err(|error| error.to_string())
             {
@@ -216,14 +226,13 @@ impl Cycle<'_> {
             .transpose()
             .map_err(|error| error.to_string())?
             .flatten();
-        // Sample the running system before advancing HEAD or replacing release files.
-        self.step = "failed-units-before";
-        let failed_before = failed_units(repo)?;
-        self.trace(
-            "OK failed-units-before",
-            format!("systemctl --user list-units --state=failed: {failed_before:?}"),
-        );
         if self.dry_run {
+            self.step = "failed-units-before";
+            let failed = failed_units(repo)?;
+            self.trace(
+                "OK failed-units-before",
+                format!("systemctl --user list-units --state=failed: {failed:?}"),
+            );
             self.step = "install-precheck";
             let release =
                 ReleaseStamp::from_revision(repo, &self.sha).map_err(|error| error.to_string())?;
@@ -242,9 +251,16 @@ impl Cycle<'_> {
             return Ok(None);
         }
         self.step = "snapshot";
-        let mut snapshot = restore::Snapshot::start(&pending, config, self.home, &base, &self.sha)?;
+        let mut snapshot = restore::Snapshot::start(
+            &pending,
+            config,
+            self.home,
+            &base,
+            &self.sha,
+            &local_receipt,
+        )?;
         let release = self
-            .activate(&mut snapshot, &failed_before, &bin, source)
+            .activate(&mut snapshot, &bin, source)
             .inspect_err(|error| {
                 self.fail_install(&snapshot, &shared, &mut gh, error, prior_good)
             })?;

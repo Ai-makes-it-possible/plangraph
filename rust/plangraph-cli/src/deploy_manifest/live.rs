@@ -16,6 +16,21 @@ pub enum Live {
     Stale,
     Inactive,
     Unknown,
+    OwnerHold,
+}
+
+pub(crate) const OWNER_HOLD: &str = "owner_hold";
+
+/// Whether this observation represents unresolved deployment work.
+impl Live {
+    pub(crate) fn pending(self) -> bool {
+        !matches!(self, Self::Live | Self::OwnerHold)
+    }
+}
+
+/// The only release unit owned by the feeder kill switch.
+pub(crate) fn unit_owner_hold(family: &str, home: &Path) -> bool {
+    family == "pg-feeder" && pg_worker_core::host_launch::feeder_off(home)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -295,10 +310,12 @@ pub fn read_live(
         .into_iter()
         .filter(|entry| unit_family(entry).skip.is_none())
         .map(|entry| {
-            Entry::new(
-                unit_key(&entry.name),
-                unit_live(entry, checkout, manager, facts),
-            )
+            let status = if unit_owner_hold(&entry.name, facts.home()) {
+                held_unit(entry, manager)
+            } else {
+                unit_live(entry, checkout, manager, facts)
+            };
+            Entry::new(unit_key(&entry.name), status)
         })
         .chain(
             manifest
@@ -315,6 +332,29 @@ pub fn read_live(
                 }),
         )
         .collect()
+}
+
+/// Verify the feeder hold in systemd before suppressing its deployment alarm.
+fn held_unit(entry: &UnitEntry, manager: &dyn Systemctl) -> Result<(), UnitIssue> {
+    let unit = entry.installed_enable_unit().map_err(unknown)?;
+    let sample = manager.show(entry.scope, unit).map_err(|error| {
+        unknown(format!(
+            "feeder.off present, cannot inspect {unit}: {error}"
+        ))
+    })?;
+    let props = Properties::parse(&sample);
+    let file_state = props.get("UnitFileState");
+    let activity = props.get("ActiveState");
+    if props.get("LoadState") == Some("loaded")
+        && super::systemd::held_inactive(file_state, activity)
+    {
+        return Err(UnitIssue(Live::OwnerHold, OWNER_HOLD.into()));
+    }
+    Err(UnitIssue(
+        if file_state.is_some() && activity.is_some() { Live::Stale } else { Live::Unknown },
+        format!("feeder.off present, {unit} is not confirmed disabled and inactive (unit file state {}, activity {})",
+            file_state.unwrap_or("unknown"), activity.unwrap_or("unknown")),
+    ))
 }
 
 pub(crate) fn unit_key(name: &str) -> String {

@@ -1,0 +1,1 @@
+- The pre-push gate accepts integration merges shared by stacked tranches and still refuses an unapproved open PR parent.

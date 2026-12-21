@@ -1,0 +1,67 @@
+rust/plangraph-cli/src/host_sync_release.rs	write	-	install_with; manual and reused release activation	changed
+rust/plangraph-cli/src/host_sync_release/publication.rs	write	-	publish_release; compiled and transferred artifact paths	changed
+rust/plangraph-cli/src/host_sync_release/units.rs	write	-	pinned manifest unit installation; systemd activation	new
+rust/plangraph-cli/src/host_sync_release/rollout.rs	write	-	Cycle::activate; scheduled installer	changed
+rust/plangraph-cli/src/host_sync_release/rollout_restore.rs	write	-	Snapshot; rollback unit files and activation	changed
+rust/plangraph-cli/src/host_sync_release/refresh_main.rs	write	-	activate; manual refresh transaction	changed
+rust/plangraph-cli/src/host_sync_release/readback.rs	write	-	readback; receipt JSON	changed
+rust/plangraph-cli/src/host_sync_release/process_reader.rs	write	-	release receipt fixture	changed
+rust/plangraph-cli/src/deploy_manifest/stamp.rs	write	-	ReleaseReceipt; optional unit records	changed
+rust/plangraph-cli/src/deploy_manifest/mod.rs	write	-	Manifest::coverage; retired unit check	changed
+rust/plangraph-cli/src/deploy_manifest/report.rs	write	-	sample; shared manifest and host-role resolution	changed
+rust/plangraph-cli/src/deploy_manifest/roles.rs	write	-	this_host_roles; registry fallback	changed
+rust/plangraph-cli/src/deploy_manifest/live.rs	write	-	read_live; owner hold	changed
+rust/plangraph-cli/src/deploy_manifest/guard.rs	write	-	check; owner hold disposition	changed
+rust/plangraph-cli/src/deploy_manifest/ledger.rs	write	-	Row; classify pending ages	changed
+rust/plangraph-cli/src/deploy_manifest/fleet_view.rs	write	-	FleetView::not_live; owner hold disposition	changed
+rust/plangraph-cli/src/deploy_manifest/live_tests.rs	write	-	read_live; marker and role fixtures	changed
+rust/plangraph-cli/src/merge_close.rs	write	-	ClosePass; deploy scan reasons	changed
+rust/plangraph-cli/src/merge_close/deploy_scan.rs	write	-	classify role-specific refusals and owner holds	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/report.rs	write	-	attach_dispositions; deploy scan reasons	changed
+rust/plangraph-cli/src/oversight/timers.toml	write	-	remove retired timer expectation	changed
+rust/plangraph-cli/tests/deploy_manifest.rs	write	-	manifest coverage; retirement regression	changed
+rust/plangraph-cli/tests/host_sync_rollout.rs	write	-	scheduled release integration fixtures	changed
+rust/plangraph-cli/tests/host_sync_rollout/manifest_units.rs	write	-	missing, held and rollback integration tests	new
+deploy/manifest.toml	write	-	role scope and retired family removal	changed
+deploy/systemd/pg-land-train-tick.service	write	-	retire shipped landing-train service	changed
+deploy/systemd/pg-land-train-tick.timer	write	-	retire shipped landing-train timer	changed
+deploy/systemd/README.md	write	-	manifest and rollout operation	changed
+docs/host-tools.md	write	-	manual release installation contract	changed
+docs/landing-train.md	write	-	retired timer operation	changed
+capabilities.toml	write	-	release unit receipt and deploy scan capabilities	changed
+changelog.d/HOST-UNITS-ON-CURRENT.md	write	-	release change record	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	-	classify scheduled close report	changed
+docs-map.d/06a0f0baa84a6fca484113022c0e537f8480a41d1648cf318b2f337933cc3253.map	write	-	map deployment implementation to its operator documentation	new
+docs-map.d/e85e49edea0dc4b10282128860718dc19749ea9bd47af918333972169f4c80fd.map	write	-	map deployment implementation to its operator documentation	new
+docs-map.d/e13bd80a1d9feae845e01c9224ef82dc791409f97a96fc0f7c06931a06cb9ebe.map	write	-	map deployment implementation to its operator documentation	new
+docs-map.d/2f5b2431eec2fe3c7356b4c018115e90ca68a22666ea4f9788b68c5c46470a69.map	write	-	retire the removed source mapping	changed
+docs-map.d/f32faf3cd2ce8c1e92d7f97774ede5dac12afc439b1a25abde5ff740220092ea.map	write	-	retire the removed source mapping	changed
+docs/keeper-operations.md	write	-	define report dispositions and evidence requirements	changed
+changelog.d/HOST-UNITS-ON-CURRENT-fix.md	write	-	address host-unit replay and deployment report review	new
+docs-map.d/7e5fc84bad62edea0f2bfd6ce19e66338afe58ae8c98471b3caf2920b3813ceb.map	write	-	address host-unit replay and deployment report review	new
+rust/plangraph-cli/src/deploy_manifest/systemd.rs	write	-	address host-unit replay and deployment report review	changed
+rust/plangraph-cli/src/flow_snapshot/live.rs	write	-	address host-unit replay and deployment report review	changed
+rust/plangraph-cli/src/host_sync_release/restart_plan.rs	write	-	address host-unit replay and deployment report review	changed
+rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs	write	-	address host-unit replay and deployment report review	changed
+rust/plangraph-cli/src/host_sync_release/rollout_preview.rs	write	-	address host-unit replay and deployment report review	changed
+rust/plangraph-cli/src/host_sync_release/unit_plan.rs	write	-	address host-unit replay and deployment report review	new
+rust/plangraph-cli/src/oversight/mod.rs	write	-	address host-unit replay and deployment report review	changed
+rust/plangraph-cli/tests/merge_close.rs	write	-	address host-unit replay and deployment report review	changed
+docs/SPAWNER.md	write	-	keep fixture documentation within the lane document cap	changed
+rust/pg-spawnd/tests/runstate_generation/release.rs	write	-	install a complete fixture release and verify its units	changed
+docs/operations/spawner-run-queries.md	write	-	document the installed release fixture	changed
+docs/operations/oversight-inbox.md	write	-	document the shared config directory and malformed registry refusal	changed
+rust/plangraph-cli/src/deploy_manifest/unit_activation.rs	write	-	share manifest activation exclusions	new
+rust/plangraph-cli/src/land/deploy_derive.rs	write	-	apply manifest activation exclusions in deploy derivation	changed
+rust/plangraph-cli/src/paths.rs	write	-	resolve the Plangraph config directory	changed
+rust/plangraph-cli/src/flow_snapshot/mod.rs	write	-	use the shared config directory	changed
+rust/plangraph-cli/src/oversight/collect.rs	write	-	resolve inventory from the same config directory as roles	changed
+rust/plangraph-cli/tests/oversight.rs	write	-	register the Oversight role integration tests	changed
+rust/plangraph-cli/tests/oversight/roles.rs	write	-	verify CLI config precedence and malformed registry refusal	new
+docs-map.d/b8d1c8eda24f6afdcbf2f944d5f702e7bcd45935c7db9d1bdb92a7684c77d0e2.map	write	-	map the release fixture to the run-query documentation	changed
+docs-map.d/1ec99cb23d3e6b21d09365ca2636b610ac3b930cb4ea3aaeb74d40ba59e30e79.map	write	-	map manifest activation to the unit documentation	new
+docs-map.d/652fee36cfeeb8f95ef8b18326e5bc6f1ae123e942dba1aea0f880d1223da6f0.map	write	-	map Oversight role tests to the inbox documentation	new
+rust/plangraph-cli/src/oversight/checks/alpha.rs	write	-	share the config resolver with writer capacity observations	changed
+rust/plangraph-cli/src/oversight/checks/writer_balance.rs	write	-	read writer capacity from the configured inventory	changed
+rust/worker-core/src/host_projection.rs	write	-	share host config directory resolution with explicit XDG input	changed
+rust/worker-core/src/host_projection_tests.rs	write	-	cover explicit and default config roots	changed

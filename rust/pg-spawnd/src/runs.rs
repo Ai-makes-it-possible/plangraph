@@ -1,6 +1,6 @@
 //! Local runs; review quota fallthrough is supported; writer checks/continuation, delivery,
 //! dispatch refusal and D3622 liveness remain unported; packs/env use Python.
-use crate::{errors::ToolError, placement::Args};
+use crate::{errors::ToolError, launch::PreparedLaunch, placement::Args};
 use pg_worker_core::run::{
     record::{new_job_id, new_run_id, RunRecord, Status},
     slot_bind::BindError,
@@ -48,17 +48,14 @@ impl Runs {
             crate::launch::LaunchAdapter::from_env().request_for_launch(state, request, timeout)
         })
     }
-    fn spawn_using(
+    fn spawn_using<L: Into<PreparedLaunch>>(
         &self,
         state: &Path,
         args: &Args,
         host: &str,
         role: Value,
         plan: Value,
-        mut launch_adapter: impl FnMut(
-            &Path,
-            &mut Value,
-        ) -> Result<crate::launch::LaunchSpec, ToolError>,
+        mut launch_adapter: impl FnMut(&Path, &mut Value) -> Result<L, ToolError>,
     ) -> Result<Value, ToolError> {
         crate::lab::guard_prompt(args)?;
         let (run_id, job_id) = (new_run_id(), new_job_id());
@@ -94,9 +91,10 @@ impl Runs {
             "review_of":args.get("review_of"),
             "prompt":args["prompt"],"card":args["card"],"cwd":cwd.to_string_lossy(),"state":state.to_string_lossy()
         });
-        let mut launch = launch_adapter(state, &mut launch_req)?;
+        let mut launch = launch_adapter(state, &mut launch_req)?.into();
         if role == "review" && shadow.is_none() {
-            if let Some(scopes) = crate::review_part_scope::plan(args, &leg, &launch)? {
+            if let Some(scopes) = crate::review_part_scope::plan(args, &leg, &launch.spec)? {
+                drop(launch);
                 drop(admission);
                 return crate::review_part_executor::run(
                     self,
@@ -113,7 +111,7 @@ impl Runs {
                 );
             }
         }
-        let review = crate::prompt::prepare_launch(args, &leg, &mut launch, dry)?;
+        let review = crate::prompt::prepare_launch(args, &leg, &mut launch.spec, dry)?;
         crate::launch::verify_review_head(&launch_req, review.as_ref())?;
         let mut args = args.clone();
         args.insert(
@@ -158,12 +156,16 @@ impl Runs {
         leg: &Value,
         run_id: &str,
         job_id: &str,
-        mut launch: crate::launch::LaunchSpec,
+        launch: impl Into<PreparedLaunch>,
         review: Option<&crate::cli_review::Dispatch>,
         admission_fields: &Value,
         dry: bool,
         part: Option<&crate::review_part_scope::PartDispatch<'_>>,
     ) -> Result<Value, ToolError> {
+        let PreparedLaunch {
+            spec: mut launch,
+            cargo_target,
+        } = launch.into();
         let lab = crate::lab::Lab::load_or_warn();
         if lab.enabled {
             let repos = crate::prompt::repos();
@@ -208,6 +210,9 @@ impl Runs {
         if let Some(token) = args.get(crate::seat_admission::TOKEN_FIELD) {
             base[crate::seat_admission::TOKEN_FIELD] = token.clone();
         }
+        if let Some(group) = args.get(crate::seat_fallback::SELECTED_GROUP) {
+            base["seat_group"] = group.clone();
+        }
         if let Some(part) = part {
             base["seat_group"] = json!(part.group);
             base["review_group"] = part.record();
@@ -231,6 +236,29 @@ impl Runs {
             base["route_reason"] = json!("codex_limited");
         }
         if role == "review" {
+            if let Some(decision) = crate::review_part_cli::effort_decision(&args["card"])
+                .filter(|_| args["card"]["effort"] == leg["effort"])
+            {
+                base["effort_decision"] = json!(decision);
+                base["review_requested_effort"] = args["card"]["effort"].clone();
+                let diff = &args["card"]["diff_ref"];
+                if base["head_sha"].is_null() {
+                    if let Some(head) = diff
+                        .get("head_sha")
+                        .or_else(|| diff.get("head"))
+                        .and_then(Value::as_str)
+                        .filter(|head| pg_worker_core::lane_delete::valid_sha(head))
+                        .and_then(|head| {
+                            pg_worker_core::run::scrub::resolve_commit_sha(
+                                &diff_repository(diff, &launch.cwd),
+                                head,
+                            )
+                        })
+                    {
+                        base["head_sha"] = json!(head);
+                    }
+                }
+            }
             base["review_base"] = args["card"]["diff_ref"]
                 .get("base_sha")
                 .or_else(|| args["card"]["diff_ref"].get("base"))
@@ -343,7 +371,13 @@ impl Runs {
                 followup,
             );
             if role == "review" {
-                finish = crate::review_cargo::finishing(state, run_id, &launch.env, finish);
+                finish = crate::review_cargo::finishing(
+                    state,
+                    run_id,
+                    &launch.env,
+                    cargo_target,
+                    finish,
+                );
             }
             let spec = RunSpec {
                 run_id: run_id.to_owned(),
@@ -384,18 +418,9 @@ impl Runs {
         Ok(json!({"run_id": run_id, "status": if dry { "dry_run" } else { "running" }}))
     }
 }
-pub(crate) fn allow_shas(
-    args: &Args,
-    launch: &crate::launch::LaunchSpec,
-    pre_isolate_cwd: &Path,
-    review_head: Option<&str>,
-) -> BTreeSet<String> {
-    let mut shas = BTreeSet::new();
-    let diff_ref = args
-        .get("card")
-        .and_then(|c| c.get("diff_ref"))
-        .unwrap_or(&Value::Null);
-    let diff_repo = diff_ref
+/// Use the referenced checkout for review SHAs when the card names one.
+fn diff_repository(diff_ref: &Value, fallback: &Path) -> PathBuf {
+    diff_ref
         .get("repo")
         .and_then(Value::as_str)
         .map(PathBuf::from)
@@ -411,7 +436,22 @@ pub(crate) fn allow_shas(
                 })
                 .filter(|p| p.is_dir())
         })
-        .unwrap_or_else(|| pre_isolate_cwd.to_path_buf());
+        .unwrap_or_else(|| fallback.to_path_buf())
+}
+
+/// Keep review and prompt commit IDs available to the run's scrubber.
+pub(crate) fn allow_shas(
+    args: &Args,
+    launch: &crate::launch::LaunchSpec,
+    pre_isolate_cwd: &Path,
+    review_head: Option<&str>,
+) -> BTreeSet<String> {
+    let mut shas = BTreeSet::new();
+    let diff_ref = args
+        .get("card")
+        .and_then(|c| c.get("diff_ref"))
+        .unwrap_or(&Value::Null);
+    let diff_repo = diff_repository(diff_ref, pre_isolate_cwd);
     for key in ["head", "head_sha", "base", "base_sha"] {
         if let Some(rev) = diff_ref.get(key).and_then(Value::as_str) {
             if let Some(sha) = pg_worker_core::run::scrub::resolve_commit_sha(&diff_repo, rev) {

@@ -102,7 +102,11 @@ fn replay(py: &Python, source: &Path, mirror: &Path, native: bool) -> Result<()>
     let store_class = py.module("plangraph.keeper.store")?.attr("Store")?;
     let git = py.module("plangraph.keeper.evidence_git")?.method(
         "GitAdapter",
-        &[&py.json(&json!({"alpha":source,"peer":{"path":mirror,"ref":"origin/main"}}))?],
+        &[&py.json(&json!({
+            "alpha":source,
+            "blocked":{"path":mirror,"ref":"origin/missing"},
+            "peer":{"path":mirror,"ref":"origin/main"}
+        }))?],
     )?;
     let ctx = py.dict()?;
     ctx.method("__setitem__", &[&py.text("git")?, &git])?;
@@ -148,7 +152,8 @@ fn replay(py: &Python, source: &Path, mirror: &Path, native: bool) -> Result<()>
     let patch = mock_module.attr("patch")?.attr("object")?;
     let stack = py.module("contextlib")?.method("ExitStack", &[])?;
     let deploy = py.scoped_callable(&SLOW_DEPLOY, &clock)?;
-    let fetch = builtins.method("staticmethod", &[&py.scoped_callable(&FETCH, &budgets)?])?;
+    let fetch_data = py.arguments(&[&budgets, &clock])?;
+    let fetch = builtins.method("staticmethod", &[&py.scoped_callable(&FETCH, &fetch_data)?])?;
     let result = py.with(&stack, |stack| {
         for (object, name, replacement) in [
             (
@@ -176,15 +181,20 @@ fn replay(py: &Python, source: &Path, mirror: &Path, native: bool) -> Result<()>
             &mut |_| Ok(()),
         ))
     })?;
-    let budgets: Vec<(String, f64)> = budgets.decode_json()?;
+    let budgets: Vec<(String, f64, bool)> = budgets.decode_json()?;
     assert_eq!(
-        budgets,
-        [
-            ("alpha".into(), 20.),
-            ("peer".into(), if native { 20. } else { 0. })
-        ]
+        budgets
+            .iter()
+            .map(|(name, _, _)| name.as_str())
+            .collect::<Vec<_>>(),
+        ["alpha", "blocked", "peer"]
     );
+    assert_eq!(budgets[2].1 > 0., native, "{budgets:?}");
     if native {
+        assert!(
+            budgets.iter().all(|(_, _, indexed)| !indexed),
+            "{budgets:?}"
+        );
         let Pass::Done(done) = result.unwrap() else {
             panic!("cold generation did not finish");
         };
@@ -199,6 +209,11 @@ fn replay(py: &Python, source: &Path, mirror: &Path, native: bool) -> Result<()>
         assert!(warmed
             .method("__contains__", &[&py.text("peer")?])?
             .truth()?);
+        let errors: Value = store.attr("_merge_scan_errors")?.decode_json()?;
+        assert_eq!(
+            errors,
+            json!({"blocked": "merged_default_ref_refresh_failed"})
+        );
         assert_eq!(
             git.attr("_context_work_index")?
                 .method("__len__", &[])?
@@ -227,31 +242,45 @@ fn replay(py: &Python, source: &Path, mirror: &Path, native: bool) -> Result<()>
 /// Inject the old cold-path expense only when the original fallback is called.
 unsafe extern "C" fn slow_deploy(clock: Raw, args: Raw) -> Raw {
     invoke(clock, args, |py, clock, _| {
-        clock.set("return_value", &py.int(281)?)?;
+        clock.set("return_value", &py.json(&283.441)?)?;
         Err("cold deployment snapshot exhausted the generation".into())
     })
 }
 
 /// Observe the real Keeper I/O deadline before fetching the fixture's default ref.
-unsafe extern "C" fn fetch(budgets: Raw, args: Raw) -> Raw {
-    invoke(budgets, args, |py, budgets, args| {
+unsafe extern "C" fn fetch(data: Raw, args: Raw) -> Raw {
+    invoke(data, args, |py, data, args| {
+        let budgets = data.tuple_at(0)?;
+        let clock = data.tuple_at(1)?;
         let git = args.tuple_at(0)?;
         let project = args.tuple_at(1)?;
         let remaining = py
             .module("plangraph.keeper.timing")?
             .method("io_timeout", &[&py.int(20)?])?;
-        budgets.method("append", &[&py.arguments(&[&project, &remaining])?])?;
-        let fetched = if py.decode(&project)? == "alpha" {
-            true
-        } else if !remaining.truth()? {
-            false
-        } else {
-            let path = git.method("repo_path", &[&project])?;
-            let args = py.json(&json!(["fetch", "--no-tags", "origin"]))?;
-            git.method("_run", &[&path, &args])?
-                .attr("returncode")?
-                .decode_json::<i32>()?
-                == 0
+        let index = py.module("builtins")?.method(
+            "getattr",
+            &[&git, &py.text("_context_work_index")?, &py.dict()?],
+        )?;
+        budgets.method(
+            "append",
+            &[&py.arguments(&[&project, &remaining, &py.json(&index.truth()?)?])?],
+        )?;
+        let fetched = match py.decode(&project)?.as_str() {
+            "alpha" => true,
+            "blocked" if remaining.truth()? => {
+                let started: f64 = clock.call(&[], &[])?.decode_json()?;
+                clock.set("return_value", &py.json(&(started + 20.))?)?;
+                false
+            }
+            "peer" if remaining.truth()? => {
+                let path = git.method("repo_path", &[&project])?;
+                let args = py.json(&json!(["fetch", "--no-tags", "origin"]))?;
+                git.method("_run", &[&path, &args])?
+                    .attr("returncode")?
+                    .decode_json::<i32>()?
+                    == 0
+            }
+            _ => false,
         };
         Ok(Some(py.json(&fetched)?))
     })

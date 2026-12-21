@@ -1,0 +1,12 @@
+path	write	budget	entry points	new or changed
+rust/worker-core/src/disk_runtime.rs	write	-	hygiene cleanup reader export	changed
+rust/worker-core/src/disk_runtime_inventory.rs	write	400	hygiene_cleanup_references, resolve_hygiene, scan_pid	changed
+rust/worker-core/src/disk_runtime_inventory_paths.rs	write	400	foreign_mounts, insert_link, place	new
+rust/worker-core/src/disk_runtime_uid_tests.rs	write	400	single_user_inventory_reclaims_idle_sibling	new
+rust/worker-core/src/disk_hygiene.rs	write	-	HygieneInventory reader notice	changed
+rust/worker-core/src/bin/pg-disk-hygiene.rs	write	-	execute and execute_with	changed
+docs/host-tools.md	write	-	disk hygiene process evidence	changed
+capabilities.toml	write	360	pg-disk-hygiene own-user process inventory	changed
+changelog.d/disk-hygiene-own-user-reader.md	write	12	release note	new
+docs-map.d/754b48ec68afeedf1fc10d6e6d3f5c9c7d6f9330f20166969304536739e158f8.map	write	1	source-to-doc mapping	new
+docs-map.d/6b63eb1a01ff960a02379e90b1a270451b6421eb6ef4aac2898e60e25b53ac17.map	write	1	source-to-doc mapping	new

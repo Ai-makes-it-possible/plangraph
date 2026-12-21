@@ -1,14 +1,36 @@
 //! The coverage gate: a unit file under `deploy/` or a binary target of a workspace crate that
 //! `deploy/manifest.toml` does not name fails here, in the existing `cargo test` job.
+#[path = "../../test_support/cargo_manifest.rs"]
+mod cargo_manifest;
+
 use plangraph_cli::deploy_manifest::{scan, Manifest};
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+    cargo_manifest::manifest_dir()
         .join("../..")
         .canonicalize()
         .unwrap()
+}
+
+#[test]
+fn claude_hook_paths_are_deployed_on_every_host() {
+    let repo = repo();
+    let mut manifest = Manifest::load_from_repo(&repo).unwrap();
+    let settings = std::fs::read_to_string(repo.join(".claude/settings.json")).unwrap();
+    let hooks = manifest.claude_hook_binaries(&settings).unwrap();
+    let path = "~/.local/share/plangraph/hooks/pg-hook";
+    assert_eq!(hooks.get(path), Some(&("pg-hook", "pg-hook")));
+    manifest
+        .binary
+        .iter_mut()
+        .find(|entry| entry.bin == "pg-hook")
+        .unwrap()
+        .install_paths
+        .retain(|entry| entry.path != path);
+    let error = manifest.claude_hook_binaries(&settings).unwrap_err();
+    assert!(error.contains(path), "{error}");
 }
 
 #[test]
@@ -20,6 +42,27 @@ fn deploy_manifest_names_every_unit_file_and_binary_target() {
         &scan::bin_targets(&repo).unwrap(),
     );
     assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+}
+
+/// Refuse the retired landing-train timer even if both unit files are present again.
+#[test]
+fn deploy_manifest_rejects_reintroduced_landing_train_units() {
+    let manifest = Manifest::parse(
+        "[[unit]]\nname='pg-land-train-tick'\nfiles=['pg-land-train-tick.service','pg-land-train-tick.timer']\nhosts=['keeper']\nfirst_run='old tick'",
+    ).unwrap();
+    let units = [
+        "systemd/pg-land-train-tick.service",
+        "systemd/pg-land-train-tick.timer",
+    ]
+    .map(str::to_owned)
+    .into();
+    let problems = manifest.coverage(&units, &BTreeSet::new());
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.contains("retired") && problem.contains("pg-land-train-tick")),
+        "{problems:?}"
+    );
 }
 
 #[test]
@@ -260,7 +303,7 @@ fn deploy_manifest_stall_watchdog_without_its_installer_fails_the_installer_chec
     );
 }
 
-/// A failure in the new observer leaves the Keeper's scheduled check running.
+/// Run the Keeper digest after attempting host oversight, even if the observer fails.
 #[test]
 fn oversight_service_continues_to_keeper_after_an_observer_failure() {
     let read = |name| std::fs::read_to_string(repo().join("deploy/systemd").join(name)).unwrap();
@@ -289,10 +332,14 @@ fn oversight_service_continues_to_keeper_after_an_observer_failure() {
         observer.lines().find(|line| line.starts_with("ExecStart=")),
         Some("ExecStart=%h/.local/bin/plangraph oversight run --due")
     );
-    let commands: Vec<_> = unit
+    let mut commands = unit
         .lines()
-        .filter(|line| line.starts_with("ExecStart="))
-        .collect();
-    assert_eq!(commands.len(), 1);
-    assert!(commands[0].contains("plangraph.keeper.cli"));
+        .filter_map(|line| line.strip_prefix("ExecStart="));
+    assert_eq!(
+        commands.next(),
+        Some("/usr/bin/python3 -m plangraph.keeper.cli --config %h/.local/share/plangraph/keeper.json oversight-check --out-dir %h/.local/share/plangraph/oversight")
+    );
+    assert!(commands.next().is_none());
+    assert!(unit.contains("WorkingDirectory=%h/code/plangraph"));
+    assert!(unit.contains("Environment=PYTHONPATH=%h/code/plangraph/src"));
 }

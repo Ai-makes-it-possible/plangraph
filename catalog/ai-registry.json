@@ -126,18 +126,18 @@
     }
   },
   "models": {
-    "gpt-6.1-sol": {
-      "$comment": "AO-CX-GPT61-SOL: cx/gpt-6.1-sol only (D-2038, D-2148). Codex CLI 0.163.0 model catalog fetched 2026-10-22T12:31Z: context_window 500000, effective_context_window_percent 95, usable 475000. output_max 128000 is unsourced, conservative: no readable published output maximum. Gateway GET /api/models 2026-10-22 advertises supportsVision true and separate effort-suffixed ids low, medium, high, xhigh, max, ultra; these are not reasoningEffort settings on this bare id. Live probe 2026-10-22 served gpt-6.1-sol HTTP 200; tool calls and image input remain unproven. Prices 0 represent flat Codex subscription, not a per-token price.",
-      "id": "gpt-6.1-sol",
+    "gpt-6.2-sol": {
+      "$comment": "D-6310 retires gpt-6.1-sol. The shipped OpenCode provider declares the 1M context and 128000 output limit for cx/gpt-6.2-sol. The 950000 usable window is a conservative default. Prices 0 represent the flat Codex subscription. Tool calls and image input remain unproven in this catalog.",
+      "id": "gpt-6.2-sol",
       "family": "openai",
-      "context_advertised": 500000,
-      "context_usable": { "source": "default", "tokens": 475000 },
+      "context_advertised": 1000000,
+      "context_usable": { "source": "default", "tokens": 950000 },
       "output_max": 128000,
       "reasoning": true,
       "effort_ladder": [],
       "tool_calls": "unproven",
       "capabilities": {
-        "text": "proven",
+        "text": "unproven",
         "image_in": "unproven"
       },
       "price_in": 0,
@@ -582,6 +582,51 @@
       "reasoning": false,
       "tool_calls": "proven"
     },
+    "gemini-4-hydrogen-high": {
+      "$comment": "D-7215, 2026-12-15: native agy 1.5.31 model. The planner's 900000-token request cap is a default; the output cap is unmeasured.",
+      "client_bound": "agy",
+      "context_advertised": 1000000,
+      "context_usable": { "source": "default", "tokens": 900000 },
+      "effort_ladder": ["high"],
+      "family": "google",
+      "id": "gemini-4-hydrogen-high",
+      "output_max": 0,
+      "price_in": 0.0,
+      "price_out": 0.0,
+      "reasoning": true,
+      "tier": "subscription",
+      "tool_calls": "unproven"
+    },
+    "gemini-4-neon-high": {
+      "$comment": "D-7215, 2026-12-15: native agy 1.5.31 model. Replaces retired Argon. The planner's 900000-token request cap is a default; the output cap is unmeasured.",
+      "client_bound": "agy",
+      "context_advertised": 1000000,
+      "context_usable": { "source": "default", "tokens": 900000 },
+      "effort_ladder": ["high"],
+      "family": "google",
+      "id": "gemini-4-neon-high",
+      "output_max": 0,
+      "price_in": 0.0,
+      "price_out": 0.0,
+      "reasoning": true,
+      "tier": "subscription",
+      "tool_calls": "unproven"
+    },
+    "gemini-4-neon-medium": {
+      "$comment": "D-7215, 2026-12-15: native agy 1.5.31 model. Replaces retired Argon. The planner's 900000-token request cap is a default; the output cap is unmeasured.",
+      "client_bound": "agy",
+      "context_advertised": 1000000,
+      "context_usable": { "source": "default", "tokens": 900000 },
+      "effort_ladder": ["medium"],
+      "family": "google",
+      "id": "gemini-4-neon-medium",
+      "output_max": 0,
+      "price_in": 0.0,
+      "price_out": 0.0,
+      "reasoning": true,
+      "tier": "subscription",
+      "tool_calls": "unproven"
+    },
     "google/gemini-3.8-flash": {
       "$comment": "openrouter's paid twin of the native gemini-3.8-flash free head (docs/models.md: the bare 'openrouter/gemini-3.8-flash' spelling 400s - only this google-scoped spelling ships). vendor price not sourced in this migration (no figure in the old catalogs or docs/models.md); recorded as 0.0, not a real free-tier guarantee - do not use for cost math until priced (registry.py probe / promote, task A2's follow-ups). TORDER 2026-10-01: context_advertised 131072->1048576 per live /v1/models (openrouter/google/gemini-3.8-flash context_length 1048576, max_output 65536); output_max 32768->65536 same source; context_usable 65536->524288 (50% default, matching google/gemini-3.7-flash siblings at 500000/1000000).",
       "context_advertised": 1048576,
@@ -619,6 +664,19 @@
       "tool_calls": "unproven",
       "prompt_cache": "unknown",
       "prompt_cache_source": "probe D-657 2026-10-08 central+workstation"
+    },
+    "kimi-k3.1-pro": {
+      "$comment": "D-2038, 2026-12-15: Authenticated OpenCode 2.2.5 model discovery lists this Go model. Use a conservative 128k window and 16k output cap pending a measured context probe. The subscription is not metered per token.",
+      "id": "kimi-k3.1-pro",
+      "family": "moonshot",
+      "context_advertised": 131072,
+      "context_usable": { "source": "default", "tokens": 100000 },
+      "output_max": 16384,
+      "price_in": 0.0,
+      "price_out": 0.0,
+      "effort_ladder": [],
+      "reasoning": true,
+      "tool_calls": "unproven"
     },
     "kimi-k3": {
       "$comment": "cheaperinference resale leg (own billing, NOT a free tier). OCGO-PREFER 2026-10-18 (operator D-1840/D-1919): the same weights answer the OpenCode Go plan as `opencode-go/kimi-k3` (200 on 3/3 probe calls, median 1.44 s) and the Go /v1/models row reports context 1048576 — wider than this row's 131072, which is cheaperinference's. context_advertised is per model, not per provider (no provider-scoped context field exists yet; the same gap models.'qwen/qwen3.8-27b' documents), so the row keeps 131072 and the Go route declares 128k rather than promising what only one of the two providers was measured answering. Go trains on request data (providers.opencode_go.trains_on_prompts true, operator D-1919), so that leg is never private-safe. vendor price not sourced in this migration (no figure in the old catalogs or docs/models.md); recorded as 0.0, not a real free-tier guarantee - do not use for cost math until priced (registry.py probe / promote, task A2's follow-ups).",
@@ -2714,9 +2772,9 @@
       },
       {
         "client": "opencode",
-        "model": "omniroute/cx-gpt-6.1-sol",
+        "model": "omniroute/cx-gpt-6.2-sol",
         "family": "openai",
-        "leg": "cx/gpt-6.1-sol",
+        "leg": "cx/gpt-6.2-sol",
         "paid": false,
         "source": "operator D-2148"
       },
@@ -2869,9 +2927,9 @@
       "order": [
         {
           "client": "opencode",
-          "model": "omniroute/cx-gpt-6.1-sol",
+          "model": "omniroute/cx-gpt-6.2-sol",
           "family": "openai",
-          "leg": "cx/gpt-6.1-sol",
+          "leg": "cx/gpt-6.2-sol",
           "source": "operator D-2148"
         },
         {
@@ -2904,9 +2962,9 @@
       "R2": [
         {
           "client": "opencode",
-          "model": "omniroute/cx-gpt-6.1-sol",
+          "model": "omniroute/cx-gpt-6.2-sol",
           "family": "openai",
-          "leg": "cx/gpt-6.1-sol",
+          "leg": "cx/gpt-6.2-sol",
           "paid": false,
           "source": "operator D-2148"
         },
@@ -2926,7 +2984,7 @@
   },
   "providers": {
     "cx": {
-      "$comment": "AO-CX-GPT61-SOL: Codex subscription via OmniRoute cx. Gateway GET /api/models 2026-10-22: provider cx, gpt-6.1-sol available true, supportsVision true; separate effort ids gpt-6.1-sol-{low,medium,high,xhigh,max,ultra}. Live probe 2026-10-22 served gpt-6.1-sol, HTTP 200. Flat subscription, no per-token price. Conservative trains_on_prompts:true follows the existing cxa subscription row. D-2148: newest sol only; D-2038: one provider path and one family per row. Cheaper and smarter is operator-asserted (D-2148), not measured here. Separately served effort suffixes are allowed only for the current version. The codex client is the OmniRoute provider cx: client codex (clients.codex) sends every model to provider cx, and the newest-only policy (newest_only/current) lives in providers.cx.model_policy on this same entry.",
+      "$comment": "D-2038 and D-2148 keep one Codex subscription path through OmniRoute cx and allow effort suffixes only for the current Sol version. D-6310 retires gpt-6.1-sol. The shipped OpenCode provider defines cx/gpt-6.2-sol. This subscription has no per-token price and keeps the conservative trains_on_prompts policy.",
       "id": "cx",
       "api_base": null,
       "provider_data": null,
@@ -2938,7 +2996,7 @@
       "available": true,
       "model_policy": {
         "newest_only": true,
-        "current": "gpt-6.1-sol",
+        "current": "gpt-6.2-sol",
         "source": "D-2148"
       }
     },

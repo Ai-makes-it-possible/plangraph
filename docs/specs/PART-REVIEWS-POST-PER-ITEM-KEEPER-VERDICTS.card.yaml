@@ -1,0 +1,69 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PART-REVIEWS-POST-PER-ITEM-KEEPER-VERDICTS": {
+      "outcome": "Post one attributable Keeper verdict per eligible item, epoch, round, head and serving family with findings and stable retry behavior.",
+      "read_set": [
+        "rust/plangraph-cli/src/review.rs",
+        "src/plangraph/keeper/store_outbox.py",
+        "src/plangraph/keeper/store_review.py",
+        "src/plangraph/keeper/store_tokens.py",
+        "src/plangraph/spawner/notify.py",
+        "tools/seat_verdict.py",
+        "rust/worker-core/src/review_part_plan.rs",
+        "rust/worker-core/src/review_part_client.rs",
+        "rust/pg-spawnd/src/review_part_keeper.rs",
+        "src/plangraph/keeper/api_routes.py"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/review_part_families.rs",
+        "rust/pg-spawnd/src/review_part_credit.rs",
+        "rust/plangraph-cli/src/keeper_outbox/mod.rs",
+        "rust/plangraph-cli/src/keeper_outbox/transport.rs",
+        "rust/plangraph-cli/src/keeper_outbox/tests.rs",
+        "rust/plangraph-cli/tests/keeper_events.rs",
+        "rust/plangraph-cli/tests/keeper_events/part_credit.rs",
+        "rust/plangraph-cli/tests/keeper_events/part_credit_fixture.rs",
+        "docs/KEEPER.md",
+        "docs/SPAWNER.md",
+        "docs/REVIEW-METHOD.md",
+        "capabilities.toml",
+        "changelog.d/PART-REVIEWS-POST-PER-ITEM-KEEPER-VERDICTS.md",
+        "docs-map.d/part-review-keeper-credit.map",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/review_part_scope.rs",
+        "rust/worker-core/src/review_part_git.rs",
+        "rust/worker-core/src/review_split.rs",
+        "rust/pg-spawnd/src/review_acceptance.rs",
+        "rust/worker-core/src/review_part_receipt.rs",
+        "rust/worker-core/src/review_part_acceptance.rs",
+        "rust/worker-core/src/review_part_acceptance_tests.rs",
+        "rust/worker-core/src/review_part_integration.rs",
+        "rust/worker-core/src/review_part_integration_tests.rs"
+      ],
+      "exports": [
+        "Version 1 protected split-review membership and integration provenance",
+        "Version 1 generation-bound history and full source result",
+        "Version 1 reconciled item credit input and real-source acceptance attribution",
+        "G0b producer prerequisite POST /v1/part_review_reconcile",
+        "plangraph keeper-outbox part-credit URL BUNDLE_DIR"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".filesize-allow",
+        ".filesize-baseline"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "sh -ec 'found=$(cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd part_credit -- --list); printf \"%s\\n\" \"$found\"; for case_name in part_credit_measures_disjoint_and_ambiguous_item_membership part_credit_binds_integration_dissent_to_changed_contract_owners; do printf \"%s\\n\" \"$found\" | rg \"(^|::)${case_name}: test$\"; done; cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd part_credit; found=$(cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib part_credit -- --list); printf \"%s\\n\" \"$found\"; for case_name in part_credit_reloads_the_paired_history_of_each_same_head_generation; do printf \"%s\\n\" \"$found\" | rg \"(^|::)${case_name}: test$\"; done; cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib part_credit; found=$(cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_events part_credit -- --list); printf \"%s\\n\" \"$found\"; for case_name in part_credit_posts_negative_and_pass_through_keeper part_credit_reconciles_negative_before_standard_tier_pass part_credit_idempotent_after_lost_ack_and_across_source_runs part_credit_refuses_wrong_epoch_round_head_family_and_missing_scope part_credit_historical_projection_requires_complete_family_evidence; do printf \"%s\\n\" \"$found\" | rg \"(^|::)${case_name}: test$\"; done; cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_events part_credit; cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_outbox::tests'",
+      "heldout_check": null,
+      "window_class": "256k",
+      "risk_tags": [
+        "auth",
+        "public-contract"
+      ],
+      "estimate_tokens": 74000
+    }
+  }
+}

@@ -1,0 +1,15 @@
+path	write	budget	entry points	new or changed
+catalog/ai-registry.json	write	-	retired route visibility and alias gates	changed
+deploy/omniroute/combos.json	write	-	rendered combo and retirement state	changed
+deploy/omniroute/clients/models.md	write	-	sanctioned model-guide render	changed
+rust/plangraph-cli/tests/omniroute_registry_cutover.rs	write	-	production render and routing tests	changed
+docs/routing.md	write	-	retirement proof and aliases	changed
+changelog.d/glm-flash-retirement-readback.md	write	-	Document implementation effect	new
+tools/registry.py	write	-	Remove Python combo renderer and retirement literal, one native invocation	changed
+catalog/ai-registry.schema.json	write	-	Catalog retired combo array	changed
+configuration/opencode/providers.json	write	-	Delete selectable Go GLM gateway alias	changed
+rust/plangraph-cli/src/registry_omniroute.rs	write	-	Authoritative combo renderer	new
+rust/plangraph-cli/src/main.rs	write	-	registry-omniroute render dispatcher	changed
+rust/plangraph-cli/src/lib.rs	write	-	Registry renderer module	changed
+capabilities.toml	write	-	Declare the native combo renderer capability	changed
+docs-map.d/74696fd4ebccd20c3fcf5f9b8b4f3e179dbf1eaa2d1e3a499151519ae195e0d3.map	write	-	Map rust/plangraph-cli/src/registry_omniroute.rs to the operator documentation	new

@@ -29,7 +29,7 @@ mod probe;
 #[path = "cargo_build_profile.rs"]
 mod profile;
 pub(crate) use probe::BuildMountProbe;
-pub use profile::{preview, resolve, resolve_native};
+pub use profile::{has_configured_mounts, preview, resolve, resolve_native};
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Placement {
@@ -210,6 +210,38 @@ pub fn resolve_with_rule(
     resolve_with_policy(list, percent, None, pin, rule, legacy, probe)
 }
 
+/// Resolve the mounts declared by an explicit request without consulting the supervisor's profile.
+pub fn resolve_requested_mounts<'a>(
+    mounts: &str,
+    get: impl Fn(&str) -> Option<&'a str>,
+) -> io::Result<Placement> {
+    let list = Some(OsStr::new(mounts));
+    let selection = match get(BUILD_SELECTION) {
+        Some("ordered") => Selection::Ordered,
+        Some("pinned") => Selection::Pinned,
+        _ => Selection::MostFree,
+    };
+    let policy = get(crate::host_profile::BUILD_POLICY)
+        .map(|value| {
+            let count = configured_mounts(list).map_or(0, |paths| paths.len());
+            DrivePolicy::parse(OsStr::new(value), count)
+        })
+        .transpose()?;
+    resolve_with_policy(
+        list,
+        get(FREE_PERCENT).map(OsStr::new),
+        policy,
+        None,
+        selection,
+        || {
+            Err(io::Error::other(
+                "preflight-cargo requires a configured build mount",
+            ))
+        },
+        &BuildMountProbe,
+    )
+}
+
 /// Admit a build against a generated drive policy or the legacy mount rule.
 fn resolve_with_policy(
     list: Option<&OsStr>,
@@ -233,10 +265,13 @@ fn resolve_with_policy(
                     .sample(mount)?
                     .meets_floor(policy.floor(i), minimum_percent(percent, true)?)
                 {
-                    return Err(io::Error::other(format!(
-                        "disk_low: pinned build mount below configured floor: {}",
-                        mount.display()
-                    )));
+                    return Err(io::Error::new(
+                        io::ErrorKind::StorageFull,
+                        format!(
+                            "disk_low: pinned build mount below configured floor: {}",
+                            mount.display()
+                        ),
+                    ));
                 }
             } else {
                 disks::select_with(&[mount], minimum_percent(percent, false)?, |path| {

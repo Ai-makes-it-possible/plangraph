@@ -16,7 +16,6 @@ from pathlib import Path
 from merge_batch_util import (BATCH_READY, NEEDS_UPDATE, MergeBatchError, first_line, gh_json, git,
                               plangraph_command, pr_labels, run, save_state, worktrees)
 from preflight import ci_data, failing_tests, run_test_process
-from pgtest import postgres_test_source
 
 try:
     from ci_commit_gate import AUTH_DOOR_PATHS, GATE_PATHS
@@ -578,9 +577,7 @@ def _rust_changed_tests(root, fork, head, kind, source, path):
 
 
 def _postgres_test(root, head, path):
-    if postgres_test_source(path):
-        return True
-    return postgres_test_source(path, git("show", f"{head}:{path}", cwd=root).stdout)
+    return json.loads(run([os.environ.get("PLANGRAPH_CI_BIN") or os.environ.get("PLANGRAPH_BIN") or "plangraph", "postgres-test-source", head, path], cwd=root, timeout=60).stdout)
 
 
 def postgres_tests(root, head):

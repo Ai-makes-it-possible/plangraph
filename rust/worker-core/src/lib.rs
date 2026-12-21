@@ -30,7 +30,7 @@ pub mod disk_runtime;
 pub mod disk_watermark;
 pub mod env_check;
 pub mod events;
-#[cfg(all(unix, any(test, feature = "test-support")))]
+#[cfg(any(test, feature = "test-support"))]
 pub mod executable_test_support;
 pub mod exit_class;
 pub mod exports;
@@ -201,3 +201,7 @@ mod disk_finished_runs;
 
 #[cfg(any(test, all(windows, target_arch = "x86_64")))]
 pub mod orphan_keepalives;
+
+#[cfg(target_os = "linux")]
+#[path = "reaper/automatic.rs"]
+mod automatic_reap;

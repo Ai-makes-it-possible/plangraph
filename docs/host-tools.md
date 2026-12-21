@@ -129,8 +129,9 @@ Host release installs stage the same build of `pg-process-cwds` and
 the release receipt. From an installed checkout on `origin/main`, an operator
 with access to the approved privileged commands can enroll the host by running
 `host-sync --promote-process-reader "$PWD"`. The publisher verifies the release
-receipt, stages the privileged artifact, applies its capability and atomically
-replaces the installed reader. Hosts with a privileged copy refresh it during
+receipt, stages the privileged artifact, applies its capability and verifies the
+staged digest, ownership, mode, capability and inventory response before replacing
+the installed reader atomically. Hosts with a privileged copy refresh it during
 `host-sync --install-release`. If a privileged staging step fails before the
 swap, the release activates with the existing reader. Host-sync logs
 `RELEASE STAGED process reader head=<sha> awaiting owner promotion` and opens
@@ -139,7 +140,9 @@ from the landed checkout to finish promotion. Host-sync clears the finding
 when it verifies the promoted reader. Swap and post-swap verification failures still
 fail the install. Release readback reports `process_reader_current`
 after checking the artifact, ownership, mode, capability and versioned inventory
-response. A staged reader reports `false` while the user binaries remain current.
+response. Landed deployment readback checks a current reader's published digest
+against the landed release receipt. A staged reader reports `false` while the
+user binaries remain current.
 Verify both legacy modes and the new mode before enabling hygiene. The helper
 serves as the fallback after denied direct access and is authoritative in
 reader mode. If direct access and the reader fail, hygiene can still use readable
@@ -151,6 +154,25 @@ references, leases, run ownership, and age. An incomplete inventory that cannot
 prove a path idle keeps the path. Apply reports a reader fault as a failed invocation
 and includes the named cause in the report and any associated pressure alert.
 Inspect the dry run after installing the bridge and binary, then enable apply.
+
+### Single-user process inventory
+
+On Linux hosts where one service UID owns the agent workloads on the cleanup
+roots, set `PG_PROCESS_INVENTORY=own-user` in the environment loaded by
+`pg-disk-hygiene.service`, such as `disk-hygiene.env`. The normal direct scan
+and working privileged reader take precedence. If they are unavailable, disk
+hygiene reads its user's live process paths and keeps any readable cwd or file
+reference from another UID. A referenced candidate reports `busy`. An
+unreadable live process belonging to the service UID still stops cleanup.
+For a visible foreign reference with inaccessible metadata, the inventory
+keeps the reported name and any host alias it can resolve, including after
+the referenced file was deleted. This includes aliases under a symlinked
+path to the work mount.
+
+This setting relies on the host keeping workloads that use the cleanup roots
+under the service UID. Linux can hide paths held by other UIDs. The report
+includes an advisory in `skipped` when this inventory is used. Pressure and
+zero-progress alarms still use the measured disk readings.
 
 Every invocation with a usable state destination replaces
 `~/.local/state/plangraph/disk-hygiene.json` and appends `disk-hygiene.ndjson`.
@@ -211,6 +233,10 @@ outage, the sweep reports the error and checks idle legacy run directories
 using local Git, ownership and complete process evidence. Run records and
 refs remain for the approved reaper. Retire the old site-local scheduled reaper
 after verifying the Rust dry run.
+
+When release-build admission measures a disk shortage, host-sync reuses
+the run ownership checks to reclaim tagged Cargo targets from terminal
+worktrees and private run pools. The pass preserves the checkouts and records.
 
 Install the service and 30-minute timer under `~/.config/systemd/user/` and the
 binary under `~/.local/bin`. Set `PG_REPO`, `PG_WORKTREES`, `PG_PINS` in
@@ -408,8 +434,18 @@ host's floor. The run record includes the selected host and placement reason.
 After merge, install the matching spawner and `pg-host-readiness` binaries on
 the three hosts and ensure noninteractive SSH can find them. Configure the
 registry on each host so `self` names that host. `host-sync --install-release`
-refreshes both projections during installation. After a registry-only edit,
+refreshes both projections and installs role-scoped user units during release
+activation. `host-sync --check-release` verifies and reports manifest unit
+members and explicit unit copies. After a registry-only edit,
 run `python3 -m plangraph.fleet_sync genconfig write` to refresh them immediately.
+Host sync, Oversight, and the flow snapshot share the deploy role resolver.
+It reads `PG_HOST_ROLES`, then the `host-roles` config file, then the local
+registry entry's `env.PG_HOST_ROLES`.
+Role files, the registry, and the generated host projections share
+`${XDG_CONFIG_HOME:-$HOME/.config}/plangraph`.
+Remote `ps` uses `genconfig sources-or-empty` for a bounded checkout lookup.
+The lookup checks `PATH` and the user installation and checkout release
+directories when the installed launcher has supplied no helper path.
 Restart the affected spawner units. Run
 `python3 -m plangraph.spawner.host_ready --json` on each placement origin.
 Confirm each host reports a trusted checkout, matching main SHA, working
@@ -513,6 +549,13 @@ Train failure attribution can also use named failures in the local CI Watch
 ledger that match a train part's frozen PR and head.
 
 Resume digests can call `plangraph oversight inbox --role overseer --open`.
+The hourly `runs.failure-reasons` check prints daily totals and per-host counts
+from the configured spawner records in that inbox, including for `attended-impl`.
+It reports missing run inventories and invalid terminal records as coverage gaps.
+New fix lanes attach to the experiment's active Keeper goal. The same goal
+registration check is used for the standing main CI goal.
+See the [run failure reasons experiment](specs/RUN-FAILURE-REASONS-WATCHED-AND-FIXED.md)
+for the Keeper item rules and measurement.
 CI Watch sends same-attempt Rust timeout advisories to this inbox after a
 successful CI run. The finding includes the run, attempt and test timings.
 Handoff checks can call `plangraph oversight handoff-check`, which exits 2 and
@@ -520,7 +563,9 @@ prints unresolved findings when friction is unacknowledged or coverage is incomp
 
 For a green PR into main, the inbox and resume digest print
 `READY <pr> <head> since <time>: merge?` after an hour with both exact-head
-acceptance and green required checks. Check queued pull requests against the [landing rules](../AGENTS.md#branches-and-landing).
+acceptance and green required checks. Readiness uses the landing gate's configured
+single-seat policy when evaluating acceptance. Check queued pull requests against
+the [landing rules](../AGENTS.md#branches-and-landing).
 `plangraph land-train waiting --repo DIR` reports the
 current state and age of the repository’s accepted heads, including those with
 draft, red, conflicting, or missing pull requests. An acceptance voided by
@@ -540,7 +585,9 @@ The shared Cargo pool uses CPU, memory and disk capacity. Admission records
 name the lock, holder PID and run. Final records include milliseconds waited.
 Dispatch applies each host's memory floor and load threshold, ranks eligible
 hosts by CPU load and pressure, and records the placement reason. Exit 75 or a
-completed `host_busy` result can retry on another eligible host. The `cargo.queue`
+completed `host_busy` result can retry on another eligible host. Exit 76
+reports a timeout on a loaded host and preserves the red receipt in the
+scope of the check. The `cargo.queue`
 oversight check reports a host when an active wait exceeds five minutes, a
 finished wait exceeds ten minutes, or the last hour's wait time exceeds build
 time. For long active waits it includes the waiting runs, lock holders and
@@ -601,3 +648,56 @@ capacity counters and keeps the last complete directory sample and its time.
 
 Host comparison uses the larger of one-minute CPU load per core and CPU pressure
 expressed as a fraction. Equal scores are ordered by load, then pressure.
+
+### Spawnd resident memory
+
+Linux `pg-spawnd serve` includes `rss` and `rss_over_cap` in `plangraph_agent_health`.
+It writes the sample to `spawnd-rss.json` when the state directory exists. It reads VmRSS
+from the serving process and binds the sample to the boot, PID and process start time. The local
+`host.memory` oversight check reports a cap crossing from a fresh sample of that instance.
+
+Set `PG_SPAWND_RSS_CAP_BYTES` in the service environment to the observed steady-state
+byte count when it exceeds the 1,000,000,000-byte default. Set
+`PG_SPAWND_RSS_RESTART=on` on the selected host to opt in. Above the cap, the daemon
+closes admission only after tool calls, supervisor handles and adopted-run slot releases
+settle and durable records release ownership. Surviving processes and pending Git recovery
+block replacement. The daemon verifies its user service manager, saves the decision in
+`spawnd-rss-restart.json` and exits for the manager to restart it. Busy or unverifiable
+instances continue serving and report the reason. On the first enabled host, read back a
+healthy new instance and compare it with the persisted restart decision before enabling another host.
+
+### Host work root
+
+`plangraph work-root --project PROJECT --kind runs|clones|trains|review` prints
+and prepares the checkout parent on the selected host work filesystem.
+`plangraph land-train fold-docs` prepares its disposable checkout in the
+repository's managed `trains` directory on hosts with a configured work root.
+`--outside DIRECTORY...` lists Git work copies outside the configured roots.
+It exits 1 when it finds a copy and 2 when the scan cannot complete.
+
+Host-run uses `plangraph work-root --attach REPO PATH REV` and
+`--detach REPO PATH` for temporary linked checkouts. The commands use the
+repository mutation lock and update the work-copy registry when configured.
+`--copies` lists registered work copies, `--usage` reports measured bytes and
+copy counts by host and project, and `--reconcile` updates the current host's
+rows against its configured roots.
+
+On native Windows, configure fixed drive roots such as `D:/` and prepare
+`plangraph/worktrees` on each eligible drive. The resolver verifies that the
+drive is writable and prints a path in the native spelling that Git accepts.
+
+## Worker environment from host profiles
+
+`host-sync run` applies the registered local profile during rollout.
+`plangraph host-sync --install-host-profile PROFILE` applies a specific file.
+The generated environment carries the ordered build and worktree mount lists,
+the drive policies, and the configured writer cap. An eligible build drive
+also supplies the default Cargo target. Host sync preserves other assignments
+and verifies the environment of any active service it restarts.
+
+`plangraph host-profile drift PROFILE` checks the generated files, active
+services, and drive floors. A missing WSL mount finding names its logon task.
+Host sync records these findings in the oversight inbox so each distinct drift
+can be tracked until the profile recovers.
+The native Codex readiness commit probe creates its source and linked checkout
+under the managed project runs directory when the host has a configured work root.

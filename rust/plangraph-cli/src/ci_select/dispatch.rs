@@ -4,8 +4,10 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-use pg_worker_core::host_command;
+use pg_worker_core::{git::git, host_command};
 use serde_json::Value;
+
+use super::args::Args;
 
 const WORKFLOW: &str = ".github/workflows/tests.yml";
 const MATRIX: &str = "deploy/ci-watch/matrix.toml";
@@ -45,6 +47,32 @@ fn sha(value: &str) -> bool {
         && value
             .bytes()
             .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+
+/// Compare a main dispatch to the first parent of its immutable event head.
+pub(super) fn comparison_base(root: &Path, args: &Args<'_>) -> Result<String, String> {
+    let base = args.get("base");
+    if !base.is_empty()
+        || args.get("event") != "workflow_dispatch"
+        || args.get("head-ref") != "main"
+    {
+        return Ok(base.into());
+    }
+    let head = args.get("head");
+    if !sha(head) {
+        return Err("main dispatch needs an event head SHA to resolve its first parent".into());
+    }
+    git(
+        root,
+        &[
+            "--no-replace-objects",
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            &format!("{head}^1^{{commit}}"),
+        ],
+    )
+    .map_err(|error| format!("main dispatch could not resolve the first parent of {head}: {error}"))
 }
 
 /// Read command output with the same limit for every Git or API call.

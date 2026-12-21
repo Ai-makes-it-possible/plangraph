@@ -1,0 +1,46 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-WRITERS-START-ON-ITEMS-BLOCKED-ON-OWNER-OR-EARLIER-WORK": {
+      "outcome": "Admit writers only when dependencies and owner inputs are satisfied, and park a verified blocked no-diff writer reply without opening another round.",
+      "read_set": [
+        "rust/plangraph-cli/src/feeder/adapters.rs",
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "src/plangraph/keeper/store_worker.py",
+        "src/plangraph/keeper/store_card_updates.py",
+        "src/plangraph/keeper/api_routes.py"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/feeder/selection.rs",
+        "rust/plangraph-cli/src/feeder/batch_admission.rs",
+        "rust/plangraph-cli/src/feeder/workflow.rs",
+        "rust/plangraph-cli/src/feeder/receipts.rs",
+        "rust/plangraph-cli/src/feeder/runtime.rs",
+        "rust/pg-spawnd/src/native_writer_flow.rs",
+        "rust/pg-spawnd/src/native_writer_idle_tests.rs",
+        "rust/plangraph-cli/src/feeder/runtime/live_tests.rs",
+        "rust/plangraph-cli/src/feeder/form.rs",
+        "changelog.d/LE-WRITERS-START-ON-ITEMS-BLOCKED-ON-OWNER-OR-EARLIER-WORK.md",
+        "rust/plangraph-cli/src/feeder/adapters/http.rs",
+        "rust/pg-spawnd/src/native_writer.rs"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".filesize-allow",
+        ".filesize-baseline"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib feeder && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd blocked_no_diff",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 36000
+    }
+  }
+}

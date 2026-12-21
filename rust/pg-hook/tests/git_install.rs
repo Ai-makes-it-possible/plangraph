@@ -9,6 +9,7 @@ use std::process::{Command, Output};
 fn git(root: &Path, args: &[&str]) -> Output {
     pg_worker_core::git_test_support::command(root)
         .args(args)
+        .env_remove("PG_WRITER_PLAN_ITEMS")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_AUTHOR_NAME", "Test")
@@ -17,6 +18,59 @@ fn git(root: &Path, args: &[&str]) -> Output {
         .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
         .output()
         .unwrap()
+}
+
+/// A mapping in the worktree cannot satisfy docs-map coverage for staged source.
+#[test]
+fn commit_refuses_missing_staged_docs_mapping() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    assert!(git(root, &["init", "-b", "main"]).status.success());
+    for directory in ["tools/hooks", "docs-map.d", "changelog.d", "rust", "docs"] {
+        std::fs::create_dir_all(root.join(directory)).unwrap();
+    }
+    pg_worker_core::executable_test_support::write_executable(
+        root.join("tools/ci_commit_gate.py"),
+        std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/ci_commit_gate.py"))
+            .unwrap(),
+    );
+    std::fs::write(
+        root.join("docs-map.d/policy"),
+        "# enforce-after: 2000-01-01\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("docs-map.d/unmapped.json"), "[]\n").unwrap();
+    assert!(git(root, &["add", "docs-map.d"]).status.success());
+    let install = Command::new(env!("CARGO_BIN_EXE_commit-msg"))
+        .arg("--install")
+        .arg(root)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(install.status.success(), "{install:?}");
+    let base = git(root, &["commit", "-m", "base\n\nWriter: codex"]);
+    assert!(base.status.success(), "{base:?}");
+    let map = pg_worker_core::writer_docs_map::fragment_path("rust/example.rs");
+    for (path, contents) in [
+        ("rust/example.rs", "fn main() {}\n"),
+        ("changelog.d/EXAMPLE.md", "- Add an example.\n"),
+        ("docs/example.md", "# Example\n"),
+        (&map, "rust/example.rs -> docs/example.md\n"),
+    ] {
+        std::fs::write(root.join(path), contents).unwrap();
+    }
+    assert!(git(root, &["add", "rust", "changelog.d"]).status.success());
+    let commit = ["commit", "-m", "example\n\nWriter: codex"];
+    let refused = git(root, &commit);
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("unmapped source: rust/example.rs"),
+        "{refused:?}"
+    );
+    assert!(git(root, &["add", &map, "docs"]).status.success());
+    let accepted = git(root, &commit);
+    assert!(accepted.status.success(), "{accepted:?}");
 }
 
 #[test]
@@ -189,6 +243,56 @@ fn installing_and_removing_a_lane_preserves_other_worktrees_hooks() {
     let invalid = git(root, &["commit", "--allow-empty", "-m", "x"]);
     assert!(!invalid.status.success());
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("missing Writer trailer"));
+}
+
+/// Reinstall a managed pre-commit even after commit-msg has moved to another build.
+#[test]
+fn reinstall_refreshes_a_stale_pre_commit_and_preserves_a_custom_hook() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    assert!(git(root, &["init", "-b", "main"]).status.success());
+    let hooks = root.join("tools/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    std::fs::copy(
+        source.join("tools/ci_commit_gate.py"),
+        root.join("tools/ci_commit_gate.py"),
+    )
+    .unwrap();
+    let install = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_commit-msg"))
+            .args(["--install", root.to_str().unwrap()])
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    install();
+    let pre_commit = hooks.join("pre-commit");
+    let current = std::fs::read(hooks.join("commit-msg")).unwrap();
+    let mut stale = current.clone();
+    stale.extend_from_slice(b"previous build");
+    pg_worker_core::executable_test_support::write_executable(&pre_commit, stale);
+    install();
+    assert!(std::fs::read(&pre_commit).unwrap() == current);
+
+    let legacy = b"\0PG_WRITER_PLAN_ITEMS\0cannot configure worktree Git hooks";
+    for name in ["commit-msg", "pre-commit"] {
+        pg_worker_core::executable_test_support::write_executable(hooks.join(name), legacy);
+    }
+    install();
+    assert!(std::fs::read(&pre_commit).unwrap() == current);
+
+    pg_worker_core::executable_test_support::write_executable(&pre_commit, legacy);
+    assert_ne!(std::fs::read(hooks.join("commit-msg")).unwrap(), legacy);
+    install();
+    assert!(std::fs::read(&pre_commit).unwrap() == current);
+
+    let custom = b"#!/bin/sh\nexit 0\n";
+    pg_worker_core::executable_test_support::write_executable(&pre_commit, custom);
+    install();
+    assert_eq!(std::fs::read(&pre_commit).unwrap(), custom);
 }
 
 /// Catch a staged private word through the installed hook and the CI tree scanner.

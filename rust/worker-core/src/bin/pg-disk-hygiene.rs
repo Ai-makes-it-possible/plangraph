@@ -33,6 +33,7 @@ mod windows_hygiene;
 use windows_hygiene::run;
 
 #[cfg(target_os = "linux")]
+/// Run cleanup using the site's process inventory scope.
 fn execute(
     args: &[String],
     state: &Path,
@@ -51,7 +52,7 @@ fn execute(
         work_disks::configured_mounts(),
         budget,
         started,
-        disk_runtime::hygiene_references,
+        disk_runtime::hygiene_cleanup_references,
         disk_runtime::disk_space,
         || {
             let temp = env::temp_dir();
@@ -73,6 +74,7 @@ fn execute(
 
 #[cfg(target_os = "linux")]
 #[allow(clippy::too_many_arguments)]
+/// Execute a cleanup pass and record process inventory faults and advisories.
 fn execute_with(
     args: &[String],
     state: &Path,
@@ -203,6 +205,7 @@ fn execute_with(
     };
     // Report incomplete process evidence once per run.
     let reader_fault = std::cell::RefCell::new(None);
+    let reader_notice = std::cell::RefCell::new(None);
     let unreadable_own_processes = std::cell::Cell::new(0);
     let inventory = |end| {
         inventory(end)
@@ -216,6 +219,11 @@ fn execute_with(
                     reader_fault
                         .borrow_mut()
                         .get_or_insert_with(|| fault.clone());
+                }
+                if let Some(notice) = &rows.reader_notice {
+                    reader_notice
+                        .borrow_mut()
+                        .get_or_insert_with(|| notice.clone());
                 }
             })
             .inspect_err(|error| {
@@ -415,6 +423,9 @@ fn execute_with(
         report.summary.skipped.push(format!(
             "{unreadable_own_processes} unreadable processes owned by the hygiene user"
         ));
+    }
+    if let Some(notice) = reader_notice.take() {
+        report.summary.skipped.push(notice);
     }
     if let Some(fault) = reader_fault.take() {
         report.summary.alarm = true;

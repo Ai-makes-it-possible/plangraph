@@ -7,7 +7,7 @@ use std::{
     time::Instant,
 };
 
-pub(super) struct Topology<'a> {
+pub(in crate::keeper_policy) struct Topology<'a> {
     history: &'a History,
     main: HashMap<&'a str, usize>,
     introduced: HashMap<&'a str, usize>,
@@ -24,7 +24,11 @@ struct Boundary<'a> {
 
 impl<'a> Topology<'a> {
     /// Assign each ancestor its earliest containing default commit, in one graph pass.
-    pub(super) fn new(history: &'a History, head: &'a str, deadline: Instant) -> Read<Self> {
+    pub(in crate::keeper_policy) fn new(
+        history: &'a History,
+        head: &'a str,
+        deadline: Instant,
+    ) -> Read<Self> {
         let mut default = Vec::new();
         let mut seen = HashSet::new();
         let mut current = Some(head);
@@ -62,6 +66,25 @@ impl<'a> Topology<'a> {
     /// Test whether a commit is on the first-parent default chain.
     pub(super) fn on_main(&self, sha: &str) -> bool {
         self.main.contains_key(sha)
+    }
+
+    /// Find authored commits introduced by a first-parent landing, excluding merges.
+    pub(in crate::keeper_policy) fn landing_commits(&self, sha: &'a str) -> Read<Vec<&'a str>> {
+        if !self.on_main(sha) {
+            return Err("delivery landing is off the pinned default chain");
+        }
+        let landing = parents(self.history, sha)?;
+        if landing.len() < 2 {
+            return Ok(vec![sha]);
+        }
+        self.range(&landing[0], sha, false)?
+            .into_iter()
+            .filter_map(|commit| match parents(self.history, commit) {
+                Ok(parents) if parents.len() < 2 => Some(Ok(commit)),
+                Ok(_) => None,
+                Err(error) => Some(Err(error)),
+            })
+            .collect()
     }
 
     /// Count range visits after the one-time default history read.
@@ -145,7 +168,7 @@ fn parents<'a>(history: &'a History, sha: &str) -> Read<&'a [String]> {
 }
 
 /// Honor the caller's shared deadline while walking history.
-fn check(deadline: Instant) -> Read<()> {
+pub(super) fn check(deadline: Instant) -> Read<()> {
     if Instant::now() >= deadline {
         Err("deployment batch deadline elapsed")
     } else {

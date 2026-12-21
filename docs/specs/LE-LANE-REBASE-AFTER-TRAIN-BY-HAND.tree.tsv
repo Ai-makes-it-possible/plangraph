@@ -1,0 +1,8 @@
+path	disposition	budget	entry points	new or changed
+rust/pg-spawnd/src/native_writer_base.rs	write	70	prepare_review_base and pin_ref	changed
+rust/pg-spawnd/src/native_batch_steps_actions.rs	write	55	Actions review and review_run	changed
+rust/pg-spawnd/src/native_writer_flow.rs	write	35	native writer review retry	changed
+rust/pg-spawnd/src/native_writer_base_tests.rs	write	100	two-lane Git and evidence fixtures	changed
+rust/pg-spawnd/src/native_writer_moving_main_tests.rs	write	50	moving-main integration controls	changed
+docs/spawner-operations.md	write	22	native basis and retries	changed
+changelog.d/LE-LANE-REBASE-AFTER-TRAIN-BY-HAND.md	write	2	release note	new

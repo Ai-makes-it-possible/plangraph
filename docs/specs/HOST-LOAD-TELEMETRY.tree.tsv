@@ -1,0 +1,40 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/oversight/checks/mod.rs	write	220	Register the Rust command or call path	changed
+rust/plangraph-cli/src/oversight/checks.toml	write	220	Configure the existing consumer	changed
+rust/plangraph-cli/src/oversight/checks/host_load.rs	write	220	Implement the behavior specified above	new
+rust/plangraph-cli/src/oversight/checks/host_load_tests.rs	write	260	Production-entry regression and synthetic fixtures	new
+rust/plangraph-cli/src/oversight/runner_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/worker-core/src/host_load.rs	write	220	Implement the behavior specified above	new
+rust/worker-core/src/lib.rs	write	220	Register the Rust command or call path	changed
+rust/worker-core/tests/host_load.rs	write	260	Production-entry regression and synthetic fixtures	new
+docs/host-tools.md	write	100	Document the affected behavior and checks	changed
+docs/throughput-telemetry.md	write	100	Document the affected behavior and checks	changed
+changelog.d/host-load-telemetry.md	write	12	Record this deployed behavior	new
+rust/plangraph-cli/src/oversight/runner.rs	write	220	Use the existing production path for this behavior	changed
+rust/plangraph-cli/src/oversight/mod.rs	write	220	Register worker exports and keeper collection beside the T1 inbox export	changed
+rust/plangraph-cli/src/oversight/host_load.rs	write	220	Use the existing production path for this behavior	new
+rust/plangraph-cli/tests/oversight.rs	write	260	Production-entry regression and synthetic fixtures	changed
+deploy/manifest.toml	write	220	Install or schedule the host-load entry point	changed
+deploy/systemd/pg-host-load.service	write	220	Install or schedule the host-load entry point	new
+deploy/systemd/pg-host-load.timer	write	220	Install or schedule the host-load entry point	new
+deploy/windows/pg-host-load.xml	write	220	Install or schedule the host-load entry point	new
+deploy/systemd/README.md	write	100	Document the affected behavior and checks	changed
+deploy/README.md	write	100	Document the affected behavior and checks	changed
+rust/plangraph-cli/src/oversight/host_load_tests.rs	write	260	Replay a burst between keeper polls and resume a paged collection	new
+rust/plangraph-cli/src/oversight/inbox.rs	write	220	Import sequence-stamped finding updates through the existing store	changed
+rust/plangraph-cli/src/oversight/finding.rs	write	220	Record an optional source generation and sequence for imported findings	changed
+rust/plangraph-cli/src/oversight/inbox_tests.rs	write	260	Verify idempotent retry of worker finding updates	changed
+rust/plangraph-cli/src/oversight/collect.rs	write	-	Native keeper collection and per-host cursors	changed
+rust/plangraph-cli/src/oversight/collect_tests.rs	write	-	Retention, replay and idempotent collection	changed
+rust/plangraph-cli/src/port_commands.rs	write	-	Shared bounded Windows task registration	changed
+rust/plangraph-cli/tests/port_commands.rs	write	-	Existing watchdog and distinct host-load task registration	changed
+rust/plangraph-cli/src/host_sync_policy.rs	write	-	Install trusted host-load.toml at canonical config root	changed
+configuration/host-load.toml	write	-	Default host-load allowlists and channel schema	new
+docs-map.d/19c82bf17b65402f682ab5f17086c007461d32695991ece8974092be1f7afcb2.map	write	-	Map rust/plangraph-cli/src/oversight/checks/host_load.rs to the operator documentation	new
+docs-map.d/d6df98ce69ffa1af60d24c56ed22c6f44bceea885e1c39dd00e4b17f244ca736.map	write	-	Map rust/plangraph-cli/src/oversight/checks/host_load_tests.rs to the operator documentation	new
+docs-map.d/cc34c48afa1f35f08764ec5bf4b4cbf824adcb6c06961dc942d9f1745261d55e.map	write	-	Map rust/worker-core/src/host_load.rs to the operator documentation	new
+docs-map.d/b8033f493d84e3237e0787f88eecfd448555cf156e7f0c213700f3256450b9f8.map	write	-	Map rust/worker-core/tests/host_load.rs to the operator documentation	new
+docs-map.d/d71a59c230cfdcf965975ecc105c95e6c46844d69b6145ca903553d67ecf3c35.map	write	-	Map rust/plangraph-cli/src/oversight/host_load.rs to the operator documentation	new
+docs-map.d/a6e7c5f00efc0076281880837b5dc7d40ed73271c61c1ff199569fc48328f268.map	write	-	Map deploy/systemd/pg-host-load.service to the operator documentation	new
+docs-map.d/798186524982ba3232ccfa620307044f1c1ca62f890006c77eb60cc19c73b3ee.map	write	-	Map deploy/systemd/pg-host-load.timer to the operator documentation	new
+docs-map.d/60e936c9c1402d78489b4f72abfa3863c54b8f6ac9125078cf9aa240cbc01811.map	write	-	Map rust/plangraph-cli/src/oversight/host_load_tests.rs to the operator documentation	new
