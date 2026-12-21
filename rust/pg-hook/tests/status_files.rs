@@ -163,17 +163,24 @@ fn test_workflow_gate_needs_every_always_job() {
             job.lines().any(|line| line == "    needs: select"),
             "{name}"
         );
-        assert!(
-            job.lines().any(|line| line
-                == concat!(
-                    "    if: ${{ !cancelled() && needs.select.outputs.duplicate == '' ",
-                    "&& needs.select.result != 'skipped' }}"
-                )),
+        let expected = if name == "changelog-docs" {
+            concat!(
+                "    if: ${{ !cancelled() && needs.select.result != 'skipped' && ",
+                "(github.event_name == 'pull_request' || needs.select.outputs.duplicate == '') }}"
+            )
+        } else {
+            concat!(
+                "    if: ${{ !cancelled() && needs.select.outputs.duplicate == '' ",
+                "&& needs.select.result != 'skipped' }}"
+            )
+        };
+        assert_eq!(
+            job.lines().find(|line| line.starts_with("    if: ")),
+            Some(expected),
             "{name}"
         );
     }
-    // Pin select's admission for draft lane and metadata-only edits. Both jobs
-    // inherit that admission through the dependency asserted above.
+    // Pin the shared select condition for the jobs depending on it.
     assert!(workflow_job("select").lines().any(|line| line
         == concat!(
             "    if: &run-suites ${{ !(github.event_name == 'pull_request' && ",

@@ -76,7 +76,7 @@ fn staged_process_reader_does_not_block_host_binary_deployment() {
     );
     write_executable(
         home.join("tools/git"),
-        "#!/bin/sh\nif [ \"$3\" = rev-parse ]; then\n  : > \"$HOME/landed-check\"\n  echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nfi\n",
+        "#!/bin/sh\nif [ \"$3\" = rev-parse ]; then echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; fi\n",
     );
     write_executable(
         home.join("tools/host-sync"),
@@ -91,29 +91,7 @@ esac
     let unit = "bin:pg-process-cwds";
     let preflight = check(repo, home, unit);
     assert!(preflight.status.success(), "{preflight:?}");
-    let landed = home.join("landed-check");
-    if landed.exists() {
-        fs::remove_file(&landed).unwrap();
-    }
-    let writer = fs::OpenOptions::new()
-        .append(true)
-        .open(home.join("tools/host-sync"))
-        .unwrap();
-    let publication = std::thread::spawn(move || {
-        use std::time::{Duration, Instant};
-        let deadline = Instant::now() + Duration::from_secs(4);
-        while !landed.exists() {
-            assert!(
-                Instant::now() < deadline,
-                "deployment never checked the landed revision"
-            );
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        std::thread::sleep(Duration::from_millis(90));
-        drop(writer);
-    });
     let install = deploy_host(repo, home, "install", unit);
-    publication.join().unwrap();
     assert!(install.status.success(), "{install:?}");
     let read = deploy_host(repo, home, "read", unit);
     assert!(read.status.success(), "{read:?}");

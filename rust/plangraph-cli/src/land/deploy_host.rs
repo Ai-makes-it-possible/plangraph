@@ -36,22 +36,29 @@ pub trait Sys {
 
 pub struct RealSys;
 
+/// Capture output while allowing transient executable writers to close before retrying.
+fn deploy_output(
+    command: &mut std::process::Command,
+    pause: impl FnMut(std::time::Duration),
+) -> std::io::Result<std::process::Output> {
+    use std::process::{Child, Stdio};
+    command.stdin(Stdio::null());
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    pg_worker_core::stall::spawn_retrying_with(|| command.spawn(), pause)
+        .and_then(Child::wait_with_output)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "deploy_host_retry_test.rs"]
+mod retry_test;
+
 impl Sys for RealSys {
     /// Run host commands with bounded retries for temporarily busy executables.
     fn run(&self, argv: &[&str]) -> Result<(bool, String), String> {
         let (cmd, args) = argv.split_first().ok_or("empty command")?;
         let mut command = std::process::Command::new(cmd);
         command.args(args);
-        let run = |command: &mut std::process::Command| {
-            use std::process::{Child, Stdio};
-            pg_worker_core::stall::spawn_retrying(
-                command
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped()),
-            )
-            .and_then(Child::wait_with_output)
-        };
+        let run = |command: &mut std::process::Command| deploy_output(command, std::thread::sleep);
         #[cfg(target_os = "linux")]
         let output = if args == ["--hygiene-references"] {
             pg_worker_core::host_command::capture(&mut command, std::time::Duration::from_secs(30))

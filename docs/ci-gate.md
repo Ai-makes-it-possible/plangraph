@@ -42,6 +42,7 @@ and the `SPAWNER.md` size and prompt-rules test. The `changelog-docs` job invoke
 the command on PR test runs, including docs-only changes and full-result reuse.
 It restores the same Rust build cache as the PR migration check.
 `ci-gate` requires that job's success independently of affected suite selection.
+Each Cargo test guard must report at least one passing test.
 
 GitHub merge groups outside the docs-only path select the full suite with
 `plangraph ci select --full` against the queue candidate. The required
@@ -187,8 +188,9 @@ A `Commit trailers` step (`tools/ci_commit_gate.py`) checks each PR commit for a
 
 The `new-code-lang` job runs the base-pinned commit trailer check on pull
 requests and pushes beside the suites. Full pull requests also check migration
-declarations there. The required gate retains its policy checks for runs that
-did not complete early policy, including the title and description check.
+declarations there. The required gate checks commit trailers and applicable
+migration declarations when early policy did not complete. Title, description,
+and base edits leave the existing gate result in place.
 
 ## Changelog and documentation policy
 
