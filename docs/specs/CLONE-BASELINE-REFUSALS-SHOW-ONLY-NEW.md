@@ -3,7 +3,7 @@
 - plan_source. Supplied keeper digest for `plangraph:CLONE-BASELINE-REFUSALS-SHOW-ONLY-NEW` in batch sb19-1102. SHA-256 of the reviewed input db44491e39e198b57446d79fb80230d1aeb1907a466d72d94e59a9066d24dc8f
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
 - card SHA-256. 06a0d856b4e062c061d799b3b323a10bfec6721948c534c81bfaf644d4aaf74e
-- tree SHA-256. 7a65420b046a8a1187f8fbcfa81ee0c5e27f270a1111186bd5c4bc37966fc9c4
+- tree SHA-256. 1afeede30d78eeb005d2eba1cd3e56bfd9546cb23a09dbd3c2cfd9720e52b5b2
 - evidence_after_deploy. Capture the owner merge helper output for 30 known clone pairs and one new pair, and verify a known-only merge passes.
 
 ## Objective

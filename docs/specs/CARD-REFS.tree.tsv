@@ -14,6 +14,6 @@ rust/plangraph-cli/src/keeper_define.rs	read	yes	E1	Pinned source or prerequisit
 rust/pg-spawnd/src/launch.rs	read	yes	E1	Pinned source or prerequisite
 rust/pg-spawnd/src/native_writer_flow.rs	read	yes	E1	Pinned source or prerequisite
 rust/pg-ctx/src/lib.rs	read	yes	E1	Pinned source or prerequisite
-docs/specs/CARD-REFS.md	write	yes	E1	changed. Activation amendment only
-docs/specs/CARD-REFS.card.yaml	write	yes	E1	changed. Activation amendment only
-docs/specs/CARD-REFS.tree.tsv	write	yes	E1	changed. Activation amendment only
+docs/specs/CARD-REFS.md	write	yes	E1	changed. Activation amendment only [final line budget 87]
+docs/specs/CARD-REFS.card.yaml	write	yes	E1	changed. Activation amendment only [final line budget 75]
+docs/specs/CARD-REFS.tree.tsv	write	yes	E1	changed. Activation amendment only [final line budget 49]

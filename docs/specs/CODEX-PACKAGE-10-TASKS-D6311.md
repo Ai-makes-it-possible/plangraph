@@ -3,7 +3,7 @@
 - plan_source. Supplied keeper digest for `plangraph:CODEX-PACKAGE-10-TASKS-D6311` in batch sb19-1102. SHA-256 of the reviewed input 4945818b7acacc176f6004832aca44789310fdfd36fac231393f3484127acd64
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
 - card SHA-256. cbac77fcaf075904810d70800a19819dd4ec6f6a87c8f57382d762eabd05a3ec
-- tree SHA-256. cab06758f790dc8c706ceb8b13159c288ba8485e3e165044a794cad4ec3d74f5
+- tree SHA-256. 0cf210fa1c3b9e93d7b0372081f81d0f5fb4f8aa35c557b7b3267b125184df94
 - evidence_after_deploy. Record one real ten-task package with writer identity, checkpoint configuration and ledger decision, tests and evaluations, reviewer IDs and delta rounds.
 
 ## Objective
@@ -34,9 +34,11 @@ Reuse the LE spec’s planned shared `review_continuation` and `run::review_sess
 
 ## Tests
 
-- X1. E1, changed. cargo target pg-spawnd::native_package_admission_tests::native_package_accepts_ten_and_refuses_eleven. Asserts B1's outcome. `rust/pg-spawnd/src/native_package_admission_tests.rs` (new).
-- X2. E2, changed. cargo target checkpoint_size::checkpoint_budget_reads_approved_limits. Asserts B2's outcome. `rust/pg-hook/tests/checkpoint_size.rs` (changed).
-- X3. E3, changed. cargo target pg-spawnd::native_package_admission_tests::native_package_records_shared_continuation_receipts. Asserts B3's outcome. `rust/pg-spawnd/src/native_package_admission_tests.rs` (new).
+Every named test below is new. The renderer’s `changed` marker applies to every test added by this implementation. The per-test annotation gives the file status.
+
+- X1. E1, changed. cargo target pg-spawnd::native_package_admission_tests::native_package_accepts_ten_and_refuses_eleven. Asserts B1's outcome. `rust/pg-spawnd/src/native_package_admission_tests.rs` (new test, new file).
+- X2. E2, changed. cargo target checkpoint_size::checkpoint_budget_reads_approved_limits. Asserts B2's outcome. `rust/pg-hook/tests/checkpoint_size.rs` (new test, changed file).
+- X3. E3, changed. cargo target pg-spawnd::native_package_admission_tests::native_package_records_shared_continuation_receipts. Asserts B3's outcome. `rust/pg-spawnd/src/native_package_admission_tests.rs` (new test, new file).
 
 ## Non-goals
 
@@ -58,6 +60,8 @@ Run the card check from the checkout root.
 # X3 native_package_records_shared_continuation_receipts
 if true; then printf '%s\n' 'UNCLAIMABLE - review continuation, checkpoint ledger decision and package-worktree caller required' >&2; exit 1; fi
 ```
+
+The activation check must run each named executable case with its exact target and test filter and require a passing result for each X row before release.
 When the prerequisites are verified, run cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test checkpoint_size and cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_package. Before closure record an authorized real ten-task run.
 
 ## Open questions

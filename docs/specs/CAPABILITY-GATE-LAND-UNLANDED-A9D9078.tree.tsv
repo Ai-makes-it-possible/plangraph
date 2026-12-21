@@ -9,9 +9,9 @@ docs/specs/DUP-GATES.tree.tsv	read	yes	E1	Pinned source or prerequisite
 docs/specs/CAPABILITIES-PER-CHANGE-FRAGMENTS.card.yaml	read	yes	E1	Pinned source or prerequisite
 docs/specs/CAPABILITIES-PER-CHANGE-FRAGMENTS.tree.tsv	read	yes	E1	Pinned source or prerequisite
 rust/plangraph-cli/src/ci_select/gate.rs	read	yes	E1	Pinned source or prerequisite
-rust/pg-policy/src/capabilities_map.rs	write	yes	E1	changed. Extend DUP-GATES's existing canonical registry reader after its landing
-rust/pg-policy/src/capabilities_tree.rs	write	yes	E1	changed. Enumerate committed fragment blobs in the existing tree reader
-rust/pg-policy/tests/capabilities_fragments.rs	write	yes	X1 X2 X3	new. Fragment-specific committed range and join coverage / independent_fragments_pass / joined_duplicate_key_names_both_paths / fragment_owner_drives_second_implementation_refusal
-docs/capabilities.md	write	yes	E1	changed. Existing owner documentation after DUP-GATES lands
-changelog.d/capability-ownership-gate.md	write	yes	E1	new. Fragment enforcement rollout
-docs-map.d/<fragment>.map	write	yes	E1	new. Map the added fragment test
+rust/pg-policy/src/capabilities_map.rs	write	yes	E1 E2 E3	changed. Extend DUP-GATES's existing canonical registry reader after its landing [final line budget 300]
+rust/pg-policy/src/capabilities_tree.rs	write	yes	E1 E2 E3	changed. Enumerate committed fragment blobs in the existing tree reader [final line budget 175]
+rust/pg-policy/tests/capabilities_fragments.rs	write	yes	E1 X1 E2 X2 E3 X3	new. Fragment-specific committed range and join coverage / X1 new test independent_fragments_pass / X2 new test joined_duplicate_key_names_both_paths / X3 new test fragment_owner_drives_second_implementation_refusal [final line budget 400]
+docs/capabilities.md	write	yes	E1 E2 E3	changed. Existing owner documentation after DUP-GATES lands [final line budget 120]
+changelog.d/capability-ownership-gate.md	write	yes	E1 E2 E3	new. Fragment enforcement rollout [final line budget 12]
+docs-map.d/<fragment>.map	write	yes	E1 E2 E3	new. Map the added fragment test [final line budget 14]

@@ -1,10 +1,10 @@
 # ITEM-CATEGORY-RANKED
 
-- plan_source: Keeper item `plangraph:ITEM-CATEGORY-RANKED` (Keeper digest, D-6686, D-7088, router rules 3.59 and 3.76).
-- base commit: `e75569ca3`.
-- card SHA-256: `199f16a295986162b818811e29c5f70924602e586bb96684a094495ba370a9b5`.
-- tree SHA-256: `5e05b26e6e334a7fbdc008e644b22a7c9af5d771da92344837cce265d7da6bd4`.
-- evidence_after_deploy: Record activation revision, classified and uncategorized totals, seven days of per-category merge and ready counts, and any 48-hour alerts before deciding on a reserved share.
+- plan_source. Keeper item `plangraph:ITEM-CATEGORY-RANKED`, D-6686, D-7088, rules 3.59 and 3.76. SHA-256 of the reviewed umbrella input b37385763462cecaa9e84874b9ec6a0a4f93bb1b78b641879f4cb53d959ec682
+- base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
+- card SHA-256. 5f1ba6cd0b32ed4d0b96d1df8ce0f3606e45796722eb5fbc54410dfc7218c661
+- tree SHA-256. 9faff760c8b049012c7f26f099bb976bbf45f8c36b0ce3b75807eefa2e126175
+- evidence_after_deploy. Record activation revision, classified and uncategorized totals, seven days of per-category merge and ready counts, and any 48-hour alerts before deciding on a reserved share.
 
 ## Objective
 
@@ -12,7 +12,7 @@ Rank eligible Keeper items by each project's configured category order across re
 
 ## Decision sources
 
-Seed project order from the digest as speed, efficiency-tokens, efficiency-quality, reliability, security, network, ui-ux, feature and cleanup. Null is reported as uncategorized and ranks last. Keep the current numeric priority regime in rule 3.59 (D-6375 as amended). The category experiment supplies a distinct comparator field. Keeper preserves its existing ready groups. It places indexed live PRs in `in_progress`, then ranks eligible ready rows by category, inherited effective priority descending, creation time oldest first and item key. Apply that order before the existing limit on the eligible `items` group. Leave ancillary groups untruncated. CI repair class precedence is feeder-only because the Keeper ready path does not receive CI repair signals. The feeder retains its existing class inference and eligibility exclusions. In `eligible`, `pick_batch` and `form_batches`, use one comparator: existing class, category rank, effective priority descending, existing age, key. Relatedness and size constraints still choose membership. Use the comparator for remaining candidates, each related group, each formed batch, and batch launch order by lead item. Category sorting is the web default; explicit user sort and filter settings continue to work (`src/plangraph/views.py::ready`, `rust/plangraph-cli/src/feeder/selection.rs::eligible`, `rust/plangraph-cli/src/feeder/selection.rs::effective`, `src/plangraph/web/page_table_model.js`).
+CATEGORY-RANK-CORE owns the canonical twelve-seed list, effective catalog revision and numeric uncategorized tail rank. This replaces this umbrella's historical nine-name seed and null-rank contract. Keep the current numeric priority regime in rule 3.59 (D-6375 as amended). The category experiment supplies a distinct comparator field. Keeper preserves its existing ready groups. It places indexed live PRs in `in_progress`, then ranks eligible ready rows by category, inherited effective priority descending, creation time oldest first, unblocks descending, estimate ascending and item key. Apply that order before the existing limit on the eligible `items` group. Leave ancillary groups untruncated. CI repair class precedence is feeder-only because the Keeper ready path does not receive CI repair signals. The feeder retains its existing class inference and eligibility exclusions. In `eligible`, `pick_batch` and `form_batches`, use one comparator: existing class, category rank, effective priority descending, existing age, unblocks descending, estimate ascending and key. Relatedness and size constraints still choose membership. Use the comparator for remaining candidates, each related group, each formed batch, and batch launch order by lead item. Category sorting is the web default; explicit user sort and filter settings continue to work (`src/plangraph/views.py::ready`, `rust/plangraph-cli/src/feeder/selection.rs::eligible`, `rust/plangraph-cli/src/feeder/selection.rs::effective`, `src/plangraph/web/page_table_model.js`).
 
 ## State and ownership
 
@@ -20,19 +20,25 @@ Keeper owns a per-project catalog and one versioned permutation of all registere
 
 ## Call paths
 
-Serve catalog add, order and item category operations through the installed authenticated Keeper principal and existing project management rights. Port the touched define and edit composition from Python to Rust with deletions and one delegation line under D-7207. Keep `views.ready` and the closure in `ContextMixin::_ready_items` for internal eligibility, claim-train side effects and inherited priority. In the authorized ready handler use `_ready_groups(n=None)`, which calls `_ready_items(n=None)` and preserves closure side effects. Apply the native projection to those groups before returning the JSON or formatting the text result. Implement `plangraph keeper-policy rank-ready` as a JSON-in/JSON-out entry to the same Rust comparator for fixture and local callers. Its input is complete JSON rows, the project catalogs and the requested limit. Row facts are `key`, `project`, `ready_status`, `effective_priority` and `created_at`, with category fields joined by key from the native projection. It returns ranked groups with the eligible-items limit applied after sorting and preserves group membership, warnings and context. The live JSON and text ready doors call the same projection, while offline baseline views retain closure-based eligibility without category metadata until querying the authorized rank view. Snapshot, ready JSON, CLI, feeder and web use `category` (slug or null), `category_rank` (zero-based unsigned 32-bit index or null), and `category_rank_revision` (positive unsigned 64-bit project catalog revision encoded as a decimal JSON string or null). Ready/snapshot envelope `category_catalogs` maps each project to `revision` and ordered `categories` slug array. Fields are additive and optional to old clients; null rank sorts last and a revision mismatch is a named invalid projection. Mixed-project lists compare ordinal rank before effective priority. Preserve the prior published snapshot if the category projection fails (`src/plangraph/keeper/store_create.py::create_items`, `src/plangraph/keeper/store_create.py::edit_definition`, `src/plangraph/keeper/store_read.py::ready_data`, `rust/plangraph-cli/src/feeder/selection.rs::decode_task`).
+Serve catalog add, order and item category operations through the installed authenticated Keeper principal and existing project management rights. Bind the deployed native definition and edit prerequisites before changing their behavior. Scope the Rust entry points and leave the frozen Python files outside this write set. Keep `views.ready` and the closure in `ContextMixin::_ready_items` for internal eligibility, claim-train side effects and inherited priority. In the authorized ready handler use `_ready_groups(n=None)`, which calls `_ready_items(n=None)` and preserves closure side effects. Apply the native projection to those groups before returning the JSON or formatting the text result. Implement `plangraph keeper-policy rank-ready` as a JSON-in/JSON-out entry to the same Rust comparator for fixture and local callers. Its input is complete JSON rows, the project catalogs and the requested limit. Row facts are `key`, `project`, `ready_status`, `effective_priority` and `created_at`, with category fields joined by key from the native projection. It returns ranked groups with the eligible-items limit applied after sorting and preserves group membership, warnings and context. The live JSON and text ready doors call the same projection, while offline baseline views retain closure-based eligibility without category metadata until querying the authorized rank view. Snapshot, ready JSON, CLI, feeder and web use `category` (slug or null), `category_rank` (zero-based unsigned 32-bit index, with effective catalog length reserved for uncategorized versioned rows), and `category_rank_revision` (positive unsigned 64-bit project catalog revision encoded as a decimal JSON string or null). Ready/snapshot envelope `category_catalogs` maps each project to `revision` and ordered `categories` slug array. Fields are additive and optional to old clients; legacy rows with no category metadata retain the old order and a revision mismatch is a named invalid projection. Mixed-project lists compare ordinal rank before effective priority. Preserve the prior published snapshot if the category projection fails (`src/plangraph/keeper/store_create.py::create_items`, `src/plangraph/keeper/store_create.py::edit_definition`, `src/plangraph/keeper/store_read.py::ready_data`, `rust/plangraph-cli/src/feeder/selection.rs::decode_task`).
 
-Render a category column, category filters and a ranked project catalog above the existing table. For a category-enabled snapshot mount the Rust browser component in a dedicated table mount inside the existing table tab. On successful initialization the Rust component hides the entire legacy table content root within that tab and takes over its controls and row rendering, without moving legacy-rendered rows. A snapshot without category metadata keeps the current legacy table mount. The Rust model imports the existing URL table filters, grouping and explicit sort preferences once, then renders category-aware rows, with the existing preference keys and URL round trip. Add a category sort and category filter to its own state. Use category order only when no explicit sort was saved. When the category catalog revision changes, re-render from the current filtered Rust model, keeping user sort, filter and group preferences. Include coverage for reload and the no-category legacy path. Keep graph and other panels on their existing entry points. Build the WebAssembly and generated browser bindings with the locked web target, then embed both as build artifacts in the existing single-file publication. Port final template assembly to a Rust subcommand and use one call line after deleting that Python assembly. The generated component owns the category-enabled table panel and builds its visible rows from the same snapshot as the legacy view. Keep generated JavaScript out of tracked sources and fail publication if the enabled category view lacks its matching bundle. The drag action and equivalent keyboard movement submit the same order-and-revision operation using authenticated Keeper interaction. Reload on conflict before letting the user retry. Read-only viewers can sort and filter without gaining write authority. Preserve existing table sorting preferences and apply the new default only when none was set (`src/plangraph/render.py::render`, `src/plangraph/web/page_template.html`, `src/plangraph/web/page_table_model.js`, `docs/contract/keeper-contract-v1.json`).
+CATEGORY-WEB-TABLE owns the read-only browser panel, the `rust/item-category-web` crate, workspace registration, lockfile and page-template mount. Provide the native publisher contract through the umbrella's `render_category_page.rs` and Rust command dispatch so that the slice can integrate its locked Wasm and bindings without altering the frozen Python renderer. Verify the publisher contract first using staged asset inputs. The umbrella consumes the slice's published-page evidence after it lands. CATEGORY-WEB-SAVE alone owns any authorized reorder interaction. Keep the displayed table read-only until that operator decision is recorded.
+
+- E1. Exercise the authenticated Keeper category projection and feeder selection.
+- E2. Assemble the native page artifact using a versioned snapshot and staged component assets.
+- E3. Run the existing oversight observation path against the seven-day category experiment fixture.
 
 ## Reuse
 
-Use existing inherited priority, feeder repair classes, project auth and table state. Backfill nonterminal items with versioned key and track rules, then send only unclassified candidates to the approved inexpensive classification pass. Require sampled review and per-row source and expected revision on apply. Keep any concurrent human edit.
+Use existing inherited priority, feeder repair classes, project auth and table state. Backfill nonterminal items with versioned key and track rules, then send only unclassified candidates to the approved inexpensive classification pass. Require sampled review and per-row source. Apply through CATEGORY-BACKFILL-LIVE's existing same-snapshot batch event fence and preserve concurrent human edits.
 
 ## Tests
 
-- `category_ready_and_feeder_rank_after_repair_before_priority` drives ready-group truncation with indexed live PRs, then feeder repair ordering, related-group splitting and actual launch order with inherited priorities, nulls, equal timestamps and two projects.
-- `category_order_and_backfill_are_versioned_and_project_scoped` drives create, edit, CLI and API, web reorder intent, stale order conflicts, per-item review and concurrent edit protection.
-- `category_table_preserves_filters_and_experiment_reports_starvation` drives the Rust web model and browser binding for drag, keyboard, manual sort and filter. Feed seven UTC days of receipts including shortages and uncategorized rows. Count landed Plan-Item merges per category/day at category-at-merge, plus ready waiting by category, using existing merge/ready inputs. A category with ready items and no merge for 48 hours alerts once until recovery.
+Every named test below is new. The renderer’s `changed` marker applies to every test added by this implementation. The per-test annotation gives the file status.
+
+- X1. E1, changed. cargo target item_categories::category_ready_and_feeder_rank_after_repair_before_priority. Asserts B1's outcome. `rust/plangraph-cli/tests/item_categories.rs` (new test, new file).
+- X2. E2, changed. cargo target item_categories::category_publisher_embeds_bound_table_assets. Asserts B2's outcome. `rust/plangraph-cli/tests/item_categories.rs` (new test, new file).
+- X3. E3, changed. cargo target item_categories::category_experiment_reports_starvation. Asserts B3's outcome. `rust/plangraph-cli/tests/item_categories.rs` (new test, new file).
 
 ## Non-goals
 
@@ -40,8 +46,30 @@ Reserved shares before the experiment is read, reprioritizing numeric values, in
 
 ## Acceptance
 
-Run the two card suites, build the browser component for its installed target and exercise drag order via the deployed page with two users on the same revision. Start a bounded seven-day experiment under rule 3.76 and report results plus the separate routing decision on any reserved share.
+| ID | Entry | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | A catalog reorder changes ready, snapshot and feeder ordering while preserving inherited priority and feeder class precedence. | X1 |
+| B2 | E2 | The native publisher binds the category assets to the schema version and refuses incompatible assets without replacing the prior page. | X2 |
+| B3 | E3 | Seven UTC days of receipts produce daily merge and ready totals and one starvation alert after 48 hours until recovery. | X3 |
+
+Run the card check from the checkout root.
+
+```sh
+sh -ec '
+run() {
+  row=$1; test_name=$2; shift 2
+  output=$(cargo test --locked --manifest-path rust/Cargo.toml "$@" "$test_name" -- --exact --format pretty --color never) || { printf "%s\n" "$output"; return 1; }
+  printf "%s\n" "$output"
+  printf "%s\n" "$output" | grep -Fxq "test $test_name ... ok" || { printf "%s missing passing result: %s\n" "$row" "$test_name" >&2; return 1; }
+}
+run X1 category_ready_and_feeder_rank_after_repair_before_priority -p plangraph-cli --test item_categories
+run X2 category_publisher_embeds_bound_table_assets -p plangraph-cli --test item_categories
+run X3 category_experiment_reports_starvation -p plangraph-cli --test item_categories
+'
+```
+
+For umbrella closure, record the live experiment and the CATEGORY-WEB-TABLE artifact and browser receipts. CATEGORY-WEB-SAVE supplies any separately authorized write proof.
 
 ## Review r1 muse
 
-PATH. The native ranking port takes enriched JSON rows, preserves the closure caller, and fixes grouping and launch order in the feeder. The browser component owns the category-enabled panel and uses the existing preference format. SOURCE. Repair precedence has an explicit feeder boundary and the category wire fields are pinned. SCOPE. The native migration file is extended after its predecessor. TEST. The locked browser-target build is part of the card check.
+PATH. The native ranking port takes enriched JSON rows, preserves the closure caller, and fixes grouping and launch order in the feeder. The browser component owns the category-enabled panel and uses the existing preference format. SOURCE. Repair precedence has an explicit feeder boundary and the category wire fields are pinned. SCOPE. The native migration file is extended after its predecessor. TEST. The browser-target build and its smoke coverage belong to CATEGORY-WEB-TABLE after the publication entry is available.

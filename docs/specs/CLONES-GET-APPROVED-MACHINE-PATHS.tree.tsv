@@ -1,9 +1,9 @@
 path	disposition	required	row IDs	label
-deploy/manifest.toml	read	yes	E1	Pinned source or prerequisite
-docs/specs/HAND-WRITER-CLONE-REAPER.md	read	yes	E1	Pinned source or prerequisite
-rust/worker-core/src/host_readiness.rs	read	yes	E1	Pinned source or prerequisite
-rust/worker-core/src/host_readiness_native.rs	write	yes	E1	changed. Stage clone and path record, atomically publish and clean failed attempt
-rust/worker-core/src/bin/pg-host-readiness.rs	write	yes	E1	changed. Resolve explicit site record for --clone-writer
-rust/worker-core/tests/host_readiness/packed_clone.rs	write	yes	X1 X2	changed. Clone and path record fixtures / clone_writer_provisions_approved_corpus_record / clone_writer_missing_machine_record_names_expected_file
-docs/host-tools.md	write	yes	E1	changed. Site configuration and missing-record diagnostics
-changelog.d/CLONES-GET-APPROVED-MACHINE-PATHS.md	write	yes	E1	new. Release note and deployment action
+deploy/manifest.toml	read	yes	E1 E2	Pinned source or prerequisite
+docs/specs/HAND-WRITER-CLONE-REAPER.md	read	yes	E1 E2	Pinned source or prerequisite
+rust/worker-core/src/host_readiness.rs	read	yes	E1 E2	Pinned source or prerequisite
+rust/worker-core/src/host_readiness_native.rs	write	yes	E1 E2	changed. Stage clone and path record, atomically publish and clean failed attempt [final line budget 276]
+rust/worker-core/src/bin/pg-host-readiness.rs	write	yes	E1 E2	changed. Resolve explicit site record for --clone-writer [final line budget 301]
+rust/worker-core/tests/host_readiness/packed_clone.rs	write	yes	E1 X1 E2 X2	changed. Clone and path record fixtures / X1 new test clone_writer_provisions_approved_corpus_record / X2 new test clone_writer_missing_machine_record_names_expected_file [final line budget 179]
+docs/host-tools.md	write	yes	E1 E2	changed. Site configuration and missing-record diagnostics [final line budget 738]
+changelog.d/CLONES-GET-APPROVED-MACHINE-PATHS.md	write	yes	E1 E2	new. Release note and deployment action [final line budget 12]

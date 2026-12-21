@@ -1,18 +1,18 @@
 path	disposition	required	row IDs	label
-docs/specs/ITEM-CATEGORY-RANKED.md	read	yes	E1	Pinned source or prerequisite
-src/plangraph/keeper/store_metrics.py	read	yes	E1	Pinned source or prerequisite
-src/plangraph/keeper/cli_output_verbs.py	read	yes	E1	Pinned source or prerequisite
-src/plangraph/keeper/api_routes.py	read	yes	E1	Pinned source or prerequisite
+docs/specs/ITEM-CATEGORY-RANKED.md	read	yes	E1 E2	Pinned source or prerequisite
+src/plangraph/keeper/store_metrics.py	read	yes	E1 E2	Pinned source or prerequisite
+src/plangraph/keeper/cli_output_verbs.py	read	yes	E1 E2	Pinned source or prerequisite
+src/plangraph/keeper/api_routes.py	read	yes	E1 E2	Pinned source or prerequisite
 deploy/manifest.toml	read	yes	E1	Pinned source or prerequisite
-docs/keeper-backup.md	read	yes	E1	Pinned source or prerequisite
-docs/specs/CATEGORY-RANK-CORE.md	read	yes	E1	Pinned source or prerequisite
-src/plangraph/keeper/store_ops.py	read	yes	E1	Pinned source or prerequisite
+docs/keeper-backup.md	read	yes	E1 E2	Pinned source or prerequisite
+docs/specs/CATEGORY-RANK-CORE.md	read	yes	E1 E2	Pinned source or prerequisite
+src/plangraph/keeper/store_ops.py	read	yes	E1 E2	Pinned source or prerequisite
 tools/apply_batch.py	read	yes	E1	Pinned source or prerequisite
 rust/plangraph-cli/tests/apply_batch_freshness.rs	read	yes	E1	Pinned source or prerequisite
-rust/plangraph-cli/src/keeper_policy.rs	write	yes	E1	changed. Register deterministic dry-run
-rust/plangraph-cli/src/keeper_policy/category_backfill.rs	write	yes	E1	new. Rules and revisioned edit plan
-rust/plangraph-cli/tests/category_backfill.rs	write	yes	X1 X2	new. Live dry-run and atomic base_seq conflict / category_backfill_dry_run_classifies_keys_and_tracks_without_writes / category_backfill_batch_refuses_changed_or_terminal_rows
-docs/keeper-operations.md	write	yes	E1	changed. Backup, sampling, apply and counts
-docs/KEEPER.md	write	yes	E1	changed. Backfill command contract
-docs-map.d/<fragment>.map	write	yes	E1	new. Map backfill sources
-changelog.d/CATEGORY-BACKFILL-LIVE.md	write	yes	E1	new. Release note and deployment action
+rust/plangraph-cli/src/keeper_policy.rs	write	yes	E1 E2	changed. Register deterministic dry-run [final line budget 193]
+rust/plangraph-cli/src/keeper_policy/category_backfill.rs	write	yes	E1 E2	new. Rules and revisioned edit plan [final line budget 225]
+rust/plangraph-cli/tests/category_backfill.rs	write	yes	E1 X1 E2 X2	new. Live dry-run and atomic base_seq conflict / X1 new test category_backfill_dry_run_classifies_keys_and_tracks_without_writes / X2 new test category_backfill_batch_refuses_changed_or_terminal_rows [final line budget 220]
+docs/keeper-operations.md	write	yes	E1 E2	changed. Backup, sampling, apply and counts [final line budget 551]
+docs/KEEPER.md	write	yes	E1 E2	changed. Backfill command contract [final line budget 1000]
+docs-map.d/<fragment>.map	write	yes	E1 E2	new. Map backfill sources [final line budget 8]
+changelog.d/CATEGORY-BACKFILL-LIVE.md	write	yes	E1 E2	new. Release note and deployment action [final line budget 12]

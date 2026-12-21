@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper digest for `plangraph:COMMIT-MSG-HOOK-GIT-PARITY` in batch sb19-1102. SHA-256 of the reviewed input 5b34a6c609a9e37e3490c7f60232bd0fdd04d63c886b8869c39a25a5b118f884
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. d32bc6aac454bf8096f4573f01aaf5f32e98eaa0b1d861744d002bd1877de1c4
-- tree SHA-256. ebf6ce4a5b53ea265ae04e7fe955b2f19f286df6a24d92813250b24a59ef98c5
+- card SHA-256. ae0729c9952dadf3308a5ea25b16fb3544bdbab9a67ecfd4918a6003e65073ac
+- tree SHA-256. 61c9b0cf8b3ba511e6dd58482d20fc554d2a1851c8c560cfd58696207a3a0210
 - evidence_after_deploy. Capture the saved message bytes and the installed commit-msg and range-check decisions for each real-Git case after the hook refresh.
 
 ## Objective
@@ -36,13 +36,15 @@ Reuse Git stripspace and the existing shared trailer gate. Rebase the option par
 
 ## Tests
 
-- X1. E1, changed. cargo target commit_message::git_parity::empty_message_preserves_following_verbose_option. Asserts B1's outcome. `rust/pg-hook/tests/commit_message/git_parity.rs` (new).
-- X2. E2, changed. cargo target commit_message::git_parity::edited_standalone_prefix_does_not_change_git_auto_prefix. Asserts B2's outcome. `rust/pg-hook/tests/commit_message/git_parity.rs` (new).
-- X3. E3, changed. cargo target commit_message::git_parity::scissors_flag_without_editor_preserves_comments. Asserts B3's outcome. `rust/pg-hook/tests/commit_message/git_parity.rs` (new).
-- X4. E4, changed. cargo target commit_message::git_parity::no_message_clears_earlier_message_and_uses_editor_cleanup. Asserts B4's outcome. `rust/pg-hook/tests/commit_message/git_parity.rs` (new).
-- X5. E5, changed. cargo target git_install::custom_prepare_hook_refuses_before_install_writes. Asserts B5's outcome. `rust/pg-hook/tests/git_install.rs` (changed).
-- X6. E6, changed. cargo target commit_message::git_parity::abandoned_editor_capture_cannot_affect_next_commit. Asserts B6's outcome. `rust/pg-hook/tests/commit_message/git_parity.rs` (new).
-- X7. E7, changed. cargo target commit_message::git_parity::unverifiable_git_argv_refuses_ambiguous_cleanup. Asserts B7's outcome. `rust/pg-hook/tests/commit_message/git_parity.rs` (new).
+Every named test below is new. The renderer’s `changed` marker applies to every test added by this implementation. The per-test annotation gives the file status.
+
+- X1. E1, changed. cargo target commit_message::git_parity::empty_message_preserves_following_verbose_option. Asserts B1's outcome. `rust/pg-hook/tests/commit_message/git_parity.rs` (new test, new file).
+- X2. E2, changed. cargo target commit_message::git_parity::edited_standalone_prefix_does_not_change_git_auto_prefix. Asserts B2's outcome. `rust/pg-hook/tests/commit_message/git_parity.rs` (new test, new file).
+- X3. E3, changed. cargo target commit_message::git_parity::scissors_flag_without_editor_preserves_comments. Asserts B3's outcome. `rust/pg-hook/tests/commit_message/git_parity.rs` (new test, new file).
+- X4. E4, changed. cargo target commit_message::git_parity::no_message_clears_earlier_message_and_uses_editor_cleanup. Asserts B4's outcome. `rust/pg-hook/tests/commit_message/git_parity.rs` (new test, new file).
+- X5. E5, changed. cargo target git_install::custom_prepare_hook_refuses_before_install_writes. Asserts B5's outcome. `rust/pg-hook/tests/git_install.rs` (new test, changed file).
+- X6. E6, changed. cargo target commit_message::git_parity::abandoned_editor_capture_cannot_affect_next_commit. Asserts B6's outcome. `rust/pg-hook/tests/commit_message/git_parity.rs` (new test, new file).
+- X7. E7, changed. cargo target commit_message::git_parity::unverifiable_git_argv_refuses_ambiguous_cleanup. Asserts B7's outcome. `rust/pg-hook/tests/commit_message/git_parity.rs` (new test, new file).
 
 ## Non-goals
 
@@ -63,16 +65,23 @@ Preserve trailer policy, existing merge commit handling, and the staged docs gat
 Run the card check from the checkout root.
 
 ```sh
-# X1 empty_message_preserves_following_verbose_option
-# X2 edited_standalone_prefix_does_not_change_git_auto_prefix
-# X3 scissors_flag_without_editor_preserves_comments
-# X4 no_message_clears_earlier_message_and_uses_editor_cleanup
-# X5 custom_prepare_hook_refuses_before_install_writes
-# X6 abandoned_editor_capture_cannot_affect_next_commit
-# X7 unverifiable_git_argv_refuses_ambiguous_cleanup
-cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook
+sh -ec '
+run() {
+  row=$1; test_name=$2; shift 2
+  output=$(cargo test --locked --manifest-path rust/Cargo.toml "$@" "$test_name" -- --exact --format pretty --color never) || { printf "%s\n" "$output"; return 1; }
+  printf "%s\n" "$output"
+  printf "%s\n" "$output" | grep -Fxq "test $test_name ... ok" || { printf "%s missing passing result: %s\n" "$row" "$test_name" >&2; return 1; }
+}
+run X1 git_parity::empty_message_preserves_following_verbose_option -p pg-hook --test commit_message
+run X2 git_parity::edited_standalone_prefix_does_not_change_git_auto_prefix -p pg-hook --test commit_message
+run X3 git_parity::scissors_flag_without_editor_preserves_comments -p pg-hook --test commit_message
+run X4 git_parity::no_message_clears_earlier_message_and_uses_editor_cleanup -p pg-hook --test commit_message
+run X5 custom_prepare_hook_refuses_before_install_writes -p pg-hook --test git_install
+run X6 git_parity::abandoned_editor_capture_cannot_affect_next_commit -p pg-hook --test commit_message
+run X7 git_parity::unverifiable_git_argv_refuses_ambiguous_cleanup -p pg-hook --test commit_message
+'
 ```
-All four cases use real Git, compare saved bytes and validator outcomes, and retain existing hook tests. Record zero HIGH findings from the counted review.
+E1–E4 and E6 use real Git to compare saved bytes and validator outcomes. E5 runs the real installer with a custom prepare hook. E7 injects parent-reader failures and covers deterministic fallback and ambiguity refusal. Preserve the existing hook tests. Record zero HIGH findings from the counted review.
 
 ## Open questions
 

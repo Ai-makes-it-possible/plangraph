@@ -10,11 +10,13 @@
         "src/plangraph/web/page_table_model.js",
         "src/plangraph/web/page_table_ctl.js",
         "src/plangraph/render.py",
-        "rust/plangraph-cli/src/feeder/selection.rs",
-        "docs/contract/keeper-contract-v1.json",
         "src/plangraph/keeper/store_context.py",
         "src/plangraph/web/page_table_view.js",
-        "src/plangraph/web/page_table_url.js"
+        "src/plangraph/web/page_table_url.js",
+        "docs/specs/CATEGORY-WEB-TABLE.md",
+        "docs/specs/CATEGORY-WEB-SAVE.md",
+        "docs/specs/CATEGORY-RANK-CORE.md",
+        "docs/specs/CATEGORY-BACKFILL-LIVE.md"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy.rs",
@@ -24,37 +26,28 @@
         "rust/plangraph-cli/src/keeper_policy/category.rs",
         "rust/plangraph-cli/src/keeper_policy/category/ready.rs",
         "rust/plangraph-cli/src/keeper_policy/category/experiment.rs",
-        "src/plangraph/keeper/store_create.py",
         "rust/plangraph-cli/src/feeder/mod.rs",
         "rust/plangraph-cli/src/feeder/selection.rs",
         "rust/plangraph-cli/src/oversight/timers.toml",
         "rust/plangraph-cli/src/main.rs",
-        "rust/item-category-web/Cargo.toml",
-        "rust/item-category-web/src/lib.rs",
-        "rust/item-category-web/src/model.rs",
-        "rust/Cargo.toml",
-        "rust/Cargo.lock",
         "rust/plangraph-cli/src/render_category_page.rs",
-        "rust/item-category-web/src/browser.rs",
-        "src/plangraph/render.py",
-        "src/plangraph/web/page_template.html",
         "docs/contract/keeper-contract-v1.json",
         "rust/plangraph-cli/tests/item_categories.rs",
-        "docs/KEEPER.md"
+        "docs/KEEPER.md",
+        "docs/keeper-operations.md",
+        "docs/host-tools.md"
       ],
       "exports": [
-        "category-add",
-        "category-order",
-        "category-set",
-        "category-report",
-        "keeper-policy rank-ready"
+        "rust/plangraph-cli/tests/item_categories.rs:category_ready_and_feeder_rank_after_repair_before_priority",
+        "rust/plangraph-cli/tests/item_categories.rs:category_publisher_embeds_bound_table_assets",
+        "rust/plangraph-cli/tests/item_categories.rs:category_experiment_reports_starvation"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test item_categories && cargo test --locked --manifest-path rust/Cargo.toml -p item-category-web && cargo build --locked --manifest-path rust/Cargo.toml -p item-category-web --target wasm32-unknown-unknown",
-      "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib feeder::selection",
+      "check_cmd": "sh -ec '\nrun() {\n  row=$1; test_name=$2; shift 2\n  output=$(cargo test --locked --manifest-path rust/Cargo.toml \"$@\" \"$test_name\" -- --exact --format pretty --color never) || { printf \"%s\\n\" \"$output\"; return 1; }\n  printf \"%s\\n\" \"$output\"\n  printf \"%s\\n\" \"$output\" | grep -Fxq \"test $test_name ... ok\" || { printf \"%s missing passing result: %s\\n\" \"$row\" \"$test_name\" >&2; return 1; }\n}\nrun X1 category_ready_and_feeder_rank_after_repair_before_priority -p plangraph-cli --test item_categories\nrun X2 category_publisher_embeds_bound_table_assets -p plangraph-cli --test item_categories\nrun X3 category_experiment_reports_starvation -p plangraph-cli --test item_categories\n'",
+      "heldout_check": null,
       "window_class": "256k",
       "risk_tags": [
         "auth",

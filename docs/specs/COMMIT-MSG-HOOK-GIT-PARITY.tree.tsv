@@ -3,11 +3,11 @@ rust/pg-hook/Cargo.toml	read	yes	E1	Pinned source or prerequisite
 rust/pg-hook/src/writer_commit.rs	read	yes	E1	Pinned source or prerequisite
 tools/ci_commit_gate.py	read	yes	E1	Pinned source or prerequisite
 rust/pg-policy/src/main.rs	read	yes	E1	Pinned source or prerequisite
-rust/pg-hook/src/commit_msg.rs	write	yes	E1	changed. Install and dispatch message hooks
-rust/pg-hook/src/commit_args.rs	write	yes	E1	new. Git option and editor state
-rust/pg-hook/src/commit_cleanup.rs	write	yes	E1	new. Prefix capture and Git cleanup
-rust/pg-hook/tests/commit_message.rs	write	yes	E1	changed. Register the parity test module
-rust/pg-hook/tests/commit_message/git_parity.rs	write	yes	X1 X2 X3 X4 X6 X7	new. Real isolated Git commits / empty_message_preserves_following_verbose_option / edited_standalone_prefix_does_not_change_git_auto_prefix / scissors_flag_without_editor_preserves_comments / no_message_clears_earlier_message_and_uses_editor_cleanup / abandoned_editor_capture_cannot_affect_next_commit / unverifiable_git_argv_refuses_ambiguous_cleanup
-docs/rust-hooks.md	write	yes	E1	changed. Install and cleanup contract
-changelog.d/COMMIT-MSG-HOOK-GIT-PARITY.md	write	yes	E1	new. Release note and deployment action
-rust/pg-hook/tests/git_install.rs	write	yes	X5	changed. Real install and custom-hook preflight coverage / custom_prepare_hook_refuses_before_install_writes
+rust/pg-hook/src/commit_msg.rs	write	yes	E1 E2 E3 E4 E5 E6 E7	changed. Install and dispatch message hooks [final line budget 422]
+rust/pg-hook/src/commit_args.rs	write	yes	E1 E3 E4 E7	new. Git option and editor state [final line budget 230]
+rust/pg-hook/src/commit_cleanup.rs	write	yes	E2 E3 E6 E7	new. Prefix capture and Git cleanup [final line budget 275]
+rust/pg-hook/tests/commit_message.rs	write	yes	E1 E2 E3 E4 E6 E7	changed. Register the parity test module [final line budget 446]
+rust/pg-hook/tests/commit_message/git_parity.rs	write	yes	E1 X1 E2 X2 E3 X3 E4 X4 E6 X6 E7 X7	new. Real isolated Git commits / X1 new test empty_message_preserves_following_verbose_option / X2 new test edited_standalone_prefix_does_not_change_git_auto_prefix / X3 new test scissors_flag_without_editor_preserves_comments / X4 new test no_message_clears_earlier_message_and_uses_editor_cleanup / X6 new test abandoned_editor_capture_cannot_affect_next_commit / X7 new test unverifiable_git_argv_refuses_ambiguous_cleanup [final line budget 290]
+docs/rust-hooks.md	write	yes	E1 E2 E3 E4 E5 E6 E7	changed. Install and cleanup contract [final line budget 430]
+changelog.d/COMMIT-MSG-HOOK-GIT-PARITY.md	write	yes	E1 E2 E3 E4 E5 E6 E7	new. Release note and deployment action [final line budget 12]
+rust/pg-hook/tests/git_install.rs	write	yes	E5 X5	changed. Real install and custom-hook preflight coverage / X5 new test custom_prepare_hook_refuses_before_install_writes [final line budget 414]

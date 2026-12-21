@@ -9,13 +9,15 @@
         "src/plangraph/routing_support/claude_seat.py",
         "rust/pg-spawnd/src/launch_io.rs",
         "deploy/manifest.toml",
-        "deploy/systemd/pg-disk-hygiene.service"
+        "deploy/systemd/pg-disk-hygiene.service",
+        "docs/ci-gate.md"
       ],
       "write_set": [
         "rust/pg-spawnd/src/launch.rs",
         "rust/pg-spawnd/src/review_cargo.rs",
         "rust/pg-spawnd/src/runs.rs",
         "rust/pg-spawnd/src/review_retry.rs",
+        "rust/pg-spawnd/src/review_retry/cargo_handoff.rs",
         "rust/pg-spawnd/src/host_tools.rs",
         "rust/pg-spawnd/src/runs_review_cargo_tests.rs",
         "rust/pg-spawnd/src/review_retry_cargo_tests.rs",
@@ -44,7 +46,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "# X1 test_fallback_review_card_resolves_inside_the_capped_home_pool\n# X2 test_launch_spec_write_or_flush_failure_releases_caller_owned_slot\n# X3 queued_empty_slot_survives_hygiene\n# X4 split_and_retry_keep_the_lease_until_supervisor_accepts\n# X5 survivor_evidence_prevents_slot_reuse\n# X6 abandoned_subcap_slots_respect_the_fixed_budget\ncargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd runs::review_cargo_tests:: && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd review_retry::cargo_tests:: && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib cargo_pool_trim::tests::",
+      "check_cmd": "sh -ec '\nrun() {\n  row=$1; test_name=$2; shift 2\n  output=$(cargo test --locked --manifest-path rust/Cargo.toml \"$@\" \"$test_name\" -- --exact --format pretty --color never) || { printf \"%s\\n\" \"$output\"; return 1; }\n  printf \"%s\\n\" \"$output\"\n  printf \"%s\\n\" \"$output\" | grep -Fxq \"test $test_name ... ok\" || { printf \"%s missing passing result: %s\\n\" \"$row\" \"$test_name\" >&2; return 1; }\n}\nrun X1 runs::review_cargo_tests::test_fallback_review_card_resolves_inside_the_capped_home_pool -p pg-spawnd --bin pg-spawnd\nrun X2 runs::review_cargo_tests::test_launch_spec_write_or_flush_failure_releases_caller_owned_slot -p pg-spawnd --bin pg-spawnd\nrun X3 runs::review_cargo_tests::queued_empty_slot_survives_hygiene -p pg-spawnd --bin pg-spawnd\nrun X4 review_retry::cargo_tests::split_and_retry_keep_the_lease_until_supervisor_accepts -p pg-spawnd --bin pg-spawnd\nrun X5 review_retry::cargo_tests::survivor_evidence_prevents_slot_reuse -p pg-spawnd --bin pg-spawnd\nrun X6 cargo_pool_trim::tests::abandoned_subcap_slots_respect_the_fixed_budget -p pg-worker-core --lib\n'",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

@@ -15,7 +15,8 @@
         "docs/stall-watchdog.md",
         "rust/worker/src/keeper.rs",
         "rust/worker/Cargo.toml",
-        "rust/plangraph-cli/src/keeper_outbox/mod.rs"
+        "rust/plangraph-cli/src/keeper_outbox/mod.rs",
+        "rust/plangraph-cli/src/lib.rs"
       ],
       "write_set": [
         "rust/pg-ctx/src/lib.rs",

@@ -3,7 +3,7 @@
 - plan_source. Supplied keeper digest for `plangraph:CATEGORY-WEB-SAVE` in batch sb19-1102. SHA-256 of the reviewed input 73420b40f3e4251a4f7959615be8b2828b6487e08e21be7b89d320fb54367bea
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
 - card SHA-256. 33da42e3e59b3f685efac86d2072a06d24a9148ad757c4eddac05d038a12cab5
-- tree SHA-256. cd0e2265f028379070d884acba922f6b8f3ab120537afebfd260d2b148627002
+- tree SHA-256. 494bb51952a38a8b2d2d4ab49e32f38bb0b8a44a1ed30a2cf68fcfb376ae9377
 - evidence_after_deploy. For browser write, retain authorization, audit event and reload readback. For waiver, retain its D-id and a deployed read-only page check.
 
 ## Objective

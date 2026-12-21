@@ -3,7 +3,7 @@
 - plan_source. Supplied keeper digest for `plangraph:CLONES-GET-APPROVED-MACHINE-PATHS` in batch sb19-1102. SHA-256 of the reviewed input aa8804b59cac813ea7b48fc0f15f0b6cc24f75c37792eab3cf6d55432cce4473
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
 - card SHA-256. 4a246de84a2abebb57d14765e433ec3b1f19db498f1c549cea8ea0f0d2967761
-- tree SHA-256. 9d19eefa1fac85276a5e59e8e16be78cc70108c9e3ce2a84b5b201f8886a4506
+- tree SHA-256. ee736db0f5e46e38230d55d232edd47d0ea137b92df9b7dd2dcc1dadeb0571c9
 - evidence_after_deploy. Run the authorized dry run in a writer clone with the host record and retain the named missing-record failure from a disposable clone.
 
 ## Objective
@@ -14,7 +14,7 @@ Provision writer clones with the host's approved path record and make the corpus
 
 **Claim status: UNCLAIMABLE.** Corpus resolver and all fleet clone callers must be verified. The card stays out of READY until the owner lands the prerequisites and the packet is amended.
 
-The supplied digest names the host-owned machine-paths record and a bad repository-default fallback. `rust/worker-core/src/host_readiness_native.rs::clone_writer_checkout` is the tracked writer clone implementation, exposed at `rust/worker-core/src/bin/pg-host-readiness.rs:43`. The corpus resolver resolver has no matching tracked source on this base. Locate its owner before wiring the consumer.
+The supplied digest names the host-owned machine-paths record and a bad repository-default fallback. `rust/worker-core/src/host_readiness_native.rs::clone_writer_checkout` is the tracked writer clone implementation, exposed at `rust/worker-core/src/bin/pg-host-readiness.rs:43`. The corpus resolver has no matching tracked source on this base. Locate its owner before wiring the consumer.
 
 ## State and ownership
 
@@ -33,8 +33,10 @@ Use the existing canonical source and destination handling in `rust/worker-core/
 
 ## Tests
 
-- X1. E1, changed. cargo target host_readiness::packed_clone::clone_writer_provisions_approved_corpus_record. Asserts B1's outcome. `rust/worker-core/tests/host_readiness/packed_clone.rs` (changed).
-- X2. E2, changed. cargo target host_readiness::packed_clone::clone_writer_missing_machine_record_names_expected_file. Asserts B2's outcome. `rust/worker-core/tests/host_readiness/packed_clone.rs` (changed).
+Every named test below is new. The renderer’s `changed` marker applies to every test added by this implementation. The per-test annotation gives the file status.
+
+- X1. E1, changed. cargo target host_readiness::packed_clone::clone_writer_provisions_approved_corpus_record. Asserts B1's outcome. `rust/worker-core/tests/host_readiness/packed_clone.rs` (new test, changed file).
+- X2. E2, changed. cargo target host_readiness::packed_clone::clone_writer_missing_machine_record_names_expected_file. Asserts B2's outcome. `rust/worker-core/tests/host_readiness/packed_clone.rs` (new test, changed file).
 
 ## Non-goals
 
@@ -54,6 +56,8 @@ Run the card check from the checkout root.
 # X2 clone_writer_missing_machine_record_names_expected_file
 if true; then printf '%s\n' 'UNCLAIMABLE - corpus resolver and all fleet clone callers must be verified' >&2; exit 1; fi
 ```
+
+The activation check must run each named executable case with its exact target and test filter and require a passing result for each X row before release.
 After the owner and paths are pinned, run cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test host_readiness clone_writer.
 
 ## Open questions

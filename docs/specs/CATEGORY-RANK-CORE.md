@@ -3,7 +3,7 @@
 - plan_source. Supplied keeper digest for `plangraph:CATEGORY-RANK-CORE` in batch sb19-1102. SHA-256 of the reviewed input 4434ec6833627005bf264f461fbebbcaa06ba8c1a5897e36d666a9bf64d655a8
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
 - card SHA-256. 9504d7eec60f00372e4119ac9dd7766874ebd2a6905fb52c99cdda95658aa9e4
-- tree SHA-256. d336e35ae7b4335428c00c3354e9b82bd820affbe125481223b2b87283765aba
+- tree SHA-256. 032dfcc6cbdd7582d9f07d3122e11b2926460b0c25360c8454d95eef7fd1ef9a
 - evidence_after_deploy. Record PostgreSQL migration and history-preservation results, followed by a deployed category reorder reflected in ready, snapshot and feeder.
 
 ## Objective
@@ -14,7 +14,7 @@ Persist per-project category ordering in Keeper and expose one rank projection t
 
 **Claim status: UNCLAIMABLE.** Native PostgreSQL migration, Keeper transaction and snapshot projection required. The card stays out of READY until the owner lands the prerequisites and the packet is amended.
 
-D-6826 slices ITEM-CATEGORY-RANKED. The supplied slice specifies wildcard default rows, one Keeper-computed numeric ordinal, and the ready tie-break including unblocks and estimate. Those explicit slice requirements supersede the umbrella’s nullable tail rank and simpler comparator. Keep the umbrella catalog revision as a separate wire field. The retained Round 2 category design seeds speed, efficiency-tokens, efficiency-quality, bug-fix, reliability, telemetry, security, network, planning, ui-ux, feature and cleanup. Preserve PRIORITY-INHERIT-EFFECTIVE’s numeric projection. D-7209 retired SQLite copy (`docs/KEEPER.md:82`); validate the PostgreSQL upgrade and backup path.
+D-6826 slices ITEM-CATEGORY-RANKED. The supplied slice specifies wildcard default rows, one Keeper-computed numeric ordinal, and the ready tie-break including unblocks and estimate. Those explicit slice requirements supersede the umbrella’s nullable tail rank and simpler comparator. Keep the umbrella catalog revision as a separate wire field. The canonical default seed order is speed, efficiency-tokens, efficiency-quality, bug-fix, reliability, telemetry, security, network, planning, ui-ux, feature, cleanup. This supersedes the nine-name list in ITEM-CATEGORY-RANKED and governs backfill and web table consumers. Preserve PRIORITY-INHERIT-EFFECTIVE’s numeric projection. D-7209 retired SQLite copy (`docs/KEEPER.md:82`); validate the PostgreSQL upgrade and backup path.
 
 ## State and ownership
 

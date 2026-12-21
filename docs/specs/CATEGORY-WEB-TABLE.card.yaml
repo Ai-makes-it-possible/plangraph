@@ -40,9 +40,9 @@
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "if true; then printf '%s\\n' 'UNCLAIMABLE - CATEGORY-RANK-CORE wire contract and umbrella renderer ownership required' >&2; exit 1; fi"
+        "if true; then printf '%s\\n' 'UNCLAIMABLE - CATEGORY-RANK-CORE wire contract and native publisher entry required' >&2; exit 1; fi"
       ],
-      "check_cmd": "# X1 category_table_uses_rank_priority_and_age\n# X2 category_table_uses_catalog_and_uncategorized_bucket\n# X3 category_filter_round_trips_on_published_page\nif true; then printf '%s\\n' 'UNCLAIMABLE - CATEGORY-RANK-CORE wire contract and umbrella renderer ownership required' >&2; exit 1; fi",
+      "check_cmd": "# X1 category_table_uses_rank_priority_and_age\n# X2 category_table_uses_catalog_and_uncategorized_bucket\n# X3 category_filter_round_trips_on_published_page\nif true; then printf '%s\\n' 'UNCLAIMABLE - CATEGORY-RANK-CORE wire contract and native publisher entry required' >&2; exit 1; fi",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

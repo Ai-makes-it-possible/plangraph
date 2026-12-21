@@ -1,25 +1,31 @@
-path	write	budget	entry points	new or changed
-rust/plangraph-cli/src/keeper_policy.rs	write	750	category CLI and request dispatch	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	800	live category and read projection callback	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	800	typed Keeper auth and ready callback	changed
-rust/plangraph-cli/src/keeper_policy/native_migrations.rs	write	750	extend registry from IMPROVE-INVESTIGATION-RECORD	changed
-rust/plangraph-cli/src/keeper_policy/category.rs	write	630	category commands and transactions	new
-rust/plangraph-cli/src/keeper_policy/category/ready.rs	write	600	shared ready comparator and eligibility port	new
-rust/plangraph-cli/src/keeper_policy/category/experiment.rs	write	610	backfill and daily experiment reports	new
-src/plangraph/keeper/store_create.py	write	880	definition port deletion and single native delegation	changed
-rust/plangraph-cli/src/feeder/mod.rs	write	800	typed task fields	changed
-rust/plangraph-cli/src/feeder/selection.rs	write	800	shared category precedence	changed
-rust/plangraph-cli/src/oversight/timers.toml	write	800	observe existing periodic category data	changed
-rust/plangraph-cli/src/main.rs	write	800	category tooling dispatch	changed
-rust/item-category-web/Cargo.toml	write	150	Rust web module	new
-rust/item-category-web/src/lib.rs	write	550	table category and drag ordering	new
-rust/item-category-web/src/model.rs	write	420	typed rank, filter and reorder state	new
-rust/Cargo.toml	write	800	workspace member	changed
-rust/Cargo.lock	write	8500	web bindings dependencies	changed
-rust/plangraph-cli/src/render_category_page.rs	write	500	inline artifact and template projection	new
-rust/item-category-web/src/browser.rs	write	620	DOM mounting and authorized updates	new
-src/plangraph/render.py	write	450	delete replaced assembly and add one Rust call	changed
-src/plangraph/web/page_template.html	write	800	category panel mounting and generated loader	changed
-docs/contract/keeper-contract-v1.json	write	800	compatible category fields and order commands	changed
-rust/plangraph-cli/tests/item_categories.rs	write	750	service, feeder, UI projection and experiment fixtures	new
-docs/KEEPER.md	write	1100	category and experiment procedure	changed
+path	disposition	required	row IDs	label
+src/plangraph/views.py	read	yes	E1	Pinned source or delegated scope
+src/plangraph/keeper/store_read.py	read	yes	E1	Pinned source or delegated scope
+src/plangraph/keeper/store_create.py	read	yes	E1	Pinned source or delegated scope
+src/plangraph/web/page_table_model.js	read	yes	E1	Pinned source or delegated scope
+src/plangraph/web/page_table_ctl.js	read	yes	E1	Pinned source or delegated scope
+src/plangraph/render.py	read	yes	E1	Pinned source or delegated scope
+src/plangraph/keeper/store_context.py	read	yes	E1	Pinned source or delegated scope
+src/plangraph/web/page_table_view.js	read	yes	E1	Pinned source or delegated scope
+src/plangraph/web/page_table_url.js	read	yes	E1	Pinned source or delegated scope
+docs/specs/CATEGORY-WEB-TABLE.md	read	yes	E2	Pinned source or delegated scope
+docs/specs/CATEGORY-WEB-SAVE.md	read	yes	E2	Pinned source or delegated scope
+docs/specs/CATEGORY-RANK-CORE.md	read	yes	E1	Pinned source or delegated scope
+docs/specs/CATEGORY-BACKFILL-LIVE.md	read	yes	E1	Pinned source or delegated scope
+rust/plangraph-cli/src/keeper_policy.rs	write	yes	E1	changed. category CLI and request dispatch [final line budget 750]
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	yes	E1	changed. live category and read projection callback [final line budget 800]
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	yes	E1	changed. typed Keeper auth and ready callback [final line budget 800]
+rust/plangraph-cli/src/keeper_policy/native_migrations.rs	write	yes	E1	changed. extend registry from IMPROVE-INVESTIGATION-RECORD [final line budget 750]
+rust/plangraph-cli/src/keeper_policy/category.rs	write	yes	E1	new. category commands and transactions [final line budget 630]
+rust/plangraph-cli/src/keeper_policy/category/ready.rs	write	yes	E1	new. shared ready comparator and eligibility port [final line budget 600]
+rust/plangraph-cli/src/keeper_policy/category/experiment.rs	write	yes	E3	new. backfill and daily experiment reports [final line budget 610]
+rust/plangraph-cli/src/feeder/mod.rs	write	yes	E1	changed. typed task fields [final line budget 800]
+rust/plangraph-cli/src/feeder/selection.rs	write	yes	E1	changed. shared category precedence [final line budget 800]
+rust/plangraph-cli/src/oversight/timers.toml	write	yes	E3	changed. observe existing periodic category data [final line budget 800]
+rust/plangraph-cli/src/main.rs	write	yes	E1	changed. category tooling dispatch [final line budget 800]
+rust/plangraph-cli/src/render_category_page.rs	write	yes	E2	new. inline artifact and template projection [final line budget 500]
+docs/contract/keeper-contract-v1.json	write	yes	E1	changed. compatible category fields and order commands [final line budget 800]
+rust/plangraph-cli/tests/item_categories.rs	write	yes	E1 X1 E2 X2 E3 X3	new. Shared fixture / X1 new test category_ready_and_feeder_rank_after_repair_before_priority / X2 new test category_publisher_embeds_bound_table_assets / X3 new test category_experiment_reports_starvation [final line budget 750]
+docs/KEEPER.md	write	yes	E1	changed. category and experiment procedure [final line budget 1000]
+docs/keeper-operations.md	write	yes	E1 E2	changed. Describe native Keeper projection and publisher boundaries [final line budget 546]
+docs/host-tools.md	write	yes	E3	changed. Document observation timer and starvation evidence [final line budget 743]

@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper digest for `plangraph:CATEGORY-WEB-TABLE` in batch sb19-1102. SHA-256 of the reviewed input eb67f1c7dbb072dc87f4f45ddfdead6f26569346ce75a7655cde40d03446131b
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. f479c44651ed2fd2e30b0df5ef105f2bd4108de3ccff54e7cbdc37672dc384f3
-- tree SHA-256. 3dc1126fdec7921591fe9e2426cc7b171efe4dad7b9ea48ddbac42eea8abf779
+- card SHA-256. 74051eecc2da51bf0cbaf62d7b3ea01dc2903685e734efd4aab1b87b0c5d879e
+- tree SHA-256. 204f5c4ce132c9a8a51a2306ed20ae850a3f22cecb0401b7797afd0c576e0697
 - evidence_after_deploy. Publish an authorized snapshot fixture containing ranked and uncategorized rows and record browser and URL readback.
 
 ## Objective
@@ -12,9 +12,9 @@ Render a read-only category column, filters and rank order from the published Ke
 
 ## Decision sources
 
-**Claim status: UNCLAIMABLE.** CATEGORY-RANK-CORE wire contract and umbrella renderer ownership required. The card stays out of READY until the owner lands the prerequisites and the packet is amended.
+**Claim status: UNCLAIMABLE.** CATEGORY-RANK-CORE wire contract and native publisher entry required. The card stays out of READY until the owner lands the prerequisites and the packet is amended.
 
-CATEGORY-RANK-CORE is the wire dependency. It emits the explicit numeric tail rank and catalog revision for versioned snapshots. Unversioned snapshots use the legacy display. ITEM-CATEGORY-RANKED remains the umbrella; before claim amend it to delegate creation of `rust/item-category-web` and its read-only browser panel to this slice. Use that crate and its planned renderer rather than creating another crate.
+CATEGORY-RANK-CORE is the wire dependency. It emits the explicit numeric tail rank and catalog revision for versioned snapshots. Unversioned snapshots use the legacy display. ITEM-CATEGORY-RANKED remains the umbrella; its amended scope delegates `rust/item-category-web`, workspace registration and the read-only browser panel to this slice. Use that crate and its planned renderer rather than creating another crate.
 
 ## State and ownership
 
@@ -34,9 +34,11 @@ Use CATEGORY-RANK-CORE's category payload and the existing page behavior documen
 
 ## Tests
 
-- X1. E1, changed. cargo target category_table::category_table_uses_rank_priority_and_age. Asserts B1's outcome. `rust/item-category-web/tests/category_table.rs` (new).
-- X2. E2, changed. cargo target category_table::category_table_uses_catalog_and_uncategorized_bucket. Asserts B2's outcome. `rust/item-category-web/tests/category_table.rs` (new).
-- X3. E3, changed. cargo target category_browser::category_filter_round_trips_on_published_page. Asserts B3's outcome. `rust/item-category-web/tests/category_browser.rs` (new).
+Every named test below is new. The renderer’s `changed` marker applies to every test added by this implementation. The per-test annotation gives the file status.
+
+- X1. E1, changed. cargo target category_table::category_table_uses_rank_priority_and_age. Asserts B1's outcome. `rust/item-category-web/tests/category_table.rs` (new test, new file).
+- X2. E2, changed. cargo target category_table::category_table_uses_catalog_and_uncategorized_bucket. Asserts B2's outcome. `rust/item-category-web/tests/category_table.rs` (new test, new file).
+- X3. E3, changed. cargo target category_browser::category_filter_round_trips_on_published_page. Asserts B3's outcome. `rust/item-category-web/tests/category_browser.rs` (new test, new file).
 
 ## Non-goals
 
@@ -58,6 +60,8 @@ Run the card check from the checkout root.
 # X3 category_filter_round_trips_on_published_page
 if true; then printf '%s\n' 'UNCLAIMABLE - CATEGORY-RANK-CORE wire contract and umbrella renderer ownership required' >&2; exit 1; fi
 ```
+
+The activation check must run each named executable case with its exact target and test filter and require a passing result for each X row before release.
 After prerequisites land use cargo test --locked --manifest-path rust/Cargo.toml -p item-category-web --test category_table and cargo test --locked --manifest-path rust/Cargo.toml -p item-category-web --test category_browser. Exercise the published HTML, not a model-only surrogate.
 
 ## Open questions

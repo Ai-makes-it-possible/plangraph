@@ -40,7 +40,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "# X1 card_context_delivers_pinned_files_rules_and_keeper_links\n# X2 card_context_refuses_broken_ref_before_adapter_start\n# X3 card_context_truncates_only_optional_text_at_declared_bound\n# X4 card_context_reprepare_does_not_repeat_hydration\ncargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd card_context",
+      "check_cmd": "sh -ec '\nrun() {\n  row=$1; test_name=$2; shift 2\n  output=$(cargo test --locked --manifest-path rust/Cargo.toml \"$@\" \"$test_name\" -- --exact --format pretty --color never) || { printf \"%s\\n\" \"$output\"; return 1; }\n  printf \"%s\\n\" \"$output\"\n  printf \"%s\\n\" \"$output\" | grep -Fxq \"test $test_name ... ok\" || { printf \"%s missing passing result: %s\\n\" \"$row\" \"$test_name\" >&2; return 1; }\n}\nrun X1 card_context_tests::card_context_delivers_pinned_files_rules_and_keeper_links -p pg-spawnd --bin pg-spawnd\nrun X2 card_context_tests::card_context_refuses_broken_ref_before_adapter_start -p pg-spawnd --bin pg-spawnd\nrun X3 card_context_tests::card_context_truncates_only_optional_text_at_declared_bound -p pg-spawnd --bin pg-spawnd\nrun X4 card_context_tests::card_context_reprepare_does_not_repeat_hydration -p pg-spawnd --bin pg-spawnd\n'",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

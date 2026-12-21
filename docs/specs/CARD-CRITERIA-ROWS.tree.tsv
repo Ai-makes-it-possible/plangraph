@@ -1,5 +1,5 @@
 path	disposition	required	row IDs	label
-src/plangraph/planner/card.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/planner/card.py	read	yes	E1	Existing smoke_checks, check_cmd and heldout_check schema
 src/plangraph/keeper/store_close.py	read	yes	E1	Pinned source or prerequisite
 src/plangraph/keeper/schema.py	read	yes	E1	Pinned source or prerequisite
 src/plangraph/keeper/schema_pg.py	read	yes	E1	Pinned source or prerequisite
@@ -12,6 +12,6 @@ src/plangraph/keeper/item_fields.py	read	yes	E1	Pinned source or prerequisite
 src/plangraph/keeper/store_ops.py	read	yes	E1	Pinned source or prerequisite
 docs/keeper-postgres.md	read	yes	E1	Pinned source or prerequisite
 src/plangraph/keeper/api.py	read	yes	E1	Pinned source or prerequisite
-docs/specs/CARD-CRITERIA-ROWS.md	write	yes	E1	changed. Activation amendment only
-docs/specs/CARD-CRITERIA-ROWS.card.yaml	write	yes	E1	changed. Activation amendment only
-docs/specs/CARD-CRITERIA-ROWS.tree.tsv	write	yes	E1	changed. Activation amendment only
+docs/specs/CARD-CRITERIA-ROWS.md	write	yes	E1	changed. Activation amendment only [final line budget 87]
+docs/specs/CARD-CRITERIA-ROWS.card.yaml	write	yes	E1	changed. Activation amendment only [final line budget 74]
+docs/specs/CARD-CRITERIA-ROWS.tree.tsv	write	yes	E1	changed. Activation amendment only [final line budget 47]

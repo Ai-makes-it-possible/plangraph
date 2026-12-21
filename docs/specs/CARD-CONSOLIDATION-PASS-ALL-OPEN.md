@@ -3,7 +3,7 @@
 - plan_source. Supplied keeper digest for `plangraph:CARD-CONSOLIDATION-PASS-ALL-OPEN` in batch sb19-1102. SHA-256 of the reviewed input ed3e8c8d4a5c68242d7a335562dba999355319c563b2dae45586b76622c7f1ee
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
 - card SHA-256. 914a776da06c5e30072451d9762653fa19354f13ed16cf64b920abc9db190f28
-- tree SHA-256. a21775fbc303e34952d4177949494c59fed45301e5b0bb604e633a1488ea5bd1
+- tree SHA-256. 964986cb5e598e9e9bd5b05348fa6e4ea4a0ab13108ae39e5ca523ed78721888
 - evidence_after_deploy. Record the canonical table, before and after open counts, single batch receipt and a real define response with the shared policy.
 
 ## Objective

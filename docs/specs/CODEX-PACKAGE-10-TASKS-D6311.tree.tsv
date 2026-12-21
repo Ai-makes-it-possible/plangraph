@@ -11,17 +11,17 @@ rust/pg-spawnd/src/native_writer_review_record.rs	read	yes	E1	Pinned source or p
 rust/pg-spawnd/src/native_writer_review_group.rs	read	yes	E1	Pinned source or prerequisite
 rust/pg-spawnd/src/native_writer_review_group_tests.rs	read	yes	E1	Pinned source or prerequisite
 rust/pg-spawnd/src/native_writer_review.rs	read	yes	E1	Pinned source or prerequisite
-skills/phase-batch-orchestration/SKILL.md	write	yes	E1	changed. Ten-item envelope, in-session brief and runtime
-rust/pg-hook/src/checkpoint_size.rs	write	yes	E1	changed. Configured evidence-backed check
-rust/pg-hook/tests/checkpoint_size.rs	write	yes	X2	changed. Config and range check / checkpoint_budget_reads_approved_limits
-rust/pg-spawnd/src/native_writer_commands.rs	write	yes	E1	changed. Native package count and identity admission
-rust/pg-spawnd/src/main.rs	write	yes	E1	changed. Register package admission tests
-rust/pg-spawnd/src/native_package_admission_tests.rs	write	yes	X1 X3	new. Ten and eleven task fixtures / native_package_accepts_ten_and_refuses_eleven / native_package_records_shared_continuation_receipts
-docs/checkpoints/checkpoint-size.md	write	yes	E1	changed. Ledger-backed checkpoint limits
-docs/rust-hooks.md	write	yes	E1	changed. Configuration contract
-docs/native-codex-writer.md	write	yes	E1	changed. Single package context and recorded evidence
-docs/SPAWNER.md	write	yes	E1	changed. External package wiring contract
-docs-map.d/<fragment>.map	write	yes	E1	new. Map package admission and context records
-rust/pg-spawnd/src/native_batch_admission.rs	write	yes	E1	changed. Validate package count before placement
-docs/writer-feeder.md	write	yes	E1	changed. Package admission rule
-changelog.d/CODEX-PACKAGE-10-TASKS-D6311.md	write	yes	E1	new. Release note and deployment action
+skills/phase-batch-orchestration/SKILL.md	write	yes	E1 E2 E3	changed. Ten-item envelope, in-session brief and runtime [final line budget 184]
+rust/pg-hook/src/checkpoint_size.rs	write	yes	E2	changed. Configured evidence-backed check [final line budget 190]
+rust/pg-hook/tests/checkpoint_size.rs	write	yes	E2 X2	changed. Config and range check / X2 new test checkpoint_budget_reads_approved_limits [final line budget 210]
+rust/pg-spawnd/src/native_writer_commands.rs	write	yes	E1 E2 E3	changed. Native package count and identity admission [final line budget 645]
+rust/pg-spawnd/src/main.rs	write	yes	E1 E3	changed. Register package admission tests [final line budget 235]
+rust/pg-spawnd/src/native_package_admission_tests.rs	write	yes	E1 X1 E3 X3	new. Ten and eleven task fixtures / X1 new test native_package_accepts_ten_and_refuses_eleven / X3 new test native_package_records_shared_continuation_receipts [final line budget 190]
+docs/checkpoints/checkpoint-size.md	write	yes	E2	changed. Ledger-backed checkpoint limits [final line budget 108]
+docs/rust-hooks.md	write	yes	E2	changed. Configuration contract [final line budget 425]
+docs/native-codex-writer.md	write	yes	E1 E2 E3	changed. Single package context and recorded evidence [final line budget 590]
+docs/SPAWNER.md	write	yes	E1 E2 E3	changed. External package wiring contract [final line budget 687]
+docs-map.d/<fragment>.map	write	yes	E1 E2 E3	new. Map package admission and context records [final line budget 14]
+rust/pg-spawnd/src/native_batch_admission.rs	write	yes	E1	changed. Validate package count before placement [final line budget 105]
+docs/writer-feeder.md	write	yes	E1	changed. Package admission rule [final line budget 415]
+changelog.d/CODEX-PACKAGE-10-TASKS-D6311.md	write	yes	E1 E2 E3	new. Release note and deployment action [final line budget 12]

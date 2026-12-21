@@ -3,7 +3,7 @@
 - plan_source. Supplied keeper digest for `plangraph:CATEGORY-BACKFILL-LIVE` in batch sb19-1102. SHA-256 of the reviewed input 1adb2f627f0a0f08ff1439eef8f6f3d99add2192455065886d8ef8581a7f45ce
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
 - card SHA-256. cbf1dde93ca6631449e9230b507511b0d1862543a10da1a670e59309a9d57eb3
-- tree SHA-256. a6cae00190af7df89f129a15e4ba173810968a9ffdcdaa2ebbb6e78203f72d66
+- tree SHA-256. 279b1f1a8c685bd23d9dfe769310819bbac0758d67f58907a4daa4ba759fdbd5
 - evidence_after_deploy. Retain backup receipt, rule version, before and after counts, sampled review, applied transaction receipt and unresolved count or zero.
 
 ## Objective
@@ -14,7 +14,7 @@ Classify nonterminal Keeper items using auditable rules and a sampled review bef
 
 **Claim status: UNCLAIMABLE.** CATEGORY-RANK-CORE native category API and coherent snapshot required. The card stays out of READY until the owner lands the prerequisites and the packet is amended.
 
-D-6826 assigns ordered deterministic key-and-track matching and sampled model review. The historical category change at `2471b9378`, file `src/plangraph/keeper/store_metrics.py`, defines eleven first-match rules. The twelfth rank seed, feature, is not a deterministic output. Port the exact case-insensitive expressions in their original order. Treat the historical anchor as source material distinct from the pinned main APIs.
+D-6826 assigns ordered deterministic key-and-track matching and sampled model review. The historical category change at `2471b9378`, file `src/plangraph/keeper/store_metrics.py`, defines eleven first-match rules. The canonical order is in CATEGORY-RANK-CORE. Feature is the eleventh of twelve rank seeds and has no deterministic rule. Port the exact case-insensitive expressions in their original order. Treat the historical anchor as source material distinct from the pinned main APIs.
 
 ## State and ownership
 
@@ -33,8 +33,10 @@ Reuse CATEGORY-RANK-CORE’s category field and ensure its native edit/apply int
 
 ## Tests
 
-- X1. E1, changed. cargo target category_backfill::category_backfill_dry_run_classifies_keys_and_tracks_without_writes. Asserts B1's outcome. `rust/plangraph-cli/tests/category_backfill.rs` (new).
-- X2. E2, changed. cargo target category_backfill::category_backfill_batch_refuses_changed_or_terminal_rows. Asserts B2's outcome. `rust/plangraph-cli/tests/category_backfill.rs` (new).
+Every named test below is new. The renderer’s `changed` marker applies to every test added by this implementation. The per-test annotation gives the file status.
+
+- X1. E1, changed. cargo target category_backfill::category_backfill_dry_run_classifies_keys_and_tracks_without_writes. Asserts B1's outcome. `rust/plangraph-cli/tests/category_backfill.rs` (new test, new file).
+- X2. E2, changed. cargo target category_backfill::category_backfill_batch_refuses_changed_or_terminal_rows. Asserts B2's outcome. `rust/plangraph-cli/tests/category_backfill.rs` (new test, new file).
 
 ## Non-goals
 
@@ -54,6 +56,8 @@ Run the card check from the checkout root.
 # X2 category_backfill_batch_refuses_changed_or_terminal_rows
 if true; then printf '%s\n' 'UNCLAIMABLE - CATEGORY-RANK-CORE native category API and coherent snapshot required' >&2; exit 1; fi
 ```
+
+The activation check must run each named executable case with its exact target and test filter and require a passing result for each X row before release.
 After core lands and its paths and event watermark are verified, run cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test category_backfill. Live closure also requires the authorized backup, sampled review, single apply receipt and fresh categories readback.
 
 ## Open questions

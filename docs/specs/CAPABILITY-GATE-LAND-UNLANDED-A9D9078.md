@@ -3,7 +3,7 @@
 - plan_source. Supplied keeper digest for `plangraph:CAPABILITY-GATE-LAND-UNLANDED-A9D9078` in batch sb19-1102. SHA-256 of the reviewed input dc4912d2bd561d88311a02138e2fa7ae8172d762d4b1bb23c56de72137803af4
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
 - card SHA-256. eed02a7caa38975021a0912de6e61954e15f290bab102e31dffb4e2eb98fc243
-- tree SHA-256. 4d58f98851913e33b5a72ff5ae5bcbff9a54e7b913b42fddd6b50af9e494d059
+- tree SHA-256. 95f539bde977ac2bba6276f48c244a779d9ae43f79633836406aff7d3d9ac2cf
 - evidence_after_deploy. Record a PR CI pass with two independent declarations and the pg-policy and pre-push refusals for a duplicate owner and duplicate key.
 
 ## Objective
@@ -34,9 +34,11 @@ Use DUP-GATES's ownership scanner, protected artifact selection, push entry and 
 
 ## Tests
 
-- X1. E1, changed. cargo target capabilities_fragments::independent_fragments_pass. Asserts B1's outcome. `rust/pg-policy/tests/capabilities_fragments.rs` (new).
-- X2. E2, changed. cargo target capabilities_fragments::joined_duplicate_key_names_both_paths. Asserts B2's outcome. `rust/pg-policy/tests/capabilities_fragments.rs` (new).
-- X3. E3, changed. cargo target capabilities_fragments::fragment_owner_drives_second_implementation_refusal. Asserts B3's outcome. `rust/pg-policy/tests/capabilities_fragments.rs` (new).
+Every named test below is new. The renderer’s `changed` marker applies to every test added by this implementation. The per-test annotation gives the file status.
+
+- X1. E1, changed. cargo target capabilities_fragments::independent_fragments_pass. Asserts B1's outcome. `rust/pg-policy/tests/capabilities_fragments.rs` (new test, new file).
+- X2. E2, changed. cargo target capabilities_fragments::joined_duplicate_key_names_both_paths. Asserts B2's outcome. `rust/pg-policy/tests/capabilities_fragments.rs` (new test, new file).
+- X3. E3, changed. cargo target capabilities_fragments::fragment_owner_drives_second_implementation_refusal. Asserts B3's outcome. `rust/pg-policy/tests/capabilities_fragments.rs` (new test, new file).
 
 ## Non-goals
 
@@ -58,6 +60,8 @@ Run the card check from the checkout root.
 # X3 fragment_owner_drives_second_implementation_refusal
 if true; then printf '%s\n' 'UNCLAIMABLE - DUP-GATES and fragment migration amendments required' >&2; exit 1; fi
 ```
+
+The activation check must run each named executable case with its exact target and test filter and require a passing result for each X row before release.
 After both prerequisites land, activate this delta with cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test capabilities_fragments. The owner integration checks must also prove protected pre-push and PR/merge-group parity on an actual migrated catalog.
 
 ## Open questions
