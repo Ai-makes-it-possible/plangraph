@@ -2,7 +2,12 @@ path	disposition	required	row IDs	label
 src/plangraph/views.py	read	yes	E1	ready and unblocks legacy semantics
 src/plangraph/keeper/store_context.py	read	yes	E1	_ready_items builds the authorized candidate population
 rust/plangraph-cli/src/spec/start.rs	read	yes	E1	plan-source reference prior art
-docs/specs/ITEM-CATEGORY-RANKED.md	read	yes	E1	planned shared native ready projection
+docs/specs/CATEGORY-RANK-CORE.md	read	yes	E1	planned shared native ready projection
+src/plangraph/keeper/store_read.py	read	yes	E1	legacy ready_data and full-graph unblocks facts
+docs/specs/CATEGORY-RANK-CORE.tree.tsv	read	yes	E1	predecessor ownership and test path
+docs-map.d/b6c7fe7939194b181c015e0a056b5e07f134a79afa7f964e0d29d3d1ca3f8143.map	read	yes	E1	mapping supplied by prerequisite, entry 1
+docs-map.d/2d5d7d474cc7bac71b430d27e4cc0e55a63e47b2b2df0d41cba79dae233c2e25.map	read	yes	E1	mapping supplied by prerequisite, entry 2
+rust/plangraph-cli/tests/feeder_contracts.rs	read	yes	E1	Existing priority-order heldout control
 rust/plangraph-cli/src/keeper_policy/category/ready.rs	write	yes	E1	changed after prerequisite, keep the comparator and wave logic at most 400 lines or return for a scoped split
 rust/plangraph-cli/src/feeder/form.rs	write	yes	E2	changed, about 45 lines, ready envelope projection consumption
 rust/plangraph-cli/src/feeder/mod.rs	write	yes	E2	changed, about 40 lines, typed Task ready rank fields
@@ -11,9 +16,5 @@ rust/plangraph-cli/src/feeder/workflow.rs	write	yes	E2	changed, about 45 lines, 
 rust/plangraph-cli/tests/item_categories.rs	write	yes	E1	changed after prerequisite, rank parity fixture and predecessor docs-map coverage
 rust/plangraph-cli/tests/feeder_batches.rs	write	yes	E2	changed, about 110 lines, wave and unblocks selection
 changelog.d/FEEDER-ORDER-USES-PLAN-WAVE-AND-UNBLOCKS-COUNT.md	write	yes	E1	new, about 12 lines, release fragment
-src/plangraph/keeper/store_read.py	read	yes	E1	legacy ready_data and full-graph unblocks facts
-docs/specs/ITEM-CATEGORY-RANKED.tree.tsv	read	yes	E1	predecessor ownership and test path
 docs/KEEPER.md	write	yes	E1	changed, up to six net added lines, document native ready rank and provenance
 docs/writer-feeder.md	write	yes	E2	changed, document rank parity and skipped-candidate diagnostics
-docs-map.d/b6c7fe7939194b181c015e0a056b5e07f134a79afa7f964e0d29d3d1ca3f8143.map	read	yes	E1	mapping supplied by prerequisite, entry 1
-docs-map.d/2d5d7d474cc7bac71b430d27e4cc0e55a63e47b2b2df0d41cba79dae233c2e25.map	read	yes	E1	mapping supplied by prerequisite, entry 2

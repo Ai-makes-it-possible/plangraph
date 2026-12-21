@@ -26,10 +26,14 @@
         "rust/item-category-web/tests/category_table.rs",
         "rust/item-category-web/tests/category_browser.rs",
         "src/plangraph/web/page_template.html",
-        "docs-map.d/<fragment>.map",
         "changelog.d/CATEGORY-WEB-TABLE.md",
         "rust/item-category-web/src/model.rs",
-        "docs/keeper/category-table.md"
+        "docs/keeper/category-table.md",
+        "docs-map.d/8799cc0c39390309e24668cebe5fbb2fb6f3354d8ee3e6977c40af21efbd8c23.map",
+        "docs-map.d/40e8e154c9eb672a5390e1f5a1d053aa9b1a75cf475c22f47ca7fdfbf0a198e1.map",
+        "docs-map.d/5cc66c352e1063841cd14fb28f122138dcc425dd29eefbb95559fd3429c4ed9b.map",
+        "docs-map.d/02b49112eb3e82091119433b2bcb5e838d994bc5f52e9224cceeb0a2b7d3a053.map",
+        "docs-map.d/c37a1f1e9743aa8609e625bf77cc2afaa37b8d3ce3269879a5c54e3836a0685e.map"
       ],
       "exports": [
         "rust/item-category-web/tests/category_table.rs:category_table_uses_rank_priority_and_age",

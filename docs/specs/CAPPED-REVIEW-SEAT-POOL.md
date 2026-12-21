@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper digest for `plangraph:CAPPED-REVIEW-SEAT-POOL` in batch sb19-1102. SHA-256 of the reviewed input 22f5d0af58ccd4112a3dcb5468ccedc0ec9fa3130b3ce6cb41387d9eac42d70d
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. 5d61613ee5fc4a0e349dd93579e276057e221460db36353c75afe30c477aaab9
-- tree SHA-256. 19e581659e1904432169463fc07fee239b44407599c0133cf3cf2a568e1e6812
+- card SHA-256. 5f50a35b5ff988849139f620a40baf36480205b06efa33dac1888cec9064abd6
+- tree SHA-256. 90e46e52fbe1e1eeb1aeee71f7b0c946dcadd5ec264d0ce55cdf1aabcb6966c1
 - evidence_after_deploy. Deploy through the pr2-owned entry and record pool cap, an occupied-slot refusal, concurrent hygiene and a survivor that keeps its slot after cancellation.
 
 ## Objective
@@ -35,7 +35,9 @@ A legacy no-growth ceiling records a file already above the 400-line guidance at
 
 Use the public pool APIs `rust/worker-core/src/cargo_pool.rs::acquire_slot_with` and `rust/worker-core/src/cargo_pool.rs::slot_lease` and the existing cleanup path in `rust/pg-spawnd/src/review_cargo.rs::finishing`. Preserve tests for positive allocation provenance, mount boundaries and surviving processes.
 
-Extend `rust/worker-core/src/cargo_pool.rs::is_review_slot` and `rust/worker-core/src/cargo_pool.rs::pool_slot_sets` for the existing `slot-review-<id>` namespace. Add fixed-slot enumeration and admission in that same owning module. Extend `rust/worker-core/src/cargo_pool_trim.rs::enforce_review_slots` for aggregate bytes and lease-aware cleanup. Replace `rust/worker-core/src/cargo_cache.rs::review_fallback_primary` and update every caller to use the same managed home primary. Remove temporary-path classification from admission and retain legacy paths only as guarded hygiene inputs.
+Move review classification and enumeration out of `rust/worker-core/src/cargo_pool.rs::is_review_slot` and `rust/worker-core/src/cargo_pool.rs::pool_slot_sets` into the owning `cargo_pool/review_fixed.rs` child. Keep the public pool entry points as forwarding dispatch and add fixed-slot admission and canonical home-primary resolution in that child. Retire `rust/worker-core/src/cargo_cache.rs::review_fallback_primary` and its temporary-path classifier after switching all admission and hygiene callers. The discovery parent replaces its existing fallback and candidate selection with the shared layout without growing. Move `rust/worker-core/src/cargo_pool_trim.rs::enforce_review_slots` into `cargo_pool_trim/review_budget.rs`, preserving its boundary, locks and callers before adding aggregate accounting and lease-aware cleanup. Keep legacy targets only as guarded hygiene inputs.
+
+The ceilings in this packet govern this slice. LE-DISK-HYGIENE-DEFERS-ALL-CLEANUP-WHILE-ANY-BUILD-RUNS owns a separate cleanup change and its budgets apply to that change. Schedule the overlapping writes sequentially and re-pin the later packet against the first landed change. Keep any earlier stricter ceiling that already applies on that base. This slice adds no growth allowance to a shared parent.
 
 ## Tests
 

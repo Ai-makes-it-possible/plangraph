@@ -2,8 +2,8 @@
 
 - plan_source. Supplied item contract in spec batch sb6. SHA-256 of the supplied title 3df6174e224e0401e5693b436e766897230badeb4a5b8b97651eb7ead7181e95
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 5de1e69f4f270f8adc66bf9fd02693e3e354d4e67d06778b93d1ca45d6d0edf9
-- tree SHA-256. 59449f7f6ae8a25282a94221a1a10619045356402a96edf286fef331eea25b74
+- card SHA-256. 56d13cdc458422b9a99b5bec8ded46ac112598bdda79db402c10fa2b41566bb1
+- tree SHA-256. 6a5e13c8ec2111dfbd4aaf5dfe5ad7783c85dd208edcd7c3d1f32b17273b1ebe
 - evidence_after_deploy. Retain 24 hours of feeder decision rows with configured cap, backlog and family refusals, and category on each started batch.
 
 ## Objective
@@ -12,7 +12,7 @@ Complete the remaining reviewed feeder rank evidence with category on start rows
 
 ## Decision sources
 
-Reuse the reviewed design at 6d2b6102b from lane/specs-le-aa-p10-a. Its approved scope split (a94581a41) assigns fleet concurrency and token budget to FLEET-WRITER-CAP-AND-TOKEN-BUDGET-AT-THE-KEEPER-CLAIM and the rank producer and comparator to ITEM-CATEGORY-RANKED. This packet rebases the remaining review points on main. Dispatch only after the driver reconciles the legacy lane to this packet so there is a single dispatchable copy.
+Reuse the reviewed design at 6d2b6102b from lane/specs-le-aa-p10-a. Its approved scope split (a94581a41) assigns fleet concurrency and token budget to FLEET-WRITER-CAP-AND-TOKEN-BUDGET-AT-THE-KEEPER-CLAIM and the rank producer and comparator to the category umbrella. CATEGORY-RANK-CORE now owns the delegated producer and comparator under that umbrella. This packet rebases the remaining review points on main. Dispatch only after the driver reconciles the legacy lane to this packet so there is a single dispatchable copy.
 
 Main already bounds host cap in feeder/capacity.rs::apply, reads the backlog in feeder/backlog.rs::sample, and aggregates barren families in feeder/attempts.rs::skip_barren. f23e983a7 and 214355c13 are partial landing evidence. Preserve these checks and the spec gate. The reviewed outcome promises category on start rows only. Consume the category already delivered by the category prerequisite and report null for an unclassified seed.
 
@@ -22,7 +22,7 @@ The ready producer owns category and rank. A start row reports its selected seed
 
 ## Call paths
 
-- E1. Use feeder/workflow.rs::tick to report the start row category after ITEM-CATEGORY-RANKED supplies the typed ready facts. Keep feeder/runtime.rs::decide and the landed cap, backlog and family admission predicates.
+- E1. Use feeder/workflow.rs::tick to report the start row category after CATEGORY-RANK-CORE supplies the typed ready facts. Keep feeder/runtime.rs::decide and the landed cap, backlog and family admission predicates.
 - E2. Drive the live claim and reservation flow through feeder/adapters.rs::rival and the existing feeder transport fixtures. A member with files sees a new snapshot after claim and does not launch over the later rival.
 
 ## Reuse
@@ -31,18 +31,18 @@ Reuse the reviewed design's start-row reporting and the still-open live rival-re
 
 ## Tests
 
-- X1. E1, changed. cargo target plangraph_cli::feeder_start_reports_category_and_keeps_existing_limits. Asserts B1's result. Drive a category-bearing and an unclassified seed and retain host cap, backlog and barren-family controls.
+- X1. E1, changed. cargo target plangraph_cli::feeder::runtime::live_tests::feeder_start_reports_category_and_keeps_existing_limits. Asserts B1's result. Drive a category-bearing and an unclassified seed and retain host cap, backlog and barren-family controls.
 - X2. E2, changed. cargo target feeder_transport::rival_reads_a_fresh_snapshot_after_claim. Asserts B2's result. Use the Rust integration fixture to return a changed claimed-item snapshot after the claim and verify the resulting release and absence of launch.
 
 ## Non-goals
 
-Fleet reservations and token allowances belong to FLEET-WRITER-CAP-AND-TOKEN-BUDGET-AT-THE-KEEPER-CLAIM. The category producer and ranking belong to ITEM-CATEGORY-RANKED. This card owns the remaining reviewed reporting and verification.
+Fleet reservations and token allowances belong to FLEET-WRITER-CAP-AND-TOKEN-BUDGET-AT-THE-KEEPER-CLAIM. The category producer and ranking belong to CATEGORY-RANK-CORE. Dispatch this dependent slice after its ready contract lands. This card owns the remaining reviewed reporting and verification.
 
 D-7207 keeps Python frozen. Implement behavior and tests in Rust.
 
 ## Acceptance
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib feeder_start_reports_category_and_keeps_existing_limits && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_transport`.
+Run the two exact named tests in the card and the independent legacy-priority heldout check.
 
 | Row | Entry point | Observable result | Evidence |
 | --- | --- | --- | --- |

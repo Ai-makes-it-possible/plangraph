@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper digest for `plangraph:CAPABILITY-GATE-LAND-UNLANDED-A9D9078` in batch sb19-1102. SHA-256 of the reviewed input dc4912d2bd561d88311a02138e2fa7ae8172d762d4b1bb23c56de72137803af4
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. 8f3d447a6399e360ee14aa6ff4ceb7dfc0ac3733bee5d8e2a14f2f3a9fb0bc82
-- tree SHA-256. 95f539bde977ac2bba6276f48c244a779d9ae43f79633836406aff7d3d9ac2cf
+- card SHA-256. fc77dbb19641ef3be2a62ab4862e462496f6ed982ba4b4426c17dcdbf51955e7
+- tree SHA-256. c4933daa7a9a41b2996095cb348ec0c321194c1c3b89b3ae6fe4662f88c4e231
 - evidence_after_deploy. Record a PR CI pass with two independent declarations and the pg-policy and pre-push refusals for a duplicate owner and duplicate key.
 
 ## Objective

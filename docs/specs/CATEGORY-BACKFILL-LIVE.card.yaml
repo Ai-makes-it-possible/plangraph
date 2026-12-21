@@ -20,9 +20,10 @@
         "rust/plangraph-cli/src/keeper_policy/category_backfill.rs",
         "rust/plangraph-cli/tests/category_backfill.rs",
         "docs/keeper-operations.md",
-        "docs-map.d/<fragment>.map",
         "changelog.d/CATEGORY-BACKFILL-LIVE.md",
-        "docs/keeper/category-backfill.md"
+        "docs/keeper/category-backfill.md",
+        "docs-map.d/aa771f36ff2916995e5e295d20fbd0c211850470091924bcbdf9cfa31c43435d.map",
+        "docs-map.d/a0e97ac3f816aaec4fb86dac23580987ad80c65309d4b0889e9218f1a875af74.map"
       ],
       "exports": [
         "rust/plangraph-cli/tests/category_backfill.rs:category_backfill_dry_run_classifies_keys_and_tracks_without_writes",

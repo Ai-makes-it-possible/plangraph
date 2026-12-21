@@ -21,8 +21,7 @@
         "rust/pg-hook/src/commit_install.rs",
         "rust/pg-hook/tests/commit_message/writer_language.rs",
         "rust/pg-hook/tests/git_install/prepare_hook.rs",
-        "docs/commit-message-hooks.md",
-        "docs-map.d/<fragment>.map"
+        "docs/commit-message-hooks.md"
       ],
       "exports": [
         "rust/pg-hook/tests/commit_message/git_parity.rs:empty_message_preserves_following_verbose_option",

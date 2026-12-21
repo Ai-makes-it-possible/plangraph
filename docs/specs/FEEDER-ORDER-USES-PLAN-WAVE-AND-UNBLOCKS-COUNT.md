@@ -2,8 +2,8 @@
 
 - plan_source. Supplied item contract in spec batch sb6. D-6962, D-6965 and cross-family plan review of November 26. SHA-256 of the supplied title ffa6b99487a30ec8548327dd227805dae8bd0c7db669835c0476e43b569d82a8
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 96008502fb07119798a32841fb03afe4fb919cf93eb31b9f0f349c05b4252734
-- tree SHA-256. 815b4361632607103c5504a1ad81a8826e31ff2d1cf30ff2420b83f942cfce43
+- card SHA-256. 212d58ebde2fa158fc0cea5e465cd8dcf98143e5c5553ddaaf8fd631827ba018
+- tree SHA-256. d227cbe068b872b7cff75e0c30a94c28d7df5653bd4701f12ed55244aa410392
 - evidence_after_deploy. Release installation only. Keep a single fixture that proves identical rank from both public read paths.
 
 ## Objective
@@ -20,12 +20,12 @@ Compute one revision-bound ready projection after entitlement and eligibility an
 
 ## Call paths
 
-- E1. Extend the native ready projection and comparator delivered by ITEM-CATEGORY-RANKED through its keeper-policy rank-ready entry. Before dispatch, verify that its installed, authenticated Keeper ready text and JSON paths actually invoke that Rust projection, and that it ships the full-graph unblocks input and matching test target. If any is missing, return to the prerequisite owner for a Rust port and re-pin this card after it lands.
+- E1. Extend the native ready projection and comparator delivered by CATEGORY-RANK-CORE through its keeper-policy rank-ready entry. Before dispatch, verify that its installed, authenticated Keeper ready text and JSON paths actually invoke that Rust projection, and that it ships the full-graph unblocks input and matching test target. If any is missing, return to the prerequisite owner for a Rust port and re-pin this card after it lands.
 - E2. feeder/form.rs::ready and ready_for_project pass the same facts to feeder/selection.rs::eligible for live ticks and manual proposals, and skip records include the same rank. Reuse the shared Rust comparator where local candidate re-ranking is required.
 
 ## Reuse
 
-Use Keeper's existing unblocks graph computation through its structured ready projection and preserve existing class and effective-priority semantics. ITEM-CATEGORY-RANKED must land its native ready module, test target and valid docs-map fragments covering both files before dispatch. It owns their creation. This item updates those files and their mapped documentation, after verifying the predecessor mappings. Sequence the shared feeder changes after the reviewed category implementation.
+Use Keeper's existing unblocks graph computation through its structured ready projection and preserve existing class and effective-priority semantics. CATEGORY-RANK-CORE must land its native ready module, test target and valid docs-map fragments covering both files before dispatch. It owns their creation. This item updates those files and their mapped documentation, after verifying the predecessor mappings. Sequence the shared feeder and Keeper guide changes after the reviewed CATEGORY-RANK-CORE implementation. ITEM-CATEGORY-RANKED owns publication and observation only. Re-pin this card after the core, ready contract tests and fragment paths land.
 
 ## Tests
 
@@ -40,7 +40,7 @@ D-7207 keeps Python frozen. Implement behavior and tests in Rust.
 
 ## Acceptance
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test item_categories && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_batches`.
+Run the two exact named tests in the card and the independent legacy-priority heldout check.
 
 Before applying code changes, verify the native predecessor mapping for the ready module and test with the committed docs-map checker. If the prerequisite omitted coverage, its owner adds the canonical fragments and revalidates before dispatch.
 

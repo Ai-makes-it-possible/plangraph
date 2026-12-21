@@ -4,8 +4,10 @@ rust/plangraph-cli/src/feeder/backlog.rs	read	yes	E1	backlog::sample
 rust/plangraph-cli/src/feeder/attempts.rs	read	yes	E1	fleet family filter
 rust/plangraph-cli/src/feeder/mod.rs	read	yes	E1	typed ready task after category prerequisite
 rust/plangraph-cli/src/feeder/runtime.rs	read	yes	E1	live admission diagnostics
-docs/specs/ITEM-CATEGORY-RANKED.md	read	yes	E1	category wire contract
+docs/specs/CATEGORY-RANK-CORE.md	read	yes	E1	category wire contract
 rust/plangraph-cli/src/feeder/adapters.rs	read	yes	E2	real post-claim transport and rival read
+rust/plangraph-cli/tests/feeder_contracts.rs	read	yes	E1	Existing priority-order heldout control
+rust/plangraph-cli/src/keeper_policy/category/ready.rs	read	yes	E1	Required producer once CATEGORY-RANK-CORE lands
 rust/plangraph-cli/src/feeder/workflow.rs	write	yes	E1	changed, report seed category in the existing start row
 rust/plangraph-cli/src/feeder/runtime/live_tests.rs	write	yes	E1	changed, reuse interpreted category and admission limit fixtures
 rust/plangraph-cli/tests/feeder_transport.rs	write	yes	E2	changed, verify post-claim snapshot freshness with a member that has files

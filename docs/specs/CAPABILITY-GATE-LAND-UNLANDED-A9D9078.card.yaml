@@ -21,7 +21,7 @@
         "rust/pg-policy/tests/capabilities_fragments.rs",
         "docs/capabilities.md",
         "changelog.d/capability-ownership-gate.md",
-        "docs-map.d/<fragment>.map"
+        "docs-map.d/5ef53668c36855e1b11e5983ef63a1999607cb5c5daf2bf9c324adcf53edb838.map"
       ],
       "exports": [
         "rust/pg-policy/tests/capabilities_fragments.rs:independent_fragments_pass",

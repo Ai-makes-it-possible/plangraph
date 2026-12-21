@@ -1,20 +1,67 @@
 path	disposition	required	row IDs	label
-src/plangraph/web/page_table_model.js	read	yes	E1	Pinned source or delegated scope
-src/plangraph/web/page_table_ctl.js	read	yes	E1	Pinned source or delegated scope
 src/plangraph/render.py	read	yes	E1	Pinned source or delegated scope
-src/plangraph/web/page_table_view.js	read	yes	E1	Pinned source or delegated scope
-src/plangraph/web/page_table_url.js	read	yes	E1	Pinned source or delegated scope
 docs/specs/CATEGORY-WEB-TABLE.md	read	yes	E2	Pinned source or delegated scope
 docs/specs/CATEGORY-WEB-SAVE.md	read	yes	E2	Pinned source or delegated scope
 docs/specs/CATEGORY-RANK-CORE.md	read	yes	E1	Pinned source or delegated scope
 docs/specs/CATEGORY-BACKFILL-LIVE.md	read	yes	E1	Pinned source or delegated scope
-rust/plangraph-cli/src/category_experiment.rs	write	yes	E3	new. Read-only daily category experiment reports [final line budget 400]
-rust/plangraph-cli/src/oversight/timers.toml	write	yes	E3	changed. observe existing periodic category data [final line budget 400]
+src/plangraph/keeper/cli_output_verbs.py	read	yes	E1 E2	Existing legacy render entry
+deploy/systemd/pg-oversight.service	read	yes	E3	Installed due runner
+rust/plangraph-cli/src/oversight/config.rs	read	yes	E3	Check registry completeness and cadence validation
+rust/plangraph-cli/src/oversight/runner.rs	read	yes	E3	Persistent check state and inbox dispatch
+rust/plangraph-cli/src/oversight/inbox.rs	read	yes	E3	Durable per-subject dedup and recovery
+src/plangraph/web/agents_schema.json	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page.css	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_activity.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_agents.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_base.css	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_boot.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_details.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_graph.css	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_graph.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_graph_budget.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_graph_chips.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_graph_cluster.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_graph_ext.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_graph_focus.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_graph_pan.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_graph_view.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_graph_viewport.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_hosts.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_kg.css	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_kg.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_kg_tab.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_layout.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_model.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_needs.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_needs_view.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_pages.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_progress.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_qa.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_search.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_side.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_side_tables.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_stamp.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_store.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_table_ctl.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_table_model.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_table_url.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_table_view.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_template.html	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_ui.js	read	yes	E1 E2	Pinned legacy render input
+src/plangraph/web/page_ui_filters.js	read	yes	E1 E2	Pinned legacy render input
 rust/plangraph-cli/src/main.rs	write	yes	E1 E2 E3	changed. category tooling dispatch [legacy no-growth ceiling 441; keep new behavior in scoped bounded files]
 rust/plangraph-cli/src/render_category_page.rs	write	yes	E2	new. inline artifact and template projection [final line budget 400]
-rust/plangraph-cli/tests/item_categories.rs	write	yes	E1 X1 E2 X2 E3 X3	new. Shared fixture / X1 new test category_publisher_keeps_legacy_snapshot_without_bundle / X2 new test category_publisher_embeds_bound_table_assets / X3 new test category_experiment_reports_starvation [final line budget 400]
-docs/keeper-operations.md	write	yes	E1 E2	changed. Describe native Keeper projection and publisher boundaries [legacy no-growth ceiling 516; keep new behavior in scoped bounded files]
+rust/plangraph-cli/tests/category_publisher.rs	write	yes	E1 X1 E2 X2 E3 X3	new. Shared fixture / X1 new test category_publisher_keeps_legacy_snapshot_without_bundle / X2 new test category_publisher_embeds_bound_table_assets / X3 new test category_experiment_reports_starvation [final line budget 400]
 docs/host-tools.md	write	yes	E3	changed. Document observation timer and starvation evidence [legacy no-growth ceiling 713; keep new behavior in scoped bounded files]
 docs/keeper/category-publisher.md	write	yes	E1 E2 E3	new. Native category publishing and seven-day experiment [final line budget 150]
 changelog.d/ITEM-CATEGORY-RANKED.md	write	yes	E1 E2 E3	new. Native publisher and observation rollout [final line budget 12]
-docs-map.d/<fragment>.map	write	yes	E1 E2 E3	new. Map native publisher and experiment documentation [final line budget 20]
+deploy/systemd/plangraph-render.service	write	yes	E1 E2	changed. Run native category publisher in the deployed staging chain [final line budget 80]
+deploy/systemd/render.env.example	write	yes	E1 E2	changed. Document the trusted release and gated bundle locations [final line budget 90]
+deploy/manifest.toml	write	yes	E1 E2	changed. Replace render first-run evidence requirement in place [legacy no-growth ceiling 587]
+deploy/systemd/README.md	write	yes	E1 E2	changed. Replace render-unit summary in place and link category publisher guide [legacy no-growth ceiling 494]
+rust/plangraph-cli/src/oversight/checks.toml	write	yes	E3	changed. Register the category starvation observer in the existing due runner [final line budget 400]
+rust/plangraph-cli/src/oversight/checks/mod.rs	write	yes	E3	changed. Add the category check ID and evaluate dispatch [final line budget 400]
+rust/plangraph-cli/src/oversight/checks/category_experiment.rs	write	yes	E3	new. Build report state and emit categorized signals through the oversight runner [final line budget 300]
+docs-map.d/087ee7da5fe9cf39badad586a2a7e8c0bfacc489f95f9515685ee4b145db42f3.map	write	yes	E2	new. rust/plangraph-cli/src/render_category_page.rs -> docs/keeper/category-publisher.md [final line budget 1]
+docs-map.d/83c7b80f773d334d4bb7352419a90704cfbf5aedbb5756c0944ae2ac8ad79c1f.map	write	yes	E1 E2 E3	new. rust/plangraph-cli/tests/category_publisher.rs -> docs/keeper/category-publisher.md [final line budget 1]

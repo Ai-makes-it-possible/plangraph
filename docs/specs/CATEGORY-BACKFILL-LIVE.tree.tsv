@@ -13,6 +13,7 @@ rust/plangraph-cli/src/keeper_policy.rs	write	yes	E1 E2	changed. Register determ
 rust/plangraph-cli/src/keeper_policy/category_backfill.rs	write	yes	E1 E2	new. Rules and revisioned edit plan [final line budget 225]
 rust/plangraph-cli/tests/category_backfill.rs	write	yes	E1 X1 E2 X2	new. Live dry-run and atomic base_seq conflict / X1 new test category_backfill_dry_run_classifies_keys_and_tracks_without_writes / X2 new test category_backfill_batch_refuses_changed_or_terminal_rows [final line budget 220]
 docs/keeper-operations.md	write	yes	E1 E2	changed. Backup, sampling, apply and counts [legacy no-growth ceiling 516; keep new behavior in scoped bounded files]
-docs-map.d/<fragment>.map	write	yes	E1 E2	new. Map backfill sources [final line budget 8]
 changelog.d/CATEGORY-BACKFILL-LIVE.md	write	yes	E1 E2	new. Release note and deployment action [final line budget 12]
 docs/keeper/category-backfill.md	write	yes	E1 E2	new. Focused Keeper category procedure [final line budget 120]
+docs-map.d/aa771f36ff2916995e5e295d20fbd0c211850470091924bcbdf9cfa31c43435d.map	write	yes	E1 E2	new. rust/plangraph-cli/src/keeper_policy/category_backfill.rs -> docs/keeper/category-backfill.md [final line budget 1]
+docs-map.d/a0e97ac3f816aaec4fb86dac23580987ad80c65309d4b0889e9218f1a875af74.map	write	yes	E1 E2	new. rust/plangraph-cli/tests/category_backfill.rs -> docs/keeper/category-backfill.md [final line budget 1]

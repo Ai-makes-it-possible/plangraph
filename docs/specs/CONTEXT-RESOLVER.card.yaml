@@ -36,7 +36,6 @@
         "docs/repo-mirror.md",
         "docs/keeper/mcp-rust.md",
         "docs/operations/spawner-writer-launch.md",
-        "docs-map.d/<fragment>.map",
         "docs/contract/keeper-contract-v1.json",
         "changelog.d/CONTEXT-RESOLVER.md",
         "rust/pg-ctx/src/context_mcp.rs",
@@ -48,7 +47,11 @@
         "deploy/manifest.toml",
         "deploy/systemd/README.md",
         "rust/pg-spawnd/src/launch/adapter_output.rs",
-        "rust/pg-spawnd/src/native_writer_commands/resume.rs"
+        "rust/pg-spawnd/src/native_writer_commands/resume.rs",
+        "docs-map.d/68b67c150524d55c2cdf3759ff02ac0ba7bb814ddeaf44dd5ca53488ba579236.map",
+        "docs-map.d/c9e63788a6b2e865a0bfd9b458a4442b992593e6062d93b5283377388e442725.map",
+        "docs-map.d/28e0d258c4dc1821e15b950f50d19ac02a08b0964711f676ae5032f2e870badb.map",
+        "docs-map.d/754cd483e9836fa9f2b646b64db4f1e9edcfa0fea64ab73287feada2876b6b37.map"
       ],
       "exports": [
         "rust/pg-ctx/tests/context_resolver.rs:context_resolver_uses_one_coherent_snapshot",

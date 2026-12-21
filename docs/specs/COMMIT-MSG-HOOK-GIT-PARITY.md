@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper digest for `plangraph:COMMIT-MSG-HOOK-GIT-PARITY` in batch sb19-1102. SHA-256 of the reviewed input 5b34a6c609a9e37e3490c7f60232bd0fdd04d63c886b8869c39a25a5b118f884
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. 4781cd73eacd6065440ed132704fb5b0f5c72b12a30d34d27749633f7b28e964
-- tree SHA-256. 030f473aea2e4e49421461ebfff3b1aebc8d46657a55df69d6c20b85bafc5cdd
+- card SHA-256. 519895385e7d1fbeaeda77b84cfdd55c4c8b2b7231b158bad7d12004bd01482c
+- tree SHA-256. c6959580306b69ea3aadb063dd08ce6f81c1eb5dfd502884c3b138757d348ef2
 - evidence_after_deploy. Capture the saved message bytes and the installed commit-msg and range-check decisions for each real-Git case after the hook refresh.
 
 ## Objective

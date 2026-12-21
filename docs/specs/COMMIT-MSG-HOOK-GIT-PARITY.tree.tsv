@@ -15,4 +15,3 @@ rust/pg-hook/src/commit_install.rs	write	yes	E5	new. Extract existing installer 
 rust/pg-hook/tests/commit_message/writer_language.rs	write	yes	E1 E2 E3 E4 E6 E7	changed. Receive existing writer policy cases with test names and coverage preserved [final line budget 300]
 rust/pg-hook/tests/git_install/prepare_hook.rs	write	yes	E5 X5	new. X5 new test custom_prepare_hook_refuses_before_install_writes [final line budget 120]
 docs/commit-message-hooks.md	write	yes	E1 E2 E3 E4 E5 E6 E7	new. Commit message install and cleanup contract [final line budget 180]
-docs-map.d/<fragment>.map	write	yes	E5	new. Map extracted hook and tests to the new guide [final line budget 12]

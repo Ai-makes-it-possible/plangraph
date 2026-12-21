@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper digest for `plangraph:CATEGORY-BACKFILL-LIVE` in batch sb19-1102. SHA-256 of the reviewed input 1adb2f627f0a0f08ff1439eef8f6f3d99add2192455065886d8ef8581a7f45ce
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. 19966489d025f52ca3ab6551c81a90a75edae510ac490b803bf1ad6a2ceca815
-- tree SHA-256. 554ef29840c2155737c9dba3cbf263415b598bc1991d5418084bee39031b5330
+- card SHA-256. 050c685df826e2df24327184a685f293142c4d4fd330b58de02355d902dfa262
+- tree SHA-256. 767540b13a334548cdf7daf45504d3ca69e3db5daa9cac42e92837b721404c36
 - evidence_after_deploy. Retain backup receipt, rule version, before and after counts, sampled review, applied transaction receipt and unresolved count or zero.
 
 ## Objective

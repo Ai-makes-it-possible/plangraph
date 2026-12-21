@@ -7,11 +7,12 @@
         "src/plangraph/views.py",
         "src/plangraph/keeper/store_context.py",
         "rust/plangraph-cli/src/spec/start.rs",
-        "docs/specs/ITEM-CATEGORY-RANKED.md",
+        "docs/specs/CATEGORY-RANK-CORE.md",
         "src/plangraph/keeper/store_read.py",
-        "docs/specs/ITEM-CATEGORY-RANKED.tree.tsv",
+        "docs/specs/CATEGORY-RANK-CORE.tree.tsv",
         "docs-map.d/b6c7fe7939194b181c015e0a056b5e07f134a79afa7f964e0d29d3d1ca3f8143.map",
-        "docs-map.d/2d5d7d474cc7bac71b430d27e4cc0e55a63e47b2b2df0d41cba79dae233c2e25.map"
+        "docs-map.d/2d5d7d474cc7bac71b430d27e4cc0e55a63e47b2b2df0d41cba79dae233c2e25.map",
+        "rust/plangraph-cli/tests/feeder_contracts.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/category/ready.rs",
@@ -26,9 +27,8 @@
         "docs/writer-feeder.md"
       ],
       "exports": [
-        "ready wave",
-        "ready unblocks",
-        "feeder skip rank"
+        "rust/plangraph-cli/tests/item_categories.rs:keeper_feeder_rank_agree_for_accepted_plan_waves",
+        "rust/plangraph-cli/tests/feeder_batches.rs:earlier_wave_then_more_unblocks_reaches_the_batch_first"
       ],
       "forbid_paths": [
         ".github/",
@@ -37,8 +37,8 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test item_categories && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_batches",
-      "heldout_check": null,
+      "check_cmd": "sh -ec 'out=$(cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test item_categories keeper_feeder_rank_agree_for_accepted_plan_waves -- --exact --format pretty --color never); printf \"%s\\n\" \"$out\"; printf \"%s\\n\" \"$out\" | grep -Fxq \"test keeper_feeder_rank_agree_for_accepted_plan_waves ... ok\"' && sh -ec 'out=$(cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_batches earlier_wave_then_more_unblocks_reaches_the_batch_first -- --exact --format pretty --color never); printf \"%s\\n\" \"$out\"; printf \"%s\\n\" \"$out\" | grep -Fxq \"test earlier_wave_then_more_unblocks_reaches_the_batch_first ... ok\"'",
+      "heldout_check": "sh -ec 'out=$(cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_contracts feeder_orders_by_effective_priority -- --exact --format pretty --color never); printf \"%s\\n\" \"$out\"; printf \"%s\\n\" \"$out\" | grep -Fxq \"test feeder_orders_by_effective_priority ... ok\"'",
       "window_class": "128k",
       "risk_tags": [
         "public-contract"

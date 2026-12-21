@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper digest for `plangraph:CATEGORY-WEB-TABLE` in batch sb19-1102. SHA-256 of the reviewed input eb67f1c7dbb072dc87f4f45ddfdead6f26569346ce75a7655cde40d03446131b
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. 5f250d8ac25ffa592d5492d5ae0f1021d5891fc9b1d3ba73150604624a80185d
-- tree SHA-256. c56842d884605f91bedba366ae55056c2147c28c85cb2bdee42be4e478d20f31
+- card SHA-256. 0e0b12eb1d6894dfabf11b714a1e2ef1bcc8a15caaf284b526f0403fa7cb8649
+- tree SHA-256. 5984fe324b20de1b1359769af409286d71f841c92fae2947e21c89a6b5e3d080
 - evidence_after_deploy. Publish an authorized snapshot fixture containing ranked and uncategorized rows and record browser and URL readback.
 
 ## Objective

@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper digest for `plangraph:CONTEXT-RESOLVER` in batch sb19-1102. SHA-256 of the reviewed input 97d20db234bf14d349793254cde258bae70261bc86aff59a8fc853284adc82b1
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. efaf82349432da152f09350683ad236287a3887ff6569cc1129418fbed32d7dc
-- tree SHA-256. 667bce79a933ecf1b6cd9a68d429057ec5f10b695aaf4e2750d923e8f9fb61d4
+- card SHA-256. df40da5ece60a2a9161dc85887309213eb8f10f2b884ee18427578d0a2be1c6d
+- tree SHA-256. 339694c4f55e9532a23637790ed10e3e46b24e22cb2557705314b86d757ee15e
 - evidence_after_deploy. Record warm representative p95, one request per resolution, matching CLI and MCP payloads, and stale and adoption counts by role.
 
 ## Objective

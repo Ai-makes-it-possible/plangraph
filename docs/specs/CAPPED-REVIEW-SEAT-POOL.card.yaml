@@ -11,7 +11,8 @@
         "deploy/manifest.toml",
         "deploy/systemd/pg-disk-hygiene.service",
         "docs/ci-gate.md",
-        "tools/check_file_size.py"
+        "tools/check_file_size.py",
+        "docs/specs/LE-DISK-HYGIENE-DEFERS-ALL-CLEANUP-WHILE-ANY-BUILD-RUNS.tree.tsv"
       ],
       "write_set": [
         "rust/pg-spawnd/src/launch.rs",
@@ -30,10 +31,16 @@
         "docs/SPAWNER.md",
         "docs/host-tools.md",
         "docs/operations/spawner-disk-admission.md",
-        "docs-map.d/<fragment>.map",
         "changelog.d/CAPPED-REVIEW-SEAT-POOL.md",
         "rust/pg-spawnd/src/review_retry/cargo_pool_tests.rs",
-        "rust/worker-core/src/cargo_pool_trim/review_budget_tests.rs"
+        "rust/worker-core/src/cargo_pool_trim/review_budget_tests.rs",
+        "rust/worker-core/src/cargo_pool/review_fixed.rs",
+        "rust/worker-core/src/cargo_pool_trim/review_budget.rs",
+        "docs-map.d/e7d6ffd1bb4cafd1c9e4eef32a926cc75f86ac3e96d5830915f0f6fdd543f06d.map",
+        "docs-map.d/abc2de4db09b9af009bf6eeb83c1155615c7df15ae2949a627586251a6246a8b.map",
+        "docs-map.d/0a066d84a8f021024312e824dd597d34e8955c92a18b9938c675c5f375461683.map",
+        "docs-map.d/68abf5fda3aa50de926c1ad8917e1e92416723dd6c5f2805ca4b0b355dcdc68b.map",
+        "docs-map.d/b03f9cf3887bea94eb2a88f88912f69cc43d66e3a25c94102c40e6e384e0ec49.map"
       ],
       "exports": [
         "rust/pg-spawnd/src/runs_review_cargo_tests.rs:test_fallback_review_card_resolves_inside_the_capped_home_pool",

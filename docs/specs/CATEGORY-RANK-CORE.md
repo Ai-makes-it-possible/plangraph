@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper digest for `plangraph:CATEGORY-RANK-CORE` in batch sb19-1102. SHA-256 of the reviewed input 4434ec6833627005bf264f461fbebbcaa06ba8c1a5897e36d666a9bf64d655a8
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. d97d5915bdfe74a57ee69df269141002a25693626c82a36bef2538ecf19a516f
-- tree SHA-256. 860f23958594d94c3ca08d1a507209a33658a60fadc97a75a10f3fa876d8dae7
+- card SHA-256. cc175a94ffa8027c7e98e0fd6b69a0513e745a24c9898f51cd57c5269a467480
+- tree SHA-256. bbc1fc2aaa46c4dd95edc2300f2fdb648fb8f32ad4037a46a3398d0bd743a61c
 - evidence_after_deploy. Record PostgreSQL migration and history-preservation results, followed by a deployed category reorder reflected in ready, snapshot and feeder.
 
 ## Objective
@@ -30,6 +30,8 @@ Port the authenticated category define, edit, import, ready, snapshot and catalo
 
 Use inherited priority and ready eligibility, the existing feeder class and decode path, and PostgreSQL upgrade fixtures that retain landing-stage history across migration. CATEGORY-WEB-TABLE, CATEGORY-WEB-SAVE and CATEGORY-BACKFILL-LIVE depend on this single published category contract.
 
+The known Rust scope in the card reserves `keeper_policy/category/ready.rs`, the `plangraph keeper-policy rank-ready` entry, and the `item_categories` integration target for this slice. The authenticated ready JSON and text doors must call that same projection, with full-graph unblocks emitted by its authoritative source. Land the IMPROVE-INVESTIGATION-RECORD registry prerequisite and verify its migration mapping before extending it. The activated migration registry and service/deployment caller must be verified and named before claim. Preserve the producer and test paths for FEEDER-ORDER-USES-PLAN-WAVE-AND-UNBLOCKS-COUNT, which extends them after this slice lands. Existing docs guides receive in-place pointers without growing. This card creates the canonical ready-module and integration-test mappings consumed downstream.
+
 ## Tests
 
 The activation amendment binds these named Rust cases to the actual native service and its integration tests. Require exact selectors and named passing results on the implementation head.
@@ -54,7 +56,7 @@ Run the card check from the checkout root.
 ```sh
 if true; then printf '%s\n' 'UNCLAIMABLE - native PostgreSQL migration, Keeper transaction and snapshot projection required' >&2; exit 1; fi
 ```
-The failing readiness command is intentional. The activation amendment replaces this packet's scope and check with the verified implementation and production tests. Restore coverage for ready/feeder/snapshot tie parity, wildcard add after an override, stale/duplicate/missing permission-safe reorder attempts, PostgreSQL upgrade retaining landing-stage rows, and legacy category-free snapshots.
+The failing readiness command is intentional. The activation amendment confirms or updates the reserved paths against the landed native service and binds the production tests and callers. Restore coverage for ready/feeder/snapshot tie parity, wildcard add after an override, stale/duplicate/missing permission-safe reorder attempts, PostgreSQL upgrade retaining landing-stage rows, and legacy category-free snapshots.
 
 The heldout check carries the same hold. At activation replace it with an independent regression for this card’s declared risks and require a named passing result.
 

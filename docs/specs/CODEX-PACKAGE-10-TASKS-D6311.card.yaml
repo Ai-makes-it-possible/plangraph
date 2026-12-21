@@ -29,10 +29,10 @@
         "docs/rust-hooks.md",
         "docs/native-codex-writer.md",
         "docs/SPAWNER.md",
-        "docs-map.d/<fragment>.map",
         "rust/pg-spawnd/src/native_batch_admission.rs",
         "docs/writer-feeder.md",
-        "changelog.d/CODEX-PACKAGE-10-TASKS-D6311.md"
+        "changelog.d/CODEX-PACKAGE-10-TASKS-D6311.md",
+        "docs-map.d/868d931729e15fffe3a2395f9480d7f1ee22b9fda969438c6ab7ed0d33cdf17c.map"
       ],
       "exports": [
         "rust/pg-spawnd/src/native_package_admission_tests.rs:native_package_accepts_ten_and_refuses_eleven",

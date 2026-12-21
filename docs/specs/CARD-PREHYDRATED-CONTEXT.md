@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper digest for `plangraph:CARD-PREHYDRATED-CONTEXT` in batch sb19-1102. SHA-256 of the reviewed input 614b6fc465b0c950b483e533dceb922e94f1f21b37ea870c186c9eb6e5ff0c21
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. d2d69817a0c2d2f4a8068d36c5dd4e914e313efa2d9f14f18177a5ef3ec6eeac
-- tree SHA-256. ae60fe4633b8d8d30ccd9a5ce06412d0c5456eb5f7bf89f3cc8c1088cf99fe25
+- card SHA-256. d161f7f7808babd569997cab6948a9c46dc3b48fbd8825aa9d85ec20b1e300e3
+- tree SHA-256. 9e82248ef9fffe022e1cbf8dfcbb4130b58a049bbe6d216750bc93a1178de2f8
 - evidence_after_deploy. Record resolved artifacts and paired tool reads, comparing the original zero-of-1,479 legacy card.context baseline separately from new hydration adoption.
 
 ## Objective
@@ -13,6 +13,8 @@ Resolve an item's validated files, keeper links and rules into its launch card b
 ## Decision sources
 
 D-6677 establishes the hydration step after CARD-REFS. Use its typed pins and CONTEXT-RESOLVER's snapshot-scoped facts. CARD-PACK-TOKENS owns ordering. The existing local planner pack reads paths in `src/plangraph/planner/context_pack.py:296`. The spawn output is a pre-resolved payload backed by the launch pin.
+
+Land CONTEXT-RESOLVER’s shared adapter output and native writer resume extractions before editing either parent. Until that happens this card is unclaimable. Re-pin to the landed parent ceilings and keep the hydration dispatch within them. The publisher uses the same existing retry adapter call and needs no retry file split.
 
 ## State and ownership
 
@@ -28,6 +30,8 @@ At `rust/pg-spawnd/src/launch.rs::request_for_launch` resolve into the launch ar
 - E4. Exercise `card_context_reprepare_does_not_repeat_hydration` at its entry point described below.
 
 ## Reuse
+
+Extract the existing prompt persistence in `rust/pg-spawnd/src/runs.rs::store_prompt` into `runs/prompt_record.rs` before adding the artifact binding. Keep the existing entry callable and preserve release, retry and evidence behavior. Limit parent changes to delegation and preserve its no-growth ceiling.
 
 A legacy no-growth ceiling records a file already above the 400-line guidance at the pinned base. In that file make only in-place replacements or extractions, with no net growth. Keep added behavior in the scoped bounded files. A lower specific ceiling in the tree governs a file being split by this slice.
 
@@ -58,21 +62,10 @@ Keep context ordering with CARD-PACK-TOKENS and leave prompt compression out of 
 Run the card check from the checkout root.
 
 ```sh
-sh -ec '
-run() {
-  row=$1; test_name=$2; shift 2
-  output=$(cargo test --locked --manifest-path rust/Cargo.toml "$@" "$test_name" -- --exact --format pretty --color never) || { printf "%s\n" "$output"; return 1; }
-  printf "%s\n" "$output"
-  printf "%s\n" "$output" | grep -Fxq "test $test_name ... ok" || { printf "%s missing passing result: %s\n" "$row" "$test_name" >&2; return 1; }
-}
-run X1 card_context_tests::card_context_delivers_pinned_files_rules_and_keeper_links -p pg-spawnd --bin pg-spawnd
-run X2 card_context_tests::card_context_refuses_broken_ref_before_adapter_start -p pg-spawnd --bin pg-spawnd
-run X3 card_context_tests::card_context_truncates_only_optional_text_at_declared_bound -p pg-spawnd --bin pg-spawnd
-run X4 card_context_tests::card_context_reprepare_does_not_repeat_hydration -p pg-spawnd --bin pg-spawnd
-'
+if true; then printf '%s\n' 'UNCLAIMABLE - CONTEXT-RESOLVER launch and native writer splits required' >&2; exit 1; fi
 ```
 
-Run the card’s separate heldout check as well as the main check.
+After the predecessor lands, restore an exact-selector check for X1–X4 and retain the card’s independent legacy-launch heldout. Before activating, verify the actual split files and native hydration entry.
 
 ## Open questions
 

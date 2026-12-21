@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper digest for `plangraph:CODEX-PACKAGE-10-TASKS-D6311` in batch sb19-1102. SHA-256 of the reviewed input 4945818b7acacc176f6004832aca44789310fdfd36fac231393f3484127acd64
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. f8e65e7220a91c8cee2e20378fc9cfac0c94d1973bc448bd4fa0ef647c305309
-- tree SHA-256. d030dcc54dd20753685fd8f5f34010ca1d22bf7441f00e989d9760855a9d57df
+- card SHA-256. ec9db5336eb1f75a3af4665e1f804177ae968e94e4c66745c038f60102543192
+- tree SHA-256. 45581a8671fa061b3bf0e80f513d701bf9ad3a03e244171378aaf0114ddbd3c3
 - evidence_after_deploy. Record one real ten-task package with writer identity, checkpoint configuration and ledger decision, tests and evaluations, reviewer IDs and delta rounds.
 
 ## Objective

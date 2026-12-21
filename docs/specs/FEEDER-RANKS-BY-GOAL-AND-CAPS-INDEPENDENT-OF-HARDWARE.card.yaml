@@ -9,8 +9,10 @@
         "rust/plangraph-cli/src/feeder/attempts.rs",
         "rust/plangraph-cli/src/feeder/mod.rs",
         "rust/plangraph-cli/src/feeder/runtime.rs",
-        "docs/specs/ITEM-CATEGORY-RANKED.md",
-        "rust/plangraph-cli/src/feeder/adapters.rs"
+        "docs/specs/CATEGORY-RANK-CORE.md",
+        "rust/plangraph-cli/src/feeder/adapters.rs",
+        "rust/plangraph-cli/tests/feeder_contracts.rs",
+        "rust/plangraph-cli/src/keeper_policy/category/ready.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/feeder/workflow.rs",
@@ -20,10 +22,8 @@
         "changelog.d/FEEDER-RANKS-BY-GOAL-AND-CAPS-INDEPENDENT-OF-HARDWARE.md"
       ],
       "exports": [
-        "start row category",
-        "configured writer cap",
-        "landing backlog",
-        "post-claim rival refusal"
+        "rust/plangraph-cli/src/feeder/runtime/live_tests.rs:feeder_start_reports_category_and_keeps_existing_limits",
+        "rust/plangraph-cli/tests/feeder_transport.rs:rival_reads_a_fresh_snapshot_after_claim"
       ],
       "forbid_paths": [
         ".github/",
@@ -32,8 +32,8 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib feeder_start_reports_category_and_keeps_existing_limits && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_transport",
-      "heldout_check": null,
+      "check_cmd": "sh -ec 'out=$(cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib feeder::runtime::live_tests::feeder_start_reports_category_and_keeps_existing_limits -- --exact --format pretty --color never); printf \"%s\\n\" \"$out\"; printf \"%s\\n\" \"$out\" | grep -Fxq \"test feeder::runtime::live_tests::feeder_start_reports_category_and_keeps_existing_limits ... ok\"' && sh -ec 'out=$(cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_transport rival_reads_a_fresh_snapshot_after_claim -- --exact --format pretty --color never); printf \"%s\\n\" \"$out\"; printf \"%s\\n\" \"$out\" | grep -Fxq \"test rival_reads_a_fresh_snapshot_after_claim ... ok\"'",
+      "heldout_check": "sh -ec 'out=$(cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_contracts feeder_orders_by_effective_priority -- --exact --format pretty --color never); printf \"%s\\n\" \"$out\"; printf \"%s\\n\" \"$out\" | grep -Fxq \"test feeder_orders_by_effective_priority ... ok\"'",
       "window_class": "128k",
       "risk_tags": [
         "money",
