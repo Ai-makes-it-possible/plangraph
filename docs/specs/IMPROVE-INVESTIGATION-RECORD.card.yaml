@@ -10,7 +10,6 @@
         "src/plangraph/keeper/store_support.py",
         "src/plangraph/keeper/db_pg.py",
         "src/plangraph/keeper/daemon.py",
-        "CONTRIBUTING.md",
         "docs-map.d/unmapped.json",
         "rust/worker-core/src/writer_docs_map_snapshot.rs",
         "rust/worker-core/src/writer_docs_coverage.rs",
@@ -20,7 +19,13 @@
         "docs-map.d/7bfd1a2eb66e0e55fe9a403bd340378ffc4122cc174ca48b09eb44d2403ba898.map",
         "docs-map.d/f03d2d36358677dff3f19977a8f0fc844ede90fc1d953a8cc8afe06ac0029374.map",
         "docs-map.d/c79ae873b08ff9fa3168f0dfd8cb95fef982cf62ef521023edea06e02319d9fd.map",
-        "src/plangraph/keeper/api.py"
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/cli_admin.py",
+        "src/plangraph/keeper/config.py",
+        "src/plangraph/keeper/db.py",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/installation.rs",
+        "docs-map.d/bc5b9136d1548106a0cce2dc2813cf64c788afe1967ac95be1220a57fdd777bd.map"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy.rs",
@@ -45,16 +50,29 @@
         "docs-map.d/954c0ffff084651bd7bbe4b4da39350f3163cc162f1d39bef5a67766976d34fd.map",
         "docs-map.d/92664ac752a0f57608c3380386d384da294a8a25a4ca07695cadfd3832f4615f.map",
         "docs-map.d/a9cd01daf72c9e3555a317f30880913418c1b36a413863616f41936e92e49569.map",
-        "docs-map.d/8745d84d4ae51a7cce578f6698e240f262c756afdb60855377fd7c2b6d758af7.map"
+        "docs-map.d/8745d84d4ae51a7cce578f6698e240f262c756afdb60855377fd7c2b6d758af7.map",
+        "rust/plangraph-cli/src/keeper_policy/native_migrations/command.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/investigation_routes.rs",
+        "rust/plangraph-cli/tests/keeper_native_migrations.rs",
+        "rust/plangraph-cli/tests/cli.rs",
+        "docs/keeper-postgres.md",
+        "docs/RUNBOOK.md",
+        "docs/adr-exec-ownership.md",
+        "tools/devstack.sh",
+        "tools/pg-drill-local.sh",
+        "docs-map.d/69021c2e0419fae99356adb44b83d4ddacef777e4531011a6772351fd397b36b.map",
+        "docs-map.d/cbbd344db35dbcdf40e13c240d72ca27e107b6d3a08cc3db58e3cd927f1c591a.map",
+        "CONTRIBUTING.md"
       ],
       "exports": [
         "investigation-start",
         "investigation-link",
         "investigation-finish",
         "investigation-show",
-        "keeper-policy migrate-native",
         "investigation-record-verdict",
-        "oversight investigation start"
+        "oversight investigation start",
+        "keeper-policy migrate-native --config CONFIG --dsn-file FILE [--dry-run]",
+        "keeper-policy check-native-schema --config CONFIG"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
@@ -62,11 +80,16 @@
       "smoke_checks": [
         "git grep -q -F 'fn investigation_start_and_links_count_one_attempt(' -- rust/plangraph-cli/tests/keeper_investigation.rs",
         "git grep -q -F 'fn investigation_terminal_refuses_origin_same_family_and_untrusted_evaluator(' -- rust/plangraph-cli/tests/keeper_investigation.rs",
-        "git grep -q -F 'fn investigation_terminal_is_immutable_under_concurrent_finishes(' -- rust/plangraph-cli/tests/keeper_investigation.rs"
+        "git grep -q -F 'fn investigation_terminal_is_immutable_under_concurrent_finishes(' -- rust/plangraph-cli/tests/keeper_investigation.rs",
+        "git grep -q -F 'fn native_migration_dry_run_validates_dsn_without_connecting(' -- rust/plangraph-cli/tests/keeper_native_migrations.rs",
+        "git grep -q -F 'fn native_migration_refuses_unsafe_or_missing_dsn_file(' -- rust/plangraph-cli/tests/keeper_native_migrations.rs",
+        "git grep -q -F 'fn native_migration_resumes_after_failed_native_phase(' -- rust/plangraph-cli/tests/keeper_native_migrations.rs",
+        "git grep -q -F 'fn investigation_routes_preserve_http_admission(' -- rust/plangraph-cli/tests/keeper_investigation.rs",
+        "git grep -q -F 'fn keeper_restart_checks_the_candidate_schema_before_requesting_restart(' -- rust/plangraph-cli/tests/cli.rs"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_investigation",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_investigation --test keeper_native_migrations && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test cli keeper_restart_checks_the_candidate_schema_before_requesting_restart",
       "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_storage_schema",
-      "window_class": "128k",
+      "window_class": "1m",
       "risk_tags": [
         "auth",
         "migration",
