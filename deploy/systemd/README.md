@@ -409,8 +409,13 @@ file is absent. The policy's default floor is 20480 MiB.
 
 For a Windows-memory WSL worker, run
 `plangraph land-train deploy-host --op check --unit pg-wsl-cache-guard.timer --repo CHECKOUT --rev LANDED`.
-The read-only check validates the installed root executable and the effective
-positive `PG_WSL_FREE_MB` in the service environment. On a native Linux worker,
+The read-only check validates the installed root executable and checks for an
+effective positive `PG_WSL_FREE_MB` when it can read the service environment.
+The installer also writes a root-owned receipt with the environment path.
+When the file is private, the check can report presence from visible file
+metadata or that receipt and leaves floor verification to the privileged
+operator. Older installations with a hidden environment path need a receipt
+from the approved installer. On a native Linux worker,
 check the disk hygiene family. After the approved WSL install, read back
 `systemctl cat pg-wsl-cache-guard.service pg-wsl-cache-guard.timer` and
 `systemctl list-timers pg-wsl-cache-guard.timer`. Check the first sample with

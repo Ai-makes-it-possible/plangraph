@@ -183,6 +183,7 @@ fn native_review_reclaims_its_private_cargo_target_on_success_and_failure() {
         std::fs::create_dir(&unrelated).unwrap();
         std::fs::write(unrelated.join("keep"), "shared").unwrap();
         let mut target = None;
+        let mut unstarted_bytes = None;
         let args = json!({"prompt":"fixture","card":{},"wait_seconds":10});
         let result = runs
             .spawn_using(
@@ -209,10 +210,13 @@ fn native_review_reclaims_its_private_cargo_target_on_success_and_failure() {
                         vec![
                             "/bin/sh".into(),
                             "-c".into(),
-                            format!("dd if=/dev/zero of=\"$CARGO_TARGET_DIR/output\" bs=4096 count=4 2>/dev/null && stat -c '%b' \"$CARGO_TARGET_DIR/output\" && printf '%s\\n' '{verdict}' && exit {exit}"),
+                            format!("dd if=/dev/zero of=\"$CARGO_TARGET_DIR/output\" bs=4096 count=4 2>/dev/null && stat -c '%s %b' \"$CARGO_TARGET_DIR/output\" && printf '%s\\n' '{verdict}' && exit {exit}"),
                         ]
                     } else {
-                        std::fs::write(cargo.join("output"), vec![0; 16384]).unwrap();
+                        let artifact = cargo.join("output");
+                        std::fs::write(&artifact, vec![0; 16384]).unwrap();
+                        let metadata = std::fs::metadata(artifact).unwrap();
+                        unstarted_bytes = Some((metadata.len(), metadata.blocks()));
                         vec![dir.path().join("missing-reviewer").display().to_string()]
                     };
                     target = Some((scratch.clone(), cargo.clone()));
@@ -241,23 +245,26 @@ fn native_review_reclaims_its_private_cargo_target_on_success_and_failure() {
             assert_eq!(result["review_status"], "no_verdict", "{result}");
         }
         let (scratch, target) = target.unwrap();
-        let before = exit.map_or(16384, |_| {
-            result["stdout_tail"]
+        let (length, blocks) = unstarted_bytes.unwrap_or_else(|| {
+            let mut sizes = result["stdout_tail"]
                 .as_str()
                 .unwrap()
                 .lines()
                 .next()
                 .unwrap()
-                .parse::<u64>()
-                .unwrap()
-                * 512
+                .split_whitespace();
+            (
+                sizes.next().unwrap().parse::<u64>().unwrap(),
+                sizes.next().unwrap().parse::<u64>().unwrap(),
+            )
         });
+        let before = blocks * 512;
         let after = std::fs::metadata(target.join("output")).map_or(0, |meta| meta.blocks() * 512);
         println!(
             "native review {status}: exit={}, survivors={}, events={}, allocated {before}B before exit, {after}B after terminal",
             result["exit_code"], result["survivors"], result["events"]
         );
-        assert!(before >= 16384);
+        assert_eq!(length, 16384);
         assert_eq!(
             std::fs::read_to_string(scratch.join("keep")).unwrap(),
             "adapter artifact"

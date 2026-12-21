@@ -9,10 +9,10 @@ use crate::host_sync::{is_executable, resolve_on_path, wsl_guard};
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
-use std::fs;
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+use std::{fs, io};
 
 type Findings = BTreeSet<String>;
 type Variables = BTreeMap<String, String>;
@@ -35,8 +35,40 @@ impl GuardHost<'_> {
 
     fn executable(&self, path: &Path) -> bool {
         self.path(path).is_some_and(|resolved| {
-            wsl_guard::check_root_binary(&resolved, |meta| self.sys.guard_binary_uid(meta)).is_ok()
+            wsl_guard::check_root_binary(&resolved, |meta| self.sys.system_file_uid(meta)).is_ok()
         })
+    }
+
+    fn environment(&self, path: &Path) -> io::Result<Variables> {
+        if !fs::metadata(path)?.is_file() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        self.sys
+            .read_guard_environment(path)
+            .map(|text| parse_env(&text))
+    }
+
+    fn environment_present(&self, path: &Path) -> bool {
+        if path.is_file()
+            || path
+                .parent()
+                .and_then(|parent| fs::read_dir(parent).ok())
+                .is_some_and(|entries| {
+                    entries.flatten().any(|entry| {
+                        Some(entry.file_name().as_os_str()) == path.file_name()
+                            && entry.file_type().is_ok_and(|kind| kind.is_file())
+                    })
+                })
+        {
+            return true;
+        }
+        #[cfg(unix)]
+        if wsl_guard::environment_receipt(&self.root.join("etc"), path, |meta| {
+            self.sys.system_file_uid(meta)
+        }) {
+            return true;
+        }
+        false
     }
 }
 
@@ -81,9 +113,12 @@ fn read_regular_file(path: &Path) -> Option<String> {
 }
 
 fn env_vars(path: &Path) -> Option<Variables> {
-    let text = read_regular_file(path)?;
+    read_regular_file(path).map(|text| parse_env(&text))
+}
+
+fn parse_env(text: &str) -> Variables {
     let mut vars = Variables::new();
-    for line in logical_lines(&text) {
+    for line in logical_lines(text) {
         let line = line.strip_prefix("export ").unwrap_or(&line);
         let Some((key, value)) = line.split_once('=') else {
             continue;
@@ -111,7 +146,7 @@ fn env_vars(path: &Path) -> Option<Variables> {
         };
         vars.insert(key.trim().to_owned(), value);
     }
-    Some(vars)
+    vars
 }
 
 fn logical_lines(text: &str) -> Vec<String> {
@@ -190,13 +225,14 @@ fn fallback_vars(out: &mut Findings, entry: &UnitEntry, home: &Path) -> Variable
     vars
 }
 
+/// Return whether permissions prevented reading the guard's effective settings.
 fn load_explicit(
     out: &mut Findings,
     vars: &mut Variables,
     raw: &str,
     home: &Path,
     guard: Option<&GuardHost<'_>>,
-) {
+) -> bool {
     let (optional, name) = raw
         .strip_prefix('-')
         .map_or((false, raw), |path| (true, path));
@@ -211,7 +247,34 @@ fn load_explicit(
         Some(guard) => guard.path(path),
         None => Some(path.to_path_buf()),
     });
-    match resolved.as_deref().and_then(env_vars) {
+    if let (Some(guard), Some(path), Some(resolved)) = (guard, &path, &resolved) {
+        match guard.environment(resolved) {
+            Ok(found) => {
+                vars.extend(found);
+                return false;
+            }
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                if guard.environment_present(resolved) {
+                    guard.sys.check_notice(&format!(
+                        "{}: present, contents unreadable to this user",
+                        path.display()
+                    ));
+                } else {
+                    out.insert(format!(
+                        "UNVERIFIED file {}: presence and contents unreadable to this user",
+                        path.display()
+                    ));
+                }
+                return true;
+            }
+            Err(_) => {}
+        }
+    }
+    match resolved
+        .as_deref()
+        .filter(|_| guard.is_none())
+        .and_then(env_vars)
+    {
         Some(found) => vars.extend(found),
         None if !optional || resolved.as_ref().is_some_and(|path| path.exists()) => {
             if let Some(path) = path {
@@ -222,6 +285,7 @@ fn load_explicit(
         }
         None => {}
     }
+    false
 }
 
 fn is_path_value(key: &str, value: &str) -> bool {
@@ -250,10 +314,12 @@ fn check_unit_settings(
 ) {
     let mut vars = found.inline;
     vars.extend(fallback.clone());
+    let mut unreadable = false;
     for name in found.env_files {
-        load_explicit(out, &mut vars, &name, home, guard);
+        unreadable |= load_explicit(out, &mut vars, &name, home, guard);
     }
     if guard.is_some()
+        && !unreadable
         && !found.commands.is_empty()
         && !vars
             .get(wsl_guard::FLOOR_ENV)

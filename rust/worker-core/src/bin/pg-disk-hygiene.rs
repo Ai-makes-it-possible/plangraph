@@ -193,13 +193,14 @@ fn execute_with(
     }
     shm = shm_root.or(shm);
     let repo = repo.canonicalize()?;
+    let cache = disk_hygiene::Layout::cache_parent(home, None);
     let layout = disk_hygiene::Layout {
         repo: &repo,
         roots: &roots,
         scratch: &scratch,
         shared: &shared,
         home,
-        cache: None,
+        cache: Some(&cache),
         shm: shm.as_deref(),
         cap,
     };

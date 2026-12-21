@@ -83,7 +83,7 @@ pub trait MountProbe {
     }
 }
 
-/// Resolve a trusted child invocation. An explicit pin is checked without sampling headroom.
+/// Check the build hold before using an inherited pin or sampling placement headroom.
 pub fn resolve_child() -> io::Result<Placement> {
     crate::disk_pressure::admit()?;
     resolve_child_with(|| profile::resolve_local(None, false))

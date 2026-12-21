@@ -263,6 +263,8 @@ fn the_sweep_keeps_a_live_runs_target_and_removes_a_dead_ones() {
     let (dead_path, running_path) = (dead.path.clone(), running.path.clone());
     drop(dead);
     drop(running);
+    let receipt = pg_worker_core::cargo_pool::lease_file_path(&dead_path).unwrap();
+    fs::write(&receipt, "left by a stopped writer").unwrap();
     for (id, status) in [
         ("run-dead", "failed"),
         ("run-live", "running"),
@@ -283,12 +285,18 @@ fn the_sweep_keeps_a_live_runs_target_and_removes_a_dead_ones() {
         dead_path.exists() && running_path.exists(),
         "recent targets stay"
     );
+    sweep_at_for_tests(&primary, Some(&state), false, day(1), &mut report).unwrap();
+    assert!(dead_path.exists() && receipt.exists());
     sweep_at_for_tests(&primary, Some(&state), true, day(1), &mut report).unwrap();
     assert!(
         !dead_path.exists(),
         "a terminal run's idle target is removed"
     );
     assert!(running_path.exists(), "an unfinished run keeps its target");
+    assert!(
+        !receipt.exists(),
+        "applied removal also retires the dead lease receipt"
+    );
     assert!(live.path.exists(), "a held target is never removed");
     sweep_at_for_tests(&primary, Some(&state), true, day(3), &mut report).unwrap();
     assert!(

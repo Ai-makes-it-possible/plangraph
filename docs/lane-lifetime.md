@@ -6,7 +6,9 @@ remote `lane/*` head and every recorded CI probe pull request an end of life. Da
 `deploy/systemd/pg-lane-cleanup.{service,timer}`.
 The timer uses `lane-cleanup --close-probes` to close proven ended probes before
 checking lane refs for open PRs. It uses the repository identity verified against
-the delete remote. A train's frozen `--refs` scope runs branch cleanup only.
+the delete remote. A refused probe close keeps its nonzero result while the
+branch sweep still checks and deletes independently eligible lane refs. A
+train's frozen `--refs` scope runs branch cleanup only.
 
 ## Classes
 

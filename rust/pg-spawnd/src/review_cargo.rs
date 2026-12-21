@@ -8,7 +8,10 @@ use pg_worker_core::{
     run::{record::RunRecord, supervise::ReapedAttempt},
 };
 #[cfg(unix)]
-use std::{io, process::Command};
+use std::{
+    io::{self, Write},
+    process::Command,
+};
 
 #[cfg(unix)]
 const TARGET: &str = "CARGO_TARGET_DIR";
@@ -40,7 +43,10 @@ impl Drop for PendingTarget {
         #[cfg(unix)]
         if let Some(owned) = &self.owned {
             if !matches!(owned.reclaim_before_launch(), Ok(true)) {
-                eprintln!("review Cargo target reclaim skipped after discarded launch");
+                let _ = writeln!(
+                    io::stderr().lock(),
+                    "review Cargo target reclaim skipped after discarded launch"
+                );
             }
         }
     }

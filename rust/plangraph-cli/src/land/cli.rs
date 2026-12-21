@@ -352,9 +352,11 @@ pub fn run(home: &Path, args: &[String]) -> i32 {
     match result {
         Ok(lines) => {
             lines.iter().for_each(|l| println!("{l}"));
-            // The host install dry run exits 1 when it found something missing.
+            // The host install dry run exits 1 when prerequisites cannot be proved.
             let missing = args.first().is_some_and(|c| c == "deploy-host")
-                && lines.iter().any(|l| l.starts_with("MISSING "));
+                && lines
+                    .iter()
+                    .any(|l| l.starts_with("MISSING ") || l.starts_with("UNVERIFIED "));
             i32::from(missing)
         }
         Err(e) => {

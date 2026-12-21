@@ -75,11 +75,26 @@ fn transient(error: &io::Error) -> bool {
 }
 
 pub fn atomic_write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    atomic_write_private_with_parent(path, bytes, true)
+}
+
+/// Write a private record atomically in a directory managed by the caller.
+pub fn atomic_write_private_in_existing_dir(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    atomic_write_private_with_parent(path, bytes, false)
+}
+
+fn atomic_write_private_with_parent(
+    path: &Path,
+    bytes: &[u8],
+    create_parent: bool,
+) -> io::Result<()> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    ensure_private_dir(parent)?;
+    if create_parent {
+        ensure_private_dir(parent)?;
+    }
     let name = path
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing file name"))?;
@@ -139,4 +154,28 @@ pub fn read_retry(path: &Path) -> io::Result<String> {
         transient,
         |_| std::thread::sleep(Duration::from_millis(50)),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn caller_managed_atomic_write_does_not_create_a_missing_directory() {
+        let fixture = tempfile::tempdir().unwrap();
+        let dir = fixture.path().join("managed");
+        let path = dir.join("record");
+        assert_eq!(
+            atomic_write_private_in_existing_dir(&path, b"first")
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::NotFound
+        );
+        assert!(!dir.exists());
+        fs::create_dir(&dir).unwrap();
+        atomic_write_private_in_existing_dir(&path, b"first").unwrap();
+        atomic_write_private_in_existing_dir(&path, b"replacement").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"replacement");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+    }
 }

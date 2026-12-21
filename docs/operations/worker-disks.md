@@ -110,7 +110,8 @@ for failures and late ticks. Set `PG_DISK_FLOOR_GIB`,
 to override the default 5, 10 and 15 GiB lines. The hold starts at the hold line
 or when two consecutive samples project crossing the floor within ten minutes.
 It clears once the device reaches the resume line and the projection clears.
-An unavailable configured mount preserves an established hold. A complete
+An unavailable configured mount or a device identity change during sampling
+preserves an established hold. A complete
 sample retires device IDs that disappeared after a mount was reconfigured.
 
 The hold closes native and child Cargo placement and requests

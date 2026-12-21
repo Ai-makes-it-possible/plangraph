@@ -7,7 +7,8 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    fs, io,
+    fs,
+    io::{self, Write},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -29,7 +30,7 @@ use crate::cargo_pool_trim::{note_incomplete, pool_slot_size};
 /// busiest host); a host overrides it with `cargo-target-cap-gb` in its plangraph
 /// config directory or `PLANGRAPH_CARGO_TARGET_CAP_GB`.
 pub const DEFAULT_CARGO_TARGET_CAP_GB: u64 = 32;
-/// After each run the post-run trim evicts stale build variants down to this share of the cap.
+/// Pre-push trimming uses this share of the cap for stale build variants.
 pub const WATERMARK_PERCENT: u64 = 75;
 pub const DEFAULT_POOL_SLOTS: usize = 3;
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -85,16 +86,28 @@ fn reclaim_temporary_check_target(path: &Path, original: &fs::Metadata) {
         (None, None, "finished-fast-check-cargo-target"),
         |path| crate::cargo_pool_trim::original_target_is_idle(path, original),
     );
+    let mut stderr = io::stderr().lock();
     match outcome {
-        Ok(true) => (),
-        Ok(false) => eprintln!(
-            "fast-check target {} still in use or changed",
-            path.display()
-        ),
-        Err(error) => eprintln!(
-            "fast-check target {} cleanup failed: {error}",
-            path.display()
-        ),
+        Ok(true) => {
+            // This exclusive lease belongs to a unique, disposable target name.
+            if let Ok(lock) = crate::cargo_cache::lease_lock_path(path) {
+                let _ = fs::remove_file(lock);
+            }
+        }
+        Ok(false) => {
+            let _ = writeln!(
+                stderr,
+                "fast-check target {} still in use or changed",
+                path.display()
+            );
+        }
+        Err(error) => {
+            let _ = writeln!(
+                stderr,
+                "fast-check target {} cleanup failed: {error}",
+                path.display()
+            );
+        }
     }
 }
 

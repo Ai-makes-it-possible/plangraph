@@ -1,8 +1,9 @@
 //! Read-only checks against the released disk and WSL unit templates.
 use super::{Step, Sys};
 use crate::host_sync::{unit_env, wsl_guard};
+use pg_worker_core::executable_test_support::write_executable_with_mode;
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     fs,
     os::unix::fs::{symlink, PermissionsExt},
     path::{Path, PathBuf},
@@ -14,6 +15,7 @@ struct Host {
     home: PathBuf,
     owner: Cell<u32>,
     guard_probes: Cell<usize>,
+    notices: RefCell<Vec<String>>,
 }
 
 impl Sys for Host {
@@ -30,9 +32,21 @@ impl Sys for Host {
         self.root.path().into()
     }
 
-    fn guard_binary_uid(&self, _: &fs::Metadata) -> std::io::Result<u32> {
+    fn system_file_uid(&self, _: &fs::Metadata) -> std::io::Result<u32> {
         self.guard_probes.update(|n| n + 1);
         Ok(self.owner.get())
+    }
+
+    fn read_guard_environment(&self, path: &Path) -> std::io::Result<String> {
+        // Mode 000 must exercise the unprivileged failure even if tests run as root.
+        if fs::metadata(path)?.permissions().mode() & 0o444 == 0 {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        fs::read_to_string(path)
+    }
+
+    fn check_notice(&self, notice: &str) {
+        self.notices.borrow_mut().push(notice.into());
     }
 }
 
@@ -76,6 +90,7 @@ impl Host {
             home,
             owner: Cell::new(0),
             guard_probes: Cell::new(0),
+            notices: RefCell::default(),
         };
         executable(&host.binary(), 0o755);
         host
@@ -102,8 +117,44 @@ impl Host {
 
 fn executable(path: &Path, mode: u32) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, b"fixture release").unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    write_executable_with_mode(path, b"fixture release", mode);
+}
+
+#[test]
+fn unreadable_guard_environment_is_not_reported_as_missing() {
+    let host = Host::new();
+    let floor = host.floor();
+    fs::set_permissions(&floor, fs::Permissions::from_mode(0o000)).unwrap();
+    let findings = host.check("pg-wsl-cache-guard.timer");
+    assert!(findings.is_empty(), "{findings:?}");
+    assert_eq!(
+        *host.notices.borrow(),
+        ["/etc/plangraph/wsl-cache-guard.env: present, contents unreadable to this user"]
+    );
+}
+
+#[test]
+fn guard_installer_receipt_proves_presence_through_a_private_directory() {
+    let host = Host::new();
+    let floor = host.floor();
+    let parent = floor.parent().unwrap();
+    let parent_permissions = fs::metadata(parent).unwrap().permissions();
+    fs::set_permissions(&floor, fs::Permissions::from_mode(0o000)).unwrap();
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o000)).unwrap();
+    let findings = host.check("pg-wsl-cache-guard.service");
+    fs::set_permissions(parent, parent_permissions).unwrap();
+    assert!(findings.is_empty(), "{findings:?}");
+    assert!(wsl_guard::environment_receipt(
+        &host.root.path().join("etc"),
+        &floor,
+        |_| Ok(0)
+    ));
+    assert!(!wsl_guard::environment_receipt(
+        &host.root.path().join("etc"),
+        &floor,
+        |_| Ok(1000)
+    ));
+    assert!(host.notices.borrow()[0].contains("present, contents unreadable to this user"));
 }
 
 #[test]
@@ -122,8 +173,7 @@ fn released_disk_and_guard_units_are_checkable_on_fixture_host() {
     fs::write(&legacy_env, "PG_PINS=/missing-fixture-pins\n").unwrap();
     assert!(host.check("pg-disk-hygiene.timer").is_empty());
 
-    fs::copy(&service_env, &legacy_env).unwrap();
-    fs::remove_file(&service_env).unwrap();
+    fs::rename(&service_env, &legacy_env).unwrap();
     fs::write(
         config.join("host-link.env"),
         "PG_REPO=/missing-fixture-checkout\nPG_PINS=/missing-fixture-pins\n",

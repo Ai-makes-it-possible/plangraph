@@ -252,12 +252,17 @@ fn sweep(args: &[String]) -> Result<i32, String> {
         println!("protected project {}", cfg.repo.display());
         return Ok(0);
     }
-    if probes {
-        let result = lane_probe::close_in(&cfg.state, &cfg.gh_repo, &cfg.gh_target(), cfg.apply)?;
-        if result != 0 {
-            return Ok(result);
+    let probe_status = if probes {
+        match lane_probe::close_in(&cfg.state, &cfg.gh_repo, &cfg.gh_target(), cfg.apply) {
+            Ok(status) => status,
+            Err(error) => {
+                eprintln!("lane-cleanup: probe reconciliation failed: {error}");
+                2
+            }
         }
-    }
+    } else {
+        0
+    };
     refresh(&cfg.repo, &cfg.remote)?;
     let main_ref = format!("refs/remotes/{}/main", cfg.remote);
     let main = out(&cfg.repo, &["rev-parse", "--verify", &main_ref])?
@@ -393,5 +398,5 @@ fn sweep(args: &[String]) -> Result<i32, String> {
         tally.stale,
         all.len() - tally.deleted - tally.absent
     );
-    Ok(if tally.refused > 0 { 3 } else { 0 })
+    Ok(if tally.refused > 0 { 3 } else { probe_status })
 }

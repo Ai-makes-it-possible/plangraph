@@ -17,7 +17,7 @@ use std::path::PathBuf;
 
 /// The commands a host step runs, so tests see them without a host.
 pub trait Sys {
-    /// Runs `argv`; returns whether it exited 0 and its stdout.
+    /// Run a host command and return its exit status and detail.
     fn run(&self, argv: &[&str]) -> Result<(bool, String), String>;
     fn home(&self) -> PathBuf;
 
@@ -27,8 +27,17 @@ pub trait Sys {
     }
 
     /// Read the privileged executable's owner from its filesystem metadata.
-    fn guard_binary_uid(&self, metadata: &std::fs::Metadata) -> std::io::Result<u32> {
-        crate::host_sync::wsl_guard::binary_uid(metadata)
+    fn system_file_uid(&self, metadata: &std::fs::Metadata) -> std::io::Result<u32> {
+        crate::host_sync::wsl_guard::owner_uid(metadata)
+    }
+
+    fn read_guard_environment(&self, path: &std::path::Path) -> std::io::Result<String> {
+        std::fs::read_to_string(path)
+    }
+
+    /// Emit an advisory without changing the host check's machine-readable findings.
+    fn check_notice(&self, notice: &str) {
+        eprintln!("{notice}");
     }
 
     /// Check for the existing root-owned reader enrolled by the operator.
@@ -79,10 +88,17 @@ impl Sys for RealSys {
                     .output()
             })
             .map_err(|e| format!("{cmd}: {e}"))?;
-        Ok((
-            out.status.success(),
-            String::from_utf8_lossy(&out.stdout).into_owned(),
-        ))
+        let ok = out.status.success();
+        let detail = if !ok
+            && *cmd == "host-sync"
+            && args.first() == Some(&"--install-env")
+            && !out.stderr.is_empty()
+        {
+            &out.stderr
+        } else {
+            &out.stdout
+        };
+        Ok((ok, String::from_utf8_lossy(detail).into_owned()))
     }
     fn home(&self) -> PathBuf {
         std::env::var_os("HOME")

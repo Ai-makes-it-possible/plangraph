@@ -24,6 +24,12 @@ pub fn write_private_executable(path: impl AsRef<Path>, body: impl AsRef<[u8]>) 
     publish(path.as_ref(), body.as_ref(), 0o700);
 }
 
+/// Publish a fixture with an explicit mode for a file-permission test.
+#[cfg(unix)]
+pub fn write_executable_with_mode(path: impl AsRef<Path>, body: impl AsRef<[u8]>, mode: u32) {
+    publish(path.as_ref(), body.as_ref(), mode);
+}
+
 /// Publish a script that can run without arguments or side effects, and probe its startup.
 pub fn write_ready_script(dir: &Path, name: &str, body: &str) -> PathBuf {
     let path = dir.join(name);

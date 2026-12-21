@@ -258,7 +258,7 @@ reference inside the target. The process probe reads working directories,
 executables, roots and open file paths. The `CARGO_TARGET_DIR` setting inherited
 by preflight's cleanup command does not by itself count as a reference. See the
 [process probe](../../rust/worker-core/src/disk_runtime.rs#L145-L172) and
-[shared-cache busy check](../../rust/worker-core/src/disk_runtime.rs#L394-L402).
+[shared-cache busy check](../../rust/worker-core/src/disk_runtime.rs#L406-L413).
 
 Cleanup tests use the production inventory scanner with the fixture process's
 kernel records so unrelated host processes cannot invalidate the assertions.

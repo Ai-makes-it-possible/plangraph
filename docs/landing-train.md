@@ -120,7 +120,10 @@ the GO-REQ (only passing targets) and one `blocker` line per refused target; `--
 
 The WSL cache guard system family also requires a root-owned, non-symlink
 executable without group or other write permission and a positive memory floor.
-Its service and timer names select the same read-only prerequisite check.
+Its service and timer names select the same read-only prerequisite check. The
+check reports a proved but unreadable environment on stderr. If permissions hide
+its presence and no trusted installer receipt is available, it reports an
+`UNVERIFIED file` blocker. The privileged operator verifies the effective floor.
 
 The planner prints `deploy plan sha256 DIGEST` for the compact JSON plan. With `--probe hosts --hosts FILE`,
 remote Linux steps use a Bash login shell. The digest covers target order, part attribution, item keys,

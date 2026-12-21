@@ -28,134 +28,172 @@ fn same_slot_keeps_unrelated_crates_fresh_after_cleanup() {
         check_cleanup(target.into());
         return;
     }
-    for cleanup in [false, true] {
-        let fixture = tempfile::tempdir().unwrap();
-        let root = fixture.path().canonicalize().unwrap();
-        let repo = root.join("repo");
-        let base = setup(&repo);
-        let primary = root.join("cargo");
-        let pool = cargo_pool::pool_root(&primary).unwrap();
-        let target = pool.join("slot-1");
-        let slot = pool.join("slot-1.src");
-        let bin = root.join("bin");
-        fs::create_dir(&bin).unwrap();
-        let python = write_ready_script(
+    run_fixture(false, false);
+    run_fixture(true, false);
+}
+
+#[test]
+fn watermark_cleanup_evicts_the_aged_build_script_and_dirties_its_crate() {
+    run_fixture(true, true);
+}
+
+fn run_fixture(cleanup: bool, watermark: bool) {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().canonicalize().unwrap();
+    let repo = root.join("repo");
+    let base = setup(&repo);
+    let primary = root.join("cargo");
+    let pool = cargo_pool::pool_root(&primary).unwrap();
+    let target = pool.join("slot-1");
+    let slot = pool.join("slot-1.src");
+    let bin = root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let python = write_ready_script(
             &bin,
             "python3",
             "#!/bin/sh\ncase \"$1\" in tools/affected_tests.py) printf '%s\\n' '{\"tests\":[]}';; esac\n",
         );
-        symlink(env!("CARGO"), bin.join("cargo")).unwrap();
-        let home = root.join("home");
-        let tools = home.join(".local/bin");
-        fs::create_dir_all(&tools).unwrap();
-        write_ready_script(&tools, "sccache", "#!/bin/sh\nexec \"$@\"\n");
-        let rustup = std::env::var_os("RUSTUP_HOME").map_or_else(
-            || PathBuf::from(std::env::var_os("HOME").unwrap()).join(".rustup"),
-            PathBuf::from,
+    symlink(env!("CARGO"), bin.join("cargo")).unwrap();
+    let home = root.join("home");
+    let tools = home.join(".local/bin");
+    fs::create_dir_all(&tools).unwrap();
+    write_ready_script(&tools, "sccache", "#!/bin/sh\nexec \"$@\"\n");
+    let rustup = std::env::var_os("RUSTUP_HOME").map_or_else(
+        || PathBuf::from(std::env::var_os("HOME").unwrap()).join(".rustup"),
+        PathBuf::from,
+    );
+    let path = std::env::join_paths(
+        std::iter::once(python.parent().unwrap().to_path_buf())
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let run = || {
+        let mut command = Command::new(runtime_paths::plangraph_binary());
+        let pin = Placement::legacy(primary.clone());
+        build_host::configure(
+            &mut command,
+            &root.join("fixture-host"),
+            "stable-slot",
+            None,
         );
-        let path = std::env::join_paths(
-            std::iter::once(python.parent().unwrap().to_path_buf())
-                .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
-        )
-        .unwrap();
-        let run = || {
-            let mut command = Command::new(runtime_paths::plangraph_binary());
-            let pin = Placement::legacy(primary.clone());
-            build_host::configure(
-                &mut command,
-                &root.join("fixture-host"),
-                "stable-slot",
-                None,
-            );
-            disk_runtime::test_support::set_command_reader(&mut command, &root);
-            let output = command
-                .current_dir(&repo)
-                .args(["fast-checks", "--owned-worktree", "--base", &base])
-                .env("PATH", &path)
-                .env("HOME", &home)
-                .env("CARGO_HOME", root.join("cargo-home"))
-                .env("RUSTUP_HOME", &rustup)
-                .env(PIN_ENV, serde_json::to_string(&pin).unwrap())
-                .env_remove("CARGO_TARGET_DIR")
-                .env_remove("PG_FAST_CHECK_LEASED_SLOT")
-                .env("PLANGRAPH_PYTHON", &python)
-                .env(cargo_pool::POOL_SLOTS_ENV, "2")
-                .env("PLANGRAPH_CARGO_TARGET_CAP_GB", "32")
-                .env("RUSTC_WRAPPER", "")
-                .env("RUSTC_WORKSPACE_WRAPPER", "")
-                .env("CARGO_TERM_VERBOSE", "true")
-                .env("CARGO_TERM_COLOR", "never")
-                .env("CARGO_LOG", "cargo::core::compiler::fingerprint=info")
-                .output()
-                .unwrap();
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            assert!(output.status.success(), "{stdout}\n{stderr}");
-            format!("{stdout}\n{stderr}")
-        };
-        let cold = run();
-        assert!(cold.contains("Compiling independent"), "{cold}");
-        let registration = fs::read(slot.join(".git")).unwrap();
-        let units = age_build_script_units(&target);
-        if cleanup {
-            let reader = write_ready_script(
+        disk_runtime::test_support::set_command_reader(&mut command, &root);
+        let output = command
+            .current_dir(&repo)
+            .args(["fast-checks", "--owned-worktree", "--base", &base])
+            .env("PATH", &path)
+            .env("HOME", &home)
+            .env("CARGO_HOME", root.join("cargo-home"))
+            .env("RUSTUP_HOME", &rustup)
+            .env(PIN_ENV, serde_json::to_string(&pin).unwrap())
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("PG_FAST_CHECK_LEASED_SLOT")
+            .env("PLANGRAPH_PYTHON", &python)
+            .env(cargo_pool::POOL_SLOTS_ENV, "2")
+            .env("PLANGRAPH_CARGO_TARGET_CAP_GB", "32")
+            .env("RUSTC_WRAPPER", "")
+            .env("RUSTC_WORKSPACE_WRAPPER", "")
+            .env("CARGO_TERM_VERBOSE", "true")
+            .env("CARGO_TERM_COLOR", "never")
+            .env("CARGO_LOG", "cargo::core::compiler::fingerprint=info")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stdout}\n{stderr}");
+        format!("{stdout}\n{stderr}")
+    };
+    let cold = run();
+    assert!(cold.contains("Compiling independent"), "{cold}");
+    let registration = fs::read(slot.join(".git")).unwrap();
+    let mut timestamps = Vec::new();
+    let units = age_build_script_units(&target, &mut timestamps);
+    if cleanup {
+        let reader = write_ready_script(
                 &root,
                 "cleanup-reader",
                 "#!/bin/sh\ncase \"$1\" in ''|--references) printf '[[],false]\\n';; *) exit 2;; esac\n",
             );
-            let bytes = disk_hygiene::scan(&target).unwrap().0;
-            let gb = (bytes as f64 / (1u64 << 30) as f64).to_string();
-            let cap = cargo_pool::cap_bytes_from(Some(&gb), None);
-            assert!(bytes <= cap && bytes > cargo_pool::watermark_bytes(cap));
-            let output = Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "same_slot_keeps_unrelated_crates_fresh_after_cleanup",
-                    "--nocapture",
-                ])
-                .current_dir(&repo)
-                .env(CLEANUP, &target)
-                .env(
-                    "PG_TEST_STABLE_SLOT_UNITS",
-                    serde_json::to_string(&units).unwrap(),
-                )
-                .env("PLANGRAPH_CARGO_TARGET_CAP_GB", gb)
-                .env("PLANGRAPH_SPAWN_STATE", root.join("state"))
-                .env("PG_PROCESS_INVENTORY", "reader")
-                .env("PG_PROCESS_CWD_READER", reader)
-                .output()
-                .unwrap();
-            let trace = format!(
-                "{}\n{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-            assert!(trace.contains("running 1 test"), "{trace}");
-            if !output.status.success() {
-                let warm = advance(&repo, &run);
-                panic!("cleanup fixture failed:\n{trace}\n{warm}");
-            }
-            assert!(units.iter().all(|unit| unit.is_dir()), "{trace}");
-        }
-        let warm = advance(&repo, &run);
-        assert_eq!(fs::read(slot.join(".git")).unwrap(), registration);
-        assert_eq!(
-            git(&slot, &["rev-parse", "HEAD"]),
-            git(&repo, &["rev-parse", "HEAD"])
+        let bytes = disk_hygiene::scan(&target).unwrap().0;
+        let old_watermark = cargo_pool::watermark_bytes(bytes);
+        assert!(bytes > old_watermark);
+        let cap = if watermark { old_watermark } else { bytes };
+        let gb = (cap as f64 / (1u64 << 30) as f64).to_string();
+        assert_eq!(cargo_pool::cap_bytes_from(Some(&gb), None), cap);
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "same_slot_keeps_unrelated_crates_fresh_after_cleanup",
+                "--nocapture",
+            ])
+            .current_dir(&repo)
+            .env(CLEANUP, &target)
+            .env(
+                "PG_TEST_STABLE_SLOT_UNITS",
+                serde_json::to_string(&units).unwrap(),
+            )
+            .env("PLANGRAPH_CARGO_TARGET_CAP_GB", gb)
+            .env(
+                "PG_TEST_STABLE_SLOT_EXPECT_RECLAIM",
+                if watermark { "1" } else { "0" },
+            )
+            .env("PLANGRAPH_SPAWN_STATE", root.join("state"))
+            .env("PG_PROCESS_INVENTORY", "reader")
+            .env("PG_PROCESS_CWD_READER", reader)
+            .output()
+            .unwrap();
+        let trace = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
         );
-        assert!(units.iter().all(|unit| unit.is_dir()), "{warm}");
-        assert!(warm.contains("Compiling changed"), "{warm}");
-        assert!(warm.contains("Fresh independent"), "{warm}");
-        assert!(!warm.contains("Compiling independent"), "{warm}");
-        assert!(
-            fs::read_dir(&pool)
-                .unwrap()
-                .flatten()
-                .filter(|e| e.path().extension().is_some_and(|x| x == "src"))
-                .count()
-                == 1
+        assert!(trace.contains("running 1 test"), "{trace}");
+        if !output.status.success() {
+            let warm = advance(&repo, run);
+            panic!("cleanup fixture failed:\n{trace}\n{warm}");
+        }
+        assert_eq!(
+            units.iter().any(|unit| !unit.exists()),
+            watermark,
+            "{trace}"
         );
     }
+    // Restore the surviving build's original clock before asking Cargo about freshness.
+    // Cargo also uses some of these mtimes to detect newer inputs.
+    for (path, modified) in timestamps {
+        match fs::File::open(&path) {
+            Ok(file) => file.set_modified(modified).unwrap(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+            Err(error) => panic!("could not open {path:?}: {error}"),
+        }
+    }
+    let warm = advance(&repo, run);
+    assert_eq!(fs::read(slot.join(".git")).unwrap(), registration);
+    assert_eq!(
+        git(&slot, &["rev-parse", "HEAD"]),
+        git(&repo, &["rev-parse", "HEAD"])
+    );
+    assert!(warm.contains("Compiling changed"), "{warm}");
+    if watermark {
+        // Cargo reports a missing fingerprint as a compilation, with no previous
+        // fingerprint to print in a separate `Dirty` diagnostic.
+        assert!(
+            warm.lines()
+                .any(|line| line.trim_start().starts_with("Compiling independent v")),
+            "{warm}"
+        );
+    } else {
+        assert!(units.iter().all(|unit| unit.is_dir()), "{warm}");
+        assert!(warm.contains("Fresh independent"), "{warm}");
+        assert!(!warm.contains("Compiling independent"), "{warm}");
+    }
+    assert!(
+        fs::read_dir(&pool)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "src"))
+            .count()
+            == 1
+    );
 }
 
 fn check_cleanup(target: PathBuf) {
@@ -182,12 +220,18 @@ fn check_cleanup(target: PathBuf) {
     let pin = Placement::legacy(target);
     let report = disk_runtime::post_run_cargo(&std::env::current_dir().unwrap(), &pin).unwrap();
     println!("{report:?}");
-    assert_eq!(report.freed_bytes, 0);
+    let expect_reclaim = std::env::var("PG_TEST_STABLE_SLOT_EXPECT_RECLAIM").as_deref() == Ok("1");
+    assert_eq!(report.freed_bytes > 0, expect_reclaim, "{report:?}");
 }
 
 fn setup(repo: &Path) -> String {
     fs::create_dir(repo).unwrap();
     git(repo, &["init", "-q"]);
+    fs::write(
+        repo.join("rust-toolchain.toml"),
+        include_bytes!("../../../rust-toolchain.toml"),
+    )
+    .unwrap();
     let rust = repo.join("rust");
     for (name, dependencies) in [
         ("changed", ""),
@@ -259,7 +303,10 @@ fn advance(repo: &Path, run: impl FnOnce() -> String) -> String {
 }
 
 /// Backdate the real compiled and run units and give each a newer same-kind sibling.
-fn age_build_script_units(target: &Path) -> Vec<PathBuf> {
+fn age_build_script_units(
+    target: &Path,
+    timestamps: &mut Vec<(PathBuf, SystemTime)>,
+) -> Vec<PathBuf> {
     let build = target.join("debug/build");
     let mut units = Vec::new();
     for entry in fs::read_dir(&build).unwrap().flatten() {
@@ -291,7 +338,7 @@ fn age_build_script_units(target: &Path) -> Vec<PathBuf> {
         .iter()
         .any(|(_, marker)| marker.ends_with("timestamp")));
     for (index, (unit, marker)) in units.iter().enumerate() {
-        backdate(unit, ago);
+        backdate(unit, ago, timestamps);
         let name = if unit.parent() == Some(&build) {
             format!("independent-{:016x}", index + 1)
         } else {
@@ -305,11 +352,13 @@ fn age_build_script_units(target: &Path) -> Vec<PathBuf> {
     units.into_iter().map(|(path, _)| path).collect()
 }
 
-fn backdate(path: &Path, ago: SystemTime) {
+fn backdate(path: &Path, ago: SystemTime, timestamps: &mut Vec<(PathBuf, SystemTime)>) {
     if path.is_dir() {
         for entry in fs::read_dir(path).unwrap() {
-            backdate(&entry.unwrap().path(), ago);
+            backdate(&entry.unwrap().path(), ago, timestamps);
         }
     }
-    fs::File::open(path).unwrap().set_modified(ago).unwrap();
+    let file = fs::File::open(path).unwrap();
+    timestamps.push((path.into(), file.metadata().unwrap().modified().unwrap()));
+    file.set_modified(ago).unwrap();
 }

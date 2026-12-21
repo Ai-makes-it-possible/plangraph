@@ -24,7 +24,8 @@ pub(crate) fn is_legacy_fast_check(path: &Path, cache: &Path) -> bool {
         && path
             .file_name()
             .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with("fc-"))
+            .and_then(|name| name.strip_prefix("fc-"))
+            .is_some_and(crate::turn_budget::safe_name)
 }
 
 /// Discover known targets without walking inside one. An exhausted budget returns partial results.

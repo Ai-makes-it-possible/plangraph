@@ -224,6 +224,9 @@ fn remove_idle(
         (repo, Some(state), "dead-run-cargo-target"),
     ) {
         Ok(true) => {
+            if apply {
+                let _ = fs::remove_file(cargo_pool::lease_file_path(dir)?);
+            }
             report.actions.push(format!(
                 "{} {} (dead run target)",
                 if apply { "removed" } else { "would-remove" },
