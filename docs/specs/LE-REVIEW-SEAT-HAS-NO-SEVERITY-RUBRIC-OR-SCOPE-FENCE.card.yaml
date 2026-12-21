@@ -1,0 +1,50 @@
+# X1 E1 B1 new rust/pg-spawnd/tests/review_scope_fence.rs native_prompt_uses_previous_delta_and_only_scoped_writer_context
+# X2 E2 B2 new rust/pg-spawnd/tests/review_scope_fence.rs native_review_flags_new_findings_outside_previous_delta
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-REVIEW-SEAT-HAS-NO-SEVERITY-RUBRIC-OR-SCOPE-FENCE": {
+      "outcome": "Give native reviewers the item rubric, current review scope and usable test evidence.",
+      "read_set": [
+        "src/plangraph/review/review_brief.md",
+        "src/plangraph/review/prompt.py",
+        "rust/pg-spawnd/src/native_writer_context.rs",
+        "rust/pg-spawnd/src/cli_review_checkout.rs",
+        "rust/pg-spawnd/src/review_acceptance.rs",
+        "rust/worker-core/src/review_run.rs",
+        "docs/specs/LE-REVIEW-ROUND-STARTS-NEW-REVIEWER-SESSION.md",
+        "rust/pg-spawnd/src/health_cli.rs",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/native_writer_review.rs",
+        "rust/pg-spawnd/src/native_review_verdict.rs",
+        "rust/pg-spawnd/src/review_round_scope.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/review_cargo.rs",
+        "skills/review/SKILL.md",
+        "docs/REVIEW-METHOD.md",
+        "docs/native-codex-writer.md",
+        "capabilities.toml",
+        "rust/pg-spawnd/tests/review_scope_fence.rs",
+        "changelog.d/LE-REVIEW-SEAT-HAS-NO-SEVERITY-RUBRIC-OR-SCOPE-FENCE.md",
+        "docs-map.d/<fragment>.map",
+        "docs/spawner/LE-REVIEW-SEAT-HAS-NO-SEVERITY-RUBRIC-OR-SCOPE-FENCE.md"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "src/plangraph/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_scope_fence native_prompt_uses_previous_delta_and_only_scoped_writer_context -- --exact && cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_scope_fence native_review_flags_new_findings_outside_previous_delta -- --exact",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 37000
+    }
+  }
+}

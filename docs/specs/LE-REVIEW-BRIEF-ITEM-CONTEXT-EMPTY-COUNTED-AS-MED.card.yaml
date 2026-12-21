@@ -1,0 +1,56 @@
+# X1 E1 B1 new rust/pg-spawnd/tests/review_item_context.rs admitted_review_renders_pinned_context_and_rejects_missing_fields
+# X2 E2 B2 new rust/pg-spawnd/tests/review_item_context.rs review_brief_finding_counts_as_process_only
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-REVIEW-BRIEF-ITEM-CONTEXT-EMPTY-COUNTED-AS-MED": {
+      "outcome": "Render exact-head item context on review launch and report findings about the review brief as process feedback.",
+      "read_set": [
+        "src/plangraph/review/prompt.py",
+        "src/plangraph/review/review_brief.md",
+        "src/plangraph/review/verdict.py",
+        "rust/worker-core/src/writer_families.rs",
+        "rust/pg-spawnd/src/native_review_verdict.rs",
+        "skills/review/SKILL.md",
+        "docs/specs/LE-REVIEW-ROUND-STARTS-NEW-REVIEWER-SESSION.md",
+        "src/plangraph/spawner/prompt_input.py",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "rust/pg-spawnd/src/review_part_launch.rs",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/plangraph-cli/src/review.rs",
+        "rust/pg-spawnd/src/cli_review_binding.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/native_writer_review.rs",
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/pg-spawnd/src/prompt.rs",
+        "rust/pg-spawnd/src/review_item_context.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/worker-core/src/review_run.rs",
+        "rust/worker-core/src/review_text.rs",
+        "docs/REVIEW-METHOD.md",
+        "capabilities.toml",
+        "rust/pg-spawnd/tests/review_item_context.rs",
+        "changelog.d/LE-REVIEW-BRIEF-ITEM-CONTEXT-EMPTY-COUNTED-AS-MED.md",
+        "docs-map.d/<fragment>.map",
+        "docs/spawner/LE-REVIEW-BRIEF-ITEM-CONTEXT-EMPTY-COUNTED-AS-MED.md",
+        "rust/pg-spawnd/src/native_writer_context.rs"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "src/plangraph/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_item_context admitted_review_renders_pinned_context_and_rejects_missing_fields -- --exact && cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_item_context review_brief_finding_counts_as_process_only -- --exact",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 37000
+    }
+  }
+}
