@@ -1,0 +1,11 @@
+path	disposition	budget (changed lines)	entry and row IDs	new or changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs	write	70	E1 E2 E3	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs	write	95	E1 E2 E3	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/claim.rs	write	240	E1 E2 E3	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery.rs	write	80	X3 E3 B3	X3 manual_and_automatic_close_share_item_delivery_proof new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs	write	100	X1 E1 B1 | X2 E2 B2	X1 keeper_show_and_stale_ready_label_unverified_trailers new | X2 keeper_claim_ignores_spec_only_landings_for_single_and_batch new
+docs/keeper-operations.md	write	35	E1 E2 E3	changed
+skills/implement/SKILL.md	write	8	E1 E2 E3	changed
+skills/batch-writer/SKILL.md	write	8	E1 E2 E3	changed
+skills/unattended-orchestration/SKILL.md	write	8	E1 E2 E3	changed
+changelog.d/le-keeper-merged-hint-trailer-only-followup.md	write	30	E1 E2 E3	new

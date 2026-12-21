@@ -1,0 +1,54 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-KEEPER-MERGED-HINT-TRAILER-ONLY": {
+      "outcome": "Keep trailer-only landings visible for diagnosis while requiring verified delivery for merge claims and closure.",
+      "read_set": [
+        "src/plangraph/keeper/context_sources.py",
+        "src/plangraph/keeper/store_context.py",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/keeper/store_verbs.py",
+        "src/plangraph/keeper/store_close.py",
+        "src/plangraph/keeper/store_waiver.py",
+        "src/plangraph/keeper/fmt.py",
+        "rust/plangraph-cli/src/keeper_policy/deploy_snapshot/objects.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "deploy/systemd/plangraph-keeper.service",
+        "docs/specs/MERGE-CLOSE-DELIVERY-EVIDENCE-PER-ITEM.md",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/claim.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs",
+        "docs/keeper-operations.md",
+        "skills/implement/SKILL.md",
+        "skills/batch-writer/SKILL.md",
+        "skills/unattended-orchestration/SKILL.md",
+        "changelog.d/le-keeper-merged-hint-trailer-only-followup.md"
+      ],
+      "exports": [
+        "E1 Keeper show, brief and stale-ready digest",
+        "E2 Keeper claim and claim-batch",
+        "E3 Keeper close-merged and replan"
+      ],
+      "forbid_paths": [
+        ".github/"
+      ],
+      "smoke_checks": [
+        "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_show_and_stale_ready_label_unverified_trailers # X1 E1 B1",
+        "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_claim_ignores_spec_only_landings_for_single_and_batch # X2 E2 B2",
+        "(sb10_case='keeper_policy::refresh_preview::scope::tests::delivery::manual_and_automatic_close_share_item_delivery_proof'; cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib \"$sb10_case\" -- --list | rg -Fq \"$sb10_case: test\" && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib \"$sb10_case\" -- --exact) # X3 E3 B3"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_show_and_stale_ready_label_unverified_trailers && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_claim_ignores_spec_only_landings_for_single_and_batch && (sb10_case='keeper_policy::refresh_preview::scope::tests::delivery::manual_and_automatic_close_share_item_delivery_proof'; cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib \"$sb10_case\" -- --list | rg -Fq \"$sb10_case: test\" && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib \"$sb10_case\" -- --exact)",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 62000
+    }
+  }
+}
