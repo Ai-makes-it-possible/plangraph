@@ -1,18 +1,25 @@
 path	disposition	budget	entry points	new or changed
 capabilities.toml	write	3	Keeper policy capability	changed
 changelog.d/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.md	write	1	Keeper release note	new
+docs-map.d/a8e9443b081eeb2adf5d79f6ef613248e13843cb97166acb0b6c35599b23affe.map	write	1	Remove superseded mapping from the reviewed revision	changed
 docs/KEEPER.md	write	6	Claim and readiness behavior	changed
 docs/keeper-operations.md	write	2	Ready and claim operator notes	changed
-docs/specs/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.card.yaml	write	55	Item card	new
+docs/specs/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.card.yaml	write	65	Item card	new
 docs/specs/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.md	write	55	Item specification	new
-docs/specs/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.tree.tsv	write	19	Item write set	new
+docs/specs/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.tree.tsv	write	26	Item write set	new
+rust/plangraph-cli/src/keeper_policy.rs	write	8	Restore dispatcher without the subprocess bridge	changed
+rust/plangraph-cli/src/keeper_policy/claim_landings.rs	write	90	Remove superseded subprocess policy module	changed
 rust/plangraph-cli/src/keeper_policy/deploy_snapshot/objects.rs	write	105	Objects::diff and Objects::first_parent_has_path	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview.rs	write	1	Register native landing policy module	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/claim_landings.rs	write	100	project and is_spec_path	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	1	serve installs native claim context	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	1	Register native context binding	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim.rs	write	110	Python::bind_claim_landings and stale	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/cache.rs	write	100	Shared immutable classifications	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/direct.rs	write	130	candidate_reader and work	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/index.rs	write	150	delivery and prepare	new
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/tests.rs	write	350	Claim, ready and show regression fixtures	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/tests.rs	write	400	Claim, ready, show and cache regression fixtures	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs	write	15	Reuse spec path predicate	changed
+rust/plangraph-cli/tests/keeper_claim_landings.rs	write	235	Move claim fixture into the native policy tests	changed
+src/plangraph/keeper/context_sources.py	write	4	Restore base work index and trailer reader	changed
+src/plangraph/keeper/store_context.py	write	6	Restore base Keeper context helpers	changed

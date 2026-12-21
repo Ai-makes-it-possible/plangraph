@@ -227,17 +227,71 @@ fn keeper_allows_spec_only_claims_and_surfaces_the_landing_sha() {
 }
 
 const BRIDGE: &str = r#"
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
 from keeper_util import defn
-from plangraph.keeper import context_sources
+from plangraph.keeper import context_sources, timing
 from plangraph.keeper.errors import Refused
 from plangraph.keeper.evidence_git import GitAdapter
 from plangraph.keeper.store_context import ContextMixin
 
-adapter = GitAdapter({"demo": {"path": repo, "ref": "main"}})
+adapter = GitAdapter({"demo": {"path": repo, "ref": "main"},
+                      "alias": {"path": repo, "ref": "spec-lane"}})
 context = ContextMixin()
 context._adapter = lambda name: adapter
 indexes = context._work_indexes({"demo"}, fresh=True)
 book = context_sources.decision_book(None)
+with timing.io_budget(0):
+    pending = context._indexed_delivery(indexes, "demo:SPEC", "demo", book)
+assert pending["commits"] and "spec_landed" not in pending, pending
+retried = context._indexed_delivery(indexes, "demo:SPEC", "demo", book)
+assert retried["commits"] == [] and retried["spec_landed"] == f"spec landed {spec[:8]}", retried
+
+def scope(name, key, source):
+    raw = {**indexes[name], "commits": {key: [{"sha": source}]}}
+    raw.pop("_native_claim_projection", None)
+    return {name: raw}
+
+# Both workers read the same empty cache before either can publish its result.
+adapter._native_claim_classes = {}
+barrier, timeout = Barrier(2), timing.io_timeout
+def paired_budget(seconds):
+    barrier.wait(timeout=5)
+    return timeout(seconds)
+timing.io_timeout = paired_budget
+try:
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(context._indexed_delivery, scope("demo", "demo:CODE", code),
+                            "demo:CODE", "demo", book)
+        second = pool.submit(context._indexed_delivery, scope("alias", "alias:SPEC", spec),
+                             "alias:SPEC", "alias", book)
+        assert first.result()["commits"] and second.result()["commits"] == []
+finally:
+    timing.io_timeout = timeout
+assert adapter._native_claim_classes[repo] == {code: False, spec: True}
+
+# A cached object remains classified when only the native object walk runs out of time.
+timing.io_timeout = lambda seconds: 0 if seconds == 4 else timeout(seconds)
+try:
+    assert context._work({"key": "demo:CODE", "project": "demo"}, False)["commits"]
+    shown = context._work({"key": "alias:SPEC", "project": "alias"}, False)
+    assert shown["commits"] == [] and shown["spec_landed"] == f"spec landed {spec[:8]}", shown
+finally:
+    timing.io_timeout = timeout
+
+malformed = context._indexed_delivery(scope("demo", "b:c", spec), "a:b:c", "demo", book)
+assert "spec_landed" not in malformed, malformed
+
+class SlottedGit:
+    __slots__ = ()
+    repo_path = staticmethod(adapter.repo_path)
+    repo_ref = staticmethod(adapter.repo_ref)
+context._adapter = lambda name: SlottedGit()
+work = context._indexed_delivery(scope("demo", "demo:SPEC", spec), "demo:SPEC", "demo", book)
+assert work["commits"] == [] and work["spec_landed"] == f"spec landed {spec[:8]}", work
+context._adapter = lambda name: adapter
+
 merge_reads = []
 original_merge = context_sources._merge_of
 def merge_of(*args):

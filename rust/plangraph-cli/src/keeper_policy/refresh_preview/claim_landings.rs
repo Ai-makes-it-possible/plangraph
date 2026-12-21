@@ -14,6 +14,7 @@ pub(super) struct Projection {
     pub(super) deliveries: Candidates,
     pub(super) specs: BTreeMap<String, Value>,
     pub(super) known: Known,
+    pub(super) complete: bool,
 }
 
 /// Apply exact path checks once per object. Keep unobserved objects eligible as delivery.
@@ -47,6 +48,7 @@ pub(super) fn project(
             }
         }
     }
+    let complete = known.len() == seen.len();
     let mut specs = BTreeMap::new();
     for (key, commits) in &mut deliveries {
         commits.retain(|commit| {
@@ -61,6 +63,7 @@ pub(super) fn project(
         deliveries,
         specs,
         known,
+        complete,
     }
 }
 

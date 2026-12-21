@@ -1,6 +1,6 @@
 //! Resolve the show context before computing the displayed commit's merge proof.
-use super::{deadline, get, put};
-use crate::keeper_policy::refresh_preview::claim_landings::{project as partition, sha, spec_hint};
+use super::{cache, get, put};
+use crate::keeper_policy::refresh_preview::claim_landings::{sha, spec_hint};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
@@ -57,15 +57,14 @@ pub(super) unsafe extern "C" fn work(payload: Raw, args: Raw) -> Raw {
             if let Some(commits) = commits {
                 let key = py.decode(&key)?;
                 let limit = sources.attr("COMMIT_LIMIT")?.decode_json::<usize>()?;
-                let deadline = deadline(py, &timing)?;
-                let mut projection = py.native(|| {
-                    partition(
-                        &path,
-                        [(key.clone(), commits)].into(),
-                        Default::default(),
-                        deadline,
-                    )
-                });
+                let mut projection = cache::classify(
+                    py,
+                    &git,
+                    &repo,
+                    &path,
+                    &timing,
+                    [(key.clone(), commits)].into(),
+                )?;
                 let mut shown = projection.deliveries.remove(&key).unwrap_or_default();
                 shown.truncate(limit);
                 if let Some(commit) = shown.first_mut() {

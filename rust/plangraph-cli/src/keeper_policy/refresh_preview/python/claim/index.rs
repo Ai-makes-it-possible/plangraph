@@ -1,8 +1,6 @@
 //! Prepare a shadow delivery index without modifying the raw evidence index.
-use super::{deadline, get, lookup, put, HINT};
-use crate::keeper_policy::refresh_preview::claim_landings::{
-    project, sha, spec_hint, Candidates, Known,
-};
+use super::{cache, get, lookup, put, HINT};
+use crate::keeper_policy::refresh_preview::claim_landings::{sha, spec_hint, Candidates};
 use chrono::{DateTime, FixedOffset};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -10,7 +8,6 @@ use std::path::PathBuf;
 use super::super::{batch::invoke, Object, Python, Raw, Result};
 
 const PROJECTION: &str = "_native_claim_projection";
-const CACHE: &str = "_native_claim_classes";
 
 /// Feed existing lane, PR and decision-only logic the delivery-only commit groups.
 pub(super) unsafe extern "C" fn delivery(original: Raw, args: Raw) -> Raw {
@@ -20,6 +17,14 @@ pub(super) unsafe extern "C" fn delivery(original: Raw, args: Raw) -> Raw {
         let key = args.tuple_at(2)?;
         let home = args.tuple_at(3)?;
         let book = args.tuple_at(4)?;
+        let (namespace, bare): (Option<String>, Option<String>) = py
+            .module("plangraph.keeper.context_sources")?
+            .method("_split", &[&key])?
+            .decode_json()?;
+        if namespace.is_none() {
+            return original
+                .call_preserving_error(&[&store, &indexes, &key, &home, &book], || Ok(()));
+        }
         let overlay = indexes.method("copy", &[])?;
         let names: Vec<String> = py
             .module("builtins")?
@@ -27,7 +32,6 @@ pub(super) unsafe extern "C" fn delivery(original: Raw, args: Raw) -> Raw {
             .decode_json()?;
         let key_text = py.decode(&key)?;
         let home_text = py.decode(&home)?;
-        let bare = key_text.split_once(':').map(|(_, bare)| bare);
         let git = store.method("_adapter", &[&py.text("git")?])?;
         let mut best = None;
         for name in names {
@@ -41,7 +45,7 @@ pub(super) unsafe extern "C" fn delivery(original: Raw, args: Raw) -> Raw {
             put(py, &overlay, &name, &projection.tuple_at(0)?)?;
             let specs = projection.tuple_at(1)?;
             let local = name == home_text;
-            let keys = [Some(&*key_text), if local { bare } else { None }];
+            let keys = [Some(&*key_text), if local { bare.as_deref() } else { None }];
             let order = lookup(py, &index, "order")?;
             let mut top: Option<(u64, Value)> = None;
             for name in keys.into_iter().flatten() {
@@ -105,22 +109,20 @@ fn prepare<'py>(
     if candidates.is_empty() {
         return Ok(None);
     }
-    let fields = git.attr("__dict__")?;
-    let cache = fields.method("setdefault", &[&py.text(CACHE)?, &py.dict()?])?;
-    let known = cache
-        .method("get", &[&repo])?
-        .decode_json::<Option<Known>>()?
-        .unwrap_or_default();
     let timing = py.module("plangraph.keeper.timing")?;
     let manager = timing.method("outside_request_lock", &[])?;
     let result = py.with(&manager, |_| {
-        let limit = deadline(py, &timing)?;
-        Ok(py.native(|| project(&path, candidates, known, limit)))
+        cache::classify(py, git, &repo, &path, &timing, candidates)
     })?;
-    cache.method("__setitem__", &[&repo, &py.json(&result.known)?])?;
+    let published = lookup(py, index, PROJECTION)?;
+    if published.truth()? {
+        return Ok(Some(published));
+    }
     let ready = index.method("copy", &[])?;
     put(py, &ready, "commits", &py.json(&result.deliveries)?)?;
     let projection = py.arguments(&[&ready, &py.json(&result.specs)?])?;
-    put(py, index, PROJECTION, &projection)?;
+    if result.complete {
+        put(py, index, PROJECTION, &projection)?;
+    }
     Ok(Some(projection))
 }

@@ -1,4 +1,5 @@
 //! Install spec-landing projections at the Keeper's existing context boundaries.
+mod cache;
 mod direct;
 mod index;
 #[cfg(test)]

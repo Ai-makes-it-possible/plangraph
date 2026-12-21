@@ -2,8 +2,8 @@
 
 - plan_source: Keeper claim gate item and the PR 1560 fix brief.
 - base commit: 6e886ac6e3
-- card SHA-256: 87e71fa66bc0fb95a52663ad1e7078fe0652d90253db7aa306f5a9d8918fbab0
-- tree SHA-256: c77cec50f32dfa60717c5910c5fbbcc23b04649949ca8b838e9f2b908de06cc0
+- card SHA-256: cbaba2bc1f32b3f351efb2b6ee273866e03514b793c82d48cfa4f38bb53a7dd1
+- tree SHA-256: 2f170e3f7a7073c0e6f136f4677308725dc16f72e7872908c7bb3642d8f56ba9
 - evidence_after_deploy: Check ready, show and claim on an open item after its specification lands. Check that a mixed landing still requires reconciliation.
 
 ## Objective
@@ -14,11 +14,13 @@ Allow an item to be claimed after its specification lands.
 
 - `context_sources.py::work_index` and `context_sources.py::plan_item_commits` supply uncancelled default-branch candidates. Preserve their trailer, revert and origin checks.
 - The predicate in `delivery/classify.rs::spec_path` on the base accepts `docs/specs/`, `changelog.d/` and direct `.map` fragments under `docs-map.d/`. The shared Rust predicate uses these same paths. Require at least one changed path relative to the first parent. An empty, unreadable or mixed diff remains a delivery candidate for claim.
-- `context_sources.py::indexed_work` defines repository-local order. Apply it across full and bare item spellings. Compare eligible hints from different repositories by commit time.
+- `context_sources.py::_split` validates item keys before hint lookup. `context_sources.py::indexed_work` defines repository-local order. Apply it across full and bare item spellings. Compare eligible hints from different repositories by commit time.
 
 ## State and ownership
 
-Retain the original index for evidence. The native context attaches a separate projection to each index and reuses only successful immutable classifications in the same Git adapter. Its deadline fits within the remaining Keeper I/O budget. Partial results stay available to later generations. The classification writes no Keeper state.
+Retain the original index for evidence. The native context caches a projection only after every candidate object has been classified. A deadline or object read failure leaves the same index eligible for retry. Direct and indexed lookups share successful classifications by repository and object ID when the Git adapter supports caching. Concurrent reads merge their observations after reacquiring the interpreter lock. The classification writes no Keeper state.
+
+The write set covers the PR and its review corrections, including paths restored to their main-branch versions and paths removed from the reviewed revision.
 
 ## Call paths
 
@@ -26,12 +28,13 @@ The installed daemon in `refresh_preview/daemon.rs::serve` binds the native poli
 
 ## Reuse
 
-Read the spec and code paths through the tree walk in `deploy_snapshot/objects.rs::Objects::first_parent_diff`. Share the predicate with merge-close. The direct context reuses the existing trailer and revert reader and resolves the introducing merge only for the first displayed delivery.
+Classify spec and code paths through the tree walk in `deploy_snapshot/objects.rs::Objects::first_parent_has_path`. Share the predicate with merge-close, which reads full diffs through `Objects::first_parent_diff`. The direct context reuses the existing trailer and revert reader and resolves the introducing merge only for the first displayed delivery.
 
 ## Tests
 
 - `spec_paths_are_partitioned_from_mixed_and_code_landings` checks path boundaries, deletions, empty commits and reuse under an elapsed deadline.
 - `keeper_allows_spec_only_claims_and_surfaces_the_landing_sha` checks the native Keeper binding with Git fixtures for both claim guard modes, bare and full trailer ordering, and older code below many specs. The database portion drives public claim, ready and show.
+- The native fixture also retries an incomplete index, overlaps classifications from repository aliases, reuses the result on show, and covers malformed keys and adapters without an instance dictionary.
 
 ## Non-goals
 
