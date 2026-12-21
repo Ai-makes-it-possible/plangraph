@@ -1,0 +1,33 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SPAWN-ONE-DOOR": {
+      "outcome": "Close the fleet launch gate after every agent start and its telemetry are attributable to pg-spawnd.",
+      "read_set": [
+        "AGENTS.md",
+        "skills/router-launch/SKILL.md",
+        "docs/throughput-telemetry.md",
+        "rust/pg-spawnd/src/records_ps.rs",
+        "rust/pg-spawnd/src/run_owner_client.rs"
+      ],
+      "write_set": [
+        "docs/operations/spawn-one-door-closure.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "test -z \"$(git ls-files src/plangraph/spawner)\" && test -s docs/operations/spawn-one-door-closure.md && git diff --check",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 5900
+    }
+  }
+}

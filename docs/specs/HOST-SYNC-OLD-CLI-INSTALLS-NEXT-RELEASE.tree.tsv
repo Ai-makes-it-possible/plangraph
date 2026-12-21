@@ -1,0 +1,30 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/host_sync_release.rs	write	yes	E1 E2 E3 B1 B2 B3	changed, target 400 lines. Transactional installer and staging handoff
+rust/plangraph-cli/src/host_sync_release/build.rs	write	yes	E1 E2 E3 B1 B2 B3	changed, target 400 lines. Staged candidate binary lifetime
+rust/plangraph-cli/src/host_sync_release/claude_hooks.rs	write	yes	E1 E2 E3 E4 B1 B2 B3 B4	changed, target 400 lines. Candidate-owned hook planning and verification
+rust/plangraph-cli/src/host_sync_release/unit_plan.rs	write	yes	E1 E2 E3 E4 B1 B2 B3 B4	changed, target 400 lines. Revision-bound planning and verification boundary
+rust/plangraph-cli/src/host_sync_release/units.rs	write	yes	E1 E2 E3 E4 B1 B2 B3 B4	changed, target 400 lines. Verify observed unit bytes and state against candidate policy
+rust/plangraph-cli/src/host_sync_release/readback.rs	write	yes	E1 E2 E3 E4 B1 B2 B3 B4	changed, target 400 lines. Verified staged or installed release readback
+rust/plangraph-cli/src/host_sync_release/publication.rs	write	yes	E1 E2 E3 B1 B2 B3	changed, target 400 lines. Activation and receipt boundary
+rust/plangraph-cli/src/host_sync_release/refresh_main.rs	write	yes	E2 B2	changed, target 400 lines. Explicit main refresh preflight
+rust/plangraph-cli/src/host_sync_release/rollout.rs	write	yes	E1 B1	changed, target 400 lines. Activation and same-cycle readback lifetime
+rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs	write	yes	E1 B1	changed, target 400 lines. Scheduled preflight ordering
+rust/plangraph-cli/src/host_sync_release/rollout_preview.rs	write	yes	E1 B1	changed, target 400 lines. Read-only preview of the handoff
+rust/plangraph-cli/src/host_sync_release/rollout_unit_owner.rs	write	yes	E1 B1	changed, target 400 lines. Revision-bound unit failure attribution
+rust/plangraph-cli/tests/host_sync_release.rs	write	yes	E3 E4 B3 B4	changed, target 400 lines. Old installer and release readback fixtures
+rust/plangraph-cli/tests/host_sync_release/refresh_main.rs	write	yes	E2 B2	changed, target 400 lines. Refresh entry fixtures
+rust/plangraph-cli/tests/host_sync_rollout/timer_canary.rs	write	yes	E1 B1	changed, target 400 lines. Timer entry fixtures
+rust/plangraph-cli/tests/host_sync_rollout/unit_regressions.rs	write	yes	E1 B1 X5	changed, target 400 lines. Unit attribution with a candidate-only manifest field
+docs/fleet-sync.md	write	yes	E1	changed, short runbook update. Version compatibility and enrollment
+deploy/systemd/README.md	write	yes	E1 E2 E3	changed, short runbook update. Release preparation and activation
+docs/host-tools.md	write	yes	E1	changed, short runbook update. Host release readback
+capabilities.toml	write	yes	E1	changed, target 400 lines. Host sync capability contract
+changelog.d/HOST-SYNC-OLD-CLI-INSTALLS-NEXT-RELEASE.md	write	yes	E1	new, target 400 lines. Release note
+deploy/manifest.toml	read	yes	E1 E2 E3 B1 B2 B3	Candidate unit and config declarations
+rust/plangraph-cli/src/deploy_manifest/mod.rs	read	yes	E1 E2 E3 E4 B1 B2 B3 B4	Manifest decoding and validation
+rust/plangraph-cli/src/deploy_manifest/stamp.rs	read	yes	E1 E2 E3 E4 B1 B2 B3 B4	Revision and receipt identity
+rust/plangraph-cli/src/host_sync.rs	read	yes	E1 E2 E3 E4	CLI entry points
+rust/plangraph-cli/src/host_sync_release/fleet.rs	read	yes	E4 B4	Fleet artifact readback caller
+rust/plangraph-cli/src/host_sync_release/restart_plan.rs	read	yes	E4 B4	Restart planning uses full readback
+rust/plangraph-cli/src/host_sync_release/rollout_artifacts.rs	read	yes	E1 B1	Build-host artifact identity
+rust/plangraph-cli/src/host_sync_release/rollout_restore.rs	read	yes	E1 B1	Restore journal and prior release ownership

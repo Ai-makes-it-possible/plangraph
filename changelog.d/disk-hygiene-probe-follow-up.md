@@ -1,0 +1,2 @@
+- Report unverifiable WSL guard environment files as deploy blockers with their own diagnostic.
+- Preserve Cargo lock files when reclaiming disposable fast-check targets.

@@ -81,7 +81,13 @@ unsafe extern "C" fn gate(payload: Raw, args: Raw) -> Raw {
         {
             return Ok(Some(original));
         }
-        let project: Value = store.method("_merge_project", &[&item])?.decode_json()?;
+        let Some(project) = store
+            .attr("_merge_project")?
+            .call_preserving_error(&[&item], || Ok(()))?
+        else {
+            return Ok(None);
+        };
+        let project: Value = project.decode_json()?;
         let release_project: Value = builtins
             .method("getattr", &[&store, &py.text("_release_project")?, &none])?
             .decode_json()?;
@@ -92,7 +98,12 @@ unsafe extern "C" fn gate(payload: Raw, args: Raw) -> Raw {
         ) {
             return Ok(Some(original));
         }
-        let coverage = store.method("_frozen_release_coverage", &[&item])?;
+        let Some(coverage) = store
+            .attr("_frozen_release_coverage")?
+            .call_preserving_error(&[&item], || Ok(()))?
+        else {
+            return Ok(None);
+        };
         let reporting = builtins.method("list", &[&coverage])?.decode_json()?;
         let named = py
             .module("plangraph.keeper.evidence")?

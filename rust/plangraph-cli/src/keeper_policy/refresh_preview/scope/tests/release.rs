@@ -1,7 +1,45 @@
 //! Exercise the release hooks through Keeper's existing automatic close transaction.
 use super::{json, Object, Python};
 
+fn exercise_release_refusals(py: &Python) -> crate::keeper_policy::refresh_preview::Result<()> {
+    let mock = py.module("unittest.mock")?.attr("Mock")?;
+    let none = py.module("builtins")?.attr("None")?;
+    let yes = py.module("builtins")?.attr("True")?;
+    let project = py.text("demo")?;
+    let store = py.module("types")?.attr("SimpleNamespace")?.call(
+        &[],
+        &[("_frozen_lanes", &yes), ("_release_project", &project)],
+    )?;
+    let gate = py.release_gate(&store, &py.select_page(&none)?)?;
+    let item = py.json(&json!({"key":"demo:LIVE", "project":"demo", "state":"open"}))?;
+    let errors = py.module("plangraph.keeper.errors")?;
+    for (method, message) in [
+        ("_merge_project", "fixture repository refusal"),
+        (
+            "_frozen_release_coverage",
+            "fixture release coverage refusal",
+        ),
+    ] {
+        let refusal = errors.method(
+            "Refused",
+            &[&py.text("evidence_unverified")?, &py.text(message)?],
+        )?;
+        store.set(method, &mock.call(&[], &[("side_effect", &refusal)])?)?;
+        assert!(
+            gate.call_preserving_error(&[&item], || Ok(()))?.is_none(),
+            "{method}"
+        );
+        assert_eq!(
+            py.exception_summary()?,
+            format!("evidence_unverified: {message}")
+        );
+        store.set("_merge_project", &py.select_page(&project)?)?;
+    }
+    Ok(())
+}
+
 pub(super) fn exercise_host_sync_close<'py>(py: &'py Python) {
+    exercise_release_refusals(py).unwrap();
     let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
     let without = |value: &Object<'py>| mock.call(&[], &[("return_value", value)]).unwrap();
     let builtins = py.module("builtins").unwrap();

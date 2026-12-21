@@ -1,0 +1,12 @@
+path	disposition	budget	entry_points	label
+rust/plangraph-cli/src/bin/plangraph-replay.rs	write	400	E1 E2 E3 command and orchestration	new
+rust/plangraph-cli/src/replay_deck.rs	write	400	E1 E2 E3 manifest, receipts and comparison	new
+rust/plangraph-cli/src/lib.rs	write	-	E1 E2 E3 module registration	changed
+rust/plangraph-cli/tests/replay_deck.rs	write	400	E1 E2 E3 B1 B2, X1 E1 B1 deck_rejects_ambiguous_base_and_keeps_holdout_outside_arm, X2 E2 B1 replay_records_one_attempt_per_row_arm_across_retry, X3 E3 B2 paired_report_counts_canaries_discordance_and_incomplete_rows	new
+configuration/replay-deck.toml	write	400	E1 provenance and cohort metadata	new
+docs/operations/replay-deck.md	write	400	E1 E2 E3 deck format, trigger and runbook	new
+capabilities.toml	write	-	E1 E2 E3 register command	changed
+docs-map.d/<fragment>.map	write	400	rust/plangraph-cli/src/bin/plangraph-replay.rs to docs/operations/replay-deck.md, rust/plangraph-cli/src/replay_deck.rs to docs/operations/replay-deck.md, rust/plangraph-cli/tests/replay_deck.rs to docs/operations/replay-deck.md, configuration/replay-deck.toml to docs/operations/replay-deck.md	new
+changelog.d/AB-REPLAY-DECK.md	write	400	Release and deployment note	new
+deploy/manifest.toml	write	-	E2 register the plangraph-replay binary and deployment disposition	changed
+deploy/systemd/README.md	write	-	E2 mapped deployment documentation	changed

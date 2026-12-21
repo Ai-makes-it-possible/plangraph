@@ -1,0 +1,36 @@
+path	disposition	required	row IDs	label
+rust/pg-session-resume/src/resume.rs	write	yes	E1 E2	new
+rust/pg-session-resume/src/transcript.rs	write	yes	E2	new
+rust/pg-session-resume/src/lib.rs	write	yes	E1 E2	changed
+rust/pg-session-resume/src/system.rs	write	yes	E1 E2	changed
+rust/pg-session-resume/src/host.rs	write	yes	E1 E2	changed
+rust/pg-session-resume/src/record.rs	write	yes	E1 E2	changed
+rust/pg-session-resume/src/persist.rs	write	yes	E1 E2	changed
+rust/pg-session-resume/src/engine.rs	write	yes	E1	changed
+rust/pg-session-resume/src/main.rs	write	yes	E1	changed
+rust/pg-session-resume/tests/resume.rs	write	yes	E1 B1 X1 E2 B2 X2 X3 X6 X7 X8	new
+docs/SESSION-LIFECYCLE.md	write	yes	E1 E2	changed
+capabilities.toml	write	yes	E1	changed
+changelog.d/SESSION-CLOSE-RESUME-ON-FINDINGS.md	write	yes	B1 B2	new
+rust/pg-session-resume/tests/transcript.rs	write	yes	E2 B2 X4 X5	new
+rust/pg-session-resume/tests/common/mod.rs	write	yes	E1 E2	changed
+rust/pg-session-resume/src/contract.rs	read	yes	E1 E2	reference
+rust/pg-session-resume/src/lock.rs	read	yes	E1	reference
+docs/specs/FIX-ROUND-RESUME-THROUGH-SPAWNER.md	read	yes	E1	reference
+docs/specs/LE-WRITER-RESPAWN-STARTS-FRESH-SESSION.md	read	yes	E1	reference
+rust/pg-session-resume/src/lib.rs	read	yes	E1	reference
+rust/pg-session-resume/src/system.rs	read	yes	E1	reference
+rust/pg-session-resume/src/host.rs	read	yes	E1	reference
+rust/pg-session-resume/src/record.rs	read	yes	E1	reference
+rust/pg-session-resume/src/persist.rs	read	yes	E1	reference
+rust/pg-session-resume/src/engine.rs	read	yes	E1	reference
+rust/pg-session-resume/src/main.rs	read	yes	E1	reference
+docs/SESSION-LIFECYCLE.md	read	yes	E1	reference
+capabilities.toml	read	yes	E1	reference
+rust/pg-session-resume/tests/common/mod.rs	read	yes	E1	reference
+rust/pg-session-resume/src/deliver.rs	read	yes	E1 E2	prerequisite
+rust/pg-session-resume/src/launch.rs	read	yes	E1 E2	prerequisite
+docs/specs/SESSION-CLOSE-FINDINGS-CONTRACT.md	read	yes	E1 E2	prerequisite
+docs/specs/SESSION-CLOSE-LAUNCH-WRAPPER.md	read	yes	E1 E2	prerequisite
+deploy/systemd/pg-session-resume.timer	read	yes	E1 E2	reference
+rust/pg-spawnd/src/session/placement.rs	read	yes	E1	reference

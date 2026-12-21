@@ -146,13 +146,6 @@ fn sweep(primary: &Path, scope: Sweep<'_>, report: &mut Report) -> io::Result<u6
                         .push(format!("{} (idle grace)", dir.display()));
                     continue;
                 }
-                let cargo_locks = cancelled.then(|| hold_cargo_locks(&dir));
-                if matches!(cargo_locks, Some(None)) {
-                    report
-                        .skipped
-                        .push(format!("{} (Cargo lock held)", dir.display()));
-                    continue;
-                }
                 freed = freed.saturating_add(remove_idle(
                     &root,
                     &dir,
@@ -224,16 +217,17 @@ fn remove_idle(
     report: &mut Report,
 ) -> io::Result<u64> {
     let bytes = slot_size(dir).unwrap_or(0);
-    match remove_guarded_if(
+    match remove_idle_target(
         root,
         dir,
         apply,
         (repo, Some(state), "dead-run-cargo-target"),
-        |_| true,
     ) {
         Ok(true) => {
             if apply {
-                let _ = fs::remove_file(cargo_pool::lease_file_path(dir)?);
+                if let Ok(receipt) = cargo_pool::lease_file_path(dir) {
+                    let _ = fs::remove_file(receipt);
+                }
             }
             report.actions.push(format!(
                 "{} {} (dead run target)",
@@ -242,7 +236,13 @@ fn remove_idle(
             ));
             Ok(bytes)
         }
-        Ok(false) => Ok(0),
+        Ok(false) => {
+            report.skipped.push(format!(
+                "{} (active reference or process evidence unavailable)",
+                dir.display()
+            ));
+            Ok(0)
+        }
         Err(error) => {
             report.skipped.push(format!("{} ({error})", dir.display()));
             Ok(0)

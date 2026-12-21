@@ -1,0 +1,69 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PIPELINE-BASELINE-S1-GITHUB-INGEST": {
+      "outcome": "Ingest GitHub PR and attempt evidence into Postgres with durable cursors and expose covered baseline views for lead time, green wait, CI cost and fix rounds.",
+      "read_set": [
+        "rust/plangraph-cli/src/ci_watch/flake_artifact/mod.rs",
+        "rust/plangraph-cli/src/ci_watch/scan.rs",
+        "rust/plangraph-cli/src/ci_watch/timing/mod.rs",
+        "rust/plangraph-cli/src/throughput/landings.rs",
+        "rust/pg-telemetry/tests/postgres.rs"
+      ],
+      "write_set": [
+        "rust/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust/pg-github-read/Cargo.toml",
+        "rust/pg-github-read/src/lib.rs",
+        "rust/plangraph-cli/Cargo.toml",
+        "rust/plangraph-cli/src/ci_watch/github.rs",
+        "rust/pg-telemetry/Cargo.toml",
+        "rust/pg-telemetry/src/lib.rs",
+        "rust/pg-telemetry/src/main.rs",
+        "rust/pg-telemetry/src/github_ingest.rs",
+        "rust/pg-telemetry/src/github_schema_sql.rs",
+        "rust/pg-telemetry/src/github_views_sql.rs",
+        "rust/pg-telemetry/tests/github_ingest.rs",
+        "docs/pipeline-baseline-telemetry.md",
+        "changelog.d/PIPELINE-BASELINE-S1-GITHUB-INGEST.md",
+        "rust/plangraph-cli/src/ci_watch/tests.rs",
+        "docs/keeper-postgres.md",
+        "rust/pg-telemetry/src/github_ingest/persist.rs",
+        "rust/pg-telemetry/tests/github_ingest/views.rs",
+        "capabilities.toml",
+        "docs/host-tools.md",
+        "docs/landing-train.md",
+        "docs-map.d/b3565920351fe1c762f783da99023e9138e80170c0e58edccd18c38c09dcd4b3.map",
+        "docs-map.d/850b1450555de8532e50c9375397c29a0adad0310068cb6b6297e557ad6e123f.map",
+        "docs-map.d/8c1466b79a6415062e7d51ce3611cdb5d0ec72d7ac9ea462a942a9e86c056e63.map",
+        "docs-map.d/1a6afa5cdc3f3919535e612791865e517b5cb5bf25e80b2e3324b28e4a910256.map",
+        "docs-map.d/ff01341a422ad1addb9a077ef76ff1eb6333f8d27a4b4d4223fae9bf5e53dbb0.map",
+        "docs-map.d/87022dd4c215a50220e879e46e84c6e33f9d6c68daf0349b8b4f9643753c9dee.map",
+        "docs-map.d/454e03a90a0bfbb4e95988300b2ce55ed3f6b00838c2c8bd3c490dd5ca9618c4.map"
+      ],
+      "exports": [
+        "telemetry.pr",
+        "telemetry.ci_run",
+        "telemetry.ingest_pending",
+        "telemetry.ingest_gap",
+        "telemetry.baseline_daily"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib ci_watch:: && cargo test --locked --manifest-path rust/Cargo.toml -p pg-telemetry --test github_ingest -- --include-ignored",
+      "heldout_check": null,
+      "window_class": "256k",
+      "risk_tags": [
+        "migration",
+        "money",
+        "public-contract"
+      ],
+      "estimate_tokens": 62000
+    }
+  }
+}

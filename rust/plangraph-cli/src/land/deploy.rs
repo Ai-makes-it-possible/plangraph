@@ -311,10 +311,7 @@ pub fn plan_with_roles(
                         e.1.extend(part.items.iter().cloned());
                     }
                     Err(found) => {
-                        let why: Vec<_> = found
-                            .iter()
-                            .map(|f| format!("missing {} {}", f.kind, f.name))
-                            .collect();
+                        let why: Vec<_> = found.iter().map(Finding::message).collect();
                         refuse(family, Some(host), part.pr, &part.items, why.join(", "));
                     }
                 }

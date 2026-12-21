@@ -28,8 +28,18 @@ Invocations that allow legacy placement use `PLANGRAPH_CARGO_TARGET_DIR` or
 `~/.cache/plangraph/cargo-target` when the list is empty. Worktree placement
 is independent.
 
+The local pressure hold applies to native admission, profile placement and
+`host build-target` previews. A held filesystem returns `disk_low` before drive
+selection or inherited pin validation. The startup writability probe resolves
+the target independently of a sampled hold so it can report filesystem access
+while builds are paused. See the
+[profile and native admission checks](../../rust/worker-core/src/cargo_build_profile.rs#L22-L56),
+[child placement](../../rust/worker-core/src/cargo_build_target.rs#L86-L105),
+and [startup writability probe](../../rust/pg-spawnd/src/host_tools.rs#L73-L78).
+
 Each build run keeps its admitted primary at `<mount>/plangraph/cargo-target`.
-Build slots use the sibling `cargo-target-pool`. A later build may choose a
+Build slots use the sibling `cargo-target-pool`. Reviews use a private Cargo target
+under their launch directory. A later build may choose a
 different disk and use the idle or empty cache already there. Disk hygiene
 discovers all configured, present build pools, including disks below the build
 admission floor. It reports offline or read-only roots and keeps paths protected
@@ -94,8 +104,10 @@ Caller and per-worktree target overrides are replaced; children also receive
 `PLANGRAPH_CARGO_TARGET_CAP_GB` or the host file `cargo-target-cap-gb` under
 `$XDG_CONFIG_HOME/plangraph` (default `~/.config/plangraph`). It defaults to
 32 GiB per target or pool slot, above the measured 20.9 to 25.9 GB of a cold
-full-workspace debug test build. Post-run trimming targets 75% of the cap by
-evicting eligible [idle variants](../host-tools.md#rust-host-tools-disk-hygiene), oldest first.
+full-workspace debug test build. Routine post-run trimming starts above the cap
+and evicts eligible [idle variants](../host-tools.md#rust-host-tools-disk-hygiene),
+oldest first, until usage reaches the cap. Pre-push trimming keeps its
+75% target for idle variants.
 If the target is still above the cap, trimming can remove Cargo-marked debug
 profiles. Over-cap busy hosts refuse a building role with
 `cargo_target_cap`, which names the measured cache path. If a conflicting lease
@@ -144,7 +156,7 @@ launcher and Rust Cargo pool use POSIX flock on Unix and matching file sharing
 modes on Windows. Runs hold shared leases. Timer ranking takes an exclusive
 lease for each slice, and the selected candidate keeps its lease through the
 final proof and removal. Hygiene reports a held lease and keeps the candidate.
-The lock file stays in place after release.
+The lock file stays in place after release and after its target directory is removed.
 
 Hygiene resolves `PLANGRAPH_CARGO_TARGET_DIR` with the same home expansion and
 absolute-path rules as `host_ready.shared_cargo_target`, defaulting to
@@ -158,6 +170,16 @@ prevent reclaim. Hygiene also removes detached `*-fast` worktrees after
 two hours without writes, including on disks above the cleanup threshold.
 It checks process references again before removing a tree and requires its
 commit to remain reachable from a Git ref.
+
+### Review attempt Cargo cleanup
+
+The native supervisor can reclaim an adapter's private `cargo-target` once it
+records the review exit, reaps the child, and confirms that its process group
+is empty. It captures the original directory before launch and checks the
+directory identity, exclusive lease, mount and cleanup policy at removal.
+This leaves the rest of the review scratch available for diagnosis. The launcher
+can reclaim a private target it has never handed to a reviewer. A dispatched
+attempt without supervision evidence requires a complete host process inventory.
 
 ### Fast-checks Cargo pool admission
 
@@ -230,8 +252,17 @@ Under pressure the timer can reclaim Cargo-marked private targets in approved
 cache and scratch locations and ignored, untracked `rust/target` directories
 in registered worktrees after 30 minutes without writes. Pins, live run records,
 process references, foreign ownership, leases and mount boundaries protect
-individual candidates. Admission and post-run trimming retain their existing
-host-wide build checks.
+individual candidates. The synchronous push cap and post-run trim defer shared
+cache eviction while a build is running anywhere on the host or a process has a
+reference inside the target. The process probe reads working directories,
+executables, roots and open file paths. The `CARGO_TARGET_DIR` setting inherited
+by preflight's cleanup command does not by itself count as a reference. See the
+[process probe](../../rust/worker-core/src/disk_runtime.rs#L145-L172) and
+[shared-cache busy check](../../rust/worker-core/src/disk_runtime.rs#L406-L413).
+
+Cleanup tests use the production inventory scanner with the fixture process's
+kernel records so unrelated host processes cannot invalidate the assertions.
+[Fixture process inventory](../../rust/worker-core/src/disk_runtime_test_support.rs).
 
 Pool trimming can keep a shared debug profile and evict a stale build unit
 within it. The timer rechecks the newest unit before removal. A slot total

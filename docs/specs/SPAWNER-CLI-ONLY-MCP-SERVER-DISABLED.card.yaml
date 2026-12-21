@@ -1,0 +1,56 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SPAWNER-CLI-ONLY-MCP-SERVER-DISABLED": {
+      "outcome": "Prepare the installed CLI guidance and a regression check for the project MCP cutover.",
+      "read_set": [
+        "rust/pg-spawnd/src/run_query_cli.rs",
+        "rust/plangraph-cli/src/review.rs",
+        "tools/plangraph-spawn",
+        "rust/pg-policy/tests/repository_configuration.rs",
+        "rust/pg-spawnd/src/bin/plangraph-spawn.rs",
+        "changelog.d/MCP-SPAWNER-PROJECT-SERVER.md",
+        ".mcp.json",
+        ".claude/settings.json",
+        "tests/test_mcp_json_spawner.py"
+      ],
+      "write_set": [
+        "docs/SPAWNER.md",
+        "skills/attended-implementer/SKILL.md",
+        "skills/attended-implementer/references/coordination.md",
+        "skills/attended-implementer/references/operating-model.md",
+        "skills/attended-implementer/references/placement.md",
+        "skills/plangraph-spawn/SKILL.md",
+        "skills/route-question/SKILL.md",
+        "skills/router-heartbeat/SKILL.md",
+        "skills/router-launch/SKILL.md",
+        "skills/routing-registry/SKILL.md",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/spawner_cli_skill_tests.rs",
+        "changelog.d/SPAWNER-CLI-ONLY-MCP-SERVER-DISABLED.md",
+        "docs-map.d/e02195c366b105155cf1ec736b967690e2798b72eace76b21261e3d5a598592a.map",
+        "capabilities.toml"
+      ],
+      "exports": [
+        "plangraph-spawn spawn",
+        "plangraph-spawn status",
+        "plangraph-spawn result",
+        "plangraph-spawn wait"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib spawner_cli_only_ && cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test repository_configuration",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 17600
+    }
+  }
+}

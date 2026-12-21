@@ -1,0 +1,24 @@
+path	disposition	required	row IDs	label
+rust/worker-core/src/bin/pg-worktree-sweep.rs	write	yes	E1 B1	changed, target 400 lines. Scheduled maintenance command and bounded preview
+rust/worker-core/src/reaper.rs	write	yes	E1 B1	changed, target 400 lines. Register the retained-record maintenance operation
+rust/worker-core/src/reaper/run_retention.rs	write	yes	E1 B1	new, target 400 lines. Archive eligibility, durable publication and compact record
+rust/pg-spawnd/src/records.rs	write	yes	E2 B2	changed, target 400 lines. Historical result hydration for supported readers
+rust/pg-spawnd/src/records_inventory.rs	write	yes	E2 B2	changed, target 400 lines. Preserve terminal and ownership behavior for compact records
+rust/worker-core/tests/run_record_retention.rs	write	yes	E1 B1	new, target 400 lines. Scheduled pass preview, crash and retry checks
+rust/pg-spawnd/src/runs_record_tests.rs	write	yes	E2 B2 X2	changed, target 400 lines. Historical result and compact record compatibility
+rust/worker-core/src/reap_run_dirs.rs	write	yes	E1 B1	changed, target 400 lines. Protect the digest from approved legacy quarantine and deletion
+docs/spawner-ps.md	write	yes	E2 B2	changed, short runbook update. Compact record readback
+docs/pg-reap.md	write	yes	E1	changed, target 400 lines. State coverage, archive readback and recovery
+capabilities.toml	write	yes	E1	changed, target 400 lines. Scheduled sweep capability
+changelog.d/RUN-RECORD-RETENTION.md	write	yes	E1	new, target 400 lines. Release note
+docs-map.d/26ee58765551ae103f57ce0b09ca19f7f9fb230e971c42d92a2371210f6911a8.map	write	yes	E1	new, target 400 lines. Map the new archive module to the sweep documentation
+docs-map.d/986fa8340bf00dea1a42807dc4d9122cf4b606e0e89dafc43bdc3c595f72a473.map	write	yes	E1 B1	new, one mapping. Map the new scheduled archive test to the sweep documentation
+src/plangraph/keeper/run_records.py	read	yes	E2 B2	Unchanged Keeper compatibility interface
+src/plangraph/fleet_snapshot.py	read	yes	E2 B2	Fields read by Keeper fleet projection
+rust/worker-core/src/sweep_runs.rs	read	yes	E1 B1	Callable reaper predicate for released ownership and survivors
+rust/worker-core/src/run/record.rs	read	yes	E1 B1	Shared terminal status vocabulary consumed by the reaper predicate
+rust/pg-spawnd/src/run_owner_client.rs	read	yes	E2 B2	Settlement contract for placement and inventory readback
+deploy/systemd/pg-worktree-sweep.service	read	yes	E1 B1	Existing scheduled invocation
+rust/plangraph-cli/src/throughput/runs.rs	read	yes	E2 B2	Historical ledger and run inputs
+rust/worker-core/src/run/record_io.rs	read	yes	E1 B1	Private atomic record writer
+docs/specs/HAND-WRITER-CLONE-REAPER.md	read	yes	E1	Existing scheduled cleanup ownership

@@ -1,54 +1,57 @@
-{
-  "project": "plangraph",
-  "cards": {
-    "LE-KEEPER-MERGED-HINT-TRAILER-ONLY": {
-      "outcome": "Keep trailer-only landings visible for diagnosis while requiring verified delivery for merge claims and closure.",
-      "read_set": [
-        "src/plangraph/keeper/context_sources.py",
-        "src/plangraph/keeper/store_context.py",
-        "src/plangraph/keeper/store_read.py",
-        "src/plangraph/keeper/store_verbs.py",
-        "src/plangraph/keeper/store_close.py",
-        "src/plangraph/keeper/store_waiver.py",
-        "src/plangraph/keeper/fmt.py",
-        "rust/plangraph-cli/src/keeper_policy/deploy_snapshot/objects.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
-        "deploy/systemd/plangraph-keeper.service",
-        "docs/specs/MERGE-CLOSE-DELIVERY-EVIDENCE-PER-ITEM.md",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs"
-      ],
-      "write_set": [
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/claim.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs",
-        "docs/keeper-operations.md",
-        "skills/implement/SKILL.md",
-        "skills/batch-writer/SKILL.md",
-        "skills/unattended-orchestration/SKILL.md",
-        "changelog.d/le-keeper-merged-hint-trailer-only-followup.md"
-      ],
-      "exports": [
-        "E1 Keeper show, brief and stale-ready digest",
-        "E2 Keeper claim and claim-batch",
-        "E3 Keeper close-merged and replan"
-      ],
-      "forbid_paths": [
-        ".github/"
-      ],
-      "smoke_checks": [
-        "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_show_and_stale_ready_label_unverified_trailers # X1 E1 B1",
-        "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_claim_ignores_spec_only_landings_for_single_and_batch # X2 E2 B2",
-        "(sb10_case='keeper_policy::refresh_preview::scope::tests::delivery::manual_and_automatic_close_share_item_delivery_proof'; cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib \"$sb10_case\" -- --list | rg -Fq \"$sb10_case: test\" && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib \"$sb10_case\" -- --exact) # X3 E3 B3"
-      ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_show_and_stale_ready_label_unverified_trailers && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_claim_ignores_spec_only_landings_for_single_and_batch && (sb10_case='keeper_policy::refresh_preview::scope::tests::delivery::manual_and_automatic_close_share_item_delivery_proof'; cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib \"$sb10_case\" -- --list | rg -Fq \"$sb10_case: test\" && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib \"$sb10_case\" -- --exact)",
-      "window_class": "128k",
-      "risk_tags": [
-        "public-contract",
-        "live-step"
-      ],
-      "estimate_tokens": 62000
-    }
-  }
-}
+project: plangraph
+cards:
+  LE-KEEPER-MERGED-HINT-TRAILER-ONLY:
+    outcome: Keep an item claimable after a spec-only landing and show its commit SHA.
+    read_set:
+      - .github/workflows/tests.yml
+      - deploy/systemd/plangraph-keeper.service
+      - docs/specs/MERGE-CLOSE-DELIVERY-EVIDENCE-PER-ITEM.md
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/installation.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs
+      - rust/test_support/keeper_postgres.rs
+      - rust/test_support/python.rs
+      - rust/pg-policy/src/line_policy.rs
+      - src/plangraph/keeper/context_sources.py
+      - src/plangraph/keeper/daemon.py
+      - src/plangraph/keeper/evidence_git.py
+      - src/plangraph/keeper/store_context.py
+      - src/plangraph/keeper/store_runs.py
+      - src/plangraph/keeper/timing.py
+      - src/plangraph/views.py
+      - tests/keeper_util.py
+    write_set:
+      - capabilities.toml
+      - changelog.d/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.md
+      - docs-map.d/a8e9443b081eeb2adf5d79f6ef613248e13843cb97166acb0b6c35599b23affe.map
+      - docs/KEEPER.md
+      - docs/keeper-operations.md
+      - docs/specs/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.card.yaml
+      - docs/specs/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.md
+      - docs/specs/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.tree.tsv
+      - rust/plangraph-cli/src/keeper_policy.rs
+      - rust/plangraph-cli/src/keeper_policy/claim_landings.rs
+      - rust/plangraph-cli/src/keeper_policy/deploy_snapshot/objects.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/claim_landings.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/cache.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/direct.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/index.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/tests.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs
+      - rust/plangraph-cli/tests/keeper_claim_landings.rs
+      - src/plangraph/keeper/context_sources.py
+      - src/plangraph/keeper/store_context.py
+    exports:
+      - spec landed SHORT_SHA
+    forbid_paths: [tools/new_code_allowlist.txt]
+    smoke_checks: [git diff --check]
+    check_cmd: cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_policy::refresh_preview::python::claim::tests
+    heldout_check: null
+    window_class: 128k
+    risk_tags: [public-contract]
+    estimate_tokens: 18000

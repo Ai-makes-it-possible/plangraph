@@ -1,0 +1,152 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SESSION-CLOSE-LAUNCH-WRAPPER": {
+      "outcome": "Record the claim wrapper and child identity durably before findings can be accepted.",
+      "read_set": [
+        "rust/pg-session-resume/src/record.rs",
+        "rust/pg-session-resume/src/lock.rs",
+        "rust/pg-session-resume/src/persist.rs",
+        "deploy/systemd/pg-session-resume.service",
+        "rust/pg-session-resume/src/lib.rs",
+        "rust/pg-session-resume/src/agent.rs",
+        "rust/pg-session-resume/src/host.rs",
+        "rust/pg-session-resume/src/system.rs",
+        "rust/pg-session-resume/src/main.rs",
+        "docs/SESSION-LIFECYCLE.md",
+        "capabilities.toml",
+        "rust/pg-session-resume/tests/common/mod.rs",
+        "rust/pg-session-resume/src/contract.rs",
+        "rust/pg-session-resume/src/deliver.rs",
+        "docs/specs/SESSION-CLOSE-FINDINGS-CONTRACT.md"
+      ],
+      "write_set": [
+        "rust/pg-session-resume/src/launch.rs",
+        "rust/pg-session-resume/src/lib.rs",
+        "rust/pg-session-resume/src/agent.rs",
+        "rust/pg-session-resume/src/host.rs",
+        "rust/pg-session-resume/src/system.rs",
+        "rust/pg-session-resume/src/main.rs",
+        "rust/pg-session-resume/tests/launch.rs",
+        "docs/SESSION-LIFECYCLE.md",
+        "capabilities.toml",
+        "changelog.d/SESSION-CLOSE-LAUNCH-WRAPPER.md",
+        "rust/pg-session-resume/tests/common/mod.rs"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "for selected in 'binary(=launch) & test(=sidecar_has_wrapper_identity_before_child_argv_is_delivered)' 'binary(=launch) & test(=killed_tick_leaves_a_recoverable_launch)' 'binary(=launch) & test(=sidecar_records_child_exit_after_writer_exited)' 'binary(=launch) & test(=unrelated_shell_with_handle_and_resume_flag_is_never_adopted)' 'binary(=launch) & test(=adoption_needs_claim_env_cwd_and_start_time)' 'binary(=launch) & test(=sidecar_is_not_loaded_as_a_launch_record)'; do cargo nextest run --offline --locked --manifest-path rust/Cargo.toml --no-tests=fail -p pg-session-resume -E \"$selected\" || exit $?; done",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 15800
+    }
+  },
+  "spec_facts": {
+    "verification": [
+      {
+        "id": "X1",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B1",
+        "path": "rust/pg-session-resume/tests/launch.rs",
+        "name": "sidecar_has_wrapper_identity_before_child_argv_is_delivered",
+        "label": "new",
+        "detail": "Use the wrapper CLI and a fixture that verifies the owner sidecar exists on entry and that exact argv and child exit are recorded.",
+        "cargo_target": "launch",
+        "test_path": "sidecar_has_wrapper_identity_before_child_argv_is_delivered"
+      },
+      {
+        "id": "X2",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-session-resume/tests/launch.rs",
+        "name": "killed_tick_leaves_a_recoverable_launch",
+        "label": "new",
+        "detail": "Interrupt the tick and atomically rewrite the JSON while a fixture wrapper holds the stable lock. Verify the same claim remains recoverable, a second wrapper cannot launch, and observation never truncates the sidecar.",
+        "cargo_target": "launch",
+        "test_path": "killed_tick_leaves_a_recoverable_launch"
+      },
+      {
+        "id": "X3",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B1",
+        "path": "rust/pg-session-resume/tests/launch.rs",
+        "name": "sidecar_records_child_exit_after_writer_exited",
+        "label": "new",
+        "detail": "Assert the sidecar retains original identity and records exit for a short-lived fixture writer.",
+        "cargo_target": "launch",
+        "test_path": "sidecar_records_child_exit_after_writer_exited"
+      },
+      {
+        "id": "X4",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-session-resume/tests/launch.rs",
+        "name": "unrelated_shell_with_handle_and_resume_flag_is_never_adopted",
+        "label": "new",
+        "detail": "Confirm an unrelated fixture process with matching visible text cannot replace the recorded child.",
+        "cargo_target": "launch",
+        "test_path": "unrelated_shell_with_handle_and_resume_flag_is_never_adopted"
+      },
+      {
+        "id": "X5",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-session-resume/tests/launch.rs",
+        "name": "adoption_needs_claim_env_cwd_and_start_time",
+        "label": "new",
+        "detail": "Exercise one mismatching field per fixture and ensure each refuses identity adoption.",
+        "cargo_target": "launch",
+        "test_path": "adoption_needs_claim_env_cwd_and_start_time"
+      },
+      {
+        "id": "X6",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B2",
+        "path": "rust/pg-session-resume/tests/launch.rs",
+        "name": "sidecar_is_not_loaded_as_a_launch_record",
+        "label": "new",
+        "detail": "Run the production record loader against the fixture state and assert it discovers only its launch record.",
+        "cargo_target": "launch",
+        "test_path": "sidecar_is_not_loaded_as_a_launch_record"
+      }
+    ],
+    "docs_map_prerequisites": [
+      {
+        "owner": "docs-map owner",
+        "source": "rust/pg-session-resume/**",
+        "target": "docs/SESSION-LIFECYCLE.md",
+        "keeper_key": "plangraph:SESSION-CLOSE-DOCS-MAP",
+        "key_status": "proposed for registration"
+      }
+    ],
+    "dependencies": [
+      {
+        "key": "plangraph:SESSION-CLOSE-FINDINGS-CONTRACT",
+        "requirement": "Shared reader, producer and status/head contract landed."
+      },
+      {
+        "key": "plangraph:SESSION-CLOSE-DOCS-MAP",
+        "requirement": "Proposed for registration. Package-wide lifecycle source mapping landed."
+      }
+    ]
+  }
+}

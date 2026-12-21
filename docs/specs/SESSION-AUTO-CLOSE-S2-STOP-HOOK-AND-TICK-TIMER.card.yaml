@@ -1,0 +1,37 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SESSION-AUTO-CLOSE-S2-STOP-HOOK-AND-TICK-TIMER": {
+      "outcome": "Activate the workstation timer and Claude Stop hook with paired lifecycle evidence.",
+      "read_set": [
+        "deploy/manifest.toml",
+        "deploy/systemd/pg-session-resume.service",
+        "deploy/systemd/pg-session-resume.timer",
+        "rust/pg-session-resume/src/main.rs",
+        "docs/SESSION-LIFECYCLE.md",
+        "rust/worker/src/attempt.rs"
+      ],
+      "write_set": [
+        "docs/SESSION-LIFECYCLE.md",
+        "changelog.d/SESSION-AUTO-CLOSE-S2.md"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "rg -Fx '### Workstation timer and Stop hook activation' docs/SESSION-LIFECYCLE.md && rg -Fx 'Deployment evidence: matching stop, resume and resume-acked' docs/SESSION-LIFECYCLE.md",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 6200,
+      "check_kind": "change"
+    }
+  },
+  "spec_facts": {
+    "verification": []
+  }
+}

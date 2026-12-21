@@ -3,10 +3,16 @@ use pg_worker_core::run::supervise::FinishHook;
 use std::{collections::BTreeMap, path::Path};
 
 #[cfg(unix)]
-use std::{fs, io, path::PathBuf, process::Command};
-
+use pg_worker_core::{
+    cargo_cache::{ReviewCargoTarget, REVIEW_SCRATCH_PREFIX},
+    run::{record::RunRecord, supervise::ReapedAttempt},
+};
 #[cfg(unix)]
-const SCRATCH_PREFIX: &str = "plangraph-claude-review-";
+use std::{
+    io::{self, Write},
+    process::Command,
+};
+
 #[cfg(unix)]
 const TARGET: &str = "CARGO_TARGET_DIR";
 
@@ -29,51 +35,20 @@ impl From<LaunchSpec> for PreparedLaunch {
 /// Reclaim a prepared target if its launch is discarded before supervision.
 pub(crate) struct PendingTarget {
     #[cfg(unix)]
-    owned: Option<OwnedTarget>,
+    owned: Option<ReviewCargoTarget>,
 }
 
 impl Drop for PendingTarget {
     fn drop(&mut self) {
         #[cfg(unix)]
         if let Some(owned) = &self.owned {
-            if !matches!(owned.reclaim(None), Ok(true)) {
-                eprintln!("review Cargo target reclaim skipped after discarded launch");
+            if !matches!(owned.reclaim_before_launch(), Ok(true)) {
+                let _ = writeln!(
+                    io::stderr().lock(),
+                    "review Cargo target reclaim skipped after discarded launch"
+                );
             }
         }
-    }
-}
-
-#[cfg(unix)]
-#[derive(Clone)]
-struct OwnedTarget {
-    state: PathBuf,
-    boundary: PathBuf,
-    target: PathBuf,
-    original: fs::Metadata,
-}
-
-#[cfg(unix)]
-impl OwnedTarget {
-    /// Capture the verified directory identity before handing the attempt to the supervisor.
-    fn from_env(state: &Path, run_id: &str, env: &BTreeMap<String, String>) -> Option<Self> {
-        let (boundary, target, original) = private_target(state, run_id, env)?;
-        Some(Self {
-            state: state.into(),
-            boundary,
-            target,
-            original,
-        })
-    }
-
-    /// Run the same boundary and lease checks for discarded and finished attempts.
-    fn reclaim(&self, repo: Option<&Path>) -> io::Result<bool> {
-        pg_worker_core::cargo_cache::reclaim_finished_review_target_for(
-            &self.boundary,
-            &self.target,
-            &self.original,
-            repo,
-            Some(&self.state),
-        )
     }
 }
 
@@ -104,7 +79,7 @@ pub(crate) fn prepare(
         }
     }
     let scratch = tempfile::Builder::new()
-        .prefix(SCRATCH_PREFIX)
+        .prefix(REVIEW_SCRATCH_PREFIX)
         .tempdir_in(boundary)?;
     let target = scratch.path().join("cargo-target");
     record_io::create_private_dir(&target)?;
@@ -127,12 +102,12 @@ pub(crate) fn handoff(
     if !env.contains_key(TARGET) {
         return Ok(None);
     }
-    let owned = OwnedTarget::from_env(state, run_id, env).ok_or_else(|| {
+    let owned = private_target(state, run_id, env).ok_or_else(|| {
         io::Error::other("review Cargo target is outside launch scratch or unavailable")
     })?;
-    let reserved = owned.target == scratch.path().join("cargo-target");
+    let reserved = owned.path() == scratch.path().join("cargo-target");
     if dry_run {
-        if !reserved && !owned.reclaim(None)? {
+        if !reserved && !owned.reclaim_before_launch()? {
             return Err(io::Error::other(
                 "dry-run review Cargo target could not be reclaimed",
             ));
@@ -158,9 +133,9 @@ pub(crate) fn finishing(
     if let Some(owned) = pending
         .as_ref()
         .and_then(|target| target.owned.clone())
-        .or_else(|| OwnedTarget::from_env(state, run_id, env))
+        .or_else(|| private_target(state, run_id, env))
     {
-        let cleanup = move |record: &mut pg_worker_core::run::record::RunRecord, survivors| {
+        let cleanup = move |record: &mut RunRecord, survivors, reaped: Option<&ReapedAttempt>| {
             let reason = if survivors {
                 Some("survivors")
             } else {
@@ -168,7 +143,7 @@ pub(crate) fn finishing(
                     .get("repo")
                     .and_then(serde_json::Value::as_str)
                     .map(Path::new);
-                match owned.reclaim(repo) {
+                match owned.reclaim(repo, reaped) {
                     Ok(true) => None,
                     Ok(false) => Some("leased_or_changed"),
                     Err(_) => Some("guard_or_removal_failed"),
@@ -184,7 +159,7 @@ pub(crate) fn finishing(
         };
         let finish_cleanup = cleanup.clone();
         return hook
-            .before_terminal(move |record| {
+            .before_terminal(move |record, reaped| {
                 // A dropped RunSpec still reclaims on start failure. Once the monitor reaches
                 // terminal processing it owns cleanup, including groups with surviving children.
                 if let Some(mut target) = pending {
@@ -193,10 +168,10 @@ pub(crate) fn finishing(
                 let survivors = record
                     .get("survivors")
                     .is_some_and(|value| !value.is_null());
-                finish_cleanup(record, survivors);
+                finish_cleanup(record, survivors, reaped);
             })
-            .with_survivor_cleanup(move |record| {
-                if cleanup(record, false) {
+            .with_survivor_cleanup(move |record, reaped| {
+                if cleanup(record, false, reaped) {
                     let _ = record.push_event(serde_json::json!({
                         "event": "review_cargo_reclaimed_after_survivors",
                     }));
@@ -213,24 +188,9 @@ fn private_target(
     state: &Path,
     run_id: &str,
     env: &BTreeMap<String, String>,
-) -> Option<(PathBuf, PathBuf, fs::Metadata)> {
-    if !pg_worker_core::run::record::valid_run_id(run_id) {
-        return None;
-    }
-    let boundary = state.canonicalize().ok()?.join("launch").join(run_id);
+) -> Option<ReviewCargoTarget> {
     let target = Path::new(env.get(TARGET)?);
-    let scratch = target.parent()?;
-    if scratch.parent()? != boundary
-        || !scratch.file_name()?.to_str()?.starts_with(SCRATCH_PREFIX)
-        || target != scratch.join("cargo-target")
-        || target.canonicalize().ok()? != target
-    {
-        return None;
-    }
-    let owned = target.symlink_metadata().ok()?;
-    owned
-        .is_dir()
-        .then(|| (boundary, target.to_path_buf(), owned))
+    ReviewCargoTarget::capture(state, run_id, target)
 }
 
 #[cfg(all(test, unix))]
@@ -248,17 +208,8 @@ mod tests {
         fs::create_dir_all(&target).unwrap();
         fs::write(target.join("artifact"), "fixture").unwrap();
         let env = BTreeMap::from([("CARGO_TARGET_DIR".into(), target.display().to_string())]);
-        let (boundary, target, original) = private_target(&state, run_id, &env).unwrap();
-        assert!(
-            pg_worker_core::cargo_cache::reclaim_finished_review_target_for(
-                &boundary,
-                &target,
-                &original,
-                None,
-                Some(&state),
-            )
-            .unwrap()
-        );
+        let owned = private_target(&state, run_id, &env).unwrap();
+        assert!(owned.reclaim_before_launch().unwrap());
         assert!(!target.exists());
     }
 

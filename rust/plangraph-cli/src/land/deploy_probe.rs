@@ -5,9 +5,22 @@ use std::process::Command;
 /// One finding of the host install dry run.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Finding {
-    /// `binary`, `file`, `env` or `path`.
+    /// Missing prerequisite kind, `unverified-file`, or `dry-run` for a probe failure.
     pub kind: String,
     pub name: String,
+}
+
+impl Finding {
+    pub(super) fn message(&self) -> String {
+        if self.kind == "unverified-file" {
+            format!(
+                "unverified file {}: presence and contents unreadable to this user",
+                self.name
+            )
+        } else {
+            format!("missing {} {}", self.kind, self.name)
+        }
+    }
 }
 
 /// The host install dry run for one target: `Ok` when binaries, files, env keys and paths are all there.
@@ -15,8 +28,9 @@ pub trait Probe {
     fn probe(&self, host: &str, family: &str) -> Result<(), Vec<Finding>>;
 }
 
-/// Runs `argv... HOST FAMILY`. Exit 0 with no output is a pass; the command prints one
-/// `MISSING <binary|file|env|path> <name>` line per absent thing. Anything else refuses the target.
+/// Runs `argv... HOST FAMILY`. Exit 0 with no output passes. A
+/// `MISSING <binary|file|env|path> <name>` or `UNVERIFIED file <name>` line blocks the
+/// target with the reported finding. Other output or an unexplained failure refuses the target.
 pub struct CommandProbe {
     pub argv: Vec<String>,
 }
@@ -34,6 +48,10 @@ pub fn parse_findings(text: &str) -> Result<Vec<Finding>, String> {
                     None,
                 ) => Ok(Finding {
                     kind: k.into(),
+                    name: n.into(),
+                }),
+                (Some("UNVERIFIED"), Some("file"), Some(n), None) => Ok(Finding {
+                    kind: "unverified-file".into(),
                     name: n.into(),
                 }),
                 _ => Err(format!("unreadable dry-run line {l:?}")),
@@ -64,5 +82,35 @@ impl Probe for CommandProbe {
             (_, Err(e)) => refuse(e),
             _ => refuse(format!("dry run exited {}", out.status)),
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unverified_file_refuses_the_target_with_its_own_finding() {
+        const LINE: &str = "UNVERIFIED file /etc/plangraph/wsl-cache-guard.env";
+        let findings = parse_findings(LINE).unwrap();
+        assert_eq!(
+            findings,
+            [Finding {
+                kind: "unverified-file".into(),
+                name: "/etc/plangraph/wsl-cache-guard.env".into(),
+            }]
+        );
+        assert_eq!(
+            findings[0].message(),
+            "unverified file /etc/plangraph/wsl-cache-guard.env: presence and contents unreadable to this user"
+        );
+        let probe = CommandProbe {
+            argv: ["sh", "-c", "printf '%s\\n' \"$0\"; exit 1", LINE]
+                .map(str::to_owned)
+                .to_vec(),
+        };
+        assert_eq!(probe.probe("fixture", "guard"), Err(findings));
+        assert!(parse_findings("UNVERIFIED env PG_WSL_FREE_MB").is_err());
+        assert!(parse_findings("UNVERIFIED file /etc/guard extra").is_err());
     }
 }

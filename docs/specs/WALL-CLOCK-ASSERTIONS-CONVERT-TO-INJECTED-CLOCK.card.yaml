@@ -1,0 +1,72 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WALL-CLOCK-ASSERTIONS-CONVERT-TO-INJECTED-CLOCK": {
+      "outcome": "Replace the 22 legacy short wall-clock assertions with deterministic timing or work-count assertions and finish with an empty guard allowlist.",
+      "read_set": [
+        "rust/pg-policy/src/test_sources.rs",
+        "rust/pg-policy/src/line_policy.rs",
+        "tests/test_spawner_base_fresh.py",
+        "tools/hooks/redact_common.py",
+        "src/plangraph/spawner/env_redact.py",
+        "tests/hooks/test_redact_common.py",
+        "tests/test_devstack_sh.py",
+        "tests/test_e2e_teardown_reap.py",
+        "tests/test_fleet_msg.py",
+        "tests/test_jev_attempt_thread.py",
+        "tests/test_jev_client.py",
+        "tests/test_keeper_bus_fatal.py",
+        "tests/test_keeper_ready_scale.py",
+        "tests/test_keeper_review_jev_shadow.py",
+        "tests/test_keeper_seat_clause_tier.py",
+        "tests/test_keeper_snapshot_writer.py",
+        "tests/test_kg_export.py",
+        "tests/test_m2b_anchor.py",
+        "tests/test_planner_jev_shadow.py",
+        "tests/test_prod_audit_detached.py",
+        "tests/test_prod_audit_safety.py",
+        "tests/test_redact_output_rules.py",
+        "tests/test_review_jev_hook.py",
+        "tests/test_spawn_cli.py",
+        "tools/hooks/fleet_report.py",
+        "tools/hooks/pre-push",
+        "tools/autoos_refs_core.py",
+        "rust/worker-core/src/redact_parity.rs",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs"
+      ],
+      "write_set": [
+        "rust/pg-policy/src/main.rs",
+        "rust/pg-policy/src/wall_clock_assertions.rs",
+        "rust/pg-policy/tests/wall_clock_assertions.rs",
+        "rust/worker-core/src/redact.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/redact_work_tests.rs",
+        "docs/TESTING.md",
+        "docs/ci-gate.md",
+        "docs-map.d/<fragment>.map",
+        "changelog.d/WALL-CLOCK-ASSERTIONS-CONVERT-TO-INJECTED-CLOCK.md",
+        "rust/pg-hook/src/main.rs",
+        "rust/pg-hook/src/hook_mask.rs",
+        "rust/pg-hook/tests/hook_mask.rs",
+        "docs/rust-hooks.md",
+        "capabilities.toml"
+      ],
+      "exports": [
+        "X1 E1 B1 detects_short_elapsed_assertions_and_rejects_stale_inventory",
+        "X2 E2 B2 hostile_lines_charge_only_linear_work_and_keep_masking_parity",
+        "X3 E2 B2 unterminated_pem_charges_only_linear_work_and_masks_all_modes",
+        "X4 E1 B1 strict_guard_accepts_zero_and_refuses_one_short_wall_clock_assertion"
+      ],
+      "forbid_paths": [],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "sh -ec 'one() { result=$(cargo test --offline --locked --manifest-path rust/Cargo.toml -p \"$@\") || { printf \"%s\\n\" \"$result\"; return 1; }; printf \"%s\\n\" \"$result\"; printf \"%s\\n\" \"$result\" | grep -Eq \"^test result: ok[.] 1 passed; 0 failed; 0 ignored;\"; }; one pg-policy --test wall_clock_assertions detects_short_elapsed_assertions_and_rejects_stale_inventory; one pg-hook --test hook_mask hostile_lines_charge_only_linear_work_and_keep_masking_parity; one pg-worker-core --lib unterminated_pem_charges_only_linear_work_and_masks_all_modes; one pg-policy --test wall_clock_assertions strict_guard_accepts_zero_and_refuses_one_short_wall_clock_assertion'",
+      "window_class": "128k",
+      "risk_tags": [
+        "migration"
+      ],
+      "estimate_tokens": 34000
+    }
+  }
+}

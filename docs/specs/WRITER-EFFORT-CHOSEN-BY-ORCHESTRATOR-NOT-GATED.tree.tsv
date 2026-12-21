@@ -1,0 +1,11 @@
+path	disposition	budget	entry points	new or changed
+catalog/ai-registry.json	write	18	supported efforts and optional per-model allowlist	changed
+catalog/ai-registry.schema.json	write	15	Declare and validate the optional per-model writer effort allowlist	changed
+rust/pg-spawnd/src/native_writer_host.rs	write	25	delegate writer_effort and model arguments to indexed policy	changed
+rust/pg-spawnd/src/native_writer_commands.rs	write	16	effective effort and parent recording at dispatch and resume	changed
+rust/pg-spawnd/src/native_writer_effort.rs	write	125	Rust registry decode, default and allowlist validation	new
+rust/pg-spawnd/src/native_writer_host_tests.rs	write	90	writer_effort launch-selection and config tests | new tests: writer_effort_all_supported_values_launch_without_decision, writer_effort_allowlist_refuses_other_supported_values_with_choices, writer_effort_keeps_authorized_default_and_records_parent	changed
+docs/native-codex-writer.md	write	20	default and config policy	changed
+docs-map.d/<native-writer-effort>.map	write	1	map rust/pg-spawnd/src/native_writer_effort.rs to the affected guide	new
+capabilities.toml	write	8	update the existing capability or document the new surface	changed
+changelog.d/WRITER-EFFORT-CHOSEN-BY-ORCHESTRATOR-NOT-GATED.md	write	4	implementation and deploy disposition	new

@@ -257,6 +257,10 @@ pub use hygiene::{hygiene_cleanup_references, hygiene_references, hygiene_refere
 #[path = "disk_runtime_inventory.rs"]
 mod hygiene;
 
+#[cfg(any(test, feature = "test-support"))]
+#[path = "disk_runtime_test_support.rs"]
+pub mod test_support;
+
 fn vanished(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
 }
@@ -279,16 +283,22 @@ pub fn post_run_cargo(
         checkout,
         pin,
         crate::cargo_pool::configured_cap_bytes(),
-        false,
+        AdmittedTrim::Routine,
     )
 }
 
-/// Reclaim the pinned target, optionally restricting all eviction to identified Cargo output.
+#[derive(Clone, Copy)]
+enum AdmittedTrim {
+    Routine,
+    PrePush,
+}
+
+/// Reclaim the pinned target under the policy of its caller.
 fn reclaim_admitted_target(
     checkout: &Path,
     pin: &crate::cargo_build_target::Placement,
     cap: u64,
-    require_cargo_output: bool,
+    trim: AdmittedTrim,
 ) -> io::Result<Report> {
     #[cfg(target_os = "linux")]
     let _mount = crate::cargo_cache::BuildMount::open(pin)?;
@@ -298,8 +308,8 @@ fn reclaim_admitted_target(
         checkout,
         &pin.primary,
         cap,
-        require_cargo_output,
-        process_references,
+        trim,
+        host_cache_busy(process_references),
     )
 }
 
@@ -323,7 +333,7 @@ fn pre_push_cargo_with_cap(
     if measure()? < cap {
         return Ok(());
     }
-    let report = reclaim_admitted_target(checkout, pin, cap, true)?;
+    let report = reclaim_admitted_target(checkout, pin, cap, AdmittedTrim::PrePush)?;
     let bytes = measure()?;
     if bytes < cap {
         return Ok(());
@@ -339,12 +349,13 @@ fn pre_push_cargo_with_cap(
     )))
 }
 
+/// Run the shared target cap pass with the caller's scoped busy check.
 fn post_run_cargo_using(
     checkout: &Path,
     target: &Path,
     cap: u64,
-    require_cargo_output: bool,
-    processes: impl FnMut() -> io::Result<(Vec<std::path::PathBuf>, bool)>,
+    trim: AdmittedTrim,
+    busy: impl FnMut(&Path) -> io::Result<bool>,
 ) -> io::Result<Report> {
     if crate::cleanup_policy::Policy::load()?.protects_repo(checkout)? {
         let mut report = Report::default();
@@ -358,16 +369,21 @@ fn post_run_cargo_using(
         live: vec![],
     };
     let mut report = Report::default();
+    let (variant_cap, require_cargo_output) = match trim {
+        AdmittedTrim::Routine => (cap, false),
+        // Push admission requires space strictly below the cap.
+        AdmittedTrim::PrePush => (crate::cargo_pool::watermark_bytes(cap), true),
+    };
     shared_cache_levels(
         target,
         &guards,
         false,
-        (crate::cargo_pool::watermark_bytes(cap), cap),
+        (variant_cap, cap),
         require_cargo_output,
         false,
         true,
         &mut report,
-        processes,
+        busy,
     )?;
     Ok(report)
 }
@@ -386,6 +402,17 @@ pub fn shared_cache_capped(
         path, guards, building, cap, pressure, apply, report, processes,
     )
 }
+/// Preserve the host-wide build guard and references inside the target for synchronous trimming.
+fn host_cache_busy(
+    mut process_reader: impl FnMut() -> io::Result<(Vec<std::path::PathBuf>, bool)>,
+) -> impl FnMut(&Path) -> io::Result<bool> {
+    move |scope| {
+        let (paths, building) = process_reader()?;
+        Ok(building || paths.iter().any(|path| path.starts_with(scope)))
+    }
+}
+
+/// Trim the shared cache with the host-wide build and process-reference checks.
 #[allow(clippy::too_many_arguments)]
 fn shared_cache_using(
     path: &Path,
@@ -406,7 +433,7 @@ fn shared_cache_using(
         pressure,
         apply,
         report,
-        process_reader,
+        host_cache_busy(process_reader),
     )
 }
 
@@ -421,7 +448,7 @@ fn shared_cache_levels(
     pressure: bool,
     apply: bool,
     report: &mut Report,
-    mut process_reader: impl FnMut() -> io::Result<(Vec<std::path::PathBuf>, bool)>,
+    mut busy: impl FnMut(&Path) -> io::Result<bool>,
 ) -> io::Result<()> {
     if building {
         return Ok(());
@@ -470,8 +497,7 @@ fn shared_cache_levels(
         ));
         return Ok(());
     }
-    let (cwds, building) = process_reader()?;
-    if building || cwds.iter().any(|p| p.starts_with(&canonical)) {
+    if busy(&canonical)? {
         report.skipped.push(format!(
             "{}: active build or process reference",
             canonical.display()
@@ -487,6 +513,9 @@ fn shared_cache_levels(
             return Ok(());
         }
     };
+    if !pressure && bytes <= variant_cap.min(cap) {
+        return Ok(());
+    }
     let candidates =
         match crate::shared_target::candidates(&canonical, std::time::SystemTime::now()) {
             Ok(candidates) => candidates,
@@ -511,8 +540,7 @@ fn shared_cache_levels(
         {
             continue;
         }
-        let (cwds, building) = process_reader()?;
-        if building || cwds.iter().any(|p| p.starts_with(&canonical)) {
+        if busy(&canonical)? {
             return Ok(());
         }
         if let Some(credit) = remove_cache_entry(&canonical, &candidate, size, apply, report) {
@@ -534,8 +562,7 @@ fn shared_cache_levels(
             if guards.protects(&profile) || (!apply && report.projected.covers(&profile)) {
                 continue;
             }
-            let (cwds, building) = process_reader()?;
-            if building || cwds.iter().any(|p| p.starts_with(&canonical)) {
+            if busy(&canonical)? {
                 return Ok(());
             }
             if let Some(credit) = remove_cache_entry(&canonical, &profile, size, apply, report) {

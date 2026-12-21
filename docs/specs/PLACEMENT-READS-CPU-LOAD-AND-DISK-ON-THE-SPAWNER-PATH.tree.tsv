@@ -1,0 +1,14 @@
+path	disposition	budget	entry points	new or changed
+rust/pg-spawnd/src/placement.rs	write	110	spawn_adapter and shared native/checkout routing	changed
+rust/pg-spawnd/src/cli.rs	write	65	Extend target probe output with the shared resource snapshot	changed
+rust/pg-spawnd/src/main.rs	write	4	Register Rust readiness publisher	changed
+rust/pg-spawnd/src/placement_readiness.rs	write	210	Persist and read back resource-ready rows and bounded transport failures	new
+rust/plangraph-cli/src/feeder/sources.rs	write	32	Consume Rust-produced readiness on the existing readiness record path	changed
+rust/worker-core/src/package_placement.rs	write	95	Use shared resource comparison and rank admitted hosts	changed
+rust/worker-core/src/package_placement_resources.rs	write	38	Carry measured inputs and threshold provenance into reports	changed
+rust/worker-core/tests/package_placement.rs	write	85	Assert shared resource boundaries and deterministic rank	changed
+rust/pg-spawnd/tests/placement_resources.rs	write	245	End-to-end local and remote readiness, rank and pre-exec recheck | new tests: placement_spawn_prefers_lower_load_at_equal_ram, placement_spawn_refuses_load_ceiling_and_work_disk_floor, placement_spawn_keeper_build_override_routes_review_seats, host_ready_publishes_local_and_remote_resource_provenance	new
+docs/host-tools.md	write	40	Document the readiness and provenance contract	changed
+changelog.d/spawner-resource-placement.md	write	8	Document the spawner placement change	new
+docs-map.d/<placement-resources>.map	write	1	Map the new spawner placement integration test to host tools documentation for rust/pg-spawnd/tests/placement_resources.rs	new
+docs-map.d/<placement-readiness>.map	write	1	Map the readiness publisher to host tools documentation for rust/pg-spawnd/src/placement_readiness.rs	new
