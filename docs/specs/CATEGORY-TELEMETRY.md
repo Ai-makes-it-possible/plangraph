@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb7 order of 2026-12-21, `plangraph:CATEGORY-TELEMETRY`.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`
-- card SHA-256. `1ef3faafb8b7da5d9f47503f3bce61f4bd121fd0005aaaf205c6fb2a3aacc76e`
-- tree SHA-256. `4ded7a8733a8f8da730e6660e42db1d02fd2466b4e63bafd897a39fedd78fe1a`
+- card SHA-256. `1d8b3c16098634172c39b47744bf8a328b42ef716b6208b070044a740ee1dfc9`
+- tree SHA-256. `fdea62fde8054b51fad3f2176aab89a642bfe2645fa4472a779dc1e8d15738c8`
 - evidence_after_deploy. On the deployed Keeper, replay a read-only comparison against the ready list and one UTC day of merge evidence. The changelog names the Keeper rollout step or records no deploy needed with its reason (rule 9.23).
 
 ## Objective
@@ -20,7 +20,7 @@ The category experiment remains the sole owner of aggregation, category-at-merge
 
 ## Call paths
 
-In the installed `plangraph keeper-policy serve-merge-refresh` path (`deploy/systemd/plangraph-keeper.service:12`), have `rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs::serve` install a scoped Rust replacement for `src/plangraph/keeper/daemon.py::_make_store` before invoking the stock daemon. The factory calls the original, then wraps that instance’s bound `Store.reap` once and returns it. Refuse startup if the binding cannot be installed. Call original `reap(principal, now)` exactly once with unchanged authentication and results. On success use `_ready_items(n=None)` and the independent landed stream, then publish. Leave the late `python/daemon.rs::ready` merge-refresh callback alone. Both `snapshot_writer.py:178` and `api.py:597` call the bound method on the already wrapped store. Preserve existing outer request-lock and snapshot publication behavior. Refusals from the original reap publish nothing. Recoverable metrics failures record a gap without changing the successful reap result.
+In the installed `plangraph keeper-policy serve-merge-refresh` path (`deploy/systemd/plangraph-keeper.service:12`), extend the single factory wrapper owned by ITEM-CATEGORY-RANKED in `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/category_bindings.rs`. Add the reap adapter as the final initializer step, after the ranked adapters are installed on that store and before the factory returns it. The existing wrapper calls the stock factory exactly once. This part installs no second factory wrapper and never rebinds `src/plangraph/keeper/daemon.py::_make_store`. Capture and wrap the initialized store’s bound `reap` once. Refuse startup on a missing ranked binding, an already-installed reap wrapper or a reap binding failure. Call the captured `reap(principal, now)` once with unchanged authentication and results. On success use `_ready_items(n=None)` and the independent landed stream, then publish. Leave the late `python/daemon.rs::ready` merge-refresh callback alone. Both `snapshot_writer.py:178` and `api.py:597` call the bound method on the already wrapped store. Preserve existing outer request-lock and snapshot publication behavior. Refusals from the original reap publish nothing. Recoverable metrics failures record a gap without changing the successful reap result.
 
 Publish the telemetry rollout and metric contract in `docs/keeper-operations.md`. Require the two landed category mappings owned by ITEM-CATEGORY-RANKED, with both fragment paths supplied as read inputs. Use their existing Keeper operations target. This item creates only the canonical `docs-map.d/<fragment>.map` rule for its own new metrics test. The adapter source is covered by the existing refresh-preview rule.
 
@@ -37,8 +37,9 @@ Use the predecessor's `category/experiment.rs` aggregation and alert lifecycle f
 | `category_reap_counts_merged_items_outside_ready_groups` | `rust/plangraph-cli/tests/keeper_category_metrics.rs` | new |
 | `category_reap_upserts_project_scoped_daily_metrics` | `rust/plangraph-cli/tests/keeper_category_metrics.rs` | new |
 | `category_reap_alerts_at_48_hours_with_ready_work` | `rust/plangraph-cli/tests/keeper_category_metrics.rs` | new |
+| `category_reap_preserves_ranked_store_bindings` | `rust/plangraph-cli/tests/keeper_category_metrics.rs` | new |
 
-Drive the installed daemon in Rust. `category_reap_binding_precedes_reaper_and_http` forces both entry points to run before the late ready callback and checks one binding per call. `category_reap_uses_keeper_ready_status` covers scope-stale and reconfirmed items. `category_reap_counts_merged_items_outside_ready_groups` proves duplicate receipts are deduplicated and merged rows classified `needs_reconcile` still count. `category_reap_upserts_project_scoped_daily_metrics` tests equal slugs in two projects, uncategorised rows, two same-day reaps, a new day and rollback on failed publication. `category_reap_alerts_at_48_hours_with_ready_work` checks 47h59m, 48h and zero ready rows.
+Drive the installed daemon in Rust. `category_reap_preserves_ranked_store_bindings` uses one startup to create and edit a categorized item through the authenticated entry points, observes its ready ranking, and checks the metrics from that same store after a reap. Assert the ranked bindings remain active, the stock factory runs once per store, and each reap invokes its original operation and metrics hook once. Attempt a second binding and assert startup refuses it. `category_reap_binding_precedes_reaper_and_http` forces both entry points to run before the late ready callback and checks one binding per call. `category_reap_uses_keeper_ready_status` covers scope-stale and reconfirmed items. `category_reap_counts_merged_items_outside_ready_groups` proves duplicate receipts are deduplicated and merged rows classified `needs_reconcile` still count. `category_reap_upserts_project_scoped_daily_metrics` tests equal slugs in two projects, uncategorised rows, two same-day reaps, a new day and rollback on failed publication. `category_reap_alerts_at_48_hours_with_ready_work` checks 47h59m, 48h and zero ready rows.
 
 ## Non-goals
 

@@ -46,7 +46,6 @@
         "plangraph five-numbers"
       ],
       "forbid_paths": [
-        ".github/",
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [

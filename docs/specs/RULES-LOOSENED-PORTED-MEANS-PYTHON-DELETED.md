@@ -2,7 +2,7 @@
 
 - plan_source. Supplied sb7 order of 2026-12-21, `plangraph:RULES-LOOSENED-PORTED-MEANS-PYTHON-DELETED`.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`
-- card SHA-256. `d1ea9f30e7f937b14286adf65b17dd6bdb8f336922793e65c4573cb834119a94`
+- card SHA-256. `76969cad96f7a8659e1a6016a04e9348a49032b493ba9dfb843f65a6fd4d8fd2`
 - tree SHA-256. `0cb9cfa4d0cbe6f24a5a280bdfee3dc6b030e801b9d81bb566c158c2896d4c05`
 - evidence_after_deploy. Publish comparable weekly tracked Python source counts and the first observed week-over-week trend. Confirm the protected required job exercises planted port, lint, type and docs violations.
 

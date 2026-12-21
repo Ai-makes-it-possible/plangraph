@@ -5,15 +5,22 @@
       "outcome": "Give each improve-loop investigation one durable eligibility decision and one independently authorized terminal outcome.",
       "read_set": [
         "rust/plangraph-cli/src/oversight/inbox.rs",
-        "rust/plangraph-cli/src/evidence/front_matter.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
         "src/plangraph/keeper/schema_pg.py",
         "src/plangraph/keeper/auth.py",
         "src/plangraph/keeper/store_support.py",
         "src/plangraph/keeper/db_pg.py",
         "src/plangraph/keeper/daemon.py",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs"
+        "CONTRIBUTING.md",
+        "docs-map.d/unmapped.json",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "rust/worker-core/src/writer_docs_coverage.rs",
+        "deploy/systemd/plangraph-keeper.service",
+        "rust/plangraph-cli/tests/keeper_storage_schema.rs",
+        "docs-map.d/4b72a684897f52f7ee4eb207872be0970a579916c6dea9667b1219234aaa455c.map",
+        "docs-map.d/7bfd1a2eb66e0e55fe9a403bd340378ffc4122cc174ca48b09eb44d2403ba898.map",
+        "docs-map.d/f03d2d36358677dff3f19977a8f0fc844ede90fc1d953a8cc8afe06ac0029374.map",
+        "docs-map.d/c79ae873b08ff9fa3168f0dfd8cb95fef982cf62ef521023edea06e02319d9fd.map",
+        "src/plangraph/keeper/api.py"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy.rs",
@@ -28,8 +35,17 @@
         "rust/plangraph-cli/src/evidence/front_matter.rs",
         "rust/plangraph-cli/tests/keeper_investigation.rs",
         "docs/keeper-operations.md",
-        "src/plangraph/keeper/db_pg.py",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs"
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_restart.rs",
+        "docs/landing-train.md",
+        "docs/host-tools.md",
+        "deploy/systemd/keeper-deploy.md",
+        "capabilities.toml",
+        "changelog.d/improve-investigation-record.md",
+        "docs-map.d/954c0ffff084651bd7bbe4b4da39350f3163cc162f1d39bef5a67766976d34fd.map",
+        "docs-map.d/92664ac752a0f57608c3380386d384da294a8a25a4ca07695cadfd3832f4615f.map",
+        "docs-map.d/a9cd01daf72c9e3555a317f30880913418c1b36a413863616f41936e92e49569.map",
+        "docs-map.d/8745d84d4ae51a7cce578f6698e240f262c756afdb60855377fd7c2b6d758af7.map"
       ],
       "exports": [
         "investigation-start",
@@ -43,7 +59,11 @@
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
       ],
-      "smoke_checks": [],
+      "smoke_checks": [
+        "git grep -q -F 'fn investigation_start_and_links_count_one_attempt(' -- rust/plangraph-cli/tests/keeper_investigation.rs",
+        "git grep -q -F 'fn investigation_terminal_refuses_origin_same_family_and_untrusted_evaluator(' -- rust/plangraph-cli/tests/keeper_investigation.rs",
+        "git grep -q -F 'fn investigation_terminal_is_immutable_under_concurrent_finishes(' -- rust/plangraph-cli/tests/keeper_investigation.rs"
+      ],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_investigation",
       "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_storage_schema",
       "window_class": "128k",

@@ -24,7 +24,11 @@
         "docs-map.d/4b72a684897f52f7ee4eb207872be0970a579916c6dea9667b1219234aaa455c.map",
         "docs-map.d/7bfd1a2eb66e0e55fe9a403bd340378ffc4122cc174ca48b09eb44d2403ba898.map",
         "docs-map.d/c79ae873b08ff9fa3168f0dfd8cb95fef982cf62ef521023edea06e02319d9fd.map",
-        "src/plangraph/keeper/store.py"
+        "src/plangraph/keeper/store.py",
+        "docs/specs/IMPROVE-INVESTIGATION-RECORD.md",
+        "docs-map.d/954c0ffff084651bd7bbe4b4da39350f3163cc162f1d39bef5a67766976d34fd.map",
+        "rust/worker-core/src/confine.rs",
+        "src/plangraph/planner/context_pack.py"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy.rs",
@@ -62,7 +66,8 @@
         "docs-map.d/c37a1f1e9743aa8609e625bf77cc2afaa37b8d3ce3269879a5c54e3836a0685e.map",
         "docs-map.d/087ee7da5fe9cf39badad586a2a7e8c0bfacc489f95f9515685ee4b145db42f3.map",
         "docs-map.d/40e8e154c9eb672a5390e1f5a1d053aa9b1a75cf475c22f47ca7fdfbf0a198e1.map",
-        "docs-map.d/2d5d7d474cc7bac71b430d27e4cc0e55a63e47b2b2df0d41cba79dae233c2e25.map"
+        "docs-map.d/2d5d7d474cc7bac71b430d27e4cc0e55a63e47b2b2df0d41cba79dae233c2e25.map",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/category_bindings.rs"
       ],
       "exports": [
         "category-add",
@@ -73,8 +78,7 @@
         "plangraph keeper render"
       ],
       "forbid_paths": [
-        "tools/new_code_allowlist.txt",
-        "src/plangraph/**/*.py"
+        "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
         "git grep -q -F 'fn category_ready_and_feeder_rank_after_repair_before_priority(' -- rust/plangraph-cli/tests/item_categories.rs",
@@ -83,7 +87,7 @@
       ],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test item_categories && cargo test --locked --manifest-path rust/Cargo.toml -p item-category-web && cargo build --locked --manifest-path rust/Cargo.toml -p item-category-web --target wasm32-unknown-unknown",
       "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib feeder::selection",
-      "window_class": "256k",
+      "window_class": "1m",
       "risk_tags": [
         "auth",
         "migration",

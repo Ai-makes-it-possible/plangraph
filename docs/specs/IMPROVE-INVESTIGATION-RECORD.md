@@ -2,8 +2,8 @@
 
 - plan_source: Keeper item `plangraph:IMPROVE-INVESTIGATION-RECORD` (Keeper digest and D-6677, router rules 0.2a and 3.76).
 - base commit: `e75569ca3`.
-- card SHA-256: `aafe0b85a569ac66849b94c804250972ef44e2259192282ed3b35d48775906e6`.
-- tree SHA-256: `c29c4512f36daa4e81a2f29beafd9cd1858c7f7cc93a25c266580e1b524b7745`.
+- card SHA-256: `8c48988f529f054befa3371e009e1c80d9ab4cfe7016330f96f4e6b4bdfb1b7b`.
+- tree SHA-256: `e0c42d327b4175e177e6b0079fd32f3d5ffee250847e0d41c720878c2f5f1500`.
 - evidence_after_deploy: Read back an investigation with no article and one with multiple links, one independently attested outcome and a refusal of self-certification.
 
 ## Objective
@@ -22,13 +22,21 @@ Keeper owns the sole persisted row. Start it before launching work with an idemp
 
 ## Call paths
 
-Expose start/link/finish/show through the installed Keeper launcher using its existing authenticated store principal and project scope. Add a native request callback at the existing embedded server registration boundary and dispatch Rust CLI verbs to the same handler. Reuse the legacy server for authentication and connection ownership. Pass normalized typed inputs and the server principal, never caller-provided identity fields. Make `plangraph keeper-policy migrate-native --config FILE` the explicit admin/init migration entry for this and subsequent Rust migrations. It runs the installed Keeper interpreter, loads the configured PostgreSQL schema and passes the shipped Python baseline steps from `schema_pg.MIGRATIONS` plus the Rust registry to the native runner. In one transaction acquire the existing `db_pg::migrate` advisory lock key for that schema, create the schema and ledger with the existing bootstrap, apply pending Python steps and its presence-based column additions, then apply native steps ordered immediately after the baseline tail. Insert every applied version into the same `schema_migrations` table. The existing Python step definitions stay frozen. Port the migration transaction in `db_pg.py` to Rust with one call line delegating the replaced capability to the native runner, preserving existing admin and fresh-init callers. If the schema already has the frozen Python versions, apply only missing native steps. Abort the transaction on a gap, duplicate, mismatched ledger name, failed step or unknown higher version. `serve-merge-refresh` checks this ledger before calling `daemon.run` and refuses an unmigrated database. It does not silently migrate. Register authenticated callbacks during server construction before the HTTP thread starts, using the existing Rust embedded Python bindings. The existing post-ready callback runs after HTTP starts and is unsuitable for the initial authorization hook. Protected schema readback reports the combined registry version. (`src/plangraph/keeper/schema_pg.py::MIGRATIONS`, `rust/plangraph-cli/src/land/keeper_schema.rs`, `rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs::serve`, `rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs`).
+Expose start/link/finish/show through the installed Keeper launcher using its existing authenticated store principal and project scope. Add a native request callback at the existing embedded server registration boundary and dispatch Rust CLI verbs to the same handler. Reuse the legacy server for authentication and connection ownership. Pass normalized typed inputs and the server principal, never caller-provided identity fields. Make `plangraph keeper-policy migrate-native --config FILE` the explicit admin/init migration entry for this and subsequent Rust migrations. It runs the installed Keeper interpreter, loads the configured PostgreSQL schema and passes the shipped Python baseline steps from `schema_pg.MIGRATIONS` plus the Rust registry to the native runner. In one transaction acquire the existing `db_pg::migrate` advisory lock key for that schema, create the schema and ledger with the existing bootstrap, apply pending Python steps and its presence-based column additions, then apply native steps ordered immediately after the baseline tail. Insert every applied version into the same `schema_migrations` table. The existing Python step definitions stay frozen. Keep `src/plangraph/keeper/db_pg.py::migrate` as the frozen baseline-only path for legacy clients. For installed Keeper schemas the protected `plangraph keeper-restart` path in `rust/plangraph-cli/src/keeper_restart.rs` invokes the candidate binary’s `migrate-native` command for upgraded and fresh databases. Bind the candidate to the configured checkout and unit. Preserve the existing migration DSN validation, dry-run, unit environment, separate runtime schema verification and refusal before restart. This replaces the earlier plan to change a Python forwarding line. If the schema already has the frozen Python versions, apply only missing native steps. Abort the transaction on a gap, duplicate, mismatched ledger name, failed step or unknown higher version. `serve-merge-refresh` checks this ledger before calling `daemon.run` and refuses an unmigrated database. It does not silently migrate. Register authenticated callbacks at `src/plangraph/keeper/api.py::make_server`, called from `src/plangraph/keeper/daemon.py:124` after store construction and before the HTTP thread starts. Use the existing Rust embedded Python bindings. Keep the store factory available for the later category initializer. The existing post-ready callback runs after HTTP starts and is unsuitable for the initial authorization hook. Protected schema readback reports the combined registry version. (`src/plangraph/keeper/schema_pg.py::MIGRATIONS`, `rust/plangraph-cli/src/land/keeper_schema.rs`, `rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs::serve`, `rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs`).
+
+This item owns first-landing documentation coverage for the native migration registry and its other new Rust paths. Ship each canonical `docs-map.d/<fragment>.map` rule in the tree with its new source, using the existing Oversight glob for `oversight/investigation.rs`. Update the mapped Keeper operations, host tools and landing-train docs. The registry must have its active rule before ITEM-CATEGORY-RANKED extends it. The tree budgets are maximum net added lines per implementation path, with zero base lines for a new file.
 
 ## Reuse
 
 Add the call to the existing loop's attempt start and outcome boundaries, keeping its chosen cell and policy inputs. Preserve the current evidence article parser and link to its canonical revision. Supply authenticated show/list rows for later surface and metrics items.
 
 ## Tests
+
+| Test ID | File | File status |
+| --- | --- | --- |
+| `investigation_start_and_links_count_one_attempt` | `rust/plangraph-cli/tests/keeper_investigation.rs` | new |
+| `investigation_terminal_refuses_origin_same_family_and_untrusted_evaluator` | `rust/plangraph-cli/tests/keeper_investigation.rs` | new |
+| `investigation_terminal_is_immutable_under_concurrent_finishes` | `rust/plangraph-cli/tests/keeper_investigation.rs` | new |
 
 - `investigation_start_and_links_count_one_attempt` drives real service requests against migrated storage with a zero-article attempt, several link targets, exact retry and conflicting retry.
 - `investigation_terminal_refuses_origin_same_family_and_untrusted_evaluator` drives valid and invalid principal types, a stale build, an unrelated reader verdict, valid independent outcomes and originating-run abandonment.
@@ -40,7 +48,7 @@ Publishing the surface table, process metrics or next-target selection, imputing
 
 ## Acceptance
 
-Run the integration suite with the standard disposable Postgres fixture. Require actual migration, same-path auth refusal and concurrent terminal tests. Obtain the protected migration/restart approval and record the readback before enabling the loop in production.
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_investigation` with the standard disposable Postgres fixture. Confirm the named tests are selected and run the native changelog/docs gate on the same head as the new registry and rules. Require actual migration, same-path auth refusal and concurrent terminal tests. Obtain the protected migration/restart approval and record the readback before enabling the loop in production.
 
 ## Review r1 muse
 

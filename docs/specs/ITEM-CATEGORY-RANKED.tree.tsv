@@ -1,25 +1,25 @@
 path	write	budget	entry points	new or changed
-rust/plangraph-cli/src/keeper_policy.rs	write	750	category CLI and request dispatch	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	20	live category and read projection callback	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	18	typed Keeper auth and ready callback	changed
-rust/plangraph-cli/src/keeper_policy/native_migrations.rs	write	750	extend registry from IMPROVE-INVESTIGATION-RECORD	changed
-rust/plangraph-cli/src/keeper_policy/category.rs	write	630	category commands and transactions	new
-rust/plangraph-cli/src/keeper_policy/category/ready.rs	write	600	shared ready comparator and eligibility port	new
-rust/plangraph-cli/src/keeper_policy/category/experiment.rs	write	610	backfill and daily experiment reports	new
+rust/plangraph-cli/src/keeper_policy.rs	write	48	category CLI and request dispatch	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	12	dispatch the single pre-start factory installer	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	12	register category_bindings and expose existing callback handles	changed
+rust/plangraph-cli/src/keeper_policy/native_migrations.rs	write	70	extend registry from IMPROVE-INVESTIGATION-RECORD	changed
+rust/plangraph-cli/src/keeper_policy/category.rs	write	345	category commands and transactions	new
+rust/plangraph-cli/src/keeper_policy/category/ready.rs	write	350	shared ready comparator and eligibility port	new
+rust/plangraph-cli/src/keeper_policy/category/experiment.rs	write	330	backfill and daily experiment reports	new
 rust/plangraph-cli/src/feeder/mod.rs	write	12	typed task fields	changed
 rust/plangraph-cli/src/feeder/selection.rs	write	32	shared category precedence	changed
-rust/plangraph-cli/src/oversight/timers.toml	write	800	observe existing periodic category data	changed
+rust/plangraph-cli/src/oversight/timers.toml	write	18	observe existing periodic category data	changed
 rust/plangraph-cli/src/main.rs	write	14	category tooling dispatch	changed
-rust/item-category-web/Cargo.toml	write	150	Rust web module	new
-rust/item-category-web/src/lib.rs	write	550	table category and drag ordering	new
-rust/item-category-web/src/model.rs	write	420	typed rank, filter and reorder state	new
-rust/Cargo.toml	write	800	workspace member	changed
-rust/Cargo.lock	write	8500	web bindings dependencies	changed
-rust/plangraph-cli/src/render_category_page.rs	write	500	inline artifact and template projection	new
-rust/item-category-web/src/browser.rs	write	620	DOM mounting and authorized updates	new
-src/plangraph/web/page_template.html	write	800	category panel mounting and generated loader	changed
-docs/contract/keeper-contract-v1.json	write	800	compatible category fields and order commands	changed
-rust/plangraph-cli/tests/item_categories.rs	write	750	service, feeder, UI projection and experiment fixtures | Tests: category_ready_and_feeder_rank_after_repair_before_priority, category_order_and_backfill_are_versioned_and_project_scoped, category_table_preserves_filters_and_experiment_reports_starvation	new
+rust/item-category-web/Cargo.toml	write	70	Rust web module	new
+rust/item-category-web/src/lib.rs	write	340	table category and drag ordering	new
+rust/item-category-web/src/model.rs	write	385	typed rank, filter and reorder state	new
+rust/Cargo.toml	write	12	workspace member	changed
+rust/Cargo.lock	write	1100	web bindings dependencies	changed
+rust/plangraph-cli/src/render_category_page.rs	write	375	inline artifact and template projection	new
+rust/item-category-web/src/browser.rs	write	390	DOM mounting and authorized updates	new
+src/plangraph/web/page_template.html	write	25	category panel mounting and generated loader	changed
+docs/contract/keeper-contract-v1.json	write	40	compatible category fields and order commands	changed
+rust/plangraph-cli/tests/item_categories.rs	write	385	service, feeder, UI projection and experiment fixtures | Tests: category_ready_and_feeder_rank_after_repair_before_priority, category_order_and_backfill_are_versioned_and_project_scoped, category_table_preserves_filters_and_experiment_reports_starvation	new
 docs/KEEPER.md	write	4	link the category-aware render and operations documentation within the file cap	changed
 docs/keeper-operations.md	write	35	document the category registry, ready ranking, browser activation and first landing	changed
 docs/host-tools.md	write	10	document the scheduled category experiment	changed
@@ -35,3 +35,4 @@ docs-map.d/c37a1f1e9743aa8609e625bf77cc2afaa37b8d3ce3269879a5c54e3836a0685e.map	
 docs-map.d/087ee7da5fe9cf39badad586a2a7e8c0bfacc489f95f9515685ee4b145db42f3.map	write	1	rust/plangraph-cli/src/render_category_page.rs -> docs/keeper-operations.md	new
 docs-map.d/40e8e154c9eb672a5390e1f5a1d053aa9b1a75cf475c22f47ca7fdfbf0a198e1.map	write	1	rust/item-category-web/src/browser.rs -> docs/keeper-operations.md	new
 docs-map.d/2d5d7d474cc7bac71b430d27e4cc0e55a63e47b2b2df0d41cba79dae233c2e25.map	write	1	rust/plangraph-cli/tests/item_categories.rs -> docs/keeper-operations.md	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/category_bindings.rs	write	300	own the sole factory wrapper and per-store request bindings	new

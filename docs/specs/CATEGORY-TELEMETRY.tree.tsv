@@ -1,11 +1,11 @@
 path	disposition	budget	entry points	status
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	9	expose scoped native factory and instance callables	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	9	register the telemetry module from the shared bridge	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/category_metrics.rs	write	155	wrap the bound reap and publish project-scoped metric batches	new
-rust/plangraph-cli/tests/keeper_category_metrics.rs	write	130	production reap and daily metrics fixtures | Tests: category_reap_binding_precedes_reaper_and_http, category_reap_uses_keeper_ready_status, category_reap_counts_merged_items_outside_ready_groups, category_reap_upserts_project_scoped_daily_metrics, category_reap_alerts_at_48_hours_with_ready_work	new
+rust/plangraph-cli/tests/keeper_category_metrics.rs	write	195	production reap and daily metrics fixtures | Tests: category_reap_binding_precedes_reaper_and_http, category_reap_uses_keeper_ready_status, category_reap_counts_merged_items_outside_ready_groups, category_reap_upserts_project_scoped_daily_metrics, category_reap_alerts_at_48_hours_with_ready_work, category_reap_preserves_ranked_store_bindings	new
 changelog.d/category-telemetry.md	write	8	Keeper rollout evidence	new
 capabilities.toml	write	8	register category metric contract	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	10	install the wrapped store factory before the daemon starts	changed
 rust/plangraph-cli/src/keeper_policy/category/experiment.rs	write	50	extend the predecessor's single category experiment projection	changed
 docs/keeper-operations.md	write	17	document the installed startup path and category metric lookup	changed
 rust/plangraph-cli/src/keeper_policy/category.rs	write	8	expose the predecessor's projection within keeper_policy	changed
 docs-map.d/cf8237eac4fd6b0d18a9bd389fd0a6be4801afaf9caae72135269305929123f9.map	write	1	rust/plangraph-cli/tests/keeper_category_metrics.rs -> docs/keeper-operations.md	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/category_bindings.rs	write	38	add the post-ranking reap step to the existing store initializer	changed
