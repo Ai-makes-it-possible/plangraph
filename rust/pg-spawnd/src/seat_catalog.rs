@@ -18,7 +18,7 @@ struct SeatPolicy {
     review_concurrency: Vec<Rule>,
 }
 
-/// Load the checked-in seat policy once for capacity and fallback selection.
+/// Load the checked-in seat policy once for provider matching and capacity limits.
 pub(super) fn checked_in() -> &'static Catalog {
     static CATALOG: OnceLock<Catalog> = OnceLock::new();
     CATALOG.get_or_init(|| {

@@ -27,6 +27,23 @@ pub(super) fn check(launcher: &Launcher) {
     let output = sandbox.launch("writer").arg("--dry-run").output().unwrap();
     sandbox.expect(&output, 0, "forwarded dry run\n", "");
     assert_eq!(sandbox.json("ssh.json")["payload"]["host"], "available");
+
+    let explicit = sandbox
+        .launch("writer")
+        .args(["--host", "roomy", "--dry-run"])
+        .output()
+        .unwrap();
+    sandbox.expect(&explicit, 0, "forwarded dry run\n", "");
+    assert_eq!(sandbox.json("ssh.json")["payload"]["host"], "roomy");
+
+    fs::write(
+        sandbox.path("memory-roomy"),
+        "MemAvailable: 40000000 kB\npg-cpu: 0 0.0\nsome avg10=0.00\n",
+    )
+    .unwrap();
+    let output = sandbox.launch("writer").arg("--dry-run").output().unwrap();
+    sandbox.expect(&output, 0, "forwarded dry run\n", "");
+    assert_eq!(sandbox.json("ssh.json")["payload"]["host"], "available");
 }
 
 /// A successful remote disk probe can disqualify the host for automatic and named placement.

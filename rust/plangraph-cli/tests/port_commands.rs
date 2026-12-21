@@ -224,44 +224,38 @@ fn watchdog_install_uses_the_configured_cli() {
         .is_file());
 }
 
-/// Identity annotation preserves the roster and review binding without transporting effort.
+/// Legacy review records keep valid effort evidence and tolerate unavailable optional transport.
 #[cfg(unix)]
 #[test]
-fn legacy_item_identity_preserves_fields_without_effort_annotation() {
+fn legacy_review_effort_keeps_valid_evidence_and_tolerates_transport_failures() {
+    let bin = tempfile::tempdir().unwrap();
+    let plangraph = std::env::var_os("NEXTEST_BIN_EXE_plangraph")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_plangraph").into());
+    std::os::unix::fs::symlink(plangraph, bin.path().join("plangraph")).unwrap();
     let output = test_python::command()
+        .env("PATH", bin.path())
         .args([
             "-c",
             r#"
+import os
 import subprocess
 from unittest.mock import patch
 from plangraph.spawner.item_key import annotate_item
 
-head = "a" * 40
-for role in ("review", "implement"):
-    for decision in ("D-6804", "x" * 8192, {"invalid": True}):
-        record = {"role": role, "request": {"existing": "keep"}}
-        card = {
-            "item_key": "demo:FIXTURE",
-            "item_keys": ["demo:FIXTURE", "demo:PEER", "demo:FIXTURE"],
-            "review_workspace": True,
-            "native_writer_run": "run-fixture",
-            "diff_ref": {"head": head},
-            "effort_decision": decision,
-        }
-        with patch.object(subprocess, "run", side_effect=AssertionError("identity invoked transport")):
-            annotate_item(record, card)
-        assert record["item_key"] == "demo:FIXTURE", record
-        assert record["item_keys"] == ["demo:FIXTURE", "demo:PEER"], record
-        assert "effort_decision" not in record, record
-        if role == "review":
-            assert record["native_writer_run"] == "run-fixture", record
-            assert record["request"] == {
-                "existing": "keep", "item_key": "demo:FIXTURE",
-                "role": "review", "review_head": head,
-            }, record
-        else:
-            assert "native_writer_run" not in record, record
-            assert record["request"] == {"existing": "keep"}, record
+def annotate(role, decision):
+    record = {"role": role}
+    annotate_item(record, {"item_key": "demo:FIXTURE", "effort_decision": decision})
+    assert record["item_key"] == "demo:FIXTURE", record
+    return record.get("effort_decision")
+
+assert annotate("review", "D-6804") == "D-6804"
+assert annotate("review", "x" * 8192) is None
+assert annotate("review", {"invalid": True}) is None
+assert annotate("implement", "D-6804") is None
+with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("plangraph", 10)):
+    assert annotate("review", "D-6804") is None
+os.environ["PATH"] = ""
+assert annotate("review", "D-6804") is None
 "#,
         ])
         .output()

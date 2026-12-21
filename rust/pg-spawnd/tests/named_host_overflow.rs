@@ -96,36 +96,6 @@ fn placed_host_identity_is_scrubbed_by_both_test_entry_points() {
     }
 }
 
-/// An absolute native helper still resolves a route when its PATH has no transport tools.
-#[test]
-fn overflow_placement_uses_the_staged_local_helper() {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-
-    let home = tempfile::tempdir().unwrap();
-    let request = serde_json::json!({
-        "local_mem_mb": 4000, "role_mb": 2048, "floor_mb": 3000, "public": true,
-        "ready_records":{"worker":{
-            "ssh": "worker", "ok": true, "fresh": true, "live_runs": 0,
-            "mem_available_mb": 9000, "role_mb": 2048, "floor_mb": 3000
-        }}
-    });
-    let mut child = Command::new(binary::spawnd())
-        .args(["place", "--overflow-json"])
-        .env("HOME", home.path())
-        .env("XDG_STATE_HOME", home.path())
-        .env("PATH", home.path())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    write!(child.stdin.take().unwrap(), "{request}").unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let decision: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(decision["host"], "worker", "{decision}");
-}
-
 #[test]
 fn named_host_policy_at_overflow_transport() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

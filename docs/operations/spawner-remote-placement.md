@@ -57,14 +57,13 @@ selected host; they are never refused or retried.
 
 ### Host capacity
 
-`pg-spawnd place --overflow-json` accepts memory, disk and readiness data. A
-fresh refusal for the selected leg excludes that worker. The command ranks
-usable CPU readings by normalized load and pressure within their readiness
-tier. Hosts without a usable CPU reading remain eligible on memory.
+The Python overflow launcher reads saved readiness data and ranks eligible
+workers by available memory above their floor. A fresh refusal for the
+selected leg excludes that worker. Admission owns the local queue.
 
-The Rust placement commands also expose comparison and local queue policy.
-The Python launcher continues to use its existing overflow and readiness
-paths.
+The Rust fleet session launcher probes the destination during placement. It
+checks memory and checkout disk, then compares automatic worker candidates
+using live CPU load per core and pressure when available.
 
 ## Start a writer or review seats
 

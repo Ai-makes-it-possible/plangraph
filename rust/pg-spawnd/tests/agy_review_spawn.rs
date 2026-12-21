@@ -102,7 +102,7 @@ fn run_review(retry: bool, sonnet_harness: Option<&str>, mode: &str) {
     };
     let legs = if retry && subscription {
         vec![
-            json!({"id":"free", "model":"free", "harness":"free", "family":"deepseek"}),
+            json!({"id":"free", "model":"free", "harness":"free", "family":"deepseek", "effort":"max"}),
             leg.clone(),
         ]
     } else if retry {
@@ -224,6 +224,24 @@ fn run_review(retry: bool, sonnet_harness: Option<&str>, mode: &str) {
     }
     let attempts = record["attempts"].as_array().unwrap();
     assert_eq!(attempts.len(), if retry { 2 } else { 1 });
+    if retry {
+        let primary = if subscription {
+            "free"
+        } else {
+            "agy-gemini-4-hydrogen-high"
+        };
+        assert_eq!(record["plan"]["first_leg"]["id"], primary, "{record}");
+        assert_eq!(attempts[0]["leg"]["id"], primary, "{record}");
+        assert!(
+            attempts[0]["skip_reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("RESOURCE_EXHAUSTED")),
+            "{record}"
+        );
+        if subscription {
+            assert_eq!(attempts[0]["leg"]["effort"], "max", "{record}");
+        }
+    }
     let final_attempt = attempts.last().unwrap();
     assert_eq!(final_attempt["status"], "completed");
     assert_eq!(final_attempt["leg"]["id"], leg["id"]);

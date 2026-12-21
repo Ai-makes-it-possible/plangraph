@@ -211,9 +211,10 @@ impl Runs {
         let mut base = json!({"card_hash":crate::pyjson::card_hash(&args["card"]),"role":role,
             "plan":plan,"chosen_leg":null,"request_side_model":null,"witness_kind":null,
             "writer_family":leg["family"],"cwd":launch.cwd.to_string_lossy(),"job_id":job_id});
-        if let Some(decision) = args["card"]["effort_decision"].as_str().filter(|decision| {
-            role != "review" && pg_worker_core::review_run::valid_decision(decision)
-        }) {
+        if let Some(decision) = args["card"]["effort_decision"]
+            .as_str()
+            .filter(|decision| pg_worker_core::review_run::valid_decision(decision))
+        {
             base["effort_decision"] = json!(decision);
         }
         if let Some(path) = planner_output {

@@ -56,7 +56,7 @@ impl Ports for Rerouted {
     }
 }
 
-/// Available capacity on a later leg cannot override route order.
+/// Wait for a new route before admitting its first leg, even if that leg already has capacity.
 #[test]
 fn native_capacity_uses_the_fresh_route_after_a_poll() {
     let state = tempfile::tempdir().unwrap();
@@ -69,6 +69,13 @@ fn native_capacity_uses_the_fresh_route_after_a_poll() {
         .ok()
         .flatten()
         .unwrap();
+    let available = reserve_now(state.path(), &hydrogen, &policy)
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    assert!(
+        available.is_some(),
+        "the later leg has capacity before the poll"
+    );
+    drop(available);
     let initial = json!({"first_leg":muse,"legs":[muse,hydrogen],"seat_admission":policy});
     let fresh = json!({"first_leg":hydrogen,"legs":[hydrogen,muse],"seat_admission":policy});
     let mut ports = Rerouted(1000.0, fresh.clone());

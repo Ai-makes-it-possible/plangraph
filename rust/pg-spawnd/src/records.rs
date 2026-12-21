@@ -39,7 +39,7 @@ fn batch_members(card: &Value) -> Option<Vec<Value>> {
     Some(members)
 }
 
-/// Bind run item metadata and the exact review effort decision.
+/// Bind run item identity and batch membership without interpreting effort metadata.
 pub(crate) fn annotate_item(base: &mut Value, card: &Value, events: &mut Vec<Value>) {
     let item = [&card["item_key"], &card["item"]]
         .into_iter()
@@ -68,12 +68,6 @@ pub(crate) fn annotate_item(base: &mut Value, card: &Value, events: &mut Vec<Val
     // Every role keeps the batch roster: lane_guard::record_keys reads it for writers too.
     if let Some(members) = batch_members(card) {
         base["item_keys"] = Value::Array(members);
-    }
-    if let Some(id) = pg_worker_core::review_run::effort_decision(
-        base["role"].as_str().unwrap_or_default(),
-        card["effort_decision"].as_str().unwrap_or_default(),
-    ) {
-        base["effort_decision"] = json!(id);
     }
     let missing = json!({"event":"seat_item_missing","level":"warning"});
     if base["item_key"].is_null()
@@ -371,13 +365,37 @@ mod receipt_budget_tests {
     }
 }
 
-/// Native reviews persist the exact validated decision needed by landing.
+/// Native identity preserves the roster and leaves review binding and effort to their owners.
 #[test]
-fn native_review_keeps_effort_decision() {
-    for (provided, expected) in [("D-6804", json!("D-6804")), ("invalid", Value::Null)] {
-        let card = json!({"item_key":"demo:FIXTURE", "effort_decision":provided});
-        let mut record = json!({"role":"review"});
-        annotate_item(&mut record, &card, &mut vec![]);
-        assert_eq!(record["effort_decision"], expected);
+fn native_item_identity_preserves_fields_without_effort_annotation() {
+    for role in ["review", "implement"] {
+        for decision in [
+            json!("D-6804"),
+            json!("x".repeat(8192)),
+            json!({"invalid":true}),
+        ] {
+            let card = json!({"item_key":"demo:FIXTURE", "effort_decision":decision,
+                "item_keys":["demo:FIXTURE","demo:PEER","demo:FIXTURE"]});
+            let request = if role == "review" {
+                json!({"existing":"keep", "item_key":"demo:FIXTURE", "role":"review",
+                    "review_head":"a".repeat(40)})
+            } else {
+                json!({"existing":"keep"})
+            };
+            let mut record = json!({"role":role,"request":request});
+            if role == "review" {
+                record["native_writer_run"] = json!("run-fixture");
+            }
+            annotate_item(&mut record, &card, &mut vec![]);
+            assert_eq!(record["item_key"], "demo:FIXTURE");
+            assert_eq!(record["item_keys"], json!(["demo:FIXTURE", "demo:PEER"]));
+            assert!(record.get("effort_decision").is_none(), "{record}");
+            assert_eq!(record["request"], request);
+            if role == "review" {
+                assert_eq!(record["native_writer_run"], "run-fixture");
+            } else {
+                assert!(record.get("native_writer_run").is_none());
+            }
+        }
     }
 }

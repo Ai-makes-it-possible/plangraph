@@ -307,3 +307,49 @@ pub(super) fn run(flags: &BTreeMap<String, String>) -> Result<Vec<String>, Strin
         _ => Err(USAGE.into()),
     }
 }
+
+/// Preserve the spawner reference headroom and the prompt rules linked from it.
+#[cfg(test)]
+#[test]
+fn spawner_size_and_prompt_rules_pointer() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let spawner_path = "docs/SPAWNER.md";
+    let gate = fs::read_to_string(root.join("tools/check_file_size.py")).unwrap();
+    let cap = Regex::new(r#"(?m)^DOC_CAPS\s*=\s*\{[^}]*"docs/SPAWNER\.md"\s*:\s*(\d+)"#).unwrap();
+    let headroom = Regex::new(r"(?m)^DOC_HEADROOM[ \t]*=[ \t]*(\d+)").unwrap();
+    let number = |pattern: &Regex| {
+        pattern.captures(&gate).unwrap()[1]
+            .parse::<usize>()
+            .unwrap()
+    };
+    assert_eq!(number(&cap), 728);
+    assert!(number(&headroom) >= 60);
+    let spawner = fs::read_to_string(root.join(spawner_path)).unwrap();
+    assert!(spawner.lines().count() <= caps(&root).unwrap()[spawner_path]);
+    assert_eq!(
+        spawner
+            .matches("(operations/spawner-prompt-rules.md)")
+            .count(),
+        1
+    );
+    let rules = fs::read_to_string(root.join("docs/operations/spawner-prompt-rules.md")).unwrap();
+    assert!(rules.lines().count() <= 400);
+    for contract in [
+        "render_fixer_brief",
+        "refuted by a named test",
+        "`not done:`",
+        "reason",
+        "Never echo an unchecked checklist",
+        "`Remaining gaps`",
+        "python3 tools/affected_tests.py --base origin/main --run",
+        "COMMIT before finishing",
+    ] {
+        assert!(
+            rules.contains(contract),
+            "missing prompt contract {contract:?}"
+        );
+    }
+}

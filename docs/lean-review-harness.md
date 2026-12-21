@@ -76,11 +76,11 @@ Required-witness preflight applies the management endpoint policy before reading
 the key or launching a seat, so unusable endpoints refuse before work starts.
 
 Direct CLI command rendering refuses operator-retired Gemini Flash targets before
-constructing argv; D-5903 enables Hydrogen high for implement and medium for read-only tools review (agy plan mode), both unwitnessed.
+constructing argv. Hydrogen high serves implementation and unwitnessed native reviews.
 
-Native agy review commands use `--mode plan` with `--settings` for every Hydrogen
-effort, Neon (`gemini-4-neon-medium`), Argon low and medium, and Antigravity Sonnet
-high (`claude-sonnet-5-5-high`). The native spawner runs Antigravity Sonnet reviews
+Native agy reviews use `--mode plan` with `--settings` for Hydrogen high and
+Antigravity Sonnet high (`claude-sonnet-5-5-high`). The route filters Argon low and
+medium, and D-6957 holds Neon medium. The native spawner runs Antigravity Sonnet reviews
 in a disposable checkout bound to the reviewed head and records the served
 family as Anthropic. A passing Sonnet verdict requires a `TESTS:` report.
 Hydrogen reviews use a private AGY home seeded with account state so the CLI skips the operator’s global MCP configuration.

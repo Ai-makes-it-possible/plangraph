@@ -4,7 +4,8 @@ fn exercise_failover(first_command: &str, startup_fault: &str) -> serde_json::Va
     let mut fixture = Fixture::new("exit 1", json!("review"), &[]);
     let leg = |id, model, family| json!({"id":id,"harness":"claude","model":model,"family":family});
     let first = leg("agy-gemini-4-hydrogen-high", "fixture-first", "google");
-    let alternate = leg("claude-sonnet", "fixture-alternate", "anthropic");
+    let mut alternate = leg("claude-sonnet", "fixture-alternate", "anthropic");
+    alternate["effort"] = json!("max");
     let deepseek = leg(
         "opencode-go-deepseek-v4-flash",
         "fixture-deepseek",
@@ -74,7 +75,14 @@ fn timed_out_or_stalled_smart_reviews_retry_an_independent_family() {
         let run = exercise_failover(command, "none");
         assert_eq!(run["status"], "completed", "{command}: {run}");
         assert_eq!(run["attempts"][0]["leg"]["family"], "google", "{run}");
+        assert_eq!(
+            run["attempts"][0]["leg"]["id"], "agy-gemini-4-hydrogen-high",
+            "{run}"
+        );
+        assert_eq!(run["attempts"][1]["leg"]["id"], "claude-sonnet", "{run}");
         assert_eq!(run["chosen_leg"]["family"], "anthropic", "{run}");
+        assert_eq!(run["chosen_leg"]["id"], "claude-sonnet", "{run}");
+        assert_eq!(run["chosen_leg"]["effort"], "max", "{run}");
         assert_eq!(run["attempts"].as_array().unwrap().len(), 2, "{run}");
     }
 }
@@ -86,8 +94,14 @@ fn a_retry_that_cannot_start_keeps_the_pair_and_first_attempt() {
         // reply without a verdict. The archive collision must then hit rename.
         let run = exercise_failover("printf 'incomplete review\\n'; exit 1", startup_fault);
         assert_eq!(run["status"], "failed", "{startup_fault}: {run}");
+        assert_eq!(run["attempts"].as_array().unwrap().len(), 2, "{run}");
+        assert_eq!(
+            run["attempts"][0]["leg"]["id"], "agy-gemini-4-hydrogen-high",
+            "{run}"
+        );
         assert_eq!(run["attempts"][0]["skip_reason"], "harness exit 1", "{run}");
         assert_eq!(run["attempts"][1]["leg"]["family"], "anthropic", "{run}");
+        assert_eq!(run["attempts"][1]["leg"]["id"], "claude-sonnet", "{run}");
         assert_eq!(
             run["attempts"][1]["status"],
             if startup_fault == "archive" {

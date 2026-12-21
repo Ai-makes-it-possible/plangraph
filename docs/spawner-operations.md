@@ -88,7 +88,7 @@ the remaining review budget. Invalid, empty or oversized diffs still refuse.
 
 Gemini Flash models are retired by operator order (2026-11-14); requests fail
 with `gemini_flash_retired` and name `agy-gemini-4-hydrogen` as replacement.
-D-5903 enables Hydrogen high for implement and medium for read-only tools review (agy plan mode); both remain unwitnessed.
+Hydrogen high serves implementation and unwitnessed native reviews in agy plan mode.
 
 For Gemini, the Rust `agy-cli` selector accepts a routed
 `gemini-4-hydrogen-high` leg. D-6957 holds Neon medium for cost.

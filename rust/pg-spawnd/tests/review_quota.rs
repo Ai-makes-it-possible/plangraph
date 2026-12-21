@@ -283,7 +283,8 @@ fn review_diff_only_accept_consumes_an_attempt() {
 fn ordinary_smart_review_without_a_verdict_starts_the_weak_pair_after_its_alternate() {
     let mut f = Fixture::with_launch_scratch("exit 1", json!("review"), &[]);
     let leg = |id, model, family| json!({"id":id,"harness":"claude","model":model,"family":family});
-    let first = leg("agy-gemini-4-hydrogen-high", "fixture-first", "google");
+    let mut first = leg("agy-gemini-4-hydrogen-high", "fixture-first", "google");
+    first["effort"] = json!("max");
     let alternate = leg("fixture-smart-alternate", "fixture-alternate", "google");
     let deepseek = leg(
         "opencode-go-deepseek-v4-flash",
@@ -338,6 +339,8 @@ printf '%s' "$spec" | sed "s|__scratch__|$scratch|g"
     })));
     assert_eq!(result["status"], "failed", "{result}");
     assert_eq!(result["attempts"].as_array().unwrap().len(), 2, "{result}");
+    assert_eq!(result["attempts"][0]["leg"]["id"], first["id"], "{result}");
+    assert_eq!(result["attempts"][0]["leg"]["effort"], "max", "{result}");
     assert_eq!(result["attempts"][1]["leg"]["id"], alternate["id"]);
     for slot in ["first", "alternate"] {
         let scratch = f
