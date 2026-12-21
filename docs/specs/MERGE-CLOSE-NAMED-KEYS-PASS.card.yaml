@@ -1,0 +1,69 @@
+project: plangraph
+cards:
+  MERGE-CLOSE-NAMED-KEYS-PASS:
+    outcome: Run an authenticated Keeper merge-close pass over exactly the requested item keys.
+    read_set:
+      - deploy/manifest.toml
+      - deploy/systemd/plangraph-keeper.service
+      - deploy/systemd/pg-merge-close.service
+      - deploy/systemd/pg-merge-close-continue.service
+      - docs/specs/KEEPER-REVERT-FALSE-CLOSE.md
+      - docs/specs/LE-CLOSE-MERGED-NO-PATH-FOR-UNIT-HELD-OFF-BY-DECISION.md
+      - docs/specs/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.md
+      - docs/specs/MERGE-CLOSE-DELIVERY-EVIDENCE-PER-ITEM.md
+      - docs/specs/MERGE-CLOSES-ITEMS-NO-AGENT-CALL.md
+      - rust/plangraph-cli/src/feeder/adapters/http.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/observations.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/reconcile.rs
+      - rust/plangraph-cli/src/merge_close/daemon.rs
+      - rust/worker-core/src/run/record.rs
+      - rust/test_support/python.rs
+      - rust/test_support/keeper_postgres.rs
+      - src/plangraph/keeper/api.py
+      - src/plangraph/keeper/api_routes.py
+      - src/plangraph/keeper/config.py
+      - src/plangraph/keeper/evidence.py
+      - src/plangraph/keeper/evidence_decisions.py
+      - src/plangraph/keeper/store_close.py
+      - src/plangraph/keeper/store_reopen.py
+      - src/plangraph/keeper/store_runs.py
+      - src/plangraph/keeper/store_support.py
+      - src/plangraph/keeper/store_waiver.py
+    write_set:
+      - rust/plangraph-cli/src/main.rs
+      - rust/plangraph-cli/src/merge_close.rs
+      - rust/plangraph-cli/src/merge_close/named.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/named.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/named_tests.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_pages.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/frozen_apply.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/named_close.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/scope.rs
+      - rust/plangraph-cli/src/host_sync_release/unit_preconditions.rs
+      - rust/plangraph-cli/src/host_sync_release.rs
+      - rust/plangraph-cli/tests/merge_close_named.rs
+      - docs/keeper-operations.md
+      - docs/site-config.md
+      - deploy/systemd/README.md
+      - capabilities.toml
+      - docs-map.d/<fragment>.map
+      - changelog.d/MERGE-CLOSE-NAMED-KEYS-PASS.md
+    exports:
+      - plangraph merge-close --key KEY
+      - Named close request keys and optional decision
+      - One dry-run disposition per requested key
+    forbid_paths: [src/, .github/, deploy/systemd/pg-merge-close.service, deploy/systemd/pg-merge-close-continue.service]
+    smoke_checks: [git diff --check]
+    check_cmd: |
+      # E1
+      cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test merge_close_named &&
+      # B1 and X1
+      cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_policy::refresh_preview::daemon::named_tests
+    heldout_check: null
+    window_class: 128k
+    risk_tags: [auth, public-contract, live-step]
+    estimate_tokens: 22000
