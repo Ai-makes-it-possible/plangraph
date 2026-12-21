@@ -20,9 +20,9 @@
         "rust/plangraph-cli/src/keeper_policy/category_backfill.rs",
         "rust/plangraph-cli/tests/category_backfill.rs",
         "docs/keeper-operations.md",
-        "docs/KEEPER.md",
         "docs-map.d/<fragment>.map",
-        "changelog.d/CATEGORY-BACKFILL-LIVE.md"
+        "changelog.d/CATEGORY-BACKFILL-LIVE.md",
+        "docs/keeper/category-backfill.md"
       ],
       "exports": [
         "rust/plangraph-cli/tests/category_backfill.rs:category_backfill_dry_run_classifies_keys_and_tracks_without_writes",
@@ -35,7 +35,7 @@
         "if true; then printf '%s\\n' 'UNCLAIMABLE - CATEGORY-RANK-CORE native category API and coherent snapshot required' >&2; exit 1; fi"
       ],
       "check_cmd": "# X1 category_backfill_dry_run_classifies_keys_and_tracks_without_writes\n# X2 category_backfill_batch_refuses_changed_or_terminal_rows\nif true; then printf '%s\\n' 'UNCLAIMABLE - CATEGORY-RANK-CORE native category API and coherent snapshot required' >&2; exit 1; fi",
-      "heldout_check": null,
+      "heldout_check": "if true; then printf '%s\\n' 'UNCLAIMABLE - CATEGORY-RANK-CORE native category API and coherent snapshot required' >&2; exit 1; fi",
       "window_class": "128k",
       "risk_tags": [
         "live-step",

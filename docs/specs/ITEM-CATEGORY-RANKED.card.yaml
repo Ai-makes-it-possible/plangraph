@@ -2,15 +2,11 @@
   "project": "plangraph",
   "cards": {
     "ITEM-CATEGORY-RANKED": {
-      "outcome": "Rank eligible Keeper items by each project's configured category order across ready, feeder and the web table.",
+      "outcome": "Publish the native category page and observe the ranked-item experiment using the single Keeper projection.",
       "read_set": [
-        "src/plangraph/views.py",
-        "src/plangraph/keeper/store_read.py",
-        "src/plangraph/keeper/store_create.py",
         "src/plangraph/web/page_table_model.js",
         "src/plangraph/web/page_table_ctl.js",
         "src/plangraph/render.py",
-        "src/plangraph/keeper/store_context.py",
         "src/plangraph/web/page_table_view.js",
         "src/plangraph/web/page_table_url.js",
         "docs/specs/CATEGORY-WEB-TABLE.md",
@@ -19,26 +15,19 @@
         "docs/specs/CATEGORY-BACKFILL-LIVE.md"
       ],
       "write_set": [
-        "rust/plangraph-cli/src/keeper_policy.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
-        "rust/plangraph-cli/src/keeper_policy/native_migrations.rs",
-        "rust/plangraph-cli/src/keeper_policy/category.rs",
-        "rust/plangraph-cli/src/keeper_policy/category/ready.rs",
-        "rust/plangraph-cli/src/keeper_policy/category/experiment.rs",
-        "rust/plangraph-cli/src/feeder/mod.rs",
-        "rust/plangraph-cli/src/feeder/selection.rs",
+        "rust/plangraph-cli/src/category_experiment.rs",
         "rust/plangraph-cli/src/oversight/timers.toml",
         "rust/plangraph-cli/src/main.rs",
         "rust/plangraph-cli/src/render_category_page.rs",
-        "docs/contract/keeper-contract-v1.json",
         "rust/plangraph-cli/tests/item_categories.rs",
-        "docs/KEEPER.md",
         "docs/keeper-operations.md",
-        "docs/host-tools.md"
+        "docs/host-tools.md",
+        "docs/keeper/category-publisher.md",
+        "changelog.d/ITEM-CATEGORY-RANKED.md",
+        "docs-map.d/<fragment>.map"
       ],
       "exports": [
-        "rust/plangraph-cli/tests/item_categories.rs:category_ready_and_feeder_rank_after_repair_before_priority",
+        "rust/plangraph-cli/tests/item_categories.rs:category_publisher_keeps_legacy_snapshot_without_bundle",
         "rust/plangraph-cli/tests/item_categories.rs:category_publisher_embeds_bound_table_assets",
         "rust/plangraph-cli/tests/item_categories.rs:category_experiment_reports_starvation"
       ],
@@ -46,12 +35,10 @@
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [],
-      "check_cmd": "sh -ec '\nrun() {\n  row=$1; test_name=$2; shift 2\n  output=$(cargo test --locked --manifest-path rust/Cargo.toml \"$@\" \"$test_name\" -- --exact --format pretty --color never) || { printf \"%s\\n\" \"$output\"; return 1; }\n  printf \"%s\\n\" \"$output\"\n  printf \"%s\\n\" \"$output\" | grep -Fxq \"test $test_name ... ok\" || { printf \"%s missing passing result: %s\\n\" \"$row\" \"$test_name\" >&2; return 1; }\n}\nrun X1 category_ready_and_feeder_rank_after_repair_before_priority -p plangraph-cli --test item_categories\nrun X2 category_publisher_embeds_bound_table_assets -p plangraph-cli --test item_categories\nrun X3 category_experiment_reports_starvation -p plangraph-cli --test item_categories\n'",
-      "heldout_check": null,
+      "check_cmd": "sh -ec '\nrun() {\n  row=$1; test_name=$2; shift 2\n  output=$(cargo test --locked --manifest-path rust/Cargo.toml \"$@\" \"$test_name\" -- --exact --format pretty --color never) || { printf \"%s\\n\" \"$output\"; return 1; }\n  printf \"%s\\n\" \"$output\"\n  printf \"%s\\n\" \"$output\" | grep -Fxq \"test $test_name ... ok\" || { printf \"%s missing passing result: %s\\n\" \"$row\" \"$test_name\" >&2; return 1; }\n}\nrun X2 category_publisher_embeds_bound_table_assets -p plangraph-cli --test item_categories\nrun X3 category_experiment_reports_starvation -p plangraph-cli --test item_categories\n'",
+      "heldout_check": "sh -ec 'out=$(cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test item_categories category_publisher_keeps_legacy_snapshot_without_bundle -- --exact --format pretty --color never); printf \"%s\\n\" \"$out\"; printf \"%s\\n\" \"$out\" | grep -Fxq \"test category_publisher_keeps_legacy_snapshot_without_bundle ... ok\"'",
       "window_class": "256k",
       "risk_tags": [
-        "auth",
-        "migration",
         "public-contract"
       ],
       "estimate_tokens": 47000

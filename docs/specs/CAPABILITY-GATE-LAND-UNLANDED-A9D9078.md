@@ -2,7 +2,7 @@
 
 - plan_source. Supplied keeper digest for `plangraph:CAPABILITY-GATE-LAND-UNLANDED-A9D9078` in batch sb19-1102. SHA-256 of the reviewed input dc4912d2bd561d88311a02138e2fa7ae8172d762d4b1bb23c56de72137803af4
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. eed02a7caa38975021a0912de6e61954e15f290bab102e31dffb4e2eb98fc243
+- card SHA-256. 8f3d447a6399e360ee14aa6ff4ceb7dfc0ac3733bee5d8e2a14f2f3a9fb0bc82
 - tree SHA-256. 95f539bde977ac2bba6276f48c244a779d9ae43f79633836406aff7d3d9ac2cf
 - evidence_after_deploy. Record a PR CI pass with two independent declarations and the pg-policy and pre-push refusals for a duplicate owner and duplicate key.
 
@@ -63,6 +63,8 @@ if true; then printf '%s\n' 'UNCLAIMABLE - DUP-GATES and fragment migration amen
 
 The activation check must run each named executable case with its exact target and test filter and require a passing result for each X row before release.
 After both prerequisites land, activate this delta with cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test capabilities_fragments. The owner integration checks must also prove protected pre-push and PR/merge-group parity on an actual migrated catalog.
+
+The heldout check carries the same hold. At activation replace it with an independent regression for this card’s declared risks and require a named passing result.
 
 ## Open questions
 

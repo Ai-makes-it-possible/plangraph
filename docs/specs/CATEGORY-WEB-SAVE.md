@@ -2,7 +2,7 @@
 
 - plan_source. Supplied keeper digest for `plangraph:CATEGORY-WEB-SAVE` in batch sb19-1102. SHA-256 of the reviewed input 73420b40f3e4251a4f7959615be8b2828b6487e08e21be7b89d320fb54367bea
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. 33da42e3e59b3f685efac86d2072a06d24a9148ad757c4eddac05d038a12cab5
+- card SHA-256. 780a19eed701e0c647d01d994a7f05d67f769840926d5ce427bb2b8f9a3ee614
 - tree SHA-256. 494bb51952a38a8b2d2d4ab49e32f38bb0b8a44a1ed30a2cf68fcfb376ae9377
 - evidence_after_deploy. For browser write, retain authorization, audit event and reload readback. For waiver, retain its D-id and a deployed read-only page check.
 
@@ -50,6 +50,8 @@ Run the card check from the checkout root.
 if true; then printf '%s\n' 'UNCLAIMABLE - CATEGORY-WEB-TABLE and router browser-save or waiver decision required' >&2; exit 1; fi
 ```
 The failing readiness command is intentional. The activation amendment replaces this packet's scope and check with the verified implementation and production tests. With the D-id in scope, choose a single command and test set. Browser-write tests cover drag/keyboard, reload, authorization and catalog revision. Waiver tests check that the published table offers no reorder control and sends no writes.
+
+The heldout check carries the same hold. At activation replace it with an independent regression for this card’s declared risks and require a named passing result.
 
 ## Open questions
 

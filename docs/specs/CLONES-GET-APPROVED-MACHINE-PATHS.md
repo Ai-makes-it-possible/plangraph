@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper digest for `plangraph:CLONES-GET-APPROVED-MACHINE-PATHS` in batch sb19-1102. SHA-256 of the reviewed input aa8804b59cac813ea7b48fc0f15f0b6cc24f75c37792eab3cf6d55432cce4473
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. 4a246de84a2abebb57d14765e433ec3b1f19db498f1c549cea8ea0f0d2967761
-- tree SHA-256. ee736db0f5e46e38230d55d232edd47d0ea137b92df9b7dd2dcc1dadeb0571c9
+- card SHA-256. a856c94ebeea508d106ee62d455ba662d10608048c23950bc3ae897780f900e1
+- tree SHA-256. 1137f34455ee7a5f5a4b02c8cdde29256de948d577f65692092be87c6ba9f3f1
 - evidence_after_deploy. Run the authorized dry run in a writer clone with the host record and retain the named missing-record failure from a disposable clone.
 
 ## Objective
@@ -28,6 +28,8 @@ Extend the actual tracked clone entry and its CLI. Preserve independent clone ob
 - E2. Exercise `clone_writer_missing_machine_record_names_expected_file` at its entry point described below.
 
 ## Reuse
+
+A legacy no-growth ceiling records a file already above the 400-line guidance at the pinned base. In that file make only in-place replacements or extractions, with no net growth. Keep added behavior in the scoped bounded files. A lower specific ceiling in the tree governs a file being split by this slice.
 
 Use the existing canonical source and destination handling in `rust/worker-core/src/host_readiness_native.rs::clone_writer_checkout` and fixture at `rust/worker-core/tests/host_readiness/packed_clone.rs::workspace_write_probe_commits_in_an_independent_packed_clone`.
 
@@ -59,6 +61,8 @@ if true; then printf '%s\n' 'UNCLAIMABLE - corpus resolver and all fleet clone c
 
 The activation check must run each named executable case with its exact target and test filter and require a passing result for each X row before release.
 After the owner and paths are pinned, run cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test host_readiness clone_writer.
+
+The heldout check carries the same hold. At activation replace it with an independent regression for this card’s declared risks and require a named passing result.
 
 ## Open questions
 

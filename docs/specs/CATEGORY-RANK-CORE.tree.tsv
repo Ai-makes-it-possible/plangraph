@@ -17,6 +17,7 @@ rust/plangraph-cli/tests/keeper_storage_schema.rs	read	yes	E1	Pinned source or p
 rust/test_support/keeper_postgres.rs	read	yes	E1	Pinned source or prerequisite
 docs/KEEPER.md	read	yes	E1	Pinned source or prerequisite
 docs/keeper-postgres.md	read	yes	E1	Pinned source or prerequisite
+docs/specs/CATEGORY-BACKFILL-LIVE.md	read	yes	E1	Pinned source or regression fixture
 docs/specs/CATEGORY-RANK-CORE.md	write	yes	E1	changed. Activation amendment only [final line budget 86]
 docs/specs/CATEGORY-RANK-CORE.card.yaml	write	yes	E1	changed. Activation amendment only [final line budget 79]
 docs/specs/CATEGORY-RANK-CORE.tree.tsv	write	yes	E1	changed. Activation amendment only [final line budget 52]

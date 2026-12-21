@@ -15,7 +15,8 @@
         "rust/pg-spawnd/src/native_writer_review_record.rs",
         "rust/pg-spawnd/src/native_writer_review_group.rs",
         "rust/pg-spawnd/src/native_writer_review_group_tests.rs",
-        "rust/pg-spawnd/src/native_writer_review.rs"
+        "rust/pg-spawnd/src/native_writer_review.rs",
+        "tools/check_file_size.py"
       ],
       "write_set": [
         "skills/phase-batch-orchestration/SKILL.md",
@@ -45,7 +46,7 @@
         "if true; then printf '%s\\n' 'UNCLAIMABLE - review continuation, checkpoint ledger decision and package-worktree caller required' >&2; exit 1; fi"
       ],
       "check_cmd": "# X1 native_package_accepts_ten_and_refuses_eleven\n# X2 checkpoint_budget_reads_approved_limits\n# X3 native_package_records_shared_continuation_receipts\nif true; then printf '%s\\n' 'UNCLAIMABLE - review continuation, checkpoint ledger decision and package-worktree caller required' >&2; exit 1; fi",
-      "heldout_check": null,
+      "heldout_check": "if true; then printf '%s\\n' 'UNCLAIMABLE - review continuation, checkpoint ledger decision and package-worktree caller required' >&2; exit 1; fi",
       "window_class": "128k",
       "risk_tags": [
         "public-contract",

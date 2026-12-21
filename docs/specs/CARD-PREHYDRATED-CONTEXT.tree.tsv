@@ -7,9 +7,11 @@ rust/pg-spawnd/src/launch_io.rs	read	yes	E1	Pinned source or prerequisite
 src/plangraph/spawner/context_pack.py	read	yes	E1	Pinned source or prerequisite
 docs/specs/CARD-REFS.md	read	yes	E1 E2 E3 E4	Pinned source or prerequisite
 docs/specs/CONTEXT-RESOLVER.md	read	yes	E1 E2 E3 E4	Pinned source or prerequisite
+rust/pg-spawnd/src/review_retry.rs	read	yes	E4	Retry preparation uses the same LaunchAdapter entry
+rust/pg-spawnd/src/launch_tests.rs	read	yes	E4	Existing independent compatibility regression
 rust/pg-spawnd/src/main.rs	write	yes	E1 E2 E3 E4	changed. Register card hydration [final line budget 236]
-rust/pg-spawnd/src/launch.rs	write	yes	E1 E2 E3 E4	changed. Hydrate card before adapter [final line budget 446]
-rust/pg-spawnd/src/native_writer_commands.rs	write	yes	E1 E4	changed. Use hydrated writer context [final line budget 625]
+rust/pg-spawnd/src/launch.rs	write	yes	E1 E2 E3 E4	changed. Hydrate card before adapter [legacy no-growth ceiling 406; keep new behavior in scoped bounded files]
+rust/pg-spawnd/src/native_writer_commands.rs	write	yes	E1 E4	changed. Use hydrated writer context [legacy no-growth ceiling 595; keep new behavior in scoped bounded files]
 rust/pg-spawnd/src/card_context.rs	write	yes	E1 E2 E3 E4	new. Pinned resolution and bounded serialization [final line budget 275]
 rust/pg-spawnd/src/card_context_tests.rs	write	yes	E1 X1 E2 X2 E3 X3 E4 X4	new. Launch context fixtures / X1 new test card_context_delivers_pinned_files_rules_and_keeper_links / X2 new test card_context_refuses_broken_ref_before_adapter_start / X3 new test card_context_truncates_only_optional_text_at_declared_bound / X4 new test card_context_reprepare_does_not_repeat_hydration [final line budget 250]
 rust/pg-spawnd/Cargo.toml	write	yes	E1 E2 E3 E4	changed. Use pg-ctx if dependency is absent [final line budget 80]
@@ -18,5 +20,4 @@ docs/operations/spawner-card-routing.md	write	yes	E1 E2 E3 E4	changed. Context c
 docs/operations/spawner-writer-launch.md	write	yes	E1 E2 E3 E4	changed. Delivered evidence [final line budget 45]
 docs-map.d/<fragment>.map	write	yes	E1 E2 E3 E4	new. Map hydration sources [final line budget 10]
 changelog.d/CARD-PREHYDRATED-CONTEXT.md	write	yes	E1 E2 E3 E4	new. Release note and deployment action [final line budget 12]
-rust/pg-spawnd/src/runs.rs	write	yes	E1 E2 E3 E4	changed. Bind hydrated artifact and rendered prompt to the owned run and retry [final line budget 814]
-rust/pg-spawnd/src/review_retry.rs	write	yes	E1 E2 E3 E4	changed. Reuse the verified prepared prompt on retry when eligible [final line budget 1000, extract retry run-spec handoff before adding behavior]
+rust/pg-spawnd/src/runs.rs	write	yes	E1 E2 E3 E4	changed. Bind hydrated artifact and rendered prompt to the owned run and retry [legacy no-growth ceiling 784; keep new behavior in scoped bounded files]

@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper digest for `plangraph:CONTEXT-RESOLVER` in batch sb19-1102. SHA-256 of the reviewed input 97d20db234bf14d349793254cde258bae70261bc86aff59a8fc853284adc82b1
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. ff34be2d78af3da5e2a9b428a7ac47c4f778f445bcab6976ca222769b91fae5b
-- tree SHA-256. 37807d43ab21bcc9f992c1dd7f44778cfa6e61c86fa3e64b375141d2f3170da3
+- card SHA-256. efaf82349432da152f09350683ad236287a3887ff6569cc1129418fbed32d7dc
+- tree SHA-256. 667bce79a933ecf1b6cd9a68d429057ec5f10b695aaf4e2750d923e8f9fb61d4
 - evidence_after_deploy. Record warm representative p95, one request per resolution, matching CLI and MCP payloads, and stale and adoption counts by role.
 
 ## Objective
@@ -32,6 +32,10 @@ Expose context and rules through `rust/pg-ctx/src/main.rs::run`. Publish a nativ
 - E6. Exercise `submit_context_stamps_persist_across_retry` at its entry point described below.
 
 ## Reuse
+
+A legacy no-growth ceiling records a file already above the 400-line guidance at the pinned base. In that file make only in-place replacements or extractions, with no net growth. Keep added behavior in the scoped bounded files. A lower specific ceiling in the tree governs a file being split by this slice.
+
+Before adding stamp wiring, move the existing launch output classification and non-Unix pipe capture to `launch/adapter_output.rs`. Move the existing resume and reopen command implementations to `native_writer_commands/resume.rs` and preserve their entry points. Keep each parent and new module at or below 400 lines. Match current launch refusals and resume behavior before extending stamp propagation. Keep the stamp policy in the context module.
 
 Use `rust/pg-ctx/src/mirror.rs::Mirror`, its public watermark accessor, and its existing repository ownership. Share the Rust resolver between the CLI and the runtime tool. The package that owns the native context runtime owns transport and tool-list advertisement, leaving the legacy fixture snapshot isolated.
 
@@ -75,6 +79,8 @@ if true; then printf '%s\n' 'UNCLAIMABLE - coherent Keeper endpoint, native MCP 
 
 The activation check must run each named executable case with its exact target and test filter and require a passing result for each X row before release.
 After activation run the pg-ctx context_resolver and context_mcp test targets, the pg-worker claim check and the plangraph-cli library submit check (`-p plangraph-cli --lib`, declared by `rust/plangraph-cli/src/lib.rs:33`), and the pg-spawnd context_stamp tests. Record all four deployed transition receipts, matching CLI/MCP results, and observed router role totals and p95.
+
+The heldout check carries the same hold. At activation replace it with an independent regression for this card’s declared risks and require a named passing result.
 
 ## Open questions
 

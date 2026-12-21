@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper digest for `plangraph:CARD-PREHYDRATED-CONTEXT` in batch sb19-1102. SHA-256 of the reviewed input 614b6fc465b0c950b483e533dceb922e94f1f21b37ea870c186c9eb6e5ff0c21
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. 6e122087334af1460aaa4df2166026455853505a7a67bfdf9e1840cfa259faa6
-- tree SHA-256. 291ffa8c6ca18bf756f35bd90dcf151d5d709979a9f869f78be80f7ee6df07cd
+- card SHA-256. d2d69817a0c2d2f4a8068d36c5dd4e914e313efa2d9f14f18177a5ef3ec6eeac
+- tree SHA-256. ae60fe4633b8d8d30ccd9a5ce06412d0c5456eb5f7bf89f3cc8c1088cf99fe25
 - evidence_after_deploy. Record resolved artifacts and paired tool reads, comparing the original zero-of-1,479 legacy card.context baseline separately from new hydration adoption.
 
 ## Objective
@@ -20,7 +20,7 @@ Preserve the legacy `card.context` slice list of `{path,start,end}` entries acce
 
 ## Call paths
 
-At `rust/pg-spawnd/src/launch.rs::request_for_launch` resolve into the launch artifact and append its rendered block to the outbound `request.prompt` before adapter serialization. Send the original legacy `card.context` through the existing Python adapter. That adapter validates the slice list at `src/plangraph/spawner/launch_spec.py:284` and passes the supplied prompt into `_leg_prompt` at `src/plangraph/spawner/launch_spec.py:298`; the rendered block therefore reaches the agent through the existing adapter without Python changes. Extend `rust/pg-spawnd/src/native_writer_commands.rs::execute` to use the same function before the native prompt handoff. Reuse the same artifact on queue admission, split or retry for an unchanged pin. Verify the actual final prompt bound and refuse if legacy preparation cannot deliver the mandatory text.
+At `rust/pg-spawnd/src/launch.rs::request_for_launch` resolve into the launch artifact and append its rendered block to the outbound `request.prompt` before adapter serialization. Send the original legacy `card.context` through the existing Python adapter. That adapter validates the slice list at `src/plangraph/spawner/launch_spec.py:284` and passes the supplied prompt into `_leg_prompt` at `src/plangraph/spawner/launch_spec.py:298`; the rendered block therefore reaches the agent through the existing adapter without Python changes. Extend `rust/pg-spawnd/src/native_writer_commands.rs::execute` to use the same function before the native prompt handoff. Reuse the same artifact on queue admission, split or retry for an unchanged pin. Retry already enters the common adapter at `rust/pg-spawnd/src/review_retry.rs:402`. Resolve or reuse the artifact at that seam using the request’s run identity and original input. Keep the retry caller and its Cargo handoff outside this write set. Include that retry route in X4. Verify the actual final prompt bound and refuse if legacy preparation cannot deliver the mandatory text.
 
 - E1. Exercise `card_context_delivers_pinned_files_rules_and_keeper_links` at its entry point described below.
 - E2. Exercise `card_context_refuses_broken_ref_before_adapter_start` at its entry point described below.
@@ -28,6 +28,8 @@ At `rust/pg-spawnd/src/launch.rs::request_for_launch` resolve into the launch ar
 - E4. Exercise `card_context_reprepare_does_not_repeat_hydration` at its entry point described below.
 
 ## Reuse
+
+A legacy no-growth ceiling records a file already above the 400-line guidance at the pinned base. In that file make only in-place replacements or extractions, with no net growth. Keep added behavior in the scoped bounded files. A lower specific ceiling in the tree governs a file being split by this slice.
 
 Reuse CARD-REFS and CONTEXT-RESOLVER's approved typed interfaces and the existing prompt record boundary `rust/pg-spawnd/src/runs.rs::store_prompt`. Continue invoking the frozen legacy slice parser with its existing type. Pack ordering stays with CARD-PACK-TOKENS.
 
@@ -69,6 +71,8 @@ run X3 card_context_tests::card_context_truncates_only_optional_text_at_declared
 run X4 card_context_tests::card_context_reprepare_does_not_repeat_hydration -p pg-spawnd --bin pg-spawnd
 '
 ```
+
+Run the card’s separate heldout check as well as the main check.
 
 ## Open questions
 

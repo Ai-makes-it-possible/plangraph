@@ -2,7 +2,7 @@
 
 - plan_source. Supplied keeper digest for `plangraph:CARD-CONSOLIDATION-PASS-ALL-OPEN` in batch sb19-1102. SHA-256 of the reviewed input ed3e8c8d4a5c68242d7a335562dba999355319c563b2dae45586b76622c7f1ee
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. 914a776da06c5e30072451d9762653fa19354f13ed16cf64b920abc9db190f28
+- card SHA-256. a92225d53c63820a1d40ed201ac0e35cf757b748459f50e63c043c8276be4311
 - tree SHA-256. 964986cb5e598e9e9bd5b05348fa6e4ea4a0ab13108ae39e5ca523ed78721888
 - evidence_after_deploy. Record the canonical table, before and after open counts, single batch receipt and a real define response with the shared policy.
 
@@ -50,6 +50,8 @@ Run the card check from the checkout root.
 if true; then printf '%s\n' 'UNCLAIMABLE - ITEM-SUPERSEDE-GATE native create path and verified integration scope required' >&2; exit 1; fi
 ```
 The failing readiness command is intentional. The activation amendment replaces this packet's scope and check with the verified implementation and production tests. Restore closure cases for actual repeated-title create and accepted explicit disposition, duplicate-to-survivor behavior without a second live definition, and atomic consolidation with preserved done lines and stale-base refusal.
+
+The heldout check carries the same hold. At activation replace it with an independent regression for this card’s declared risks and require a named passing result.
 
 ## Open questions
 

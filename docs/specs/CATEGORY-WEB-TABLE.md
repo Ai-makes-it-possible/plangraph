@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper digest for `plangraph:CATEGORY-WEB-TABLE` in batch sb19-1102. SHA-256 of the reviewed input eb67f1c7dbb072dc87f4f45ddfdead6f26569346ce75a7655cde40d03446131b
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. 74051eecc2da51bf0cbaf62d7b3ea01dc2903685e734efd4aab1b87b0c5d879e
-- tree SHA-256. 204f5c4ce132c9a8a51a2306ed20ae850a3f22cecb0401b7797afd0c576e0697
+- card SHA-256. 5f250d8ac25ffa592d5492d5ae0f1021d5891fc9b1d3ba73150604624a80185d
+- tree SHA-256. c56842d884605f91bedba366ae55056c2147c28c85cb2bdee42be4e478d20f31
 - evidence_after_deploy. Publish an authorized snapshot fixture containing ranked and uncategorized rows and record browser and URL readback.
 
 ## Objective
@@ -42,6 +42,8 @@ Every named test below is new. The renderer’s `changed` marker applies to ever
 
 ## Non-goals
 
+Publish the details in the focused category guide in the tree. Leave the shared Keeper guide outside this slice’s write set.
+
 No browser mutation in this slice. Keep effective priority calculation in Keeper.
 
 ## Acceptance
@@ -58,11 +60,13 @@ Run the card check from the checkout root.
 # X1 category_table_uses_rank_priority_and_age
 # X2 category_table_uses_catalog_and_uncategorized_bucket
 # X3 category_filter_round_trips_on_published_page
-if true; then printf '%s\n' 'UNCLAIMABLE - CATEGORY-RANK-CORE wire contract and umbrella renderer ownership required' >&2; exit 1; fi
+if true; then printf '%s\n' 'UNCLAIMABLE - CATEGORY-RANK-CORE wire contract and native publisher entry required' >&2; exit 1; fi
 ```
 
 The activation check must run each named executable case with its exact target and test filter and require a passing result for each X row before release.
 After prerequisites land use cargo test --locked --manifest-path rust/Cargo.toml -p item-category-web --test category_table and cargo test --locked --manifest-path rust/Cargo.toml -p item-category-web --test category_browser. Exercise the published HTML, not a model-only surrogate.
+
+The heldout check carries the same hold. At activation replace it with an independent regression for this card’s declared risks and require a named passing result.
 
 ## Open questions
 

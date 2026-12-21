@@ -33,7 +33,7 @@
         "if true; then printf '%s\\n' 'UNCLAIMABLE - native Keeper define, edit, READY and batch paths required' >&2; exit 1; fi"
       ],
       "check_cmd": "if true; then printf '%s\\n' 'UNCLAIMABLE - native Keeper define, edit, READY and batch paths required' >&2; exit 1; fi",
-      "heldout_check": null,
+      "heldout_check": "if true; then printf '%s\\n' 'UNCLAIMABLE - native Keeper define, edit, READY and batch paths required' >&2; exit 1; fi",
       "window_class": "128k",
       "risk_tags": [
         "migration",

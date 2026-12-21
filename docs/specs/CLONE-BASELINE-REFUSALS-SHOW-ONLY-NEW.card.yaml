@@ -20,7 +20,7 @@
         "if true; then printf '%s\\n' 'UNCLAIMABLE - identify and verify the existing clone checker and merge helper owner' >&2; exit 1; fi"
       ],
       "check_cmd": "if true; then printf '%s\\n' 'UNCLAIMABLE - identify and verify the existing clone checker and merge helper owner' >&2; exit 1; fi",
-      "heldout_check": null,
+      "heldout_check": "if true; then printf '%s\\n' 'UNCLAIMABLE - identify and verify the existing clone checker and merge helper owner' >&2; exit 1; fi",
       "window_class": "128k",
       "risk_tags": [
         "public-contract"

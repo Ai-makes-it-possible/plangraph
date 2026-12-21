@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper digest for `plangraph:COMMIT-MSG-HOOK-GIT-PARITY` in batch sb19-1102. SHA-256 of the reviewed input 5b34a6c609a9e37e3490c7f60232bd0fdd04d63c886b8869c39a25a5b118f884
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. ae0729c9952dadf3308a5ea25b16fb3544bdbab9a67ecfd4918a6003e65073ac
-- tree SHA-256. 61c9b0cf8b3ba511e6dd58482d20fc554d2a1851c8c560cfd58696207a3a0210
+- card SHA-256. 4781cd73eacd6065440ed132704fb5b0f5c72b12a30d34d27749633f7b28e964
+- tree SHA-256. 030f473aea2e4e49421461ebfff3b1aebc8d46657a55df69d6c20b85bafc5cdd
 - evidence_after_deploy. Capture the saved message bytes and the installed commit-msg and range-check decisions for each real-Git case after the hook refresh.
 
 ## Objective
@@ -32,6 +32,8 @@ Continue to validate from `rust/pg-hook/src/commit_msg.rs::run`. Keep the instal
 
 ## Reuse
 
+Keep the changed source, test and documentation files at or below 400 lines. Move the installer out of `commit_msg.rs` into `commit_install.rs`. Move the existing writer policy tests from the integration root into the existing `writer_language` module, retaining their assertions. Register the new install regression under `git_install/prepare_hook.rs`. Move the commit-message installation section out of `docs/rust-hooks.md` into the focused guide and leave a link in its place.
+
 Reuse Git stripspace and the existing shared trailer gate. Rebase the option parser from the named patch with tests written before implementation. Reuse the isolated repository fixture in `rust/pg-hook/tests/commit_message.rs:1`.
 
 ## Tests
@@ -42,7 +44,7 @@ Every named test below is new. The renderer’s `changed` marker applies to ever
 - X2. E2, changed. cargo target commit_message::git_parity::edited_standalone_prefix_does_not_change_git_auto_prefix. Asserts B2's outcome. `rust/pg-hook/tests/commit_message/git_parity.rs` (new test, new file).
 - X3. E3, changed. cargo target commit_message::git_parity::scissors_flag_without_editor_preserves_comments. Asserts B3's outcome. `rust/pg-hook/tests/commit_message/git_parity.rs` (new test, new file).
 - X4. E4, changed. cargo target commit_message::git_parity::no_message_clears_earlier_message_and_uses_editor_cleanup. Asserts B4's outcome. `rust/pg-hook/tests/commit_message/git_parity.rs` (new test, new file).
-- X5. E5, changed. cargo target git_install::custom_prepare_hook_refuses_before_install_writes. Asserts B5's outcome. `rust/pg-hook/tests/git_install.rs` (new test, changed file).
+- X5. E5, changed. cargo target git_install::prepare_hook::custom_prepare_hook_refuses_before_install_writes. Asserts B5's outcome. `rust/pg-hook/tests/git_install/prepare_hook.rs` (new test, new file).
 - X6. E6, changed. cargo target commit_message::git_parity::abandoned_editor_capture_cannot_affect_next_commit. Asserts B6's outcome. `rust/pg-hook/tests/commit_message/git_parity.rs` (new test, new file).
 - X7. E7, changed. cargo target commit_message::git_parity::unverifiable_git_argv_refuses_ambiguous_cleanup. Asserts B7's outcome. `rust/pg-hook/tests/commit_message/git_parity.rs` (new test, new file).
 
@@ -76,12 +78,14 @@ run X1 git_parity::empty_message_preserves_following_verbose_option -p pg-hook -
 run X2 git_parity::edited_standalone_prefix_does_not_change_git_auto_prefix -p pg-hook --test commit_message
 run X3 git_parity::scissors_flag_without_editor_preserves_comments -p pg-hook --test commit_message
 run X4 git_parity::no_message_clears_earlier_message_and_uses_editor_cleanup -p pg-hook --test commit_message
-run X5 custom_prepare_hook_refuses_before_install_writes -p pg-hook --test git_install
+run X5 prepare_hook::custom_prepare_hook_refuses_before_install_writes -p pg-hook --test git_install
 run X6 git_parity::abandoned_editor_capture_cannot_affect_next_commit -p pg-hook --test commit_message
 run X7 git_parity::unverifiable_git_argv_refuses_ambiguous_cleanup -p pg-hook --test commit_message
 '
 ```
 E1–E4 and E6 use real Git to compare saved bytes and validator outcomes. E5 runs the real installer with a custom prepare hook. E7 injects parent-reader failures and covers deterministic fallback and ambiguity refusal. Preserve the existing hook tests. Record zero HIGH findings from the counted review.
+
+Run the card’s separate heldout check as well as the main check.
 
 ## Open questions
 

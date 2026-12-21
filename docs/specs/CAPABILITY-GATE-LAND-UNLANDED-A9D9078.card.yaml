@@ -35,7 +35,7 @@
         "if true; then printf '%s\\n' 'UNCLAIMABLE - DUP-GATES and fragment migration amendments required' >&2; exit 1; fi"
       ],
       "check_cmd": "# X1 independent_fragments_pass\n# X2 joined_duplicate_key_names_both_paths\n# X3 fragment_owner_drives_second_implementation_refusal\nif true; then printf '%s\\n' 'UNCLAIMABLE - DUP-GATES and fragment migration amendments required' >&2; exit 1; fi",
-      "heldout_check": null,
+      "heldout_check": "if true; then printf '%s\\n' 'UNCLAIMABLE - DUP-GATES and fragment migration amendments required' >&2; exit 1; fi",
       "window_class": "128k",
       "risk_tags": [
         "public-contract"

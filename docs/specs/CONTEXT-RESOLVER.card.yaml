@@ -46,7 +46,9 @@
         "rust/plangraph-cli/src/keeper_outbox/transport.rs",
         "rust/plangraph-cli/src/keeper_outbox/tests.rs",
         "deploy/manifest.toml",
-        "deploy/systemd/README.md"
+        "deploy/systemd/README.md",
+        "rust/pg-spawnd/src/launch/adapter_output.rs",
+        "rust/pg-spawnd/src/native_writer_commands/resume.rs"
       ],
       "exports": [
         "rust/pg-ctx/tests/context_resolver.rs:context_resolver_uses_one_coherent_snapshot",
@@ -63,7 +65,7 @@
         "if true; then printf '%s\\n' 'UNCLAIMABLE - coherent Keeper endpoint, native MCP registration and router status integration required' >&2; exit 1; fi"
       ],
       "check_cmd": "# X1 context_resolver_uses_one_coherent_snapshot\n# X2 context_resolver_refuses_budget_and_unbound_required_blobs\n# X3 context_tool_matches_cli_resolution\n# X4 context_stamp_warns_and_counts_stale_at_launch\n# X5 claim_context_stamps_warn_and_preserve_claim\n# X6 submit_context_stamps_persist_across_retry\nif true; then printf '%s\\n' 'UNCLAIMABLE - coherent Keeper endpoint, native MCP registration and router status integration required' >&2; exit 1; fi",
-      "heldout_check": null,
+      "heldout_check": "if true; then printf '%s\\n' 'UNCLAIMABLE - coherent Keeper endpoint, native MCP registration and router status integration required' >&2; exit 1; fi",
       "window_class": "128k",
       "risk_tags": [
         "public-contract",

@@ -21,7 +21,8 @@
         "rust/plangraph-cli/tests/keeper_storage_schema.rs",
         "rust/test_support/keeper_postgres.rs",
         "docs/KEEPER.md",
-        "docs/keeper-postgres.md"
+        "docs/keeper-postgres.md",
+        "docs/specs/CATEGORY-BACKFILL-LIVE.md"
       ],
       "write_set": [
         "docs/specs/CATEGORY-RANK-CORE.md",
@@ -36,7 +37,7 @@
         "if true; then printf '%s\\n' 'UNCLAIMABLE - native PostgreSQL migration, Keeper transaction and snapshot projection required' >&2; exit 1; fi"
       ],
       "check_cmd": "if true; then printf '%s\\n' 'UNCLAIMABLE - native PostgreSQL migration, Keeper transaction and snapshot projection required' >&2; exit 1; fi",
-      "heldout_check": null,
+      "heldout_check": "if true; then printf '%s\\n' 'UNCLAIMABLE - native PostgreSQL migration, Keeper transaction and snapshot projection required' >&2; exit 1; fi",
       "window_class": "128k",
       "risk_tags": [
         "migration",

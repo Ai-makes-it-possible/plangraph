@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper digest for `plangraph:CODEX-PACKAGE-10-TASKS-D6311` in batch sb19-1102. SHA-256 of the reviewed input 4945818b7acacc176f6004832aca44789310fdfd36fac231393f3484127acd64
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. cbac77fcaf075904810d70800a19819dd4ec6f6a87c8f57382d762eabd05a3ec
-- tree SHA-256. 0cf210fa1c3b9e93d7b0372081f81d0f5fb4f8aa35c557b7b3267b125184df94
+- card SHA-256. f8e65e7220a91c8cee2e20378fc9cfac0c94d1973bc448bd4fa0ef647c305309
+- tree SHA-256. d030dcc54dd20753685fd8f5f34010ca1d22bf7441f00e989d9760855a9d57df
 - evidence_after_deploy. Record one real ten-task package with writer identity, checkpoint configuration and ledger decision, tests and evaluations, reviewer IDs and delta rounds.
 
 ## Objective
@@ -30,6 +30,8 @@ Use `rust/pg-spawnd/src/native_batch_admission.rs::check` for placement and appl
 
 ## Reuse
 
+A legacy no-growth ceiling records a file already above the 400-line guidance at the pinned base. In that file make only in-place replacements or extractions, with no net growth. Keep added behavior in the scoped bounded files. A lower specific ceiling in the tree governs a file being split by this slice.
+
 Reuse the LE spec’s planned shared `review_continuation` and `run::review_session` owner interfaces after they land. Record a reference to the admitted review receipt and delta evidence with the package round. Avoid a package-owned reviewer session store or provider resume builder.
 
 ## Tests
@@ -41,6 +43,8 @@ Every named test below is new. The renderer’s `changed` marker applies to ever
 - X3. E3, changed. cargo target pg-spawnd::native_package_admission_tests::native_package_records_shared_continuation_receipts. Asserts B3's outcome. `rust/pg-spawnd/src/native_package_admission_tests.rs` (new test, new file).
 
 ## Non-goals
+
+Keep `docs/SPAWNER.md` at or below its pinned 667 lines through an in-place pointer. Put the details in the other scoped guides. The lane size gate reserves 60 lines from the 728-line cap (`tools/check_file_size.py:55` and `tools/check_file_size.py:56`).
 
 Keep task selection with WORK-MODE-S4-CONSUME and avoid switching model or writer context within a package.
 
@@ -63,6 +67,8 @@ if true; then printf '%s\n' 'UNCLAIMABLE - review continuation, checkpoint ledge
 
 The activation check must run each named executable case with its exact target and test filter and require a passing result for each X row before release.
 When the prerequisites are verified, run cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test checkpoint_size and cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_package. Before closure record an authorized real ten-task run.
+
+The heldout check carries the same hold. At activation replace it with an independent regression for this card’s declared risks and require a named passing result.
 
 ## Open questions
 

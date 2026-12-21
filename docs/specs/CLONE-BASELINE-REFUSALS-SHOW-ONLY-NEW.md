@@ -2,7 +2,7 @@
 
 - plan_source. Supplied keeper digest for `plangraph:CLONE-BASELINE-REFUSALS-SHOW-ONLY-NEW` in batch sb19-1102. SHA-256 of the reviewed input db44491e39e198b57446d79fb80230d1aeb1907a466d72d94e59a9066d24dc8f
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. 06a0d856b4e062c061d799b3b323a10bfec6721948c534c81bfaf644d4aaf74e
+- card SHA-256. 7022ba2476f9900f387705f50ccec4e3f423a968fdd694b5e605d14b98a9e69f
 - tree SHA-256. 1afeede30d78eeb005d2eba1cd3e56bfd9546cb23a09dbd3c2cfd9720e52b5b2
 - evidence_after_deploy. Capture the owner merge helper output for 30 known clone pairs and one new pair, and verify a known-only merge passes.
 
@@ -50,6 +50,8 @@ Run the card check from the checkout root.
 if true; then printf '%s\n' 'UNCLAIMABLE - identify and verify the existing clone checker and merge helper owner' >&2; exit 1; fi
 ```
 The failing readiness command is intentional. The activation amendment replaces this packet's scope and check with the verified implementation and production tests. Bind a Rust merge-path fixture with 30 known pairs and one new pair and a known-only fixture. The first prints one REFUSED detail, count 30 and a failing status. The second succeeds.
+
+The heldout check carries the same hold. At activation replace it with an independent regression for this card’s declared risks and require a named passing result.
 
 ## Open questions
 

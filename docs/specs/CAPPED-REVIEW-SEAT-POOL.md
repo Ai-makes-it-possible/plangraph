@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper digest for `plangraph:CAPPED-REVIEW-SEAT-POOL` in batch sb19-1102. SHA-256 of the reviewed input 22f5d0af58ccd4112a3dcb5468ccedc0ec9fa3130b3ce6cb41387d9eac42d70d
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. d51c49876aca16b43fe4053eb16ec979f8632c8c181367b0b9def09980e2aca2
-- tree SHA-256. 8bbcd3e1241b502d65eae7e446603e38efcce7dae8998a96ca6f43cb5fbfeb58
+- card SHA-256. 5d61613ee5fc4a0e349dd93579e276057e221460db36353c75afe30c477aaab9
+- tree SHA-256. 19e581659e1904432169463fc07fee239b44407599c0133cf3cf2a568e1e6812
 - evidence_after_deploy. Deploy through the pr2-owned entry and record pool cap, an occupied-slot refusal, concurrent hygiene and a survivor that keeps its slot after cancellation.
 
 ## Objective
@@ -20,7 +20,7 @@ Configure a fixed count and aggregate budget for dedicated slots at the existing
 
 ## Call paths
 
-Use `rust/pg-spawnd/src/launch.rs::request_for_launch` and `rust/pg-spawnd/src/review_cargo.rs::handoff` for parent preparation. Carry ownership through queued and split paths through `rust/pg-spawnd/src/runs.rs::spawn_using` and `rust/pg-spawnd/src/runs.rs::start_prepared` and retry in `rust/pg-spawnd/src/review_retry.rs:603`. Supply the already-owned target to the adapter through the environment. Keep the lease handle in `PreparedLaunch.cargo_target`, which `rust/pg-spawnd/src/runs.rs:167` destructures. Reject an adapter response whose `CARGO_TARGET_DIR` differs from that target. Keep the direct seat adapter's current lease protocol. Change discovery and startup probe alongside allocation to use the same fixed layout. Extract the retry-to-supervisor run-spec and finish-hook construction around `rust/pg-spawnd/src/review_retry.rs:603` into the private `review_retry/cargo_handoff.rs` module. Move the existing block before extending it, preserve its retry ownership and error ordering, and keep `review_retry.rs` at or below 1,000 final lines. Keep the new module within 160 lines.
+Use `rust/pg-spawnd/src/launch.rs::request_for_launch` and `rust/pg-spawnd/src/review_cargo.rs::handoff` for parent preparation. Carry ownership through queued and split paths through `rust/pg-spawnd/src/runs.rs::spawn_using` and `rust/pg-spawnd/src/runs.rs::start_prepared` and retry in `rust/pg-spawnd/src/review_retry.rs:603`. Supply the already-owned target to the adapter through the environment. Keep the lease handle in `PreparedLaunch.cargo_target`, which `rust/pg-spawnd/src/runs.rs:167` destructures. Reject an adapter response whose `CARGO_TARGET_DIR` differs from that target. Keep the direct seat adapter's current lease protocol. Change discovery and startup probe alongside allocation to use the same fixed layout. Extract the retry-to-supervisor run-spec and finish-hook construction around `rust/pg-spawnd/src/review_retry.rs:603` into the private `review_retry/cargo_handoff.rs` module. Move the existing block before extending it, preserve its retry ownership and error ordering, and keep `review_retry.rs` at or below the pinned 983 lines. Keep the new module within 160 lines.
 
 - E1. Exercise `test_fallback_review_card_resolves_inside_the_capped_home_pool` at its entry point described below.
 - E2. Exercise `test_launch_spec_write_or_flush_failure_releases_caller_owned_slot` at its entry point described below.
@@ -31,22 +31,28 @@ Use `rust/pg-spawnd/src/launch.rs::request_for_launch` and `rust/pg-spawnd/src/r
 
 ## Reuse
 
+A legacy no-growth ceiling records a file already above the 400-line guidance at the pinned base. In that file make only in-place replacements or extractions, with no net growth. Keep added behavior in the scoped bounded files. A lower specific ceiling in the tree governs a file being split by this slice.
+
 Use the public pool APIs `rust/worker-core/src/cargo_pool.rs::acquire_slot_with` and `rust/worker-core/src/cargo_pool.rs::slot_lease` and the existing cleanup path in `rust/pg-spawnd/src/review_cargo.rs::finishing`. Preserve tests for positive allocation provenance, mount boundaries and surviving processes.
 
 Extend `rust/worker-core/src/cargo_pool.rs::is_review_slot` and `rust/worker-core/src/cargo_pool.rs::pool_slot_sets` for the existing `slot-review-<id>` namespace. Add fixed-slot enumeration and admission in that same owning module. Extend `rust/worker-core/src/cargo_pool_trim.rs::enforce_review_slots` for aggregate bytes and lease-aware cleanup. Replace `rust/worker-core/src/cargo_cache.rs::review_fallback_primary` and update every caller to use the same managed home primary. Remove temporary-path classification from admission and retain legacy paths only as guarded hygiene inputs.
 
 ## Tests
 
+Register the retry cases as `cargo_tests::pool_tests` and the aggregate-cap cases as `cargo_pool_trim::tests::review_budget_tests`. Move related trim fixtures to that child before adding its registration so the legacy parent does not grow. Retain the existing retry survivor fixture used by the heldout check.
+
 Every named test below is new. The renderer’s `changed` marker applies to every test added by this implementation. The per-test annotation gives the file status.
 
 - X1. E1, changed. cargo target pg-spawnd::runs::review_cargo_tests::test_fallback_review_card_resolves_inside_the_capped_home_pool. Asserts B1's outcome. `rust/pg-spawnd/src/runs_review_cargo_tests.rs` (new test, changed file).
 - X2. E2, changed. cargo target pg-spawnd::runs::review_cargo_tests::test_launch_spec_write_or_flush_failure_releases_caller_owned_slot. Asserts B2's outcome. `rust/pg-spawnd/src/runs_review_cargo_tests.rs` (new test, changed file).
 - X3. E3, changed. cargo target pg-spawnd::runs::review_cargo_tests::queued_empty_slot_survives_hygiene. Asserts B3's outcome. `rust/pg-spawnd/src/runs_review_cargo_tests.rs` (new test, changed file).
-- X4. E4, changed. cargo target pg-spawnd::review_retry::cargo_tests::split_and_retry_keep_the_lease_until_supervisor_accepts. Asserts B4's outcome. `rust/pg-spawnd/src/review_retry_cargo_tests.rs` (new test, changed file).
-- X5. E5, changed. cargo target pg-spawnd::review_retry::cargo_tests::survivor_evidence_prevents_slot_reuse. Asserts B5's outcome. `rust/pg-spawnd/src/review_retry_cargo_tests.rs` (new test, changed file).
-- X6. E6, changed. cargo target pg_worker_core::cargo_pool_trim::tests::abandoned_subcap_slots_respect_the_fixed_budget. Asserts B6's outcome. `rust/worker-core/src/cargo_pool_trim_tests.rs` (new test, changed file).
+- X4. E4, changed. cargo target pg-spawnd::review_retry::cargo_tests::pool_tests::split_and_retry_keep_the_lease_until_supervisor_accepts. Asserts B4's outcome. `rust/pg-spawnd/src/review_retry/cargo_pool_tests.rs` (new test, new file).
+- X5. E5, changed. cargo target pg-spawnd::review_retry::cargo_tests::pool_tests::survivor_evidence_prevents_slot_reuse. Asserts B5's outcome. `rust/pg-spawnd/src/review_retry/cargo_pool_tests.rs` (new test, new file).
+- X6. E6, changed. cargo target pg_worker_core::cargo_pool_trim::tests::review_budget_tests::abandoned_subcap_slots_respect_the_fixed_budget. Asserts B6's outcome. `rust/worker-core/src/cargo_pool_trim/review_budget_tests.rs` (new test, new file).
 
 ## Non-goals
+
+Keep `docs/SPAWNER.md` at or below its pinned 667 lines through an in-place pointer. Put the details in the other scoped guides. The lane size gate reserves 60 lines from the 728-line cap (`tools/check_file_size.py:55` and `tools/check_file_size.py:56`).
 
 Keep sandbox permissions and gate paths in the existing deployment profile. This slice covers fallback review targets.
 
@@ -74,12 +80,14 @@ run() {
 run X1 runs::review_cargo_tests::test_fallback_review_card_resolves_inside_the_capped_home_pool -p pg-spawnd --bin pg-spawnd
 run X2 runs::review_cargo_tests::test_launch_spec_write_or_flush_failure_releases_caller_owned_slot -p pg-spawnd --bin pg-spawnd
 run X3 runs::review_cargo_tests::queued_empty_slot_survives_hygiene -p pg-spawnd --bin pg-spawnd
-run X4 review_retry::cargo_tests::split_and_retry_keep_the_lease_until_supervisor_accepts -p pg-spawnd --bin pg-spawnd
-run X5 review_retry::cargo_tests::survivor_evidence_prevents_slot_reuse -p pg-spawnd --bin pg-spawnd
-run X6 cargo_pool_trim::tests::abandoned_subcap_slots_respect_the_fixed_budget -p pg-worker-core --lib
+run X4 review_retry::cargo_tests::pool_tests::split_and_retry_keep_the_lease_until_supervisor_accepts -p pg-spawnd --bin pg-spawnd
+run X5 review_retry::cargo_tests::pool_tests::survivor_evidence_prevents_slot_reuse -p pg-spawnd --bin pg-spawnd
+run X6 cargo_pool_trim::tests::review_budget_tests::abandoned_subcap_slots_respect_the_fixed_budget -p pg-worker-core --lib
 '
 ```
 The command runs each fully qualified test with `--exact` and requires its exact passing result line. Missing, ignored or failed tests fail acceptance. Retain the six named results.
+
+Run the card’s separate heldout check as well as the main check.
 
 ## Open questions
 

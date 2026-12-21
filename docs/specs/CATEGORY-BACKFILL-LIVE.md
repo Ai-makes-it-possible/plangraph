@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper digest for `plangraph:CATEGORY-BACKFILL-LIVE` in batch sb19-1102. SHA-256 of the reviewed input 1adb2f627f0a0f08ff1439eef8f6f3d99add2192455065886d8ef8581a7f45ce
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. cbf1dde93ca6631449e9230b507511b0d1862543a10da1a670e59309a9d57eb3
-- tree SHA-256. 279b1f1a8c685bd23d9dfe769310819bbac0758d67f58907a4daa4ba759fdbd5
+- card SHA-256. 19966489d025f52ca3ab6551c81a90a75edae510ac490b803bf1ad6a2ceca815
+- tree SHA-256. 554ef29840c2155737c9dba3cbf263415b598bc1991d5418084bee39031b5330
 - evidence_after_deploy. Retain backup receipt, rule version, before and after counts, sampled review, applied transaction receipt and unresolved count or zero.
 
 ## Objective
@@ -29,6 +29,8 @@ Read an authenticated coherent snapshot from CATEGORY-RANK-CORE's native service
 
 ## Reuse
 
+A legacy no-growth ceiling records a file already above the 400-line guidance at the pinned base. In that file make only in-place replacements or extractions, with no net growth. Keep added behavior in the scoped bounded files. A lower specific ceiling in the tree governs a file being split by this slice.
+
 Reuse CATEGORY-RANK-CORE’s category field and ensure its native edit/apply integration preserves the existing base_seq semantics. Put the category-free batch preview fixture alongside the existing stateful apply freshness checks. The model pass remains a routed operation outside Keeper.
 
 ## Tests
@@ -39,6 +41,8 @@ Every named test below is new. The renderer’s `changed` marker applies to ever
 - X2. E2, changed. cargo target category_backfill::category_backfill_batch_refuses_changed_or_terminal_rows. Asserts B2's outcome. `rust/plangraph-cli/tests/category_backfill.rs` (new test, new file).
 
 ## Non-goals
+
+Publish the details in the focused category guide in the tree. Leave the shared Keeper guide outside this slice’s write set.
 
 Keep production scheduling and model classification inside existing routed operations.
 
@@ -59,6 +63,8 @@ if true; then printf '%s\n' 'UNCLAIMABLE - CATEGORY-RANK-CORE native category AP
 
 The activation check must run each named executable case with its exact target and test filter and require a passing result for each X row before release.
 After core lands and its paths and event watermark are verified, run cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test category_backfill. Live closure also requires the authorized backup, sampled review, single apply receipt and fresh categories readback.
+
+The heldout check carries the same hold. At activation replace it with an independent regression for this card’s declared risks and require a named passing result.
 
 ## Open questions
 

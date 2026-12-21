@@ -2,7 +2,7 @@
 
 - plan_source. Supplied keeper digest for `plangraph:CARD-REFS` in batch sb19-1102. SHA-256 of the reviewed input dfecc035ed1e007e095b5deb2b453a260360bb493c36ccdb35a0d0dbf63f37ac
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. 01d7b93e9dc98d42894bb052d6f643e9b95aaa993009f7b1659fc7ecb8e0c9f5
+- card SHA-256. d2a53ba9c7618544482d359fa0282e30e2e5efe35231527f27a82f690c4eb602
 - tree SHA-256. 7cf2a9e8e3f777ac843703ec4f30d869fdafbdcb9388e7a1eb8626ac7516dea2
 - evidence_after_deploy. Record a report-only legacy scan, then a good and a refused READY transition with mirror revision and typed ref diagnostics.
 
@@ -50,6 +50,8 @@ Run the card check from the checkout root.
 if true; then printf '%s\n' 'UNCLAIMABLE - native Keeper define, edit, READY and batch paths required' >&2; exit 1; fi
 ```
 The failing readiness command is intentional. The activation amendment replaces this packet's scope and check with the verified implementation and production tests. Restore mirror grammar and bad-ref fixtures, then prove real define, update, READY and batch rejection, legacy report-only lint, spawn refusal and post-run create verification.
+
+The heldout check carries the same hold. At activation replace it with an independent regression for this card’s declared risks and require a named passing result.
 
 ## Open questions
 

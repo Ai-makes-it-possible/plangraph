@@ -19,7 +19,7 @@ rust/item-category-web/src/browser.rs	write	yes	E3	new. Read-only mount, control
 rust/item-category-web/tests/category_table.rs	write	yes	E1 X1 E2 X2	new. Rust table model fixtures / X1 new test category_table_uses_rank_priority_and_age / X2 new test category_table_uses_catalog_and_uncategorized_bucket [final line budget 400]
 rust/item-category-web/tests/category_browser.rs	write	yes	E3 X3	new. Published page browser checks / X3 new test category_filter_round_trips_on_published_page [final line budget 400]
 src/plangraph/web/page_template.html	write	yes	E3	changed. Category panel mount [final line budget 131]
-docs/KEEPER.md	write	yes	E1 E2 E3	changed. Category page contract [final line budget 1000]
 docs-map.d/<fragment>.map	write	yes	E1 E2 E3	new. Map browser and test sources [final line budget 12]
 changelog.d/CATEGORY-WEB-TABLE.md	write	yes	E1 E2 E3	new. Release note and deployment action [final line budget 12]
 rust/item-category-web/src/model.rs	write	yes	E1 E2	new. Shared category table model [final line budget 400]
+docs/keeper/category-table.md	write	yes	E1 E2 E3	new. Focused Keeper category procedure [final line budget 120]
