@@ -130,6 +130,8 @@ root on each held device and pauses its observed process tree. It uses the
 explicit Cargo destination when available, or the build's current directory.
 Paused builds keep their leases. The sampler records the tasks it paused and
 resumes them after the device recovers or on the first tick after opt-out.
+The record survives a pending stop while a task is blocked in disk I/O.
+The sampler excludes its own process and ancestor builds from pause selection.
 
 ## Build caches
 

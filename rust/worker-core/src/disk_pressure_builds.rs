@@ -19,6 +19,10 @@ use std::{
 
 const JOURNAL: &str = "disk-paused-builds.json";
 
+#[cfg(test)]
+#[path = "disk_pressure_builds_tests.rs"]
+mod tests;
+
 #[derive(Clone, Copy, Serialize, Deserialize)]
 struct Task {
     pid: u32,
@@ -70,20 +74,14 @@ pub fn control_builds(state: &Path, roots: &[PathBuf], enabled: bool) -> io::Res
     let uid = unsafe { libc::geteuid() };
     let mut recovery_error = None;
     paused.tasks.retain(|task| {
-        let result = task.open(uid).and_then(|current| {
-            let Some((fd, stat)) = current else {
-                return Ok(false);
-            };
-            if held.contains(&task.device) {
-                return Ok(stat.state == b'T');
-            }
-            if stat.state == b'T' && signal(&fd, libc::SIGCONT)? {
+        let result = keep_paused(task.open(uid), held.contains(&task.device), |fd| {
+            if signal(fd, libc::SIGCONT)? {
                 eprintln!(
                     "disk pressure: resumed build task {} on device {}",
                     task.pid, task.device
                 );
             }
-            Ok(false)
+            Ok(())
         });
         match result {
             Ok(keep) => keep,
@@ -103,8 +101,9 @@ pub fn control_builds(state: &Path, roots: &[PathBuf], enabled: bool) -> io::Res
         return Ok(());
     }
 
+    let recorded: BTreeSet<_> = paused.tasks.iter().map(Task::identity).collect();
     let end = Instant::now() + Duration::from_secs(4);
-    for build in youngest_builds(&held, roots, uid, end)? {
+    for build in youngest_builds(&held, roots, &recorded, uid, end)? {
         if Instant::now() >= end {
             break;
         }
@@ -134,7 +133,29 @@ pub fn control_builds(state: &Path, roots: &[PathBuf], enabled: bool) -> io::Res
     Ok(())
 }
 
+/// Reconcile one recorded pause and report whether its identity still belongs in the journal.
+fn keep_paused<T>(
+    current: io::Result<Option<(T, ProcStat)>>,
+    held: bool,
+    resume: impl FnOnce(&T) -> io::Result<()>,
+) -> io::Result<bool> {
+    let Some((handle, _)) = current? else {
+        return Ok(false);
+    };
+    if held {
+        return Ok(true);
+    }
+    // SIGCONT also cancels a SIGSTOP that is pending while the task is in disk sleep.
+    resume(&handle)?;
+    Ok(false)
+}
+
 impl Task {
+    /// Use the boot-local start time to distinguish a previously recorded PID from its reuse.
+    fn identity(&self) -> (u32, u64) {
+        (self.pid, self.started)
+    }
+
     /// Open a PID descriptor and check the boot-local start time and owner before signaling.
     fn open(&self, uid: u32) -> io::Result<Option<(OwnedFd, ProcStat)>> {
         // SAFETY: pidfd_open takes a numeric PID and zero flags, returning an owned descriptor.
@@ -192,13 +213,28 @@ fn proc_path(pid: u32) -> PathBuf {
     Path::new("/proc").join(pid.to_string())
 }
 
+/// Follow sampler ancestry before selecting builds, including ancestors owned by another UID.
+fn sampler_ancestry() -> io::Result<BTreeSet<u32>> {
+    let mut ancestry = BTreeSet::new();
+    let mut pid = std::process::id();
+    while pid != 0 && ancestry.insert(pid) {
+        let Some(stat) = process_stat(&proc_path(pid))? else {
+            break;
+        };
+        pid = stat.parent;
+    }
+    Ok(ancestry)
+}
+
 /// Identify one running Cargo build per held device, youngest first, with its existing children.
 fn youngest_builds(
     held: &BTreeSet<u64>,
     roots: &[PathBuf],
+    recorded: &BTreeSet<(u32, u64)>,
     uid: u32,
     end: Instant,
 ) -> io::Result<Vec<Task>> {
+    let ancestry = sampler_ancestry()?;
     let mut youngest = BTreeMap::<u64, Task>::new();
     let mut children = BTreeMap::<u32, Vec<Task>>::new();
     for entry in fs::read_dir("/proc")? {
@@ -216,6 +252,9 @@ fn youngest_builds(
         else {
             continue;
         };
+        if ancestry.contains(&pid) {
+            continue;
+        }
         let path = entry.path();
         let Some(stat) = owned_task(&path, uid).ok().flatten() else {
             continue;
@@ -229,11 +268,12 @@ fn youngest_builds(
             device: 0,
         };
         children.entry(stat.parent).or_default().push(task);
-        if fs::read_link(path.join("exe"))
-            .ok()
-            .as_deref()
-            .and_then(Path::file_name)
-            != Some(OsStr::new("cargo"))
+        if recorded.contains(&task.identity())
+            || fs::read_link(path.join("exe"))
+                .ok()
+                .as_deref()
+                .and_then(Path::file_name)
+                != Some(OsStr::new("cargo"))
         {
             continue;
         }
@@ -266,7 +306,9 @@ fn youngest_builds(
             if !seen.insert(task.pid) {
                 continue;
             }
-            tasks.push(task);
+            if !recorded.contains(&task.identity()) {
+                tasks.push(task);
+            }
             if let Some(rows) = children.get(&task.pid) {
                 pending.extend(
                     rows.iter()

@@ -265,7 +265,7 @@ impl Candidate {
         Ok(())
     }
 
-    /// Hold the producer lease when one exists. Legacy scratch must be reclaimable at quota.
+    /// Honor producer leases without creating sidecars for unmanaged targets or legacy scratch.
     pub(crate) fn lease(&self) -> Result<Option<crate::cargo_cache::ExclusiveLease>, &'static str> {
         if self.selector_scratch {
             use crate::affected_scratch::acquire;
@@ -273,18 +273,13 @@ impl Candidate {
                 .map_err(|_| "probe_unavailable")?
                 .map(|(lease, _)| Some(lease));
         }
-        if self.legacy_scratch {
-            let path = crate::cargo_cache::lease_lock_path(&self.lease_root)
-                .map_err(|_| "probe_unavailable")?;
-            if fs::symlink_metadata(path)
-                .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
-            {
-                return Ok(None);
-            }
-            return crate::cargo_cache::try_mounted_lease(&self.lease_root, true)
-                .map_err(|_| "probe_unavailable")?
-                .map(Some)
-                .ok_or("leased");
+        if self.legacy_scratch || self.hand_writer {
+            return crate::cargo_cache::try_existing_exclusive_lease(&self.lease_root).map_err(
+                |error| match error.kind() {
+                    io::ErrorKind::WouldBlock => "leased",
+                    _ => "probe_unavailable",
+                },
+            );
         }
         crate::cargo_cache::try_exclusive_lease(&self.lease_root)
             .map_err(|_| "probe_unavailable")?
