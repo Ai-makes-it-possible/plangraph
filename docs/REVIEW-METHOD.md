@@ -183,12 +183,14 @@ Counted split review requires two distinct serving families on each exact
 manifest scope. Different scopes may receive different pairs from the
 [required review seat chain](routing.md#required-review-seat-chain).
 A witnessed negative verdict still blocks a scope with two passes. Guard
-rejections block approval without family credit. A standalone scope
-diagnostic at the start of the answer or an explicit status in its preamble
-leaves that scope open for a spare. Findings can quote diagnostics and retain
-their verdicts. A spare's queue refusal is cleared if the scope later starts.
-The [split review
-invariants](specs/MUSE-EMBER-REQUIRED-REVIEW-SEAT-OPENCODE-GO-FIRST.md#split-review-invariants)
+rejections block approval without family credit. A line that opens with a
+scope diagnostic leaves that scope open for a spare. The review skill's
+`PROCESS no diff:` form, Markdown decoration, and a reason after the diagnostic
+are supported. Findings and quoted examples can include these phrases and
+retain their verdicts. The latest spare refusal is retained for each scope
+until the scope starts or produces a verdict. Canonical CLI review metadata
+such as `TEST_GAMING` is read outside Markdown quotes and fences.
+The [split review invariants](specs/MUSE-EMBER-REQUIRED-REVIEW-SEAT-OPENCODE-GO-FIRST.md#split-review-invariants)
 define the join and fallback outcomes.
 
 Use `plangraph review --report` to read wall time, the slowest part, reviewer
@@ -226,7 +228,8 @@ integration scope, including on large ranges. The gate counts the serving famili
 approval's head, base and writer families.
 
 The gateway call-log witness makes up to three reads to allow for HTTP
-failures and late terminal rows. A successful row for the bound session
+failures, malformed responses, and late terminal rows. A malformed response
+preserves any prior observation. A successful row for the bound session
 must establish the admitted model. When its latest row is a failed call,
 the attempt remains unwitnessed.
 

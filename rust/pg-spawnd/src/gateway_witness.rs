@@ -225,9 +225,10 @@ impl Attempt {
                     continue;
                 }
             };
-            let rows = response
-                .as_array()
-                .ok_or("gateway call log response is not a row list")?;
+            let Some(rows) = response.as_array() else {
+                fetch_error = "gateway call log response is not a row list";
+                continue;
+            };
             let models: BTreeSet<_> = rows
                 .iter()
                 .filter_map(|row| served_model(row, &binding.tag))

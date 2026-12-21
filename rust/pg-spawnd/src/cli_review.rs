@@ -343,8 +343,7 @@ pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, card: 
         record.set("reason", json!("weak_verdict"));
         return;
     }
-    let gaming: Vec<_> = text
-        .lines()
+    let gaming: Vec<_> = unquoted_lines(&text)
         .filter_map(|l| l.strip_prefix("TEST_GAMING: "))
         .collect();
     record.set("request_side_model", leg["model"].clone());

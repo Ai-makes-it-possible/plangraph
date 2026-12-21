@@ -201,6 +201,29 @@ fn gateway_call_log_retries_fetch_errors_and_nonterminal_rows() {
     assert_eq!(READS.load(Relaxed), 3);
 }
 
+/// Malformed list responses leave the last observed serving evidence intact.
+#[test]
+fn gateway_call_log_keeps_observed_row_after_malformed_response() {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    static READS: AtomicUsize = AtomicUsize::new(0);
+    fn malformed_after_row(url: &Url) -> Result<Value, &'static str> {
+        match READS.fetch_add(1, Relaxed) {
+            0 => {
+                let mut rows = matched(url)?;
+                rows[2]["finishReason"] = json!("tool_calls");
+                Ok(rows)
+            }
+            1 => Ok(json!({"error":"call log unavailable"})),
+            2 => Err("transient HTTP error"),
+            _ => panic!("witness exceeded its read budget"),
+        }
+    }
+    let seat = completed(&manifest(), 1, "muse", malformed_after_row);
+    assert_eq!(seat["witness_kind"], WITNESS_KIND);
+    assert_eq!(seat["finish_reason"], "tool_calls");
+    assert_eq!(READS.load(Relaxed), 3);
+}
+
 /// Older successes cannot substitute for a failed latest tagged call.
 #[test]
 fn gateway_call_log_refuses_a_failed_latest_row() {

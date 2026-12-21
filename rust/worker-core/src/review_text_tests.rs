@@ -1,9 +1,9 @@
 use super::*;
 use serde_json::json;
 
-/// Only complete scope diagnostics in the seat's own preamble suppress a vote.
+/// Scope diagnostics may carry a reason or use the split-review status format.
 #[test]
-fn review_scope_diagnostics_require_a_whole_status_line() {
+fn review_scope_diagnostics_match_at_the_start_of_the_line() {
     for diagnostic in [
         "  Could not read the diff.  ",
         "Couldn't read the diff",
@@ -16,19 +16,36 @@ fn review_scope_diagnostics_require_a_whole_status_line() {
         "Could not see the diff.",
         "Setup finished.\n\n  I could not see the diff.  ",
         "Setup finished.\n\nScope status: I couldn't read the diff.",
+        "## Review\nI could not see the diff.",
+        "**Scope status:** could not read the diff",
+        "- I could not read the diff.",
+        "1. **We could not access the diff**",
+        "I could not read the diff: permission denied",
+        "PROCESS no diff: could not read the diff - access refused",
         "  Agy review unavailable: empty output.",
     ] {
-        let answer = format!("{diagnostic}\nVERDICT: FAIL\n");
-        assert_eq!(answer_verdict(&Value::Null, &answer), None, "{diagnostic}");
+        for verdict in ["PASS", "REQUEST_CHANGES"] {
+            let answer = format!("{diagnostic}\nVERDICT: {verdict}\n");
+            assert_eq!(answer_verdict(&Value::Null, &answer), None, "{diagnostic}");
+        }
     }
+}
+
+/// Quoted diagnostics and references in findings leave dissent intact.
+#[test]
+fn review_scope_diagnostics_in_findings_and_examples_keep_the_vote() {
     for finding in [
-        "I could not read the diff until I opened the working tree.",
+        "I opened the working tree after the runner said it could not read the diff.",
         "\"could not read the diff\"",
+        "The runner printed \"an example:\nI could not read the diff.\n\"",
+        "The runner printed “an example:\nI could not read the diff.\n”",
         "> I could not read the diff.",
         "`could not read the diff`",
         "The example was `\nI could not read the diff.\n`",
         "```text\nI could not read the diff.\n```",
         "FINDING: The runner's diagnostic is misleading.\n\n  I could not read the diff.",
+        "FINDING: The runner said \"could not read the diff\" after opening it.",
+        "- **Scope status:** `could not read the diff`",
         "The runner said \"could not read the diff\" after opening it.",
     ] {
         let answer = format!("{finding}\nVERDICT: REQUEST_CHANGES\n");
@@ -82,15 +99,16 @@ fn opencode_review_recovers_after_redacted_tool_frames() {
     }
 }
 
-fn split_log(id: Option<&str>) -> String {
-    let delta = |text| match id {
+/// Create a two-delta stream with independent part identities.
+fn split_log(ids: [Option<&str>; 2]) -> String {
+    let delta = |id, text| match id {
         Some(id) => json!({"type":"text","part":{"id":id,"delta":text}}),
         None => json!({"type":"text","part":{"delta":text}}),
     };
     [
         json!({"type":"step_start","part":{}}),
-        delta("VER"),
-        delta("DICT: PASS"),
+        delta(ids[0], "VER"),
+        delta(ids[1], "DICT: PASS"),
         json!({"type":"step_finish","part":{"reason":"stop"}}),
     ]
     .iter()
@@ -101,10 +119,14 @@ fn split_log(id: Option<&str>) -> String {
 
 #[test]
 fn rendered_record_takes_precedence_over_split_stream() {
-    let log = split_log(Some("text-1"));
-    assert!(!log.contains("VERDICT:"));
-    let available = json!({"stdout_tail":"VERDICT: PASS"});
-    assert_eq!(record_answer(&available).as_deref(), Some("VERDICT: PASS"));
+    let log = split_log([Some("text-1"); 2]);
+    let mut record = json!({"stdout_tail":log});
+    assert_eq!(record_answer(&record).as_deref(), Some("VERDICT: PASS"));
+    record["rendered_review_answer"] = json!("VERDICT: REQUEST_CHANGES");
+    assert_eq!(
+        record_answer(&record).as_deref(),
+        Some("VERDICT: REQUEST_CHANGES")
+    );
     let missing = json!({"stdout_tail":"Findings only"});
     assert_eq!(record_answer(&missing).as_deref(), Some("Findings only"));
     assert_eq!(record_answer(&json!({"stdout_tail":"  "})), None);
@@ -113,13 +135,13 @@ fn rendered_record_takes_precedence_over_split_stream() {
 #[test]
 fn joins_deltas_of_the_same_text_part() {
     assert_eq!(
-        extract_review_text_from_live_log(&split_log(Some("text-1"))).as_deref(),
+        extract_review_text_from_live_log(&split_log([Some("text-1"); 2])).as_deref(),
         Some("VERDICT: PASS")
     );
 }
 #[test]
 fn joins_consecutive_deltas_without_part_ids() {
-    let log = split_log(None);
+    let log = split_log([None; 2]);
     assert_eq!(
         extract_review_text_from_live_log(&log).as_deref(),
         Some("VERDICT: PASS")
@@ -127,11 +149,27 @@ fn joins_consecutive_deltas_without_part_ids() {
 }
 #[test]
 fn identified_part_continues_across_metadata() {
-    let log = split_log(Some("text-1"));
+    let log = split_log([Some("text-1"); 2]);
     let mut lines: Vec<_> = log.lines().collect();
     lines.insert(2, r#"{"type":"heartbeat"}"#);
     assert_eq!(
         extract_review_text_from_live_log(&lines.join("\n")).as_deref(),
         Some("VERDICT: PASS")
     );
+}
+
+/// Metadata breaks anonymous continuation and different IDs always stay separate.
+#[test]
+fn review_deltas_do_not_join_across_metadata_or_part_ids() {
+    let anonymous = split_log([None; 2]);
+    let mut lines: Vec<_> = anonymous.lines().collect();
+    lines.insert(2, r#"{"type":"heartbeat"}"#);
+    for log in [
+        lines.join("\n"),
+        split_log([Some("text-1"), Some("text-2")]),
+    ] {
+        let answer = extract_review_text_from_live_log(&log).unwrap();
+        assert_eq!(answer, "VER\nDICT: PASS");
+        assert_eq!(answer_verdict(&Value::Null, &answer), None);
+    }
 }

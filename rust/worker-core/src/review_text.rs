@@ -36,51 +36,98 @@ pub fn last_verdict_line(answer: &str) -> Option<&str> {
         .last()
 }
 
-/// Recognize standalone scope diagnostics in the seat's own preamble.
+/// Recognize scope diagnostics outside findings and quoted material.
 fn missing_scope(answer: &str) -> bool {
-    let answer = answer.trim_start();
-    if answer
-        .lines()
-        .next()
-        .is_some_and(|line| scope_status(line, true))
-    {
-        return true;
-    }
-    let mut paragraph_start = false;
+    let mut code_width = 0;
+    let mut quote_end = None;
     unquoted_lines(answer)
+        .filter(|line| starts_outside_scope_quote(line, &mut code_width, &mut quote_end))
+        .map(scope_line_content)
         .take_while(|line| {
-            let header = line.trim_start_matches([' ', '\t', '#', '*', '-', '_']);
-            let header = header.to_ascii_lowercase();
+            let header = line.trim_start_matches('#').trim_start();
             !header.starts_with("finding:") && header.trim_end_matches(':').trim_end() != "findings"
         })
-        .any(|line| {
-            let at_start = std::mem::replace(&mut paragraph_start, line.trim().is_empty());
-            at_start && scope_status(line, false)
-        })
+        .any(|line| scope_status(&line))
 }
 
-/// Match a whole diagnostic, allowing a bare phrase only at the start of the answer.
-fn scope_status(line: &str, leading: bool) -> bool {
-    let line = line.trim().to_ascii_lowercase();
-    let line = line.strip_suffix('.').unwrap_or(&line);
-    let status = line.strip_prefix("scope status:").map(str::trim);
-    let statement = status.unwrap_or(line);
-    let own = statement
-        .strip_prefix("i ")
-        .or_else(|| statement.strip_prefix("we "));
-    (leading || status.is_some() || own.is_some())
-        && matches!(
-            own.unwrap_or(statement),
-            "could not read the diff"
-                | "couldn't read the diff"
-                | "could not access the diff"
-                | "no diff was provided"
-                | "diff was unavailable"
-                | "could not run any tools"
-                | "could not run tools"
-                | "all tool calls were refused"
-                | "could not see the diff"
-        )
+/// Track inline code and double-quoted examples that continue across lines.
+fn starts_outside_scope_quote(
+    line: &str,
+    code_width: &mut usize,
+    quote_end: &mut Option<char>,
+) -> bool {
+    let outside = *code_width == 0 && quote_end.is_none();
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' if *code_width == 0 => {
+                chars.next();
+            }
+            '`' if quote_end.is_none() => {
+                let mut width = 1;
+                while chars.next_if_eq(&'`').is_some() {
+                    width += 1;
+                }
+                if *code_width == width {
+                    *code_width = 0;
+                } else if *code_width == 0 {
+                    *code_width = width;
+                }
+            }
+            _ if *code_width != 0 => {}
+            '"' | '“' if quote_end.is_none() => {
+                *quote_end = Some(if ch == '"' { '"' } else { '”' });
+            }
+            _ if *quote_end == Some(ch) => *quote_end = None,
+            _ => {}
+        }
+    }
+    outside
+}
+
+/// Remove Markdown list and emphasis marks while keeping literal quote delimiters.
+fn scope_line_content(line: &str) -> String {
+    let line = line.trim();
+    let (marker, body) = line.split_once(char::is_whitespace).unwrap_or(("", line));
+    let ordered = marker.strip_suffix(['.', ')']).is_some_and(|number| {
+        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+    });
+    let content = if ordered || matches!(marker, "-" | "+" | "*") {
+        body
+    } else {
+        line
+    };
+    content.replace(['*', '_'], "").trim().to_ascii_lowercase()
+}
+
+/// Match the diagnostic prefix after an optional status label and first-person lead.
+fn scope_status(line: &str) -> bool {
+    let statement = ["scope status:", "process no diff:"]
+        .into_iter()
+        .find_map(|label| line.strip_prefix(label))
+        .unwrap_or(line)
+        .trim_start();
+    let statement = match statement.split_once(char::is_whitespace) {
+        Some(("i" | "we", body)) => body.trim_start(),
+        _ => statement,
+    };
+    [
+        "could not read the diff",
+        "couldn't read the diff",
+        "could not access the diff",
+        "no diff was provided",
+        "diff was unavailable",
+        "could not run any tools",
+        "could not run tools",
+        "all tool calls were refused",
+        "could not see the diff",
+    ]
+    .into_iter()
+    .any(|phrase| {
+        statement
+            .strip_prefix(phrase)
+            .is_some_and(|tail| !tail.starts_with(char::is_alphanumeric))
+    })
 }
 
 /// Classify the review answer after applying scope and execution guards.

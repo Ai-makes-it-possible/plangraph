@@ -231,19 +231,15 @@ pub(crate) fn run(
             ) {
                 Ok(child) => child,
                 Err(error) if is_queue_refusal(&error) => {
-                    if scopes.spare {
-                        spare_refusals.entry(index).or_insert_with(|| {
-                            crate::spawn::route_skip(
-                                &next_leg["id"],
-                                &error.clone().into_error_data().message,
-                                Value::Null,
-                            )
-                        });
-                    }
                     if args["card"]["review_parts"] == true
                         && crate::seat_admission::is_rate_limited(&error)
                     {
                         unavailable.insert(leg_id.to_owned());
+                    }
+                    if scopes.spare {
+                        let message = error.into_error_data().message;
+                        let skip = crate::spawn::route_skip(&next_leg["id"], &message, Value::Null);
+                        spare_refusals.insert(index, skip);
                     }
                     full_legs.insert(leg_id);
                     continue;

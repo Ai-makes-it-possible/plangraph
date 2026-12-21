@@ -223,7 +223,10 @@ fn precondition_binds_exact_stamped_head_and_rejects_dirty_tree() {
     )
     .is_err());
 }
-fn completed_agy_fixture(dir: &Path) -> (RunRecord, String, String) {
+const AGY_PASS: &str = "No findings in src/lib.rs:1.\nVERDICT: PASS\nTEST_GAMING: no\n";
+
+/// Finish a bound Agy review with the supplied answer text.
+pub(super) fn completed_agy_fixture(dir: &Path, answer: &str) -> (RunRecord, String, String) {
     git_ok(dir, &["init", "-q"]);
     git_ok(
         dir,
@@ -253,7 +256,6 @@ fn completed_agy_fixture(dir: &Path) -> (RunRecord, String, String) {
         .ok()
         .unwrap();
     let log = record.path().with_file_name("live.log");
-    let answer = "No findings in src/lib.rs:1.\nVERDICT: PASS\nTEST_GAMING: no\n";
     std::fs::write(
         &log,
         format!(
@@ -271,7 +273,7 @@ fn completed_agy_fixture(dir: &Path) -> (RunRecord, String, String) {
 #[test]
 fn successful_agy_run_keeps_the_request_but_reports_no_served_witness() {
     let dir = tempfile::tempdir().unwrap();
-    let (record, head, _) = completed_agy_fixture(dir.path());
+    let (record, head, _) = completed_agy_fixture(dir.path(), AGY_PASS);
     let value = record.to_value();
     assert_eq!(value["request_side_model"], "gemini-4-hydrogen-high");
     assert_eq!(value["served_model"], "unwitnessed");
@@ -287,7 +289,7 @@ fn successful_agy_run_keeps_the_request_but_reports_no_served_witness() {
 #[test]
 fn keeper_keeps_strict_binding_for_a_historical_cli_reported_record() {
     let dir = tempfile::tempdir().unwrap();
-    let (mut record, head, id) = completed_agy_fixture(dir.path());
+    let (mut record, head, id) = completed_agy_fixture(dir.path(), AGY_PASS);
     let mut attempts = record.get("attempts").cloned().unwrap();
     for (field, value) in [
         ("served_model", "gemini-4-hydrogen-high"),
