@@ -43,9 +43,10 @@
       ],
       "smoke_checks": [
         "git diff --check",
-        "git grep -q -e 'claude-argv' HEAD -- src/plangraph/routing_support/clients.py"
+        "git grep -q -e 'claude-argv' HEAD -- src/plangraph/routing_support/clients.py",
+        "git grep -q -F 'claude-argv' HEAD -- rust/plangraph-cli/src/routing_policy.rs"
       ],
-      "check_cmd": "git grep -q -e 'claude-argv' HEAD -- src/plangraph/routing_support/clients.py && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test routing_policy --test routing_policy_haiku && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_route_policy --test haiku_review_launch && PYTHONPATH=src python3 -m pytest -q tests/test_leg_claude_haiku.py::test_claude_or_anthropic_writer_never_gets_haiku tests/test_spawn_plan.py::test_override # X1 X2 X3",
+      "check_cmd": "git grep -q -F 'claude-argv' HEAD -- rust/plangraph-cli/src/routing_policy.rs && git grep -q -e 'claude-argv' HEAD -- src/plangraph/routing_support/clients.py && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test routing_policy --test routing_policy_haiku && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_route_policy --test haiku_review_launch && PYTHONPATH=src python3 -m pytest -q tests/test_leg_claude_haiku.py::test_claude_or_anthropic_writer_never_gets_haiku tests/test_spawn_plan.py::test_override # X1 X2 X3",
       "window_class": "128k",
       "risk_tags": [
         "auth",

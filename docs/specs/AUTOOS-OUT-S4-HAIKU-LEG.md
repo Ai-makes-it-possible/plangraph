@@ -2,7 +2,7 @@
 
 - plan_source. Supplied item contract, 21 December at 12.33 UTC. SHA-256 of supplied title 3091cea47e98dd750ea3eaf3b913a204cbe4b3c615d6ad5cf3c7ca1a7e9c2514
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. 5fc8e30aed9ad1a01775f30f8b24a12df66458e0b5d3ea4c01feeb4c4d54e6bd
+- card SHA-256. 76fcb518052a29893ac66a5613aaf426850bfa770cf5397b305c035836349294
 - tree SHA-256. 76cd034e924af5cfdae19edc07149955725f9dbede1627d2e9a6f176f32911a6
 - evidence_after_deploy. Capture argv and zero-launch evidence from fixture runs. Review the native and compatibility doors.
 
@@ -20,7 +20,7 @@ The admitted catalog record owns family, canonical model, review role and regist
 
 ## Call paths
 
-Add the Haiku review scope in the shared worker-core policy and use it from `rust/plangraph-cli/src/routing_policy.rs::run` alongside the existing Agy argv command. The compatibility migration in Q2 must already route both Claude render doors to the native Claude argv contract at parity before dispatch. At `rust/pg-spawnd/src/launch.rs::LaunchAdapter::request_for_launch`, validate the prepared argv against that same scope before returning it to the supervisor. Refuse a widened or inconsistent prepared argv before provider start, even when supplied by the standalone adapter. Use the admitted catalog identity and already-prepared inline prompt. Preserve the settings-source fence, stdin payload, reviewed head and existing retry and refusal behavior.
+Add the Haiku review scope in the shared worker-core policy and use it from `rust/plangraph-cli/src/routing_policy.rs::run` alongside the existing Agy argv command. The Q2 compatibility prerequisite proposes `plangraph routing-policy claude-argv` as the native command for both direct and offline Claude argv rendering, following the existing `agy-argv` dispatch at `rust/plangraph-cli/src/routing_policy.rs:141`. The prerequisite lands the named command and both production delegates at parity before dispatch. S4 tightens the landed command’s Haiku policy. At `rust/pg-spawnd/src/launch.rs::LaunchAdapter::request_for_launch`, validate the prepared argv against that same scope before returning it to the supervisor. Refuse a widened or inconsistent prepared argv before provider start, even when supplied by the standalone adapter. Use the admitted catalog identity and already-prepared inline prompt. Preserve the settings-source fence, stdin payload, reviewed head and existing retry and refusal behavior.
 
 - E1. Native CLI argv rendering.
 - E2. Spawner review routing.
@@ -49,7 +49,7 @@ The package does not restore automatic Claude implementation or alter current fa
 | B2 | E2 | Keep the installed route policy regression and run the existing Haiku writer-family and hand-picked override regressions unchanged. Record these cases as baseline parity. | X2 |
 | B3 | E3 | Drive the installed supervisor with an adapter fixture for each admitted render path. Assert both pass the same prompt-only argv and preserve inline stdin. Inject a widened argv on each path and require native refusal and zero provider starts. The base acceptance of an otherwise valid widened adapter output is the failing-first case. | X3 |
 
-Map Haiku finding 15 to the widening regressions in X1 and X3 after reading the original finding. X2 and the existing routing-policy target are baseline parity. Before dispatch verify that the normal and offline Claude paths both call the native argv contract on the accepted base. The card checks for that production delegation on HEAD before running its tests. Rebase the card against the prerequisite and record both entry-point proofs. Attach witnessed reviews, green CI and GO evidence.
+Map Haiku finding 15 to the widening regressions in X1 and X3 after reading the original finding. X2 and the existing routing-policy target are baseline parity. Before dispatch verify that the normal and offline Claude paths both call the native argv contract on the accepted base. The card probes for `claude-argv` in the committed Rust dispatch and compatibility caller before running its tests. X1 invokes that subcommand. If the approved prerequisite lands a different name or retires the compatibility caller, rebase both probes and X1 to the landed production entry before dispatch. Record both entry-point proofs. Attach witnessed reviews, green CI and GO evidence.
 
 Run the card check. Test rows X1, X2, X3 appear in the card command and tree.
 

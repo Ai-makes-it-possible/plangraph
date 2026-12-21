@@ -3,7 +3,7 @@
 - plan_source. Supplied item contract, 21 December at 12.33 UTC. SHA-256 of supplied title a5f4012fd44393095f40abbef53df16288a5b124a8bb9ae49667fdab2c33b4c1
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
 - card SHA-256. 95b4b6d8b8747da4bad4461cfcc3d4608ca367965a0d71f11f1ee2948d246697
-- tree SHA-256. 5c81106a344061b3b2543a316e3eda94c0bfe58e78fcdb737ca8cfbf2904ad3c
+- tree SHA-256. 1bcd1ff1f5390dbd32a75c894f35816bde2e5b09f12ecbf54a909063c4651783
 - evidence_after_deploy. Attach fixture proof and the witnessed reviews. Live unit handover is separately authorized.
 
 ## Objective
@@ -31,7 +31,7 @@ The Taildrop service owns one lock held through fetch and sort. Fetch defaults t
 
 ## Reuse
 
-Use the bounded process-tree handling in `rust/worker-core/src/host_command.rs::capture`. Keep the wrapped command’s existing output and exit semantics on ordinary completion. Keep breaker transitions in its current binary. Use `rust/worker-core/src/lockfile.rs::lock_for` for bounded lock ownership and `rust/plangraph-cli/src/atomic.rs::write` for CLI-owned private records where applicable.
+Keep breaker output handling in `rust/worker-core/src/bin/unit-breaker.rs::child`. Preserve inherited stdout, line-by-line stderr forwarding, the bounded last nonblank diagnostic and the ordinary exit and signal status mapping. Follow only the Unix process-group setup and termination pattern at `rust/worker-core/src/host_command.rs:261` and `rust/worker-core/src/host_command.rs:302`, then reap the child. Enforce the deadline independently of stderr reads, including when the pipe is silent. Reserve the buffered `rust/worker-core/src/host_command.rs::capture` path for Taildrop fetch. Use `rust/worker-core/src/lockfile.rs::lock_for` for bounded lock ownership and `rust/plangraph-cli/src/atomic.rs::write` for CLI-owned private records where applicable.
 
 ## Tests
 
@@ -49,7 +49,7 @@ Keep cost accounting and namespace relocation with S3 and S5. Carry no Python ch
 
 | Row | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |
-| B1 | E1 | Invoke wrap/status/reset and legacy import. Assert the 120-second default and reject out-of-range values. Run a blocked child with a one-second override and verify exit 124, full reap and one recorded failure. Check active record preservation, repeat import and missing completion evidence after a partial failure. | X1 |
+| B1 | E1 | Invoke wrap/status/reset and legacy import. Assert the 120-second default and reject out-of-range values. Run a blocked child with a one-second override and verify exit 124, full reap and one recorded failure. For an ordinary wrapped command, observe a complete stderr line while the child is still running and confirm inherited stdout, the last nonblank diagnostic and the original exit status. Check active record preservation, repeat import and missing completion evidence after a partial failure. | X1 |
 | B2 | E2 | Drive `taildrop-sort` with concurrent fake fetchers, collision, invalid names, a destination symlink and a stalled fetch. Assert the 30-second default and a one-second override, one active fetch, full reap, lock release, untouched payload, no overwrite and retryable source. | X2 |
 | B3 | E3 | Render the Linux unit manifest into a temporary home, verify one Taildrop service and timer use the installed CLI and no ctx-watchdog override is installed, then repeat without writes or activation. | X3 |
 | B4 | E4 | Call the installed CLI with invalid breaker, import and sorter options, then assert explicit usage and no state creation. Keep checks for unshipped commands in the same fixture. | X4 |

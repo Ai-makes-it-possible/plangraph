@@ -1,16 +1,12 @@
 path	disposition	required	row IDs	label
-rust/pg-policy/src/main.rs	write	yes	E1	changed (16 lines) — installed policy dispatch
-rust/pg-policy/src/commit_trailers.rs	write	yes	E1	new (350 lines) — range and message validation policy
-rust/pg-policy/src/commit_trailers/range.rs	write	yes	E1 E2 E3	new (260 lines) — range paths and classification
-rust/pg-policy/src/commit_trailers/evidence.rs	write	yes	E2 E3	new (350 lines) — existing protected evidence checks
-rust/pg-policy/tests/commit_trailers.rs	write	yes	X1 X2 X3	new (350 lines) — normal policy CLI range and message checks — plain_hand_edit_has_no_diff_ceiling, hand_edit_still_refuses_protected_paths, installed_gate_preserves_range_and_message_policy
+rust/pg-policy/src/commit_trailers.rs	write	yes	E1	changed after cutover (provisional 15-line delta) — Hand-Edit policy entry
+rust/pg-policy/src/commit_trailers/range.rs	write	yes	E1 E2 E3	changed after cutover (provisional 35-line delta) — remove line-count admission only
+rust/pg-policy/tests/hand_edit_line_ceiling.rs	write	yes	X1 X2 X3	new (190 lines) — focused policy CLI range and message checks — plain_hand_edit_has_no_diff_ceiling, hand_edit_still_refuses_protected_paths, installed_gate_preserves_range_and_message_policy
 docs/ci-gate.md	write	yes	E1 E3	changed (18 lines) — Hand-Edit rule
 docs/rust-hooks.md	write	yes	E1 E3	changed (20 lines) — installed policy path
 skills/attended-implementer/SKILL.md	write	yes	E1 E3	changed (9 lines) — operator small-edit guidance
 skills/attended-implementer/references/landing.md	write	yes	E1 E3	changed (8 lines) — trailer guidance
 skills/attended-implementer/evals/evals.json	write	yes	E1 E3	changed (8 lines) — Hand-Edit policy wording eval
-capabilities.toml	write	yes	E1	changed (8 lines) — commit trailer policy owner
-docs-map.d/<fragment>.map	write	yes	E1	new (8 lines) — map new gate sources to gate docs
 changelog.d/CAP-DROP-HAND-EDIT-LINE-CEILING.md	write	yes	E1	new (12 lines) — Hand-Edit cap removal
 tools/ci_commit_gate.py	read	yes	E1	base reference
 tools/ci_commit_exempt.txt	read	yes	E1	base reference
@@ -23,3 +19,4 @@ rust/pg-policy/src/lib.rs	read	yes	E1	base reference
 skills/attended-implementer/references/small-edits.md	read	yes	E1	base reference
 .github/workflows/tests.yml	read	yes	E3	base reference
 tools/hooks/pre-push	read	yes	E3	base reference
+rust/pg-policy/src/main.rs	read	yes	E3	protected native dispatch supplied by the prerequisite

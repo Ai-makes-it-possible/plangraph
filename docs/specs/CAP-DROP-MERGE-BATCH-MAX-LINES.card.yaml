@@ -12,18 +12,16 @@
         "tests/test_merge_batch_build.py",
         "rust/plangraph-cli/src/batch_size.rs",
         "rust/plangraph-cli/src/land/go_land.rs",
-        "changelog.d/MERGE-BATCH-SPLIT-AND-SIZE.md"
+        "changelog.d/MERGE-BATCH-SPLIT-AND-SIZE.md",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/port_commands.rs"
       ],
       "write_set": [
-        "rust/plangraph-cli/src/lib.rs",
-        "rust/plangraph-cli/src/port_commands.rs",
         "rust/plangraph-cli/src/merge_batch_plan.rs",
         "rust/plangraph-cli/src/merge_batch_plan/cli.rs",
-        "rust/plangraph-cli/tests/merge_batch_plan.rs",
+        "rust/plangraph-cli/tests/merge_batch_line_ceiling.rs",
         "docs/batch-merge-check.md",
         "docs/ci-gate.md",
-        "capabilities.toml",
-        "docs-map.d/<fragment>.map",
         "changelog.d/CAP-DROP-MERGE-BATCH-MAX-LINES.md"
       ],
       "exports": [],
@@ -34,9 +32,10 @@
       "smoke_checks": [
         "git diff --check",
         "git cat-file -e HEAD:rust/plangraph-cli/src/merge_batch_plan.rs",
+        "git cat-file -e HEAD:rust/plangraph-cli/src/merge_batch_plan/cli.rs",
         "git grep -q -F 'merge_batch_plan::' HEAD -- rust/plangraph-cli/src/port_commands.rs"
       ],
-      "check_cmd": "git cat-file -e HEAD:rust/plangraph-cli/src/merge_batch_plan.rs && git grep -q -F 'merge_batch_plan::' HEAD -- rust/plangraph-cli/src/port_commands.rs && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test merge_batch_plan # X1 X2 X3",
+      "check_cmd": "git cat-file -e HEAD:rust/plangraph-cli/src/merge_batch_plan.rs && git cat-file -e HEAD:rust/plangraph-cli/src/merge_batch_plan/cli.rs && git grep -q -F 'merge_batch_plan::' HEAD -- rust/plangraph-cli/src/port_commands.rs && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test merge_batch_line_ceiling # X1 X2 X3",
       "window_class": "128k",
       "risk_tags": [
         "public-contract"

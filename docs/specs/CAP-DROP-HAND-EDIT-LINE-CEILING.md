@@ -2,8 +2,8 @@
 
 - plan_source. Supplied item contract, 21 December at 12.33 UTC. SHA-256 of supplied title 2e0f2b7b5a9debe46a473056d4d25f82b3c1adc59269ee8a4c2d6ad28bfcea87
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. cd82c0b422400676a15291e5bc93bb1aebae23229fa7bf81863480ef697044d8
-- tree SHA-256. 8ac5fb5e03bf88f588c4568f394ab6953193958e61428b0f2d34bc06aab6604d
+- card SHA-256. ffb2172e280cbe830d0f799772089713f0daf5de7b51776fd951edb128064d25
+- tree SHA-256. 1c21922b68286e663750a1a17109c37f5a85afb1ce47f87cd2b52c4fb48c5aa1
 - evidence_after_deploy. Attach the native gate results and production-entry parity proof when the protected-base cutover is authorized.
 
 ## Objective
@@ -20,7 +20,7 @@ The validator takes a pinned base and head, committed path changes and trailers 
 
 ## Call paths
 
-Apply the rule at the production committed-range validator reached by CI and the installed hook checks. Preserve supported message-only mode. The base-pinned landing caller is `rust/plangraph-cli/src/land/cut_gate.rs` and currently extracts the base's Python gate. The current CI and landing consumers still execute the base Python gate at `.github/workflows/tests.yml:305` and `rust/plangraph-cli/src/land/cut_gate.rs:281`. The current hook uses it at `tools/hooks/pre-push:259`. This card is blocked until a separately authorized parity cutover places the native commit-trailer validator on main and proves CI, hook and base-pinned landing all use it. The card preflight requires the native module and Rust dispatch in the committed CI and landing call sites. Record the installed hook proof separately and rebase all predicted native paths and probes to the landed contract before dispatch.
+Apply the rule at the production committed-range validator reached by CI and the installed hook checks. Preserve supported message-only mode. The base-pinned landing caller is `rust/plangraph-cli/src/land/cut_gate.rs` and currently extracts the base's Python gate. The current CI and landing consumers still execute the base Python gate at `.github/workflows/tests.yml:305` and `rust/plangraph-cli/src/land/cut_gate.rs:281`. The current hook uses it at `tools/hooks/pre-push:259`. This card is blocked until a separately authorized parity cutover places the native commit-trailer validator on main and proves CI, hook and base-pinned landing all use it. The proposed post-cutover scope assumes that the prerequisite has created `rust/pg-policy/src/commit_trailers.rs` and its `range.rs` module and registered the protected dispatch. The card probes both files and the committed CI and landing call sites. Record the installed hook proof separately and rebase the predicted paths, change budgets and probes to the landed contract before dispatch. Only the native admission delta and its tests belong in this slice. The prerequisite owns module creation, registration, evidence plumbing and docs-map mappings for the port.
 
 - E1. Commit range Hand-Edit admission.
 - E2. Commit range protected-path refusal.
@@ -32,9 +32,9 @@ Use the read-only gate and its existing regression suite as parity inputs. Use `
 
 ## Tests
 
-- X1. E1, changed. cargo target commit_trailers::plain_hand_edit_has_no_diff_ceiling. Asserts B1's observable result. File rust/pg-policy/tests/commit_trailers.rs — new.
-- X2. E2, changed. cargo target commit_trailers::hand_edit_still_refuses_protected_paths. Asserts B2's observable result. File rust/pg-policy/tests/commit_trailers.rs — new.
-- X3. E3, changed. cargo target commit_trailers::installed_gate_preserves_range_and_message_policy. Asserts B3's observable result. File rust/pg-policy/tests/commit_trailers.rs — new.
+- X1. E1, changed. cargo target hand_edit_line_ceiling::plain_hand_edit_has_no_diff_ceiling. Asserts B1's observable result. File rust/pg-policy/tests/hand_edit_line_ceiling.rs — new.
+- X2. E2, changed. cargo target hand_edit_line_ceiling::hand_edit_still_refuses_protected_paths. Asserts B2's observable result. File rust/pg-policy/tests/hand_edit_line_ceiling.rs — new.
+- X3. E3, changed. cargo target hand_edit_line_ceiling::installed_gate_preserves_range_and_message_policy. Asserts B3's observable result. File rust/pg-policy/tests/hand_edit_line_ceiling.rs — new.
 
 
 ## Non-goals
@@ -53,7 +53,7 @@ Run the former ceiling and protected-path cases through the effective native gat
 
 Run the card check. Test rows X1, X2, X3 appear in the card command and tree.
 
-The docs-map row denotes the content-derived mapping file. Resolve its canonical path from the new source rule and freeze the exact path in the dispatch card when the source grouping is settled.
+At rebase, verify that the edited native files are covered by the port’s landed docs-map rules. Include the affected gate documentation in the same policy change.
 
 ## Questions
 

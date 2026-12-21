@@ -21,7 +21,7 @@ rust/plangraph-cli/src/main.rs	read	yes	E1	base reference
 rust/plangraph-cli/src/atomic.rs	read	yes	E1	base reference
 rust/plangraph-cli/src/paths.rs	read	yes	E1	base reference
 rust/plangraph-cli/src/setup.rs	read	yes	E1	base reference
-rust/worker-core/src/host_command.rs	read	yes	E1	base reference
+rust/worker-core/src/host_command.rs	read	yes	E1 E2	process-tree and Taildrop capture reference
 rust/worker-core/src/lockfile.rs	read	yes	E1	base reference
 deploy/ctx-watchdog/ctx-watchdog.service.in	read	yes	E3	base reference
 deploy/bootstrap.sh	read	yes	E3	base reference

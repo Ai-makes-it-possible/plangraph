@@ -2,8 +2,8 @@
 
 - plan_source. Supplied item contract, 21 December at 12.33 UTC. SHA-256 of supplied title 095ab0a8b5270637b7f0ef40bdcb1956d463e22944faa908af82fa9713530a61
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. ac9322f1a47a5127e0abbdaf57c6be4db1108ffb6fc6479c93722f899465c357
-- tree SHA-256. 103687316fd5e01b0850a45171f1e3f80cceb1a7a04dce73ea56b7df10bc891a
+- card SHA-256. 022879adc4cea43402f38ec313bff3cef36f83347c6b0de80afe6587d380b15a
+- tree SHA-256. 65875dcaf4abfb7de9187198b25505cfb51a188574504eddf7e99962ac9eeca0
 - evidence_after_deploy. Attach planner output and disposable build evidence. No live landing or workflow changes are required for acceptance.
 
 ## Objective
@@ -20,7 +20,7 @@ Keep PR snapshot, base, readiness, file tiers and stack parent data as the group
 
 ## Call paths
 
-Use the same native grouping result for plan and build refusal. Remove `--max-lines` and its line-based refusal fields from the production parser after the Q1 parity cutover puts native plan and build admission on main. This card is blocked until the committed base contains that native owner and the production command dispatch, and the prerequisite proves both entry paths call the same implementation. The card checks for those native files and dispatch before testing. Rebase the predicted write paths and predicates to the landed owner before dispatch. Preserve `--max-prs`, force-set and diagnostics for its other refusal paths, output ordering, and rule 3.18's distinct batching threshold.
+Use the same native grouping result for plan and build refusal. Remove `--max-lines` and its line-based refusal fields from the production parser after the Q1 parity cutover puts native plan and build admission on main. This card is blocked until the committed base contains that native owner and the production command dispatch, and the prerequisite proves both entry paths call the same implementation. The proposed post-cutover scope assumes that the prerequisite has created `rust/plangraph-cli/src/merge_batch_plan.rs`, its `cli.rs` module and their production dispatch. The card probes both source files and the committed dispatch before testing. Rebase the predicted paths, change budgets and probes to the landed owner before dispatch. The prerequisite owns module creation, registration and docs-map mappings for the port. Preserve `--max-prs`, force-set and diagnostics for its other refusal paths, output ordering, and rule 3.18's distinct batching threshold.
 
 - E1. Merge-batch plan.
 - E2. Merge-batch build admission.
@@ -28,13 +28,13 @@ Use the same native grouping result for plan and build refusal. Remove `--max-li
 
 ## Reuse
 
-Use `tools/merge_batch_plan.py::stack_sorted`, `::exclusions` and `::high_patterns` as behavior references to port once. `rust/plangraph-cli/src/batch_size.rs::plan` sizes writer packages and is outside merge grouping. Avoid pulling review and replay execution into the planner.
+Use the native equivalents of `tools/merge_batch_plan.py::stack_sorted`, `tools/merge_batch_plan.py::exclusions` and `tools/merge_batch_plan.py::high_patterns` established by the parity cutover. `rust/plangraph-cli/src/batch_size.rs::plan` sizes writer packages and is outside merge grouping. Avoid pulling review and replay execution into the planner.
 
 ## Tests
 
-- X1. E1, changed. cargo target merge_batch_plan::plan_ignores_aggregate_line_totals. Asserts B1's observable result. File rust/plangraph-cli/tests/merge_batch_plan.rs — new.
-- X2. E2, changed. cargo target merge_batch_plan::build_admits_large_standard_batch. Asserts B2's observable result. File rust/plangraph-cli/tests/merge_batch_plan.rs — new.
-- X3. E3, changed. cargo target merge_batch_plan::plan_retains_count_tier_and_stack_rules. Asserts B3's observable result. File rust/plangraph-cli/tests/merge_batch_plan.rs — new.
+- X1. E1, changed. cargo target merge_batch_line_ceiling::plan_ignores_aggregate_line_totals. Asserts B1's observable result. File rust/plangraph-cli/tests/merge_batch_line_ceiling.rs — new.
+- X2. E2, changed. cargo target merge_batch_line_ceiling::build_admits_large_standard_batch. Asserts B2's observable result. File rust/plangraph-cli/tests/merge_batch_line_ceiling.rs — new.
+- X3. E3, changed. cargo target merge_batch_line_ceiling::plan_retains_count_tier_and_stack_rules. Asserts B3's observable result. File rust/plangraph-cli/tests/merge_batch_line_ceiling.rs — new.
 
 
 ## Non-goals
@@ -53,7 +53,7 @@ Run X1 through X3 against the production plan and build entries after the parity
 
 Run the card check. Test rows X1, X2, X3 appear in the card command and tree.
 
-The docs-map row denotes the content-derived mapping file. Resolve its canonical path from the new source rule and freeze the exact path in the dispatch card when the source grouping is settled.
+At rebase, verify that the edited native files are covered by the port’s landed docs-map rules. Include the affected planning and build documentation in the same policy change.
 
 ## Questions
 

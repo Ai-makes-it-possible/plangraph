@@ -14,21 +14,18 @@
         "rust/pg-policy/src/lib.rs",
         "skills/attended-implementer/references/small-edits.md",
         ".github/workflows/tests.yml",
-        "tools/hooks/pre-push"
+        "tools/hooks/pre-push",
+        "rust/pg-policy/src/main.rs"
       ],
       "write_set": [
-        "rust/pg-policy/src/main.rs",
         "rust/pg-policy/src/commit_trailers.rs",
         "rust/pg-policy/src/commit_trailers/range.rs",
-        "rust/pg-policy/src/commit_trailers/evidence.rs",
-        "rust/pg-policy/tests/commit_trailers.rs",
+        "rust/pg-policy/tests/hand_edit_line_ceiling.rs",
         "docs/ci-gate.md",
         "docs/rust-hooks.md",
         "skills/attended-implementer/SKILL.md",
         "skills/attended-implementer/references/landing.md",
         "skills/attended-implementer/evals/evals.json",
-        "capabilities.toml",
-        "docs-map.d/<fragment>.map",
         "changelog.d/CAP-DROP-HAND-EDIT-LINE-CEILING.md"
       ],
       "exports": [],
@@ -39,10 +36,11 @@
       "smoke_checks": [
         "git diff --check",
         "git cat-file -e HEAD:rust/pg-policy/src/commit_trailers.rs",
+        "git cat-file -e HEAD:rust/pg-policy/src/commit_trailers/range.rs",
         "git grep -q -F 'commit-trailers' HEAD -- .github/workflows/tests.yml",
         "git grep -q -F 'commit-trailers' HEAD -- rust/plangraph-cli/src/land/cut_gate.rs"
       ],
-      "check_cmd": "git cat-file -e HEAD:rust/pg-policy/src/commit_trailers.rs && git grep -q -F 'commit-trailers' HEAD -- .github/workflows/tests.yml && git grep -q -F 'commit-trailers' HEAD -- rust/plangraph-cli/src/land/cut_gate.rs && cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test commit_trailers # X1 X2 X3",
+      "check_cmd": "git cat-file -e HEAD:rust/pg-policy/src/commit_trailers.rs && git cat-file -e HEAD:rust/pg-policy/src/commit_trailers/range.rs && git grep -q -F 'commit-trailers' HEAD -- .github/workflows/tests.yml && git grep -q -F 'commit-trailers' HEAD -- rust/plangraph-cli/src/land/cut_gate.rs && cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test hand_edit_line_ceiling # X1 X2 X3",
       "window_class": "128k",
       "risk_tags": [
         "auth",
