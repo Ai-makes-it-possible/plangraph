@@ -1,14 +1,22 @@
 path	disposition	budget	entry points	new or changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	4	Native route module	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	8	Register native recovery route at startup	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs	write	28	Share per-item observation with recovery	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/revert_close.rs	write	325	Authenticated route, proof and history transaction	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	8	`ready` registers the native recovery route	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs	write	28	Share classifier inputs from `warm_delivery_classes`	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs	read	0	`classify` attributes pinned landing paths per item	existing
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/revert_close.rs	write	390	Authenticated route, close proof and atomic recovery	new
+src/plangraph/keeper/api_routes.py	read	0	Authenticated write-verb registration and dispatch	existing
 rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs	write	4	Embedded route fixture registration	changed
-rust/plangraph-cli/tests/keeper_revert_false_close.rs	write	220	Exercise authenticated handler and store replay	new
-rust/plangraph-cli/src/site/mod.rs	write	12	Role-scoped command dispatch	changed
-rust/plangraph-cli/src/site/keeper_as.rs	write	35	Shared profile resolution	changed
-rust/plangraph-cli/src/site/keeper_as/router_write.rs	write	125	Route command with the router profile	new
-docs/keeper-operations.md	write	18	False close recovery command	changed
-capabilities.toml	write	6	Router recovery capability	changed
+rust/pg-keeper-state/src/lib.rs	write	20	Expose typed recovery projection on the native binding	changed
+rust/pg-keeper-state/src/registry.rs	write	8	Register the recovery as known and state-writing	changed
+rust/pg-keeper-state/src/fold.rs	write	95	Apply and verify typed restore against the pre-close fold	changed
+rust/pg-keeper-state/src/lock.rs	write	36	Read the migration-owned effective terminal predicate	changed
+rust/plangraph-cli/tests/keeper_events/contract.rs	write	315	Exercise route, storage authorization, restore and reporting residuals	changed
+rust/plangraph-cli/src/site/mod.rs	write	12	`keeper_cli` dispatches the native write	changed
+rust/plangraph-cli/src/site/keeper_as.rs	write	35	`profile_env` and native write reexports	changed
+rust/plangraph-cli/src/site/keeper_as/router_write.rs	write	55	Share the `evidence` transport with recovery	changed
+docs/keeper-operations.md	write	38	Scheduled keeper merge-close, recovery authority and historical reporting	changed
+capabilities.toml	write	6	Router recovery capability beside router evidence	changed
 changelog.d/KEEPER-REVERT-FALSE-CLOSE.md	write	1	Release note	new
-src/plangraph/keeper/schema_pg.py	write	1	Protected migration registration pending authorization	changed
+docs-map.d/KEEPER-REVERT-FALSE-CLOSE.map	write	8	Map migration, route and fixture coverage	new
+rust/plangraph-cli/src/keeper_restart.rs	write	25	Protected keeper migration entry point	changed
+rust/plangraph-cli/src/keeper_restart/false_close.rs	write	355	Versioned guards, restricted write function, indexes, up and down	new

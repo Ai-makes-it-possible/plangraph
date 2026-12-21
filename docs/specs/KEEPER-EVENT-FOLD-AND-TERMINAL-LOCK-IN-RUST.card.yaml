@@ -1,0 +1,71 @@
+project: plangraph
+cards:
+  KEEPER-EVENT-FOLD-AND-TERMINAL-LOCK-IN-RUST:
+    outcome: "Keeper replay and the application terminal guard run in one Rust library with the base behavior and a one-line Python bridge for each entry point."
+    read_set:
+      - src/plangraph/keeper/schema_pg_baseline.py
+      - src/plangraph/keeper/db_pg.py
+      - src/plangraph/keeper/store_support.py
+      - src/plangraph/keeper/cli_admin.py
+      - src/plangraph/keeper/api.py
+      - src/plangraph/keeper/store_changelog.py
+      - src/plangraph/planner/phase_finish.py
+      - rust/pg-keeper-backup/src/main.rs
+      - rust/plangraph-cli/tests/keeper_events/
+      - src/plangraph/keeper/store_cards.py
+      - src/plangraph/keeper/store_exec.py
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/installation.rs
+    write_set:
+      - src/plangraph/keeper/events.py
+      - src/plangraph/keeper/store.py
+      - src/plangraph/keeper/schema.py
+      - src/plangraph/keeper/store_card_values.py
+      - tests/test_keeper_fold_unknown_type.py
+      - tests/test_keeper_exec_ownership.py
+      - rust/Cargo.toml
+      - rust/Cargo.lock
+      - rust/pg-keeper-state/Cargo.toml
+      - rust/pg-keeper-state/src/lib.rs
+      - rust/pg-keeper-state/src/registry.rs
+      - rust/pg-keeper-state/src/fold.rs
+      - rust/pg-keeper-state/src/lock.rs
+      - rust/plangraph-cli/src/keeper_state_artifact.rs
+      - rust/plangraph-cli/src/lib.rs
+      - .gitignore
+      - rust/plangraph-cli/src/deploy_manifest/stamp.rs
+      - rust/plangraph-cli/src/host_sync_release.rs
+      - rust/plangraph-cli/src/host_sync_release/build.rs
+      - rust/plangraph-cli/src/host_sync_release/publication.rs
+      - rust/plangraph-cli/src/host_sync_release/rollout_artifacts.rs
+      - rust/plangraph-cli/src/host_sync_release/rollout.rs
+      - rust/plangraph-cli/src/host_sync_release/refresh_main.rs
+      - rust/plangraph-cli/src/host_sync_release/rollout_restore.rs
+      - rust/plangraph-cli/src/host_sync_release/readback.rs
+      - rust/plangraph-cli/src/host_sync_release/process_reader.rs
+      - rust/plangraph-cli/src/keeper_deploy.rs
+      - rust/plangraph-cli/src/keeper_restart.rs
+      - rust/plangraph-cli/src/fast_check_python.rs
+      - .github/workflows/tests.yml
+      - rust/plangraph-cli/tests/fixtures/keeper_state/fold_golden.json
+      - rust/plangraph-cli/tests/keeper_state.rs
+      - docs/keeper-operations.md
+      - changelog.d/KEEPER-EVENT-FOLD-AND-TERMINAL-LOCK-IN-RUST.md
+      - docs-map.d/KEEPER-EVENT-FOLD-AND-TERMINAL-LOCK-IN-RUST.map
+    exports:
+      - "plangraph.keeper._state.fold"
+      - "plangraph.keeper._state.assert_unlocked"
+      - "plangraph.keeper._state.EVENT_TYPES"
+      - "plangraph.keeper._state.STATE_EVENT_TYPES"
+      - "plangraph.keeper._state.INERT_EVENT_TYPES"
+    forbid_paths:
+      - src/plangraph/keeper/schema_pg_baseline.py
+    smoke_checks:
+      - git diff --check
+      - cargo fmt --manifest-path rust/Cargo.toml -p pg-keeper-state -p plangraph-cli -- --check
+    check_cmd: >-
+      cargo test --manifest-path rust/Cargo.toml -p pg-keeper-state &&
+      cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_state
+    heldout_check: null
+    window_class: 128k
+    risk_tags: [auth, migration, public-contract]
+    estimate_tokens: 32000
