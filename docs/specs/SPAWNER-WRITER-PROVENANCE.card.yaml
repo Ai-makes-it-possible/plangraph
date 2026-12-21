@@ -40,6 +40,8 @@
         "rust/pg-spawnd/src/step_runner_shell.rs",
         "rust/plangraph-cli/src/land/beta_push.rs",
         "rust/plangraph-cli/src/ci_select/preflight_cargo_commands.rs",
+        "rust/worker-core/src/cargo_build_target.rs",
+        "rust/worker-core/src/cargo_cache.rs",
         "rust/worker-core/src/fast_check_stamp/lane.rs",
         "rust/worker-core/src/host_command.rs",
         "rust/worker-core/src/run/record.rs",
@@ -82,9 +84,13 @@
         "changelog.d/SPAWNER-WRITER-PROVENANCE.md"
       ],
       "exports": [
-        "pg_worker_core::writer_publish::check(repo: &Path, remote: &OsStr, head: &str) -> Result<(), String>",
+        "pg_worker_core::writer_publish::resolve_protected_base(repo: &Path) -> Result<String, String>",
+        "pg_worker_core::writer_publish::prepare_publication(repo: &Path, base: &str) -> Result<PreparedPolicy, String>",
+        "pg_worker_core::writer_publish::PreparedPolicy::record_path",
+        "pg_worker_core::writer_publish::check(repo: &Path, remote: &OsStr, head: &str, preparation_record: &Path) -> Result<(), String>",
         "pg_worker_core::writer_publish::CheckRunner::{new, run_step, finish}",
         "pg_worker_core::writer_publish::build_policy(cargo: &mut Command, checkout: &Path) -> Result<tempfile::TempPath, String>",
+        "pg_hook::pre_push::needs_managed_policy",
         "commit-msg --install-managed CHECKOUT",
         "E1 writer_provenance_commit_adds_run_owned_trailer",
         "E2 writer_provenance_native_launch_binds_run_identity",
@@ -95,7 +101,8 @@
         "X1 writer_provenance_push_runs_exact_candidate_checks",
         "X2 writer_provenance_head_gate_preserves_shared_check_receipts",
         "X3 head_gate_exemption_names_the_staged_policy_copy",
-        "X4 writer_provenance_managed_hook_forwards_git_remote"
+        "X4 writer_provenance_managed_hook_forwards_git_remote",
+        "X5 writer_provenance_managed_hook_prepares_policy_before_delegation"
       ],
       "forbid_paths": [
         ".github/",
