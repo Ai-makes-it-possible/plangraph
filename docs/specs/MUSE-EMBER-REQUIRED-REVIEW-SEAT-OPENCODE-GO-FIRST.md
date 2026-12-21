@@ -1,49 +1,103 @@
 # MUSE-EMBER-REQUIRED-REVIEW-SEAT-OPENCODE-GO-FIRST
 
-plan_source: Supplied keeper digest, D-7190 and D-7192, and the newer ordinary-pair rule from PIPELINE-REVIEW-SLOT-BOOTSTRAP at the pinned base (9fdbb1dba, D-7216 bridge).
-base commit: 24894d0b703f28880f85df0e8e0f944a12cf1bdf
-card SHA-256: 395e4bb97e46ca3351b4d2655f46e11863e842c43d491aa4c56aa896c88ff17b
-tree SHA-256: a1acbdcb9119c0ee29be3d15351de51accceea1134f3737c3bfa43d09c4b8484
-evidence_after_deploy: Record Go-first, Meta-fallback and no-Muse route scenarios on the deployed policy. Verify a smart route and an applicable exact-head GO proof through their own gates.
+plan_source: pipeline-plan-1095 (D-7340) and attended-impl-1096 (round 2)
+base commit: 1d565231e3fac7a495063e288ea4d698a4f6bcb5
+card SHA-256: 225f24f98dcb8a99935f55bbd63eff045dce288d1ef21821d44e8e584ef8d448
+tree SHA-256: 5a10807031661b3fed8b09234e010ec9211232f394693fffb4b03bc058bd7311
+evidence_after_deploy: Read back the admitted chain with the first family unavailable.
 
 ## Objective
 
-Prefer the eligible Muse Ember Go seat and its Meta fallback in review routing while enforcing the deployed seat policy at each review entry point.
+Start two independent review families per scope using the first two available legs in route order.
 
 ## Decision sources
 
-- D-7190 defines the two provider legs and the max effort. `src/plangraph/planner/legs.py:229–237,254–269` and `configuration/opencode/providers.json:12,16–19` already declare them. Keep the Go ID first when admitted, the Meta ID second, and Muse ahead of DeepSeek Flash. Use the existing named Meta admission skip at `src/plangraph/routing_support/liveness.py:43` when the Meta prerequisite is missing. Availability uses current discovery and quota. The digest's dated free offer is historical.
-- D-7192's fixed Muse and SubQ pair with substitutes applies at the legacy batch GO proof and the specialized fallback governed by it (`rust/plangraph-cli/src/router_batch.rs:40,176–185`, `rust/pg-spawnd/src/seat_fallback.rs:18`). The newer ordinary-pair contract in PIPELINE-REVIEW-SLOT-BOOTSTRAP takes the first two distinct admitted non-writer families and may choose two outside families where Muse is unavailable or excluded. Preserve that rule (`src/plangraph/planner/seats.py::required_review_pair`, `rust/plangraph-cli/src/routing_policy.rs::selected_seats`). In a smart path, retain the chosen smart seat and include one eligible Muse leg when distinct from the writer and the chosen seat. The older universal hard requirement cannot override current ordinary admission. Scope the family exclusion per writer part, using canonical family identity for Meta and Muse.
+D1. `rust/worker-core/src/review_part_acceptance.rs::REQUIRED_LEGS` is the ordered Rust source for review seats. The checkout has no Rust route loader for `catalog/ai-registry.json`. The order is OpenCode Go Muse Ember 1.1 at max, OpenCode Go SubQ Savant at max, OpenCode Go DeepSeek V4.1 Flash, then native Claude Sonnet 5.5 at high. The table excludes Kimi, GLM, Meta-key and Gemini-key legs.
 
 ## State and ownership
 
-Selection is read-only. The existing group allocator owns bookings and spares. The supervisor retains a healthy smart seat when a Muse leg is refused and can try the admitted sibling in the same family slot under existing retry authority. The report shows a named limited, unserved, credential or same-family reason when a candidate is excluded. A failure leaves the existing retry and approval rules in force. Dry run creates no booking or approval.
+D2. Dispatch consumes admitted legs and keeps the existing role, writer and capacity fences. Start attempts in chain order when a launch refuses for capacity or availability. Split dispatch keeps the initial two families independent and fills incomplete scopes from the remaining chain. Reuse the existing manifest, run IDs, provenance and locks.
+
+### Gateway serving evidence
+
+`gateway_witness.rs::prepare` attaches a run-and-attempt session tag to the
+active OpenCode provider whose endpoint matches the operator's OmniRoute
+endpoint. At successful completion, the Rust supervisor checks the gateway's
+2xx rows for that tag and persists the unique matching model and
+`response-side-gateway-call-log` witness in the run and serving attempt.
+Missing, ambiguous, or mismatching rows leave the seat unwitnessed. The
+consumer and the S1/S15 requirements stay in force. Client-direct Go and
+Zen launches have no OmniRoute response witness.
+
+### Open owner decision for Sonnet
+
+The Rust split join has a narrow existing `cli_reported` Sonnet exception.
+The stored train-delta vote requires a gateway call-log witness on the run
+and its serving attempt. Under that rule SubQ and native CLI Sonnet do not
+form a stored pair. The owner can choose a gateway-routed Sonnet leg or
+define a stored CLI witness class with proof of the closed stream's model
+report, exact head, and serving attempt. This round records the options.
+
+### Split review invariants
+
+Coverage is one positive vote per independently witnessed family on a scope. Two
+families must cover every scope. Negative votes block approval even after two
+passes. A guard rejection also blocks approval and carries no family credit.
+The join prefers REQUEST_CHANGES over FAIL. With neither, an outstanding seat
+or an uncovered scope with some usable evidence yields PENDING. A final group
+with no votes, guard rejections, or outstanding seats yields NOREVIEW.
+
+Vote and coverage ownership below refer to the terminal exact-head join.
+An answer can affect the join only after the run exits successfully.
+Spare eligibility also requires fallthrough to be enabled and an admitted leg
+to remain. After a refusal, retain any scopes the spare actually started.
+
+| Seat or launch state | Vote | Covers scope | Spare | Join result | Deciding functions |
+| --- | --- | --- | --- | --- | --- |
+| S1. PASS or ACCEPT with valid evidence | Positive | One family | If fewer than two families cover the scope | PASS with full coverage and all seats settled, otherwise PENDING | `review_text.rs::classify_answer`, `review_part_acceptance.rs::evaluate_review_join`, `review_part_families.rs::fill_uncovered` |
+| S2. REQUEST_CHANGES from the answer | Negative | No | Stop | REQUEST_CHANGES | `review_text.rs::classify_answer`, `review_part_acceptance.rs::join_votes` |
+| S3. FAIL from the answer | Negative | No | Stop | FAIL | `review_text.rs::classify_answer`, `review_part_acceptance.rs::join_votes` |
+| S4. Apparent PASS rejected by a recorded FAIL or HALT guard | None | No | Stop | FAIL, including when the guard rejected an absent serving witness | `review_text.rs::classify_answer`, `review_part_acceptance.rs::evaluate_review_join` |
+| S5. HALT from the answer | Negative | No | Stop | FAIL | `review_text.rs::classify_answer`, `review_part_acceptance.rs::join_votes` |
+| S6. FAIL or HALT recovered from the archived answer | Negative for an explicit answer, none for a guard rejection | No | Stop | FAIL in the live join and saved history | `review_health.rs::answer`, `review_text.rs::classify_answer`, `review_part_acceptance.rs::evaluate_review_join` |
+| S7. Completed with no parseable verdict | None | No | Yes if uncovered | PASS if other settled seats cover every scope, PENDING if the join is incomplete, NOREVIEW if all seats lack evidence | `review_text.rs::classify_answer`, `review_part_families.rs::joined_verdict` |
+| S8. Missing scope, tools unavailable, or diff unreadable, with any answer or guard verdict | None | No | Yes if uncovered | Same as S7 | `review_text.rs::classify_answer`, `review_part_attempt.rs::next_leg`, `review_part_families.rs::joined_verdict` |
+| S9. Recorded NOREVIEW or no_verdict, including a suppressed apparent PASS | None | No | Yes if uncovered | Same as S7 | `review_text.rs::classify_answer`, `review_part_families.rs::joined_verdict` |
+| S10. Queued or running | None until terminal | No | Yes if uncovered after waiting | PENDING unless blocked by a negative verdict or guard rejection | `review_text.rs::completed_seat_verdict`, `review_part_acceptance.rs::evaluate_review_join` |
+| S11. Compatible reused PASS from an earlier manifest | Positive | One family on the destination scope | If fewer than two families cover the destination | Same as S1 | `review_part_acceptance.rs::reusable_part_receipts`, `review_part_acceptance.rs::evaluate_review_join` |
+| S12. Spare launch refused for capacity or availability | None for the refused launch | No | Continue to the next admitted leg on uncovered scopes | Join retained evidence and report the refusal | `seat_fallback.rs::is_unavailable`, `review_part_families.rs::fill_uncovered` |
+| S13. Spare launch fails with another error, including concurrent dispatch | None for the failed launch | No | Stop | Return the error. Save the failure on any reserved attempt before returning | `seat_fallback.rs::is_unavailable`, `review_part_executor.rs::run` |
+| S14. Failed or interrupted run, dry-run preview, or missing run record | None | No | Yes if uncovered on live dispatch | Same as S7 for a terminal failure. A preview has no join verdict | `review_text.rs::completed_seat_verdict`, `review_part_attempt.rs::inspect` |
+| S15. Claimed vote with invalid serving witness, scope binding, PASS evidence, or reuse provenance | None | No | Stop with validation error | Error | `review_part_acceptance.rs::evaluate_review_join`, `review_part_acceptance.rs::join_votes` |
+
+The answer reader applies scope unavailability and recorded no-verdict before
+interpreting the answer. A guard rejection requires an apparent positive answer.
+Missing output and synthetic diagnostic footers supply no vote. The dispatcher
+and join use the same rendered answer, including when it came from an archived
+log and begins with a brace. Compact history keeps the distinction between an
+answer FAIL and a guard rejection so revalidation preserves the result.
+A published text-only artifact can recover dissent. Approval requires the
+original rendered answer and serving witness.
 
 ## Call paths
 
-Keep the ordinary CLI and API review pair on the Rust policy bridge. Ensure Go and then Meta precede DeepSeek among admitted Muse choices. Port only the existing `if smart_first` block at `seats.py:58–72` to `routing-policy muse-review` in one replacement line. The call is conditional on `smart_first` and returns immediately when Rust returns a selection. A null result falls through to the unchanged weak branch at lines 74–79. `pick_seats`, `uncovered` and weak coverage stay in Python. Rust receives the already-admitted list as ordered `{id,family}` rows, canonical writer-family inputs, and the existing smart preferences and approved weak slot IDs. Credential, quota and other eligibility facts are represented by which candidates survived in `ordered`; the existing route admission computes the associated skip reasons. Rust does not reread credentials or infer absent legs. It canonicalizes families through the existing keeper resolver, preserves the admitted smart primary, and adds at most one distinct Muse candidate, Go then Meta. If there is no routable smart primary, preserve the existing complete weak-pair fallback in that smart branch. Return null or `{order:[index],seats:[index],coverage:[{leg,covers}],open_parts:[],reason:string}` and map indices onto the caller's original `Leg` objects. Keep ordinary and weak seat-count policy in force. Use `seat_fallback.rs` for the existing queue recovery path and keep its overlap/ownership constraints. In the legacy GO verifier keep exact-head evidence, both distinct non-writer seats and the current slot/alias checks. Cover the cases where Meta or DeepSeek serves its designated slot.
+- E1. `rust/pg-spawnd/src/seat_fallback.rs::seat_plans` projects the Rust table onto the adapter's admitted leg list. `rust/pg-spawnd/src/review_part_families.rs::dispatch` and `rust/pg-spawnd/src/seat_fallback.rs::start_seats` use that projection before reserving two families.
+- E2. `rust/worker-core/src/review_part_acceptance.rs::validate_review_join_with_families` validates two distinct serving families per scope. The review GO and train gates use the same leg identities in `rust/plangraph-cli/src/router_batch.rs::go_row` and `rust/plangraph-cli/src/land/accept.rs::counting_rule`.
 
 ## Reuse
 
-Use `selected_seats`, the existing canonical keeper family map, required slot mapping, credentials gate and review receipt checker. Preserve the registry's existing IDs instead of adding a duplicate leg or a max-suffixed model.
+Use the existing planner’s admission, OpenCode provider effort defaults and Claude CLI model-report check. Sonnet is eligible when the planner admits it under its host, writer-family and quota policy. Keep the stamp, checked-head, file evidence, verdict and family provenance requirements.
 
 ## Tests
 
-- `muse_review_command_uses_admitted_indices_and_canonical_families` runs `CARGO_BIN_EXE_plangraph routing-policy muse-review` with a fixture ordered list that places Meta before Go, makes smart distinct, and exposes writer aliases. Require Go with both admitted, Meta when Go is omitted, no duplicate after alias canonicalization, and null when selection cannot be made. This entry point is absent at the base.
-- `smart_route_uses_muse_review_bridge_once` drives the actual `pick_native_review_seats` call via the normal route fixture and a Rust command recorder. Require exactly one command invocation for a smart route and none for the weak branch, exact candidate index/coverage round-trip and failure on a malformed native reply. The base invokes no `muse-review` command.
-- `review_route_muse_go_precedes_meta_and_flash` preserves ordinary review behavior and drives it with both serves, Go limited, Meta credential absent, both absent, same-family writer and an excluded Muse family. Assert at most one Muse seat, eligible preferred provider, exact skip reasons and the two-outside-family result permitted by the newer rule.
-- `smart_review_keeps_primary_and_adds_one_eligible_muse` drives the real selection bridge and checks smart plus Go, smart plus Meta, smart with a canonical Muse writer and the smart absence path.
-- `legacy_go_requires_muse_proof_only_under_its_slot_policy` is a preservation check that drives the existing verifier on exact-head fixtures, a Meta substitute, stale/wrong-head proof and a family collision. Preserve the ordinary review proof contract.
-- Extend the native queue fallback fixture to show a Go refusal can use Meta under the same allowed slot with no duplicate reservation and never count a mismatched proof.
+- X1. `unavailable_muse_starts_subq_then_deepseek` reproduces the reported missing-Muse refusal before dispatch.
+- X2. `review_seat_chain_orders_legs_and_excludes_other_families` verifies ordered fallback through Sonnet with all excluded candidates present.
+- X3. `rate_limited_muse_launch_advances_to_subq_and_deepseek` injects a launch-time rate limit. Worker-core and GO tests verify that later families count and reject wrong serving identities.
 
 ## Non-goals
 
-Re-enabling fixed slots for ordinary reviews, changing required reviewer counts, or provisioning Meta credentials.
+Local Rust changes only. The Python planner and live gateway remain outside this change.
 
 ## Acceptance
 
-```sh
-cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test routing_policy && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib router_batch && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_route_policy
-```
-
-Coordinate ownership of the routing-policy dispatcher and review-route fixture with the other routing items before staffing.
+Run the seat-fallback, worker-core review acceptance, routing and registry Rust tests. Run the registry renders in check mode, Clippy, formatting, commit and changelog gates, and scrub.

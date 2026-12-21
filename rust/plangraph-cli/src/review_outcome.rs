@@ -1,10 +1,13 @@
 //! Render and validate the response from a review seat.
 use super::SeatOutcome;
 use pg_worker_core::review_split::{
-    extract_review_text_from_live_log, parse_head_line_text, parse_test_gaming_text,
-    parse_verdict_text, SeatVerdict, TestGaming,
+    extract_review_text_from_live_log, parse_head_line_text, parse_test_gaming_text, SeatVerdict,
+    TestGaming,
 };
-use pg_worker_core::{review_completion, review_text::record_answer};
+use pg_worker_core::{
+    review_completion,
+    review_text::{answer_verdict, is_diagnostic_review, record_answer},
+};
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -32,7 +35,7 @@ pub(super) fn extract_seat_text(record: &Value, run_dir: Option<&Path>) -> Strin
     if let Some(dir) = run_dir {
         let review_txt = dir.join("seat").join("review.txt");
         if let Ok(content) = fs::read_to_string(review_txt) {
-            if !content.trim().is_empty() {
+            if !content.trim().is_empty() && !is_diagnostic_review(&content) {
                 return content;
             }
         }
@@ -95,7 +98,7 @@ pub(super) fn evaluate_seat_record(
     let head_ok = reported_head
         .as_ref()
         .is_some_and(|seen| seen.eq_ignore_ascii_case(expected_head));
-    let parsed = parse_verdict_text(&text);
+    let parsed = answer_verdict(record, &text);
     let verdict = if review_completion::live(&status) {
         Some(SeatVerdict::Pending)
     } else if status == "completed" && exit_code == 0 {

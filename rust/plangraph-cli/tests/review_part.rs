@@ -7,7 +7,7 @@ mod review_support;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
-use pg_worker_core::{review_split::REQUIRED_LEGS, writer_families::keeper_families};
+use pg_worker_core::writer_families::keeper_families;
 use plangraph_cli::review::parse_args;
 use review_support::*;
 use serde_json::{json, Value};
@@ -220,7 +220,7 @@ fn paired_item_review_refuses_family_reuse() {
     }
 }
 
-/// Check ordinary route order and the independent legacy GO slot requirement.
+/// Check which ordinary planner pairs satisfy the required GO chain.
 #[test]
 fn item_review_plans_pass_go_or_refuse_for_all_writer_combinations() {
     let head = "a".repeat(40);
@@ -293,7 +293,6 @@ print(json.dumps(results))
         .unwrap();
     }
     let mut picked_controls = [false; 2];
-    let mut go_controls = [false; 2];
     for case in cases {
         let plan = &case["plan"];
         let writers = case["writers"].as_array().unwrap();
@@ -347,7 +346,12 @@ print(json.dumps(results))
             continue;
         }
         let without_muse = picks == ["opencode-go-subq-savant", "opencode-go-deepseek-v4-flash"];
-        picked_controls[0] |= without_muse && case["unavailable"] == json!(REQUIRED_LEGS[0].0);
+        picked_controls[0] |= without_muse
+            && case["unavailable"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|leg| leg == "opencode-go-muse-ember");
         picked_controls[1] |= picks == ["agy-gemini-4-hydrogen-high", "mimo-v2.6-pro"]
             && case["unavailable"].as_array().unwrap().len() == 4;
         let seats: Vec<_> = chosen
@@ -362,6 +366,7 @@ print(json.dumps(results))
             })
             .collect();
         for writer in writers {
+            let writer = writer.as_str().unwrap();
             let input = json!({
                 "decision": "D-7192", "project": "demo", "pr": 1, "head": head, "parts": [{
                     "name": writer, "head": head, "ci": "green",
@@ -375,19 +380,29 @@ print(json.dumps(results))
                 .args(["router", "go-row", "go.json"])
                 .output()
                 .unwrap();
-            let expected = REQUIRED_LEGS.iter().all(|(legs, families)| {
-                families.iter().all(|family| writer == family)
-                    || picks.iter().any(|leg| legs.contains(leg))
-            });
-            assert_eq!(go.status.success(), expected, "{case}: {go:?}");
-            go_controls[0] |= expected;
-            let missing_slot =
-                String::from_utf8_lossy(&go.stderr).contains("required review seat missing");
-            go_controls[1] |= without_muse && !expected && missing_slot;
+            match picks.as_slice() {
+                ["opencode-go-muse-ember", "opencode-go-subq-savant" | "opencode-go-deepseek-v4-flash"]
+                | ["opencode-go-subq-savant", "opencode-go-deepseek-v4-flash"] => {
+                    assert!(go.status.success(), "{case}: {go:?}");
+                    let row = String::from_utf8(go.stdout).unwrap();
+                    for leg in &picks {
+                        assert!(row.contains(&format!(" leg {leg} reviewer ")), "{row}");
+                    }
+                }
+                _ => {
+                    assert!(!go.status.success(), "{case}: {go:?}");
+                    let diagnostic = String::from_utf8(go.stderr).unwrap();
+                    assert!(
+                        diagnostic.contains(&format!(
+                            "part {writer}: required review seat missing from the chain"
+                        )),
+                        "{case}: {diagnostic}"
+                    );
+                }
+            }
         }
     }
     assert_eq!(picked_controls, [true; 2]);
-    assert_eq!(go_controls, [true; 2]);
 }
 
 #[test]

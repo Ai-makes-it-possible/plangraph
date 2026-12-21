@@ -700,7 +700,6 @@
   "rust/plangraph-cli/src/route_shadow/input.rs",
   "rust/plangraph-cli/src/route_shadow/mod.rs",
   "rust/plangraph-cli/src/route_shadow/text.rs",
-  "rust/plangraph-cli/src/router_batch.rs",
   "rust/plangraph-cli/src/router_batch_tests.rs",
   "rust/plangraph-cli/src/router_liveness.rs",
   "rust/plangraph-cli/src/runner/check.rs",

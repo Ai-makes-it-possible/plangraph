@@ -1,16 +1,17 @@
 //! Private review-seat bridge; unknown or incomplete output never becomes ACCEPT.
 use crate::evidence::{regular, EvidenceError};
 use pg_worker_core::review_run;
-use pg_worker_core::review_text::{record_answer, render_review};
+use pg_worker_core::review_split::SeatVerdict;
+use pg_worker_core::review_text::{
+    answer_verdict, is_diagnostic_review, last_verdict_line, record_answer, render_review,
+};
 use pg_worker_core::run::{
     record::{run_dir, RunRecord, Status},
     record_io::atomic_write_private,
 };
 use serde_json::{json, Value};
 
-/// Text of the review artifact when no rendered review exists; `seat_verdict` recognises it.
-pub(crate) const DIAGNOSTIC_REVIEW_TEXT: &str =
-    "Full rendered review unavailable or unsupported.\nVERDICT: HALT\n";
+pub(crate) use pg_worker_core::review_text::DIAGNOSTIC_REVIEW_TEXT;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 fn directory(state: &Path, record: &Value) -> Result<PathBuf, EvidenceError> {
@@ -71,7 +72,25 @@ pub(crate) fn review_text(state: &Path, record: &Value) -> Result<String, Eviden
 }
 
 fn rendered(text: &str) -> Option<&str> {
-    (text != DIAGNOSTIC_REVIEW_TEXT && !text.starts_with("Agy review unavailable:")).then_some(text)
+    (!is_diagnostic_review(text)).then_some(text)
+}
+
+/// Recover a closed harness answer or dissent from the published review artifact.
+pub(crate) fn archived_answer(state: &Path, record: &Value) -> Option<String> {
+    if let Some(text) = review_text(state, record)
+        .ok()
+        .filter(|text| rendered(text).is_some())
+    {
+        return Some(text);
+    }
+    let seat = directory(state, record).ok()?.join("seat");
+    regular(&seat, true).ok()?;
+    let path = seat.join("review.txt");
+    regular(&path, false).ok()?;
+    let answer = review_run::read_live_log(&path).ok().flatten()?;
+    // The text-only artifact can retain dissent. Approval needs the original answer source.
+    (rendered(&answer).is_some() && answer_verdict(record, &answer) != Some(SeatVerdict::Pass))
+        .then_some(answer)
 }
 
 /// Save the completed review's reader result and existing seat artifacts.
@@ -193,11 +212,8 @@ pub(crate) fn write_review_artifacts_with_allowlist(
         && (record["test_gaming"] == false || record["test_gaming"] == "no");
     // Only exact canonical lines can authorize PASS; a later verdict-like line
     // invalidates an earlier decision rather than falling back to it.
-    let accepts = review
-        .lines()
-        .rev()
-        .find(|line| line.to_ascii_lowercase().contains("verdict"))
-        == Some("VERDICT: PASS");
+    let accepts = last_verdict_line(review) == Some("VERDICT: PASS")
+        && answer_verdict(record, review) == Some(SeatVerdict::Pass);
     let tests_missing =
         crate::review_test_evidence::required(&record["chosen_leg"]) && evidence["tested"] != true;
     if !passing

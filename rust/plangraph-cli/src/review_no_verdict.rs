@@ -8,7 +8,8 @@
 use super::SeatOutcome;
 use pg_worker_core::lockfile::{try_lock, LockGuard};
 use pg_worker_core::{
-    review_split::{parse_verdict_text, SeatVerdict},
+    review_split::SeatVerdict,
+    review_text::answer_verdict,
     run::record::{run_dir, valid_run_id},
 };
 use regex::Regex;
@@ -98,7 +99,7 @@ fn is_no_verdict(state: &Path, seat: &SeatOutcome, record: &Value) -> bool {
             || (seat.verdict.is_none() && {
                 let dir = run_dir(state, &seat.run_id).ok();
                 let text = super::outcome::extract_seat_text(record, dir.as_deref());
-                parse_verdict_text(&text).is_none()
+                answer_verdict(record, &text).is_none()
             }))
 }
 

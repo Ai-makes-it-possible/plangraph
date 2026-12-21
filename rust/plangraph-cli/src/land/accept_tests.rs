@@ -153,26 +153,38 @@ fn repeated_headers_conflicting_heads_and_conflicting_verdicts_do_not_count() {
     }
 }
 
+/// Each chain family can count as one of the two train witnesses at the same head.
 #[test]
-fn the_required_pair_is_muse_and_subq_with_deepseek_for_a_capped_subq() {
-    for (second, counts) in [
-        ("opencode-go-subq-savant", true),
-        ("opencode-go-deepseek-v4-flash", true),
-        ("opencode-go-glm-5.3-flash", false),
+fn distinct_chain_legs_can_supply_the_required_pair() {
+    for (first, second, counts) in [
+        ("opencode-go-muse-ember", "opencode-go-subq-savant", true),
+        (
+            "opencode-go-muse-ember",
+            "opencode-go-deepseek-v4-flash",
+            true,
+        ),
+        (
+            "opencode-go-subq-savant",
+            "opencode-go-deepseek-v4-flash",
+            true,
+        ),
+        ("opencode-go-muse-ember", "claude-sonnet-5-5-high", true),
+        ("opencode-go-muse-ember", "opencode-go-glm-5.3-flash", false),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let gate = AcceptGate::new(dir.path().to_owned(), DEFAULT_SINGLE_SEAT);
-        answer(
-            dir.path(),
-            "first",
-            REQUIRED_PAIR[0],
-            "run-1",
-            HEAD,
-            "ACCEPT",
-        );
+        answer(dir.path(), "first", first, "run-1", HEAD, "ACCEPT");
         answer(dir.path(), "second", second, "run-2", HEAD, "ACCEPT");
         let result = require(&gate, &[part(1, HEAD, None)]);
-        assert_eq!(result.is_ok(), counts, "{second}: {result:?}");
+        if counts {
+            assert_eq!(
+                result.unwrap()[0].rule,
+                "required-seat-pair",
+                "{first} + {second}"
+            );
+        } else {
+            assert!(result.is_err(), "{first} + {second}");
+        }
     }
 }
 
@@ -209,7 +221,7 @@ fn review_regression_invalid_join_keeps_standalone_pass() {
 /// A joined review counts in the filter used by replayed train parts.
 #[test]
 fn review_regression_counts_valid_joined_review_in_selection() {
-    use pg_worker_core::review_split::{ReviewManifest, ReviewPart, REQUIRED_PART_FAMILIES};
+    use pg_worker_core::review_split::{ReviewManifest, ReviewPart};
     use serde_json::json;
 
     let dir = tempfile::tempdir().unwrap();
@@ -232,11 +244,18 @@ fn review_regression_counts_valid_joined_review_in_selection() {
             .collect(),
     };
     let seats: Vec<_> = (0..manifest.parts.len())
-        .flat_map(|part| REQUIRED_PART_FAMILIES.into_iter().map(move |family| (part, family)))
+        .flat_map(|part| {
+            [
+                ("opencode-go-muse-ember", "muse"),
+                ("opencode-go-subq-savant", "subq"),
+            ]
+            .into_iter()
+            .map(move |(leg, family)| (part, leg, family))
+        })
         .enumerate()
-        .map(|(index, (part, family))| json!({
+        .map(|(index, (part, leg, family))| json!({
             "run_id": format!("run-{}", index + 1), "role": "review", "status": "completed",
-            "exit_code": 0, "head_sha": HEAD, "chosen_leg": {"family": family},
+            "exit_code": 0, "head_sha": HEAD, "chosen_leg": {"id": leg, "family": family},
             "served_model": "fixture-reviewer", "served_family": family,
             "witness_kind": "response-side-gateway-call-log",
             "review_group": {"head": HEAD, "index": part + 1, "manifest_digest": manifest.digest(),

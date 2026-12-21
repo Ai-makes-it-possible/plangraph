@@ -1,5 +1,6 @@
 //! Native argument and required-seat policy for the legacy planner transport.
 
+use pg_worker_core::review_split::retired_argon_review;
 use pg_worker_core::writer_families::{keeper_families, python_command};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -8,18 +9,17 @@ use std::{collections::HashSet, io, process::Command};
 const PLAN_REVIEW_MODELS: &[&str] = &[
     "gemini-4-hydrogen-",
     "gemini-4-neon-",
-    "gemini-4-argon-low",
-    "gemini-4-argon-medium",
     "claude-sonnet-5-5-high",
 ];
 
-/// Match the bare Antigravity model across provider prefixes and effort variants.
+/// Keep plan mode on direct legacy invocations even for a model the Rust route excludes.
 fn review_plan_mode(model: Option<&str>) -> bool {
     let model = model.unwrap_or_default().to_ascii_lowercase();
     let bare = model.strip_prefix("agy/").unwrap_or(&model);
-    PLAN_REVIEW_MODELS
-        .iter()
-        .any(|prefix| bare.starts_with(prefix))
+    retired_argon_review(bare)
+        || PLAN_REVIEW_MODELS
+            .iter()
+            .any(|prefix| bare.starts_with(prefix))
 }
 
 #[derive(Deserialize)]

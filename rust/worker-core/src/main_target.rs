@@ -41,6 +41,11 @@ pub fn identified(target: &Path) -> bool {
 #[path = "main_target_git.rs"]
 mod git_probes;
 pub use git_probes::ignored_rust_target;
+#[cfg(target_os = "linux")]
+pub(crate) use git_probes::{
+    advertised_origin_tips, checked_branch, checkout_head, fetch_origin, git_status,
+    index_exposes_changes, standalone_checkout,
+};
 pub(crate) use git_probes::{git_until, ignored_target};
 
 /// Track source metadata within one directory without following marker symlinks.

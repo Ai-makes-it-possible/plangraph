@@ -173,7 +173,57 @@ pub fn pulls(repo: &Path, branch: &str) -> io::Result<Vec<Pull>> {
     Ok(rows)
 }
 
+#[cfg(target_os = "linux")]
+#[derive(Debug, thiserror::Error)]
+#[error("origin has no hosted pull requests")]
+pub(crate) struct NoHostedOrigin;
+
+/// Query the clone's own origin and keep open pulls from forks as vetoes.
+#[cfg(target_os = "linux")]
+pub(crate) fn origin_branch_pulls(
+    repo: &Path,
+    branch: &str,
+    fetch_url: &[u8],
+) -> io::Result<Vec<Pull>> {
+    #[derive(Deserialize)]
+    struct OriginPull {
+        #[serde(flatten)]
+        pull: Pull,
+        #[serde(rename = "isCrossRepository")]
+        cross_repository: bool,
+    }
+    let expected = crate::lane_repo::parse_at(repo, &String::from_utf8_lossy(fetch_url))
+        .ok_or_else(|| io::Error::other("origin repository identity unavailable"))?;
+    if expected.host.is_empty() {
+        return Err(io::Error::other(NoHostedOrigin));
+    }
+    let origin = crate::lane_repo::destination(repo, "origin")
+        .map_err(|_| io::Error::other("origin repository identity unavailable"))?;
+    if origin != expected {
+        return Err(io::Error::other("origin repository identity changed"));
+    }
+    let target = origin.gh_target();
+    let rows: Vec<OriginPull> =
+        serde_json::from_str(&pull_json(repo, Some(branch), Some(&target))?)?;
+    validate_pulls(rows.iter().map(|row| &row.pull))?;
+    // A fork's finished branch does not release a branch in the origin repository.
+    Ok(rows
+        .into_iter()
+        .filter(|row| !row.cross_repository || row.pull.state == "OPEN")
+        .map(|row| row.pull)
+        .collect())
+}
+
+/// Read the complete pull inventory used by the approved sweep.
 pub(crate) fn pull_inventory(repo: &Path, branch_name: Option<&str>) -> io::Result<Vec<Pull>> {
+    let rows: Vec<Pull> =
+        serde_json::from_str(&pull_json(repo, branch_name, None)?).map_err(io::Error::other)?;
+    validate_pulls(rows.iter())?;
+    Ok(rows)
+}
+
+/// Request the same bounded GitHub inventory for both sweep modes.
+fn pull_json(repo: &Path, branch_name: Option<&str>, origin: Option<&str>) -> io::Result<String> {
     let mut command = Command::new("gh");
     command.current_dir(repo).args([
         "pr",
@@ -184,11 +234,20 @@ pub(crate) fn pull_inventory(repo: &Path, branch_name: Option<&str>) -> io::Resu
     if let Some(name) = branch_name {
         command.args(["--head", name]);
     }
-    command.args(["--limit", "1000", "--json", "number,state,headRefOid"]);
-    let text = output(&mut command)?;
-    let rows: Vec<Pull> = serde_json::from_str(&text).map_err(io::Error::other)?;
+    let fields = if let Some(origin) = origin {
+        command.args(["--repo", origin]);
+        "number,state,headRefOid,isCrossRepository"
+    } else {
+        "number,state,headRefOid"
+    };
+    command.args(["--limit", "1000", "--json", fields]);
+    output(&mut command)
+}
+
+/// Refuse truncated or malformed PR facts.
+fn validate_pulls<'a>(mut rows: impl ExactSizeIterator<Item = &'a Pull>) -> io::Result<()> {
     if rows.len() >= 1000
-        || rows.iter().any(|r| {
+        || rows.any(|r| {
             !["OPEN", "CLOSED", "MERGED"].contains(&r.state.as_str())
                 || r.sha.len() != 40
                 || !r.sha.bytes().all(|b| b.is_ascii_hexdigit())
@@ -196,7 +255,7 @@ pub(crate) fn pull_inventory(repo: &Path, branch_name: Option<&str>) -> io::Resu
     {
         return Err(io::Error::other("incomplete PR inventory"));
     }
-    Ok(rows)
+    Ok(())
 }
 
 pub(crate) fn has_open_pull(branch: Option<&str>, head: &str, pulls: &[Pull]) -> bool {
@@ -272,19 +331,71 @@ pub fn facts(
     })
 }
 
-pub(crate) fn clean_status(path: &Path) -> io::Result<bool> {
-    Ok(git(
+/// Read NUL-delimited status, requiring a branch header as evidence Git inspected a tree.
+pub(crate) fn checkout_status(path: &Path, end: std::time::Instant) -> io::Result<Vec<u8>> {
+    let status = crate::main_target::git_until(
         path,
         &[
+            "-c",
+            "core.fsmonitor=false",
             "--no-optional-locks",
             "status",
             "--porcelain=v1",
+            "--branch",
+            "-z",
             "--untracked-files=all",
-            "--ignored",
+            "--ignored=matching",
+            "--ignore-submodules=none",
         ],
-    )?
-    .trim()
-    .is_empty())
+        end,
+    )?;
+    match status.iter().position(|&byte| byte == 0) {
+        Some(end) if end > 3 && status.starts_with(b"## ") && status.ends_with(&[0]) => {
+            Ok(status[end + 1..].to_vec())
+        }
+        _ => Err(io::Error::other("missing Git status header")),
+    }
+}
+
+/// Treat tracked, untracked and ignored changes as a dirty approved worktree.
+pub(crate) fn clean_status(path: &Path) -> io::Result<bool> {
+    Ok(checkout_status(path, std::time::Instant::now() + Duration::from_secs(30))?.is_empty())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod status_tests {
+    use super::*;
+
+    /// A successful Git command with no status evidence must keep the checkout.
+    #[test]
+    fn hand_writer_empty_git_status_is_not_clean_evidence() {
+        const CHILD: &str = "PG_TEST_EMPTY_CHECKOUT_STATUS";
+        if std::env::var_os(CHILD).is_none() {
+            let fixture = tempfile::tempdir().unwrap();
+            crate::executable_test_support::write_executable(
+                fixture.path().join("git"),
+                "#!/bin/sh\nexit 0\n",
+            );
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "sweep_facts::status_tests::hand_writer_empty_git_status_is_not_clean_evidence",
+                ])
+                .env("PATH", fixture.path())
+                .env(CHILD, fixture.path())
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("test result: ok. 1 passed;"),
+                "{stdout}"
+            );
+            return;
+        }
+        let fixture = std::env::var_os(CHILD).unwrap();
+        let error = clean_status(Path::new(&fixture)).unwrap_err();
+        assert_eq!(error.to_string(), "missing Git status header");
+    }
 }
 
 /// Age uses the newest HEAD/index mtime, including detached HEADs.
