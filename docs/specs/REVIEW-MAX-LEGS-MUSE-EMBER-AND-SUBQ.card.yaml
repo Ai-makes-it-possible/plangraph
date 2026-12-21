@@ -1,0 +1,45 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "REVIEW-MAX-LEGS-MUSE-EMBER-AND-SUBQ": {
+      "outcome": "Register and verify the exact paid Go Muse Ember Max and SubQ Max IDs as eligible review seats.",
+      "read_set": [
+        "skills/routing-registry/SKILL.md",
+        "tools/registry.py",
+        "tools/combo-contract.py",
+        "src/plangraph/planner/routing.py",
+        "rust/pg-spawnd/src/review_route.rs",
+        "rust/pg-spawnd/tests/benchmark_rows.rs",
+        "src/plangraph/spawner/launch_spec.py",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/launch.rs"
+      ],
+      "write_set": [
+        "catalog/ai-registry.json",
+        "configuration/opencode/providers.json",
+        "deploy/omniroute/combos.json",
+        "deploy/omniroute/probes/review-go-max.tsv",
+        "rust/pg-spawnd/tests/review_max_legs.rs",
+        "docs/routing.md",
+        "changelog.d/review-go-max-legs.md",
+        "docs-map.d/<fragment>.map"
+      ],
+      "exports": [
+        "review-route"
+      ],
+      "forbid_paths": [
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_max_legs",
+      "window_class": "256k",
+      "risk_tags": [
+        "money",
+        "live-step"
+      ],
+      "estimate_tokens": 95251
+    }
+  }
+}

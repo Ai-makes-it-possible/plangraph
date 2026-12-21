@@ -1,0 +1,17 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/throughput.rs	write	yes	E1 E2 E3	changed, target 400 lines. Existing collect and report entry points
+rust/plangraph-cli/src/throughput/runs.rs	write	yes	E2 B2	changed, target 400 lines. Nullable account witness on normalized attempt rows
+rust/plangraph-cli/src/throughput/database.rs	write	yes	E2 B2	changed, target 400 lines. Transactional collector storage
+rust/plangraph-cli/src/throughput/subscriptions.rs	write	yes	E1 E2 E3	changed, target 400 lines. Read-only quota history and account-window intervals
+rust/plangraph-cli/src/throughput/report.rs	write	yes	E3 B3	changed, target 400 lines. Scenario table and observed coverage
+rust/plangraph-cli/tests/throughput.rs	write	yes	E1 E2 E3	changed, target 400 lines. Collect and report fixtures
+docs/throughput-telemetry.md	write	yes	E1	changed, target 400 lines. Report interpretation and data contract
+capabilities.toml	write	yes	E1	changed, target 400 lines. Throughput reporting capability
+changelog.d/QUOTA-FEASIBILITY-TABLE.md	write	yes	E1	new, target 400 lines. Release note
+docs/specs/THROUGHPUT-TELEMETRY.md	read	yes	E1	Landing lineage and quota-attestation gap
+skills/evidence-acquisition/SKILL.md	read	yes	E3 S1	Evidence ownership and retained queries
+skills/evidence-article/SKILL.md	read	yes	E3 S1	Private evidence article contract
+src/plangraph/routing_support/quota_snapshots.py	read	yes	E1 E2 E3	Existing raw history fields
+src/plangraph/keeper/schema_pg.py	read	yes	E1 E2 E3	Existing attempt identities
+rust/plangraph-cli/src/feeder/quota.rs	read	yes	E1 E2 E3	Canonical snapshot field decoding
+rust/plangraph-cli/src/throughput/landings.rs	read	yes	E2 B2	Verified landing membership

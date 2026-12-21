@@ -24,6 +24,12 @@ pub fn write_private_executable(path: impl AsRef<Path>, body: impl AsRef<[u8]>) 
     publish(path.as_ref(), body.as_ref(), 0o700);
 }
 
+/// Publish a fixture with an explicit mode for a file-permission test.
+#[cfg(unix)]
+pub fn write_executable_with_mode(path: impl AsRef<Path>, body: impl AsRef<[u8]>, mode: u32) {
+    publish(path.as_ref(), body.as_ref(), mode);
+}
+
 /// Publish a script that can run without arguments or side effects, and probe its startup.
 pub fn write_ready_script(dir: &Path, name: &str, body: &str) -> PathBuf {
     let path = dir.join(name);
@@ -50,6 +56,103 @@ pub fn write_ready_executable(path: impl AsRef<Path>, body: impl AsRef<[u8]>) {
 /// Spawn a fixture, retrying while a concurrent fork still holds its write descriptor.
 pub fn spawn(command: &mut Command) -> io::Result<Child> {
     crate::stall::spawn_retrying(command)
+}
+
+#[cfg(target_os = "linux")]
+pub mod busy {
+    use std::io::{self, BufRead, BufReader, Read, Write};
+    use std::path::Path;
+    use std::process::{Child, Command, Output, Stdio};
+    use std::time::Duration;
+    use std::{sync::mpsc, thread};
+
+    const SYNC_ENV: &str = "PG_TEST_DEPLOY_RETRY_SYNC";
+    const BUSY: &str = "waiting for busy executable writer\n";
+    const RELEASED: [u8; 1] = *b"1";
+
+    /// Keep the write descriptor in a separate process so no concurrent spawn can inherit it.
+    pub struct Writer(Child);
+
+    impl Writer {
+        pub fn hold(executable: &Path) -> Self {
+            let mut writer = Self(
+                Command::new("sh")
+                    .args([
+                        "-c",
+                        "exec 3>>\"$1\"\nprintf 'ready\\n'\nread -r release",
+                        "writer",
+                    ])
+                    .arg(executable)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()
+                    .unwrap(),
+            );
+            let mut ready = String::new();
+            BufReader::new(writer.0.stdout.take().unwrap())
+                .read_line(&mut ready)
+                .unwrap();
+            assert_eq!(ready, "ready\n");
+            writer
+        }
+
+        pub fn release(mut self) {
+            writeln!(self.0.stdin.take().unwrap(), "release").unwrap();
+            assert!(self.0.wait().unwrap().success());
+        }
+    }
+
+    impl Drop for Writer {
+        fn drop(&mut self) {
+            drop(self.0.stdin.take());
+            let _ = self.0.wait();
+        }
+    }
+
+    /// Run the CLI with an open writer until its retry callback asks for release.
+    pub fn run_with_writer(mut command: Command, executable: &Path) -> Output {
+        let writer = Writer::hold(executable);
+        let mut child = command
+            .env(SYNC_ENV, "1")
+            .stdin(Stdio::piped())
+            .stderr(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (sent, received) = mpsc::channel();
+        let mut stderr = BufReader::new(child.stderr.take().unwrap());
+        let drain = thread::spawn(move || {
+            let mut first = String::new();
+            let _ = sent.send(stderr.read_line(&mut first).map(|_| first));
+            let mut rest = Vec::new();
+            stderr.read_to_end(&mut rest).unwrap();
+            rest
+        });
+        let notice = received.recv_timeout(Duration::from_secs(10));
+        if !matches!(&notice, Ok(Ok(first)) if first == BUSY) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = drain.join();
+            panic!("CLI never reached the busy-executable retry: {notice:?}");
+        }
+        writer.release();
+        child.stdin.take().unwrap().write_all(&RELEASED).unwrap();
+        let mut output = child.wait_with_output().unwrap();
+        output.stderr = drain.join().unwrap();
+        output
+    }
+
+    /// Synchronize the retry callback with the integration fixture when it was requested.
+    pub(crate) fn wait_for_writer_release() -> bool {
+        if std::env::var(SYNC_ENV).as_deref() != Ok("1") {
+            return false;
+        }
+        eprint!("{BUSY}");
+        let mut ack = [0];
+        io::stdin().read_exact(&mut ack).unwrap();
+        assert_eq!(ack, RELEASED);
+        true
+    }
 }
 
 /// Publish the complete fixture and set its mode on platforms with Unix permissions.

@@ -1,0 +1,49 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "TRAIN-SPECULATIVE-NEXT": {
+      "outcome": "Allow a speculative next train to use its own CI only when tested fast-forward can prove the exact predecessor and the tested candidate tree.",
+      "read_set": [
+        "tools/merge_batch_build.py",
+        "tools/merge_batch_land.py",
+        "rust/plangraph-cli/src/land/ci_full.rs",
+        "rust/pg-train-model/tests/dynamics_speculative.rs",
+        "rust/pg-spawnd/src/land_go.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/land/cli.rs",
+        "rust/plangraph-cli/src/land/train.rs",
+        "rust/plangraph-cli/src/land/mod.rs",
+        "rust/plangraph-cli/src/land/speculative.rs",
+        "rust/plangraph-cli/src/land/speculative_tests.rs",
+        "rust/plangraph-cli/src/land/go_land.rs",
+        "docs/landing-train.md",
+        "docs/computed-go-landing.md",
+        "docs-map.d/<speculative>.map",
+        "docs-map.d/<speculative-tests>.map",
+        "capabilities.toml",
+        "changelog.d/TRAIN-SPECULATIVE-NEXT.md"
+      ],
+      "exports": [
+        "rust/plangraph-cli/src/land/cli.rs (build --on and legacy entry reuse; extract parsing by responsibility)",
+        "rust/plangraph-cli/src/land/train.rs (optional, versioned predecessor provenance in build and candidate evidence)",
+        "rust/plangraph-cli/src/land/mod.rs (register speculative module)"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib speculative_next",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 47684
+    }
+  }
+}

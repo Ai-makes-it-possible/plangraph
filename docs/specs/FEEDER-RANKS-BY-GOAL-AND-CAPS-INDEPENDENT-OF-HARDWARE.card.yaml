@@ -1,0 +1,46 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "FEEDER-RANKS-BY-GOAL-AND-CAPS-INDEPENDENT-OF-HARDWARE": {
+      "outcome": "Complete the remaining reviewed feeder rank evidence with category on start rows and a fresh post-claim rival check.",
+      "read_set": [
+        "rust/plangraph-cli/src/feeder/capacity.rs",
+        "rust/plangraph-cli/src/feeder/backlog.rs",
+        "rust/plangraph-cli/src/feeder/attempts.rs",
+        "rust/plangraph-cli/src/feeder/mod.rs",
+        "rust/plangraph-cli/src/feeder/runtime.rs",
+        "docs/specs/ITEM-CATEGORY-RANKED.md",
+        "rust/plangraph-cli/src/feeder/adapters.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/feeder/workflow.rs",
+        "rust/plangraph-cli/src/feeder/runtime/live_tests.rs",
+        "rust/plangraph-cli/tests/feeder_transport.rs",
+        "docs/writer-feeder.md",
+        "changelog.d/FEEDER-RANKS-BY-GOAL-AND-CAPS-INDEPENDENT-OF-HARDWARE.md"
+      ],
+      "exports": [
+        "start row category",
+        "configured writer cap",
+        "landing backlog",
+        "post-claim rival refusal"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib feeder_start_reports_category_and_keeps_existing_limits && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_transport",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "money",
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 48000
+    }
+  }
+}

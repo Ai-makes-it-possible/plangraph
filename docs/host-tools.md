@@ -97,10 +97,10 @@ counter differences. Run on an idle host to attribute those differences to the t
 The shared target cap defaults to 32 GiB per root. A valid
 `PLANGRAPH_CARGO_TARGET_CAP_GB` value takes precedence over the host file
 `cargo-target-cap-gb` in `$XDG_CONFIG_HOME/plangraph` (default
-`~/.config/plangraph`). Both take a nonnegative GiB value. Post-run trimming
-removes the oldest idle incremental sessions and stale
+`~/.config/plangraph`). Both take a nonnegative GiB value. Above the cap, routine
+post-run trimming removes the oldest idle incremental sessions and stale
 `build/<crate>-<hash>` variants, keeping the newest compile unit and run unit per crate and profile.
-Candidates must be idle over one hour; recent, unknown and sole variants survive.
+It stops at the cap. Candidates must be idle over one hour; recent, unknown and sole variants survive.
 `pg-disk-hygiene --repo` also checks the main checkout's own `rust/target` once
 idle for an hour, identified by Cargo's `CACHEDIR.TAG` or `.rustc_info.json`.
 The cap triggers reclamation. Protected artifacts may keep usage above it.
@@ -185,6 +185,22 @@ An unreadable or malformed local record stops cleanup.
 Per-run Cargo targets inside a pool participate in the existing idle sweep.
 A live run, a lease, readable process references or a young target keeps the
 target. The pool's warm slots keep their existing capacity policy.
+Run-end removal of private writer, review and disposable fast-check targets
+checks process references while the target lease excludes a competing build.
+If the inventory shows an open file, a working directory or a Cargo reservation
+in the target, the target stays for the next idle sweep. Recognized legacy
+`fc-*` targets directly under the configured Plangraph cache and the legacy
+home cache are eligible after 24 hours idle even
+when the disk is above its cleanup floor. The synchronous post-run cap pass
+defers shared-target eviction while any build runs on the host or a process
+references the target. [Shared-cache busy check](../rust/worker-core/src/disk_runtime.rs#L406-L413).
+Removing a disposable target leaves its sibling lock file in place so clients
+that opened it continue to coordinate on the same inode.
+
+`pg-spawnd host startup-writability` reports run-root and Cargo-target
+writability independently of the sampler's build hold. Build placement still
+checks the hold before admitting a Cargo child.
+[Startup probe](../rust/pg-spawnd/src/host_tools.rs#L73-L78).
 
 ### Project protection and removal journal
 

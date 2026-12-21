@@ -1,0 +1,9 @@
+path	disposition	required	row IDs	label
+deploy/systemd/pg-feeder.service	read	yes	E1	shipped shadow unit
+deploy/systemd/pg-feeder.timer	read	yes	E1	shipped cadence
+deploy/systemd/README.md	read	yes	E1	shadow-to-live drop-in procedure
+docs/throughput-telemetry.md	read	yes	E2	report and writer active share
+rust/plangraph-cli/src/feeder/runtime.rs	read	yes	E2	readback evidence and capacity decisions
+docs/writer-feeder.md	write	yes	E2	changed, about 90 lines, authorized rollout evidence format and acceptance readback
+docs/specs/FEEDER-LIVE-ALL-HOSTS.md	read	yes	E2	parent deployment and common observation window
+docs/specs/FEEDER-DRY-RUN-SHADOW-CHECKED-BY-OVERSIGHT.md	read	yes	E1	D-7220 freeze and launch-capable refusal

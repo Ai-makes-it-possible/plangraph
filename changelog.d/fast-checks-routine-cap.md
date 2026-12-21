@@ -1,0 +1,1 @@
+- Trim shared Cargo targets to the configured cap after routine checks, preserving warm build-script output when the target is within budget.

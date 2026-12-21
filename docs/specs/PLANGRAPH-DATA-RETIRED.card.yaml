@@ -1,0 +1,38 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PLANGRAPH-DATA-RETIRED": {
+      "outcome": "Close the retirement gate after every dependent lane is done and every active data-repository dependency is removed.",
+      "read_set": [
+        "deploy/manifest.toml",
+        "docs/host-tools.md",
+        "docs/site-config.md",
+        "docs/specs/DATA-RULES-DECISIONS-LESSONS-IN-OMNIGRAPH.md",
+        "docs/specs/HANDOFF-CHECK-INTO-PLANGRAPH.md",
+        "docs/specs/OG-MEM-SYNC.md",
+        "src/plangraph/keeper/cli.py",
+        "src/plangraph/keeper/cli_verbs.py",
+        "src/plangraph/keeper/store_cards.py",
+        "src/plangraph/keeper/store_read.py"
+      ],
+      "write_set": [],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "test -n \"$PG_DATA_ARCHIVE_REPO\" && gh repo view \"$PG_DATA_ARCHIVE_REPO\" --json isArchived | jq -e '.isArchived == true' && pg show plangraph:PLANGRAPH-DATA-RETIRED --json | jq -e --arg repo \"$PG_DATA_ARCHIVE_REPO\" '.key==\"plangraph:PLANGRAPH-DATA-RETIRED\" and (.depends_on|all(.[];.state==\"done\") and ([.[].key | sub(\"^plangraph:\";\"\")] | sort)==[\"DATA-NO-CODE-S4-OPS-INSTALLERS\",\"DATA-RULES-DECISIONS-LESSONS-IN-OMNIGRAPH\",\"HANDOFF-CHECK-INTO-PLANGRAPH\",\"OG-MEM-SYNC\",\"OG-WRITER-GRAPH-PUBLIC-FACTS-ONLY\",\"RIN-LEDGER-ARCHIVE-FLIP\"]) and any(.incidents[]?; (.text|fromjson? // {}) | .marker==\"data-retirement-scan\" and .archived==true and .repository==$repo and (.approved_hosts|type==\"array\" and length>0 and (unique|length)==length and all(.[];type==\"string\" and length>0)) and (.approved_hosts|sort)==(.hosts|map(.role)|sort) and all(.hosts[]; .scan==\"complete\" and .active_readers==0 and .active_writers==0 and (.evidence|type==\"string\" and length>0)))'",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 6500,
+      "check_kind": "regression"
+    }
+  }
+}

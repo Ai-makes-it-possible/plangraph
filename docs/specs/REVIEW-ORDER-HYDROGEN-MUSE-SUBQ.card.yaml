@@ -1,0 +1,51 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "REVIEW-ORDER-HYDROGEN-MUSE-SUBQ": {
+      "outcome": "Select Hydrogen high, Muse Ember 1.1 and SubQ in catalog order for eligible reviews, with quota-aware Kimi eligibility.",
+      "read_set": [
+        "src/plangraph/planner/routing.py",
+        "src/plangraph/planner/seats.py",
+        "src/plangraph/spawner/leg_probe.py",
+        "src/plangraph/routing_support/catalog_seed.py",
+        "rust/pg-spawnd/tests/agy_quota.rs",
+        "src/plangraph/planner/legs.py",
+        "src/plangraph/planner/route_policy.py",
+        "src/plangraph/spawner/launch_spec.py",
+        "rust/pg-spawnd/src/launch.rs",
+        "docs/specs/LEG-KIMI-K3.1-PRO-REVIEW-SEAT.md",
+        "rust/plangraph-cli/src/routing_policy.rs"
+      ],
+      "write_set": [
+        "catalog/ai-registry.json",
+        "catalog/ai-registry.schema.json",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/review_route.rs",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/review_order_catalog.rs",
+        "rust/pg-spawnd/tests/review_catalog_order.rs",
+        "docs/spawner-leg-state.md",
+        "capabilities.toml",
+        "changelog.d/review-hydrogen-catalog-order.md",
+        "docs/routing.md",
+        "docs-map.d/<fragment>.map"
+      ],
+      "exports": [
+        "review-order"
+      ],
+      "forbid_paths": [
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_catalog_order",
+      "window_class": "256k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 125867
+    }
+  }
+}

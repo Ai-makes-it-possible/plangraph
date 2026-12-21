@@ -1,0 +1,1 @@
+- Require PR guard commands to run tests, and synchronize workflow assertions with the required checks.

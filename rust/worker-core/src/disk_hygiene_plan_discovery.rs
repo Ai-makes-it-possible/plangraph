@@ -74,6 +74,15 @@ pub struct Layout<'a> {
 }
 
 impl Layout<'_> {
+    /// Resolve the configured cache parent for legacy Plangraph targets.
+    pub fn cache_parent(home: &Path, explicit: Option<&Path>) -> PathBuf {
+        explicit
+            .map(Path::to_path_buf)
+            .or_else(|| std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from))
+            .filter(|path| path.is_absolute())
+            .unwrap_or_else(|| home.join(".cache"))
+    }
+
     pub fn discover(
         &self,
         report: &mut HygieneReport,
@@ -211,27 +220,34 @@ impl Layout<'_> {
                 .filter(|path| path.is_absolute() && path.parent().is_some())
                 .cloned(),
         );
-        let cache = self
-            .cache
-            .map(Path::to_path_buf)
-            .or_else(|| std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from))
-            .filter(|path| path.is_absolute())
-            .unwrap_or_else(|| self.home.join(".cache"));
+        let cache = Self::cache_parent(self.home, self.cache);
+        let configured_boundary = cache.canonicalize().ok();
+        let legacy_cache = self.home.join(".cache");
         let legacy_roots =
             idle_targets::LEGACY_CONTAINERS.map(|path| self.home.join(path).canonicalize().ok());
         let legacy_roots = legacy_roots.iter().flatten();
-        for root in self
+        for (root, only_fast_checks) in self
             .scratch
             .iter()
             .chain([&cache])
             .chain(legacy_roots.clone())
+            .map(|root| (root, false))
+            .chain([(&legacy_cache, true)])
         {
             let Ok(boundary) = root.canonicalize() else {
                 continue;
             };
-            let scratch = self.scratch.contains(root);
+            if only_fast_checks && configured_boundary.as_ref() == Some(&boundary) {
+                continue;
+            }
+            let scratch = !only_fast_checks && self.scratch.contains(root);
+            let fast_check_cache = only_fast_checks || root == &cache;
+            let legacy_scan = only_fast_checks.then(|| boundary.join("plangraph"));
             let mut boundary_kept = false;
             let mut keep = |path: &Path, reason| {
+                if reason == "vanished" && legacy_scan.as_deref() == Some(path) {
+                    return;
+                }
                 if path == boundary && std::mem::replace(&mut boundary_kept, true) {
                     return;
                 }
@@ -250,8 +266,11 @@ impl Layout<'_> {
                     &mut keep,
                 )?);
             }
-            let (mut targets, complete) =
-                idle_targets::targets_in(&boundary, 2, &excluded, &mut permit, keep)?;
+            let (mut targets, complete) = if let Some(legacy_scan) = &legacy_scan {
+                idle_targets::targets_in(legacy_scan, 1, &excluded, &mut permit, keep)?
+            } else {
+                idle_targets::targets_in(&boundary, 2, &excluded, &mut permit, keep)?
+            };
             for target in initial
                 .into_iter()
                 .flat_map(|inventory| inventory.cargo_targets())
@@ -270,6 +289,11 @@ impl Layout<'_> {
                 report.keep_boundary(boundary.clone(), "discovery_budget");
             }
             for target in targets {
+                let fast_check =
+                    fast_check_cache && idle_targets::is_legacy_fast_check(&target, &boundary);
+                if only_fast_checks && !fast_check {
+                    continue;
+                }
                 if scratch && target == boundary.join(LEGACY_REVIEW_TARGET) {
                     let start = found.len();
                     let group = vec![target.clone()].into();
@@ -290,7 +314,8 @@ impl Layout<'_> {
                     review_targets.push(target);
                     continue;
                 }
-                let historical = legacy_roots.clone().any(|root| target.starts_with(root));
+                let historical =
+                    fast_check || legacy_roots.clone().any(|root| target.starts_with(root));
                 let age = if historical { legacy } else { idle };
                 let parent = boundary
                     .parent()

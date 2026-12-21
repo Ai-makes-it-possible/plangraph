@@ -1,0 +1,52 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "TRAIN-PARTS-DISJOINT-WITH-BOUNDED-DEFERRAL": {
+      "outcome": "Record a verifiable disposition for every ready part and readmit overlap-deferred parts within the authorized bound.",
+      "read_set": [
+        "rust/pg-train-model/src/dynamics/rules.rs",
+        "rust/pg-train-model/src/dynamics/verify.rs",
+        "rust/pg-train-model/tests/dynamics_dispositions.rs",
+        "rust/pg-train-model/src/dynamics/mod.rs",
+        "rust/plangraph-cli/src/batch_size.rs",
+        "rust/pg-train-model/tests/dynamics_selection.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/land/admission.rs",
+        "rust/plangraph-cli/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust/plangraph-cli/src/land/train.rs",
+        "rust/plangraph-cli/src/land/build.rs",
+        "rust/plangraph-cli/src/land/mod.rs",
+        "rust/plangraph-cli/src/land/deferral.rs",
+        "rust/plangraph-cli/src/land/deferral_tests.rs",
+        "rust/plangraph-cli/src/land/tick_plan.rs",
+        "docs/landing-train.md",
+        "docs/host-tools.md",
+        "docs-map.d/<deferral>.map",
+        "docs-map.d/<deferral-tests>.map",
+        "capabilities.toml",
+        "changelog.d/TRAIN-PARTS-DISJOINT-WITH-BOUNDED-DEFERRAL.md"
+      ],
+      "exports": [
+        "pg_train_model::dynamics::{Pool, choose, place, Left}",
+        "land train manifest READY dispositions"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib bounded_deferral",
+      "heldout_check": null,
+      "window_class": "256k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 50336
+    }
+  }
+}

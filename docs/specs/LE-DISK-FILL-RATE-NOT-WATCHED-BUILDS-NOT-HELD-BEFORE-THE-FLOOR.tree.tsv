@@ -1,0 +1,28 @@
+path	disposition	budget (changed lines)	entry and row IDs	new or changed
+rust/worker-core/src/lib.rs	write	4	E1 E2 E3	changed
+rust/worker-core/src/disk_fill_guard.rs	write	340	E1 E2 E3	new
+rust/worker-core/src/host_profile.rs	write	65	E1 E2 E3	changed
+rust/worker-core/src/host_profile/tests.rs	write	70	X5 E1 B5	X5 fill_guard_uses_effective_admission_floor_and_rejects_bad_order new
+rust/worker-core/src/cargo_build_target.rs	write	60	E1 E2 E3	changed
+rust/worker-core/src/bin/pg-disk-fill-guard.rs	write	115	E1 E2 E3	new
+rust/worker-core/tests/disk_fill_guard.rs	write	230	X1 E1 B1 | X3 E2 B3	X1 falling_disk_holds_youngest_and_triggers_cleanup_before_floor new | X3 restart_resumes_only_guard_owned_identity_on_the_held_device new
+rust/pg-spawnd/src/placement_admission.rs	write	40	E1 E2 E3	changed
+rust/pg-spawnd/src/placement_admission_tests.rs	write	55	X2 E2 B2	X2 placement_refuses_held_build_device_but_keeps_healthy_peer new
+rust/pg-spawnd/src/fleet_snapshot.rs	write	30	E1 E2 E3	changed
+rust/plangraph-cli/src/oversight/checks/disk.rs	write	42	E1 E2 E3	changed
+rust/plangraph-cli/src/oversight/checks/disk_tests.rs	write	50	X4 E3 B4	X4 disk_hold_and_resume_reach_the_attended_inbox new
+deploy/systemd/pg-disk-fill-guard.service	write	22	E1 E2 E3	new
+deploy/manifest.toml	write	24	E1 E2 E3	changed
+deploy/systemd/README.md	write	27	E1 E2 E3	changed
+docs/host-tools.md	write	30	E1 E2 E3	changed
+docs/placement-rules.md	write	15	E1 E2 E3	changed
+docs/operations/oversight-inbox.md	write	18	E1 E2 E3	changed
+capabilities.toml	write	10	E1 E2 E3	changed
+changelog.d/le-disk-fill-rate-not-watched-builds-not-held-before-the-floor-followup.md	write	30	E1 E2 E3	new
+docs/ci-gate.md	write	12	E2	changed
+docs-map.d/8d50945c00724e227f23fee362ed79a03417b2d9abc05e010b322883c7466411.map	write	3	E1 E2 E3	new
+docs-map.d/99171c6c0a3a8e7b86eca4f4719fa660091e3f9374b06a9e31cf9e2998f71d93.map	write	3	E1	new
+docs-map.d/bff63d175d8aa4b1d98dace60971ff7da17789113da967eaa0dd421fd12d0b15.map	write	3	E1 E2	new
+docs-map.d/e82cd382036dcefe8e15c1a00f57eebd2f9ccd748e3ce799faacc638fa2fa441.map	write	3	E1	new
+rust/worker-core/src/host_profile/drive_policy.rs	write	38	E1 E2 B5	changed
+docs/operations/spawner-disk-admission.md	write	24	E1 E2 B5	changed

@@ -8,6 +8,12 @@
 [scrub]
 
 [[scrub.allow_value]]
+path = "docs/specs/LE-DISK-FILL-RATE-NOT-WATCHED-BUILDS-NOT-HELD-BEFORE-THE-FLOOR.card.yaml"
+rule = "high-entropy"
+value_sha256 = "1292ad65d9eab8f2ddbbbc1a58374351e125c926ff1f5543a1ed33dd711f1bca"
+why = "Literal tracked dependency path for the disk hygiene installation spec"
+
+[[scrub.allow_value]]
 path = "rust/plangraph-cli/tests/keeper_merge_refresh/read_only.rs"
 rule = "email"
 value_sha256 = "3de132cd98be7bf26b6f08e81c31c799a891bc32046b61f0b6fe3671ca2e44b5"

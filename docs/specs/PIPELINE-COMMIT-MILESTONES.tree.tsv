@@ -1,0 +1,21 @@
+path	disposition	required	row IDs	label
+docs/throughput-telemetry.md	read	yes	E1	existing count includes merges and partial observed days
+rust/plangraph-cli/src/throughput/landings.rs	read	yes	E1	current protected queue merged_at and range attribution
+rust/plangraph-cli/src/throughput/ancestry.rs	read	yes	E1	existing ancestry and range validation
+docs/pipeline-commit-milestones.md	write	yes	E1	new, about 250 lines, first deliverable, reviewed accounting definitions
+rust/pg-telemetry/src/lib.rs	write	yes	E2	changed, about 30 lines, milestone module registration after design approval
+rust/pg-telemetry/src/milestones.rs	write	yes	E2	new, about 255 lines, verified main arrival and complete UTC window calculation
+rust/pg-telemetry/src/main.rs	write	yes	E2	changed, about 80 lines, milestone report and cadence entry
+rust/pg-telemetry/tests/milestones.rs	write	yes	E2	new, about 85 lines, integration harness and shared fixture helpers
+changelog.d/PIPELINE-COMMIT-MILESTONES.md	write	yes	E1	new, about 12 lines, release fragment
+rust/pg-telemetry/src/milestones/reverts.rs	write	yes	E2	new, about 170 lines, evidence-bound revert membership and correction
+rust/pg-telemetry/src/milestones/size.rs	write	yes	E2	new, about 160 lines, reviewed cohort and commit size qualification
+rust/pg-telemetry/tests/milestones/accounting.rs	write	yes	E2	new, about 275 lines, synthetic arrival and revert matrix
+rust/pg-telemetry/tests/milestones/report.rs	write	yes	E2	new, about 125 lines, size guard and three-day report fixture
+capabilities.toml	write	yes	E1	changed, describe added command behavior and link its mapped documentation
+docs-map.d/fae8cdbac45b4cd98f1c95b6b92f7a0020a471f111c2ac085fe1c43d32d165b2.map	write	yes	E2	new, one rule, documentation mapping 1
+docs-map.d/b472dbb5ee9a908cc72cdc532e7ae75f98664afd16ce739e932c185b2a98fae2.map	write	yes	E2	new, one rule, documentation mapping 2
+docs-map.d/4ab01d58fb05b29b43a7056a758be5d60af3f120a0a34d173e1e7669dd39b7aa.map	write	yes	E2	new, one rule, documentation mapping 3
+docs-map.d/ececeb52425c28b6397a25ab0efa82971071509b7cb9841b1520773124dd5fa0.map	write	yes	E2	new, one rule, documentation mapping 4
+docs-map.d/326f93b93249063a74333bd4fa2e85d5946371c52362f97979d084dac36a4d49.map	write	yes	E2	new, one rule, documentation mapping 5
+docs-map.d/27fc10841595ca33e0704313fb837a4cf5382bc6160e427be8b7d673928bc042.map	write	yes	E2	new, one rule, documentation mapping 6

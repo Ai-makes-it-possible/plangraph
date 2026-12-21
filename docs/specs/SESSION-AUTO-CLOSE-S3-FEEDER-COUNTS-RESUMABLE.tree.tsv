@@ -1,0 +1,23 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/feeder/sources.rs	write	yes	E1	changed
+rust/plangraph-cli/src/feeder/mod.rs	write	yes	E1	changed
+rust/plangraph-cli/src/feeder/capacity.rs	write	yes	E1	changed
+rust/plangraph-cli/src/feeder/runtime/capacity_line.rs	write	yes	E1	changed
+rust/plangraph-cli/tests/feeder.rs	write	yes	E1 B1 X1	new
+docs/writer-feeder.md	write	yes	E1	changed
+changelog.d/SESSION-AUTO-CLOSE-S3.md	write	yes	B1	new
+rust/plangraph-cli/tests/feeder_support/mod.rs	write	yes	E1	changed
+rust/plangraph-cli/src/feeder/resume_markers.rs	write	yes	E1	new
+rust/plangraph-cli/src/feeder/run.rs	write	yes	E1 X1	changed
+rust/plangraph-cli/src/feeder/lanes.rs	write	yes	E1 X1	changed
+rust/pg-session-resume/src/persist.rs	read	yes	E1	reference
+rust/plangraph-cli/src/feeder/lanes.rs	read	yes	E1	reference
+rust/plangraph-cli/src/feeder/selection.rs	read	yes	E1	reference
+rust/plangraph-cli/src/feeder/sources.rs	read	yes	E1	reference
+rust/plangraph-cli/src/feeder/mod.rs	read	yes	E1	reference
+rust/plangraph-cli/src/feeder/capacity.rs	read	yes	E1	reference
+rust/plangraph-cli/src/feeder/runtime/capacity_line.rs	read	yes	E1	reference
+rust/plangraph-cli/tests/feeder.rs	read	yes	E1	reference
+docs/writer-feeder.md	read	yes	E1	reference
+rust/plangraph-cli/tests/feeder_support/mod.rs	read	yes	E1	reference
+rust/plangraph-cli/src/feeder/run.rs	read	yes	E1	reference

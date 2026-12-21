@@ -1,0 +1,52 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WRITER-BATCH-LEDGER-ENFORCED": {
+      "outcome": "Require a batch key for writer launch and show each live writer and its batch in the roster used to validate handoffs.",
+      "read_set": [
+        "rust/pg-spawnd/src/records_inventory.rs",
+        "rust/pg-spawnd/src/native_batch_admission.rs",
+        "rust/pg-spawnd/src/writer_control.rs",
+        "rust/pg-spawnd/Cargo.toml"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/session/external_run.rs",
+        "rust/pg-spawnd/src/session/arguments.rs",
+        "rust/pg-spawnd/src/records_ps.rs",
+        "rust/pg-spawnd/tests/fleet_ps.rs",
+        "rust/pg-spawnd/tests/fleet_launch/records.rs",
+        "rust/pg-spawnd/tests/fleet_launch_parity.rs",
+        "rust/plangraph-cli/src/handoff_form.rs",
+        "rust/plangraph-cli/src/handoff_form_tests.rs",
+        "skills/fleet-handoff/SKILL.md",
+        "docs/spawner-ps.md",
+        "rust/plangraph-cli/src/landing_hosts.rs",
+        "rust/plangraph-cli/tests/landing_hosts.rs",
+        "capabilities.toml",
+        "docs/SESSION-LIFECYCLE.md",
+        "changelog.d/WRITER-BATCH-LEDGER-ENFORCED.md"
+      ],
+      "exports": [
+        "rust/pg-spawnd/src/session/mod.rs (writer launch verification before registration)",
+        "rust/pg-spawnd/src/session/external_run.rs (pin batch, parent and host on registration and resume)",
+        "rust/pg-spawnd/src/session/arguments.rs (require card for fresh writer role)"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "bash -o pipefail -c 'cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity -- --list --format terse | grep -Fx \"writer_batch_ledger_launch: test\" && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity -- --exact writer_batch_ledger_launch | grep -Fx \"writer_batch_ledger_launch passed\" && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_ps writer_batch_ledger && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib handoff_writer_roster && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test landing_hosts writer_batch_ledger'",
+      "heldout_check": null,
+      "window_class": "256k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 40924
+    }
+  }
+}

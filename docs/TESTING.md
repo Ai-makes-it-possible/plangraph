@@ -85,6 +85,10 @@ without `--run` it only prints the plan. Invalid refs fail rather than selecting
 The Rust `plangraph fast-checks` planner omits untracked `reviews/status.txt` and
 top-level `reviews/*.log` writer outputs. Tracked changes under `reviews/` still
 participate in selection.
+
+Run the spawner's review receipt tests with
+`cargo test -p pg-spawnd --bin pg-spawnd review_check_receipt_tests` from `rust/`.
+`review_check_receipt_tests` is a module in the binary's unit-test harness.
 `--workers 4` overrides the default `-n auto`; `PYTEST_XDIST_AUTO_NUM_WORKERS=4`
 also caps auto on resource-constrained hosts. Exit status propagates pytest failures.
 `--run` is quiet (`-q --tb=short --no-header`, only durations over 1 s); `--loud` restores
@@ -210,6 +214,14 @@ whose login PATH omits the Cargo bin directory. Metadata resolves member globs
 and exclusions before the check reads the harness declarations.
 
 ## Preflight Rust target and sccache
+
+The Linux `stable_slot_build_reuse` fixture runs owned fast checks at fixed heads
+in fresh numbered slots. It checks an aged build-script output with no cleanup,
+production cleanup at the cap, and forced eviction at the old watermark cap.
+Set `PG_TEST_STABLE_SLOT_TRACE=1` and pass `-- --nocapture --test-threads=1`
+to the test target to capture both heads, the CLI arguments, slot identity,
+lease and cache phases, fingerprint reasons, wall time and Linux process-tree
+write bytes. The worker-core fixtures cover stale-first reclamation over cap.
 
 A clean persistent fast-check slot advances with an ordinary detached
 checkout, preserving timestamps of unchanged files even when Git has stale

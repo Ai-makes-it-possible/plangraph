@@ -20,6 +20,13 @@ struct Entry {
     mode: u16,
 }
 
+impl Entry {
+    /// Wrap a root tree as a directory entry for comparison.
+    fn tree(id: ObjectId) -> Self {
+        Self { id, mode: 0o040000 }
+    }
+}
+
 pub(in crate::keeper_policy) struct Objects {
     repo: gix::Repository,
     commits: HashMap<String, ObjectId>,
@@ -77,26 +84,61 @@ impl Objects {
         if let Some(diff) = self.diffs.get(&(before, after)) {
             return Ok(Rc::clone(diff));
         }
-        let tree = |id| Entry { id, mode: 0o040000 };
         let mut changes = Vec::new();
-        self.compare(before.map(tree), Some(tree(after)), "", &mut changes)?;
+        self.compare(
+            before.map(Entry::tree),
+            Some(Entry::tree(after)),
+            "",
+            &mut |status, path| {
+                changes.push((status, path.to_owned()));
+                false
+            },
+        )?;
         let diff = Rc::new(changes);
         self.diffs.insert((before, after), Rc::clone(&diff));
         Ok(diff)
     }
 
-    /// Read the net changes a landing introduced on the default ref.
+    /// Read every net change relative to the first parent for landing evidence.
     pub(in crate::keeper_policy) fn first_parent_diff(&mut self, sha: &str) -> Read<Diff> {
+        let (parent, _) = self.first_parent(sha)?;
+        self.diff(parent.as_deref(), sha)
+    }
+
+    /// Stop comparing with the first parent as soon as a changed path matches.
+    pub(in crate::keeper_policy) fn first_parent_has_path(
+        &mut self,
+        sha: &str,
+        mut matches: impl FnMut(&str) -> bool,
+    ) -> Read<bool> {
+        let (parent, tree) = self.first_parent(sha)?;
+        let parent = parent
+            .as_deref()
+            .map(|sha| self.commit_tree(sha))
+            .transpose()?;
+        self.compare(
+            parent.map(Entry::tree),
+            Some(Entry::tree(tree)),
+            "",
+            &mut |_, path| matches(path),
+        )
+    }
+
+    /// Read the first parent and cache the landing's tree from the same object.
+    fn first_parent(&mut self, sha: &str) -> Read<(Option<String>, ObjectId)> {
         check(self.deadline)?;
         let id = ObjectId::from_hex(sha.as_bytes()).map_err(|_| "invalid landing commit")?;
-        let parent = self
+        let commit = self
             .repo
             .find_commit(id)
-            .map_err(|_| "missing landing commit")?
-            .parent_ids()
-            .next()
-            .map(|parent| parent.to_string());
-        self.diff(parent.as_deref(), sha)
+            .map_err(|_| "missing landing commit")?;
+        let tree = commit
+            .tree_id()
+            .map_err(|_| "missing landing tree")?
+            .detach();
+        let parent = commit.parent_ids().next().map(|parent| parent.to_string());
+        self.commits.insert(sha.to_owned(), tree);
+        Ok((parent, tree))
     }
 
     /// Count distinct tree pairs compared in this repository invocation.
@@ -129,27 +171,29 @@ impl Objects {
         Ok(entries)
     }
 
-    /// Descend only into differing subtrees, retaining both sides of path type changes.
+    /// Visit changed paths until the visitor asks to stop, including both sides of type changes.
     fn compare(
         &mut self,
         before: Option<Entry>,
         after: Option<Entry>,
         path: &str,
-        out: &mut Vec<Change>,
-    ) -> Read<()> {
-        check(self.deadline)?;
+        visit: &mut impl FnMut(char, &str) -> bool,
+    ) -> Read<bool> {
         if before == after {
-            return Ok(());
+            return Ok(false);
         }
+        check(self.deadline)?;
         let directory = |entry: Entry| entry.mode & 0o170000 == 0o040000;
         let old_tree = before.filter(|entry| directory(*entry));
         let new_tree = after.filter(|entry| directory(*entry));
         if old_tree.is_some() || new_tree.is_some() {
-            if let Some(status) = leaf(
+            if leaf(
                 before.filter(|entry| !directory(*entry)),
                 after.filter(|entry| !directory(*entry)),
-            ) {
-                out.push((status, path.to_owned()));
+            )
+            .is_some_and(|status| visit(status, path))
+            {
+                return Ok(true);
             }
             let old = old_tree
                 .map(|entry| self.entries(entry.id))
@@ -163,17 +207,24 @@ impl Objects {
                 .keys()
                 .chain(new.keys().filter(|name| !old.contains_key(*name)))
             {
+                let before = old.get(name).copied();
+                let after = new.get(name).copied();
+                if before == after {
+                    continue;
+                }
                 let child = if path.is_empty() {
                     name.clone()
                 } else {
                     format!("{path}/{name}")
                 };
-                self.compare(old.get(name).copied(), new.get(name).copied(), &child, out)?;
+                if self.compare(before, after, &child, visit)? {
+                    return Ok(true);
+                }
             }
         } else if let Some(status) = leaf(before, after) {
-            out.push((status, path.to_owned()));
+            return Ok(visit(status, path));
         }
-        Ok(())
+        Ok(false)
     }
 
     /// Read Deploy trailers from the same immutable merge or topic commit as its diff.

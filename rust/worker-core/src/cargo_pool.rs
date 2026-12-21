@@ -7,7 +7,8 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    fs, io,
+    fs,
+    io::{self, Write},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -29,7 +30,7 @@ use crate::cargo_pool_trim::{note_incomplete, pool_slot_size};
 /// busiest host); a host overrides it with `cargo-target-cap-gb` in its plangraph
 /// config directory or `PLANGRAPH_CARGO_TARGET_CAP_GB`.
 pub const DEFAULT_CARGO_TARGET_CAP_GB: u64 = 32;
-/// After each run the post-run trim evicts stale build variants down to this share of the cap.
+/// Pre-push trimming uses this share of the cap for stale build variants.
 pub const WATERMARK_PERCENT: u64 = 75;
 pub const DEFAULT_POOL_SLOTS: usize = 3;
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -52,7 +53,7 @@ pub struct SlotLease {
     lease_file: Option<PathBuf>,
     _flock: ExclusiveLease,
     _parent: Option<fs::File>,
-    _temporary: Option<tempfile::TempDir>,
+    _temporary: Option<(tempfile::TempDir, fs::Metadata)>,
 }
 
 impl SlotLease {
@@ -63,16 +64,44 @@ impl SlotLease {
 }
 
 impl Drop for SlotLease {
+    /// Release the lease and reclaim disposable output only when final protection checks pass.
     fn drop(&mut self) {
         if let Some(path) = &self.lease_file {
             let _ = fs::remove_file(path);
         }
-        if let Some(target) = self._temporary.take() {
-            if target.close().is_ok() {
-                if let Ok(lock) = crate::cargo_cache::lease_lock_path(&self.path) {
-                    let _ = fs::remove_file(lock);
-                }
-            }
+        if let Some((target, original)) = self._temporary.take() {
+            let path = target.keep();
+            reclaim_temporary_check_target(&path, &original);
+        }
+    }
+}
+
+/// Keep a temporary target registered for hygiene after a busy or failed removal.
+fn reclaim_temporary_check_target(path: &Path, original: &fs::Metadata) {
+    let root = path.parent().expect("temporary target has a pool parent");
+    let outcome = crate::cargo_pool_trim::remove_guarded_if(
+        root,
+        path,
+        true,
+        (None, None, "finished-fast-check-cargo-target"),
+        |path| crate::cargo_pool_trim::original_target_is_idle(path, original),
+    );
+    let mut stderr = io::stderr().lock();
+    match outcome {
+        Ok(true) => {}
+        Ok(false) => {
+            let _ = writeln!(
+                stderr,
+                "fast-check target {} still in use or changed",
+                path.display()
+            );
+        }
+        Err(error) => {
+            let _ = writeln!(
+                stderr,
+                "fast-check target {} cleanup failed: {error}",
+                path.display()
+            );
         }
     }
 }
@@ -114,7 +143,7 @@ pub fn configured_cap_bytes() -> u64 {
     cap_bytes_from(raw.as_deref(), file.as_deref())
 }
 
-/// Level the post-run trim leaves a target at: below the cap, so the next build starts with room.
+/// Pre-push target for stale-variant trimming, leaving room below the cap.
 pub fn watermark_bytes(cap_bytes: u64) -> u64 {
     cap_bytes / 100 * WATERMARK_PERCENT + cap_bytes % 100 * WATERMARK_PERCENT / 100
 }
@@ -595,13 +624,12 @@ pub fn acquire_temporary_check_target(primary: &Path, run_id: &str) -> io::Resul
     if !fs::symlink_metadata(&root)?.is_dir() {
         return Err(io::Error::other("pool root is not a real directory"));
     }
-    let target = tempfile::Builder::new()
-        .prefix("run-fast-check-")
-        .tempdir_in(root)?;
+    let target = crate::run::record_io::private_temp_dir(&root, "run-fast-check-", "")?;
     let lock = try_exclusive_lease(target.path())?
         .ok_or_else(|| io::Error::other("fresh check target unexpectedly leased"))?;
     let mut lease = run_lease(primary, None, target.path(), run_id, lock)?;
-    lease._temporary = Some(target);
+    let original = target.path().symlink_metadata()?;
+    lease._temporary = Some((target, original));
     Ok(lease)
 }
 
@@ -743,6 +771,7 @@ mod capacity_tests {
         assert_eq!(count(Some(" 5 ")), 5);
     }
 
+    /// Private run targets do not consume pool capacity or remove legacy wrapper output.
     #[test]
     fn legacy_run_targets_do_not_consume_slot_capacity() {
         let temp = tempfile::tempdir().unwrap();
@@ -770,7 +799,10 @@ mod capacity_tests {
         assert_eq!(count, 2, "admit checks to the slot that already exists");
         let next = acquire_check_slot(&primary, count, "next-check", None).unwrap();
         assert_eq!(next.path, slot);
-        crate::cargo_run_target::reclaim_run_target(run).unwrap();
+        let removed = crate::disk_runtime::test_support::with_current_process(|| {
+            crate::cargo_run_target::reclaim_run_target_for(run, None, Some(temp.path())).unwrap()
+        });
+        assert_eq!(removed, cfg!(unix));
         assert!(legacy.exists(), "the wrapper owns its legacy target");
     }
 }

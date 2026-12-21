@@ -1,0 +1,52 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PIPELINE-COMMIT-MILESTONES": {
+      "outcome": "Publish reviewed main-commit milestone accounting on seven complete UTC days, subject to a commit-size guard and a three-day improvement check.",
+      "read_set": [
+        "docs/throughput-telemetry.md",
+        "rust/plangraph-cli/src/throughput/landings.rs",
+        "rust/plangraph-cli/src/throughput/ancestry.rs"
+      ],
+      "write_set": [
+        "docs/pipeline-commit-milestones.md",
+        "rust/pg-telemetry/src/lib.rs",
+        "rust/pg-telemetry/src/milestones.rs",
+        "rust/pg-telemetry/src/main.rs",
+        "rust/pg-telemetry/tests/milestones.rs",
+        "changelog.d/PIPELINE-COMMIT-MILESTONES.md",
+        "rust/pg-telemetry/src/milestones/reverts.rs",
+        "rust/pg-telemetry/src/milestones/size.rs",
+        "rust/pg-telemetry/tests/milestones/accounting.rs",
+        "rust/pg-telemetry/tests/milestones/report.rs",
+        "capabilities.toml",
+        "docs-map.d/fae8cdbac45b4cd98f1c95b6b92f7a0020a471f111c2ac085fe1c43d32d165b2.map",
+        "docs-map.d/b472dbb5ee9a908cc72cdc532e7ae75f98664afd16ce739e932c185b2a98fae2.map",
+        "docs-map.d/4ab01d58fb05b29b43a7056a758be5d60af3f120a0a34d173e1e7669dd39b7aa.map",
+        "docs-map.d/ececeb52425c28b6397a25ab0efa82971071509b7cb9841b1520773124dd5fa0.map",
+        "docs-map.d/326f93b93249063a74333bd4fa2e85d5946371c52362f97979d084dac36a4d49.map",
+        "docs-map.d/27fc10841595ca33e0704313fb837a4cf5382bc6160e427be8b7d673928bc042.map"
+      ],
+      "exports": [
+        "verified main arrival count",
+        "seven complete UTC day milestone report",
+        "three-day improvement report"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-telemetry --test milestones -- --include-ignored",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 49000
+    }
+  }
+}

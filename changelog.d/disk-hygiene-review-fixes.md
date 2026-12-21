@@ -1,0 +1,3 @@
+- Keep branch cleanup running when a recorded probe close is refused.
+- Report a private WSL guard environment through visible metadata or a root-owned installer receipt.
+- Discover idle fast-check targets in both cache locations and preserve pressure holds when a build mount changes during sampling.

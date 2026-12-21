@@ -1,0 +1,44 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/routing_policy.rs	write	yes	E1 E2 E3	changed; review-order command and output contract
+rust/plangraph-cli/tests/review_order.rs	write	yes	X1 X2 X3	new file; review_order_drives_planner_and_probe (new test) / review_order_handles_unavailable_agy_roster (new test) / review_order_preserves_supported_policy (new test)
+docs/routing.md	write	yes	E1 E2 E3	changed; record Rust ownership and replace obsolete Argon-last wording
+docs/SPAWNER.md	write	yes	E1 E2 E3	changed; record probe ordering ownership within the existing cap
+capabilities.toml	write	yes	E1 E2 E3	changed; update or register the user-facing command or behavior
+changelog.d/agy-argon-legs-out-of-the-review-order-follow-up.md	write	yes	E1 E2 E3	new; document behavior and deploy evidence
+rust/worker-core/src/review_split.rs	write	yes	E1 E2 E3	changed; authoritative ordered Rust review roster and model capability projection
+rust/pg-spawnd/src/review_route.rs	write	yes	E1 E2 E3	changed; consume the shared native-CLI projection
+docs/REVIEW-METHOD.md	write	yes	E1 E2 E3	changed; document required seat projection from the Rust policy
+docs-map.d/c0a49b404a2b7c0dd41edb45180a808e73b7c45870695ff310b9ece719a8486b.map	write	yes	E1 E2 E3	new; rust/plangraph-cli/tests/review_order.rs mapped to docs/routing.md
+tests/test_gemini_flash_retired.py	write	yes	X1 X3	changed; delete only test_spawner_review_routes_hydrogen_in_retired_flash_position after Rust parity
+tests/test_route_policy_review_choice.py	write	yes	X3	changed; delete only test_f10_group_launch_uses_smart_alternates_then_the_other_required_seat after Rust parity
+capabilities.toml	read	yes	E1 E2 E3	base reference
+deploy/systemd/plangraph-review-probe.service	read	yes	E1 E2 E3	base reference
+docs/REVIEW-METHOD.md	read	yes	E1 E2 E3	base reference
+docs/SPAWNER.md	read	yes	E1 E2 E3	base reference
+docs/routing.md	read	yes	E1 E2 E3	base reference
+docs/specs/LE-CATALOG-LAGS-THE-LIVE-MODEL-LISTS.md	read	yes	E1 E2 E3	base reference
+docs/specs/LE-HAND-RESEARCH-RUNS-EXHAUSTED-ARGON-REVIEW-QUOTA.md	read	yes	E1 E2 E3	base reference
+rust/pg-spawnd/src/review_route.rs	read	yes	E1 E2 E3	base reference
+rust/plangraph-cli/src/routing_policy.rs	read	yes	E1 E2 E3	base reference
+rust/worker-core/src/review_part_acceptance.rs	read	yes	E1 E2 E3	base reference
+rust/worker-core/src/review_split.rs	read	yes	E1 E2 E3	base reference
+src/plangraph/planner/legs.py	read	yes	E1 E2 E3	base reference
+src/plangraph/planner/review_order.py	read	yes	E1 E2 E3	base reference
+src/plangraph/planner/routing.py	read	yes	E1 E2 E3	base reference
+src/plangraph/planner/seats.py	read	yes	E1 E2 E3	base reference
+src/plangraph/routing_support/catalog_seed.py	read	yes	E1 E2 E3	base reference
+src/plangraph/spawner/cli.py	read	yes	E1 E2 E3	base reference
+src/plangraph/spawner/leg_probe.py	read	yes	E1 E2 E3	base reference
+tests/test_benchmark_data_contract.py	read	yes	E1 E2 E3	base reference
+tests/test_gemini_flash_retired.py	read	yes	E1 E2 E3	base reference
+tests/test_leg_probe_w1.py	read	yes	E1 E2 E3	base reference
+tests/test_review_gpt_native_codex_leg.py	read	yes	E1 E2 E3	base reference
+tests/test_route_claude_effort_legs.py	read	yes	E1 E2 E3	base reference
+tests/test_route_free_first.py	read	yes	E1 E2 E3	base reference
+tests/test_route_order_d5696.py	read	yes	E1 E2 E3	base reference
+tests/test_route_order_d6652.py	read	yes	E1 E2 E3	base reference
+tests/test_route_policy_review_choice.py	read	yes	E1 E2 E3	base reference
+tests/test_spawner_doctor.py	read	yes	E1 E2 E3	base reference
+tests/test_spawner_implement_header.py	read	yes	E1 E2 E3	base reference
+tests/test_spawner_leg_state.py	read	yes	E1 E2 E3	base reference
+tests/test_spawner_quota_failfast.py	read	yes	E1 E2 E3	base reference
