@@ -1,0 +1,1 @@
+- Gate authority index: add D-7358 (owner answer 16b: up to ten changed Python lines in one pull request to unblock a merge, Rust port filed the same day), OPERATOR.
