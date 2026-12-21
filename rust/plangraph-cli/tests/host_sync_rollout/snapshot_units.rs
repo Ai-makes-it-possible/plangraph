@@ -38,6 +38,10 @@ fn release_metadata_includes_the_og_memory_snapshot_cli() {
     )
     .unwrap();
     write_executable(
+        fixture.home.join("snapshot-cli"),
+        "#!/bin/sh\n[ \"$*\" = \"snapshot-pull --dry-run\" ]\n",
+    );
+    write_executable(
         fixture.tools.join("cargo"),
         r#"#!/bin/sh
 set -eu
@@ -45,8 +49,7 @@ if [ "$1" = metadata ]; then
   cat "$HOME/metadata.json"
 else
   mkdir -p "$CARGO_TARGET_DIR/release"
-  printf '#!/bin/sh\n[ "$*" = "snapshot-pull --dry-run" ]\n' > "$CARGO_TARGET_DIR/release/og-memory"
-  chmod 755 "$CARGO_TARGET_DIR/release/og-memory"
+  mv "$HOME/snapshot-cli" "$CARGO_TARGET_DIR/release/og-memory"
 fi
 "#,
     );
@@ -63,22 +66,22 @@ fi
 
 #[test]
 fn snapshot_preflight_withholds_empty_reader_token() {
-    assert_snapshot_token_withheld("", 0o600);
+    assert_snapshot_token_withheld("", fs::Permissions::from_mode(0o600));
 }
 
 #[test]
 fn snapshot_preflight_withholds_public_reader_token() {
-    assert_snapshot_token_withheld("fixture reader", 0o644);
+    assert_snapshot_token_withheld("fixture reader", fs::Permissions::from_mode(0o644));
 }
 
 /// An invalid reader credential withholds the timer without refusing the release.
-fn assert_snapshot_token_withheld(contents: &str, mode: u32) {
+fn assert_snapshot_token_withheld(contents: &str, permissions: fs::Permissions) {
     let mut fixture = manifest_units::with_units();
     publish_manifest_families(&mut fixture, &["og-memory-copy"]);
     let config = fixture.home.join(".config/plangraph");
     let credential = config.join("reader-credential");
     fs::write(&credential, contents).unwrap();
-    fs::set_permissions(&credential, fs::Permissions::from_mode(mode)).unwrap();
+    fs::set_permissions(&credential, permissions).unwrap();
     fs::write(
         config.join("og-memory.env"),
         format!(

@@ -3,3 +3,4 @@
 - Name missing site inputs per unit family and install the release with those families withheld from activation.
 - Preserve masked timer templates and explicit copy requests, and suspend and resume runtime timer links in their original scope.
 - Check snapshot reader credentials through the runtime validator before scheduling the timer.
+- Report unknown companion timer enablement during release install and readback.

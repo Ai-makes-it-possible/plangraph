@@ -219,11 +219,11 @@ explicit copy requests withheld by a mask. `merge-close.off` under
 `~/.config/plangraph` holds both merge-close timers, even if the marker is a
 dangling link. Host sync suspends persistent and runtime enablement in their
 original scopes and restores it when the marker is lifted. The receipt reports
-the restored timer even when a service is the family's activation target. An
-owner hold suppresses activation of the associated service. An invalid hold
-record withholds its unit family and names the affected timer in the receipt.
-Host sync removes
-previously installed landing-train tick definitions after disarming the timer.
+a restored companion timer when a service is the activation target. Install and
+readback reject unknown enablement states for companion timers. An owner hold
+suppresses activation of the associated service. An invalid hold record withholds
+its family and names its timer in the receipt. Host sync disarms the old
+landing-train timer before removing its installed definitions.
 The dry run shows unit operations from the candidate revision. The
 `with_keeper_backup` flag includes the Keeper backup binary. Set PATH and the
 pinned Cargo target in `host-sync.env` for the local build fallback.

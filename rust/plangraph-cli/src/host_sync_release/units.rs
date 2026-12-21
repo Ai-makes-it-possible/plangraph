@@ -224,8 +224,7 @@ fn disposition(sys: &dyn Sys, unit: &str) -> io::Result<Option<UnitRecord>> {
 
 /// Report a companion's observed enablement without requiring the release to enable it.
 fn companion_disposition(sys: &dyn Sys, unit: &str) -> io::Result<Option<UnitRecord>> {
-    let (_, state) = query(sys, &["is-enabled", unit])?;
-    Ok(known_disposition(state.trim()))
+    disposition(sys, unit)
 }
 
 fn known_disposition(state: &str) -> Option<UnitRecord> {

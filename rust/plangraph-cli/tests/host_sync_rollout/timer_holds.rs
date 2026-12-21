@@ -1,5 +1,60 @@
 use super::{manifest_units, unit_regressions::release_units, *};
 
+/// A persistent mask takes precedence over an owner hold in preview and publication.
+#[test]
+fn masked_timer_with_owner_marker_preserves_family_and_activation() {
+    let fixture = manifest_units::with_units();
+    fs::write(fixture.home.join(".config/plangraph/feeder.off"), "").unwrap();
+    let dir = fixture.home.join(".config/systemd/user");
+    fs::create_dir_all(&dir).unwrap();
+    let timer = dir.join("pg-feeder.timer");
+    std::os::unix::fs::symlink("/dev/null", &timer).unwrap();
+    let service = dir.join("pg-feeder.service");
+    fs::write(&service, "operator definition").unwrap();
+    let enabled = fixture.home.join("enabled");
+    let active = fixture.home.join("active");
+    fs::write(&enabled, "").unwrap();
+    fs::write(&active, "").unwrap();
+
+    let preview = fixture.command(&[
+        "host-sync",
+        "run",
+        "--dry-run",
+        fixture.config.to_str().unwrap(),
+    ]);
+    assert!(preview.status.success(), "{preview:?}");
+    let preview = String::from_utf8_lossy(&preview.stdout);
+    assert!(preview.contains("skip pg-feeder: masked"), "{preview}");
+    assert!(
+        !preview.contains("disable --now pg-feeder.timer"),
+        "{preview}"
+    );
+
+    let output = fixture.run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read_link(timer).unwrap(), Path::new("/dev/null"));
+    assert_eq!(fs::read_to_string(service).unwrap(), "operator definition");
+    assert!(enabled.exists() && active.exists());
+    let commands = fs::read_to_string(fixture.home.join("commands")).unwrap();
+    assert!(
+        !commands.lines().any(|line| {
+            line.contains("pg-feeder")
+                && matches!(
+                    line.split_whitespace().nth(1),
+                    Some("disable" | "enable" | "start" | "stop")
+                )
+        }),
+        "{commands}"
+    );
+    let receipt = manifest_units::receipt(&fixture);
+    for member in ["pg-feeder.timer", "pg-feeder.service"] {
+        let record = &receipt["units"]["pg-feeder"][member];
+        assert_eq!(record["skipped"], "masked");
+        assert_eq!(record["installed"], false);
+        assert_eq!(record["enabled"], false);
+    }
+}
+
 /// A template timer mask protects both template files.
 #[test]
 fn masked_template_timers_preserve_their_families() {
@@ -118,6 +173,10 @@ case "$2" in
     fs::remove_file(marker).unwrap();
     let resumed = fixture.run();
     assert!(resumed.status.success(), "{resumed:?}");
+    assert!(!fixture
+        .home
+        .join(".local/state/plangraph/unit-holds/pg-feeder.timer")
+        .exists());
     assert_eq!(fs::read_to_string(state).unwrap(), "enabled-runtime\n");
     assert_eq!(
         manifest_units::receipt(&fixture)["units"]["pg-feeder"]["pg-feeder.timer"]["enabled"],
@@ -125,7 +184,7 @@ case "$2" in
     );
 }
 
-/// A resumed companion timer's disposition survives readback, including a changed unit type.
+/// Readback reports known companion timer states and rejects an unknown state.
 #[test]
 fn companion_timer_resume_reconciles_the_receipt() {
     for (before_resume, expected) in [("disabled", "enabled"), ("static", "static")] {
@@ -173,13 +232,30 @@ esac"#;
         fs::remove_file(marker).unwrap();
         let resumed = fixture.run();
         assert!(resumed.status.success(), "{resumed:?}");
-        assert_eq!(fs::read_to_string(mode).unwrap().trim(), expected);
+        assert!(!fixture
+            .home
+            .join(".local/state/plangraph/unit-holds/paired.timer")
+            .exists());
+        assert_eq!(fs::read_to_string(&mode).unwrap().trim(), expected);
         let receipt = manifest_units::receipt(&fixture);
         let timer = &receipt["units"]["paired"]["paired.timer"];
         assert_eq!(timer["enabled"], expected == "enabled", "{timer}");
         if expected == "static" {
             assert_eq!(timer["skipped"], "static");
         }
+        fs::write(&mode, "bad\n").unwrap();
+        let readback = fixture.command(&[
+            "host-sync",
+            "--check-release",
+            fixture.repo.to_str().unwrap(),
+            &fixture.tip,
+        ]);
+        assert!(!readback.status.success(), "{readback:?}");
+        assert!(
+            String::from_utf8_lossy(&readback.stderr)
+                .contains("paired.timer: cannot determine enablement from \"bad\""),
+            "{readback:?}"
+        );
     }
 }
 
