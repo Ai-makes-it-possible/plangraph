@@ -84,7 +84,7 @@ impl Git<'_> {
         Ok(pending)
     }
 
-    /// Rejects merges into a writer ref from outside its launch and published history.
+    /// Reject incoming PR integrations and merges outside a writer's admitted history.
     pub(super) fn check(
         &self,
         head: &str,
@@ -100,23 +100,29 @@ impl Git<'_> {
                 foreign.push(tip);
             }
         }
-        let mut checked = std::collections::BTreeMap::new();
+        let mut parent_prs = std::collections::BTreeMap::new();
         let mut code = 0;
         for (merge, parent) in pending {
-            let is_open = match checked.get(parent) {
-                Some(&previous) => previous,
-                None => {
-                    let mut found = false;
-                    for tip in &foreign {
+            let prs = match parent_prs.entry(parent) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    let mut prs = Vec::new();
+                    for &tip in &foreign {
                         if self.contains(tip, parent)? {
-                            found = true;
-                            break;
+                            prs.push(tip);
                         }
                     }
-                    checked.insert(parent, found);
-                    found
+                    entry.insert(prs)
                 }
             };
+            let mut is_open = false;
+            for &tip in prs.iter() {
+                // A merge already in the PR's history is common to both branches.
+                if tip == parent || !self.contains(tip, merge)? {
+                    is_open = true;
+                    break;
+                }
+            }
             if is_open {
                 report(&format!("{merge}: open_pr_merged {parent}"));
                 code = 1;

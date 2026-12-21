@@ -1,7 +1,168 @@
 //! Replay docs-only selection and the base-pinned verdict against real Git commits.
 use super::{json, step_named, workflow};
 use pg_worker_core::executable_test_support::write_executable;
+use std::path::Path;
 use std::process::Command;
+
+/// Use the real selector binary with the same inputs as a manual dispatch on main.
+fn dispatch_selection(root: &Path, head: &str) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .current_dir(root)
+        .env("GITHUB_OUTPUT", root.join("selection"))
+        .args([
+            "ci",
+            "select",
+            "--event",
+            "workflow_dispatch",
+            "--head-ref",
+            "main",
+            "--base",
+            "",
+            "--head",
+            head,
+        ])
+        .output()
+        .unwrap()
+}
+
+/// Build Git parents for a dispatch fixture and return the requested command's stdout.
+fn git(root: &Path, args: &[&str]) -> String {
+    let out = pg_worker_core::git_test_support::command(root)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+/// Resolve from the dispatched merge, even after the main ref advances.
+#[test]
+fn main_dispatch_uses_the_event_heads_first_parent() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-qb", "main"]);
+    git(root, &["commit", "--allow-empty", "-qm", "root"]);
+    git(root, &["checkout", "-qb", "side"]);
+    git(root, &["commit", "--allow-empty", "-qm", "second parent"]);
+    git(root, &["checkout", "-q", "main"]);
+    git(root, &["commit", "--allow-empty", "-qm", "first parent"]);
+    let parent = git(root, &["rev-parse", "HEAD"]);
+    git(
+        root,
+        &["merge", "--no-ff", "-qm", "dispatched merge", "side"],
+    );
+    let head = git(root, &["rev-parse", "HEAD"]);
+    git(root, &["commit", "--allow-empty", "-qm", "main advances"]);
+    let selection = dispatch_selection(root, &head);
+    assert!(selection.status.success(), "{selection:?}");
+    let outputs = std::fs::read_to_string(root.join("selection")).unwrap();
+    assert!(
+        outputs.lines().any(|line| line == format!("base={parent}")),
+        "{outputs}"
+    );
+    assert!(
+        outputs.lines().any(|line| line == "affected=true"),
+        "{outputs}"
+    );
+}
+
+/// A root commit refuses selection and publishes only the explicit empty base.
+#[test]
+fn main_dispatch_refuses_a_head_without_a_first_parent() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-qb", "main"]);
+    git(root, &["commit", "--allow-empty", "-qm", "root"]);
+    let head = git(root, &["rev-parse", "HEAD"]);
+    let selection = dispatch_selection(root, &head);
+    assert!(!selection.status.success(), "{selection:?}");
+    assert!(
+        String::from_utf8_lossy(&selection.stderr).contains("first parent"),
+        "{selection:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("selection")).unwrap(),
+        "base=\n"
+    );
+}
+
+/// Every selection mode preserves the explicit base in the Actions output file.
+#[test]
+fn selector_publishes_the_explicit_base_across_output_paths() {
+    let fixture = tempfile::tempdir().unwrap();
+    let file = fixture.path().join("outputs");
+    for (base, flags, success) in [
+        (
+            "",
+            &["--event", "workflow_dispatch", "--head-ref", "feature"][..],
+            true,
+        ),
+        (
+            "",
+            &["--event", "workflow_dispatch", "--head-ref", "batch/demo"],
+            true,
+        ),
+        ("", &["--full"], true),
+        ("fixture-base", &["--full"], true),
+        ("", &["--json"], true),
+        ("fixture-base", &["--json"], true),
+        (
+            "",
+            &["--event", "pull_request", "--labels", "not-json"],
+            false,
+        ),
+        (
+            "fixture-base",
+            &["--event", "pull_request", "--labels", "not-json"],
+            false,
+        ),
+        (
+            "fixture-base",
+            &["--event", "push", "--land-creator-id", "not-an-id"],
+            false,
+        ),
+        (
+            "fixture-base",
+            &[
+                "--event",
+                "pull_request",
+                "--base-ref",
+                "main",
+                "--head-ref",
+                "land/train-fixture",
+                "--run-id",
+                "not-an-id",
+            ],
+            false,
+        ),
+    ] {
+        std::fs::write(&file, "").unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .current_dir(fixture.path())
+            .env("GITHUB_OUTPUT", &file)
+            .args(["ci", "select", "--base", base])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.success(), success, "{flags:?}: {result:?}");
+        let outputs = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(
+            outputs
+                .lines()
+                .filter(|line| line.starts_with("base="))
+                .collect::<Vec<_>>(),
+            [format!("base={base}")],
+            "{flags:?}: {outputs}"
+        );
+        if flags == ["--json"] {
+            assert!(serde_json::from_slice::<serde_json::Value>(&result.stdout)
+                .unwrap()
+                .is_object());
+        } else if success {
+            assert_eq!(outputs.as_bytes(), result.stdout);
+        }
+    }
+}
 
 /// Exercise the Git probe and gate for both pull requests and queue candidates.
 pub(super) fn replay() {

@@ -1,0 +1,37 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "COMMIT-GATE-RUNS-DOCS-MAP-CHECK": {
+      "outcome": "Enforce the CI documentation map when committing.",
+      "read_set": [
+        "rust/pg-hook/src/commit_msg.rs",
+        "rust/pg-hook/src/writer_commit.rs",
+        "rust/pg-hook/tests/git_install.rs",
+        "capabilities.toml",
+        "docs/rust-hooks.md"
+      ],
+      "write_set": [
+        "rust/pg-hook/src/commit_msg.rs",
+        "rust/pg-hook/src/writer_commit.rs",
+        "rust/pg-hook/tests/git_install.rs",
+        "capabilities.toml",
+        "docs/rust-hooks.md",
+        "changelog.d/COMMIT-GATE-RUNS-DOCS-MAP-CHECK.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test git_install commit_refuses_missing_staged_docs_mapping",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 12000
+    }
+  }
+}

@@ -35,17 +35,6 @@ def test_generated_files_are_up_to_date():
     assert build_examples.main(["--check"]) == 0
 
 
-def test_batch_dry_runs_with_pinned_source(tmp_path):
-    token = tmp_path / "tok"
-    token.write_text("example-token\n")
-    res = subprocess.run([sys.executable, str(ROOT / "tools" / "apply_batch.py"),
-                          str(EX / "batch" / "demo-batch.yaml"), "--url", "http://127.0.0.1:1",
-                          "--token-file", str(token), "--dry-run"],
-                         capture_output=True, text=True, cwd=ROOT)
-    assert res.returncode == 0, res.stdout + res.stderr
-    assert "dry run: cancel 1, create 1, priority 1" in res.stdout
-
-
 def test_examples_pass_scrub_check():
     assert sc.scan_tree(EX, sc.build_config()) == []
 

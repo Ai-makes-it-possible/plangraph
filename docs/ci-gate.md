@@ -42,8 +42,8 @@ or body edit skips `select`.
 GitHub merge groups outside the docs-only path select the full suite with
 `plangraph ci select --full` against the queue candidate. The required
 `ci-gate` verifies the job rollup with the comparison-base policy and
-requires a fresh, full-workspace selection. The [queue CI spec](specs/CI-RUNS-ONCE-PER-TREE.md)
-describes the selector outputs and acceptance checks.
+requires a fresh, full-workspace selection. Rust tests replay a real Git diff
+to verify those outputs. See the [queue CI spec](specs/CI-RUNS-ONCE-PER-TREE.md).
 
 ### Docs-only workflow selection
 
@@ -77,7 +77,7 @@ targeting `main`, with `land-part` taking precedence. Manual dispatches use
 the same event selector and request the full tier on train and batch refs.
 `land` accepts a verified dispatch on the exact head and records its attempts.
 The affected tier uses the PR diff or the push to `main` from
-`github.event.before` to `github.sha`. The Python jobs run
+`github.event.before` to `github.sha`. A manual dispatch on `main` uses the dispatched commit's first parent. The selector records explicit bases, including an empty value. The Python jobs run
 `tools/affected_tests.py --base <select base>`, and `rust-lint` applies Clippy
 to the packages named by `rust-packages`. The `rust` job replays affected
 tests or builds the full-run nextest archive. An empty package list uses the
@@ -102,7 +102,7 @@ Cargo mount admission reports measured shortages as `StorageFull`, so
 host-sync can run the cache reaper and measure again. Missing mounts and
 invalid disk configuration retain their diagnostic errors.
 
-The `ci-gate` job fails if any selected suite failed, was skipped, or was cancelled.
+The `ci-gate` job requires every selected suite to succeed. A full PR reuses a prior result only when its recorded attempt is current and Actions confirms the same completed conclusion. If either evidence lookup fails, the selector schedules a fresh full suite.
 
 The verdict and dispatch reuse proof use the comparison base’s CI policy.
 Bases containing the Rust port build the pinned CLI in a separate directory.
@@ -137,8 +137,8 @@ A change to `catalog/review-leg-limits.json` selects Rust checks because
 `pg-worker-core` embeds that catalog.
 Changes to `tests/fixtures/go_row_prefixes.json` select Rust checks for the
 GO verifier's parser parity test.
-The Rust selector also covers `.mcp.json` and the batch-writer procedures, which
-the policy tests read to validate MCP registrations and base failure trailers.
+The Rust selector covers the shipped example batch and its pinned source. It also
+tracks `.mcp.json` and the batch-writer procedures for the policy tests.
 Changes to `deploy/omniroute/README.md` and
 `docs/specs/TRAIN-SELECTION-MODEL.tree.tsv` also select Rust checks because the
 gateway cutover and train model tests embed those files.

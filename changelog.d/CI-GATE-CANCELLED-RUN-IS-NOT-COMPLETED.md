@@ -1,0 +1,1 @@
+- B2 CI verifies the current attempt before reusing a full pull request result and selects a fresh full suite when either evidence lookup fails.

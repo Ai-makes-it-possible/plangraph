@@ -103,13 +103,38 @@ fn select(root: &Path, argv: &[String]) -> Result<(), String> {
             "merge",
             "run-id",
             "statuses",
+            "runs",
             "tree",
             "land-creator-id",
         ],
     )?;
+    let resolved = dispatch::comparison_base(root, &args);
+    let base = resolved.as_deref().unwrap_or(args.get("base"));
+    let base_line = if args.has("base") || !base.is_empty() {
+        format!("base={base}\n")
+    } else {
+        String::new()
+    };
+    let mut report = resolved.and_then(|base| selection_report(root, &args, &base));
+    let output: &str = match &mut report {
+        Ok(report) if !args.has("json") => {
+            report.push_str(&base_line);
+            report
+        }
+        _ => &base_line,
+    };
+    if !output.is_empty() && env::var_os("GITHUB_OUTPUT").is_some_and(|path| !path.is_empty()) {
+        append("GITHUB_OUTPUT", output)?;
+    }
+    print!("{}", report?);
+    Ok(())
+}
+
+/// Compute selection without changing stdout or the workflow output file.
+fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, String> {
     let candidate = args.candidate()?;
-    let (full, affected) = selection_mode(&args, candidate);
-    let (base, head) = (args.get("base"), args.get("head"));
+    let (full, affected) = selection_mode(args, candidate);
+    let head = args.get("head");
     let changed = if full {
         None
     } else if !base.is_empty() && !head.is_empty() {
@@ -148,8 +173,14 @@ fn select(root: &Path, argv: &[String]) -> Result<(), String> {
             });
     }
     let duplicate = if candidate && args.get("event") == "pull_request" {
+        let runs = fs::read(args.get("runs"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or(Value::Null);
         evidence::duplicate(
             &statuses,
+            &runs,
+            head,
             args.get("merge"),
             args.id("pr-number")?,
             args.id("run-id")?,
@@ -165,24 +196,24 @@ fn select(root: &Path, argv: &[String]) -> Result<(), String> {
             .into_iter()
             .zip(selected)
             .collect::<BTreeMap<_, _>>();
-        println!("{}", serde_json::json!(record));
-        return Ok(());
+        return Ok(format!("{}\n", serde_json::json!(record)));
     }
     let packages = if base.is_empty() {
         Vec::new()
     } else {
         selection::packages(root, changed.as_deref().unwrap_or_default(), &selected)
     };
-    let result = write_selection(selected, affected, &packages, proof.as_deref(), duplicate);
-    print!("{result}");
-    if env::var_os("GITHUB_OUTPUT").is_some_and(|path| !path.is_empty()) {
-        append("GITHUB_OUTPUT", &result)?;
-    }
-    Ok(())
+    Ok(write_selection(
+        selected,
+        affected,
+        &packages,
+        proof.as_deref(),
+        duplicate,
+    ))
 }
 
 /// Derive the coverage mode from the event and the caller's options.
-fn selection_mode(args: &Args<'_>, candidate: bool) -> (bool, bool) {
+pub(super) fn selection_mode(args: &Args<'_>, candidate: bool) -> (bool, bool) {
     let force_full = args.has("full");
     let affected = !force_full && (args.has("affected") || (args.has("event") && !candidate));
     (candidate || force_full, affected)
@@ -361,28 +392,5 @@ pub(super) fn run(argv: &[String]) -> i32 {
         1
     } else {
         0
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A manually dispatched workflow retains the caller's explicit full selection.
-    #[test]
-    fn review_regression_ci_full_on_an_explicit_event() {
-        let argv = [
-            "--full",
-            "--event",
-            "workflow_dispatch",
-            "--head-ref",
-            "refs/heads/feature",
-        ]
-        .map(str::to_owned);
-        let args = Args::parse(&argv, &["full"], &["event", "head-ref"]).unwrap();
-        assert_eq!(
-            selection_mode(&args, args.candidate().unwrap()),
-            (true, false)
-        );
     }
 }
