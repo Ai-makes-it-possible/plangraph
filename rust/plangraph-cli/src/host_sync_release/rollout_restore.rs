@@ -1,4 +1,8 @@
 //! Durable restore set for a host release cycle.
+#[cfg(unix)]
+use super::super::unit_files::restore_unit_link;
+#[cfg(unix)]
+use super::super::unit_files::unit_destination;
 use super::super::units::{restore_activation, UndoActivation};
 use super::{git, health_checks::command, recovery_receipt, stamp_path, state_path, Config};
 use crate::atomic;
@@ -14,6 +18,8 @@ use std::{
 struct FileBackup {
     target: PathBuf,
     copy: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    link: Option<PathBuf>,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -197,6 +203,18 @@ impl Snapshot {
         paths: &[PathBuf],
     ) -> io::Result<()> {
         self.reload = true;
+        #[cfg(unix)]
+        for path in paths {
+            if !self.files.iter().any(|backup| &backup.target == path)
+                && unit_destination(path)?.is_some_and(|metadata| metadata.is_symlink())
+            {
+                self.files.push(FileBackup {
+                    target: path.clone(),
+                    copy: None,
+                    link: Some(fs::read_link(path)?),
+                });
+            }
+        }
         self.capture_paths(paths).map_err(io::Error::other)
     }
 
@@ -243,6 +261,18 @@ impl Snapshot {
         }
         restore_activation(&self.activation).map_err(|error| error.to_string())?;
         for backup in &self.files {
+            if let Some(link) = &backup.link {
+                #[cfg(not(unix))]
+                return Err(format!(
+                    "unit link restore is unsupported: {}",
+                    link.display()
+                ));
+                #[cfg(unix)]
+                {
+                    restore_unit_link(&backup.target, link).map_err(|error| error.to_string())?;
+                    continue;
+                }
+            }
             if let Some(copy) = &backup.copy {
                 replace(copy, &backup.target)?;
             } else {
@@ -287,7 +317,11 @@ impl Snapshot {
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error.to_string()),
         };
-        self.files.push(FileBackup { target, copy });
+        self.files.push(FileBackup {
+            target,
+            copy,
+            link: None,
+        });
         Ok(())
     }
 

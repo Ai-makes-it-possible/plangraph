@@ -1,0 +1,52 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "REVIEW-ACCEPT-NEEDS-EXACT-HEAD-CHECK-STAMP": {
+      "outcome": "Require a passing check-role stamp for the exact reviewed commit before counting ACCEPT.",
+      "read_set": [
+        "rust/worker-core/src/fast_check_stamp.rs",
+        "rust/worker-core/src/worktree.rs",
+        "rust/plangraph-cli/src/fast_checks.rs",
+        "rust/pg-spawnd/src/review_check_receipt.rs",
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/plangraph-cli/src/review_gate.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/native_writer_review_record.rs",
+        "rust/pg-spawnd/src/native_writer_review.rs",
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/pg-spawnd/src/native_writer_flow.rs",
+        "rust/pg-spawnd/src/native_writer_review_part_join.rs",
+        "rust/pg-spawnd/src/native_batch_steps_actions.rs",
+        "rust/plangraph-cli/src/review_dispatch.rs",
+        "rust/plangraph-cli/src/review_join.rs",
+        "rust/pg-spawnd/tests/review_accept_stamp.rs",
+        "docs/native-codex-writer.md",
+        "changelog.d/review-exact-head-check-stamp.md",
+        "rust/plangraph-cli/src/review_outcome.rs",
+        "docs/REVIEW-METHOD.md",
+        "docs/SPAWNER.md",
+        "rust/plangraph-cli/src/review.rs",
+        "rust/plangraph-cli/src/review_seat_completion.rs",
+        "rust/plangraph-cli/tests/review_accept_stamp_cli.rs",
+        "docs-map.d/<fragment>.map"
+      ],
+      "exports": [
+        "record_head_acceptance"
+      ],
+      "forbid_paths": [
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_accept_stamp && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test review_accept_stamp_cli",
+      "window_class": "256k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 118504
+    }
+  }
+}

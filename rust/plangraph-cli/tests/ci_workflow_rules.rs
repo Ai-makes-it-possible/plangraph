@@ -10,6 +10,8 @@ use std::process::Command;
 #[cfg(target_os = "linux")]
 #[path = "ci_workflow_rules/docs_only.rs"]
 mod docs_only;
+#[path = "ci_workflow_rules/pull_request.rs"]
+mod pull_request;
 #[path = "ci_workflow_rules/pytest_selection.rs"]
 mod pytest_selection;
 #[path = "ci_workflow_rules/python_inputs.rs"]
@@ -158,7 +160,7 @@ fn every_job_is_in_the_needs_of_ci_gate_except_the_optional_one() {
 fn ci_gate_needs_every_always_job_and_passes_the_ratchet_bases() {
     let wf = workflow();
     let gate = needs(&wf, "ci-gate");
-    for name in ["scrub", "file-size", "new-code-lang", "changelog-docs"] {
+    for name in ["scrub", "file-size", "new-code-lang"] {
         assert!(gate.iter().any(|id| id == name), "{name}");
         let job = &jobs(&wf)[name];
         assert_eq!(job["needs"], "select");
@@ -167,6 +169,7 @@ fn ci_gate_needs_every_always_job_and_passes_the_ratchet_bases() {
             "${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}"
         );
     }
+    assert!(gate.iter().any(|id| id == "changelog-docs"));
     assert!(!jobs(&wf).contains_key("early-policy"));
     let policy = &jobs(&wf)["new-code-lang"];
     for step in [

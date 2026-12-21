@@ -1,0 +1,59 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WRITER-CLONE-POOLED-WARM-TARGET": {
+      "outcome": "Give manually launched and run-native writer clones exclusive, reusable Cargo pool slots across their review and fix rounds.",
+      "read_set": [
+        "docs/specs/FAST-CHECKS-REUSE-BUILDS-STABLE-SLOT-CHECKOUT.md",
+        "docs/specs/LE-WS-CPU-AND-DISK-SPENT-ON-DUPLICATE-RUST-BUILDS.md",
+        "rust/worker-core/src/shared_target.rs",
+        "rust/worker-core/src/cargo_run_target.rs",
+        "rust/worker-core/src/cargo_pool_command.rs",
+        "rust/worker-core/src/rust_build.rs",
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/pg-spawnd/src/native_writer_lab.rs",
+        "skills/evidence-acquisition/SKILL.md",
+        "rust/plangraph-cli/src/fast_check_queue.rs",
+        "rust/worker-core/src/bin/pg-host-readiness.rs"
+      ],
+      "write_set": [
+        "rust/worker-core/src/cargo_pool.rs",
+        "rust/worker-core/src/cargo_pool_trim.rs",
+        "rust/worker-core/tests/cargo_pool.rs",
+        "rust/pg-spawnd/src/session/cargo_env.rs",
+        "rust/pg-spawnd/src/hand_run.rs",
+        "rust/pg-spawnd/tests/hand_run.rs",
+        "docs/landing-train.md",
+        "docs/host-tools.md",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/native_writer_cargo.rs",
+        "rust/pg-spawnd/tests/fleet_launch_parity.rs",
+        "docs/native-codex-writer.md",
+        "capabilities.toml",
+        "changelog.d/WRITER-CLONE-POOLED-WARM-TARGET.md",
+        "rust/pg-spawnd/tests/native_writer.rs"
+      ],
+      "exports": [
+        "fleet-launch",
+        "pg-spawnd hand-run",
+        "pg-spawnd run-native",
+        "pg_worker_core::cargo_pool::SlotLease"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test cargo_pool writer_binding_survives_trim_and_releases_terminal_capacity && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test hand_run --test fleet_launch_parity --test native_writer",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 26000
+    }
+  }
+}

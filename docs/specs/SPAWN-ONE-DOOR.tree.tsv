@@ -1,0 +1,7 @@
+path	disposition	required	row IDs	label
+docs/operations/spawn-one-door-closure.md	write	yes	E1 E2	new (85 lines)
+AGENTS.md	read	yes	E1	existing
+skills/router-launch/SKILL.md	read	yes	E1	existing
+docs/throughput-telemetry.md	read	yes	E2	existing
+rust/pg-spawnd/src/records_ps.rs	read	yes	E2	existing
+rust/pg-spawnd/src/run_owner_client.rs	read	yes	E2	existing

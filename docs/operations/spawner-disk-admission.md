@@ -159,10 +159,7 @@ launcher and Rust Cargo pool use POSIX flock on Unix and matching file sharing
 modes on Windows. Runs hold shared leases. Timer ranking takes an exclusive
 lease for each slice, and the selected candidate keeps its lease through the
 final proof and removal. Hygiene reports a held lease and keeps the candidate.
-The lock file stays in place after release. On Unix, the idle pool sweep
-removes an empty lock for a disposable fast-check target after the target
-is gone and the sweep can take its exclusive lease. Reusable target names
-keep their lock files between runs.
+The lock file stays in place after release and after its target directory is removed.
 
 Hygiene resolves `PLANGRAPH_CARGO_TARGET_DIR` with the same home expansion and
 absolute-path rules as `host_ready.shared_cargo_target`, defaulting to

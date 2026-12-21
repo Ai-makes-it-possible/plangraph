@@ -1,0 +1,25 @@
+path	disposition	required	row IDs	label
+catalog/ai-registry.json	write	yes	E1	changed (budget 45 lines)
+catalog/ai-registry.schema.json	write	yes	E1	changed (budget 45 lines)
+rust/pg-spawnd/src/placement.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/review_route.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/cli.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/main.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/review_order_catalog.rs	write	yes	E1	new (budget 160 lines)
+rust/pg-spawnd/tests/review_catalog_order.rs	write	yes	E1 B1 B2 X1 X2	new (budget 200 lines)
+docs/spawner-leg-state.md	write	yes	E1	changed (budget 45 lines)
+capabilities.toml	write	yes	E1	changed (budget 45 lines)
+changelog.d/review-hydrogen-catalog-order.md	write	yes	E1	new (budget 1 lines)
+docs/routing.md	write	yes	E1	changed (budget 45 lines)
+docs-map.d/<fragment>.map	write	yes	E1	new (budget 2 one-line fragments)
+src/plangraph/planner/routing.py	read	yes	E1	base
+src/plangraph/planner/seats.py	read	yes	E1	base
+src/plangraph/spawner/leg_probe.py	read	yes	E1	base
+src/plangraph/routing_support/catalog_seed.py	read	yes	E1	base
+rust/pg-spawnd/tests/agy_quota.rs	read	yes	E1	base
+src/plangraph/planner/legs.py	read	yes	E1	base
+src/plangraph/planner/route_policy.py	read	yes	E1	base
+src/plangraph/spawner/launch_spec.py	read	yes	E1	base
+rust/pg-spawnd/src/launch.rs	read	yes	E1	base
+docs/specs/LEG-KIMI-K3.1-PRO-REVIEW-SEAT.md	read	yes	E1	base
+rust/plangraph-cli/src/routing_policy.rs	read	yes	E1	base

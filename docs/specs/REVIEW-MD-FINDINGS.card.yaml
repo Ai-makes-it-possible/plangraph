@@ -1,0 +1,57 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "REVIEW-MD-FINDINGS": {
+      "outcome": "Make structured, evidenced review findings and a versioned repository review guide part of the review round contract.",
+      "read_set": [
+        "src/plangraph/review/prompt.py",
+        "src/plangraph/review/verdict.py",
+        "rust/pg-spawnd/src/pre_review.rs",
+        "rust/pg-spawnd/src/cli_review_binding.rs",
+        "rust/worker-core/src/review_split.rs"
+      ],
+      "write_set": [
+        "REVIEW.md",
+        "src/plangraph/review/tail.md",
+        "examples/site.toml.example",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/native_writer_review.rs",
+        "rust/pg-spawnd/src/review_part_scope.rs",
+        "rust/pg-spawnd/src/native_review_verdict.rs",
+        "rust/pg-spawnd/src/review_guide.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/review_findings.rs",
+        "rust/plangraph-cli/src/review.rs",
+        "rust/plangraph-cli/src/review_dispatch.rs",
+        "rust/pg-spawnd/tests/review_findings_round.rs",
+        "docs/spawner-seats.md",
+        "capabilities.toml",
+        "changelog.d/review-guide-findings.md",
+        "docs/REVIEW-METHOD.md",
+        "docs/SPAWNER.md",
+        "rust/plangraph-cli/src/site/config.rs",
+        "rust/plangraph-cli/tests/site_config.rs",
+        "rust/plangraph-cli/src/review_outcome.rs",
+        "rust/worker-core/src/lab_profile.rs",
+        "docs/site-config.md",
+        "rust/plangraph-cli/tests/review_findings_cli.rs",
+        "docs-map.d/<fragment>.map"
+      ],
+      "exports": [
+        "review_md_active"
+      ],
+      "forbid_paths": [
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_findings_round && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test site_config review_md_active_is_opt_in && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test review_findings_cli",
+      "window_class": "256k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 81798
+    }
+  }
+}

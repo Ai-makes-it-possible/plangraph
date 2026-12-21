@@ -503,6 +503,14 @@ whose files do not ship in a deployed unit or binary. When `PG_LANDING_HOSTS` or
 `PG_LAND_DEPLOY_HOSTS` is unset, host registry lookup falls back to the site config's
 `paths.hosts` (`~/.config/plangraph/hosts.json` by default).
 
+Binary install and readback retry briefly when a host command is still open
+for writing. Other startup errors retain their normal handling.
+The host command runner test holds the executable open in a separate
+process and releases it from the first retry callback. The deployment
+integration test starts the CLI with a busy executable for both install
+and readback. The test-support retry callback waits for the fixture to
+release its writer before the CLI retries.
+
 The tests workflow reports affected checks on the pull request's `ci-gate`.
 The merge group receives a separate `ci-gate` for the full suite before GitHub
 lands it. A manual dispatch can also run the full suite. Native batch

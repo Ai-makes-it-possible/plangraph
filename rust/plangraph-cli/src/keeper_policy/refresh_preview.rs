@@ -1,4 +1,5 @@
 //! Run the existing Keeper refresh and close preview in a private, read-only view.
+mod claim_landings;
 mod daemon;
 mod installation;
 mod lanes;
@@ -10,6 +11,10 @@ mod report;
 mod repos;
 mod scan;
 mod scope;
+mod seed;
+#[cfg(test)]
+#[path = "refresh_preview/scope/tests/writer.rs"]
+mod writer_tests;
 
 use super::merge_scope::cursor::Ledger;
 use installation::{interpreter, shared_library, validate_prefix};
@@ -234,7 +239,7 @@ impl<'py> Session<'py> {
                 .set("SCAN_BUDGET_SECONDS", &self.py.module("math")?.attr("inf")?)?;
         }
         let started = self.py.module("time")?.method("monotonic", &[])?;
-        let scope = if options.cursors.is_empty() {
+        let scope = if options.cursors.is_empty() && !options.bootstrap {
             None
         } else {
             Some(scope::Selection::prepare(self, options, ledger)?)

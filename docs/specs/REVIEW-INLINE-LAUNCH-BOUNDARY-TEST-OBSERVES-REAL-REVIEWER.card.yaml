@@ -1,0 +1,37 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "REVIEW-INLINE-LAUNCH-BOUNDARY-TEST-OBSERVES-REAL-REVIEWER": {
+      "outcome": "Prove the receiving spawner starts a real fixture reviewer in a detached checkout at the exact requested head with zero Git remotes.",
+      "read_set": [
+        "tests/test_spawner_review_tools_inline_launch_boundary.py",
+        "src/plangraph/spawner/service.py",
+        "src/plangraph/spawner/runner.py",
+        "rust/pg-spawnd/src/cli_review_checkout.rs",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/pg-spawnd/src/prompt.rs",
+        "rust/pg-spawnd/tests/agy_review_spawn.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/tests/review_inline_boundary.rs",
+        "changelog.d/review-inline-observed-boundary.md",
+        "rust/pg-spawnd/tests/fixtures/review_inline_witness.rs",
+        "docs/SPAWNER.md",
+        "docs-map.d/<fragment>.map"
+      ],
+      "exports": [
+        "receiving-spawner"
+      ],
+      "forbid_paths": [
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_inline_boundary",
+      "window_class": "256k",
+      "risk_tags": [],
+      "estimate_tokens": 77029
+    }
+  }
+}

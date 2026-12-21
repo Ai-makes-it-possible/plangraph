@@ -1,0 +1,9 @@
+path	disposition	required	row IDs	label
+docs/SESSION-LIFECYCLE.md	write	yes	E1 B1	changed
+changelog.d/SESSION-AUTO-CLOSE-evidence.md	write	yes	B1	new
+docs/session-reap.md	read	yes	E1	reference
+rust/pg-session-resume/src/main.rs	read	yes	E1	reference
+rust/pg-session-resume/src/engine.rs	read	yes	E1	reference
+deploy/systemd/pg-session-resume.timer	read	yes	E1	reference
+rust/pg-spawnd/src/session/restart/successor.rs	read	yes	E1	reference
+docs/SESSION-LIFECYCLE.md	read	yes	E1	reference

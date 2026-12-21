@@ -1,0 +1,37 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SESSION-AUTO-CLOSE": {
+      "outcome": "Verify code-driven fleet stop, same-session resume and slot release as one lifecycle.",
+      "read_set": [
+        "docs/session-reap.md",
+        "rust/pg-session-resume/src/main.rs",
+        "rust/pg-session-resume/src/engine.rs",
+        "deploy/systemd/pg-session-resume.timer",
+        "rust/pg-spawnd/src/session/restart/successor.rs",
+        "docs/SESSION-LIFECYCLE.md"
+      ],
+      "write_set": [
+        "docs/SESSION-LIFECYCLE.md",
+        "changelog.d/SESSION-AUTO-CLOSE-evidence.md"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-session-resume",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 6200,
+      "check_kind": "regression"
+    }
+  },
+  "spec_facts": {
+    "verification": []
+  }
+}

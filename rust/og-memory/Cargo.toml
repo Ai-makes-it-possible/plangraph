@@ -3,6 +3,9 @@ name = "og-memory"
 version = "0.1.0"
 edition = "2021"
 
+[package.metadata.plangraph]
+host-binaries = ["og-memory"]
+
 [features]
 default = []
 mock = []

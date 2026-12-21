@@ -280,7 +280,7 @@ mod windows;
 pub use windows::{try_exclusive_lease, try_shared_lease};
 
 /// Nonblocking exclusive flock on <target>.plangraph-lock, also used by Python.
-/// Keep the returned guard alive for the entire reclaim. Releasing it leaves the lock in place.
+/// Keep the returned guard alive for the entire reclaim; never unlink the lock.
 #[cfg(unix)]
 pub fn try_exclusive_lease(target: &Path) -> io::Result<Option<ExclusiveLease>> {
     try_lease(target, libc::LOCK_EX, false, true)

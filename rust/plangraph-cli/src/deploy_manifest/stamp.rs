@@ -47,6 +47,8 @@ pub(crate) struct UnitRecord {
     pub installed: bool,
     pub enabled: bool,
     pub skipped: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub explicit_copy_requested: bool,
 }
 
 impl UnitRecord {
@@ -64,7 +66,16 @@ impl UnitRecord {
             installed: false,
             enabled: false,
             skipped: Some(reason.into()),
+            explicit_copy_requested: false,
         }
+    }
+
+    /// Update the observed disposition while retaining the explicit copy request.
+    pub(crate) fn observe(&mut self, observed: Self) {
+        *self = Self {
+            explicit_copy_requested: self.explicit_copy_requested,
+            ..observed
+        };
     }
 }
 

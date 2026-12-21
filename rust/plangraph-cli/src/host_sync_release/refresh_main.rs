@@ -100,6 +100,7 @@ fn refresh(
     let expected = fetch_main(repo)?;
     let base = git(repo, &["rev-parse", "HEAD"])?;
     git(repo, &["merge-base", "--is-ancestor", &base, &expected])?;
+    super::unit_plan::preflight(repo, &expected, home, &[])?;
     let mut snapshot =
         Snapshot::start_release(&pending, repo, home, keeper, &base, &expected, None)
             .map_err(io::Error::other)?;

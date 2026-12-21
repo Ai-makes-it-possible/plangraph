@@ -1,0 +1,27 @@
+path	disposition	required	row IDs	label
+rust/worker-core/src/lib.rs	write	yes	E1	changed (budget 60 lines)
+rust/worker-core/src/review_finding_evidence.rs	write	yes	E1	new (budget 160 lines)
+rust/pg-spawnd/src/native_review_verdict.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/native_writer_flow.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/native_writer_review.rs	write	yes	E1 E2	changed (budget 60 lines)
+rust/pg-spawnd/src/review_part_families.rs	write	yes	E1	changed (budget 60 lines)
+rust/plangraph-cli/src/review_dispatch.rs	write	yes	E1	changed (budget 60 lines)
+rust/plangraph-cli/src/review_outcome.rs	write	yes	E1	changed (budget 60 lines)
+src/plangraph/review/tail.md	write	yes	E2	changed (budget 45 lines)
+rust/pg-spawnd/tests/review_block_rule.rs	write	yes	E1 E2 B1 B2 B3 B4 X1 X2 X3 X4	new (budget 200 lines)
+docs/REVIEW-METHOD.md	write	yes	E1	changed (budget 45 lines)
+changelog.d/review-evidenced-block-rule.md	write	yes	E1	new (budget 1 lines)
+docs/SPAWNER.md	write	yes	E1	changed (budget 45 lines)
+docs/native-codex-writer.md	write	yes	E1	changed (budget 45 lines)
+rust/plangraph-cli/src/review.rs	write	yes	E2	changed (budget 60 lines)
+rust/worker-core/src/review_split.rs	write	yes	E1 E2	changed (budget 60 lines)
+rust/worker-core/src/review_part_acceptance.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/review_part_scope.rs	write	yes	E2	changed (budget 60 lines)
+rust/plangraph-cli/tests/review_block_prompt.rs	write	yes	E2 B4 X5	new (budget 200 lines)
+docs-map.d/<fragment>.map	write	yes	E1 E2	new (budget 3 one-line fragments)
+src/plangraph/review/verdict.py	read	yes	E1	base
+rust/pg-spawnd/src/review_part_attempt.rs	read	yes	E1	base
+rust/pg-spawnd/src/review_retry.rs	read	yes	E1	base
+rust/plangraph-cli/src/review_no_verdict.rs	read	yes	E1	base
+rust/pg-spawnd/src/pre_review.rs	read	yes	E1	base
+src/plangraph/review/prompt.py	read	yes	E2	base

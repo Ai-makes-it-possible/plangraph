@@ -1,0 +1,56 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SPAWNER-PACKAGE-SESSIONS": {
+      "outcome": "Launch claimed long-lived Codex packages on Linux and native Windows through a single daemon request.",
+      "read_set": [
+        "rust/pg-spawnd/src/host_policy.rs",
+        "rust/pg-spawnd/src/lib.rs",
+        "rust/pg-spawnd/src/session/placement.rs",
+        "rust/worker-core/src/host_command.rs",
+        "rust/worker-core/src/run/record.rs",
+        "rust/worker-core/src/run/lifecycle.rs",
+        "tests/test_spawnd_tools_fixture.py",
+        "rust/pg-spawnd/src/tools_list.json",
+        "src/plangraph/keeper/store_read.py"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/tools.rs",
+        "rust/pg-spawnd/src/package.rs",
+        "rust/pg-spawnd/src/package_tests.rs",
+        "rust/pg-spawnd/src/records_ps.rs",
+        "docs/spawner-sessions.md",
+        "changelog.d/SPAWNER-PACKAGE-SESSIONS.md",
+        "rust/pg-spawnd/src/lane_keeper.rs",
+        "rust/pg-spawnd/src/package_transport.rs",
+        "docs/spawner-ps.md",
+        "capabilities.toml",
+        "docs/native-writer-progress-admission.md",
+        "docs-map.d/0d730af07d169557f8cb635eb19bec0e22459263bdb7881e3366842b8ae46a75.map",
+        "docs-map.d/adbe384f70e2d89fdfe47fcdee95b6accd5df5a0b37114a552e1881bc4238ce6.map",
+        "docs-map.d/e3a5abd774ddc0ec56a76b7985b22c4fb6a9a3f82390d6595ee5299b55bea39a.map"
+      ],
+      "exports": [
+        "plangraph_package_launch"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd package_sessions_",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "migration",
+        "live-step"
+      ],
+      "estimate_tokens": 15800
+    }
+  }
+}

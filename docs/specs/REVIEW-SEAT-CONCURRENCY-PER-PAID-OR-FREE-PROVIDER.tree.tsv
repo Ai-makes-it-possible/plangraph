@@ -1,0 +1,21 @@
+path	disposition	required	row IDs	label
+catalog/ai-registry.json	write	yes	E1	changed (budget 45 lines)
+catalog/ai-registry.schema.json	write	yes	E1	changed (budget 45 lines)
+rust/pg-spawnd/src/seat_admission.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/seat_occupancy.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/seat_fallback.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/placement.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/seat_catalog.rs	write	yes	E1	new (budget 160 lines)
+rust/pg-spawnd/tests/review_seat_capacity.rs	write	yes	E1 B1 B2 X1 X2	new (budget 200 lines)
+docs/routing.md	write	yes	E1	changed (budget 45 lines)
+capabilities.toml	write	yes	E1	changed (budget 45 lines)
+changelog.d/review-seat-plan-capacity.md	write	yes	E1	new (budget 1 lines)
+docs/SPAWNER.md	write	yes	E1	changed (budget 45 lines)
+rust/pg-spawnd/src/runs.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/review_retry.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/spawn.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/review_part_shadow.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/review_split.rs	write	yes	E1	changed (budget 60 lines)
+docs-map.d/<fragment>.map	write	yes	E1	new (budget 2 one-line fragments)
+rust/pg-spawnd/src/review_part_executor.rs	read	yes	E1	base
+src/plangraph/planner/route_policy.json	read	yes	E1	base

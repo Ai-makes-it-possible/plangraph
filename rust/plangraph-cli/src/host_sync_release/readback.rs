@@ -15,7 +15,9 @@ use std::{
 #[derive(Clone, Copy)]
 pub(super) enum Readback {
     Full,
-    Preview,
+    Receipted {
+        preview: bool,
+    },
     Reader,
     Artifacts,
     #[cfg(target_os = "linux")]
@@ -58,12 +60,18 @@ pub(super) fn readback(
     verify_installed(&binary_dir(home), &receipt)?;
     if matches!(
         scope,
-        Readback::Full | Readback::Preview | Readback::Artifacts
+        Readback::Full | Readback::Artifacts | Readback::Receipted { .. }
     ) {
         super::claude_hooks::verify(repo, expected, home)?;
     }
-    if matches!(scope, Readback::Full | Readback::Preview) {
-        super::units::verify(repo, &release, home, &receipt.units)?;
+    if matches!(scope, Readback::Full | Readback::Receipted { .. }) {
+        super::units::verify(
+            repo,
+            &release,
+            home,
+            &receipt.units,
+            matches!(scope, Readback::Receipted { .. }),
+        )?;
     }
     if git(repo, &["rev-parse", "HEAD"])? != *head {
         return Err(io::Error::other(
@@ -71,7 +79,10 @@ pub(super) fn readback(
         ));
     }
     let (process_reader_current, process_reader_artifact_current) = reader_readback(
-        matches!(scope, Readback::Full | Readback::Reader),
+        matches!(
+            scope,
+            Readback::Full | Readback::Reader | Readback::Receipted { preview: false }
+        ),
         |_live| {
             #[cfg(target_os = "linux")]
             {

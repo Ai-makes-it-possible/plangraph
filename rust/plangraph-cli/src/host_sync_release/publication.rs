@@ -4,7 +4,6 @@ use super::{
     ReleaseStamp,
 };
 use crate::deploy_manifest::stamp::ArtifactRecord;
-#[cfg(target_os = "linux")]
 use crate::land::deploy_host::{RealSys, Sys};
 use std::{collections::BTreeMap, fs, io, io::Write, path::Path};
 
@@ -17,6 +16,18 @@ pub(super) struct InstallHost<'a> {
 }
 
 impl<'a> InstallHost<'a> {
+    /// Use the same user manager for preflight and release publication.
+    pub(super) fn systemd(&self) -> &dyn Sys {
+        #[cfg(target_os = "linux")]
+        {
+            self.sys
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            &RealSys
+        }
+    }
+
     /// Use the local host's commands with the caller's rollout identity.
     pub(super) fn local(home: &'a Path, _name: &'a str) -> Self {
         Self {

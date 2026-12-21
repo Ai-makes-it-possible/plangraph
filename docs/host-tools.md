@@ -46,8 +46,6 @@ build process running and a nonblocking exclusive lease on the sibling
 `<target>.plangraph-lock` file. Spawner runs hold shared leases on that same
 file; cleanup skips a leased root and holds its exclusive lease through scanning
 and deletion. The lock file stays in place after release.
-The idle Cargo pool sweep also removes orphaned disposable fast-check locks
-after taking the exclusive lease. See [disk admission and build mounts](operations/spawner-disk-admission.md).
 
 On approved x86-64 Linux and WSL hosts, install the pinned sccache 0.21.0 with
 `plangraph setup apply --component sccache`. The installer checks both the
@@ -647,6 +645,8 @@ admission checks the configured byte floors. On Linux it checks that configured
 mounts are present. On Windows it checks writable fixed volumes. The profile
 commands and readiness probe verify mounts before sampling free space. Both
 readiness output formats report a host with drive drift as unready.
+The disk hygiene profile readback uses the shipped unit's environment file
+list to recognize operator overrides, including the shared hand-writer file.
 
 Configure the work-copy library with `PLANGRAPH_WORK_COPY_DSN` and the
 registered host ID in `PLANGRAPH_WORK_COPY_HOST` or `HOST_LINK_ID`. Use a
@@ -725,3 +725,21 @@ Host sync records these findings in the oversight inbox so each distinct drift
 can be tracked until the profile recovers.
 The native Codex readiness commit probe creates its source and linked checkout
 under the managed project runs directory when the host has a configured work root.
+
+## Host release activation
+
+Host sync checks deployment roles and site inputs before advancing the checkout
+or publishing binaries. An unresolved role refuses installation. Set
+`PG_HOST_ROLES`, write `host-roles`, or set the local registry entry's
+`env.PG_HOST_ROLES` when the role cannot be resolved. A family with missing site
+inputs waits for them while the rest of the release installs. The receipt names
+the missing inputs per family and records
+`owner_hold` for held timers. Use `host-sync --check-release REPO HEAD` to read
+the unit dispositions.
+The scheduled cycle verifies an installed and receipted release before running
+candidate preflight. A marker release restores timer enablement suspended by host
+sync, and a mask prevents writes to the entire family.
+
+The timer uses the default `host-sync.json` policy. Each follower waits for
+the configured canary's healthy receipt for the exact candidate revision.
+See the [host release runbook](../deploy/systemd/README.md#host-release-binaries).

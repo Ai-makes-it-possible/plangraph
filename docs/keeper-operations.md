@@ -176,7 +176,7 @@ separate, indented Needs reconcile, In progress and Unknown sections; only
 startable rows retain the top-level `key | ...` line format. `-n` caps only
 startable work. `ready --needs-reconcile` prints only dropped rows and their
 reconciliation reasons (also available as JSON); it requires the keeper.
-Untouched age and superseded-premise context remain informational, matching claim.
+Untouched age, superseded-premise context and [spec landings](specs/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.md#decision-sources) remain informational, matching claim.
 Merged trailers, branch topology and open PR heads share a per-repository cached
 index (10 seconds), refreshed from origin. All candidate rows are checked;
 ready performs no per-item git/gh calls. Failed origin fetches never classify
@@ -444,9 +444,29 @@ The deploy smoke requires `keeper: native merge refresh installed` in the journa
 for the restarted invocation. Verify that record before comparing scan counts.
 
 `pg-merge-close.service` calls `plangraph merge-close --keeper-scope` with the Keeper system credential.
-It warms the range before locking, closes in pages, and publishes or queues the snapshot after unlocking.
-A complete apply advances the private state directory's cursors for successful repositories and retains pending keys.
-Failed repositories retain their cursors. The journal reports partial deliveries as `merged-part`.
+It warms the range, selects candidates and prepares their Git evidence on a
+committed reader. The existing Store transaction borrows the writer connection
+for current-item, pinned-ref and review checks and writes. It reuses the merge
+proof and cited Git parts for that pinned item. The watched
+`reconcile-merged --dry-run` computes the report outside the writer lock and
+takes the lock briefly to record the alert observation.
+Native Keeper `request_timing` records include signed `rss_delta_kib` when both
+process RSS samples are available. Concurrent requests and background refreshes
+can affect this process-wide number.
+A first scheduled pass reads verified merge-close evidence from Keeper and
+takes the newest recorded merge on each repository's first-parent history.
+The pass also revisits earlier pending deliveries and initializes repositories
+without a recorded merge from the verified scan.
+A complete apply advances the private state directory's cursors only for
+repositories whose pinned indexes were evaluated. A repo without a verified
+pin or warmed index stays eligible for bootstrap on the next scheduled pass.
+Applying reports expose initial seeds in `seeded_from` and retain evaluated
+pending keys. The journal reports partial deliveries as `merged-part`.
+
+Throughput collection uses the same bounded forge association reader for
+first-parent commits on main. Its membership report keeps the merged PR's
+original head and landed commit separately. A single-parent landing requires
+a forge-proved single-commit PR to attribute that commit to the PR.
 
 Keeper reports `spec_only_landing` when no contributing commit touches a path outside
 `docs/specs/`, `changelog.d/` and `docs-map.d/*.map`. Multi-item landings require the
@@ -462,16 +482,15 @@ disposition. The listed refusal retains `deploy_pending`.
 The hold and role exclusions explain the refusal in the report. Closing an
 item still requires Keeper's deployment evidence.
 
-Run `plangraph merge-close --keeper-scope --full` once to rebuild the historical
-index, apply eligible items, and seed the cursors. The same explicit command
-repairs a rewritten cursor and adds a newly registered repository. The full
+Run `plangraph merge-close --keeper-scope --full` to rebuild the historical
+index, apply eligible items, and repair rewritten cursors. The full
 generation runs outside the usual 180-second budget. A full apply retains
 pending keys even when an explicit revision hint or an early refusal leaves
 them without a repository index entry.
 
 For a read-only controller check use `plangraph merge-close --keeper-scope
---dry-run`. To check an unseeded repository, add `--since` followed by its
-registered name and full commit ID joined with an equals sign. Keeper fetches
+--dry-run`. Only previews accept `--since` with a registered name and full
+commit ID joined by an equals sign. Keeper fetches
 the preview into disposable refs and returns the refresh elapsed time and
 close dispositions. The journal records its refresh stages. Preview calls
 leave the cursor and item state untouched.

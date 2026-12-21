@@ -1,5 +1,6 @@
 //! Exercise the installed native control through Keeper's authenticated write dispatcher.
-use super::{json, Ledger, Python};
+use super::{Ledger, Python};
+use serde_json::json;
 
 pub(super) fn exercise_native_control(py: &Python) {
     let root = tempfile::tempdir().unwrap();
@@ -67,7 +68,7 @@ pub(super) fn exercise_native_control(py: &Python) {
     run(FAILED_REFRESH);
 }
 
-const BOOTSTRAP: &str = r#"
+pub(super) const BOOTSTRAP: &str = r#"
 import json
 from contextlib import nullcontext
 from pathlib import Path

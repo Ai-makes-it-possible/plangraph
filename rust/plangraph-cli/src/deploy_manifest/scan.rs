@@ -258,27 +258,27 @@ pub fn unit_env_files(
     for unit in unit_files {
         let path = repo.join("deploy").join(unit);
         let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        for line in text.lines() {
-            let Some(("EnvironmentFile", value)) =
-                line.split_once('=').map(|(k, v)| (k.trim(), v.trim()))
-            else {
-                continue;
-            };
-            // systemd reads the rest of the line as the path, spaces included and quotes not special.
-            let value = value.trim_start_matches('-');
-            if value.is_empty() {
-                continue; // an empty setting only clears the list
-            }
-            // Outside the two plangraph directories the whole path stays: the manifest holds file names
-            // under those directories only, so such a file is reported, never skipped.
-            let name = ["%h/.config/plangraph/", "/etc/plangraph/"]
-                .iter()
-                .find_map(|dir| value.strip_prefix(dir))
-                .unwrap_or(value);
+        for (name, _) in environment_files(&text) {
             out.insert((unit.clone(), name.to_owned()));
         }
     }
     Ok(out)
+}
+
+/// Read environment declarations with their normalized manifest names and optionality.
+pub(crate) fn environment_files(text: &str) -> impl Iterator<Item = (&str, bool)> {
+    text.lines().filter_map(|line| {
+        let ("EnvironmentFile", value) = line.split_once('=').map(|(k, v)| (k.trim(), v.trim()))?
+        else {
+            return None;
+        };
+        let path = value.trim_start_matches('-');
+        let name = ["%h/.config/plangraph/", "/etc/plangraph/"]
+            .iter()
+            .find_map(|dir| path.strip_prefix(dir))
+            .unwrap_or(path);
+        (!path.is_empty()).then_some((name, value.starts_with('-')))
+    })
 }
 
 /// `(package, bin)` of every binary target of every workspace member under `rust/`, as Cargo lists

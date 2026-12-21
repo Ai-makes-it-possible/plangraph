@@ -1,15 +1,19 @@
 //! Read transport settings without evaluating shell code or exporting credentials.
-use og_memory::http::Http;
+use crate::http::Http;
 use pg_worker_core::remote_steps::parse_env_file;
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     time::Duration,
 };
 
 const WRITER_TERMS_KEY: &str = "OG_MEMORY_WRITER_PRIVATE_TERMS_FILE";
+const READER_FILE: &str = "og-memory.env";
+const READER_BASE: &str = "OG_MEMORY_BASE_URL";
+const READER_TOKEN: &str = "OG_MEMORY_TOKEN_FILE";
 
 /// Honor process settings first, then the per-user transport config.
-pub(crate) fn configured_transport(writer: bool, timeout: Duration) -> Result<Http, &'static str> {
+pub fn configured_transport(writer: bool, timeout: Duration) -> Result<Http, &'static str> {
     let (file, base_key, token_key, missing) = if writer {
         (
             "og-memory-writer.env",
@@ -18,12 +22,7 @@ pub(crate) fn configured_transport(writer: bool, timeout: Duration) -> Result<Ht
             "WriterHttpUnconfigured",
         )
     } else {
-        (
-            "og-memory.env",
-            "OG_MEMORY_BASE_URL",
-            "OG_MEMORY_TOKEN_FILE",
-            "HttpUnconfigured",
-        )
+        (READER_FILE, READER_BASE, READER_TOKEN, "HttpUnconfigured")
     };
     let base = std::env::var(base_key).ok();
     let token = std::env::var_os(token_key);
@@ -33,14 +32,7 @@ pub(crate) fn configured_transport(writer: bool, timeout: Duration) -> Result<Ht
             .then(|| config_path(file))
             .flatten()
     {
-        match std::fs::read_to_string(path) {
-            Ok(config) => parse_env_file(config.trim_start_matches('\u{feff}'))
-                .map_err(|_| "HttpConfigurationUnavailable")?
-                .into_iter()
-                .collect::<std::collections::BTreeMap<_, _>>(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
-            Err(_) => return Err("HttpConfigurationUnavailable"),
-        }
+        read_env(&path)?
     } else {
         Default::default()
     };
@@ -64,6 +56,39 @@ pub(crate) fn configured_transport(writer: bool, timeout: Duration) -> Result<Ht
             .map_err(|_| "HttpConfigurationUnavailable");
     }
     Http::new(&base, Path::new(&token), timeout).map_err(|_| "HttpConfigurationUnavailable")
+}
+
+/// Validate systemd's reader settings with the runtime credential rules.
+pub fn missing_snapshot_inputs(config_dir: &Path) -> Vec<&'static str> {
+    let Ok(config) = read_env(&config_dir.join(READER_FILE)) else {
+        return vec!["valid og-memory.env"];
+    };
+    let mut missing = Vec::new();
+    if config
+        .get(READER_BASE)
+        .is_none_or(|base| !Http::snapshot_base(base))
+    {
+        missing.push("OG_MEMORY_BASE_URL for the plangraph graph");
+    }
+    if config.get(READER_TOKEN).is_none_or(|value| {
+        let path = Path::new(value);
+        !path.is_absolute() || crate::credentials::read_token(path).is_err()
+    }) {
+        missing.push(READER_TOKEN);
+    }
+    missing
+}
+
+/// Read the file layer used by the reader and writer transports.
+fn read_env(path: &Path) -> Result<BTreeMap<String, String>, &'static str> {
+    match std::fs::read_to_string(path) {
+        Ok(config) => Ok(parse_env_file(config.trim_start_matches('\u{feff}'))
+            .map_err(|_| "HttpConfigurationUnavailable")?
+            .into_iter()
+            .collect()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(_) => Err("HttpConfigurationUnavailable"),
+    }
 }
 
 /// Use the same per-user config directory as the launcher.

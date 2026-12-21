@@ -1,0 +1,1 @@
+- Preserve a PR's required CI result when editing its title, description, or base.

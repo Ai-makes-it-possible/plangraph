@@ -1,0 +1,83 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SESSION-AUTO-CLOSE-S3-FEEDER-COUNTS-RESUMABLE": {
+      "outcome": "Keep stopped lanes resumable while releasing their running capacity.",
+      "read_set": [
+        "rust/pg-session-resume/src/persist.rs",
+        "rust/plangraph-cli/src/feeder/lanes.rs",
+        "rust/plangraph-cli/src/feeder/selection.rs",
+        "rust/plangraph-cli/src/feeder/sources.rs",
+        "rust/plangraph-cli/src/feeder/mod.rs",
+        "rust/plangraph-cli/src/feeder/capacity.rs",
+        "rust/plangraph-cli/src/feeder/runtime/capacity_line.rs",
+        "rust/plangraph-cli/tests/feeder.rs",
+        "docs/writer-feeder.md",
+        "rust/plangraph-cli/tests/feeder_support/mod.rs",
+        "rust/plangraph-cli/src/feeder/run.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/feeder/sources.rs",
+        "rust/plangraph-cli/src/feeder/mod.rs",
+        "rust/plangraph-cli/src/feeder/capacity.rs",
+        "rust/plangraph-cli/src/feeder/runtime/capacity_line.rs",
+        "rust/plangraph-cli/tests/feeder.rs",
+        "docs/writer-feeder.md",
+        "changelog.d/SESSION-AUTO-CLOSE-S3.md",
+        "rust/plangraph-cli/tests/feeder_support/mod.rs",
+        "rust/plangraph-cli/src/feeder/resume_markers.rs",
+        "rust/plangraph-cli/src/feeder/run.rs",
+        "rust/plangraph-cli/src/feeder/lanes.rs"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo nextest run --offline --locked --manifest-path rust/Cargo.toml --no-tests=fail -p plangraph-cli -E 'binary(=feeder) & test(=stopped_lane_releases_slot_and_retains_ownership)'",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 11700
+    }
+  },
+  "spec_facts": {
+    "verification": [
+      {
+        "id": "X1",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B1",
+        "path": "rust/plangraph-cli/tests/feeder.rs",
+        "name": "stopped_lane_releases_slot_and_retains_ownership",
+        "label": "new",
+        "detail": "Cover stopped PS rows, duplicate stale live rows and absent live rows with retained admission evidence. Verify exactly one resumable count, no running slot or RAM charge and continued item/file exclusion. Verify a newer running launch supersedes stale stopped evidence.",
+        "cargo_target": "feeder",
+        "test_path": "stopped_lane_releases_slot_and_retains_ownership"
+      }
+    ],
+    "docs_map_prerequisites": [
+      {
+        "owner": "docs-map owner",
+        "source": "rust/plangraph-cli/src/feeder/resume_markers.rs",
+        "target": "docs/writer-feeder.md",
+        "keeper_key": "plangraph:SESSION-CLOSE-DOCS-MAP",
+        "key_status": "proposed for registration"
+      }
+    ],
+    "dependencies": [
+      {
+        "key": "plangraph:SESSION-CLOSE-DOCS-MAP",
+        "requirement": "Proposed for registration. Policy owner lands the new feeder marker module mapping."
+      },
+      {
+        "key": "plangraph:SESSION-CLOSE-RESUME-ON-FINDINGS",
+        "requirement": "Running/stopped lane marker projection landed before feeder consumption."
+      }
+    ]
+  }
+}

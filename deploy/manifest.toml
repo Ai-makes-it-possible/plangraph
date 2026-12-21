@@ -5,6 +5,9 @@
 # ~/.config/plangraph/host-roles or its host registry environment.
 # env_family names the `host-sync --install-env` family that creates the env files from documented defaults;
 # without it a missing env file is reported by name for the operator (secrets are never created).
+# config_files declares additional Plangraph config files. Host sync reports missing inputs without
+# activating the family. config_probe validates application-specific settings.
+# hold_file names an operator marker to disarm its timer.
 # dir names the directory under deploy/ that holds the unit files when it is not deploy/systemd ("." is deploy/ itself).
 # installer names the script and step that render a template unit (*.in, or @ROOT@ placeholders) into the installed
 # units, the unit names it writes (renders) and the one it enables (enable); the files above are sources, not installed names.
@@ -38,6 +41,7 @@ name = "plangraph-host-sync"
 files = ["plangraph-host-sync.service", "plangraph-host-sync.timer"]
 hosts = ["all"]
 env_files = ["host-sync.env", "hand-writer-reaper.env"]
+config_files = ["host-sync.json"]
 first_run = "the host-sync timer reports an installed SHA or a finding in the attended inbox"
 
 [[unit]]
@@ -124,7 +128,7 @@ first_run = "systemctl --user start pg-five-numbers.service exits 0 and publishe
 name = "pg-disk-hygiene"
 files = ["pg-disk-hygiene.service", "pg-disk-hygiene.timer"]
 hosts = ["all"]
-env_files = ["plangraph.env", "host-link.env", "disk-hygiene-service.env|disk-hygiene.env"]
+env_files = ["plangraph.env", "host-link.env", "hand-writer-reaper.env", "disk-hygiene-service.env|disk-hygiene.env"]
 env_family = "disk-hygiene"
 first_run = "pg-disk-hygiene --repo REPO --root WORKTREES --pins PINS (dry run) lists candidates, then the service exits 0"
 
@@ -132,7 +136,7 @@ first_run = "pg-disk-hygiene --repo REPO --root WORKTREES --pins PINS (dry run) 
 name = "pg-disk-pressure"
 files = ["pg-disk-pressure.service", "pg-disk-pressure.timer"]
 hosts = ["all"]
-env_files = ["plangraph.env", "host-link.env", "disk-hygiene-service.env|disk-hygiene.env"]
+env_files = ["plangraph.env", "host-link.env", "hand-writer-reaper.env", "disk-hygiene-service.env|disk-hygiene.env"]
 env_family = "disk-hygiene"
 first_run = "pg-disk-pressure.timer is active and the first sample records build admission state"
 
@@ -148,6 +152,7 @@ name = "og-memory-copy"
 files = ["og-memory-copy.service", "og-memory-copy.timer"]
 hosts = ["all"]
 env_files = ["og-memory.env"]
+config_probe = "omnigraph_snapshot"
 first_run = "systemctl --user start og-memory-copy.service exits 0 and og-memory doctor prints the snapshot commit and age"
 
 [[unit]]
@@ -212,13 +217,15 @@ name = "pg-merge-close"
 files = ["pg-merge-close.service", "pg-merge-close.timer"]
 hosts = ["keeper"]
 env_files = ["plangraph.env"]
-first_run = "plangraph merge-close --keeper-scope --full seeds the cursor; systemctl --user start pg-merge-close.service journals a merged-not-done line"
+hold_file = "merge-close.off"
+first_run = "systemctl --user start pg-merge-close.service seeds the cursor from Keeper and journals a merged-not-done line"
 
 [[unit]]
 name = "pg-merge-close-continue"
 files = ["pg-merge-close-continue.service", "pg-merge-close-continue.timer"]
 hosts = ["keeper"]
 env_files = ["plangraph.env"]
+hold_file = "merge-close.off"
 first_run = "pg-merge-close-continue.timer is active and its service exits successfully when no scan is pending"
 
 [[unit]]
@@ -252,6 +259,7 @@ name = "pg-snapshot-pull"
 files = ["pg-snapshot-pull.service", "pg-snapshot-pull.timer", "pg-snapshot-pull-health.service"]
 # Readers pull the snapshot that the keeper publishes (D-818).
 hosts = ["worker", "wsl"]
+config_files = ["reader.json"]
 first_run = "systemctl --user start pg-snapshot-pull.service exits 0 and the local plan copy is newer"
 
 [[unit]]

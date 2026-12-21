@@ -87,6 +87,8 @@ fn run_fixture(cleanup: bool, watermark: bool) {
             .env(PIN_ENV, serde_json::to_string(&pin).unwrap())
             .env_remove("CARGO_TARGET_DIR")
             .env_remove("PG_FAST_CHECK_LEASED_SLOT")
+            // The outer nextest run exports its own profile; the fixture repository defines none.
+            .env_remove("NEXTEST_PROFILE")
             .env("PLANGRAPH_PYTHON", &python)
             .env(cargo_pool::POOL_SLOTS_ENV, "2")
             .env("PLANGRAPH_CARGO_TARGET_CAP_GB", "32")

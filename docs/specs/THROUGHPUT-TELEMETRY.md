@@ -2,7 +2,7 @@
 
 - plan_source. `plangraph:THROUGHPUT-TELEMETRY`, epoch 3, supplied Keeper digest. Imported from `e6a217012` (saved Keeper sequence 34218, plan v13 EXT-2). Rule 3.74 (D-6744), D-6790 and D-7266/D-7267.
 - base commit. `e75569ca3`
-- card SHA-256. `9a4c3de8f5872d579a4d5cdeae68d32c1e4e929ec762465e5c20e1c0a392c15c`
+- card SHA-256. `fa55e122484c1be8178143f2b03f4096a48b4ce36f0e8e1a08445c70ab27ab58`
 - tree SHA-256. `9880f197e4461c76836030f37da569a6e2c9871b7f98f7cb55d94cbe4d1fed6a`
 - evidence_after_deploy. `plangraph:DEPLOY-F8-THROUGHPUT-ENV` is done in the supplied digest. Verify existing service, input and database readback after authorized rollout of these additions. Record the comparable baseline, a later complete day with ordinary queue landings, a verified historical multipart receipt if available, and comparable paired subscription windows. Verify one day against Git and structured landing and production receipts. Missing historical evidence remains unknown.
 

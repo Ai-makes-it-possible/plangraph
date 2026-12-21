@@ -1,0 +1,56 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "RUN-RECORD-RETENTION": {
+      "outcome": "Archive settled spawner run records after 30 days in the existing scheduled reaper and keep a compact record readable through the Keeper's current interface.",
+      "read_set": [
+        "src/plangraph/keeper/run_records.py",
+        "src/plangraph/fleet_snapshot.py",
+        "rust/worker-core/src/sweep_runs.rs",
+        "rust/worker-core/src/run/record.rs",
+        "rust/pg-spawnd/src/run_owner_client.rs",
+        "deploy/systemd/pg-worktree-sweep.service",
+        "rust/plangraph-cli/src/throughput/runs.rs",
+        "rust/worker-core/src/run/record_io.rs",
+        "docs/specs/HAND-WRITER-CLONE-REAPER.md"
+      ],
+      "write_set": [
+        "rust/worker-core/src/bin/pg-worktree-sweep.rs",
+        "rust/worker-core/src/reaper.rs",
+        "rust/worker-core/src/reaper/run_retention.rs",
+        "rust/pg-spawnd/src/records.rs",
+        "rust/pg-spawnd/src/records_inventory.rs",
+        "rust/worker-core/tests/run_record_retention.rs",
+        "rust/pg-spawnd/src/runs_record_tests.rs",
+        "rust/worker-core/src/reap_run_dirs.rs",
+        "docs/spawner-ps.md",
+        "docs/pg-reap.md",
+        "capabilities.toml",
+        "changelog.d/RUN-RECORD-RETENTION.md",
+        "docs-map.d/26ee58765551ae103f57ce0b09ca19f7f9fb230e971c42d92a2371210f6911a8.map",
+        "docs-map.d/986fa8340bf00dea1a42807dc4d9122cf4b606e0e89dafc43bdc3c595f72a473.map"
+      ],
+      "exports": [
+        "pg-worktree-sweep",
+        "pg-spawnd result",
+        "Keeper RunRecordCache"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test run_record_retention scheduled_run_retention && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd archived_run_record",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "public-contract",
+        "migration"
+      ],
+      "estimate_tokens": 23000
+    }
+  }
+}

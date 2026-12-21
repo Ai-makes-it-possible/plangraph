@@ -1,0 +1,10 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/land/accept_policy.rs	write	25	Rule::matches_family → isolated installed family source and strict input	changed
+rust/plangraph-cli/src/land/accept_tests.rs	write	115	D-6804 full accept-gate fixture | new tests: gpt_high_with_metadata_and_another_writer_family_counts_alone_through_accept_gate, gpt_high_with_metadata_refuses_mixed_blank_unknown_and_same_family	changed
+rust/worker-core/src/writer_families.rs	write	35	shared installed resolver wrapper used from the train gate	changed
+rust/worker-core/src/writer_families_tests.rs	write	92	isolation failure and installed-source fixtures | new tests: the_isolation_probe_fails_when_the_import_fails, resolver_is_the_installed_one_not_the_checkout	changed
+docs/spawner-reliability.md	write	14	D-6804 evidence and resolver provenance	changed
+capabilities.toml	write	8	update the existing capability or document the new surface	changed
+docs/landing-train.md	write	15	Document exact-head train acceptance and refusal on unavailable family resolution	changed
+docs/SPAWNER.md	write	15	Document trusted installed family resolution for sole GPT acceptance	changed
+changelog.d/TRAIN-GPT-ALONE-D6804.md	write	4	implementation and deploy disposition	new

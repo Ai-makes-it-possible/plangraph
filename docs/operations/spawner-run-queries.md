@@ -2,7 +2,7 @@
 
 Host sync installs `plangraph-spawn` beside `pg-spawnd` in the user bin directory. The launcher uses that sibling even when PATH contains another executable. `plangraph-spawn --version` prints the sibling's package version without opening run state.
 
-The `runstate_generation` fixture installs the launcher from a disposable worker release. Its checkout carries the unit files selected by the real deployment manifest, and a local systemd stand-in records enablement for release readback.
+The `runstate_generation` fixture installs the launcher from a disposable worker release. Its checkout carries the unit files selected by the real deployment manifest. The fixture supplies the host-sync policy and environment file so release readback can verify timer enablement recorded by a local systemd stand-in. Families that require other site inputs can remain withheld.
 
 Use `plangraph-spawn --state PATH status RUN_ID`, `wait RUN_ID`, `ps`, or `result RUN_ID` to read run metadata. For remote origin receipts these commands use the executing host's lifecycle journal, including for research runs without an item or a placed checkout. Wait follows a completed run's continuation within the original timeout. The checkout entry `tools/plangraph-spawn` and the Python module remain available for explicit compatibility use. Installed `spawn --wait SECONDS` uses the legacy adapter to admit work, then follows the admitted receipt with the Rust wait. See [Cross-host ps](../spawner-ps.md#owner-projection) for the owner cursor and outage behavior.
 Never use `pgrep -f` wait loops, including in writer/seat briefs: they can match
