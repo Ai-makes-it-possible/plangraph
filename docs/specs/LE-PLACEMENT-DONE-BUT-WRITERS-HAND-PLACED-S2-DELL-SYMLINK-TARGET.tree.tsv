@@ -1,38 +1,32 @@
 path	disposition	budget	entry points	status
 rust/pg-spawnd/src/native_writer_cargo.rs	write	95	Resolve and retain one canonical target, split inline tests out	changed
 rust/pg-spawnd/src/native_writer_cargo_tests.rs	write	225	Relocate existing cargo module tests without changing assertions	new
-rust/pg-spawnd/src/native_writer_commands.rs	write	45	Claim the prelaunch activation and record native preparation failure	changed
-rust/pg-spawnd/src/native_writer_policy.rs	write	10	Stamp bounded prelaunch ownership in the existing admission projection	changed
-rust/pg-spawnd/src/reconcile_supervisors.rs	write	64	Settle expired native prelaunch records through the existing owner reader	changed
-rust/worker-core/src/run/native_launch_failure.rs	write	215	Shared failure projection, prelaunch deadline and stdin handling	new
-rust/worker-core/src/run/mod.rs	write	2	Register the shared failure projection and supervisor guard	changed
-rust/pg-spawnd/src/writer_control.rs	write	5	Reuse the same native supervisor guard as the failure projection	changed
-rust/plangraph-cli/src/port_commands.rs	write	15	Dispatch native-launch-failure Rust bridge	changed
+rust/pg-spawnd/src/native_writer_commands.rs	write	45	Atomically claim initial admission immediately after the supervisor guard and type early failures	changed
+rust/pg-spawnd/src/native_admission.rs	write	35	Extend prerequisite owner with typed launch and Cargo lease evidence	changed
+rust/worker-core/src/run/native_launch_failure.rs	write	125	Typed failure and public Cargo lease evidence projection for the shared owner	new
+rust/worker-core/src/run/mod.rs	write	2	Register the shared failure projection	changed
 rust/pg-spawnd/src/native_writer.rs	write	22	Persist one typed launch cause and derive the legacy retry string	changed
 rust/pg-spawnd/src/native_writer_host.rs	write	20	Carry verified path and typed Cargo/Codex spawn failure	changed
-rust/pg-spawnd/src/native_writer_tools.rs	write	24	Report harness metadata only through the existing sandbox-check probe	changed
+rust/pg-spawnd/src/native_writer_tools.rs	write	28	Sandbox-only native metadata and Rust version capture duration seam	changed
+rust/pg-spawnd/src/native_writer_tools_tests.rs	write	50	X4 native_version_timeout_reports_unknown	new
 rust/worker-core/src/cargo_target_links.rs	write	95	Resolve only pinned-root relocations and record identity	changed
-rust/worker-core/src/cargo_cache.rs	write	32	Canonical launch guard and mount-anchored path handoff	changed
+rust/worker-core/src/cargo_cache.rs	write	45	Canonical launch guard, mount handoff and verified contention evidence	changed
 rust/worker-core/src/cargo_run_target.rs	write	42	Lease, seed and reclaim the verified physical target	changed
 rust/worker-core/src/cargo_pool.rs	write	49	Pass canonical physical pool to existing pool operations	changed
 rust/worker-core/src/cargo_run_target_sweep.rs	write	30	Sweep managed leaves through the verified physical pool	changed
 rust/pg-spawnd/tests/native_writer_relocation.rs	write	360	E1 native_writer_launches_with_relocated_cargo_target; B1 native_writer_refuses_unverified_cargo_relocations; B2 native_launch_failure_preserves_type_and_message	new
-rust/plangraph-cli/tests/native_launch_failure.rs	write	130	X1 native_launch_failure_port_records_original_error	new
-rust/pg-spawnd/tests/native_tools.rs	write	50	X2 native_tools_record_absolute_paths_and_refuse_nonexecutables	changed
-rust/pg-spawnd/tests/native_spawn_handoff.rs	write	290	B3 native_spawn_recovers_when_failure_bridge_is_unavailable; X3 native_spawn_persists_probe_metadata_with_placement_host	new
-src/plangraph/spawner/overflow.py	write	1	Delete mixed import and harness stamp; use one Rust call to replace catch body	changed
-src/plangraph/spawner/exit_outcome.py	write	0	Delete the migrated launch recorder and native harness helper	changed
+rust/pg-spawnd/tests/native_tools.rs	write	42	X2 native_tools_record_absolute_paths_and_refuse_nonexecutables	changed
+rust/pg-spawnd/tests/native_spawn_handoff.rs	write	350	X1 native_admission_preserves_cargo_lease_fault_evidence; B3 native_admission_claim_and_timeout_preserve_the_owner_record; X3 native_spawn_persists_probe_metadata_with_placement_host	new
+src/plangraph/spawner/exit_outcome.py	write	0	Delete unused launch recorder and native harness helper after the prerequisite	changed
 tests/test_harness_recorded_per_run.py	write	0	Delete the migrated native harness test case; preserve other harness coverage	changed
 docs/native-codex-writer.md	write	25	Native symlink and failure semantics	changed
-docs/placement-rules.md	write	8	Document deadline and recovery of the provisional writer place	changed
 docs/host-tools.md	write	15	Verified work mount relocation and cleanup boundary	changed
 deploy/systemd/README.md	write	8	Mapped documentation for the pool sweep change	changed
-docs/ci-gate.md	write	8	Mapped documentation for the Rust command bridge	changed
-docs/SPAWNER.md	write	12	Owner records of native placement failure	changed
-capabilities.toml	write	9	Native failure projection and drive relocation capability	changed
+docs/SPAWNER.md	write	12	Typed native placement failure and shared admission receipt	changed
+capabilities.toml	write	9	Native failure evidence and verified drive relocation capability	changed
 changelog.d/native-cargo-relocation.md	write	8	Incident fix release note	new
 docs-map.d/<native-cargo-test-fragment>.map	write	1	Map exact source rust/pg-spawnd/src/native_writer_cargo_tests.rs	new
+docs-map.d/<native-writer-tools-test-fragment>.map	write	1	Map exact source rust/pg-spawnd/src/native_writer_tools_tests.rs	new
 docs-map.d/<native-launch-failure-source-fragment>.map	write	1	Map exact source rust/worker-core/src/run/native_launch_failure.rs	new
-docs-map.d/<native-launch-failure-test-fragment>.map	write	1	Map exact source rust/plangraph-cli/tests/native_launch_failure.rs	new
 docs-map.d/<native-relocation-test-fragment>.map	write	1	Map exact source rust/pg-spawnd/tests/native_writer_relocation.rs	new
 docs-map.d/<native-spawn-handoff-test-fragment>.map	write	1	Map exact source rust/pg-spawnd/tests/native_spawn_handoff.rs	new
