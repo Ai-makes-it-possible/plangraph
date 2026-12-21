@@ -3,7 +3,7 @@
 - plan_source. Supplied keeper digest for `plangraph:CAPPED-REVIEW-SEAT-POOL` in batch sb19-1102. SHA-256 of the reviewed input 22f5d0af58ccd4112a3dcb5468ccedc0ec9fa3130b3ce6cb41387d9eac42d70d
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
 - card SHA-256. 5f50a35b5ff988849139f620a40baf36480205b06efa33dac1888cec9064abd6
-- tree SHA-256. 90e46e52fbe1e1eeb1aeee71f7b0c946dcadd5ec264d0ce55cdf1aabcb6966c1
+- tree SHA-256. 4851db7404e3b751451add3a5ec401855efb28ac8c303e1bfbd00a2f5e2497da
 - evidence_after_deploy. Deploy through the pr2-owned entry and record pool cap, an occupied-slot refusal, concurrent hygiene and a survivor that keeps its slot after cancellation.
 
 ## Objective

@@ -8,13 +8,20 @@ docs/specs/CATEGORY-RANK-CORE.tree.tsv	read	yes	E1	predecessor ownership and tes
 docs-map.d/b6c7fe7939194b181c015e0a056b5e07f134a79afa7f964e0d29d3d1ca3f8143.map	read	yes	E1	mapping supplied by prerequisite, entry 1
 docs-map.d/2d5d7d474cc7bac71b430d27e4cc0e55a63e47b2b2df0d41cba79dae233c2e25.map	read	yes	E1	mapping supplied by prerequisite, entry 2
 rust/plangraph-cli/tests/feeder_contracts.rs	read	yes	E1	Existing priority-order heldout control
-rust/plangraph-cli/src/keeper_policy/category/ready.rs	write	yes	E1	changed after prerequisite, keep the comparator and wave logic at most 400 lines or return for a scoped split
-rust/plangraph-cli/src/feeder/form.rs	write	yes	E2	changed, about 45 lines, ready envelope projection consumption
-rust/plangraph-cli/src/feeder/mod.rs	write	yes	E2	changed, about 40 lines, typed Task ready rank fields
-rust/plangraph-cli/src/feeder/selection.rs	write	yes	E2	changed, about 95 lines, shared comparison and skip rank
-rust/plangraph-cli/src/feeder/workflow.rs	write	yes	E2	changed, about 45 lines, rank in eligible candidate exclusions
-rust/plangraph-cli/tests/item_categories.rs	write	yes	E1	changed after prerequisite, rank parity fixture and predecessor docs-map coverage
-rust/plangraph-cli/tests/feeder_batches.rs	write	yes	E2	changed, about 110 lines, wave and unblocks selection
-changelog.d/FEEDER-ORDER-USES-PLAN-WAVE-AND-UNBLOCKS-COUNT.md	write	yes	E1	new, about 12 lines, release fragment
-docs/KEEPER.md	write	yes	E1	changed, up to six net added lines, document native ready rank and provenance
-docs/writer-feeder.md	write	yes	E2	changed, document rank parity and skipped-candidate diagnostics
+rust/plangraph-cli/src/keeper_policy/category/ready.rs	write	yes	E1	changed after Core. Extend comparator by delegation [final line budget 400]
+rust/plangraph-cli/src/feeder/form.rs	write	yes	E2	changed. Delegate rank decoding and envelope projection [final line budget 200]
+rust/plangraph-cli/src/feeder/mod.rs	write	yes	E2	changed. Register helper and replace existing DTO wiring in place [final line budget 400]
+rust/plangraph-cli/src/feeder/selection.rs	write	yes	E2	changed. Extract existing rank helpers and delegate to the Core comparator [legacy no-growth ceiling 402]
+rust/plangraph-cli/src/feeder/workflow.rs	write	yes	E2	changed. Delegate rank in skip records [final line budget 400]
+rust/plangraph-cli/tests/item_categories.rs	write	yes	E1	changed after Core. Register the nested wave test and share existing fixture [final line budget 400]
+rust/plangraph-cli/tests/feeder_batches.rs	write	yes	E2	changed. Register nested wave tests and move fixture code before adding cases [legacy no-growth ceiling 639]
+changelog.d/FEEDER-ORDER-USES-PLAN-WAVE-AND-UNBLOCKS-COUNT.md	write	yes	E1	new. Release fragment [final line budget 12]
+docs/KEEPER.md	write	yes	E1	changed. Replace one ready-guide sentence with a pointer [legacy no-growth ceiling 994]
+docs/writer-feeder.md	write	yes	E2	changed. Replace the existing ordering summary with a pointer [final line budget 400]
+rust/plangraph-cli/src/feeder/plan_wave.rs	write	yes	E1 E2	new. Scoped wire rank decoding, wave inputs and skip-rank projection [final line budget 250]
+rust/plangraph-cli/tests/item_categories/plan_wave.rs	write	yes	E1 X1	new. Named production ready parity case [final line budget 180]
+rust/plangraph-cli/tests/feeder_batches/plan_wave.rs	write	yes	E2 X2	new. Named feeder batch and skip-rank case [final line budget 220]
+docs/keeper/plan-wave-ready.md	write	yes	E1 E2	new. Published ordering and diagnostics guidance [final line budget 100]
+docs-map.d/1dc1bd2fc94b10f94797e40ca1a4677bb755b0c390b639f5708ca3a0986bb1d7.map	write	yes	E1 E2	new. rust/plangraph-cli/src/feeder/plan_wave.rs -> docs/keeper/plan-wave-ready.md [final line budget 1]
+docs-map.d/956bb5c44c7e63ca432383002edb22a9b1bdc7ce516031a06097721d6513636b.map	write	yes	E1	new. rust/plangraph-cli/tests/item_categories/plan_wave.rs -> docs/keeper/plan-wave-ready.md [final line budget 1]
+docs-map.d/627f856c0ac0ed6aa99d4ffb1f9193758a0e0cfdcf6a5bd4a0f6616cd4f97c69.map	write	yes	E2	new. rust/plangraph-cli/tests/feeder_batches/plan_wave.rs -> docs/keeper/plan-wave-ready.md [final line budget 1]

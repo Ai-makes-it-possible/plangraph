@@ -24,11 +24,18 @@
         "rust/plangraph-cli/tests/feeder_batches.rs",
         "changelog.d/FEEDER-ORDER-USES-PLAN-WAVE-AND-UNBLOCKS-COUNT.md",
         "docs/KEEPER.md",
-        "docs/writer-feeder.md"
+        "docs/writer-feeder.md",
+        "rust/plangraph-cli/src/feeder/plan_wave.rs",
+        "rust/plangraph-cli/tests/item_categories/plan_wave.rs",
+        "rust/plangraph-cli/tests/feeder_batches/plan_wave.rs",
+        "docs/keeper/plan-wave-ready.md",
+        "docs-map.d/1dc1bd2fc94b10f94797e40ca1a4677bb755b0c390b639f5708ca3a0986bb1d7.map",
+        "docs-map.d/956bb5c44c7e63ca432383002edb22a9b1bdc7ce516031a06097721d6513636b.map",
+        "docs-map.d/627f856c0ac0ed6aa99d4ffb1f9193758a0e0cfdcf6a5bd4a0f6616cd4f97c69.map"
       ],
       "exports": [
-        "rust/plangraph-cli/tests/item_categories.rs:keeper_feeder_rank_agree_for_accepted_plan_waves",
-        "rust/plangraph-cli/tests/feeder_batches.rs:earlier_wave_then_more_unblocks_reaches_the_batch_first"
+        "rust/plangraph-cli/tests/item_categories/plan_wave.rs:keeper_feeder_rank_agree_for_accepted_plan_waves",
+        "rust/plangraph-cli/tests/feeder_batches/plan_wave.rs:earlier_wave_then_more_unblocks_reaches_the_batch_first"
       ],
       "forbid_paths": [
         ".github/",
@@ -37,7 +44,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "sh -ec 'out=$(cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test item_categories keeper_feeder_rank_agree_for_accepted_plan_waves -- --exact --format pretty --color never); printf \"%s\\n\" \"$out\"; printf \"%s\\n\" \"$out\" | grep -Fxq \"test keeper_feeder_rank_agree_for_accepted_plan_waves ... ok\"' && sh -ec 'out=$(cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_batches earlier_wave_then_more_unblocks_reaches_the_batch_first -- --exact --format pretty --color never); printf \"%s\\n\" \"$out\"; printf \"%s\\n\" \"$out\" | grep -Fxq \"test earlier_wave_then_more_unblocks_reaches_the_batch_first ... ok\"'",
+      "check_cmd": "sh -ec 'out=$(cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test item_categories plan_wave::keeper_feeder_rank_agree_for_accepted_plan_waves -- --exact --format pretty --color never); printf \"%s\\n\" \"$out\"; printf \"%s\\n\" \"$out\" | grep -Fxq \"test plan_wave::keeper_feeder_rank_agree_for_accepted_plan_waves ... ok\"' && sh -ec 'out=$(cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_batches plan_wave::earlier_wave_then_more_unblocks_reaches_the_batch_first -- --exact --format pretty --color never); printf \"%s\\n\" \"$out\"; printf \"%s\\n\" \"$out\" | grep -Fxq \"test plan_wave::earlier_wave_then_more_unblocks_reaches_the_batch_first ... ok\"'",
       "heldout_check": "sh -ec 'out=$(cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_contracts feeder_orders_by_effective_priority -- --exact --format pretty --color never); printf \"%s\\n\" \"$out\"; printf \"%s\\n\" \"$out\" | grep -Fxq \"test feeder_orders_by_effective_priority ... ok\"'",
       "window_class": "128k",
       "risk_tags": [

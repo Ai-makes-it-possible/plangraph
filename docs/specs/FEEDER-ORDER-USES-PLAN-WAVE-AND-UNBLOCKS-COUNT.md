@@ -2,8 +2,8 @@
 
 - plan_source. Supplied item contract in spec batch sb6. D-6962, D-6965 and cross-family plan review of November 26. SHA-256 of the supplied title ffa6b99487a30ec8548327dd227805dae8bd0c7db669835c0476e43b569d82a8
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 212d58ebde2fa158fc0cea5e465cd8dcf98143e5c5553ddaaf8fd631827ba018
-- tree SHA-256. d227cbe068b872b7cff75e0c30a94c28d7df5653bd4701f12ed55244aa410392
+- card SHA-256. d371d44d7496c48aa13a4d9549831c224409920a8d131e1fde26000b08daed37
+- tree SHA-256. f9e2ce7c8137bd577ceecfa3ae26238d769d45a6dc1d6e0760e6a0c5b31321b8
 - evidence_after_deploy. Release installation only. Keep a single fixture that proves identical rank from both public read paths.
 
 ## Objective
@@ -29,8 +29,10 @@ Use Keeper's existing unblocks graph computation through its structured ready pr
 
 ## Tests
 
-- X1. E1, changed. cargo target item_categories::keeper_feeder_rank_agree_for_accepted_plan_waves. Asserts B1's result. One fixture covers equal priority, earlier wave, equal wave with higher unblocks, missing or ambiguous source, age and deterministic key ties in ready JSON and text.
-- X2. E2, changed. cargo target feeder_batches::earlier_wave_then_more_unblocks_reaches_the_batch_first. Asserts B2's result. Assert matching batch seed and proposal order and exact rank in an overlap skip, while a higher-priority item or repair still follows agreed precedence.
+Keep Core’s limits after it lands. Re-pin those files and use the smaller of its landed ceiling and this tree’s ceiling. Move the existing rank decoding and skip-rank assembly into `feeder/plan_wave.rs` before extending them. Keep one comparator in Core’s ready module. In the feeder parents, replace existing expressions with delegation or move helper code before registering the module. Preserve the existing `mod.rs` and `selection.rs` ceilings. Use the scoped `plan_wave` test children and move existing fixture helpers from either capped test parent before growing its registration. The two shared guides receive in-place pointers to the focused guide, with no net growth.
+
+- X1. E1, changed. cargo target item_categories::plan_wave::keeper_feeder_rank_agree_for_accepted_plan_waves. Asserts B1's result. One fixture covers equal priority, earlier wave, equal wave with higher unblocks, missing or ambiguous source, age and deterministic key ties in ready JSON and text.
+- X2. E2, changed. cargo target feeder_batches::plan_wave::earlier_wave_then_more_unblocks_reaches_the_batch_first. Asserts B2's result. Assert matching batch seed and proposal order and exact rank in an overlap skip, while a higher-priority item or repair still follows agreed precedence.
 
 ## Non-goals
 

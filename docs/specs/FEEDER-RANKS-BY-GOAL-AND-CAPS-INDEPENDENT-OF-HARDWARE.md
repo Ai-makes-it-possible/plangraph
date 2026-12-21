@@ -2,8 +2,8 @@
 
 - plan_source. Supplied item contract in spec batch sb6. SHA-256 of the supplied title 3df6174e224e0401e5693b436e766897230badeb4a5b8b97651eb7ead7181e95
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 56d13cdc458422b9a99b5bec8ded46ac112598bdda79db402c10fa2b41566bb1
-- tree SHA-256. 6a5e13c8ec2111dfbd4aaf5dfe5ad7783c85dd208edcd7c3d1f32b17273b1ebe
+- card SHA-256. 9666a37b417a25da6688d7720369a3eea9ed97969385ad299b2d4c758a4c806c
+- tree SHA-256. 535717a397c59d9bd7ec993df40ed77ac4b71368294cbe6d072434520d65bd47
 - evidence_after_deploy. Retain 24 hours of feeder decision rows with configured cap, backlog and family refusals, and category on each started batch.
 
 ## Objective
@@ -31,7 +31,9 @@ Reuse the reviewed design's start-row reporting and the still-open live rival-re
 
 ## Tests
 
-- X1. E1, changed. cargo target plangraph_cli::feeder::runtime::live_tests::feeder_start_reports_category_and_keeps_existing_limits. Asserts B1's result. Drive a category-bearing and an unclassified seed and retain host cap, backlog and barren-family controls.
+For shared feeder and guide files, re-pin after the preceding writer lands and retain the tighter ceiling. Use in-place changes to the projection, move fixture helpers out of the legacy test parent before adding the child declaration, and replace the existing guide sentence without adding lines.
+
+- X1. E1, changed. cargo target plangraph_cli::feeder::runtime::live_tests::start_category::feeder_start_reports_category_and_keeps_existing_limits. Asserts B1's result. Drive a category-bearing and an unclassified seed and retain host cap, backlog and barren-family controls.
 - X2. E2, changed. cargo target feeder_transport::rival_reads_a_fresh_snapshot_after_claim. Asserts B2's result. Use the Rust integration fixture to return a changed claimed-item snapshot after the claim and verify the resulting release and absence of launch.
 
 ## Non-goals
