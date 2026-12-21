@@ -7,7 +7,11 @@
         "rust/pg-spawnd/src/leg_ref.rs",
         "src/plangraph/mimo_policy.py",
         "tests/test_mimo_provider_policy.py",
-        "rust/plangraph-cli/src/route_shadow/groups.rs"
+        "rust/plangraph-cli/src/route_shadow/groups.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "src/plangraph/planner/legs.py",
+        "src/plangraph/planner/routing.py",
+        "src/plangraph/spawner/cli.py"
       ],
       "write_set": [
         "rust/pg-spawnd/route_groups.json",
@@ -18,11 +22,17 @@
         "rust/pg-spawnd/src/review_retry.rs",
         "rust/pg-spawnd/src/runs.rs",
         "docs/spawner-reliability.md",
-        "changelog.d/route-failover.md"
+        "changelog.d/route-failover.md",
+        "rust/pg-spawnd/src/gateway_witness.rs",
+        "rust/pg-spawnd/src/gateway_witness_rows.rs",
+        "rust/pg-spawnd/src/gateway_witness_tests.rs",
+        "docs/REVIEW-METHOD.md",
+        "docs-map.d/f24540fde19e7e6e6f253f8c85be065d6ab38c55045458d23c9bfaa7f96d5c00.map",
+        "capabilities.toml"
       ],
       "exports": [
         "expand_routes",
-        "route_failover",
+        "PLANGRAPH_RELIABILITY_ROUTE_FAILOVER",
         "route_substitution"
       ],
       "forbid_paths": [

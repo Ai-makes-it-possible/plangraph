@@ -2,8 +2,8 @@
 
 - plan_source. sb1 item contract from the attended batch order, D-6524, D-6528 and one-door plan v9 step 1. SHA-256 5452e68f4e0ad2dd931749faac0b3bfa72c3bb0065bb24423b10d78e779c7c20
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. a2c33afeb7ec61311a2f19b393307384c4fdab12b2297e49f9e7e5cc43a975e8
-- tree SHA-256. d488bc3c32b356a7a8d2ad426cb62e6f380036872fd93f1da1c91ccd1fae94c1
+- card SHA-256. 3ac7710c4f5f514164dabcee4e7e4329a966d7481dbd899baa415bc887f1964c
+- tree SHA-256. bc0cb767fd2f840595e06f3ded7ed85a4d3c144f641dbeba7b6040ec0f2dcb32
 - evidence_after_deploy. Collect controller-to-SSH readiness on the three registered hosts, one restart reconciliation receipt, per-host unit versions from host sync and a watchdog missing-readiness alert.
 
 ## Objective
@@ -16,9 +16,9 @@ The source digest covers this UTF-8 contract locator, without a trailing newline
 
 > SPAWND-HOST-UNIT — Install a managed pg-spawnd service on each registered host and verify launch readiness through its serving instance. D-6524, D-6528 and one-door plan v9 step 1
 
-- D1. `deploy/manifest.toml:359` registers the binary without a serve unit. Install the managed unit through the existing release unit plan. Use registered host roles and per-host paths from deploy inventory; keep state and gateway settings in the site's existing private environment mechanism.
-- D2. `rust/pg-spawnd/src/serve.rs::run` owns the local daemon. Add a bounded `ready` request through its dispatch, separate from liveness. Verify state access, import the current compatibility adapter using the configured runtime, resolve registered Claude/Codex/AGY/OpenCode executables from the service environment and check that gateway settings are usable. The response contains only check names, status and the running version.
-- D3. `rust/plangraph-cli/src/host_sync_release/rollout_health.rs::binary_health` already checks executables. Rollout should verify the actual unit instance and emit installed unit/binary version per host. Alert on unreachable, stale or not-ready daemon via `rust/pg-spawnd/src/worker_liveness.rs` through `deploy/systemd/pg-worker-liveness.service`.
+- D1. `deploy/manifest.toml:359` registers the binary without a tracked serve unit. Install `pg-spawnd-serve.service` under its established name. The adapter cgroup check, RSS restart and host profile already key on this name (`rust/pg-spawnd/src/adapter_scope.rs:19`, `serve_rss.rs:177`, `rust/plangraph-cli/src/host_sync_profile.rs:13`). Use the site's service environment mechanism and existing unit owner.
+- D2. Add a bounded readiness probe through the live daemon socket. The installed `pg-spawnd ready` client uses a readiness request parameter on the existing health operation. Handle the parameter in Rust and leave the advertised tool metadata and ordinary health reply intact. Verify state access, adapter import, the registered Claude, Codex, AGY and OpenCode executables and usable gateway settings inside the daemon. Return only check names, status and running version.
+- D3. Keep SSH reachability and daemon readiness independent. `rust/pg-spawnd/src/worker_liveness.rs::check` collects readiness, and a separate persisted transition in `rust/worker-core/src/worker_host_liveness.rs` deduplicates unavailable, stale and recovery announcements and drains them via its existing `host_link::enqueue_worker_alert`. Preserve SSH placement state and the existing SSH alert stream. Register `pg-spawnd ready` in `capabilities.toml` under its `docs/SPAWNER.md` section.
 
 ## State and ownership
 
@@ -26,19 +26,25 @@ The service owns its canonical host state and local transport endpoint. Readines
 
 ## Call paths
 
-- E1. `rust/pg-spawnd/src/serve.rs::SpawndServer` exposes the readiness operation; `rust/pg-spawnd/src/cli.rs::run` provides the CLI to query through the local daemon socket from the configured SSH transport.
-- E2. `rust/plangraph-cli/src/host_sync_release/rollout_health.rs` probes version and readiness through `deploy/systemd/pg-spawnd.service` after the unit installation.
-- E3. `rust/pg-spawnd/src/worker_liveness.rs` reads the same readiness result and routes an alert when missing.
+- E1. `rust/pg-spawnd/src/cli.rs` queries the live socket with the existing framed JSON transport used by `rust/pg-spawnd/src/serve_tests.rs`. The daemon routes the existing health operation's internal readiness parameter from `rust/pg-spawnd/src/tools.rs::dispatch` to the bounded probe. The Python tool parity fixture remains valid.
+- E2. `rust/plangraph-cli/src/host_sync_release/rollout_health.rs` verifies the version and readiness from the process in `deploy/systemd/pg-spawnd-serve.service` after install. Preserve adapter scoping and RSS replacement on this unit name.
+- E3. `rust/pg-spawnd/src/worker_liveness.rs` obtains the same readiness result and submits it to the worker-core store. Call the existing outbox producer from worker-core. Keep the public SSH Observation struct unchanged by adding a separate readiness observation method.
 
 ## Reuse
 
-- R1. Use `rust/pg-spawnd/src/adapter.rs::command` for matching runtime resolution, `rust/pg-spawnd/src/reconcile_serve.rs::configured` for startup, and `rust/plangraph-cli/src/host_sync_release/unit_plan.rs` for managed installation.
+- R1. Use `rust/pg-spawnd/src/adapter.rs::command` for matching runtime resolution, `rust/pg-spawnd/src/reconcile_serve.rs::configured` for startup, `rust/plangraph-cli/src/host_sync_release/unit_plan.rs` for installation and `rust/worker-core/src/worker_host_liveness.rs::drain_alerts` for alert delivery.
+
+## Documentation
+
+Create the listed one-rule fragments using the exact source path as the pattern. Map `deploy/systemd/pg-spawnd-serve.service` to `docs/SPAWNER.md`. Map `rust/pg-spawnd/src/ready.rs` to `docs/SPAWNER.md`.
 
 ## Tests
 
 - X1. E1, changed. cargo target pg-spawnd::serve::tests::spawnd_ready_checks_actual_launch_environment. Asserts B1's required prerequisites.
 - X2. E2, changed. cargo target host_sync_rollout::spawnd_host_unit_rollout_checks_ready. Asserts B2's managed rollout and restart proof.
 - X3. E3, changed. cargo target pg-spawnd::worker_liveness::tests::spawnd_ready_alerts_on_missing_daemon. Asserts B3's watchdog transitions.
+
+- X4. E3, changed. cargo target worker_host_liveness::spawnd_ready_outbox_deduplicates_and_recovers. Asserts B3's readiness/outbox transitions.
 
 ## Non-goals
 
@@ -56,4 +62,4 @@ Run the card's `check_cmd`. Each focused Cargo filter must execute its named tes
 | --- | --- | --- | --- |
 | B1 | E1 | A serving instance returns ready only with state, adapter, all harness paths and gateway config; absent or malformed values return typed failures without disclosure. | X1 |
 | B2 | E2 | Fake host sync records unit and binary versions and fails the rollout on a running but unready instance; restart preserves owned runs. | X2 |
-| B3 | E3 | One missing daemon yields one watchdog alert; a recovered daemon clears it. | X3 |
+| B3 | E3 | A reachable worker with a missing or stale daemon yields one readiness alert. Recovery clears it and the SSH state is unaffected. | X3 X4 |

@@ -13,6 +13,13 @@ skills/routing-registry/SKILL.md	write	yes	E1	changed (12 lines)
 rust/plangraph-cli/src/lib.rs	write	yes	E2	changed (4 lines)
 rust/plangraph-cli/src/spawner_cli_skill_tests.rs	write	yes	E1 E2	new (88 lines)
 changelog.d/SPAWNER-CLI-ONLY-MCP-SERVER-DISABLED.md	write	yes	E1	new (8 lines)
+.claude/settings.json	write	yes	E2	changed (2 lines)
+tests/test_mcp_json_spawner.py	write	yes	E2	changed (gated deletions, up to 83 lines)
+docs-map.d/e02195c366b105155cf1ec736b967690e2798b72eace76b21261e3d5a598592a.map	write	yes	E1 E2	new (1 line)
+capabilities.toml	write	yes	E1	changed (4 lines)
 rust/pg-spawnd/src/run_query_cli.rs	read	yes	E1	existing
 rust/plangraph-cli/src/review.rs	read	yes	E1	existing
 tools/plangraph-spawn	read	yes	E1	existing
+rust/pg-policy/tests/repository_configuration.rs	read	yes	E2	existing
+rust/pg-spawnd/src/bin/plangraph-spawn.rs	read	yes	E1	existing
+changelog.d/MCP-SPAWNER-PROJECT-SERVER.md	read	yes	E2	existing

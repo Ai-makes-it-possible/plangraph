@@ -4,7 +4,6 @@ rust/pg-spawnd/src/run_caps.rs	write	yes	E1	new (110 lines)
 rust/pg-spawnd/src/main.rs	write	yes	E1	changed (3 lines)
 rust/pg-spawnd/src/run_caps_tests.rs	write	yes	E1	new (90 lines)
 rust/worker-core/src/run/monitor.rs	write	yes	E2	changed (100 lines)
-rust/worker-core/src/run/supervise.rs	write	yes	E2	changed (28 lines)
 rust/worker-core/src/run/run_caps_tests.rs	write	yes	E2	new (145 lines)
 rust/worker-core/src/run/resource.rs	write	yes	E2	changed (42 lines)
 rust/worker-core/src/events/mod.rs	write	yes	E2	changed (24 lines)
@@ -13,6 +12,26 @@ rust/worker-core/src/events/claude.rs	write	yes	E2	changed (18 lines)
 rust/worker-core/src/events/opencode.rs	write	yes	E2	changed (18 lines)
 docs/spawner-reliability.md	write	yes	E2	changed (20 lines)
 changelog.d/SPAWNER-RUN-CAPS.md	write	yes	E1	new (8 lines)
+rust/worker-core/src/run/capture.rs	write	yes	E2	changed (55 lines)
+rust/worker-core/src/run/finalize.rs	write	yes	E2	changed (33 lines)
+rust/worker-core/src/run/review_silence.rs	write	yes	E2	changed (25 lines)
+rust/worker-core/src/cpu_linux.rs	write	yes	E2	changed (60 lines)
+rust/worker-core/src/cpu_linux_tests.rs	write	yes	E2	changed (48 lines)
+rust/worker-core/src/events/codex.rs	write	yes	E2	new (90 lines)
+capabilities.toml	write	yes	E1 E2	changed (4 lines)
+docs/SPAWNER.md	write	yes	E2	changed (8 lines)
+docs/routing.md	write	yes	E2	changed (8 lines)
+docs-map.d/81002be8047889c3e9c232f6bf0401232e4bc92484c280ce913d3a77db6bd1e4.map	write	yes	E1	new (1 line)
+docs-map.d/a8d3e5e11c37f66b654335c5cba65336512ee43f86ab0c72915380f0ab6db4a0.map	write	yes	E2	new (1 line)
+docs-map.d/d1305bd7dc255187931e11a5a89435dd2f02304d07c3383518474b62cd2026c5.map	write	yes	E1	new (1 line)
+docs-map.d/f31a91f802b75362b7b81b0e5085494b2fa249cf2900b9c4f5de85e6fd8e9dd3.map	write	yes	E2	new (1 line)
 src/plangraph/spawner/run_watchdog_limits.py	read	yes	E1	existing
 src/plangraph/spawner/stall_probe.py	read	yes	E2	existing
-rust/worker-core/src/watch_supervise.rs	read	yes	E2	existing
+catalog/review-leg-limits.json	read	yes	E1 E2	existing
+rust/worker-core/src/review_leg_limits.rs	read	yes	E2	existing
+rust/worker-core/src/activity.rs	read	yes	E2	existing
+rust/worker-core/src/run/supervise.rs	read	yes	E2	existing
+rust/pg-spawnd/src/review_retry.rs	read	yes	E2	existing
+src/plangraph/spawner/run_watchdog.py	read	yes	E1	existing
+tests/test_run_watchdog.py	read	yes	E1	existing
+tests/test_tool_loop_results.py	read	yes	E2	existing

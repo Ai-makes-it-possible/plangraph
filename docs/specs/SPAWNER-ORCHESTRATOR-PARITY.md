@@ -2,8 +2,8 @@
 
 - plan_source. sb1 item contract from the attended batch order, D-6524, D-6528, rule 3.65 and one-door plan v9 step 6. SHA-256 f8c2cd5cfa5bac0779c33df13b7d81b75095100ad7cb50e6daca8166453f3788
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 0da7eb27187419e7a04746ab084ebe07689f2595ead0f98c34ea768461e8a14c
-- tree SHA-256. 2ff40da1f280eef350ec039c496a52b57a4608badf4ce351a74ce61aa14d51f2
+- card SHA-256. 8303b2d783f30e9013dbd82caabc3b28cf61e5b832a5093faa84e3a2b42e596a
+- tree SHA-256. 9df7eb5bf55fc354d322294a2c89f01637bd91def23d09ef57229db06d90e80e
 - evidence_after_deploy. Capture one writer on each worker transport through the approved door, paired with the ACCEPT for its reviewed head, plus owner records and retirement proof for plan-order scripts.
 
 ## Objective
@@ -18,7 +18,7 @@ The source digest covers this UTF-8 contract locator, without a trailing newline
 
 - D1. Use registered writer GPT-6.2 Sol medium and review Claude Sonnet high as specified by D-6524/D-6528. Follow the resumed-review identity contract for the same scope and head lineage; prerequisite LE-REVIEW-ROUND-STARTS-NEW-REVIEWER-SESSION defines when a new session is required.
 - D2. Parity inputs come from `src/plangraph/spawner/mcp.py` tool schema and dispatch: seats, model_or_combo, override_reason, review_scope, findings and research. `rust/pg-spawnd/src/spawn.rs::validate` rejects several of these today. Audit the effective override before planning, bind policy-valid review scope and use SPAWND-IMPLEMENT-FINDINGS-SPLIT for findings.
-- D3. Use one admitted placement and one owner record shape for local and remote legs, including scope, selected leg, attempt, host, batch and usage. `rust/pg-spawnd/src/placement.rs::route` currently delegates planner decisions. Decision-only calls may remain in Python until their Rust port; Python may not launch.
+- D3. Use one admitted placement and one owner record shape on both transports. Decision-only compatibility calls may remain. The Rust-owned paths covered here, including findings, never call a Python process launcher; prove the relevant native ports before replacing scripts or enabling the cutover. Remaining out-of-slice legacy entry points are retired through the one-door milestone.
 
 ## State and ownership
 
@@ -26,13 +26,15 @@ The daemon owns admission, placement, execution, leases and terminal publication
 
 ## Call paths
 
-- E1. `rust/plangraph-cli/src/plan_order_launch.rs::run` and `rust/pg-spawnd/src/run_query_cli.rs::spawn` are the front doors. Bind the request to the same `rust/pg-spawnd/src/tools.rs::dispatch` admission during the transition.
+- E1. `rust/plangraph-cli/src/plan_order_launch.rs::run` sends the installed Rust CLI request. Replace the compatibility launch branch in `rust/pg-spawnd/src/run_query_cli.rs::spawn` for covered calls and feed the same Rust admission reached through `rust/pg-spawnd/src/tools.rs::dispatch`. Preserve the published tool manifest parity in `tests/test_spawnd_tools_fixture.py`; cover extra compatibility arguments with Rust dispatcher fixtures.
 - E2. `rust/pg-spawnd/src/spawn.rs::spawn` and `rust/pg-spawnd/src/runs.rs::Runs::start_prepared` dispatch writer, review, seats and research. Remote legs use the existing host registry and `rust/pg-spawnd/src/run_owner_client.rs`.
 - E3. `rust/pg-spawnd/src/native_steer.rs::mcp` and `local_cli` resolve steer to the owner. Resume review from the recorded session identity via the existing review lifecycle.
 
 ## Reuse
 
 - R1. Reuse `rust/pg-spawnd/src/seat_fallback.rs`, `rust/pg-spawnd/src/native_steer.rs`, `rust/pg-spawnd/src/review_part_executor.rs`, existing placement and the driver CLI. Consult `skills/attended-implementer/references/placement.md` for worker placement.
+
+Update the public spawner guide, the writer launch guide and run-query guidance for the Rust entry paths and receipts. Link the capability row to the corresponding command documentation.
 
 ## Tests
 

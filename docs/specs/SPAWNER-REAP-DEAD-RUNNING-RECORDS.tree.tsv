@@ -7,7 +7,14 @@ rust/pg-spawnd/src/tools.rs	write	yes	E2	changed (18 lines)
 rust/pg-spawnd/tests/reconcile_supervisors.rs	write	yes	E1 E2	changed (105 lines)
 docs/operations/spawner-run-queries.md	write	yes	E1 E2	changed (14 lines)
 changelog.d/SPAWNER-REAP-DEAD-RUNNING-RECORDS.md	write	yes	E1	new (8 lines)
+rust/pg-spawnd/src/lifecycle_cli.rs	write	yes	E1	changed (12 lines)
+rust/pg-spawnd/src/main.rs	write	yes	E1	changed (4 lines)
+docs/SPAWNER.md	write	yes	E1 E2	changed (10 lines)
+docs/spawner-ps.md	write	yes	E1 E2	changed (12 lines)
+capabilities.toml	write	yes	E1 E2	changed (5 lines)
 rust/pg-spawnd/src/records.rs	read	yes	E2	existing
 rust/pg-spawnd/src/records_ps.rs	read	yes	E1	existing
 rust/pg-spawnd/src/records_inventory.rs	read	yes	E1	existing
 rust/worker-core/src/run/lifecycle.rs	read	yes	E1	existing
+rust/pg-spawnd/src/cli.rs	read	yes	E1	existing
+rust/worker-core/src/run/record.rs	read	yes	E2	existing

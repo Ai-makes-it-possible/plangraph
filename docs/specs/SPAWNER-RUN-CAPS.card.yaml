@@ -6,7 +6,14 @@
       "read_set": [
         "src/plangraph/spawner/run_watchdog_limits.py",
         "src/plangraph/spawner/stall_probe.py",
-        "rust/worker-core/src/watch_supervise.rs"
+        "catalog/review-leg-limits.json",
+        "rust/worker-core/src/review_leg_limits.rs",
+        "rust/worker-core/src/activity.rs",
+        "rust/worker-core/src/run/supervise.rs",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "src/plangraph/spawner/run_watchdog.py",
+        "tests/test_run_watchdog.py",
+        "tests/test_tool_loop_results.py"
       ],
       "write_set": [
         "rust/pg-spawnd/src/runs.rs",
@@ -14,7 +21,6 @@
         "rust/pg-spawnd/src/main.rs",
         "rust/pg-spawnd/src/run_caps_tests.rs",
         "rust/worker-core/src/run/monitor.rs",
-        "rust/worker-core/src/run/supervise.rs",
         "rust/worker-core/src/run/run_caps_tests.rs",
         "rust/worker-core/src/run/resource.rs",
         "rust/worker-core/src/events/mod.rs",
@@ -22,10 +28,23 @@
         "rust/worker-core/src/events/claude.rs",
         "rust/worker-core/src/events/opencode.rs",
         "docs/spawner-reliability.md",
-        "changelog.d/SPAWNER-RUN-CAPS.md"
+        "changelog.d/SPAWNER-RUN-CAPS.md",
+        "rust/worker-core/src/run/capture.rs",
+        "rust/worker-core/src/run/finalize.rs",
+        "rust/worker-core/src/run/review_silence.rs",
+        "rust/worker-core/src/cpu_linux.rs",
+        "rust/worker-core/src/cpu_linux_tests.rs",
+        "rust/worker-core/src/events/codex.rs",
+        "capabilities.toml",
+        "docs/SPAWNER.md",
+        "docs/routing.md",
+        "docs-map.d/81002be8047889c3e9c232f6bf0401232e4bc92484c280ce913d3a77db6bd1e4.map",
+        "docs-map.d/a8d3e5e11c37f66b654335c5cba65336512ee43f86ab0c72915380f0ab6db4a0.map",
+        "docs-map.d/d1305bd7dc255187931e11a5a89435dd2f02304d07c3383518474b62cd2026c5.map",
+        "docs-map.d/f31a91f802b75362b7b81b0e5085494b2fa249cf2900b9c4f5de85e6fd8e9dd3.map"
       ],
       "exports": [
-        "RunSpec",
+        "run_hard_timeout",
         "tool_loop",
         "stuck"
       ],

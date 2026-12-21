@@ -2,8 +2,8 @@
 
 - plan_source. sb1 item contract from the attended batch order, D-6524, D-6528 and one-door step 9 amendment 1 v12 sections C4, E2, E3B and E5. SHA-256 e05927e961e8cbe92e1aab809c04e82f7c7601c9793865c2b83ef536c0a2ae68
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. d8983bdb6ac8ff707ee6e5ac26c7f62f742348924bacfecfaf199d24e0456ce4
-- tree SHA-256. 004b5f476cdafde9b775772ba6c558c721da590f5b3a4d1b16c890a0080e1b14
+- card SHA-256. 2388c1de4bfd717f60cb71376626df2bd266ddb944b1c7e382da837d2aa9b5ab
+- tree SHA-256. df38cd20db849d281d6c929eed9e6a69701f8546d3ff819a23c543e01d06b55b
 - evidence_after_deploy. Record concurrent cross-host starts, mixed-verb ownership refusal, mixed-version activation block, interrupted recycle recovery and CI delivery to the recorded writer.
 
 ## Objective
@@ -27,17 +27,25 @@ One authority state transaction increments the counter and records permit and ow
 
 ## Call paths
 
-- E1. `rust/pg-spawnd/src/session/request.rs::launch` and `rust/pg-spawnd/src/session/mod.rs::run` become clients or daemon workers under a permit for interactive sessions.
-- E2. `rust/pg-spawnd/src/spawn.rs::spawn` and `rust/pg-spawnd/src/run_query_cli.rs::spawn` use the same admission for runs. Serve the authority operation from `rust/pg-spawnd/src/serve.rs`.
+- E1. Declare the shared `fleet_registry` module in `rust/pg-spawnd/src/lib.rs`. Its typed operations serve the library's `session/request.rs::launch` and `session/mod.rs::run`, and the binary imports that same API. Session caller and worker roles use the authority permit rather than local sequence and lock allocation on activated hosts.
+- E2. `rust/pg-spawnd/src/spawn.rs::spawn` and `rust/pg-spawnd/src/run_query_cli.rs::spawn` use the same admission for runs. Serve the authority operation from `rust/pg-spawnd/src/serve.rs` as internal daemon transport, keeping the advertised MCP fixture stable.
 - E3. `rust/pg-spawnd/src/session/restart/lifecycle.rs` resumes interrupted recycle, and `rust/plangraph-cli/src/ci_watch/batch_delivery_tests.rs` anchors the repair delivery regression for the owner binding.
 
 ## Reuse
 
 - R1. Reuse durable session ledger writes in `rust/pg-spawnd/src/session/storage.rs`, run generation and owner binding in `rust/worker-core/src/run/lifecycle.rs::publish` and the existing `rust/pg-spawnd/tests/fleet_launch_parity.rs` fixtures. Land SPAWN-LAUNCH-RECOVERY-DESIGN and SPAWN-SESSION-ADMISSION-DESIGN before the cutover.
 
+## Documentation
+
+Mapped documentation updates cover the affected behavior in `docs/SPAWNER.md`.
+
+Create the listed one-rule fragments using the exact source path as the pattern. Map `rust/pg-spawnd/src/fleet_registry.rs` to `docs/spawner-sessions.md`. Map `rust/pg-spawnd/tests/fleet_launch/registry.rs` to `docs/spawner-sessions.md`.
+
+Document installed client admission and permit receipts in `docs/spawner-sessions.md` and link the capability entry there.
+
 ## Tests
 
-- X1. E1, changed. cargo target fleet_launch_parity::fleet_registry_rejects_old_clients_and_allocates_once. Asserts B1's activation and counter checks.
+- X1. E1, changed. cargo target fleet_launch_parity::fleet_registry_rejects_old_clients_and_allocates_once. Asserts B1's activation and counter checks. Register this exact name in the custom harness's list and dispatch.
 - X2. E2, changed. cargo target fleet_launch_parity::fleet_registry_mixed_verbs_share_one_owner. Asserts B2's cross-verb checks.
 - X3. E3, changed. cargo target fleet_launch_parity::fleet_registry_durable_recycle. Asserts B3's recycle checks.
 - X4. E3, changed. cargo target plangraph_cli::ci_watch::batch_delivery_tests::fleet_registry_ci_repair_uses_owner. Asserts B4's delivery destination.
@@ -53,7 +61,7 @@ One authority state transaction increments the counter and records permit and ow
 
 ## Acceptance
 
-Run the card's `check_cmd`. Each focused Cargo filter must execute its named tests.
+Run the card's `check_cmd`. Register and list the three registry test names in `fleet_launch_parity.rs::main` and support `--exact` dispatch for each. Each exact harness case prints its name followed by ` passed` on success. The card requires all three exact receipts, so a filter that executes no case fails the check. A prefix is not a filter for this custom harness.
 
 | Row | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |

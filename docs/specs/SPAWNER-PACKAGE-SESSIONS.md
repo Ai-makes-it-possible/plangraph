@@ -2,8 +2,8 @@
 
 - plan_source. sb1 item contract from the attended batch order, operator order of 2026-11-13 and unmerged prototype 4412b3eda. SHA-256 eac936b0dada00094001b822483c099f144e83f7f59ac6830d79e39918e42af3
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. fda1a8da84823f4a6cbfc2f9ae10bb7b572680852aa84c645131875bcb918950
-- tree SHA-256. 8bedce5dc413d14c7ad3ad372fab34edca154aa13ad213ec976a5963dc525997
+- card SHA-256. e97fdfd561c14f4e328b6d1a846ff8a0b587abb351bf635a6ded348f3f8bcddb
+- tree SHA-256. 66d7078d517c804a28acec8817282fe1a0520fccad45149b71e07525d4bf12e5
 - evidence_after_deploy. Run one authorized claimed package on each transport, verify both durable run IDs and inspect the roster and initial prompt receipts in ps.
 
 ## Objective
@@ -16,7 +16,7 @@ The source digest covers this UTF-8 contract locator, without a trailing newline
 
 > SPAWNER-PACKAGE-SESSIONS — Launch claimed long-lived Codex packages on Linux and native Windows through a single daemon request. operator order of 2026-11-13 and unmerged prototype 4412b3eda
 
-- D1. Use the contract fields `host`, `base_ref`, `branch`, `keys`, `extra_text`, `model` and `effort`. Read fresh keeper key ownership evidence and pin a resolved commit before preparing the worktree. Refuse missing, duplicate, stale or differently held keys before any launch side effect. `rust/pg-spawnd/src/lane_keeper.rs::admit` already checks live keeper data for writer lane authority.
+- D1. Use `host`, `base_ref`, `branch`, `keys`, `extra_text`, `model` and `effort`. Add a strict claim read in `rust/pg-spawnd/src/lane_keeper.rs` using its existing private fetch/parse helpers. Require a fresh Keeper response with `state` claimed, `claimed_by` equal to the verified claimant, and unexpired `lease_until` for each key (`src/plangraph/keeper/store_read.py:207–208`), and refuse unset transport configuration. `lane_keeper::admit` only checks work lanes and retains its existing scope. Pin the resolved base commit before creating a worktree.
 - D2. Linux uses the herdr workspace/session transport and native Windows uses an owned scheduled task that survives interactive or SSH disconnect. Prove checkout branch/base, Codex launch settings and session identity, and deliver the composed package prompt once. The operator's November package profile specifies GPT-6.2 Sol high, approval never and the configured sandbox on those worker profiles.
 - D3. Treat the prototype's package receipt as a migration reference. Store one normal daemon run identity and native session/launcher handle, resolved head, exact key roster and owner host; `rust/pg-spawnd/src/records_ps.rs::list` projects it across the fleet.
 
@@ -26,19 +26,29 @@ Reserve one request identity before host preparation. Bind branch, key roster, c
 
 ## Call paths
 
-- E1. `rust/pg-spawnd/src/tools.rs::dispatch` accepts the typed package contract and `rust/pg-spawnd/src/cli.rs::run` exposes the approved CLI front.
-- E2. `rust/pg-spawnd/src/session/request.rs::launch` and `rust/pg-spawnd/src/session/remote.rs::launch` provide session and host forwarding primitives. Adapt the Linux/Windows path in the new Rust package transport and publish to normal owner records.
+- E1. The installed CLI at `rust/pg-spawnd/src/cli.rs` sends a typed internal package launch to the daemon's existing local transport. Reuse the package handler from an isolated MCP compatibility replay only after approval. Leave the advertised fixture unchanged because `tests/test_spawnd_tools_fixture.py:16–18` compares it with frozen Python metadata.
+- E2. Put the transport boundary in the new cross-platform `package_transport.rs` compiled by the binary. Use one typed remote request and response path with `rust/worker-core/src/host_command.rs::ssh` and host-registry addresses. Gate the herdr workspace implementation to Linux and the scheduled-task implementation to native Windows. Linux-only `pg_spawnd::session` and `external_run` stay gated in `rust/pg-spawnd/src/lib.rs:9–21`.
 - E3. `rust/pg-spawnd/src/records_ps.rs::list` shows the package while active and after a host reconnect.
 
 ## Reuse
 
-- R1. Reuse keeper transport and claim lookup from `rust/pg-spawnd/src/lane_keeper.rs`, configured transport from `rust/pg-spawnd/src/host_policy.rs`, and owner record publication and session identity from `rust/pg-spawnd/src/session/storage.rs`.
+- R1. Reuse the transport internals of `rust/pg-spawnd/src/lane_keeper.rs::show` inside a strict package claim function. `rust/pg-spawnd/src/host_policy.rs` supplies configuration only. Use `rust/worker-core/src/run/record.rs::RunRecord` and `run/lifecycle.rs::publish` for the daemon run record on both platforms. Linux session storage only describes the separate fleet-launch ledger.
+
+## Documentation
+
+Mapped documentation updates cover the affected behavior in `docs/native-writer-progress-admission.md`.
+
+Create the listed one-rule fragments using the exact source path as the pattern. Map `rust/pg-spawnd/src/package.rs` to `docs/spawner-sessions.md`. Map `rust/pg-spawnd/src/package_tests.rs` to `docs/spawner-sessions.md`. Map `rust/pg-spawnd/src/package_transport.rs` to `docs/spawner-sessions.md`.
+
+Document the package CLI and its two transport cases in `docs/spawner-sessions.md` and link its capability row there. Document its owner row in `docs/spawner-ps.md`. Run the fake launch and ownership checks on Linux and native Windows in their normal package test jobs.
 
 ## Tests
 
 - X1. E1, changed. cargo target pg-spawnd::package::tests::package_sessions_launch_one_call_per_platform. Asserts B1's typed contract and stale-key checks.
 - X2. E2, changed. cargo target pg-spawnd::package::tests::package_sessions_take_ownership_once. Asserts B2's detach and retry checks.
 - X3. E3, changed. cargo target pg-spawnd::package::tests::package_sessions_visible_in_fleet_ps. Asserts B3's record projection checks.
+
+- X4. E2, changed. cargo target pg-spawnd::package::tests::package_sessions_rejects_inconclusive_claims. Asserts B2's claim and transport side-effect boundary.
 
 ## Non-goals
 
@@ -56,5 +66,5 @@ Run the card's `check_cmd`. Each focused Cargo filter must execute its named tes
 | Row | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |
 | B1 | E1 | The complete request for each host transport drives a fake claimed package and a stale key refuses before host preparation. | X1 |
-| B2 | E2 | Fake disconnect before acknowledgement does not relaunch; task/workspace survives submitter disconnect and ownership can be read back. | X2 |
+| B2 | E2 | Fake disconnect before acknowledgement never relaunches. Task/workspace survives and ownership can be read back. Missing, stale or mismatched claimant evidence creates no worktree or process. | X2 X4 |
 | B3 | E3 | A package appears in normal ps output on both the owner and other fixture host. | X3 |

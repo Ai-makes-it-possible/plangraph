@@ -8,7 +8,17 @@ rust/pg-spawnd/src/review_retry.rs	write	yes	E2	changed (45 lines)
 rust/pg-spawnd/src/runs.rs	write	yes	E2	changed (20 lines)
 docs/spawner-reliability.md	write	yes	E2	changed (15 lines)
 changelog.d/route-failover.md	write	yes	E1	new (8 lines)
+rust/pg-spawnd/src/gateway_witness.rs	write	yes	E2	changed (46 lines)
+rust/pg-spawnd/src/gateway_witness_rows.rs	write	yes	E2	changed (24 lines)
+rust/pg-spawnd/src/gateway_witness_tests.rs	write	yes	E2	changed (75 lines)
+docs/REVIEW-METHOD.md	write	yes	E2	changed (8 lines)
+docs-map.d/f24540fde19e7e6e6f253f8c85be065d6ab38c55045458d23c9bfaa7f96d5c00.map	write	yes	E1 E2	new (1 line)
+capabilities.toml	write	yes	E1 E2	changed (4 lines)
 rust/pg-spawnd/src/leg_ref.rs	read	yes	E1	existing
 src/plangraph/mimo_policy.py	read	yes	E1	existing
 tests/test_mimo_provider_policy.py	read	yes	E1	existing
 rust/plangraph-cli/src/route_shadow/groups.rs	read	yes	E1	existing
+rust/pg-spawnd/src/placement.rs	read	yes	E1	existing
+src/plangraph/planner/legs.py	read	yes	E1	existing
+src/plangraph/planner/routing.py	read	yes	E1	existing
+src/plangraph/spawner/cli.py	read	yes	E1	existing
