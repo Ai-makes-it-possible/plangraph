@@ -1,0 +1,8 @@
+path	write	budget	entry points	new or changed
+rust/pg-category-table/src/browser.rs	write	85	Dependency-created category panel, reorder if authorized	new
+rust/pg-category-table/tests/category_reorder_browser.rs	write	210	Authorized or waiver browser contract / E1 category_reorder_persists_after_router_drag_and_reload / X1 category_reorder_waiver_keeps_table_read_only	new
+rust/plangraph-cli/tests/category_reorder_api.rs	write	175	Authorized branch API contract / B1 category_reorder_api_checks_role_project_and_revision	new
+docs/KEEPER.md	write	25	Approved reorder or waiver	changed
+docs/keeper-operations.md	write	20	Audit and deployment path	changed
+docs-map.d/<fragment>.map	write	10	Map chosen tests and browser scope	new
+changelog.d/CATEGORY-WEB-SAVE.md	write	12	Release note and deployment action	new

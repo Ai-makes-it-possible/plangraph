@@ -1,0 +1,6 @@
+path	write	budget	entry points	new or changed
+rust/worker-core/src/host_readiness_native.rs	write	65	Provision writer clone	changed
+rust/worker-core/src/bin/pg-host-readiness.rs	write	35	Resolve explicit site record for --clone-writer	changed
+rust/worker-core/tests/host_readiness/packed_clone.rs	write	95	Clone and path record fixtures / E1 clone_writer_provisions_approved_corpus_record / B1 clone_writer_missing_machine_record_names_expected_file	changed
+docs/host-tools.md	write	25	Site configuration and missing-record diagnostics	changed
+changelog.d/CLONES-GET-APPROVED-MACHINE-PATHS.md	write	12	Release note and deployment action	new

@@ -1,0 +1,43 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "COMMIT-MSG-HOOK-GIT-PARITY": {
+      "outcome": "Validate the same commit-message bytes that Git saves for the four reported commit option and cleanup cases.",
+      "read_set": [
+        "rust/pg-hook/Cargo.toml",
+        "rust/pg-hook/src/writer_commit.rs",
+        "tools/ci_commit_gate.py",
+        "rust/pg-policy/src/main.rs"
+      ],
+      "write_set": [
+        "rust/pg-hook/src/commit_msg.rs",
+        "rust/pg-hook/src/commit_args.rs",
+        "rust/pg-hook/src/commit_cleanup.rs",
+        "rust/pg-hook/tests/commit_message.rs",
+        "rust/pg-hook/tests/commit_message/git_parity.rs",
+        "docs/rust-hooks.md",
+        "changelog.d/COMMIT-MSG-HOOK-GIT-PARITY.md"
+      ],
+      "exports": [
+        "commit-msg saved-message parity",
+        "E1 empty_message_preserves_following_verbose_option",
+        "B1 edited_standalone_prefix_does_not_change_git_auto_prefix",
+        "B2 scissors_flag_without_editor_preserves_comments",
+        "X1 no_message_clears_earlier_message_and_uses_editor_cleanup"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 26000
+    }
+  }
+}

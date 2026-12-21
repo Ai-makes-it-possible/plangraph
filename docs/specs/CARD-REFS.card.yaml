@@ -1,0 +1,59 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CARD-REFS": {
+      "outcome": "Validate card file, symbol, create and documentation references against an explicit repository mirror revision.",
+      "read_set": [
+        "src/plangraph/planner/card.py",
+        "src/plangraph/planner/readiness.py",
+        "src/plangraph/keeper/store_cards.py",
+        "src/plangraph/keeper/store_card_updates.py",
+        "src/plangraph/keeper/schema_pg.py",
+        "rust/pg-ctx/src/mirror.rs",
+        "rust/pg-ctx/src/nav/markdown.rs",
+        "docs/contract/keeper-contract-v1.json"
+      ],
+      "write_set": [
+        "rust/pg-ctx/src/lib.rs",
+        "rust/pg-ctx/src/refs.rs",
+        "rust/pg-ctx/src/nav/mod.rs",
+        "rust/pg-ctx/src/nav/syntax.rs",
+        "rust/pg-ctx/tests/card_refs.rs",
+        "rust/plangraph-cli/src/keeper_define.rs",
+        "rust/plangraph-cli/tests/card_refs_contract.rs",
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/pg-spawnd/src/native_writer_flow.rs",
+        "rust/pg-spawnd/src/launch_tests.rs",
+        "docs/repo-mirror.md",
+        "docs/KEEPER.md",
+        "docs/operations/spawner-card-routing.md",
+        "docs-map.d/<fragment>.map",
+        "docs/native-codex-writer.md",
+        "rust/pg-spawnd/src/launch_card_refs_tests.rs",
+        "changelog.d/CARD-REFS.md"
+      ],
+      "exports": [
+        "typed card read_set and write_set refs",
+        "base_sha and ast_hash provenance",
+        "E1 typed_refs_resolve_files_symbols_creates_and_docs",
+        "B1 typed_refs_reject_ambiguous_missing_and_unsafe_targets",
+        "X1 legacy_lint_and_enrolled_mutation_and_ready_share_ref_validation",
+        "X2 card_refs_spawn_refuses_bad_ref_and_verifies_delivered_create"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-ctx --test card_refs && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test card_refs_contract && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd card_refs_spawn",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "public-contract"
+      ],
+      "estimate_tokens": 43000
+    }
+  }
+}

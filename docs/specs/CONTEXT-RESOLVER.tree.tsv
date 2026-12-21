@@ -1,0 +1,26 @@
+path	write	budget	entry points	new or changed
+rust/pg-ctx/src/lib.rs	write	8	Export context resolver	changed
+rust/pg-ctx/src/main.rs	write	45	Dispatch context and rules	changed
+rust/pg-ctx/src/context.rs	write	310	Snapshot transport and resolution	new
+rust/pg-ctx/src/context_render.rs	write	225	Canonical output and budget	new
+rust/pg-ctx/src/mirror.rs	write	55	Pinned blob input	changed
+rust/pg-ctx/Cargo.toml	write	10	Authenticated HTTP transport dependencies	changed
+rust/pg-mcp/Cargo.toml	write	8	Resolver crate dependency	changed
+rust/pg-mcp/src/lib.rs	write	55	MCP registration and resolver call	changed
+rust/Cargo.lock	write	25	Dependencies	changed
+rust/pg-ctx/tests/context_resolver.rs	write	310	Single-response CLI contracts / E1 context_resolver_uses_one_coherent_snapshot / B1 context_resolver_refuses_budget_and_unbound_required_blobs	new
+rust/pg-mcp/tests/context_tool.rs	write	120	Real MCP dispatch / X1 context_tool_matches_cli_resolution	new
+rust/pg-spawnd/src/launch.rs	write	35	Stamp refresh at launch	changed
+rust/pg-spawnd/src/native_writer_commands.rs	write	35	Record prepared context identity	changed
+rust/pg-spawnd/src/main.rs	write	5	Register stamp observation module	changed
+rust/pg-spawnd/src/context_stamp.rs	write	190	Stamp comparison and run evidence	new
+rust/pg-spawnd/src/context_stamp_tests.rs	write	230	Pre-launch comparison checks / X2 context_stamp_warns_and_counts_stale_at_launch	new
+rust/pg-spawnd/Cargo.toml	write	8	Resolver crate dependency	changed
+rust/pg-ctx/README.md	write	40	CLI contract	changed
+docs/repo-mirror.md	write	35	Pinned context input	changed
+docs/keeper/mcp-rust.md	write	25	Tool contract	changed
+docs/operations/spawner-writer-launch.md	write	20	Warning evidence	changed
+docs-map.d/<fragment>.map	write	12	Map new launch observation sources	new
+rust/pg-mcp/src/context_tool.rs	write	170	Authenticated runtime context adapter	new
+docs/contract/keeper-contract-v1.json	write	45	Aggregate context wire contract	changed
+changelog.d/CONTEXT-RESOLVER.md	write	12	Release note and deployment action	new

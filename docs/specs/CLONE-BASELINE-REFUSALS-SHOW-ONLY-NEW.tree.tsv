@@ -1,0 +1,7 @@
+path	write	budget	entry points	new or changed
+rust/pg-policy/src/main.rs	write	12	Conditional Rust port command dispatch	changed
+rust/pg-policy/src/clone_baseline.rs	write	235	Conditional Rust port baseline classification	new
+rust/pg-policy/tests/clone_baseline.rs	write	185	Conditional merge-path output test / E1 clone_baseline_prints_one_refusal_and_thirty_known / B1 clone_baseline_known_only_merge_passes	new
+docs/ci-gate.md	write	20	Conditional merge reporting contract	changed
+docs-map.d/<fragment>.map	write	8	Conditional Rust policy source mappings	new
+changelog.d/CLONE-BASELINE-REFUSALS-SHOW-ONLY-NEW.md	write	12	Release note and deployment action	new

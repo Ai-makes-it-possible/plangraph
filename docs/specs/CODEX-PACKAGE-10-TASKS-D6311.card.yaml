@@ -1,0 +1,57 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CODEX-PACKAGE-10-TASKS-D6311": {
+      "outcome": "Run up to ten tasks in one Codex gpt-6.2-sol writer session with in-session checks, review fixes and resumable reviewer contexts.",
+      "read_set": [
+        "docs/checkpoints/FRESH-BASE-FLEET-LAUNCH.md",
+        "docs/specs/LE-REVIEW-ROUND-STARTS-NEW-REVIEWER-SESSION.card.yaml",
+        "rust/pg-spawnd/src/work_mode_settings.rs",
+        "rust/pg-spawnd/src/native_writer_flow.rs",
+        "rust/worker-core/src/bin/pg-package-host.rs"
+      ],
+      "write_set": [
+        "skills/phase-batch-orchestration/SKILL.md",
+        "rust/pg-hook/src/checkpoint_size.rs",
+        "rust/pg-hook/tests/checkpoint_size.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/src/native_writer_review.rs",
+        "rust/pg-spawnd/src/native_writer_review_record.rs",
+        "rust/pg-spawnd/src/native_writer_review_group.rs",
+        "rust/pg-spawnd/src/native_writer_review_group_tests.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/native_package_admission_tests.rs",
+        "docs/checkpoints/checkpoint-size.md",
+        "docs/rust-hooks.md",
+        "docs/native-codex-writer.md",
+        "docs/SPAWNER.md",
+        "docs-map.d/<fragment>.map",
+        "rust/pg-spawnd/src/native_batch_admission.rs",
+        "docs/writer-feeder.md",
+        "changelog.d/CODEX-PACKAGE-10-TASKS-D6311.md"
+      ],
+      "exports": [
+        "ten-task Codex package envelope",
+        "checkpoint limits keyed to ledger decision",
+        "review revision and provider session binding",
+        "E1 native_package_accepts_ten_and_refuses_eleven",
+        "B1 checkpoint_budget_reads_approved_limits",
+        "X1 package_review_round_resumes_recorded_context"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test checkpoint_size && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_package && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd package_review_round",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 47000
+    }
+  }
+}

@@ -1,0 +1,8 @@
+path	write	budget	entry points	new or changed
+rust/pg-hook/src/commit_msg.rs	write	140	Install and dispatch message hooks	changed
+rust/pg-hook/src/commit_args.rs	write	230	Git option and editor state	new
+rust/pg-hook/src/commit_cleanup.rs	write	275	Prefix capture and Git cleanup	new
+rust/pg-hook/tests/commit_message.rs	write	18	Register the parity test module	changed
+rust/pg-hook/tests/commit_message/git_parity.rs	write	290	Real isolated Git commits / E1 empty_message_preserves_following_verbose_option / B1 edited_standalone_prefix_does_not_change_git_auto_prefix / B2 scissors_flag_without_editor_preserves_comments / X1 no_message_clears_earlier_message_and_uses_editor_cleanup	new
+docs/rust-hooks.md	write	25	Install and cleanup contract	changed
+changelog.d/COMMIT-MSG-HOOK-GIT-PARITY.md	write	12	Release note and deployment action	new

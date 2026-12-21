@@ -1,0 +1,47 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CARD-PREHYDRATED-CONTEXT": {
+      "outcome": "Resolve an item's validated files, keeper links and rules into its launch card before starting the agent.",
+      "read_set": [
+        "src/plangraph/planner/context_pack.py",
+        "src/plangraph/spawner/launch_spec.py",
+        "rust/pg-ctx/src/lib.rs",
+        "rust/pg-spawnd/src/context_usage.rs",
+        "rust/pg-spawnd/src/launch_io.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/src/card_context.rs",
+        "rust/pg-spawnd/src/card_context_tests.rs",
+        "rust/pg-spawnd/Cargo.toml",
+        "rust/Cargo.lock",
+        "docs/operations/spawner-card-routing.md",
+        "docs/operations/spawner-writer-launch.md",
+        "docs-map.d/<fragment>.map",
+        "changelog.d/CARD-PREHYDRATED-CONTEXT.md"
+      ],
+      "exports": [
+        "launch card.context resolution manifest",
+        "E1 card_context_delivers_pinned_files_rules_and_keeper_links",
+        "B1 card_context_refuses_broken_ref_before_adapter_start",
+        "X1 card_context_truncates_only_optional_text_at_declared_bound"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd card_context",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 31000
+    }
+  }
+}
