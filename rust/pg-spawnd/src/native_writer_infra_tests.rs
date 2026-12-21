@@ -193,7 +193,8 @@ const SLOT: &str = "fast checks: all 2 cargo pool slots are busy; timed out afte
 fn a_pre_review_timeout_blocks_without_asking_for_a_commit() {
     for failure in [
         "route adapter timed out",
-        "cargo clippy -p pg-spawnd timed out after 900 seconds",
+        "rust/fmt: cargo fmt -- --check timed out after 120 seconds",
+        "rust/clippy: cargo clippy -p pg-spawnd timed out after 540 seconds",
     ] {
         let mut driver = Fake {
             commit_turns: 1,
@@ -202,11 +203,13 @@ fn a_pre_review_timeout_blocks_without_asking_for_a_commit() {
         };
         let record = run(&mut driver, json!({}), "brief");
         assert_eq!(record["result"], "BLOCKED", "{record}");
+        assert_eq!(record["exit_code"], 4, "{record}");
         assert!(record["reason"]
             .as_str()
             .unwrap()
             .starts_with("gate_unavailable:"));
         assert_eq!(record["pre_review_gate_failure"]["output"], failure);
+        assert_eq!(record["pre_review_gate_failure"]["status"], "unavailable");
         assert_eq!(record["final_head"], "head-1");
         assert_eq!(driver.turns, 1, "{:?}", driver.prompts);
 

@@ -173,8 +173,9 @@ Each planned Cargo format command gets 120 seconds. Each selected Clippy crate
 gets 540 seconds. The pre-review gate keeps the full lint selection and runs
 the Clippy crates sequentially. A timeout names the affected step, Cargo
 command and deadline.
-A pre-review timeout ends the round as `gate_unavailable` and preserves the
-saved head for recheck without opening a writer fix turn.
+A pre-review timeout ends the round as `gate_unavailable` with gate status
+`unavailable` on the saved head. Recheck resumes that head without a writer
+fix turn.
 The native language-gate wrapper runs the checkout's `pg-policy --fast-check`
 for the pinned range, so bootstrapping the policy needs no installed CI CLI.
 Previous-failure replay skips packages removed from the current checkout and

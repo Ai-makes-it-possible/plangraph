@@ -324,9 +324,9 @@ fn pre_review_clippy_runs_each_planned_package_separately() {
     );
 }
 
-/// A cold Clippy compile gets the Rust check budget and reports its identity on timeout.
+/// Planned Cargo timeouts retain their labels and reach the gate classifier.
 #[test]
-fn pre_review_clippy_uses_the_cold_build_budget_and_names_its_timeout() {
+fn pre_review_cargo_timeouts_reach_the_gate_classifier() {
     let dir = tempfile::tempdir().unwrap();
     let (mut host, _, cwd) = fixture_host(&dir);
     let git = |args: &[&str]| {
@@ -339,18 +339,35 @@ fn pre_review_clippy_uses_the_cold_build_budget_and_names_its_timeout() {
     }
     pg_worker_core::executable_test_support::write_private_executable(
         dir.path().join("plangraph"),
-        "#!/bin/sh\nprintf '%s\\n' 'rust/clippy: cargo clippy -p fixture'\n",
+        "#!/bin/sh\nprintf '%s\\n' 'rust/fmt: cargo fmt -- --check' 'rust/clippy: cargo clippy -p fixture'\n",
     );
     host.tool_path = format!("{}:{}", dir.path().display(), host.tool_path);
-    let error = host
-        .pre_review_lints_with(|command, timeout| {
-            assert!(command.get_args().any(|arg| arg == "clippy"));
-            assert_eq!(timeout, Duration::from_secs(540));
-            Err(io::Error::new(io::ErrorKind::TimedOut, "command timed out"))
-        })
-        .unwrap_err();
-    assert_eq!(
-        error,
-        "rust/clippy: cargo clippy -p fixture timed out after 540 seconds"
-    );
+    for (verb, expected) in [
+        (
+            "fmt",
+            "rust/fmt: cargo fmt -- --check timed out after 120 seconds",
+        ),
+        (
+            "clippy",
+            "rust/clippy: cargo clippy -p fixture timed out after 540 seconds",
+        ),
+    ] {
+        let error = host
+            .pre_review_lints_with(|command, timeout| {
+                let step = command.get_args().next().unwrap();
+                assert_eq!(timeout.as_secs(), if step == "fmt" { 120 } else { 540 });
+                if step == verb {
+                    Err(io::Error::new(io::ErrorKind::TimedOut, "command timed out"))
+                } else {
+                    Ok(Output {
+                        status: std::process::ExitStatus::default(),
+                        stdout: Vec::new(),
+                        stderr: Vec::new(),
+                    })
+                }
+            })
+            .unwrap_err();
+        assert_eq!(error, expected);
+        assert!(crate::native_writer::pre_review_timeout(&error), "{error}");
+    }
 }

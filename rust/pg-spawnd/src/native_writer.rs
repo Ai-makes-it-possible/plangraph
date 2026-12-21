@@ -15,6 +15,8 @@ mod fix_findings;
 pub(crate) mod nav;
 #[path = "native_writer_pre_review.rs"]
 mod pre_review;
+#[cfg(all(test, unix))]
+pub(crate) use pre_review::pre_review_timeout;
 #[path = "native_writer_prompt.rs"]
 mod prompt_text;
 #[path = "native_writer_push.rs"]
