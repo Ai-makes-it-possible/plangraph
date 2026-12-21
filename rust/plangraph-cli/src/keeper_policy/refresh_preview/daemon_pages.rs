@@ -84,9 +84,27 @@ pub(super) fn apply_committed<'py>(
         )?;
         close.call_preserving_error(&[], || Ok(()))
     })();
-    if matches!(result, Ok(None)) {
-        py.discard_exception();
+    let result = match result {
+        Ok(None) => Err(format!(
+            "keeper committed merge close failed: {}",
+            py.exception_summary().unwrap_or_else(|error| error)
+        )),
+        Ok(Some(page)) => Ok(page),
+        Err(error) => Err(error),
+    };
+    let cleanup = stack.attr("close").and_then(|close| {
+        if close.call_preserving_error(&[], || Ok(()))?.is_none() {
+            return Err(py.exception_summary()?);
+        }
+        Ok(())
+    });
+    if let Err(error) = &cleanup {
+        if result.is_err() {
+            eprintln!(
+                "keeper: merge close reader cleanup failed: {}",
+                pg_worker_core::redact::redact(error)
+            );
+        }
     }
-    stack.method("close", &[])?;
-    result?.ok_or_else(|| "keeper committed merge close failed".into())
+    result.and_then(|page| cleanup.map(|()| page))
 }

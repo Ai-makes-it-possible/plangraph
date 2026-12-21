@@ -134,7 +134,7 @@ impl Python {
                     || (self.0.error_matches)(operational.value) != 0
             }
         {
-            unsafe { (self.0.clear)() };
+            self.clear_exception();
             return super::delivery::refused(
                 self,
                 "unavailable",

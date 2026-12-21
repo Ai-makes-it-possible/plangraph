@@ -12,6 +12,8 @@ static PENDING: MethodDef = method(c"native_merge_pending", pending);
 static FROZEN: MethodDef = method(c"native_merge_frozen_fact", frozen_fact);
 static UNBIND: MethodDef = method(c"native_merge_unbind_reader", unbind);
 
+const WRITER_FIELDS: [&str; 4] = ["conn", "_read_gen", "_writing", "_audit"];
+
 const APPLY_HOOKS: [&str; 5] = [
     "_write",
     "_auto_close_one",
@@ -81,21 +83,31 @@ unsafe extern "C" fn unbind(payload: Raw, args: Raw) -> Raw {
         let hooks: Vec<String> = data.tuple_at(2)?.decode_json()?;
         let none = py.module("builtins")?.attr("None")?;
         for hook in hooks {
-            let key = py.text(&hook)?;
-            let result = if previous.method("__contains__", &[&key])?.truth()? {
-                fields.method(
-                    "__setitem__",
-                    &[&key, &previous.method("__getitem__", &[&key])?],
-                )
-            } else {
-                fields.method("pop", &[&key, &none])
-            };
-            if let Err(error) = result {
+            if let Err(error) = restore_field(py, &fields, &previous, &hook, &none) {
                 eprintln!("keeper: merge close reader hook restore failed: {error}");
             }
         }
         Ok(Some(none))
     })
+}
+
+fn restore_field<'py>(
+    py: &'py Python,
+    fields: &Object<'py>,
+    previous: &Object<'py>,
+    name: &str,
+    none: &Object<'py>,
+) -> Result<()> {
+    let key = py.text(name)?;
+    if previous.method("__contains__", &[&key])?.truth()? {
+        fields.method(
+            "__setitem__",
+            &[&key, &previous.method("__getitem__", &[&key])?],
+        )?;
+    } else {
+        fields.method("pop", &[&key, none])?;
+    }
+    Ok(())
 }
 
 /// Keep immutable evidence local to a single candidate, including refusal paths.
@@ -139,7 +151,12 @@ unsafe extern "C" fn frozen_fact(payload: Raw, args: Raw) -> Raw {
         let item = args.tuple_at(0)?;
         let key = item.method("__getitem__", &[&py.text("key")?])?;
         let head = item.method("get", &[&py.text("_close_head")?])?;
-        let project = view.method("_merge_project", &[&item])?;
+        let Some(project) = view
+            .attr("_merge_project")?
+            .call_preserving_error(&[&item], || Ok(()))?
+        else {
+            return Ok(None);
+        };
         let builtins = py.module("builtins")?;
         let cited = if py.decode(&name)? == "_merged_cited_parts" {
             builtins.method("tuple", &[&args.tuple_at(1)?])?
@@ -182,28 +199,42 @@ unsafe extern "C" fn write(payload: Raw, args: Raw) -> Raw {
             &[&server.attr("lock")?, &py.text("merge_close_apply")?],
         )?;
         stack.method("enter_context", &[&lock])?;
-        let entered = (|| {
+        let entered: Result<_> = (|| {
             let store = server.attr("store")?;
             let fields = view.attr("__dict__")?;
             let previous = py.dict()?;
             let none = py.module("builtins")?.attr("None")?;
             let wiring = [
-                ("conn", store.attr("conn")?),
-                ("_read_gen", none.owned()),
-                ("_writing", store.attr("_writing")?),
-                ("_audit", store.attr("_audit")?),
+                store.attr("conn")?,
+                none,
+                store.attr("_writing")?,
+                store.attr("_audit")?,
             ];
-            for (name, _) in &wiring {
+            for name in WRITER_FIELDS {
                 let key = py.text(name)?;
-                let old = fields.method("get", &[&key, &none])?;
-                previous.method("__setitem__", &[&key, &old])?;
+                if fields.method("__contains__", &[&key])?.truth()? {
+                    previous.method(
+                        "__setitem__",
+                        &[&key, &fields.method("__getitem__", &[&key])?],
+                    )?;
+                }
             }
-            let restore = py.arguments(&[&server, &fields, &previous, &wiring[0].1, &state])?;
+            let restore = py.arguments(&[&server, &fields, &previous, &wiring[0], &state])?;
             stack.method("callback", &[&py.scoped_callable(&RESTORE, &restore)?])?;
-            for (name, value) in &wiring {
+            for (name, value) in WRITER_FIELDS.into_iter().zip(&wiring) {
                 view.set(name, value)?;
             }
             state.method("__setitem__", &[&py.text("writing")?, &py.int(1)?])?;
+            let Some(transaction) = original.call_preserving_error(&[], || Ok(()))? else {
+                return Ok(None);
+            };
+            let Some(entered) = stack
+                .attr("enter_context")?
+                .call_preserving_error(&[&transaction], || Ok(()))?
+            else {
+                return Ok(None);
+            };
+            // PostgreSQL serializes writers across processes at transaction entry.
             if view
                 .attr("_check_principal")?
                 .call_preserving_error(&[&principal], || Ok(()))?
@@ -212,19 +243,14 @@ unsafe extern "C" fn write(payload: Raw, args: Raw) -> Raw {
             {
                 return Ok(None);
             }
-            let Some(transaction) = original.call_preserving_error(&[], || Ok(()))? else {
-                return Ok(None);
-            };
-            stack
-                .attr("enter_context")?
-                .call_preserving_error(&[&transaction], || Ok(()))
+            Ok(Some(entered))
         })();
         match entered {
             Ok(Some(_)) => Ok(Some(stack)),
-            Ok(None) => py.preserve_error(|| stack.method("close", &[]).map(|_| ())),
+            Ok(None) => py.unwind_error(&stack),
             Err(error) => {
-                stack.method("close", &[])?;
-                Err(error)
+                py.raise_runtime_error(&error)?;
+                py.unwind_error(&stack)
             }
         }
     })
@@ -284,8 +310,10 @@ unsafe extern "C" fn restore(payload: Raw, args: Raw) -> Raw {
             data.tuple_at(4)?,
         );
         let result = (|| -> Result<bool> {
-            fields.method("update", &[&previous])?;
             let none = py.module("builtins")?.attr("None")?;
+            for name in WRITER_FIELDS {
+                restore_field(py, &fields, &previous, name, &none)?;
+            }
             state.method("pop", &[&py.text("writing")?, &none])?;
             conn.attr_or_none("lost")?.truth()
         })();

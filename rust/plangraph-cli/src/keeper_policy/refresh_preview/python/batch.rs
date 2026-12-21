@@ -1,5 +1,5 @@
 //! Attach native observation preparation to a private Keeper scan.
-use super::{cstr, MethodCall, MethodDef, Object, Python, Raw, Result, CALLBACK_API};
+use super::{MethodCall, MethodDef, Object, Python, Raw, Result, CALLBACK_API};
 use std::{marker::PhantomData, ptr};
 
 static SNAPSHOT: MethodDef = method(c"native_refresh_snapshot", snapshot);
@@ -67,9 +67,96 @@ impl<'py> Object<'py> {
 }
 
 impl<'py> Python {
-    /// Consume an exception already classified at a native report boundary.
-    pub(in super::super) fn discard_exception(&self) {
+    /// Clear a Python exception that has been classified and will be replaced.
+    pub(super) fn clear_exception(&self) {
         unsafe { (self.0.clear)() };
+    }
+
+    fn take_exception(&self) -> Result<(Object<'_>, Object<'_>, Option<Object<'_>>)> {
+        let (mut kind, mut error, mut trace) = (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
+        unsafe {
+            (self.0.fetch_error)(&mut kind, &mut error, &mut trace);
+            (self.0.normalize_error)(&mut kind, &mut error, &mut trace);
+        }
+        let trace = (!trace.is_null())
+            .then(|| self.object(trace, "exception traceback"))
+            .transpose()?;
+        Ok((
+            self.object(kind, "exception class")?,
+            self.object(error, "exception")?,
+            trace,
+        ))
+    }
+
+    /// Consume the pending error at a Rust boundary and retain a concise diagnostic.
+    pub(in super::super) fn exception_summary(&self) -> Result<String> {
+        let (kind, error, _) = self.take_exception()?;
+        let name = self.decode(&kind.attr("__name__")?)?;
+        if name == "ConnectionLost" {
+            let phase = error.attr_or_none("phase")?;
+            if phase.truth()? {
+                return Ok(format!("{name}: {}", self.decode(&phase)?));
+            }
+        }
+        let format = self.module("builtins")?.attr("str")?;
+        let message = match format.call_preserving_error(&[&error], || Ok(()))? {
+            Some(message) => self.decode(&message)?,
+            None => {
+                self.clear_exception();
+                return Ok(name);
+            }
+        };
+        if name == "Refused" {
+            Ok(message)
+        } else if message.is_empty() {
+            Ok(name)
+        } else {
+            Ok(format!("{name}: {message}"))
+        }
+    }
+
+    /// Pass the pending error into the transaction's exit handlers so a refusal rolls back.
+    pub(super) fn unwind_error(&self, stack: &Object<'_>) -> Result<Option<Object<'_>>> {
+        let (kind, error, trace) = self.take_exception()?;
+        let exit = (|| {
+            let none = self.module("builtins")?.attr("None")?;
+            let args = [&kind, &error, trace.as_ref().unwrap_or(&none)];
+            if stack
+                .attr("__exit__")?
+                .call_preserving_error(&args, || Ok(()))?
+                .is_none()
+            {
+                return Err(self.exception_summary()?);
+            }
+            Ok(())
+        })();
+        if let Err(error) = exit {
+            eprintln!(
+                "keeper: merge transaction cleanup failed: {}",
+                pg_worker_core::redact::redact(&error)
+            );
+        }
+        let transfer = |object: Object<'_>| {
+            let raw = object.value;
+            std::mem::forget(object);
+            raw
+        };
+        unsafe {
+            (self.0.restore_error)(
+                transfer(kind),
+                transfer(error),
+                trace.map_or(ptr::null_mut(), transfer),
+            )
+        };
+        Ok(None)
+    }
+
+    /// Expose a Rust callback error to the existing Python exception handlers.
+    pub(super) fn raise_runtime_error(&self, error: &str) -> Result<()> {
+        let kind = self.module("builtins")?.attr("RuntimeError")?;
+        let message = self.text(error)?;
+        unsafe { (self.0.set_exception)(kind.value, message.value) };
+        Ok(())
     }
 
     /// Let the current Python exception reach the caller after releasing native resources.
@@ -207,12 +294,7 @@ where
         }
         Ok(None) => ptr::null_mut(),
         Err(error) => {
-            if let (Ok(kind), Ok(message)) = (
-                py.module("builtins").and_then(|m| m.attr("RuntimeError")),
-                cstr(error),
-            ) {
-                unsafe { (api.set_error)(kind.value, message.as_ptr()) };
-            }
+            let _ = py.raise_runtime_error(&error);
             ptr::null_mut()
         }
     }

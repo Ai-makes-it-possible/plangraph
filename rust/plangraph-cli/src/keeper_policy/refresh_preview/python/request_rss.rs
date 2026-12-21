@@ -7,6 +7,17 @@ use super::{
 static ENTER: MethodDef = method(c"native_timing_enter", enter);
 static EMIT: MethodDef = method(c"native_timing_emit", emit);
 
+fn request_event(py: &Python, event: &Object<'_>) -> Result<bool> {
+    let builtins = py.module("builtins")?;
+    Ok(
+        builtins.method("type", &[event])?.value == builtins.attr("str")?.value
+            && py
+                .text("request_timing")?
+                .method("__eq__", &[event])?
+                .truth()?,
+    )
+}
+
 /// Install once in the daemon interpreter and leave non-request records unchanged.
 pub(super) fn install(py: &Python) -> Result<()> {
     let timing = py.module("plangraph.keeper.timing")?;
@@ -31,7 +42,7 @@ pub(super) fn install(py: &Python) -> Result<()> {
 unsafe extern "C" fn enter(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let timer = args.tuple_at(0)?;
-        let sample = (py.decode(&timer.attr("event")?)? == "request_timing"
+        let sample = (request_event(py, &timer.attr("event")?)?
             && timer.attr("verb")?.truth()?
             && timer.attr("log_timing")?.truth()?)
         .then(rss_kib)
@@ -64,23 +75,22 @@ unsafe extern "C" fn emit(original: Raw, args: Raw) -> Raw {
                     Ok(())
                 })
         };
-        if py.decode(&args[0])? != "request_timing" {
+        if !request_event(py, &args[0])? {
             return forward();
         }
         let parts = &args[4];
-        let sample = parts
-            .attr_or_none("_rss_kib")?
-            .decode_json::<Option<i64>>()?;
-        let Some(before) = sample else {
+        let builtins = py.module("builtins")?;
+        let sample = parts.attr_or_none("_rss_kib")?;
+        if builtins.method("type", &[&sample])?.value != builtins.attr("int")?.value {
             return forward();
-        };
+        }
+        let mut overflow = 0;
+        let before = unsafe { (py.0.integer_value)(sample.value, &mut overflow) };
+        if overflow != 0 || before < 0 {
+            return forward();
+        }
         let pending = parts.attr_or_none("pending")?;
-        let list = py.module("builtins")?.attr("list")?;
-        if !py
-            .module("builtins")?
-            .method("isinstance", &[&pending, &list])?
-            .truth()?
-        {
+        if builtins.method("type", &[&pending])?.value != builtins.attr("list")?.value {
             return forward();
         }
         let count = pending.method("__len__", &[])?.decode_json::<i64>()?;
@@ -160,6 +170,25 @@ pub(in super::super) fn exercise_emissions<'py>(py: &'py Python) -> Result<()> {
         parts.set("pending", &pending)?;
         parts.set("verb", &py.text("close_merged_auto")?)?;
         parts.set("total_ms", &zero)?;
+        let invalid_event = py.json(&Vec::<String>::new())?;
+        emit(&invalid_event, &parts)?;
+        assert!(pending.decode_json::<Vec<String>>()?.is_empty());
+        let builtins = py.module("builtins")?;
+        for invalid in [
+            builtins.attr("True")?,
+            py.json(&1.5)?,
+            py.text("bad sample")?,
+            builtins.method("object", &[])?,
+            builtins.method("int", &[&py.text("18446744073709551616")?])?,
+        ] {
+            parts.set("_rss_kib", &invalid)?;
+            emit(&request, &parts)?;
+            let lines = pending.decode_json::<Vec<String>>()?;
+            assert_eq!(lines.len(), 1, "{lines:?}");
+            assert!(!lines[0].contains("rss_delta_kib="), "{lines:?}");
+            pending.method("clear", &[])?;
+        }
+        parts.set("_rss_kib", &zero)?;
         emit(&request, &parts)?;
         if cfg!(target_os = "linux") {
             let lines = pending.decode_json::<Vec<String>>()?;

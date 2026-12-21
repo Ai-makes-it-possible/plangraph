@@ -103,6 +103,26 @@ fn scoped_apply_prepares_evidence_unlocked_and_restores_the_reader() {
     assert_eq!(report["closed"], json!(["demo:NEW"]), "{report}");
 }
 
+/// Persisted daemon reports carry the failed apply reason across the Python boundary.
+#[test]
+fn scoped_apply_keeps_python_error_in_the_report() {
+    let Some(py) = test_interpreter("scoped_apply_keeps_python_error_in_the_report") else {
+        return;
+    };
+    let fixture = Fixture::new(&py, false);
+    use crate::keeper_policy::refresh_preview::python::frozen_apply_tests::{
+        configure, refuse_close,
+    };
+    configure(&py, &fixture.namespace, &fixture.tip).unwrap();
+    refuse_close(&py, &fixture.namespace).unwrap();
+    let report = fixture.pass();
+    assert_eq!(report["scan"], "failed", "{report}");
+    assert_eq!(
+        report["reason"],
+        "keeper committed merge close failed: ConnectionLost: commit"
+    );
+}
+
 /// Reject a broken exact selector even though libtest returns success with zero tests.
 #[test]
 fn bootstrap_reexec_rejects_zero_selected_tests() {

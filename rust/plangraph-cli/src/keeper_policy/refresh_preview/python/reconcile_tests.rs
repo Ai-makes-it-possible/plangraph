@@ -1,7 +1,7 @@
 //! Exercise the installed dispatcher with committed-reader and writer-lock probes.
 use super::{
     batch::{invoke, method},
-    MethodCall, MethodDef, Python, Raw, Result,
+    MethodCall, MethodDef, Object, Python, Raw, Result,
 };
 use serde_json::{json, Value};
 
@@ -16,6 +16,16 @@ static ALERT: MethodDef = method(c"test_reconcile_alert", alert);
 /// Verify report evaluation, index reuse and the cleanup of refused requests.
 pub(in super::super) fn exercise_watched_report(py: &Python) -> Result<()> {
     let timing = py.module("plangraph.keeper.timing")?;
+    super::request_rss::install(py)?;
+    let mocks = py.module("unittest.mock")?;
+    let output = mocks.method("Mock", &[])?;
+    let patch = mocks
+        .attr("patch")?
+        .method("object", &[&timing, &py.text("_output")?, &output])?;
+    py.with(&patch, |_| exercise_routes(py, &timing, &output))
+}
+
+fn exercise_routes<'py>(py: &'py Python, timing: &Object<'py>, output: &Object<'py>) -> Result<()> {
     let builtins = py.module("builtins")?;
     let none = builtins.attr("None")?;
     let class = py.module("types")?.attr("SimpleNamespace")?;
@@ -65,20 +75,28 @@ pub(in super::super) fn exercise_watched_report(py: &Python) -> Result<()> {
         .attr("_write")?;
     let verb = py.text("close_merged_auto")?;
     let kind = py.text("write")?;
+    let principal = class.call(
+        &[],
+        &[
+            ("role", &py.text("system")?),
+            ("name", &py.text("merge-close")?),
+        ],
+    )?;
     let request = |watch: bool, apply: bool| -> Result<std::result::Result<Value, String>> {
         let body = py.json(&json!({"apply":apply, "watch":watch}))?;
+        let lock = server.attr("lock")?;
         let timer = timing
             .attr("RequestTimer")?
             .call(&[&lock, &kind], &[("verb", &verb)])?;
         timer.method("__enter__", &[])?;
-        let reply = dispatch.call_preserving_error(&[&handler, &verb, &body, &none], || {
-            timer.method("__exit__", &[&none, &none, &none])?;
-            Ok(())
-        })?;
-        assert!(!lock.method("locked", &[])?.truth()?);
+        let reply =
+            dispatch.call_preserving_error(&[&handler, &verb, &body, &principal], || {
+                timer.method("__exit__", &[&none, &none, &none])?;
+                Ok(())
+            })?;
         match reply {
             Some(reply) => Ok(Ok(reply.decode_json()?)),
-            None => Ok(Err(take_exception(py)?)),
+            None => Ok(Err(py.exception_summary()?)),
         }
     };
 
@@ -87,6 +105,27 @@ pub(in super::super) fn exercise_watched_report(py: &Python) -> Result<()> {
     assert_eq!(watcher.attr("call_count")?.decode_json::<usize>()?, 0);
     for _ in 0..2 {
         assert_eq!(request(true, false)?.unwrap()["alert"], false);
+        assert!(!lock.method("locked", &[])?.truth()?);
+        let call = output.attr("call_args")?;
+        let line = py.decode(&call.attr("args")?.tuple_at(0)?)?;
+        assert!(
+            line.starts_with("keeper: request_timing ") && line.contains("verb=close_merged_auto"),
+            "{line}"
+        );
+        let field = |name| {
+            line.split_whitespace()
+                .find_map(|field| field.strip_prefix(name))
+        };
+        let hold = field("hold_ms=").and_then(|value| value.parse::<u64>().ok());
+        assert!(hold.is_some_and(|ms| ms < 2_000), "{line}");
+        if cfg!(target_os = "linux") {
+            assert!(
+                field("rss_delta_kib=")
+                    .and_then(|value| value.parse::<i64>().ok())
+                    .is_some(),
+                "{line}"
+            );
+        }
     }
     assert_eq!(close.attr("call_count")?.decode_json::<usize>()?, 3);
     assert_eq!(watcher.attr("call_count")?.decode_json::<usize>()?, 2);
@@ -136,33 +175,17 @@ pub(in super::super) fn exercise_watched_report(py: &Python) -> Result<()> {
         .attr("__enter__")?
         .set("side_effect", &none)?;
     assert!(request(false, false)?.is_ok());
-    Ok(())
-}
 
-/// Capture an expected exception without sending its traceback to stderr.
-pub(super) fn take_exception(py: &Python) -> Result<String> {
-    use std::ptr;
-    let (mut kind, mut error, mut trace) = (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
-    unsafe {
-        (py.0.fetch_error)(&mut kind, &mut error, &mut trace);
-        (py.0.normalize_error)(&mut kind, &mut error, &mut trace);
-    }
-    let kind = py.object(kind, "fixture exception class")?;
-    let error = py.object(error, "fixture exception")?;
-    if !trace.is_null() {
-        unsafe { (py.0.decref)(trace) };
-    }
-    let name = py.decode(&kind.attr("__name__")?)?;
-    let builtins = py.module("builtins")?;
-    if name == "ConnectionLost" {
-        return Ok(format!("{name}: {}", py.decode(&error.attr("phase")?)?));
-    }
-    let message = py.decode(&builtins.method("str", &[&error])?)?;
-    if name == "Refused" {
-        Ok(message)
-    } else {
-        Ok(format!("{name}: {message}"))
-    }
+    // Exercise the successful applying POST against the same committed-reader route.
+    let writer_lock = timing.method("KeeperLock", &[])?;
+    server.set("lock", &writer_lock)?;
+    view.set("conn", &py.dict()?)?;
+    view.set("expected_index", &index)?;
+    super::frozen_apply_tests::configure_reader(py, &view, &store, &writer_lock, &"a".repeat(40))?;
+    let response = request(false, true)?.unwrap();
+    assert_eq!(response["closed"][0]["key"], "demo:NEW");
+    assert!(!writer_lock.method("_is_owned", &[])?.truth()?);
+    Ok(())
 }
 
 /// Try to acquire the lock from the actual report body and check its pinned index.
