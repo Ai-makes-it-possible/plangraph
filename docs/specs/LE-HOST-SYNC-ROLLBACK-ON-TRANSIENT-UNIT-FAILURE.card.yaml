@@ -4,6 +4,7 @@
     "LE-HOST-SYNC-ROLLBACK-ON-TRANSIENT-UNIT-FAILURE": {
       "outcome": "Keep a verified scheduled host release when a newly failed unit recovers on its single rerun, and give host-sync inbox edits a bounded lock wait.",
       "read_set": [
+        "rust/plangraph-cli/Cargo.toml",
         "rust/plangraph-cli/src/host_sync.rs",
         "rust/plangraph-cli/src/atomic.rs",
         "rust/plangraph-cli/src/host_sync_release.rs",

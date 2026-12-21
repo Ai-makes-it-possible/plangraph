@@ -3,7 +3,7 @@ rust/plangraph-cli/src/host_sync_release/rollout_health.rs	write	150	E1 B1 B2 B3
 rust/plangraph-cli/src/host_sync_release/rollout.rs	write	65	E1 E2 B1 B2 B3 B4 Cycle::activate, Cycle::finish_cycle and Cycle::finding	changed
 rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs	write	35	E1 E2 B1 B2 B3 Cycle::run activation, receipt and re-probe propagation	changed
 rust/plangraph-cli/src/host_sync_release/rollout_preview.rs	write	8	E3 B5 preview the unit rerun and re-probe	changed
-rust/plangraph-cli/src/host_sync_release/rollout_markers.rs	write	100	E1 E2 B2 B3 scoped carryover and durable re-probe work	changed
+rust/plangraph-cli/src/host_sync_release/rollout_markers.rs	write	125	E1 E2 B2 B3 pending generation, scoped carryover and durable re-probe work	changed
 rust/plangraph-cli/src/oversight/release.rs	write	75	E1 E2 B1 B3 B4 release failure, recovery and re-probe observations	changed
 rust/plangraph-cli/src/oversight/mod.rs	write	3	E2 B3 crate-visible re-probe observation export	changed
 rust/plangraph-cli/src/oversight/inbox.rs	write	20	E1 E2 B3 B4 Store::edit scoped lock budget	changed
