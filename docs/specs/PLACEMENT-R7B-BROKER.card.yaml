@@ -45,10 +45,10 @@
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test keeper_broker -- --list | rg -F 'broker_distinguishes_credentials_and_scopes_reads' # E1",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test keeper_broker -- --list | rg -F 'submission_replay_requires_same_payload_and_owner' # E2",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test keeper_broker -- --list | rg -F 'poll_withdraw_resolve_and_replace_have_one_live_winner' # E3",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test keeper_broker -- --list | rg -F 'probe_poll_and_wait_apply_body_rate_and_deadline_limits' # E4"
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test keeper_broker -- --list | rg -F 'broker_distinguishes_credentials_and_scopes_reads: test' # E1",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test keeper_broker -- --list | rg -F 'submission_replay_requires_same_payload_and_owner: test' # E2",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test keeper_broker -- --list | rg -F 'poll_withdraw_resolve_and_replace_have_one_live_winner: test' # E3",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test keeper_broker -- --list | rg -F 'probe_poll_and_wait_apply_body_rate_and_deadline_limits: test' # E4"
       ],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test keeper_broker",
       "window_class": "128k",

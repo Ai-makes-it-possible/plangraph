@@ -2,8 +2,8 @@
 
 plan_source: Supplied item contract for plangraph:ROUTE-UTILITY-FUNCTION-RANKS-IN-PRODUCTION, batch sb11-1102
 base commit: 38e38aaee
-card SHA-256: dff215296a326794da217c8c5660d8078efdf44a626f26c3ff713444f5e435c9
-tree SHA-256: de012924c57aafbdda70b938fed5c687e4b194cceb5a33691afe7ea7bdfff133
+card SHA-256: 62ece454916b8a0ac69b79435be253baf4a1ba842d033a68d5b1acb45940616c
+tree SHA-256: 5cd98e834a0722dc090ffb3436a384e819fd334ad4a4b0c7df821fff454c4a02
 evidence_after_deploy: After authorized host sync, attach implement, review and research route output for each host's current policy generation. Verify every eligible row carries a scored measurement or prior and that a better eligible measured score ranks first within its band.
 
 ## Objective
@@ -12,19 +12,23 @@ Rank eligible live-route legs by utility within approved policy constraints.
 
 ## Decision sources
 
-The supplied production item asks for utility to rank live legs. D-5696 retains the fixed live rank pending readiness; ROUTE-UTILITY-LIVE is its shadow prerequisite. The benchmark-shadow spec also leaves activation to its named later item. Reconcile those two scopes before activation and execute only one production cut. Keep hard role, writer-family, paired-seat, risk, context, tools, cost tier, ground truth and availability constraints. Resolve utility from the actual provider/model/effort/harness tuple after effort overrides. Only proposals for policy-neutral changes belong in this cut.
+D-5696 reserves live-default activation to approved readiness. This card owns the live rank implementation and per-leg scoring evidence. LIVE-FENCE alone enables it on hosts and owns the rollback switch identified by `docs/routing.md:94`. The later benchmark item named at `docs/specs/LEG-BENCHMARKS-FETCHED-PER-EFFORT-AND-UTILITY-SHADOWED.md:41` supplies extra benchmark evidence and the ranking readiness handoff to LIVE-FENCE. It shares this ranking implementation. Record this ownership boundary in the routing reference.
 
-Q1. Which priors and uncertainty penalty should cover missing or explicitly unmeasured enabled cells? Choose between approved conservative priors per role/tier with versioned uncertainty, or wait for direct measurements. The proposed default is to use conservative approved priors for allowed risk bands only. Record prior identity, provenance and limitations. Do not substitute stale rows forbidden by current rank rules.
-Q2. Which approved operator ordering constraints survive activation? Choose between hard constraints from the current policy with score as the priority inside each band, or an explicit operator amendment to selected bands. The proposed default is to preserve hard policy bands and use score plus a stable tie-break within each. Require written readiness approval under D-5696.
+Keep current hard eligibility, canonical family coverage, risk, tool, capability, availability, cost tier and protected route-band rules. Resolve the provider/model/effort/harness tuple after effort overrides. Rank by descending shared Rust u_core within the surviving policy band, then by stable current policy order. A directly measured row with valid cost wins over a prior as the source for the same cell. Use the shared shadow engine's approved score contract and require observed cost for measured rank. The Python default-cost branch in `src/plangraph/routing_support/resolver.py:614` is replaced for this path by the missing-cost behavior at `rust/plangraph-cli/src/route_shadow/input.rs:270`.
+
+Use explicit, approved priors only for low/normal risk and only where the exact cell lacks a usable measurement. Each prior has a cost estimate supported by a cited source, a quality mean and standard deviation, and a validity window. Score at the quality mean minus one standard deviation, clipped at zero, then apply the same shared scorer. Label quoted or derived costs as estimates. Unknown or nonfinite estimates give no score. High/critical routes require directly usable evidence. Require approved inputs before rollout and let the fixture supply its own values.
 
 ## State and ownership
 
-The benchmark producer publishes a versioned generation via the existing catalog with measured outcomes and cost/time evidence, plus typed priors. The route owns its immutable generation at admission. Emit non-null u_core and a measured or prior-with-utility source for every eligible candidate. If coverage for an otherwise eligible candidate is incomplete, use the readiness gate and emit the coverage error before activating. Keep the prior policy during preparation. In a live generation failure return a structured refusal or approved fallback policy per the activation decision, with a receipt. Preserve recorded admission and safe rollback across host sync.
+The measured catalog and provenance view retain their existing origin list and preference order in `src/plangraph/routing_support/catalog_schema.sql:101`. Store priors separately in an additive, versioned SQLite table owned by the Rust benchmark producer. Key rows by generation, exact provider-qualified model, effort, harness and role. Store mean, deviation, cost estimate, approved source reference and validity bounds. Keep the separate schema in the named SQL file, embedded by the existing Rust catalog writer. Build or validate the table idempotently on existing catalogs and publish complete validated generations transactionally. A missing prior table reads as empty and an invalid generation refuses activation. A scored measured row takes precedence over a matching prior. An invalid measured row remains a measured gap and can use an eligible matching prior only under the approved risk rule.
+
+Use one immutable catalog and policy generation for a route. Report u_core, measured or prior-with-utility, source identity and rank reason for each eligible leg. Coverage gaps block the LIVE-FENCE switch. If a newly active route sees an invalid or incomplete generation, restore the existing serving order for the entire request and emit a named generation or coverage fallback receipt. Retry keeps the original admission evidence.
 
 ## Call paths
 
-E1/E2. Use the same Rust utility implementation established by ROUTE-UTILITY-LIVE for route preview, ordinary spawn and review-seat allocation. Feed sorted eligible candidates into the existing review allocator without permitting better utility to bypass required family seats. Exercise the final order at the entry after legacy and native policy resolution.
-E3. Publish measurements and approved priors via `rust/plangraph-cli/src/bench_fetch.rs::cli` and its catalog module. Apply the production policy through host sync only after coverage and shadow read-back.
+E1/E2. After R11 and the reviewed utility-shadow contract land, use their shared Rust planner and scorer for preview, normal spawn and review-seat allocation. Read the optional utility-ranking generation from the existing route-policy data at `src/plangraph/planner/route_policy.json`. Absence keeps the fixed live order. LIVE-FENCE sets that field to the admitted generation and clears it on rollback. Keep the selection separate from generation ingestion. The dispatch fixtures exercise both gate states, hard policy bands, same-cell measurement precedence and a whole-route fallback on generation loss.
+
+E3. Extend `rust/plangraph-cli/src/bench_fetch.rs::cli` with `--priors FILE` for a reviewed, versioned prior input. The Rust catalog writer validates and imports a complete generation in one transaction. Keep the measured view unchanged and read priors with a distinct typed query in the Rust planner.
 
 ## Reuse
 
@@ -32,16 +36,18 @@ Reuse exact benchmark identity, own-run aggregation, existing rank rules and the
 
 ## Tests
 
-- **E1**, new, `rust/pg-spawnd/tests/benchmark_rows.rs`, `live_route_uses_scored_measured_and_prior_candidates` drives implement, review and research route JSON with frozen catalog input.
-- **E2**, new, `rust/pg-spawnd/tests/review_route_policy.rs`, `utility_preserves_required_review_coverage_and_hard_constraints` drives review route with high-scoring but ineligible candidates.
-- **E3**, new, `rust/plangraph-cli/tests/bench_fetch.rs`, `catalog_publishes_provenanced_priors_for_enabled_cells` drives catalog ingestion with measured, sparse and unavailable observations.
+- **E1**, changed, `rust/pg-spawnd/tests/benchmark_rows.rs`, `live_route_uses_scored_measured_and_prior_candidates` drives implement, review and research route JSON with measured, prior and missing-cost cells. Verify off uses the fixed order, on uses utility, and invalid coverage yields one structured whole-route fallback.
+- **E2**, changed, `rust/pg-spawnd/tests/review_route_policy.rs`, `utility_preserves_required_review_coverage_and_hard_constraints` drives review route with high-scoring but ineligible candidates.
+- **E3**, changed, `rust/plangraph-cli/tests/bench_fetch.rs`, `catalog_publishes_provenanced_priors_for_enabled_cells` drives a real SQLite upgrade and two publications. Check same-cell measured precedence, score penalty and provenance, and prove a malformed generation leaves the previous one readable.
 
 ## Non-goals
 
-The item does not retune the shared registry, invent cost values for unknown spend, or dispatch a model to fill an evidence gap.
+Gateway and registry retuning, additional benchmark publishers and activation on hosts remain with their respective owners. The score uses evidenced costs and explicit estimates from approved inputs.
+
+Document this cut in `docs/spawner/UTILITY-RANKING.md`. The spawner area fragment covers the mapped reference within its line cap.
 
 ## Acceptance
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test benchmark_rows --test review_route_policy && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test bench_fetch` and the card smoke checks. Verify every listed E-row runs at its named target. Attach green CI and the item's required independent review.
+Run `test -f rust/pg-spawnd/src/route_planner.rs && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test benchmark_rows --test review_route_policy && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test bench_fetch` and the card smoke checks. Verify every listed E-row runs at its named target. Attach green CI and the item's required independent review.
 
-Rebase after the prerequisite introduces `rust/pg-spawnd/src/route_planner.rs`. Recheck the scope against that landed path before dispatch.
+The required planner path in the card blocks readiness until R11 lands. Before import, record the reviewed utility-shadow revision and the LIVE-FENCE owner and activation receipt contract in the keeper dependencies. The fixture verifies the fixed default and exercises the approved-generation branch explicitly. Host activation follows that separate GO.

@@ -16,7 +16,8 @@
         "rust/worker-core/src/package_placement.rs",
         "rust/pg-spawnd/tests/fleet_launch_parity.rs",
         "rust/pg-spawnd/tests/placement_tools.rs",
-        "docs/SPAWNER.md"
+        "docs/SPAWNER.md",
+        "setup/placement-rules.schema.toml"
       ],
       "write_set": [
         "rust/pg-spawnd/src/session/placement.rs",
@@ -30,15 +31,15 @@
         "rust/pg-spawnd/tests/fleet_launch_parity.rs",
         "rust/pg-spawnd/tests/placement_tools.rs",
         "changelog.d/PLACEMENT-DELL-FIRST-DEFAULT.md",
-        "docs/SPAWNER.md"
+        "docs/spawner/RAM-DEFAULT.md"
       ],
       "forbid_paths": [
         ".github/",
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity # E1 unnamed_session_selects_best_admitted_host (harness-free fixture)",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_tools -- --list | rg -F 'route_reports_selected_host_and_memory_refusal' # E2"
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity -- --list | rg -Fx 'unnamed_session_selects_best_admitted_host: test' && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity -- --exact unnamed_session_selects_best_admitted_host | rg -Fx 'unnamed_session_selects_best_admitted_host passed' # E1",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_tools -- --list | rg -F 'route_reports_selected_host_and_memory_refusal: test' # E2"
       ],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity --test placement_tools",
       "window_class": "128k",

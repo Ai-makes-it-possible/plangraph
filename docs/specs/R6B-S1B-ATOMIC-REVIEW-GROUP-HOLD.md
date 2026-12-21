@@ -2,8 +2,8 @@
 
 plan_source: Supplied item contract for plangraph:R6B-S1B-ATOMIC-REVIEW-GROUP-HOLD, batch sb11-1102
 base commit: 38e38aaee
-card SHA-256: 0896cd8a57baaf201c4f708666b6abacaeee9935300ad56c1bfaeea9901bbea6
-tree SHA-256: 70f5009a6c562e7b05205b151ad9d9a126f7c7f624845a596047d12cb523269e
+card SHA-256: 95a81dac0eb73bcb3b351f6e3d23cb7832e7b727a85e80f6ba2cfc8243e086d0
+tree SHA-256: 539f4559d6aa2cc34b06c2b0408e724558d995f6c07bf77ad331e5d95e864937
 evidence_after_deploy: No live step. Attach the named test results and the review and CI receipts required by the item.
 
 ## Objective
@@ -20,9 +20,9 @@ One supervisor owns a durable group identifier and the immutable set of member r
 
 ## Call paths
 
-E1. Stage required members in `rust/pg-spawnd/src/review_split.rs` before calling `rust/pg-spawnd/src/runs.rs::start_prepared` for them. Use one supervisor permit for membership with per-member launch bookkeeping. A dry run stops before staging durable holds.
+E1. Stage required members in `rust/pg-spawnd/src/review_part_executor.rs::run`, replacing its one-part admit/start loop. Reuse `rust/pg-spawnd/src/review_split.rs::admit_group` for leg occupancy, stage the part launch in `rust/pg-spawnd/src/review_part_launch.rs`, and wait for every durable host-slot bind before any `rust/pg-spawnd/src/runs.rs::start_prepared` enters launch. Release all staged leg reservations and durable holds if any stage fails. Use one supervisor permit for membership with per-member launch bookkeeping. A dry run stops before staging durable holds.
 E2. Admit singleton and group requests through `rust/worker-core/src/run/supervisor.rs` under one capacity decision, so a concurrent singleton cannot take charged slots.
-E3. Run group recovery before listening via `rust/pg-spawnd/src/reconcile_slots.rs`, reusing `rust/worker-core/src/run/slot_bind/restart.rs::release_pre_exec`. Retain base compatibility for singleton rows that lack group metadata.
+E3. Run group recovery before listening via `rust/pg-spawnd/src/reconcile_slots.rs`, reusing `rust/worker-core/src/run/slot_bind/restart.rs::release_pre_exec` through its public re-export in `rust/worker-core/src/run/slot_bind.rs:30`. Retain base compatibility for singleton rows that lack group metadata.
 
 ## Reuse
 
@@ -30,14 +30,16 @@ Retain S1A's run claim, durable launch marker, exact-bound identity and recovery
 
 ## Tests
 
-- **E1**, new, `rust/pg-spawnd/src/review_split_tests.rs`, `review_group_binds_all_required_members_before_launch` drives split-review daemon dispatch with a fake launcher.
-- **E2**, new, `rust/worker-core/src/run/supervisor_admission_tests.rs`, `group_refusal_releases_every_hold_before_any_launch` drives supervisor with two groups and a competing singleton.
-- **E3**, new, `rust/pg-spawnd/src/reconcile_serve_tests.rs`, `startup_reclaims_only_proven_unstarted_group_members` drives daemon restart reconciliation.
+- **E1**, changed, `rust/pg-spawnd/src/review_part_executor_tests.rs`, `review_group_binds_all_required_members_before_launch` drives the binary's real split-review executor with a fake launcher. Record all holds at the first launcher invocation and exercise the admission failure with zero calls.
+- **E2**, changed, `rust/worker-core/src/run/supervisor_admission_tests.rs`, `group_refusal_releases_every_hold_before_any_launch` drives supervisor with two groups and a competing singleton.
+- **E3**, changed, `rust/pg-spawnd/src/reconcile_serve_tests.rs`, `startup_reclaims_only_proven_unstarted_group_members` drives daemon restart reconciliation.
 
 ## Non-goals
 
 Queue aging belongs to S2A and the compatibility bridge to S2B. An uncertain launch stays held for reconciliation.
 
+Document this cut in `docs/spawner/REVIEW-GROUP-HOLD.md`. The spawner area fragment covers the mapped reference within its line cap.
+
 ## Acceptance
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib group_refusal_releases_every_hold && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib group_` and the card smoke checks. Verify every listed E-row runs at its named target. Attach green CI and the item's required independent review.
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib group_refusal_releases_every_hold && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd group_` and the card smoke checks. Verify every listed E-row runs at its named target. Attach green CI and the item's required independent review.

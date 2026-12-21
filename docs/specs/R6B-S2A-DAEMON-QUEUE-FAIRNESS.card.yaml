@@ -14,7 +14,14 @@
         "rust/pg-spawnd/src/serve.rs",
         "docs/SPAWNER.md",
         "docs/placement-rules.md",
-        "rust/worker-core/src/run/supervisor_admission_tests.rs"
+        "rust/worker-core/src/run/supervisor_admission_tests.rs",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/worker-core/src/run/supervise.rs",
+        "rust/worker-core/src/hosts.rs",
+        "rust/worker-core/src/slots.rs",
+        "rust/worker-core/src/admission/demand.rs",
+        "rust/pg-spawnd/src/serve_tests.rs"
       ],
       "write_set": [
         "rust/worker-core/src/run/supervisor.rs",
@@ -22,20 +29,26 @@
         "rust/worker-core/src/slots/policy.rs",
         "rust/worker-core/src/slots/promote.rs",
         "rust/pg-spawnd/src/serve.rs",
-        "docs/SPAWNER.md",
         "docs/placement-rules.md",
         "rust/worker-core/src/run/supervisor_admission_tests.rs",
-        "changelog.d/R6B-S2A-DAEMON-QUEUE-FAIRNESS.md"
+        "changelog.d/R6B-S2A-DAEMON-QUEUE-FAIRNESS.md",
+        "rust/pg-spawnd/src/serve_options.rs",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/worker-core/src/run/supervise.rs",
+        "rust/pg-spawnd/src/serve_tests.rs",
+        "docs/spawner/QUEUE-FAIRNESS.md"
       ],
       "forbid_paths": [
         ".github/",
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib -- --list | rg -F 'aged_daemon_request_starts_amid_small_arrivals' # E1",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib -- --list | rg -F 'daemon_role_ceiling_leaves_room_for_another_role' # E2"
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib -- --list | rg -F 'aged_daemon_request_starts_amid_small_arrivals: test' # E1",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib -- --list | rg -F 'daemon_role_ceiling_leaves_room_for_another_role: test' # E2",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd -- --list | rg -F 'daemon_role_inputs_reach_the_durable_ticket: test' # E3"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib daemon_",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib daemon_ && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd daemon_role_inputs_reach_the_durable_ticket",
       "window_class": "128k",
       "risk_tags": [],
       "estimate_tokens": 12000

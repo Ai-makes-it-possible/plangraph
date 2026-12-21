@@ -5,9 +5,9 @@ rust/pg-spawnd/src/place.rs	edit	140	project selected host and reason into the r
 rust/pg-spawnd/src/placement.rs	edit	140	route selection, placement or job admission boundary	changed
 docs/spawner-sessions.md	edit	35	document the decision, refusal, recovery and acceptance contract	changed
 docs/placement-rules.md	edit	35	document the decision, refusal, recovery and acceptance contract	changed
-src/plangraph/spawner/overflow.py	one Rust call and deletions	10	reuse Rust candidate chooser at the compatibility boundary	changed
+src/plangraph/spawner/overflow.py	deletions plus one Rust call line	1 added line; displaced deletions	reuse Rust candidate chooser at the compatibility boundary	changed
 rust/worker-core/src/package_placement.rs	edit	140	select candidate by admitted memory headroom	changed
-rust/pg-spawnd/tests/fleet_launch_parity.rs	edit	75	E1 unnamed_session_selects_best_admitted_host	new
-rust/pg-spawnd/tests/placement_tools.rs	edit	75	E2 route_reports_selected_host_and_memory_refusal	new
+rust/pg-spawnd/tests/fleet_launch_parity.rs	edit	150	E1 unnamed_session_selects_best_admitted_host	changed
+rust/pg-spawnd/tests/placement_tools.rs	edit	100	E2 route_reports_selected_host_and_memory_refusal	changed
 changelog.d/PLACEMENT-DELL-FIRST-DEFAULT.md	add	5	changelog	new
-docs/SPAWNER.md	edit	20	mapped documentation for overflow.py	changed
+docs/spawner/RAM-DEFAULT.md	add	55	Document the amended spawner contract through the area fragment	new

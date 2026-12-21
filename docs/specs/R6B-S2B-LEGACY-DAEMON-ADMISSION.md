@@ -2,8 +2,8 @@
 
 plan_source: Supplied item contract for plangraph:R6B-S2B-LEGACY-DAEMON-ADMISSION, batch sb11-1102
 base commit: 38e38aaee
-card SHA-256: 921cc27553ac078656500981b6b1df45ec3c60c4ad98f420a576649e1381633f
-tree SHA-256: a32d710477c0c56ccc101b407574fec94474fbb5a506f7ef96c0c66e13dbc560
+card SHA-256: 2cfaa36a41ddab9d568e49fde617bfb34cd0892d0c811a8d1cd6aa6db32e3c8d
+tree SHA-256: ba52b9763fa840e7e6798228de52c5d587460baf9559a62f37a328f7bbbb9a01
 evidence_after_deploy: No live step. Attach the named test results and the review and CI receipts required by the item.
 
 ## Objective
@@ -22,7 +22,7 @@ Rust owns the pending ticket, bind and one-use execution proof. Correlate it to 
 
 ## Call paths
 
-E1/E2/E3. Move the shared process-creation boundary into the Rust launch entry and replace the displaced Python call with a single Rust invocation, deleting the superseded lines under D-7207. This is the only planned Python bridge line. Preserve the flag-off argv, environment, streams, cwd, cancellation and exit mapping. Exercise the actual explicit, routed and split entry points with fixture transports and process counters.
+E1/E2/E3. Own the `pg-spawnd admit|bind|release|exec` command wiring and its shared transaction before the parent completion card runs. Move the shared process-creation boundary into the Rust `exec` entry and replace the displaced Python call with a single Rust invocation, deleting the superseded lines under D-7207. This is the only planned Python bridge line. Preserve the flag-off argv, environment, streams, cwd, cancellation and exit mapping. Exercise the actual explicit, routed and split entry points with fixture transports and process counters.
 
 ## Reuse
 
@@ -30,13 +30,15 @@ Use the same admission engine as daemon start. Reuse the adapter transport shape
 
 ## Tests
 
-- **E1**, new, `rust/pg-spawnd/tests/placement_spawn.rs`, `flagged_legacy_spawn_requires_bound_run` drives CLI explicit and routed compatibility spawn.
-- **E2**, new, `rust/pg-spawnd/tests/placement_spawn.rs`, `split_legacy_spawn_uses_the_same_exec_barrier` drives split legacy spawn through a simulated daemon.
-- **E3**, new, `rust/pg-spawnd/tests/placement_spawn.rs`, `legacy_bridge_off_preserves_process_creation` drives same entry with bridge disabled.
+- **E1**, changed, `rust/pg-spawnd/tests/placement_spawn.rs`, `flagged_legacy_spawn_requires_bound_run` drives CLI explicit and routed compatibility spawn.
+- **E2**, changed, `rust/pg-spawnd/tests/placement_spawn.rs`, `split_legacy_spawn_uses_the_same_exec_barrier` drives split legacy spawn through a simulated daemon.
+- **E3**, changed, `rust/pg-spawnd/tests/placement_spawn.rs`, `legacy_bridge_off_preserves_process_creation` drives same entry with bridge disabled.
 
 ## Non-goals
 
 Flag activation and the live canary belong to the parent R6B item.
+
+Document this cut in `docs/spawner/LEGACY-ADMISSION.md`. The spawner area fragment covers the mapped reference within its line cap.
 
 ## Acceptance
 

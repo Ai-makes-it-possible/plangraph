@@ -2,8 +2,8 @@
 
 plan_source: Supplied item contract for plangraph:PLACEMENT-R7B-BROKER, batch sb11-1102
 base commit: 38e38aaee
-card SHA-256: 9191d0c4586d1da7d297aa391254df43a7b492f9a169ce49bf02470508f98280
-tree SHA-256: 93c6c0c2e0777371319524d864b060e6d690ddc7dc040ea595ed8397009b0e08
+card SHA-256: c67eaf0231da55152cf97c15973fd6b02f62b559cab663d82eb5ed48c32c420f
+tree SHA-256: b08fd309b64f684e5238765c53efcbb2f54b7533716aae957973b397c9e2c23c
 evidence_after_deploy: The exact serving SHA needs a scoped GO, two independent non-writer families and judge. Attach the receipts for concurrent claim, withdrawal and re-placement from an authorized canary and show caller-scoped read-back for all three credential types.
 
 ## Objective
@@ -28,7 +28,7 @@ E2/E3. At the authenticated session's item claim, obtain a submission reference 
 
 ## Reuse
 
-Retain migration-10 rows and constraints and the action vocabulary in `docs/ext-action-receipts-adopters.md`. Use `rust/pg-receipts/src/lib.rs` for receipt types where its public contract applies and the existing test helper at `rust/test_support/keeper_postgres.rs` for the PostgreSQL fixture. The broker owns finalization authority issuance; R7C owns its lease consumption.
+Retain migration-10 rows and constraints and the action vocabulary in `docs/ext-action-receipts-adopters.md`. Use `rust/pg-receipts/src/lib.rs` for receipt types where its public contract applies and the existing test helper at `rust/test_support/keeper_postgres.rs` for the PostgreSQL fixture. The broker owns the execution claim, renew, status, record, salvage and cancel acknowledgement transitions and the finalization claim, renew, step and takeover transitions. Apply attempt identity and current generation guards inside the same transaction as the write. R7C consumes these endpoints and retains client-side execution and publication evidence.
 
 ## Tests
 

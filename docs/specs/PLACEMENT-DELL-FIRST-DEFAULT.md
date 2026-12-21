@@ -2,8 +2,8 @@
 
 plan_source: Supplied item contract for plangraph:PLACEMENT-DELL-FIRST-DEFAULT, batch sb11-1102
 base commit: 38e38aaee
-card SHA-256: 72e3d08bc981ceefb14262a4923d2a63c7bd726d4bad2828ebaaa45833a4a493
-tree SHA-256: 433f4f63b39ac833f1a0ffeb8f8869180443346bd880fc25d0b53b4e06099e09
+card SHA-256: 2cc314c5f7d9218f731360b08a10ff201cc463eaf8779150c14c39e16c9e2de0
+tree SHA-256: cba09e69fa71810e64e94fffb5ab56b5d48a5057fc595a9e454d8dcfe636a234
 evidence_after_deploy: Under the host owner's scope, use a real unnamed launch from the shared coding host with the designated Dell worker above its floor. Attach its target run record, the route reason and a controlled below-floor refusal. Obtain two reviewer families and green CI.
 
 ## Objective
@@ -12,10 +12,9 @@ Select and record a RAM-admitted default host on session and spawn routes.
 
 ## Decision sources
 
-D-5528 sets the floor for every host. D-5539 and D-5553 govern the unnamed scan and the L1 default. Read enabled hosts, the local alias, role, explicit or saved target, MemAvailable and the run's reservation. Compare available memory after reservation to the common floor. Swap counters have no role. Keep explicit target validation, last-resort eligibility and saved-target semantics. The current local-index scan and alert-and-launch fallback are in `rust/pg-spawnd/src/session/placement.rs`. This item replaces those behaviours for unnamed new launches and requires admission for explicit launches.
+D-5528 supplies a mandatory post-reservation MemAvailable minimum of 3,000,000,000 bytes. Compare unrounded bytes and admit equality. This minimum replaces the local 2 GiB fallback and any lower per-host floor in the session selectors. A higher configured floor continues to narrow eligibility. For a route already governed by host Caps or the placement resolver, use the larger of the common minimum and that route's resolved floor. The 6144 MiB placement-rule default retains its existing scope and the 3000 MiB alarm remains diagnostic. Update the explanation in `docs/placement-rules.md:269` alongside the selector changes. Swap counters stay diagnostic. `rust/pg-spawnd/src/session/placement.rs:62`.
 
-Q1. Should the requirement “the designated Dell worker before the shared coding host” establish an explicit L1 preference independent of headroom, or break ties after the common headroom ranking? The proposed default is to use the explicit L1 default while it admits, and use headroom then stable policy order for other unnamed routes. Confirm the priority with the operator.
-Q2. Does 3 GB mean 3,000,000,000 bytes or 3 GiB? The proposed default is 3,000,000,000 bytes as written in D-5528. Treat equality as admitted.
+An unnamed L1-dispatched launch selects the policy-designated Dell worker whenever that worker admits. This priority takes precedence over the general headroom comparison. For every other unnamed selection, compare surplus above the effective floor across all eligible hosts, then break ties in stable policy order. Preserve last-resort eligibility and explicit or saved-target validation.
 
 ## State and ownership
 
@@ -32,13 +31,15 @@ Use the existing host registry, target classification, local and remote memory r
 
 ## Tests
 
-- **E1**, new, `rust/pg-spawnd/tests/fleet_launch_parity.rs`, `unnamed_session_selects_best_admitted_host` drives session dry run and the real launcher with a disposable SSH target.
-- **E2**, new, `rust/pg-spawnd/tests/placement_tools.rs`, `route_reports_selected_host_and_memory_refusal` drives route tool and placed spawn against the same readings.
+- **E1**, changed, `rust/pg-spawnd/tests/fleet_launch_parity.rs`, `unnamed_session_selects_best_admitted_host` drives the default and explicit host paths with a disposable SSH target. Compare a higher-headroom alternate against the eligible Dell default, then lower the Dell reading below the threshold. Cover a higher configured floor, the precise minimum boundary and a refusal with no process created.
+- **E2**, changed, `rust/pg-spawnd/tests/placement_tools.rs`, `route_reports_selected_host_and_memory_refusal` drives the route tool and placed spawn against the same readings.
 
 ## Non-goals
 
 This slice owns the RAM selection and decision evidence. The R6B launch barrier, R9 fleet swap and R11 planner migration have separate acceptance.
 
+Document this cut in `docs/spawner/RAM-DEFAULT.md`. The spawner area fragment covers the mapped reference within its line cap.
+
 ## Acceptance
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity --test placement_tools` and the card smoke checks. Verify every listed E-row runs at its named target. Register the fixture in the fleet-launch target's existing harness so its named success is visible. Attach green CI and the item's required independent review.
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity --test placement_tools` and the card smoke checks. Verify every listed E-row runs at its named target. Register the named fixture in the fleet-launch target's custom list/dispatch protocol. The smoke check requires both its exact listed name and the success line from its exact filtered run. Attach green CI and the item's required independent review.

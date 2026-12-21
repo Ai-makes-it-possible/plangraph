@@ -29,11 +29,12 @@
         "tests/test_spawner_mcp_reload.py",
         "tests/test_spawner_mcp_source_guard.py",
         "tests/test_spawner_mcp_stdio.py",
-        "tests/test_spawner_sessions_mcp.py"
+        "tests/test_spawner_sessions_mcp.py",
+        "src/plangraph/spawner/sessions.py",
+        "src/plangraph/spawner/mcp_limits.py"
       ],
       "write_set": [
         ".mcp.json",
-        "src/plangraph/spawner/mcp.py",
         "rust/pg-spawnd/src/session/policy.rs",
         "rust/pg-spawnd/src/session/mod.rs",
         "rust/pg-spawnd/src/session/remote.rs",
@@ -44,23 +45,23 @@
         "rust/pg-spawnd/src/run_query_cli.rs",
         "rust/pg-spawnd/src/jobs.rs",
         "docs/spawner-sessions.md",
-        "docs/SPAWNER.md",
         "rust/pg-spawnd/tests/fleet_launch_parity.rs",
         "rust/pg-spawnd/tests/mcp_run_receipts.rs",
         "rust/pg-spawnd/tests/session_lifecycle.rs",
         "changelog.d/PLACEMENT-R10-CUTOVER.md",
         "docs/SESSION-LIFECYCLE.md",
-        "tests/test_mcp_json_spawner.py"
+        "tests/test_mcp_json_spawner.py",
+        "docs/spawner/MCP-CUTOVER.md"
       ],
       "forbid_paths": [
         ".github/",
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity # E1 stale_local_and_remote_mcp_configs_resolve_to_selected_endpoint (harness-free fixture)",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test mcp_run_receipts -- --list | rg -F 'daemon_cutover_reads_old_and_remote_runs_after_restart' # E2",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test session_lifecycle -- --list | rg -F 'session_mutations_require_router_or_watchdog_identity' # E3",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test mcp_run_receipts -- --list | rg -F 'project_mcp_config_uses_shim_and_preserves_gateway_precedence' # E4"
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity -- --list | rg -Fx 'stale_local_and_remote_mcp_configs_resolve_to_selected_endpoint: test' && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity -- --exact stale_local_and_remote_mcp_configs_resolve_to_selected_endpoint | rg -Fx 'stale_local_and_remote_mcp_configs_resolve_to_selected_endpoint passed' # E1",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test mcp_run_receipts -- --list | rg -F 'daemon_cutover_reads_old_and_remote_runs_after_restart: test' # E2",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test session_lifecycle -- --list | rg -F 'session_mutations_require_router_or_watchdog_identity: test' # E3",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test mcp_run_receipts -- --list | rg -F 'project_mcp_config_uses_shim_and_preserves_gateway_precedence: test' # E4"
       ],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity --test mcp_run_receipts --test session_lifecycle",
       "window_class": "128k",

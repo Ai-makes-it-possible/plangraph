@@ -3,6 +3,6 @@ rust/plangraph-cli/src/main.rs	edit	140	dispatch Rust command entry point	change
 rust/plangraph-cli/src/route_shadow/mod.rs	edit	140	session launch or route report dispatch	changed
 rust/plangraph-cli/src/route_shadow/replay.rs	add	140	validate and join matched cards, aggregate policies and threshold	new
 docs/routing.md	edit	35	document the decision, refusal, recovery and acceptance contract	changed
-rust/plangraph-cli/tests/route_shadow.rs	edit	150	E1 paired_twenty_card_replay_matches_hand_calculation; E2 replay_handles_sparse_cells_and_threshold_edges	new
+rust/plangraph-cli/tests/route_shadow.rs	edit	200	E1 paired_twenty_card_replay_matches_hand_calculation; E2 replay_handles_sparse_cells_and_threshold_edges	changed
 changelog.d/ROUTE-REPLAY-EVAL.md	add	5	changelog	new
 docs-map.d/<fragment-1>.map	add	1	rust/plangraph-cli/src/route_shadow/replay.rs	new

@@ -2,8 +2,8 @@
 
 plan_source: Supplied item contract for plangraph:PLACEMENT-R9-SESSION-LAUNCH, batch sb11-1102
 base commit: 38e38aaee
-card SHA-256: e22ae45a38808ba710fd8cd0217375fd1ec1404c112b53fccb61c8bacf4fae64
-tree SHA-256: 5f9523520da016c84dadaefc3d886dec82878e12dd9890697b2caf68cfd33869
+card SHA-256: 62591b174adcc1cec5cb4798b93aebb5fbc389b1f6d46fb6f0583cd534814d1c
+tree SHA-256: 170cba2d0982ddf1945dcb17d0317f4f89fdd475e433864443834fbb968f0580
 evidence_after_deploy: Attach the 57-row parity cross-reference, interruption fixture outputs and a shadow log with no unexplained diff. Attach one Q6 record each for the workstation, the Dell worker and the shared coding host, with one quiet swap at a time. Verify the rollback window, old session MCP tools disabled at the approved step and separate authorization per SHA.
 
 ## Objective
@@ -12,7 +12,7 @@ Finish audited launcher parity and the authorized host-by-host Rust session swap
 
 ## Decision sources
 
-Spawn plan v9 steps 3–4 and amendment 1 supersede rev 6.4 for R9. The Rust session verb, SSH transport and parity fixtures are present under `rust/pg-spawnd/src/session/` and `rust/pg-spawnd/tests/fleet_launch/`. D-6531, D-6548, D-6592 and D-6598 govern the swap. R9-S6-SWAP-CODING-VM is the recorded open prerequisite in the supplied digest.
+Spawn plan v9 steps 3–4 and amendment 1 supersede rev 6.4 for R9. The Rust session verb, SSH transport and parity fixtures are present under `rust/pg-spawnd/src/session/` and `rust/pg-spawnd/tests/fleet_launch/`. D-6531, D-6548, D-6592 and D-6598 govern the swap. The final shared coding-host swap is the recorded open prerequisite in the supplied digest.
 
 Q1. Are the annex A mapping, Q0 through Q6 procedure and host receipts available from the attended owner? Choose between use the approved procedure and verified existing receipts, or leave the rollout blocked until the owner supplies them. The proposed default is to verify and reuse the receipts that exist. The digest supplies neither the individual annex rows nor the Q0–Q6 actions.
 
@@ -30,7 +30,7 @@ Use the landed Rust verb and fixtures. If a fixture or shadow mismatch reveals a
 
 ## Tests
 
-- **E1**, new, `rust/pg-spawnd/tests/fleet_launch_parity.rs`, `verify_interrupted_launch_fixture_projection` drives installed session verb, counter and interrupted SSH fixture coverage.
+- **E1**, changed, `rust/pg-spawnd/tests/fleet_launch_parity.rs`, `verify_interrupted_launch_fixture_projection` drives installed session verb, counter and interrupted SSH fixture coverage.
 
 ## Non-goals
 
@@ -38,4 +38,4 @@ No R7 quota dependency. Leave the watchdog operational throughout and keep daemo
 
 ## Acceptance
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity` and the card smoke checks. Verify every listed E-row runs at its named target. Register the fixture in the fleet-launch target's existing harness so its named success is visible. Attach green CI and the item's required independent review.
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity` and the card smoke checks. Verify every listed E-row runs at its named target. Register the named fixture in the fleet-launch target's custom list/dispatch protocol. The smoke check requires both its exact listed name and the success line from its exact filtered run. Attach green CI and the item's required independent review.

@@ -2,8 +2,8 @@
 
 plan_source: Supplied item contract for plangraph:PLACEMENT-R10-CUTOVER, batch sb11-1102
 base commit: 38e38aaee
-card SHA-256: 8e880c8541675999743e5bd4521ebc6c26ebc56cb67a7796f266d2126bee1781
-tree SHA-256: 0e2df43fd0f6d74ecba47686db0450a795d2c2c7fd93147929d974f4f92283c0
+card SHA-256: 21a87086bb544300275d16f0763a0c60ef00c83cb80a73b603a0c277e2152f8a
+tree SHA-256: 8d25eb8537b743892a51771527c8c2d9025e31d3fd85f056784e7b5e5d44f0bf
 evidence_after_deploy: Record drain by host, caller-check read-back, one admitted CLI and MCP run each with shared seat accounting, old/remote lookup across restart, and config read-back after each recycle. Under the cleanup GO, attach seven consecutive days without legacy use and confirm no Python MCP process remains.
 
 ## Objective
@@ -31,20 +31,22 @@ E4. Port the project MCP contract checks in `tests/test_mcp_json_spawner.py` to 
 
 ## Reuse
 
-Keep the shim, launcher record, remote staging and owner lookup. R11 owns the planner and adapter removal. The live-step inventory must identify other imports of the MCP module because its CLI remains in use by compatibility callers. The cleanup step deletes the retired Python MCP entrypoint at `src/plangraph/spawner/mcp.py` only after the observation interval and a fresh caller audit. This deletion is authorized by the cleanup GO, separately from the initial switch. Confirm remaining imports before opening that deletion scope.
+Keep the shim, launcher record, remote staging and owner lookup. R11 owns the planner and adapter removal. The cleanup GO retires the policy fallback and the deployed Python MCP server processes after seven quiet days. Source-module deletion is a separate port because the MCP helpers still refer to the module and fixture suites still import it. See `src/plangraph/spawner/mcp_limits.py:134` and `tests/test_spawn_mcp.py:4`. The cutover keeps those import contracts, including `src/plangraph/spawner/mcp.py`.
 
 ## Tests
 
-- **E1**, new, `rust/pg-spawnd/tests/fleet_launch_parity.rs`, `stale_local_and_remote_mcp_configs_resolve_to_selected_endpoint` drives fresh session and saved-config respawn.
-- **E2**, new, `rust/pg-spawnd/tests/mcp_run_receipts.rs`, `daemon_cutover_reads_old_and_remote_runs_after_restart` drives real shim round-trip around daemon restart.
-- **E3**, new, `rust/pg-spawnd/tests/session_lifecycle.rs`, `session_mutations_require_router_or_watchdog_identity` drives ordinary session and authorized caller controls.
+- **E1**, changed, `rust/pg-spawnd/tests/fleet_launch_parity.rs`, `stale_local_and_remote_mcp_configs_resolve_to_selected_endpoint` drives fresh session and saved-config respawn.
+- **E2**, changed, `rust/pg-spawnd/tests/mcp_run_receipts.rs`, `daemon_cutover_reads_old_and_remote_runs_after_restart` drives real shim round-trip around daemon restart.
+- **E3**, changed, `rust/pg-spawnd/tests/session_lifecycle.rs`, `session_mutations_require_router_or_watchdog_identity` drives ordinary session and authorized caller controls.
 
-- **E4**, new, `rust/pg-spawnd/tests/mcp_run_receipts.rs`, `project_mcp_config_uses_shim_and_preserves_gateway_precedence` drives the committed project MCP config and the daemon's gateway input resolution.
+- **E4**, changed, `rust/pg-spawnd/tests/mcp_run_receipts.rs`, `project_mcp_config_uses_shim_and_preserves_gateway_precedence` drives the committed project MCP config and the daemon's gateway input resolution.
 
 ## Non-goals
 
 Spawning and authorization remain inside the existing daemon lifecycle. A recycle rolls sessions forward at their normal boundary.
 
+Document this cut in `docs/spawner/MCP-CUTOVER.md`. The spawner area fragment covers the mapped reference within its line cap.
+
 ## Acceptance
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity --test mcp_run_receipts --test session_lifecycle` and the card smoke checks. Verify every listed E-row runs at its named target. Register the fixture in the fleet-launch target's existing harness so its named success is visible. Attach green CI and the item's required independent review.
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity --test mcp_run_receipts --test session_lifecycle` and the card smoke checks. Verify every listed E-row runs at its named target. Register the named fixture in the fleet-launch target's custom list/dispatch protocol. The smoke check requires both its exact listed name and the success line from its exact filtered run. Attach green CI and the item's required independent review.

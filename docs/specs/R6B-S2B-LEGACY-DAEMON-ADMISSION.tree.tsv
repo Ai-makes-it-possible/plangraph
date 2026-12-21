@@ -3,7 +3,7 @@ rust/pg-spawnd/src/main.rs	edit	140	dispatch Rust command entry point	changed
 rust/pg-spawnd/src/cli.rs	edit	140	register or dispatch the slot transaction verbs	changed
 rust/pg-spawnd/src/launch.rs	edit	140	validate process request then enter its exec barrier	changed
 rust/pg-spawnd/src/adapter.rs	edit	140	transition compatibility commands to the Rust entry	changed
-src/plangraph/spawner/runner.py	one Rust call and deletions	10	shared process-creation caller, one Rust invocation	changed
-docs/SPAWNER.md	edit	20	mapped documentation for runner.py	changed
-rust/pg-spawnd/tests/placement_spawn.rs	edit	225	E1 flagged_legacy_spawn_requires_bound_run; E2 split_legacy_spawn_uses_the_same_exec_barrier; E3 legacy_bridge_off_preserves_process_creation	new
+src/plangraph/spawner/runner.py	deletions plus one Rust call line	1 added line; displaced deletions	shared process-creation caller, one Rust invocation	changed
+rust/pg-spawnd/tests/placement_spawn.rs	edit	300	E1 flagged_legacy_spawn_requires_bound_run; E2 split_legacy_spawn_uses_the_same_exec_barrier; E3 legacy_bridge_off_preserves_process_creation	changed
 changelog.d/r6b-legacy-admission.md	add	5	changelog	new
+docs/spawner/LEGACY-ADMISSION.md	add	55	Document the amended spawner contract through the area fragment	new

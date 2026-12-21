@@ -2,8 +2,8 @@
 
 plan_source: Supplied item contract for plangraph:ROUTE-HOST-DEAD-LEG-SKIP-BEFORE-SPAWN, batch sb11-1102
 base commit: 38e38aaee
-card SHA-256: cbe565f7fb7d653443e099ff121373542de64f84ef6c6433c34fbec938cb77e4
-tree SHA-256: 31c1af6b9b228cffd795ddd1ab48bda0650637e575d711ed970ef2a6420bf703
+card SHA-256: d4d77e2e236008eb1057a4c883def7467332ae76a9327c82672c7ee094d100df
+tree SHA-256: 8496ac83c36556bc519b39a011b93b3026f25199010c92433f1b8a5dfee2f716
 evidence_after_deploy: Attach the preregistration, eligibility query and two UTC baseline weeks before activation. Compare the same denominator over two trial weeks. Record harm and benefit and the keep/drop outcome including censored eligible work.
 
 ## Objective
@@ -23,7 +23,7 @@ The route owner maintains one scoped observation per key and semantic availabili
 
 ## Call paths
 
-E1. At the normal review-part route entry, consume the availability snapshot before publishing the pre-spawn refusal. Carry the exact head/part identity from the coordinator to the daemon, and keep the existing fallback when another eligible leg becomes available. `rust/pg-spawnd/src/review_part_cli.rs::run`, `rust/pg-spawnd/src/review_health.rs`.
+E1. Sequence executor changes after the required-group hold when that cut is active. The CLI relays exact head/part identity through `rust/pg-spawnd/src/review_part_cli.rs::run`. Capture the real admission result in `rust/pg-spawnd/src/review_part_executor.rs::run` at `rust/pg-spawnd/src/review_split.rs::admit_group` and the named pre-spawn availability result handled by `rust/pg-spawnd/src/seat_fallback.rs::is_unavailable`. Use a typed availability cause shared with fallback. Only pre-spawn availability evidence reaches the coalescer. Use the current candidate membership and bookable availability state as its revision. Keep real provider bookings and post-launch outcomes on their existing paths.
 E2. Extend the Rust route-shadow reporting path with the eligibility denominator, time-to-first-admitted-run including censored pending units, and number and longest age of starved eligible parts. Collect two baseline weeks before enabling dedup, then two comparable trial weeks. Record window changes in workload mix, host mix, policy and provider availability. Drop the trial if suppression delays any eligible work or crosses the approved limit.
 
 ## Reuse
@@ -32,13 +32,15 @@ Keep route state and existing refusal booking separate from coalescing the repor
 
 ## Tests
 
-- **E1**, new, `rust/pg-spawnd/tests/recorded_route_health.rs`, `availability_refusal_deduplicates_until_semantic_state_change` drives repeated exact-head review with route and availability changes.
-- **E2**, new, `rust/plangraph-cli/tests/route_shadow.rs`, `refusal_trial_counts_all_eligible_parts_and_reports_guardrails` drives offline prospective baseline and trial replay.
+- **E1**, changed, `rust/pg-spawnd/src/review_part_executor_tests.rs`, `availability_refusal_deduplicates_until_semantic_state_change` drives the real review-part executor using controlled availability input and the established binary test fixtures. Assert a single refusal for an unchanged eligible head, part and route, and immediate renewed admission or refusal when that state changes.
+- **E2**, changed, `rust/plangraph-cli/tests/route_shadow.rs`, `refusal_trial_counts_all_eligible_parts_and_reports_guardrails` drives offline prospective baseline and trial replay.
 
 ## Non-goals
 
 Ordinary test failure, pin fallback and real provider rate-limit booking retain their existing semantics. Avoid a negative cache that blocks an otherwise eligible dispatch.
 
+Document this cut in `docs/spawner/AVAILABILITY-REFUSAL.md`. The spawner area fragment covers the mapped reference within its line cap.
+
 ## Acceptance
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test recorded_route_health && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test route_shadow` and the card smoke checks. Verify every listed E-row runs at its named target. Attach green CI and the item's required independent review.
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd availability_refusal_deduplicates_until_semantic_state_change && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test route_shadow` and the card smoke checks. Verify every listed E-row runs at its named target. Attach green CI and the item's required independent review.

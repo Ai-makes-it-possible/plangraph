@@ -21,18 +21,18 @@
         "rust/pg-spawnd/src/launch.rs",
         "rust/pg-spawnd/src/adapter.rs",
         "src/plangraph/spawner/runner.py",
-        "docs/SPAWNER.md",
         "rust/pg-spawnd/tests/placement_spawn.rs",
-        "changelog.d/r6b-legacy-admission.md"
+        "changelog.d/r6b-legacy-admission.md",
+        "docs/spawner/LEGACY-ADMISSION.md"
       ],
       "forbid_paths": [
         ".github/",
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_spawn -- --list | rg -F 'flagged_legacy_spawn_requires_bound_run' # E1",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_spawn -- --list | rg -F 'split_legacy_spawn_uses_the_same_exec_barrier' # E2",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_spawn -- --list | rg -F 'legacy_bridge_off_preserves_process_creation' # E3"
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_spawn -- --list | rg -F 'flagged_legacy_spawn_requires_bound_run: test' # E1",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_spawn -- --list | rg -F 'split_legacy_spawn_uses_the_same_exec_barrier: test' # E2",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_spawn -- --list | rg -F 'legacy_bridge_off_preserves_process_creation: test' # E3"
       ],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_spawn",
       "window_class": "128k",

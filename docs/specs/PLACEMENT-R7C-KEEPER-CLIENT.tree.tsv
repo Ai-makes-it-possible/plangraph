@@ -1,7 +1,6 @@
 path	write	budget	entry_points	new_or_changed
 rust/pg-spawnd/src/lib.rs	edit	140	register Rust broker, planner or client module	changed
 rust/pg-spawnd/src/keeper_job_client.rs	add	140	poll, renew, report, cancel and fence by attempt	new
-rust/pg-spawnd/src/keeper_broker.rs	edit	140	dispatch broker HTTP requests and apply transactional guards	changed
 rust/pg-spawnd/src/placement.rs	edit	140	route selection, placement or job admission boundary	changed
 rust/pg-spawnd/src/serve.rs	edit	140	configure daemon identity, admission or keeper polling before listening	changed
 rust/pg-spawnd/src/jobs.rs	edit	140	project durable job and publication status	changed
@@ -10,9 +9,11 @@ rust/pg-spawnd/src/run_query_cli.rs	edit	140	installed spawn and durable status,
 rust/pg-spawnd/src/runs.rs	edit	140	prepare runs, bind admission and publish run evidence	changed
 rust/worker-core/src/run/finalize.rs	edit	140	settle executable result and publication with recorded evidence	changed
 rust/worker-core/src/finalize.rs	edit	140	settle executable result and publication with recorded evidence	changed
-docs/SPAWNER.md	edit	20	mapped documentation for run_query_cli.rs	changed
 docs/native-codex-writer.md	edit	35	document the decision, refusal, recovery and acceptance contract	changed
 docs/ext-action-receipts-adopters.md	edit	35	document the decision, refusal, recovery and acceptance contract	changed
-rust/pg-spawnd/tests/placement_jobs.rs	edit	300	E1 keeper_client_fences_every_stale_execution_write; E2 keeper_cancel_waits_for_proof_and_expiry_remains_unknown; E3 replacement_finalizer_reconciles_durable_steps_and_preserves_conflict_blob; E4 implement_wait_and_result_require_published_state	new
+rust/pg-spawnd/tests/placement_jobs.rs	edit	400	E1 keeper_client_fences_every_stale_execution_write; E2 keeper_cancel_waits_for_proof_and_expiry_remains_unknown; E3 replacement_finalizer_reconciles_durable_steps_and_preserves_conflict_blob; E4 implement_wait_and_result_require_published_state	changed
 changelog.d/PLACEMENT-R7C-KEEPER-CLIENT.md	add	5	changelog	new
 docs-map.d/<fragment-1>.map	add	1	rust/pg-spawnd/src/keeper_job_client.rs	new
+rust/worker-core/src/run/monitor.rs	edit	135	Publish durable attempt-scoped empty-group or never-started proof from the monitor	changed
+docs/spawner/KEEPER-LEASE.md	add	55	Document the amended spawner contract through the area fragment	new
+docs/routing.md	edit	25	Document this changed interface or configuration	changed
