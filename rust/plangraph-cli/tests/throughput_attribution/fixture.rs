@@ -159,6 +159,15 @@ impl Queue {
         ]));
     }
 
+    /// Replace only the Keeper observation between collections.
+    pub fn snapshot(&self, items: Value) {
+        fs::write(
+            self.root.path().join("keeper.json"),
+            json!({"items":items}).to_string(),
+        )
+        .unwrap();
+    }
+
     /// Read the report from the same landing database.
     pub fn report(&self) -> Value {
         serde_json::from_str(&output(self.cli().args(["report", REPO]))).unwrap()

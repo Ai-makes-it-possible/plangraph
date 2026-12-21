@@ -1,5 +1,6 @@
 //! Hourly throughput collection in the landing database, with UTC daily rollups.
 mod ancestry;
+mod completions;
 mod database;
 mod items_landed;
 pub use items_landed::items_landed;
@@ -258,44 +259,6 @@ fn timestamp(text: &str) -> Result<i64, String> {
         .map_err(|_| "expected an RFC3339 timestamp".into())
 }
 
-fn snapshot(
-    path: &Path,
-    project: &str,
-    start: i64,
-    end: i64,
-    hours: &mut BTreeMap<i64, Hour>,
-) -> Result<(), String> {
-    let data: Value = read_input(path)?;
-    if let Some(generated) = data["generated"].as_str() {
-        if timestamp(generated)? < end {
-            return Err("keeper snapshot predates the requested cutoff".into());
-        }
-    }
-    let items = data["items"]
-        .as_array()
-        .ok_or("keeper snapshot has no items array")?;
-    let mut seen = std::collections::HashSet::new();
-    for item in items
-        .iter()
-        .filter(|v| v["project"] == project && v["state"] == "done")
-    {
-        let Some(done) = item["done_at"].as_str() else {
-            continue;
-        };
-        let at = timestamp(done)?;
-        if (start..end).contains(&at) {
-            let key = item["key"].as_str().ok_or("keeper item has no key")?;
-            if seen.insert(key) {
-                hours
-                    .get_mut(&(at.div_euclid(HOUR) * HOUR))
-                    .unwrap()
-                    .items_closed += 1;
-            }
-        }
-    }
-    Ok(())
-}
-
 fn read_input(path: &Path) -> Result<Value, String> {
     let data = fs::read(path).map_err(|e| format!("cannot read throughput input: {e}"))?;
     serde_json::from_slice(&data).map_err(|e| format!("invalid throughput input: {e}"))
@@ -331,9 +294,17 @@ fn collect(
             .ok_or("landing outside collection window")?
             .commits += arrival.commits;
     }
-    snapshot(keeper, project, start, end, &mut hours)?;
+    let snapshot = completions::snapshot(keeper, project, start, end, &mut hours)?;
+    let live = completions::releases(&snapshot, project, start..end);
     let inputs = runs::Inputs::load(env)?;
-    db.store(repo, end, &hours, (&arrivals, &trains), &queue, &inputs)?;
+    db.store(
+        repo,
+        end,
+        &hours,
+        (&arrivals, &trains),
+        (&queue, &live),
+        &inputs,
+    )?;
     let display =
         |seconds| DateTime::<Utc>::from_timestamp(seconds, 0).map(|time| time.to_rfc3339());
     Ok(json!({"hours": hours.len(), "from": display(start), "through": display(end)}))

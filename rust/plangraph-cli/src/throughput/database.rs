@@ -187,7 +187,10 @@ impl Db {
         end: i64,
         hours: &BTreeMap<i64, Hour>,
         (arrivals, trains): (&[Arrival], &[Arrival]),
-        queue: &[super::landings::Observation],
+        (queue, live): (
+            &[super::landings::Observation],
+            &[super::completions::Release],
+        ),
         inputs: &Inputs,
     ) -> Result<(), String> {
         let first = hours.first_key_value().ok_or("no throughput hours")?.0;
@@ -202,6 +205,7 @@ impl Db {
         super::subscriptions::store(&transaction, repo, *first..end, inputs.quota_rows())
             .map_err(database_error)?;
         super::landings::store(&transaction, repo, queue).map_err(database_error)?;
+        super::completions::store(&transaction, repo, live).map_err(database_error)?;
         Self::write_arrivals(&transaction, repo, arrivals, trains, inputs)
             .map_err(database_error)?;
         transaction

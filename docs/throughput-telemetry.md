@@ -139,3 +139,10 @@ landed SHA, the original PR head, the first-parent base, and introduced
 commits when the topology supports attribution. The digest pins the
 membership envelope. `landing_membership_gaps` records missing or conflicting
 associations, and each membership reports missing queue-check evidence.
+
+Hourly and daily reports count verified queue batches once per PR and
+verified merged items once per key. The batch total still includes legacy
+landing summaries. Keeper closure counts use closure timestamps.
+`items_live` and `live_completions` use verified Keeper release receipts
+bound to the item epoch and the exact proved landing. `live_completion_gaps`
+lists merged items with no verified receipt, including items already closed.

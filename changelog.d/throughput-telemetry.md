@@ -11,3 +11,5 @@ Publish quota snapshot history through the read-only adapter and keep original
 observations and resets alongside hourly headroom.
 
 Record verified main-queue PR membership and explicit association gaps.
+
+Count queue merges and verified releases independently from Keeper closures.

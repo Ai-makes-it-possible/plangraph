@@ -3,6 +3,7 @@
 mod fixture;
 
 use fixture::Queue;
+use serde_json::json;
 
 /// Pin both original heads, retain missing check coverage, and expose conflicting replay.
 #[test]
@@ -43,4 +44,44 @@ fn queue_merges_and_squashes_retain_exact_pr_heads() {
         .unwrap()
         .iter()
         .any(|row| row["landed_sha"] == queue.merge && row["reason"] == "membership_conflict"));
+}
+
+/// Count first merges and current-epoch verified releases independently from Keeper closure.
+#[test]
+fn queue_landing_counts_one_batch_and_keeps_live_and_close_distinct() {
+    let queue = Queue::new();
+    let deploy = |sha: &str, epoch, verified| {
+        json!({
+            "kind":"deploy","epoch":epoch,"verified":verified,"at":"2026-11-21T11:40:00Z",
+            "ref":{"source":"host-sync","hosts":{"fixture-worker":sha},"landings":[sha]},
+        })
+    };
+    queue.snapshot(json!([
+        {"project":"fixture","key":"fixture:MERGE","state":"open","epoch":0,
+            "evidence":[deploy(&queue.merge,0,true)]},
+        {"project":"fixture","key":"fixture:SQUASH","state":"done","epoch":2,
+            "done_at":"2026-11-21T11:45:00Z",
+            "evidence":[deploy(&queue.squash,1,true),deploy(&queue.squash,2,false)]},
+        {"project":"fixture","key":"fixture:UNMATCHED","state":"open","epoch":1,
+            "evidence":[deploy(&queue.unmatched,1,true)]}
+    ]));
+    queue.collect();
+    queue.collect();
+    let report = queue.report();
+    assert_eq!(report["hours"][0]["batches_merged"], 2);
+    for row in [&report["hours"][0], &report["days"][0]] {
+        assert_eq!(row["batches_merged"], 2);
+        assert_eq!(row["items_merged"], 2);
+        assert_eq!(row["items_live"], 1);
+        assert_eq!(row["items_closed"], 1);
+    }
+    assert_eq!(report["live_completions"][0]["item"], "fixture:MERGE");
+    assert_eq!(
+        report["live_completion_gaps"],
+        json!([{
+            "item":"fixture:SQUASH",
+            "landed_sha":queue.squash,
+            "reason":"live_receipt_unobserved",
+        }])
+    );
 }
