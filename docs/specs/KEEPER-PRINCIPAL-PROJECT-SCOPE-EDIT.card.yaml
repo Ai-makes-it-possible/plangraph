@@ -1,0 +1,230 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "KEEPER-PRINCIPAL-PROJECT-SCOPE-EDIT": {
+      "outcome": "Give Keeper principals auditable per-project rights with stable authentication and preserve the authority of existing identities during migration.",
+      "read_set": [
+        "AGENTS.md",
+        "CONTRIBUTING.md",
+        "deploy/keeper-proxy/nginx.conf",
+        "deploy/manifest.toml",
+        "deploy/systemd/plangraph-keeper.service",
+        "docs/specs/CAPABILITIES-PER-CHANGE-FRAGMENTS.md",
+        "docs/specs/ITEM-CATEGORY-RANKED.md",
+        "docs/specs/KEEPER-DEFINE-REQUIRES-DONE-CRITERIA-LIVE.md",
+        "docs/specs/KEEPER-SECRETS-SEPARATE-ACCOUNT.md",
+        "docs/specs/LE-KC-DEFAULT-TOKEN-ROUTER-PRINCIPAL.md",
+        "docs/specs/LE-MERGE-LOCK-UNORDERED-STARVES-A-BATCH.md",
+        "rust/plangraph-cli/src/keeper_define.rs",
+        "rust/plangraph-cli/src/keeper_deploy.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/installation.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs",
+        "rust/plangraph-cli/src/land/go_verify.rs",
+        "rust/plangraph-cli/src/land/keeper_schema_tests.rs",
+        "rust/plangraph-cli/src/land/require_migration.rs",
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/site/mod.rs",
+        "rust/test_support/python.rs",
+        "rust/worker-core/src/test_postgres.rs",
+        "src/plangraph/inbox/routes.py",
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/auth.py",
+        "src/plangraph/keeper/cli_admin.py",
+        "src/plangraph/keeper/credential_guard.py",
+        "src/plangraph/keeper/daemon.py",
+        "src/plangraph/keeper/db.py",
+        "src/plangraph/keeper/db_pg.py",
+        "src/plangraph/keeper/events.py",
+        "src/plangraph/keeper/evidence_git.py",
+        "src/plangraph/keeper/messages_poll.py",
+        "src/plangraph/keeper/oversight_policy.py",
+        "src/plangraph/keeper/schema_pg.py",
+        "src/plangraph/keeper/schema_pg_baseline.py",
+        "src/plangraph/keeper/snapshot_filter.py",
+        "src/plangraph/keeper/store.py",
+        "src/plangraph/keeper/store_answer.py",
+        "src/plangraph/keeper/store_audit_meta.py",
+        "src/plangraph/keeper/store_card_questions.py",
+        "src/plangraph/keeper/store_card_updates.py",
+        "src/plangraph/keeper/store_cards.py",
+        "src/plangraph/keeper/store_changelog.py",
+        "src/plangraph/keeper/store_close.py",
+        "src/plangraph/keeper/store_context.py",
+        "src/plangraph/keeper/store_create.py",
+        "src/plangraph/keeper/store_exec.py",
+        "src/plangraph/keeper/store_host_samples.py",
+        "src/plangraph/keeper/store_input.py",
+        "src/plangraph/keeper/store_jev.py",
+        "src/plangraph/keeper/store_kind.py",
+        "src/plangraph/keeper/store_legacy.py",
+        "src/plangraph/keeper/store_merge_locks.py",
+        "src/plangraph/keeper/store_messages.py",
+        "src/plangraph/keeper/store_metrics.py",
+        "src/plangraph/keeper/store_names.py",
+        "src/plangraph/keeper/store_needs.py",
+        "src/plangraph/keeper/store_ops.py",
+        "src/plangraph/keeper/store_outbox.py",
+        "src/plangraph/keeper/store_placement_rules.py",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/keeper/store_reap.py",
+        "src/plangraph/keeper/store_rehome.py",
+        "src/plangraph/keeper/store_reopen.py",
+        "src/plangraph/keeper/store_review.py",
+        "src/plangraph/keeper/store_runs.py",
+        "src/plangraph/keeper/store_support.py",
+        "src/plangraph/keeper/store_tokens.py",
+        "src/plangraph/keeper/store_verbs.py",
+        "src/plangraph/keeper/store_waiver.py",
+        "src/plangraph/keeper/store_withdraw.py",
+        "src/plangraph/keeper/store_worker.py",
+        "src/plangraph/keeper/store_worker_helpers.py",
+        "src/plangraph/keeper/worker_policy.py",
+        "tests/contract/contract_harness.py",
+        "tests/contract/test_contract_file.py"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/site/keeper_as.rs",
+        "rust/plangraph-cli/src/keeper_events.rs",
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "rust/plangraph-cli/src/keeper_policy/project_access.rs",
+        "rust/plangraph-cli/src/keeper_policy/project_access/model.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/project_access.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/project_access/identity.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/project_access/storage.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/project_access/reads.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/project_access/writes.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/project_access/close.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/project_access/migration.rs",
+        "configuration/keeper-native-migrations.toml",
+        "rust/plangraph-cli/src/land/keeper_schema.rs",
+        "rust/plangraph-cli/src/keeper_restart.rs",
+        "rust/plangraph-cli/tests/keeper_project_access.rs",
+        "rust/plangraph-cli/tests/keeper_project_access/fixture.rs",
+        "rust/plangraph-cli/tests/keeper_project_access/enforcement.rs",
+        "rust/plangraph-cli/tests/keeper_project_access/migration.rs",
+        "docs/KEEPER.md",
+        "docs/site-config.md",
+        "docs/keeper-operations.md",
+        "docs/keeper-postgres.md",
+        "docs/landing-train.md",
+        "docs/contract/keeper-contract-v1.md",
+        "docs/contract/keeper-contract-v1-routes.md",
+        "docs/contract/keeper-contract-v1.json",
+        "capabilities.toml",
+        "docs-map.d/unmapped.json",
+        "docs-map.d/<fragment>.map",
+        "changelog.d/KEEPER-PRINCIPAL-PROJECT-SCOPE-EDIT.md"
+      ],
+      "exports": [
+        "plangraph keeper --as ROLE project-access grant|change|revoke",
+        "POST /v1/project_access",
+        "GET /v1/whoami project_rights",
+        "keeper-policy project-access-schema",
+        "project_access_changed"
+      ],
+      "forbid_paths": [
+        "src/plangraph/keeper",
+        "src/plangraph/inbox",
+        "tools/new_code_allowlist.txt",
+        "deploy/systemd/plangraph-keeper.service"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "PLANGRAPH_REQUIRE_PROJECT_ACCESS_PG=1 cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_project_access keeper_project_access_",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "migration",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 64000
+    }
+  },
+  "spec_facts": {
+    "scope": [
+      "The paired tree names the implementation paths. Test rows marked changed are new tests in the new integration target and its modules.",
+      "The documentation fragment placeholder names only the mappings enumerated in Acceptance."
+    ],
+    "scope_exclusions": [
+      "Python source and tests remain frozen. The deployed unit and proxy retain their existing entry points."
+    ],
+    "decisions": [
+      "Review tier high. This is a strict auth part requiring two distinct non-writer reviewer families under protected-base review policy. A strict fix tail requires a delta vote.",
+      "D-7370 selects explicit per-project rights. Apply grants confer only the existing batch authority."
+    ],
+    "open_approvals": [],
+    "verification": [
+      {
+        "label": "X1 / E1 / B1 / changed",
+        "parts": [
+          {
+            "text": "rust/plangraph-cli/tests/keeper_project_access.rs, cargo target keeper_project_access::keeper_project_access_token_survives_edits"
+          }
+        ]
+      },
+      {
+        "label": "X2 / E2 / B2 / changed",
+        "parts": [
+          {
+            "text": "rust/plangraph-cli/tests/keeper_project_access.rs, cargo target keeper_project_access::keeper_project_access_mutations_require_router"
+          }
+        ]
+      },
+      {
+        "label": "X3 / E3 / B3 / changed",
+        "parts": [
+          {
+            "text": "rust/plangraph-cli/tests/keeper_project_access/enforcement.rs, cargo target keeper_project_access::enforcement::keeper_project_access_read_is_project_scoped"
+          }
+        ]
+      },
+      {
+        "label": "X4 / E3 / B3 / changed",
+        "parts": [
+          {
+            "text": "rust/plangraph-cli/tests/keeper_project_access/enforcement.rs, cargo target keeper_project_access::enforcement::keeper_project_access_define_and_edit_are_project_scoped"
+          }
+        ]
+      },
+      {
+        "label": "X5 / E3 / B3 / changed",
+        "parts": [
+          {
+            "text": "rust/plangraph-cli/tests/keeper_project_access/enforcement.rs, cargo target keeper_project_access::enforcement::keeper_project_access_claim_and_close_are_independent"
+          }
+        ]
+      },
+      {
+        "label": "X6 / E3 / B3 / changed",
+        "parts": [
+          {
+            "text": "rust/plangraph-cli/tests/keeper_project_access/enforcement.rs, cargo target keeper_project_access::enforcement::keeper_project_access_bounded_auxiliary_paths"
+          }
+        ]
+      },
+      {
+        "label": "X7 / E4 / B4 / changed",
+        "parts": [
+          {
+            "text": "rust/plangraph-cli/tests/keeper_project_access/migration.rs, cargo target keeper_project_access::migration::keeper_project_access_legacy_parity_and_startup"
+          }
+        ]
+      },
+      {
+        "label": "X8 / E5 / B5 / changed",
+        "parts": [
+          {
+            "text": "rust/plangraph-cli/tests/keeper_project_access.rs, cargo target keeper_project_access::keeper_project_access_audit_and_revocation_are_atomic"
+          }
+        ]
+      }
+    ]
+  }
+}

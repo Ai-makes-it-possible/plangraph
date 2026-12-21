@@ -1,0 +1,113 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/site/keeper_as.rs	write	yes	E1	changed, 25 line budget
+rust/plangraph-cli/src/keeper_events.rs	write	yes	E1	changed, 50 line budget
+rust/plangraph-cli/src/keeper_policy.rs	write	yes	E1 E4	changed, 20 line budget
+rust/plangraph-cli/src/keeper_policy/project_access.rs	write	yes	E1 E2	new, 185 line budget
+rust/plangraph-cli/src/keeper_policy/project_access/model.rs	write	yes	E2 E3 E4 E5	new, 280 line budget
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	yes	E2 E4	changed, 7 line budget
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	yes	E2 E4	changed, 10 line budget
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/project_access.rs	write	yes	E2 E3 E5	new, 280 line budget
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/project_access/identity.rs	write	yes	E2 E3	new, 375 line budget
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/project_access/storage.rs	write	yes	E1 E2 E4 E5	new, 375 line budget
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/project_access/reads.rs	write	yes	E3	new, 375 line budget
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/project_access/writes.rs	write	yes	E3 E5	new, 375 line budget
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/project_access/close.rs	write	yes	E3	new, 375 line budget
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/project_access/migration.rs	write	yes	E4	new, 375 line budget
+configuration/keeper-native-migrations.toml	write	yes	E4	new, 20 line budget
+rust/plangraph-cli/src/land/keeper_schema.rs	write	yes	E4	changed, 55 line budget
+rust/plangraph-cli/src/keeper_restart.rs	write	yes	E4	changed, 90 line budget
+rust/plangraph-cli/tests/keeper_project_access.rs	write	yes	E1 E2 E5 B1 B2 B5 X1 X2 X8	changed
+rust/plangraph-cli/tests/keeper_project_access/fixture.rs	write	yes	E1 E2 E3 E4 E5	new, 350 line budget
+rust/plangraph-cli/tests/keeper_project_access/enforcement.rs	write	yes	E3 B3 X3 X4 X5 X6	changed
+rust/plangraph-cli/tests/keeper_project_access/migration.rs	write	yes	E4 B4 X7	changed
+docs/KEEPER.md	write	yes	E1 E2 E3	changed, 50 line budget
+docs/site-config.md	write	yes	E1	changed, 20 line budget
+docs/keeper-operations.md	write	yes	E1 E2 E3 E4 E5	changed, 95 line budget
+docs/keeper-postgres.md	write	yes	E4	changed, 35 line budget
+docs/landing-train.md	write	yes	E4	changed, 16 line budget
+docs/contract/keeper-contract-v1.md	write	yes	E1 E2 E3 E4	changed, 45 line budget
+docs/contract/keeper-contract-v1-routes.md	write	yes	E1 E2 E3	changed, 40 line budget
+docs/contract/keeper-contract-v1.json	write	yes	E1 E3	changed, 45 line budget
+capabilities.toml	write	yes	E1 E4	changed, 18 line budget
+docs-map.d/unmapped.json	write	yes	E1 E4	changed, 2 line budget
+docs-map.d/<fragment>.map	write	yes	E1 E2 E3 E4 E5	new, 7 line budget
+changelog.d/KEEPER-PRINCIPAL-PROJECT-SCOPE-EDIT.md	write	yes	E1 E2 E3 E4 E5	new, 8 line budget
+AGENTS.md	read	yes	E1 E2 E3	base
+CONTRIBUTING.md	read	yes	E1 E2 E3	base
+deploy/keeper-proxy/nginx.conf	read	yes	E4	base
+deploy/manifest.toml	read	yes	E4	base
+deploy/systemd/plangraph-keeper.service	read	yes	E4	base
+docs/specs/CAPABILITIES-PER-CHANGE-FRAGMENTS.md	read	yes	E1 E2 E3	base
+docs/specs/ITEM-CATEGORY-RANKED.md	read	yes	E1 E2 E3	base
+docs/specs/KEEPER-DEFINE-REQUIRES-DONE-CRITERIA-LIVE.md	read	yes	E1 E2 E3	base
+docs/specs/KEEPER-SECRETS-SEPARATE-ACCOUNT.md	read	yes	E1 E2 E3	base
+docs/specs/LE-KC-DEFAULT-TOKEN-ROUTER-PRINCIPAL.md	read	yes	E1 E2 E3	base
+docs/specs/LE-MERGE-LOCK-UNORDERED-STARVES-A-BATCH.md	read	yes	E1 E2 E3	base
+rust/plangraph-cli/src/keeper_define.rs	read	yes	E1 E2 E3	base
+rust/plangraph-cli/src/keeper_deploy.rs	read	yes	E4	base
+rust/plangraph-cli/src/keeper_policy/refresh_preview/installation.rs	read	yes	E1 E2 E3	base
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch.rs	read	yes	E1 E2 E3	base
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs	read	yes	E1 E2 E3	base
+rust/plangraph-cli/src/land/go_verify.rs	read	yes	E1 E2 E3	base
+rust/plangraph-cli/src/land/keeper_schema_tests.rs	read	yes	E4	base
+rust/plangraph-cli/src/land/require_migration.rs	read	yes	E4	base
+rust/plangraph-cli/src/main.rs	read	yes	E1 E2 E3	base
+rust/plangraph-cli/src/site/mod.rs	read	yes	E1 E2 E3	base
+rust/test_support/python.rs	read	yes	E1 E2 E3	base
+rust/worker-core/src/test_postgres.rs	read	yes	E1 E2 E3	base
+src/plangraph/inbox/routes.py	read	yes	E1 E2 E3	base
+src/plangraph/keeper/api.py	read	yes	E1 E2 E3	base
+src/plangraph/keeper/api_routes.py	read	yes	E1 E2 E3	base
+src/plangraph/keeper/auth.py	read	yes	E1 E2 E3	base
+src/plangraph/keeper/cli_admin.py	read	yes	E1 E2 E3	base
+src/plangraph/keeper/credential_guard.py	read	yes	E1 E2 E3	base
+src/plangraph/keeper/daemon.py	read	yes	E1 E2 E3	base
+src/plangraph/keeper/db.py	read	yes	E4	base
+src/plangraph/keeper/db_pg.py	read	yes	E4	base
+src/plangraph/keeper/events.py	read	yes	E1 E2 E3	base
+src/plangraph/keeper/evidence_git.py	read	yes	E1 E2 E3	base
+src/plangraph/keeper/messages_poll.py	read	yes	E1 E2 E3	base
+src/plangraph/keeper/oversight_policy.py	read	yes	E1 E2 E3	base
+src/plangraph/keeper/schema_pg.py	read	yes	E4	base
+src/plangraph/keeper/schema_pg_baseline.py	read	yes	E4	base
+src/plangraph/keeper/snapshot_filter.py	read	yes	E1 E2 E3	base
+src/plangraph/keeper/store.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_answer.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_audit_meta.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_card_questions.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_card_updates.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_cards.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_changelog.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_close.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_context.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_create.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_exec.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_host_samples.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_input.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_jev.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_kind.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_legacy.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_merge_locks.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_messages.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_metrics.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_names.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_needs.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_ops.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_outbox.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_placement_rules.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_read.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_reap.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_rehome.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_reopen.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_review.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_runs.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_support.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_tokens.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_verbs.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_waiver.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_withdraw.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_worker.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/store_worker_helpers.py	read	yes	E2 E3 E5	base
+src/plangraph/keeper/worker_policy.py	read	yes	E1 E2 E3	base
+tests/contract/contract_harness.py	read	yes	E1 E2 E3	base
+tests/contract/test_contract_file.py	read	yes	E1 E2 E3	base
