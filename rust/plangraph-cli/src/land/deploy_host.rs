@@ -1,13 +1,11 @@
-//! The host side of a train deploy (`land-train deploy-host --op check|install|read|disable --unit U
-//! --repo CHECKOUT --rev LANDED`), run on the host that installs. It works from the host's checkout, which
-//! must contain the landed revision before anything is installed.
+//! `land-train deploy-host --op check|install|read|disable --unit U --repo CHECKOUT --rev LANDED`
+//! runs on the installing host from a checkout that contains the landed revision.
 //!
-//! A unit is one the deploy manifest names; its family's files are copied into the user unit directory when
-//! they differ, the enabled unit is enabled, and the unit is restarted (a oneshot runs once); `install`
-//! prints the invocation the restart started. `bin:<name>` is built and published by
-//! `host-sync --install-release` and read back with `host-sync --check-release`, so `installed` means the
-//! published binary was built from a tree that contains the landed revision. `check` is the install dry
-//! run: one `MISSING binary|file|env|path NAME` line per absent thing.
+//! Deployment copies changed family files to the user unit directory, enables and restarts the
+//! manifest's enabled unit, and reports its new invocation. A oneshot runs once. `bin:<name>` is
+//! built and published by `host-sync --install-release` and verified by `host-sync --check-release`
+//! against the landed revision. The `check` dry run reports `MISSING binary|file|env|path NAME`
+//! for each missing dependency.
 use super::deploy_derive::Crates;
 use super::deploy_run::{RunRead, ABSENT};
 use crate::deploy_manifest::systemd::Properties;
@@ -34,22 +32,37 @@ pub trait Sys {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "deploy_host_retry_test.rs"]
+mod retry_test;
+
 pub struct RealSys;
 
-impl Sys for RealSys {
-    /// Run host commands, using the bundled host-sync when no standalone command is installed.
-    fn run(&self, argv: &[&str]) -> Result<(bool, String), String> {
+impl RealSys {
+    /// Run host commands, calling `pause` between retries on a busy executable.
+    pub(crate) fn run_with_retry_pause(
+        &self,
+        argv: &[&str],
+        mut pause: impl FnMut(std::time::Duration),
+    ) -> Result<(bool, String), String> {
+        use std::process::{Child, Command, Stdio};
         let (cmd, args) = argv.split_first().ok_or("empty command")?;
-        let mut command = std::process::Command::new(cmd);
+        let mut command = Command::new(cmd);
         command.args(args);
+        let mut run = |command: &mut Command| {
+            command.stdin(Stdio::null());
+            command.stdout(Stdio::piped()).stderr(Stdio::piped());
+            pg_worker_core::stall::spawn_retrying_with(|| command.spawn(), &mut pause)
+                .and_then(Child::wait_with_output)
+        };
         #[cfg(target_os = "linux")]
         let output = if args == ["--hygiene-references"] {
             pg_worker_core::host_command::capture(&mut command, std::time::Duration::from_secs(30))
         } else {
-            command.output()
+            run(&mut command)
         };
         #[cfg(not(target_os = "linux"))]
-        let output = command.output();
+        let output = run(&mut command);
         let out = output
             .or_else(|error| {
                 if *cmd != "host-sync" || error.kind() != std::io::ErrorKind::NotFound {
@@ -63,16 +76,19 @@ impl Sys for RealSys {
                         crate::host_sync::release::binary_dir(&self.home())
                             .join(crate::host_sync::release::executable("plangraph"))
                     });
-                std::process::Command::new(bundled)
-                    .arg("host-sync")
-                    .args(args)
-                    .output()
+                run(Command::new(bundled).arg("host-sync").args(args))
             })
             .map_err(|e| format!("{cmd}: {e}"))?;
         Ok((
             out.status.success(),
             String::from_utf8_lossy(&out.stdout).into_owned(),
         ))
+    }
+}
+
+impl Sys for RealSys {
+    fn run(&self, argv: &[&str]) -> Result<(bool, String), String> {
+        self.run_with_retry_pause(argv, pg_worker_core::stall::pause_host_command_retry)
     }
     fn home(&self) -> PathBuf {
         std::env::var_os("HOME")

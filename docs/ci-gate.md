@@ -2,23 +2,18 @@
 
 `tests.yml` runs on every pull request to `main`, every push to `main`, a merge queue event and manual dispatch; there is no scheduled run.
 
-An edit confined to the title or description runs the base-pinned commit policy as
-`ci-pr-description` in a concurrency group unique to that workflow run. The policy still
-reads the edited title and description for Plan-Item coverage. The required `ci-gate` result
-and any running tests are preserved. An edit that changes the base follows normal CI,
-even when it also updates the title or description. Exact-head CI readers use the
-run's metadata marker and its attempt's job names to exclude metadata checks from
-test proof and rerun accounting. An unconfirmed run cannot supply green CI evidence.
+Opening, synchronizing, reopening, or labeling a pull request starts `tests.yml`.
+Editing the title, description, or base starts no run, so editing a green PR's
+description preserves its required `ci-gate` result. Exact-head CI readers still
+exclude historical `ci-pr-description` runs from test proof and rerun accounting.
 
 An ordinary draft `lane/*` run starts only the literal `ci-gate` job. Its
 `Draft lane without test proof` step runs without checkout, commit-policy
 execution, selected suites, or a `ci-full` status. The run is titled
 `Draft lane check <run-id>`. The CI wait, failure watcher, and legacy lander
 exclude it only with the exact Actions attempt's successful witness and skipped
-suites. A missing or contradictory witness withholds CI evidence. A draft lane
-title or description edit still uses `ci-pr-description`, and a base edit takes
-the ordinary suites and gate path. A manually imported timing report is outside
-this admission check.
+suites. A missing or contradictory witness withholds CI evidence. A manually
+imported timing report is outside this admission check.
 
 The three Temporal CLI consumers share a SHA-pinned cache action keyed by OS, architecture and CLI version; cache misses retain the archive SHA-256 check and retry downloads across a six-minute window.
 
@@ -36,8 +31,18 @@ can select every suite. In the affected tier, edits to documentation select
 none of the suites unless they touch a registered Rust input such as
 `docs/flow-watchdog.md`. Changes confined to `.github/workflows/` select
 `pytest` and `rust`. An explicit `--full` selects every suite even with an
-event such as `workflow_dispatch`. A draft `lane/*` pull request or a title
-or body edit skips `select`.
+event such as `workflow_dispatch`. The ordinary draft `lane/*` admission run
+skips `select`.
+
+### PR repository guards
+
+`plangraph ci repository-guards` runs from the repository root. It runs the CI
+selector input tests, executable-fixture tests, changelog and docs-map policy,
+and the `SPAWNER.md` size and prompt-rules test. The `changelog-docs` job invokes
+the command on PR test runs, including docs-only changes and full-result reuse.
+It restores the same Rust build cache as the PR migration check.
+`ci-gate` requires that job's success independently of affected suite selection.
+Each Cargo test guard must report at least one passing test.
 
 GitHub merge groups outside the docs-only path select the full suite with
 `plangraph ci select --full` against the queue candidate. The required
@@ -184,8 +189,9 @@ A `Commit trailers` step (`tools/ci_commit_gate.py`) checks each PR commit for a
 
 The `new-code-lang` job runs the base-pinned commit trailer check on pull
 requests and pushes beside the suites. Full pull requests also check migration
-declarations there. The required gate retains its policy checks for runs that
-did not complete early policy, including the title and description check.
+declarations there. The required gate checks commit trailers and applicable
+migration declarations when early policy did not complete. Title, description,
+and base edits leave the existing gate result in place.
 
 ## Changelog and documentation policy
 
@@ -340,7 +346,7 @@ Audit of what a full run executes (no job was merged or re-wired; that needs a r
 | `scrub` | Public scrub: no private names or secrets | scrub tool | none |
 | `file-size` | File size limit (1,000 lines) | `tools/check_file_size.py` | none |
 | `new-code-lang` | New code is Rust | `tools/check_new_code_lang.py` | none |
-| `changelog-docs` | Changelog fragment and docs | `pg-policy --check-changelog-docs` | none |
+| `changelog-docs` | Changelog fragment and docs | `plangraph ci repository-guards` on PRs, `pg-policy --check-changelog-docs` elsewhere | none |
 | `pytest` | Python tests, general (shard N of M) | General Python tests across four full-run shards. Browser and keeper storage tests have separate jobs. | none |
 | `pytest-postgres` | Python tests, Postgres keeper: contract and storage (shard N of M) | Keeper contracts and storage tests, including `test_keeper_pg_*`, `test_projector_ddl` and `test_worker_claim`, on PostgreSQL. | none |
 | `browser` | UI tests in headless Chromium | `tests/browser` (excluded from `pytest`) | none |
