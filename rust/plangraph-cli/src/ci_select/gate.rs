@@ -1,5 +1,6 @@
 //! Evaluate GitHub's job results for an affected run or a full candidate.
 use std::path::Path;
+use std::process::Command;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -9,6 +10,77 @@ use super::selection::{docs_only, KEYS, SUITES};
 
 pub(super) const ALWAYS: [&str; 4] = ["scrub", "file-size", "new-code-lang", "changelog-docs"];
 const FOLLOWERS: [(&str, &str); 1] = [("rust-test", "rust")];
+
+const REPOSITORY_GUARDS: &[&[&str]] = &[
+    &[
+        "test",
+        "-p",
+        "plangraph-cli",
+        "--lib",
+        "ci_select::input_tests",
+    ],
+    &[
+        "test",
+        "-p",
+        "pg-worker-core",
+        "--test",
+        "executable_fixtures",
+    ],
+    &["run", "-p", "pg-policy", "--", "--check-changelog-docs"],
+    &[
+        "test",
+        "-p",
+        "plangraph-cli",
+        "--lib",
+        "land::docs_fold::spawner_size_and_prompt_rules_pointer",
+    ],
+];
+
+/// Run every PR guard in its owning package and report all failures.
+pub(super) fn repository_guards() -> Result<(), String> {
+    let mut failures = Vec::new();
+    for argv in REPOSITORY_GUARDS {
+        let (verb, args) = argv.split_first().expect("repository guard Cargo verb");
+        let guard = args.last().expect("repository guard name");
+        println!("repository guard: {guard}");
+        let result = Command::new("cargo")
+            .args([*verb, "--locked", "--manifest-path", "rust/Cargo.toml"])
+            .args(args)
+            .status();
+        match result {
+            Ok(status) if status.success() => {}
+            Ok(status) => failures.push(format!("{guard}: {status}")),
+            Err(error) => failures.push(format!("{guard}: {error}")),
+        }
+    }
+    println!(
+        "repository guards: {}/{} passed",
+        REPOSITORY_GUARDS.len() - failures.len(),
+        REPOSITORY_GUARDS.len()
+    );
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("\n"))
+    }
+}
+
+/// Require every guard independently of suite selection.
+#[test]
+fn repository_guard_list_includes_every_required_guard() {
+    assert_eq!(
+        REPOSITORY_GUARDS
+            .iter()
+            .map(|args| args.join(" "))
+            .collect::<Vec<_>>(),
+        [
+            "test -p plangraph-cli --lib ci_select::input_tests",
+            "test -p pg-worker-core --test executable_fixtures",
+            "run -p pg-policy -- --check-changelog-docs",
+            "test -p plangraph-cli --lib land::docs_fold::spawner_size_and_prompt_rules_pointer",
+        ]
+    );
+}
 
 static DISPATCH_EVIDENCE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\A[1-9][0-9]* attempt [1-9][0-9]* workflow [0-9a-f]{40}\z").unwrap()

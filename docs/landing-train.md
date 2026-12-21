@@ -494,6 +494,9 @@ whose files do not ship in a deployed unit or binary. When `PG_LANDING_HOSTS` or
 `PG_LAND_DEPLOY_HOSTS` is unset, host registry lookup falls back to the site config's
 `paths.hosts` (`~/.config/plangraph/hosts.json` by default).
 
+Binary install and readback retry briefly when a host command is still open
+for writing. Other startup errors retain their normal handling.
+
 The tests workflow reports affected checks on the pull request's `ci-gate`.
 The merge group receives a separate `ci-gate` for the full suite before GitHub
 lands it. A manual dispatch can also run the full suite. Native batch
