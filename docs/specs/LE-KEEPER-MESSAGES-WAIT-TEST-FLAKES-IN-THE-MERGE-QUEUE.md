@@ -2,7 +2,7 @@
 
 - plan_source. Attended sb20 item 2, from attended-impl-1102 and pipeline-plan-1103 at 2026-12-21 13:20 UTC. SHA-256 of the supplied item paragraph 915de4a46d37958471b7dbd3e87b4bfa8208093131d2a6f9f48f2f0a155105bc. Packet only. Define the keeper item after the spec.
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. 5fe4521c534d92e1472f9122d70dea53bcceadac775f0955159ee9bff387962c
+- card SHA-256. eedd8568d9cb792401d852c61a75830d7f48992a35fda467dafb6fb07085ed60
 - tree SHA-256. c83c280ab64ff53215b8c1dcef69afd052bc605701490b2696366838628e51ef
 - evidence_after_deploy. None. Test-only replacement, verified before merge.
 
@@ -37,7 +37,7 @@ Both tests are new in `rust/plangraph-cli/src/keeper_policy/refresh_preview/daem
 
 ## Non-goals
 
-Changes to polling behavior, production telemetry, listener policy and deploy units are outside this packet. D-7207 permits only deletion in the Python test file.
+Changes to polling behavior, production telemetry, listener policy and deploy units are outside this packet. Keep the Keeper Python sources in the read set read-only. D-7207 permits only deletion of the retired Python test in this packet.
 
 ## Acceptance
 

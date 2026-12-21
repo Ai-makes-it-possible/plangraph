@@ -5,7 +5,7 @@ rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache.rs	wr
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/cache.rs	write	yes	E1 E2 E4 B1 B2 B4	new, one capture per head, immutable artifacts and prepared publication
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/views.rs	write	yes	E3 B3	new, parked S2a validation and bounded S1 derived views
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/timing.rs	write	yes	E5 B5	new, per-call timing and body cost metrics
-rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs	write	yes	E1 B1 X6	changed, declare test module and make interpreter selection caller-aware
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs	write	yes	E1 B1 X6	changed, declare snapshot_cache with #[path = "daemon_tests/snapshot_cache.rs"] and make interpreter selection caller-aware
 rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests/snapshot_cache.rs	write	yes	E1 E2 E3 E4 E5 E6 B1 B2 B3 B4 B5 B6 X1 X2 X3 X4 X5 X6 X7 X8	new, X1 new keeper_snapshot_cache_coalesces_one_head; X2 new keeper_snapshot_cache_advances_on_committed_head; X3 new keeper_snapshot_cache_serves_s1_projections; X4 new keeper_snapshot_cache_checks_permissions_on_hits; X5 new keeper_snapshot_cache_retries_failed_generations; X6 new keeper_snapshot_cache_keeps_file_lifecycle; X7 new keeper_snapshot_cache_reports_per_call_cost; X8 new keeper_snapshot_cache_keeps_idle_consumers_coherent
 docs/keeper-operations.md	write	yes	E1 E5 E6 B1 B5 B6	changed, installed cache behavior, timing fields and idle-head evidence
 docs/keeper-snapshot-staleness.md	write	yes	E1 E2 E4 E6 B1 B2 B4 B6	changed, head freshness and per-consumer idle-head semantics
@@ -17,7 +17,7 @@ src/plangraph/keeper/anchor.py	read	yes	E1 E2 B1 B2	base reference
 src/plangraph/keeper/api.py	read	yes	E1 E2 B1 B2	base reference
 src/plangraph/keeper/api_routes.py	read	yes	E1 E2 B1 B2	base reference
 src/plangraph/keeper/auth.py	read	yes	E1 E2 B1 B2	base reference
-src/plangraph/keeper/cli_verbs.py	read	yes	E1 E2 B1 B2	base reference
+src/plangraph/keeper/cli_verbs.py	read	yes	E2 E6 B2 B6 X8	base reference
 src/plangraph/keeper/context_sources.py	read	yes	E2 E3 B2 B3	base reference
 src/plangraph/keeper/daemon.py	read	yes	E1 E2 B1 B2	base reference
 src/plangraph/keeper/db.py	read	yes	E1 E2 B1 B2	base reference

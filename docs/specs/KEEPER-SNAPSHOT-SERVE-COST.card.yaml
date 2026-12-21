@@ -95,8 +95,6 @@
         "X8 new keeper_snapshot_cache_keeps_idle_consumers_coherent"
       ],
       "forbid_paths": [
-        "src/plangraph/keeper/",
-        "deploy/",
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
@@ -104,12 +102,12 @@
       ],
       "check_cmd": "test -n \"$PLANGRAPH_TEST_PG_DSN\" && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_snapshot_cache_",
       "heldout_check": null,
-      "window_class": "128k",
+      "window_class": "1m",
       "risk_tags": [
         "auth",
         "public-contract"
       ],
-      "estimate_tokens": 46000
+      "estimate_tokens": 280000
     }
   }
 }

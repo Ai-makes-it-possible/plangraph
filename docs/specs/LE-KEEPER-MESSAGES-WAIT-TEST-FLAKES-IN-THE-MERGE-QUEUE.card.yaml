@@ -32,7 +32,6 @@
         "X2 new keeper_messages_wait_emits_one_attributed_timing_record"
       ],
       "forbid_paths": [
-        "src/plangraph/keeper/",
         "deploy/",
         "tools/new_code_allowlist.txt"
       ],
@@ -41,9 +40,9 @@
       ],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_policy::refresh_preview::daemon::tests::keeper_messages_wait_",
       "heldout_check": null,
-      "window_class": "128k",
+      "window_class": "256k",
       "risk_tags": [],
-      "estimate_tokens": 8000
+      "estimate_tokens": 80000
     }
   }
 }
