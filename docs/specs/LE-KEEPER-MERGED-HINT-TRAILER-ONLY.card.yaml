@@ -13,6 +13,7 @@ cards:
       - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/plain.rs
       - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/reconcile.rs
       - rust/plangraph-cli/src/merge_close.rs
+      - rust/pg-policy/src/known_plan_item_keys.rs
       - rust/test_support/keeper_postgres.rs
       - rust/test_support/python.rs
       - src/plangraph/keeper/api.py
@@ -53,7 +54,7 @@ cards:
       cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_allows_spec_only_claims_and_surfaces_the_landing_sha &&
       # B1
       cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch &&
-      # X1
+      # X1 exercises the watched report fixture in python/reconcile_tests.rs.
       cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib watched_reconcile_reuses_published_index_without_holding_writer_lock
     heldout_check: null
     window_class: 128k

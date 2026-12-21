@@ -2,8 +2,8 @@
 
 - plan_source: Supplied Keeper item, PR 1560 claim-gate fix and the pipeline-plan-1106 ruling relayed by attended-impl-1105.
 - base commit: `d23a6a693`
-- card SHA-256: cb6a2f9cddc7a79522062f23ce3aed89920b655086517ba41559a8751e888c48
-- tree SHA-256: 6c8d889ad1061464451dd6dfb28092c553c49e541d35b42d8669031a2ff1a083
+- card SHA-256: f955e7f90132eda751af354082f3805c026c8d9e93f13574014d50ede6b4a2c5
+- tree SHA-256: 53f4544de154582c1ad096cd82848a92cce6ecd068166e58ff321d0ce19d7ccc
 - evidence_after_deploy: Capture Keeper show, ready and the close preview for the same approved trailer-only and delivered witnesses. Record the commits, subjects, changed paths and observed classes. Resolve Q1 before using the four historical items as a live acceptance check.
 
 ## Objective
@@ -28,7 +28,7 @@ Retain the original default-branch index for evidence and audit. Resolve the pin
 
 - `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim.rs::Python::bind_claim_landings` installs the indexed and direct projections used by `src/plangraph/keeper/store_context.py::_claim_guard`, `src/plangraph/keeper/store_context.py::_ready_items` and the existing show/brief context. Use the same class, subject and path observation in both projections. Project the evidence through the existing Rust stale display callback and reuse the existing delivery-only commit field for the merged counter.
 - `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs::delivery_proofs` consumes the same classification in the close path during frozen preview and transactional apply. Watched replan calls the same close verb from `rust/plangraph-cli/src/merge_close.rs::reconcile_with`. Preserve the existing report's refusal and apply receipts, and prove the watched report does not propose CLOSE for a trailer-only item. The named pass and false-close recovery use the same delivery predicate through the close-path batch. Under Q3 default A, bind the same classifier at the trailer-derived witness used by `src/plangraph/keeper/store_waiver.py::_merged_go_proof` and `src/plangraph/keeper/store_waiver.py::_merged_waiver_only`, using `src/plangraph/keeper/store_waiver.py::_merged_work_commits` where that caller obtains its candidates. Revalidate on the pinned commit before writing. Place this Rust adapter beside the existing delivery binding and install it through the installed daemon hook.
-- Update the writer brief requirements at `skills/batch-writer/SKILL.md:53` and `skills/unattended-orchestration/SKILL.md:92`. A commit that fixes an item uses its Plan-Item trailer. A preparation commit or adjacent-only change uses Part-Of. Update the Keeper documentation and existing capability descriptions.
+- Update the writer brief requirements at `skills/batch-writer/SKILL.md:53` and `skills/unattended-orchestration/SKILL.md:92`. A commit that fixes an item uses `Plan-Item`. A preparation or adjacent-only commit that should cite the item uses `Plan-Item-Part`. The key gate already validates that trailer in `rust/pg-policy/src/known_plan_item_keys.rs:44`. Keeper records the partial landing in an item note and leaves the item's state as it was, as documented in `docs/KEEPER.md:402`. Reflect this distinction in the Keeper documentation and existing capability descriptions.
 
 ## Reuse
 
@@ -38,7 +38,7 @@ Use `rust/plangraph-cli/src/keeper_policy/deploy_snapshot/objects.rs::Objects::f
 
 - E1 · changed · `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/tests.rs` · `keeper_allows_spec_only_claims_and_surfaces_the_landing_sha`. Extend the installed native binding fixture. Drive show, ready and claim for a trailed spec-only commit, and for a named commit with a path outside the spec set. Assert subject and paths together with `trailer only` versus `already merged`, merged counts and claim outcomes. Include an incomplete diff that retries and does not report delivery prematurely.
 - B1 · changed · `rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs` · `scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch`. Extend its existing delivery exercise with a spec-only trailed commit and an untagged code commit in a landing naming just that item, and a separate item with its own trailed code commit. Assert frozen preview and apply refuse the former and accept the latter with its exact proof. Keep the mixed-PR, inner-merge, plain-landing and reopened-key cases. For Q3 default A, exercise router preview and apply for both trailer-derived witnesses through the manual close route.
-- X1 · changed · `rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs` · `watched_reconcile_reuses_published_index_without_holding_writer_lock`. Drive the watched native route through KeeperHandler with both witness types. Verify the trailed spec-only candidate yields a refusal and the delivered key yields a would-close row from which replan can propose CLOSE.
+- X1 · changed · `rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs` · `watched_reconcile_reuses_published_index_without_holding_writer_lock`. Exercise both witnesses through the existing call to `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/reconcile_tests.rs::exercise_watched_report`. Extend that fixture to drive the watched native route through KeeperHandler. Verify the trailed spec-only candidate yields a refusal and the delivered key yields a would-close row from which replan can propose CLOSE.
 
 ## Non-goals
 

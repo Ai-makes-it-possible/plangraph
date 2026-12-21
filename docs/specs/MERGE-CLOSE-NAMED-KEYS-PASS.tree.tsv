@@ -1,7 +1,7 @@
 path	disposition	budget	entry points	new or changed
 rust/plangraph-cli/src/main.rs	write	1	Top-level usage summary	changed
 rust/plangraph-cli/src/merge_close.rs	write	16	CLI dispatch, help and private module registration	changed
-rust/plangraph-cli/src/merge_close/named.rs	write	140	CLI validation, request and exact output rendering	new
+rust/plangraph-cli/src/merge_close/named.rs	write	140	Explicit CLI mode validation, request and exact output rendering	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview.rs	write	22	Request-local refresh and preview selector	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	45	Named control dispatch, apply hooks and module registration	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/named.rs	write	250	Decision, key scope, evidence and dispositions	new
@@ -13,7 +13,7 @@ rust/plangraph-cli/src/keeper_policy/refresh_preview/python/named_close.rs	write
 rust/plangraph-cli/src/keeper_policy/refresh_preview/scope.rs	write	24	Share exact key selection and eligibility with named requests	changed
 rust/plangraph-cli/src/host_sync_release/unit_preconditions.rs	write	15	Share authority-independent marker observation	changed
 rust/plangraph-cli/src/host_sync_release.rs	write	4	Re-export the shared marker observation for Keeper	changed
-rust/plangraph-cli/tests/merge_close_named.rs	write	210	E1 named_close_cli_preserves_exact_keys_and_prints_one_row_per_key	new
+rust/plangraph-cli/tests/merge_close_named.rs	write	210	E1 named_close_cli_preserves_exact_keys_and_prints_one_row_per_key with explicit modes	new
 docs/keeper-operations.md	write	30	Named CLI workflow, dispositions and evidence	changed
 docs/site-config.md	write	14	Keeper decision grant source after Q1	changed
 deploy/systemd/README.md	write	6	Hold behavior for named operation	changed

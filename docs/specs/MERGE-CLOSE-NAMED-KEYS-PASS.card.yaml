@@ -53,8 +53,9 @@ cards:
       - docs-map.d/<fragment>.map
       - changelog.d/MERGE-CLOSE-NAMED-KEYS-PASS.md
     exports:
-      - plangraph merge-close --key KEY
-      - Named close request keys and optional decision
+      - plangraph merge-close --dry-run --key KEY
+      - plangraph merge-close --apply --key KEY
+      - Named close request with keys, required apply boolean and optional decision
       - One dry-run disposition per requested key
     forbid_paths: [src/, .github/, deploy/systemd/pg-merge-close.service, deploy/systemd/pg-merge-close-continue.service]
     smoke_checks: [git diff --check]
