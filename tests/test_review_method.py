@@ -987,7 +987,7 @@ def test_production_threshold_paths_pass_card(tmp_path, monkeypatch):
     async def fake_spawn(self, card=None, prompt='', role='implement', writer_families=(),
                          review_of=None, model=None, leg=None, override_reason=None,
                          dry_run=False, wait_seconds=0, no_fallthrough=False,
-                         benchmark=None, require_bench=False, review_scope=None, _placement=None):
+                         benchmark=None, require_bench=False, review_scope=None):
         calls.append(card)
         return {'status': 'stub'}
     monkeypatch.setattr(SpawnService, '_spawn', fake_spawn)

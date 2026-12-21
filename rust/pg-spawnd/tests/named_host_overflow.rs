@@ -96,37 +96,34 @@ fn placed_host_identity_is_scrubbed_by_both_test_entry_points() {
     }
 }
 
-/// Keep the placement helper available when the remote transport owns subprocess dispatch.
+/// An absolute native helper still resolves a route when its PATH has no transport tools.
 #[test]
 fn overflow_placement_uses_the_staged_local_helper() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
     let home = tempfile::tempdir().unwrap();
-    let output = test_python::command()
+    let request = serde_json::json!({
+        "local_mem_mb": 4000, "role_mb": 2048, "floor_mb": 3000, "public": true,
+        "ready_records":{"worker":{
+            "ssh": "worker", "ok": true, "fresh": true, "live_runs": 0,
+            "mem_available_mb": 9000, "role_mb": 2048, "floor_mb": 3000
+        }}
+    });
+    let mut child = Command::new(binary::spawnd())
+        .args(["place", "--overflow-json"])
         .env("HOME", home.path())
         .env("XDG_STATE_HOME", home.path())
         .env("PATH", home.path())
-        .env("PLANGRAPH_TEST_FLEET_SPAWND", binary::spawnd())
-        .args([
-            "-c",
-            r#"
-from types import SimpleNamespace
-from unittest.mock import patch
-from plangraph.spawner import host_ready_source, overflow
-
-worker = dict(ssh='worker', ok=True, fresh=True, live_runs=0,
-              mem_available_mb=9000, role_mb=2048, floor_mb=3000)
-local_transport = SimpleNamespace(run=host_ready_source.subprocess.run)
-with patch.object(host_ready_source, 'subprocess', local_transport), \
-     patch.object(overflow.subprocess, 'run', side_effect=AssertionError('remote transport used')):
-    assert overflow.decide(4000, 2048, 3000, {'worker': worker}, True).host == 'worker'
-"#,
-        ])
-        .output()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    write!(child.stdin.take().unwrap(), "{request}").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let decision: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(decision["host"], "worker", "{decision}");
 }
 
 #[test]

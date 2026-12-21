@@ -16,15 +16,6 @@ pub(super) struct Catalog {
 #[derive(Deserialize)]
 struct SeatPolicy {
     review_concurrency: Vec<Rule>,
-    #[serde(default)]
-    review_fallback_order: Vec<String>,
-}
-
-impl Catalog {
-    /// Read the preferences used to choose among native review alternatives.
-    pub(super) fn review_fallback_order(&self) -> &[String] {
-        &self.policy.review_fallback_order
-    }
 }
 
 /// Load the checked-in seat policy once for capacity and fallback selection.
@@ -144,23 +135,6 @@ impl Policy {
             })
         }
     }
-}
-
-/// Rank already routed alternatives, keeping healthy legs first and preserving ties.
-pub(super) fn fallback_candidates(legs: &[Value], alerts: &Value, order: &[String]) -> Vec<usize> {
-    let mut indices: Vec<_> = (0..legs.len()).collect();
-    if !order.is_empty() {
-        let alerts = alerts.as_array().map_or(&[][..], Vec::as_slice);
-        indices.sort_by_key(|&index| {
-            let id = &legs[index]["id"];
-            let unhealthy = alerts.iter().any(|alert| &alert["leg"] == id);
-            let rank = id
-                .as_str()
-                .and_then(|id| order.iter().position(|entry| entry == id));
-            (unhealthy, rank.unwrap_or(usize::MAX))
-        });
-    }
-    indices
 }
 
 /// Read the serving provider from the catalog or from the routed model namespace.

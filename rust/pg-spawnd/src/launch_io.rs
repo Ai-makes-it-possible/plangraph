@@ -223,32 +223,6 @@ mod tests {
         );
     }
 
-    /// The frozen adapter prepares the pinned AGY template and Rust binds Helium.
-    #[test]
-    fn helium_review_rewrites_only_the_legacy_adapter_model_argument() {
-        let dir = tempfile::tempdir().unwrap();
-        let program = dir.path().join("fixture-python");
-        pg_worker_core::executable_test_support::write_private_executable(
-            &program,
-            r#"#!/bin/sh
-set -eu
-grep -q '"id":"agy-gemini-4-hydrogen-high"'
-printf '{"argv":["agy","--model","gemini-4-hydrogen-high","--mode","plan"],"cwd":"%s","stdin":null,"env":{}}\n' "$(dirname "$0")"
-"#,
-        );
-        let adapter = LaunchAdapter::from_lookup(&|key| {
-            (key == "PG_SPAWND_PYTHON").then(|| program.clone().into_os_string())
-        });
-        let request = json!({"role":"review","leg":{"id":"agy-gemini-helium-high","model":"gemini-helium-high","harness":"agy"}});
-        let launch = adapter
-            .request(dir.path(), &request, Duration::from_secs(5))
-            .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
-        assert_eq!(
-            launch.spec.argv,
-            ["agy", "--model", "gemini-helium-high", "--mode", "plan"]
-        );
-    }
-
     /// The host profile can configure a build mount without exporting it to the daemon.
     #[test]
     fn review_request_uses_build_mounts_from_the_host_profile() {

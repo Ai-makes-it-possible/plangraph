@@ -9,7 +9,7 @@ mod catalog;
 mod occupancy;
 #[path = "seat_slots.rs"]
 mod slots;
-use catalog::{provider, Bucket, Policy};
+use catalog::Policy;
 
 /// A reservation covers the gap between admission and the run record; past this it is stale.
 const LOCK_NAME: &str = "admission.lock";
@@ -32,10 +32,6 @@ pub(crate) trait Ports {
         self.now()
     }
     fn sleep(&mut self, duration: Duration);
-    /// Only unpinned callers can choose another leg from the current route.
-    fn can_switch(&self) -> bool {
-        false
-    }
 }
 
 /// True for the two refusals that send a review seat to the fallback seats.
@@ -102,10 +98,6 @@ impl Ports for Live<'_> {
     fn sleep(&mut self, duration: Duration) {
         std::thread::sleep(duration);
     }
-    /// Respect explicit no-fallthrough requests, pinned legs and the fallback pair.
-    fn can_switch(&self) -> bool {
-        automatic_review(self.args)
-    }
 }
 
 /// Holds one seat slot until the seat's run record takes over; dropping it frees the slot.
@@ -161,7 +153,6 @@ pub(crate) enum ReviewRoute {
 pub(crate) fn automatic_review(args: &crate::placement::Args) -> bool {
     args.get("no_fallthrough") != Some(&json!(true))
         && args.get("leg").is_none_or(Value::is_null)
-        && !crate::cli_review::helium_pinned(args)
         && !crate::muse::pinned(args)
         && args.get(crate::seat_fallback::FLAG) != Some(&json!(true))
 }
@@ -170,10 +161,9 @@ pub(crate) fn automatic_review(args: &crate::placement::Args) -> bool {
 pub(crate) fn admit_review_route(
     state: &Path,
     args: &crate::placement::Args,
-    mut plan: Value,
+    plan: Value,
 ) -> Result<ReviewRoute, ToolError> {
     let no_fallthrough = args.get("no_fallthrough") == Some(&json!(true));
-    let preserve_route_order = crate::cli_review::preserve_order(args, &plan);
     if automatic_review(args) {
         let tags = plan["reasons"].as_array().map_or(&[][..], Vec::as_slice);
         if tags.iter().any(|tag| tag == "smart_review_weak_pair") {
@@ -185,74 +175,31 @@ pub(crate) fn admit_review_route(
         {
             return match reserve_now(state, &plan["first_leg"], &plan["seat_admission"]) {
                 Ok(slot) => Ok(ReviewRoute::Single(plan, slot)),
-                Err(error) if is_queue_refusal(&error) => {
-                    let mut ports = Live { state, args };
-                    let policy = Policy::from_plan(&plan);
-                    let began = ports.monotonic();
-                    if let Some(bucket) = policy.bucket(&plan["first_leg"]) {
-                        match available_alternative(
-                            state,
-                            &mut plan,
-                            &mut ports,
-                            &policy,
-                            &bucket,
-                            began,
-                            preserve_route_order.then_some(&[]),
-                        ) {
-                            Ok(Some(slot)) => return Ok(ReviewRoute::Single(plan, slot)),
-                            Err(error) if !is_queue_refusal(&error) => return Err(error),
-                            _ => {}
-                        }
-                    }
-                    Ok(ReviewRoute::WeakPair)
-                }
+                Err(error) if is_queue_refusal(&error) => Ok(ReviewRoute::WeakPair),
                 Err(error) => Err(error),
             };
         }
     }
-    let order = if preserve_route_order {
-        &[]
-    } else {
-        catalog::checked_in().review_fallback_order()
-    };
-    match admit_with_order(state, plan, &mut Live { state, args }, order) {
+    match admit(state, plan, &mut Live { state, args }) {
         Ok((plan, slot)) => Ok(ReviewRoute::Single(plan, slot)),
         Err(error) if !no_fallthrough && is_queue_refusal(&error) => Ok(ReviewRoute::WeakPair),
         Err(error) => Err(error),
     }
 }
 
-/// Take a slot for the selected leg or move an unpinned review to available capacity.
+/// Take a slot for the routed first leg and use fresh route order after a queue poll.
 pub(crate) fn admit<P: Ports>(
-    state: &Path,
-    plan: Value,
-    ports: &mut P,
-) -> Result<(Value, Option<Reservation>), ToolError> {
-    admit_with_order(
-        state,
-        plan,
-        ports,
-        catalog::checked_in().review_fallback_order(),
-    )
-}
-
-/// Reserve from the current route using the catalog preference for eligible fallbacks.
-fn admit_with_order<P: Ports>(
     state: &Path,
     mut plan: Value,
     ports: &mut P,
-    order: &[String],
 ) -> Result<(Value, Option<Reservation>), ToolError> {
     let began = ports.monotonic();
-    let mut queued: Option<(String, Value, Option<&str>)> = None;
+    let mut queued: Option<(String, Value)> = None;
     loop {
         let leg = plan["first_leg"].clone();
         let id = leg["id"].as_str().unwrap_or_default().to_owned();
-        if let Some((was, harness, previous_provider)) = &queued {
-            if *was != id
-                && leg["harness"] == *harness
-                && (previous_provider.is_none() || provider(&leg) == *previous_provider)
-            {
+        if let Some((was, harness)) = &queued {
+            if *was != id && leg["harness"] == *harness {
                 return Err(refused(format!(
                     "seat_leg_limited: {was} left the route while the seat queued and {id} is the same harness; use the fallback seats"
                 )));
@@ -262,37 +209,24 @@ fn admit_with_order<P: Ports>(
         let Some(bucket) = policy.bucket(&leg) else {
             return Ok((plan, None));
         };
-        let deadline = began + policy.wait.as_secs_f64();
-        let (count, slot) =
-            slots::take(state, &bucket, ports, began, policy.wait, queued.is_some())?;
+        let (count, slot) = slots::take(
+            state,
+            &bucket,
+            &id,
+            ports,
+            began,
+            policy.wait,
+            queued.is_some(),
+        )?;
         if let Some(slot) = slot {
             return Ok((plan, Some(slot)));
-        }
-        if ports.can_switch()
-            && bucket.provider.is_some()
-            && ports.monotonic() < deadline
-            && !plan["reasons"]
-                .as_array()
-                .is_some_and(|rows| rows.iter().any(|tag| tag == "required_review_pair"))
-        {
-            if let Some(slot) = available_alternative(
-                state,
-                &mut plan,
-                ports,
-                &policy,
-                &bucket,
-                began,
-                Some(order),
-            )? {
-                return Ok((plan, slot));
-            }
         }
         let waited = ports.monotonic() - began;
         let limit = bucket.limit;
         if waited >= policy.wait.as_secs_f64() {
             return Err(queue_timeout(&id, count, limit, waited));
         }
-        queued = Some((id.clone(), leg["harness"].clone(), bucket.provider));
+        queued = Some((id.clone(), leg["harness"].clone()));
         // Never sleep past the budget: the last poll is the time left.
         let left = Duration::from_secs_f64((policy.wait.as_secs_f64() - waited).max(0.0));
         ports.sleep(policy.poll.min(left));
@@ -326,58 +260,6 @@ fn admit_with_order<P: Ports>(
     }
 }
 
-/// Try other eligible route legs before waiting. A full account is tried once per pass.
-fn available_alternative(
-    state: &Path,
-    plan: &mut Value,
-    ports: &mut impl Ports,
-    policy: &Policy,
-    first: &Bucket,
-    began: f64,
-    order: Option<&[String]>,
-) -> Result<Option<Option<Reservation>>, ToolError> {
-    let deadline = began + policy.wait.as_secs_f64();
-    let initial = &plan["first_leg"]["id"];
-    let smart = plan["smart_review_candidates"].as_array();
-    let Some(legs) = plan["legs"].as_array() else {
-        return Ok(None);
-    };
-    let indices = catalog::fallback_candidates(
-        legs,
-        &plan["review_health_alerts"],
-        order.unwrap_or_default(),
-    );
-    let mut tried = std::collections::BTreeSet::from([first.key.clone()]);
-    for index in indices {
-        let leg = &legs[index];
-        if ports.monotonic() >= deadline {
-            return Ok(None);
-        }
-        if &leg["id"] == initial
-            || (order.is_none() && !smart.is_some_and(|ids| ids.contains(&leg["id"])))
-        {
-            continue;
-        }
-        let slot = if let Some(bucket) = policy.bucket(leg) {
-            if !tried.insert(bucket.key.clone()) {
-                continue;
-            }
-            match slots::take(state, &bucket, ports, began, policy.wait, true)?.1 {
-                Some(slot) => Some(slot),
-                None => continue,
-            }
-        } else {
-            None
-        };
-        let legs = plan["legs"].as_array_mut().expect("validated route legs");
-        let leg = legs.remove(index);
-        legs.insert(0, leg.clone());
-        crate::cli_review::bind_first(plan, leg);
-        return Ok(Some(slot));
-    }
-    Ok(None)
-}
-
 fn queue_timeout(id: &str, count: usize, limit: usize, waited: f64) -> ToolError {
     refused(format!(
         "seat_queue_timeout: {id} runs {count} of {limit} seats after {waited:.0}s; use the fallback seats"
@@ -403,7 +285,7 @@ fn occupied(
     occupancy::occupied(
         state,
         records,
-        &Bucket {
+        &catalog::Bucket {
             key: id.into(),
             limit: 1,
             provider: None,

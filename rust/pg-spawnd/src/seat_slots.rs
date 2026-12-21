@@ -73,6 +73,7 @@ pub(super) fn slot_dir(state: &Path, leg: &str) -> PathBuf {
 fn lock_bucket(
     state: &Path,
     bucket: &Bucket,
+    leg: &str,
     began: f64,
     budget: Duration,
     ports: &mut impl super::Ports,
@@ -99,8 +100,7 @@ fn lock_bucket(
         }
         let waited = Duration::from_secs_f64((now - began).max(0.0));
         return Err(refused(format!(
-            "seat_queue_timeout: {} admission lock remained held after {waited:.1?}. Use the fallback seats.",
-            bucket.provider.unwrap_or(&bucket.key)
+            "seat_queue_timeout: {leg} admission lock remained held after {waited:.1?}. Use the fallback seats."
         )));
     }
 }
@@ -109,6 +109,7 @@ fn lock_bucket(
 pub(super) fn take(
     state: &Path,
     bucket: &Bucket,
+    leg: &str,
     ports: &mut impl super::Ports,
     began: f64,
     wait: Duration,
@@ -119,7 +120,7 @@ pub(super) fn take(
     } else {
         wait
     };
-    let _lock = lock_bucket(state, bucket, began, lock_wait, ports)?;
+    let _lock = lock_bucket(state, bucket, leg, began, lock_wait, ports)?;
     let records = crate::records::run_record_paths(state)
         .filter_map(|path| crate::records::read_local_record_at(state, &path).ok())
         .filter(|record| record["run_id"].is_string());

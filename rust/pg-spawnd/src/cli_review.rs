@@ -18,11 +18,14 @@ pub(crate) use binding::{completed as binding_completed, Dispatch};
 
 #[path = "review_route.rs"]
 mod route;
-pub(crate) use route::{
-    bind_first, bind_helium_argv, eligible, guarded_review, guarded_single_review,
-    helium_catalog_leg, helium_pinned, kind, legacy_helium_launch, preserve_order, select,
-    sensitive_path, witnessed_leg, HELIUM_ID, NO_LEG, SONNET_HIGH_MODEL,
-};
+pub(crate) use route::{kind, select, NO_LEG, SONNET_HIGH_MODEL};
+
+/// Admit the native review transports once the route has selected a leg.
+pub(crate) fn eligible(leg: &Value) -> bool {
+    crate::muse::is_muse(leg)
+        || (leg["harness"] == "agy" && leg["model"] == "gemini-4-neon-high")
+        || (route::eligible(leg) && leg["model"] != "gemini-4-neon-medium")
+}
 pub(crate) fn cwd(
     args: &Args,
     fallback: std::path::PathBuf,
@@ -241,7 +244,7 @@ fn quota_args(record: &RunRecord, leg: &Value, card: &Value) -> Option<Vec<Strin
     let mut argv = vec![
         "quota-result".into(),
         "--model".into(),
-        route::adapter_quota_model(leg)?.into(),
+        leg["model"].as_str()?.into(),
         "--harness".into(),
         leg["harness"].as_str()?.into(),
         "--error".into(),

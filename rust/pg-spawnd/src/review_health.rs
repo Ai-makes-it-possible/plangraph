@@ -178,8 +178,6 @@ pub(crate) fn report(state: &Path, records: &[Value], since: i64, until: i64) ->
 }
 
 pub(crate) fn demote(state: &Path, plan: &mut Value, records: &[Value]) {
-    let protected = plan["review_order_protected"] == true;
-    let first_id = plan["first_leg"]["id"].clone();
     let smart = crate::seat_fallback::smart_alternates(plan).map(|ids| ids.to_vec());
     let weak_pair = plan["reasons"]
         .as_array()
@@ -207,16 +205,23 @@ pub(crate) fn demote(state: &Path, plan: &mut Value, records: &[Value]) {
             );
         }
     }
-    if !alerts.is_empty() && !weak_pair && !protected {
-        for group in legs.split_mut(crate::cli_review::witnessed_leg) {
-            group.sort_by_key(|leg| {
-                let other = smart.as_ref().is_some_and(|ids| !ids.contains(&leg["id"]));
-                let unhealthy = leg["id"].as_str().is_some_and(|id| alerts.contains_key(id));
-                (other, unhealthy)
-            });
-        }
-        if let Some(first) = legs.first().filter(|leg| leg["id"] != first_id).cloned() {
-            crate::cli_review::bind_first(plan, first);
+    if !alerts.is_empty() && !weak_pair {
+        legs.sort_by_key(|leg| {
+            let other = smart.as_ref().is_some_and(|ids| !ids.contains(&leg["id"]));
+            let unhealthy = leg["id"].as_str().is_some_and(|id| alerts.contains_key(id));
+            (other, unhealthy)
+        });
+        if let Some(first) = legs.first().cloned() {
+            if smart.is_some() {
+                plan["review_seats"] = json!([first.clone()]);
+                if let Some(coverage) = plan["seat_coverage"]
+                    .as_array_mut()
+                    .and_then(|v| v.first_mut())
+                {
+                    coverage["leg"] = first["id"].clone();
+                }
+            }
+            plan["first_leg"] = first;
         }
     }
     plan["review_health_alerts"] = json!(alerts.into_values().collect::<Vec<_>>());

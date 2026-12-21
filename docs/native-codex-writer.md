@@ -179,8 +179,6 @@ for the pinned range, so bootstrapping the policy needs no installed CI CLI.
 Previous-failure replay skips packages removed from the current checkout and
 continues with the remaining selectors.
 The writer records the exact candidate head and review basis before launching a review.
-For ordinary native reviews, the route prefers AGY Helium high, then SubQ or
-Muse Ember at max effort. Sonnet high follows when those seats are unavailable.
 The basis records the destination base, the upstream fork, the observed main and
 the selected diff base. The review worker checks the upstream fork against its own
 upstream ref and checks the destination SHA against the writer's Git pin. If main

@@ -1,7 +1,6 @@
-use super::catalog::catalog_bucket;
 use super::*;
 
-const AGY: &str = "agy-gemini-helium-high";
+const AGY: &str = "agy-gemini-4-hydrogen-high";
 const MUSE: &str = "opencode-go-muse-ember";
 const SUBQ: &str = "opencode-go-subq-savant";
 
@@ -13,7 +12,7 @@ fn registry_only_declares_plan_and_model_seat_limits() {
     assert!(catalog["policy"].get("free_concurrency").is_none());
 }
 
-/// A review can move from a full subscription account to an available provider.
+/// Go subscription seats share a cap while AGY keeps its own capacity.
 #[test]
 fn six_catalog_reviews_share_paid_opencode_go_and_agy() {
     let state = tempfile::tempdir().unwrap();
@@ -21,113 +20,63 @@ fn six_catalog_reviews_share_paid_opencode_go_and_agy() {
                       "harness":"opencode", "tier":"subscription", "family":"muse"});
     let subq = json!({"id": SUBQ, "model": "opencode-go/subq-savant-1.4-free",
                       "harness":"opencode", "tier":"subscription", "family":"subq"});
-    let helium = json!({"id": AGY, "model":"gemini-helium-high",
+    let hydrogen = json!({"id": AGY, "model":"gemini-4-hydrogen-high",
                           "harness":"agy", "tier":"subscription", "family":"gemini"});
-    let plan = |first: &Value| {
-        json!({
-            "first_leg":first, "legs":[first, helium],
-            "seat_admission":{"queue_wait_seconds":60, "poll_seconds":1}
-        })
-    };
-    let mut held = Vec::new();
-    let mut legs = Vec::new();
-    for first in [&muse, &subq].into_iter().cycle().take(6) {
-        let result = admit(state.path(), plan(first), &mut Immediate)
-            .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
-        legs.push(result.0["first_leg"]["id"].clone());
-        held.push(
-            result
-                .1
-                .expect("a catalog-bound review holds a reservation"),
-        );
-    }
-    assert_eq!(legs, [MUSE, SUBQ, MUSE, SUBQ, AGY, AGY]);
-}
-
-/// Catalog order chooses between available alternatives without admitting absent legs.
-#[test]
-fn a_catalog_review_leg_can_lead_the_native_fallback() {
-    let state = tempfile::tempdir().unwrap();
-    let original = json!({
-        "id": MUSE, "model": "opencode-go/muse-ember-1.1-free",
-        "harness": "opencode", "tier": "subscription", "family": "muse"
-    });
-    let helium = json!({
-        "id": AGY, "model": "gemini-helium-high",
-        "harness": "agy", "tier": "subscription", "family": "gemini"
-    });
-    let new_leg = json!({
-        "id": "fixture-catalog-review", "model": "opencode/fixture-catalog-review",
-        "harness": "opencode", "tier": "free", "family": "fixture"
-    });
-    let mut registry: Value =
-        serde_json::from_str(include_str!("../../../catalog/ai-registry.json")).unwrap();
-    registry["policy"]["review_fallback_order"] = json!(["absent-review-leg", new_leg["id"], AGY]);
-    let catalog: catalog::Catalog = serde_json::from_value(registry).unwrap();
-    let plan = json!({
-        "first_leg": original, "legs": [original, helium, new_leg],
-        "seat_admission": {"queue_wait_seconds": 60}
-    });
-    let limit = catalog_bucket(&original).expect("catalog plan").limit;
-    let held: Vec<_> = (0..limit)
-        .map(|_| {
-            reserve_now(state.path(), &original, &Value::Null)
+    let held: Vec<_> = [&muse, &subq, &muse, &subq, &hydrogen, &hydrogen]
+        .into_iter()
+        .map(|leg| {
+            reserve_now(state.path(), leg, &Value::Null)
                 .unwrap_or_else(|error| panic!("{}", error.into_error_data().message))
-                .expect("the original plan has capacity")
+                .expect("the selected leg has capacity")
         })
         .collect();
-
-    let (legacy, slot) = admit_with_order(state.path(), plan.clone(), &mut Immediate, &[])
-        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
-    assert_eq!(legacy["first_leg"], helium);
-    assert!(slot.is_some());
-    drop(slot);
-
-    let (admitted, slot) = admit_with_order(
-        state.path(),
-        plan.clone(),
-        &mut Immediate,
-        catalog.review_fallback_order(),
-    )
-    .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
-    assert_eq!(admitted["first_leg"], new_leg);
-    assert_eq!(admitted["legs"], json!([new_leg, original, helium]));
-    assert!(slot.is_some());
-    drop(slot);
-
-    let mut unhealthy = plan;
-    unhealthy["review_health_alerts"] = json!([{"leg":new_leg["id"]}]);
-    let (admitted, slot) = admit_with_order(
-        state.path(),
-        unhealthy,
-        &mut Immediate,
-        catalog.review_fallback_order(),
-    )
-    .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
-    assert_eq!(admitted["first_leg"], helium);
-    assert!(slot.is_some());
-    drop(held);
+    let error = reserve_now(state.path(), &muse, &Value::Null)
+        .err()
+        .expect("both Go models share the same full bucket");
+    assert_eq!(
+        error.into_error_data().message,
+        format!("seat_queue_timeout: {MUSE} runs 4 of 4 seats after 0s; use the fallback seats")
+    );
+    assert_eq!(held.len(), 6);
 }
 
-struct Immediate;
+struct Rerouted(f64, Value);
 
-impl Ports for Immediate {
+impl Ports for Rerouted {
     fn route(&mut self) -> Result<Value, ToolError> {
-        panic!("another provider has room in the current route");
+        Ok(self.1.clone())
     }
 
     fn now(&self) -> f64 {
-        1000.0
+        self.0
     }
 
-    fn sleep(&mut self, _: Duration) {
-        panic!("the review must start without waiting");
+    fn sleep(&mut self, duration: Duration) {
+        self.0 += duration.as_secs_f64();
     }
+}
 
-    /// Simulate an ordinary unpinned review.
-    fn can_switch(&self) -> bool {
-        true
-    }
+/// Available capacity on a later leg cannot override route order.
+#[test]
+fn native_capacity_uses_the_fresh_route_after_a_poll() {
+    let state = tempfile::tempdir().unwrap();
+    let muse =
+        json!({"id":MUSE,"model":"opencode-go/muse","harness":"opencode","tier":"subscription"});
+    let hydrogen =
+        json!({"id":AGY,"model":"gemini-4-hydrogen-high","harness":"agy","tier":"subscription"});
+    let policy = json!({"legs":{(MUSE):1},"queue_wait_seconds":60,"poll_seconds":1});
+    let _full = reserve_now(state.path(), &muse, &policy)
+        .ok()
+        .flatten()
+        .unwrap();
+    let initial = json!({"first_leg":muse,"legs":[muse,hydrogen],"seat_admission":policy});
+    let fresh = json!({"first_leg":hydrogen,"legs":[hydrogen,muse],"seat_admission":policy});
+    let mut ports = Rerouted(1000.0, fresh.clone());
+    let (admitted, slot) = admit(state.path(), initial, &mut ports)
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    assert_eq!(admitted, fresh);
+    assert!(slot.is_some());
+    assert_eq!(ports.now(), 1001.0);
 }
 
 /// Free seats for different models can run together, including aliases of a capped model.
@@ -173,25 +122,9 @@ fn route_reports_live_seats_by_provider() {
     );
 }
 
-/// Two different providers can share the OpenCode executable without sharing admission.
+/// A queued seat rejects a different leg on the same harness even across providers.
 #[test]
-fn a_queued_review_can_take_another_provider_on_the_same_harness() {
-    struct Rerouted(f64, Value);
-
-    impl Ports for Rerouted {
-        fn route(&mut self) -> Result<Value, ToolError> {
-            Ok(self.1.clone())
-        }
-
-        fn now(&self) -> f64 {
-            self.0
-        }
-
-        fn sleep(&mut self, duration: Duration) {
-            self.0 += duration.as_secs_f64();
-        }
-    }
-
+fn a_queued_review_refuses_another_provider_on_the_same_harness() {
     let state = tempfile::tempdir().unwrap();
     let original = json!({
         "id":"deepseek-free", "model":"opencode/deepseek-v4.1-flash-free",
@@ -212,30 +145,25 @@ fn a_queued_review_can_take_another_provider_on_the_same_harness() {
         .unwrap_or_else(|error| panic!("{}", error.into_error_data().message))
         .1
         .expect("free leg holds a reservation");
-    let (admitted, slot) = admit(state.path(), plan(&original), &mut ports)
-        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
-    assert_eq!(admitted["first_leg"], alternative);
-    assert!(slot.is_some());
+    let error = admit(state.path(), plan(&original), &mut ports)
+        .err()
+        .expect("the queued harness may not change legs");
+    assert_eq!(error.into_error_data().message,
+        "seat_leg_limited: deepseek-free left the route while the seat queued and muse is the same harness; use the fallback seats");
     assert_eq!(ports.now(), 1001.0);
 }
 
-/// A locked alternative bucket leaves the weak pair available for smart routing.
+/// A saturated smart seat uses the weak pair even when another bucket has room.
 #[test]
-fn alpha_regression_smart_alternative_lock_timeout_uses_weak_pair() {
+fn saturated_smart_leg_uses_the_weak_pair() {
     let state = tempfile::tempdir().unwrap();
     let primary =
         json!({"id":MUSE,"model":"opencode-go/muse","harness":"opencode","tier":"subscription"});
     let alternative =
-        json!({"id":AGY,"model":"gemini-helium-high","harness":"agy","tier":"subscription"});
+        json!({"id":AGY,"model":"gemini-4-hydrogen-high","harness":"agy","tier":"subscription"});
     let held = reserve_now(state.path(), &primary, &json!({"legs":{(MUSE):1}}))
         .ok()
         .flatten()
-        .unwrap();
-    let bucket = catalog_bucket(&alternative).unwrap();
-    let directory = slots::slot_dir(state.path(), &bucket.key);
-    std::fs::create_dir_all(&directory).unwrap();
-    let _lock = pg_worker_core::lockfile::try_lock(&directory.join(LOCK_NAME))
-        .unwrap()
         .unwrap();
     let plan = json!({
         "first_leg":primary, "legs":[primary,alternative],

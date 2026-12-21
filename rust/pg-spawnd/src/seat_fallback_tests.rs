@@ -2,7 +2,7 @@ use super::*;
 use crate::seat_admission::{admit, is_queue_refusal, Ports};
 use std::time::Duration;
 
-const HELIUM: &str = "agy-gemini-helium-high";
+const HYDROGEN: &str = "agy-gemini-4-hydrogen-high";
 
 fn leg(id: &str) -> Value {
     json!({"id": id, "harness": if id.starts_with("opencode") {"opencode"} else {"agy"},
@@ -10,7 +10,7 @@ fn leg(id: &str) -> Value {
 }
 fn route(ids: &[&str]) -> Value {
     json!({"first_leg": leg(ids[0]), "legs": ids.iter().map(|i| leg(i)).collect::<Vec<_>>(),
-        "seat_admission": {"legs": {HELIUM: 1}, "queue_wait_seconds": 600.0, "poll_seconds": 5.0}})
+        "seat_admission": {"legs": {HYDROGEN: 1}, "queue_wait_seconds": 600.0, "poll_seconds": 5.0}})
 }
 
 /// Admission ports whose every route answer is the one given.
@@ -29,7 +29,7 @@ impl Ports for Routes {
 
 #[test]
 fn both_weak_seats_are_planned_each_pinned_to_its_leg() {
-    let plans = seat_plans(&route(&[HELIUM, LEGS[1], "x", LEGS[0]]))
+    let plans = seat_plans(&route(&[HYDROGEN, LEGS[1], "x", LEGS[0]]))
         .ok()
         .unwrap();
     let firsts: Vec<_> = plans
@@ -45,7 +45,7 @@ fn both_weak_seats_are_planned_each_pinned_to_its_leg() {
 #[test]
 fn a_missing_weak_seat_starts_none() {
     let mut started = 0;
-    let result = start_seats(&route(&[HELIUM, LEGS[0]]), |_| {
+    let result = start_seats(&route(&[HYDROGEN, LEGS[0]]), |_| {
         started += 1;
         Ok(json!({"run_id": "run-1"}))
     });
@@ -68,15 +68,15 @@ fn a_refused_queue_starts_muse_and_deepseek_seats() {
     let state = tempfile::tempdir().unwrap();
     let _held = admit(
         state.path(),
-        route(&[HELIUM]),
-        &mut Routes(Ok(route(&[HELIUM])), 0.0),
+        route(&[HYDROGEN]),
+        &mut Routes(Ok(route(&[HYDROGEN])), 0.0),
     )
     .ok()
     .unwrap()
     .1;
     // The leg booked a 429 while the seat queued; with `leg: agy-cli` no agy leg is left to route.
     let mut ports = Routes(Err(crate::cli_review::NO_LEG.into()), 0.0);
-    let error = match admit(state.path(), route(&[HELIUM]), &mut ports) {
+    let error = match admit(state.path(), route(&[HYDROGEN]), &mut ports) {
         Err(error) => error,
         Ok(_) => panic!("a full leg must not admit"),
     };
@@ -89,7 +89,7 @@ fn a_refused_queue_starts_muse_and_deepseek_seats() {
     }
     let mut ids = 0;
     let mut legs = Vec::new();
-    let started = start_seats(&route(&[LEGS[0], LEGS[1], HELIUM]), |plan| {
+    let started = start_seats(&route(&[LEGS[0], LEGS[1], HYDROGEN]), |plan| {
         ids += 1;
         legs.push(plan["first_leg"]["id"].as_str().unwrap().to_owned());
         Ok(json!({"run_id": format!("run-{ids}")}))
@@ -126,7 +126,7 @@ fn ordinary_unpinned_route_with_reason(reason: &str) {
     use crate::seat_admission::{admit_review_route, reserve_now, ReviewRoute};
     let state = tempfile::tempdir().unwrap();
     let args = Args::new();
-    let mut plan = route(&[HELIUM, LEGS[0], LEGS[1]]);
+    let mut plan = route(&[HYDROGEN, LEGS[0], LEGS[1]]);
     plan["reasons"] = json!([reason]);
     assert!(matches!(
         admit_review_route(state.path(), &args, plan.clone()),
@@ -249,7 +249,7 @@ fn unstarted_groups_go_to_both_fallback_seats_over_their_paths() {
         Some(&paths),
         |open| {
             assert!(open.get("leg").is_none());
-            Ok(route(&[HELIUM, LEGS[0], LEGS[1]]))
+            Ok(route(&[HYDROGEN, LEGS[0], LEGS[1]]))
         },
         |seat, plan| {
             let id = format!("run-f{}", seen.len() + 1);
@@ -389,15 +389,19 @@ fn a_failed_seat_group_with_a_zero_unstarted_count_is_still_a_failure() {
 
 #[test]
 fn the_meta_muse_leg_does_not_fill_a_missing_family() {
-    let result = seat_plans(&route(&[HELIUM, "opencode-meta-muse-ember", LEGS[1]]));
+    let result = seat_plans(&route(&[HYDROGEN, "opencode-meta-muse-ember", LEGS[1]]));
     assert!(result.is_err());
 }
 
 #[test]
 fn deepseek_stands_in_for_an_absent_subq_leg() {
-    let plans = seat_plans(&route(&[HELIUM, LEGS[0], "opencode-go-deepseek-v4-flash"]))
-        .ok()
-        .unwrap();
+    let plans = seat_plans(&route(&[
+        HYDROGEN,
+        LEGS[0],
+        "opencode-go-deepseek-v4-flash",
+    ]))
+    .ok()
+    .unwrap();
     let firsts: Vec<_> = plans
         .iter()
         .map(|p| p["first_leg"]["id"].as_str().unwrap())

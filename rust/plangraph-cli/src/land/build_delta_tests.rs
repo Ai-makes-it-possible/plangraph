@@ -207,12 +207,12 @@ fn train_delta_admission_requires_an_independent_authenticated_seat_on_its_promp
     std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o600)).unwrap();
     let mut record = json!({
         "run_id":id, "host":"fixture", "role":"review", "item_key":"example:train",
-        "status":"completed", "exit_code":0, "served_model":"gemini-helium-high",
+        "status":"completed", "exit_code":0, "served_model":"gemini-4-hydrogen-high",
         "served_family":"google", "prompt_sha256":"d".repeat(64),
         "review_brief_sha256":prompt_hash,
         "witness_kind":"response-side-gateway-call-log",
         "completion":{"head_sha":manifest.train_sha},
-        "attempts":[{"status":"completed","served_model":"gemini-helium-high",
+        "attempts":[{"status":"completed","served_model":"gemini-4-hydrogen-high",
                      "witness_kind":"response-side-gateway-call-log"}],
         "events":[{"event":"opencode_step_finish","finish_reason":"stop"}],
         "stdout_tail":"VERDICT: PASS\nTEST_GAMING: no\n"

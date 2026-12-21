@@ -360,10 +360,14 @@ writer family. `opencode-go-deepseek-v4-flash` can substitute for SubQ.
 (`meta/muse-ember-1.1`) ranked directly after as the Meta API fallback (skipped with
 `missing_key: META_API_KEY` while the key is absent). `opencode-go-subq-savant`
 (`opencode-go/subq-savant-1.4-free`, family `subq`, 4,194,304-token window, `benchmark_optional=True`)
-serves research and review and participates in the D-7340 required review chain.
-D-7362/D-7363 prefer Helium high for ordinary native reviews, followed by
-Muse Ember at max effort, then SubQ Savant. Sonnet high follows those seats.
-Protected, witnessed and paired reviews keep their own seat requirements.
+serves research and review and participates in the D-7340 required chain. Cards whose
+estimate exceeds the `1m` window class prefer it first while smaller cards do not. Rule 3.66(f10), D-6738 and D-6787,
+route ordinary Claude heads to Hydrogen-high and use eligible smart legs for other heads.
+When the preferred smart seat is limited or its native admission slots are full, the
+two weak seats launch as a group. A smart run with no verdict tries eligible smart
+alternates first. The protected credential, train, and separate GPT-head policies keep their own routes.
+For an exact GPT-head diff, Hydrogen-high and MiMo Pro (bounded repository tools)
+precede eligible Claude fallbacks.
 A review route that cannot seat its families refuses before any run is queued, base admission or context pack, with `two distinct review families unavailable: seated <families>; missing <family> (<leg>: <skip reason>), ...` (`planner.seats.plan_refusal_reason`).
 An ordinary required review pair takes the first two distinct canonical families
 from the admitted route, outside the writer and caller exclusions. A shortage
@@ -397,9 +401,10 @@ invalid limit refuses that leg. Launch preparation checks the provider file agai
 passes the bound to the daemon for diff assembly and final prompt admission.
 Sol and Astra declare 1,000,000 tokens, including effort variants and native sessions.
 Smaller spawn routes use 55% of declared leg context. Legs without a bound and keeper budgets use the 55% class share.
-The Rust catalog projection sets native review and probe order. The required
-chain starts with admitted OpenCode Go families under D-7340. The frozen
-Python adapter supplies the AGY launch template for the native Helium slot.
+The Rust catalog projection publishes native, required and probe ranks from
+the registry. Live selection keeps the admitted route order. The Python
+planner uses the D-7192 Muse-first seat order and applies its protected
+review rules before handing the route to the native spawner.
 Neon medium is on operator cost hold (D-6957). Repository-required reviews admit OpenCode Go DeepSeek and GLM tools legs, which get checkout reads and scoped test commands.
 A retry clears the previous attempt's reviewer attribution before starting the next leg.
 The retry unit tests cover fallback order, transport retries, and seat reservations.
@@ -543,12 +548,11 @@ apply per model so saturation on one model leaves other models eligible.
 The native route reports active review records in
 `seat_admission.in_use_by_provider`.
 
-When a catalog bucket fills, an unpinned review can use another eligible leg
-in the route. `policy.review_fallback_order` in the registry ranks those
-alternatives after recent review health. Unlisted legs retain their relative
-route order. Smart reviews, witness-required reviews, and cards with explicit
-risk tags keep their routed fallback order. Explicit legs, required pairs,
-and split groups retain their planned seats. `route_policy.json` supplies the
+When a catalog bucket fills, a queued review reserves only the first leg of
+the current route and asks the planner again at each poll. If the planner
+moves the review to another leg on the same harness, admission returns
+`seat_leg_limited` for the existing fallback path. A smart review with no
+available slot goes to the weak pair. `route_policy.json` supplies the
 queue timing and limits for legs outside the catalog rules. A contended bucket
 lock uses the remaining admission budget and returns `seat_queue_timeout` when
 it expires. Seats with a zero queue budget get up to 30 seconds to acquire the

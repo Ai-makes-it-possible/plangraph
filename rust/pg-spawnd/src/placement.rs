@@ -261,8 +261,6 @@ fn route_plan(state: &Path, args: &Args) -> Result<String, ToolError> {
         && args["card"]["required_review_pair"] == true
         && args["card"]["review_parts"] != true;
     let mut card = route_card(args)?;
-    let mut review_args = args.clone();
-    review_args.insert("card".into(), card.clone());
     if native_pair {
         // The legacy planner supplies admitted candidates for the native pair.
         card["required_review_pair"] = Value::Bool(false);
@@ -288,17 +286,15 @@ fn route_plan(state: &Path, args: &Args) -> Result<String, ToolError> {
             .unwrap_or("implement"),
     );
     let prepared = run(state, argv, Duration::from_secs(30), false)?;
-    protect_review_diff(&mut review_args);
     let text = if native_muse || crate::muse::pinned(args) {
         let plan: Value =
             serde_json::from_str(&prepared).map_err(|_| parameter("invalid route plan"))?;
         let request = Value::Object(args.clone());
-        let mut request = if installed {
+        let request = if installed {
             crate::launch::with_head_writers(&request, &crate::prompt::repos())?
         } else {
             request
         };
-        request["card"] = review_args["card"].clone();
         project_muse_plan(
             plan,
             request.as_object().unwrap(),
@@ -316,7 +312,7 @@ fn route_plan(state: &Path, args: &Args) -> Result<String, ToolError> {
     } else {
         prepared
     };
-    let text = crate::cli_review::select(&review_args, text)?;
+    let text = crate::cli_review::select(args, text)?;
     let lab = crate::lab::Lab::load().map_err(parameter)?;
     let text = if lab.enabled {
         let repos = crate::prompt::repos();
@@ -355,24 +351,6 @@ fn route_plan(state: &Path, args: &Args) -> Result<String, ToolError> {
     );
     crate::review_health::demote(state, &mut plan, &records);
     Ok(plan.to_string())
-}
-
-/// Guard review ranking when the diff contains sensitive paths or Git cannot list them.
-fn protect_review_diff(args: &mut Args) {
-    let Some(reference) = args.get("card").and_then(|card| card.get("diff_ref")) else {
-        return;
-    };
-    if args.get("role").is_some_and(|role| role == "review")
-        && reference.is_object()
-        && !crate::cli_review::guarded_review(args)
-        && crate::prompt_git::route_changed_files(reference).is_none_or(|paths| {
-            paths
-                .iter()
-                .any(|path| crate::cli_review::sensitive_path(path))
-        })
-    {
-        args.get_mut("card").unwrap()["privacy_sensitive"] = Value::Bool(true);
-    }
 }
 
 /// Record the catalog ceilings in each routed review leg.

@@ -266,7 +266,6 @@ impl LegCatalog for AdapterCatalog<'_> {
         rows.push(
             serde_json::from_value(crate::muse::leg().clone()).expect("valid Muse leg reference"),
         );
-        rows.extend(crate::cli_review::helium_catalog_leg(&rows));
         *cached = Some((self.state.into(), Instant::now(), rows.clone()));
         Ok(rows)
     }

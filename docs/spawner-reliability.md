@@ -3,7 +3,7 @@
 ## Train part single-seat rules
 
 - `gpt-high` uses `gpt` with a different writer family, effort `high`, decision `D-6804`.
-- `hydrogen` uses `agy-gemini-helium-high`.
+- `hydrogen` uses `agy-gemini-4-hydrogen-high`.
 
 Native review run records carry the launch card's effort decision and the
 writer exclusions used by the launch adapter. The exclusions include the

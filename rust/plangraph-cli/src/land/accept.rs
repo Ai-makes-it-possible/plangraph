@@ -6,7 +6,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 #[cfg(test)]
-pub(crate) const DEFAULT_SINGLE_SEAT: &str = "agy-gemini-helium-high";
+pub(crate) const DEFAULT_SINGLE_SEAT: &str = "agy-gemini-4-hydrogen-high";
 /// The first pair when both review families are available.
 #[cfg(test)]
 pub(super) const REQUIRED_PAIR: [&str; 2] = [REQUIRED_LEGS[0].id, REQUIRED_LEGS[1].id];

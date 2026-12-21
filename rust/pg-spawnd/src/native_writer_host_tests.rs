@@ -536,13 +536,13 @@ verb = argv[argv.index('--state') + 2]
 if verb == 'route':
     if (state / 'no-review-seat').exists():
         plan = {'legs': [], 'skipped': [
-            {'leg': 'agy-gemini-helium-high', 'reason': 'limited'},
+            {'leg': 'agy-gemini-4-hydrogen-high', 'reason': 'limited'},
             {'leg': 'mimo-v2.6-pro', 'reason': 'repository_review_tools_unavailable'}]}
         if (state / 'review-worker-ready').exists():
             plan['placement'] = {'host': 'fixture-worker', 'overflow_remote': True}
         print(json.dumps(plan))
     else:
-        print(json.dumps({'legs': [{'id':'agy-gemini-helium-high'}], 'skipped': []}))
+        print(json.dumps({'legs': [{'id':'agy-gemini-4-hydrogen-high'}], 'skipped': []}))
     sys.exit(0)
 assert verb == 'spawn' and '--cwd' not in argv
 families = [argv[i + 1] for i, a in enumerate(argv) if a == '--exclude-family']
@@ -596,7 +596,7 @@ run.mkdir(parents=True, exist_ok=True)
 text = 'FILES READ: src/lib.rs:1\nHEAD: ' + head + '\nVERDICT: ACCEPT\n'
 (run / 'live.log').write_text(json.dumps({'type': 'result', 'is_error': False, 'result': text}) + '\n')
 print('banner line')
-print(json.dumps({'run_id': 'run-rv1', 'status': 'completed', 'host': 'fixture-worker', 'head_sha': head, 'live_log': str(run / 'live.log'), 'chosen_leg': {'id': 'agy-gemini-helium-high', 'harness': 'agy', 'tool_mode': 'inline-only' if (state / 'inline-seat').exists() else 'tools'}}, indent=2))
+print(json.dumps({'run_id': 'run-rv1', 'status': 'completed', 'host': 'fixture-worker', 'head_sha': head, 'live_log': str(run / 'live.log'), 'chosen_leg': {'id': 'agy-gemini-4-hydrogen-high', 'harness': 'agy', 'tool_mode': 'inline-only' if (state / 'inline-seat').exists() else 'tools'}}, indent=2))
 "#,
     )
     .unwrap();
@@ -671,7 +671,7 @@ print(json.dumps({'run_id': 'run-rv1', 'status': 'completed', 'host': 'fixture-w
     assert!(
         super::review_tests::saved_prompt(&host, &head, 1).contains("\nwriter status: missing\n")
     );
-    assert_eq!(review["leg"], "agy-gemini-helium-high");
+    assert_eq!(review["leg"], "agy-gemini-4-hydrogen-high");
     assert_eq!(review["harness"], "agy");
     assert_eq!(review["host"], "fixture-worker");
     assert!(Path::new(review["path"].as_str().unwrap()).is_file());

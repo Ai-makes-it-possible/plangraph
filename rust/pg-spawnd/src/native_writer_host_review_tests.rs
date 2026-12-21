@@ -312,7 +312,7 @@ fn keeper_accept_requires_contract_tests_from_any_seat() {
     ] {
         let record = json!({
             "head_sha": head, "host": "fixture", "overflow_remote": true,
-            "chosen_leg": {"harness": "agy", "model": "gemini-helium-high"},
+            "chosen_leg": {"harness": "agy", "model": "gemini-4-hydrogen-high"},
             "stdout_tail": format!("FILES READ: {}\nTESTS: {tests}\nVERDICT: ACCEPT", paths[0]),
         });
         let verdict = review_record_verdict(state.path(), &record, &head, &paths, None).unwrap();

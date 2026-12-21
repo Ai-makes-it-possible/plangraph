@@ -11,7 +11,7 @@ fn alpha_regression_seat_usage_accepts_absent_policy() {
 use serde_json::json;
 use std::cell::RefCell;
 
-const HELIUM: &str = "agy-gemini-helium-high";
+const HYDROGEN: &str = "agy-gemini-4-hydrogen-high";
 
 fn leg(id: &str) -> Value {
     let harness = if id.starts_with("opencode") {
@@ -26,7 +26,7 @@ fn plan(legs: &[&str], limit: usize, wait: f64) -> Value {
     json!({
         "first_leg": leg(legs[0]),
         "legs": legs.iter().map(|id| leg(id)).collect::<Vec<_>>(),
-        "seat_admission": {"legs": {HELIUM: limit}, "queue_wait_seconds": wait, "poll_seconds": 5.0},
+        "seat_admission": {"legs": {HYDROGEN: limit}, "queue_wait_seconds": wait, "poll_seconds": 5.0},
     })
 }
 
@@ -89,9 +89,9 @@ fn fifteen_requests_on_one_leg_start_three_and_queue_the_rest() {
     let mut refused = 0;
     for _ in 0..15 {
         // No other leg has room and the wait bound is spent: the seat is not started on the leg.
-        match admit(state.path(), plan(&[HELIUM], 3, 0.0), &mut quiet()) {
+        match admit(state.path(), plan(&[HYDROGEN], 3, 0.0), &mut quiet()) {
             Ok((p, slot)) => {
-                assert_eq!(first(&p), HELIUM);
+                assert_eq!(first(&p), HYDROGEN);
                 started.push(slot.expect("a bounded leg holds a slot"));
             }
             Err(ToolError::Refused { message, .. }) => {
@@ -110,21 +110,25 @@ fn a_queued_seat_starts_when_a_slot_frees() {
     let held: RefCell<Vec<Reservation>> = RefCell::new(
         (0..2)
             .map(|_| {
-                admit(state.path(), plan(&[HELIUM], 2, 600.0), &mut quiet())
+                admit(state.path(), plan(&[HYDROGEN], 2, 600.0), &mut quiet())
                     .okay()
                     .1
                     .unwrap()
             })
             .collect(),
     );
-    let mut waiting = Fake::new(vec![plan(&[HELIUM], 2, 600.0)], |now| {
+    let mut waiting = Fake::new(vec![plan(&[HYDROGEN], 2, 600.0)], |now| {
         // One seat ends 12 seconds into the wait.
         if now >= 1010.0 {
             held.borrow_mut().pop();
         }
     });
-    let (p, slot) = ok(admit(state.path(), plan(&[HELIUM], 2, 600.0), &mut waiting));
-    assert_eq!(first(&p), HELIUM);
+    let (p, slot) = ok(admit(
+        state.path(),
+        plan(&[HYDROGEN], 2, 600.0),
+        &mut waiting,
+    ));
+    assert_eq!(first(&p), HYDROGEN);
     assert!(slot.is_some());
     assert_eq!(waiting.routed, 2, "routed again on every poll");
 }
@@ -134,15 +138,19 @@ fn a_limit_hit_while_queued_stops_starts_and_takes_the_route_fallback() {
     let state = tempfile::tempdir().unwrap();
     let _full: Vec<_> = (0..2)
         .map(|_| {
-            admit(state.path(), plan(&[HELIUM], 2, 600.0), &mut quiet())
+            admit(state.path(), plan(&[HYDROGEN], 2, 600.0), &mut quiet())
                 .okay()
                 .1
         })
         .collect();
-    // The next route no longer lists helium: the leg booked a 429 and the route skips it.
+    // The next route no longer lists hydrogen: the leg booked a 429 and the route skips it.
     let weak = json!({"first_leg": leg("opencode-go-deepseek-v4-flash"), "legs": [leg("opencode-go-deepseek-v4-flash")]});
     let mut waiting = Fake::new(vec![weak], |_| {});
-    let (p, slot) = ok(admit(state.path(), plan(&[HELIUM], 2, 600.0), &mut waiting));
+    let (p, slot) = ok(admit(
+        state.path(),
+        plan(&[HYDROGEN], 2, 600.0),
+        &mut waiting,
+    ));
     assert_eq!(first(&p), "opencode-go-deepseek-v4-flash");
     assert!(slot.is_none());
     assert_eq!(
@@ -155,10 +163,10 @@ fn a_limit_hit_while_queued_stops_starts_and_takes_the_route_fallback() {
 #[test]
 fn past_the_wait_bound_the_seat_is_refused_not_moved_to_a_sibling_leg() {
     let state = tempfile::tempdir().unwrap();
-    let _full = admit(state.path(), plan(&[HELIUM], 1, 600.0), &mut quiet())
+    let _full = admit(state.path(), plan(&[HYDROGEN], 1, 600.0), &mut quiet())
         .okay()
         .1;
-    let two = plan(&[HELIUM, "agy-gemini-4-neon-medium"], 1, 20.0);
+    let two = plan(&[HYDROGEN, "agy-gemini-4-neon-medium"], 1, 20.0);
     let mut waiting = Fake::new(vec![two.clone()], |_| {});
     match admit(state.path(), two, &mut waiting) {
         Err(ToolError::Refused { message, .. }) => {
@@ -171,14 +179,14 @@ fn past_the_wait_bound_the_seat_is_refused_not_moved_to_a_sibling_leg() {
 #[test]
 fn a_limit_that_leaves_only_sibling_legs_of_the_harness_is_refused() {
     let state = tempfile::tempdir().unwrap();
-    let _full = admit(state.path(), plan(&[HELIUM], 1, 600.0), &mut quiet())
+    let _full = admit(state.path(), plan(&[HYDROGEN], 1, 600.0), &mut quiet())
         .okay()
         .1;
     // The reroute leads with a sibling agy leg, which is no fallback seat.
     let sibling = leg("agy-gemini-4-neon-medium");
     let sibling = json!({"first_leg": sibling, "legs": [sibling]});
     let mut waiting = Fake::new(vec![sibling], |_| {});
-    match admit(state.path(), plan(&[HELIUM], 1, 600.0), &mut waiting) {
+    match admit(state.path(), plan(&[HYDROGEN], 1, 600.0), &mut waiting) {
         Err(ToolError::Refused { message, .. }) => {
             assert!(message.starts_with("seat_leg_limited:"), "{message}")
         }
@@ -189,22 +197,19 @@ fn a_limit_that_leaves_only_sibling_legs_of_the_harness_is_refused() {
 #[test]
 fn the_agy_cli_selector_keeps_secondary_agy_legs_out_of_the_queue_fallback() {
     let state = tempfile::tempdir().unwrap();
-    let _full = admit(state.path(), plan(&[HELIUM], 1, 600.0), &mut quiet())
+    let _full = admit(state.path(), plan(&[HYDROGEN], 1, 600.0), &mut quiet())
         .okay()
         .1;
     // `leg: agy-cli` filters the route to the eligible agy legs before admission.
     let args: crate::placement::Args = serde_json::from_value(json!({"leg": "agy-cli"})).unwrap();
     let sonnet = leg("agy-claude-sonnet-5-5-high");
-    let routed = json!({"first_leg": leg(HELIUM), "legs": [
-        leg(HELIUM), leg("agy-gemini-4-argon-medium"), leg("agy-gemini-4-argon-low"),
+    let routed = json!({"first_leg": leg(HYDROGEN), "legs": [
+        leg(HYDROGEN), leg("agy-gemini-4-argon-medium"), leg("agy-gemini-4-argon-low"),
         leg("agy-gemini-4-neon-medium"), leg("agy-gemini-4-neon-high"), sonnet, leg("opencode-go-deepseek-v4-flash")],
-        "seat_admission": {"legs": {HELIUM: 1}, "queue_wait_seconds": 0.0}});
+        "seat_admission": {"legs": {HYDROGEN: 1}, "queue_wait_seconds": 0.0}});
     let selected = crate::cli_review::select(&args, routed.to_string()).okay();
     let selected: Value = serde_json::from_str(&selected).unwrap();
-    assert_eq!(
-        selected["legs"],
-        json!([leg(HELIUM), leg("agy-gemini-4-neon-high"), sonnet])
-    );
+    assert_eq!(selected["legs"], json!([leg(HYDROGEN), sonnet]));
     match admit(state.path(), selected, &mut quiet()) {
         Err(ToolError::Refused { message, .. }) => {
             assert!(message.starts_with("seat_queue_timeout:"), "{message}")
@@ -220,23 +225,23 @@ fn live_review_runs_count_and_a_reservation_is_not_counted_twice() {
         let dir = state.path().join("runs").join(id);
         std::fs::create_dir_all(&dir).unwrap();
         let record = json!({"run_id": id, "role": "review", "status": status, "started": started,
-            "plan": {"first_leg": {"id": HELIUM}}, TOKEN_FIELD: token});
+            "plan": {"first_leg": {"id": HYDROGEN}}, TOKEN_FIELD: token});
         std::fs::write(dir.join("record.json"), record.to_string()).unwrap();
     };
     write("run-a", "running", 10.0, None);
     write("run-b", "completed", 11.0, None);
     write("run-c", "queued", 12.0, None);
     // Two live runs of three: one slot left, a second request is full.
-    let (p, slot) = ok(admit(state.path(), plan(&[HELIUM], 3, 0.0), &mut quiet()));
-    assert_eq!(first(&p), HELIUM);
-    assert!(admit(state.path(), plan(&[HELIUM], 3, 0.0), &mut quiet()).is_err());
+    let (p, slot) = ok(admit(state.path(), plan(&[HYDROGEN], 3, 0.0), &mut quiet()));
+    assert_eq!(first(&p), HYDROGEN);
+    assert!(admit(state.path(), plan(&[HYDROGEN], 3, 0.0), &mut quiet()).is_err());
     // The reservation's run record appears: still three slots taken, not four.
     let slot = slot.unwrap();
     write("run-d", "running", 1000.5, Some(&slot.token()));
     let (count, _) = occupied(
         state.path(),
         crate::records::list_runs(state.path()),
-        HELIUM,
+        HYDROGEN,
         1001.0,
     );
     assert_eq!(count, 3);
@@ -244,7 +249,7 @@ fn live_review_runs_count_and_a_reservation_is_not_counted_twice() {
     let (count, _) = occupied(
         state.path(),
         crate::records::list_runs(state.path()),
-        HELIUM,
+        HYDROGEN,
         1001.0,
     );
     assert_eq!(count, 3);
@@ -257,7 +262,7 @@ fn a_leg_without_a_bound_and_a_plan_without_a_policy_pass_straight_through() {
     let (p, slot) = ok(admit(state.path(), weak, &mut quiet()));
     assert_eq!(first(&p), "opencode-go-glm-5.3-flash");
     assert!(slot.is_none());
-    let bare = json!({"first_leg": leg(HELIUM), "legs": [leg(HELIUM)]});
+    let bare = json!({"first_leg": leg(HYDROGEN), "legs": [leg(HYDROGEN)]});
     assert!(ok(admit(state.path(), bare, &mut quiet())).1.is_none());
 }
 
@@ -269,7 +274,7 @@ fn fifteen_seats_asking_at_once_never_start_more_than_the_bound() {
         for _ in 0..15 {
             scope.spawn(|| {
                 if let Ok((_, Some(slot))) =
-                    admit(state.path(), plan(&[HELIUM], 3, 0.0), &mut quiet())
+                    admit(state.path(), plan(&[HYDROGEN], 3, 0.0), &mut quiet())
                 {
                     slots.lock().unwrap().push(slot);
                 }
@@ -284,7 +289,7 @@ fn record_for(state: &Path, id: &str, started: f64, token: Option<&str>) {
     let dir = state.join("runs").join(id);
     std::fs::create_dir_all(&dir).unwrap();
     let record = json!({"run_id": id, "role": "review", "status": "running", "started": started,
-        "plan": {"first_leg": {"id": HELIUM}}, TOKEN_FIELD: token});
+        "plan": {"first_leg": {"id": HYDROGEN}}, TOKEN_FIELD: token});
     std::fs::write(dir.join("record.json"), record.to_string()).unwrap();
 }
 
@@ -294,16 +299,16 @@ fn an_unrelated_run_started_just_before_a_reservation_does_not_release_it() {
     let mut clock = quiet();
     // Another seat's record appears 0.5 s before this reservation is written: it names no reservation.
     record_for(state.path(), "run-other", 999.5, None);
-    let (_, slot) = ok(admit(state.path(), plan(&[HELIUM], 2, 0.0), &mut clock));
+    let (_, slot) = ok(admit(state.path(), plan(&[HYDROGEN], 2, 0.0), &mut clock));
     let slot = slot.unwrap();
     // One live run and one held reservation: the leg is full at two, the reservation is still counted.
-    assert!(admit(state.path(), plan(&[HELIUM], 2, 0.0), &mut clock).is_err());
+    assert!(admit(state.path(), plan(&[HYDROGEN], 2, 0.0), &mut clock).is_err());
     // Only the record that names the reservation takes it over.
     record_for(state.path(), "run-mine", 1000.2, Some(&slot.token()));
     let (count, finished) = occupied(
         state.path(),
         crate::records::list_runs(state.path()),
-        HELIUM,
+        HYDROGEN,
         1001.0,
     );
     assert_eq!((count, finished.len()), (2, 1));
@@ -312,12 +317,12 @@ fn an_unrelated_run_started_just_before_a_reservation_does_not_release_it() {
 #[test]
 fn a_stale_reservation_no_record_names_stops_counting_after_the_ttl() {
     let state = tempfile::tempdir().unwrap();
-    let (_, slot) = ok(admit(state.path(), plan(&[HELIUM], 1, 0.0), &mut quiet()));
+    let (_, slot) = ok(admit(state.path(), plan(&[HYDROGEN], 1, 0.0), &mut quiet()));
     let slot = slot.unwrap();
     let _ = &slot;
     let records = crate::records::list_runs(state.path());
-    assert_eq!(occupied(state.path(), &records, HELIUM, 1100.0).0, 1);
-    let (count, finished) = occupied(state.path(), &records, HELIUM, 1000.0 + 121.0);
+    assert_eq!(occupied(state.path(), &records, HYDROGEN, 1100.0).0, 1);
+    let (count, finished) = occupied(state.path(), &records, HYDROGEN, 1000.0 + 121.0);
     assert_eq!((count, finished.len()), (0, 1));
 }
 
@@ -336,10 +341,14 @@ fn a_route_with_no_leg_of_the_harness_left_while_queued_is_leg_limited() {
         }
     }
     let state = tempfile::tempdir().unwrap();
-    let _full = admit(state.path(), plan(&[HELIUM], 1, 600.0), &mut quiet())
+    let _full = admit(state.path(), plan(&[HYDROGEN], 1, 600.0), &mut quiet())
         .okay()
         .1;
-    match admit(state.path(), plan(&[HELIUM], 1, 600.0), &mut NoLeg(1000.0)) {
+    match admit(
+        state.path(),
+        plan(&[HYDROGEN], 1, 600.0),
+        &mut NoLeg(1000.0),
+    ) {
         Err(ToolError::Refused { message, .. }) => {
             assert!(message.starts_with("seat_leg_limited:"), "{message}")
         }
@@ -351,7 +360,7 @@ fn a_route_with_no_leg_of_the_harness_left_while_queued_is_leg_limited() {
 #[test]
 fn a_split_larger_than_the_bound_never_holds_more_slots_than_the_leg_allows() {
     let state = tempfile::tempdir().unwrap();
-    let bound = plan(&[HELIUM], 2, 0.0);
+    let bound = plan(&[HYDROGEN], 2, 0.0);
     // The whole review was admitted once: its token rides on the args and covers group 1.
     let (_, first) = ok(admit(
         state.path(),
@@ -408,13 +417,13 @@ fn a_split_larger_than_the_bound_never_holds_more_slots_than_the_leg_allows() {
 #[test]
 fn a_queued_group_whose_leg_left_the_route_is_refused_and_started_runs_are_kept() {
     let state = tempfile::tempdir().unwrap();
-    let bound = plan(&[HELIUM], 1, 600.0);
+    let bound = plan(&[HYDROGEN], 1, 600.0);
     let first = ok(admit(state.path(), bound.clone(), &mut quiet()))
         .1
         .unwrap();
     let mut args = crate::placement::Args::new();
     args.insert(TOKEN_FIELD.into(), json!(first.token()));
-    // The route no longer serves helium while group 2 waits for the one slot.
+    // The route no longer serves hydrogen while group 2 waits for the one slot.
     let moved = json!({"first_leg": leg("opencode-go-deepseek-v4-flash"),
         "legs": [leg("opencode-go-deepseek-v4-flash")]});
     let mut ports = Fake::new(vec![moved], |_| {});
@@ -444,7 +453,7 @@ fn a_queued_group_whose_leg_left_the_route_is_refused_and_started_runs_are_kept(
         std::fs::write(
             dir.join("record.json"),
             json!({"run_id": id, "role": "review", "status": "running", "started": 1.0,
-                "plan": {"first_leg": {"id": HELIUM}}})
+                "plan": {"first_leg": {"id": HYDROGEN}}})
             .to_string(),
         )
         .unwrap();
@@ -480,20 +489,20 @@ fn a_seat_past_its_wait_budget_never_takes_a_slot_that_just_freed() {
     let state = tempfile::tempdir().unwrap();
     let held: RefCell<Vec<Reservation>> = RefCell::new(vec![ok(admit(
         state.path(),
-        plan(&[HELIUM], 1, 600.0),
+        plan(&[HYDROGEN], 1, 600.0),
         &mut quiet(),
     ))
     .1
     .unwrap()]);
     let slept = RefCell::new(Vec::new());
-    let mut waiting = Fake::new(vec![plan(&[HELIUM], 1, 7.0)], |now| {
+    let mut waiting = Fake::new(vec![plan(&[HYDROGEN], 1, 7.0)], |now| {
         slept.borrow_mut().push(now);
         // The slot frees exactly when the 7 s budget is spent.
         if now >= 1007.0 {
             held.borrow_mut().clear();
         }
     });
-    match admit(state.path(), plan(&[HELIUM], 1, 7.0), &mut waiting) {
+    match admit(state.path(), plan(&[HYDROGEN], 1, 7.0), &mut waiting) {
         Err(ToolError::Refused { message, .. }) => {
             assert!(message.starts_with("seat_queue_timeout:"), "{message}")
         }
@@ -512,10 +521,10 @@ fn a_retried_run_counts_on_the_leg_it_runs_on() {
     let record = json!({"run_id": "run-r1", "role": "review", "status": "running", "started": 5.0,
         "plan": {"first_leg": {"id": "opencode-go-deepseek-v4-flash"}},
         "attempts": [{"leg": {"id": "opencode-go-deepseek-v4-flash"}, "status": "failed"},
-            {"leg": {"id": HELIUM}, "status": "running"}]});
+            {"leg": {"id": HYDROGEN}, "status": "running"}]});
     std::fs::write(dir.join("record.json"), record.to_string()).unwrap();
     let records = crate::records::list_runs(state.path());
-    assert_eq!(occupied(state.path(), &records, HELIUM, 10.0).0, 1);
+    assert_eq!(occupied(state.path(), &records, HYDROGEN, 10.0).0, 1);
     assert_eq!(
         occupied(
             state.path(),
@@ -527,19 +536,21 @@ fn a_retried_run_counts_on_the_leg_it_runs_on() {
         0
     );
     // A reserve-now for the leg is refused while the retried run holds the only slot.
-    let policy = json!({"legs": {HELIUM: 1}, "queue_wait_seconds": 900.0});
-    match reserve_now(state.path(), &leg(HELIUM), &policy) {
+    let policy = json!({"legs": {HYDROGEN: 1}, "queue_wait_seconds": 900.0});
+    match reserve_now(state.path(), &leg(HYDROGEN), &policy) {
         Err(ToolError::Refused { message, .. }) => {
             assert!(message.starts_with("seat_queue_timeout:"), "{message}")
         }
         _ => panic!("a retry into a saturated leg must be refused without waiting"),
     }
-    assert!(
-        reserve_now(state.path(), &leg(HELIUM), &json!({"legs": {HELIUM: 2}}))
-            .ok()
-            .unwrap()
-            .is_some()
-    );
+    assert!(reserve_now(
+        state.path(),
+        &leg(HYDROGEN),
+        &json!({"legs": {HYDROGEN: 2}})
+    )
+    .ok()
+    .unwrap()
+    .is_some());
 }
 
 /// The budget is read after the lock and the occupancy scan: a scan that takes the seat past its budget
@@ -574,7 +585,7 @@ fn a_slow_occupancy_scan_that_passes_the_budget_does_not_take_the_slot() {
     // One seat fills the leg; the second seat queues with a 1 s budget and the slot frees at its first poll.
     let held = RefCell::new(vec![ok(admit(
         state.path(),
-        plan(&[HELIUM], 1, 1.0),
+        plan(&[HYDROGEN], 1, 1.0),
         &mut quiet(),
     ))
     .1
@@ -612,7 +623,7 @@ fn a_slow_occupancy_scan_that_passes_the_budget_does_not_take_the_slot() {
 
 /// A 1 s budget polled every half second.
 fn short_polls() -> Value {
-    let mut bounded = plan(&[HELIUM], 1, 1.0);
+    let mut bounded = plan(&[HYDROGEN], 1, 1.0);
     bounded["seat_admission"]["poll_seconds"] = json!(0.5);
     bounded
 }
@@ -644,7 +655,7 @@ fn a_route_answer_after_the_budget_is_spent_does_not_admit_the_expired_seat() {
     }
     let refused_for = |wait: f64, poll: f64, route_takes: f64| {
         let state = tempfile::tempdir().unwrap();
-        let mut full = plan(&[HELIUM], 1, wait);
+        let mut full = plan(&[HYDROGEN], 1, wait);
         full["seat_admission"]["poll_seconds"] = json!(poll);
         let _held = ok(admit(state.path(), full.clone(), &mut quiet())).1;
         let mut ports = Timed {
@@ -694,7 +705,7 @@ fn a_route_error_after_the_budget_is_spent_is_a_timeout_not_an_error() {
     }
     let outcome = |route_takes: f64| {
         let state = tempfile::tempdir().unwrap();
-        let mut full = plan(&[HELIUM], 1, 1.0);
+        let mut full = plan(&[HYDROGEN], 1, 1.0);
         full["seat_admission"]["poll_seconds"] = json!(0.5);
         let _held = ok(admit(state.path(), full.clone(), &mut quiet())).1;
         let mut ports = Failing {
@@ -720,11 +731,11 @@ fn a_route_error_after_the_budget_is_spent_is_a_timeout_not_an_error() {
 #[test]
 fn split_executor_admission_waits_for_a_contended_leg_lock() {
     let state = tempfile::tempdir().unwrap();
-    let dir = slots::slot_dir(state.path(), HELIUM);
+    let dir = slots::slot_dir(state.path(), HYDROGEN);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(LOCK_NAME);
     let mut held = pg_worker_core::lockfile::try_lock(&path).unwrap();
-    let route = plan(&[HELIUM], 1, 0.0);
+    let route = plan(&[HYDROGEN], 1, 0.0);
     let mut ports = Fake::new(vec![route.clone()], |now| {
         if now >= 1010.0 {
             held.take();
@@ -737,7 +748,7 @@ fn split_executor_admission_waits_for_a_contended_leg_lock() {
     drop(slot);
     let _held = pg_worker_core::lockfile::try_lock(&path).unwrap().unwrap();
     let mut ports = quiet();
-    let error = admit(state.path(), plan(&[HELIUM], 1, 2.0), &mut ports)
+    let error = admit(state.path(), plan(&[HYDROGEN], 1, 2.0), &mut ports)
         .err()
         .expect("held admission lock must time out");
     assert!(is_queue_refusal(&error));
@@ -750,7 +761,7 @@ fn split_executor_admission_waits_for_a_contended_leg_lock() {
 #[test]
 fn split_executor_admission_refuses_a_lock_released_at_the_deadline() {
     let state = tempfile::tempdir().unwrap();
-    let dir = slots::slot_dir(state.path(), HELIUM);
+    let dir = slots::slot_dir(state.path(), HYDROGEN);
     std::fs::create_dir_all(&dir).unwrap();
     let mut held = pg_worker_core::lockfile::try_lock(&dir.join(LOCK_NAME)).unwrap();
     let waited = |now| Duration::from_secs_f64(now - 1000.0);
@@ -759,7 +770,7 @@ fn split_executor_admission_refuses_a_lock_released_at_the_deadline() {
             held.take();
         }
     });
-    let error = admit(state.path(), plan(&[HELIUM], 1, 2.0), &mut ports)
+    let error = admit(state.path(), plan(&[HYDROGEN], 1, 2.0), &mut ports)
         .err()
         .expect("the admission deadline must take precedence");
     assert!(is_queue_refusal(&error));

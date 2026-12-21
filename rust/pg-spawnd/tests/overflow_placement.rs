@@ -55,54 +55,31 @@ fn a_private_repository_keeps_its_local_admission_queue() {
     assert_eq!(may_queue(request), false);
 }
 
-#[cfg(unix)]
 #[test]
-fn unavailable_placement_command_returns_a_refusal() {
-    let scratch = tempfile::tempdir().unwrap();
-    let home = scratch.path();
-    let lookup = home.join("bin");
-    std::fs::create_dir(&lookup).unwrap();
-    let config = home.join("config/plangraph");
-    std::fs::create_dir_all(&config).unwrap();
-    std::fs::write(
-        config.join("hosts.json"),
-        r#"{"self":"fixture","hosts":[]}"#,
-    )
-    .unwrap();
-    pg_worker_core::executable_test_support::write_executable(
-        lookup.join("pg-spawnd"),
-        "#!/bin/sh\ncase \"$1:$2\" in place:--overflow-*) cat > \"$FIXTURE_DECIDE\"; exit \"$FIXTURE_PLACEMENT_EXIT\";; esac\nexec \"$FIXTURE_SPAWND\" \"$@\"\n",
+fn native_placement_refuses_an_invalid_request() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+        .args(["place", "--overflow-json"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"invalid json")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("invalid overflow placement request"),
+        "{output:?}"
     );
-    let card = home.join("card.json");
-    let prompt = home.join("prompt");
-    std::fs::write(&card, r#"{"host":"requested-worker"}"#).unwrap();
-    std::fs::write(&prompt, "fixture prompt").unwrap();
-    for code in ["2", "127"] {
-        let decide = home.join(format!("decide-{code}"));
-        let output = placement_python(home, &lookup)
-            .env("FIXTURE_PLACEMENT_EXIT", code)
-            .env("FIXTURE_DECIDE", &decide)
-            .args(["-m", "plangraph.spawner.overflow", "spawn", "--repo"])
-            .arg(home.join("repo"))
-            .arg("--card")
-            .arg(&card)
-            .arg("--prompt")
-            .arg(&prompt)
-            .arg("--state")
-            .arg(home.join("runs"))
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(2), "{output:?}");
-        let record: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(record["status"], "refused");
-        assert!(record["overflow_reason"]
-            .as_str()
-            .unwrap()
-            .contains("placement unavailable"));
-        let decision: Value = serde_json::from_slice(&std::fs::read(decide).unwrap()).unwrap();
-        assert_eq!(decision["local_host"], "fixture", "{decision}");
-        assert_eq!(decision["explicit_host"], "requested-worker", "{decision}");
-    }
 }
 
 #[cfg(unix)]
@@ -197,181 +174,51 @@ fn placement_python(home: &std::path::Path, lookup: &std::path::Path) -> std::pr
     python
 }
 
-#[cfg(unix)]
 #[test]
-fn unavailable_comparison_preserves_the_native_and_review_diff_policy() {
-    use std::io::{Seek, Write};
-    use std::time::{Duration, Instant};
-
-    let scratch = tempfile::tempdir().unwrap();
-    let home = scratch.path();
-    let lookup = home.join("bin");
-    let config = home.join("config/plangraph");
-    std::fs::create_dir(&lookup).unwrap();
-    std::fs::create_dir_all(&config).unwrap();
-    std::fs::write(
-        config.join("hosts.json"),
-        json!({"self":"fixture","hosts":[{
-            "id":"fixture", "os":"linux", "transport":"local",
-            "roles":["implement","review"], "caps":{"mem_floor_mb":1_000_000_000u64},
-            "warmup":{"ramp_mb":{"implement":1,"review":1}}
-        }]})
-        .to_string(),
-    )
-    .unwrap();
-    pg_worker_core::executable_test_support::write_executable(
-        lookup.join("pg-spawnd"),
-        r#"#!/bin/sh
-case "$1:$2" in
-    place:--overflow-compare) echo attempted > "$FIXTURE_COMPARE"; exit 2 ;;
-    place:--overflow-json) cat > "$FIXTURE_DECIDE"; echo '{"host":null,"reason":"fixture refusal"}'; exit 0 ;;
-esac
-exec "$FIXTURE_SPAWND" "$@"
-"#,
-    );
-    let repo = home.join("repo");
-    std::fs::create_dir(&repo).unwrap();
-    for (role, with_diff, pinned) in [
-        ("review", false, false),
-        ("review", true, false),
-        ("implement", false, false),
-        ("implement", false, true),
+fn native_comparison_preserves_the_native_and_review_diff_policy() {
+    for (role, native, review_diff, explicit_host, expected) in [
+        ("review", false, false, false, false),
+        ("review", false, true, false, true),
+        ("implement", true, false, false, true),
+        ("implement", false, false, true, true),
     ] {
-        let native = role == "implement";
-        let compare = home.join(format!("compare-{role}-{with_diff}-{pinned}"));
-        let decide = home.join(format!("decide-{role}-{with_diff}-{pinned}"));
-        let mut card = json!({"repo": repo});
-        if with_diff {
-            card["diff_ref"] = json!({"repo":repo,"base":"a".repeat(40),"head":"b".repeat(40)});
-        }
-        if native {
-            card["run_kind"] = json!("native-codex");
-        }
-        if pinned {
-            card["host"] = json!("requested-worker");
-        }
-        let request = json!({"state":home.join("runs"),"role":role,"card":card,"prompt":"Check the fixture."});
-        let mut input = tempfile::tempfile().unwrap();
-        writeln!(input, "{request}").unwrap();
-        input.rewind().unwrap();
-        let mut command = placement_python(home, &lookup);
-        command
-            .env("PLANGRAPH_DISK_FLOOR_GB", "0")
-            .env("PLANGRAPH_ADMISSION_WAIT_S", "0")
-            .env("FIXTURE_COMPARE", &compare)
-            .env("FIXTURE_DECIDE", &decide)
-            .args(["-m", "plangraph.spawner.cli", "--supervise"])
-            .stdin(input);
-        let output = pg_worker_core::host_command::capture_with_stdin(
-            &mut command,
-            Instant::now() + Duration::from_secs(30),
-        )
-        .unwrap_or_else(|error| panic!("{role} diff={with_diff} pinned={pinned}: {error}"));
-        assert_eq!(output.status.code(), Some(2), "{output:?}");
-        assert!(compare.is_file(), "comparison command was not attempted");
-        let decision: Value = serde_json::from_slice(&std::fs::read(decide).unwrap()).unwrap();
-        assert_eq!(decision["compare_local"], native || with_diff, "{decision}");
-        assert_eq!(decision["local_host"], "fixture", "{decision}");
+        let request = json!({
+            "role": role, "native": native, "review_diff": review_diff,
+            "explicit_host": explicit_host, "explicit_cwd": true
+        });
         assert_eq!(
-            decision["explicit_host"],
-            json!(pinned.then_some("requested-worker")),
-            "{decision}"
+            placement_request("--overflow-compare", request.clone()),
+            expected,
+            "{request}"
         );
     }
 }
 
-/// Probe CPU load and pressure only when the host reports a positive core count.
-#[cfg(unix)]
+/// Older readiness without a usable core count remains eligible on memory.
 #[test]
-fn host_readiness_keeps_cpu_probe_failures_separate_from_core_count() {
-    let scratch = tempfile::tempdir().unwrap();
-    let home = scratch.path();
-    let lookup = home.join("bin");
-    std::fs::create_dir(&lookup).unwrap();
-    let config = home.join("config/plangraph");
-    std::fs::create_dir_all(&config).unwrap();
-    std::fs::write(
-        config.join("hosts.json"),
-        json!({"self":"controller","hosts":[{
-            "id":"fixture", "os":"linux", "transport":"ssh",
-            "caps":{"mem_floor_mb":1}, "repos":{"plangraph":{"root":"/fixture/repo"}}
-        }]})
-        .to_string(),
-    )
-    .unwrap();
-    pg_worker_core::executable_test_support::write_executable(
-        lookup.join("ssh"),
-        r#"#!/bin/sh
-for last do :; done
-case "$last" in
-    *"pg-spawnd probe --json"*)
-        : > "$FIXTURE_CPU_PROBE_ATTEMPT"
-        case "$FIXTURE_CPU_PROBE" in
-            success) printf '%s\n' '{"load1":2.5,"psi_cpu_avg10":1.5}' ;;
-            empty) printf ' \n' ;;
-            missing) printf '%s\n' '{"load1":2.5}' ;;
-            failure) exit 3 ;;
-        esac ;;
-    *nproc*)
-        test "$FIXTURE_CORE_COUNT" != failed || exit 3
-        printf '%s\n' "$FIXTURE_CORE_COUNT" ;;
-    *meminfo*) echo 'MemAvailable: 8000000 kB' ;;
-    *"df -Pk"*) echo 'fixturefs 20000000 1 10000000 40% /' ;;
-esac
-"#,
-    );
-    for (core_response, probe, failure) in [
-        ("0", "success", None),
-        ("failed", "failure", None),
-        ("10", "success", None),
-        ("10", "empty", Some("missing_response")),
-        ("10", "missing", Some("invalid_response")),
-        ("10", "failure", Some("command_failed")),
+fn native_placement_uses_cpu_only_with_a_positive_core_count() {
+    for (cores, load, measured) in [
+        (json!(0), json!(2.5), false),
+        (Value::Null, json!(2.5), false),
+        (json!(10), Value::Null, false),
+        (json!(10), json!(2.5), true),
     ] {
-        let attempt = home.join(format!("cpu-{core_response}-{probe}"));
-        let output = placement_python(home, &lookup)
-            .env("FIXTURE_CPU_PROBE", probe)
-            .env("FIXTURE_CPU_PROBE_ATTEMPT", &attempt)
-            .env("FIXTURE_CORE_COUNT", core_response)
-            .args([
-                "-m",
-                "plangraph.spawner.host_ready",
-                "--host",
-                "fixture",
-                "--json",
-            ])
-            .output()
-            .unwrap();
-        let records: Value =
-            serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"));
-        let record = &records[0];
-        let cores = core_response.parse::<u32>().ok();
-        assert_eq!(record["writer_cores"], json!(cores), "{record}");
+        let decision = select_overflow(json!({
+            "local_mem_mb": 0, "role_mb": 1024, "floor_mb": 2048, "public": true,
+            "ready_records":{"worker":{
+                "ssh": true, "ok": true, "fresh": true, "live_runs": 0,
+                "mem_available_mb": 8000, "role_mb": 1024, "floor_mb": 2048,
+                "disk_free_gb": 30, "writer_cores": cores, "load1": load, "psi_cpu_avg10": 1.5
+            }}
+        }));
+        assert_eq!(decision["host"], "worker", "{decision}");
+        let reason = decision["reason"].as_str().unwrap();
         assert_eq!(
-            record.get("writer_cores_error").and_then(Value::as_str),
-            cores.is_none().then_some("command_failed"),
-            "{record}"
+            reason.contains("load_per_core=0.25"),
+            measured,
+            "{decision}"
         );
-        let should_probe = cores.is_some_and(|count| count > 0);
-        assert_eq!(attempt.is_file(), should_probe, "{record}");
-        let failures = record["failures"].as_array().unwrap();
-        if !should_probe {
-            assert!(record.get("load1").is_none(), "{record}");
-            assert!(record.get("psi_cpu_avg10").is_none(), "{record}");
-            let reported_cpu_failure = failures
-                .iter()
-                .filter_map(Value::as_str)
-                .any(|failure| failure.starts_with("placement-cpu:"));
-            assert!(!reported_cpu_failure, "{record}");
-        } else if let Some(failure) = failure {
-            assert!(
-                failures.contains(&json!(format!("placement-cpu: {failure}"))),
-                "{record}"
-            );
-        } else {
-            assert_eq!(record["load1"], 2.5);
-            assert_eq!(record["psi_cpu_avg10"], 1.5);
-        }
+        assert_eq!(reason.contains("psi_avg10=1.50"), measured, "{decision}");
     }
 }
 

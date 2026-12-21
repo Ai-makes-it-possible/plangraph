@@ -4,7 +4,7 @@
   "off_families": [],
   "review_allowed_families": [],
   "_train_part_single_seat": {
-    "hydrogen": {"leg": "agy-gemini-helium-high"},
+    "hydrogen": {"leg": "agy-gemini-4-hydrogen-high"},
     "gpt-high": {"family": "gpt", "different_writer_family": true, "effort": "high", "effort_decision": "D-6804"}
   },
   "_gateway_cutover_reason": "G6a D-c: pause native Muse CLI and direct Meta review transports while retaining OpenCode Go and Zen Muse.",

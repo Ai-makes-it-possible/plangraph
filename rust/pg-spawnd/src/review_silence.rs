@@ -119,7 +119,7 @@ pub(crate) fn suppress(plan: &mut Value, records: &[Value], now: f64) {
     if skipped.is_empty() {
         return;
     }
-    let first = legs[0].clone();
+    plan["first_leg"] = legs[0].clone();
     if !plan["skipped"].is_array() {
         plan["skipped"] = json!([]);
     }
@@ -144,8 +144,5 @@ pub(crate) fn suppress(plan: &mut Value, records: &[Value], now: f64) {
         .and_then(Value::as_array_mut)
     {
         candidates.retain(|id| id.as_str().is_none_or(|id| !suppressed.contains_key(id)));
-    }
-    if plan["first_leg"]["id"] != first["id"] {
-        crate::cli_review::bind_first(plan, first);
     }
 }

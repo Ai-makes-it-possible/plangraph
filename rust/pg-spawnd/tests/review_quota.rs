@@ -283,15 +283,16 @@ fn review_diff_only_accept_consumes_an_attempt() {
 fn ordinary_smart_review_without_a_verdict_starts_the_weak_pair_after_its_alternate() {
     let mut f = Fixture::with_launch_scratch("exit 1", json!("review"), &[]);
     let leg = |id, model, family| json!({"id":id,"harness":"claude","model":model,"family":family});
-    let first = leg("agy-gemini-helium-high", "fixture-first", "google");
-    let alternate = leg("opencode-go-muse-ember", "fixture-muse", "muse");
+    let first = leg("agy-gemini-4-hydrogen-high", "fixture-first", "google");
+    let alternate = leg("fixture-smart-alternate", "fixture-alternate", "google");
     let deepseek = leg(
         "opencode-go-deepseek-v4-flash",
         "fixture-deepseek",
         "deepseek",
     );
+    let muse = leg("opencode-go-muse-ember", "fixture-muse", "muse");
     let plan = json!({
-        "first_leg":first, "legs":[first,deepseek,alternate], "review_seats":[first],
+        "first_leg":first, "legs":[first,alternate,deepseek,muse], "review_seats":[first],
         "smart_review_candidates":[first["id"],alternate["id"]], "reasons":["smart_review_seat"]
     });
     std::fs::write(
@@ -319,25 +320,17 @@ run=$(printf '%s' "$request" | sed -nE 's/.*"run_id"[[:space:]]*:[[:space:]]*"(r
 test -n "$run" || exit 2
 case "$request" in
   *fixture-first*) slot=first; spec={};;
-  *fixture-muse*)
-    if [ -f {state}/muse-retried ]; then
-        slot=weak; spec={good}
-    else
-        touch {state}/muse-retried || exit 3
-        slot=alternate; spec={alternate}
-    fi;;
-  *) slot=weak; spec={good};;
+  *fixture-alternate*) slot=alternate; spec={};;
+  *) slot=weak; spec={};;
 esac
-scratch={state}/launch/"$run"/plangraph-claude-review-"$slot"
+scratch={}/launch/"$run"/plangraph-claude-review-"$slot"
 mkdir -p "$scratch/cargo-target"
 printf 'scratch retained' > "$scratch/keep"
 printf 'target reclaimed' > "$scratch/cargo-target/fixture"
 printf '%s' "$spec" | sed "s|__scratch__|$scratch|g"
 "#,
-            shell_quote(&nonzero.to_string()),
-            alternate = shell_quote(&no_verdict.to_string()),
-            good = shell_quote(&good.to_string()),
-            state = shell_quote(f.state.path().to_str().unwrap()),
+            shell_quote(&nonzero.to_string()), shell_quote(&no_verdict.to_string()), shell_quote(&good.to_string()),
+            shell_quote(f.state.path().to_str().unwrap()),
         ),
     ).unwrap();
     let result = payload(f.call("spawn", json!({
@@ -345,9 +338,7 @@ printf '%s' "$spec" | sed "s|__scratch__|$scratch|g"
     })));
     assert_eq!(result["status"], "failed", "{result}");
     assert_eq!(result["attempts"].as_array().unwrap().len(), 2, "{result}");
-    assert_eq!(result["attempts"][0]["leg"]["id"], first["id"]);
     assert_eq!(result["attempts"][1]["leg"]["id"], alternate["id"]);
-    assert_eq!(result["attempts"][1]["leg"]["effort"], "max");
     for slot in ["first", "alternate"] {
         let scratch = f
             .state
@@ -390,7 +381,7 @@ printf '%s' "$spec" | sed "s|__scratch__|$scratch|g"
         assert_eq!(child["status"], "completed", "{child}");
         actual.push(child["plan"]["first_leg"]["id"].clone());
     }
-    assert_eq!(actual, [alternate["id"].clone(), deepseek["id"].clone()]);
+    assert_eq!(actual, [muse["id"].clone(), deepseek["id"].clone()]);
 }
 
 #[path = "review_quota/bounded.rs"]

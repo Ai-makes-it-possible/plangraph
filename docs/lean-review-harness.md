@@ -78,11 +78,12 @@ the key or launching a seat, so unusable endpoints refuse before work starts.
 Direct CLI command rendering refuses operator-retired Gemini Flash targets before
 constructing argv; D-5903 enables Hydrogen high for implement and medium for read-only tools review (agy plan mode), both unwitnessed.
 
-Native agy review commands use `--mode plan` with `--settings` for Helium high,
-Neon high and Antigravity Sonnet high (`claude-sonnet-5-5-high`). The native spawner runs Antigravity Sonnet reviews
+Native agy review commands use `--mode plan` with `--settings` for every Hydrogen
+effort, Neon (`gemini-4-neon-medium`), Argon low and medium, and Antigravity Sonnet
+high (`claude-sonnet-5-5-high`). The native spawner runs Antigravity Sonnet reviews
 in a disposable checkout bound to the reviewed head and records the served
 family as Anthropic. A passing Sonnet verdict requires a `TESTS:` report.
-Helium reviews use a private AGY home seeded with account state so the CLI skips the operator’s global MCP configuration.
+Hydrogen reviews use a private AGY home seeded with account state so the CLI skips the operator’s global MCP configuration.
 The command passes session-only settings with a permission allow list (`command(*)` and the
 read tools): headless agy denies a tool without an allow rule and then answers nothing, so a
 reviewer that runs `git diff` or the tests needs the command rule. The Claude

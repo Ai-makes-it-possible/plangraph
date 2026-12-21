@@ -159,12 +159,10 @@ Explicit-leg admission and provider-stop booking/fallback use the same
 harness-aware quota key as dispatch. The helper lives in routing support;
 `leg_probe.key` remains its compatibility alias.
 
-The native review priority comes from `policy.spawner_review_order` in
-`catalog/ai-registry.json`. The standard native route prefers Helium high, then SubQ or Muse
-Ember at max effort. Sonnet high follows when those choices are unavailable.
-Helium quota results book the AGY slot key read by the frozen planner. Required
-and witnessed review paths keep their seat
-policy. After a catalog edit, use
+The Rust review-order projection reads `policy.spawner_review_order` in
+`catalog/ai-registry.json`. Native CLI selectors keep the admitted route's
+order. Required and witnessed review paths keep their seat policy.
+After a catalog edit, use
 `pg-spawnd render-review-order catalog/ai-registry.json` to regenerate
 `src/plangraph/config/spawner-review-order.json`. The Rust projection test
 checks that the packaged copy matches the catalog.

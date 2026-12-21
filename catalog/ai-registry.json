@@ -597,21 +597,6 @@
       "tier": "subscription",
       "tool_calls": "unproven"
     },
-    "gemini-helium-high": {
-      "$comment": "D-7362/D-7363, 2026-12-21: native Helium review seat in agy. The planner's 900000-token request cap is a default; the output cap is unmeasured.",
-      "client_bound": "agy",
-      "context_advertised": 1000000,
-      "context_usable": { "source": "default", "tokens": 900000 },
-      "effort_ladder": ["high"],
-      "family": "google",
-      "id": "gemini-helium-high",
-      "output_max": 0,
-      "price_in": 0.0,
-      "price_out": 0.0,
-      "reasoning": true,
-      "tier": "subscription",
-      "tool_calls": "unproven"
-    },
     "gemini-4-neon-high": {
       "$comment": "D-7215, 2026-12-15: native agy 1.5.31 model. Replaces retired Argon. The planner's 900000-token request cap is a default; the output cap is unmeasured.",
       "client_bound": "agy",
@@ -1848,18 +1833,18 @@
   },
   "policy": {
     "spawner_review_order": [
-      "agy-gemini-helium-high",
+      "agy-gemini-4-hydrogen-high",
       "opencode-go-muse-ember",
       "opencode-meta-muse-ember",
       "opencode-go-subq-savant",
-      "claude-sonnet-5-5-high",
-      "agy-claude-sonnet-5-5-high",
       "opencode-go-deepseek-v4-flash",
       { "harness": "codex" },
       "mimo-v2.6-pro",
       "opencode-deepseek-v4.1-flash-free",
       "agy-gemini-4-neon-medium",
+      "agy-claude-sonnet-5-5-high",
       "agy-claude-opus-5-5-high",
+      "claude-sonnet-5-5-high",
       "mimo-v2.6-flash",
       "agy-gemini-4-argon-low",
       "agy-gemini-4-argon-medium"
@@ -2066,20 +2051,6 @@
         "opencode/mimo-v2.6-flash-free"
       ]
     },
-    "review_fallback_order": [
-      "agy-gemini-helium-high",
-      "opencode-go-muse-ember",
-      "opencode-meta-muse-ember",
-      "opencode-go-subq-savant",
-      "claude-sonnet-5-5-high",
-      "agy-claude-sonnet-5-5-high",
-      "opencode-go-deepseek-v4-flash",
-      "mimo-v2.6-pro",
-      "opencode-deepseek-v4.1-flash-free",
-      "agy-gemini-4-neon-medium",
-      "agy-claude-opus-5-5-high",
-      "mimo-v2.6-flash"
-    ],
     "review_concurrency": [
       {
         "provider": "opencode-go",

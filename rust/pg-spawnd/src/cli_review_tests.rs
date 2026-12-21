@@ -35,7 +35,7 @@ fn cli_review_refuses_unexpanded_prompt_and_missing_shell_before_launch() {
     std::fs::create_dir(&stamps).unwrap();
     std::fs::write(stamps.join(&head), "green").unwrap();
     let args = json!({"card":{"head_sha":head}});
-    let leg = json!({"harness":"agy","model":"gemini-helium-high"});
+    let leg = json!({"harness":"agy","model":"gemini-4-hydrogen-high"});
     for (prompt, missing_shell, expected) in [
         (
             "=== ITEM CONTEXT\nExact head SHA: $head_sha",
@@ -243,7 +243,7 @@ pub(super) fn completed_agy_fixture(dir: &Path, answer: &str) -> (RunRecord, Str
     );
     let head = git(dir, &["rev-parse", "HEAD"]).ok().unwrap();
     let id = new_run_id();
-    let leg = json!({"id":"agy-gemini-helium-high", "harness":"agy", "model":"gemini-helium-high", "family":"gemini"});
+    let leg = json!({"id":"agy-gemini-4-hydrogen-high", "harness":"agy", "model":"gemini-4-hydrogen-high", "family":"gemini"});
     let mut metadata = json!({
         "role":"review", "cwd":dir, "item_key":"demo:A", "exit_code":0,
         "attempts":[{"leg":leg,"status":"running"}]
@@ -261,7 +261,7 @@ pub(super) fn completed_agy_fixture(dir: &Path, answer: &str) -> (RunRecord, Str
         format!(
             "{}\n",
             json!({"event":"result", "result":{"status":"SUCCESS", "response":answer,
-                                               "model":"gemini-helium-high"}})
+                                               "model":"gemini-4-hydrogen-high"}})
         ),
     )
     .unwrap();
@@ -275,7 +275,7 @@ fn successful_agy_run_keeps_the_request_but_reports_no_served_witness() {
     let dir = tempfile::tempdir().unwrap();
     let (record, head, _) = completed_agy_fixture(dir.path(), AGY_PASS);
     let value = record.to_value();
-    assert_eq!(value["request_side_model"], "gemini-helium-high");
+    assert_eq!(value["request_side_model"], "gemini-4-hydrogen-high");
     assert_eq!(value["served_model"], "unwitnessed");
     assert_eq!(value["served_family"], "unwitnessed");
     assert!(value["witness_kind"].is_null());
@@ -292,7 +292,7 @@ fn keeper_keeps_strict_binding_for_a_historical_cli_reported_record() {
     let (mut record, head, id) = completed_agy_fixture(dir.path(), AGY_PASS);
     let mut attempts = record.get("attempts").cloned().unwrap();
     for (field, value) in [
-        ("served_model", "gemini-helium-high"),
+        ("served_model", "gemini-4-hydrogen-high"),
         ("served_family", "google"),
         ("witness_kind", "cli_reported"),
     ] {
@@ -442,7 +442,7 @@ fn stderr_quota_survives_missing_log_and_sonnet_uses_the_model_store() {
     let dir = tempfile::tempdir().unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for (harness, model) in [
-        ("agy", "gemini-helium-high"),
+        ("agy", "gemini-4-hydrogen-high"),
         ("claude", "claude-sonnet-5-5-high"),
     ] {
         let id = new_run_id();
@@ -621,10 +621,10 @@ print(json.dumps(dict(argv=argv, status=record['status'])))
 }
 
 #[test]
-fn agy_helium_and_neon_high_are_eligible_but_argon_and_carbon_are_not() {
+fn agy_hydrogen_and_neon_high_are_eligible_but_argon_and_carbon_are_not() {
     let catalog: Value = serde_json::from_str(include_str!("../../../catalog/ai-registry.json"))
         .expect("AI registry is valid JSON");
-    for model in ["gemini-helium-high", "gemini-4-neon-high"] {
+    for model in ["gemini-4-hydrogen-high", "gemini-4-neon-high"] {
         assert_eq!(catalog["models"][model]["client_bound"], "agy", "{model}");
         assert!(eligible(&json!({"harness":"agy","model":model})), "{model}");
     }
@@ -661,9 +661,7 @@ fn routed_review_excludes_argon_from_primary_and_fallback_slots() {
     let routed = select(args.as_object().unwrap(), plan.to_string())
         .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
     let routed: Value = serde_json::from_str(&routed).unwrap();
-    let mut expected = muse;
-    expected["effort"] = json!("max");
-    assert_eq!(routed["first_leg"], expected);
+    assert_eq!(routed["first_leg"], muse);
     assert!(!routed.to_string().contains("agy-gemini-4-argon"));
 }
 
@@ -676,18 +674,19 @@ fn agy_cli_selector_refuses_a_stale_neon_route() {
 }
 
 #[test]
-fn agy_cli_selector_keeps_neon_and_drops_retired_argon() {
+fn agy_cli_selector_keeps_hydrogen_and_drops_retired_argon() {
     let args = json!({"leg":"agy-cli"});
     let neon =
         json!({"id":"agy-gemini-4-neon-high", "harness":"agy", "model":"gemini-4-neon-high"});
+    let hydrogen = json!({"id":"agy-gemini-4-hydrogen-high", "harness":"agy", "model":"gemini-4-hydrogen-high"});
     let retired =
         json!({"id":"agy-gemini-4-argon-low", "harness":"agy", "model":"gemini-4-argon-low"});
-    let route = json!({"first_leg":retired, "legs":[retired, neon]});
+    let route = json!({"first_leg":retired, "legs":[retired, neon, hydrogen]});
     let selected = select(args.as_object().unwrap(), route.to_string())
         .ok()
-        .expect("Neon remains eligible");
+        .expect("Hydrogen remains eligible");
     assert_eq!(
         serde_json::from_str::<Value>(&selected).unwrap(),
-        json!({"first_leg":neon, "legs":[neon]})
+        json!({"first_leg":hydrogen, "legs":[hydrogen]})
     );
 }

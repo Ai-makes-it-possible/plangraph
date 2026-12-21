@@ -93,9 +93,6 @@ pub(crate) fn extend_route(plan: &mut Value, args: &Args, installed: bool) {
         }
         return;
     }
-    if role == "review" && crate::cli_review::guarded_single_review(args) {
-        return;
-    }
     let before = |id: &Value| LEG["before"].as_array().unwrap().contains(id);
     let Some(legs) = plan["legs"].as_array_mut() else {
         return;
@@ -112,15 +109,6 @@ pub(crate) fn extend_route(plan: &mut Value, args: &Args, installed: bool) {
                 legs.len()
             }
         });
-    let mut index = index;
-    if role == "review" {
-        if let Some(witness) = legs.iter().rposition(crate::cli_review::witnessed_leg) {
-            if selected || card["required_review_pair"] == true {
-                return;
-            }
-            index = index.max(witness + 1);
-        }
-    }
     if selected {
         legs.insert(0, leg().clone());
         if args.get("no_fallthrough") == Some(&json!(true)) {

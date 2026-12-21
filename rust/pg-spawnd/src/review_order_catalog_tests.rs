@@ -7,31 +7,6 @@ fn published_review_order_matches_catalog() {
     assert_eq!(render(catalog).unwrap(), projection.trim_end());
 }
 
-#[test]
-fn preferred_order_keeps_both_sonnet_legs_when_another_leg_is_inserted() {
-    let mut registry: Registry = serde_json::from_str(BUILTIN_CATALOG).unwrap();
-    let expected = preferred_review_ids(&registry.policy)
-        .into_iter()
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    assert!(expected.iter().any(|id| id == "agy-claude-sonnet-5-5-high"));
-    registry
-        .policy
-        .spawner_review_order
-        .insert(1, Seat::Leg("fixture-leg".into()));
-    assert_eq!(preferred_review_ids(&registry.policy), expected);
-}
-
-#[test]
-fn registry_keeps_hydrogen_implementation_model_beside_helium_review_model() {
-    let registry: Value = serde_json::from_str(BUILTIN_CATALOG).unwrap();
-    for model in ["gemini-4-hydrogen-high", "gemini-helium-high"] {
-        let entry = &registry["models"][model];
-        assert_eq!(entry["id"], model);
-        assert_eq!(entry["client_bound"], "agy");
-    }
-}
-
 /// A missing or damaged packaged rank file falls back to the compiled catalog.
 #[test]
 fn review_order_load_recovers_unusable_package_data() {
@@ -44,7 +19,7 @@ fn review_order_load_recovers_unusable_package_data() {
         let mut output = Vec::new();
         execute(&["--load".into(), path.display().to_string()], &mut output).unwrap();
         let policy: serde_json::Value = serde_json::from_slice(&output).unwrap();
-        assert_eq!(policy["native"]["ids"][0], "agy-gemini-helium-high");
+        assert_eq!(policy["native"]["ids"][0], "agy-gemini-4-hydrogen-high");
         assert_eq!(policy["required"]["ids"][0], "opencode-go-muse-ember");
     }
 }
@@ -120,13 +95,13 @@ fn policy_prioritizes_available_legs_and_preserves_required_slots() {
     let mut available = [
         "opencode-go-subq-savant",
         "opencode-go-muse-ember",
-        "agy-gemini-helium-high",
+        "agy-gemini-4-hydrogen-high",
     ];
     available.sort_by_key(|leg| policy.native.ranks[leg]);
     assert_eq!(
         available,
         [
-            "agy-gemini-helium-high",
+            "agy-gemini-4-hydrogen-high",
             "opencode-go-muse-ember",
             "opencode-go-subq-savant"
         ]

@@ -361,30 +361,6 @@ fn muse_routes_ahead_of_both_opencode_paths_only_when_available() {
     }
 }
 
-#[test]
-fn native_muse_preserves_guarded_routes_and_follows_the_last_witness() {
-    let go = seat(OPENCODE_MUSE, "muse");
-    let subq = seat(SUBQ, "subq");
-    let mimo = json!({"id":"mimo","model":"mimo/review","family":"xiaomi"});
-    let gateway = json!({"id":"gateway","model":"omniroute/review","family":"google"});
-    let original = json!({"first_leg":go,"legs":[go,mimo,subq,gateway]});
-    let mut guarded = original.clone();
-    let args = json!({"role":"review","card":{"estimate_tokens":1000,"effort_decision":"D-6804"}});
-    extend_route(&mut guarded, args.as_object().unwrap(), true);
-    assert_eq!(guarded, original);
-
-    let mut open = original.clone();
-    let args = json!({"role":"review","card":{"estimate_tokens":1000}});
-    extend_route(&mut open, args.as_object().unwrap(), true);
-    assert_eq!(open["first_leg"], go);
-    assert_eq!(open["legs"], json!([go, mimo, subq, gateway, leg()]));
-
-    let mut pinned = original.clone();
-    let args = json!({"role":"review","card":{"estimate_tokens":1000},"leg":leg()["id"]});
-    extend_route(&mut pinned, args.as_object().unwrap(), true);
-    assert_eq!(pinned, original);
-}
-
 #[cfg(unix)]
 #[test]
 fn muse_spawn_renders_private_prompt_and_reads_a_fake_cli() {

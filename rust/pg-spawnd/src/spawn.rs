@@ -157,11 +157,10 @@ fn fallback_seats(
     let mut retry_args = args.clone();
     retry_args.remove(crate::seat_admission::TOKEN_FIELD);
     let legs = plan["legs"].as_array().cloned().unwrap_or_default();
-    let smart = (crate::seat_admission::automatic_review(args)
-        && !crate::cli_review::preserve_order(args, &plan))
-    .then(|| crate::seat_fallback::smart_alternates(&plan))
-    .flatten()
-    .map(<[Value]>::to_vec);
+    let smart = crate::seat_admission::automatic_review(args)
+        .then(|| crate::seat_fallback::smart_alternates(&plan))
+        .flatten()
+        .map(<[Value]>::to_vec);
     let refused_id = plan["first_leg"]["id"].clone();
     let mut remaining = legs
         .iter()
@@ -198,7 +197,7 @@ fn fallback_seats(
                     Err(error)
                 };
             };
-            crate::cli_review::bind_first(&mut plan, leg.clone());
+            plan["first_leg"] = leg.clone();
             match crate::seat_admission::reserve_now(state, leg, &plan["seat_admission"]) {
                 Ok(slot) => break (index, slot),
                 Err(skip) => {
@@ -335,14 +334,6 @@ pub(crate) fn spawn(
     let plan: Value = serde_json::from_str(&placement::route(state, args)?)
         .map_err(|_| ToolError::Internal("route adapter returned invalid output".into()))?;
     let leg = &plan["first_leg"];
-    if role == "review"
-        && crate::cli_review::helium_pinned(args)
-        && leg["id"] != crate::cli_review::HELIUM_ID
-    {
-        return Err(placement::parameter(
-            "Helium is not admitted as the first review leg",
-        ));
-    }
     if !plan["legs"].is_array()
         || !leg.is_object()
         || ["id", "harness", "model", "family"]

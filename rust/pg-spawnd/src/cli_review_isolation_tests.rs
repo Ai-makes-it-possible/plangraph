@@ -71,7 +71,7 @@ fn review_completion_requires_the_dispatched_diff() {
     .ok()
     .unwrap();
     let args = json!({"card":{"diff_ref":{"base":"refs/heads/review-base","head":"HEAD"}}});
-    let leg = json!({"harness":"agy","model":"gemini-helium-high"});
+    let leg = json!({"harness":"agy","model":"gemini-4-hydrogen-high"});
     let dispatch = prepare(args.as_object().unwrap(), &mut launch, &leg)
         .ok()
         .flatten()
@@ -185,7 +185,7 @@ fn cli_completion_refuses_mutated_seats_without_a_diff_binding() {
     for mutation in ["none", "untracked", "tracked", "attached"] {
         let (repo, head) = repository();
         let state = tempfile::tempdir().unwrap();
-        let leg = json!({"harness":"agy","model":"gemini-helium-high"});
+        let leg = json!({"harness":"agy","model":"gemini-4-hydrogen-high"});
         let mut launch = LaunchSpec {
             max_request_tokens: None,
             split_inline_diff: false,
@@ -400,7 +400,7 @@ fn empty_agy_review_is_fail_with_denied_tool_diagnostics() {
         ("ERROR", "", Status::Failed, false),
     ] {
         let state = tempfile::tempdir().ok().unwrap();
-        let leg = json!({"harness":"agy", "model":"gemini-helium-high"});
+        let leg = json!({"harness":"agy", "model":"gemini-4-hydrogen-high"});
         let mut record = crate::runs::create(
             state.path(),
             "run-empty",
@@ -439,7 +439,7 @@ fn non_native_and_dry_agy_reviews_keep_existing_halt_diagnostic() {
     let state = tempfile::tempdir().unwrap();
     for (model, status) in [
         ("other-model", "completed"),
-        ("gemini-helium-high", "dry_run"),
+        ("gemini-4-hydrogen-high", "dry_run"),
     ] {
         let record = json!({"run_id":"run-halt", "status":status,
             "attempts":[{"leg":{"harness":"agy", "model":model}}]});

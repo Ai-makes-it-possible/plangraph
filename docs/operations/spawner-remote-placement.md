@@ -57,16 +57,14 @@ selected host; they are never refused or retried.
 
 ### Host capacity
 
-Writer and review overflow sends the admitted memory, disk and readiness
-snapshot to `pg-spawnd place --overflow-json`. A fresh refusal for the selected
-leg excludes that worker. When CPU readings are available, the command ranks
-candidates by normalized load and pressure within their readiness tier.
-An unavailable placement command produces a fixed refusal.
+`pg-spawnd place --overflow-json` accepts memory, disk and readiness data. A
+fresh refusal for the selected leg excludes that worker. The command ranks
+usable CPU readings by normalized load and pressure within their readiness
+tier. Hosts without a usable CPU reading remain eligible on memory.
 
-The launch adapter asks `pg-spawnd place --overflow-compare` when placing a
-movable checkout on registered hosts. If the command fails, the adapter uses
-the native-writer and review-diff comparison policy. Readiness probes CPU only
-after a positive core count and records CPU probe failures as `placement-cpu`.
+The Rust placement commands also expose comparison and local queue policy.
+The Python launcher continues to use its existing overflow and readiness
+paths.
 
 ## Start a writer or review seats
 

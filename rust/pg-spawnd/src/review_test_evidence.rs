@@ -176,7 +176,7 @@ mod tests {
             );
         }
         assert!(!required(
-            &json!({"harness":"agy","model":"gemini-helium-high"})
+            &json!({"harness":"agy","model":"gemini-4-hydrogen-high"})
         ));
     }
 

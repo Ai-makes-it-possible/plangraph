@@ -45,7 +45,7 @@ fn test_real_review_child_reaches_leg() {
     fs::create_dir(&stamps).unwrap();
     fs::write(stamps.join(&head), "green").unwrap();
 
-    let leg = json!({"id":"agy-gemini-helium-high", "model":"gemini-helium-high", "harness":"agy", "family":"gemini"});
+    let leg = json!({"id":"agy-gemini-4-hydrogen-high", "model":"gemini-4-hydrogen-high", "harness":"agy", "family":"gemini"});
     let route = dir.join("route");
     let executable = pg_worker_core::executable_test_support::write_private_executable;
     executable(
