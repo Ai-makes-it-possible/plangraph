@@ -1,0 +1,28 @@
+path	disposition	required	row IDs	label
+src/plangraph/spawner/host_ready.py	read	yes	E1	legacy sccache setup
+rust/worker-core/src/host_profile.rs	write	yes	E1	changed, host-profile cap interpretation
+rust/worker-core/src/host_profile/environment.rs	read	yes	E1	effective profile settings
+rust/pg-spawnd/src/native_writer_session.rs	read	yes	E2	native turn invokes run target
+rust/pg-spawnd/src/native_writer_review.rs	write	yes	E2	changed, verify and observe native local and remote check commands
+rust/worker-core/src/cargo_pool.rs	write	yes	E1	changed, move capacity calculation into the focused helper and retain lease API
+rust/worker-core/src/cargo_pool_telemetry.rs	write	yes	E2	changed, about 105 lines, target occupancy and cache sample pairing
+rust/worker-core/tests/cargo_pool.rs	write	yes	E1	changed, about 185 lines, sizing and leased target reclaim fixtures
+rust/pg-spawnd/src/native_writer_cargo.rs	write	yes	E2	changed, about 110 lines, prepare turn target and lint/check settings
+rust/plangraph-cli/src/fast_check_target.rs	write	yes	E2	changed, net at most zero lines (998 at base), delegate resource decisions to fast_check_queue
+rust/plangraph-cli/src/fast_check_queue.rs	write	yes	E2	changed, about 100 lines, leased capacity and wait before starting
+rust/plangraph-cli/src/fast_check_target_tests.rs	write	yes	E2	changed, about 165 lines, primary contention and zero admission
+rust/plangraph-cli/tests/sccache.rs	write	yes	E3	changed, about 145 lines, native check cache fixture and measurement
+docs/host-tools.md	write	yes	E3	changed, about 75 lines, native cache verification and ramp protocol
+changelog.d/measured-build-capacity.md	write	yes	E1	new, about 12 lines, release fragment
+rust/worker-core/src/compiler_cache.rs	read	yes	E3	current native compiler-cache configuration
+rust/worker-core/src/cargo_pool_capacity.rs	write	yes	E1	new, about 155 lines, measured slots from host cap, disk and memory
+rust/worker-core/src/lib.rs	write	yes	E1	changed, register the capacity helper
+rust/worker-core/src/shared_target.rs	write	yes	E2	changed, use the existing primary-target lease across admitted users
+rust/plangraph-cli/src/ci_select/preflight_session.rs	write	yes	E2	changed, schedule policy prebuilds through the shared primary lease
+rust/pg-spawnd/tests/native_build_capacity.rs	write	yes	E2	new, about 125 lines, actual writer and prebuild entry fixtures
+docs/evidence/build-capacity-w3.md	write	yes	E3	new, approved baseline and per-step ramp evidence
+docs/native-codex-writer.md	write	yes	E2	changed, native target coordination
+docs/TESTING.md	write	yes	E2	changed, fast-check zero admission and shared lease
+docs/ci-gate.md	write	yes	E2	changed, policy prebuild scheduling
+docs-map.d/5bb287fcb60543533348b8a1f98060298f17f83f861e614623c4cb8ccadacecf.map	write	yes	E1	new, one rule, documentation mapping 1
+docs-map.d/4002e918d6f92ff53af2c6bc387156a37c762f8467b7665574fcbd3ac2332fdc.map	write	yes	E2	new, one rule, documentation mapping 2

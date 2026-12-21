@@ -1,0 +1,14 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/native_writer.rs	write	yes	E1	changed, net at most zero lines (753 at base), move retry disposition and history work to native_writer_stage.rs
+rust/pg-spawnd/src/native_writer_stage.rs	write	yes	E1	changed, about 185 lines, stage result, retry fence and bounded cause
+rust/pg-spawnd/src/native_writer_flow.rs	write	yes	E1	changed, about 115 lines, writer turn and scope routing
+rust/pg-spawnd/src/native_writer_check_host.rs	write	yes	E2	changed, about 100 lines, normalize check supervisor errors
+rust/pg-spawnd/src/native_writer_push.rs	write	yes	E2	changed, about 100 lines, push outcomes and unknown acknowledgement
+rust/pg-spawnd/src/native_writer_review.rs	write	yes	E3	changed, about 100 lines, normalize review producer outcomes
+rust/pg-spawnd/src/native_writer_test_driver.rs	write	yes	E1 E3	changed, about 70 lines, typed fake driver
+rust/pg-spawnd/src/native_writer_infra_tests.rs	write	yes	E1	changed, about 245 lines, stage retry matrix and first cause
+rust/pg-spawnd/src/attempt_outcome.rs	write	yes	E3	changed, about 65 lines, project typed stage outcomes plus legacy run inputs
+rust/pg-spawnd/tests/attempt_outcome.rs	write	yes	E3	changed, about 115 lines, record readback and producer parity
+changelog.d/native-stage-outcomes.md	write	yes	E1	new, about 12 lines, release fragment
+docs/native-codex-writer.md	write	yes	E1	changed, typed native stage and retry evidence
+docs/SPAWNER.md	write	yes	E2	changed, update existing check-host section within the document cap
