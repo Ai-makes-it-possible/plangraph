@@ -1,0 +1,51 @@
+# E1 B1 X1 | Stock capability gate
+# X1 new rust/pg-policy/tests/capability_self.rs capability_gate_checks_its_own_crate
+# E2 B2 X2 | Native review finding ingestion
+# X2 new rust/pg-spawnd/src/native_review_verdict.rs untraced_review_finding_is_not_counted
+# E3 B3 X3 | Behavioral red receipt
+# X3 new rust/pg-spawnd/src/review_check_receipt_tests.rs compile_failure_is_not_behavioral_red
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-CAPABILITY-GATE-CHECKS-ITSELF-AND-REVIEW-BRIEFS-NAME-CALL-SITES": {
+      "outcome": "Verify the ownership gate on its own crate and keep untraced findings and compile failures out of behavioral review evidence.",
+      "read_set": [
+        "docs/specs/DUP-GATES.md",
+        "docs/specs/SKILL-RULES-TO-GATES.md",
+        "rust/pg-policy/src/main.rs",
+        "rust/worker-core/src/review_text.rs",
+        "tools/red_proof.py",
+        "rust/pg-spawnd/src/review_split.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/review_check_receipt.rs",
+        "skills/review/SKILL.md",
+        "skills/review/references/seat-output.md",
+        "docs/ci-gate.md",
+        "docs/operations/spawner-check-role.md",
+        "docs/REVIEW-METHOD.md",
+        "docs/SPAWNER.md",
+        "rust/pg-policy/tests/capability_self.rs",
+        "rust/pg-spawnd/src/native_review_verdict.rs",
+        "rust/pg-spawnd/src/review_check_receipt_tests.rs",
+        "changelog.d/LE-CAPABILITY-GATE-CHECKS-ITSELF-AND-REVIEW-BRIEFS-NAME-CALL-SITES.md",
+        "docs-map.d/<fragment>.map"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test capability_self && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd untraced_review_finding_is_not_counted && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd compile_failure_is_not_behavioral_red",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 10500
+    }
+  }
+}

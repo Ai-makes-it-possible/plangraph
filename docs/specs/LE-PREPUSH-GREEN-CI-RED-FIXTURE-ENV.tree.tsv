@@ -1,0 +1,6 @@
+path	disposition	budget	entry points and tests	label
+docs/SPAWNER.md	write	-	E1 E2 fixture invocation	changed
+rust/pg-spawnd/tests/agy_review_spawn.rs	write	-	E1 B1 X1 | X1 changed review_kind_spawns_a_stamped_repository_review_and_records_it	changed
+rust/pg-spawnd/tests/native_tools.rs	write	-	E2 B2 X2 | X2 changed native_spawn_refuses_each_missing_tool_before_record_creation	changed
+rust/pg-spawnd/tests/placement_spawn.rs	write	-	E2 B2 X3 | X3 new fixture_unknown_host_is_refused	changed
+changelog.d/LE-PREPUSH-GREEN-CI-RED-FIXTURE-ENV.md	write	-	E1 change entry	new

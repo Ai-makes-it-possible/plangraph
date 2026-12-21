@@ -1,0 +1,52 @@
+# E1 B1 X1 X2 | Keeper reaper and live claim activity
+# X1 new rust/plangraph-cli/tests/keeper_claim_idle.rs idle_claim_alerts_once_then_releases_with_incident
+# X2 new rust/plangraph-cli/tests/keeper_claim_idle.rs verified_trailer_commit_resets_idle_window
+# E2 B2 X3 | Heartbeat and oversight readback
+# X3 new rust/plangraph-cli/src/oversight/checks/keeper_tests.rs keeper_digest_reports_idle_age_and_epoch
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-CLAIM-HEARTBEAT-WITHOUT-WORK": {
+      "outcome": "Alert once after two hours without work and release an unheld p9 or p10 idle claim after six hours.",
+      "read_set": [
+        "src/plangraph/keeper/store_reap.py",
+        "src/plangraph/keeper/store_verbs.py",
+        "src/plangraph/keeper/store_context.py",
+        "src/plangraph/keeper/api.py",
+        "docs/specs/ORCH-CLAIM-HEARTBEAT-LIVE-ROSTER.md",
+        "docs/specs/KEEPER-EVENT-FOLD-AND-TERMINAL-LOCK-IN-RUST.md",
+        "deploy/systemd/plangraph-keeper.service",
+        "src/plangraph/keeper/cli_verbs.py"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim_idle.rs",
+        "rust/plangraph-cli/src/oversight/checks/keeper.rs",
+        "docs/keeper-operations.md",
+        "capabilities.toml",
+        "rust/plangraph-cli/tests/keeper_claim_idle.rs",
+        "rust/plangraph-cli/src/oversight/checks/keeper_tests.rs",
+        "changelog.d/LE-CLAIM-HEARTBEAT-WITHOUT-WORK.md",
+        "docs/host-tools.md",
+        "docs-map.d/<fragment>.map"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_claim_idle && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_digest_reports_idle_age_and_epoch",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 14400
+    }
+  }
+}

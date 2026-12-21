@@ -1,0 +1,14 @@
+path	disposition	budget	entry points and tests	label
+rust/pg-spawnd/src/tools.rs	write	-	E1 E2 request attribution	changed
+rust/pg-spawnd/src/native_writer_remote_resume.rs	write	-	E1 resume acknowledgment	changed
+rust/pg-spawnd/src/main.rs	write	-	E2 module and test module declarations	changed
+rust/pg-spawnd/src/conductor_activity.rs	write	-	E1 E2 E3 activity state	new
+skills/batch-writer/SKILL.md	write	-	E1 fix rounds	changed
+skills/unattended-orchestration/SKILL.md	write	-	E2 completion check	changed
+docs/SPAWNER.md	write	-	E3 telemetry	changed
+docs/operations/spawner-run-queries.md	write	-	E2 E3 reported counters	changed
+capabilities.toml	write	-	E1 behavior documentation	changed
+rust/pg-spawnd/tests/native_resume_route.rs	write	-	E1 B1 X1 | X1 new same_parent_writer_spawn_requires_resume_for_overlapping_item	changed
+rust/pg-spawnd/src/conductor_activity_tests.rs	write	-	E2 B2 X2 E3 B3 X3 | X2 new parent_activity_counts_only_served_calls_and_acknowledged_resumes | X3 new conductor_alert_uses_the_published_baseline_bound	new
+changelog.d/LE-CLAUDE-CONDUCTOR-SESSIONS-START-GPT-RUNS-AND-WAIT.md	write	-	E1 change entry	new
+docs-map.d/<fragment>.map	write	-	E1 generated source mappings	new

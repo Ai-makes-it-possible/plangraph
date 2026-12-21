@@ -1,0 +1,51 @@
+# E1 B1 X1 | Independent seat admission
+# X1 new rust/pg-spawnd/tests/review_quota.rs one_eligible_family_starts_while_second_family_waits
+# E2 B2 X2 | Main PR candidate review coverage
+# X2 new rust/plangraph-cli/src/review_gate_tests.rs main_queue_review_names_uncovered_strict_parts
+# E3 B3 X3 | Keeper missing-coverage projection
+# X3 changed rust/plangraph-cli/tests/review_missing_cmd.rs review_missing_ranks_paths_and_matches_counted_seats_by_repository_head_and_item
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-UNREVIEWED-WORK-REACHES-THE-TRAIN": {
+      "outcome": "Seat an available independent reviewer promptly and refuse queue admission until every part has its protected review coverage.",
+      "read_set": [
+        "AGENTS.md",
+        "docs/specs/PIPELINE-REVIEW-CHOKE-POINTS.md",
+        "docs/specs/COMBINED-RANGE-REVIEW-GATE-ON-ALPHA.md",
+        "src/plangraph/keeper/store_worker_helpers.py",
+        "rust/worker-core/src/review_part_acceptance.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/review_part_families.rs",
+        "rust/plangraph-cli/src/review_gate.rs",
+        "rust/plangraph-cli/src/land/review_missing.rs",
+        "docs/spawner-seats.md",
+        "docs/landing-train.md",
+        "docs/REVIEW-METHOD.md",
+        "capabilities.toml",
+        "rust/pg-spawnd/tests/review_quota.rs",
+        "rust/plangraph-cli/src/review_gate_tests.rs",
+        "rust/plangraph-cli/tests/review_missing_cmd.rs",
+        "changelog.d/LE-UNREVIEWED-WORK-REACHES-THE-TRAIN.md",
+        "docs/SPAWNER.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_quota one_eligible_family_starts_while_second_family_waits && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib main_queue_review_names_uncovered_strict_parts && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test review_missing_cmd",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 20000
+    }
+  }
+}

@@ -1,0 +1,58 @@
+# E1 B1 X1 | Writer and candidate plans
+# X1 new rust/plangraph-cli/tests/fast_checks/merge_candidate.rs candidate_preflight_covers_seeded_per_part_failures
+# E2 B2 X2 | Installed push receipt
+# X2 new rust/pg-hook/tests/per_part_check_inventory.rs push_refuses_missing_required_per_part_check
+# E3 B3 X3 | Queue admission and attribution
+# X3 new rust/plangraph-cli/tests/fast_checks/merge_candidate.rs queue_receipt_records_writer_coverage_for_each_check
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-ACCEPTED-HEAD-DROPPED-FROM-TRAIN-ON-CHECKS-NO-WRITER-OR-SEAT-RAN": {
+      "outcome": "Give writer checks, the push gate and current merge-candidate preflight one inventory for every applicable per-part landing check.",
+      "read_set": [
+        "AGENTS.md",
+        ".github/workflows/tests.yml",
+        "tools/ci_commit_gate.py",
+        "docs/specs/CI-RUNS-ONCE-PER-TREE.md",
+        "docs/specs/CI-TRAIN-REDS-FOUND-BEFORE-CI.md",
+        "rust/plangraph-cli/tests/fast_checks.rs",
+        "rust/plangraph-cli/src/land/join_regressions.rs",
+        "rust/plangraph-cli/src/ci_watch/timing/mod.rs",
+        "rust/worker-core/src/fast_check_stamp/landing_gate.rs",
+        "rust/plangraph-cli/src/fast_check_worktree.rs",
+        "rust/plangraph-cli/src/ci_watch/mod.rs",
+        "rust/plangraph-cli/tests/fast_checks_foreign_repo.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/fast_check_lane_gate.rs",
+        "rust/worker-core/src/fast_check_stamp/landing_gate/candidate.rs",
+        "rust/pg-hook/src/pre_push.rs",
+        "rust/plangraph-cli/src/ci_watch/open_heads.rs",
+        "skills/batch-writer/SKILL.md",
+        "docs/ci-gate.md",
+        "docs/rust-hooks.md",
+        "docs/landing-train.md",
+        "rust/plangraph-cli/tests/fast_checks/merge_candidate.rs",
+        "rust/pg-hook/tests/per_part_check_inventory.rs",
+        "changelog.d/LE-ACCEPTED-HEAD-DROPPED-FROM-TRAIN-ON-CHECKS-NO-WRITER-OR-SEAT-RAN.md",
+        "CONTRIBUTING.md",
+        "docs/host-tools.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test fast_checks_foreign_repo merge_candidate && cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test per_part_check_inventory",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 17200
+    }
+  }
+}

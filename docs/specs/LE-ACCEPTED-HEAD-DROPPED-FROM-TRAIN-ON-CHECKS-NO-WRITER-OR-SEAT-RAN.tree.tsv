@@ -1,0 +1,14 @@
+path	disposition	budget	entry points and tests	label
+rust/plangraph-cli/src/fast_check_lane_gate.rs	write	-	E1 candidate and writer commands	changed
+rust/worker-core/src/fast_check_stamp/landing_gate/candidate.rs	write	-	E1 E2 E3 required inventory and binding	changed
+rust/pg-hook/src/pre_push.rs	write	-	E2 receipt enforcement	changed
+rust/plangraph-cli/src/ci_watch/open_heads.rs	write	-	E3 failure attribution	changed
+skills/batch-writer/SKILL.md	write	-	E1 check selection	changed
+docs/ci-gate.md	write	-	E1 E2 E3 suite parity	changed
+docs/rust-hooks.md	write	-	E2 gate result	changed
+docs/landing-train.md	write	-	E3 queue telemetry	changed
+rust/plangraph-cli/tests/fast_checks/merge_candidate.rs	write	-	E1 B1 X1 E3 B3 X3 | X1 new candidate_preflight_covers_seeded_per_part_failures | X3 new queue_receipt_records_writer_coverage_for_each_check	changed
+rust/pg-hook/tests/per_part_check_inventory.rs	write	-	E2 B2 X2 | X2 new push_refuses_missing_required_per_part_check	new
+changelog.d/LE-ACCEPTED-HEAD-DROPPED-FROM-TRAIN-ON-CHECKS-NO-WRITER-OR-SEAT-RAN.md	write	-	E1 change entry	new
+CONTRIBUTING.md	write	-	E1 mapped documentation	changed
+docs/host-tools.md	write	-	E1 mapped documentation	changed
