@@ -17,6 +17,9 @@
       ],
       "write_set": [
         "rust/pg-spawnd/src/review_part_families.rs",
+        "rust/worker-core/src/review_finding.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/pg-spawnd/src/pre_review.rs",
         "rust/pg-spawnd/src/review_part_credit.rs",
         "rust/plangraph-cli/src/keeper_outbox/mod.rs",
         "rust/plangraph-cli/src/keeper_outbox/transport.rs",
