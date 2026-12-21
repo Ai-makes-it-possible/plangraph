@@ -2,8 +2,8 @@
 
 - plan_source. sb1 item contract from the attended batch order, D-3676, D-3685 and reliability design rev 3.10 sections 4.5 and 7.1–7.3. SHA-256 bb4be9eda1d44748820000ebf4c59815e6030d4f78b4aa3421662aff11dfe31a
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 5d2bf7435e11996dcca3b52b7b48335d13897bb284973820ad89530f7fc31980
-- tree SHA-256. 720d70ac686f235e6ecf11b2722f17c655036fb435cd0e5157fa2dd370bb095b
+- card SHA-256. 65c1fdecb95794ff647c77bd2217908b0cf86b99c41ffb2b8d6599bbf87f3e7d
+- tree SHA-256. 42e095d2580996ea16e307361bd26b2e3e1344c4ae0658cd34816c40117b6c33
 - evidence_after_deploy. Keep the empty registry disabled; record a shadow would_substitute and group-specific live canary after approved data arrives, with router GO per SHA before on.
 
 ## Objective
@@ -17,6 +17,8 @@ The source digest covers this UTF-8 contract locator, without a trailing newline
 > SPAWNER-RL24-ROUTE-FAILOVER — Validate and audit approved same-model route substitutes with an empty default registry. D-3676, D-3685 and reliability design rev 3.10 sections 4.5 and 7.1–7.3
 
 The inspected design is `spawner-reliability-design.md`, rev 3.10 in the November 2 proposal directory of the decision repository.
+
+Design SHA-256. 2f0745848f2581e59d3142349d034e8316de9f05d5003f58bc6fd7671aa3d486
 
 - D1. Validate the whole registry against one trusted, complete router-published Leg snapshot supplied to Rust before any request is filtered. It uses the input fields defined by `src/plangraph/planner/legs.py::Leg` and approved route identity. Require full id, route, canonical model, harness, tier, family, roles and explicit training flag for every registered member. Absence from the complete snapshot is invalid. At activation, an empty or mixed-validity registry, or a missing/incompatible catalog snapshot, refuses enabling the switch. Shadow reports rejected groups.
 - D2. Validate `D-<digits>`, every leg, canonical equality of entry and normalized catalog model, an explicit `trains_on_data=false`, and the ban on free OpenCode legs. `alt_only` cannot appear as primary or extra seat family. Mirror `src/plangraph/mimo_policy.py::check_mimo_path` and `is_mimo_id`; a registry authorization covers only the validated member. Match the existing Python test cases in `tests/test_mimo_provider_policy.py` using Rust fixtures.
@@ -42,8 +44,6 @@ Mapped documentation updates cover the affected behavior in `docs/REVIEW-METHOD.
 Create the listed one-rule fragments using the exact source path as the pattern. Map `rust/pg-spawnd/src/routes.rs` to `docs/spawner-reliability.md`.
 
 Register and document the off, shadow and on route substitution behavior in `capabilities.toml` and `docs/spawner-reliability.md`.
-
-Before dispatch, replace each docs-map placeholder in the card and tree with the canonical fragment path derived from the mapped source pattern by SHA-256. Recompute both spec digests after expansion. The placeholder identifies one fragment.
 
 ## Tests
 

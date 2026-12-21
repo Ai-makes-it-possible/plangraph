@@ -12,9 +12,9 @@ rust/pg-spawnd/src/package_transport.rs	write	yes	E2	new (200 lines)
 docs/spawner-ps.md	write	yes	E3	changed (10 lines)
 capabilities.toml	write	yes	E1	changed (4 lines)
 docs/native-writer-progress-admission.md	write	yes	E1 E2	changed (8 lines)
-docs-map.d/<package_tests.rs>.map	write	yes	E1 E2 E3	new (1 line)
-docs-map.d/<package_transport.rs>.map	write	yes	E2	new (1 line)
-docs-map.d/<package.rs>.map	write	yes	E1 E2	new (1 line)
+docs-map.d/0d730af07d169557f8cb635eb19bec0e22459263bdb7881e3366842b8ae46a75.map	write	yes	E1 E2 E3	new (1 line)
+docs-map.d/adbe384f70e2d89fdfe47fcdee95b6accd5df5a0b37114a552e1881bc4238ce6.map	write	yes	E2	new (1 line)
+docs-map.d/e3a5abd774ddc0ec56a76b7985b22c4fb6a9a3f82390d6595ee5299b55bea39a.map	write	yes	E1 E2	new (1 line)
 rust/pg-spawnd/src/host_policy.rs	read	yes	E2	existing
 rust/pg-spawnd/src/lib.rs	read	yes	E2	existing
 rust/pg-spawnd/src/session/placement.rs	read	yes	E2	existing

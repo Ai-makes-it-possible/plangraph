@@ -2,8 +2,8 @@
 
 - plan_source. sb1 item contract from the attended batch order, operator order of 2026-11-13 and unmerged prototype 4412b3eda. SHA-256 eac936b0dada00094001b822483c099f144e83f7f59ac6830d79e39918e42af3
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 2c93d3527265e4cfca36565dd1ed0c57c8d68627b005d9460737a9b4b4eb7943
-- tree SHA-256. 914b26c63fda1a55b486a2377db1039c1a5e076a1888324d7a5a7dbed96b7ab7
+- card SHA-256. e97fdfd561c14f4e328b6d1a846ff8a0b587abb351bf635a6ded348f3f8bcddb
+- tree SHA-256. 34959d791b2f328fe60eb1c08b1bf3263e4e5b7827377ea347c53d30f7bf7900
 - evidence_after_deploy. Run one authorized claimed package on each transport, verify both durable run IDs and inspect the roster and initial prompt receipts in ps.
 
 ## Objective
@@ -41,8 +41,6 @@ Mapped documentation updates cover the affected behavior in `docs/native-writer-
 Create the listed one-rule fragments using the exact source path as the pattern. Map `rust/pg-spawnd/src/package.rs` to `docs/spawner-sessions.md`. Map `rust/pg-spawnd/src/package_tests.rs` to `docs/spawner-sessions.md`. Map `rust/pg-spawnd/src/package_transport.rs` to `docs/spawner-sessions.md`.
 
 Document the package CLI and its two transport cases in `docs/spawner-sessions.md` and link its capability row there. Document its owner row in `docs/spawner-ps.md`. Run the fake launch and ownership checks on Linux and native Windows in their normal package test jobs.
-
-Before dispatch, replace each docs-map placeholder in the card and tree with the canonical fragment path derived from the mapped source pattern by SHA-256. Recompute both spec digests after expansion. The placeholder identifies one fragment.
 
 ## Tests
 

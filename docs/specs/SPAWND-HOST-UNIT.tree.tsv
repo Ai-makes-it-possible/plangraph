@@ -16,8 +16,8 @@ rust/worker-core/src/worker_host_liveness.rs	write	yes	E3	changed (80 lines)
 rust/worker-core/tests/worker_host_liveness.rs	write	yes	E3 X4	changed (65 lines)
 docs/SPAWNER.md	write	yes	E1 E2	changed (12 lines)
 capabilities.toml	write	yes	E1	changed (4 lines)
-docs-map.d/<pg-spawnd-serve.service>.map	write	yes	E2	new (1 line)
-docs-map.d/<ready.rs>.map	write	yes	E1	new (1 line)
+docs-map.d/bdf903daee3b9fec2feb278cd32c6f34039b47a22fa7b49c29f1d60d961045fa.map	write	yes	E2	new (1 line)
+docs-map.d/d620448d20c8a469dc3fc0edd72a72cec5b2f8ab71eda720f2ff196328765ec1.map	write	yes	E1	new (1 line)
 deploy/systemd/pg-worker-liveness.service	read	yes	E3	existing
 rust/pg-spawnd/src/adapter.rs	read	yes	E1	existing
 rust/pg-spawnd/src/reconcile_serve.rs	read	yes	E1	existing

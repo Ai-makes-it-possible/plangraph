@@ -2,8 +2,8 @@
 
 - plan_source. sb1 item contract from the attended batch order, D-6524, D-6528 and one-door plan v9 step 1. SHA-256 5452e68f4e0ad2dd931749faac0b3bfa72c3bb0065bb24423b10d78e779c7c20
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. b57c78c1faf3720ad59cfe3188d5c9e269fc10c034b7c9b4e742b9612a9d3aaf
-- tree SHA-256. 15f6fc892b5b6e07f93c2c7cdc749c38a1e244a6254a97d82fceea7deec030ba
+- card SHA-256. 3ac7710c4f5f514164dabcee4e7e4329a966d7481dbd899baa415bc887f1964c
+- tree SHA-256. d8a5189d34d827a4033529949d7c41aeb137a5f2f76eb41177fe927ddccd25ff
 - evidence_after_deploy. Collect controller-to-SSH readiness on the three registered hosts, one restart reconciliation receipt, per-host unit versions from host sync and a watchdog missing-readiness alert.
 
 ## Objective
@@ -37,8 +37,6 @@ The service owns its canonical host state and local transport endpoint. Readines
 ## Documentation
 
 Create the listed one-rule fragments using the exact source path as the pattern. Map `deploy/systemd/pg-spawnd-serve.service` to `docs/SPAWNER.md`. Map `rust/pg-spawnd/src/ready.rs` to `docs/SPAWNER.md`.
-
-Before dispatch, replace each docs-map placeholder in the card and tree with the canonical fragment path derived from the mapped source pattern by SHA-256. Recompute both spec digests after expansion. The placeholder identifies one fragment.
 
 ## Tests
 

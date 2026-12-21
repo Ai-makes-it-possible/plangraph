@@ -35,8 +35,8 @@
         "rust/worker-core/tests/worker_host_liveness.rs",
         "docs/SPAWNER.md",
         "capabilities.toml",
-        "docs-map.d/<pg-spawnd-serve.service>.map",
-        "docs-map.d/<ready.rs>.map"
+        "docs-map.d/bdf903daee3b9fec2feb278cd32c6f34039b47a22fa7b49c29f1d60d961045fa.map",
+        "docs-map.d/d620448d20c8a469dc3fc0edd72a72cec5b2f8ab71eda720f2ff196328765ec1.map"
       ],
       "exports": [
         "pg-spawnd-serve.service",

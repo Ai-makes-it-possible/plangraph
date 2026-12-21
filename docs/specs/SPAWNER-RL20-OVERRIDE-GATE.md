@@ -2,8 +2,8 @@
 
 - plan_source. sb1 item contract from the attended batch order, D-3676, D-3947 and reliability design rev 3.10 sections 4.3, 7.1 and 7.2. SHA-256 aa90d1ce1cecf0eb9522bf918e9479fd8fd1de4181feed92f0e970da4247b416
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. cc59f9d31a03ad294491323088f012efce843441f7af6e16b1e44cfc65ea5f52
-- tree SHA-256. 8a2303ef62af05ed92266ace3479e43af1c66043e1b0a6405af6d1d410b572fe
+- card SHA-256. 7641033308aba5be3187ad55f2474e5d26085a7006c2f4c2c5234ad05912c00b
+- tree SHA-256. 807d1a9c396a97ca5089475f5ec9f7ef4f5dd53622705d363227da9252eaa8af
 - evidence_after_deploy. Record one shadow would_refuse and one unknown-state pass, then obtain router GO on the reviewed SHA before activation.
 
 ## Objective
@@ -17,6 +17,8 @@ The source digest covers this UTF-8 contract locator, without a trailing newline
 > SPAWNER-RL20-OVERRIDE-GATE — Record and gate every named-leg launch using the selected leg's role-scoped health. D-3676, D-3947 and reliability design rev 3.10 sections 4.3, 7.1 and 7.2
 
 The inspected design is `spawner-reliability-design.md`, rev 3.10 in the November 2 proposal directory of the decision repository.
+
+Design SHA-256. 2f0745848f2581e59d3142349d034e8316de9f05d5003f58bc6fd7671aa3d486
 
 - D1. Capture selector intent in Rust admission before the mode-dependent normalization in `rust/pg-spawnd/src/leg_ref.rs::admit_ref`. With override_gate shadow or on, call the strict `resolve_leg` helper for named selectors regardless of leg_ref off/warn/on. A named leg or unambiguous model alias that the admitted request binds to one leg uses that canonical leg under D-3947. Reject an unresolvable, ambiguous or role-ineligible named selector instead of passing it through as automatic. Keep the generic model/combo override path distinct and use trusted selector provenance.
 - D2. Use the RL18 role-scoped fold and its evidence and bounded reset. OPEN with a future `until` refuses only in `on`; the expired reset is HALF_OPEN, flagged and eligible for RL21. CLOSED and DEGRADED pass. Missing or unusable health yields `unknown` and admits. See `rust/worker-core/src/health_until.rs::fold_with_provider`.
@@ -41,12 +43,13 @@ Create the listed one-rule fragments using the exact source path as the pattern.
 
 Document installed named-leg status and result receipts in `docs/operations/spawner-run-queries.md`, including the override denominator for non-leg model/combo requests and the meaning of `gate` and `gate_result`. Register named-leg audit behavior in `capabilities.toml` against the override section in `docs/spawner-reliability.md`.
 
-Before dispatch, replace each docs-map placeholder in the card and tree with the canonical fragment path derived from the mapped source pattern by SHA-256. Recompute both spec digests after expansion. The placeholder identifies one fragment.
-
 ## Tests
 
-- X1. E1, changed. cargo target pg-spawnd::spawn::tests::rl20_open_override_audits_shadow_and_refusal. Asserts B1's mode and record checks. Test files: `rust/pg-spawnd/src/spawn.rs` (changed).
-- X2. E2, changed. cargo target placement_spawn::rl20_installed_named_and_model_overrides_use_owned_admission. Asserts B2's installed CLI, three placement variants and single Rust admission receipt. Test files: `rust/pg-spawnd/tests/placement_spawn.rs` (changed).
+- X1. E1, changed. cargo target pg-spawnd::spawn::tests::rl20_open_override_audits_shadow_and_refusal. Asserts B1's on refusal, shadow launch and single saved audit in each mode. Test files: `rust/pg-spawnd/src/spawn.rs` (changed).
+- X2. E2, changed. cargo target placement_spawn::rl20_installed_named_and_model_overrides_use_owned_admission. Asserts B2's installed CLI and three placement variants, with one Rust admission receipt, no compatibility launch and preserved generic override fields. Test files: `rust/pg-spawnd/tests/placement_spawn.rs` (changed).
+
+- X3. E1, changed. cargo target pg-spawnd::spawn::tests::rl20_resolves_aliases_and_refuses_ineligible_named_legs. Asserts B3's named-leg and model-alias resolution in both off and warn leg-ref modes and zero launches for ambiguous or role-ineligible selectors. Test files: `rust/pg-spawnd/src/spawn.rs` (changed).
+- X4. E1, changed. cargo target pg-spawnd::spawn::tests::rl20_named_and_automatic_legs_preserve_selection. Asserts B4's HALF_OPEN, unknown-health, off-mode, model/combo and automatic cases, checking canonical selection and override/gate fields. Test files: `rust/pg-spawnd/src/spawn.rs` (changed).
 
 ## Non-goals
 
@@ -62,6 +65,8 @@ Run the card's `check_cmd`. Each focused Cargo filter must execute its named tes
 
 | Row | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |
-| B1 | E1 | A named leg and its alias reach strict role-aware resolution with leg_ref off or warn. OPEN saves one refusal in on; shadow saves would_refuse. Ambiguous or role-ineligible named selectors refuse before launch. | X1 |
-| B2 | E2 | Installed normal, native and checkout launches use one Rust audit and never start a compatibility launch. HALF_OPEN and unknown retain the admitted leg. Non-leg model/combo overrides remain counted but ungated, and automatic launches are non-overrides. | X2 |
+| B1 | E1 | OPEN saves one evidence-backed refusal with eligible alternatives in on. Shadow keeps the named launch and saves one would_refuse audit. | X1 |
+| B2 | E2 | Installed normal, native and checkout launches produce one Rust audit and never start a compatibility launch. A non-leg model/combo override remains counted but ungated. | X2 |
+| B3 | E1 | A named leg and its unambiguous model alias resolve to the same canonical identity with leg_ref off or warn. Ambiguous and role-ineligible named selectors refuse before launch. | X3 |
+| B4 | E1 | HALF_OPEN and unknown retain the admitted leg and record an evaluated gate. Off mode preserves the named override without evaluation. Generic model/combo overrides remain counted but ungated, and automatic routing records non-override. | X4 |
 | I3 | E1 | The HIGH slice passes fmt, clippy with warnings denied and tests, with two distinct non-writer review families and the judge (D-1442). | judged: release evidence / reviewed SHA passes CI and router authorizes activation explicitly / CI receipts, ACCEPTs and GO |

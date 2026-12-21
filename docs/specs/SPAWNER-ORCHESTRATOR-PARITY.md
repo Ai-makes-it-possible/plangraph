@@ -2,8 +2,8 @@
 
 - plan_source. sb1 item contract from the attended batch order, D-6524, D-6528, rule 3.65 and one-door plan v9 step 6. SHA-256 f8c2cd5cfa5bac0779c33df13b7d81b75095100ad7cb50e6daca8166453f3788
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 9dee8591b280c99f093a5ef8af55e56500c805288ec22163dc21cf28e293622b
-- tree SHA-256. 17a032782b8452e8458c869430d60135fcbaede3146f83e7d2afeb49d8096b58
+- card SHA-256. db5f1664c50c7ce2194b4162404f0be56cd7f30183daec039ce7edaf82753341
+- tree SHA-256. da5d14d0fa9205d42a0b44b8e2078830a5c73b2fbfbfd43254c9601d386f3905
 - evidence_after_deploy. Capture one writer on each worker transport through the approved door, paired with the ACCEPT for its reviewed head, plus owner records and retirement proof for plan-order scripts.
 
 ## Objective
@@ -37,8 +37,6 @@ The daemon owns admission, placement, execution, leases and terminal publication
 Map `rust/pg-spawnd/tests/orchestrator_parity.rs` to `docs/operations/spawner-run-queries.md`.
 
 Update the public spawner guide, the writer launch guide and run-query guidance for the Rust entry paths and receipts. Link the capability row to the corresponding command documentation.
-
-Before dispatch, replace each docs-map placeholder in the card and tree with the canonical fragment path derived from the mapped source pattern by SHA-256. Recompute both spec digests after expansion. The placeholder identifies one fragment.
 
 ## Tests
 

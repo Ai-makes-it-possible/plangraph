@@ -2,8 +2,8 @@
 
 - plan_source. sb1 item contract from the attended batch order, D-5174, planning follow-up audit section 17 and D-7207. SHA-256 17ff4f895655ffeea721508568feb1988d7404a6623b73dffff769d79c4296fb
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 24d88b157330bc869f6ba8529d0666413fd499b0edf9bd785e1f0bf95770d17c
-- tree SHA-256. d59d9c713eeb7c2a40a179452c820757e30c8b29b7c5dae962e870fa3c3e08b2
+- card SHA-256. 16ff891d5880ab3d071943c581ca1e5bc3e4ff8eca28346d28795f2e5d6b7538
+- tree SHA-256. ed5740de4a2dd19bceccd89544281c63f165f2139ae0f6ac7a5cdd848bbe1434
 - evidence_after_deploy. Compare 14 days of writer and review outcomes, timeout hours, verdict-less reviews and false positives against the cited baseline; track class and stop reason.
 
 ## Objective
@@ -42,8 +42,6 @@ Register the Rust caps and watchdog outcomes in `capabilities.toml` against the 
 Mapped documentation updates cover the affected behavior in `docs/SPAWNER.md`, `docs/routing.md`.
 
 Create the listed one-rule fragments using the exact source path as the pattern. Map `rust/pg-spawnd/src/run_caps.rs` to `docs/spawner-reliability.md`. Map `rust/pg-spawnd/src/run_caps_tests.rs` to `docs/spawner-reliability.md`. Map `rust/worker-core/src/events/codex.rs` to `docs/spawner-reliability.md`. Map `rust/worker-core/src/run/run_caps_tests.rs` to `docs/spawner-reliability.md`.
-
-Before dispatch, replace each docs-map placeholder in the card and tree with the canonical fragment path derived from the mapped source pattern by SHA-256. Recompute both spec digests after expansion. The placeholder identifies one fragment.
 
 ## Tests
 

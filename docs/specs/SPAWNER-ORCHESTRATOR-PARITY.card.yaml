@@ -28,7 +28,7 @@
         "docs/operations/spawner-run-queries.md",
         "capabilities.toml",
         "rust/pg-spawnd/tests/orchestrator_parity.rs",
-        "docs-map.d/<orchestrator_parity.rs>.map"
+        "docs-map.d/0cdbd067f7c7d0f938dc88ed335b8c9babedcdc77c62296048100242767e222f.map"
       ],
       "exports": [
         "plan_order_launch::run",

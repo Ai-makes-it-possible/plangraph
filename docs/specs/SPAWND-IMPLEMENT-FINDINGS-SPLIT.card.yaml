@@ -21,10 +21,10 @@
         "changelog.d/SPAWND-IMPLEMENT-FINDINGS-SPLIT.md",
         "docs/operations/spawner-writer-launch.md",
         "docs/SPAWNER.md",
-        "docs-map.d/<fixer_split.rs>.map",
+        "docs-map.d/b4cfa2aac788566abeee9e7ea7b461091fd346b68c7cbca157cb291073aaba21.map",
         "capabilities.toml",
         "rust/pg-spawnd/tests/implement_findings_spawn.rs",
-        "docs-map.d/<implement_findings_spawn.rs>.map"
+        "docs-map.d/f001ff5c11fcbbe357f2094931e704eaf114130acfdcbf32eb96b51cc7e9e047.map"
       ],
       "exports": [
         "card.findings",

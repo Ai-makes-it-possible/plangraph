@@ -2,8 +2,8 @@
 
 - plan_source. sb1 item contract from the attended batch order, D-6524, D-6528, rule 3.65 and one-door plan v9 step 8. SHA-256 58a6eaddf0bfc0b8c50bb2a70519299151a49a158f694b7e89f3cbdac46f6bf3
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 4771bd3979fabf80a574719921061b514079113c0d7ef3a5ff2455db65f340fd
-- tree SHA-256. 83f2e773e2f4ad57a139ab6cba7124d523d48ddc20322a4b66fc8a4556ce726b
+- card SHA-256. 0f21f992887a2d8fd5676913eb5c68d8cdd79a1a830080ce356a76d445535f74
+- tree SHA-256. 7f060b4e4ec7f45c7833d791ef71c2d9090991fb0137f0b051f31d6ab5053bdf
 - evidence_after_deploy. Capture authorization decisions for routing and L1, shell guard and CI ratchet receipts, and an inventory showing the retired Python launcher absent from hosts.
 
 ## Objective
@@ -41,8 +41,6 @@ Mapped documentation updates cover the affected behavior in `docs/ci-gate.md`, `
 Create the listed one-rule fragments using the exact source path as the pattern. Map `rust/pg-policy/src/launch_door.rs` to `docs/guard-hooks.md`. Map `rust/pg-policy/tests/launch_door.rs` to `docs/guard-hooks.md`. Map `rust/pg-spawnd/src/launch_authority.rs` to `docs/guard-hooks.md`.
 
 Link the launch authorization and shell guard capability to the new section in `docs/guard-hooks.md`.
-
-Before dispatch, replace each docs-map placeholder in the card and tree with the canonical fragment path derived from the mapped source pattern by SHA-256. Recompute both spec digests after expansion. The placeholder identifies one fragment.
 
 ## Tests
 

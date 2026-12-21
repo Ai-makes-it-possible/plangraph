@@ -28,9 +28,9 @@
         "docs/spawner-ps.md",
         "capabilities.toml",
         "docs/native-writer-progress-admission.md",
-        "docs-map.d/<package_tests.rs>.map",
-        "docs-map.d/<package_transport.rs>.map",
-        "docs-map.d/<package.rs>.map"
+        "docs-map.d/0d730af07d169557f8cb635eb19bec0e22459263bdb7881e3366842b8ae46a75.map",
+        "docs-map.d/adbe384f70e2d89fdfe47fcdee95b6accd5df5a0b37114a552e1881bc4238ce6.map",
+        "docs-map.d/e3a5abd774ddc0ec56a76b7985b22c4fb6a9a3f82390d6595ee5299b55bea39a.map"
       ],
       "exports": [
         "plangraph_package_launch"

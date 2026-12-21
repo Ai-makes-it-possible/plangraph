@@ -29,8 +29,8 @@
         "rust/pg-spawnd/src/lib.rs",
         "rust/pg-spawnd/tests/fleet_launch_parity.rs",
         "docs/SPAWNER.md",
-        "docs-map.d/<fleet_registry.rs>.map",
-        "docs-map.d/<registry.rs>.map",
+        "docs-map.d/32c84815dd348c7838a7c688f30574426ee7240cf64fec906bc848aebb6130c4.map",
+        "docs-map.d/be75dc0512a65fd6f9eba689f9d1f054441d59481cb02545afbec454ff6e3e6a.map",
         "capabilities.toml"
       ],
       "exports": [

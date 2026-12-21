@@ -2,8 +2,8 @@
 
 - plan_source. sb1 item contract from the attended batch order, D-7334, D-7335, D-7207 and owner valve D-7358. SHA-256 df5fca7cac4034829f54df58226dad8085a598b5c892558616587304ea52d683
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 4858ed7aa37f90c74719e0584d495f4e6b03fee55a5e2f40ea9154326a42aa35
-- tree SHA-256. 491207cfb1e8b56ced81f5a80c590164e309d213676f8b33ebf308c122126b04
+- card SHA-256. 33f1f68617cfa925623b5a3be85baef9ee64be061c304d5e43d381d686647f7a
+- tree SHA-256. d884f33e5f5e1dd6bfb16854ca59628854e7e4d9e1b1aa5552b2b6066f1f71a8
 - evidence_after_deploy. Retain the three-group Rust fixture receipt and the Python test replacement lineage when cleanup is authorized.
 
 ## Objective
@@ -42,8 +42,6 @@ Create the listed one-rule fragments using the exact source path as the pattern.
 Map `rust/pg-spawnd/tests/implement_findings_spawn.rs` to `docs/operations/spawner-writer-launch.md`.
 
 Document findings-aware dispatch in the writer launch and run-query guidance, and link the native behavior from the existing spawn capability.
-
-Before dispatch, replace each docs-map placeholder in the card and tree with the canonical fragment path derived from the mapped source pattern by SHA-256. Recompute both spec digests after expansion. The placeholder identifies one fragment.
 
 ## Tests
 

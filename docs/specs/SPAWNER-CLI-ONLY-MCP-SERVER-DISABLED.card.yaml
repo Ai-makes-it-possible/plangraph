@@ -28,7 +28,7 @@
         "rust/plangraph-cli/src/lib.rs",
         "rust/plangraph-cli/src/spawner_cli_skill_tests.rs",
         "changelog.d/SPAWNER-CLI-ONLY-MCP-SERVER-DISABLED.md",
-        "docs-map.d/<spawner_cli_skill_tests.rs>.map",
+        "docs-map.d/e02195c366b105155cf1ec736b967690e2798b72eace76b21261e3d5a598592a.map",
         "capabilities.toml"
       ],
       "exports": [

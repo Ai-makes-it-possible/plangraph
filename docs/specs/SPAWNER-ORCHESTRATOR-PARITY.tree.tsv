@@ -14,7 +14,7 @@ docs/SPAWNER.md	write	yes	E1 E2	changed (12 lines)
 docs/operations/spawner-run-queries.md	write	yes	E1	changed (12 lines)
 capabilities.toml	write	yes	E1 E3	changed (5 lines)
 rust/pg-spawnd/tests/orchestrator_parity.rs	write	yes	E1 X4	new (100 lines)
-docs-map.d/<orchestrator_parity.rs>.map	write	yes	E1	new (1 line)
+docs-map.d/0cdbd067f7c7d0f938dc88ed335b8c9babedcdc77c62296048100242767e222f.map	write	yes	E1	new (1 line)
 src/plangraph/spawner/mcp.py	read	yes	E1	existing
 rust/pg-spawnd/src/seat_fallback.rs	read	yes	E2	existing
 rust/pg-spawnd/src/review_part_executor.rs	read	yes	E2	existing

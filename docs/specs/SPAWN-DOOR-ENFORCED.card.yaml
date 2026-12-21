@@ -29,9 +29,9 @@
         "rust/pg-spawnd/src/lib.rs",
         "docs/ci-gate.md",
         "docs/rust-hooks.md",
-        "docs-map.d/<launch_door-source>.map",
-        "docs-map.d/<launch_authority.rs>.map",
-        "docs-map.d/<launch_door-tests>.map",
+        "docs-map.d/de254159d67720ab9582b7628f0646209df6e55558bb6f2130c49b83b5b161af.map",
+        "docs-map.d/4bfdf5981ca64a24aed309ddbc8b22254fa8a16709a8b9b5113830fd10b54ee5.map",
+        "docs-map.d/1f33c79e54fdb78968d5c69f6e7ad88b1314b863f3d0b6be332c8454aada63b3.map",
         "capabilities.toml"
       ],
       "exports": [

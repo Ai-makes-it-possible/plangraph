@@ -20,7 +20,7 @@
         "changelog.d/SPAWNER-RL20-OVERRIDE-GATE.md",
         "rust/pg-spawnd/src/leg_ref.rs",
         "docs/operations/spawner-run-queries.md",
-        "docs-map.d/<override_gate.rs>.map",
+        "docs-map.d/b4315fed6532c7e89eaf287291467cc14bce546e85d38affb04432c81f6151dd.map",
         "capabilities.toml",
         "rust/pg-spawnd/tests/placement_spawn.rs"
       ],
@@ -38,7 +38,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd rl20_open_override_audits_shadow_and_refusal && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_spawn rl20_installed_named_and_model_overrides_use_owned_admission",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd spawn::tests::rl20_ && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_spawn rl20_installed_named_and_model_overrides_use_owned_admission",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

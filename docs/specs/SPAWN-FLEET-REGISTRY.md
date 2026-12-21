@@ -2,8 +2,8 @@
 
 - plan_source. sb1 item contract from the attended batch order, D-6524, D-6528 and one-door step 9 amendment 1 v12 sections C4, E2, E3B and E5. SHA-256 e05927e961e8cbe92e1aab809c04e82f7c7601c9793865c2b83ef536c0a2ae68
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 80b36f85014ef97c29d05203474d51b6893128af714c7d1dd3070073d6c5833b
-- tree SHA-256. 211a5c6ee077b58d03cd31eeb5dc130ec36d5a552ed6e00a9ceeabad449311d1
+- card SHA-256. 2388c1de4bfd717f60cb71376626df2bd266ddb944b1c7e382da837d2aa9b5ab
+- tree SHA-256. 7016dd1b966fa3e5606b77b174a1c504cb1d28e12baff59e543925a01463cf34
 - evidence_after_deploy. Record concurrent cross-host starts, mixed-verb ownership refusal, mixed-version activation block, interrupted recycle recovery and CI delivery to the recorded writer.
 
 ## Objective
@@ -42,8 +42,6 @@ Mapped documentation updates cover the affected behavior in `docs/SPAWNER.md`.
 Create the listed one-rule fragments using the exact source path as the pattern. Map `rust/pg-spawnd/src/fleet_registry.rs` to `docs/spawner-sessions.md`. Map `rust/pg-spawnd/tests/fleet_launch/registry.rs` to `docs/spawner-sessions.md`.
 
 Document installed client admission and permit receipts in `docs/spawner-sessions.md` and link the capability entry there.
-
-Before dispatch, replace each docs-map placeholder in the card and tree with the canonical fragment path derived from the mapped source pattern by SHA-256. Recompute both spec digests after expansion. The placeholder identifies one fragment.
 
 ## Tests
 
