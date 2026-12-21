@@ -19,6 +19,70 @@ fn warm(slot: &Path) {
     fs::write(slot.join("debug/deps/libdep.rlib"), "compiled").unwrap();
 }
 
+#[test]
+fn scheduled_sweep_removes_only_unheld_disposable_lock_orphans() {
+    use pg_worker_core::cargo_cache::lease_lock_path;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let primary = tmp.path().join("target");
+    let state = tmp.path().join("state");
+    fs::create_dir(&state).unwrap();
+
+    let pool = cargo_pool::pool_root(&primary).unwrap();
+    fs::create_dir(&pool).unwrap();
+    let disposable = || {
+        tempfile::Builder::new()
+            .prefix("run-fast-check-")
+            .tempdir_in(&pool)
+            .unwrap()
+    };
+    let retired = disposable();
+    let retired_path = retired.path().to_path_buf();
+    let retired_lock = lease_lock_path(&retired_path).unwrap();
+    let held = try_shared_lease(&retired_path).unwrap().unwrap();
+    drop(retired);
+    assert!(!retired_path.exists());
+
+    let active = disposable();
+    drop(try_exclusive_lease(active.path()).unwrap().unwrap());
+    let active_lock = lease_lock_path(active.path()).unwrap();
+    let reusable = run_target_path(&primary, "reusable").unwrap();
+    drop(try_exclusive_lease(&reusable).unwrap().unwrap());
+    let reusable_lock = lease_lock_path(&reusable).unwrap();
+
+    let sweep = |apply| {
+        let mut report = Report::default();
+        sweep_at_for_tests(
+            &primary,
+            Some(&state),
+            apply,
+            SystemTime::now(),
+            &mut report,
+        )
+        .unwrap();
+        report
+    };
+    sweep(true);
+    assert!(retired_lock.is_file(), "a held orphan remains");
+    drop(held);
+
+    let plan = sweep(false);
+    assert!(retired_lock.is_file(), "dry-run leaves the lock");
+    assert!(
+        plan.actions
+            .iter()
+            .any(|line| line.contains("would remove")
+                && line.contains(retired_lock.to_str().unwrap()))
+    );
+    sweep(true);
+    assert!(
+        !retired_lock.exists(),
+        "the idle disposable orphan is removed"
+    );
+    assert!(active_lock.is_file(), "the live target retains its lock");
+    assert!(reusable_lock.is_file(), "a reusable name retains its lock");
+}
+
 /// Sweep the actual targets against the fixture process's cwd and open files.
 fn sweep_at_for_tests(
     primary: &Path,

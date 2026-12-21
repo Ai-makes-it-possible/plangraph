@@ -205,6 +205,129 @@ fn review_check_receipt_binds_native_retry_to_head_and_identity() {
         .is_none());
 }
 
+/// Admission must run the selected test in a verified linked checkout before returning a receipt.
+#[cfg(unix)]
+#[test]
+fn observed_tests_run_in_verified_worktree() {
+    use pg_worker_core::{executable_test_support, git_test_support};
+    use std::process::Command;
+
+    const CHILD: &str = "PG_TEST_OBSERVED_RECEIPT_FIXTURE";
+    if let Some(root) = std::env::var_os(CHILD) {
+        let root = Path::new(&root);
+        let checkout = root.join("checkout");
+        let head = fs::read_to_string(root.join("head")).unwrap();
+        let witness = expected();
+        let admit = |head, dry_run| {
+            Attempt {
+                requested: Some(&witness),
+                previous: None,
+                head: Some(head),
+                checkout: Some(&checkout),
+                dry_run,
+            }
+            .admit()
+        };
+        let admit_ok = |head, dry_run| {
+            admit(head, dry_run)
+                .unwrap_or_else(|error| panic!("{}", error.into_error_data().message))
+        };
+        assert!(admit_ok(&head, true).is_none());
+        assert_eq!(
+            admit(HEAD, false).unwrap_err().into_error_data().message,
+            "review_check_receipt_refused: checkout_head_mismatch"
+        );
+        assert!(!root.join("calls").exists());
+        let actual = admit_ok(&head, false).unwrap();
+        assert_eq!(actual["head_sha"], head);
+        assert_eq!(actual["test_count"], 1);
+        for key in ["package", "binary_id", "test_name"] {
+            assert_eq!(actual[key], witness[key]);
+        }
+        assert_eq!(
+            fs::read_to_string(root.join("calls")).unwrap(),
+            "list\nrun\n"
+        );
+        return;
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let source = root.join("source");
+    fs::create_dir_all(source.join("rust")).unwrap();
+    fs::write(source.join("rust/Cargo.toml"), "[workspace]\n").unwrap();
+    let git = |args: &[&str]| {
+        let output = git_test_support::command(&source)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    git(&["add", "rust/Cargo.toml"]);
+    git(&["commit", "-qm", "fixture"]);
+    git(&["worktree", "add", "-q", "--detach", "../checkout"]);
+    fs::write(root.join("head"), git(&["rev-parse", "HEAD"])).unwrap();
+    fs::write(root.join("inventory.json"), good_inventory()).unwrap();
+    fs::write(root.join("report.xml"), REPORT).unwrap();
+    executable_test_support::write_script(
+        root,
+        "cargo",
+        r#"#!/bin/sh
+set -eu
+fixture=$PG_TEST_OBSERVED_RECEIPT_FIXTURE
+test "$(pwd -P)" = "$(cd "$fixture/checkout/rust" && pwd -P)"
+test "$1" = nextest
+phase=$2
+shift 2
+filter=
+tool_config=
+while test "$#" -gt 0; do
+    case "$1" in
+        -E) filter=$2; shift ;;
+        --tool-config-file) tool_config=$2; shift ;;
+    esac
+    shift
+done
+test "$filter" = 'package(=fixture) & binary_id(=fixture::cases) & test(=tests::witness)'
+printf '%s\n' "$phase" >> "$fixture/calls"
+if test "$phase" = list; then
+    cat "$fixture/inventory.json"
+else
+    test "$phase" = run
+    report=$(sed -n 's/^dir = "\(.*\)"$/\1/p' "${tool_config#plangraph-review:}")
+    test -n "$report"
+    report=$report/ci
+    mkdir -p "$report"
+    cp "$fixture/report.xml" "$report/junit.xml"
+fi
+"#,
+    );
+    let path = std::env::join_paths(
+        std::iter::once(root.to_path_buf())
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            concat!(module_path!(), "::observed_tests_run_in_verified_worktree")
+                .split_once("::")
+                .unwrap()
+                .1,
+        ])
+        .env(CHILD, root)
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        fs::read_to_string(root.join("calls")).unwrap(),
+        "list\nrun\n"
+    );
+}
+
 /// The initial run refuses a targeted review before any start when it cannot isolate the test.
 #[test]
 fn review_check_receipt_refuses_unisolated_start() {

@@ -39,7 +39,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd review_check_receipt_tests && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test review_cmd dry_run_defers_binary_evidence_to_split_review",
+      "check_cmd": "sh -ec 'cases=\"review_check_receipt_tests::observed_tests_run_in_verified_worktree review_check_receipt_tests::review_check_receipt_refuses_empty_or_wrong_selection review_check_receipt_tests::review_check_receipt_binds_native_retry_to_head_and_identity review_check_receipt_tests::review_check_receipt_refuses_unisolated_start\"; result=$(cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd -- --exact --format pretty --color never $cases); printf \"%s\\n\" \"$result\"; for case_name in $cases; do printf \"%s\\n\" \"$result\" | grep -Fx \"test $case_name ... ok\"; done; result=$(cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test review_cmd -- --exact --format pretty --color never dry_run_defers_binary_evidence_to_split_review); printf \"%s\\n\" \"$result\"; printf \"%s\\n\" \"$result\" | grep -Fx \"test dry_run_defers_binary_evidence_to_split_review ... ok\"'",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

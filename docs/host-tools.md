@@ -46,6 +46,8 @@ build process running and a nonblocking exclusive lease on the sibling
 `<target>.plangraph-lock` file. Spawner runs hold shared leases on that same
 file; cleanup skips a leased root and holds its exclusive lease through scanning
 and deletion. The lock file stays in place after release.
+The idle Cargo pool sweep also removes orphaned disposable fast-check locks
+after taking the exclusive lease. See [disk admission and build mounts](operations/spawner-disk-admission.md).
 
 On approved x86-64 Linux and WSL hosts, install the pinned sccache 0.21.0 with
 `plangraph setup apply --component sccache`. The installer checks both the
