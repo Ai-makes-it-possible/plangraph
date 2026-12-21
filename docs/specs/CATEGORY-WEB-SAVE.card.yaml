@@ -1,0 +1,41 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CATEGORY-WEB-SAVE": {
+      "outcome": "Resolve the operator-authorized category reorder path and verify its chosen browser behavior.",
+      "read_set": [
+        "docs/specs/ITEM-CATEGORY-RANKED.md",
+        "src/plangraph/web/page_table_view.js",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/store_tokens.py",
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "docs/contract/keeper-contract-v1.json",
+        "docs/specs/CATEGORY-WEB-TABLE.md",
+        "docs/specs/CATEGORY-WEB-TABLE.card.yaml",
+        "docs/specs/CATEGORY-RANK-CORE.md",
+        "docs/specs/ITEM-CATEGORY-RANKED.card.yaml"
+      ],
+      "write_set": [
+        "docs/specs/CATEGORY-WEB-SAVE.md",
+        "docs/specs/CATEGORY-WEB-SAVE.card.yaml",
+        "docs/specs/CATEGORY-WEB-SAVE.tree.tsv"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "if true; then printf '%s\\n' 'UNCLAIMABLE - CATEGORY-WEB-TABLE and router browser-save or waiver decision required' >&2; exit 1; fi"
+      ],
+      "check_cmd": "if true; then printf '%s\\n' 'UNCLAIMABLE - CATEGORY-WEB-TABLE and router browser-save or waiver decision required' >&2; exit 1; fi",
+      "heldout_check": "if true; then printf '%s\\n' 'UNCLAIMABLE - CATEGORY-WEB-TABLE and router browser-save or waiver decision required' >&2; exit 1; fi",
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 27000
+    }
+  }
+}

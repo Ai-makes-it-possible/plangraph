@@ -1,0 +1,44 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CARD-CRITERIA-ROWS": {
+      "outcome": "Persist checkable criterion rows and render their compact done summary while preserving legacy card reads.",
+      "read_set": [
+        "src/plangraph/planner/card.py",
+        "src/plangraph/keeper/store_close.py",
+        "src/plangraph/keeper/schema.py",
+        "src/plangraph/keeper/schema_pg.py",
+        "rust/test_support/keeper_postgres.rs",
+        "rust/plangraph-cli/tests/keeper_storage_schema.rs",
+        "src/plangraph/keeper/store_create.py",
+        "src/plangraph/keeper/store_input.py",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/keeper/item_fields.py",
+        "src/plangraph/keeper/store_ops.py",
+        "docs/keeper-postgres.md",
+        "src/plangraph/keeper/api.py"
+      ],
+      "write_set": [
+        "docs/specs/CARD-CRITERIA-ROWS.md",
+        "docs/specs/CARD-CRITERIA-ROWS.card.yaml",
+        "docs/specs/CARD-CRITERIA-ROWS.tree.tsv"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "if true; then printf '%s\\n' 'UNCLAIMABLE - native Keeper schema, item edit, evidence and close paths required' >&2; exit 1; fi"
+      ],
+      "check_cmd": "if true; then printf '%s\\n' 'UNCLAIMABLE - native Keeper schema, item edit, evidence and close paths required' >&2; exit 1; fi",
+      "heldout_check": "if true; then printf '%s\\n' 'UNCLAIMABLE - native Keeper schema, item edit, evidence and close paths required' >&2; exit 1; fi",
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 36000
+    }
+  }
+}

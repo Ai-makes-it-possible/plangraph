@@ -1,0 +1,19 @@
+path	disposition	required	row IDs	label
+src/plangraph/planner/card.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/planner/readiness.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/store_cards.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/store_card_updates.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/schema_pg.py	read	yes	E1	Pinned source or prerequisite
+rust/pg-ctx/src/mirror.rs	read	yes	E1	Pinned source or prerequisite
+rust/pg-ctx/src/nav/markdown.rs	read	yes	E1	Pinned source or prerequisite
+docs/contract/keeper-contract-v1.json	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/store_create.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/store_ops.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/api.py	read	yes	E1	Pinned source or prerequisite
+rust/plangraph-cli/src/keeper_define.rs	read	yes	E1	Pinned source or prerequisite
+rust/pg-spawnd/src/launch.rs	read	yes	E1	Pinned source or prerequisite
+rust/pg-spawnd/src/native_writer_flow.rs	read	yes	E1	Pinned source or prerequisite
+rust/pg-ctx/src/lib.rs	read	yes	E1	Pinned source or prerequisite
+docs/specs/CARD-REFS.md	write	yes	E1	changed. Activation amendment only [final line budget 87]
+docs/specs/CARD-REFS.card.yaml	write	yes	E1	changed. Activation amendment only [final line budget 75]
+docs/specs/CARD-REFS.tree.tsv	write	yes	E1	changed. Activation amendment only [final line budget 49]

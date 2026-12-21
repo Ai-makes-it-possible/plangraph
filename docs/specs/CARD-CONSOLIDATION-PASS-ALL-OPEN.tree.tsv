@@ -1,0 +1,12 @@
+path	disposition	required	row IDs	label
+src/plangraph/keeper/store_create.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/api.py	read	yes	E1	Pinned source or prerequisite
+rust/plangraph-cli/src/router_batch.rs	read	yes	E1	Pinned source or prerequisite
+rust/plangraph-cli/src/apply_batch_dry_run.rs	read	yes	E1	Pinned source or prerequisite
+docs/specs/KEEPER-HYGIENE.card.yaml	read	yes	E1	Pinned source or prerequisite
+docs/specs/ITEM-SUPERSEDE-GATE.md	read	yes	E1	Pinned source or prerequisite
+docs/specs/ITEM-SUPERSEDE-GATE.card.yaml	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/store_ops.py	read	yes	E1	Pinned source or prerequisite
+docs/specs/CARD-CONSOLIDATION-PASS-ALL-OPEN.md	write	yes	E1	changed. Activation amendment only [final line budget 87]
+docs/specs/CARD-CONSOLIDATION-PASS-ALL-OPEN.card.yaml	write	yes	E1	changed. Activation amendment only [final line budget 68]
+docs/specs/CARD-CONSOLIDATION-PASS-ALL-OPEN.tree.tsv	write	yes	E1	changed. Activation amendment only [final line budget 42]

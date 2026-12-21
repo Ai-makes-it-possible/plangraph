@@ -1,0 +1,37 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CLONES-GET-APPROVED-MACHINE-PATHS": {
+      "outcome": "Provision writer clones with the host's approved path record and make the corpus resolver report a missing record.",
+      "read_set": [
+        "deploy/manifest.toml",
+        "docs/specs/HAND-WRITER-CLONE-REAPER.md",
+        "rust/worker-core/src/host_readiness.rs"
+      ],
+      "write_set": [
+        "rust/worker-core/src/host_readiness_native.rs",
+        "rust/worker-core/src/bin/pg-host-readiness.rs",
+        "rust/worker-core/tests/host_readiness/packed_clone.rs",
+        "docs/host-tools.md",
+        "changelog.d/CLONES-GET-APPROVED-MACHINE-PATHS.md"
+      ],
+      "exports": [
+        "rust/worker-core/tests/host_readiness/packed_clone.rs:clone_writer_provisions_approved_corpus_record",
+        "rust/worker-core/tests/host_readiness/packed_clone.rs:clone_writer_missing_machine_record_names_expected_file"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "if true; then printf '%s\\n' 'UNCLAIMABLE - corpus resolver and all fleet clone callers must be verified' >&2; exit 1; fi"
+      ],
+      "check_cmd": "# X1 clone_writer_provisions_approved_corpus_record\n# X2 clone_writer_missing_machine_record_names_expected_file\nif true; then printf '%s\\n' 'UNCLAIMABLE - corpus resolver and all fleet clone callers must be verified' >&2; exit 1; fi",
+      "heldout_check": "if true; then printf '%s\\n' 'UNCLAIMABLE - corpus resolver and all fleet clone callers must be verified' >&2; exit 1; fi",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 23000
+    }
+  }
+}
