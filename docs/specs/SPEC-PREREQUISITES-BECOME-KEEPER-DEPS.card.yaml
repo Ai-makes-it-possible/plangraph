@@ -35,7 +35,12 @@
         "docs/specs/FEEDER-QUOTA-PUSH-TIMER.md",
         "docs/specs/HOST-SYNC-OLD-CLI-INSTALLS-NEXT-RELEASE.md",
         "docs/specs/MERGE-CLOSES-ITEMS-NO-AGENT-CALL.md",
-        "docs/specs/ADMISSION-REFUSES-HOST-NOT-ON-ACTIVATED-RELEASE.md"
+        "docs/specs/ADMISSION-REFUSES-HOST-NOT-ON-ACTIVATED-RELEASE.md",
+        "src/plangraph/keeper/store_input.py",
+        "src/plangraph/keeper/store_support.py",
+        "src/plangraph/keeper/cli_verbs.py",
+        "src/plangraph/keeper/config.py",
+        "rust/worker-core/src/git_test_support.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/spec/mod.rs",
@@ -61,7 +66,14 @@
         "docs/contract/keeper-contract-v1.json",
         "skills/spec-creation/SKILL.md",
         "capabilities.toml",
-        "changelog.d/SPEC-PREREQUISITES-BECOME-KEEPER-DEPS.md"
+        "changelog.d/SPEC-PREREQUISITES-BECOME-KEEPER-DEPS.md",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/release.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites/definitions/edges.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites/transaction.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs",
+        "rust/plangraph-cli/tests/keeper_merge_refresh/prerequisites/daemon.rs",
+        "rust/plangraph-cli/tests/spec_tools/prerequisites.rs",
+        "docs-map.d/a3be111862c3abd2ccdd069418d8f7307cfacbd055374f1fabc5b21c2422de7e.map"
       ],
       "exports": [
         "E1 plangraph spec render strict prerequisite validation",

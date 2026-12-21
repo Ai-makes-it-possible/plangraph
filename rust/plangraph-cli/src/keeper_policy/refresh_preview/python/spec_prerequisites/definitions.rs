@@ -1,10 +1,14 @@
 //! Materialize verified prerequisite edges through Keeper's existing graph writer.
 
-use super::readiness::qualified;
+mod edges;
+
+use super::transaction::{scoped, COMMIT, WRITE};
 use super::{
-    callback, item, kw_method, refuse, resolve, scope, scoped, with_preflight, Bound, MethodDef,
-    Object, Policy, Prepared, Python, Raw, Result, COMMIT, PRELOCK, WRITE,
+    callback, item, kw_method, refuse, resolve, scope, with_preflight, MethodDef, Object, Prepared,
+    Python, Raw, Result, PRELOCK,
 };
+pub(super) use edges::qualified;
+use edges::{authorize_edit, derived_access, required, EDIT_OP, REMOVE_OP};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -12,42 +16,16 @@ static APPLY: MethodDef = kw_method(c"native_spec_apply", apply);
 
 static CREATE: MethodDef = kw_method(c"native_spec_create", create);
 static EDIT: MethodDef = kw_method(c"native_spec_edit", edit);
-static DEP_FORM: MethodDef = kw_method(c"native_spec_dep_form", dep_form);
-static DEP_OP: MethodDef = kw_method(c"native_spec_dep_op", dep_op);
 pub(super) const HOOKS: [(&str, &MethodDef); 8] = [
     ("_create", &CREATE),
     ("_edit", &EDIT),
     ("_apply_ops", &APPLY),
     ("_prelock", &PRELOCK),
-    ("_deps_from_form", &DEP_FORM),
-    ("_dep_op", &DEP_OP),
+    ("_edit_op", &EDIT_OP),
+    ("_dep_op", &REMOVE_OP),
     ("_write", &WRITE),
     ("_final_validation", &COMMIT),
 ];
-
-/// Read mandatory edges from the already prepared policy and current alias table.
-fn required<'py>(
-    py: &'py Python,
-    store: &Object<'py>,
-    policy: Policy,
-    key: &str,
-) -> Result<std::result::Result<BTreeSet<String>, String>> {
-    let req = match policy {
-        Policy::Absent => return Ok(Ok(BTreeSet::new())),
-        Policy::Legacy => return Ok(Err(format!("{key}: legacy_classification_needed"))),
-        Policy::Unverified => return Ok(Err(format!("{key}: unverified_packet"))),
-        Policy::Verified(req) => req,
-    };
-    let canonical = req
-        .items
-        .iter()
-        .map(|dep| resolve(py, store, dep))
-        .collect::<Result<BTreeSet<_>>>()?;
-    if canonical.contains(key) {
-        return Ok(Err(format!("{key}: spec prerequisite resolves to itself")));
-    }
-    Ok(Ok(canonical))
-}
 
 /// Return the canonical lane key from an otherwise unmodified create definition.
 pub(super) fn create_key(row: &Value) -> Option<String> {
@@ -115,12 +93,19 @@ unsafe extern "C" fn create(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
                     return refuse(py, &code, &reason);
                 }
                 if !req.is_empty() {
-                    let mut deps = match &row["depends_on"] {
-                        Value::Null => Vec::new(),
-                        Value::Array(deps) => deps.clone(),
-                        _ => return call.forward(),
+                    let raw = &row["depends_on"];
+                    let project = row["project"].as_str().unwrap_or_default();
+                    let mut deps = match raw {
+                        Value::Array(deps) if deps.iter().all(Value::is_string) => {
+                            qualified(py, &store, project, deps)?
+                        }
+                        Value::Array(_) => {
+                            return refuse(py, "validation", "depends_on entries must be strings")
+                        }
+                        _ if !py.json(raw)?.truth()? => BTreeSet::new(),
+                        _ => return refuse(py, "validation", "depends_on must be a list"),
                     };
-                    deps.extend(req.iter().map(|key| json!(key)));
+                    deps.extend(req);
                     row["depends_on"] = json!(deps);
                 }
                 scope.borrow_mut().touched.insert(key);
@@ -136,8 +121,11 @@ unsafe extern "C" fn edit(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
     callback(payload, args, kwargs, |call| {
         let py = call.py;
         let store = call.get("self")?;
-        let key = py.decode(&call.get("key")?)?;
-        let key = resolve(py, &store, &key)?;
+        let input: Value = call.get("key")?.decode_json()?;
+        let Some(key) = input.as_str() else {
+            return call.forward();
+        };
+        let key = resolve(py, &store, key)?;
         let row = item(py, &store, &key)?;
         let Some(mut fields) = call
             .get("fields")?
@@ -151,27 +139,19 @@ unsafe extern "C" fn edit(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
             return call.forward();
         }
         let principal = call.get("principal")?;
-        let holder = row["state"] == "claimed"
-            && fields.len() == 1
-            && fields.contains_key("depends_on")
-            && py.decode(&principal.attr("name")?)? == row["claimed_by"];
-        if !holder
-            && store
-                .attr("_may_manage")?
-                .call_preserving_error(
-                    &[
-                        &principal,
-                        &py.text(row["project"].as_str().unwrap_or_default())?,
-                    ],
-                    || Ok(()),
-                )?
-                .is_none()
-        {
+        if authorize_edit(&call, &store, &key, &row, &principal, &fields)?.is_none() {
             return Ok(None);
         }
         with_preflight(py, &store, BTreeSet::from([key.clone()]), || {
             let scope = scope().unwrap();
             let row = item(py, &store, &key)?;
+            if row["kind"] != "lane" {
+                return call.forward();
+            }
+            let Some(holder) = authorize_edit(&call, &store, &key, &row, &principal, &fields)?
+            else {
+                return Ok(None);
+            };
             let link = fields
                 .get("design_ref")
                 .unwrap_or(&row["design_ref"])
@@ -192,6 +172,13 @@ unsafe extern "C" fn edit(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
                         else {
                             return Ok(None);
                         };
+                        if let Some(removed) = form.get("remove").and_then(Value::as_array) {
+                            let project = row["project"].as_str().unwrap_or_default();
+                            let removed = qualified(py, &store, project, removed)?;
+                            if let Some(dep) = removed.intersection(&req).next() {
+                                return refuse(py, "validation", &edges::removal_reason(&key, dep));
+                            }
+                        }
                         call.put("deps_derived", &py.int(1)?)?;
                         expanded.decode_json()?
                     }
@@ -209,11 +196,7 @@ unsafe extern "C" fn edit(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
                 }
                 for dep in req.difference(&proposed) {
                     if before.contains(dep) && fields.contains_key("depends_on") {
-                        return refuse(
-                            py,
-                            "validation",
-                            &format!("{key}: cannot remove mandatory spec prerequisite {dep}"),
-                        );
+                        return refuse(py, "validation", &edges::removal_reason(&key, dep));
                     }
                     deps.push(json!(dep));
                 }
@@ -227,120 +210,6 @@ unsafe extern "C" fn edit(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
             call.forward()
         })
     })
-}
-
-/// Check explicit add/remove forms before their intent can be lost during expansion.
-unsafe extern "C" fn dep_form(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
-    callback(payload, args, kwargs, |call| {
-        let Some(result) = call.forward()? else {
-            return Ok(None);
-        };
-        let form: Value = call.get("spec")?.decode_json()?;
-        if let Some(removed) = form["remove"].as_array() {
-            let row = call.get("item")?.decode_json()?;
-            let store = call.get("self")?;
-            if let Some(reason) = removal(&call, &store, &row, removed)? {
-                return refuse(call.py, "validation", &reason);
-            }
-        }
-        Ok(Some(result))
-    })
-}
-
-/// Check a remove op even when the existing edge is absent and Keeper would no-op.
-unsafe extern "C" fn dep_op(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
-    callback(payload, args, kwargs, |call| {
-        if call.py.decode(&call.get("name")?)? == "remove_dep" {
-            let store = call.get("self")?;
-            let key = call.py.decode(&call.get("key")?)?;
-            let row = item(call.py, &store, &key)?;
-            if let Some(reason) = removal(&call, &store, &row, &[call.get("dep")?.decode_json()?])?
-            {
-                return refuse(call.py, "validation", &reason);
-            }
-        }
-        call.forward()
-    })
-}
-
-/// Name an explicitly removed canonical prerequisite, including aliases.
-fn removal<'py>(
-    call: &Bound<'py>,
-    store: &Object<'py>,
-    row: &Value,
-    removed: &[Value],
-) -> Result<Option<String>> {
-    let Some(scope) = scope() else {
-        return Ok(None);
-    };
-    let Some(key) = row["key"].as_str().filter(|_| row["kind"] == "lane") else {
-        return Ok(None);
-    };
-    let policy = scope
-        .borrow()
-        .prepared
-        .policy(key, row["design_ref"].as_str());
-    let Ok(req) = required(call.py, store, policy, key)? else {
-        return Ok(None);
-    };
-    let removed = qualified(
-        call.py,
-        store,
-        row["project"].as_str().unwrap_or_default(),
-        removed,
-    )?;
-    Ok(req
-        .intersection(&removed)
-        .next()
-        .map(|dep| format!("{key}: cannot remove mandatory spec prerequisite {dep}")))
-}
-
-/// Apply the existing scoped-write rules to mandatory edges added after batch authorization.
-fn derived_access<'py, 'key>(
-    py: &'py Python,
-    store: &Object<'py>,
-    principal: &Object<'py>,
-    added: impl Iterator<Item = &'key String>,
-) -> Result<Option<(String, String)>> {
-    let granted = principal.attr_or_none("granted")?;
-    let oversight = py.decode(&principal.attr("role")?)? == "oversight";
-    if !granted.truth()? && !oversight {
-        return Ok(None);
-    }
-    for dep in added {
-        let key = py.text(dep)?;
-        if oversight {
-            let policy = py.module("plangraph.keeper.oversight_policy")?;
-            let graph = py.dict()?;
-            let row = store.method("_item", &[&key])?;
-            if row.truth()? {
-                graph.method("__setitem__", &[&key, &row])?;
-            }
-            let projects = principal.attr("projects")?;
-            let dependency = policy.method("_dependency_reason", &[&key, &graph])?;
-            let reason = if dependency.truth()? {
-                dependency
-            } else {
-                policy.method("_scope_reason", &[&graph, &key, &projects])?
-            };
-            if reason.truth()? {
-                let code = policy.attr("_CODES")?.method("__getitem__", &[&reason])?;
-                return Ok(Some((
-                    py.decode(&code)?,
-                    format!("oversight:{} {dep}", py.decode(&reason)?),
-                )));
-            }
-        } else {
-            let project = store.method("_key_project", &[&key])?;
-            if !granted.method("__contains__", &[&project])?.truth()? {
-                return Ok(Some((
-                    "forbidden".into(),
-                    format!("mandatory spec prerequisite {dep} is outside the granted projects"),
-                )));
-            }
-        }
-    }
-    Ok(None)
 }
 
 /// Fail atomically if the pin moved or normalization dropped an indispensable edge.

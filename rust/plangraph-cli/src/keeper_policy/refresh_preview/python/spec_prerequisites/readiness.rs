@@ -1,5 +1,6 @@
 //! Filter the original ready projection against one committed graph and spec observation.
 
+use super::definitions::qualified;
 use super::{
     callback, kw_method, lookup, prepare, resolve, Bound, MethodDef, Object, Policy, Python, Raw,
     Result,
@@ -18,27 +19,35 @@ unsafe extern "C" fn groups(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
     callback(payload, args, kwargs, |call| {
         let py = call.py;
         let store = call.get("self")?;
-        let n: Option<i64> = call.get("n")?.decode_json()?;
+        let limit = call.get("n")?;
         let none = py.module("builtins")?.attr("None")?;
         call.put("n", &none)?;
+        let project: Option<String> = call.get("project")?.decode_json()?;
+        let owner: Option<String> = call.get("owner")?.decode_json()?;
+        let candidates: Vec<Value> = store.method("_all_items", &[])?.decode_json()?;
+        let keys = candidates
+            .iter()
+            .filter(|row| {
+                row["state"] == "open"
+                    && project
+                        .as_ref()
+                        .is_none_or(|name| row["project"] == name.as_str())
+                    && owner
+                        .as_ref()
+                        .is_none_or(|name| row["owner"] == name.as_str())
+            })
+            .filter_map(lane_key)
+            .map(str::to_owned)
+            .collect();
+        // Preflight may release the writer lock. Read the ranked rows, states, and
+        // aliases only after it returns, so they all describe the same graph.
+        let prepared = prepare(py, &store, &keys)?;
+        let current = prepared.pins_current();
         let Some(base) = call.forward()? else {
             return Ok(None);
         };
         let items: Vec<Value> = lookup(py, &base, "items")?.decode_json()?;
-        let keys = items
-            .iter()
-            .filter_map(lane_key)
-            .map(str::to_owned)
-            .collect::<BTreeSet<_>>();
-        let graph = if keys.is_empty() {
-            Vec::new()
-        } else {
-            store
-                .method("_all_items", &[])?
-                .decode_json::<Vec<Value>>()?
-        };
-        let prepared = prepare(py, &store, &keys)?;
-        let current = prepared.pins_current();
+        let graph: Vec<Value> = store.method("_all_items", &[])?.decode_json()?;
         let states = graph
             .iter()
             .filter_map(|row| Some((row["key"].as_str()?, row["state"].as_str()?)))
@@ -63,8 +72,13 @@ unsafe extern "C" fn groups(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
             }
         }
         blocked.sort_by(|a, b| a["key"].as_str().cmp(&b["key"].as_str()));
-        if let Some(n) = n {
-            eligible.truncate(usize::try_from(n.max(0)).unwrap_or(usize::MAX));
+        if limit.value != none.value {
+            let builtins = py.module("builtins")?;
+            let limit = builtins.method("int", &[&limit])?;
+            let limit = builtins.method("max", &[&py.int(0)?, &limit])?;
+            let bound = py.json(&eligible.len())?;
+            let limit = builtins.method("min", &[&limit, &bound])?;
+            eligible.truncate(limit.decode_json::<usize>()?);
         }
         for (key, rows) in [("items", eligible), ("spec_blocked", blocked)] {
             base.method("__setitem__", &[&py.text(key)?, &py.json(&rows)?])?;
@@ -130,7 +144,7 @@ fn render_text<'py>(
         return Ok(original);
     }
     let mut text = py.decode(&original)?;
-    if !text.ends_with('\n') {
+    if !text.is_empty() && !text.ends_with('\n') {
         text.push('\n');
     }
     for entry in blocked {
@@ -201,17 +215,4 @@ fn reasons<'py>(
         reasons.push(json!({"code": "held_at_dispatch"}));
     }
     Ok(reasons)
-}
-/// Qualify the original edge forms with Keeper's own alias and bare-key resolver.
-pub(super) fn qualified<'py>(
-    py: &'py Python,
-    store: &Object<'py>,
-    project: &str,
-    deps: &[Value],
-) -> Result<BTreeSet<String>> {
-    let project = py.text(project)?;
-    deps.iter()
-        .filter_map(Value::as_str)
-        .map(|dep| py.decode(&store.method("_qualify", &[&project, &py.text(dep)?])?))
-        .collect()
 }

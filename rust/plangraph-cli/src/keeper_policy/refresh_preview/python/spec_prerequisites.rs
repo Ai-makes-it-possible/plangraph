@@ -1,33 +1,62 @@
 //! Share request-scoped spec observations across the native Keeper policy seams.
 mod definitions;
 mod readiness;
+mod transaction;
 
-use super::{batch::invoke, MethodCall, MethodDef, Object, Python, Raw, Result};
+use transaction::{scope, with_preflight};
+
+use super::{
+    batch::invoke, delivery::refused as refuse, MethodCall, MethodDef, Object, Python, Raw, Result,
+};
 use crate::spec::prerequisite_git::{self, Inventory, Policy, Source};
 use serde_json::Value;
 use std::{
-    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     ffi::CStr,
     path::PathBuf,
-    rc::Rc,
     time::{Duration, Instant},
 };
 
-/// Bind descriptors on the real Store class so committed copies receive the same policy.
-pub(super) fn install(py: &Python, store: &Object<'_>) -> Result<()> {
-    let class = store.attr("__class__")?;
-    for (name, callback) in definitions::HOOKS.into_iter().chain(readiness::HOOKS) {
-        let original = class.attr(name)?;
-        let signature = py.module("inspect")?.method("signature", &[&original])?;
-        let payload = py.arguments(&[&original, &signature])?;
-        let callable = py.scoped_callable(callback, &payload)?;
-        let descriptor = py
-            .module("functools")?
-            .method("partialmethod", &[&callable])?;
-        class.set(name, &descriptor)?;
+impl Python {
+    /// Bind the complete Store policy once, leaving non-Store daemon adapters alone.
+    pub(in super::super) fn bind_spec_prerequisites(&self, store: &Object<'_>) -> Result<()> {
+        let class = store.attr("__class__")?;
+        let dictionary = class.attr("__dict__")?;
+        let descriptor = self.module("functools")?.attr("partialmethod")?;
+        let builtins = self.module("builtins")?;
+        let inspect = self.module("inspect")?;
+        let hooks = definitions::HOOKS.into_iter().chain(readiness::HOOKS);
+        let expected = definitions::HOOKS.len() + readiness::HOOKS.len();
+        let mut present = 0;
+        let mut staged = Vec::new();
+        for (name, callback) in hooks {
+            let attr = self.text(name)?;
+            let current = dictionary.method("get", &[&attr])?;
+            if builtins
+                .method("isinstance", &[&current, &descriptor])?
+                .truth()?
+            {
+                present += 1;
+                continue;
+            }
+            let original = class.attr_or_none(name)?;
+            if !original.truth()? {
+                continue;
+            }
+            present += 1;
+            let signature = inspect.method("signature", &[&original])?;
+            let payload = self.arguments(&[&original, &signature])?;
+            let callable = self.scoped_callable(callback, &payload)?;
+            staged.push((name, descriptor.call(&[&callable], &[])?));
+        }
+        if present != 0 && present != expected {
+            return Err("Keeper Store exposes an incomplete spec prerequisite hook set".into());
+        }
+        for (name, hook) in staged {
+            class.set(name, &hook)?;
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 /// Describe a native Store method that accepts the original keyword arguments.
@@ -95,14 +124,6 @@ where
     })
 }
 
-/// Raise the Keeper refusal used by API status mapping and transactional rollback.
-fn refuse<'py>(py: &'py Python, code: &str, reason: &str) -> Result<Option<Object<'py>>> {
-    let class = py.module("plangraph.keeper.errors")?.attr("Refused")?;
-    let error = class.call(&[&py.text(code)?, &py.text(reason)?], &[])?;
-    unsafe { (py.0.set_exception)(class.value, error.value) };
-    Ok(None)
-}
-
 #[derive(Default)]
 struct Prepared {
     policies: BTreeMap<String, Policy>,
@@ -129,9 +150,17 @@ impl Prepared {
 fn source<'py>(py: &'py Python, git: &Object<'py>, project: &str) -> Result<Option<Source>> {
     let project = py.text(project)?;
     let sources = py.module("plangraph.keeper.context_sources")?;
-    let repo_ref = sources.method("_repo_ref", &[git, &project])?;
-    let repo: Option<PathBuf> = repo_ref.tuple_at(0)?.decode_json()?;
-    let Some(repo) = repo else {
+    if git.value == py.module("builtins")?.attr("None")?.value {
+        return Ok(None);
+    }
+    let Some(configured) = git
+        .attr("repo_path")?
+        .call_preserving_error(&[&project], || Ok(()))?
+    else {
+        py.clear_exception();
+        return Err("configured spec repository is unavailable".into());
+    };
+    let Some(repo) = configured.decode_json::<Option<PathBuf>>()? else {
         return Ok(None);
     };
     let Some(index) = sources
@@ -227,114 +256,6 @@ fn resolve<'py>(py: &'py Python, store: &Object<'py>, key: &str) -> Result<Strin
     py.decode(&store.method("resolve_key", &[&py.text(key)?])?)
 }
 
-static WRITE: MethodDef = kw_method(c"native_spec_write", write);
-static COMMIT: MethodDef = kw_method(c"native_spec_commit", commit);
-static EXIT: MethodDef = super::batch::method(c"native_spec_write_exit", write_exit);
-
-#[derive(Default)]
-struct WriteScope {
-    prepared: Prepared,
-    touched: BTreeSet<String>,
-}
-
-thread_local! {
-    static WRITE_SCOPE: RefCell<Option<Rc<RefCell<WriteScope>>>> = const { RefCell::new(None) };
-}
-
-/// Borrow the current thread's transactional preflight without keeping a thread-local borrow.
-fn scope() -> Option<Rc<RefCell<WriteScope>>> {
-    WRITE_SCOPE.with(|slot| slot.borrow().clone())
-}
-
-/// Keep preflight local to the original call, including on refusal or replay.
-fn scoped<T>(prepared: Prepared, work: impl FnOnce() -> T) -> T {
-    struct Reset;
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            WRITE_SCOPE.with(|slot| slot.replace(None));
-        }
-    }
-    WRITE_SCOPE.with(|slot| {
-        slot.replace(Some(Rc::new(RefCell::new(WriteScope {
-            prepared,
-            touched: BTreeSet::new(),
-        }))))
-    });
-    let _reset = Reset;
-    work()
-}
-
-/// Preserve the current batch preflight or prepare the keys for a single verb.
-fn with_preflight<'py, T>(
-    py: &'py Python,
-    store: &Object<'py>,
-    keys: BTreeSet<String>,
-    work: impl FnOnce() -> Result<T>,
-) -> Result<T> {
-    if scope().is_some() || keys.is_empty() {
-        return work();
-    }
-    scoped(prepare(py, store, &keys)?, work)
-}
-
-/// Recheck a direct definition while the original transaction can still roll back.
-unsafe extern "C" fn write(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
-    callback(payload, args, kwargs, |call| {
-        let Some(manager) = call.forward()? else {
-            return Ok(None);
-        };
-        let Some(scope) = scope() else {
-            return Ok(Some(manager));
-        };
-        let py = call.py;
-        let store = call.get("self")?;
-        if scope.borrow().touched.is_empty() || store.attr("_batch")?.truth()? {
-            return Ok(Some(manager));
-        }
-        let stack = py.module("contextlib")?.method("ExitStack", &[])?;
-        let hook = py.scoped_callable(&EXIT, &store)?;
-        let exit = stack.attr("__exit__")?;
-        let none = py.module("builtins")?.attr("None")?;
-        let fallback = py.arguments(&[&none, &none, &none])?;
-        if stack
-            .attr("enter_context")?
-            .call_preserving_error(&[&manager], || Ok(()))?
-            .is_none()
-        {
-            return Ok(None);
-        }
-        if stack
-            .attr("push")?
-            .call_preserving_error(&[&hook], || Ok(()))?
-            .is_none()
-        {
-            return py.unwind_error(&exit, &fallback);
-        }
-        Ok(Some(stack))
-    })
-}
-
-/// On a successful body, verify the pending definition before ExitStack commits it.
-unsafe extern "C" fn write_exit(store: Raw, args: Raw) -> Raw {
-    super::batch::invoke(store, args, |py, store, args| {
-        let none = py.module("builtins")?.attr("None")?;
-        if args.tuple_at(0)?.value == none.value {
-            return definitions::check_commit(py, &store, none);
-        }
-        Ok(Some(none))
-    })
-}
-
-/// Verify the final graph after all earlier batch siblings have been applied.
-unsafe extern "C" fn commit(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
-    callback(payload, args, kwargs, |call| {
-        let Some(result) = call.forward()? else {
-            return Ok(None);
-        };
-        definitions::check_commit(call.py, &call.get("self")?, result)
-    })
-}
-
 static PRELOCK: MethodDef = kw_method(c"native_spec_prelock", prelock);
 
 /// Prepare only after the batch passes its existing shape and role checks.
@@ -397,4 +318,32 @@ unsafe extern "C" fn prelock(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
         scope.borrow_mut().prepared = prepared;
         Ok(Some(result))
     })
+}
+
+#[cfg(test)]
+impl Python {
+    /// Verify actual Store descriptors remain identical across repeated installation.
+    pub(in super::super) fn check_spec_prerequisite_install<'py>(
+        &'py self,
+        namespace: &Object<'py>,
+    ) -> Result<Object<'py>> {
+        let builtins = self.module("builtins")?;
+        let store_class = self.module("plangraph.keeper.store")?.attr("Store")?;
+        let store = store_class.attr("__new__")?.call(&[&store_class], &[])?;
+        let descriptor = || -> Result<u64> {
+            let dict = store_class.attr("__dict__")?;
+            let hook = dict.method("__getitem__", &[&self.text("_create")?])?;
+            builtins.method("id", &[&hook])?.decode_json()
+        };
+        self.bind_spec_prerequisites(&store)?;
+        let installed = descriptor()?;
+        self.bind_spec_prerequisites(&store)?;
+        assert_eq!(descriptor()?, installed);
+
+        let view = namespace.call(&[], &[])?;
+        self.bind_spec_prerequisites(&view)?;
+        let failing_git = namespace.call(&[], &[("repo_path", &builtins.attr("int")?)])?;
+        assert!(source(self, &failing_git, "demo").is_err());
+        Ok(view)
+    }
 }

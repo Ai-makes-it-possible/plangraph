@@ -34,7 +34,7 @@ impl Source {
             .find_reference(self.reference.as_str())
             .map_err(|_| "configured spec ref is unavailable")?;
         reference
-            .follow_to_object()
+            .peel_to_id()
             .map(|id| id.to_string())
             .map_err(|_| "configured spec ref is unavailable".into())
     }
@@ -99,7 +99,7 @@ impl Inventory {
                     .map(|stem| (slot, stem))
             }) {
                 if !safe_stem(stem) {
-                    return Err("invalid filename in spec inventory".into());
+                    continue;
                 }
                 let blob = object
                     .strip_prefix("100644 blob ")
@@ -138,8 +138,8 @@ impl Inventory {
         Ok((verified.key, verified.prerequisites))
     }
 
-    /// Identify legacy card metadata for migration even when its triplet lacks strict proof.
-    pub(super) fn legacy_owner(&self, stem: &str) -> Option<String> {
+    /// Identify the card owner and legacy format without granting proof for a broken triplet.
+    pub(super) fn card_owner(&self, stem: &str) -> Option<(String, bool)> {
         use saphyr::{LoadableYamlNode, Yaml};
         let id = self.paths.get(stem)?[2].as_deref()?;
         let card = self.blob(id).ok()?;
@@ -147,14 +147,11 @@ impl Inventory {
         let [document] = yaml.as_slice() else {
             return None;
         };
-        if document.as_mapping_get("prerequisites").is_some() {
-            return None;
-        }
         document.as_mapping_get("cards")?.as_mapping_get(stem)?;
         let project = document.as_mapping_get("project")?.as_str()?;
         let key = format!("{project}:{stem}");
         key_parts(&key).ok()?;
-        Some(key)
+        Some((key, document.as_mapping_get("prerequisites").is_none()))
     }
 
     /// Reject non-regular entries and bound individual object reads.

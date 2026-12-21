@@ -1,6 +1,7 @@
 //! Join a reproducible spec inventory to a complete Keeper export without writing.
 
-use super::{key_parts, prerequisite_git::Inventory, prerequisites::Prerequisites};
+use super::{prerequisite_git::Inventory, prerequisites::Prerequisites};
+use pg_worker_core::run::record::valid_item_key as valid_key;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -24,6 +25,13 @@ struct Snapshot {
     head_seq: u64,
     items: Vec<Item>,
     aliases: BTreeMap<String, String>,
+    #[serde(default, rename = "filter", deserialize_with = "has_filter")]
+    filtered: bool,
+}
+
+/// Preserve the presence of Keeper's filter marker, including a null value.
+fn has_filter<'de, D: serde::Deserializer<'de>>(input: D) -> Result<bool, D::Error> {
+    serde::de::IgnoredAny::deserialize(input).map(|_| true)
 }
 
 #[derive(Deserialize)]
@@ -40,7 +48,10 @@ pub(super) fn report(repo: &Path, rev: &str, file: &Path) -> Result<Value, Strin
     let file = std::fs::File::open(file).map_err(|_| "cannot open Keeper snapshot export")?;
     let export: Export = serde_json::from_reader(file)
         .map_err(|err| format!("invalid Keeper snapshot export: {err}"))?;
-    if export.route != EXPORT_ROUTE || export.record_count != export.snapshot.items.len() {
+    if export.route != EXPORT_ROUTE
+        || export.snapshot.filtered
+        || export.record_count != export.snapshot.items.len()
+    {
         return Err("Keeper export lacks unfiltered snapshot coverage".into());
     }
     let snapshot = export.snapshot;
@@ -75,9 +86,21 @@ pub(super) fn report(repo: &Path, rev: &str, file: &Path) -> Result<Value, Strin
             Ok(packet) => packet,
             Err(reason) => {
                 findings.push(json!({"path": path, "reason": reason}));
-                match inventory.legacy_owner(stem) {
-                    Some(key) => (key, None),
-                    None => continue,
+                match inventory.card_owner(stem) {
+                    Some((key, true)) => (key, None),
+                    Some((key, false)) => {
+                        matched.insert(key);
+                        continue;
+                    }
+                    None => {
+                        matched.extend(
+                            items
+                                .values()
+                                .filter(|item| item.design_ref.as_deref() == Some(path.as_str()))
+                                .map(|item| item.key.clone()),
+                        );
+                        continue;
+                    }
                 }
             }
         };
@@ -87,7 +110,11 @@ pub(super) fn report(repo: &Path, rev: &str, file: &Path) -> Result<Value, Strin
             findings.push(json!({"key": key, "path": path, "reason": "orphan_packet"}));
         }
         if let Some(item) = item {
-            if item.design_ref.as_ref().is_some_and(|link| link != &path) {
+            if item
+                .design_ref
+                .as_ref()
+                .is_some_and(|link| !link.is_empty() && link != &path)
+            {
                 findings.push(json!({"key": key, "path": path, "reason": "unverified_packet"}));
             }
         }
@@ -176,9 +203,4 @@ fn resolve<'a>(mut key: &'a str, aliases: &'a BTreeMap<String, String>) -> Resul
         }
     }
     Err("Keeper snapshot alias chain exceeds the resolution limit".into())
-}
-
-/// Validate Keeper keys before emitting them as report identifiers.
-fn valid_key(key: &str) -> bool {
-    key_parts(key).is_ok() || pg_worker_core::run::record::valid_item_key(key)
 }

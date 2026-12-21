@@ -28,7 +28,7 @@ the refusal and retry.
 ## Validate and render
 
 Run `plangraph spec render KEY` from the checkout containing the spec set.
-A qualified `PROJECT:KEY` also checks the project's identity in the card.
+A qualified `PROJECT:KEY` also checks the project's identity in the card. Item IDs may contain dots within a single filename stem.
 The command checks the pinned base header, the card and tree digests, the
 scope, and the row links between acceptance results, entry points, and named
 tests. An acceptance row can list multiple entry IDs and matching X rows.
@@ -79,7 +79,7 @@ Keep the sequence in `snapshot.head_seq` and retain the full `items` and
 `aliases` blocks. Run `plangraph spec prerequisites-report --rev REV
 --snapshot FILE` in the implementation repository with the full immutable Git
 revision of the inventory. The JSON includes the revision, Keeper sequence,
-record count and ordered findings. Missing export coverage is an error.
+record count and ordered findings. Missing export coverage or a Keeper filter marker makes the command refuse the export.
 
 Review each active legacy match against the approved spec and decision record.
 Start with SEAT-VERDICT-RECORD-IN-RUST, FEEDER-QUOTA-PUSH-TIMER,

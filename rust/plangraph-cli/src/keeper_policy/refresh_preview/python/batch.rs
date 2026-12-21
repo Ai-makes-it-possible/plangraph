@@ -65,12 +65,9 @@ impl<'py> Object<'py> {
         args: &Self,
         cleanup: impl FnOnce() -> Result<()>,
     ) -> Result<Option<Self>> {
-        let py = self.python;
-        let value = unsafe { (py.0.call)(self.value, args.value, ptr::null_mut()) };
-        if value.is_null() {
-            return py.preserve_error(cleanup);
-        }
-        let value = py.object(value, "native batch return")?;
+        let Some(value) = self.forward_keywords(args, ptr::null_mut())? else {
+            return self.python.preserve_error(cleanup);
+        };
         cleanup()?;
         Ok(Some(value))
     }

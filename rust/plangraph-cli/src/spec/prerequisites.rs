@@ -107,22 +107,18 @@ fn markdown(spec: &str) -> Result<Option<BTreeSet<String>>, String> {
     let mut in_section = false;
     let mut fence = None;
     for line in spec.lines() {
-        let trimmed = line.trim_start();
         if !in_section {
+            let delimiter = fence_delimiter(line);
             if let Some((marker, width)) = fence {
-                if trimmed.bytes().take_while(|b| *b == marker).count() >= width
-                    && trimmed
-                        .trim_start_matches(char::from(marker))
-                        .trim()
-                        .is_empty()
-                {
+                if delimiter.is_some_and(|(end, count, tail)| {
+                    end == marker && count >= width && tail.trim().is_empty()
+                }) {
                     fence = None;
                 }
                 continue;
             }
-            if let Some(marker @ (b'`' | b'~')) = trimmed.bytes().next() {
-                let width = trimmed.bytes().take_while(|b| *b == marker).count();
-                if width >= 3 {
+            if let Some((marker, width, tail)) = delimiter {
+                if marker != b'`' || !tail.contains('`') {
                     fence = Some((marker, width));
                     continue;
                 }
@@ -154,6 +150,19 @@ fn markdown(spec: &str) -> Result<Option<BTreeSet<String>>, String> {
         }
     }
     Ok(found)
+}
+
+/// Recognize a CommonMark fence delimiter at zero to three spaces of indentation.
+fn fence_delimiter(line: &str) -> Option<(u8, usize, &str)> {
+    let rest = line.trim_start_matches(' ');
+    if line.len() - rest.len() > 3 {
+        return None;
+    }
+    let marker @ (b'`' | b'~') = *rest.as_bytes().first()? else {
+        return None;
+    };
+    let width = rest.bytes().take_while(|byte| *byte == marker).count();
+    (width >= 3).then(|| (marker, width, &rest[width..]))
 }
 
 /// Accept the canonical single-colon keys supported by Keeper definitions.

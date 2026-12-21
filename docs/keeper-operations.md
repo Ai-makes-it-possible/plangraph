@@ -170,7 +170,7 @@ record can count only when the caller has requested head-based evidence.
 
 `ready` projects startable `items`, `needs_reconcile` rows with reasons,
 `in_progress` rows with open PRs, `unknown` rows and `spec_blocked` lanes.
-Text adds `Spec blocked KEY` lines with the reasons. Only startable rows
+The Keeper HTTP text route adds `Spec blocked KEY` lines with the reasons. Only startable rows
 use the `key | ...` format, and `-n` caps them after spec filtering.
 Definition updates materialize required spec edges from the registered default
 revision. See [prerequisite drift](spec-tools.md#report-prerequisite-drift) for

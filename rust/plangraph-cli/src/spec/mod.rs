@@ -112,11 +112,11 @@ fn key_parts(key: &str) -> Result<(&str, &str), String> {
 
 /// Accept a simple item ID that names exactly one spec set.
 fn safe_stem(id: &str) -> bool {
-    !id.is_empty()
+    !matches!(id, "" | "." | "..")
         && id.len() <= 180
         && id
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
 }
 
 /// Check for a normal slash-separated repository path suitable for a TSV field.

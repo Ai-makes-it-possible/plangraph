@@ -83,8 +83,10 @@ impl RunValues {
         let mut options = Self::default();
         let mut args = args.iter();
         while let Some(flag) = args.next() {
-            if flag == "--strict" && !options.strict {
-                options.strict = true;
+            if flag == "--strict" {
+                if std::mem::replace(&mut options.strict, true) {
+                    return Err("duplicate spec render option --strict".into());
+                }
                 continue;
             }
             let value = args.next().ok_or("spec render option requires a value")?;

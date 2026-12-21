@@ -23,6 +23,13 @@ docs/contract/keeper-contract-v1.json	write	yes	E3 B3	changed
 skills/spec-creation/SKILL.md	write	yes	E1 E5 B1 B5	changed
 capabilities.toml	write	yes	E1 E2 E3 E4 E5	changed
 changelog.d/SPEC-PREREQUISITES-BECOME-KEEPER-DEPS.md	write	yes	B1 B2 B3 B4 B5	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/release.rs	write	yes	E2 E3 B2 B3	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites/definitions/edges.rs	write	yes	E2 B2	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites/transaction.rs	write	yes	E2 B2	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs	write	yes	E2 E3 B2 B3	changed
+rust/plangraph-cli/tests/keeper_merge_refresh/prerequisites/daemon.rs	write	yes	E2 E3 X2 X3	new
+rust/plangraph-cli/tests/spec_tools/prerequisites.rs	write	yes	E1 E4 E5 X1 X4 X5	new
+docs-map.d/a3be111862c3abd2ccdd069418d8f7307cfacbd055374f1fabc5b21c2422de7e.map	write	yes	E1 E4 E5	new
 deploy/systemd/plangraph-keeper.service	read	yes	E2 E3 S1	observed
 rust/plangraph-cli/src/batch_spec_facts.rs	read	yes	E1 R1	observed
 rust/plangraph-cli/src/spec/rows.rs	read	yes	E1 R1	observed
@@ -55,3 +62,8 @@ docs/specs/FEEDER-QUOTA-PUSH-TIMER.md	read	yes	D7 E4	observed
 docs/specs/HOST-SYNC-OLD-CLI-INSTALLS-NEXT-RELEASE.md	read	yes	D7 E4	observed
 docs/specs/MERGE-CLOSES-ITEMS-NO-AGENT-CALL.md	read	yes	D7 E4	observed
 docs/specs/ADMISSION-REFUSES-HOST-NOT-ON-ACTIVATED-RELEASE.md	read	yes	D7 E4	observed
+src/plangraph/keeper/store_input.py	read	yes	E2 B2	observed
+src/plangraph/keeper/store_support.py	read	yes	E2 E3 B2 B3	observed
+src/plangraph/keeper/cli_verbs.py	read	yes	E3 B3	observed
+src/plangraph/keeper/config.py	read	yes	E2 E3 X2 X3	observed
+rust/worker-core/src/git_test_support.rs	read	yes	E1 E2 E3 E4 X1 X2 X3 X4	observed
