@@ -10,7 +10,6 @@ cards:
       - tools/affected_tests.py
       - tests/_split_ci_environment.py
       - tests/test_ci_job_names.py
-      - rust/plangraph-cli/src/ci_watch/flake_artifact/layout_tests.rs
       - rust/pg-policy/src/lib.rs
       - rust/plangraph-cli/src/ci_select/inputs.rs
       - rust/plangraph-cli/src/ci_select/policy_key.rs
@@ -41,7 +40,10 @@ cards:
       - rust/plangraph-cli/src/ci_watch/flake_artifact/partitions.rs
       - docs-map.d/6d347ebf45b2d7a22dd761f53e99a39e7a8d6da45fdd463352b9b1d1562a080b.map
       - rust/plangraph-cli/src/ci_watch/flake_artifact/tests.rs
+      - rust/plangraph-cli/src/ci_watch/flake_artifact/layout_tests.rs
       - rust/plangraph-cli/tests/ci_workflow_rules.rs
+      - rust/plangraph-cli/tests/ci_workflow_rules/runner_routing.rs
+      - docs-map.d/15a6047a770dd02a21208b4925ab949654f10e731d6774dd412b856a743f6298.map
       - rust/plangraph-cli/tests/ci_workflow_rules/docs_only.rs
       - rust/plangraph-cli/tests/ci_workflow_rules/tree_reuse.rs
       - rust/plangraph-cli/tests/ci_workflow_rules/pytest_selection.rs
@@ -51,6 +53,8 @@ cards:
       - rust/test_support/ci_workflow_selection.rs
       - rust/pg-spawnd/tests/ci_merge_policy.rs
       - rust/pg-spawnd/tests/ci_merge_policy/full_tier.rs
+      - rust/pg-spawnd/tests/ci_merge_policy/workflow_contract.rs
+      - docs-map.d/47feb11cfefc375af82919840efc1cef2345983ea064b8d630a8a39a081fa804.map
       - rust/plangraph-cli/src/land/main_gh_tests.rs
       - rust/plangraph-cli/src/land/main_gh_tests/workflow_matrix.rs
       - docs-map.d/8af7d700a86a9edf528f71d6bf48e44747bd9a172773c2d43ac733b710a677be.map

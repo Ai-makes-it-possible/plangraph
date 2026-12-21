@@ -10,8 +10,11 @@ rust/plangraph-cli/src/ci_select/queue.rs	write	350	E7 queue_policy_rejects_untr
 rust/plangraph-cli/src/ci_watch/flake_artifact/mod.rs	write	-25	Extract partition matching from the retry-owned landed file and connect verified queue attempts to the parser	changed
 rust/plangraph-cli/src/ci_watch/flake_artifact/partitions.rs	write	180	Parse canonical partition artifact and job identities for the new queue matrix and legacy attempts	new
 docs-map.d/6d347ebf45b2d7a22dd761f53e99a39e7a8d6da45fdd463352b9b1d1562a080b.map	write	1	Map queue partition verification to docs/ci-gate.md	new
-rust/plangraph-cli/src/ci_watch/flake_artifact/tests.rs	write	65	E6 attributed_queue_retry_is_delivered_once	changed
-rust/plangraph-cli/tests/ci_workflow_rules.rs	write	35	E4 docs_only_skips_build_steps_and_readme_container and E12 only_the_expected_jobs_may_run_on_a_workstation_runner, reuse child fixture helpers	changed
+rust/plangraph-cli/src/ci_watch/flake_artifact/tests.rs	write	12	E6 attributed_queue_retry_is_delivered_once delegates to the layout module	changed
+rust/plangraph-cli/src/ci_watch/flake_artifact/layout_tests.rs	write	125	Keeper attempt, shard and name compatibility fixtures with replay and rejection cases	changed
+rust/plangraph-cli/tests/ci_workflow_rules.rs	write	-12	E4 docs_only_skips_build_steps_and_readme_container and E12 only_the_expected_jobs_may_run_on_a_workstation_runner, extract runner checks and embedded label fixtures into the child module	changed
+rust/plangraph-cli/tests/ci_workflow_rules/runner_routing.rs	write	245	Runner routing, exact canary exception, and recursive frozen fixture label-list scanner	new
+docs-map.d/15a6047a770dd02a21208b4925ab949654f10e731d6774dd412b856a743f6298.map	write	1	Map the extracted workflow fixture to docs/ci-gate.md	new
 rust/plangraph-cli/tests/ci_workflow_rules/docs_only.rs	write	35	Real-range replay fixtures	changed
 rust/plangraph-cli/tests/ci_workflow_rules/tree_reuse.rs	write	50	E1 only_the_queue_forces_full_selection, E2 queue_gate_requires_fresh_full_coverage, reuse shared fixture support	changed
 rust/plangraph-cli/tests/ci_workflow_rules/pytest_selection.rs	write	135	E3 workflow_selects_with_rust_and_gates_from_base, E5 keeper_matrix_uses_one_verified_weight_pair, E8 the_queue_keeper_matrix_preserves_historical_tiers	changed
@@ -19,8 +22,10 @@ rust/plangraph-cli/tests/ci_workflow_rules/toolchain.rs	write	100	E13 self_hoste
 tests/test_pr887_regressions.py	write	-35	Delete only the two expression and shard cases covered in Rust and their unused helpers	changed
 tests/test_ci_rust_toolchain.py	write	-29	Delete only the parametrized self-hosted setup case covered in Rust and its unused parameter table	changed
 rust/test_support/ci_workflow_selection.rs	write	105	Shared token-free replay and scoped fixture inputs for both crates	changed
-rust/pg-spawnd/tests/ci_merge_policy.rs	write	21	E9 full_tier_needs_every_workflow_job, delegate replay details to shared Rust fixture support	changed
-rust/pg-spawnd/tests/ci_merge_policy/full_tier.rs	write	-4	Update the existing full-tier consumer inventory for queue timing and matrix paths, retaining legacy coverage	changed
+rust/pg-spawnd/tests/ci_merge_policy.rs	write	-65	E9 full_tier_needs_every_workflow_job delegates to the extracted workflow-contract module	changed
+rust/pg-spawnd/tests/ci_merge_policy/full_tier.rs	write	-24	Move selector consumer inventory into the workflow-contract module and share the existing YAML job visitor	changed
+rust/pg-spawnd/tests/ci_merge_policy/workflow_contract.rs	write	185	Required-job graph, selector consumer inventory and queue replay assertions	new
+docs-map.d/47feb11cfefc375af82919840efc1cef2345983ea064b8d630a8a39a081fa804.map	write	1	Map the extracted workflow fixture to docs/TESTING.md	new
 rust/plangraph-cli/src/land/main_gh_tests.rs	write	-40	E11 the_matrix_file_names_every_job_of_the_workflow delegates to the extracted matrix assertion helper	changed
 rust/plangraph-cli/src/land/main_gh_tests/workflow_matrix.rs	write	115	Extract current matrix assertions and cover queue workflow jobs without growing the parent	new
 docs-map.d/8af7d700a86a9edf528f71d6bf48e44747bd9a172773c2d43ac733b710a677be.map	write	1	Map the extracted workflow matrix assertions to docs/ci-gate.md	new
