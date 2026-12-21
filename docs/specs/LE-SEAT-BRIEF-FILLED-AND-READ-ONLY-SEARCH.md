@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper item plangraph:LE-SEAT-BRIEF-FILLED-AND-READ-ONLY-SEARCH, batch sb13-1102, 2026-12-21 12.33 UTC. Brief SHA-256 3e877a3704b3561587b0539ced6326bd282df9be537d1538e94341fe95e7c300
 - base commit. 38e38aaeec06debd679eec24dfd8741763d6d1ad
-- card SHA-256. 15ac2482fd36ffbf40bee6ac1063beadd3824fe5eb3e8658dfda049b560d5d4c
-- tree SHA-256. b84677b45faedfd12a9e71ea0009d48d9a81c2c8a60fd684f9a6b26ab43d682d
+- card SHA-256. bc891b36a9f98e0ccd1411a7bf63a5ff186db87dd8997797c19eb2dc824325b6
+- tree SHA-256. 4366168f711243e4d5ad9363af392518f837ad00a5ffc99c41cc4b98470ba985
 - evidence_after_deploy. Deploy with the review launch binary and observe one successful bounded review search on a supported seat.
 
 ## Objective
@@ -50,9 +50,7 @@ Run the card’s check command: `for selected in 'binary(=pg-spawnd) & test(=cli
 
 ## Prerequisites for dispatch
 
-The shared policy prerequisite supplies the mapping of rust/pg-spawnd/src/agent_read_tools.rs. Verify coverage when it lands.
-
-The implementation card uses the already-landed mapping. It carries no unresolved fragment path or policy edit.
+Wait for plangraph:LE-CODE-NAVIGATION-DONE-ITEMS-NEVER-REACHED-THE-WRITER-HOSTS to land the shared policy file and its canonical mapping to docs/SPAWNER.md. The source-to-target rule is already planned at docs/specs/LE-CODE-NAVIGATION-DONE-ITEMS-NEVER-REACHED-THE-WRITER-HOSTS.tree.tsv:62. Check that both exist in the implementation base before dispatch. The E2 tree row is changed relative to that prerequisite. The navigation slice alone creates the file. Extend the existing policy in place and update the mapped docs/SPAWNER.md page with the bounded review-search profile.
 
 ## Open questions
 

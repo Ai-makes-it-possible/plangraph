@@ -22,3 +22,6 @@ rust/pg-session-resume/src/main.rs	read	yes	E1	reference
 docs/SESSION-LIFECYCLE.md	read	yes	E1	reference
 capabilities.toml	read	yes	E1	reference
 rust/pg-session-resume/tests/common/mod.rs	read	yes	E1	reference
+rust/pg-session-resume/src/contract.rs	read	yes	E1	reference
+rust/pg-session-resume/src/deliver.rs	read	yes	E1	prerequisite
+docs/specs/SESSION-CLOSE-FINDINGS-CONTRACT.md	read	yes	E1	prerequisite

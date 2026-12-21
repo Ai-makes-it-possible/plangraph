@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper item plangraph:SESSION-AUTO-CLOSE-S1-FLEET-LAUNCH-RECORD-FIELDS, batch sb13-1102, 2026-12-21 12.33 UTC. Brief SHA-256 3e877a3704b3561587b0539ced6326bd282df9be537d1538e94341fe95e7c300
 - base commit. 38e38aaeec06debd679eec24dfd8741763d6d1ad
-- card SHA-256. 4127f16910a9fd53d71ea1024d0cc6a08b832a9949d59dbc407dc57c50506119
-- tree SHA-256. a3a1be047d6fa9ac385594d74e5569f829f9f82d4df1a658914b2d35b4362adb
+- card SHA-256. fa9f8429d1d37216dfff80fd97ecff0b81b17a91eec7a61005be3705aaef98e0
+- tree SHA-256. 5ee11ad4592fbd9cbb4014c785f05697830a20cb3abaf97a7b48bb022594acd5
 - evidence_after_deploy. Required. Obtain the routing grant and verify destination records and marker cadence before enabling S2.
 
 ## Objective
@@ -32,11 +32,11 @@ Use pg-session-resume as a path dev-dependency in rust/pg-spawnd/Cargo.toml and 
 
 The renderer’s changed marker denotes a check affected by the implementation. The test status and tree label identify whether its function is new on this base.
 
-- X1. E1, changed. cargo target fleet_launch_parity::records::codex_and_opencode_launch_records_feed_idle_reap. Asserts B1's observable. New test in rust/pg-spawnd/tests/fleet_launch/records.rs. Launch Codex and OpenCode fixtures through the typed destination path. Pass the emitted records to reap_idle through the scoped dev-dependency. A complete idle record stops with the original handle. A stale start records the old launch stopped with no signal to the reused PID. Missing turn-end evidence keeps the valid corresponding runtime alive.
+- X1. E1, changed. cargo target fleet_launch_parity::records::codex_and_opencode_launch_records_feed_idle_reap. Asserts B1's observable. New test in rust/pg-spawnd/tests/fleet_launch/records.rs. Launch the two fixtures through the typed destination path and pass the records to reap_idle. Require the complete idle record to stop with its original handle, the stale identity to stop the old record without signaling the reused PID, and a missing marker to leave its matching runtime live. The custom harness in rust/pg-spawnd/tests/fleet_launch_parity.rs:70 lists records::codex_and_opencode_launch_records_feed_idle_reap and dispatches that exact name to the records fixture before the parity-only guard at rust/pg-spawnd/tests/fleet_launch_parity.rs:89. List and dispatch share the same exact name. A direct unfiltered run also executes it. X1 remains Linux-only.
 
 ## Non-goals
 
-Keep marker publication out of the stop reader. Keep the shared OpenCode database out of the lifecycle path. The data-repository component has its own routing approval and tests.
+Keep marker publication out of the stop reader. The custom Linux test harness registers X1 without changing the parity, shadow or unresolved-job selectors. Keep the shared OpenCode database out of the lifecycle path. The data-repository component has its own routing approval and tests.
 
 ## Acceptance
 
@@ -48,12 +48,10 @@ Run the card’s check command: `cargo nextest run --offline --locked --manifest
 
 ## Prerequisites for dispatch
 
-The docs-map owner must land a separate policy change mapping rust/pg-spawnd/src/session/runtime_record.rs to docs/spawner-sessions.md before this card is admitted. Compute the canonical fragment from that exact source pattern with rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path, and reconcile docs-map.d/unmapped.json if the mapping covers existing inventory paths.
+The docs-map owner registers the proposed keeper item plangraph:SESSION-CLOSE-DOCS-MAP and lands its mapping of rust/pg-spawnd/src/session/runtime_record.rs to docs/spawner-sessions.md before this card is admitted. Compute the canonical fragment from that exact source pattern with rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path, and reconcile docs-map.d/unmapped.json if the mapping covers existing inventory paths.
 
 The implementation card uses the already-landed mapping. It carries no unresolved fragment path or policy edit.
 
 ## Open questions
 
 - Q1. Which approved Codex/OpenCode event integration supplies marker updates? A (default) Use the data launcher’s existing runtime adapters if both expose reliable turn-completion events. B Add the Rust event adapters under separately approved file scopes. Resolve the data test path and runtime paths with the launcher owner before dispatch.
-
-Resolve the docs-map placeholder through the repository fragment naming rule before dispatch. New source and test mappings must point to the documentation in the write set.

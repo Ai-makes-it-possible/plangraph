@@ -12,7 +12,7 @@ rust/pg-session-resume/tests/findings_reap.rs	write	yes	E2 B2 X3	new
 rust/pg-session-resume/tests/contract.rs	write	yes	E2 B2 X5	new
 rust/pg-session-resume/src/lock.rs	write	yes	E1 E2	changed
 rust/pg-session-resume/src/lock.rs	read	yes	E1	reference
-rust/pg-session-resume/src/record.rs	read	yes	E1	reference
+rust/pg-session-resume/src/record.rs	read	yes	E1 E2	reference
 rust/pg-session-resume/src/persist.rs	read	yes	E1	reference
 rust/pg-session-resume/tests/common/mod.rs	read	yes	E1	reference
 rust/pg-session-resume/src/contract.rs	read	yes	E1	reference
@@ -22,3 +22,4 @@ rust/pg-session-resume/src/main.rs	read	yes	E1	reference
 rust/pg-session-resume/tests/lifecycle.rs	read	yes	E1	reference
 docs/SESSION-LIFECYCLE.md	read	yes	E1	reference
 capabilities.toml	read	yes	E1	reference
+rust/pg-session-resume/src/system.rs	read	yes	E2	reference

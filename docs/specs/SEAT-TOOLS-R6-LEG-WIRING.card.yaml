@@ -97,7 +97,19 @@
       {
         "owner": "docs-map owner",
         "source": "rust/pg-spawnd/tests/review_tools_seat.rs",
-        "target": "docs/spawner-seats.md"
+        "target": "docs/spawner-seats.md",
+        "keeper_key": "plangraph:REVIEW-TOOLS-SEAT-DOCS-MAP",
+        "key_status": "proposed for registration"
+      }
+    ],
+    "dependencies": [
+      {
+        "key": "plangraph:LE-SEAT-BRIEF-FILLED-AND-READ-ONLY-SEARCH",
+        "requirement": "Shared search policy and earlier docs/SPAWNER.md edit landed."
+      },
+      {
+        "key": "plangraph:REVIEW-TOOLS-SEAT-DOCS-MAP",
+        "requirement": "Proposed for registration. Policy owner lands the test-source mapping."
       }
     ]
   }

@@ -11,3 +11,5 @@ docs/specs/SSA-CUT-TIME-BUDGET.md	read	yes	E1	reference
 docs/state-shadow.md	read	yes	E1	reference
 docs/session-cutover-model.md	read	yes	E1	reference
 rust/worker/src/attempt.rs	read	yes	E1	reference
+docs/session-state-cutover-input.tsv	read	yes	E1 E2 E3 B1 B2 B3	prerequisite
+docs/session-state-cutover-receipts.tsv	read	yes	E1 E2 E3 B1 B2 B3	prerequisite

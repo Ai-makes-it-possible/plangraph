@@ -64,7 +64,19 @@
       {
         "owner": "docs-map owner",
         "source": "rust/plangraph-cli/src/feeder/resume_markers.rs",
-        "target": "docs/writer-feeder.md"
+        "target": "docs/writer-feeder.md",
+        "keeper_key": "plangraph:SESSION-CLOSE-DOCS-MAP",
+        "key_status": "proposed for registration"
+      }
+    ],
+    "dependencies": [
+      {
+        "key": "plangraph:SESSION-CLOSE-DOCS-MAP",
+        "requirement": "Proposed for registration. Policy owner lands the new feeder marker module mapping."
+      },
+      {
+        "key": "plangraph:SESSION-CLOSE-RESUME-ON-FINDINGS",
+        "requirement": "Running/stopped lane marker projection landed before feeder consumption."
       }
     ]
   }

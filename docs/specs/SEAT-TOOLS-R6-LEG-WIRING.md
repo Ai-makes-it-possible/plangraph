@@ -2,7 +2,7 @@
 
 - plan_source. Supplied keeper item plangraph:SEAT-TOOLS-R6-LEG-WIRING, batch sb13-1102, 2026-12-21 12.33 UTC. Brief SHA-256 3e877a3704b3561587b0539ced6326bd282df9be537d1538e94341fe95e7c300
 - base commit. 38e38aaeec06debd679eec24dfd8741763d6d1ad
-- card SHA-256. 93b4892db186843226ba8110c0e481bb84fb173d06c100a33c0361f978643b06
+- card SHA-256. 625568fc69048f9bd9f76c2ceae5df6063f5767c8f24b4e30ffae63aa7d39f1b
 - tree SHA-256. f5929308913530ee9c0f7f53861516c2cf4d6b90c4c89b4bf8c1614e6da1ffdd
 - evidence_after_deploy. After authorized activation, attach a sanitized test run receipt on the approved qodercli leg.
 
@@ -20,7 +20,7 @@ The current admission grant owns repo, seat slot, run and attempt. Before spawni
 
 ## Call paths
 
-- E1. In rust/pg-spawnd/src/runs.rs::Runs::start_prepared and the equivalent fallback path in rust/pg-spawnd/src/review_retry.rs, prepare the approved tools-mode seat after admission and before its child runs. The split route already calls start_prepared via rust/pg-spawnd/src/review_part_launch.rs::start. Pass qodercli through the approved ACP adapter with the leased cwd and repo venv. Preserve Haiku route selection and inline-only behavior. Keep the tool allowlist and checkout policy in the LE seat owner’s common API. Use rust/worker-core/src/run/monitor.rs to obtain positive scope or Job emptiness on immediate exit and delayed drain. Extend rust/worker-core/src/run/supervise.rs::FinishHook with a trusted proof handoff, then record through rust/worker-core/src/writer_cleanup.rs::save_lifecycle before finish_seat. Use private attempt identity and idempotent writes on retry.
+- E1. In rust/pg-spawnd/src/runs.rs::Runs::start_prepared and the equivalent fallback path in rust/pg-spawnd/src/review_retry.rs, prepare the approved tools-mode seat after admission and before its child runs. The split route already calls start_prepared via rust/pg-spawnd/src/review_part_launch.rs::start. Pass qodercli through the approved ACP adapter with the leased cwd and repo venv. In rust/pg-spawnd/src/launch.rs::LaunchAdapter::request_for_launch, carry the resolved tools-mode route and approved adapter selection into the typed launch request. The lease owner sets and verifies the leased cwd and venv before starting that prepared request. Update docs/routing.md with how the supervisor proof and deferred lease release affect fallback eligibility. Keep it consistent with the mapping for rust/worker-core/src/run/monitor.rs. Preserve Haiku route selection and inline-only behavior. Keep the tool allowlist and checkout policy in the LE seat owner’s common API. Use rust/worker-core/src/run/monitor.rs to obtain positive scope or Job emptiness on immediate exit and delayed drain. Extend rust/worker-core/src/run/supervise.rs::FinishHook with a trusted proof handoff, then record through rust/worker-core/src/writer_cleanup.rs::save_lifecycle before finish_seat. Use private attempt identity and idempotent writes on retry.
 
 - E2. Extend rust/pg-spawnd/src/review_check_receipt.rs::observe’s receipt boundary with a bounded tool-test outcome on the same run, attempt and head. Preserve the existing selected-test success-only validation and its consumers. The general seat receipt adds command exit, reported counts or unavailable with reason, and provenance. Never grant selected-test credit for a failed command, missing count or reviewer prose.
 
@@ -52,9 +52,9 @@ Run the card’s check command: `for selected in 'binary(=review_tools_seat) & t
 
 ## Prerequisites for dispatch
 
-The docs-map owner must land a separate policy change mapping rust/pg-spawnd/tests/review_tools_seat.rs to docs/spawner-seats.md before this card is admitted. Compute the canonical fragment from that exact source pattern with rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path, and reconcile docs-map.d/unmapped.json if the mapping covers existing inventory paths.
+The docs-map owner registers the proposed keeper item plangraph:REVIEW-TOOLS-SEAT-DOCS-MAP and lands its mapping of rust/pg-spawnd/tests/review_tools_seat.rs to docs/spawner-seats.md before this card is admitted. Compute the canonical fragment from that exact source pattern with rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path, and reconcile docs-map.d/unmapped.json if the mapping covers existing inventory paths.
 
-The implementation card uses the already-landed mapping. It carries no unresolved fragment path or policy edit.
+The implementation card uses the already-landed mapping. It carries no unresolved fragment path or policy edit. This slice follows the review-search slice, including their shared docs/SPAWNER.md edit.
 
 ## Open questions
 

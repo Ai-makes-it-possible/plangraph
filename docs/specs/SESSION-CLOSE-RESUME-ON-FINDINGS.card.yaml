@@ -17,7 +17,13 @@
         "rust/pg-session-resume/src/main.rs",
         "docs/SESSION-LIFECYCLE.md",
         "capabilities.toml",
-        "rust/pg-session-resume/tests/common/mod.rs"
+        "rust/pg-session-resume/tests/common/mod.rs",
+        "rust/pg-session-resume/src/deliver.rs",
+        "rust/pg-session-resume/src/launch.rs",
+        "docs/specs/SESSION-CLOSE-FINDINGS-CONTRACT.md",
+        "docs/specs/SESSION-CLOSE-LAUNCH-WRAPPER.md",
+        "deploy/systemd/pg-session-resume.timer",
+        "rust/pg-spawnd/src/session/placement.rs"
       ],
       "write_set": [
         "rust/pg-session-resume/src/resume.rs",
@@ -62,7 +68,7 @@
         "path": "rust/pg-session-resume/tests/resume.rs",
         "name": "eligible_round_resumes_same_handle_and_refuses_stale_head_or_worktree",
         "label": "new",
-        "detail": "Drive same-handle tick and assert the exact named head, worktree and RAM reasons. Low RAM leaves the stopped round pending with no attempt. A tampered prompt refuses without pinning the reaper.",
+        "detail": "Drive the same-handle tick with exact head, worktree and RAM reason assertions. Exercise the default floor at 2047 MiB and 2048 MiB, an explicit higher override, and unknown RAM. Deferral leaves the same round pending without an attempt. A tampered prompt refuses without pinning the reaper.",
         "cargo_target": "resume",
         "test_path": "eligible_round_resumes_same_handle_and_refuses_stale_head_or_worktree"
       },
@@ -88,7 +94,7 @@
         "path": "rust/pg-session-resume/tests/resume.rs",
         "name": "failed_launch_retries_three_times_without_consuming_the_round",
         "label": "new",
-        "detail": "Recover a killed tick, observe one log line per transition and prove failed launches never consume the round or start a fresh session.",
+        "detail": "With a fake clock and a recorded definite no-delivery failure, verify no retry after 59 seconds and the next claim at 60 seconds. Restart between attempts, repeat up to three total claims, and assert no fourth attempt, no consumed round and one log event per transition.",
         "cargo_target": "resume",
         "test_path": "failed_launch_retries_three_times_without_consuming_the_round"
       },
@@ -140,7 +146,7 @@
         "path": "rust/pg-session-resume/tests/resume.rs",
         "name": "live_launcher_that_ignores_argv_does_not_consume_the_round_after_grace",
         "label": "new",
-        "detail": "Use a running Claude or Codex fixture with no matching transcript event. Advance fixture time beyond grace and verify no receipt or duplicate delivery.",
+        "detail": "Use a live Claude or Codex fixture with no matching transcript event. Tick at 59 and 60 seconds from positive launch. At 60 seconds emit one pending-receipt diagnostic while preserving the original claim and round. Later ticks neither relaunch nor consume it.",
         "cargo_target": "resume",
         "test_path": "live_launcher_that_ignores_argv_does_not_consume_the_round_after_grace"
       },
@@ -153,7 +159,7 @@
         "path": "rust/pg-session-resume/tests/resume.rs",
         "name": "ack_after_writer_exited_keeps_identity_and_later_stop_records_gone",
         "label": "new",
-        "detail": "Verify acknowledgement after exit clears both live stop indicators, advances the round, and repairs a missing or stale lane marker to running. On a new idle stop, require a newer stopped sequence, even in the same second. Check marker identity, state, sequence and round after each transition.",
+        "detail": "Verify acknowledgement after exit clears both stop fields, advances the round and repairs a stale marker to running. Record the newer stopped sequence on a later observation of the confirmed gone child, even in the same second. For a separate live child require current turn-end evidence and an activity age of at least the configured idle threshold. Test one second before and at the threshold. Check marker identity, state, sequence and round.",
         "cargo_target": "resume",
         "test_path": "ack_after_writer_exited_keeps_identity_and_later_stop_records_gone"
       }
@@ -162,7 +168,23 @@
       {
         "owner": "docs-map owner",
         "source": "rust/pg-session-resume/**",
-        "target": "docs/SESSION-LIFECYCLE.md"
+        "target": "docs/SESSION-LIFECYCLE.md",
+        "keeper_key": "plangraph:SESSION-CLOSE-DOCS-MAP",
+        "key_status": "proposed for registration"
+      }
+    ],
+    "dependencies": [
+      {
+        "key": "plangraph:SESSION-CLOSE-FINDINGS-CONTRACT",
+        "requirement": "Shared findings format and reader landed."
+      },
+      {
+        "key": "plangraph:SESSION-CLOSE-LAUNCH-WRAPPER",
+        "requirement": "Claim sidecar writer and reader landed."
+      },
+      {
+        "key": "plangraph:SESSION-CLOSE-DOCS-MAP",
+        "requirement": "Proposed for registration. Package-wide mapping landed."
       }
     ]
   }

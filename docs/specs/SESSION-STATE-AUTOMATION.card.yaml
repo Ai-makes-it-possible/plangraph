@@ -11,7 +11,9 @@
         "docs/specs/SSA-CUT-TIME-BUDGET.md",
         "docs/state-shadow.md",
         "docs/session-cutover-model.md",
-        "rust/worker/src/attempt.rs"
+        "rust/worker/src/attempt.rs",
+        "docs/session-state-cutover-input.tsv",
+        "docs/session-state-cutover-receipts.tsv"
       ],
       "write_set": [
         "docs/state-shadow.md",
@@ -26,17 +28,38 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "awk -F '\\t' 'NR==1 {if ($0!=\"role\\tbefore_s\\tafter_s\\tbefore_calls\\tafter_calls\\tmissing_events\\textra_polls\\tgo_ref\\trollback_ref\\tfirst_action_s\\tevidence_ref\") exit 1; next} NF!=11 || ($1!=\"plan-order\" && $1!=\"routing\") || seen[$1]++ || $2!=\"7200\" || $3!=\"7200\" || $4!~/^[0-9]+$/ || $5!~/^[0-9]+$/ || $6!=\"0\" || $7!=\"0\" || $8!~/[^[:space:]-]/ || $9!~/[^[:space:]-]/ || $11!~/[^[:space:]-]/ || ($1==\"plan-order\" && ($10!~/^[0-9]+$/ || $10>=120)) || ($1==\"routing\" && $10!=\"-\") {exit 1} END {if (NR!=3 || !seen[\"plan-order\"] || !seen[\"routing\"]) exit 1}' docs/session-state-cutover-evidence.tsv",
+      "check_cmd": "cmp -s docs/session-state-cutover-input.tsv docs/session-state-cutover-evidence.tsv && awk 'BEGIN{FS=\"\\t\"} FILENAME==ARGV[1]{if(FNR==1){if($0!=\"role\\tkind\\tref\\treceipt\")exit 1;next} if(NF!=4||$1!~/^(plan-order|routing)$/||$2!~/^(go|rollback|evidence)$/||$3!~/[^[:space:]-]/||$4!~/[^[:space:]-]/||++n[$1,$2]!=1)exit 1; ref[$1,$2]=$3; total++; next} FNR==1{if($0!=\"role\\tbefore_s\\tafter_s\\tbefore_calls\\tafter_calls\\tmissing_events\\textra_polls\\tgo_ref\\trollback_ref\\tfirst_action_s\\tevidence_ref\")exit 1;next} {if(NF!=11||$1!~/^(plan-order|routing)$/||seen[$1]++||$2!=7200||$3!=7200||$4!~/^[0-9]+$/||$5!~/^[0-9]+$/||$5+0 >= $4+0||$6!=\"0\"||$7!=\"0\"||$8!=ref[$1,\"go\"]||$9!=ref[$1,\"rollback\"]||$11!=ref[$1,\"evidence\"]||($1==\"plan-order\"&&($10!~/^[0-9]+$/||$10>=120))||($1==\"routing\"&&$10!=\"-\"))exit 1} END{if(total!=6||!seen[\"plan-order\"]||!seen[\"routing\"])exit 1}' docs/session-state-cutover-receipts.tsv docs/session-state-cutover-evidence.tsv",
       "window_class": "128k",
       "risk_tags": [
         "live-step",
         "public-contract"
       ],
       "estimate_tokens": 6800,
-      "check_kind": "change"
+      "check_kind": "change",
+      "check_reads": [
+        "docs/session-state-cutover-input.tsv",
+        "docs/session-state-cutover-receipts.tsv"
+      ]
     }
   },
   "spec_facts": {
-    "verification": []
+    "verification": [],
+    "dependencies": [
+      {
+        "key": "plangraph:SESSION-STATE-CUTOVER-DESIGN",
+        "requirement": "Reviewed cutover packet and authority."
+      },
+      {
+        "key": "plangraph:SESSION-STATE-CUTOVER-EVIDENCE-INPUT",
+        "requirement": "Proposed for registration. Attended cutover owner commits both reviewed redacted input files before dispatch."
+      }
+    ],
+    "evidence_inputs": {
+      "owner": "attended plan-order cutover owner",
+      "co_producer": "attended routing cutover owner",
+      "rollup": "docs/session-state-cutover-input.tsv",
+      "receipts": "docs/session-state-cutover-receipts.tsv",
+      "revision": "present in the dispatch base from the reviewed evidence-input prerequisite"
+    }
   }
 }

@@ -14,7 +14,8 @@
         "rust/pg-session-resume/src/main.rs",
         "rust/pg-session-resume/tests/lifecycle.rs",
         "docs/SESSION-LIFECYCLE.md",
-        "capabilities.toml"
+        "capabilities.toml",
+        "rust/pg-session-resume/src/system.rs"
       ],
       "write_set": [
         "rust/pg-session-resume/src/contract.rs",
@@ -82,7 +83,7 @@
         "path": "rust/pg-session-resume/tests/findings_reap.rs",
         "name": "pending_round_keeps_session_from_reaping",
         "label": "new",
-        "detail": "Exercise a matching pending round, old and wrong-head rounds, and malformed latest HEAD via reap_idle.",
+        "detail": "Exercise matching, wrong-head and malformed pairs through reap_idle. Try an out-of-grammar cwd-derived lane and require invalid-lane without opening a status or lock path. In a blocking stop fixture require the lane lock to remain held during the termination call and to release on return.",
         "cargo_target": "findings_reap",
         "test_path": "pending_round_keeps_session_from_reaping"
       },
@@ -95,7 +96,7 @@
         "path": "rust/pg-session-resume/tests/deliver.rs",
         "name": "deliver_refuses_bad_input",
         "label": "new",
-        "detail": "Refuse invalid lane/head and missing or empty input, malformed UTF-8, NUL and the first byte past 65536. Verify zero visible prompt/sidecar pairs for those inputs.",
+        "detail": "Assert nonzero and exact named refusals for invalid lane/head, missing or unreadable status, invalid latest HEAD, exhausted round space, missing or empty payload, malformed UTF-8, NUL and the first byte past 65536. Existing pairs stay unchanged and refusal creates no pair.",
         "cargo_target": "deliver",
         "test_path": "deliver_refuses_bad_input"
       },
@@ -117,7 +118,15 @@
       {
         "owner": "docs-map owner",
         "source": "rust/pg-session-resume/**",
-        "target": "docs/SESSION-LIFECYCLE.md"
+        "target": "docs/SESSION-LIFECYCLE.md",
+        "keeper_key": "plangraph:SESSION-CLOSE-DOCS-MAP",
+        "key_status": "proposed for registration"
+      }
+    ],
+    "dependencies": [
+      {
+        "key": "plangraph:SESSION-CLOSE-DOCS-MAP",
+        "requirement": "Proposed for registration. Policy owner lands the package-wide lifecycle source mapping."
       }
     ]
   }

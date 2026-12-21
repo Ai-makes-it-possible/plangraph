@@ -2,7 +2,7 @@
 
 - plan_source. Supplied keeper item plangraph:SESSION-AUTO-CLOSE-S3-FEEDER-COUNTS-RESUMABLE, batch sb13-1102, 2026-12-21 12.33 UTC. Brief SHA-256 3e877a3704b3561587b0539ced6326bd282df9be537d1538e94341fe95e7c300
 - base commit. 38e38aaeec06debd679eec24dfd8741763d6d1ad
-- card SHA-256. b9bdcff68abf5ef9a178305892ecc2c18922b9a7e3574d4e71fdf670fb603f18
+- card SHA-256. 3acbb837d8109681c4ce6b157eccbf06cce7ab1d8ce9ce116df68bd02c55c7f5
 - tree SHA-256. cf864a64f868ee68cadc8868679e88d2a7ba5d0720807875250c0a01a80d3a4d
 - evidence_after_deploy. Required. After feeder deploy, record an exact-lane capacity row across one stop and resume.
 
@@ -46,7 +46,7 @@ Run the card’s check command: `cargo nextest run --offline --locked --manifest
 
 ## Prerequisites for dispatch
 
-The docs-map owner must land a separate policy change mapping rust/plangraph-cli/src/feeder/resume_markers.rs to docs/writer-feeder.md before this card is admitted. Compute the canonical fragment from that exact source pattern with rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path, and reconcile docs-map.d/unmapped.json if the mapping covers existing inventory paths.
+The docs-map owner registers the proposed keeper item plangraph:SESSION-CLOSE-DOCS-MAP and lands its mapping of rust/plangraph-cli/src/feeder/resume_markers.rs to docs/writer-feeder.md before this card is admitted. Compute the canonical fragment from that exact source pattern with rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path, and reconcile docs-map.d/unmapped.json if the mapping covers existing inventory paths.
 
 The implementation card uses the already-landed mapping. It carries no unresolved fragment path or policy edit.
 
@@ -54,5 +54,3 @@ The implementation card uses the already-landed mapping. It carries no unresolve
 
 - Q1. Who publishes the explicit running/stopped marker schema and launch discriminator? A (default) The lifecycle owner extends the marker under SESSION-CLOSE-RESUME-ON-FINDINGS before feeder dispatch. B Route a prerequisite marker-schema item through the lifecycle owner. Data-free inference in the feeder would leave stale markers ambiguous.
 - Q2. What binds a stopped lane absent from the live roster to its ownership and host? A (default) A retained roster or admission row joined to the same marker launch identity. B Extend the lifecycle marker projection with the required typed facts under the lifecycle owner before feeder dispatch.
-
-Resolve the docs-map placeholder through the repository fragment naming rule before dispatch. New source and test mappings must point to the documentation in the write set.

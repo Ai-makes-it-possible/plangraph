@@ -20,7 +20,8 @@
         "capabilities.toml",
         "rust/pg-spawnd/src/main.rs",
         "src/plangraph/spawner/opencode_isolation.py",
-        "docs/specs/LE-CODE-NAVIGATION-DONE-ITEMS-NEVER-REACHED-THE-WRITER-HOSTS.md"
+        "docs/specs/LE-CODE-NAVIGATION-DONE-ITEMS-NEVER-REACHED-THE-WRITER-HOSTS.md",
+        "docs/specs/LE-CODE-NAVIGATION-DONE-ITEMS-NEVER-REACHED-THE-WRITER-HOSTS.tree.tsv"
       ],
       "write_set": [
         "rust/pg-spawnd/src/batch_writer_brief.rs",
@@ -32,7 +33,8 @@
         "capabilities.toml",
         "changelog.d/LE-SEAT-BRIEF-FILLED-AND-READ-ONLY-SEARCH.md",
         "rust/pg-spawnd/src/prompt.rs",
-        "rust/pg-spawnd/src/agent_read_tools.rs"
+        "rust/pg-spawnd/src/agent_read_tools.rs",
+        "docs/SPAWNER.md"
       ],
       "forbid_paths": [
         ".github/",
@@ -81,9 +83,16 @@
     ],
     "docs_map_prerequisites": [
       {
-        "owner": "prerequisite",
+        "owner": "code-navigation prerequisite",
+        "keeper_key": "plangraph:LE-CODE-NAVIGATION-DONE-ITEMS-NEVER-REACHED-THE-WRITER-HOSTS",
         "source": "rust/pg-spawnd/src/agent_read_tools.rs",
-        "target": "docs/REVIEW-METHOD.md"
+        "target": "docs/SPAWNER.md"
+      }
+    ],
+    "dependencies": [
+      {
+        "key": "plangraph:LE-CODE-NAVIGATION-DONE-ITEMS-NEVER-REACHED-THE-WRITER-HOSTS",
+        "requirement": "Landed shared policy file and canonical documentation mapping before this in-place extension."
       }
     ]
   }

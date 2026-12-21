@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper item plangraph:SESSION-CLOSE-LAUNCH-WRAPPER, batch sb13-1102, 2026-12-21 12.33 UTC. Brief SHA-256 3e877a3704b3561587b0539ced6326bd282df9be537d1538e94341fe95e7c300
 - base commit. 38e38aaeec06debd679eec24dfd8741763d6d1ad
-- card SHA-256. 9c69cdcdb4d24b9a4d538eebddfd25edc73acc1c869a6dd83ee59aa61083109d
-- tree SHA-256. 4f9ee57eddea80f67495e96e6c2da30af1a93f10edff7b8f9063713f0facd1dc
+- card SHA-256. 897ee7ca55dab66eb53d25c3bc2e2cca9d30bd6d0114e12db9b31abe62163478
+- tree SHA-256. 8d4224663985f489c9e69209dae7a18ed0052efbad5f91f88a3d3deab33b2ebc
 - evidence_after_deploy. Deploy with resume support before the systemd witness.
 
 ## Objective
@@ -20,7 +20,7 @@ The tick persists the claim ID, lane, round, transcript offset and worktree befo
 
 ## Call paths
 
-- E1. Add pg-session-resume launch --claim ID at rust/pg-session-resume/src/main.rs::run. Run a detached wrapper process group with PG_RESUME_CLAIM and exact worktree. Pass the original handle and whole prompt as one argv element, without shell evaluation. Recovery adopts only sidecar identity tied to claim, cwd and start time. The wrapper stage is callable from the later tick state machine. Land after the findings-contract slice because both edit the same CLI/module roots and lifecycle guide. When scope overlaps, rebase and retain the earlier entry point. The supervisor may observe the stable lock or the sidecar, but never probes liveness by locking the replaceable JSON inode. Read the v1 findings pair from SESSION-CLOSE-FINDINGS-CONTRACT and reject an invalid payload before constructing argv.
+- E1. Add pg-session-resume launch --claim ID at rust/pg-session-resume/src/main.rs::run. Run a detached wrapper process group with PG_RESUME_CLAIM and exact worktree. Pass the original handle and whole prompt as one argv element, without shell evaluation. Recovery adopts only sidecar identity tied to claim, cwd and start time. The wrapper stage is callable from the later tick state machine. Land after the findings-contract slice because both edit the same CLI/module roots and lifecycle guide. When scope overlaps, rebase and retain the earlier entry point. The supervisor may observe the stable lock or the sidecar, but never probes liveness by locking the replaceable JSON inode. Call the findings slice’s read_findings_pair in rust/pg-session-resume/src/contract.rs with the claim-bound lane, round and reviewed head before constructing argv. A missing or invalid pair cannot spawn the child. The published pair’s exact validated string is the only prompt argv element. Expose `read_claim_sidecar(state_dir: &Path, claim: &str) -> Result<Option<ClaimSidecar>, LaunchError>` in the new rust/pg-session-resume/src/launch.rs for the later tick and fixture. It reads the claim-specific JSON, binds its recorded claim identity and never acquires the replaceable JSON inode as a lock.
 
 ## Reuse
 
@@ -54,12 +54,10 @@ Run the card’s check command: `for selected in 'binary(=launch) & test(=sideca
 
 ## Prerequisites for dispatch
 
-The docs-map owner must land a separate policy change mapping rust/pg-session-resume/** to docs/SESSION-LIFECYCLE.md before this card is admitted. Compute the canonical fragment from that exact source pattern with rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path, and reconcile docs-map.d/unmapped.json if the mapping covers existing inventory paths.
+The docs-map owner registers the proposed keeper item plangraph:SESSION-CLOSE-DOCS-MAP and lands its mapping of rust/pg-session-resume/** to docs/SESSION-LIFECYCLE.md before this card is admitted. Compute the canonical fragment from that exact source pattern with rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path, and reconcile docs-map.d/unmapped.json if the mapping covers existing inventory paths.
 
 The implementation card uses the already-landed mapping. It carries no unresolved fragment path or policy edit.
 
 ## Open questions
 
 - Q1. How is an OpenCode exec receipt distinguished from an attempted spawn? A (default) Use positive exec confirmation for the exact claim and persist receipt state before allowing settlement. B Require a harness-level acknowledgement if the launcher cannot distinguish exec from failure.
-
-Resolve the docs-map placeholder through the repository fragment naming rule before dispatch. New source and test mappings must point to the documentation in the write set.

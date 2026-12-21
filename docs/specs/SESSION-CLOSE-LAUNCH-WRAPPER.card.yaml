@@ -15,7 +15,10 @@
         "rust/pg-session-resume/src/main.rs",
         "docs/SESSION-LIFECYCLE.md",
         "capabilities.toml",
-        "rust/pg-session-resume/tests/common/mod.rs"
+        "rust/pg-session-resume/tests/common/mod.rs",
+        "rust/pg-session-resume/src/contract.rs",
+        "rust/pg-session-resume/src/deliver.rs",
+        "docs/specs/SESSION-CLOSE-FINDINGS-CONTRACT.md"
       ],
       "write_set": [
         "rust/pg-session-resume/src/launch.rs",
@@ -130,7 +133,19 @@
       {
         "owner": "docs-map owner",
         "source": "rust/pg-session-resume/**",
-        "target": "docs/SESSION-LIFECYCLE.md"
+        "target": "docs/SESSION-LIFECYCLE.md",
+        "keeper_key": "plangraph:SESSION-CLOSE-DOCS-MAP",
+        "key_status": "proposed for registration"
+      }
+    ],
+    "dependencies": [
+      {
+        "key": "plangraph:SESSION-CLOSE-FINDINGS-CONTRACT",
+        "requirement": "Shared reader, producer and status/head contract landed."
+      },
+      {
+        "key": "plangraph:SESSION-CLOSE-DOCS-MAP",
+        "requirement": "Proposed for registration. Package-wide lifecycle source mapping landed."
       }
     ]
   }

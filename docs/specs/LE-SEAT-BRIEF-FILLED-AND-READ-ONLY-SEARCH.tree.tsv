@@ -8,7 +8,8 @@ docs/REVIEW-METHOD.md	write	yes	E1 E2	changed
 capabilities.toml	write	yes	E2	changed
 changelog.d/LE-SEAT-BRIEF-FILLED-AND-READ-ONLY-SEARCH.md	write	yes	B1 B2	new
 rust/pg-spawnd/src/prompt.rs	write	yes	E1 E2	changed
-rust/pg-spawnd/src/agent_read_tools.rs	write	yes	E2	new
+rust/pg-spawnd/src/agent_read_tools.rs	write	yes	E2	changed
+docs/SPAWNER.md	write	yes	E2	changed
 src/plangraph/review/review_brief.md	read	yes	E1	reference
 rust/pg-spawnd/src/pre_review.rs	read	yes	E1	reference
 rust/pg-spawnd/src/native_writer_review.rs	read	yes	E1	reference
@@ -26,3 +27,4 @@ capabilities.toml	read	yes	E1	reference
 rust/pg-spawnd/src/main.rs	read	yes	E1	reference
 src/plangraph/spawner/opencode_isolation.py	read	yes	E1	reference
 docs/specs/LE-CODE-NAVIGATION-DONE-ITEMS-NEVER-REACHED-THE-WRITER-HOSTS.md	read	yes	E1	reference
+docs/specs/LE-CODE-NAVIGATION-DONE-ITEMS-NEVER-REACHED-THE-WRITER-HOSTS.tree.tsv	read	yes	E2	reference

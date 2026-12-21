@@ -10,6 +10,7 @@ changelog.d/SESSION-AUTO-CLOSE-S1.md	write	yes	B1	new
 rust/pg-spawnd/src/session/runtime_record.rs	write	yes	E1	new
 rust/pg-spawnd/Cargo.toml	write	yes	E1 X1	changed
 rust/Cargo.lock	write	yes	E1 X1	changed
+rust/pg-spawnd/tests/fleet_launch_parity.rs	write	yes	E1 B1 X1	changed
 rust/pg-session-resume/src/record.rs	read	yes	E1	reference
 rust/pg-session-resume/src/system.rs	read	yes	E1	reference
 rust/pg-session-resume/tests/system_reap.rs	read	yes	E1	reference
@@ -24,3 +25,4 @@ docs/spawner-sessions.md	read	yes	E1	reference
 rust/pg-session-resume/src/engine.rs	read	yes	E1	reference
 rust/pg-session-resume/tests/lifecycle.rs	read	yes	E1	reference
 rust/pg-session-resume/Cargo.toml	read	yes	E1	reference
+rust/pg-spawnd/tests/fleet_launch_parity.rs	read	yes	E1 X1	reference
