@@ -287,6 +287,8 @@ impl LaunchAdapter {
         if defer_inline == Some(Value::Bool(true)) {
             defer_inline_rendering(&mut request)?;
         }
+        let bind_helium =
+            self.program.is_none() && crate::cli_review::legacy_helium_launch(&mut request);
         let bytes = serde_json::to_vec(&request).map_err(|_| invalid())?;
         if self.program.is_none() && bytes.len() > MAX_ADAPTER_BYTES {
             return Err(crate::placement::parameter(
@@ -356,6 +358,9 @@ impl LaunchAdapter {
             0 if stdout.len() <= MAX_ADAPTER_BYTES => {
                 #[allow(unused_mut)]
                 let mut launch = PreparedLaunch::from(parse(&stdout)?);
+                if bind_helium {
+                    crate::cli_review::bind_helium_argv(&mut launch.spec.argv)?;
+                }
                 if request["role"] == "review" && request["leg"]["harness"] == "opencode" {
                     let managed = opencode::managed_config_dir(&launch.spec.env);
                     opencode::prepare(&mut launch.spec, &self.opencode_config_dirs, &managed)

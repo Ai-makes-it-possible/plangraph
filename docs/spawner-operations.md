@@ -90,7 +90,7 @@ Gemini Flash models are retired by operator order (2026-11-14); requests fail
 with `gemini_flash_retired` and name `agy-gemini-4-hydrogen` as replacement.
 D-5903 enables Hydrogen high for implement and medium for read-only tools review (agy plan mode); both remain unwitnessed.
 
-For Gemini, the Rust `agy-cli` selector accepts `gemini-4-hydrogen-high`,
+For Gemini, the Rust `agy-cli` selector accepts `gemini-helium-high`,
 and `gemini-4-neon-high` when the planner returns them. D-6957 holds Neon medium for cost.
 It filters Argon and Carbon from the candidates before seat admission.
 

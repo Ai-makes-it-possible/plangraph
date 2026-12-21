@@ -25,7 +25,7 @@ fn explicit_codex_probe_keeps_ids_and_ranks_in_sync() {
             assert!(!ids[..position].iter().any(|earlier| earlier == id));
             assert!(ranks[id].is_u64(), "missing rank for {id}");
         }
-        assert_eq!(ranks[codex], 5);
+        assert_eq!(ranks[codex], 7);
         assert_eq!(ranks.contains_key("codex"), codex == "codex");
         let result = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
             .args(["render-review-order", "--load"])
@@ -47,7 +47,7 @@ fn review_projection_transport_failure_keeps_packaged_data() {
     let catalog = checkout.join("catalog/ai-registry.json");
     let load = |file: &std::path::Path| projection(&["--load"], file, &["gpt-6.2-sol-medium"]);
     let packaged = load(&checkout.join("src/plangraph/config/spawner-review-order.json"));
-    assert_eq!(packaged["native"]["ids"][0], "agy-gemini-4-hydrogen-high");
+    assert_eq!(packaged["native"]["ids"][0], "agy-gemini-helium-high");
     let catalog = projection(&["--catalog"], &catalog, &[]);
     assert!(catalog["models"]
         .as_object()
@@ -169,11 +169,11 @@ print(json.dumps({
     assert_eq!(
         &ids[..5],
         serde_json::json!([
-            "agy-gemini-4-hydrogen-high",
+            "agy-gemini-helium-high",
+            "opencode-go-subq-savant",
             "opencode-go-muse-ember",
             "opencode-meta-muse-ember",
-            "opencode-go-subq-savant",
-            "opencode-go-deepseek-v4-flash",
+            "claude-sonnet-5-5-high",
         ])
         .as_array()
         .unwrap()

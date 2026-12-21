@@ -19,7 +19,7 @@ fn review_order_load_recovers_unusable_package_data() {
         let mut output = Vec::new();
         execute(&["--load".into(), path.display().to_string()], &mut output).unwrap();
         let policy: serde_json::Value = serde_json::from_slice(&output).unwrap();
-        assert_eq!(policy["native"]["ids"][0], "agy-gemini-4-hydrogen-high");
+        assert_eq!(policy["native"]["ids"][0], "agy-gemini-helium-high");
         assert_eq!(policy["required"]["ids"][0], "opencode-go-muse-ember");
     }
 }
@@ -95,15 +95,15 @@ fn policy_prioritizes_available_legs_and_preserves_required_slots() {
     let mut available = [
         "opencode-go-subq-savant",
         "opencode-go-muse-ember",
-        "agy-gemini-4-hydrogen-high",
+        "agy-gemini-helium-high",
     ];
     available.sort_by_key(|leg| policy.native.ranks[leg]);
     assert_eq!(
         available,
         [
-            "agy-gemini-4-hydrogen-high",
-            "opencode-go-muse-ember",
-            "opencode-go-subq-savant"
+            "agy-gemini-helium-high",
+            "opencode-go-subq-savant",
+            "opencode-go-muse-ember"
         ]
     );
     assert_eq!(

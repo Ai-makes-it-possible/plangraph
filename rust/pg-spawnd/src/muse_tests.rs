@@ -112,12 +112,25 @@ fn muse_probe_checks_the_acknowledgement_and_reports_refusals() {
 
 #[test]
 fn muse_is_the_first_fallback_slot_when_its_native_leg_is_routed() {
-    let route = json!({"legs":[seat(OPENCODE_MUSE,"muse"),leg(),seat(SUBQ,"subq")]});
+    let meta = seat("opencode-meta-muse-ember", "meta");
+    let route = json!({"legs":[meta,seat(OPENCODE_MUSE,"muse"),leg(),seat(SUBQ,"subq")]});
     let plans = crate::seat_fallback::seat_plans(&route)
         .map_err(|e| e.into_error_data().message)
         .unwrap();
     assert_eq!(plans[0]["first_leg"], *leg());
-    assert_eq!(plans[0]["legs"][1]["id"], OPENCODE_MUSE);
+    let choices = plans[0]["legs"].as_array().unwrap();
+    assert_eq!(
+        choices
+            .iter()
+            .map(|leg| leg["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            leg()["id"].as_str().unwrap(),
+            OPENCODE_MUSE,
+            "opencode-meta-muse-ember"
+        ]
+    );
+    assert!(choices.iter().all(|leg| leg["effort"] == "max"));
     assert_eq!(plans[1]["first_leg"]["id"], SUBQ);
 }
 

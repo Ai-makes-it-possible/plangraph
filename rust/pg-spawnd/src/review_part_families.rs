@@ -247,7 +247,11 @@ fn repository_seat_plans(route: &Value) -> Result<Vec<Value>, ToolError> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|leg| leg["tool_mode"] == "tools")
+        .filter(|leg| leg["tool_mode"] == "tools"
+            && leg["id"]
+                .as_str()
+                .and_then(pg_worker_core::review_split::required_review_leg)
+                .is_some())
         .collect::<Vec<_>>());
     crate::seat_fallback::seat_plans(&tools_route)
 }

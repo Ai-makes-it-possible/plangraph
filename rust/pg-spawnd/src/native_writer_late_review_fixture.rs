@@ -9,7 +9,7 @@ pub(super) fn write_review_transport_fixture(
 ) -> std::io::Result<()> {
     let route = r#"import json, sys
 if sys.argv[sys.argv.index('--state') + 2] == 'route':
-    print(json.dumps({'legs': [{'id': 'agy-gemini-4-hydrogen-high'}], 'skipped': []}))
+    print(json.dumps({'legs': [{'id': 'agy-gemini-helium-high'}], 'skipped': []}))
     sys.exit(0)
 "#;
     fs::write(cli, format!("{route}{}", script.as_ref()))

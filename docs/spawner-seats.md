@@ -189,9 +189,11 @@ registered non-inventory host carrying the admitted repository.
 
 Require this verified host evidence at the integration head before offering it
 for landing. Lane fast-check receipts and hosted CI reports cannot satisfy it.
-Host suite deliveries are recorded under `full-host-suite-deliveries/` in
-the Git common state directory. Use the explicit stamp check above to verify
-the report for the candidate head.
+The producer records the admitted host, run, job, repository and digest in
+`full-host-suite-deliveries/` beside the site registry. Keep the registry and
+its delivery directory outside the candidate checkout and its Git common
+directory. Landing and oversight revalidate the delivery against the current
+registry. Use the explicit stamp check above to verify the candidate report.
 
 ## Consecutive silent reviews
 

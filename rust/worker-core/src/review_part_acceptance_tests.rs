@@ -398,3 +398,21 @@ fn review_part_s11_reuses_only_unchanged_scopes_and_preserves_original_runs() {
     new.criteria_digest = "new criteria".into();
     assert!(reusable_part_receipts(&new, &prior).is_empty());
 }
+
+/// Muse alternates share retry state and cannot supply a required chain vote.
+#[test]
+fn muse_transport_aliases_share_retry_identity_without_required_seat_credit() {
+    let muse = &REQUIRED_LEGS[0];
+    assert_eq!(
+        required_review_leg(muse.id).map(|seat| seat.id),
+        Some(muse.id)
+    );
+    for id in ["muse-ember-1.1", "opencode-meta-muse-ember"] {
+        assert!(required_review_leg(id).is_none(), "{id}");
+        assert_eq!(
+            review_retry_slot(id).map(|seat| (seat.id, seat.family)),
+            Some((muse.id, "muse"))
+        );
+    }
+    assert!(review_retry_slot("unknown-muse-leg").is_none());
+}

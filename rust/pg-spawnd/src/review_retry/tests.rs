@@ -190,7 +190,7 @@ fn non_cli_fallthrough_clears_previous_diff_binding() {
     let base = "a".repeat(40);
     let head = "b".repeat(40);
     let previous =
-        json!({"id":"agy-gemini-4-hydrogen-high","harness":"agy","model":"gemini-4-hydrogen-high"});
+        json!({"id":"agy-gemini-helium-high","harness":"agy","model":"gemini-helium-high"});
     let leg = json!({"id":"fixture-fallback","harness":"opencode"});
     let mut record = runs::create(
         state.path(),
@@ -251,9 +251,9 @@ fn non_cli_fallthrough_clears_previous_diff_binding() {
 fn a_retry_into_a_saturated_leg_is_skipped_and_a_free_leg_keeps_its_slot_on_the_record() {
     let state = tempfile::tempdir().unwrap();
     let hydrogen =
-        json!({"id":"agy-gemini-4-hydrogen-high","harness":"agy","model":"gemini-4-hydrogen-high"});
+        json!({"id":"agy-gemini-helium-high","harness":"agy","model":"gemini-helium-high"});
     let weak = json!({"id":"opencode-go-deepseek-v4-flash","harness":"opencode"});
-    let policy = json!({"legs":{"agy-gemini-4-hydrogen-high":1},"queue_wait_seconds":900.0});
+    let policy = json!({"legs":{"agy-gemini-helium-high":1},"queue_wait_seconds":900.0});
     // Another seat holds the one hydrogen slot.
     let held = crate::seat_admission::reserve_now(state.path(), &hydrogen, &policy)
         .ok()
@@ -280,7 +280,7 @@ fn a_retry_into_a_saturated_leg_is_skipped_and_a_free_leg_keeps_its_slot_on_the_
     assert!(next(&mut record, args, &weak, 1, None, &mut None).is_none());
     let saved = record.to_value();
     let skipped = &saved["attempts"][1];
-    assert_eq!(skipped["leg"]["id"], "agy-gemini-4-hydrogen-high");
+    assert_eq!(skipped["leg"]["id"], "agy-gemini-helium-high");
     assert_eq!(skipped["status"], "skipped");
     assert!(skipped["skip_reason"]
         .as_str()

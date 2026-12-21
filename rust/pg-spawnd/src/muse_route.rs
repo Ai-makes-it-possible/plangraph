@@ -297,8 +297,22 @@ fn admit_slot(
         match reservation {
             Ok(reservation) => {
                 let mut plan = route.clone();
-                plan["first_leg"] = (*candidate).clone();
-                plan["legs"] = json!(candidates[index..]);
+                let legs: Vec<_> = candidates[index..]
+                    .iter()
+                    .map(|&candidate| {
+                        let mut leg = candidate.clone();
+                        if let Some(effort) = leg["id"]
+                            .as_str()
+                            .and_then(pg_worker_core::review_split::review_retry_slot)
+                            .and_then(|seat| seat.effort)
+                        {
+                            leg["effort"] = json!(effort);
+                        }
+                        leg
+                    })
+                    .collect();
+                plan["first_leg"] = legs[0].clone();
+                plan["legs"] = json!(legs);
                 plan["smart_review_candidates"] = Value::Null;
                 return Ok((plan, reservation));
             }

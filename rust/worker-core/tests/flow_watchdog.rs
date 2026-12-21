@@ -158,7 +158,7 @@ fn ruled_review_leg_alerts_once_after_an_hour_of_reviews_elsewhere() {
         "coding_vm_runs":0,"worker_idle":false,"host_drift":false,
         "closes_recent":4,"closes_previous":4,
         "review_leg_activity":{"window_seconds":3599,
-            "first_leg":"agy-gemini-4-hydrogen-high","served":{"neon":5}}});
+            "first_leg":"agy-gemini-helium-high","served":{"neon":5}}});
     assert!(run(&snapshot, dir.path()).status.success());
     let pending = dir.path().join("pending.json");
     assert!(!pending.exists());
@@ -169,12 +169,12 @@ fn ruled_review_leg_alerts_once_after_an_hour_of_reviews_elsewhere() {
     let event: serde_json::Value = serde_json::from_str(&first).unwrap();
     let message = event["message"].as_str().unwrap();
     assert_eq!(message.lines().count(), 1);
-    assert!(message.contains("review-leg-unserved leg=\"agy-gemini-4-hydrogen-high\""));
+    assert!(message.contains("review-leg-unserved leg=\"agy-gemini-helium-high\""));
 
     snapshot["review_leg_activity"]["served"]["neon"] = 6.into();
     assert!(run(&snapshot, dir.path()).status.success());
     assert_eq!(fs::read_to_string(&pending).unwrap(), first);
-    snapshot["review_leg_activity"]["served"]["agy-gemini-4-hydrogen-high"] = 1.into();
+    snapshot["review_leg_activity"]["served"]["agy-gemini-helium-high"] = 1.into();
     assert!(run(&snapshot, dir.path()).status.success());
     assert_eq!(fs::read_to_string(dir.path().join("active")).unwrap(), "");
 }

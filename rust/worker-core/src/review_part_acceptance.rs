@@ -47,12 +47,17 @@ pub const REQUIRED_PART_FAMILIES: [&str; REQUIRED_SEATS] =
 /// Alternate routes for the Muse family, ordered after its OpenCode Go leg.
 pub const MUSE_REVIEW_ALTERNATES: [&str; 1] = ["opencode-meta-muse-ember"];
 
-/// Resolve a candidate or same-family Muse alternate against the ordered chain.
+/// Resolve only a D-7340 chain leg for required-seat admission and voting.
 pub fn required_review_leg(id: &str) -> Option<&'static ReviewSeat> {
+    REQUIRED_LEGS.iter().find(|leg| leg.id == id)
+}
+
+/// Resolve a retry slot, including transports that share the Muse retry budget.
+pub fn review_retry_slot(id: &str) -> Option<&'static ReviewSeat> {
     if id == "muse-ember-1.1" || MUSE_REVIEW_ALTERNATES.contains(&id) {
         return Some(&REQUIRED_LEGS[0]);
     }
-    REQUIRED_LEGS.iter().find(|leg| leg.id == id)
+    required_review_leg(id)
 }
 
 impl ReviewSeat {

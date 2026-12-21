@@ -11,7 +11,7 @@ fn alpha_regression_seat_usage_accepts_absent_policy() {
 use serde_json::json;
 use std::cell::RefCell;
 
-const HYDROGEN: &str = "agy-gemini-4-hydrogen-high";
+const HYDROGEN: &str = "agy-gemini-helium-high";
 
 fn leg(id: &str) -> Value {
     let harness = if id.starts_with("opencode") {

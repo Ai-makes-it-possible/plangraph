@@ -248,11 +248,11 @@ fn route_counts_only_chain_legs_towards_the_required_pair() {
     let mut with_extra = part("alpha", H, "gpt", "deepseek");
     with_extra
         .seats
-        .push(seat("alpha", 3, "agy-gemini-4-hydrogen-high", "google"));
+        .push(seat("alpha", 3, "agy-gemini-helium-high", "google"));
     let mut input = go(vec![with_extra]);
     let row = go_row_ok(&input).unwrap();
     assert!(
-        row.contains("leg agy-gemini-4-hydrogen-high reviewer google"),
+        row.contains("leg agy-gemini-helium-high reviewer google"),
         "{row}"
     );
     input.parts[0].seats.remove(1);

@@ -404,18 +404,6 @@ fn split_executor_stops_after_repeated_launch_failures() {
     assert_eq!(result["passed"], false);
 }
 
-#[cfg(unix)]
-pub(super) fn fixture_runs(state: &Path) -> crate::runs::Runs {
-    use pg_worker_core::run::{group::Confinement, supervise::Config, supervisor::SupervisorCfg};
-    let supervisor = pg_worker_core::run::supervisor::Supervisor::new(SupervisorCfg::new(Config {
-        state_dir: state.to_owned(),
-        confinement: Confinement::Plain,
-        ..Config::default()
-    }))
-    .unwrap();
-    crate::runs::Runs::new(std::sync::Arc::new(supervisor))
-}
-
 /// Native dispatch records exhausted parts even when a third leg is available.
 #[cfg(unix)]
 #[test]

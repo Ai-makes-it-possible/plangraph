@@ -18,7 +18,10 @@ pub(crate) use binding::{completed as binding_completed, Dispatch};
 
 #[path = "review_route.rs"]
 mod route;
-pub(crate) use route::{eligible, kind, select, NO_LEG, SONNET_HIGH_MODEL};
+pub(crate) use route::{
+    bind_helium_argv, eligible, helium_catalog_leg, kind, legacy_helium_launch, select, NO_LEG,
+    SONNET_HIGH_MODEL,
+};
 pub(crate) fn cwd(
     args: &Args,
     fallback: std::path::PathBuf,
@@ -237,7 +240,7 @@ fn quota_args(record: &RunRecord, leg: &Value, card: &Value) -> Option<Vec<Strin
     let mut argv = vec![
         "quota-result".into(),
         "--model".into(),
-        leg["model"].as_str()?.into(),
+        route::adapter_quota_model(leg)?.into(),
         "--harness".into(),
         leg["harness"].as_str()?.into(),
         "--error".into(),

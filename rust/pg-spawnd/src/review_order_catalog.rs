@@ -84,6 +84,24 @@ struct Projection<'a> {
     probe: Order<'a>,
 }
 
+/// Return the priority of the opening D-7362/D-7363 review legs from the catalog.
+pub(crate) fn preferred_review_rank(id: &str) -> usize {
+    static PREFERRED: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+        let registry: Registry = serde_json::from_str(BUILTIN_CATALOG).expect("valid AI registry");
+        registry
+            .policy
+            .spawner_review_order
+            .into_iter()
+            .take(6)
+            .map(|seat| seat.key().to_owned())
+            .collect()
+    });
+    PREFERRED
+        .iter()
+        .position(|preferred| preferred == id)
+        .unwrap_or(usize::MAX)
+}
+
 /// Compile native priorities, protected priorities and the active probe candidate order.
 fn compile(policy: &Policy) -> Result<Projection<'_>, String> {
     let ids: Vec<&str> = policy.spawner_review_order.iter().map(Seat::key).collect();

@@ -360,14 +360,11 @@ writer family. `opencode-go-deepseek-v4-flash` can substitute for SubQ.
 (`meta/muse-ember-1.1`) ranked directly after as the Meta API fallback (skipped with
 `missing_key: META_API_KEY` while the key is absent). `opencode-go-subq-savant`
 (`opencode-go/subq-savant-1.4-free`, family `subq`, 4,194,304-token window, `benchmark_optional=True`)
-routes `research` and `review` only (never `implement` or `REVIEW_REQUIRED`); cards whose
-estimate exceeds the `1m` window class prefer it first while smaller cards do not. Rule 3.66(f10), D-6738 and D-6787,
-route ordinary Claude heads to Hydrogen-high and use eligible smart legs for other heads.
-When the preferred smart seat is limited or its native admission slots are full, the
-two weak seats launch as a group. A smart run with no verdict tries eligible smart
-alternates first. The protected credential, train, and separate GPT-head policies keep their own routes.
-For an exact GPT-head diff, Hydrogen-high and MiMo Pro (bounded repository tools)
-precede eligible Claude fallbacks.
+serves research and review and participates in the D-7340 required review chain.
+D-7362/D-7363 prefer Helium high for ordinary native reviews, followed by SubQ
+or Muse Ember at max effort.
+Sonnet high follows when Helium and the SubQ/Muse alternatives are unavailable.
+Protected, witnessed and paired reviews keep their own seat requirements.
 A review route that cannot seat its families refuses before any run is queued, base admission or context pack, with `two distinct review families unavailable: seated <families>; missing <family> (<leg>: <skip reason>), ...` (`planner.seats.plan_refusal_reason`).
 An ordinary required review pair takes the first two distinct canonical families
 from the admitted route, outside the writer and caller exclusions. A shortage
@@ -401,12 +398,9 @@ invalid limit refuses that leg. Launch preparation checks the provider file agai
 passes the bound to the daemon for diff assembly and final prompt admission.
 Sol and Astra declare 1,000,000 tokens, including effort variants and native sessions.
 Smaller spawn routes use 55% of declared leg context. Legs without a bound and keeper budgets use the 55% class share.
-The Rust catalog projection for D-7215 (`REVIEW-ORDER-HYDROGEN-MUSE-SUBQ`)
-ranks Hydrogen high, Muse Ember, then SubQ for ordinary native reviews. The
-projection keeps Muse and SubQ ahead of Hydrogen for protected reviews and
-ranks registered probe candidates such as Kimi K3.1 Pro ahead of late Argon
-fallbacks. The Python planner in this checkout uses the D-7192 Muse-first
-seat order.
+The Rust catalog projection sets native review and probe order. The required
+chain starts with admitted OpenCode Go families under D-7340. The frozen
+Python adapter supplies the AGY launch template for the native Helium slot.
 Neon medium is on operator cost hold (D-6957). Repository-required reviews admit OpenCode Go DeepSeek and GLM tools legs, which get checkout reads and scoped test commands.
 A retry clears the previous attempt's reviewer attribution before starting the next leg.
 The retry unit tests cover fallback order, transport retries, and seat reservations.

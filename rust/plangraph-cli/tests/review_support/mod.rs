@@ -138,7 +138,7 @@ if verb == "route":
         print(json.dumps({{"first_leg": legs[0], "legs": legs}}))
         sys.exit(0)
     if MODE in ("agy_build", "opencode_tools"):
-        leg_id, harness = ("agy-gemini-4-hydrogen-high", "agy") if MODE == "agy_build" else ("mimo-v2.6-pro", "opencode")
+        leg_id, harness = ("agy-gemini-helium-high", "agy") if MODE == "agy_build" else ("mimo-v2.6-pro", "opencode")
         leg = {{"id": leg_id, "family": SEAT_FAMILY, "harness": harness, "tool_mode": "tools", "max_request_tokens": max_tok}}
         print(json.dumps({{"first_leg": leg, "legs": [leg]}}))
         sys.exit(0)

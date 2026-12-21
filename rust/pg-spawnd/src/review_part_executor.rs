@@ -82,7 +82,7 @@ pub(crate) fn run<L: Into<PreparedLaunch>>(
     // Retry the same native slot when quota changes which route leg serves it.
     let leg_id = leg["id"].as_str().unwrap_or_default();
     let slot = if native {
-        pg_worker_core::review_split::required_review_leg(leg_id).map_or(leg_id, |seat| seat.id)
+        pg_worker_core::review_split::review_retry_slot(leg_id).map_or(leg_id, |seat| seat.id)
     } else {
         leg_id
     };

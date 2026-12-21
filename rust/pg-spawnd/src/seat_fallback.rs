@@ -144,12 +144,13 @@ pub(crate) fn seat_plans(open_route: &Value) -> Result<Vec<Value>, ToolError> {
                         .cloned(),
                 );
             }
-            let leg = candidates.first_mut()?;
             if let Some(effort) = seat.effort {
-                leg["effort"] = json!(effort);
+                for candidate in &mut candidates {
+                    candidate["effort"] = json!(effort);
+                }
             }
             let mut plan = open_route.clone();
-            plan["first_leg"] = leg.clone();
+            plan["first_leg"] = candidates.first()?.clone();
             plan["legs"] = json!(candidates);
             Some(plan)
         })

@@ -7,6 +7,10 @@ use pg_worker_core::review_split::retired_argon_review;
 use serde_json::{json, Value};
 
 pub(crate) const SONNET_HIGH_MODEL: &str = "claude-sonnet-5-5-high";
+pub(crate) const HELIUM_ID: &str = "agy-gemini-helium-high";
+const HELIUM_MODEL: &str = "gemini-helium-high";
+const LEGACY_ID: &str = "agy-gemini-4-hydrogen-high";
+const LEGACY_MODEL: &str = "gemini-4-hydrogen-high";
 
 /// Read a native CLI review harness selector from the requested leg.
 pub(crate) fn kind(args: &Args) -> Option<&str> {
@@ -20,10 +24,8 @@ pub(crate) fn eligible(leg: &Value) -> bool {
     crate::muse::is_muse(leg)
         || matches!(
             (leg["harness"].as_str(), leg["model"].as_str()),
-            (
-                Some("agy"),
-                Some("gemini-4-hydrogen-high" | "gemini-4-neon-high")
-            ) | (Some("agy" | "claude"), Some(SONNET_HIGH_MODEL))
+            (Some("agy"), Some(HELIUM_MODEL | "gemini-4-neon-high"))
+                | (Some("agy" | "claude"), Some(SONNET_HIGH_MODEL))
         )
 }
 
@@ -47,6 +49,10 @@ pub(crate) fn select(args: &Args, text: String) -> Result<String, ToolError> {
     let had_leg = !plan["first_leg"].is_null()
         || plan["legs"].as_array().is_some_and(|legs| !legs.is_empty());
     remove_retired_review_legs(&mut plan);
+    project_helium(&mut plan);
+    if args.get("role").and_then(Value::as_str) == Some("review") {
+        apply_native_review_order(args, &mut plan)?;
+    }
     let Some(kind) = kind else {
         if had_leg
             && plan["first_leg"].is_null()
@@ -57,7 +63,7 @@ pub(crate) fn select(args: &Args, text: String) -> Result<String, ToolError> {
         return Ok(plan.to_string());
     };
     let harness = if kind == "agy-cli" { "agy" } else { "claude" };
-    let legs: Vec<_> = plan["legs"]
+    let mut legs: Vec<_> = plan["legs"]
         .as_array()
         .ok_or_else(|| parameter("invalid review route"))?
         .iter()
@@ -65,9 +71,155 @@ pub(crate) fn select(args: &Args, text: String) -> Result<String, ToolError> {
         .filter(|l| eligible(l) && l["harness"] == harness)
         .cloned()
         .collect();
+    if let Some(index) = legs.iter().position(|leg| leg["id"] == HELIUM_ID) {
+        let helium = legs.remove(index);
+        legs.insert(0, helium);
+    }
     plan["first_leg"] = legs.first().cloned().ok_or_else(|| parameter(NO_LEG))?;
     plan["legs"] = json!(legs);
     Ok(plan.to_string())
+}
+
+/// Translate an admitted legacy AGY slot in route records and capacity keys.
+fn project_helium(value: &mut Value) {
+    match value {
+        Value::String(text) if text == LEGACY_ID => *text = HELIUM_ID.into(),
+        Value::String(text) if text == LEGACY_MODEL => *text = HELIUM_MODEL.into(),
+        Value::Array(rows) => rows.iter_mut().for_each(project_helium),
+        Value::Object(fields) => {
+            if let Some(limit) = fields.remove(LEGACY_ID) {
+                fields.entry(HELIUM_ID).or_insert(limit);
+            }
+            fields.values_mut().for_each(project_helium);
+        }
+        _ => {}
+    }
+}
+
+/// Prefer the catalog review order within the admitted ordinary review candidates.
+fn apply_native_review_order(args: &Args, plan: &mut Value) -> Result<(), ToolError> {
+    let explicit_helium = args
+        .get("leg")
+        .or_else(|| args.get("model"))
+        .and_then(Value::as_str)
+        .is_some_and(|id| matches!(id, HELIUM_ID | HELIUM_MODEL));
+    let card = args.get("card").unwrap_or(&Value::Null);
+    let ordinary = args.get("leg").is_none()
+        && args.get("model").is_none()
+        && args.get("seats") != Some(&json!(true))
+        && card["required_review_pair"] != true
+        && card["review_parts"] != true
+        && card["witness_required"] != true;
+    if !ordinary && !explicit_helium {
+        return Ok(());
+    }
+    let Some(legs) = plan.get_mut("legs").and_then(Value::as_array_mut) else {
+        return Ok(());
+    };
+    let rank = |leg: &Value| {
+        if crate::muse::is_muse(leg) {
+            return crate::review_order_catalog::preferred_review_rank("opencode-go-muse-ember");
+        }
+        leg["id"].as_str().map_or(
+            usize::MAX,
+            crate::review_order_catalog::preferred_review_rank,
+        )
+    };
+    if explicit_helium && !legs.iter().any(|leg| leg["id"] == HELIUM_ID) {
+        return Err(parameter("Helium is not admitted on this review route"));
+    }
+    if !legs.iter().any(|leg| rank(leg) != usize::MAX) {
+        return Ok(());
+    }
+    legs.sort_by_key(rank);
+    for leg in legs.iter_mut().filter(|leg| rank(leg) != usize::MAX) {
+        if let Some(effort) = leg["id"]
+            .as_str()
+            .and_then(pg_worker_core::review_split::review_retry_slot)
+            .and_then(|seat| seat.effort)
+        {
+            leg["effort"] = json!(effort);
+        }
+    }
+    if explicit_helium && args.get("no_fallthrough") == Some(&json!(true)) {
+        legs.truncate(1);
+    }
+    let first = legs[0].clone();
+    let smart: Vec<_> = legs
+        .iter()
+        .filter(|leg| rank(leg) != usize::MAX)
+        .map(|leg| leg["id"].clone())
+        .collect();
+    plan["first_leg"] = first.clone();
+    if plan["smart_review_candidates"]
+        .as_array()
+        .is_some_and(|ids| !ids.is_empty())
+        || plan["reasons"]
+            .as_array()
+            .is_some_and(|tags| tags.iter().any(|tag| tag == "smart_review_weak_pair"))
+    {
+        let mut tags = plan["reasons"].as_array().cloned().unwrap_or_default();
+        tags.retain(|tag| tag != "smart_review_weak_pair");
+        if !tags
+            .iter()
+            .any(|tag| tag == "smart_review_seat" || tag == "smart_review_muse_seat")
+        {
+            tags.push(json!("smart_review_seat"));
+        }
+        plan["reasons"] = json!(tags);
+        plan["smart_review_candidates"] = json!(smart);
+        plan["review_seats"] = json!([first.clone()]);
+        if let Some(coverage) = plan["seat_coverage"].as_array_mut() {
+            coverage.truncate(1);
+            if let Some(row) = coverage.first_mut() {
+                row["leg"] = first["id"].clone();
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Keep the frozen launch adapter on its registered AGY template.
+pub(crate) fn legacy_helium_launch(request: &mut Value) -> bool {
+    if request["role"] != "review" || request["leg"]["id"] != HELIUM_ID {
+        return false;
+    }
+    request["leg"]["id"] = json!(LEGACY_ID);
+    request["leg"]["model"] = json!(LEGACY_MODEL);
+    true
+}
+
+/// Quota results must book the same AGY slot the frozen planner reads.
+pub(super) fn adapter_quota_model(leg: &Value) -> Option<&str> {
+    let model = leg["model"].as_str()?;
+    Some(if leg["harness"] == "agy" && model == HELIUM_MODEL {
+        LEGACY_MODEL
+    } else {
+        model
+    })
+}
+
+/// Bind the admitted model to the AGY command without changing its sandbox or prompt.
+pub(crate) fn bind_helium_argv(argv: &mut [String]) -> Result<(), ToolError> {
+    let model = argv
+        .windows(2)
+        .position(|pair| pair[0] == "--model" && pair[1] == LEGACY_MODEL)
+        .ok_or_else(|| parameter("Helium review template did not supply the expected AGY model"))?;
+    argv[model + 1] = HELIUM_MODEL.into();
+    Ok(())
+}
+
+/// Expose the native Helium review reference through the adapter catalog.
+pub(crate) fn helium_catalog_leg(
+    rows: &[crate::leg_ref::LegRef],
+) -> Option<crate::leg_ref::LegRef> {
+    rows.iter()
+        .any(|row| row.id == LEGACY_ID && row.roles.iter().any(|role| role == "review"))
+        .then(|| crate::leg_ref::LegRef {
+            id: HELIUM_ID.into(),
+            model: HELIUM_MODEL.into(),
+            roles: vec!["review".into()],
+        })
 }
 
 /// Drop retired seats from the route and its candidate, slot, and fallback projections.
@@ -121,6 +273,42 @@ fn remove_retired_review_legs(plan: &mut Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Priority uses only the legs admitted by the serving route.
+    #[test]
+    fn ordinary_review_prefers_helium_then_gateway_then_sonnet() {
+        let args = json!({"role":"review"});
+        let helium = json!({"id":LEGACY_ID,"model":LEGACY_MODEL,"harness":"agy"});
+        let subq = json!({"id":"opencode-go-subq-savant","harness":"opencode"});
+        let muse = json!({"id":"opencode-go-muse-ember","harness":"opencode"});
+        let meta = json!({"id":"opencode-meta-muse-ember","harness":"opencode"});
+        let sonnet = json!({"id":SONNET_HIGH_MODEL,"harness":"claude"});
+        for (legs, first) in [
+            (
+                vec![sonnet.clone(), muse.clone(), subq.clone(), helium.clone()],
+                HELIUM_ID,
+            ),
+            (
+                vec![sonnet.clone(), muse.clone(), subq.clone()],
+                "opencode-go-subq-savant",
+            ),
+            (vec![sonnet.clone(), muse.clone()], "opencode-go-muse-ember"),
+            (vec![sonnet.clone(), meta], "opencode-meta-muse-ember"),
+            (vec![sonnet.clone()], SONNET_HIGH_MODEL),
+        ] {
+            let input =
+                json!({"first_leg":sonnet,"legs":legs,"seat_admission":{"legs":{(LEGACY_ID):3}}});
+            let text = select(args.as_object().unwrap(), input.to_string())
+                .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+            let plan: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(plan["first_leg"]["id"], first);
+            if first.starts_with("opencode-") {
+                assert_eq!(plan["first_leg"]["effort"], "max");
+            }
+            assert_eq!(plan["seat_admission"]["legs"][HELIUM_ID], 3);
+            assert!(!text.contains(LEGACY_ID));
+        }
+    }
 
     /// A route consisting solely of retired seats has no admitted leg.
     #[test]

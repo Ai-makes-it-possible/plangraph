@@ -47,8 +47,8 @@ GitHub merge groups outside the docs-only path select the full suite with
 `plangraph ci select --full` against the queue candidate. The required
 `ci-gate` verifies the job rollup with the comparison-base policy and
 requires a fresh, full-workspace selection. Rust tests replay a real Git diff
-to verify those outputs. [Workflow selector](../.github/workflows/tests.yml#L135-L143),
-[merge-group gate](../.github/workflows/tests.yml#L1737-L1752), and [queue CI spec](specs/CI-RUNS-ONCE-PER-TREE.md).
+to verify those outputs. [Workflow selector](../.github/workflows/tests.yml#L173-L181),
+[merge-group gate](../.github/workflows/tests.yml#L1811-L1816), and [queue CI spec](specs/CI-RUNS-ONCE-PER-TREE.md).
 
 ### Docs-only workflow selection
 

@@ -152,11 +152,25 @@ mod tests {
             return;
         }
         let dir = tempfile::tempdir().unwrap();
+        let muse = dir.path().join("muse");
+        pg_worker_core::executable_test_support::write_private_executable(
+            &muse,
+            "#!/bin/sh\nexit 0\n",
+        );
+        let route_policy = dir.path().join("route-policy.json");
+        fs::write(&route_policy, r#"{"paused_harnesses":{}}"#).unwrap();
+        let path = env::join_paths(
+            std::iter::once(dir.path().to_path_buf())
+                .chain(env::split_paths(&env::var_os("PATH").unwrap_or_default())),
+        )
+        .unwrap();
         let module = module_path!().split_once("::").unwrap().1;
         let output = Command::new(env::current_exe().unwrap())
             .args(["--exact", &format!("{module}::{test}"), "--nocapture"])
             .env(CASE, test)
             .env(BUILD_MOUNTS, dir.path())
+            .env("PATH", path)
+            .env("PLANGRAPH_ROUTE_POLICY", route_policy)
             .env_remove(PIN_ENV)
             .env_remove("CARGO_TARGET_DIR")
             .env_remove("PLANGRAPH_DISK_MIN_FREE_PERCENT")
@@ -173,6 +187,65 @@ mod tests {
         with_configured_mount(
             "review_request_skips_cargo_admission_with_configured_mount",
             |mount| assert_private_review_target(mount, &|key| env::var_os(key)),
+        );
+    }
+
+    /// Native Muse inherits the isolated target and transfers its cleanup ownership.
+    #[test]
+    fn native_muse_review_uses_a_private_target_with_configured_mount() {
+        with_configured_mount(
+            "native_muse_review_uses_a_private_target_with_configured_mount",
+            |root| {
+                let adapter = LaunchAdapter::from_lookup(&|key| env::var_os(key));
+                for dry_run in [false, true] {
+                    let run_id = pg_worker_core::run::record::new_run_id();
+                    let request = json!({"role":"review", "run_id":run_id, "cwd":root, "prompt":"fixture",
+                    "leg":crate::muse::leg(), "dry_run":dry_run});
+                    let launch = adapter
+                        .request(root, &request, Duration::from_secs(5))
+                        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+                    assert_eq!(Path::new(&launch.spec.argv[0]), root.join("muse"));
+                    let target = PathBuf::from(&launch.spec.env["CARGO_TARGET_DIR"]);
+                    assert_eq!(
+                        target.parent().unwrap().parent().unwrap(),
+                        root.join("launch").join(&run_id)
+                    );
+                    assert_eq!(
+                        launch.spec.env["CARGO_TARGET_DIR"],
+                        launch.spec.env["CARGO_BUILD_BUILD_DIR"]
+                    );
+                    assert_eq!(launch.cargo_target.is_some(), !dry_run);
+                    assert_eq!(target.is_dir(), !dry_run);
+                    drop(launch);
+                    assert!(!target.exists());
+                }
+            },
+        );
+    }
+
+    /// The frozen adapter prepares the pinned AGY template and Rust binds Helium.
+    #[test]
+    fn helium_review_rewrites_only_the_legacy_adapter_model_argument() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("fixture-python");
+        pg_worker_core::executable_test_support::write_private_executable(
+            &program,
+            r#"#!/bin/sh
+set -eu
+grep -q '"id":"agy-gemini-4-hydrogen-high"'
+printf '{"argv":["agy","--model","gemini-4-hydrogen-high","--mode","plan"],"cwd":"%s","stdin":null,"env":{}}\n' "$(dirname "$0")"
+"#,
+        );
+        let adapter = LaunchAdapter::from_lookup(&|key| {
+            (key == "PG_SPAWND_PYTHON").then(|| program.clone().into_os_string())
+        });
+        let request = json!({"role":"review","leg":{"id":"agy-gemini-helium-high","model":"gemini-helium-high","harness":"agy"}});
+        let launch = adapter
+            .request(dir.path(), &request, Duration::from_secs(5))
+            .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+        assert_eq!(
+            launch.spec.argv,
+            ["agy", "--model", "gemini-helium-high", "--mode", "plan"]
         );
     }
 

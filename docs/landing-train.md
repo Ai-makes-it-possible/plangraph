@@ -629,7 +629,10 @@ the repository, head and counting policy. Dispatch it with
 with the same seat settings. Dispatch rechecks the head and seat policy.
 A successful retry writes the exact-head joined review receipt under `--accept-dir`.
 The paired acceptance and GO checks recognize distinct serving families from the
-[required review seat chain](routing.md#required-review-seat-chain). The GO
+[required review seat chain](routing.md#required-review-seat-chain). Native Muse
+and the Meta-key Muse transport share retry state. Required train votes use
+only the configured chain legs. The Helium single-seat rule uses
+`agy-gemini-helium-high`. The GO
 verifier binds each declared chain leg to its serving family and excludes the
 writer. Additional review seats can appear in the GO row alongside the required
 pair, with the same review-file and independence requirements.

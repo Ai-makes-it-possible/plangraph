@@ -87,7 +87,7 @@ fn run_review(retry: bool, sonnet_harness: Option<&str>, mode: &str) {
     git(&repo, &["add", "changed.txt"]);
     commit("fixture");
     let head = git(&repo, &["rev-parse", "HEAD"]);
-    let hydrogen = json!({"id":"agy-gemini-4-hydrogen-high", "model":"gemini-4-hydrogen-high", "harness":"agy", "family":"gemini"});
+    let hydrogen = json!({"id":"agy-gemini-helium-high", "model":"gemini-helium-high", "harness":"agy", "family":"gemini"});
     let agy_sonnet = json!({"id":"agy-claude-sonnet-5-5-high", "model":"claude-sonnet-5-5-high", "harness":"agy", "family":"claude"});
     let claude_sonnet = json!({"id":"claude-sonnet-5-5-high", "model":"claude-sonnet-5-5-high", "harness":"claude", "family":"claude"});
     let subscription = sonnet_harness == Some("claude");

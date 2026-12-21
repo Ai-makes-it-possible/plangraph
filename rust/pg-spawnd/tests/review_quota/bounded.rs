@@ -3,7 +3,7 @@ use super::*;
 fn exercise_failover(first_command: &str, startup_fault: &str) -> serde_json::Value {
     let mut fixture = Fixture::new("exit 1", json!("review"), &[]);
     let leg = |id, model, family| json!({"id":id,"harness":"claude","model":model,"family":family});
-    let first = leg("agy-gemini-4-hydrogen-high", "fixture-first", "google");
+    let first = leg("agy-gemini-helium-high", "fixture-first", "google");
     let alternate = leg("claude-sonnet", "fixture-alternate", "anthropic");
     let deepseek = leg(
         "opencode-go-deepseek-v4-flash",

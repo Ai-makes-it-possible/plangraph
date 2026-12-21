@@ -1,7 +1,7 @@
 use super::catalog::catalog_bucket;
 use super::*;
 
-const AGY: &str = "agy-gemini-4-hydrogen-high";
+const AGY: &str = "agy-gemini-helium-high";
 const MUSE: &str = "opencode-go-muse-ember";
 const SUBQ: &str = "opencode-go-subq-savant";
 
@@ -21,7 +21,7 @@ fn six_catalog_reviews_share_paid_opencode_go_and_agy() {
                       "harness":"opencode", "tier":"subscription", "family":"muse"});
     let subq = json!({"id": SUBQ, "model": "opencode-go/subq-savant-1.4-free",
                       "harness":"opencode", "tier":"subscription", "family":"subq"});
-    let hydrogen = json!({"id": AGY, "model":"gemini-4-hydrogen-high",
+    let hydrogen = json!({"id": AGY, "model":"gemini-helium-high",
                           "harness":"agy", "tier":"subscription", "family":"gemini"});
     let plan = |first: &Value| {
         json!({
@@ -53,7 +53,7 @@ fn a_catalog_review_leg_can_lead_the_native_fallback() {
         "harness": "opencode", "tier": "subscription", "family": "muse"
     });
     let hydrogen = json!({
-        "id": AGY, "model": "gemini-4-hydrogen-high",
+        "id": AGY, "model": "gemini-helium-high",
         "harness": "agy", "tier": "subscription", "family": "gemini"
     });
     let new_leg = json!({
@@ -226,7 +226,7 @@ fn alpha_regression_smart_alternative_lock_timeout_uses_weak_pair() {
     let primary =
         json!({"id":MUSE,"model":"opencode-go/muse","harness":"opencode","tier":"subscription"});
     let alternative =
-        json!({"id":AGY,"model":"gemini-4-hydrogen-high","harness":"agy","tier":"subscription"});
+        json!({"id":AGY,"model":"gemini-helium-high","harness":"agy","tier":"subscription"});
     let held = reserve_now(state.path(), &primary, &json!({"legs":{(MUSE):1}}))
         .ok()
         .flatten()

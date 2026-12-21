@@ -247,7 +247,7 @@ fn large_tool_review_attaches_only_the_assigned_scope() {
 fn wall_clock_timeout_records_the_attempt_and_tries_the_next_leg() {
     let work = tempfile::tempdir().unwrap();
     let state = work.path().join("state");
-    let runs = super::executor_tests::fixture_runs(&state);
+    let runs = super::fixture_runs(&state);
     let scopes = fixture_scopes();
     let first = json!({"id":"first","harness":"opencode","model":"first","family":"f",
         "first_output_seconds":5,"review_limits":{"wall_clock_seconds":1}});

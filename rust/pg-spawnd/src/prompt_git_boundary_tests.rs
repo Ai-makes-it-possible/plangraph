@@ -100,7 +100,7 @@ fn batch_fix_repository_tool_review_does_not_require_patch_planning() {
         "repo":root,"base":"missing-base","head":"HEAD"
     }}});
     let leg = serde_json::json!({
-        "harness":"agy","model":"gemini-4-hydrogen-high","tool_mode":"tools",
+        "harness":"agy","model":"gemini-helium-high","tool_mode":"tools",
         "review_limits":{"max_changed_lines":1}
     });
     let plan = |args: &serde_json::Value| {
