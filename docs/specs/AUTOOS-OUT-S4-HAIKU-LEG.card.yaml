@@ -1,0 +1,57 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "AUTOOS-OUT-S4-HAIKU-LEG": {
+      "outcome": "Apply one Rust Haiku review tool-scope policy at the native argv and launch boundaries after compatibility ingress is migrated.",
+      "read_set": [
+        "src/plangraph/routing_support/clients.py",
+        "src/plangraph/routing_support/claude_seat.py",
+        "src/plangraph/routing_support/review_mode.py",
+        "src/plangraph/planner/route_policy.json",
+        "tests/test_leg_claude_haiku.py",
+        "tests/test_route_order_d5696.py",
+        "tests/test_claude_seat.py",
+        "tests/test_spawner_review_tools_inline.py",
+        "docs/specs/AUTOOS-OUT-S3-COST-GATE.md",
+        "rust/pg-spawnd/src/leg_ref.rs",
+        "rust/pg-spawnd/tests/review_route_policy.rs",
+        "src/plangraph/spawner/launch_spec.py",
+        "src/plangraph/spawner/runner.py",
+        "src/plangraph/planner/routing.py",
+        "src/plangraph/planner/legs.py",
+        "tests/test_spawn_plan.py",
+        "rust/plangraph-cli/tests/routing_policy.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/routing_policy.rs",
+        "rust/plangraph-cli/tests/routing_policy_haiku.rs",
+        "rust/pg-spawnd/tests/haiku_review_launch.rs",
+        "docs/lean-review-harness.md",
+        "docs/SPAWNER.md",
+        "docs/routing.md",
+        "capabilities.toml",
+        "docs-map.d/<fragment>.map",
+        "changelog.d/SPAWN-HAIKU-LEG.md",
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/claude_review.rs"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check",
+        "git grep -q -e 'claude-argv' HEAD -- src/plangraph/routing_support/clients.py"
+      ],
+      "check_cmd": "git grep -q -e 'claude-argv' HEAD -- src/plangraph/routing_support/clients.py && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test routing_policy --test routing_policy_haiku && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_route_policy --test haiku_review_launch && PYTHONPATH=src python3 -m pytest -q tests/test_leg_claude_haiku.py::test_claude_or_anthropic_writer_never_gets_haiku tests/test_spawn_plan.py::test_override # X1 X2 X3",
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "public-contract"
+      ],
+      "estimate_tokens": 28000
+    }
+  }
+}

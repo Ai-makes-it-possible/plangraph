@@ -1,0 +1,28 @@
+path	disposition	required	row IDs	label
+rust/worker-core/src/bin/unit-breaker.rs	write	yes	E1	changed (130 lines) — wrap, status, reset and import dispatch
+rust/worker-core/src/bin/unit_breaker/migrate.rs	write	yes	E1	new (260 lines) — import legacy breaker snapshots
+rust/worker-core/tests/unit_breaker.rs	write	yes	X1	changed (130 lines) — installed breaker executable — breaker_timeout_and_legacy_import
+rust/plangraph-cli/src/lib.rs	write	yes	E2	changed (4 lines) — declare Taildrop module
+rust/plangraph-cli/src/port_commands.rs	write	yes	E1 E2 E4	changed (22 lines) — taildrop-sort and breaker command dispatch
+rust/plangraph-cli/src/taildrop.rs	write	yes	E2	new (230 lines) — Taildrop fetch, locking and sort
+rust/plangraph-cli/tests/taildrop.rs	write	yes	X2	new (210 lines) — installed Taildrop command — taildrop_fetch_sort_and_retry
+rust/plangraph-cli/tests/setup_contract.rs	write	yes	X3	changed (45 lines) — manifest-based unit rendering — taildrop_setup_is_idempotent
+setup/manifest.toml	write	yes	E3	changed (40 lines) — Taildrop service and timer
+docs/unit-breaker.md	write	yes	E1	changed (60 lines) — CLI and import contract
+docs/taildrop.md	write	yes	E2 E3	new (65 lines) — sort behavior and cutover
+docs/host-tools.md	write	yes	E2 E3	changed (18 lines) — setup and Taildrop commands
+capabilities.toml	write	yes	E1 E2	changed (12 lines) — command ownership
+docs-map.d/<fragment>.map	write	yes	E1 E2	new (8 lines) — map new source to command docs
+changelog.d/UNIT-BREAKER-PORT.md	write	yes	E1	new (12 lines) — breaker import and timeout
+changelog.d/TAILDROP-SORT-HOME.md	write	yes	E2 E3	new (12 lines) — Taildrop port
+docs/TESTING.md	write	yes	E1 E2 E3 E4	changed (25 lines) — selected compatibility CLI cases
+rust/plangraph-cli/tests/cli.rs	write	yes	X4	changed (25 lines) — command ownership and invalid invocation — breaker_and_taildrop_validate_invocation
+rust/plangraph-cli/src/main.rs	read	yes	E1	base reference
+rust/plangraph-cli/src/atomic.rs	read	yes	E1	base reference
+rust/plangraph-cli/src/paths.rs	read	yes	E1	base reference
+rust/plangraph-cli/src/setup.rs	read	yes	E1	base reference
+rust/worker-core/src/host_command.rs	read	yes	E1	base reference
+rust/worker-core/src/lockfile.rs	read	yes	E1	base reference
+deploy/ctx-watchdog/ctx-watchdog.service.in	read	yes	E3	base reference
+deploy/bootstrap.sh	read	yes	E3	base reference
+docs/specs/LE-CTX-WATCHDOG-ONE-HOST-UNREACHABLE-STOPS-FLEET.md	read	yes	E3	base reference
