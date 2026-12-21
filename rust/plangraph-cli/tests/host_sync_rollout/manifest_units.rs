@@ -60,6 +60,13 @@ first_run = "observer runs"
     let config = fixture.home.join(".config/plangraph");
     fs::create_dir_all(&config).unwrap();
     fs::write(config.join("host-roles"), "keeper\n").unwrap();
+    write_systemctl(&fixture);
+    fixture.checks(Some("success"));
+    fixture
+}
+
+/// Install the unit manager that records user actions in the fixture home.
+pub(super) fn write_systemctl(fixture: &Fixture) {
     write_executable(
         fixture.tools.join("systemctl"),
         r#"#!/bin/sh
@@ -95,8 +102,6 @@ case "$2" in
 esac
 "#,
     );
-    fixture.checks(Some("success"));
-    fixture
 }
 
 /// Run the release receipt and file verification command.

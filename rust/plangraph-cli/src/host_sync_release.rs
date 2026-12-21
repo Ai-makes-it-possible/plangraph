@@ -34,6 +34,8 @@ use readback::current_readback;
 use readback::{readback, Readback};
 #[path = "host_sync_release/rollout_artifacts.rs"]
 mod rollout_artifacts;
+#[path = "host_sync_release/unit_files.rs"]
+mod unit_files;
 #[path = "host_sync_release/unit_plan.rs"]
 mod unit_plan;
 #[path = "host_sync_release/unit_preconditions.rs"]

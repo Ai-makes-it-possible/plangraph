@@ -110,3 +110,8 @@ rust/plangraph-cli/src/host_sync_release/rollout_markers.rs	write	-	D-7347 revie
 rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/writer.rs	write	-	D-7347 review fixes and verification	changed
 rust/plangraph-cli/tests/host_sync_rollout/hooks.rs	write	-	D-7347 review fixes and verification	changed
 rust/plangraph-cli/tests/host_sync_rollout/review_units.rs	write	-	D-7347 review fixes and verification	new
+rust/plangraph-cli/src/deploy_manifest/tests.rs	write	-	keep manifest ownership coverage with the manifest tests	changed
+rust/plangraph-cli/src/host_sync_release/unit_files.rs	write	-	reuse atomic unit publication and rollback file operations	new
+rust/plangraph-cli/tests/host_sync_rollout/snapshot_units.rs	write	-	cover valid and invalid snapshot reader credentials	new
+rust/plangraph-cli/tests/host_sync_rollout/timer_holds.rs	write	-	cover template masks and persistent hold dispositions	new
+docs-map.d/56ee7e83a1d052c439bf1c7737c8d9e6442849e0633a82afe0ffef236046852e.map	write	-	map unit file operations to the systemd runbook	new

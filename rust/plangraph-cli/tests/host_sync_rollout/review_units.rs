@@ -69,7 +69,7 @@ fn dangling_merge_close_marker_holds_both_timers() {
     let mut fixture = manifest_units::with_units();
     let manifest = super::unit_regressions::publish_manifest_families(
         &mut fixture,
-        &[("pg-merge-close", ""), ("pg-merge-close-continue", "")],
+        &["pg-merge-close", "pg-merge-close-continue"],
     );
     std::os::unix::fs::symlink(
         "missing-marker",
@@ -118,7 +118,7 @@ fn hold_created_during_build_prevents_activation() {
         .contains("enable pg-feeder.timer"));
 }
 
-/// The scheduled shortcut can finish health checks for an already activated unit.
+/// The scheduled shortcut verifies the receipt for an already activated unit.
 #[test]
 fn receipted_release_completes_when_a_required_input_disappears() {
     let mut fixture = manifest_units::with_units();
@@ -138,12 +138,26 @@ first_run = "runs"
     fs::write(&input, "").unwrap();
     let first = fixture.run();
     assert!(first.status.success(), "{first:?}");
+    let log = fixture.home.join("commands");
+    fs::remove_file(&log).unwrap();
     fs::remove_file(input).unwrap();
     let output = fixture.run();
     assert!(output.status.success(), "{output:?}");
     assert!(
         !String::from_utf8_lossy(&output.stdout).contains("RELEASE INSTALLED"),
         "{output:?}"
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains(&format!("at {} installed ", fixture.tip)),
+        "{stdout}"
+    );
+    let commands = fs::read_to_string(log).unwrap();
+    assert!(
+        commands
+            .lines()
+            .any(|line| line == "--user is-enabled required.service"),
+        "{commands}"
     );
 }
 

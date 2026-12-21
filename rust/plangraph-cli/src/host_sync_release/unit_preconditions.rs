@@ -1,5 +1,5 @@
 //! Site inputs and owner holds for user units in the pinned release.
-use super::units::{query, unit_destination};
+use super::{unit_files::unit_destination, units::query};
 use crate::deploy_manifest::{live, scan, ConfigProbe, UnitEntry};
 use crate::land::deploy_host::Sys;
 use std::{
@@ -9,6 +9,14 @@ use std::{
 };
 
 pub(super) const MISSING_INPUTS: &str = "missing site inputs";
+pub(super) const INVALID_HOLD_STATE: &str = "invalid host-sync hold state";
+
+/// Identify a reason that prevents unit activation on this host.
+pub(super) fn withheld(reason: &str) -> bool {
+    matches!(reason, live::OWNER_HOLD | MASKED)
+        || reason.starts_with(MISSING_INPUTS)
+        || reason.starts_with(INVALID_HOLD_STATE)
+}
 
 /// Return the unit to disarm for an explicit owner marker.
 pub(super) fn hold_marker(
@@ -81,9 +89,7 @@ pub(super) fn resume_mode(home: &Path, name: &str) -> io::Result<Option<bool>> {
     match fs::read_to_string(path) {
         Ok(mode) if mode == "enabled-runtime" => Ok(Some(true)),
         Ok(mode) if mode == "enabled" => Ok(Some(false)),
-        Ok(_) => Err(io::Error::other(format!(
-            "invalid host-sync hold state for {name}"
-        ))),
+        Ok(_) => Err(io::Error::other(format!("{INVALID_HOLD_STATE} for {name}"))),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }

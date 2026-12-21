@@ -2,8 +2,8 @@
 
 - plan_source. plangraph:HOST-UNITS-ON-CURRENT, pipeline-plan-1092, D-7331.
 - base commit. `76956b0489fa3f5dfd2a588bea92a342439e70b3`.
-- card SHA-256. `a1112a325d47332084f7dff376f3ace2d6d63b324a5777de859ab7dfb8855fe4`.
-- tree SHA-256. `3877b810240c1791c6b91b0e8f88de727b7d518fb6bccfc9b87718969104acc9`.
+- card SHA-256. `a15264b9df7836919917279b83d3ec70a799a3575daa496f4cc7b0ae3e92b518`.
+- tree SHA-256. `3445da7a8e520f8dec66589e4c791cfa7a6d099f82930c047d9ab9dd8092c384`.
 - evidence_after_deploy. Rule 3.112 (D-7047) applies because activation starts timers. Release to the controller first. Read back the installed unit states, the feeder hold, and the next merge-close pass closing items. Roll out to the remaining worker hosts after this readback, with a separate authorization and readback for each host.
 
 ## Objective
@@ -62,8 +62,10 @@ the Omnigraph snapshot timer ships with the same release as its supporting CLI.
 
 Replace a unit's checkout symlink with the committed copy and capture the old
 link in the rollback journal. An operator-disabled timer holds its family.
-A masked timer also prevents writes to all its family members. Host sync records
-its own disables and restores that enablement when a marker is lifted.
+A masked timer, including a template timer, prevents writes to all its family
+members. The receipt retains explicit copy requests withheld by a mask. Host
+sync suspends persistent and runtime links in their original scopes and records
+the timer's disposition when a marker is lifted.
 The `merge-close.off` marker holds both merge-close timers. A first scheduled
 Keeper merge-close pass initializes its cursor from recorded merge evidence
 and includes older pending work. Repositories that fail pinning or warming

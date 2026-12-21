@@ -108,7 +108,7 @@ pub(super) fn control<'py>(
         return Err("a full rebuild does not take cursor seeds".into());
     }
     if request.apply && !request.since.is_empty() {
-        return Err("apply bootstrap requires a full rebuild".into());
+        return Err("apply does not accept explicit cursor seeds".into());
     }
     let lock = server.attr("lock")?;
     let manager = py

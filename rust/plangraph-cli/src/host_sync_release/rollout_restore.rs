@@ -1,8 +1,8 @@
 //! Durable restore set for a host release cycle.
 #[cfg(unix)]
-use super::super::units::restore_unit_link;
+use super::super::unit_files::restore_unit_link;
 #[cfg(unix)]
-use super::super::units::unit_destination;
+use super::super::unit_files::unit_destination;
 use super::super::units::{restore_activation, UndoActivation};
 use super::{git, health_checks::command, recovery_receipt, stamp_path, state_path, Config};
 use crate::atomic;

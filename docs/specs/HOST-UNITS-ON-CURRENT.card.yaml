@@ -122,7 +122,12 @@
         "rust/plangraph-cli/src/host_sync_release/rollout_markers.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/writer.rs",
         "rust/plangraph-cli/tests/host_sync_rollout/hooks.rs",
-        "rust/plangraph-cli/tests/host_sync_rollout/review_units.rs"
+        "rust/plangraph-cli/tests/host_sync_rollout/review_units.rs",
+        "rust/plangraph-cli/src/deploy_manifest/tests.rs",
+        "rust/plangraph-cli/src/host_sync_release/unit_files.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/snapshot_units.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/timer_holds.rs",
+        "docs-map.d/56ee7e83a1d052c439bf1c7737c8d9e6442849e0633a82afe0ffef236046852e.map"
       ],
       "exports": [
         "plangraph host-sync run",

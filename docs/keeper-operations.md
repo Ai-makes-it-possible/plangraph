@@ -476,8 +476,8 @@ pending keys even when an explicit revision hint or an early refusal leaves
 them without a repository index entry.
 
 For a read-only controller check use `plangraph merge-close --keeper-scope
---dry-run`. To check an unseeded repository, add `--since` followed by its
-registered name and full commit ID joined with an equals sign. Keeper fetches
+--dry-run`. Only previews accept `--since` with a registered name and full
+commit ID joined by an equals sign. Keeper fetches
 the preview into disposable refs and returns the refresh elapsed time and
 close dispositions. The journal records its refresh stages. Preview calls
 leave the cursor and item state untouched.

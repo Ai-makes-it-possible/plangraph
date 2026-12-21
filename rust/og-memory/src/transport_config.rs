@@ -58,7 +58,7 @@ pub fn configured_transport(writer: bool, timeout: Duration) -> Result<Http, &'s
     Http::new(&base, Path::new(&token), timeout).map_err(|_| "HttpConfigurationUnavailable")
 }
 
-/// Check systemd's reader settings without following the credential with a file read.
+/// Validate systemd's reader settings with the runtime credential rules.
 pub fn missing_snapshot_inputs(config_dir: &Path) -> Vec<&'static str> {
     let Ok(config) = read_env(&config_dir.join(READER_FILE)) else {
         return vec!["valid og-memory.env"];
@@ -72,7 +72,7 @@ pub fn missing_snapshot_inputs(config_dir: &Path) -> Vec<&'static str> {
     }
     if config.get(READER_TOKEN).is_none_or(|value| {
         let path = Path::new(value);
-        !path.is_absolute() || !path.is_file()
+        !path.is_absolute() || crate::credentials::read_token(path).is_err()
     }) {
         missing.push(READER_TOKEN);
     }

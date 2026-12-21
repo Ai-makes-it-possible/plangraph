@@ -1,5 +1,6 @@
 //! Publish manifest unit definitions and apply their enablement under the release lock.
 use super::rollout::restore::{unit_dir, Snapshot};
+use super::unit_files::write_unit;
 use super::unit_plan::{prepare_with_receipt, Plan, EXPLICIT_COPY};
 use super::unit_preconditions::{hold_state, MASKED};
 use super::{InstallHost, ReleaseStamp};
@@ -9,7 +10,6 @@ use crate::land::deploy_host::{RealSys, Sys};
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
-    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -50,7 +50,6 @@ pub(super) fn install(
         mut records,
         activate: targets,
         disarm,
-        mut resume,
         retired,
     } = plan;
     let dir = unit_dir(host.home);
@@ -70,8 +69,8 @@ pub(super) fn install(
         systemctl(sys, &["daemon-reload"])?;
     }
 
-    for (unit, mode) in disarm {
-        if let Some(runtime) = mode {
+    for (unit, disarm) in disarm {
+        if let Some(runtime) = disarm.remember {
             let path = hold_state(host.home, &unit);
             fs::create_dir_all(path.parent().expect("hold-state directory"))?;
             let mode = if runtime {
@@ -81,63 +80,42 @@ pub(super) fn install(
             };
             crate::atomic::write(&path, mode.as_bytes())?;
         }
-        systemctl(sys, &["disable", "--now", &unit])?;
+        systemctl(sys, &disarm.args(&unit))?;
     }
-    for (family, name) in targets {
-        let record = if let Some(runtime) = resume.remove(&name) {
-            resume_timer(host.home, sys, &name, runtime, snapshot.as_deref_mut())?
-        } else {
-            activate(sys, &name, false, snapshot.as_deref_mut())?
-        };
-        records
-            .get_mut(&family)
-            .expect("manifest family")
-            .insert(name, record);
-    }
-    for (name, runtime) in resume {
-        resume_timer(host.home, sys, &name, runtime, snapshot.as_deref_mut())?;
+    for target in targets {
+        let family = records.get_mut(&target.family).expect("manifest family");
+        let name = &target.unit;
+        let record =
+            if let Some(runtime) = target.resume.filter(|_| target.companion_timer.is_none()) {
+                resume_timer(host.home, sys, name, runtime, snapshot.as_deref_mut())?
+            } else {
+                activate(sys, name, false, snapshot.as_deref_mut())?
+            };
+        family
+            .get_mut(name)
+            .expect("activation target")
+            .observe(record);
+        if let Some(timer) = target.companion_timer {
+            let record = if let Some(runtime) = target.resume {
+                Some(resume_timer(
+                    host.home,
+                    sys,
+                    &timer,
+                    runtime,
+                    snapshot.as_deref_mut(),
+                )?)
+            } else {
+                companion_disposition(sys, &timer)?
+            };
+            if let Some(record) = record {
+                family
+                    .get_mut(&timer)
+                    .expect("companion timer")
+                    .observe(record);
+            }
+        }
     }
     Ok(records)
-}
-
-/// Inspect a unit destination while accepting a checkout link as a replaceable entry.
-pub(super) fn unit_destination(path: &Path) -> io::Result<Option<fs::Metadata>> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.is_file() || metadata.is_symlink() => Ok(Some(metadata)),
-        Ok(_) => Err(io::Error::other(
-            "unit target must be a regular file or symlink",
-        )),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
-/// Publish a unit without following its old symlink or taking permissions from its referent.
-fn write_unit(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let permissions = unit_destination(path)?
-        .filter(fs::Metadata::is_file)
-        .map(|metadata| metadata.permissions());
-    crate::atomic::stage_replacement(path, |file| {
-        file.write_all(bytes)?;
-        if let Some(permissions) = permissions {
-            file.set_permissions(permissions)?;
-        }
-        Ok(())
-    })
-}
-
-/// Restore the link entry that was present before publishing a unit.
-#[cfg(unix)]
-pub(super) fn restore_unit_link(path: &Path, link: &Path) -> io::Result<()> {
-    unit_destination(path)?;
-    let parent = path
-        .parent()
-        .ok_or_else(|| io::Error::other("missing parent"))?;
-    let stage = tempfile::tempdir_in(parent)?;
-    let staged = stage.path().join("unit");
-    std::os::unix::fs::symlink(link, &staged)?;
-    fs::rename(staged, path)?;
-    fs::File::open(parent)?.sync_all()
 }
 
 /// Check installed definitions and the reported disposition for the current roles and hold.
@@ -151,7 +129,10 @@ pub(super) fn verify(
     let explicit: Vec<_> = installed
         .values()
         .flat_map(|family| family.iter())
-        .filter(|(_, record)| record.installed && record.skipped.as_deref() == Some(EXPLICIT_COPY))
+        .filter(|(_, record)| {
+            record.explicit_copy_requested
+                || (record.installed && record.skipped.as_deref() == Some(EXPLICIT_COPY))
+        })
         .map(|(name, _)| name.clone())
         .collect();
     let Plan {
@@ -159,7 +140,6 @@ pub(super) fn verify(
         mut records,
         activate,
         disarm,
-        resume,
         retired,
     } = prepare_with_receipt(
         repo,
@@ -181,7 +161,7 @@ pub(super) fn verify(
             path.display()
         )));
     }
-    if !resume.is_empty() {
+    if activate.iter().any(|target| target.resume.is_some()) {
         return Err(io::Error::other("released timer hold needs reconciliation"));
     }
     for name in disarm.keys() {
@@ -193,13 +173,22 @@ pub(super) fn verify(
             )));
         }
     }
-    for (family, name) in activate {
-        let disposition = disposition(&RealSys, &name)?
-            .ok_or_else(|| io::Error::other(format!("{name} is not enabled")))?;
-        records
-            .get_mut(&family)
-            .expect("manifest family")
-            .insert(name, disposition);
+    for target in activate {
+        let family = records.get_mut(&target.family).expect("manifest family");
+        let record = disposition(&RealSys, &target.unit)?
+            .ok_or_else(|| io::Error::other(format!("{} is not enabled", target.unit)))?;
+        family
+            .get_mut(&target.unit)
+            .expect("activation target")
+            .observe(record);
+        if let Some(timer) = target.companion_timer {
+            if let Some(record) = companion_disposition(&RealSys, &timer)? {
+                family
+                    .get_mut(&timer)
+                    .expect("companion timer")
+                    .observe(record);
+            }
+        }
     }
     if *installed != records {
         return Err(io::Error::other(
@@ -213,11 +202,9 @@ pub(super) fn verify(
 pub(super) fn withheld(receipt: &serde_json::Value, unit: &str) -> bool {
     receipt["units"].as_object().is_some_and(|families| {
         families.values().any(|family| {
-            family[unit]["skipped"].as_str().is_some_and(|reason| {
-                reason == crate::deploy_manifest::live::OWNER_HOLD
-                    || reason == MASKED
-                    || reason.starts_with(super::unit_preconditions::MISSING_INPUTS)
-            })
+            family[unit]["skipped"]
+                .as_str()
+                .is_some_and(super::unit_preconditions::withheld)
         })
     })
 }
@@ -225,23 +212,35 @@ pub(super) fn withheld(receipt: &serde_json::Value, unit: &str) -> bool {
 /// Return the observed enablement, or indicate that the unit needs enabling.
 fn disposition(sys: &dyn Sys, unit: &str) -> io::Result<Option<UnitRecord>> {
     let (_, state) = query(sys, &["is-enabled", unit])?;
-    let disposition = match state.trim() {
+    let state = state.trim();
+    let record = known_disposition(state);
+    if record.is_none() && state != "disabled" {
+        return Err(io::Error::other(format!(
+            "{unit}: cannot determine enablement from {state:?}"
+        )));
+    }
+    Ok(record)
+}
+
+/// Report a companion's observed enablement without requiring the release to enable it.
+fn companion_disposition(sys: &dyn Sys, unit: &str) -> io::Result<Option<UnitRecord>> {
+    let (_, state) = query(sys, &["is-enabled", unit])?;
+    Ok(known_disposition(state.trim()))
+}
+
+fn known_disposition(state: &str) -> Option<UnitRecord> {
+    Some(match state {
         state if enabled(state) => UnitRecord {
             installed: true,
             enabled: true,
             skipped: None,
+            explicit_copy_requested: false,
         },
-        "disabled" => return Ok(None),
         "masked" | "masked-runtime" => UnitRecord::installed("masked"),
         state @ ("static" | "alias" | "linked" | "linked-runtime" | "indirect" | "generated"
         | "transient") => UnitRecord::installed(state),
-        state => {
-            return Err(io::Error::other(format!(
-                "{unit}: cannot determine enablement from {state:?}"
-            )))
-        }
-    };
-    Ok(Some(disposition))
+        _ => return None,
+    })
 }
 
 /// Enable and start the selected member while keeping existing enablement modes.
@@ -284,7 +283,7 @@ fn activate(
     Ok(record)
 }
 
-/// Consume a released hold after its former enablement has been restored.
+/// Consume a released hold after restoring enablement or observing a change to a non-enableable unit.
 fn resume_timer(
     home: &Path,
     sys: &dyn Sys,
@@ -299,7 +298,7 @@ fn resume_timer(
             .map_err(io::Error::other)?;
     }
     let record = activate(sys, name, runtime, snapshot)?;
-    if record.enabled {
+    if record.skipped.as_deref() != Some(MASKED) {
         fs::remove_file(path)?;
     }
     Ok(record)

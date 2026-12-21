@@ -1,8 +1,9 @@
 //! Plan publication from one pinned manifest and the host's deployment roles.
 use super::rollout::restore::unit_dir;
-use super::{unit_preconditions, units::unit_destination, ReleaseStamp};
+use super::{unit_files::unit_destination, unit_preconditions, ReleaseStamp};
 use crate::deploy_manifest::live::OWNER_HOLD;
 use crate::deploy_manifest::stamp::{committed_blob, UnitRecord, UnitRecords};
+use crate::deploy_manifest::systemd::enabled;
 use crate::deploy_manifest::unit_activation::Activation;
 use crate::deploy_manifest::{
     report, retired_unit, scan, Manifest, MANIFEST_PATH, RETIRED_UNIT_FILES,
@@ -20,65 +21,40 @@ const EXPLICIT_COPIES: &str = "explicit:copies";
 pub(super) struct Plan {
     pub(super) writes: BTreeMap<PathBuf, Vec<u8>>,
     pub(super) records: UnitRecords,
-    pub(super) activate: Vec<(String, String)>,
-    pub(super) disarm: BTreeMap<String, Option<bool>>,
-    pub(super) resume: BTreeMap<String, bool>,
+    pub(super) activate: Vec<ActivationTarget>,
+    pub(super) disarm: BTreeMap<String, Disarm>,
     pub(super) retired: Vec<PathBuf>,
+}
+
+pub(super) struct ActivationTarget {
+    pub(super) family: String,
+    pub(super) unit: String,
+    pub(super) companion_timer: Option<String>,
+    pub(super) resume: Option<bool>,
+}
+
+pub(super) struct Disarm {
+    runtime: bool,
+    pub(super) remember: Option<bool>,
+}
+
+impl Disarm {
+    /// Build the same disable command for preview and publication.
+    pub(super) fn args<'a>(&self, name: &'a str) -> Vec<&'a str> {
+        let mut args = vec!["disable", "--now"];
+        if self.runtime {
+            args.push("--runtime");
+        }
+        args.push(name);
+        args
+    }
 }
 
 impl Plan {
     /// Determine whether publication needs a systemd definition reload.
     pub(super) fn reload(&self) -> bool {
-        !self.writes.is_empty()
-            || !self.activate.is_empty()
-            || !self.retired.is_empty()
-            || !self.resume.is_empty()
+        !self.writes.is_empty() || !self.activate.is_empty() || !self.retired.is_empty()
     }
-}
-
-/// Report the pinned candidate's file changes and manager actions without applying them.
-pub(super) fn preview(
-    repo: &Path,
-    head: &str,
-    home: &Path,
-    explicit: &[String],
-) -> io::Result<Vec<String>> {
-    let release = ReleaseStamp::from_revision(repo, head)?;
-    let plan = prepare(repo, &release, home, explicit, &RealSys)?;
-    let mut actions = Vec::new();
-    for path in &plan.retired {
-        actions.push(format!("disarm and remove retired {}", path.display()));
-    }
-    for path in plan.writes.keys() {
-        actions.push(format!("copy committed unit to {}", path.display()));
-    }
-    if plan.reload() {
-        actions.push("systemctl --user daemon-reload".into());
-    }
-    for unit in plan.disarm.keys() {
-        actions.push(format!(
-            "systemctl --user disable --now {unit} (owner_hold)"
-        ));
-    }
-    for unit in plan.resume.keys() {
-        actions.push(format!("restore host-sync timer enablement for {unit}"));
-    }
-    for (_, unit) in plan.activate {
-        actions.push(format!(
-            "enable {unit} if disabled and start --no-block if inactive and enabled"
-        ));
-    }
-    for (family, records) in plan.records {
-        if let Some(reason) = records.values().find_map(|row| {
-            row.skipped.as_deref().filter(|reason| {
-                *reason == crate::deploy_manifest::live::OWNER_HOLD
-                    || reason.starts_with(unit_preconditions::MISSING_INPUTS)
-            })
-        }) {
-            actions.push(format!("skip {family}: {reason}"));
-        }
-    }
-    Ok(actions)
 }
 
 /// Refuse an invalid candidate before the rollout starts its mutation journal.
@@ -133,7 +109,6 @@ pub(super) fn prepare_with_receipt(
         records: UnitRecords::new(),
         activate: Vec::new(),
         disarm: BTreeMap::new(),
-        resume: BTreeMap::new(),
         retired: retired_files(&dir)?,
     };
     let mut destinations = BTreeSet::new();
@@ -171,41 +146,66 @@ pub(super) fn prepare_with_receipt(
                 );
             }
         }
-        let mut withheld = None;
-        if let Some(timer) = unit_preconditions::timer(entry)
-            .filter(|_| cfg!(target_os = "linux") && skip.is_some() && !sources.is_empty())
-        {
-            validate_name(timer)?;
-            let state = unit_preconditions::timer_state(&dir, sys, timer)?;
-            if state.masked() {
-                withheld = Some(unit_preconditions::MASKED.to_owned());
-            }
-        }
-        if let (None, Activation::Direct(target)) = (skip, &activation) {
+        let marker = if let (None, Activation::Direct(target)) = (skip, &activation) {
             validate_name(target)?;
-            let marker = unit_preconditions::hold_marker(entry, home, target)?;
-            let timer = unit_preconditions::timer(entry).or(marker.as_deref());
-            let mut resume = None;
-            if let Some(timer) = timer {
+            unit_preconditions::hold_marker(entry, home, target)?
+        } else {
+            None
+        };
+        let timer = unit_preconditions::timer(entry).or(marker.as_deref());
+        let timer_state = timer
+            .filter(|_| cfg!(target_os = "linux") && !sources.is_empty())
+            .map(|timer| {
                 validate_name(timer)?;
-                let state = unit_preconditions::timer_state(&dir, sys, timer)?;
-                let suspended = unit_preconditions::resume_mode(home, timer)?;
-                if state.masked() {
-                    withheld = Some(unit_preconditions::MASKED.to_owned());
-                } else if marker.is_some() {
+                unit_preconditions::timer_state(&dir, sys, timer)
+            })
+            .transpose()?;
+        let mut withheld = timer_state
+            .as_ref()
+            .filter(|state| state.masked())
+            .map(|_| unit_preconditions::MASKED.to_owned());
+        let mut resume = None;
+        if let (None, None, Activation::Direct(target)) = (skip, withheld.as_ref(), &activation) {
+            if let Some((timer, state)) = timer.zip(timer_state.as_ref()) {
+                let suspended = match unit_preconditions::resume_mode(home, timer) {
+                    Ok(mode) => mode,
+                    Err(_) => {
+                        withheld = Some(format!(
+                            "{} for {timer}",
+                            unit_preconditions::INVALID_HOLD_STATE
+                        ));
+                        None
+                    }
+                };
+                if marker.is_some()
+                    && (withheld.is_none() || state.present || enabled(&state.enabled))
+                {
                     let remember = match state.enabled.as_str() {
                         "enabled-runtime" => Some(true),
                         "enabled" => Some(false),
                         _ if !state.present && timer.ends_with(".timer") => Some(false),
                         _ => None,
                     };
-                    plan.disarm
-                        .insert(timer.to_owned(), remember.filter(|_| suspended.is_none()));
-                    withheld = Some(OWNER_HOLD.to_owned());
-                } else if state.present && state.enabled == "disabled" && suspended.is_none() {
-                    withheld = Some(OWNER_HOLD.to_owned());
-                } else {
-                    resume = suspended.map(|mode| (timer.to_owned(), mode));
+                    let runtime = match state.enabled.as_str() {
+                        "enabled-runtime" => true,
+                        "enabled" => false,
+                        _ => suspended.unwrap_or(false),
+                    };
+                    plan.disarm.insert(
+                        timer.to_owned(),
+                        Disarm {
+                            runtime,
+                            remember: remember
+                                .filter(|_| suspended.is_none() && withheld.is_none()),
+                        },
+                    );
+                    withheld.get_or_insert_with(|| OWNER_HOLD.to_owned());
+                } else if withheld.is_none() {
+                    if state.present && state.enabled == "disabled" && suspended.is_none() {
+                        withheld = Some(OWNER_HOLD.to_owned());
+                    } else {
+                        resume = suspended;
+                    }
                 }
             }
             if withheld.is_none() {
@@ -228,8 +228,6 @@ pub(super) fn prepare_with_receipt(
                         reason.push_str(&format!(" (host-sync --install-env {family})"));
                     }
                     withheld = Some(reason);
-                } else {
-                    plan.resume.extend(resume);
                 }
             }
         }
@@ -237,7 +235,7 @@ pub(super) fn prepare_with_receipt(
         for member in &entry.files {
             managed.insert(member.as_str());
             let named = source_dir == "deploy/systemd" && explicit.contains(member);
-            let record = if let Some(reason) = skip.filter(|_| !named) {
+            let mut record = if let Some(reason) = skip.filter(|_| !named) {
                 UnitRecord::skipped(reason)
             } else if let Some(reason) = withheld
                 .as_deref()
@@ -260,16 +258,23 @@ pub(super) fn prepare_with_receipt(
                     withheld.as_deref().unwrap_or("family_member")
                 })
             };
+            record.explicit_copy_requested =
+                named && record.skipped.as_deref() != Some(EXPLICIT_COPY);
             family.insert(member.clone(), record);
         }
-        match (skip, activation) {
-            (None, Activation::Template(target)) => {
+        match (skip, withheld, activation) {
+            (None, None, Activation::Template(target)) => {
                 validate_name(target)?;
-                family.insert(target.into(), UnitRecord::installed("instance_required"));
+                family.get_mut(target).expect("template member").skipped =
+                    Some("instance_required".into());
             }
-            (None, Activation::Direct(target)) if withheld.is_none() => {
-                validate_name(target)?;
-                plan.activate.push((entry.name.clone(), target.to_owned()));
+            (None, None, Activation::Direct(target)) => {
+                plan.activate.push(ActivationTarget {
+                    family: entry.name.clone(),
+                    unit: target.to_owned(),
+                    companion_timer: timer.filter(|timer| *timer != target).map(str::to_owned),
+                    resume,
+                });
             }
             _ => {}
         }

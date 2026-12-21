@@ -214,10 +214,14 @@ the site values on the host. Host releases publish the current `og-memory` CLI
 alongside its snapshot timer.
 
 Host sync preserves operator-disabled timers and leaves masked families' files
-and activation untouched. `merge-close.off` under `~/.config/plangraph` holds
-both merge-close timers, even if the marker is a dangling link. Host sync
-records the enablement it suspends for a marker and restores it when the
-marker is lifted. An owner hold suppresses activation of the associated service.
+and activation untouched, including template timers. The receipt retains
+explicit copy requests withheld by a mask. `merge-close.off` under
+`~/.config/plangraph` holds both merge-close timers, even if the marker is a
+dangling link. Host sync suspends persistent and runtime enablement in their
+original scopes and restores it when the marker is lifted. The receipt reports
+the restored timer even when a service is the family's activation target. An
+owner hold suppresses activation of the associated service. An invalid hold
+record withholds its unit family and names the affected timer in the receipt.
 Host sync removes
 previously installed landing-train tick definitions after disarming the timer.
 The dry run shows unit operations from the candidate revision. The

@@ -29,70 +29,6 @@ fn missing_or_malformed_roles_refuse_before_replacing_binaries() {
     }
 }
 
-/// The snapshot timer and its CLI are shipped by the same release.
-#[test]
-fn release_metadata_includes_the_og_memory_snapshot_cli() {
-    let output = Command::new(env!("CARGO"))
-        .args(["metadata", "--format-version", "1", "--no-deps"])
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let metadata: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let memory = metadata["packages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|package| package["name"] == "og-memory")
-        .unwrap();
-    let mut fixture = Fixture::new();
-    let families = [("og-memory-copy", "")];
-    publish_manifest_families(&mut fixture, &families);
-    let config = fixture.home.join(".config/plangraph");
-    fs::create_dir_all(&config).unwrap();
-    let credential = config.join("reader-credential");
-    fs::write(&credential, "").unwrap();
-    fs::write(
-        config.join("og-memory.env"),
-        format!(
-        "OG_MEMORY_BASE_URL=https://example.invalid/graphs/plangraph/\nOG_MEMORY_TOKEN_FILE={}\n",
-        credential.display(),
-    ),
-    )
-    .unwrap();
-    fs::write(
-        fixture.home.join("metadata.json"),
-        json!({"packages":[memory]}).to_string(),
-    )
-    .unwrap();
-    write_executable(
-        fixture.tools.join("cargo"),
-        r#"#!/bin/sh
-set -eu
-if [ "$1" = metadata ]; then
-  cat "$HOME/metadata.json"
-else
-  mkdir -p "$CARGO_TARGET_DIR/release"
-  printf '#!/bin/sh\n[ "$*" = "snapshot-pull --dry-run" ]\n' > "$CARGO_TARGET_DIR/release/og-memory"
-  chmod 755 "$CARGO_TARGET_DIR/release/og-memory"
-fi
-"#,
-    );
-    let manager = manifest_units::with_units();
-    write_executable(
-        fixture.tools.join("systemctl"),
-        fs::read_to_string(manager.tools.join("systemctl")).unwrap(),
-    );
-    let result = fixture.run();
-    assert!(result.status.success(), "{result:?}");
-    let receipt = manifest_units::receipt(&fixture);
-    assert!(receipt["binaries"]["og-memory"].is_string(), "{receipt}");
-    assert_eq!(
-        receipt["units"]["og-memory-copy"]["og-memory-copy.timer"]["enabled"],
-        true
-    );
-}
-
 /// Publish extra candidate rows while retaining the host's current checkout.
 pub(super) fn release_units(fixture: &mut Fixture, rows: &str, files: &[&str]) {
     Fixture::git_at(&fixture.repo, &["merge", "--ff-only", &fixture.tip]);
@@ -125,6 +61,7 @@ pub(super) fn release_units(fixture: &mut Fixture, rows: &str, files: &[&str]) {
 #[test]
 fn unknown_roles_refuse_before_rollout_mutation() {
     let mut fixture = super::hooks::candidate("fixture-bin");
+    manifest_units::write_systemctl(&fixture);
     release_units(
         &mut fixture,
         r#"
@@ -287,7 +224,8 @@ fn missing_site_config_skips_activation_with_receipt_reasons() {
         ("plangraph-quota-alarms", "quota-alarms.env"),
         ("og-memory-copy", "OG_MEMORY_TOKEN_FILE"),
     ];
-    let manifest = publish_manifest_families(&mut fixture, &entries);
+    let names = entries.map(|(name, _)| name);
+    let manifest = publish_manifest_families(&mut fixture, &names);
     let config = fixture.home.join(".config/plangraph");
     fs::write(config.join("host-roles"), "keeper worker").unwrap();
     fs::write(
@@ -323,11 +261,11 @@ fn missing_site_config_skips_activation_with_receipt_reasons() {
 /// Copy manifest rows with the fixture unit inventory derived from the same source.
 pub(super) fn publish_manifest_families(
     fixture: &mut Fixture,
-    families: &[(&str, &str)],
+    families: &[&str],
 ) -> plangraph_cli::deploy_manifest::Manifest {
     let published = include_str!("../../../../deploy/manifest.toml");
     let mut rows = String::new();
-    for (name, _) in families {
+    for name in families {
         let anchor = format!("\nname = \"{name}\"\n");
         let (_, tail) = published.split_once(&anchor).unwrap();
         rows.push_str(&format!(

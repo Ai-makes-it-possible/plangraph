@@ -4,9 +4,11 @@ use crate::keeper_policy::refresh_preview::{shared_library, writer_tests};
 /// Exercise a first scheduled apply through the authenticated native control.
 #[test]
 fn scheduled_bootstrap_uses_recorded_merge_and_closes_older_pending_work() {
-    let Some(py) = test_interpreter(
-        "keeper_policy::refresh_preview::daemon::tests::scheduled_bootstrap_uses_recorded_merge_and_closes_older_pending_work",
-    ) else { return };
+    let Some(py) =
+        test_interpreter("scheduled_bootstrap_uses_recorded_merge_and_closes_older_pending_work")
+    else {
+        return;
+    };
     let fixture = Fixture::new(&py, false);
     let report = fixture.pass();
     assert_eq!(report["scan"], "ready", "{report}");
@@ -25,9 +27,9 @@ fn scheduled_bootstrap_uses_recorded_merge_and_closes_older_pending_work() {
 /// A bad pin does not block other repos, and an unwarmed repo is retried after partial settlement.
 #[test]
 fn scheduled_bootstrap_retries_unseeded_repositories() {
-    let Some(py) = test_interpreter(
-        "keeper_policy::refresh_preview::daemon::tests::scheduled_bootstrap_retries_unseeded_repositories",
-    ) else { return };
+    let Some(py) = test_interpreter("scheduled_bootstrap_retries_unseeded_repositories") else {
+        return;
+    };
     let fixture = Fixture::new(&py, true);
     fixture.warm(&json!({
         "demo":{"target":fixture.tip, "commits":{}},
@@ -40,46 +42,55 @@ fn scheduled_bootstrap_retries_unseeded_repositories() {
 
     commit(fixture.peer.path(), "repaired peer tip");
     let peer_tip = git(fixture.peer.path(), &["rev-parse", "HEAD"]);
-    fixture.warm(&json!({"demo":{"target":fixture.tip}, "peer":{"target":peer_tip}}));
-    fixture.no_pending_pages();
-    let report = fixture.pass();
-    assert_eq!(report["scan"], "ready", "{report}");
-    assert_eq!(fixture.ledger().repositories()["peer"].tip, peer_tip);
+    fixture.assert_peer_retry(&peer_tip);
 }
 
 /// A pinned project with no warmed index stays unseeded until a successful later cycle.
 #[test]
 fn scheduled_bootstrap_retries_a_repository_that_did_not_warm() {
-    let Some(py) = test_interpreter(
-        "keeper_policy::refresh_preview::daemon::tests::scheduled_bootstrap_retries_a_repository_that_did_not_warm",
-    ) else { return };
+    let Some(py) = test_interpreter("scheduled_bootstrap_retries_a_repository_that_did_not_warm")
+    else {
+        return;
+    };
     let fixture = Fixture::new(&py, true);
     commit(fixture.peer.path(), "peer tip");
     let peer_tip = git(fixture.peer.path(), &["rev-parse", "HEAD"]);
     let report = fixture.pass();
     assert_eq!(report["scan"], "ready", "{report}");
     assert!(!fixture.ledger().repositories().contains_key("peer"));
-    fixture.warm(&json!({"demo":{"target":fixture.tip}, "peer":{"target":peer_tip}}));
-    fixture.no_pending_pages();
-    let report = fixture.pass();
-    assert_eq!(report["scan"], "ready", "{report}");
-    assert_eq!(fixture.ledger().repositories()["peer"].tip, peer_tip);
+    fixture.assert_peer_retry(&peer_tip);
+}
+
+/// Reject a broken exact selector even though libtest returns success with zero tests.
+#[test]
+fn bootstrap_reexec_rejects_zero_selected_tests() {
+    let result = std::panic::catch_unwind(|| test_interpreter("missing_bootstrap_test"));
+    let Err(error) = result else {
+        panic!("libtest did not execute the requested bootstrap test");
+    };
+    let message = error.downcast_ref::<String>().unwrap();
+    assert!(message.contains("test result: ok. 0 passed;"), "{message}");
 }
 
 /// Isolate the embedded interpreter from other libtest threads.
 fn test_interpreter(name: &str) -> Option<Python> {
     const CHILD: &str = "PG_KEEPER_BOOTSTRAP_TEST_CHILD";
     if std::env::var_os(CHILD).is_none() {
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let selector = format!("{module}::{name}");
         let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", name, "--nocapture"])
+            .args(["--exact", &selector, "--nocapture"])
             .env(CHILD, "1")
             .output()
             .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(
-            output.status.success(),
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+            output.status.success()
+                && stdout
+                    .lines()
+                    .any(|line| line.starts_with("test result: ok. 1 passed;")),
+            "{selector}\n{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr),
         );
         return None;
     }
@@ -185,18 +196,10 @@ impl<'py> Fixture<'py> {
         let row = py
             .json(&json!({"proofs":json!([{"prs":[{"merge_sha":seed}]}]).to_string()}))
             .unwrap();
-        let mock = |value: &Object<'py>| {
-            py.module("unittest.mock")
-                .unwrap()
-                .attr("Mock")
-                .unwrap()
-                .call(&[], &[("return_value", value)])
-                .unwrap()
-        };
-        let db = mock(&row);
-        let query = mock(&row);
-        query.set("fetchone", &mock(&row)).unwrap();
-        db.set("execute", &mock(&query)).unwrap();
+        let db = constant_mock(py, &row);
+        let query = constant_mock(py, &row);
+        query.set("fetchone", &constant_mock(py, &row)).unwrap();
+        db.set("execute", &constant_mock(py, &query)).unwrap();
         get("reader").set("conn", &db).unwrap();
         let warm = py.dict().unwrap();
         let fixture = Self {
@@ -226,16 +229,21 @@ impl<'py> Fixture<'py> {
             }))
             .unwrap();
         store
-            .set(
-                "close_merged_auto",
-                &py.module("unittest.mock")
-                    .unwrap()
-                    .attr("Mock")
-                    .unwrap()
-                    .call(&[], &[("return_value", &page)])
-                    .unwrap(),
-            )
+            .set("close_merged_auto", &constant_mock(py, &page))
             .unwrap();
+    }
+
+    /// Seed the recovered peer while keeping the already evaluated repository settled.
+    fn assert_peer_retry(&self, peer_tip: &str) {
+        let before = self.ledger();
+        self.warm(&json!({"demo":{"target":self.tip}, "peer":{"target":peer_tip}}));
+        self.no_pending_pages();
+        let report = self.pass();
+        assert_eq!(report["scan"], "ready", "{report}");
+        assert_eq!(report["seeded_from"], json!({"peer": peer_tip}), "{report}");
+        let after = self.ledger();
+        assert_eq!(after.repositories()["peer"].tip, peer_tip);
+        assert_eq!(after.repositories()["demo"], before.repositories()["demo"]);
     }
 
     /// Change which repository tips the scan completed for this generation.
@@ -257,14 +265,6 @@ impl<'py> Fixture<'py> {
                 .method("__getitem__", &[&py.text(key).unwrap()])
                 .unwrap()
         };
-        let mock = |value: &Object<'py>| {
-            py.module("unittest.mock")
-                .unwrap()
-                .attr("Mock")
-                .unwrap()
-                .call(&[], &[("return_value", value)])
-                .unwrap()
-        };
         let ns = py
             .module("types")
             .unwrap()
@@ -274,8 +274,11 @@ impl<'py> Fixture<'py> {
             .unwrap();
         ns.set("state", &py.text("ready").unwrap()).unwrap();
         ns.set("_bundle", &self.warm).unwrap();
-        ns.set("_build", &mock(&py.json(&Value::Null).unwrap()))
-            .unwrap();
+        ns.set(
+            "_build",
+            &constant_mock(py, &py.json(&Value::Null).unwrap()),
+        )
+        .unwrap();
         ns.set("_read_candidates", &get("read_candidates")).unwrap();
         let patch = get("patch").attr("object").unwrap();
         let replace = patch
@@ -283,7 +286,7 @@ impl<'py> Fixture<'py> {
                 &[
                     &get("api_routes"),
                     &py.text("MergeRefresh").unwrap(),
-                    &mock(&ns),
+                    &constant_mock(py, &ns),
                 ],
                 &[],
             )
@@ -307,6 +310,16 @@ impl<'py> Fixture<'py> {
     fn ledger(&self) -> Ledger {
         Ledger::read(&self.cursor).unwrap()
     }
+}
+
+/// Build a Python fixture callable with a fixed return value.
+fn constant_mock<'py>(py: &'py Python, value: &Object<'py>) -> Object<'py> {
+    py.module("unittest.mock")
+        .unwrap()
+        .attr("Mock")
+        .unwrap()
+        .call(&[], &[("return_value", value)])
+        .unwrap()
 }
 
 /// Run fixture Git without inheriting the host repository.
