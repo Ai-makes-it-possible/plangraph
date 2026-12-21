@@ -59,6 +59,22 @@ values from `PLANGRAPH_THROUGHPUT_REPO`, `PLANGRAPH_THROUGHPUT_PROJECT` and
 `PLANGRAPH_THROUGHPUT_SNAPSHOT`. The main ref and published keeper snapshot
 need to be refreshed by their owners.
 
+## Publish quota history
+
+Set `QUOTA_SNAPSHOT_DB` to the collector's read-only quota database and
+`PLANGRAPH_THROUGHPUT_QUOTA` to the destination JSON file. Run
+`plangraph throughput export-quota REPO_CHECKOUT` to publish the full history.
+It prints the row count and replaces the file atomically with private permissions.
+An empty database publishes an empty array. A refused export preserves the
+previous publication.
+
+Collection preserves original observations from the published array as
+`quota_samples` in the report. A provider, account and window can have several
+reset instants in one UTC hour. The original observations retain those resets,
+exact observation times, observed percentages and separate exhaustion flags.
+Rows with an unverified account, unobserved reset or conflicting values include
+an explicit reason. The existing hourly projection remains available.
+
 ## Observed readiness waits
 
 The separate `pg-throughput-ready.timer` runs

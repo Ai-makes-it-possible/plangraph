@@ -6,6 +6,7 @@ pub use items_landed::items_landed;
 mod readiness;
 mod report;
 mod runs;
+mod subscriptions;
 pub mod weekly;
 
 use chrono::{DateTime, Utc};
@@ -344,6 +345,7 @@ fn database_path(home: &Path, env: &Env) -> PathBuf {
         .join("plangraph/landing-telemetry.sqlite3")
 }
 
+/// Dispatch collection, observation, export and report operations.
 fn execute(home: &Path, env: &Env, args: &[String]) -> Result<Value, String> {
     let db = database::Db(database_path(home, env));
     match args {
@@ -351,6 +353,9 @@ fn execute(home: &Path, env: &Env, args: &[String]) -> Result<Value, String> {
             &db, env, repo, project, reference, Path::new(keeper), timestamp(start)?..timestamp(end)?,
         ),
         [verb, repo] if verb == "report" => db.report(repo),
+        [verb, checkout] if verb == "export-quota" => {
+            subscriptions::export(env, Path::new(checkout))
+        }
         [verb, repo, project, keeper] if verb == "observe-ready" => {
             readiness::observe(&db, env, repo, project, Path::new(keeper))
         }
@@ -365,7 +370,7 @@ fn execute(home: &Path, env: &Env, args: &[String]) -> Result<Value, String> {
             let end = end.min(start.saturating_add(31 * 24 * HOUR));
             collect(&db, env, repo, project, reference, Path::new(keeper), start..end)
         }
-        _ => Err("usage: plangraph throughput collect FORGE_REPO KEEPER_PROJECT MAIN_REF KEEPER_SNAPSHOT FROM_UTC UNTIL_UTC | throughput tick FORGE_REPO KEEPER_PROJECT MAIN_REF KEEPER_SNAPSHOT | throughput observe-ready FORGE_REPO KEEPER_PROJECT KEEPER_SNAPSHOT | throughput report FORGE_REPO".into()),
+        _ => Err("usage: plangraph throughput collect FORGE_REPO KEEPER_PROJECT MAIN_REF KEEPER_SNAPSHOT FROM_UTC UNTIL_UTC | throughput tick FORGE_REPO KEEPER_PROJECT MAIN_REF KEEPER_SNAPSHOT | throughput observe-ready FORGE_REPO KEEPER_PROJECT KEEPER_SNAPSHOT | throughput export-quota REPO_CHECKOUT | throughput report FORGE_REPO".into()),
     }
 }
 

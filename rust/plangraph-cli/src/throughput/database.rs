@@ -180,6 +180,7 @@ impl Db {
             .map_err(database_error)
     }
 
+    /// Store one collection and its original quota observations in a single transaction.
     pub fn store(
         &self,
         repo: &str,
@@ -198,6 +199,8 @@ impl Db {
         transaction.execute_batch(SCHEMA).map_err(database_error)?;
         Self::migrate_legacy(&transaction).map_err(database_error)?;
         Self::write_hours(&transaction, repo, end, hours, inputs).map_err(database_error)?;
+        super::subscriptions::store(&transaction, repo, *first..end, inputs.quota_rows())
+            .map_err(database_error)?;
         Self::write_arrivals(&transaction, repo, arrivals, trains, inputs)
             .map_err(database_error)?;
         transaction

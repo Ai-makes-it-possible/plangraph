@@ -70,7 +70,17 @@ pub(super) fn quota_snapshots(env: &Env, repo: &Path) -> Result<Value, String> {
 }
 /// The same read-only source with every stored row, oldest id first, for readers that pick
 /// the newest observation themselves.
-pub(super) fn quota_snapshot_history(env: &Env, repo: &Path) -> Result<Value, String> {
+pub(crate) fn quota_snapshot_history(env: &Env, repo: &Path) -> Result<Value, String> {
+    let end = Instant::now() + Duration::from_secs(20);
+    let existing = deadlines();
+    let _deadline = existing.is_none().then(|| {
+        super::deadline::Deadlines {
+            work: end,
+            launch: end,
+            hard: end,
+        }
+        .install()
+    });
     snapshot_rows(env, repo, "all")
 }
 fn snapshot_rows(env: &Env, repo: &Path, latest: &str) -> Result<Value, String> {

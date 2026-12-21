@@ -4,6 +4,121 @@ use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::{fs, path::Path, process::Command};
 
+#[path = "../../test_support/python.rs"]
+mod test_python;
+
+/// Export original observations through the real adapter and import both resets in one hour.
+#[test]
+fn throughput_quota_history_preserves_source_fields() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    let source = root.join("quota.sqlite3");
+    let published = root.join("quota.json");
+    let db = Connection::open(&source).unwrap();
+    db.execute_batch(
+        "CREATE TABLE quota_snapshots(id INTEGER PRIMARY KEY, provider, connection_id, window_key,
+            remaining_percentage, is_exhausted, next_reset_at, created_at);
+        INSERT INTO quota_snapshots VALUES
+            (1,'codex','sample','daily',20,1,'2026-11-21T11:30:00Z','2026-11-21T11:15:00.125Z'),
+            (2,'codex','sample','daily',90,0,'2026-11-22T11:30:00Z','2026-11-21T11:35:00Z');",
+    )
+    .unwrap();
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut export = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+    export
+        .current_dir(root)
+        .env("HOME", root)
+        .env_remove("PLANGRAPH_ENV_FILE")
+        .env("PLANGRAPH_PYTHON", test_python::command().get_program())
+        .env("QUOTA_SNAPSHOT_DB", &source)
+        .env("PLANGRAPH_THROUGHPUT_QUOTA", &published)
+        .args(["throughput", "export-quota"])
+        .arg(checkout);
+    let result: Value = serde_json::from_str(&output(&mut export)).unwrap();
+    assert_eq!(result["rows"], 2);
+    let original = fs::read(&published).unwrap();
+    let rows: Value = serde_json::from_slice(&original).unwrap();
+    assert_eq!(rows[0]["source_kind"], "snapshot_db");
+    assert_eq!(rows[0]["schema_version"], 1);
+    assert_eq!(rows[0]["remaining_percentage"], 20);
+    assert_eq!(rows[0]["is_exhausted"], 1);
+
+    let landing = root.join("landing.sqlite3");
+    Connection::open(&landing)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE landing(repo, landed_sha, train, parts, build_started_at,
+             landed_at, PRIMARY KEY(repo,landed_sha));",
+        )
+        .unwrap();
+    let snapshot = root.join("keeper.json");
+    fs::write(&snapshot, r#"{"items":[]}"#).unwrap();
+    git(root, &["init", "-q", "-b", "main"]);
+    git(root, &["commit", "--allow-empty", "-qm", "base"]);
+    let cli = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+        command
+            .current_dir(root)
+            .env("HOME", root)
+            .env_remove("PLANGRAPH_ENV_FILE")
+            .env_remove("PLANGRAPH_THROUGHPUT_RUNS")
+            .env("PLANGRAPH_LANDING_DB", &landing)
+            .env("PLANGRAPH_THROUGHPUT_QUOTA", &published)
+            .arg("throughput");
+        command
+    };
+    let collect = [
+        "collect",
+        "fixture/repo",
+        "fixture",
+        "HEAD",
+        "keeper.json",
+        "2026-11-21T11:00:00Z",
+        "2026-11-21T12:00:00Z",
+    ];
+    output(cli().args(collect));
+    let mut management = rows.as_array().unwrap().clone();
+    management.extend([
+        json!({"provider":"codex","connectionId":"other","windowKey":"weekly",
+            "timestamp":"1795261680.125","remainingPct":42,"HOLD_S":1800}),
+        json!({"provider":"codex","windowKey":"daily","createdAt":"2026-11-21T11:58:00Z",
+            "remainingPercentage":60,"nextResetAt":"2026-11-22T11:30:00Z"}),
+    ]);
+    fs::write(&published, serde_json::to_vec(&management).unwrap()).unwrap();
+    output(cli().args(collect));
+    let report: Value =
+        serde_json::from_str(&output(cli().args(["report", "fixture/repo"]))).unwrap();
+    let samples = report["quota_samples"].as_array().unwrap();
+    assert_eq!(samples.len(), 4, "{samples:?}");
+    assert_eq!(samples[0]["reset_at"], "2026-11-21T11:30:00Z");
+    assert_eq!(samples[0]["observed_at"], "2026-11-21T11:15:00.125Z");
+    assert_eq!(samples[0]["remaining_percent"], 20.0);
+    assert_eq!(samples[0]["exhausted"], true);
+    assert_eq!(samples[1]["reset_at"], "2026-11-22T11:30:00Z");
+    assert_eq!(samples[2]["unpaired_reason"], "reset_unobserved");
+    assert_eq!(samples[3]["unpaired_reason"], "account_unverified");
+
+    db.execute("DELETE FROM quota_snapshots", []).unwrap();
+    output(&mut export);
+    assert_eq!(fs::read(&published).unwrap(), b"[]\n");
+    let alias = root.join("source-link");
+    std::os::unix::fs::symlink(&source, &alias).unwrap();
+    let same_source = export
+        .env("PLANGRAPH_THROUGHPUT_QUOTA", &alias)
+        .output()
+        .unwrap();
+    assert!(!same_source.status.success());
+    assert!(alias.is_symlink());
+    drop(db);
+    fs::remove_file(&source).unwrap();
+    let unreadable = export
+        .env("PLANGRAPH_THROUGHPUT_QUOTA", &published)
+        .output()
+        .unwrap();
+    assert!(!unreadable.status.success());
+    assert_eq!(fs::read(&published).unwrap(), b"[]\n");
+}
+
 fn output(command: &mut Command) -> String {
     let result = command.output().unwrap();
     assert!(
