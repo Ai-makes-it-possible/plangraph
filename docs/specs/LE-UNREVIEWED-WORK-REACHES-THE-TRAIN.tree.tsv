@@ -1,0 +1,13 @@
+path	disposition	budget	entry points and tests	label
+rust/pg-spawnd/src/review_part_families.rs	write	-	E1 dispatch	changed
+rust/plangraph-cli/src/review_gate.rs	write	-	E2 proof and queue refusal	changed
+rust/plangraph-cli/src/land/review_missing.rs	write	-	E3 index and report	changed
+docs/spawner-seats.md	write	-	E1 dispatch and coverage	changed
+docs/landing-train.md	write	-	E2 E3 queue evidence	changed
+docs/REVIEW-METHOD.md	write	-	E2 review gate proof	changed
+capabilities.toml	write	-	E1 behavior documentation	changed
+rust/pg-spawnd/tests/review_quota.rs	write	-	E1 B1 X1 | X1 new one_eligible_family_starts_while_second_family_waits	changed
+rust/plangraph-cli/src/review_gate_tests.rs	write	-	E2 B2 X2 | X2 new main_queue_review_names_uncovered_strict_parts	changed
+rust/plangraph-cli/tests/review_missing_cmd.rs	write	-	E3 B3 X3 | X3 changed review_missing_ranks_paths_and_matches_counted_seats_by_repository_head_and_item	changed
+changelog.d/LE-UNREVIEWED-WORK-REACHES-THE-TRAIN.md	write	-	E1 change entry	changed
+docs/SPAWNER.md	write	-	E1 mapped documentation	changed

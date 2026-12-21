@@ -1,0 +1,43 @@
+# E1 B1 X1 | Affected Rust plan from tool-only changes
+# X1 new rust/plangraph-cli/tests/fast_checks/paths.rs python_tool_change_selects_its_rust_landing_consumer
+# E2 B2 X2 | Tracked invocation inventory
+# X2 new rust/plangraph-cli/src/fast_check_affected.rs python_launch_inventory_rejects_unaccounted_dynamic_paths
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-AFFECTED-TESTS-MISS-RUST-TESTS-OF-PYTHON-TOOLS": {
+      "outcome": "Select and run Rust consumers of changed Python tools and detect unregistered dynamic Python invocations.",
+      "read_set": [
+        "tools/preflight.py",
+        "tools/affected_tests.py",
+        "tools/merge_batch_util.py",
+        "rust/plangraph-cli/tests/landing_report.rs",
+        "rust/plangraph-cli/src/ci_select/affected.rs",
+        "rust/plangraph-cli/tests/fast_checks.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/fast_check_selector.rs",
+        "rust/plangraph-cli/src/fast_check_python_inputs.tsv",
+        "docs/TESTING.md",
+        "docs/native-codex-writer.md",
+        "rust/plangraph-cli/tests/fast_checks/paths.rs",
+        "rust/plangraph-cli/src/fast_check_affected.rs",
+        "changelog.d/LE-AFFECTED-TESTS-MISS-RUST-TESTS-OF-PYTHON-TOOLS.md",
+        "docs-map.d/<fragment>.map"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test fast_checks python_tool_change_selects_its_rust_landing_consumer && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib python_launch_inventory_rejects_unaccounted_dynamic_paths",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [],
+      "estimate_tokens": 9700
+    }
+  }
+}

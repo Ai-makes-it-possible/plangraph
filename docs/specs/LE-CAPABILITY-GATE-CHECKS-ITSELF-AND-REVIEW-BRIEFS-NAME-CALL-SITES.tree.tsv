@@ -1,0 +1,13 @@
+path	disposition	budget	entry points and tests	label
+rust/pg-spawnd/src/review_check_receipt.rs	write	-	E3 receipt admission	changed
+skills/review/SKILL.md	write	-	E2 caller evidence	changed
+skills/review/references/seat-output.md	write	-	E2 field format	changed
+docs/ci-gate.md	write	-	E1 E3 stock probes	changed
+docs/operations/spawner-check-role.md	write	-	E3 compile boundary	changed
+docs/REVIEW-METHOD.md	write	-	E2 traced finding enforcement	changed
+docs/SPAWNER.md	write	-	E3 check receipt	changed
+rust/pg-policy/tests/capability_self.rs	write	-	E1 B1 X1 | X1 new capability_gate_checks_its_own_crate	new
+rust/pg-spawnd/src/native_review_verdict.rs	write	-	E2 B2 X2 | X2 new untraced_review_finding_is_not_counted	changed
+rust/pg-spawnd/src/review_check_receipt_tests.rs	write	-	E3 B3 X3 | X3 new compile_failure_is_not_behavioral_red	changed
+changelog.d/LE-CAPABILITY-GATE-CHECKS-ITSELF-AND-REVIEW-BRIEFS-NAME-CALL-SITES.md	write	-	E1 change entry	new
+docs-map.d/<fragment>.map	write	-	E1 generated source mappings	new

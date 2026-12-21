@@ -1,0 +1,36 @@
+# E1 B1 | Attended closure evidence and oversight digest
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-20261215-PIPELINE-STALLED-FOR-A-DAY": {
+      "outcome": "Close the incident umbrella after its dependency protections are deployed and a complete 24-hour oversight replay verifies them.",
+      "read_set": [
+        "AGENTS.md",
+        "skills/attended-implementer/references/operating-model.md",
+        "rust/plangraph-cli/src/oversight/checks.toml",
+        "rust/plangraph-cli/src/oversight/timers.toml",
+        "rust/worker/tests/e2e.rs",
+        "docs/specs/CI-TRAIN-REDS-FOUND-BEFORE-CI.md",
+        "docs/specs/OVERSIGHT-ALARMS-FOR-LANDING-AND-WRITER-HEALTH.md"
+      ],
+      "write_set": [
+        "docs/operations/pipeline-stall-closure.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "test -s docs/operations/pipeline-stall-closure.md && plangraph oversight run --due",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 5000
+    }
+  }
+}

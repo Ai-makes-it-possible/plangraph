@@ -1,0 +1,6 @@
+path	disposition	budget	entry points and tests	label
+rust/pg-spawnd/src/tools.rs	write	-	E1 service request and run binding	changed
+docs/SPAWNER.md	write	-	E1 E2 service invocation	changed
+docs/operations/spawner-remote-placement.md	write	-	E1 placement and service ownership	changed
+rust/pg-spawnd/tests/native_tools.rs	write	-	E1 B1 X1 | X1 new host_spawner_probes_before_admitting_attended_writer	changed
+changelog.d/LE-CHATGPT-MAIN-CANNOT-START-WRITERS-INSIDE-ITS-OWN-SANDBOX.md	write	-	E1 change entry	new

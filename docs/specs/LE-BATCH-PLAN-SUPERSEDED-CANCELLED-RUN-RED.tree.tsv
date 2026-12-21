@@ -1,0 +1,8 @@
+path	disposition	budget	entry points and tests	label
+rust/plangraph-cli/src/main.rs	write	-	E1 command dispatch	changed
+rust/plangraph-cli/src/batch_plan_ci.rs	write	-	E1 normalization and CLI	new
+capabilities.toml	write	-	E1 command registration	changed
+docs/landing-train.md	write	-	E1 compatibility behavior	changed
+rust/plangraph-cli/tests/batch_plan_ci.rs	write	-	E1 B1 X1 X2 | X1 new superseded_cancelled_check_does_not_exclude_green_head | X2 new newest_pending_or_ambiguous_check_stays_non_green	new
+changelog.d/LE-BATCH-PLAN-SUPERSEDED-CANCELLED-RUN-RED.md	write	-	E1 change entry	new
+docs-map.d/<fragment>.map	write	-	E1 generated source mappings	new

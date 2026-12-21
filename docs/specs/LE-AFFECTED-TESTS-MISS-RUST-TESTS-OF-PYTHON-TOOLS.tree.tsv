@@ -1,0 +1,9 @@
+path	disposition	budget	entry points and tests	label
+rust/plangraph-cli/src/fast_check_selector.rs	write	-	E1 selection	changed
+rust/plangraph-cli/src/fast_check_python_inputs.tsv	write	-	E2 declared dynamic dependencies	new
+docs/TESTING.md	write	-	E1 E2 target selection	changed
+docs/native-codex-writer.md	write	-	E1 affected selector	changed
+rust/plangraph-cli/tests/fast_checks/paths.rs	write	-	E1 B1 X1 | X1 new python_tool_change_selects_its_rust_landing_consumer	changed
+rust/plangraph-cli/src/fast_check_affected.rs	write	-	E2 B2 X2 | X2 new python_launch_inventory_rejects_unaccounted_dynamic_paths	changed
+changelog.d/LE-AFFECTED-TESTS-MISS-RUST-TESTS-OF-PYTHON-TOOLS.md	write	-	E1 change entry	new
+docs-map.d/<fragment>.map	write	-	E1 generated source mappings	new

@@ -1,0 +1,45 @@
+# E1 B1 X1 X2 | Retained batch plan command, subject to caller confirmation
+# X1 new rust/plangraph-cli/tests/batch_plan_ci.rs superseded_cancelled_check_does_not_exclude_green_head
+# X2 new rust/plangraph-cli/tests/batch_plan_ci.rs newest_pending_or_ambiguous_check_stays_non_green
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-BATCH-PLAN-SUPERSEDED-CANCELLED-RUN-RED": {
+      "outcome": "Keep an old cancelled check from excluding a green head and retain a cancellation on the newest attempt as a refusal.",
+      "read_set": [
+        "AGENTS.md",
+        "tools/merge_batch.py",
+        "tools/merge_batch_util.py",
+        "tools/merge_batch_build.py",
+        "rust/plangraph-cli/src/ci_select/facts.rs",
+        "docs/ci-gate.md",
+        "rust/plangraph-cli/src/wait_ci_rollup.rs",
+        "rust/plangraph-cli/src/wait_ci.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/batch_plan_ci.rs",
+        "capabilities.toml",
+        "docs/landing-train.md",
+        "rust/plangraph-cli/tests/batch_plan_ci.rs",
+        "changelog.d/LE-BATCH-PLAN-SUPERSEDED-CANCELLED-RUN-RED.md",
+        "docs-map.d/<fragment>.map"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test batch_plan_ci",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 9400
+    }
+  }
+}

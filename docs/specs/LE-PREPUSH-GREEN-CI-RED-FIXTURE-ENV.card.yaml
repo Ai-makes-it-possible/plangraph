@@ -1,0 +1,39 @@
+# E1 B1 X1 | Review spawn fixture through tools/call
+# X1 changed rust/pg-spawnd/tests/agy_review_spawn.rs review_kind_spawns_a_stamped_repository_review_and_records_it
+# E2 B2 X2 X3 | Explicit host and tool refusals
+# X2 changed rust/pg-spawnd/tests/native_tools.rs native_spawn_refuses_each_missing_tool_before_record_creation
+# X3 new rust/pg-spawnd/tests/placement_spawn.rs fixture_unknown_host_is_refused
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-PREPUSH-GREEN-CI-RED-FIXTURE-ENV": {
+      "outcome": "Run the review spawn fixtures with controlled host inventory and review executables while preserving missing-host and missing-tool refusals.",
+      "read_set": [
+        "rust/pg-spawnd/tests/common/placement.rs",
+        "rust/pg-spawnd/src/native_writer_tools.rs",
+        "docs/specs/HOST-PROFILES-DRIVES-ORDER-AND-TRAITS-IN-CONFIGURATION.md",
+        "docs/specs/LE-PG-SPAWND-TESTS-FAIL-ON-THE-WORKSTATION-IN-FULL-FAST-CHECK-RUNS.md"
+      ],
+      "write_set": [
+        "docs/SPAWNER.md",
+        "rust/pg-spawnd/tests/agy_review_spawn.rs",
+        "rust/pg-spawnd/tests/native_tools.rs",
+        "rust/pg-spawnd/tests/placement_spawn.rs",
+        "changelog.d/LE-PREPUSH-GREEN-CI-RED-FIXTURE-ENV.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test agy_review_spawn --test native_tools --test placement_spawn",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [],
+      "estimate_tokens": 8500
+    }
+  }
+}
