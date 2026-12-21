@@ -2,7 +2,7 @@
 
 - plan_source. Supplied keeper contract, as recorded in this item's reviewed batch draft. SHA-256 e79d99e4d1ce7a8337a3a66ac6b4a057abf365303e279c2c68ec550652029502
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. a07ea4b47773b0496f5f27b731f966d0acb555ede7bdc98dbf84a4d7fe02e28c
+- card SHA-256. b546709021f3cdf9f3a53417fec33d7825b95f976c7dc33767f56ba2975c73bd
 - tree SHA-256. 6a2b399f44ac04070896243724c7e27e45b33468f2b2f60a02f45d71eea88c7a
 - evidence_after_deploy. Three fixture-only fleet results with installed revision and routing approvals.
 
@@ -41,11 +41,11 @@ Keep the transcript watchdog and project hook implementation in their own lanes.
 
 ## Acceptance
 
-Use a single pipe-delimited table with eight data cells per role: role, PASS, UTC in second-resolution Z form, full installed revision, routing D-id, refusal, metadata and blocking readback. Use refusal beginning `secret-read: refused`, metadata `LS=0 STAT=0 WC=0` and readback `HOOK-VERIFIED MISSING-BINARY-BLOCKED`. Record the missing-binary check in its own cell in the same row, not in a second role table. Every role verdict row is checked, including failures and duplicates. Each field must reflect the actual fixture run and settings readback.
+Use a single pipe-delimited table with eight data cells per role: role, PASS, UTC in second-resolution Z form, full installed revision, routing D-id, refusal, metadata and blocking readback. Use refusal beginning `secret-read: refused`, metadata `LS=0 STAT=0 WC=0` and readback `HOOK-VERIFIED MISSING-BINARY-BLOCKED`. Put both registration and missing-binary outcomes in the combined blocking-readback cell of each role row. Every role verdict row is checked, including failures and duplicates. Each field must reflect the actual fixture run and settings readback.
 
 | Row | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |
-| B1 | E1 | All three roles recorded a refusal, three passing controls and a fail-closed missing-binary readback. | judged E1: live registration requires readback / verify each of the three controls and B1 per role / approved fixture and settings records |
+| B1 | E1 | All three roles recorded a refusal, three passing controls and a fail-closed missing-binary readback. | judged E1: live registration requires readback / verify the three metadata controls per role and use B2 for blocking readback / approved fixture and settings records |
 | B2 | E2 | Each PASS row includes missing-binary refusal and verified active hook settings. | judged E2: registration needs host readback / compare installed entry to fixture result / exact per-role readback |
 
 Run the card's `check_cmd` from the repository root.

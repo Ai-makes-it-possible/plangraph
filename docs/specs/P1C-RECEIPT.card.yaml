@@ -60,7 +60,7 @@
         "rg -n -F -e 'fn receipt_witness_state_blocks_stale_observed_fields(' -- rust/worker-core/src/review_part_acceptance_tests.rs # X2 new",
         "rg -n -F -e 'fn receipt_stays_bound_to_its_attempt(' -- rust/pg-spawnd/src/harness_receipt_tests.rs # X3 new"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd receipt && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib receipt_witness_state && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib gate_refuses_a_joined_receipt_with_a_writer_family",
+      "check_cmd": "bash -o pipefail -c 'run_named(){ local manifest=\"$1\" name=\"$2\"; shift 2; cargo test --locked --manifest-path \"$manifest\" \"$@\" \"$name\" -- --exact --color never | grep -Fx \"test $name ... ok\"; }; run_named rust/Cargo.toml harness_receipt::tests::receipt_distinguishes_missing_unreachable_and_harness_reported -p pg-spawnd --bin pg-spawnd && run_named rust/Cargo.toml review_split::part_acceptance::tests::receipt_witness_state_blocks_stale_observed_fields -p pg-worker-core --lib && run_named rust/Cargo.toml harness_receipt::tests::receipt_stays_bound_to_its_attempt -p pg-spawnd --bin pg-spawnd && run_named rust/Cargo.toml review::gate::tests::joined::gate_refuses_a_joined_receipt_with_a_writer_family -p plangraph-cli --lib'",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

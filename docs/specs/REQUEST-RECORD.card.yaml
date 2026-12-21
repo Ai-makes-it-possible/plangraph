@@ -48,7 +48,7 @@
         "rg -n -F -e 'fn request_convert_retry_creates_once(' -- rust/plangraph-cli/tests/keeper_requests.rs # X3 new",
         "rg -n -F -e 'fn request_rollback_preserves_planned_state(' -- rust/plangraph-cli/tests/keeper_requests.rs # X4 new"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_requests",
+      "check_cmd": "bash -o pipefail -c 'run_named(){ local manifest=\"$1\" name=\"$2\"; shift 2; cargo test --locked --manifest-path \"$manifest\" \"$@\" \"$name\" -- --exact --color never | grep -Fx \"test $name ... ok\"; }; run_named rust/Cargo.toml request_migration_preserves_existing_keeper -p plangraph-cli --test keeper_requests && run_named rust/Cargo.toml request_dedup_returns_canonical_record -p plangraph-cli --test keeper_requests && run_named rust/Cargo.toml request_convert_retry_creates_once -p plangraph-cli --test keeper_requests && run_named rust/Cargo.toml request_rollback_preserves_planned_state -p plangraph-cli --test keeper_requests'",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

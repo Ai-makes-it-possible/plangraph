@@ -9,6 +9,7 @@
         "docs/REVIEW-METHOD.md",
         "docs/SPAWNER.md",
         "docs/routing.md",
+        "docs/specs/LE-CATALOG-LAGS-THE-LIVE-MODEL-LISTS.md",
         "docs/specs/LE-HAND-RESEARCH-RUNS-EXHAUSTED-ARGON-REVIEW-QUOTA.md",
         "rust/pg-spawnd/src/review_route.rs",
         "rust/plangraph-cli/src/routing_policy.rs",
@@ -45,7 +46,9 @@
         "rust/worker-core/src/review_split.rs",
         "rust/pg-spawnd/src/review_route.rs",
         "docs/REVIEW-METHOD.md",
-        "docs-map.d/c0a49b404a2b7c0dd41edb45180a808e73b7c45870695ff310b9ece719a8486b.map"
+        "docs-map.d/c0a49b404a2b7c0dd41edb45180a808e73b7c45870695ff310b9ece719a8486b.map",
+        "tests/test_gemini_flash_retired.py",
+        "tests/test_route_policy_review_choice.py"
       ],
       "exports": [
         "canonical Rust review roster",
@@ -59,9 +62,10 @@
         "git diff --check",
         "rg -n -F -e 'fn review_order_drives_planner_and_probe(' -- rust/plangraph-cli/tests/review_order.rs # X1 new",
         "rg -n -F -e 'fn review_order_handles_unavailable_agy_roster(' -- rust/plangraph-cli/tests/review_order.rs # X2 new",
-        "rg -n -F -e 'fn review_order_preserves_supported_policy(' -- rust/plangraph-cli/tests/review_order.rs # X3 new"
+        "rg -n -F -e 'fn review_order_preserves_supported_policy(' -- rust/plangraph-cli/tests/review_order.rs # X3 new",
+        "bash -c '! grep -Eq \"^ExecStart=.*-m plangraph[.]spawner[.]cli\" deploy/systemd/plangraph-review-probe.service' # Keeper dependency proposed: plangraph:AGY-REVIEW-ROUTING-RUST-PORT"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test review_order review_order_",
+      "check_cmd": "bash -o pipefail -c 'if grep -Eq \"^ExecStart=.*-m plangraph[.]spawner[.]cli\" deploy/systemd/plangraph-review-probe.service; then exit 1; fi; run_named(){ local manifest=\"$1\" name=\"$2\"; shift 2; cargo test --locked --manifest-path \"$manifest\" \"$@\" \"$name\" -- --exact --color never | grep -Fx \"test $name ... ok\"; }; run_named rust/Cargo.toml review_order_drives_planner_and_probe -p plangraph-cli --test review_order && run_named rust/Cargo.toml review_order_handles_unavailable_agy_roster -p plangraph-cli --test review_order && run_named rust/Cargo.toml review_order_preserves_supported_policy -p plangraph-cli --test review_order'",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

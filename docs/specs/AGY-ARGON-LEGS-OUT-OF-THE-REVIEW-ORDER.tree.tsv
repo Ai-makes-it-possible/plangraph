@@ -9,11 +9,14 @@ rust/worker-core/src/review_split.rs	write	yes	E1 E2 E3	changed; authoritative o
 rust/pg-spawnd/src/review_route.rs	write	yes	E1 E2 E3	changed; consume the shared native-CLI projection
 docs/REVIEW-METHOD.md	write	yes	E1 E2 E3	changed; document required seat projection from the Rust policy
 docs-map.d/c0a49b404a2b7c0dd41edb45180a808e73b7c45870695ff310b9ece719a8486b.map	write	yes	E1 E2 E3	new; rust/plangraph-cli/tests/review_order.rs mapped to docs/routing.md
+tests/test_gemini_flash_retired.py	write	yes	X1 X3	changed; delete only test_spawner_review_routes_hydrogen_in_retired_flash_position after Rust parity
+tests/test_route_policy_review_choice.py	write	yes	X3	changed; delete only test_f10_group_launch_uses_smart_alternates_then_the_other_required_seat after Rust parity
 capabilities.toml	read	yes	E1 E2 E3	base reference
 deploy/systemd/plangraph-review-probe.service	read	yes	E1 E2 E3	base reference
 docs/REVIEW-METHOD.md	read	yes	E1 E2 E3	base reference
 docs/SPAWNER.md	read	yes	E1 E2 E3	base reference
 docs/routing.md	read	yes	E1 E2 E3	base reference
+docs/specs/LE-CATALOG-LAGS-THE-LIVE-MODEL-LISTS.md	read	yes	E1 E2 E3	base reference
 docs/specs/LE-HAND-RESEARCH-RUNS-EXHAUSTED-ARGON-REVIEW-QUOTA.md	read	yes	E1 E2 E3	base reference
 rust/pg-spawnd/src/review_route.rs	read	yes	E1 E2 E3	base reference
 rust/plangraph-cli/src/routing_policy.rs	read	yes	E1 E2 E3	base reference

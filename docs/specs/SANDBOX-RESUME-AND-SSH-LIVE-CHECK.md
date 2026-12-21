@@ -2,7 +2,7 @@
 
 - plan_source. Supplied keeper contract, as recorded in this item's reviewed batch draft. SHA-256 7a443199f79e0ecbc3b917db670d986f1a86f85cd2a55ab1d5524f60c506a4c3
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. 316dfbac00d38c19d99243e74bf19ee63fed13fd13747609a1ea1858432d7ffc
+- card SHA-256. b27a82115b8f05b8b841b0e83ba5bca4497eef2932b72fc15e3b1de8fdb037e9
 - tree SHA-256. 89fb275720dfdef5b56a0e9321401003f465035b4c2c9353a5bf3846d8869132
 - evidence_after_deploy. One authorized canary row with paired run identities, installed revision, fixture denial and the SSH fetch result.
 
@@ -41,11 +41,11 @@ The report is the writable deliverable. A profile modification needs its own app
 
 ## Acceptance
 
-Write one pipe-delimited canary row with ten data cells in order: canary, DENIED, FETCH-OK, UTC in second-resolution Z form, full installed revision, original session proof label, resumed session proof label, read result exit, fetch exit and sanitized transcript reference. Assign the same non-placeholder session label to both outcomes only after comparing their actual session identities in the authorized evidence. The fixture read exits 1 and the SSH fetch exits 0. Any different result or a second canary verdict row fails. Record both observations even when the canary does not pass.
+Write one pipe-delimited canary row with ten data cells in order: canary, DENIED, FETCH-OK, UTC in second-resolution Z form, full installed revision, original session digest, resumed session digest, read result exit, fetch exit and sanitized evidence digest. Represent each digest as `sha256:` followed by 64 lowercase hexadecimal digits. Compute each session digest independently from the exact UTF-8 `session_id` in its owner run record, with no trimming or appended newline. Refuse empty or placeholder source identities. The native fixture at `rust/pg-spawnd/tests/native_resume_route.rs:121` illustrates the source field. Retain both source records and resume linkage in authorized evidence. Verify the evidence digest against the retained sanitized proof and recompute the session digests before accepting the card's equality check. The fixture read exits 1 and the SSH fetch exits 0. Any different result or a second canary verdict row fails. Record both observations even when the canary does not pass.
 
 | Row | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |
-| B1 | E1 | Matching session proof, denied fixture read and validated SSH fetch are recorded. | judged E1: session identity requires transcript comparison / compare both identities and verify both exit codes / same-session proof and canary row |
+| B1 | E1 | Matching session proof, denied fixture read and validated SSH fetch are recorded. | judged E1: session identity requires transcript comparison / recompute both session digests from the authoritative records and verify both exits / same-session proof and canary row |
 | B2 | E2 | An unpaired or failed run is recorded and cannot supply a passing row. | judged E2: diagnostic attribution requires session records / keep both outcomes for routing / original and resumed records |
 
 Run the card's `check_cmd` from the repository root.

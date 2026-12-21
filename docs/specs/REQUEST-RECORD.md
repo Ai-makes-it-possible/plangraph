@@ -2,7 +2,7 @@
 
 - plan_source. Supplied keeper contract, as recorded in this item's reviewed batch draft. SHA-256 7a0d7d8d405e9905ae4a9059dd910665ad0270af4351d367f94942623bd89d13
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. be8ace969b9d6dab90720235765292d17674d82d51c5b73861191e3384d8d0bb
+- card SHA-256. d0d091033a99f0c29910a5583100cd555cc8375800ca7c46ded416808c89922e
 - tree SHA-256. 9067b3bbce0037fedd7ec43a934582dfc937aae24c417008f21ec00f8e19e48c
 - evidence_after_deploy. After approved schema rollout, capture an existing-store migration readback and a synthetic request activation interval.
 
@@ -25,6 +25,7 @@ The approved Rust owner must expose create, lookup, transition and conversion to
 ## Reuse
 
 Reuse the documented keeper migration process and the existing PostgreSQL fixture in `rust/test_support/keeper_postgres.rs::command`. `rust/plangraph-cli/src/land/keeper_schema.rs::SCHEMA_PATH` shows the current migration registry is frozen Python. Its matching Rust migration version reader and transaction-capable item creation must be available through the approved prerequisite.
+
 ## Entry points
 
 - E1. Approved Rust keeper migration on an existing database.
@@ -34,13 +35,15 @@ Reuse the documented keeper migration process and the existing PostgreSQL fixtur
 
 ## Tests
 
-- X1. E1, changed. cargo target keeper_requests::request_migration_preserves_existing_keeper. Asserts B1's observable result. Test label `new`. File `rust/plangraph-cli/tests/keeper_requests.rs`.
+The entry marker `changed` identifies an acceptance change in the spec renderer. The tree labels the corresponding test implementation as new.
 
-- X2. E2, changed. cargo target keeper_requests::request_dedup_returns_canonical_record. Asserts B2's observable result. Test label `new`. File `rust/plangraph-cli/tests/keeper_requests.rs`.
+- X1. E1, changed. cargo target keeper_requests::request_migration_preserves_existing_keeper. Asserts B1's observable result. File `rust/plangraph-cli/tests/keeper_requests.rs`.
 
-- X3. E3, changed. cargo target keeper_requests::request_convert_retry_creates_once. Asserts B3's observable result. Test label `new`. File `rust/plangraph-cli/tests/keeper_requests.rs`.
+- X2. E2, changed. cargo target keeper_requests::request_dedup_returns_canonical_record. Asserts B2's observable result. File `rust/plangraph-cli/tests/keeper_requests.rs`.
 
-- X4. E4, changed. cargo target keeper_requests::request_rollback_preserves_planned_state. Asserts B4's observable result. Test label `new`. File `rust/plangraph-cli/tests/keeper_requests.rs`.
+- X3. E3, changed. cargo target keeper_requests::request_convert_retry_creates_once. Asserts B3's observable result. File `rust/plangraph-cli/tests/keeper_requests.rs`.
+
+- X4. E4, changed. cargo target keeper_requests::request_rollback_preserves_planned_state. Asserts B4's observable result. File `rust/plangraph-cli/tests/keeper_requests.rs`.
 
 ## Non-goals
 
@@ -57,7 +60,7 @@ The card command runs X1 through X4 against the approved migration fixture with 
 | B3 | E3 | Lose the first successful response then submit the same plan revision and item batch again. Assert original keys and single item events, and query the unchanged activation interval. | X3 |
 | B4 | E4 | Force failure inside the ordinary item transaction, then retry. Assert no partial conversion or activation timestamp, and reject unauthorized or conflicting conversions. | X4 |
 
-Run the card's `check_cmd` from the repository root.
+Run the card's `check_cmd` from the repository root. Every named test must report its own passing result. A missing, filtered or ignored test fails the command.
 
 ## Questions
 

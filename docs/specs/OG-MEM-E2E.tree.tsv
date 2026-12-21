@@ -9,7 +9,9 @@ deploy/systemd/og-memory-sync.service	read	yes	E1 E2 E3	base reference
 deploy/systemd/og-memory-sync.timer	read	yes	E1 E2 E3	base reference
 docs/native-codex-writer.md	read	yes	E1 E2 E3	base reference
 docs/og-memory-contract.md	read	yes	E1 E2 E3	base reference
+docs/specs/OG-MEM-IMPORT.md	read	yes	E1 E2 E3	base reference
 docs/specs/OG-MEM-SYNC.md	read	yes	E1 E2 E3	base reference
+rust/og-memory/Cargo.toml	read	yes	E1 E2 E3	base reference
 rust/og-memory/src/io.rs	read	yes	E1 E2 E3	base reference
 rust/og-memory/src/mock_transport.rs	read	yes	E1 E2 E3	base reference
 rust/og-memory/src/sync.rs	read	yes	E1 E2 E3	base reference

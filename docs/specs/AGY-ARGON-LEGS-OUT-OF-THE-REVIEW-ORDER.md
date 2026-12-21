@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper contract, as recorded in this item's reviewed batch draft. SHA-256 c01951d34746b4a32149c7990e26aaa177edfddb2b21a99c5ca4cbce18d27899
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. 545562f718a6fee552312725b2fb2a432ce5862e30041aef8f03c809976e1c08
-- tree SHA-256. b295cd400f3c57c9956d5f04f51bc0be3a9b9250c312627b03a963fe1ae70fa0
+- card SHA-256. f20a7f1a09a6c25eb8123d673e2b2a250a958d2653697380f6a8c21449e5e2ea
+- tree SHA-256. 28af0a3b97de61a55e4417e7370e2fbdec406679dddc8dd5f3a11d2a1f6430a9
 - evidence_after_deploy. Retain a redacted controller result from the installed review probe plus the admitted agy model roster and revision used to compare it.
 
 ## Objective
@@ -12,7 +12,7 @@ Serve the planner and all-reviewers probe from one Rust review order that omits 
 
 ## Decision sources
 
-D-7207 requires the Rust prerequisite to take ownership of the Python planner, catalog and probe seams before this item can dispatch. The edits at `src/plangraph/planner/seats.py:16`, `src/plangraph/planner/routing.py:428` and `src/plangraph/planner/legs.py:269` cannot be implemented with deletions and one replacement call. This card uses the Rust port option. The prerequisite must provide the Rust consumer seams and remove the replaced Python behavior using whole deletions and any separately authorized compatibility call. Do not assume the D-7358 valve.
+D-7207 requires a Keeper dependency for the Rust prerequisite, proposed as `plangraph:AGY-REVIEW-ROUTING-RUST-PORT`. The supplied contract has no assigned key. Routing must create or bind it and add the dependency edge before dispatch. It takes ownership of the Python planner, catalog and probe seams before this item can dispatch. The edits at `src/plangraph/planner/seats.py:16`, `src/plangraph/planner/routing.py:428` and `src/plangraph/planner/legs.py:269` cannot be implemented with deletions and one replacement call. This card uses the Rust port option. The prerequisite must provide the Rust consumer seams and remove the replaced Python behavior using whole deletions and any separately authorized compatibility call. Do not assume the D-7358 valve.
 
 ## State and ownership
 
@@ -34,15 +34,17 @@ Reuse the canonical required seat substitutions and the retired-model guard in `
 
 ## Tests
 
-- X1. E1, changed. cargo target review_order::review_order_drives_planner_and_probe. Asserts B1's observable result. Test label `new`. File `rust/plangraph-cli/tests/review_order.rs`.
+The entry marker `changed` identifies an acceptance change in the spec renderer. The tree labels the corresponding test implementation as new.
 
-- X2. E2, changed. cargo target review_order::review_order_handles_unavailable_agy_roster. Asserts B2's observable result. Test label `new`. File `rust/plangraph-cli/tests/review_order.rs`.
+- X1. E1, changed. cargo target review_order::review_order_drives_planner_and_probe. Asserts B1's observable result. File `rust/plangraph-cli/tests/review_order.rs`.
 
-- X3. E3, changed. cargo target review_order::review_order_preserves_supported_policy. Asserts B3's observable result. Test label `new`. File `rust/plangraph-cli/tests/review_order.rs`.
+- X2. E2, changed. cargo target review_order::review_order_handles_unavailable_agy_roster. Asserts B2's observable result. File `rust/plangraph-cli/tests/review_order.rs`.
+
+- X3. E3, changed. cargo target review_order::review_order_preserves_supported_policy. Asserts B3's observable result. File `rust/plangraph-cli/tests/review_order.rs`.
 
 ## Non-goals
 
-The prerequisite owns all Python compatibility changes and deployment rewiring. It must preserve unrelated coverage in the listed Python tests, including `tests/test_gemini_flash_retired.py:117` and `tests/test_route_policy_review_choice.py:448`. Replace obsolete Argon-as-candidate tests only after the Rust coverage is in place. Keep installed-route policy holds, historical quota grouping and non-review model behavior. Historical benchmark, prompt and quota fixtures that never assert current candidate admission stay covered and may retain Argon IDs.
+The prerequisite owns compatibility and deployment rewiring. In this card, delete the complete obsolete tests that require Argon at `tests/test_gemini_flash_retired.py:117` and `tests/test_route_policy_review_choice.py:448`, after X1 and X3 preserve their supported behavior. Those assertions deliberately change. Preserve all other test functions in those files. Keep installed-route policy holds, historical quota grouping and non-review model behavior. Historical benchmark, prompt and quota fixtures that never assert current candidate admission stay covered and may retain Argon IDs.
 
 ## Acceptance
 
@@ -52,10 +54,10 @@ Require all three Rust tests and the prerequisite's vetted call-path inventory b
 | --- | --- | --- | --- |
 | B1 | E1 | Run the Rust planner and probe projection with one fixture roster and assert the full non-agy order, the exact agy intersection and the required substitutions. | X1 |
 | B2 | E2 | Pass a failed listing, malformed output and a valid empty inventory. Check zero agy launch calls, explicit unavailability for failures, unchanged non-agy probes and unchanged static catalog load. | X2 |
-| B3 | E3 | Exercise the supported smart alternates, family exclusions, quota/hold behavior and planner/probe production seams after the prerequisite. A retired candidate never launches. | X3 |
+| B3 | E3 | Exercise the supported smart alternates, family exclusions, quota holds and planner/probe production seams after the prerequisite. Cover Hydrogen in the review route, paid ordering, unaffected writer order and Flash exclusion from the first deleted test. Cover Muse alongside the smart seat, fallback after an empty verdict, missing Muse, and the detached handshake from the second deleted test. A retired candidate never launches. | X3 |
 
-Run the card's `check_cmd` from the repository root.
+Run the card's `check_cmd` from the repository root. Every named test must report its own passing result. A missing, filtered or ignored test fails the command.
 
 ## Questions
 
-The driver must bind the coordinated prerequisite to items, exact Rust consumer files and its scoped Python deletions before dispatch. Default. Land the planner, catalog and probe Rust seams first. Option. Use a separately approved consolidated Rust port and rebind the implementation card. Either choice preserves the one authoritative Rust roster and the inventory failure contract.
+The driver must bind the proposed prerequisite key to the actual Keeper item, its Rust consumers, scoped Python deletions and native probe-unit cutover before dispatch. Default. Land the planner, catalog and probe Rust seams first. Option. Use a separately approved consolidated Rust port and rebind the implementation card. Either choice preserves the one authoritative Rust roster and the inventory failure contract.

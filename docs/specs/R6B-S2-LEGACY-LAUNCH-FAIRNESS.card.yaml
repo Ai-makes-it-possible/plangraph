@@ -46,7 +46,7 @@
         "rg -n -F -e 'fn large_legacy_request_survives_small_arrivals(' -- rust/worker-core/src/run/supervisor_admission_tests.rs # X3 new",
         "rg -n -F -e 'fn one_legacy_role_cannot_take_all_host_slots(' -- rust/worker-core/src/run/supervisor_admission_tests.rs # X4 new"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test legacy_launch_admission && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib legacy_",
+      "check_cmd": "bash -o pipefail -c 'run_named(){ local manifest=\"$1\" name=\"$2\"; shift 2; cargo test --locked --manifest-path \"$manifest\" \"$@\" \"$name\" -- --exact --color never | grep -Fx \"test $name ... ok\"; }; run_named rust/Cargo.toml legacy_launch_requires_daemon_grant -p pg-spawnd --test legacy_launch_admission && run_named rust/Cargo.toml legacy_launch_bridge_off_matches_existing_behavior -p pg-spawnd --test legacy_launch_admission && run_named rust/Cargo.toml run::supervisor::admission_tests::large_legacy_request_survives_small_arrivals -p pg-worker-core --lib && run_named rust/Cargo.toml run::supervisor::admission_tests::one_legacy_role_cannot_take_all_host_slots -p pg-worker-core --lib'",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

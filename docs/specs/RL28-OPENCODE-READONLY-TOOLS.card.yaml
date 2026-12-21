@@ -19,9 +19,12 @@
         "rust/worker-core/src/host_projection.rs",
         "rust/worker-core/src/hosts.rs",
         "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/run/capture.rs",
+        "rust/worker-core/src/run/finalize.rs",
         "rust/worker-core/src/run/monitor.rs",
         "rust/worker/src/harness.rs",
         "rust/worker/src/opencode_events.rs",
+        "rust/worker/tests/fixtures/opencode/real-permission-denied-external.jsonl",
         "src/plangraph/spawner/opencode_isolation.py",
         "src/plangraph/spawner/runner.py"
       ],
@@ -38,7 +41,9 @@
         "rust/worker/src/opencode_events.rs",
         "rust/worker-core/src/run/monitor.rs",
         "docs-map.d/e87dc71368fe373729aa0e352af6ff69c537b34d0f247026c4b150520551a5bb.map",
-        "docs-map.d/f36eeb44b8c9128be1d69c44dc07497fe4b751b58a678133894e77f60a1eb8e2.map"
+        "docs-map.d/f36eeb44b8c9128be1d69c44dc07497fe4b751b58a678133894e77f60a1eb8e2.map",
+        "rust/worker-core/src/run/capture.rs",
+        "rust/worker-core/src/run/finalize.rs"
       ],
       "exports": [
         "seat_tools",
@@ -55,7 +60,7 @@
         "rg -n -F -e 'fn opencode_review_denies_writes_and_external_directories(' -- rust/pg-spawnd/tests/opencode_review_permissions.rs # X3 new",
         "rg -n -F -e 'fn permission_denied_counts_structured_tool_errors_only(' -- rust/worker/src/opencode_events.rs # X4 new"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test opencode_review_permissions opencode_review_ && cargo test --locked --manifest-path rust/worker/Cargo.toml -p pg-worker --lib opencode_events",
+      "check_cmd": "bash -o pipefail -c 'run_named(){ local manifest=\"$1\" name=\"$2\"; shift 2; cargo test --locked --manifest-path \"$manifest\" \"$@\" \"$name\" -- --exact --color never | grep -Fx \"test $name ... ok\"; }; run_named rust/Cargo.toml opencode_review_allows_checkout_reads -p pg-spawnd --test opencode_review_permissions && run_named rust/Cargo.toml opencode_review_refuses_extra_allow -p pg-spawnd --test opencode_review_permissions && run_named rust/Cargo.toml opencode_review_denies_writes_and_external_directories -p pg-spawnd --test opencode_review_permissions && run_named rust/worker/Cargo.toml opencode_events::tests::permission_denied_counts_structured_tool_errors_only -p pg-worker --lib'",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

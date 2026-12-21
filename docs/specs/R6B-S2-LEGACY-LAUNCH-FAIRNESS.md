@@ -2,7 +2,7 @@
 
 - plan_source. Supplied keeper contract, as recorded in this item's reviewed batch draft. SHA-256 23e330d9238204ed9b75d51ed9e61a0c00f1de2f50589e0b45c628902f1117e3
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. a4e384e272bf3e1eee2e8e5788f6ea6ada6445e5052b534a5ebab665762ac25f
+- card SHA-256. 94cac2c5ebd8289220a2834f0f02fd715148a4ed5d6f8bfa06f49236838e7545
 - tree SHA-256. 36d2e958191409ba7f9b3cd84e5a9349772e10ac40f67a64843c2f28547e8d4e
 - evidence_after_deploy. No deployment in this slice. PLACEMENT-R6B-SPAWND-ADMISSION owns the scoped production canary.
 
@@ -35,13 +35,15 @@ Reuse `rust/worker-core/src/run/supervisor.rs::Supervisor::start` and the durabl
 
 ## Tests
 
-- X1. E1, changed. cargo target legacy_launch_admission::legacy_launch_requires_daemon_grant. Asserts B1's observable result. Test label `new`. File `rust/pg-spawnd/tests/legacy_launch_admission.rs`.
+The entry marker `changed` identifies an acceptance change in the spec renderer. The tree labels the corresponding test implementation as new.
 
-- X2. E2, changed. cargo target legacy_launch_admission::legacy_launch_bridge_off_matches_existing_behavior. Asserts B2's observable result. Test label `new`. File `rust/pg-spawnd/tests/legacy_launch_admission.rs`.
+- X1. E1, changed. cargo target legacy_launch_admission::legacy_launch_requires_daemon_grant. Asserts B1's observable result. File `rust/pg-spawnd/tests/legacy_launch_admission.rs`.
 
-- X3. E3, changed. cargo target pg_worker_core::run::supervisor::admission_tests::large_legacy_request_survives_small_arrivals. Asserts B3's observable result. Test label `new`. File `rust/worker-core/src/run/supervisor_admission_tests.rs`.
+- X2. E2, changed. cargo target legacy_launch_admission::legacy_launch_bridge_off_matches_existing_behavior. Asserts B2's observable result. File `rust/pg-spawnd/tests/legacy_launch_admission.rs`.
 
-- X4. E4, changed. cargo target pg_worker_core::run::supervisor::admission_tests::one_legacy_role_cannot_take_all_host_slots. Asserts B4's observable result. Test label `new`. File `rust/worker-core/src/run/supervisor_admission_tests.rs`.
+- X3. E3, changed. cargo target pg_worker_core::run::supervisor::admission_tests::large_legacy_request_survives_small_arrivals. Asserts B3's observable result. File `rust/worker-core/src/run/supervisor_admission_tests.rs`.
+
+- X4. E4, changed. cargo target pg_worker_core::run::supervisor::admission_tests::one_legacy_role_cannot_take_all_host_slots. Asserts B4's observable result. File `rust/worker-core/src/run/supervisor_admission_tests.rs`.
 
 ## Non-goals
 
@@ -58,7 +60,7 @@ Require all four Rust cases against the bridge supplied by the prerequisite. A t
 | B3 | E3 | Hold partial capacity, stream small requests and release it deterministically. The large FIFO request launches once when the chosen policy permits. | X3 |
 | B4 | E4 | Wait one role behind another, enforce the approved cap and assert exactly-once release after cancellation and retry. | X4 |
 
-Run the card's `check_cmd` from the repository root.
+Run the card's `check_cmd` from the repository root. Every named test must report its own passing result. A missing, filtered or ignored test fails the command.
 
 ## Questions
 

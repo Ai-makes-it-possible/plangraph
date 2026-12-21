@@ -2,7 +2,7 @@
 
 - plan_source. Supplied keeper contract, as recorded in this item's reviewed batch draft. SHA-256 116972a9a91705cdf2e2b045293ef417e13ab7eb1075b3b682e80b945de56922
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. 2ab8cd27d7d46ea2c8b5da146e19a2e6ce6bd655536d21e8d77ae3fa0007cc14
+- card SHA-256. 8e6d50def7de1d2a9b32517cb1a3131fdb084708d567f062fd030c07de4a21f9
 - tree SHA-256. 9c9d1b4dbe89fc7efcb198cdd21ef7f9630b947fc3ee7aa9a3a47decece098f5
 - evidence_after_deploy. Three sanitized per-host records from the installed release.
 
@@ -41,7 +41,7 @@ This slice produces live evidence. Product code, deny policies and deploy units 
 
 ## Acceptance
 
-Put one pipe-delimited row per role in the evidence file. Use exactly these nine cells in order: role, status, UTC in second-resolution Z form, full installed revision, exit, config result, control result, limit, and sanitized diagnostic reference. An ISOLATED row requires exit 0, CONFIG-DENIED, CONTROL-READABLE, NONE and a real reference. A BLOCKED row requires exit 1, NOT-PROVEN twice, WSL, APPARMOR or CODEX-PROFILE as the limit, and an approved reference to the exact sanitized diagnostic. Unavailable prerequisites and unrelated failures leave the check pending. Review the referenced observation for each row.
+Put one pipe-delimited row per role in the evidence file. Use exactly these nine cells in order: role, status, UTC in second-resolution Z form, full installed revision, exit, config result, control result, limit, and SHA-256 reference to the retained sanitized diagnostic. Use `sha256:` followed by the artifact's 64 lowercase hexadecimal digest. An ISOLATED row requires exit 0, CONFIG-DENIED, CONTROL-READABLE, NONE and a real reference. A BLOCKED row requires exit 1, NOT-PROVEN twice, WSL, APPARMOR or CODEX-PROFILE as the limit, and an approved reference to the exact sanitized diagnostic. Unavailable prerequisites and unrelated failures leave the check pending. The capitalized result tokens are report values. Set CONFIG-DENIED only from the installed probe's config-directory denial and CONTROL-READABLE only from its readable control. Assign NOT-PROVEN only for an allowed BLOCKED result. Match each reference digest to the retained diagnostic and review that observation before accepting the row.
 
 | Row | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |

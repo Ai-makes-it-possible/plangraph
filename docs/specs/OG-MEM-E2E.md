@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper contract, as recorded in this item's reviewed batch draft. SHA-256 4c92c4d701857093fa46ad11775835f6d2edcc8849eb1e1b68db0e57c4c41256
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. 3b042797d6d6447037a9d6cee63bc710c19f21c79c2cc2d5a8d5b669cc41c90f
-- tree SHA-256. 2d50071f0c7dcfc18e643152df9729d945644dec0d172089b7fba5a0c239c686
+- card SHA-256. 640e9601cce36ad9651c2c70b2b2a9ffa9f36ff166b0420138093e2f197786e8
+- tree SHA-256. 688698a60edeaa2d0dc05ed24037905f6586af3b2cb4bb3ea93617033521912c
 - evidence_after_deploy. After named-host GO, retain the canary hosts, project, slug, input digests, observed graph revisions, lag and per-host counts in authorized evidence.
 
 ## Objective
@@ -24,7 +24,7 @@ Drive `rust/pg-spawnd/src/memory_legs.rs::inject_configured` and `::after_run`, 
 
 ## Reuse
 
-Use `rust/og-memory/src/mock_transport.rs::MockTransport` through the public `og_memory::io::MockTransport` in the graph integration test. The spawner's canned `Fake` in `rust/pg-spawnd/src/memory_legs_tests.rs:5` verifies CLI argument and envelope handoff only. Run the production memory validation, publish, recall and project-filtering functions against one shared transport with two independent caller contexts. Its reads return persisted records across projects so the test depends on the production filter.
+Use `rust/og-memory/src/mock_transport.rs::MockTransport` through the public `og_memory::io::MockTransport` in the graph integration test. `rust/og-memory/src/io.rs:14` gates that export. Run the integration target with the existing `mock` feature declared in `rust/og-memory/Cargo.toml:11`. The spawner's canned `Fake` in `rust/pg-spawnd/src/memory_legs_tests.rs:5` verifies CLI argument and envelope handoff only. Run the production memory validation, publish, recall and project-filtering functions against one shared transport with two independent caller contexts. Its reads return persisted records across projects so the test depends on the production filter.
 
 ## Entry points
 
@@ -34,11 +34,13 @@ Use `rust/og-memory/src/mock_transport.rs::MockTransport` through the public `og
 
 ## Tests
 
-- X1. E1, changed. cargo target pg-spawnd::memory_legs::tests::enabled_non_claude_writer_recalls_and_submits_on_shared_mock. Asserts B1's observable result. Test label `new`. File `rust/pg-spawnd/src/memory_legs_tests.rs`.
+The entry marker `changed` identifies an acceptance change in the spec renderer. The tree labels the corresponding test implementation as new.
 
-- X2. E2, changed. cargo target writer_graph::project_scoped_recall_uses_saved_transport_state. Asserts B2's observable result. Test label `new`. File `rust/og-memory/tests/writer_graph.rs`.
+- X1. E1, changed. cargo target pg-spawnd::memory_legs::tests::enabled_non_claude_writer_recalls_and_submits_on_shared_mock. Asserts B1's observable result. File `rust/pg-spawnd/src/memory_legs_tests.rs`.
 
-- X3. E3, changed. cargo target binary_scan::later_file_scans_after_outage_without_duplicate_graph_facts. Asserts B3's observable result. Test label `new`. File `rust/og-memory/tests/binary_scan.rs`.
+- X2. E2, changed. cargo target writer_graph::project_scoped_recall_uses_saved_transport_state. Asserts B2's observable result. File `rust/og-memory/tests/writer_graph.rs`.
+
+- X3. E3, changed. cargo target binary_scan::later_file_scans_after_outage_without_duplicate_graph_facts. Asserts B3's observable result. File `rust/og-memory/tests/binary_scan.rs`.
 
 ## Non-goals
 
@@ -54,7 +56,7 @@ Require the spawner handoff, production graph recall and scanner regressions in 
 | B2 | E2 | Generate two project fixtures with a shared slug and different content. Publish through production validation from caller A. Recall through production project filtering from B on the same mock graph, then fail and recover a write and distinguish retained-blocked from saved. | X2 |
 | B3 | E3 | Run the scanner binary with separate state roots against a stateful fixture transport. Persist actual submitted records, implement read-back and dedup evidence as state changes, cause an outage, recover it, then replay and assert unchanged graph counts. | X3 |
 
-Run the card's `check_cmd` from the repository root.
+Run the card's `check_cmd` from the repository root. Every named test must report its own passing result. A missing, filtered or ignored test fails the command.
 
 ## Questions
 

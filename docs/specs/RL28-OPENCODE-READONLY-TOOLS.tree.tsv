@@ -12,6 +12,8 @@ rust/worker/src/opencode_events.rs	write	yes	X4	changed file; permission_denied_
 rust/worker-core/src/run/monitor.rs	write	yes	E1 E2 E3 E4	changed; emit structured native permission_denied outcome
 docs-map.d/e87dc71368fe373729aa0e352af6ff69c537b34d0f247026c4b150520551a5bb.map	write	yes	E1 E2 E3 E4	new; rust/worker-core/src/seat_tools.rs mapped to docs/operations/spawner-mimo-seats.md
 docs-map.d/f36eeb44b8c9128be1d69c44dc07497fe4b751b58a678133894e77f60a1eb8e2.map	write	yes	E1 E2 E3 E4	new; rust/pg-spawnd/tests/opencode_review_permissions.rs mapped to docs/operations/spawner-mimo-seats.md
+rust/worker-core/src/run/capture.rs	write	yes	X3	changed; frame and count attributed OpenCode stdout before truncation
+rust/worker-core/src/run/finalize.rs	write	yes	X3	changed; persist the bound attempt count and bounded event before finish hook
 capabilities.toml	read	yes	E1 E2 E3 E4	base reference
 docs/REVIEW-METHOD.md	read	yes	E1 E2 E3 E4	base reference
 docs/SPAWNER.md	read	yes	E1 E2 E3 E4	base reference
@@ -27,8 +29,11 @@ rust/worker-core/src/events/opencode.rs	read	yes	E1 E2 E3 E4	base reference
 rust/worker-core/src/host_projection.rs	read	yes	E1 E2 E3 E4	base reference
 rust/worker-core/src/hosts.rs	read	yes	E1 E2 E3 E4	base reference
 rust/worker-core/src/lib.rs	read	yes	E1 E2 E3 E4	base reference
+rust/worker-core/src/run/capture.rs	read	yes	E1 E2 E3 E4	base reference
+rust/worker-core/src/run/finalize.rs	read	yes	E1 E2 E3 E4	base reference
 rust/worker-core/src/run/monitor.rs	read	yes	E1 E2 E3 E4	base reference
 rust/worker/src/harness.rs	read	yes	E1 E2 E3 E4	base reference
 rust/worker/src/opencode_events.rs	read	yes	E1 E2 E3 E4	base reference
+rust/worker/tests/fixtures/opencode/real-permission-denied-external.jsonl	read	yes	E1 E2 E3 E4	base reference
 src/plangraph/spawner/opencode_isolation.py	read	yes	E1 E2 E3 E4	base reference
 src/plangraph/spawner/runner.py	read	yes	E1 E2 E3 E4	base reference

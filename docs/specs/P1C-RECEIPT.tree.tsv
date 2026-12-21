@@ -34,7 +34,7 @@ rust/pg-spawnd/src/review_artifacts.rs	read	yes	E1 E2 E3	base reference
 rust/pg-spawnd/src/review_part_executor.rs	read	yes	E1 E2 E3	base reference
 rust/pg-spawnd/src/review_retry.rs	read	yes	E1 E2 E3	base reference
 rust/pg-spawnd/src/runs.rs	read	yes	E1 E2 E3	base reference
-rust/plangraph-cli/src/review_gate_join_tests.rs	read	yes	E1 E2 E3	base reference
+rust/plangraph-cli/src/review_gate_join_tests.rs	read	yes	X4	base reference; preserved test control
 rust/worker-core/src/review_part_acceptance.rs	read	yes	E1 E2 E3	base reference
 rust/worker-core/src/review_part_acceptance_tests.rs	read	yes	E1 E2 E3	base reference
 rust/worker-core/src/run/record.rs	read	yes	E1 E2 E3	base reference
