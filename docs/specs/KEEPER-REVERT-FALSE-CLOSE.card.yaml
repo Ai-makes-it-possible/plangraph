@@ -21,6 +21,11 @@ cards:
       - src/plangraph/keeper/anchor.py
       - src/plangraph/keeper/changelog.py
       - src/plangraph/keeper/store_support.py
+      - src/plangraph/keeper/cli_admin.py
+      - rust/plangraph-cli/src/keeper_restart.rs
+      - rust/worker-core/src/confine.rs
+      - src/plangraph/planner/context_pack.py
+      - docs/specs/KEEPER-SECRETS-SEPARATE-ACCOUNT.md
       - docs/specs/KEEPER-EVENT-FOLD-AND-TERMINAL-LOCK-IN-RUST.md
       - docs/specs/KEEPER-EVENT-FOLD-AND-TERMINAL-LOCK-IN-RUST.tree.tsv
       - docs/specs/LE-MERGE-LOCK-UNORDERED-STARVES-A-BATCH.tree.tsv
@@ -45,16 +50,20 @@ cards:
       - docs/KEEPER.md
       - docs/site-config.md
       - docs/landing-train.md
+      - docs/keeper-postgres.md
       - capabilities.toml
       - changelog.d/KEEPER-REVERT-FALSE-CLOSE.md
       - configuration/keeper-native-migrations.toml
       - rust/plangraph-cli/src/keeper_merge_lock/migration.rs
       - rust/plangraph-cli/src/keeper_policy/native_migrations.rs
+      - rust/plangraph-cli/src/keeper_policy.rs
+      - rust/plangraph-cli/src/keeper_policy/native_migrations/command.rs
       - rust/plangraph-cli/src/keeper_policy/native_migrations/false_close.rs
       - docs-map.d/1e7d992b0623dbc0d41790cf47a3af20a259716b3c76db8705ef17f003b3c163.map
     exports:
       - "plangraph keeper --as router revert-false-close KEY --decision D-NNN"
       - "Keeper write route revert_false_close"
+      - "plangraph keeper-policy migrate-native --config CONFIG --dsn-file FILE --rollback-false-close VERSION"
     forbid_paths: ["tools/new_code_allowlist.txt"]
     smoke_checks:
       - git diff --check
@@ -68,6 +77,6 @@ cards:
       cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_events &&
       cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_events contract::false_close_reverted_legacy_store_contract -- --ignored --exact
     heldout_check: null
-    window_class: 128k
+    window_class: 1m
     risk_tags: [auth, migration, public-contract, live-step]
     estimate_tokens: 24000
