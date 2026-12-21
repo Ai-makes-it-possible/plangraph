@@ -1,0 +1,47 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "REVIEW-SEAT-CONCURRENCY-PER-PAID-OR-FREE-PROVIDER": {
+      "outcome": "Admit concurrent review seats using measured provider-plan budgets and select an eligible alternate when a budget fills.",
+      "read_set": [
+        "rust/pg-spawnd/src/spawn.rs",
+        "rust/pg-spawnd/src/review_part_executor.rs",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "src/plangraph/planner/route_policy.json"
+      ],
+      "write_set": [
+        "catalog/ai-registry.json",
+        "catalog/ai-registry.schema.json",
+        "rust/pg-spawnd/src/seat_admission.rs",
+        "rust/pg-spawnd/src/seat_occupancy.rs",
+        "rust/pg-spawnd/src/seat_fallback.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/seat_catalog.rs",
+        "rust/pg-spawnd/tests/review_seat_capacity.rs",
+        "docs/routing.md",
+        "capabilities.toml",
+        "changelog.d/review-seat-plan-capacity.md",
+        "docs-map.d/5158540862ec3e9f37de74d619a34edeea91c262c2ea77e6d92c56bf3d304cb0.map",
+        "docs-map.d/3399cfdcc2db9e2d9cd18b02705348c4ce99bb4084843065ef896dcfca7d6428.map",
+        "docs/SPAWNER.md"
+      ],
+      "exports": [
+        "admit",
+        "reserve_now"
+      ],
+      "forbid_paths": [
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_seat_capacity",
+      "window_class": "128k",
+      "risk_tags": [
+        "money",
+        "live-step"
+      ],
+      "estimate_tokens": 28000
+    }
+  }
+}

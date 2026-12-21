@@ -1,0 +1,27 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/review.rs	write	yes	E1	changed (budget 60 lines)
+rust/plangraph-cli/src/review_evalset.rs	write	yes	E1	new (budget 160 lines)
+rust/plangraph-cli/src/review_evalset_corpus.rs	write	yes	E1	new (budget 160 lines)
+rust/plangraph-cli/src/review_evalset_metrics.rs	write	yes	E1	new (budget 160 lines)
+rust/plangraph-cli/tests/review_evalset.rs	write	yes	E1	new (budget 200 lines)
+rust/plangraph-cli/tests/fixtures/review-evalset/manifest.json	write	yes	E1	new (budget 200 lines)
+rust/pg-spawnd/src/review_route.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/placement.rs	write	yes	E1	changed (budget 60 lines)
+rust/worker-core/src/lib.rs	write	yes	E1	changed (budget 60 lines)
+rust/worker-core/src/review_evalset_receipt.rs	write	yes	E1	new (budget 160 lines)
+docs/REVIEW-METHOD.md	write	yes	E1	changed (budget 45 lines)
+capabilities.toml	write	yes	E1	changed (budget 45 lines)
+changelog.d/review-evalset.md	write	yes	E1	new (budget 1 lines)
+rust/plangraph-cli/src/keeper_outbox/mod.rs	read	yes	E1	base
+rust/plangraph-cli/src/keeper_outbox/transport.rs	read	yes	E1	base
+rust/pg-spawnd/src/review_health.rs	read	yes	E1	base
+rust/pg-spawnd/src/review_part_cli.rs	read	yes	E1	base
+rust/worker-core/src/review_split.rs	read	yes	E1	base
+src/plangraph/review/tail.md	read	yes	E1	base
+catalog/ai-registry.json	read	yes	E1	base
+docs-map.d/6437ba92bd1815bf5b7f6cb35c82126538b87c2fe8fd672319d0bde56a7f257b.map	write	yes	E1	new (budget 1 lines)
+docs-map.d/c48c5b7e7f2297f34c8f9943be9e88121b2fed80be09276843731d24bbb2d8d8.map	write	yes	E1	new (budget 1 lines)
+docs-map.d/17dc20e1b4d8264bb55fa63976137dbf6311f044d7323b6c0d59d586eeec7c48.map	write	yes	E1	new (budget 1 lines)
+docs-map.d/73364c2bb5b728c5f7b04c1caca1489ee7698ae3dbfca3157161ab4bfe43241a.map	write	yes	E1	new (budget 1 lines)
+docs-map.d/264abef47fd672a9ba4bb8e6ccd15af31008e2545c69259dc49f09fdd7c0e929.map	write	yes	E1	new (budget 1 lines)
+docs/routing.md	write	yes	E1	changed (budget 45 lines)

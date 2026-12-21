@@ -1,0 +1,21 @@
+path	disposition	required	row IDs	label
+catalog/ai-registry.json	write	yes	E1	changed (budget 45 lines)
+catalog/ai-registry.schema.json	write	yes	E1	changed (budget 45 lines)
+rust/pg-spawnd/src/placement.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/review_route.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/cli.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/main.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/review_order_catalog.rs	write	yes	E1	new (budget 160 lines)
+src/plangraph/planner/legs.py	write	yes	E1	changed (budget 4 lines)
+rust/pg-spawnd/tests/review_catalog_order.rs	write	yes	E1	new (budget 200 lines)
+docs/spawner-leg-state.md	write	yes	E1	changed (budget 45 lines)
+capabilities.toml	write	yes	E1	changed (budget 45 lines)
+changelog.d/review-hydrogen-catalog-order.md	write	yes	E1	new (budget 1 lines)
+src/plangraph/planner/routing.py	read	yes	E1	base
+src/plangraph/planner/seats.py	read	yes	E1	base
+src/plangraph/spawner/leg_probe.py	read	yes	E1	base
+src/plangraph/routing_support/catalog_seed.py	read	yes	E1	base
+rust/pg-spawnd/tests/agy_quota.rs	read	yes	E1	base
+docs-map.d/0323e48547f68d0a6554fcf6390c8f7402ec32890ad195203ef77622d475a2c1.map	write	yes	E1	new (budget 1 lines)
+docs-map.d/50f3cd35d887429f9944b0cb332874d75073ded838bad95ceeebef57ee58b518.map	write	yes	E1	new (budget 1 lines)
+docs/routing.md	write	yes	E1	changed (budget 45 lines)

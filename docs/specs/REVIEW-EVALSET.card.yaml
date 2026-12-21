@@ -1,0 +1,56 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "REVIEW-EVALSET": {
+      "outcome": "Measure each review leg against a versioned corpus and require fresh qualifying metrics when the review inputs change.",
+      "read_set": [
+        "rust/plangraph-cli/src/keeper_outbox/mod.rs",
+        "rust/plangraph-cli/src/keeper_outbox/transport.rs",
+        "rust/pg-spawnd/src/review_health.rs",
+        "rust/pg-spawnd/src/review_part_cli.rs",
+        "rust/worker-core/src/review_split.rs",
+        "src/plangraph/review/tail.md",
+        "catalog/ai-registry.json"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/review.rs",
+        "rust/plangraph-cli/src/review_evalset.rs",
+        "rust/plangraph-cli/src/review_evalset_corpus.rs",
+        "rust/plangraph-cli/src/review_evalset_metrics.rs",
+        "rust/plangraph-cli/tests/review_evalset.rs",
+        "rust/plangraph-cli/tests/fixtures/review-evalset/manifest.json",
+        "rust/pg-spawnd/src/review_route.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/review_evalset_receipt.rs",
+        "docs/REVIEW-METHOD.md",
+        "capabilities.toml",
+        "changelog.d/review-evalset.md",
+        "docs-map.d/6437ba92bd1815bf5b7f6cb35c82126538b87c2fe8fd672319d0bde56a7f257b.map",
+        "docs-map.d/c48c5b7e7f2297f34c8f9943be9e88121b2fed80be09276843731d24bbb2d8d8.map",
+        "docs-map.d/17dc20e1b4d8264bb55fa63976137dbf6311f044d7323b6c0d59d586eeec7c48.map",
+        "docs-map.d/73364c2bb5b728c5f7b04c1caca1489ee7698ae3dbfca3157161ab4bfe43241a.map",
+        "docs-map.d/264abef47fd672a9ba4bb8e6ccd15af31008e2545c69259dc49f09fdd7c0e929.map",
+        "docs/routing.md"
+      ],
+      "exports": [
+        "review",
+        "evalset"
+      ],
+      "forbid_paths": [
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test review_evalset",
+      "window_class": "128k",
+      "risk_tags": [
+        "money",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 44000
+    }
+  }
+}

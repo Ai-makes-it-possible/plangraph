@@ -1,0 +1,45 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "REVIEW-LAUNCH-REFUSES-A-CONFIG-WIDER-THAN-READ-ONLY": {
+      "outcome": "Refuse a review launch with unverifiable or broader-than-read-only OpenCode configuration and record permission_denied.",
+      "read_set": [
+        "src/plangraph/spawner/runner.py",
+        "src/plangraph/spawner/opencode_isolation.py",
+        "tests/test_opencode_served_witness.py",
+        "rust/pg-spawnd/src/review_retry.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/errors.rs",
+        "rust/pg-spawnd/src/review_launch_policy.rs",
+        "rust/pg-spawnd/tests/review_permission_launch.rs",
+        "docs/spawner-seats.md",
+        "capabilities.toml",
+        "changelog.d/review-read-only-launch-policy.md",
+        "docs-map.d/97d01acf2198c5cae33859209fb28660b5a8bab53dfccb3caf12c384e9cdfe38.map",
+        "docs-map.d/ab6c62f4ac2ba9dc72813efe4d030b4de918f9619d4756121c7b01f50c976770.map"
+      ],
+      "exports": [
+        "review_policy_refusal",
+        "review_layers_refusal",
+        "permission_denied_count"
+      ],
+      "forbid_paths": [
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_permission_launch",
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "live-step"
+      ],
+      "estimate_tokens": 25000
+    }
+  }
+}

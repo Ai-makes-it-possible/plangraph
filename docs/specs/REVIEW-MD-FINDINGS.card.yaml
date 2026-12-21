@@ -1,0 +1,51 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "REVIEW-MD-FINDINGS": {
+      "outcome": "Make structured, evidenced review findings and a versioned repository review guide part of the review round contract.",
+      "read_set": [
+        "src/plangraph/review/prompt.py",
+        "src/plangraph/review/verdict.py",
+        "rust/pg-spawnd/src/pre_review.rs"
+      ],
+      "write_set": [
+        "REVIEW.md",
+        "src/plangraph/review/tail.md",
+        "examples/site.toml.example",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/native_writer_review.rs",
+        "rust/pg-spawnd/src/review_part_scope.rs",
+        "rust/pg-spawnd/src/native_review_verdict.rs",
+        "rust/pg-spawnd/src/review_guide.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/review_findings.rs",
+        "rust/plangraph-cli/src/review.rs",
+        "rust/plangraph-cli/src/review_dispatch.rs",
+        "rust/pg-spawnd/tests/review_findings_round.rs",
+        "docs/spawner-seats.md",
+        "capabilities.toml",
+        "changelog.d/review-guide-findings.md",
+        "docs-map.d/37c7e5fa2a99ee71ccceadfd4859c26c83374b99e569f54e4b9f25f59678f873.map",
+        "docs-map.d/993bb9bdd26e68c29870a1cc320a37678ebb8b67948462b4aeb9cd5bdddfa5f6.map",
+        "docs-map.d/8ff8302e4c541533009787a07a533e4553da9fc3b30e3442df586feacba90be7.map",
+        "docs/REVIEW-METHOD.md",
+        "docs/SPAWNER.md"
+      ],
+      "exports": [
+        "review_md_active"
+      ],
+      "forbid_paths": [
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_findings_round",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 36000
+    }
+  }
+}
