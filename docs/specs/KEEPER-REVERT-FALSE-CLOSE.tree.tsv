@@ -25,7 +25,5 @@ changelog.d/KEEPER-REVERT-FALSE-CLOSE.md	write	2	Release note	new
 docs-map.d/<recovery-route>.map	write	1	Map rust/plangraph-cli/src/keeper_policy/refresh_preview/python/revert_close.rs to docs/keeper-operations.md	new
 docs-map.d/<recovery-restart>.map	write	1	Map rust/plangraph-cli/src/keeper_restart.rs to docs/keeper-postgres.md	new
 docs-map.d/<recovery-migration>.map	write	1	Map rust/plangraph-cli/src/keeper_policy/native_migrations/false_close.rs to docs/keeper-postgres.md	new
-docs-map.d/<shared-native-runner>.map	write	1	Map rust/plangraph-cli/src/keeper_policy/native_migrations.rs to docs/keeper-operations.md if the prerequisite has not mapped it	conditional
-docs-map.d/<recovery-registry>.map	write	1	Map configuration/keeper-native-migrations.toml to docs/keeper-postgres.md	new
 docs-map.d/<recovery-tests>.map	write	1	Map rust/plangraph-cli/tests/keeper_revert_close.rs to docs/keeper-postgres.md	new
 docs-map.d/unmapped.json	write	1	Remove rust/plangraph-cli/src/keeper_restart.rs when its mapping lands and preserve all other sorted entries	changed
