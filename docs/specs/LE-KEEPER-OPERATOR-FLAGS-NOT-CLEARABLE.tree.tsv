@@ -1,0 +1,15 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	15	Bind native lift operation at apply_ops	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/lift_operator_gate.rs	write	280	Batch operation authority, mutation, replay and dry run binding	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	4	Register native operation module	changed
+rust/plangraph-cli/src/site/mod.rs	write	12	Route native operator lift CLI	changed
+rust/plangraph-cli/src/site/keeper_as.rs	write	5	Expose operator lift CLI	changed
+rust/plangraph-cli/src/site/keeper_as/router_write.rs	write	45	Submit one authorized apply_ops request	changed
+rust/plangraph-cli/tests/keeper_lift_operator_gate.rs	write	280	Authentication and dry-run parity against the running daemon	new
+docs/contract/keeper-contract-v1.json	write	45	New apply_ops discriminant and fields	changed
+docs/contract/keeper-contract-v1-routes.md	write	22	Router authority and result	changed
+skills/unattended-orchestration/SKILL.md	write	12	Router operation	changed
+docs/KEEPER.md	write	20	Operator lift command	changed
+capabilities.toml	write	5	Lift operator gate capability	changed
+changelog.d/le-keeper-operator-flags-not-clearable.md	write	30	Record the item outcome	new
+docs-map.d/93c12cc25dcea86a3cac72ab6f017c58b6d495237d5b6c94f8059b2ddfc379be.map	write	1	Map keeper_lift_operator_gate.rs to docs/KEEPER.md	new

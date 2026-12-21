@@ -1,0 +1,41 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-KEEPER-LOGS-A-TRACEBACK-PER-CLIENT-HANGUP": {
+      "outcome": "Count a keeper client reset as one journal line while preserving diagnostic tracebacks for unexpected handler failures.",
+      "read_set": [
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/daemon.py",
+        "rust/plangraph-cli/tests/keeper_deploy_smoke.rs",
+        "CONTRIBUTING.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/http_errors.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/tests/keeper_http_errors.rs",
+        "docs/keeper-operations.md",
+        "changelog.d/le-keeper-logs-a-traceback-per-client-hangup.md",
+        "docs-map.d/dd75e654b9fc0d80a871ddf498d92232342b6941ef74eb38bd945ce7a86b3f7c.map"
+      ],
+      "exports": [
+        "client_hangup"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_http_errors",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 21500
+    }
+  }
+}

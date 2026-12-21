@@ -1,0 +1,10 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	18	Install native snapshot projection reporting	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/fleet_projection.rs	write	330	Projection diagnostics, publication ownership and alert observation	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	4	Register native fleet binding	changed
+src/plangraph/keeper/snapshot_io.py	write	35	Retire the superseded repeated-log path after cutover	changed
+rust/plangraph-cli/tests/keeper_fleet_projection.rs	write	290	Exercise daemon publication with controlled projector outcomes	new
+docs/keeper-operations.md	write	28	Fleet failure categories, keeper alert and live evidence	changed
+capabilities.toml	write	5	Keeper fleet projection observability	changed
+changelog.d/le-keeper-fleet-snapshot-projection-unavailable.md	write	30	Record the item outcome	new
+docs-map.d/db11a9c0faac3188a2281e6d69cc40cb438c31f7dca5d6eea1e539aec922dd62.map	write	1	Map keeper_fleet_projection.rs to docs/keeper-operations.md	new

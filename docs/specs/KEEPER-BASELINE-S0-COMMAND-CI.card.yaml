@@ -1,0 +1,60 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "KEEPER-BASELINE-S0-COMMAND-CI": {
+      "outcome": "Make the existing keeper-only Rust baseline and its PostgreSQL parity check a repeatable protected gate.",
+      "read_set": [
+        "rust/plangraph-cli/src/baseline.rs",
+        "rust/pg-telemetry/src/main.rs",
+        "rust/pg-telemetry/src/lib.rs",
+        "rust/pg-telemetry/tests/cli.rs",
+        "rust/pg-telemetry/tests/postgres.rs",
+        ".github/workflows/tests.yml",
+        "deploy/ci-watch/matrix.toml",
+        "rust/plangraph-cli/src/ci_select/selection.rs",
+        "rust/plangraph-cli/src/land/go_verify.rs",
+        "CONTRIBUTING.md"
+      ],
+      "write_set": [
+        ".github/workflows/tests.yml",
+        "rust/plangraph-cli/src/ci_select/selection.rs",
+        "rust/plangraph-cli/src/ci_select/inputs.rs",
+        "rust/plangraph-cli/src/ci_select/input_tests.rs",
+        "rust/plangraph-cli/src/ci_select/gate.rs",
+        "rust/plangraph-cli/src/ci_select/gate-golden.json",
+        "deploy/ci-watch/matrix.toml",
+        "rust/plangraph-cli/src/land/main_gh_tests.rs",
+        "rust/pg-telemetry/tests/postgres.rs",
+        "docs/keeper-postgres.md",
+        "changelog.d/keeper-baseline-s0-command-ci.md",
+        "rust/plangraph-cli/src/ci_select/command.rs",
+        "rust/plangraph-cli/src/ci_select/entry.rs",
+        "rust/plangraph-cli/src/ci_select/facts.rs",
+        "rust/plangraph-cli/src/ci_select/mod.rs",
+        "rust/plangraph-cli/src/ci_select/policy_tests.rs",
+        "rust/plangraph-cli/src/land/ci_full.rs",
+        "rust/plangraph-cli/src/ci_select/selection-golden.zip"
+      ],
+      "exports": [
+        "plangraph baseline --keeper-only",
+        "rust-postgres",
+        "ci-gate"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        "src/plangraph/keeper/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib ci_select && cargo test --manifest-path rust/Cargo.toml -p pg-telemetry --test cli && cargo test --manifest-path rust/Cargo.toml -p pg-telemetry --test postgres -- --ignored",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 37000
+    }
+  }
+}

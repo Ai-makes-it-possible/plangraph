@@ -1,0 +1,11 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/site/mod.rs	write	14	Select add-dep and remove-dep native verbs	changed
+rust/plangraph-cli/src/site/keeper_as.rs	write	6	Register dependency command module	changed
+rust/plangraph-cli/src/site/keeper_as/deps.rs	write	145	Parse decision reference and send a single apply_ops operation	new
+rust/plangraph-cli/tests/keeper_dependency_cli.rs	write	275	CLI transport and disposable keeper authorization/graph tests	new
+skills/unattended-orchestration/SKILL.md	write	12	List the two router dependency verbs	changed
+docs/KEEPER.md	write	20	Dependency CLI use	changed
+capabilities.toml	write	8	Add and remove dependency capabilities	changed
+changelog.d/le-keeper-cli-dep-verbs.md	write	30	Record the item outcome	new
+docs-map.d/d0b6f3d14fa4f2a87d36599878cc1c08641edf6938d57d50de4eaf7519afc280.map	write	1	Map deps.rs to docs/KEEPER.md	new
+docs-map.d/6a83e10263e9245786f643223d7f735c14d45f1042a77dc7e8cc716464f040a6.map	write	1	Map keeper_dependency_cli.rs to docs/KEEPER.md	new

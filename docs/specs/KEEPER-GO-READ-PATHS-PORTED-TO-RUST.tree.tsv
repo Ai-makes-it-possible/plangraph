@@ -1,0 +1,17 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/keeper_policy.rs	write	28	Expose Rust decisions service	changed
+rust/plangraph-cli/src/keeper_policy/decisions.rs	write	320	Rust decisions adapter and immutable authority snapshot	new
+rust/plangraph-cli/src/keeper_policy/decisions/scope.rs	write	320	Rust GO statement and merged part scope	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	5	Register native adapter bridge	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	22	Install adapter and scope bindings	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decisions.rs	write	310	Bind decision adapter and all Python callers	new
+src/plangraph/keeper/evidence_decisions.py	write	650	Delete superseded adapter and GO parser	changed
+src/plangraph/keeper/store_runs.py	write	200	Delete GO scope and associated row parsing	changed
+src/plangraph/keeper/store_waiver.py	write	150	Delete GO row proof parsing	changed
+tests/test_keeper_decisions_origin.py	write	350	Delete adapter coverage after Rust parity	changed
+rust/plangraph-cli/tests/keeper_go_reads.rs	write	350	Rust parity through ready, claim, close and reconcile	new
+docs/keeper/keeper-decision-close.md	write	45	Authority and runtime for GO reads	changed
+changelog.d/keeper-go-read-paths-ported-to-rust.md	write	30	Record the item outcome	new
+docs-map.d/57d8ebf4618d4f4014b0950f98629efa3ecced1357552955b4812951a9348804.map	write	1	Map decisions.rs to docs/keeper/keeper-decision-close.md	new
+docs-map.d/fb9ab1105dfe79a5e89a3456bbc3567ff53c995854915ebfd5d70c176e940882.map	write	1	Map scope.rs to docs/keeper/keeper-decision-close.md	new
+docs-map.d/b6658669f3f48c347413463ae5bb66f32b6a664e5de71cf9926302b94271b9c9.map	write	1	Map keeper_go_reads.rs to docs/keeper/keeper-decision-close.md	new

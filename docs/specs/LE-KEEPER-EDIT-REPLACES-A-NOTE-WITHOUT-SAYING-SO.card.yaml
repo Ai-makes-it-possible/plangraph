@@ -1,0 +1,55 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-KEEPER-EDIT-REPLACES-A-NOTE-WITHOUT-SAYING-SO": {
+      "outcome": "Guard stored note text against accidental replacement and expose it through both forms of keeper show.",
+      "read_set": [
+        "src/plangraph/keeper/store_create.py",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/keeper/cli_output_verbs.py",
+        "src/plangraph/keeper/cli_verbs.py",
+        "src/plangraph/keeper/fmt.py",
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/store_ops.py",
+        "rust/plangraph-cli/src/keeper_define.rs",
+        "CONTRIBUTING.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/definition_note.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/site/mod.rs",
+        "rust/plangraph-cli/src/site/keeper_as.rs",
+        "rust/plangraph-cli/src/site/keeper_as/definition_note.rs",
+        "rust/plangraph-cli/tests/keeper_definition_note.rs",
+        "docs/contract/keeper-contract-v1.json",
+        "docs/contract/keeper-contract-v1-routes.md",
+        "docs/KEEPER.md",
+        "capabilities.toml",
+        "changelog.d/le-keeper-edit-replaces-a-note-without-saying-so.md",
+        "docs-map.d/e01c56e00f09cbae4efdd6164131ea5b0b2af2402e0a6c6e895b6ab030f27b69.map",
+        "docs-map.d/efa2299f83053636d49f81f960480620e577a812f1a5181005e989cea32e02b2.map"
+      ],
+      "exports": [
+        "note_would_be_replaced",
+        "replace_note",
+        "--append-note",
+        "show --json"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_definition_note -- --include-ignored",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 38500
+    }
+  }
+}

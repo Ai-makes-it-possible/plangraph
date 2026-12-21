@@ -1,0 +1,56 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "KEEPER-INCIDENT-ON-DONE-ITEM-CREATES-REGRESSION-CHILD": {
+      "outcome": "Record an incident against a done keeper item on a linked open regression item while leaving the original done.",
+      "read_set": [
+        "src/plangraph/keeper/store_cards.py",
+        "src/plangraph/keeper/store_create.py",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/keeper/events.py",
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/cli_verbs.py",
+        "rust/plangraph-cli/src/ci_watch/keeper/incident.rs",
+        "CONTRIBUTING.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/incident.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/site/mod.rs",
+        "rust/plangraph-cli/src/site/keeper_as/incident.rs",
+        "rust/plangraph-cli/src/site/keeper_as.rs",
+        "rust/plangraph-cli/src/ci_watch/keeper/incident.rs",
+        "rust/plangraph-cli/tests/keeper_incident.rs",
+        "docs/contract/keeper-contract-v1-routes.md",
+        "docs/KEEPER.md",
+        "capabilities.toml",
+        "changelog.d/keeper-incident-on-done-item-creates-regression-child.md",
+        "docs-map.d/0e2742623bfb55eb779c0062944b7703e9faf6840573f53801fb4df33e8d0829.map",
+        "docs-map.d/f636ecc92472e2a029af567399321b0b4ebc49dfa6ab364dc25b69fab83aea7b.map"
+      ],
+      "exports": [
+        "POST /v1/incident",
+        "plangraph keeper --as l1 incident",
+        "regression_of"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_incident -- --include-ignored",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "migration",
+        "public-contract"
+      ],
+      "estimate_tokens": 40000
+    }
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "KEEPER-BASELINE-S0B-HISTORY-PARITY": {
+      "outcome": "Extend the keeper-only Rust baseline with keyed historical flow, WIP age, operator starvation and graph hygiene evidence.",
+      "read_set": [
+        "rust/pg-telemetry/src/lib.rs",
+        "rust/pg-telemetry/tests/postgres.rs",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/keeper/oversight.py",
+        "src/plangraph/keeper/store_needs.py",
+        "src/plangraph/views.py",
+        "src/plangraph/views_graph.py",
+        "lessons/catalogue.jsonl",
+        "CONTRIBUTING.md"
+      ],
+      "write_set": [
+        "rust/pg-telemetry/src/lib.rs",
+        "rust/pg-telemetry/src/history.rs",
+        "rust/pg-telemetry/src/history_graph.rs",
+        "rust/pg-telemetry/tests/postgres.rs",
+        "rust/pg-telemetry/tests/history/mod.rs",
+        "rust/pg-telemetry/tests/history/expected.json",
+        "docs/keeper-postgres.md",
+        "capabilities.toml",
+        "changelog.d/keeper-baseline-s0b-history-parity.md",
+        "docs-map.d/409f92f4c06bfe6c86fd6b97192b66ff04df8f8b01a3f463775f7f65d9e3db9c.map",
+        "docs-map.d/8e47c82d73e019b6594999236d005ade2c0067061094c44997c98d7dbde8836f.map",
+        "docs-map.d/7b9b616e2af43359825a2f2da6dd5be99b0657eb24f86b85b55750a7bc421276.map"
+      ],
+      "exports": [
+        "q_keeper_flow",
+        "q_wip_age",
+        "q_operator_starvation",
+        "q_graph_hygiene",
+        "as_of"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-telemetry --test postgres -- --ignored",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 46000
+    }
+  }
+}

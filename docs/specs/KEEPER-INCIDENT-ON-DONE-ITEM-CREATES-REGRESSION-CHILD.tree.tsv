@@ -1,0 +1,15 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	24	Register authenticated incident callback	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/incident.rs	write	300	Run incident reuse or create in the Keeper writer	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	4	Register incident module	changed
+rust/plangraph-cli/src/site/mod.rs	write	12	Select native incident CLI	changed
+rust/plangraph-cli/src/site/keeper_as/incident.rs	write	110	Send incident via the existing profile and format returned key	new
+rust/plangraph-cli/src/site/keeper_as.rs	write	6	Expose native incident CLI	changed
+rust/plangraph-cli/src/ci_watch/keeper/incident.rs	write	40	Accept the documented result key	changed
+rust/plangraph-cli/tests/keeper_incident.rs	write	260	Rust CLI and authenticated PostgreSQL daemon fixtures	new
+docs/contract/keeper-contract-v1-routes.md	write	25	Incident response and regression link	changed
+docs/KEEPER.md	write	20	Operator incident usage	changed
+capabilities.toml	write	6	Incident capability	changed
+changelog.d/keeper-incident-on-done-item-creates-regression-child.md	write	30	Record the item outcome	new
+docs-map.d/0e2742623bfb55eb779c0062944b7703e9faf6840573f53801fb4df33e8d0829.map	write	1	Map incident.rs to docs/KEEPER.md	new
+docs-map.d/f636ecc92472e2a029af567399321b0b4ebc49dfa6ab364dc25b69fab83aea7b.map	write	1	Map keeper_incident.rs to docs/KEEPER.md	new

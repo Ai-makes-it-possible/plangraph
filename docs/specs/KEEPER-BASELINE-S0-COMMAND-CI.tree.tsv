@@ -1,0 +1,19 @@
+path	write	budget	entry points	new or changed
+.github/workflows/tests.yml	write	85	Future Gate-Edit only: select and require Rust Postgres parity	changed
+rust/plangraph-cli/src/ci_select/selection.rs	write	45	Emit protected Postgres selection	changed
+rust/plangraph-cli/src/ci_select/inputs.rs	write	45	Classify schema and telemetry affected paths	changed
+rust/plangraph-cli/src/ci_select/input_tests.rs	write	60	Exercise affected schema and telemetry paths	changed
+rust/plangraph-cli/src/ci_select/gate.rs	write	45	Require selected job result	changed
+rust/plangraph-cli/src/ci_select/gate-golden.json	write	35	Selected red and unselected fixture results	changed
+deploy/ci-watch/matrix.toml	write	25	Bind workflow job and landing policy	changed
+rust/plangraph-cli/src/land/main_gh_tests.rs	write	30	Verify workflow and landing matrix agree	changed
+rust/pg-telemetry/tests/postgres.rs	write	55	Missing address and reader-role fixture	changed
+docs/keeper-postgres.md	write	40	Runtime reader and required Postgres evidence	changed
+changelog.d/keeper-baseline-s0-command-ci.md	write	30	Record the item outcome	new
+rust/plangraph-cli/src/ci_select/command.rs	write	45	Emit selected Postgres gate and preserve affected output	changed
+rust/plangraph-cli/src/ci_select/entry.rs	write	45	Carry the selected Postgres suite through fast selection	changed
+rust/plangraph-cli/src/ci_select/facts.rs	write	45	Report the selected gate to landing evidence	changed
+rust/plangraph-cli/src/ci_select/mod.rs	write	45	Propagate suite selection through the fast-check interface	changed
+rust/plangraph-cli/src/ci_select/policy_tests.rs	write	45	Verify selector shape and policy fixtures	changed
+rust/plangraph-cli/src/land/ci_full.rs	write	45	Require the selected Postgres job in landing evidence	changed
+rust/plangraph-cli/src/ci_select/selection-golden.zip	write	40	Refresh selection parity fixtures	changed

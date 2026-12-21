@@ -1,0 +1,66 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "KEEPER-GO-READ-PATHS-PORTED-TO-RUST": {
+      "outcome": "Move keeper decision reads and merged GO scope enforcement for close, ready, claim and reconciliation into Rust.",
+      "read_set": [
+        "src/plangraph/keeper/evidence_decisions.py",
+        "src/plangraph/keeper/store_runs.py",
+        "src/plangraph/keeper/store_waiver.py",
+        "src/plangraph/keeper/store_context.py",
+        "src/plangraph/keeper/store_close.py",
+        "src/plangraph/keeper/store_verbs.py",
+        "src/plangraph/keeper/context_sources.py",
+        "src/plangraph/keeper/config.py",
+        "src/plangraph/keeper/evidence.py",
+        "rust/plangraph-cli/src/land/go_document.rs",
+        "tests/test_keeper_decisions_origin.py",
+        "tests/test_keeper_close_merged.py",
+        "tests/test_keeper_claim_guard_fail_closed.py",
+        "tests/test_keeper_merge_close_auto.py",
+        "CONTRIBUTING.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "rust/plangraph-cli/src/keeper_policy/decisions.rs",
+        "rust/plangraph-cli/src/keeper_policy/decisions/scope.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decisions.rs",
+        "src/plangraph/keeper/evidence_decisions.py",
+        "src/plangraph/keeper/store_runs.py",
+        "src/plangraph/keeper/store_waiver.py",
+        "tests/test_keeper_decisions_origin.py",
+        "rust/plangraph-cli/tests/keeper_go_reads.rs",
+        "docs/keeper/keeper-decision-close.md",
+        "changelog.d/keeper-go-read-paths-ported-to-rust.md",
+        "docs-map.d/57d8ebf4618d4f4014b0950f98629efa3ecced1357552955b4812951a9348804.map",
+        "docs-map.d/fb9ab1105dfe79a5e89a3456bbc3567ff53c995854915ebfd5d70c176e940882.map",
+        "docs-map.d/b6658669f3f48c347413463ae5bb66f32b6a664e5de71cf9926302b94271b9c9.map"
+      ],
+      "exports": [
+        "Keeper decisions adapter",
+        "merged GO scope and proof",
+        "ready",
+        "claim",
+        "close_merged",
+        "close_merged_auto"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_go_reads -- --include-ignored",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "auth"
+      ],
+      "estimate_tokens": 68000
+    }
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-KEEPER-OPERATOR-FLAGS-NOT-CLEARABLE": {
+      "outcome": "Let the router lift an operator gate through one audited keeper batch operation backed by an operator answer.",
+      "read_set": [
+        "src/plangraph/keeper/store_ops.py",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/store_create.py",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/keeper/snapshot_filter.py",
+        "src/plangraph/keeper/store_answer.py",
+        "src/plangraph/keeper/events.py",
+        "rust/plangraph-cli/src/site/keeper_as/router_write.rs",
+        "src/plangraph/keeper/store_runs.py",
+        "CONTRIBUTING.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/lift_operator_gate.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/site/mod.rs",
+        "rust/plangraph-cli/src/site/keeper_as.rs",
+        "rust/plangraph-cli/src/site/keeper_as/router_write.rs",
+        "rust/plangraph-cli/tests/keeper_lift_operator_gate.rs",
+        "docs/contract/keeper-contract-v1.json",
+        "docs/contract/keeper-contract-v1-routes.md",
+        "skills/unattended-orchestration/SKILL.md",
+        "docs/KEEPER.md",
+        "capabilities.toml",
+        "changelog.d/le-keeper-operator-flags-not-clearable.md",
+        "docs-map.d/93c12cc25dcea86a3cac72ab6f017c58b6d495237d5b6c94f8059b2ddfc379be.map"
+      ],
+      "exports": [
+        "apply_ops lift_operator_gate",
+        "plangraph keeper --as router lift-operator-gate"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_lift_operator_gate -- --include-ignored",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 36000
+    }
+  }
+}

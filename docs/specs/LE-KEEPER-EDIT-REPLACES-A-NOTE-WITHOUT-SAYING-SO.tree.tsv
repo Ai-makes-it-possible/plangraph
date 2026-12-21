@@ -1,0 +1,15 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	20	Bind native edits and show read projection	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/definition_note.rs	write	300	Validate note edits under mutation and expose the stored note	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	4	Register native notes binding	changed
+rust/plangraph-cli/src/site/mod.rs	write	16	Route native define-edit and show	changed
+rust/plangraph-cli/src/site/keeper_as.rs	write	8	Expose native notes client entry	changed
+rust/plangraph-cli/src/site/keeper_as/definition_note.rs	write	230	Preserve normal CLI input and format compact show	new
+rust/plangraph-cli/tests/keeper_definition_note.rs	write	320	Rust application and direct HTTP note contract fixtures	new
+docs/contract/keeper-contract-v1.json	write	50	Note controls and show result schema	changed
+docs/contract/keeper-contract-v1-routes.md	write	23	edit_definition and show note contract	changed
+docs/KEEPER.md	write	24	Append/replace options and compact show	changed
+capabilities.toml	write	8	Note editing and disclosure capability	changed
+changelog.d/le-keeper-edit-replaces-a-note-without-saying-so.md	write	30	Record the item outcome	new
+docs-map.d/e01c56e00f09cbae4efdd6164131ea5b0b2af2402e0a6c6e895b6ab030f27b69.map	write	1	Map definition_note.rs to docs/KEEPER.md	new
+docs-map.d/efa2299f83053636d49f81f960480620e577a812f1a5181005e989cea32e02b2.map	write	1	Map keeper_definition_note.rs to docs/KEEPER.md	new

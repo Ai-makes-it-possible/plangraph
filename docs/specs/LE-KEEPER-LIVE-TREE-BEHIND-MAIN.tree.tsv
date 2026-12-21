@@ -1,0 +1,11 @@
+path	write	budget	entry points	new or changed
+deploy/systemd/plangraph-keeper.service	write	20	Set main checkout and source path	changed
+rust/plangraph-cli/src/keeper_deploy.rs	write	55	Compare routes during existing smoke-and-rollback	changed
+rust/plangraph-cli/src/keeper_deploy/startup.rs	write	65	Bind route and checkout evidence to invocation	changed
+rust/plangraph-cli/src/keeper_deploy/route_parity.rs	write	250	Compare expected and running method/verb inventories	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	20	Export startup inventory from actual live handler sets	changed
+rust/plangraph-cli/tests/keeper_deploy_smoke.rs	write	85	Missing/mismatched route causes rollback	changed
+docs/keeper-operations.md	write	38	Announced main deploy and drift readback	changed
+capabilities.toml	write	5	Route parity capability	changed
+changelog.d/le-keeper-live-tree-behind-main.md	write	30	Record the item outcome	new
+docs-map.d/9449dc119e248c11e56a3dfa69238dfdd768036d8af3324ff524259ec108e741.map	write	1	Map route_parity.rs to docs/keeper-operations.md	new

@@ -1,0 +1,50 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-KEEPER-LIVE-TREE-BEHIND-MAIN": {
+      "outcome": "Run the live keeper from the registered main checkout and detect route drift before accepting a deployment.",
+      "read_set": [
+        "deploy/systemd/plangraph-keeper.service",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/api.py",
+        "rust/plangraph-cli/src/keeper_deploy.rs",
+        "rust/plangraph-cli/src/keeper_deploy/startup.rs",
+        "rust/plangraph-cli/src/keeper_restart.rs",
+        "rust/plangraph-cli/tests/keeper_deploy_smoke.rs",
+        "docs/keeper/main-fast-forward.md",
+        "CONTRIBUTING.md"
+      ],
+      "write_set": [
+        "deploy/systemd/plangraph-keeper.service",
+        "rust/plangraph-cli/src/keeper_deploy.rs",
+        "rust/plangraph-cli/src/keeper_deploy/startup.rs",
+        "rust/plangraph-cli/src/keeper_deploy/route_parity.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/tests/keeper_deploy_smoke.rs",
+        "docs/keeper-operations.md",
+        "capabilities.toml",
+        "changelog.d/le-keeper-live-tree-behind-main.md",
+        "docs-map.d/9449dc119e248c11e56a3dfa69238dfdd768036d8af3324ff524259ec108e741.map"
+      ],
+      "exports": [
+        "keeper deploy route parity",
+        "POST /v1/close_merged"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_deploy_smoke",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 28000
+    }
+  }
+}

@@ -1,0 +1,13 @@
+path	write	budget	entry points	new or changed
+rust/pg-telemetry/src/lib.rs	write	45	Extend the one read-only transaction and report	changed
+rust/pg-telemetry/src/history.rs	write	350	Historical metrics and missing-evidence accounting	new
+rust/pg-telemetry/src/history_graph.rs	write	280	Reference graph gauges and keyed validation tuples	new
+rust/pg-telemetry/tests/postgres.rs	write	40	Wire history fixture to the existing database target	changed
+rust/pg-telemetry/tests/history/mod.rs	write	350	Run restricted-role full-report parity fixture	new
+rust/pg-telemetry/tests/history/expected.json	write	300	Reviewed per-field key-level reference results	new
+docs/keeper-postgres.md	write	65	History output, event windows and SELECT grants	changed
+capabilities.toml	write	5	Document history in baseline capability	changed
+changelog.d/keeper-baseline-s0b-history-parity.md	write	30	Record the item outcome	new
+docs-map.d/409f92f4c06bfe6c86fd6b97192b66ff04df8f8b01a3f463775f7f65d9e3db9c.map	write	1	Map history.rs to docs/keeper-postgres.md	new
+docs-map.d/8e47c82d73e019b6594999236d005ade2c0067061094c44997c98d7dbde8836f.map	write	1	Map history_graph.rs to docs/keeper-postgres.md	new
+docs-map.d/7b9b616e2af43359825a2f2da6dd5be99b0657eb24f86b85b55750a7bc421276.map	write	1	Map mod.rs to docs/keeper-postgres.md	new
