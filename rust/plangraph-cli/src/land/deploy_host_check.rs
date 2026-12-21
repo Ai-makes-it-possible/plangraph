@@ -1,16 +1,18 @@
 //! Local file probes for the host install dry run.
-use crate::deploy_manifest::{scan::systemd_words, UnitEntry};
+use super::deploy_host::Sys;
+use crate::deploy_manifest::{scan::systemd_words, Scope, UnitEntry};
 use crate::host_sync::release::{
     artifacts_dir as release_artifacts_dir, binary_dir as release_binary_dir, cargo_path,
     executable as release_executable,
 };
-use crate::host_sync::{is_executable, resolve_on_path};
+use crate::host_sync::{is_executable, resolve_on_path, wsl_guard};
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
-use std::fs;
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+use std::{fs, io};
 
 type Findings = BTreeSet<String>;
 type Variables = BTreeMap<String, String>;
@@ -18,9 +20,68 @@ type Variables = BTreeMap<String, String>;
 const MANAGER_KEYS: [&str; 5] = ["HOME", "USER", "LOGNAME", "SHELL", "PATH"];
 const MANAGER_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
+struct GuardHost<'a> {
+    root: PathBuf,
+    sys: &'a dyn Sys,
+}
+
+impl GuardHost<'_> {
+    fn path(&self, absolute: &Path) -> Option<PathBuf> {
+        absolute
+            .strip_prefix("/")
+            .ok()
+            .map(|relative| self.root.join(relative))
+    }
+
+    fn executable(&self, path: &Path) -> bool {
+        self.path(path).is_some_and(|resolved| {
+            wsl_guard::check_root_binary(&resolved, |meta| self.sys.system_file_uid(meta)).is_ok()
+        })
+    }
+
+    fn environment(&self, path: &Path) -> io::Result<Variables> {
+        if !fs::metadata(path)?.is_file() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        self.sys
+            .read_guard_environment(path)
+            .map(|text| parse_env(&text))
+    }
+
+    fn environment_present(&self, path: &Path) -> bool {
+        if self.sys.guard_environment_visible(path) {
+            return true;
+        }
+        #[cfg(unix)]
+        if wsl_guard::environment_receipt(&self.root.join("etc"), path, |meta| {
+            self.sys.system_file_uid(meta)
+        }) {
+            return true;
+        }
+        false
+    }
+}
+
+pub(super) fn visible_guard_environment(path: &Path) -> bool {
+    path.is_file()
+        || path
+            .parent()
+            .and_then(|parent| fs::read_dir(parent).ok())
+            .is_some_and(|entries| {
+                entries.flatten().any(|entry| {
+                    Some(entry.file_name().as_os_str()) == path.file_name()
+                        && entry.file_type().is_ok_and(|kind| kind.is_file())
+                })
+            })
+}
+
 fn missing(out: &mut Findings, kind: &str, name: &str) {
+    finding(out, "MISSING", kind, name);
+}
+
+fn finding(out: &mut Findings, status: &str, kind: &str, name: &str) {
     out.insert(format!(
-        "MISSING {kind} {}",
+        "{status} {kind} {}",
         name.replace(char::is_whitespace, "%20")
     ));
 }
@@ -59,9 +120,12 @@ fn read_regular_file(path: &Path) -> Option<String> {
 }
 
 fn env_vars(path: &Path) -> Option<Variables> {
-    let text = read_regular_file(path)?;
+    read_regular_file(path).map(|text| parse_env(&text))
+}
+
+fn parse_env(text: &str) -> Variables {
     let mut vars = Variables::new();
-    for line in logical_lines(&text) {
+    for line in logical_lines(text) {
         let line = line.strip_prefix("export ").unwrap_or(&line);
         let Some((key, value)) = line.split_once('=') else {
             continue;
@@ -89,7 +153,7 @@ fn env_vars(path: &Path) -> Option<Variables> {
         };
         vars.insert(key.trim().to_owned(), value);
     }
-    Some(vars)
+    vars
 }
 
 fn logical_lines(text: &str) -> Vec<String> {
@@ -168,14 +232,55 @@ fn fallback_vars(out: &mut Findings, entry: &UnitEntry, home: &Path) -> Variable
     vars
 }
 
-fn load_explicit(out: &mut Findings, vars: &mut Variables, raw: &str, home: &Path) {
+/// Return whether permissions prevented reading the guard's effective settings.
+fn load_explicit(
+    out: &mut Findings,
+    vars: &mut Variables,
+    raw: &str,
+    home: &Path,
+    guard: Option<&GuardHost<'_>>,
+) -> bool {
     let (optional, name) = raw
         .strip_prefix('-')
         .map_or((false, raw), |path| (true, path));
-    let path = expand(name, home).map(|path| home.join(path));
-    match path.as_deref().and_then(env_vars) {
+    let path = expand(name, home).map(|path| {
+        if guard.is_some() {
+            PathBuf::from(path)
+        } else {
+            home.join(path)
+        }
+    });
+    let resolved = path.as_deref().and_then(|path| match guard {
+        Some(guard) => guard.path(path),
+        None => Some(path.to_path_buf()),
+    });
+    if let (Some(guard), Some(path), Some(resolved)) = (guard, &path, &resolved) {
+        match guard.environment(resolved) {
+            Ok(found) => {
+                vars.extend(found);
+                return false;
+            }
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                if guard.environment_present(resolved) {
+                    guard.sys.check_notice(&format!(
+                        "{}: present, contents unreadable to this user",
+                        path.display()
+                    ));
+                } else {
+                    finding(out, "UNVERIFIED", "file", &path.to_string_lossy());
+                }
+                return true;
+            }
+            Err(_) => {}
+        }
+    }
+    match resolved
+        .as_deref()
+        .filter(|_| guard.is_none())
+        .and_then(env_vars)
+    {
         Some(found) => vars.extend(found),
-        None if !optional || path.as_ref().is_some_and(|path| path.exists()) => {
+        None if !optional || resolved.as_ref().is_some_and(|path| path.exists()) => {
             if let Some(path) = path {
                 missing_path(out, "file", &path);
             } else {
@@ -184,6 +289,7 @@ fn load_explicit(out: &mut Findings, vars: &mut Variables, raw: &str, home: &Pat
         }
         None => {}
     }
+    false
 }
 
 fn is_path_value(key: &str, value: &str) -> bool {
@@ -203,11 +309,27 @@ fn is_path_value(key: &str, value: &str) -> bool {
             || value.starts_with("../"))
 }
 
-fn check_unit_settings(out: &mut Findings, found: Settings, fallback: &Variables, home: &Path) {
+fn check_unit_settings(
+    out: &mut Findings,
+    found: Settings,
+    fallback: &Variables,
+    home: &Path,
+    guard: Option<&GuardHost<'_>>,
+) {
     let mut vars = found.inline;
     vars.extend(fallback.clone());
+    let mut unreadable = false;
     for name in found.env_files {
-        load_explicit(out, &mut vars, &name, home);
+        unreadable |= load_explicit(out, &mut vars, &name, home, guard);
+    }
+    if guard.is_some()
+        && !unreadable
+        && !found.commands.is_empty()
+        && !vars
+            .get(wsl_guard::FLOOR_ENV)
+            .is_some_and(|value| value.parse::<NonZeroU64>().is_ok())
+    {
+        missing(out, "env", wsl_guard::FLOOR_ENV);
     }
     let mut start = home.to_path_buf();
     if let Some(dir) = found.workdir {
@@ -221,11 +343,18 @@ fn check_unit_settings(out: &mut Findings, found: Settings, fallback: &Variables
         }
     }
     for command in found.commands {
-        check_command(out, &command, &vars, &start, home);
+        check_command(out, &command, &vars, &start, home, guard);
     }
 }
 
-fn check_command(out: &mut Findings, command: &str, vars: &Variables, start: &Path, home: &Path) {
+fn check_command(
+    out: &mut Findings,
+    command: &str,
+    vars: &Variables,
+    start: &Path,
+    home: &Path,
+    guard: Option<&GuardHost<'_>>,
+) {
     static BRACED: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}").unwrap());
     static BARE: LazyLock<Regex> =
@@ -237,6 +366,12 @@ fn check_command(out: &mut Findings, command: &str, vars: &Variables, start: &Pa
     let program = raw.trim_start_matches(['@', '-', ':', '+', '!']);
     if !program.is_empty() {
         match expand(program, home) {
+            Some(path) if guard.is_some() => {
+                let path = Path::new(&path);
+                if !guard.is_some_and(|guard| guard.executable(path)) {
+                    missing_path(out, "binary", path);
+                }
+            }
             Some(path) if path.contains('/') => {
                 let path = Path::new(&path);
                 if !path.is_absolute() || !is_executable(path) {
@@ -262,7 +397,7 @@ fn check_command(out: &mut Findings, command: &str, vars: &Variables, start: &Pa
         let word = word.replace("$$", "");
         for capture in BRACED.captures_iter(&word).chain(BARE.captures_iter(&word)) {
             let key = &capture[1];
-            if MANAGER_KEYS.contains(&key) {
+            if MANAGER_KEYS.contains(&key) || (guard.is_some() && key == wsl_guard::FLOOR_ENV) {
                 continue;
             }
             match vars.get(key).filter(|v| !v.is_empty()) {
@@ -280,7 +415,12 @@ fn check_command(out: &mut Findings, command: &str, vars: &Variables, start: &Pa
     }
 }
 
-pub(super) fn check_unit(repo: &Path, home: &Path, entry: &UnitEntry) -> Vec<String> {
+pub(super) fn check_unit(
+    repo: &Path,
+    home: &Path,
+    entry: &UnitEntry,
+    sys: &dyn Sys,
+) -> Vec<String> {
     let mut findings = Findings::new();
     let mut units = Vec::new();
     for file in &entry.files {
@@ -290,13 +430,18 @@ pub(super) fn check_unit(repo: &Path, home: &Path, entry: &UnitEntry) -> Vec<Str
             None => missing_path(&mut findings, "file", &relative),
         }
     }
-    let inherited = if units.iter().any(|unit| unit.env_declared) {
+    let guard =
+        (entry.name == wsl_guard::UNIT && entry.scope == Scope::System).then(|| GuardHost {
+            root: sys.system_root(),
+            sys,
+        });
+    let inherited = if guard.is_some() || units.iter().any(|unit| unit.env_declared) {
         Variables::new()
     } else {
         fallback_vars(&mut findings, entry, home)
     };
     for unit in units {
-        check_unit_settings(&mut findings, unit, &inherited, home);
+        check_unit_settings(&mut findings, unit, &inherited, home, guard.as_ref());
     }
     findings.into_iter().collect()
 }

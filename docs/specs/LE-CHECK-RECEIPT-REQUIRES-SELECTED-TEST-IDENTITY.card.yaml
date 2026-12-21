@@ -31,7 +31,7 @@
         ".github/workflows/tests.yml"
       ],
       "smoke_checks": [],
-      "check_cmd": "a=review_check_receipt_tests::review_check_receipt_refuses_empty_or_wrong_selection b=review_check_receipt_tests::review_check_receipt_binds_native_retry_to_head_and_identity; result=$(cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_check_receipt -- --exact --format pretty --color never \"$a\" \"$b\") && printf '%s\\n' \"$result\" && printf '%s\\n' \"$result\" | grep -Fxq \"test $a ... ok\" && printf '%s\\n' \"$result\" | grep -Fxq \"test $b ... ok\"",
+      "check_cmd": "a=review_check_receipt_tests::review_check_receipt_refuses_empty_or_wrong_selection b=review_check_receipt_tests::review_check_receipt_binds_native_retry_to_head_and_identity; result=$(cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd -- --exact --format pretty --color never \"$a\" \"$b\") && printf '%s\\n' \"$result\" && printf '%s\\n' \"$result\" | grep -Fxq \"test $a ... ok\" && printf '%s\\n' \"$result\" | grep -Fxq \"test $b ... ok\"",
       "heldout_check": null,
       "window_class": "256k",
       "risk_tags": [

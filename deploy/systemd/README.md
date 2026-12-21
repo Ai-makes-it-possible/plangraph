@@ -356,7 +356,7 @@ rollout, build the entry point with
 The manual installer publishes
 every binary a workspace crate marks in `[package.metadata.plangraph]`
 (`host-binaries`; `optional-host-binaries` for the keeper backup): today
-`pg-spawnd`, `pg-disk-hygiene`, `plangraph`, `turn-budget-hook`, `pg-telemetry` and `pg-ctx`,
+`pg-spawnd`, `pg-disk-hygiene`, `pg-worktree-sweep`, `plangraph`, `turn-budget-hook`, `pg-telemetry` and `pg-ctx`,
 and a new crate ships by marking itself. It writes them to
 `~/.local/bin` and records the installed Rust tree in
 `${XDG_STATE_HOME:-$HOME/.local/state}/plangraph/release-built-tree`.
@@ -412,14 +412,16 @@ the authorized installer to build and republish the expected files. For live
 evidence, also record the configured unit and run the deployment smoke check.
 
 
-On disk-hygiene workers, run `plangraph host-sync --install-env disk-hygiene` to create
+The manifest-driven host deployment runs `host-sync --install-env` before enabling
+disk hygiene and worktree sweep. On disk-hygiene workers,
+`plangraph host-sync --install-env disk-hygiene` creates
 `~/.config/plangraph/disk-hygiene-service.env` with the checkout at
 `~/code/plangraph`, its `.claude/worktrees` directory and
 `~/.config/plangraph/pins.json`. The pins producer must publish that file
-before the first tick. The disk service still reads an existing
-`disk-hygiene.env` and the installer preserves it. The sweep bootstrap
-provisions that shared file independently. When both files exist, the
-disk service uses `disk-hygiene-service.env` for keys present in both.
+before the first tick. The `worktree-sweep` family generates `worktree-sweep.env`
+with the checkout, pins and worktree roots. The sweep loads existing site settings
+from `disk-hygiene.env` after those defaults, including its claims reader and token.
+The disk service uses `disk-hygiene-service.env` for keys present in both files.
 The service reads `plangraph.env` first, followed by `host-link.env` and the
 disk-specific files. Configure `PLANGRAPH_BUILD_MOUNTS` in the per-worker
 `plangraph.env` and give the long-lived worker the same environment.
@@ -435,6 +437,21 @@ then runs
 `sudo "$HOME/.local/bin/plangraph" host-sync --install-wsl-guard POLICY HOST`. The installer
 checks the executable, installs the units and writes the memory floor if its
 file is absent. The policy's default floor is 20480 MiB.
+
+For a Windows-memory WSL worker, run
+`plangraph land-train deploy-host --op check --unit pg-wsl-cache-guard.timer --repo CHECKOUT --rev LANDED`.
+The read-only check validates the installed root executable and checks for an
+effective positive `PG_WSL_FREE_MB` when it can read the service environment.
+`plangraph host-sync --install-wsl-guard POLICY HOST --dry-run` lists the root-owned
+receipt at `/etc/systemd/system/pg-wsl-cache-guard.env-present`.
+When the file is private, the check can report presence from visible file
+metadata or that receipt and leaves floor verification to the privileged
+operator. Older installations with a hidden environment path need a receipt
+from the approved installer. On a native Linux worker,
+check the disk hygiene family. After the approved WSL install, read back
+`systemctl cat pg-wsl-cache-guard.service pg-wsl-cache-guard.timer` and
+`systemctl list-timers pg-wsl-cache-guard.timer`. Check the first sample with
+`journalctl -u pg-wsl-cache-guard.service`.
 
 After verifying the new system timer, retire the temporary user timer in the
 same deploy with `systemctl --user disable --now plangraph-ws-cache-guard.timer`

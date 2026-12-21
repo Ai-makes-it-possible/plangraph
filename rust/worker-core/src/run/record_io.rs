@@ -6,16 +6,18 @@ use std::{
     time::Duration,
 };
 
+/// Create any missing components with owner-only access.
 pub fn ensure_private_dir(path: &Path) -> io::Result<()> {
-    private_directory().recursive(true).create(path)
+    private_directory_builder().recursive(true).create(path)
 }
 
-/// Create one new private directory and refuse an existing name.
+/// Create a fresh owner-only directory without accepting an existing path.
 pub fn create_private_dir(path: &Path) -> io::Result<()> {
-    private_directory().create(path)
+    private_directory_builder().create(path)
 }
 
-fn private_directory() -> fs::DirBuilder {
+/// Apply the shared directory mode before creating any path component.
+fn private_directory_builder() -> fs::DirBuilder {
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
@@ -23,6 +25,22 @@ fn private_directory() -> fs::DirBuilder {
         builder.mode(0o700);
     }
     builder
+}
+
+/// Atomically create an owner-only temporary directory beneath an existing root.
+pub(crate) fn private_temp_dir(
+    root: &Path,
+    prefix: &str,
+    suffix: &str,
+) -> io::Result<tempfile::TempDir> {
+    let mut directory = tempfile::Builder::new();
+    directory.prefix(prefix).suffix(suffix);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        directory.permissions(fs::Permissions::from_mode(0o700));
+    }
+    directory.tempdir_in(root)
 }
 
 pub fn retry_delay(attempt: usize) -> Duration {
@@ -136,4 +154,28 @@ pub fn read_retry(path: &Path) -> io::Result<String> {
         transient,
         |_| std::thread::sleep(Duration::from_millis(50)),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn caller_managed_atomic_write_does_not_create_a_missing_directory() {
+        let fixture = tempfile::tempdir().unwrap();
+        let dir = fixture.path().join("managed");
+        let path = dir.join("record");
+        assert_eq!(
+            atomic_write_private_in_existing_dir(&path, b"first")
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::NotFound
+        );
+        assert!(!dir.exists());
+        fs::create_dir(&dir).unwrap();
+        atomic_write_private_in_existing_dir(&path, b"first").unwrap();
+        atomic_write_private_in_existing_dir(&path, b"replacement").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"replacement");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+    }
 }

@@ -9,6 +9,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(unix)]
+#[path = "cargo_review_target.rs"]
+mod review_target;
+#[cfg(unix)]
+pub use review_target::{
+    reclaim_finished_review_target, reclaim_finished_review_target_for, ReviewCargoTarget,
+    REVIEW_SCRATCH_PREFIX,
+};
+
 pub fn shared_cache_roots() -> io::Result<Vec<PathBuf>> {
     let home =
         env::var_os("HOME").ok_or_else(|| io::Error::other("HOME required for shared caches"))?;
@@ -284,51 +293,6 @@ pub fn try_shared_lease(target: &Path) -> io::Result<Option<ExclusiveLease>> {
     try_lease(target, libc::LOCK_SH, false)
 }
 
-/// Remove an attempt-owned target after supervision has stopped its processes. The target must
-/// still be the original directory within the run boundary. A held cache lease keeps it intact.
-#[cfg(unix)]
-pub fn reclaim_finished_review_target(
-    boundary: &Path,
-    target: &Path,
-    original: &std::fs::Metadata,
-) -> io::Result<bool> {
-    reclaim_finished_review_target_for(boundary, target, original, None, None)
-}
-
-/// Reclaim a review target with the review's recorded repository and state root.
-#[cfg(unix)]
-pub fn reclaim_finished_review_target_for(
-    boundary: &Path,
-    target: &Path,
-    original: &std::fs::Metadata,
-    repo: Option<&Path>,
-    state: Option<&Path>,
-) -> io::Result<bool> {
-    use std::os::unix::fs::MetadataExt;
-
-    match target.canonicalize() {
-        Ok(path) if path == target && path != boundary && path.starts_with(boundary) => (),
-        Ok(_) => return Ok(false),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
-        Err(error) => return Err(error),
-    }
-    let Some(_lease) = try_exclusive_lease(target)? else {
-        return Ok(false);
-    };
-    crate::cargo_pool_trim::remove_guarded_if(
-        boundary,
-        target,
-        true,
-        (repo, state, "finished-review-cargo-target"),
-        |path| {
-            path.symlink_metadata().is_ok_and(|current| {
-                current.is_dir()
-                    && (current.dev(), current.ino()) == (original.dev(), original.ino())
-            })
-        },
-    )
-}
-
 /// Guard a writer from start through child exit using the same lease as preflight.
 #[cfg(target_os = "linux")]
 pub fn writer_lease(target: &Path) -> io::Result<CacheLease> {
@@ -488,16 +452,21 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn completed_review_target_preserves_a_lease_and_refuses_mounts() {
         use crate::reap_journal::with_inventory;
-
-        let fixture = tempfile::tempdir().unwrap();
+        let fixture =
+            crate::run::record_io::private_temp_dir(&env::temp_dir(), "review-test-", "").unwrap();
         let run = fixture.path().canonicalize().unwrap();
+        let state = run.join("state");
         let target = run.join("cargo-target");
         let mount = target.join("nested");
         std::fs::create_dir_all(&mount).unwrap();
         let payload = mount.join("keep");
         std::fs::write(&payload, "fixture").unwrap();
         let original = target.symlink_metadata().unwrap();
-        let reclaim = || reclaim_finished_review_target(&run, &target, &original);
+        let reclaim = || {
+            crate::disk_runtime::test_support::with_current_process(|| {
+                reclaim_finished_review_target_for(&run, &target, &original, None, Some(&state))
+            })
+        };
 
         let lease = try_shared_lease(&target).unwrap().unwrap();
         assert!(!reclaim().unwrap());
@@ -508,10 +477,136 @@ mod tests {
         with_inventory(None, || {
             assert!(reclaim().unwrap_err().to_string().contains("unreadable"));
         });
-        assert_eq!(std::fs::read_to_string(payload).unwrap(), "fixture");
+        assert_eq!(std::fs::read_to_string(&payload).unwrap(), "fixture");
+        let open_file = File::open(&payload).unwrap();
+        assert!(!reclaim().unwrap());
+        assert!(payload.exists());
+        drop(open_file);
+        assert!(!state.join("cleanup.ndjson").exists());
         assert!(reclaim().unwrap());
         assert!(!target.exists());
         assert!(run.join("cargo-target.plangraph-lock").exists());
+        let journal = std::fs::read_to_string(state.join("cleanup.ndjson")).unwrap();
+        assert!(journal.contains("\"event\":\"removed\""));
+    }
+
+    /// A failed probe retains the target until a complete inventory can prove it idle.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn completed_review_target_requires_complete_process_evidence() {
+        use crate::disk_hygiene::HygieneInventory;
+        use std::{fs, os::fd::AsRawFd, process::Command};
+
+        const FIXTURE: &str = "PG_REVIEW_PROCESS_EVIDENCE_FIXTURE";
+        if let Some(root) = env::var_os(FIXTURE) {
+            let root = PathBuf::from(root);
+            let target = root.join("cargo-target");
+            let original = target.symlink_metadata().unwrap();
+            let idle_target = root.join("plangraph-claude-review-idle/cargo-target");
+            let idle_original = idle_target.symlink_metadata().unwrap();
+            let state = root.join("state");
+            let hygiene = root.join("reader.hygiene");
+            let remove = |path, metadata| {
+                reclaim_finished_review_target_for(&root, path, metadata, None, Some(&state))
+                    .unwrap()
+            };
+            let publish = |inventory: &HygieneInventory| {
+                fs::write(&hygiene, serde_json::to_vec(inventory).unwrap()).unwrap();
+            };
+            let open = File::open(idle_target.join("output")).unwrap();
+            let open_path = fs::read_link(format!("/proc/self/fd/{}", open.as_raw_fd())).unwrap();
+            let mut inventory = HygieneInventory::default();
+            inventory
+                .open_paths
+                .insert(open_path.into_os_string().into_encoded_bytes());
+            publish(&inventory);
+            assert!(
+                !remove(&idle_target, &idle_original),
+                "a reported open file keeps the otherwise unreserved target"
+            );
+            drop(open);
+            inventory.open_paths.clear();
+            fs::remove_file(&hygiene).unwrap();
+            let removed = remove(&idle_target, &idle_original);
+            println!("unavailable hygiene evidence: unproven target removed={removed}");
+            assert!(
+                !removed,
+                "a scratch path does not prove the child was reaped"
+            );
+
+            let legacy = serde_json::to_vec(&(Vec::<PathBuf>::new(), true)).unwrap();
+            fs::write(root.join("reader.json"), &legacy).unwrap();
+            let reply = Command::new(root.join("reader"))
+                .arg("--references")
+                .output()
+                .unwrap();
+            assert!(reply.status.success(), "{reply:?}");
+            assert_eq!(reply.stdout, legacy);
+            assert!(
+                !remove(&target, &original),
+                "legacy paths cannot rule out an environment reservation"
+            );
+            fs::write(&hygiene, b"invalid inventory").unwrap();
+            assert!(
+                !remove(&idle_target, &idle_original),
+                "malformed hygiene evidence keeps the otherwise idle target"
+            );
+            assert!(!state.join("cleanup.ndjson").exists());
+
+            let active = env::var_os("CARGO_TARGET_DIR").unwrap();
+            assert_eq!(Path::new(&active), target);
+            inventory.cargo_targets.insert(active.into_encoded_bytes());
+            publish(&inventory);
+            assert!(
+                !remove(&target, &original),
+                "a known environment reservation keeps the target"
+            );
+
+            let retry = root.join("reader.retry");
+            fs::write(&retry, []).unwrap();
+            assert!(
+                remove(&idle_target, &idle_original),
+                "a complete follow-up inventory lets the finished seat reclaim its idle target",
+            );
+            assert!(
+                !retry.exists(),
+                "the reader exercised the failed first probe"
+            );
+            assert!(!idle_target.exists());
+            assert!(target.exists());
+            return;
+        }
+
+        let fixture =
+            crate::run::record_io::private_temp_dir(&env::temp_dir(), "review-reader-", "")
+                .unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        fs::create_dir(root.join("cargo-target")).unwrap();
+        let idle_target = root.join("plangraph-claude-review-idle/cargo-target");
+        fs::create_dir_all(&idle_target).unwrap();
+        fs::write(idle_target.join("output"), b"review output").unwrap();
+        let reader = crate::executable_test_support::write_ready_script(
+            &root,
+            "reader",
+            "#!/bin/sh\ncase \"$1\" in\n--references) exec cat \"$0.json\";;\n--hygiene-references)\n  if [ -f \"$0.retry\" ]; then rm \"$0.retry\"; exit 2; fi\n  exec cat \"$0.hygiene\";;\n*) exit 2;;\nesac\n",
+        );
+        let module = module_path!().split_once("::").unwrap().1;
+        let output = Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                &format!("{module}::completed_review_target_requires_complete_process_evidence"),
+            ])
+            .env(FIXTURE, &root)
+            .env("CARGO_TARGET_DIR", root.join("cargo-target"))
+            .env("PG_PROCESS_INVENTORY", "reader")
+            .env("PG_PROCESS_CWD_READER", reader)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("running 1 test"),
+            "{stdout}"
+        );
     }
 
     #[test]

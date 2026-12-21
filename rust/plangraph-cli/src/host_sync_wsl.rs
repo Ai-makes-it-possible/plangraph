@@ -1,6 +1,6 @@
 //! Install the WSL guard from the same host policy used for fleet placement.
 use serde::Deserialize;
-use std::{ffi::OsString, fs, io, path::Path};
+use std::{ffi::OsString, fs, io, num::NonZeroU64, path::Path};
 
 #[derive(Deserialize)]
 struct Policy {
@@ -29,56 +29,96 @@ fn floor(policy: &[u8], name: &str) -> io::Result<Option<u64>> {
     let floor = host
         .cache_guard_min_free_mb
         .unwrap_or(pg_worker_core::wsl::CACHE_GUARD_FLOOR_MB);
-    if floor == 0 {
-        return Err(io::Error::other("cache_guard_min_free_mb must be positive"));
-    }
-    Ok(Some(floor))
+    NonZeroU64::new(floor)
+        .map(|floor| Some(floor.get()))
+        .ok_or_else(|| io::Error::other("cache_guard_min_free_mb must be positive"))
 }
 
 const ROOT_BINARY: &str = "/usr/local/bin/pg-spawnd";
-const UNIT: &str = "pg-wsl-cache-guard";
+pub(crate) const UNIT: &str = "pg-wsl-cache-guard";
+pub(crate) const FLOOR_ENV: &str = "PG_WSL_FREE_MB";
 const UNIT_DIR: &str = "systemd/system";
 const ENV_FILE: &str = "plangraph/wsl-cache-guard.env";
+const ENV_RECEIPT: &str = "pg-wsl-cache-guard.env-present";
 const SERVICE: &[u8] = include_bytes!("../../../deploy/systemd/pg-wsl-cache-guard.service");
 const TIMER: &[u8] = include_bytes!("../../../deploy/systemd/pg-wsl-cache-guard.timer");
 const UNITS: [(&str, &[u8]); 2] = [("service", SERVICE), ("timer", TIMER)];
 
-fn install(floor: u64, etc: &Path) -> io::Result<()> {
-    use std::io::Write;
-
+pub(crate) fn install(floor: u64, etc: &Path) -> io::Result<()> {
     let units = etc.join(UNIT_DIR);
     fs::create_dir_all(&units)?;
-    let settings = format!("PG_WSL_FREE_MB={floor}\n");
+    let settings = format!("{FLOOR_ENV}={floor}\n");
     super::unit_env::create(&etc.join(ENV_FILE), settings.as_bytes())?;
     for (suffix, contents) in UNITS {
-        let mut unit = tempfile::NamedTempFile::new_in(&units)?;
-        unit.write_all(contents)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            unit.as_file()
-                .set_permissions(fs::Permissions::from_mode(0o644))?;
-        }
-        unit.as_file().sync_all()?;
-        unit.persist(units.join(format!("{UNIT}.{suffix}")))
-            .map_err(|e| e.error)?;
+        install_public(&units.join(format!("{UNIT}.{suffix}")), contents)?;
     }
-    Ok(())
+    install_public(&units.join(ENV_RECEIPT), ENV_FILE.as_bytes())
 }
 
-fn check_root_binary(path: &Path) -> io::Result<()> {
+fn install_public(path: &Path, contents: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    let parent = path.parent().expect("systemd artifact has a parent");
+    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+    staged.write_all(contents)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        staged
+            .as_file()
+            .set_permissions(fs::Permissions::from_mode(0o644))?;
+    }
+    staged.as_file().sync_all()?;
+    staged.persist(path).map(drop).map_err(|error| error.error)
+}
+
+/// Verify the installer recorded the environment path without disclosing its settings.
+#[cfg(unix)]
+pub(crate) fn environment_receipt(
+    etc: &Path,
+    environment: &Path,
+    uid: impl FnOnce(&fs::Metadata) -> io::Result<u32>,
+) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let receipt = etc.join(UNIT_DIR).join(ENV_RECEIPT);
+    environment == etc.join(ENV_FILE)
+        && fs::symlink_metadata(&receipt).is_ok_and(|meta| {
+            meta.is_file() && meta.mode() & 0o022 == 0 && uid(&meta).is_ok_and(|owner| owner == 0)
+        })
+        && fs::read(&receipt).is_ok_and(|bytes| bytes == ENV_FILE.as_bytes())
+}
+
+pub(crate) fn owner_uid(metadata: &fs::Metadata) -> io::Result<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok(metadata.uid())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// Require a regular, executable root binary that other users cannot write.
+pub(crate) fn check_root_binary(
+    path: &Path,
+    uid: impl FnOnce(&fs::Metadata) -> io::Result<u32>,
+) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         if fs::symlink_metadata(path).is_ok_and(|meta| {
             meta.is_file()
-                && meta.uid() == 0
                 && meta.mode() & 0o022 == 0
                 && meta.mode() & 0o111 != 0
+                && uid(&meta).is_ok_and(|owner| owner == 0)
         }) {
             return Ok(());
         }
     }
+    #[cfg(not(unix))]
+    let _ = uid;
     Err(io::Error::other(format!(
         "install a root-owned, executable release of pg-spawnd at {} first",
         path.display()
@@ -108,7 +148,7 @@ pub(super) fn run(args: &[OsString]) -> i32 {
             ));
         }
         let etc = Path::new("/etc");
-        let binary = check_root_binary(Path::new(ROOT_BINARY));
+        let binary = check_root_binary(Path::new(ROOT_BINARY), owner_uid);
         if dry_run {
             match binary {
                 Ok(()) => println!("OK root executable {ROOT_BINARY}"),
@@ -123,8 +163,12 @@ pub(super) fn run(args: &[OsString]) -> i32 {
                 );
             }
             println!(
-                "PLAN create {} if absent with PG_WSL_FREE_MB={floor}",
+                "PLAN create {} if absent with {FLOOR_ENV}={floor}",
                 etc.join(ENV_FILE).display()
+            );
+            println!(
+                "PLAN install {}",
+                etc.join(UNIT_DIR).join(ENV_RECEIPT).display()
             );
             return Ok("OK WSL cache guard: dry-run plan");
         }
