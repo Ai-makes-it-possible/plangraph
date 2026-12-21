@@ -2,29 +2,30 @@
 
 - plan_source. `plangraph:LE-KEEPER-MESSAGES-WAIT-TEST-FLAKES-IN-THE-MERGE-QUEUE`, supplied by attended-impl-1104 on pipeline-plan-1103's orders.
 - base commit. `8567caefd`.
-- card SHA-256. 0fe565fb9ee04a19266a553dca9227a8d33828a917a3a1c1bc864cf7f898dc01
-- tree SHA-256. b7971d85dbe52b439b63079ebf06a445cdef25a4f120fabbb91cb2cb5b1b2c00
-- evidence_after_deploy. Retain 20 consecutive successful executions of the exact Rust case in CI with both read routes exercised on the hosted Postgres fixture, plus the merged revision and review ACCEPT.
+- card SHA-256. b4aae7f3677f61ddd09b84e55db8014c45f499f2e66d9ec29628d3c8ad8f5930
+- tree SHA-256. e48c4ebb5f1271b4dd82426dc3e6138884324be60e4351917126a6c1e60c0700
+- evidence_after_deploy. Retain 20 consecutive successful executions of the exact Rust case in CI with both read routes and their timing assertions exercised on the hosted Postgres fixture, plus the merged revision and review ACCEPT.
 
 ## Objective
 
-Replace the flaky Keeper message-wait assertion with a Rust regression that proves concurrent write progress and committed message visibility without a notification.
+Port the Keeper message-wait regression to Rust with deterministic coverage of lock release, committed rereads without notification, and request timing attribution on both read routes.
 
 ## Decision sources
 
-- D-7207 permits deleting the Python test while new test logic goes in Rust. Remove both generated cases by deleting the decorator and complete definition of `tests/test_keeper_messages.py:391`. The supplied item names the failures, including the December 21 merge-group attempt that dropped a text PR. The base test sleeps before writing and counts one asynchronous `request_timing` line (`tests/test_keeper_messages.py:391`, `tests/test_keeper_messages.py:407`). The replacement asserts only lock and message state.
-- Keep the adjacent `tests/test_keeper_messages.py:414`, including its authorization-revocation and deferred-audit checks. The new case takes over the two read routes in the deleted test. `docs/specs/LE-KEEPER-SNAPSHOT-REBUILD-HOLDS-THE-GLOBAL-LOCK-CLIENTS-TIME-OUT.md` owns production timing and read behavior. Its telemetry stays available under the existing contract.
-- Test-Removal authority applies to the delivery commit under `docs/ci-gate.md:186`. The driver records the applicable operator D-id before implementation lands.
+- D-7207 places all new fixture logic and assertions in Rust. The D-7396 ruling from pipeline-plan-1103 on December 21 at 16:11 UTC resolves Q1 as B. Port the same assertions with a deterministic clock and delete the decorator and complete Python definition in the same pull request (`tests/test_keeper_messages.py:390`, `tests/test_keeper_messages.py:400`, `tests/test_keeper_messages.py:407`). The GO-REQ shows the Rust assertions on both routes, including exactly one message timing line per request whose suffix identifies the router. The operator supplies the delivery-specific `Test-Removal` D-id after seeing that proof (`docs/ci-gate.md:186`).
+- Keep the adjacent case's authorization-revocation, deferred-audit and unlocked timing coverage (`tests/test_keeper_messages.py:414`, `tests/test_keeper_messages.py:479`, `tests/test_keeper_messages.py:480`). The production telemetry contract remains in `docs/specs/LE-KEEPER-SNAPSHOT-REBUILD-HOLDS-THE-GLOBAL-LOCK-CLIENTS-TIME-OUT.md`.
 
 ## State and ownership
 
 The Rust test owns a disposable Keeper schema, thread synchronization and teardown. Use distinct fixture schemas for configured committed and legacy reads. Suppress only the message notification trigger in each test schema, keeping the real insert and append-only triggers. Restore fixture state by dropping the test schema. Supervise the Rust child with a hard deadline so a held lock or failed setup reports a failure and releases the fixture. Use a fixture-local PyO3 observation callback around the real first read, after the original read returns an empty result and has released its per-read lock. Release the Python interpreter lock while the first-read callback waits for the Rust writer, without depending on a sleep or telemetry output. Unblock the waiter on all failure paths and restore the original callable before server teardown.
 
+In each isolated child, install a Rust-controlled monotonic clock for `timing.clock` (`src/plangraph/keeper/timing.py:15`). Advance it by a fixed 500 ms step after the first empty read and before releasing the waiter. Control the poll deadline clock with the same Rust fixture clock through a replacement for the polling module's `time` object, delegating real sleep and leaving process-wide time alone (`src/plangraph/keeper/messages_poll.py:48`, `src/plangraph/keeper/messages_poll.py:72`). Keep real watchdog deadlines independent of fixture time. Capture the rendered timing lines synchronously at `src/plangraph/keeper/timing.py::_output`, enabling `log_timing` and retaining the real request timer, emitter and production formatting. Wait for the GET handler to finish before inspecting the capture, then restore the clock and output sink. The timer flushes pending lines on exit (`src/plangraph/keeper/timing.py:465`, `src/plangraph/keeper/timing.py:477`).
+
 ## Call paths
 
-Exercise authenticated GET `/v1/messages?since=0&wait_ms=...` twice, with and without the configured committed reader. The routes are `src/plangraph/keeper/api.py:171`, `src/plangraph/keeper/api_routes.py::send_messages` and `src/plangraph/keeper/api.py:391`. Both reach `src/plangraph/keeper/messages_poll.py::read_messages`, which keeps the outer request lock suspended via `src/plangraph/keeper/timing.py::outside_request_lock`. The legacy reader takes a short lock for each read. The configured reader opens a fresh committed transaction through `src/plangraph/keeper/messages_poll.py::_read`.
+Exercise authenticated GET `/v1/messages?since=0&wait_ms=30000` twice, with and without the configured committed reader. Bound the POST to 5 seconds from the first-empty-read signal. The poll's 30-second deadline starts before the first read and leaves room for writer completion and the 250 ms notification-free reread interval (`src/plangraph/keeper/messages_poll.py:36`, `src/plangraph/keeper/messages_poll.py:48`, `src/plangraph/keeper/messages_poll.py:69`). Bound the GET and fixture child independently of simulated time. The routes are `src/plangraph/keeper/api.py:171`, `src/plangraph/keeper/api_routes.py::send_messages` and `src/plangraph/keeper/api.py:391`. Both reach `src/plangraph/keeper/messages_poll.py::read_messages`, which keeps the outer request lock suspended via `src/plangraph/keeper/timing.py::outside_request_lock`. The legacy reader takes a short lock for each read. The configured reader opens a fresh committed transaction through `src/plangraph/keeper/messages_poll.py::_read`.
 
-Once the original first read returns empty, send a valid authenticated POST `/v1/post_message` with a unique body, and require its committed response while GET is still paused. Resume the original waiter, then require the same GET to perform a later read and return exactly the new row and cursor. Confirm the reads took the requested route in both variants. A held global lock blocks the POST. Removing the reread leaves GET with an empty result or timeout. Keep the notification trigger disabled through the writer's commit. The trigger is defined at `src/plangraph/keeper/messages_schema.py:57`.
+Once the original first read returns empty, send a valid authenticated POST `/v1/post_message` with a unique body, and require its committed response while GET is still paused. Resume the original waiter, then require the same GET to perform a later read and return exactly the new row and cursor. Confirm the first and subsequent reads used the writer connection only in the legacy route and the separate committed transaction in the configured route. For each GET require exactly one rendered `request_timing` line with `verb=messages` and the `principal=router` suffix (`src/plangraph/keeper/timing.py:388`, `src/plangraph/keeper/timing.py:398`). Keep the telemetry assertions separate from synchronization. A held global lock blocks the POST. Removing the reread leaves GET with an empty result or timeout. Keep the notification trigger disabled through the writer's commit. The trigger is defined at `src/plangraph/keeper/messages_schema.py:57`.
 
 ## Reuse
 
@@ -34,16 +35,12 @@ Use `rust/test_support/keeper_postgres.rs::command` for the proven test DSN and 
 
 | ID | File | Status | Test and required observation |
 | --- | --- | --- | --- |
-| E1 | `rust/plangraph-cli/tests/keeper_events/messages.rs` | new | `messages::wait_releases_lock_and_rereads_without_notify` drives the real GET and POST for both read routes. Require first read empty, POST committed while the wait is outstanding, then a later read returning the committed row with the right cursor. Exercise the test against a held-lock mutation and a missing-reread mutation in an isolated local checkout and restore the source afterward. |
+| E1 | `rust/plangraph-cli/tests/keeper_events/messages.rs` | new | `messages::wait_releases_lock_and_rereads_without_notify` drives the real GET and POST for both read routes. Require first read empty, POST committed while the wait is outstanding, a later read returning the committed row with the right cursor, the expected connection for every read, and one attributed message timing line per route. Exercise held-lock, missing-reread and missing or duplicate timing-output controls through the fixture seam. |
 
 ## Non-goals
 
 The production polling, authorized routes, metrics and notification policy stay under their existing owners. Workflow changes and a general retry mechanism belong to the CI latency item.
 
-## Open question
-
-- Q1. Which D-id authorizes removal of the replaced Python test? Default A, use the operator's test-removal decision for this item when supplied by the driver. Option B, obtain a test-removal decision specific to this delivery. D-7207 establishes the language boundary.
-
 ## Acceptance
 
-Preview and run the exact Rust case in the `keeper_events` integration target. For each of 20 consecutive CI repetitions, require one executed case, both route assertions, and successful fixture setup. Use the existing Keeper Postgres shard's authorized DSN. A local missing-fixture skip cannot count as CI evidence. Record the run, attempt, test outcome and fixture markers for all repetitions. Verify the Python diff only deletes that one parametrized test. Require review ACCEPT and green CI after merge.
+Preview and run the exact Rust case in the `keeper_events` integration target. For each of 20 consecutive CI repetitions, require one executed case, both route assertions, and successful fixture setup. Use the existing Keeper Postgres shard's authorized DSN. A local missing-fixture skip cannot count as CI evidence. Record the run, attempt, test outcome and fixture markers for all repetitions. Include both route assertions and their timing proof in the GO-REQ. Record the operator's delivery-specific `Test-Removal` D-id and verify the same pull request only deletes that one parametrized Python test. Require review ACCEPT and green CI after merge.

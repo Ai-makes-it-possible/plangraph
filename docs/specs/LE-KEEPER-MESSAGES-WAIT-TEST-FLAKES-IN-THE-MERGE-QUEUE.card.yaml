@@ -1,10 +1,11 @@
 project: plangraph
 cards:
   LE-KEEPER-MESSAGES-WAIT-TEST-FLAKES-IN-THE-MERGE-QUEUE:
-    outcome: The Keeper message wait has deterministic Rust CI coverage for lock release and reread without a notification.
+    outcome: The Keeper message wait has deterministic Rust CI coverage for lock release, notification-free reread and request timing attribution.
     read_set:
       - .github/workflows/tests.yml
       - docs/ci-gate.md
+      - rust/worker-core/src/writer_docs_map_snapshot.rs
       - docs/specs/LE-KEEPER-SNAPSHOT-REBUILD-HOLDS-THE-GLOBAL-LOCK-CLIENTS-TIME-OUT.md
       - rust/plangraph-cli/tests/apply_batch_support/stateful/keeper.rs
       - rust/test_support/keeper_postgres.rs
@@ -21,7 +22,7 @@ cards:
       - tests/test_keeper_messages.py
       - rust/plangraph-cli/tests/keeper_events.rs
       - rust/plangraph-cli/tests/keeper_events/messages.rs
-      - docs-map.d/<fragment>.map
+      - docs-map.d/7674d8d98233a95466c0b2b7b12feae75ab3bffeb0bf1dc8d3b8d347fbfd4657.map
       - docs/KEEPER.md
       - docs/keeper-postgres.md
       - changelog.d/LE-KEEPER-MESSAGES-WAIT-TEST-FLAKES-IN-THE-MERGE-QUEUE.md
