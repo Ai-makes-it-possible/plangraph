@@ -11,6 +11,7 @@ mod facts;
 mod gate;
 mod host_facts;
 mod inputs;
+mod merge_gate;
 mod policy_key;
 mod preflight;
 mod preflight_cargo;
@@ -23,8 +24,13 @@ mod input_tests;
 #[cfg(test)]
 mod policy_tests;
 
-/// Run a CI selector command using the current checkout.
+/// Run the offline gate or a CI selector command.
 pub fn run(args: &[String]) -> i32 {
+    if let [command, facts @ ..] = args {
+        if command == "merge-gate" {
+            return merge_gate::run(facts);
+        }
+    }
     command::run(args)
 }
 
