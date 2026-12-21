@@ -37,19 +37,29 @@ pub trait Sys {
 pub struct RealSys;
 
 impl Sys for RealSys {
-    /// Run host commands, using the bundled host-sync when no standalone command is installed.
+    /// Run host commands with bounded retries for temporarily busy executables.
     fn run(&self, argv: &[&str]) -> Result<(bool, String), String> {
         let (cmd, args) = argv.split_first().ok_or("empty command")?;
         let mut command = std::process::Command::new(cmd);
         command.args(args);
+        let run = |command: &mut std::process::Command| {
+            use std::process::{Child, Stdio};
+            pg_worker_core::stall::spawn_retrying(
+                command
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped()),
+            )
+            .and_then(Child::wait_with_output)
+        };
         #[cfg(target_os = "linux")]
         let output = if args == ["--hygiene-references"] {
             pg_worker_core::host_command::capture(&mut command, std::time::Duration::from_secs(30))
         } else {
-            command.output()
+            run(&mut command)
         };
         #[cfg(not(target_os = "linux"))]
-        let output = command.output();
+        let output = run(&mut command);
         let out = output
             .or_else(|error| {
                 if *cmd != "host-sync" || error.kind() != std::io::ErrorKind::NotFound {
@@ -63,10 +73,9 @@ impl Sys for RealSys {
                         crate::host_sync::release::binary_dir(&self.home())
                             .join(crate::host_sync::release::executable("plangraph"))
                     });
-                std::process::Command::new(bundled)
+                run(std::process::Command::new(bundled)
                     .arg("host-sync")
-                    .args(args)
-                    .output()
+                    .args(args))
             })
             .map_err(|e| format!("{cmd}: {e}"))?;
         Ok((

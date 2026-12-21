@@ -347,7 +347,7 @@ fn landing_fixture_executable(args: &[String]) -> Result<(), String> {
 /// Dispatch CI workflow commands and preserve their pass or fail exit status.
 pub(super) fn run(argv: &[String]) -> i32 {
     let Some((command, args)) = argv.split_first() else {
-        eprintln!("usage: plangraph ci select|gate|ci-full|reuse-full|run-affected-rust|entry-set|part-cost");
+        eprintln!("usage: plangraph ci select|gate|repository-guards|ci-full|reuse-full|run-affected-rust|entry-set|part-cost");
         return 1;
     };
     let root = Path::new(".");
@@ -356,6 +356,7 @@ pub(super) fn run(argv: &[String]) -> i32 {
         "preflight-policy-check" => return super::preflight_cargo::policy_check(args),
         "select" => select(root, args),
         "gate" => gate(root, args),
+        "repository-guards" if args.is_empty() => gate::repository_guards(),
         "ci-full" => ci_full(args),
         "reuse-full" => reuse_full(root, args),
         "part-cost" => facts::record_cost(args),

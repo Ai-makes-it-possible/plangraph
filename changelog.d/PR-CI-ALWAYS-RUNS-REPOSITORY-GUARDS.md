@@ -1,0 +1,1 @@
+- Run the repository guard tests on PR test runs even when no Rust suite is selected.

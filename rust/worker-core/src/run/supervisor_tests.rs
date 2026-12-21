@@ -310,29 +310,42 @@ fn queue_full_counts_only_runs_that_would_wait() {
 
 const HOLD: &str = "i=0; while [ ! -e go ] && [ $i -lt 400 ]; do sleep .01; i=$((i+1)); done";
 
+/// Refusing a duplicate preserves the live process and the finished record.
 #[test]
 fn duplicate_run_preserves_live_and_finished_ownership() {
     let d = tempfile::tempdir().unwrap();
     let s = Supervisor::new(config(d.path(), 1, 0)).unwrap();
-    s.start(spec(d.path(), 0, HOLD)).unwrap();
+    let mut live = spec(d.path(), 0, HOLD);
+    live.base.insert("owner".into(), "first-owner".into());
+    s.start(live).unwrap();
     until(|| read(&s, 0)["status"] == "running");
     let record = read(&s, 0);
+    until(|| read(&s, 0)["first_heartbeat_at"].is_number());
     let counts = s.counts();
+    let mut duplicate = spec(d.path(), 0, "exit 0");
+    duplicate
+        .base
+        .insert("owner".into(), "duplicate-owner".into());
     assert!(matches!(
-        s.start(spec(d.path(), 0, "exit 0")),
+        s.start(duplicate),
         Err(SupervisorError::DuplicateRun)
     ));
-    assert_eq!(read(&s, 0), record);
+    let after = read(&s, 0);
+    for field in ["run_id", "owner", "host", "job_id", "pid", "proc", "status"] {
+        assert_eq!(after[field], record[field], "duplicate changed {field}");
+    }
     assert_eq!(s.counts(), counts);
     assert_eq!(s.cancel("run-0"), CancelOutcome::Requested);
     assert!(s.wait_finished("run-0", Duration::from_secs(1)));
-    assert_eq!(read(&s, 0)["status"], "cancelled");
+    let finished = read(&s, 0);
+    assert_eq!(finished["status"], "cancelled");
     let counts = s.counts();
     assert!(matches!(
         s.start(spec(d.path(), 0, "exit 0")),
         Err(SupervisorError::DuplicateRun)
     ));
     assert_eq!(s.counts(), counts);
+    assert_eq!(read(&s, 0), finished);
 }
 
 #[test]
