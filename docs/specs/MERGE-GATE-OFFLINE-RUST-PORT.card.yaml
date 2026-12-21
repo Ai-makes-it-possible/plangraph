@@ -2,7 +2,7 @@
   "project": "plangraph",
   "cards": {
     "MERGE-GATE-OFFLINE-RUST-PORT": {
-      "outcome": "The offline CLI reproduces the existing shadow merge decision in Rust and all active callers use the native command.",
+      "outcome": "The native offline CLI preserves shadow merge decisions on the supported facts wire and replaces the Python command at every active caller.",
       "read_set": [
         "docs/specs/SEAT-VERDICT-RECORD-IN-RUST.md",
         "skills/coding-principles/SKILL.md",
@@ -18,11 +18,12 @@
         "tools/ci_commit_gate.py",
         "src/plangraph/config/improve_protected_paths.json",
         "deploy/manifest.toml",
-        "docs-map.d/unmapped.json"
+        "docs-map.d/unmapped.json",
+        "rust/worker-core/src/writer_file_size.rs",
+        "rust/Cargo.lock"
       ],
       "exports": [
         "plangraph ci merge-gate FACTS (Q1 default)",
-        "existing plangraph ci data merge-path-policy wire",
         "worker-core offline seat parsing and coverage",
         "worker-core literal gate path tables"
       ],
@@ -73,6 +74,7 @@
         "capabilities.toml",
         "CONTRIBUTING.md",
         "docs/ci-gate.md",
+        "docs/offline-merge-gate.md",
         "changelog.d/merge-gate-offline-rust-port.md",
         "docs-map.d/<fragment-merge-gate-test>.map",
         "docs-map.d/<fragment-merge-gate-parity>.map",

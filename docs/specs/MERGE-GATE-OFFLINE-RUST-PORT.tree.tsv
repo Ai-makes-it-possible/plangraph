@@ -1,7 +1,7 @@
 path	disposition	budget	entry points	new or changed
 rust/plangraph-cli/src/ci_select/mod.rs	write	12	-	changed
-rust/plangraph-cli/src/ci_select/facts.rs	write	25	-	changed
-rust/plangraph-cli/src/ci_select/preflight.rs	write	48	-	changed
+rust/plangraph-cli/src/ci_select/facts.rs	write	4	remove dedicated legacy CI data arm	changed
+rust/plangraph-cli/src/ci_select/preflight.rs	write	8	remove the JSON-only floor helper and reuse supplemental matcher	changed
 rust/plangraph-cli/src/ci_select/merge_gate.rs	write	185	-	new
 rust/plangraph-cli/src/ci_select/merge_gate/facts.rs	write	180	-	new
 rust/plangraph-cli/src/ci_select/merge_gate/policy.rs	write	110	-	new
@@ -22,8 +22,9 @@ tests/test_merge_gate.py	write	190	delete	changed
 tests/test_merge_gate_fail_closed.py	write	380	delete	changed
 tools/new_code_allowlist.txt	write	2	-	changed
 capabilities.toml	write	4	-	changed
-CONTRIBUTING.md	write	90	-	changed
-docs/ci-gate.md	write	32	-	changed
+CONTRIBUTING.md	write	10	replace old shadow guide body with link	changed
+docs/ci-gate.md	write	4	update shadow merge gate and policy summary	changed
+docs/offline-merge-gate.md	write	110	native shadow decision and wire contract	new
 changelog.d/merge-gate-offline-rust-port.md	write	6	-	new
 docs-map.d/<fragment-merge-gate-test>.map	write	1	rust/plangraph-cli/tests/merge_gate.rs -> docs/ci-gate.md	new
 docs-map.d/<fragment-merge-gate-parity>.map	write	1	rust/plangraph-cli/tests/fixtures/merge-gate-parity.json -> docs/ci-gate.md	new
