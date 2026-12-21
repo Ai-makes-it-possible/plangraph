@@ -27,7 +27,9 @@
         "tests/test_spawner_review_tools_inline.py",
         "tests/test_spawner_review_tools_inline_launch_boundary.py",
         "rust/test_support/python.rs",
-        ".github/actions/fleet-helper/action.yml"
+        ".github/actions/fleet-helper/action.yml",
+        "requirements-ci.txt",
+        "rust/test_support/checkout_binary.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/launch_writers.rs",
@@ -58,7 +60,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo build --manifest-path rust/Cargo.toml --locked -p plangraph-cli --bin plangraph && cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_merge_writers review_admission_preserves_code_writer_across_clean_upstream_merge -- --exact && cargo test --manifest-path rust/Cargo.toml --locked -p plangraph-cli --test review_head_writer_python legacy_head_writer_suites_use_checkout_cli -- --exact && cargo test --manifest-path rust/Cargo.toml --locked -p plangraph-cli --test review_head_writer_python head_writer_verb_closes_git_stdin_and_preserves_status -- --exact && cargo test --manifest-path rust/Cargo.toml --locked -p plangraph-cli --test review_head_writer_python inline_mimo_limit_with_checkout_head_writer_bridge -- --exact",
+      "check_cmd": "cargo build --manifest-path rust/Cargo.toml --locked -p plangraph-cli --bin plangraph && cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_merge_writers review_admission_preserves_code_writer_across_clean_upstream_merge -- --exact && cargo test --manifest-path rust/Cargo.toml --locked -p plangraph-cli --test review_head_writer_python legacy_head_writer_suites_use_checkout_cli -- --ignored --exact && cargo test --manifest-path rust/Cargo.toml --locked -p plangraph-cli --test review_head_writer_python head_writer_verb_closes_git_stdin_and_preserves_status -- --exact && cargo test --manifest-path rust/Cargo.toml --locked -p plangraph-cli --test review_head_writer_python inline_mimo_limit_with_checkout_head_writer_bridge -- --exact",
       "window_class": "128k",
       "risk_tags": [
         "public-contract"

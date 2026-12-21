@@ -39,3 +39,5 @@ tests/test_spawner_review_tools_inline.py	read	yes	E1	observed
 tests/test_spawner_review_tools_inline_launch_boundary.py	read	yes	E1	observed
 rust/test_support/python.rs	read	yes	E1	observed
 .github/actions/fleet-helper/action.yml	read	yes	E1	observed
+requirements-ci.txt	read	yes	E1 B1 X2	observed
+rust/test_support/checkout_binary.rs	read	yes	E1 B1 X2 X3 X4	observed

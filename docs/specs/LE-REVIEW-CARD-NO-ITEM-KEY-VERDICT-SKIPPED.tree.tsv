@@ -26,6 +26,8 @@ tests/test_spawner_runner_verdict.py	write	yes	E1 E2 E3	changed
 tests/test_seat_verdict_record.py	write	yes	E1 E2 E3	changed
 tests/test_seat_backfill_round2.py	write	yes	E1 E2 E3	changed
 rust/pg-spawnd/tests/review_delivery_compat.rs	write	yes	E2 B2 X4 X5 X6	new
+rust/pg-spawnd/tests/common/binary.rs	write	yes	E2 B2 X4 X5 X6	changed
+rust/test_support/checkout_binary.rs	write	yes	E2 B2 X4 X5 X6	new
 src/plangraph/spawner/service.py	read	yes	E1 E2 E3	observed
 src/plangraph/spawner/item_key.py	read	yes	E1 E2 E3	observed
 src/plangraph/keeper/store_runs.py	read	yes	E1 E2 E3	observed
@@ -46,5 +48,7 @@ tests/test_spawner_seat_cwd_round2.py	read	yes	E1 E2 E3	observed
 tests/test_spawner_seat_cwd_round4.py	read	yes	E1 E2 E3	observed
 tools/seat_backfill.py	read	yes	E1 E2 E3	observed
 rust/test_support/python.rs	read	yes	E1 E2 E3	observed
-rust/pg-spawnd/tests/common/binary.rs	read	yes	E1 E2 E3	observed
 .github/actions/fleet-helper/action.yml	read	yes	E1 E2 E3	observed
+rust/plangraph-cli/Cargo.toml	read	yes	E2 B2 X6	observed
+.github/workflows/tests.yml	read	yes	E2 B2 X6	observed
+requirements-ci.txt	read	yes	E2 B2 X6	observed

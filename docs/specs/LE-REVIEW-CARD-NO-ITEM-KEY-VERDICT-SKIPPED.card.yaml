@@ -30,8 +30,10 @@
         "tests/test_spawner_seat_cwd_round4.py",
         "tools/seat_backfill.py",
         "rust/test_support/python.rs",
-        "rust/pg-spawnd/tests/common/binary.rs",
-        ".github/actions/fleet-helper/action.yml"
+        ".github/actions/fleet-helper/action.yml",
+        "rust/plangraph-cli/Cargo.toml",
+        ".github/workflows/tests.yml",
+        "requirements-ci.txt"
       ],
       "write_set": [
         "rust/pg-spawnd/src/spawn.rs",
@@ -60,7 +62,9 @@
         "tests/test_spawner_runner_verdict.py",
         "tests/test_seat_verdict_record.py",
         "tests/test_seat_backfill_round2.py",
-        "rust/pg-spawnd/tests/review_delivery_compat.rs"
+        "rust/pg-spawnd/tests/review_delivery_compat.rs",
+        "rust/pg-spawnd/tests/common/binary.rs",
+        "rust/test_support/checkout_binary.rs"
       ],
       "forbid_paths": [
         ".github/",
@@ -69,7 +73,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo build --manifest-path rust/Cargo.toml --locked -p plangraph-cli --bin plangraph && cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_item_delivery review_spawn_binds_item_before_start -- --exact && cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_item_delivery keyless_legacy_delivery_raises_one_alert -- --exact && cargo test --manifest-path rust/Cargo.toml --locked -p plangraph-cli --test review_go_delivery go_rejects_skipped_verdict_and_requires_keeper_readback -- --exact && cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_delivery_compat forwarding_preserves_identity_and_failure_outcomes -- --exact && cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_delivery_compat backfill_and_forward_share_outbox_across_processes -- --exact && cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_delivery_compat remaining_python_verdict_suites_pass_with_built_commands -- --exact",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_item_delivery review_spawn_binds_item_before_start -- --exact && cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_item_delivery keyless_legacy_delivery_raises_one_alert -- --exact && cargo test --manifest-path rust/Cargo.toml --locked -p plangraph-cli --test review_go_delivery go_rejects_skipped_verdict_and_requires_keeper_readback -- --exact && cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_delivery_compat forwarding_preserves_identity_and_failure_outcomes -- --exact && cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_delivery_compat backfill_and_forward_share_outbox_across_processes -- --exact && cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_delivery_compat remaining_python_verdict_suites_pass_with_built_commands -- --ignored --exact",
       "window_class": "128k",
       "risk_tags": [
         "public-contract"
