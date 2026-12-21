@@ -1,0 +1,15 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/spec/mod.rs	write	yes	E1 B1 B2 B3 B4	changed, dispatch batch check and reuse the key grammar
+rust/plangraph-cli/src/spec/batch.rs	write	yes	E1 B1 B2 B3 B4	new, read the pinned tree and paged open-PR files
+rust/plangraph-cli/tests/spec_tools.rs	write	yes	E1 B1 B2 B3 B4 X1 X2 X3 X4	changed, X1 batch_check_refuses_main_spec, X2 batch_check_refuses_open_pr_spec, X3 batch_check_accepts_clear_keys, X4 batch_check_refuses_incomplete_evidence
+rust/plangraph-cli/tests/spec_tools/batch_fixture.rs	write	yes	E1 B1 B2 B3 B4	new, Git and forge fixtures declared by spec_tools.rs
+docs/spec-tools.md	write	yes	E1 E2 B5	changed, command and attended caller contract
+capabilities.toml	write	yes	E1 B3	changed, document the native batch command
+docs-map.d/<fragment>.map	write	yes	E1 E2 B5	new, per-change mappings for the new command and test support
+changelog.d/SPEC-BATCH-REFUSES-KEY-WITH-A-SPEC-ON-MAIN-OR-IN-AN-OPEN-PR.md	write	yes	E1 E2 B5	new, selection gate entry
+rust/plangraph-cli/src/spec/start.rs	read	yes	E1 B1	existing one-item producer
+rust/plangraph-cli/src/main.rs	read	yes	E1 B3	existing spec dispatch
+rust/plangraph-cli/src/ci_watch/mod.rs	read	yes	E1 B2	existing module visibility
+rust/plangraph-cli/src/ci_watch/open_heads.rs	read	yes	E1 B2	origin resolution
+rust/plangraph-cli/src/ci_watch/github.rs	read	yes	E1 B2 B4	forge pagination
+docs/specs/LAUNCH-PATHS-CONSUME-THE-APPROVED-SPEC-PACKET.md	read	yes	E2 B5	implementation-launch approval scope
