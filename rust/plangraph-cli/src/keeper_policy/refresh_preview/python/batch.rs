@@ -39,20 +39,37 @@ impl<'py> Object<'py> {
         args: &[&Self],
         cleanup: impl FnOnce() -> Result<()>,
     ) -> Result<Option<Self>> {
+        self.forward_preserving_error(&self.python.arguments(args)?, cleanup)
+    }
+
+    /// Call with the actual positional tuple, retaining Python refusals through cleanup.
+    pub(super) fn forward_preserving_error(
+        &self,
+        args: &Self,
+        cleanup: impl FnOnce() -> Result<()>,
+    ) -> Result<Option<Self>> {
         let py = self.python;
-        let args = py.arguments(args)?;
         let value = unsafe { (py.0.call)(self.value, args.value, ptr::null_mut()) };
         if value.is_null() {
-            let (mut kind, mut error, mut trace) =
-                (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
-            unsafe { (py.0.fetch_error)(&mut kind, &mut error, &mut trace) };
-            let _ = cleanup();
-            unsafe { (py.0.restore_error)(kind, error, trace) };
-            return Ok(None);
+            return py.preserve_error(cleanup);
         }
         let value = py.object(value, "native batch return")?;
         cleanup()?;
         Ok(Some(value))
+    }
+}
+
+impl<'py> Python {
+    /// Let the current Python exception reach the caller after releasing native resources.
+    pub(super) fn preserve_error(
+        &self,
+        cleanup: impl FnOnce() -> Result<()>,
+    ) -> Result<Option<Object<'py>>> {
+        let (mut kind, mut error, mut trace) = (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
+        unsafe { (self.0.fetch_error)(&mut kind, &mut error, &mut trace) };
+        let _ = cleanup();
+        unsafe { (self.0.restore_error)(kind, error, trace) };
+        Ok(None)
     }
 }
 

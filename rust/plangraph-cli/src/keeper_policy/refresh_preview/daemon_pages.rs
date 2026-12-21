@@ -1,5 +1,5 @@
 //! Accumulate the verified dispositions from successive Keeper close pages.
-use super::Result;
+use super::{scope, Object, Result, Session};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -49,4 +49,38 @@ impl Pages {
         }
         Ok(())
     }
+}
+
+/// Select candidates on a committed reader and apply each delivery on the writer.
+pub(super) fn apply_committed<'py>(
+    session: &Session<'py>,
+    scope: Option<&scope::Selection>,
+    principal: &Object<'py>,
+    bundle: &Object<'py>,
+    after: &Object<'py>,
+    seats: &Object<'py>,
+) -> Result<Object<'py>> {
+    let py = session.py;
+    let yes = py.module("builtins")?.attr("True")?;
+    let manager = session
+        .server
+        .attr("read_store")?
+        .call(&[], &[("defer_audit", &yes)])?;
+    py.with(&manager, |view| {
+        view.attr("__dict__")?.method("update", &[bundle])?;
+        py.bind_frozen_apply(&session.server, &view, bundle)?;
+        if let Some(scope) = scope {
+            scope.bind_page(session, &view, &session.none, after)?;
+        }
+        view.attr("close_merged_auto")?.call(
+            &[principal],
+            &[
+                ("apply", &yes),
+                ("frozen", &yes),
+                ("limit", &py.int(scope::PAGE_SIZE as _)?),
+                ("after", after),
+                ("require_seats", seats),
+            ],
+        )
+    })
 }

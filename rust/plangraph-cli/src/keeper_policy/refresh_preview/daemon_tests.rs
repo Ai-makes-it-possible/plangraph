@@ -61,6 +61,18 @@ fn scheduled_bootstrap_retries_a_repository_that_did_not_warm() {
     fixture.assert_peer_retry(&peer_tip);
 }
 
+/// The watched report evaluates its pinned index outside the writer lock.
+#[test]
+fn watched_reconcile_reuses_published_index_without_holding_writer_lock() {
+    let Some(py) =
+        test_interpreter("watched_reconcile_reuses_published_index_without_holding_writer_lock")
+    else {
+        return;
+    };
+    crate::keeper_policy::refresh_preview::python::reconcile_tests::exercise_watched_report(&py)
+        .unwrap();
+}
+
 /// Reject a broken exact selector even though libtest returns success with zero tests.
 #[test]
 fn bootstrap_reexec_rejects_zero_selected_tests() {

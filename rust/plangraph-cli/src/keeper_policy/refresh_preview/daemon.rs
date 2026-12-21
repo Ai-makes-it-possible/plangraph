@@ -247,7 +247,7 @@ fn lock_pass(path: &Path) -> Result<lockfile::LockGuard> {
         .ok_or_else(|| "merge close pass already running".into())
 }
 
-/// Keep each authoritative applying page under the daemon's ordinary writer lock.
+/// Select applying and preview pages from the frozen merge index.
 fn pages(
     session: &Session<'_>,
     scope: Option<&scope::Selection>,
@@ -281,12 +281,17 @@ fn pages(
         let budget = timing.method("io_budget", &[&py.int(90)?])?;
         let page = py.with(&budget, |_| {
             if apply {
+                *apply_attempted = true;
+                if py.split_close(&session.server.attr("store")?)? {
+                    return daemon_pages::apply_committed(
+                        session, scope, &principal, &bundle, cursor, &seats,
+                    );
+                }
                 let lock = timing.method(
                     "lock_scope",
                     &[&session.server.attr("lock")?, &py.text("merge_close")?],
                 )?;
                 py.with(&lock, |_| {
-                    *apply_attempted = true;
                     apply_page(session, scope, &principal, &bundle, cursor, &yes, &seats)
                 })
             } else {

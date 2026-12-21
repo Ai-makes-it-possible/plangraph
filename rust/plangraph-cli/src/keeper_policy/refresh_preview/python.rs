@@ -5,7 +5,12 @@ mod batch;
 pub(super) mod budget_test;
 mod daemon;
 mod delivery;
+mod frozen_apply;
+mod reconcile;
+#[cfg(test)]
+pub(super) mod reconcile_tests;
 mod release;
+mod request_rss;
 mod trace;
 
 use libc::{c_char, c_int, c_long, c_void, wchar_t};
@@ -107,6 +112,7 @@ python_api! {
     error_set: "PyErr_Occurred" => unsafe extern "C" fn() -> Raw,
     set_error: "PyErr_SetString" => unsafe extern "C" fn(Raw, *const c_char),
     set_exception: "PyErr_SetObject" => unsafe extern "C" fn(Raw, Raw),
+    instance_method: "PyInstanceMethod_New" => unsafe extern "C" fn(Raw) -> Raw,
     new_function: "PyCFunction_NewEx" => unsafe extern "C" fn(*const MethodDef, Raw, Raw) -> Raw,
     truth: "PyObject_IsTrue" => unsafe extern "C" fn(Raw) -> c_int,
 }

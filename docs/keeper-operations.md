@@ -444,7 +444,13 @@ The deploy smoke requires `keeper: native merge refresh installed` in the journa
 for the restarted invocation. Verify that record before comparing scan counts.
 
 `pg-merge-close.service` calls `plangraph merge-close --keeper-scope` with the Keeper system credential.
-It warms the range before locking, closes in pages, and publishes or queues the snapshot after unlocking.
+It warms the range and selects candidates on a committed reader. Each
+applying transaction takes the writer lock for its current-item and pinned-ref
+checks and writes. The watched `reconcile-merged --dry-run` report reuses the
+published index and takes the writer lock briefly to record the alert observation.
+Native Keeper `request_timing` records include signed `rss_delta_kib` when both
+process RSS samples are available. Concurrent requests and background refreshes
+can affect this process-wide number.
 A first scheduled pass reads verified merge-close evidence from Keeper and
 takes the newest recorded merge on each repository's first-parent history.
 The pass also revisits earlier pending deliveries and initializes repositories
