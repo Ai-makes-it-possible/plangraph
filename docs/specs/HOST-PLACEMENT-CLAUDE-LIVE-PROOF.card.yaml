@@ -1,0 +1,36 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "HOST-PLACEMENT-CLAUDE-LIVE-PROOF": {
+      "outcome": "Record four live Claude placement witnesses through the host registry after the operator closes workspace trust.",
+      "read_set": [
+        "rust/pg-spawnd/src/session/request.rs",
+        "rust/pg-spawnd/src/session/placement.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/records.rs",
+        "docs/SPAWNER.md"
+      ],
+      "write_set": [
+        "docs/host-tools.md"
+      ],
+      "exports": [
+        "fleet-launch",
+        "pg-spawnd result"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "git diff --check -- docs/host-tools.md",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 6000
+    }
+  }
+}

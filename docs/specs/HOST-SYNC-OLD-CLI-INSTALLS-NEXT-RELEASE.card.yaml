@@ -1,0 +1,52 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "HOST-SYNC-OLD-CLI-INSTALLS-NEXT-RELEASE": {
+      "outcome": "Allow a host running the supported previous installer to activate the verified candidate release when the candidate extends its unit manifest.",
+      "read_set": [
+        "deploy/manifest.toml",
+        "rust/plangraph-cli/src/deploy_manifest/mod.rs",
+        "rust/plangraph-cli/src/deploy_manifest/stamp.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_artifacts.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_restore.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/host_sync_release.rs",
+        "rust/plangraph-cli/src/host_sync_release/build.rs",
+        "rust/plangraph-cli/src/host_sync_release/unit_plan.rs",
+        "rust/plangraph-cli/src/host_sync_release/publication.rs",
+        "rust/plangraph-cli/src/host_sync_release/refresh_main.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_preview.rs",
+        "rust/plangraph-cli/tests/host_sync_release.rs",
+        "rust/plangraph-cli/tests/host_sync_release/refresh_main.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/timer_canary.rs",
+        "docs/fleet-sync.md",
+        "deploy/systemd/README.md",
+        "docs/host-tools.md",
+        "capabilities.toml",
+        "changelog.d/HOST-SYNC-OLD-CLI-INSTALLS-NEXT-RELEASE.md"
+      ],
+      "exports": [
+        "plangraph host-sync run",
+        "plangraph host-sync --refresh-main",
+        "plangraph host-sync --install-release"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_release --test host_sync_rollout",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 19000
+    }
+  }
+}

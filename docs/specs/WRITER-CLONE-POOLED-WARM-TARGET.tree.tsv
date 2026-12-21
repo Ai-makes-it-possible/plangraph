@@ -1,0 +1,22 @@
+path	disposition	required	row IDs	label
+rust/worker-core/src/cargo_pool.rs	write	yes	E3 B3	changed, target 400 lines. Writer slot assignment and durable binding
+rust/worker-core/src/cargo_pool_trim.rs	write	yes	E3 B3	changed, target 400 lines. Routine and pressure trim for bound writer slots
+rust/worker-core/tests/cargo_pool.rs	write	yes	E3 B3	changed, target 400 lines. Pool contention, warm reuse and reaper authorization
+rust/pg-spawnd/src/session/cargo_env.rs	write	yes	E1 B1	changed, target 400 lines. Hand-started writer session target environment and lease
+rust/pg-spawnd/src/hand_run.rs	write	yes	E1 B1	changed, target 400 lines. Foreground and unit-child writer admission
+rust/pg-spawnd/tests/hand_run.rs	write	yes	E1 B1	changed, targeted fixture. Foreground and child admission and continuation
+docs/landing-train.md	write	yes	E1 B1	changed, short runbook update. Hand-run Cargo configuration
+docs/host-tools.md	write	yes	E3 B3	changed, short runbook update. Writer slot capacity and reaping
+rust/pg-spawnd/src/session/mod.rs	write	yes	E1 B1	changed, target 400 lines. Session lifetime and lease owner
+rust/pg-spawnd/src/native_writer_cargo.rs	write	yes	E2 B2	changed, target 400 lines. Native writer slot lifetime and child propagation
+rust/pg-spawnd/tests/fleet_launch_parity.rs	write	yes	E1 B1	changed, target 400 lines. Manual launch and resume conformance
+docs/native-codex-writer.md	write	yes	E1	changed, target 400 lines. Native and attended Cargo reuse contract
+capabilities.toml	write	yes	E1	changed, target 400 lines. Writer Cargo capability
+changelog.d/WRITER-CLONE-POOLED-WARM-TARGET.md	write	yes	E1	new, target 400 lines. Release note
+rust/pg-spawnd/tests/native_writer.rs	write	yes	E2 B2	changed, target 400 lines. Native run and fix-round conformance
+docs/specs/FAST-CHECKS-REUSE-BUILDS-STABLE-SLOT-CHECKOUT.md	read	yes	E1	Stable checkout reuse precedent
+docs/specs/LE-WS-CPU-AND-DISK-SPENT-ON-DUPLICATE-RUST-BUILDS.md	read	yes	E1	Shared cache and disk precedents
+rust/worker-core/src/shared_target.rs	read	yes	E3 B3	Existing warm output recognition
+rust/worker-core/src/cargo_run_target.rs	read	yes	E1 B1	Existing per-run acquisition and cleanup
+rust/plangraph-cli/src/fast_check_queue.rs	read	yes	E1 B1	Existing bounded wait and class policy
+rust/worker-core/src/bin/pg-host-readiness.rs	read	yes	E1 B1	Standalone clone preparation contract

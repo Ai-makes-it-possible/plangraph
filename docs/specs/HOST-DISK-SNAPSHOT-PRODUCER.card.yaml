@@ -1,0 +1,44 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "HOST-DISK-SNAPSHOT-PRODUCER": {
+      "outcome": "Publish per-host measurements keyed by the sampled filesystem and verify that watchdog alerts report only consumers of that filesystem.",
+      "read_set": [
+        "rust/worker-core/src/bin/flow_watchdog_hosts/disks.rs",
+        "rust/worker-core/src/work_disks.rs",
+        "rust/worker-core/src/disk_watermark.rs",
+        "deploy/watchdog/flow-watchdog.service"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/flow_snapshot/live.rs",
+        "rust/plangraph-cli/src/flow_snapshot/disks.rs",
+        "rust/plangraph-cli/src/flow_snapshot/live_tests.rs",
+        "rust/worker-core/tests/flow_watchdog_hosts.rs",
+        "rust/worker-core/tests/fixtures/flow-snapshot-device-disks.json",
+        "docs/flow-watchdog.md",
+        "capabilities.toml",
+        "changelog.d/HOST-DISK-SNAPSHOT-PRODUCER.md",
+        "docs-map.d/8a1354b81eb58fe7e119022281def0b9027187b7d9fce2c5b2d91328277c04f5.map"
+      ],
+      "exports": [
+        "plangraph flow-snapshot --json",
+        "flow-watchdog keyed hosts.disks"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib live_snapshot_omits_missing_device_and_keeps_exact_host_measurements && cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --test flow_watchdog_hosts remote_root_sample_names_only_its_five_consumers",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 19000
+    }
+  }
+}
