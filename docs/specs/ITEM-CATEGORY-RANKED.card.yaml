@@ -10,11 +10,21 @@
         "src/plangraph/web/page_table_model.js",
         "src/plangraph/web/page_table_ctl.js",
         "src/plangraph/render.py",
-        "rust/plangraph-cli/src/feeder/selection.rs",
-        "docs/contract/keeper-contract-v1.json",
         "src/plangraph/keeper/store_context.py",
         "src/plangraph/web/page_table_view.js",
-        "src/plangraph/web/page_table_url.js"
+        "src/plangraph/web/page_table_url.js",
+        "CONTRIBUTING.md",
+        "docs-map.d/unmapped.json",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "rust/worker-core/src/writer_docs_coverage.rs",
+        "src/plangraph/keeper/daemon.py",
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/cli_output_verbs.py",
+        "docs/specs/IMPROVE-INVESTIGATION-RECORD.tree.tsv",
+        "docs-map.d/4b72a684897f52f7ee4eb207872be0970a579916c6dea9667b1219234aaa455c.map",
+        "docs-map.d/7bfd1a2eb66e0e55fe9a403bd340378ffc4122cc174ca48b09eb44d2403ba898.map",
+        "docs-map.d/c79ae873b08ff9fa3168f0dfd8cb95fef982cf62ef521023edea06e02319d9fd.map",
+        "src/plangraph/keeper/store.py"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy.rs",
@@ -24,7 +34,6 @@
         "rust/plangraph-cli/src/keeper_policy/category.rs",
         "rust/plangraph-cli/src/keeper_policy/category/ready.rs",
         "rust/plangraph-cli/src/keeper_policy/category/experiment.rs",
-        "src/plangraph/keeper/store_create.py",
         "rust/plangraph-cli/src/feeder/mod.rs",
         "rust/plangraph-cli/src/feeder/selection.rs",
         "rust/plangraph-cli/src/oversight/timers.toml",
@@ -36,23 +45,42 @@
         "rust/Cargo.lock",
         "rust/plangraph-cli/src/render_category_page.rs",
         "rust/item-category-web/src/browser.rs",
-        "src/plangraph/render.py",
         "src/plangraph/web/page_template.html",
         "docs/contract/keeper-contract-v1.json",
         "rust/plangraph-cli/tests/item_categories.rs",
-        "docs/KEEPER.md"
+        "docs/KEEPER.md",
+        "docs/keeper-operations.md",
+        "docs/host-tools.md",
+        "deploy/systemd/plangraph-render.service",
+        "deploy/README.md",
+        "capabilities.toml",
+        "changelog.d/item-category-ranked.md",
+        "docs-map.d/39407f44ccfb58d4daf49c7ec5e6b1af47a65121fb326f5bac36ea97d6632279.map",
+        "docs-map.d/b6c7fe7939194b181c015e0a056b5e07f134a79afa7f964e0d29d3d1ca3f8143.map",
+        "docs-map.d/09387a9ad71b6f2ae57d3a470492f25597ef6883f932e49f70aacd738e330ac4.map",
+        "docs-map.d/8799cc0c39390309e24668cebe5fbb2fb6f3354d8ee3e6977c40af21efbd8c23.map",
+        "docs-map.d/c37a1f1e9743aa8609e625bf77cc2afaa37b8d3ce3269879a5c54e3836a0685e.map",
+        "docs-map.d/087ee7da5fe9cf39badad586a2a7e8c0bfacc489f95f9515685ee4b145db42f3.map",
+        "docs-map.d/40e8e154c9eb672a5390e1f5a1d053aa9b1a75cf475c22f47ca7fdfbf0a198e1.map",
+        "docs-map.d/2d5d7d474cc7bac71b430d27e4cc0e55a63e47b2b2df0d41cba79dae233c2e25.map"
       ],
       "exports": [
         "category-add",
         "category-order",
         "category-set",
         "category-report",
-        "keeper-policy rank-ready"
+        "keeper-policy rank-ready",
+        "plangraph keeper render"
       ],
       "forbid_paths": [
-        "tools/new_code_allowlist.txt"
+        "tools/new_code_allowlist.txt",
+        "src/plangraph/**/*.py"
       ],
-      "smoke_checks": [],
+      "smoke_checks": [
+        "git grep -q -F 'fn category_ready_and_feeder_rank_after_repair_before_priority(' -- rust/plangraph-cli/tests/item_categories.rs",
+        "git grep -q -F 'fn category_order_and_backfill_are_versioned_and_project_scoped(' -- rust/plangraph-cli/tests/item_categories.rs",
+        "git grep -q -F 'fn category_table_preserves_filters_and_experiment_reports_starvation(' -- rust/plangraph-cli/tests/item_categories.rs"
+      ],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test item_categories && cargo test --locked --manifest-path rust/Cargo.toml -p item-category-web && cargo build --locked --manifest-path rust/Cargo.toml -p item-category-web --target wasm32-unknown-unknown",
       "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib feeder::selection",
       "window_class": "256k",

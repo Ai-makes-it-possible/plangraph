@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb7 order of 2026-12-21, `plangraph:CATEGORY-TELEMETRY`.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`
-- card SHA-256. `95cbcdad323b35de0262839fe3c4bfd86b688a7907319afdd18aeae42613c695`
-- tree SHA-256. `98b30e617797cf7f00dd81ece1aa7c44086c8bd2d55e1e0545ae127415712ff4`
+- card SHA-256. `1ef3faafb8b7da5d9f47503f3bce61f4bd121fd0005aaaf205c6fb2a3aacc76e`
+- tree SHA-256. `4ded7a8733a8f8da730e6660e42db1d02fd2466b4e63bafd897a39fedd78fe1a`
 - evidence_after_deploy. On the deployed Keeper, replay a read-only comparison against the ready list and one UTC day of merge evidence. The changelog names the Keeper rollout step or records no deploy needed with its reason (rule 9.23).
 
 ## Objective
@@ -22,7 +22,7 @@ The category experiment remains the sole owner of aggregation, category-at-merge
 
 In the installed `plangraph keeper-policy serve-merge-refresh` path (`deploy/systemd/plangraph-keeper.service:12`), have `rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs::serve` install a scoped Rust replacement for `src/plangraph/keeper/daemon.py::_make_store` before invoking the stock daemon. The factory calls the original, then wraps that instance’s bound `Store.reap` once and returns it. Refuse startup if the binding cannot be installed. Call original `reap(principal, now)` exactly once with unchanged authentication and results. On success use `_ready_items(n=None)` and the independent landed stream, then publish. Leave the late `python/daemon.rs::ready` merge-refresh callback alone. Both `snapshot_writer.py:178` and `api.py:597` call the bound method on the already wrapped store. Preserve existing outer request-lock and snapshot publication behavior. Refusals from the original reap publish nothing. Recoverable metrics failures record a gap without changing the successful reap result.
 
-Publish the category rollout and metric contract in `docs/keeper-operations.md`. The first landing of either category source named in the tree includes its canonical `docs-map.d/<fragment>.map` rule targeting Keeper operations. Hand these two rules back to ITEM-CATEGORY-RANKED before its first source landing and verify coverage before running this follow-up. Carry either missing rule in this change if both scopes land together. Keep any already-landed canonical rule. The category files stay out of the unmapped inventory.
+Publish the telemetry rollout and metric contract in `docs/keeper-operations.md`. Require the two landed category mappings owned by ITEM-CATEGORY-RANKED, with both fragment paths supplied as read inputs. Use their existing Keeper operations target. This item creates only the canonical `docs-map.d/<fragment>.map` rule for its own new metrics test. The adapter source is covered by the existing refresh-preview rule.
 
 ## Reuse
 
