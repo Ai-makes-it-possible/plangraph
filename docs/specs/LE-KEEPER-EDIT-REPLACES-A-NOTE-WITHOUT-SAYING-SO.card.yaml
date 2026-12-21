@@ -12,7 +12,11 @@
         "src/plangraph/keeper/api.py",
         "src/plangraph/keeper/store_ops.py",
         "rust/plangraph-cli/src/keeper_define.rs",
-        "CONTRIBUTING.md"
+        "CONTRIBUTING.md",
+        "src/plangraph/keeper/store_input.py",
+        "src/plangraph/keeper/credential_guard.py",
+        "src/plangraph/keeper/daemon.py",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
@@ -27,8 +31,11 @@
         "docs/KEEPER.md",
         "capabilities.toml",
         "changelog.d/le-keeper-edit-replaces-a-note-without-saying-so.md",
-        "docs-map.d/e01c56e00f09cbae4efdd6164131ea5b0b2af2402e0a6c6e895b6ab030f27b69.map",
-        "docs-map.d/efa2299f83053636d49f81f960480620e577a812f1a5181005e989cea32e02b2.map"
+        "docs-map.d/efa2299f83053636d49f81f960480620e577a812f1a5181005e989cea32e02b2.map",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs",
+        "docs/keeper-operations.md",
+        "docs/site-config.md"
       ],
       "exports": [
         "note_would_be_replaced",

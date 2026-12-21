@@ -2,11 +2,11 @@
 
 - plan_source. Batch sb5, pipeline-plan-1100 order, 2026-12-21 at 10:33 UTC. Keeper item `plangraph:LE-KEEPER-BACKUP-NO-PGCLIENT` in the supplied order.
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 9ac4e0f07b1f10195c61cf2da99f2c6ca373fb98e2bcce3fb8860bfe315e4095
-- tree SHA-256. 3cc85ac01a29ba24775c9f70643d8235491d59c073faf4def80d335572b3cfdb
+- card SHA-256. f88e848a241f8704a1e958e0a014026f566c42089d8d5a910fa331ce0b9036e8
+- tree SHA-256. 2c697ccea19ee1c5af00052d7b2551d25a5f903ec5189d73823576a4b989387b
 - evidence_after_deploy. Record the F4 deploy-plan output on the selected target before the credential placement step. Include the declared client context and its major-version requirement.
 
-Implementation follows D-7207. The D-7358 valve allows at most ten changed Python lines per pull request and applies only to an approved merge blocker. Any remaining compatibility handoff needs the applicable authorization before implementation.
+Implementation follows D-7207. Put new behavior in Rust and retire redundant Python by deletion after its supported callers switch.
 
 ## Objective
 
@@ -22,15 +22,15 @@ Treat tool discovery and version checks as bounded, read-only prerequisites. Ins
 
 ## Call paths
 
-`rust/plangraph-cli/src/land/deploy_host.rs::Step::check` (the target read-only check) calls `deploy_host_check.rs::check_unit`. `deploy_probe.rs::parse_findings` and `deploy.rs` carry typed findings into the plan. Support the exact `MISSING tool:pg_dump>=17` line via this shared protocol and preserve generic findings.
+`rust/plangraph-cli/src/land/deploy_host.rs::Step::check` (the target read-only check) calls `deploy_host_check.rs::check_unit`. `deploy_probe.rs::parse_findings` and `deploy.rs` carry typed findings into the plan. Keep the existing three-token `MISSING KIND NAME` grammar for binary, file, env and path. Add the two-token form `MISSING tool:NAME` for this new kind. The host formatter emits exactly `MISSING tool:pg_dump>=17`; the shared parser strips `tool:` into `Finding { kind: "tool", name: "pg_dump>=17" }` and rejects missing names, unknown prefixes and extra fields. Deploy-plan renders the same blocking requirement from that typed result before any credential step (`deploy_host_check.rs:20–25`, `deploy_probe.rs:24–42`, `deploy.rs:316`).
 
 ## Reuse
 
-Reuse the manifest family, existing environment file reader and findings output path. Reuse the deploy transport and checked execution boundary. Select a trusted PostgreSQL client for the authorized version query using the same approved runtime plan.
+Reuse the manifest family, existing environment file reader and findings output path. Reuse the deploy transport and checked execution boundary. Select a trusted PostgreSQL client for the authorized version query using the same approved runtime plan. Keep the manifest module within 400 lines by moving its unit-family definition to the declared child module. Keep deploy host and plan modules within the limit by putting the tool probe and its output formatting in the new helper and keeping their call sites small. Split the new host-check test cases into their own integration target.
 
 ## Tests
 
-`keeper_backup_missing_or_old_pg_dump_blocks_dry_run` exercises absent, PostgreSQL 16 versus server 17 and matching/newer tool cases via the actual binary. `deploy_plan_shows_client_requirement_before_credentials` asserts the blocking line and absence of READY. Test no credentials present, unknown server version, a container-backed family, and sanitized command and output with a synthetic value.
+`keeper_backup_missing_or_old_pg_dump_blocks_dry_run` exercises absent, PostgreSQL 16 versus server 17 and matching/newer tool cases via the actual binary. `deploy_plan_shows_tool_before_key_placement` asserts the blocking line and absence of READY. Add a formatter/parser round trip, three-token legacy controls and malformed two-token forms. Test a missing connection profile, unknown server version and a container-backed family. Use a synthetic connection value to check command and output redaction.
 
 ## Non-goals
 

@@ -13,7 +13,10 @@
         "src/plangraph/keeper/events.py",
         "rust/plangraph-cli/src/site/keeper_as/router_write.rs",
         "src/plangraph/keeper/store_runs.py",
-        "CONTRIBUTING.md"
+        "CONTRIBUTING.md",
+        "src/plangraph/keeper/daemon.py",
+        "src/plangraph/keeper/api.py",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
@@ -29,7 +32,11 @@
         "docs/KEEPER.md",
         "capabilities.toml",
         "changelog.d/le-keeper-operator-flags-not-clearable.md",
-        "docs-map.d/93c12cc25dcea86a3cac72ab6f017c58b6d495237d5b6c94f8059b2ddfc379be.map"
+        "docs-map.d/93c12cc25dcea86a3cac72ab6f017c58b6d495237d5b6c94f8059b2ddfc379be.map",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs",
+        "docs/keeper-operations.md",
+        "docs/site-config.md"
       ],
       "exports": [
         "apply_ops lift_operator_gate",

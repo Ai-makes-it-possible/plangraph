@@ -15,7 +15,12 @@
         "src/plangraph/views_graph.py",
         "tests/test_keeper_cancel_superseded.py",
         "docs/specs/LE-KEEPER-SNAPSHOT-REBUILD-HOLDS-THE-GLOBAL-LOCK-CLIENTS-TIME-OUT.md",
-        "CONTRIBUTING.md"
+        "CONTRIBUTING.md",
+        "src/plangraph/keeper/snapshot_io.py",
+        "src/plangraph/keeper/daemon.py",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "src/plangraph/keeper/db_pg.py",
+        "src/plangraph/keeper/messages_poll.py"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
@@ -28,7 +33,10 @@
         "docs/keeper-operations.md",
         "changelog.d/le-keeper-cancel-holds-the-global-lock-while-it-validates-the-whole-graph.md",
         "docs-map.d/d732f1cf647986ad5a34c11393d3ed165169b4910700e877fadbea7364c79c41.map",
-        "docs-map.d/e66f0d56f279810952a98a51f817fb5af7589e75fbd1ed9df224ee4f358eeb14.map"
+        "docs-map.d/e66f0d56f279810952a98a51f817fb5af7589e75fbd1ed9df224ee4f358eeb14.map",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs",
+        "docs/KEEPER.md"
       ],
       "exports": [
         "POST /v1/cancel",

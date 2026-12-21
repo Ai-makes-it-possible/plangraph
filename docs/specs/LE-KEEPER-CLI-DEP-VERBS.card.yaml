@@ -11,7 +11,14 @@
         "rust/plangraph-cli/src/site/mod.rs",
         "tests/test_keeper_deps_ops.py",
         "tests/test_keeper_apply_ops_doors.py",
-        "CONTRIBUTING.md"
+        "CONTRIBUTING.md",
+        "src/plangraph/keeper/store.py",
+        "src/plangraph/keeper/store_input.py",
+        "src/plangraph/keeper/store_create.py",
+        "src/plangraph/keeper/events.py",
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/daemon.py",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/site/mod.rs",
@@ -22,8 +29,15 @@
         "docs/KEEPER.md",
         "capabilities.toml",
         "changelog.d/le-keeper-cli-dep-verbs.md",
-        "docs-map.d/d0b6f3d14fa4f2a87d36599878cc1c08641edf6938d57d50de4eaf7519afc280.map",
-        "docs-map.d/6a83e10263e9245786f643223d7f735c14d45f1042a77dc7e8cc716464f040a6.map"
+        "docs-map.d/6a83e10263e9245786f643223d7f735c14d45f1042a77dc7e8cc716464f040a6.map",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/dep_audit.rs",
+        "docs/contract/keeper-contract-v1-routes.md",
+        "docs/keeper-operations.md",
+        "docs/site-config.md"
       ],
       "exports": [
         "add-dep",

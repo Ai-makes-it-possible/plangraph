@@ -8,3 +8,6 @@ docs/keeper-operations.md	write	28	Fleet failure categories, keeper alert and li
 capabilities.toml	write	5	Keeper fleet projection observability	changed
 changelog.d/le-keeper-fleet-snapshot-projection-unavailable.md	write	30	Record the item outcome	new
 docs-map.d/db11a9c0faac3188a2281e6d69cc40cb438c31f7dca5d6eea1e539aec922dd62.map	write	1	Map keeper_fleet_projection.rs to docs/keeper-operations.md	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	18	Register native server factory before Python daemon run	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs	write	190	Bind projection observation before the first snapshot	new
+docs/KEEPER.md	write	24	Document the keeper CLI and server contract	changed

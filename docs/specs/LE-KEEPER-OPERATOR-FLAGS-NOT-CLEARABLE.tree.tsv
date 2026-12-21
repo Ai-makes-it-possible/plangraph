@@ -13,3 +13,7 @@ docs/KEEPER.md	write	20	Operator lift command	changed
 capabilities.toml	write	5	Lift operator gate capability	changed
 changelog.d/le-keeper-operator-flags-not-clearable.md	write	30	Record the item outcome	new
 docs-map.d/93c12cc25dcea86a3cac72ab6f017c58b6d495237d5b6c94f8059b2ddfc379be.map	write	1	Map keeper_lift_operator_gate.rs to docs/KEEPER.md	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	18	Register native server factory before Python daemon run	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs	write	190	Bind router gate lift before first request	new
+docs/keeper-operations.md	write	24	Document the native daemon seam and operational readback	changed
+docs/site-config.md	write	24	Document the authenticated keeper profile and native verb path	changed

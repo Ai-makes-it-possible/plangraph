@@ -2,11 +2,11 @@
 
 - plan_source. Batch sb5, pipeline-plan-1100 order, 2026-12-21 at 10:33 UTC. Keeper item `plangraph:KEEPER-BASELINE-S0-COMMAND-CI` in the supplied order.
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. eb5f2d294812bc4bbdb01495ab343820c4d1baee3a93d35a21cb2c8bb21715c5
-- tree SHA-256. 1f68fb122b36fc21dbc1174d43285ae6a2dad35cd5cbc3184786edc870ccb1b9
+- card SHA-256. 4cc5d696892e00a18435e110928be202d9f31d204ba68a4023491e7a890c95f4
+- tree SHA-256. 602f058782b7327d4d61e12202ffd0ab933961f293ade783692e15464b929747
 - evidence_after_deploy. Record both reports from the keeper host using the configured telemetry_reader account and the parity job plus ci-gate results on the same candidate.
 
-Implementation follows D-7207. The D-7358 valve allows at most ten changed Python lines per pull request and applies only to an approved merge blocker. Any remaining compatibility handoff needs the applicable authorization before implementation.
+Implementation follows D-7207. Put new behavior in Rust and retire redundant Python by deletion after its supported callers switch.
 
 ## Objective
 
@@ -22,11 +22,11 @@ A job owns its disposable database and the test role setup. Runtime uses the con
 
 ## Call paths
 
-The baseline CLI continues through the existing Rust launcher and pg-telemetry binary. Keep the existing contract tests for backend and schema validation. Future wiring touches `.github/workflows/tests.yml` select outputs, job and `ci-gate`, the Rust selector in `rust/plangraph-cli/src/ci_select`, and landing identity in `deploy/ci-watch/matrix.toml` consumed by `rust/plangraph-cli/src/land/main_gh.rs::matrix_from_toml` and `go_verify.rs::full_jobs`. Workflow edits belong to a separately authorized implementation; this spec batch changes text only.
+The baseline CLI continues through the existing Rust launcher and pg-telemetry binary. Keep the existing contract tests for backend and schema validation. Future wiring touches `.github/workflows/tests.yml` select outputs, job and `ci-gate`, the Rust selector in `rust/plangraph-cli/src/ci_select`, and landing identity in `deploy/ci-watch/matrix.toml` consumed by `rust/plangraph-cli/src/land/main_gh.rs::matrix_from_toml`. Enforce the required job in `rust/plangraph-cli/src/land/go_verify.rs::full_jobs`, also called by `go_collect.rs:161`. Keep the existing commit-status parser outside this change. Workflow edits belong to a separately authorized implementation; this spec batch changes text only.
 
 ## Reuse
 
-Reuse the current database fixture and parity assertion from `.github/workflows/tests.yml:933–944` and `rust/pg-telemetry/tests/postgres.rs::keeper_queries_share_the_full_graph_and_report_unknown_idle`. Keep the existing `rust/pg-telemetry/tests/cli.rs` controls for invalid schema and non-Postgres backends.
+Reuse the current database fixture and parity assertion from `.github/workflows/tests.yml:933–944` and `rust/pg-telemetry/tests/postgres.rs::keeper_queries_share_the_full_graph_and_report_unknown_idle`. Before changing suite flags, extract selection output from `ci_select/command.rs` (396 lines), pytest command assembly from `entry.rs` (394), and selection evidence from `facts.rs` (378) into the card's submodules. Move `full_jobs` and other verifier-only helpers out of `go_verify.rs`. Split the existing full-job fixtures from `go_verify_tests.rs` into its new child module before expanding coverage. Keep the changed Rust sources within 400 lines. Add an independent workflow/matrix fixture. Keep the existing `rust/pg-telemetry/tests/cli.rs` controls for invalid schema and non-Postgres backends.
 
 ## Tests
 
@@ -38,7 +38,7 @@ Keep baseline metric changes in the history item. Preserve the rest of the exist
 
 ## Acceptance
 
-Run the card checks and the landing matrix consistency test on the candidate. Gate acceptance on a recorded Gate-Edit decision and one observed required parity job plus ci-gate run. The authorized keeper-host readback proves role, schema and both report keys.
+Run the card checks, the landing job enforcement fixtures and the matrix consistency test on the candidate. Verify the 400-line gate against the future implementation diff. Gate acceptance on a recorded Gate-Edit decision and one observed required parity job plus ci-gate run. The authorized keeper-host readback proves role, schema and both report keys.
 
 ## Open questions
 

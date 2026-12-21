@@ -2,11 +2,11 @@
 
 - plan_source. Batch sb5, pipeline-plan-1100 order, 2026-12-21 at 10:33 UTC. Keeper item `plangraph:LE-KEEPER-OPERATOR-FLAGS-NOT-CLEARABLE` in the supplied order.
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 2facb4095c6b4b2b276fe9cbc30993a1f2759fe7a8eead863bda99bce88c60d8
-- tree SHA-256. 9b24263e5501c989bf0b3329e61d4026c207c86d4f15591b6c586a68c4b9f2f0
+- card SHA-256. 4d96fa091913005cec16018e1c51cef1c491ab293e33e6a7ad9d6b0e1729ebeb
+- tree SHA-256. f0f8f9d7d0b67dd350594b728bbfc38355a7475de005d10b523f1f33396be4f4
 - evidence_after_deploy. After authorization, read back operator and waits_on_operator for the item named in the D-6753 lift and record the single attributed event.
 
-Implementation follows D-7207. The D-7358 valve allows at most ten changed Python lines per pull request and applies only to an approved merge blocker. Any remaining compatibility handoff needs the applicable authorization before implementation.
+Implementation follows D-7207. Put new behavior in Rust and retire redundant Python by deletion after its supported callers switch.
 
 ## Objective
 
@@ -22,7 +22,7 @@ Under the existing apply_ops transaction, change stored `operator` to false and 
 
 ## Call paths
 
-`src/plangraph/keeper/api_routes.py::_apply_ops` and the existing MCP apply_ops tool must reach the same store operation as the Rust CLI. Bind at the batch planner and dispatcher, including preflight, execution and dry run through the authenticated daemon. Follow `rust/plangraph-cli/src/site/keeper_as/router_write.rs` for selected profile and `apply_ops` transport.
+`src/plangraph/keeper/api_routes.py::_apply_ops` and the existing MCP apply_ops tool must reach the same store operation as the Rust CLI. Bind at server construction before the HTTP thread starts. Cover the batch planner and dispatcher, including preflight, execution and dry run through the authenticated daemon. Follow `rust/plangraph-cli/src/site/keeper_as/router_write.rs` for selected profile and `apply_ops` transport.
 
 ## Reuse
 

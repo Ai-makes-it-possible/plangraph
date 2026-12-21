@@ -2,11 +2,11 @@
 
 - plan_source. Batch sb5, pipeline-plan-1100 order, 2026-12-21 at 10:33 UTC. Keeper item `plangraph:LE-KEEPER-EDIT-REPLACES-A-NOTE-WITHOUT-SAYING-SO` in the supplied order.
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. cd844308c690b39409b564f052bd7545a90f2d6d97bdedcbb0f3e5e685d1123b
-- tree SHA-256. 2ec30846894a95c330f6179fbfd7a11f188d2ee5359b2adf004bc0065dffbce9
+- card SHA-256. acba55e6d6e6c5c506f3bbcdfa47fba2c19c2daa6e60a994a6fd3cd2ef0a82c7
+- tree SHA-256. ec7fbe77b105e4b46e810c49cabcee96576564547bd344ea377c06a14017d565
 - evidence_after_deploy. Use a fixture item to read back a guarded edit, explicit replacement and append. Record results without copying live note contents.
 
-Implementation follows D-7207. The D-7358 valve allows at most ten changed Python lines per pull request and applies only to an approved merge blocker. Any remaining compatibility handoff needs the applicable authorization before implementation.
+Implementation follows D-7207. Put new behavior in Rust and retire redundant Python by deletion after its supported callers switch.
 
 ## Objective
 
@@ -22,7 +22,7 @@ Within the same write transaction, compare current and candidate non-empty lines
 
 ## Call paths
 
-The Rust client routes `plangraph keeper --as ROLE define --edit`, including `--append-note`, through authenticated edit_definition; `src/plangraph/keeper/api.py:528` is the direct HTTP door. Cover `store_ops.py::_edit_op` so batch cannot bypass the guard. The compact `show` prints first line and length, and `show --json` returns the complete stored string through the existing show authorization and redaction.
+The Rust client routes `plangraph keeper --as ROLE define --edit`, including `--append-note`, through authenticated edit_definition; `src/plangraph/keeper/api.py:528` is the direct HTTP door. Bind the edit guard and show projection before the server starts its HTTP thread. Cover `store_ops.py::_edit_op` so batch cannot bypass the guard. The compact `show` prints first line and length, and `show --json` returns the complete stored string through the existing show authorization. The show path does no read-time redaction (`src/plangraph/keeper/store_read.py:175–230`, `src/plangraph/keeper/api.py:418–421`). Apply the existing write-time text checks to the resulting note.
 
 ## Reuse
 

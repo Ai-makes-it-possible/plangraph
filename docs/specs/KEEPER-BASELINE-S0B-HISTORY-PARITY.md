@@ -2,11 +2,11 @@
 
 - plan_source. Batch sb5, pipeline-plan-1100 order, 2026-12-21 at 10:33 UTC. Keeper item `plangraph:KEEPER-BASELINE-S0B-HISTORY-PARITY` in the supplied order.
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. be81e2680b5e392cd252990b2e376a1e5100c7ac90ce2ede510060b0b1708d93
-- tree SHA-256. dc714869f4fdc0c00b597f353225384c6a7ecdfa3735fe3b2bc6e10fd25f5f2f
+- card SHA-256. 97b528727ecca03427d14f7b1e5f770a3317188c611b3a27fe6251f66a3472fd
+- tree SHA-256. 14eb775a2e3dfc286d002c040f7a1062447669a28cea590f258cef6cfedc35cf
 - evidence_after_deploy. Capture the baseline output from the sanctioned reader with two event windows and retain the full-graph parity comparison and unknown-count evidence.
 
-Implementation follows D-7207. The D-7358 valve allows at most ten changed Python lines per pull request and applies only to an approved merge blocker. Any remaining compatibility handoff needs the applicable authorization before implementation.
+Implementation follows D-7207. Put new behavior in Rust and retire redundant Python by deletion after its supported callers switch.
 
 ## Objective
 
@@ -18,7 +18,7 @@ The approved second telemetry change set is the field contract. The checkout pin
 
 ## State and ownership
 
-Use the same read-only repeatable-read transaction, schema identifier validation and transaction clock in `rust/pg-telemetry/src/lib.rs::report_client`. Compute the full-graph state, dependencies and reference membership once. Apply `--since` to historical outputs declared windowed in the design. Preserve gauges for keys outside the event window and propagate unknowns from missing/unprovable timestamps, states or relationships per field. Preserve stable ordering and the existing report envelope. Fail a query as a whole on an unreadable snapshot.
+Use the same read-only repeatable-read transaction, schema identifier validation and transaction clock in `rust/pg-telemetry/src/lib.rs::report_client`. First extract that transaction's clock, typed row loading and commit into `rust/pg-telemetry/src/snapshot.rs`. The existing 399-line `lib.rs` retains the public report entry point and delegates to the extracted module. Add history queries only once the extraction leaves both files within 400 lines. Compute the full-graph state, dependencies and reference membership once. Apply `--since` to historical outputs declared windowed in the design. Preserve gauges for keys outside the event window and propagate unknowns from missing/unprovable timestamps, states or relationships per field. Preserve stable ordering and the existing report envelope. Fail a query as a whole on an unreadable snapshot.
 
 ## Call paths
 

@@ -2,11 +2,11 @@
 
 - plan_source. Batch sb5, pipeline-plan-1100 order, 2026-12-21 at 10:33 UTC. Keeper item `plangraph:KEEPER-INCIDENT-ON-DONE-ITEM-CREATES-REGRESSION-CHILD` in the supplied order.
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 11e5ae8ec056db88b3d7dfd727fbd41ef1a849cd9e4054e1720bd17e6e5577a6
-- tree SHA-256. f06f61bf3123264c7e2a0ee9eee385cfe3a4ffaf0be38d8d144f85b6e6295871
+- card SHA-256. aa0052ade7a23cab0e09de13b80d3d24179e637891d4ef30f4605d4f23ad9134
+- tree SHA-256. 678d70e3e25f2d797b49934faf8d09c5210336c6528205af312946bd74828e56
 - evidence_after_deploy. Read back the open child and unchanged done source after an authorized regression report. Record the response key and event sequence.
 
-Implementation follows D-7207. The D-7358 valve allows at most ten changed Python lines per pull request and applies only to an approved merge blocker. Any remaining compatibility handoff needs the applicable authorization before implementation.
+Implementation follows D-7207. Put new behavior in Rust and retire redundant Python by deletion after its supported callers switch.
 
 ## Objective
 
@@ -18,15 +18,15 @@ Use the authenticated role and project checks, evidence URL validation and `inci
 
 ## State and ownership
 
-Within the keeper writer, load source and linked regressions, allocate the next unused positive suffix, and create one open item or append to the existing open regression. Serialize competing writers at the source identity and enforce the same identity on retry. Use normal definition validation, event creation and graph linkage. Commit the child, link and incident details together. Validation failure and a crash before commit leave no partial child or link. Leave state, epoch and event stream of the completed source untouched. Preserve the attribution and optional evidence with the incident.
+Within the keeper writer, load source and linked regressions, allocate the next unused positive suffix, and create one open item or append to the existing open regression. Serialize competing writers at the source identity and enforce the same identity on retry. Use normal definition validation, event creation and the existing `corrects` relationship. Store the original key once in `corrects` and expose `regression_of` as its incident-specific API projection. Identify existing regression children by the generated key form and exact `corrects` match. A manually entered correction is independent of the incident series. Commit the child, link and incident details together. Validation failure and a crash before commit leave no partial child or link. Leave state, epoch and event stream of the completed source untouched. Preserve the attribution and optional evidence with the incident.
 
 ## Call paths
 
-The Rust CLI sends the existing incident request using the selected keeper profile. `src/plangraph/keeper/api.py:563` also reaches the store incident verb for direct HTTP clients. Bind the Rust verb at the authenticated store seam used by that route, following the daemon ready callback. Return the actual target as `key`, including when appending to the open regression. A redirected reply identifies the original with regression_of so clients can distinguish it from an unrelated response. Update the strict HTTP reply check in `rust/plangraph-cli/src/ci_watch/keeper/incident.rs::incident` so callers can accept a correctly identified redirected incident.
+The Rust CLI sends the existing incident request using the selected keeper profile. `src/plangraph/keeper/api.py:563` also reaches the store incident verb for direct HTTP clients. Bind the Rust verb at the authenticated store seam used by that route, through the Rust server construction hook before the daemon starts its HTTP thread (`src/plangraph/keeper/daemon.py:123,149–165`). Return the actual target as `key`, including when appending to the open regression. A redirected reply identifies the original with regression_of so clients can distinguish it from an unrelated response. Update the strict HTTP reply check in `rust/plangraph-cli/src/ci_watch/keeper/incident.rs::incident` so callers can accept a correctly identified redirected incident.
 
 ## Reuse
 
-Keep the store's authorization, write, refusal, definition and event interfaces as the only ones mutating data. See `src/plangraph/keeper/store.py::_run`, `::_write`, `src/plangraph/keeper/store_create.py::CreateMixin` and `src/plangraph/keeper/events.py::fold`. Bind a native callback using `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs::ready`.
+Keep the store's authorization, write, refusal, definition and event interfaces as the only ones mutating data. See `src/plangraph/keeper/store.py::_run`, `::_write`, `src/plangraph/keeper/store_create.py::CreateMixin` and `src/plangraph/keeper/events.py::fold`. Use the existing native callback machinery in `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs`. `docs/SPEC.md:18` and `src/plangraph/views.py:129–139` define and validate `corrects`; item creation includes it in the ledger (`src/plangraph/keeper/store_create.py:404–410`).
 
 ## Tests
 
@@ -34,7 +34,7 @@ Through Rust CLI plus disposable PostgreSQL Keeper, `done_incident_creates_open_
 
 ## Non-goals
 
-Keep incident behavior on live items and the cancelled-item refusal. Keep review evidence, claim, waiver and done state on the source. A change to the Python handler is limited to removal or an authorized one-line delegation.
+Keep incident behavior on live items and the cancelled-item refusal. Keep review evidence, claim, waiver and done state on the source. Gate any deletion of the redundant Python handler on Rust parity for its supported callers.
 
 ## Acceptance
 
@@ -43,6 +43,6 @@ Run the card's Rust command with a disposable PostgreSQL address. Read `show --j
 ## Open questions
 
 - Which existing fields represent the inherited spec and parent? Default proposed: use `design_ref` and the original structural parent, preserving its exact kind of relationship. Option: use a resolved spec reference and a separate parent link if those are the keeper authorities.
-- Where should `regression_of` persist? Default proposed: a typed replayable link through the approved keeper event-fold path, with indexed uniqueness if the storage owner requires it. Option: a versioned column and migration plus equivalent replay. Confirm the resulting files and deployment gate before implementation.
+- Should regressions of answered questions or decisions also mark those answers as superseded? The proposed default reuses `corrects` throughout and exposes `regression_of` for generated regression items. `src/plangraph/views.py::answers` derives supersession from `corrects`. If the owner wants incident reports to preserve an answer's authority, obtain an explicit decision for a distinct typed relationship and update the storage, replay and read scope before dispatch.
 - What should a report do when the latest regression is claimed or in review? Default proposed: append to that active child. Option: allocate a new child once the active child's state differs from `open`.
-- May the legacy incident body be deleted once daemon, CLI and direct-store consumers switch? Default proposed: gate deletion on the supported-runtime cutover. Option: one authorized delegation line if required for landing.
+- When should the existing fallback incident body retire? The proposed default retains it until the supported-runtime cutover covers direct-store consumers. The other option makes that cutover a prerequisite of this item and scopes the subsequent deletion before dispatch.

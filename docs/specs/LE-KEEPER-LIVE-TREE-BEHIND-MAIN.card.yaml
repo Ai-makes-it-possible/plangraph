@@ -12,7 +12,8 @@
         "rust/plangraph-cli/src/keeper_restart.rs",
         "rust/plangraph-cli/tests/keeper_deploy_smoke.rs",
         "docs/keeper/main-fast-forward.md",
-        "CONTRIBUTING.md"
+        "CONTRIBUTING.md",
+        "tools/check_file_size.py"
       ],
       "write_set": [
         "deploy/systemd/plangraph-keeper.service",
@@ -24,7 +25,10 @@
         "docs/keeper-operations.md",
         "capabilities.toml",
         "changelog.d/le-keeper-live-tree-behind-main.md",
-        "docs-map.d/9449dc119e248c11e56a3dfa69238dfdd768036d8af3324ff524259ec108e741.map"
+        "rust/plangraph-cli/tests/keeper_deploy_smoke/route_parity.rs",
+        "docs-map.d/4713e91b5ae811a48bf64b770fcbea98b133b58b123cb5b9d749c547414458bc.map",
+        "deploy/systemd/README.md",
+        "deploy/systemd/keeper-deploy.md"
       ],
       "exports": [
         "keeper deploy route parity",

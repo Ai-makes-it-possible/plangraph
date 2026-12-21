@@ -12,7 +12,15 @@
         "src/plangraph/keeper/api_routes.py",
         "src/plangraph/keeper/cli_verbs.py",
         "rust/plangraph-cli/src/ci_watch/keeper/incident.rs",
-        "CONTRIBUTING.md"
+        "CONTRIBUTING.md",
+        "src/plangraph/keeper/store.py",
+        "docs/SPEC.md",
+        "src/plangraph/views.py",
+        "src/plangraph/keeper/daemon.py",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/site/keeper_as/router_write.rs",
+        "docs/contract/keeper-contract-v1.json"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
@@ -27,8 +35,13 @@
         "docs/KEEPER.md",
         "capabilities.toml",
         "changelog.d/keeper-incident-on-done-item-creates-regression-child.md",
-        "docs-map.d/0e2742623bfb55eb779c0062944b7703e9faf6840573f53801fb4df33e8d0829.map",
-        "docs-map.d/f636ecc92472e2a029af567399321b0b4ebc49dfa6ab364dc25b69fab83aea7b.map"
+        "docs-map.d/f636ecc92472e2a029af567399321b0b4ebc49dfa6ab364dc25b69fab83aea7b.map",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs",
+        "docs/contract/keeper-contract-v1.json",
+        "CONTRIBUTING.md",
+        "docs/keeper-operations.md",
+        "docs/site-config.md"
       ],
       "exports": [
         "POST /v1/incident",
@@ -47,7 +60,6 @@
       "window_class": "128k",
       "risk_tags": [
         "auth",
-        "migration",
         "public-contract"
       ],
       "estimate_tokens": 40000

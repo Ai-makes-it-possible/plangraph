@@ -2,11 +2,11 @@
 
 - plan_source. Batch sb5, pipeline-plan-1100 order, 2026-12-21 at 10:33 UTC. Keeper item `plangraph:LE-KEEPER-CANCEL-HOLDS-THE-GLOBAL-LOCK-WHILE-IT-VALIDATES-THE-WHOLE-GRAPH` in the supplied order.
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 0d9c4f698d6d5455cfdce7835ac1abfd1fd91baa7183fccf452c86eae89997b6
-- tree SHA-256. 4712692e8050fb6f5e3a9822b5f017a964ef1006c1678c3b793b8e7064bfacdc
-- evidence_after_deploy. For two hours after authorized deployment, capture request_timing rows for cancel holds and waits attributed to cancel. Record the journal bounds and verify neither exceeds two seconds.
+- card SHA-256. 2891fc9da84a97272eaa943dead6c49fe711043145e1dcaadd8990db07a89054
+- tree SHA-256. 2b428f78c40957afeb87f9cfa87816682166d7dd4eb574e799e72f7485c4ff3e
+- evidence_after_deploy. For two hours after authorized deployment, retain the Keeper invocation and journal bounds. Check for `keeper: lock_hold holder=cancel` and `keeper: lock_wait` rows with `holder=cancel` above two seconds. Use `request_timing` for the cancel request's own wait and hold measurements (`src/plangraph/keeper/timing.py:59–61,88–103,372–395`).
 
-Implementation follows D-7207. The D-7358 valve allows at most ten changed Python lines per pull request and applies only to an approved merge blocker. Any remaining compatibility handoff needs the applicable authorization before implementation.
+Implementation follows D-7207. Put new behavior in Rust and retire redundant Python by deletion after its supported callers switch.
 
 ## Objective
 
@@ -22,7 +22,7 @@ Capture a coherent full graph on a separate committed read connection and build 
 
 ## Call paths
 
-`plangraph keeper --as ROLE cancel` and direct HTTP go through `api.py:586`. Install the native cancellation flow at the existing authenticated daemon binding. `store_ops.py::_execute_ops` owns transactional apply_ops and its final validation. Retain batch semantics and settle legacy path ownership in the question below.
+`plangraph keeper --as ROLE cancel` and direct HTTP go through `api.py:586`. Install the native cancellation flow at server construction before its HTTP thread starts. `store_ops.py::_execute_ops` owns transactional apply_ops and its final validation. Retain batch semantics and settle legacy path ownership in the question below.
 
 ## Reuse
 
@@ -38,7 +38,7 @@ Keep authorization and cancellation behavior for unrelated valid requests. Scope
 
 ## Acceptance
 
-Run the card command and check the exact request timing measurements. Require named log rows and the two-hour authorized production readback from the header.
+Run the card command and check both request timings and holder-attributed lock journal lines. Require named log rows and the two-hour authorized production readback from the header.
 
 ## Open questions
 

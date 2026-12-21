@@ -10,7 +10,10 @@
         "src/plangraph/keeper/store_support.py",
         "src/plangraph/keeper/store_read.py",
         "tests/test_keeper_snapshot_writer.py",
-        "CONTRIBUTING.md"
+        "CONTRIBUTING.md",
+        "src/plangraph/keeper/daemon.py",
+        "src/plangraph/keeper/api.py",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
@@ -21,7 +24,10 @@
         "docs/keeper-operations.md",
         "capabilities.toml",
         "changelog.d/le-keeper-fleet-snapshot-projection-unavailable.md",
-        "docs-map.d/db11a9c0faac3188a2281e6d69cc40cb438c31f7dca5d6eea1e539aec922dd62.map"
+        "docs-map.d/db11a9c0faac3188a2281e6d69cc40cb438c31f7dca5d6eea1e539aec922dd62.map",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs",
+        "docs/KEEPER.md"
       ],
       "exports": [
         "fleet_error",

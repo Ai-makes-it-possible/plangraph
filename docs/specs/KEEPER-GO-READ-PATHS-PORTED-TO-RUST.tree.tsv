@@ -1,17 +1,49 @@
 path	write	budget	entry points	new or changed
-rust/plangraph-cli/src/keeper_policy.rs	write	28	Expose Rust decisions service	changed
-rust/plangraph-cli/src/keeper_policy/decisions.rs	write	320	Rust decisions adapter and immutable authority snapshot	new
-rust/plangraph-cli/src/keeper_policy/decisions/scope.rs	write	320	Rust GO statement and merged part scope	new
+rust/plangraph-cli/src/keeper_policy.rs	write	25	Expose GO compatibility and decisions verification through shared Rust reader	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	5	Register native adapter bridge	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	22	Install adapter and scope bindings	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decisions.rs	write	310	Bind decision adapter and all Python callers	new
-src/plangraph/keeper/evidence_decisions.py	write	650	Delete superseded adapter and GO parser	changed
-src/plangraph/keeper/store_runs.py	write	200	Delete GO scope and associated row parsing	changed
-src/plangraph/keeper/store_waiver.py	write	150	Delete GO row proof parsing	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decisions.rs	write	310	Bind legacy store methods and native GO export loader	new
+src/plangraph/keeper/evidence_decisions.py	write	646	Delete superseded Python module after native imports pass	changed
+src/plangraph/keeper/store_runs.py	write	275	Delete GO scope and row parsing once native symbols are available	changed
+src/plangraph/keeper/store_waiver.py	write	200	Delete ported GO proof and grammar after native bindings pass	changed
 tests/test_keeper_decisions_origin.py	write	350	Delete adapter coverage after Rust parity	changed
 rust/plangraph-cli/tests/keeper_go_reads.rs	write	350	Rust parity through ready, claim, close and reconcile	new
 docs/keeper/keeper-decision-close.md	write	45	Authority and runtime for GO reads	changed
 changelog.d/keeper-go-read-paths-ported-to-rust.md	write	30	Record the item outcome	new
-docs-map.d/57d8ebf4618d4f4014b0950f98629efa3ecced1357552955b4812951a9348804.map	write	1	Map decisions.rs to docs/keeper/keeper-decision-close.md	new
-docs-map.d/fb9ab1105dfe79a5e89a3456bbc3567ff53c995854915ebfd5d70c176e940882.map	write	1	Map scope.rs to docs/keeper/keeper-decision-close.md	new
 docs-map.d/b6658669f3f48c347413463ae5bb66f32b6a664e5de71cf9926302b94271b9c9.map	write	1	Map keeper_go_reads.rs to docs/keeper/keeper-decision-close.md	new
+rust/Cargo.toml	write	8	Register the shared Rust decision library and extension	changed
+rust/Cargo.lock	write	30	Record decision library workspace dependency wiring	changed
+rust/plangraph-cli/Cargo.toml	write	8	Link the shared Rust decision library for the Keeper CLI	changed
+rust/pg-keeper-decisions/Cargo.toml	write	45	Build shared reader and native extension	new
+rust/pg-keeper-decisions/src/lib.rs	write	200	Shared decision API and error types	new
+docs-map.d/97018f398d0443ca276f22d8774bf572fa2e409bb17383d7b571373fd8ccd8f6.map	write	1	Map rust/pg-keeper-decisions/src/lib.rs to docs/keeper/keeper-decision-close.md	new
+rust/pg-keeper-decisions/src/authority.rs	write	325	Bounded credential-safe protected decision Git reads	new
+docs-map.d/794288e6240c2f11398fa8d7671eb6a0df2a11b4d6eeb123cffb3b58cb0f6e56.map	write	1	Map rust/pg-keeper-decisions/src/authority.rs to docs/keeper/keeper-decision-close.md	new
+rust/pg-keeper-decisions/src/book.rs	write	345	Typed decision rows, authority fields and index	new
+docs-map.d/349a89f80fefa1b02fe3d50bee3825981d4b09961f97c8fd1fbb79795317539f.map	write	1	Map rust/pg-keeper-decisions/src/book.rs to docs/keeper/keeper-decision-close.md	new
+rust/pg-keeper-decisions/src/scope.rs	write	350	GO grammar, part scope and bound ancestry	new
+docs-map.d/74eea9c941503fde9db245e3a2ca64da05bd33a7e53c09eba84333ba472ea626.map	write	1	Map rust/pg-keeper-decisions/src/scope.rs to docs/keeper/keeper-decision-close.md	new
+rust/pg-keeper-decisions/src/python.rs	write	280	Native compatibility module with original evidence_decisions exports	new
+docs-map.d/1626b0dfa1033fe0ac5cdd127a6a47257fc4bf645116946d102bbe14aa0393a3.map	write	1	Map rust/pg-keeper-decisions/src/python.rs to docs/keeper/keeper-decision-close.md	new
+rust/pg-keeper-decisions/src/python/go_exports.rs	write	250	Compatibility exports for legacy store modules and fixture callers	new
+docs-map.d/e4e4c79fb64cbec6cc809716488f7b4a0476a64b51c81c17b6dd29f7e3b4cf48.map	write	1	Map rust/pg-keeper-decisions/src/python/go_exports.rs to docs/keeper/keeper-decision-close.md	new
+docs-map.d/ff9c41020175854fd96c1cc42c1c12fc46a2100d65f5f9d05b75411b427cc7aa.map	write	1	Map rust/pg-keeper-decisions/Cargo.toml to docs/keeper/keeper-decision-close.md	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	30	Load native decisions and bind store methods before accepting requests	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs	write	190	Register native decision callbacks before the first request or snapshot	new
+rust/plangraph-cli/src/host_sync_plan.rs	write	33	Deploy approved native decision extension with Keeper runtime	changed
+pyproject.toml	write	18	Include platform native decision module in the supported package	changed
+src/plangraph/keeper/store_context.py	write	140	Delete ported delivery and GO guard blocks after native binding parity	changed
+tests/test_go_row_check.py	write	272	Delete dedicated Python coverage after named Rust parity	changed
+tests/test_keeper_origin_git_env.py	write	39	Delete dedicated Python coverage after named Rust parity	changed
+rust/pg-spawnd/src/cli_review_tests.rs	write	45	Run fixture against installed native reader and GO exports	changed
+rust/pg-train-model/tests/support/protected_go.rs	write	45	Run fixture against installed native reader and GO exports	changed
+rust/plangraph-cli/src/router_batch_tests.rs	write	45	Run fixture against installed native reader and GO exports	changed
+rust/plangraph-cli/tests/go_verifier_entrypoint.rs	write	45	Run fixture against installed native reader and GO exports	changed
+rust/plangraph-cli/tests/apply_batch_support/stateful/keeper.rs	write	45	Run fixture against installed native reader and GO exports	changed
+docs/PY-TO-RUST-MIGRATION-PLAN.md	write	20	Record compatibility rollout and evidence before deletion	changed
+capabilities.toml	write	6	Document Rust decisions read path and native compatibility	changed
+docs/host-tools.md	write	24	Update mapped documentation for the changed entry point	changed
+docs/keeper-operations.md	write	24	Document the native daemon seam and operational readback	changed
+docs/BATCH.md	write	24	Update mapped documentation for the changed entry point	changed
+docs/landing-train.md	write	24	Document protected landing job verification	changed
+docs/KEEPER.md	write	24	Document the keeper CLI and server contract	changed

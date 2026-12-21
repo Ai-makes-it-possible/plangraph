@@ -6,3 +6,5 @@ rust/plangraph-cli/tests/keeper_http_errors.rs	write	245	Drive a real runtime so
 docs/keeper-operations.md	write	24	Journal classification and readback	changed
 changelog.d/le-keeper-logs-a-traceback-per-client-hangup.md	write	30	Record the item outcome	new
 docs-map.d/dd75e654b9fc0d80a871ddf498d92232342b6941ef74eb38bd945ce7a86b3f7c.map	write	1	Map keeper_http_errors.rs to docs/keeper-operations.md	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	18	Register native server factory before Python daemon run	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs	write	190	Install error handler on server returned by native factory before serving	new

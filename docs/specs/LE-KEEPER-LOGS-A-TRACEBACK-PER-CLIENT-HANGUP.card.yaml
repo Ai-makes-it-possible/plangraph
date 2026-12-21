@@ -8,7 +8,10 @@
         "src/plangraph/keeper/api_routes.py",
         "src/plangraph/keeper/daemon.py",
         "rust/plangraph-cli/tests/keeper_deploy_smoke.rs",
-        "CONTRIBUTING.md"
+        "CONTRIBUTING.md",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
@@ -17,7 +20,9 @@
         "rust/plangraph-cli/tests/keeper_http_errors.rs",
         "docs/keeper-operations.md",
         "changelog.d/le-keeper-logs-a-traceback-per-client-hangup.md",
-        "docs-map.d/dd75e654b9fc0d80a871ddf498d92232342b6941ef74eb38bd945ce7a86b3f7c.map"
+        "docs-map.d/dd75e654b9fc0d80a871ddf498d92232342b6941ef74eb38bd945ce7a86b3f7c.map",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs"
       ],
       "exports": [
         "client_hangup"
