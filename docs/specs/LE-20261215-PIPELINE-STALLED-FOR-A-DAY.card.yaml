@@ -1,4 +1,4 @@
-# E1 B1 | Attended closure evidence and oversight digest
+# E1 B1
 {
   "project": "plangraph",
   "cards": {
@@ -13,24 +13,20 @@
         "docs/specs/CI-TRAIN-REDS-FOUND-BEFORE-CI.md",
         "docs/specs/OVERSIGHT-ALARMS-FOR-LANDING-AND-WRITER-HEALTH.md"
       ],
-      "write_set": [
-        "docs/operations/pipeline-stall-closure.md"
-      ],
+      "write_set": [],
       "exports": [],
       "forbid_paths": [
         ".github",
         "tools/new_code_allowlist.txt"
       ],
-      "smoke_checks": [
-        "git diff --check"
-      ],
-      "check_cmd": "test -s docs/operations/pipeline-stall-closure.md && plangraph oversight run --due",
+      "smoke_checks": [],
+      "check_cmd": "printf '%s\\n' 'Owner verification of Keeper evidence required' >&2 && false",
       "heldout_check": null,
       "window_class": null,
       "risk_tags": [
         "live-step"
       ],
-      "estimate_tokens": 5000
+      "estimate_tokens": 0
     }
   }
 }

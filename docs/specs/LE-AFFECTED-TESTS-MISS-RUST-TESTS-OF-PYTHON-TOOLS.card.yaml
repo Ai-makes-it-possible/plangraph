@@ -1,6 +1,6 @@
-# E1 B1 X1 | Affected Rust plan from tool-only changes
+# E1 B1 X1
 # X1 new rust/plangraph-cli/tests/fast_checks/paths.rs python_tool_change_selects_its_rust_landing_consumer
-# E2 B2 X2 | Tracked invocation inventory
+# E2 B2 X2
 # X2 new rust/plangraph-cli/src/fast_check_affected.rs python_launch_inventory_rejects_unaccounted_dynamic_paths
 {
   "project": "plangraph",
@@ -23,7 +23,7 @@
         "rust/plangraph-cli/tests/fast_checks/paths.rs",
         "rust/plangraph-cli/src/fast_check_affected.rs",
         "changelog.d/LE-AFFECTED-TESTS-MISS-RUST-TESTS-OF-PYTHON-TOOLS.md",
-        "docs-map.d/<fragment>.map"
+        "docs-map.d/*.map"
       ],
       "exports": [],
       "forbid_paths": [
@@ -33,7 +33,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test fast_checks python_tool_change_selects_its_rust_landing_consumer && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib python_launch_inventory_rejects_unaccounted_dynamic_paths",
+      "check_cmd": "cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test fast_checks --no-tests=fail -E 'test(=paths::python_tool_change_selects_its_rust_landing_consumer)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib --no-tests=fail -E 'test(=fast_checks::selector::affected_rust::tests::python_launch_inventory_rejects_unaccounted_dynamic_paths)'",
       "heldout_check": null,
       "window_class": null,
       "risk_tags": [],

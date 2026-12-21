@@ -1,13 +1,33 @@
-path	disposition	budget	entry points and tests	label
-rust/pg-spawnd/src/review_part_families.rs	write	-	E1 admission hook	changed
-rust/pg-spawnd/src/main.rs	write	-	E1 module and test module declarations	changed
-rust/pg-spawnd/src/review_audit.rs	write	-	E1 E2 audit state	new
-rust/plangraph-cli/src/review_gate.rs	write	-	E3 disposition	changed
-docs/operations/spawner-risk-assessment.md	write	-	E1 E2 E3 audit operations	changed
-docs/REVIEW-METHOD.md	write	-	E3 disposition and strict coverage	changed
-capabilities.toml	write	-	E1 behavior documentation	changed
-rust/pg-spawnd/src/review_audit_tests.rs	write	-	E1 B1 X1 E2 B2 X2 | X1 new audit_draw_survives_restart_without_duplicate_seats | X2 new audit_deadlines_reseats_and_sampling_transition	new
-rust/plangraph-cli/src/review_gate_tests.rs	write	-	E3 B3 X3 | X3 new audit_disposition_checks_queue_and_postmerge_actions	changed
-changelog.d/LE-RISK-CLASSIFIER-RATES-KEEPER-API-AND-GATE-FILES-LOW.md	write	-	E1 change entry	new
-docs/SPAWNER.md	write	-	E1 mapped documentation	changed
-docs-map.d/<fragment>.map	write	-	E1 generated source mappings	new
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/review_part_families.rs	write	yes	E1	changed
+rust/pg-spawnd/src/main.rs	write	yes	E1	changed
+rust/pg-spawnd/src/review_audit.rs	write	yes	E1 E2	new
+docs/operations/spawner-risk-assessment.md	write	yes	E1 E2 E3	changed
+docs/REVIEW-METHOD.md	write	yes	E3	changed
+capabilities.toml	write	yes	E1	changed
+rust/pg-spawnd/src/review_audit_tests.rs	write	yes	E1 B1 X1 E2 B2 X2	new | X1 new audit_draw_survives_restart_without_duplicate_seats | X2 new audit_deadlines_reseats_and_sampling_transition
+changelog.d/LE-RISK-CLASSIFIER-RATES-KEEPER-API-AND-GATE-FILES-LOW.md	write	yes	E1	new
+docs/SPAWNER.md	write	yes	E1	changed
+rust/plangraph-cli/src/fast_check_lane_gate.rs	write	yes	E3	changed
+rust/plangraph-cli/src/land/cli.rs	write	yes	E3	changed
+rust/plangraph-cli/tests/fast_checks/merge_candidate.rs	write	yes	E3 B3 X3	changed | X3 new audit_disposition_checks_queue_and_postmerge_actions
+CONTRIBUTING.md	write	yes	E3	changed
+docs/ci-gate.md	write	yes	E3	changed
+skills/attended-implementer/references/operating-model.md	write	yes	E3	changed
+rust/worker-core/src/lib.rs	write	yes	E3	changed
+rust/worker-core/src/review_audit_state.rs	write	yes	E1 E2 E3	new
+docs/landing-train.md	write	yes	E3	changed
+docs-map.d/*.map	write	yes	E1	new
+AGENTS.md	read	yes	E1	base input
+docs/specs/TRAIN-SELECTION-MODEL.md	read	yes	E1	base input
+src/plangraph/spawner/risk.py	read	yes	E1	base input
+src/plangraph/routing_support/risk.py	read	yes	E1	base input
+rust/pg-train-model/src/audit.rs	read	yes	E1	base input
+rust/worker-core/src/review_part_acceptance.rs	read	yes	E1	base input
+rust/pg-spawnd/src/records_inventory.rs	read	yes	E1	base input
+rust/plangraph-cli/src/review_gate.rs	read	yes	E1	base input
+docs/specs/LE-DEPLOY-GUARD-CLOSED-UNBUILT.md	read	yes	E1	base input
+rust/plangraph-cli/tests/fast_checks_foreign_repo.rs	read	yes	E1	base input
+skills/attended-implementer/references/operating-model.md	read	yes	E1	base input
+rust/worker-core/src/lib.rs	read	yes	E1	base input
+docs/specs/LE-UNREVIEWED-WORK-REACHES-THE-TRAIN.md	read	yes	E1	base input

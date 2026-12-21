@@ -1,40 +1,33 @@
-# E1 B1 X1 | Authorized host-side writer admission
-# X1 new rust/pg-spawnd/tests/native_tools.rs host_spawner_probes_before_admitting_attended_writer
-# E2 B2 | Run and first-commit readback
+# E1 B1
 {
   "project": "plangraph",
   "cards": {
     "LE-CHATGPT-MAIN-CANNOT-START-WRITERS-INSIDE-ITS-OWN-SANDBOX": {
-      "outcome": "Let chatgpt-main start a normal sandboxed native writer through the authorized host spawner and retain its first-commit proof.",
+      "outcome": "Verify the attended wrapper can launch a sandboxed native writer through the authorized host service.",
       "read_set": [
         "rust/pg-spawnd/src/native_writer_tools.rs",
         "rust/pg-spawnd/src/cli.rs",
         "docs/operations/spawner-writer-launch.md",
-        "docs/operations/spawner-remote-placement.md"
-      ],
-      "write_set": [
-        "rust/pg-spawnd/src/tools.rs",
-        "docs/SPAWNER.md",
         "docs/operations/spawner-remote-placement.md",
-        "rust/pg-spawnd/tests/native_tools.rs",
-        "changelog.d/LE-CHATGPT-MAIN-CANNOT-START-WRITERS-INSIDE-ITS-OWN-SANDBOX.md"
+        "rust/pg-spawnd/src/tools.rs",
+        "rust/pg-spawnd/src/spawn.rs",
+        "rust/pg-spawnd/tests/native_tools.rs"
       ],
+      "write_set": [],
       "exports": [],
       "forbid_paths": [
         ".github",
         "tools/new_code_allowlist.txt"
       ],
-      "smoke_checks": [
-        "git diff --check"
-      ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_tools host_spawner_probes_before_admitting_attended_writer",
+      "smoke_checks": [],
+      "check_cmd": "printf '%s\\n' 'External wrapper owner and production readback required' >&2 && false",
       "heldout_check": null,
       "window_class": null,
       "risk_tags": [
         "auth",
         "live-step"
       ],
-      "estimate_tokens": 8400
+      "estimate_tokens": 0
     }
   }
 }

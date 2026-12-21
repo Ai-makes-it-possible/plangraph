@@ -2,10 +2,10 @@
 
 Verify the December 15 pipeline lessons across one day of operations
 
-- plan_source. Supplied plangraph item brief, sb14-1102, ordered 2026-12-21 at 12.33 UTC.
+- plan_source. Supplied sb14-1102 item brief and the sb14f-1102 review order. Reviewed item specification SHA-256 1f899a0d3c3c81f0e9a9c0acdc6e820f784d19aee55c73f61e3933dfe12303f1.
 - base commit. 38e38aaeec06debd679eec24dfd8741763d6d1ad
-- card SHA-256. 0b559746e3af70dce801417030bacad57dc4c7803dfe871c3ab64254158ee134
-- tree SHA-256. 38108b90effbc619d459abb4fd197089c4f68eab221840a2ffa001c69fa47f61
+- card SHA-256. efa280177075653e837bc631640c1a44df1b562a00e6ce36c83f150239156e4e
+- tree SHA-256. d3da7236c3550cae7cbe3ad56323501d01e5c5b63fc5a9316b6694c82553c46e
 - evidence_after_deploy. Attach the dependency-to-check matrix, the CI evidence for the worker e2e recurrence and the post-landing 24-hour digest.
 
 ## Objective
@@ -50,11 +50,11 @@ Each dependency owns its tests, source files and deploy changes. The aggregate p
 
 ## Acceptance
 
-For every supplied dependency require a verified disposition and passing test or alarm/equivalent retirement evidence. For one complete day verify every scheduled digest arrived and showed zero relevant review gaps, stale-base writer failures, idle capacity, premature full CI starts, broken cleanup and undelivered alarms. Missing coverage or partial data keeps the item open. The command verifies the evidence artifact exists and exercises the current oversight path. The attended owner judges historical completeness using the recorded matrix and the observation window.
+The attended owner verifies the complete dependency matrix against the item and reads the already-published oversight digest. Record the final applicable rollout time and the 24-hour digest IDs. Each dependency must have verified prevention evidence, every expected digest must arrive, and no listed failure class may recur. Attach the signed-off evidence to the Keeper item. Incomplete evidence leaves the item open. This card has an empty write scope and intentionally refuses implementation checks. Running an oversight cycle on demand is outside this verification.
 
 | ID | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |
-| B1 | E1 | Every dependency has a disposition and the 24-hour digest has complete coverage without a recurrence. | Judged E1. Verified matrix, all required digests and final incident closure. |
+| B1 | E1 | Every dependency has a disposition and the 24-hour digest has complete coverage without recurrence. | judged E1: historical operational window / verify every dependency and all digest intervals with zero recurrences / Keeper evidence and published digest IDs |
 
 ## Questions
 

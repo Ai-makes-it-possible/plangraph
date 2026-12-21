@@ -1,10 +1,18 @@
-path	disposition	budget	entry points and tests	label
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	-	E1 callback registration	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	-	E1 module declaration	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/close_lock.rs	write	-	E1 bounded route	new
-rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	-	E2 generation ownership	changed
-docs/keeper-operations.md	write	-	E1 E2 measurement and operations	changed
-capabilities.toml	write	-	E1 behavior documentation	changed
-rust/plangraph-cli/tests/keeper_merge_lock.rs	write	-	E1 B1 X1 E2 B2 X2 | X1 new paused_report_serves_whoami_and_commits_no_item | X2 new unchanged_merge_generation_is_reused	new
-changelog.d/LE-IN-KEEPER-MERGE-REFRESH-HOLDS-THE-LOCK-AND-GROWS-THE-HEAP.md	write	-	E1 change entry	new
-docs-map.d/<fragment>.map	write	-	E1 generated source mappings	new
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	yes	E1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	yes	E1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/close_lock.rs	write	yes	E1	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	yes	E2	changed
+docs/keeper-operations.md	write	yes	E1 E2	changed
+capabilities.toml	write	yes	E1	changed
+rust/plangraph-cli/tests/keeper_merge_lock.rs	write	yes	E1 B1 X1 E2 B2 X2 X3 X4	new | X1 new paused_report_serves_whoami_and_commits_no_item | X2 new unchanged_merge_generation_is_reused | X3 new ordinary_dry_run_stays_under_global_lock_budget | X4 new apply_revalidates_state_and_bounds_global_lock_hold
+changelog.d/LE-IN-KEEPER-MERGE-REFRESH-HOLDS-THE-LOCK-AND-GROWS-THE-HEAP.md	write	yes	E1	new
+docs-map.d/*.map	write	yes	E1	new
+deploy/systemd/plangraph-keeper.service	read	yes	E1	base input
+deploy/systemd/pg-reconcile-merged.service	read	yes	E1	base input
+rust/plangraph-cli/src/merge_close.rs	read	yes	E1	base input
+src/plangraph/keeper/api.py	read	yes	E1	base input
+src/plangraph/keeper/api_routes.py	read	yes	E1	base input
+src/plangraph/keeper/store_close.py	read	yes	E1	base input
+src/plangraph/keeper/timing.py	read	yes	E1	base input
+docs/specs/LE-KEEPER-SNAPSHOT-REBUILD-HOLDS-THE-GLOBAL-LOCK-CLIENTS-TIME-OUT.md	read	yes	E1	base input

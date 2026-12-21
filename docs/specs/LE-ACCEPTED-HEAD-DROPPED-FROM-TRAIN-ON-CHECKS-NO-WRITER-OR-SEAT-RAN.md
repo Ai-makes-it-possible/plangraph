@@ -2,10 +2,10 @@
 
 Require equivalent per-part checks before queue admission
 
-- plan_source. Supplied plangraph item brief, sb14-1102, ordered 2026-12-21 at 12.33 UTC.
+- plan_source. Supplied sb14-1102 item brief and the sb14f-1102 review order. Reviewed item specification SHA-256 989a542dbf918d11c8e458eb81af6d37b47c0a70a5683cbdf94e211fcc3e2084.
 - base commit. 38e38aaeec06debd679eec24dfd8741763d6d1ad
-- card SHA-256. 627eddac737c1ae990aaba22da1f44b38c84ab4c21c5cb111739561edcb5ca85
-- tree SHA-256. 60b41b3d5381004bd2b956f264a7c26151832e050d50bfb6c33a42b58ea3c9df
+- card SHA-256. 7b714904b61c3237bf7d89402f78131aa3f8ed6a8baa7c3bf9468f5cdaac03ba
+- tree SHA-256. 0f0a7b75e485721f85207ba0ffb9d274f34bb436bd769354b6b4bee796822228
 - evidence_after_deploy. Over seven days record each main-bound PR candidate's check labels and each queue refusal's check and writer coverage. Require zero late per-part failures attributable to unrun listed checks.
 
 ## Objective
@@ -34,9 +34,9 @@ Use existing selector flags under `rust/plangraph-cli/src/ci_select`, the existi
 
 ## Tests
 
-- X1. E1, new. `rust/plangraph-cli/tests/fast_checks/merge_candidate.rs`, Cargo target `fast_checks_foreign_repo::merge_candidate::candidate_preflight_covers_seeded_per_part_failures`. Covers B1. Run the production route with stale example, bare Python subprocess and ungated Unix import fixtures and prove each is refused with exact check identity even on Linux.
-- X2. E2, new. `rust/pg-hook/tests/per_part_check_inventory.rs`, Cargo target `per_part_check_inventory::push_refuses_missing_required_per_part_check`. Covers B2. Exercise a missing Postgres receipt, a named unsupported host result and a matching successful receipt through the installed push gate.
-- X3. E3, new. `rust/plangraph-cli/tests/fast_checks/merge_candidate.rs`, Cargo target `fast_checks_foreign_repo::merge_candidate::queue_receipt_records_writer_coverage_for_each_check`. Covers B3. Prove missing or stale candidate proof is refused and the queue attribution includes the writer label and status for a seeded failure.
+- X1. E1, changed. cargo target fast_checks_foreign_repo::merge_candidate::candidate_preflight_covers_seeded_per_part_failures. Asserts B1's result. File `rust/plangraph-cli/tests/fast_checks/merge_candidate.rs` (new). Run the production route with stale example, bare Python subprocess and ungated Unix import fixtures and prove each is refused with exact check identity even on Linux.
+- X2. E2, changed. cargo target per_part_check_inventory::push_refuses_missing_required_per_part_check. Asserts B2's result. File `rust/pg-hook/tests/per_part_check_inventory.rs` (new). Exercise a missing Postgres receipt, a named unsupported host result and a matching successful receipt through the installed push gate.
+- X3. E3, changed. cargo target fast_checks_foreign_repo::merge_candidate::queue_receipt_records_writer_coverage_for_each_check. Asserts B3's result. File `rust/plangraph-cli/tests/fast_checks/merge_candidate.rs` (new). Prove missing or stale candidate proof is refused and the queue attribution includes the writer label and status for a seeded failure.
 
 ## Non-goals
 

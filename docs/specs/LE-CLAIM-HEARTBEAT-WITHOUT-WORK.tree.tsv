@@ -1,12 +1,21 @@
-path	disposition	budget	entry points and tests	label
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	-	E1 callback registration	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	-	E1 module declaration	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim_idle.rs	write	-	E1 evaluate and apply	new
-rust/plangraph-cli/src/oversight/checks/keeper.rs	write	-	E2 projection	changed
-docs/keeper-operations.md	write	-	E1 E2 idle policy	changed
-capabilities.toml	write	-	E1 behavior documentation	changed
-rust/plangraph-cli/tests/keeper_claim_idle.rs	write	-	E1 B1 X1 X2 | X1 new idle_claim_alerts_once_then_releases_with_incident | X2 new verified_trailer_commit_resets_idle_window	new
-rust/plangraph-cli/src/oversight/checks/keeper_tests.rs	write	-	E2 B2 X3 | X3 new keeper_digest_reports_idle_age_and_epoch	changed
-changelog.d/LE-CLAIM-HEARTBEAT-WITHOUT-WORK.md	write	-	E1 change entry	new
-docs/host-tools.md	write	-	E1 mapped documentation	changed
-docs-map.d/<fragment>.map	write	-	E1 generated source mappings	new
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	yes	E1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	yes	E1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim_idle.rs	write	yes	E1	new
+rust/plangraph-cli/src/oversight/checks/keeper.rs	write	yes	E2	changed
+docs/keeper-operations.md	write	yes	E1 E2	changed
+capabilities.toml	write	yes	E1	changed
+rust/plangraph-cli/tests/keeper_claim_idle.rs	write	yes	E1 B1 X1 X2	new | X1 new idle_claim_alerts_once_then_releases_with_incident | X2 new verified_trailer_commit_resets_idle_window
+rust/plangraph-cli/src/oversight/checks/keeper_tests.rs	write	yes	E2 B2 X3	changed | X3 new keeper_digest_reports_idle_age_and_epoch
+changelog.d/LE-CLAIM-HEARTBEAT-WITHOUT-WORK.md	write	yes	E1	new
+docs/host-tools.md	write	yes	E1	changed
+docs-map.d/*.map	write	yes	E1	new
+src/plangraph/keeper/store_reap.py	read	yes	E1	base input
+src/plangraph/keeper/store_verbs.py	read	yes	E1	base input
+src/plangraph/keeper/store_context.py	read	yes	E1	base input
+src/plangraph/keeper/api.py	read	yes	E1	base input
+docs/specs/ORCH-CLAIM-HEARTBEAT-LIVE-ROSTER.md	read	yes	E1	base input
+docs/specs/KEEPER-EVENT-FOLD-AND-TERMINAL-LOCK-IN-RUST.md	read	yes	E1	base input
+deploy/systemd/plangraph-keeper.service	read	yes	E1	base input
+src/plangraph/keeper/cli_verbs.py	read	yes	E1	base input
+docs/specs/LE-IN-KEEPER-MERGE-REFRESH-HOLDS-THE-LOCK-AND-GROWS-THE-HEAP.md	read	yes	E1	base input

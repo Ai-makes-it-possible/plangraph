@@ -1,6 +1,8 @@
-# E1 B1 X1 | Authenticated close request and scheduled report
+# E1 B1 X1 X3 X4
 # X1 new rust/plangraph-cli/tests/keeper_merge_lock.rs paused_report_serves_whoami_and_commits_no_item
-# E2 B2 X2 | Refresh generation build and reuse
+# X3 new rust/plangraph-cli/tests/keeper_merge_lock.rs ordinary_dry_run_stays_under_global_lock_budget
+# X4 new rust/plangraph-cli/tests/keeper_merge_lock.rs apply_revalidates_state_and_bounds_global_lock_hold
+# E2 B2 X2
 # X2 new rust/plangraph-cli/tests/keeper_merge_lock.rs unchanged_merge_generation_is_reused
 {
   "project": "plangraph",
@@ -26,7 +28,7 @@
         "capabilities.toml",
         "rust/plangraph-cli/tests/keeper_merge_lock.rs",
         "changelog.d/LE-IN-KEEPER-MERGE-REFRESH-HOLDS-THE-LOCK-AND-GROWS-THE-HEAP.md",
-        "docs-map.d/<fragment>.map"
+        "docs-map.d/*.map"
       ],
       "exports": [],
       "forbid_paths": [
@@ -36,7 +38,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_lock",
+      "check_cmd": "cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_lock --no-tests=fail -E 'test(=paused_report_serves_whoami_and_commits_no_item)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_lock --no-tests=fail -E 'test(=unchanged_merge_generation_is_reused)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_lock --no-tests=fail -E 'test(=ordinary_dry_run_stays_under_global_lock_budget)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_lock --no-tests=fail -E 'test(=apply_revalidates_state_and_bounds_global_lock_hold)'",
       "heldout_check": null,
       "window_class": null,
       "risk_tags": [

@@ -2,10 +2,10 @@
 
 Route attended writer requests to the existing host-side spawner
 
-- plan_source. Supplied plangraph item brief, sb14-1102, ordered 2026-12-21 at 12.33 UTC.
+- plan_source. Supplied sb14-1102 item brief and the sb14f-1102 review order. Reviewed item specification SHA-256 60b89f3eab17f09f1aa7ad015e70035031a8d9b8944293e87d6f11f6ce1d6cc3.
 - base commit. 38e38aaeec06debd679eec24dfd8741763d6d1ad
-- card SHA-256. 9a8aa6ffc42831f36b64061e4b0dd4ff1ad1cd1f3fe05c029cb03df74640627a
-- tree SHA-256. e3863232535766df9fd8db21bd88f7009e23e4d7140af34ed4adf8dd5058ad79
+- card SHA-256. a4c2f0b25116add5eff9779ea4ab21f8df2238635e24da902a7d7870e8a0d808
+- tree SHA-256. 3803174535f8750ee7219199d228ec78242a92da8e298e4ab3f8a3681694ed51
 - evidence_after_deploy. From the attended caller submit one normal writer request for the authorized workstation guest. Record its host-side native-tools sandbox result, accepted run ID, bound worktree, first commit and recorded refusal for an unavailable service.
 
 ## Objective
@@ -14,39 +14,37 @@ Let chatgpt-main start a normal sandboxed native writer through the authorized h
 
 ## Decision sources
 
-D-5845, D-7046, D-7047, D-7088 and rule 3.110(4) are the supplied authority references. `rust/pg-spawnd/src/native_writer_tools.rs::snapshot` probes native tooling in its process context. `rust/pg-spawnd/src/tools.rs::call_tool_with_host` is an existing dispatcher boundary. The incident's service wrapper paths are external to this checkout. Changes there require their owner's release. Use the normal authenticated spawner protocol and its existing launch permissions.
+D-5845, D-7046, D-7047, D-7088 and rule 3.110(4) are the supplied authority references. The failing launch is in the attended wrapper outside this checkout. At the base, `rust/pg-spawnd/src/tools.rs::dispatch` already passes spawn requests to `rust/pg-spawnd/src/spawn.rs::spawn`, and sandbox failure before worktree creation is covered at `rust/pg-spawnd/tests/native_tools.rs:109`. The wrapper owner supplies the authorized service binding and production readback.
 
 ## State and ownership
 
-The attended caller owns request submission and an idempotent request identity. The registered spawner owns admission, tool probing, launch, native sandbox and run records. Require the same card, caller identity, host allowlist, workspace scope and writer admission checks as a stock request. A refused/unknown launch never falls back to a local invocation. Retry only through ordinary run-record readback and authorized requests. Report the selected host and sandbox result without user or machine paths.
+The external attended wrapper owns request submission. The registered spawner owns ordinary admission, tool probing, per-writer sandbox and run records. Correlate the request, selected worker, resulting run and first commit using the recorded identities. An unavailable or refused service leaves a diagnosed refusal.
 
 ## Call paths
 
-E1. Use the existing service request path for the writer launch, selecting the registered guest through active placement. Where the designated client path currently forks its own local spawner, route the authorized request through the configured service endpoint at the external wrapper's existing dispatch boundary. The external attended wrapper consumes the documented command or tool contract. The spawner runs its usual fail-closed native sandbox preflight before allocating the worktree. E2. Bind the returned run and first-commit evidence to the original request at readback.
+Use the registered host service through its authorized caller route. The wrapper owner verifies that its installed invocation reaches the service and that native tooling is probed on the selected host. The service owns admission under its existing permission model.
 
-- E1. Authorized host-side writer admission.
-- E2. Run and first-commit readback.
+- E1. Authorized host-side admission and run readback.
 
 ## Reuse
 
-Use `rust/pg-spawnd/src/tools.rs::dispatch`, the existing host-side writer launch and sandbox preflight, and the tests in `rust/pg-spawnd/tests/native_tools.rs`. Keep account permissions and the writer and orchestrator sandbox policies as configured.
+Use the service dispatch and the existing native sandbox preflight in `rust/pg-spawnd/src/native_writer_tools.rs::snapshot`. The external wrapper owner controls its deploy procedure.
 
 ## Tests
 
-- X1. E1, new. `rust/pg-spawnd/tests/native_tools.rs`, Cargo target `native_tools::host_spawner_probes_before_admitting_attended_writer`. Covers B1. Use a service fixture and a local execution sentinel. Assert the selected service owns probe and launch, valid auth yields the run, and an unavailable or unauthorized service creates no run or local attempt.
+The base covers sandbox refusal. This repository card owns only the judged production readback.
 
 ## Non-goals
 
-A generic command relay, new caller privileges and changing Codex sandbox settings are outside this spec.
+Source changes, new permissions and sandbox policy changes are outside this operational card.
 
 ## Acceptance
 
-Run the targeted integration test. Then verify an authorized service readback reports sandbox_ok=true and the admitted writer produces its first commit on the named worktree.
+The wrapper owner attaches an accepted run, sandbox_ok=true from the launching host and the first commit on the admitted checkout. Record the invocation and the service response bound to the original request. The card has no implementation write scope and its check refuses automated completion.
 
 | ID | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |
-| B1 | E1 | The authorized service owns the sandbox probe and applies ordinary writer admission. | X1 |
-| B2 | E2 | The run and its first commit bind back to the attended request. | Judged operational readback in evidence_after_deploy. |
+| B1 | E1 | The attended wrapper obtains a normal sandboxed writer and the run produces its first commit. | judged E1: external wrapper deployment / verify admitted run and first commit / host-side probe and run record |
 
 ## Questions
 

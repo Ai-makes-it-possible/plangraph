@@ -1,6 +1,6 @@
-# E1 B1 X1 | Review spawn fixture through tools/call
+# E1 B1 X1
 # X1 changed rust/pg-spawnd/tests/agy_review_spawn.rs review_kind_spawns_a_stamped_repository_review_and_records_it
-# E2 B2 X2 X3 | Explicit host and tool refusals
+# E2 B2 X2 X3
 # X2 changed rust/pg-spawnd/tests/native_tools.rs native_spawn_refuses_each_missing_tool_before_record_creation
 # X3 new rust/pg-spawnd/tests/placement_spawn.rs fixture_unknown_host_is_refused
 {
@@ -12,14 +12,17 @@
         "rust/pg-spawnd/tests/common/placement.rs",
         "rust/pg-spawnd/src/native_writer_tools.rs",
         "docs/specs/HOST-PROFILES-DRIVES-ORDER-AND-TRAITS-IN-CONFIGURATION.md",
-        "docs/specs/LE-PG-SPAWND-TESTS-FAIL-ON-THE-WORKSTATION-IN-FULL-FAST-CHECK-RUNS.md"
+        "docs/specs/LE-PG-SPAWND-TESTS-FAIL-ON-THE-WORKSTATION-IN-FULL-FAST-CHECK-RUNS.md",
+        "rust/pg-spawnd/src/host_policy.rs",
+        "rust/pg-spawnd/tests/placement_spawn.rs"
       ],
       "write_set": [
         "docs/SPAWNER.md",
         "rust/pg-spawnd/tests/agy_review_spawn.rs",
         "rust/pg-spawnd/tests/native_tools.rs",
         "rust/pg-spawnd/tests/placement_spawn.rs",
-        "changelog.d/LE-PREPUSH-GREEN-CI-RED-FIXTURE-ENV.md"
+        "changelog.d/LE-PREPUSH-GREEN-CI-RED-FIXTURE-ENV.md",
+        "rust/pg-spawnd/tests/common/placement.rs"
       ],
       "exports": [],
       "forbid_paths": [
@@ -29,7 +32,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test agy_review_spawn --test native_tools --test placement_spawn",
+      "check_cmd": "cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test agy_review_spawn --no-tests=fail -E 'test(=review_kind_spawns_a_stamped_repository_review_and_records_it)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_tools --no-tests=fail -E 'test(=native_spawn_refuses_each_missing_tool_before_record_creation)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_spawn --no-tests=fail -E 'test(=fixture_unknown_host_is_refused)'",
       "heldout_check": null,
       "window_class": null,
       "risk_tags": [],

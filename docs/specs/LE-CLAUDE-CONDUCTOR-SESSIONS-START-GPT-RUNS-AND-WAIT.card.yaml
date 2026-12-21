@@ -1,19 +1,33 @@
-# E1 B1 X1 | Spawn and resume admission
+# E1 B1 X1
 # X1 new rust/pg-spawnd/tests/native_resume_route.rs same_parent_writer_spawn_requires_resume_for_overlapping_item
-# E2 B2 X2 | Parent-scoped tool activity
+# E2 B2 X2
 # X2 new rust/pg-spawnd/src/conductor_activity_tests.rs parent_activity_counts_only_served_calls_and_acknowledged_resumes
-# E3 B3 X3 | Oversight alert and evidence
+# E3 B3 X3
 # X3 new rust/pg-spawnd/src/conductor_activity_tests.rs conductor_alert_uses_the_published_baseline_bound
 {
   "project": "plangraph",
   "cards": {
     "LE-CLAUDE-CONDUCTOR-SESSIONS-START-GPT-RUNS-AND-WAIT": {
-      "outcome": "Use the same resumable writer for fix rounds and measure per-parent spawn, resume and wait activity.",
+      "outcome": "Blocked pending activation. Use the same resumable writer for fix rounds and measure per-parent spawn, resume and wait activity.",
       "read_set": [
         "rust/pg-spawnd/src/records_inventory.rs",
         "rust/pg-spawnd/src/session/external_run.rs",
         "rust/pg-spawnd/tests/native_resume_route.rs",
-        "rust/pg-spawnd/src/cli.rs"
+        "rust/pg-spawnd/src/cli.rs",
+        "src/plangraph/spawner/overflow.py",
+        "src/plangraph/spawner/notify.py",
+        "rust/pg-spawnd/src/native_writer_scope.rs",
+        "rust/pg-spawnd/src/lane_launch.rs",
+        "rust/pg-spawnd/src/lane_keeper.rs",
+        "rust/pg-spawnd/src/serve.rs",
+        "rust/pg-spawnd/src/spawn.rs",
+        "rust/pg-spawnd/src/lane_admit.rs",
+        "rust/pg-spawnd/src/settings_web.rs",
+        "rust/pg-spawnd/src/reconcile_supervisors.rs",
+        "rust/pg-spawnd/src/named_host_spawn_tests.rs",
+        "rust/pg-spawnd/src/serve_rss_tests.rs",
+        "rust/pg-spawnd/src/launch_tests.rs",
+        "rust/pg-spawnd/src/leg_ref_admission_tests.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/tools.rs",
@@ -28,17 +42,19 @@
         "rust/pg-spawnd/tests/native_resume_route.rs",
         "rust/pg-spawnd/src/conductor_activity_tests.rs",
         "changelog.d/LE-CLAUDE-CONDUCTOR-SESSIONS-START-GPT-RUNS-AND-WAIT.md",
-        "docs-map.d/<fragment>.map"
+        "rust/pg-spawnd/src/serve.rs",
+        "rust/pg-spawnd/src/spawn.rs",
+        "rust/pg-spawnd/src/lane_admit.rs",
+        "docs-map.d/*.map"
       ],
       "exports": [],
       "forbid_paths": [
         ".github",
-        "tools/new_code_allowlist.txt"
+        "tools/new_code_allowlist.txt",
+        "**"
       ],
-      "smoke_checks": [
-        "git diff --check"
-      ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_resume_route same_parent_writer_spawn_requires_resume_for_overlapping_item && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd conductor_",
+      "smoke_checks": [],
+      "check_cmd": "printf '%s\\n' 'Blocked pending trusted Rust parent identity and production caller approval' >&2 && false",
       "heldout_check": null,
       "window_class": null,
       "risk_tags": [

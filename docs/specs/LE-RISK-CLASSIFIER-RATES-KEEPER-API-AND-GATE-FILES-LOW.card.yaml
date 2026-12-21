@@ -1,14 +1,14 @@
-# E1 B1 X1 | Blind draw and dispatch
+# E1 B1 X1
 # X1 new rust/pg-spawnd/src/review_audit_tests.rs audit_draw_survives_restart_without_duplicate_seats
-# E2 B2 X2 | Receipt, expiry and escalation
+# E2 B2 X2
 # X2 new rust/pg-spawnd/src/review_audit_tests.rs audit_deadlines_reseats_and_sampling_transition
-# E3 B3 X3 | Queue and post-merge disposition
-# X3 new rust/plangraph-cli/src/review_gate_tests.rs audit_disposition_checks_queue_and_postmerge_actions
+# E3 B3 X3
+# X3 new rust/plangraph-cli/tests/fast_checks/merge_candidate.rs audit_disposition_checks_queue_and_postmerge_actions
 {
   "project": "plangraph",
   "cards": {
     "LE-RISK-CLASSIFIER-RATES-KEEPER-API-AND-GATE-FILES-LOW": {
-      "outcome": "Use independent, blind audit receipts to promote failed review classes to strict coverage while ordinary pending audits permit landing.",
+      "outcome": "Blocked pending activation. Use independent, blind audit receipts to promote failed review classes to strict coverage while ordinary pending audits permit landing.",
       "read_set": [
         "AGENTS.md",
         "docs/specs/TRAIN-SELECTION-MODEL.md",
@@ -16,31 +16,43 @@
         "src/plangraph/routing_support/risk.py",
         "rust/pg-train-model/src/audit.rs",
         "rust/worker-core/src/review_part_acceptance.rs",
-        "rust/pg-spawnd/src/records_inventory.rs"
+        "rust/pg-spawnd/src/records_inventory.rs",
+        "rust/plangraph-cli/src/review_gate.rs",
+        "docs/specs/LE-DEPLOY-GUARD-CLOSED-UNBUILT.md",
+        "rust/plangraph-cli/tests/fast_checks_foreign_repo.rs",
+        "skills/attended-implementer/references/operating-model.md",
+        "rust/worker-core/src/lib.rs",
+        "docs/specs/LE-UNREVIEWED-WORK-REACHES-THE-TRAIN.md"
       ],
       "write_set": [
         "rust/pg-spawnd/src/review_part_families.rs",
         "rust/pg-spawnd/src/main.rs",
         "rust/pg-spawnd/src/review_audit.rs",
-        "rust/plangraph-cli/src/review_gate.rs",
         "docs/operations/spawner-risk-assessment.md",
         "docs/REVIEW-METHOD.md",
         "capabilities.toml",
         "rust/pg-spawnd/src/review_audit_tests.rs",
-        "rust/plangraph-cli/src/review_gate_tests.rs",
         "changelog.d/LE-RISK-CLASSIFIER-RATES-KEEPER-API-AND-GATE-FILES-LOW.md",
         "docs/SPAWNER.md",
-        "docs-map.d/<fragment>.map"
+        "rust/plangraph-cli/src/fast_check_lane_gate.rs",
+        "rust/plangraph-cli/src/land/cli.rs",
+        "rust/plangraph-cli/tests/fast_checks/merge_candidate.rs",
+        "CONTRIBUTING.md",
+        "docs/ci-gate.md",
+        "skills/attended-implementer/references/operating-model.md",
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/review_audit_state.rs",
+        "docs/landing-train.md",
+        "docs-map.d/*.map"
       ],
       "exports": [],
       "forbid_paths": [
         ".github",
-        "tools/new_code_allowlist.txt"
+        "tools/new_code_allowlist.txt",
+        "**"
       ],
-      "smoke_checks": [
-        "git diff --check"
-      ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd audit_ && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib audit_disposition_checks_queue_and_postmerge_actions",
+      "smoke_checks": [],
+      "check_cmd": "printf '%s\\n' 'Blocked pending an authorized main queue caller and protected counted coverage' >&2 && false",
       "heldout_check": null,
       "window_class": null,
       "risk_tags": [

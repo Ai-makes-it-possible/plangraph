@@ -2,10 +2,10 @@
 
 Make pg-spawnd review fixtures independent of host inventory and installed review CLIs
 
-- plan_source. Supplied plangraph item brief, sb14-1102, ordered 2026-12-21 at 12.33 UTC.
+- plan_source. Supplied sb14-1102 item brief and the sb14f-1102 review order. Reviewed item specification SHA-256 8dce43c5a9d4cc5d9c2462e1c10a705c71472e059993b1eb1b22658dd4ec3f3c.
 - base commit. 38e38aaeec06debd679eec24dfd8741763d6d1ad
-- card SHA-256. d6446c5adba8d634c44d6307354e2b64fa158f2699c838a943db9b2cd1ad3b49
-- tree SHA-256. f61f204d42abddcda0c2913668d80620f968f9467a0811e7242e198f1251d0e0
+- card SHA-256. 3c730e8a2492a28c9147c7f31ad5d25a09af69de3e5ab7046d05d9207740545c
+- tree SHA-256. df0fab3ac1cef2470cb21c78d6949778616d8ab154516a1a041229cb2dd08702
 - evidence_after_deploy. Record the same target and passing counts under an empty host/tool environment and with synthetic inventory and executable stubs. Retain the two explicit refusal diagnostics.
 
 ## Objective
@@ -29,13 +29,13 @@ E1. Drive the actual tools/call review spawn and fixture adapters. E2. Drive hos
 
 ## Reuse
 
-Use the fixture's existing executable helper and `rust/pg-spawnd/tests/native_tools.rs::native_spawn_refuses_each_missing_tool_before_record_creation`. Use fixtures for host inventory in `rust/pg-spawnd/tests/common/placement.rs`.
+Extract an opt-in inventory and child-environment helper in the file that owns `rust/pg-spawnd/tests/common/placement.rs::configured`. Call it from the existing common fixture and from the agy fixture's own launch command. Include that module in the agy target through the same path-based arrangement used by the placement target. Keep existing fixture constructors compatible. Follow `rust/pg-spawnd/tests/placement_spawn.rs::registered_mimo_diff` for the inventory layout. Set the child `XDG_CONFIG_HOME` to the fixture directory containing `plangraph/hosts.json`. Scope tool availability to the child and neutralize inherited fleet-policy overrides documented in `rust/pg-spawnd/src/host_policy.rs`. Use the existing review-executable stub and the native-tools refusal fixture.
 
 ## Tests
 
-- X1. E1, changed. `rust/pg-spawnd/tests/agy_review_spawn.rs`, Cargo target `agy_review_spawn::review_kind_spawns_a_stamped_repository_review_and_records_it`. Covers B1. Run with isolated inventory and explicit review stub. Prove a conflicting ambient installation cannot change the result and assert a completed, bound seat.
-- X2. E2, changed. `rust/pg-spawnd/tests/native_tools.rs`, Cargo target `native_tools::native_spawn_refuses_each_missing_tool_before_record_creation`. Covers B2. Run from the fixture tool path with an installed-reviewer sentinel outside it. Assert the named missing tool before run/worktree creation.
-- X3. E2, new. `rust/pg-spawnd/tests/placement_spawn.rs`, Cargo target `placement_spawn::fixture_unknown_host_is_refused`. Covers B2. With a nonempty isolated inventory, ask for an unknown host also present in ambient fixtures; assert named refusal and no launch.
+- X1. E1, changed. cargo target agy_review_spawn::review_kind_spawns_a_stamped_repository_review_and_records_it. Asserts B1's result. File `rust/pg-spawnd/tests/agy_review_spawn.rs` (changed). Run with isolated inventory and explicit review stub. Prove a conflicting ambient installation cannot change the result and assert a completed, bound seat.
+- X2. E2, changed. cargo target native_tools::native_spawn_refuses_each_missing_tool_before_record_creation. Asserts B2's result. File `rust/pg-spawnd/tests/native_tools.rs` (changed). Run from the fixture tool path with an installed-reviewer sentinel outside it. Assert the named missing tool before run/worktree creation.
+- X3. E2, changed. cargo target placement_spawn::fixture_unknown_host_is_refused. Asserts B2's result. File `rust/pg-spawnd/tests/placement_spawn.rs` (new). Start the common fixture with nonempty private inventory under its XDG config. Request a host present only in the ambient configuration. Require a named unknown-host refusal and zero launch attempts.
 
 ## Non-goals
 

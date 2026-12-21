@@ -1,7 +1,7 @@
-# E1 B1 X1 X2 | Keeper reaper and live claim activity
+# E1 B1 X1 X2
 # X1 new rust/plangraph-cli/tests/keeper_claim_idle.rs idle_claim_alerts_once_then_releases_with_incident
 # X2 new rust/plangraph-cli/tests/keeper_claim_idle.rs verified_trailer_commit_resets_idle_window
-# E2 B2 X3 | Heartbeat and oversight readback
+# E2 B2 X3
 # X3 new rust/plangraph-cli/src/oversight/checks/keeper_tests.rs keeper_digest_reports_idle_age_and_epoch
 {
   "project": "plangraph",
@@ -16,7 +16,8 @@
         "docs/specs/ORCH-CLAIM-HEARTBEAT-LIVE-ROSTER.md",
         "docs/specs/KEEPER-EVENT-FOLD-AND-TERMINAL-LOCK-IN-RUST.md",
         "deploy/systemd/plangraph-keeper.service",
-        "src/plangraph/keeper/cli_verbs.py"
+        "src/plangraph/keeper/cli_verbs.py",
+        "docs/specs/LE-IN-KEEPER-MERGE-REFRESH-HOLDS-THE-LOCK-AND-GROWS-THE-HEAP.md"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
@@ -29,7 +30,7 @@
         "rust/plangraph-cli/src/oversight/checks/keeper_tests.rs",
         "changelog.d/LE-CLAIM-HEARTBEAT-WITHOUT-WORK.md",
         "docs/host-tools.md",
-        "docs-map.d/<fragment>.map"
+        "docs-map.d/*.map"
       ],
       "exports": [],
       "forbid_paths": [
@@ -39,7 +40,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_claim_idle && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_digest_reports_idle_age_and_epoch",
+      "check_cmd": "cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_claim_idle --no-tests=fail -E 'test(=idle_claim_alerts_once_then_releases_with_incident)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_claim_idle --no-tests=fail -E 'test(=verified_trailer_commit_resets_idle_window)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib --no-tests=fail -E 'test(=oversight::checks::keeper_tests::keeper_digest_reports_idle_age_and_epoch)'",
       "heldout_check": null,
       "window_class": null,
       "risk_tags": [

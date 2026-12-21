@@ -1,8 +1,8 @@
-# E1 B1 X1 | Writer and candidate plans
+# E1 B1 X1
 # X1 new rust/plangraph-cli/tests/fast_checks/merge_candidate.rs candidate_preflight_covers_seeded_per_part_failures
-# E2 B2 X2 | Installed push receipt
+# E2 B2 X2
 # X2 new rust/pg-hook/tests/per_part_check_inventory.rs push_refuses_missing_required_per_part_check
-# E3 B3 X3 | Queue admission and attribution
+# E3 B3 X3
 # X3 new rust/plangraph-cli/tests/fast_checks/merge_candidate.rs queue_receipt_records_writer_coverage_for_each_check
 {
   "project": "plangraph",
@@ -46,7 +46,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test fast_checks_foreign_repo merge_candidate && cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test per_part_check_inventory",
+      "check_cmd": "cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test fast_checks_foreign_repo --no-tests=fail -E 'test(=merge_candidate::candidate_preflight_covers_seeded_per_part_failures)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-hook --test per_part_check_inventory --no-tests=fail -E 'test(=push_refuses_missing_required_per_part_check)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test fast_checks_foreign_repo --no-tests=fail -E 'test(=merge_candidate::queue_receipt_records_writer_coverage_for_each_check)'",
       "heldout_check": null,
       "window_class": null,
       "risk_tags": [
