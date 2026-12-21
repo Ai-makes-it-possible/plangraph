@@ -1,0 +1,8 @@
+path	write	budget	entry points	new or changed
+tests/test_keeper_messages.py	write	20	Delete the complete parametrized test_wait_releases_lock_and_rereads_without_notify definition	changed
+rust/plangraph-cli/tests/keeper_events.rs	write	3	Register the Unix message regression module	changed
+rust/plangraph-cli/tests/keeper_events/messages.rs	write	180	E1 messages::wait_releases_lock_and_rereads_without_notify	new
+docs-map.d/<fragment>.map	write	1	Map the new Rust test file to docs/keeper-postgres.md	new
+docs/KEEPER.md	write	5	Describe the replacement under the existing test coverage section	changed
+docs/keeper-postgres.md	write	6	Record the authorized fixture and exact Rust case	changed
+changelog.d/LE-KEEPER-MESSAGES-WAIT-TEST-FLAKES-IN-THE-MERGE-QUEUE.md	write	3	Keeper message wait regression port	new

@@ -1,0 +1,64 @@
+project: plangraph
+cards:
+  CI-MERGE-GROUP-WITHIN-25-MIN:
+    outcome: Code changes merge within 25 minutes of queue entry and text or index changes within 10 minutes.
+    read_set:
+      - AGENTS.md
+      - CONTRIBUTING.md
+      - tools/new_code_decisions_index.txt
+      - tools/affected_tests.py
+      - tests/_split_ci_environment.py
+      - rust/pg-policy/src/lib.rs
+      - rust/plangraph-cli/src/ci_select/inputs.rs
+      - rust/plangraph-cli/src/ci_select/policy_key.rs
+      - rust/plangraph-cli/src/ci_select/rust-inputs.txt
+      - rust/plangraph-cli/src/ci_watch/keeper.rs
+      - docs/specs/CI-RUNS-ONCE-PER-TREE.md
+      - docs/specs/CI-AND-REVIEW-BY-CHANGE-CLASS.md
+      - docs/specs/PR-CI-ALWAYS-RUNS-REPOSITORY-GUARDS.md
+      - docs/specs/LE-WRITER-FAST-CHECKS-SKIP-TREE-WIDE-GUARD-TESTS.md
+      - docs/specs/LE-CI-DURATIONS-PIN-AND-EVIDENCE.md
+      - docs/specs/LE-CI-TRAIN-CACHE-PARTITION-ARTIFACT.md
+      - docs/specs/LE-CI-FLAKE-RETRY-QUARANTINE-WIRING.md
+    write_set:
+      - .github/workflows/tests.yml
+      - rust/plangraph-cli/src/ci_select/mod.rs
+      - rust/plangraph-cli/src/ci_select/command.rs
+      - rust/plangraph-cli/src/ci_select/selection.rs
+      - rust/plangraph-cli/src/ci_select/docs-only.patterns
+      - rust/plangraph-cli/src/ci_select/gate.rs
+      - rust/plangraph-cli/src/ci_select/queue.rs
+      - rust/plangraph-cli/src/ci_watch/scan.rs
+      - rust/plangraph-cli/src/ci_watch/flake_artifact/mod.rs
+      - rust/plangraph-cli/src/ci_watch/flake_artifact/producer.rs
+      - rust/plangraph-cli/src/ci_watch/flake_artifact/tests.rs
+      - rust/plangraph-cli/tests/ci_workflow_rules.rs
+      - rust/plangraph-cli/tests/ci_workflow_rules/docs_only.rs
+      - rust/plangraph-cli/tests/ci_workflow_rules/tree_reuse.rs
+      - rust/plangraph-cli/tests/ci_workflow_rules/pytest_selection.rs
+      - rust/test_support/ci_workflow_selection.rs
+      - rust/pg-spawnd/tests/ci_merge_policy.rs
+      - rust/plangraph-cli/src/land/main_gh_tests.rs
+      - deploy/ci-watch/matrix.toml
+      - capabilities.toml
+      - docs/ci-gate.md
+      - docs/TESTING.md
+      - changelog.d/CI-MERGE-GROUP-WITHIN-25-MIN.md
+    exports:
+      - plangraph ci select
+      - plangraph ci gate
+      - plangraph ci retry-diagnostic
+      - ci-gate
+    forbid_paths: [src/, tests/, tools/]
+    smoke_checks:
+      - 'cargo nextest list --locked --manifest-path rust/Cargo.toml -p plangraph-cli -E "binary(=ci_workflow_rules)" # E1 E2 E3 E4 E5'
+      - 'cargo nextest list --locked --manifest-path rust/Cargo.toml -p plangraph-cli -E "test(=ci_watch::flake_artifact::tests::attributed_queue_retry_is_delivered_once) | test(=ci_select::queue::tests::queue_policy_rejects_untrusted_artifacts_and_retries_once) | test(=land::main_gh_tests::the_matrix_file_names_every_job_of_the_workflow)" # E6 E7 E8'
+      - 'cargo nextest list --locked --manifest-path rust/Cargo.toml -p pg-spawnd -E "binary(=ci_merge_policy) & test(=full_tier_needs_every_workflow_job)" # E9'
+    check_cmd: >-
+      cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --no-tests=fail
+      -E 'binary(=ci_workflow_rules) | test(=ci_watch::flake_artifact::tests::attributed_queue_retry_is_delivered_once) | test(=ci_select::queue::tests::queue_policy_rejects_untrusted_artifacts_and_retries_once) | test(=land::main_gh_tests::the_matrix_file_names_every_job_of_the_workflow)'
+      && cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-spawnd --no-tests=fail
+      -E 'binary(=ci_merge_policy) & test(=full_tier_needs_every_workflow_job)'
+    window_class: 128k
+    risk_tags: [live-step, public-contract]
+    estimate_tokens: 55000

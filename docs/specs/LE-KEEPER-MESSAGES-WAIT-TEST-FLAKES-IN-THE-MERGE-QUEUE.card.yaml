@@ -1,0 +1,36 @@
+project: plangraph
+cards:
+  LE-KEEPER-MESSAGES-WAIT-TEST-FLAKES-IN-THE-MERGE-QUEUE:
+    outcome: The Keeper message wait has deterministic Rust CI coverage for lock release and reread without a notification.
+    read_set:
+      - .github/workflows/tests.yml
+      - docs/ci-gate.md
+      - docs/specs/LE-KEEPER-SNAPSHOT-REBUILD-HOLDS-THE-GLOBAL-LOCK-CLIENTS-TIME-OUT.md
+      - rust/plangraph-cli/tests/apply_batch_support/stateful/keeper.rs
+      - rust/test_support/keeper_postgres.rs
+      - rust/test_support/python.rs
+      - src/plangraph/keeper/api.py
+      - src/plangraph/keeper/api_routes.py
+      - src/plangraph/keeper/messages_poll.py
+      - src/plangraph/keeper/messages_schema.py
+      - src/plangraph/keeper/store_messages.py
+      - src/plangraph/keeper/timing.py
+      - tests/keeper_util.py
+      - tests/test_keeper_snapshot_writer.py
+    write_set:
+      - tests/test_keeper_messages.py
+      - rust/plangraph-cli/tests/keeper_events.rs
+      - rust/plangraph-cli/tests/keeper_events/messages.rs
+      - docs-map.d/<fragment>.map
+      - docs/KEEPER.md
+      - docs/keeper-postgres.md
+      - changelog.d/LE-KEEPER-MESSAGES-WAIT-TEST-FLAKES-IN-THE-MERGE-QUEUE.md
+    forbid_paths: [.github/, deploy/, src/, tools/]
+    smoke_checks:
+      - 'cargo nextest list --locked --manifest-path rust/Cargo.toml -p plangraph-cli -E "binary(=keeper_events) & test(=messages::wait_releases_lock_and_rereads_without_notify)" # E1'
+    check_cmd: >-
+      cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --no-tests=fail
+      -E 'binary(=keeper_events) & test(=messages::wait_releases_lock_and_rereads_without_notify)'
+    window_class: 128k
+    risk_tags: []
+    estimate_tokens: 10000
