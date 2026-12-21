@@ -1,0 +1,36 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SKILL-EFFICIENCY-REVIEW": {
+      "outcome": "Write a reviewed repository skill for comparing pipeline speed and cost against previous days and weeks.",
+      "read_set": [
+        "skills/plangraph-oversight/SKILL.md",
+        "skills/skill-writer/SKILL.md",
+        "docs/throughput-telemetry.md",
+        "docs/weekly-five-numbers.md",
+        "rust/plangraph-cli/src/throughput/weekly.rs"
+      ],
+      "write_set": [
+        "AGENTS.md",
+        "skills/efficiency-review/SKILL.md",
+        "skills/efficiency-review/evals/evals.json",
+        "changelog.d/skill-efficiency-review.md"
+      ],
+      "exports": [
+        "skills/efficiency-review/SKILL.md"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "git diff --check && test -s skills/efficiency-review/SKILL.md && python3 -m json.tool skills/efficiency-review/evals/evals.json >/dev/null",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [],
+      "estimate_tokens": 17000
+    }
+  }
+}

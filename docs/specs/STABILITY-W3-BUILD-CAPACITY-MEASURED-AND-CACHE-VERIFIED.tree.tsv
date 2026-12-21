@@ -1,0 +1,17 @@
+path	disposition	budget	entry points	status
+rust/worker-core/src/cargo_pool.rs	write	32	use measured resources and allow zero admission	changed
+rust/worker-core/src/cargo_pool_capacity.rs	write	105	calculate measured admissible slots	new
+rust/worker-core/src/host_profile.rs	write	20	validate host cap	changed
+rust/worker-core/src/lib.rs	write	5	register native capacity helper	changed
+rust/worker-core/src/shared_target.rs	write	45	bind primary users to existing lease	changed
+rust/worker-core/src/cargo_pool_telemetry.rs	write	40	record occupancy and build identity	changed
+rust/worker-core/tests/cargo_pool.rs	write	65	sizing and leased reclaim fixtures	changed
+rust/pg-spawnd/src/native_writer_session.rs	write	26	admit and measure native writer turns	changed
+rust/pg-spawnd/src/native_writer_review.rs	write	25	measure native check and gate usage	changed
+rust/plangraph-cli/src/ci_select/preflight_session.rs	write	28	schedule policy prebuild target use	changed
+rust/plangraph-cli/tests/sccache.rs	write	65	verify native check statistics	changed
+docs/host-tools.md	write	30	capacity and compiler-cache replay	changed
+docs/evidence/build-capacity-w3.md	write	90	baseline and ramp results	new
+docs-map.d/build-capacity-w3.map	write	10	map native capacity source and fixtures	new
+changelog.d/build-capacity-w3.md	write	6	kept slots and rollout evidence	new
+rust/pg-spawnd/tests/native_build_capacity.rs	write	110	production scheduling and lease fixtures	new

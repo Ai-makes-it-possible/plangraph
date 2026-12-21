@@ -1,0 +1,42 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PLACEMENT-R8-POLICY": {
+      "outcome": "Evaluate and roll out native host ordering per role while keeping final admission with the receiving host and measuring fleet impact.",
+      "read_set": [
+        "rust/pg-spawnd/src/placement_admission.rs",
+        "rust/worker-core/src/slots/policy.rs",
+        "rust/pg-spawnd/tests/placement_shadow.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/session/placement.rs",
+        "rust/pg-spawnd/src/placement_policy.rs",
+        "rust/pg-spawnd/src/health_report_placement.rs",
+        "rust/pg-spawnd/tests/placement_r8.rs",
+        "docs/placement-rules.md",
+        "docs-map.d/placement-r8.map",
+        "changelog.d/placement-r8.md"
+      ],
+      "exports": [
+        "pg-spawnd route",
+        "pg-spawnd health report placement"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_r8",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 47000
+    }
+  }
+}

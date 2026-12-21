@@ -1,0 +1,44 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SUBQ-SAVANT-EVALUATED-KEEP-OR-DROP-AFTER-FREE-PERIOD": {
+      "outcome": "Record an evidence-backed keep-or-drop decision for SubQ Savant after a five-task comparison against reference legs.",
+      "read_set": [
+        "src/plangraph/planner/legs.py",
+        "src/plangraph/planner/route_policy.json",
+        "rust/pg-spawnd/src/gateway_witness.rs",
+        "docs/specs/MUSE-EMBER-REQUIRED-REVIEW-SEAT-OPENCODE-GO-FIRST.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/evidence.rs",
+        "rust/plangraph-cli/src/evidence/savant_evaluation.rs",
+        "rust/plangraph-cli/tests/savant_evaluation.rs",
+        "docs/evidence/subq-savant-evaluation.md",
+        "catalog/ai-registry.json",
+        "rust/worker-core/src/review_part_acceptance.rs",
+        "docs/routing.md",
+        "docs-map.d/subq-savant-evaluation.map",
+        "changelog.d/subq-savant-evaluation.md"
+      ],
+      "exports": [
+        "plangraph evidence checks for SubQ Savant trial",
+        "approved leg disposition"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test savant_evaluation",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "money",
+        "live-step"
+      ],
+      "estimate_tokens": 35000
+    }
+  }
+}

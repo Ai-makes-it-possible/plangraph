@@ -1,0 +1,46 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "MERGE-TELEMETRY-LEDGER-D6311": {
+      "outcome": "Persist one evidence-backed telemetry row per merged batch and expose distributions for measured batch-size policy.",
+      "read_set": [
+        "tools/merge_batch_land.py",
+        "tools/merge_batch_plan.py",
+        "rust/plangraph-cli/src/landing_ci.rs",
+        "rust/plangraph-cli/src/throughput/runs.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/throughput.rs",
+        "rust/plangraph-cli/src/throughput/database.rs",
+        "rust/plangraph-cli/src/throughput/landings.rs",
+        "rust/plangraph-cli/src/throughput/merge_ledger.rs",
+        "rust/plangraph-cli/tests/merge_telemetry_ledger.rs",
+        "docs/throughput-telemetry.md",
+        "capabilities.toml",
+        "docs-map.d/merge-telemetry-ledger.map",
+        "changelog.d/merge-telemetry-ledger.md"
+      ],
+      "exports": [
+        "plangraph throughput collect",
+        "plangraph throughput merge-ledger-backfill",
+        "plangraph throughput merge-size-distribution"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test merge_telemetry_ledger",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "migration",
+        "public-contract",
+        "money"
+      ],
+      "estimate_tokens": 52000
+    }
+  }
+}

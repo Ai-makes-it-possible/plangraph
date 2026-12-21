@@ -1,0 +1,36 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "EXPERIMENT-SECOND-REVIEW-FAMILY-MARGINAL-YIELD": {
+      "outcome": "Measure the unique validated HIGH findings and cost attributable to the preassigned second review family on the existing strict-part cohort.",
+      "read_set": [
+        "rust/pg-spawnd/src/review_part_families.rs",
+        "rust/pg-spawnd/src/gateway_witness.rs",
+        "rust/pg-spawnd/src/review_artifacts.rs",
+        "rust/worker-core/src/review_part_acceptance.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/evidence.rs",
+        "rust/plangraph-cli/src/evidence/review_family_yield.rs",
+        "rust/plangraph-cli/tests/review_family_yield.rs",
+        "docs/evidence/review-family-yield.md",
+        "docs-map.d/review-family-yield.map"
+      ],
+      "exports": [
+        "plangraph evidence checks for paired review yield"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test review_family_yield",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [],
+      "estimate_tokens": 38000
+    }
+  }
+}

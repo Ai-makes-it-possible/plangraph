@@ -1,0 +1,55 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WATCHDOGS-ONE-DIRECTORY": {
+      "outcome": "Consolidate watchdog conditions under one Rust directory and generate a telemetry-backed inventory with deduplicated Inbox alerts.",
+      "read_set": [
+        "rust/pg-spawnd/src/session/watchdog_writer.rs",
+        "rust/plangraph-cli/src/router_liveness.rs",
+        "rust/plangraph-cli/src/oversight/inbox.rs",
+        "rust/plangraph-cli/src/oversight/schedule.rs",
+        "docs/site-scripts-inventory.md",
+        "src/plangraph/spawner/stall_watchdog.py",
+        "tools/liveness_watchdog.py"
+      ],
+      "write_set": [
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/watchdogs/mod.rs",
+        "rust/worker-core/src/watchdogs/ruled_review_leg.rs",
+        "rust/worker-core/src/bin/flow-watchdog.rs",
+        "rust/worker-core/src/bin/flow_watchdog_review/mod.rs",
+        "rust/worker-core/tests/flow_watchdog.rs",
+        "rust/plangraph-cli/src/oversight/mod.rs",
+        "rust/plangraph-cli/tests/watchdog_inventory.rs",
+        "rust/pg-policy/src/lib.rs",
+        "rust/pg-policy/src/watchdog_paths.rs",
+        "rust/pg-policy/tests/watchdog_paths.rs",
+        "docs/watchdog-migration.md",
+        "docs/flow-watchdog.md",
+        "capabilities.toml",
+        "docs-map.d/watchdogs-inventory.map",
+        "changelog.d/watchdogs-inventory.md"
+      ],
+      "exports": [
+        "plangraph oversight watchdogs",
+        "flow-watchdog",
+        "pg-policy"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test flow_watchdog && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test watchdog_inventory && cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test watchdog_paths",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 49000
+    }
+  }
+}

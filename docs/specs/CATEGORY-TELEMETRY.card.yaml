@@ -1,0 +1,44 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CATEGORY-TELEMETRY": {
+      "outcome": "Record daily merged, currently ready, starved, and uncategorised counts from the Keeper’s authoritative category and readiness state.",
+      "read_set": [
+        "src/plangraph/keeper/store_context.py",
+        "src/plangraph/keeper/store_metrics.py",
+        "src/plangraph/keeper/store_reap.py",
+        "tests/test_keeper_metrics.py",
+        "docs/specs/ITEM-CATEGORY-RANKED.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/category_metrics.rs",
+        "rust/plangraph-cli/tests/keeper_category_metrics.rs",
+        "docs/KEEPER.md",
+        "changelog.d/category-telemetry.md",
+        "docs-map.d/category-telemetry.map",
+        "capabilities.toml"
+      ],
+      "exports": [
+        "Keeper reap",
+        "Keeper get_metrics"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_category_metrics",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 26000
+    }
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PROMPT-ORDER-MEASUREMENT-S2-ATTESTED-COHORTS": {
+      "outcome": "Publish a replayable coding-worker sample whose before and after prompt-order cohorts are attested by producer, deployment and dispatch evidence.",
+      "read_set": [
+        "docs/operations/spawner-prompt-rules.md",
+        "rust/pg-spawnd/src/evidence.rs",
+        "rust/pg-spawnd/src/review_health.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/health_cli.rs",
+        "rust/pg-spawnd/src/review_order.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/tests/review_order.rs",
+        "docs/spawner-reliability.md",
+        "capabilities.toml",
+        "docs-map.d/prompt-order-measurement-s2.map",
+        "changelog.d/prompt-order-measurement-s2.md"
+      ],
+      "exports": [
+        "pg-spawnd health review-order"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_order",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 43000
+    }
+  }
+}

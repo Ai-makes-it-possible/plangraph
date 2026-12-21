@@ -1,0 +1,51 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "USAGE-LIMIT-EVIDENCE-NEVER-OLDER-THAN-6-HOURS": {
+      "outcome": "Require fresh dated usage-limit and capacity measurements for routing, admission and seat decisions.",
+      "read_set": [
+        "src/plangraph/routing_support/liveness.py",
+        "src/plangraph/routing_support/leg_state.py",
+        "src/plangraph/routing_support/quota_snapshots.py",
+        "docs/site-scripts-inventory.md"
+      ],
+      "write_set": [
+        "catalog/ai-registry.json",
+        "catalog/ai-registry.schema.json",
+        "rust/worker-core/src/usage_evidence.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/plangraph-cli/src/feeder/quota.rs",
+        "rust/plangraph-cli/src/feeder/mod.rs",
+        "rust/pg-spawnd/src/review_route.rs",
+        "rust/pg-spawnd/src/placement_admission.rs",
+        "rust/pg-policy/src/lib.rs",
+        "rust/pg-policy/src/catalog_limits.rs",
+        "rust/pg-policy/tests/catalog_limits.rs",
+        "rust/pg-spawnd/tests/usage_evidence.rs",
+        "docs/spawner-leg-state.md",
+        "docs-map.d/usage-limit-freshness.map",
+        "changelog.d/usage-limit-freshness.md"
+      ],
+      "exports": [
+        "catalog measured_at",
+        "shared Rust usage evidence age check"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test catalog_limits && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test usage_evidence",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "migration",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 51000
+    }
+  }
+}

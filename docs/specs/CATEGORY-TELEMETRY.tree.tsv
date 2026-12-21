@@ -1,0 +1,9 @@
+path	disposition	budget	entry points	status
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	8	register the category metrics bridge	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	18	install the post-reap binding	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/category_metrics.rs	write	210	project and publish daily category metrics	new
+rust/plangraph-cli/tests/keeper_category_metrics.rs	write	130	production reap and daily metrics fixtures	new
+docs/KEEPER.md	write	15	describe category metrics and readiness	changed
+changelog.d/category-telemetry.md	write	8	Keeper rollout evidence	new
+docs-map.d/category-telemetry.map	write	8	map Rust bridge and tests	new
+capabilities.toml	write	8	register category metric contract	changed

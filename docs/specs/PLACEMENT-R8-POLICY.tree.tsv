@@ -1,0 +1,9 @@
+path	disposition	budget	entry points	status
+rust/pg-spawnd/src/placement.rs	write	16	apply one native role policy at tool entry	changed
+rust/pg-spawnd/src/session/placement.rs	write	25	apply role policy in host choice and fallback	changed
+rust/pg-spawnd/src/placement_policy.rs	write	180	rank eligible host roles and emit explanations	new
+rust/pg-spawnd/src/health_report_placement.rs	write	55	report daily capacity and queue metrics	changed
+rust/pg-spawnd/tests/placement_r8.rs	write	150	shadow, forwarded admission and role fixtures	new
+docs/placement-rules.md	write	35	document role rollout and measurements	changed
+docs-map.d/placement-r8.map	write	7	map native files	new
+changelog.d/placement-r8.md	write	6	role activation evidence	new

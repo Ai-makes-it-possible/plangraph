@@ -1,0 +1,48 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "RULES-LOOSENED-PORTED-MEANS-PYTHON-DELETED": {
+      "outcome": "Enforce deletion on completed Python ports, track migration by source lines, and check changed Python and documentation through existing CI gates.",
+      "read_set": [
+        "rust/pg-policy/src/line_policy.rs",
+        "rust/pg-policy/src/python_ports.rs",
+        ".github/workflows/tests.yml"
+      ],
+      "write_set": [
+        "rust/pg-policy/src/lib.rs",
+        "rust/pg-policy/src/python_quality.rs",
+        "rust/pg-policy/tests/python_quality.rs",
+        "rust/pg-policy/tests/python_ports.rs",
+        "rust/worker-core/src/changelog_docs.rs",
+        "rust/worker-core/src/writer_docs_map.rs",
+        "rust/pg-policy/tests/changelog_docs.rs",
+        "rust/plangraph-cli/src/throughput/weekly.rs",
+        "rust/plangraph-cli/src/throughput/python_lines.rs",
+        "rust/plangraph-cli/tests/python_source_trend.rs",
+        "docs/TESTING.md",
+        "docs/weekly-five-numbers.md",
+        "docs-map.d/python-port-policy.map",
+        "changelog.d/python-port-policy.md"
+      ],
+      "exports": [
+        "pg-policy",
+        "pg-policy --check-changelog-docs",
+        "plangraph throughput weekly"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test python_quality && cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test python_ports && cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test changelog_docs && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test python_source_trend",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 48000
+    }
+  }
+}

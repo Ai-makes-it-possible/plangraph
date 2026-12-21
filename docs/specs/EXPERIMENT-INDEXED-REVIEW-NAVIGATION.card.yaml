@@ -1,0 +1,39 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "EXPERIMENT-INDEXED-REVIEW-NAVIGATION": {
+      "outcome": "Measure whether indexed navigation improves observable review work on matched tasks over four weeks while preserving review quality.",
+      "read_set": [
+        "docs/evidence/navigation/tasks.md",
+        "docs/evidence/navigation/definition-probes.tsv",
+        "rust/pg-ctx/src/main.rs",
+        "rust/pg-spawnd/src/prompt.rs",
+        "rust/pg-spawnd/src/prompt_git_boundary_tests.rs",
+        "rust/pg-spawnd/src/review_artifacts.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/evidence.rs",
+        "rust/plangraph-cli/src/evidence/review_navigation.rs",
+        "rust/plangraph-cli/tests/review_navigation_evidence.rs",
+        "docs/evidence/navigation/README.md",
+        "docs/evidence/navigation/review-trial.md",
+        "docs-map.d/review-navigation-evidence.map"
+      ],
+      "exports": [
+        "plangraph evidence checks for navigation review trial"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test review_navigation_evidence",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [],
+      "estimate_tokens": 36000
+    }
+  }
+}

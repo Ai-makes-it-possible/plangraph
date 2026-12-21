@@ -1,0 +1,39 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "IMPROVE-PROCESS-METRICS": {
+      "outcome": "Publish one weekly improve-loop row with verified work, token spend, elapsed verification time, cell coverage and retention of older changes.",
+      "read_set": [
+        "docs/specs/IMPROVE-INVESTIGATION-RECORD.md",
+        "rust/plangraph-cli/src/throughput/weekly.rs",
+        "rust/plangraph-cli/src/throughput/runs.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/oversight/mod.rs",
+        "rust/plangraph-cli/src/oversight/improve_weekly.rs",
+        "rust/plangraph-cli/tests/oversight_improve_weekly.rs",
+        "docs/operations/improve-weekly.md",
+        "capabilities.toml",
+        "docs-map.d/improve-weekly.map",
+        "changelog.d/improve-weekly.md"
+      ],
+      "exports": [
+        "plangraph oversight improve-weekly"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight_improve_weekly",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 38000
+    }
+  }
+}

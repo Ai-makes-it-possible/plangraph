@@ -1,0 +1,7 @@
+path	disposition	budget	entry points	status
+rust/plangraph-cli/src/routing_policy.rs	write	28	share static selection and measured plan provenance	changed
+rust/plangraph-cli/src/routing_policy/leg_stats.rs	write	235	replay-gated performance and cascade projection	new
+rust/plangraph-cli/tests/leg_stats_route.rs	write	180	mixed authorization and numeric fixtures	new
+docs/routing.md	write	28	describe rollout and promotion criteria	changed
+docs-map.d/leg-stats-route.map	write	8	map native files	new
+changelog.d/leg-stats-route.md	write	6	record build/cancel rollout	new

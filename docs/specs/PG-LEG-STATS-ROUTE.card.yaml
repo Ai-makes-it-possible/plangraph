@@ -1,0 +1,42 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PG-LEG-STATS-ROUTE": {
+      "outcome": "Use witnessed class-specific model performance for authorized demotions and weekly promotion proposals while preserving operator writer order.",
+      "read_set": [
+        "src/plangraph/planner/routing.py",
+        "rust/pg-spawnd/src/gateway_witness.rs",
+        "rust/pg-spawnd/src/review_route.rs",
+        "rust/plangraph-cli/src/oversight/inbox.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/routing_policy.rs",
+        "rust/plangraph-cli/src/routing_policy/leg_stats.rs",
+        "rust/plangraph-cli/tests/leg_stats_route.rs",
+        "docs/routing.md",
+        "docs-map.d/leg-stats-route.map",
+        "changelog.d/leg-stats-route.md"
+      ],
+      "exports": [
+        "plangraph routing-policy",
+        "weekly promotion proposal"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test leg_stats_route",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "public-contract",
+        "money",
+        "live-step"
+      ],
+      "estimate_tokens": 48000
+    }
+  }
+}

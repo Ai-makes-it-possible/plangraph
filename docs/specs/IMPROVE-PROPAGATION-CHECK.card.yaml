@@ -1,0 +1,42 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "IMPROVE-PROPAGATION-CHECK": {
+      "outcome": "Judge each verified change on its paired stage metric and assign a system-effect class only at the wave boundary.",
+      "read_set": [
+        "src/plangraph/views.py",
+        "rust/plangraph-cli/src/land/timeline.rs",
+        "rust/plangraph-cli/src/throughput/weekly.rs",
+        "rust/plangraph-cli/src/evidence/front_matter.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/oversight/mod.rs",
+        "rust/plangraph-cli/src/oversight/propagation.rs",
+        "rust/plangraph-cli/src/evidence.rs",
+        "rust/plangraph-cli/tests/oversight_propagation.rs",
+        "docs/operations/improve-propagation.md",
+        "capabilities.toml",
+        "docs-map.d/improve-propagation.map",
+        "changelog.d/improve-propagation.md"
+      ],
+      "exports": [
+        "plangraph oversight propagation",
+        "paired change and wave evidence"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight_propagation",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 49000
+    }
+  }
+}

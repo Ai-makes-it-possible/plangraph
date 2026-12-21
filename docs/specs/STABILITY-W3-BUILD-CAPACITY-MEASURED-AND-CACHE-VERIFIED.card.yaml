@@ -1,0 +1,50 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "STABILITY-W3-BUILD-CAPACITY-MEASURED-AND-CACHE-VERIFIED": {
+      "outcome": "Size the Rust build pool from measured disk and memory under a host cap, schedule primary-target users, and verify native compiler cache behavior.",
+      "read_set": [
+        "rust/worker-core/src/compiler_cache.rs",
+        "rust/worker-core/src/cargo_pool_trim.rs",
+        "src/plangraph/spawner/host_ready.py",
+        "rust/plangraph-cli/src/fast_check_dispatch.rs"
+      ],
+      "write_set": [
+        "rust/worker-core/src/cargo_pool.rs",
+        "rust/worker-core/src/cargo_pool_capacity.rs",
+        "rust/worker-core/src/host_profile.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/shared_target.rs",
+        "rust/worker-core/src/cargo_pool_telemetry.rs",
+        "rust/worker-core/tests/cargo_pool.rs",
+        "rust/pg-spawnd/src/native_writer_session.rs",
+        "rust/pg-spawnd/src/native_writer_review.rs",
+        "rust/plangraph-cli/src/ci_select/preflight_session.rs",
+        "rust/plangraph-cli/tests/sccache.rs",
+        "docs/host-tools.md",
+        "docs/evidence/build-capacity-w3.md",
+        "docs-map.d/build-capacity-w3.map",
+        "changelog.d/build-capacity-w3.md",
+        "rust/pg-spawnd/tests/native_build_capacity.rs"
+      ],
+      "exports": [
+        "configured_slot_count",
+        "native check cache statistics"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test cargo_pool && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test sccache && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_build_capacity",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 48000
+    }
+  }
+}

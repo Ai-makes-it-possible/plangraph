@@ -1,0 +1,10 @@
+path	disposition	budget	entry points	status
+rust/plangraph-cli/src/evidence.rs	write	10	register evaluation and cutover evidence	changed
+rust/plangraph-cli/src/evidence/savant_evaluation.rs	write	160	validate and score trial evidence	new
+rust/plangraph-cli/tests/savant_evaluation.rs	write	115	trial and decision fixtures	new
+docs/evidence/subq-savant-evaluation.md	write	110	approved protocol, matched observations and decision	new
+catalog/ai-registry.json	write	22	apply approved keep/drop catalog decision	changed
+rust/worker-core/src/review_part_acceptance.rs	write	22	honor approved effective review eligibility	changed
+docs/routing.md	write	18	record decision and route evidence	changed
+docs-map.d/subq-savant-evaluation.map	write	8	map new evidence code and fixtures	new
+changelog.d/subq-savant-evaluation.md	write	6	registry readback and decision	new

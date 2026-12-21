@@ -1,0 +1,9 @@
+path	disposition	budget	entry points	status
+rust/pg-spawnd/src/health_cli.rs	write	27	register review-order replay	changed
+rust/pg-spawnd/src/review_order.rs	write	300	resolve and classify independently attested attempts	new
+rust/pg-spawnd/src/main.rs	write	6	register the measurement module	changed
+rust/pg-spawnd/tests/review_order.rs	write	180	CLI cutoff, binding and query fixtures	new
+docs/spawner-reliability.md	write	35	publish attested sample and replay	changed
+capabilities.toml	write	10	register read-only health measurement	changed
+docs-map.d/prompt-order-measurement-s2.map	write	7	map native files	new
+changelog.d/prompt-order-measurement-s2.md	write	6	measurement and replay evidence	new

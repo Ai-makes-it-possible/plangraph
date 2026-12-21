@@ -1,0 +1,44 @@
+# SKILL-EFFICIENCY-REVIEW
+
+- plan_source. Supplied sb7 order of 2026-12-21, `plangraph:SKILL-EFFICIENCY-REVIEW`.
+- base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`
+- card SHA-256. `adf50b6847b90b5f8768953f5d3f79f927e1bec0597eada2094c6ba5c29adf92`
+- tree SHA-256. `1785d6ac905dda157c8cd97c48160e1ef914d4cd4b6830438b04e7a5c976e168`
+- evidence_after_deploy. No deploy needed. Require a worked current-window reading, exact-head authorized first review and green documentation checks before landing.
+
+## Objective
+
+Write a reviewed repository skill for comparing pipeline speed and cost against previous days and weeks.
+
+## Decision sources
+
+D-7031 governs the first review and its authorization. `skills/plangraph-oversight/SKILL.md:129` discusses operational delay but does not specify the 12-line efficiency report. `docs/throughput-telemetry.md`, `docs/weekly-five-numbers.md`, and `rust/plangraph-cli/src/throughput/weekly.rs::report` own existing metric meaning. The supplied November trigger establishes questions to investigate. The example’s current figures must be measured and timestamped when the skill is written.
+
+## State and ownership
+
+The skill owns procedure and report format. It reads existing throughput, CI, forge and attempt evidence. Record source timestamps, exact commands, denominators, attribution and gaps. Store the worked example with sanitized aggregate figures. Preserve access boundaries for raw calls and worker records.
+
+## Call paths
+
+Add one skill under `skills/` and index the role/trigger in `AGENTS.md`. Direct the reader to the existing build-to-green and throughput views, forge create/merge records and attempt usage. Give each data source a verified command, fields, elapsed-unit and missing-data rule. Compare like-for-like completed UTC windows over the previous day and seven-day baseline, with partial-day windows clearly labeled. Show item counts, PR creation-to-merge time, stage delays, token and cost split and coverage in at most twelve report lines. Include one worked reading with the same report shape.
+
+## Reuse
+
+Use `skills/skill-writer/SKILL.md` for the skill and eval shape, `docs/evidence/navigation/README.md` for evidence replay conventions, and the existing CLI reports rather than another collector.
+
+## Tests
+
+Add a skill eval for a fixture with missing usage, a partial current day and a mixed set of merged and unmerged PRs. The eval requires comparable windows, exact commands, at most twelve lines and explicit gaps. Run the skill writer’s metadata and prompt eval checks and verify the worked reading from its stored input references. The base has no procedure for this specific report.
+
+## Non-goals
+
+Keep telemetry collection and efficiency decisions with their current owners. The worked example is a sourced reading.
+
+## Acceptance
+
+Run `git diff --check && test -s skills/efficiency-review/SKILL.md && python3 -m json.tool skills/efficiency-review/evals/evals.json >/dev/null`. Verify that all named fixtures are selected and compare the recorded live evidence to the pinned inputs where required. Resolve the open questions that affect implementation or live acceptance before enabling the corresponding behavior.
+
+## Open questions
+
+- If the exact D-7031 designated leg is unavailable or the author shares its family, should the operator substitute an eligible GPT-family reviewer or hold? Default proposed is hold for the owner’s authorization.
+- Which trusted source publishes the worked current-day token and cost split? Use the existing usage ledger where available or a clearly labeled covered subset. Default proposed is a covered subset with explicit missing costs.

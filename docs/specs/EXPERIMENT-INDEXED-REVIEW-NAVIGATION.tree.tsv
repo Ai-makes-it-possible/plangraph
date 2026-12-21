@@ -1,0 +1,7 @@
+path	disposition	budget	entry points	status
+rust/plangraph-cli/src/evidence.rs	write	10	register navigation experiment verification	changed
+rust/plangraph-cli/src/evidence/review_navigation.rs	write	170	validate assignment and aggregate outcomes	new
+rust/plangraph-cli/tests/review_navigation_evidence.rs	write	120	matched, unavailable and inline fixtures	new
+docs/evidence/navigation/README.md	write	45	S4 protocol and report reference	changed
+docs/evidence/navigation/review-trial.md	write	100	preregistration and four-week results	new
+docs-map.d/review-navigation-evidence.map	write	6	map validator and fixture	new

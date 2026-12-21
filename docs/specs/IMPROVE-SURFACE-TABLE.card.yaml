@@ -1,0 +1,41 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "IMPROVE-SURFACE-TABLE": {
+      "outcome": "Generate a reproducible inventory of improvement cells, including unassigned, with owners, telemetry coverage, investigations and verified yield.",
+      "read_set": [
+        "docs/specs/IMPROVE-INVESTIGATION-RECORD.md",
+        "src/plangraph/keeper/schema_pg_baseline.py",
+        "rust/plangraph-cli/src/oversight/inbox.rs",
+        "rust/plangraph-cli/src/land/timeline.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/oversight/mod.rs",
+        "rust/plangraph-cli/src/oversight/surface.rs",
+        "rust/plangraph-cli/tests/oversight_surface.rs",
+        "docs/operations/improve-surface.md",
+        "capabilities.toml",
+        "docs-map.d/improve-surface.map",
+        "changelog.d/improve-surface.md"
+      ],
+      "exports": [
+        "plangraph oversight surface",
+        "versioned surface census"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight_surface",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 39000
+    }
+  }
+}

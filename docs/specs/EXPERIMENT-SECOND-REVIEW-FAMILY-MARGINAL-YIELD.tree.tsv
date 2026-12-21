@@ -1,0 +1,6 @@
+path	disposition	budget	entry points	status
+rust/plangraph-cli/src/evidence.rs	write	10	register second-family evidence verification	changed
+rust/plangraph-cli/src/evidence/review_family_yield.rs	write	210	validate and score paired outcomes	new
+rust/plangraph-cli/tests/review_family_yield.rs	write	150	paired identity, blindness and scoring fixtures	new
+docs/evidence/review-family-yield.md	write	100	freeze V7 protocol and publish result	new
+docs-map.d/review-family-yield.map	write	6	map validator and fixture	new
