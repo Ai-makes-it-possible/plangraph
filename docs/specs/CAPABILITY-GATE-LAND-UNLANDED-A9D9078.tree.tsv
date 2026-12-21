@@ -1,0 +1,17 @@
+path	write	budget	entry points	new or changed
+rust/pg-policy/src/main.rs	write	55	Register modules and capability dispatch	changed
+rust/pg-policy/src/capabilities.rs	write	275	Range gate	new
+rust/pg-policy/src/capabilities_map.rs	write	300	Fragment type and merge	new
+rust/pg-policy/src/capabilities_syntax.rs	write	400	Structural definition scan	new
+rust/pg-policy/src/capabilities_tree.rs	write	175	Committed blob inventory	new
+rust/pg-policy/Cargo.toml	write	12	Parser dependencies	changed
+rust/Cargo.lock	write	30	Lock parser dependency changes	changed
+rust/pg-policy/tests/capabilities_gate.rs	write	280	CLI and installed-hook fixture / E1 independent_fragments_pass / B1 duplicate_fragment_key_names_both_paths / X1 second_implementation_refused_by_policy_and_pre_push	new
+tools/hooks/pre-push	write	1	One Rust gate invocation	changed
+docs/capabilities.md	write	120	Ownership registry and diagnostics	new
+docs/ci-gate.md	write	30	Required PR policy coverage	changed
+docs/rust-hooks.md	write	25	Pre-push contract	changed
+docs-map.d/<fragment>.map	write	14	Map ownership sources and tests	new
+CONTRIBUTING.md	write	12	Document push gate use	changed
+rust/plangraph-cli/src/ci_select/gate.rs	write	25	Required PR repository guard and driver fixture / X2 repository_guards_run_capabilities_and_propagate_refusal	changed
+changelog.d/capability-ownership-gate.md	write	12	Release note and deployment action	new

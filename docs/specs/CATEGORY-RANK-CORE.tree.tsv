@@ -1,0 +1,15 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/keeper_policy.rs	write	25	Register rank and catalog operations	changed
+rust/plangraph-cli/src/keeper_policy/category_rank.rs	write	285	Authoritative rank and DTO	new
+rust/plangraph-cli/src/feeder/selection.rs	write	65	Consume rank under existing class	changed
+rust/plangraph-cli/src/feeder/mod.rs	write	25	Carry category rank on tasks	changed
+rust/plangraph-cli/src/feeder/form.rs	write	30	Preserve ranked batch order	changed
+rust/plangraph-cli/tests/category_rank.rs	write	285	Keeper read and migration fixtures / E1 category_rank_ready_and_snapshot_read_same_order / B1 category_rank_legacy_unknown_and_migrated_rows / B2 category_rank_reorder_is_complete_and_atomic	new
+rust/plangraph-cli/tests/feeder_contracts.rs	write	90	Drive feeder parity / X1 feeder_orders_categories_after_class_before_priority	changed
+docs/KEEPER.md	write	35	Category catalog and ordering	changed
+docs/keeper-operations.md	write	25	Native deployment and migration	changed
+docs/keeper-postgres.md	write	20	Schema parity and copy	changed
+docs/contract/keeper-contract-v1.json	write	55	Category fields and reorder contract	changed
+docs/writer-feeder.md	write	25	Class and category precedence	changed
+docs-map.d/<fragment>.map	write	12	Map rank sources and tests	new
+changelog.d/CATEGORY-RANK-CORE.md	write	12	Release note and deployment action	new

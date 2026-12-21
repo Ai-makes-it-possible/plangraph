@@ -1,0 +1,8 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/keeper_policy.rs	write	12	Register deterministic dry-run	changed
+rust/plangraph-cli/src/keeper_policy/category_backfill.rs	write	225	Rules and revisioned edit plan	new
+rust/plangraph-cli/tests/category_backfill.rs	write	220	Dry-run and batch preview / E1 category_backfill_dry_run_classifies_keys_and_tracks_without_writes / B1 category_backfill_batch_refuses_changed_or_terminal_rows	new
+docs/keeper-operations.md	write	35	Backup, sampling, apply and counts	changed
+docs/KEEPER.md	write	20	Backfill command contract	changed
+docs-map.d/<fragment>.map	write	8	Map backfill sources	new
+changelog.d/CATEGORY-BACKFILL-LIVE.md	write	12	Release note and deployment action	new

@@ -1,0 +1,45 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CATEGORY-BACKFILL-LIVE": {
+      "outcome": "Classify nonterminal Keeper items using auditable rules and a sampled review before committing one category batch.",
+      "read_set": [
+        "docs/specs/ITEM-CATEGORY-RANKED.md",
+        "src/plangraph/keeper/store_metrics.py",
+        "src/plangraph/keeper/cli_output_verbs.py",
+        "src/plangraph/keeper/api_routes.py",
+        "deploy/manifest.toml",
+        "docs/keeper-backup.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "rust/plangraph-cli/src/keeper_policy/category_backfill.rs",
+        "rust/plangraph-cli/tests/category_backfill.rs",
+        "docs/keeper-operations.md",
+        "docs/KEEPER.md",
+        "docs-map.d/<fragment>.map",
+        "changelog.d/CATEGORY-BACKFILL-LIVE.md"
+      ],
+      "exports": [
+        "backfill-categories deterministic dry-run",
+        "revision-bound category edit batch",
+        "E1 category_backfill_dry_run_classifies_keys_and_tracks_without_writes",
+        "B1 category_backfill_batch_refuses_changed_or_terminal_rows"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test category_backfill",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "migration"
+      ],
+      "estimate_tokens": 25000
+    }
+  }
+}

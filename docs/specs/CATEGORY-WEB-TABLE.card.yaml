@@ -1,0 +1,52 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CATEGORY-WEB-TABLE": {
+      "outcome": "Render a read-only category column, filters and rank order from the published Keeper snapshot.",
+      "read_set": [
+        "docs/specs/ITEM-CATEGORY-RANKED.md",
+        "src/plangraph/render.py",
+        "src/plangraph/web/page_table_model.js",
+        "src/plangraph/web/page_table_view.js",
+        "src/plangraph/web/page_table_url.js",
+        "src/plangraph/web/page_table_ctl.js",
+        "src/plangraph/web/page_ui_filters.js",
+        "src/plangraph/web/page_model.js",
+        "docs/contract/keeper-contract-v1.json"
+      ],
+      "write_set": [
+        "rust/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust/pg-category-table/Cargo.toml",
+        "rust/pg-category-table/src/lib.rs",
+        "rust/pg-category-table/src/browser.rs",
+        "rust/pg-category-table/tests/category_table.rs",
+        "rust/pg-category-table/tests/category_browser.rs",
+        "src/plangraph/web/page_template.html",
+        "docs/KEEPER.md",
+        "docs-map.d/<fragment>.map",
+        "changelog.d/CATEGORY-WEB-TABLE.md"
+      ],
+      "exports": [
+        "read-only category-enabled table mount",
+        "category URL filter",
+        "E1 category_table_uses_rank_priority_and_age",
+        "B1 category_table_uses_catalog_and_uncategorized_bucket",
+        "X1 category_filter_round_trips_on_published_page"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-category-table --test category_table && cargo test --locked --manifest-path rust/Cargo.toml -p pg-category-table --test category_browser",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 39000
+    }
+  }
+}
