@@ -139,6 +139,9 @@ documentation = "docs/keeper-operations.md#read-only-keeper-merge-refresh"
 ["plangraph keeper-policy serve-merge-refresh"]
 documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
 
+["Keeper spec-only claim hints"]
+documentation = "docs/KEEPER.md#cli-pg"
+
 ["plangraph merge-close --keeper-scope"]
 documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
 

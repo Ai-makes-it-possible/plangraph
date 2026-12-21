@@ -1,0 +1,19 @@
+path	disposition	budget	entry_points	label
+rust/plangraph-cli/src/main.rs	write	-	E3 register fixed-checkout-admission	changed
+rust/plangraph-cli/src/fixed_checkout_admission.rs	write	400	E3 replay through the production guard	new
+rust/pg-spawnd/src/placement.rs	write	-	E1 common controller request and checked forwarding	changed
+rust/pg-spawnd/src/cli.rs	write	-	E1 native CLI dispatch	changed
+rust/pg-spawnd/src/native_writer_commands.rs	write	-	E2 checked target start and fresh-tree guard	changed
+rust/pg-spawnd/src/launch.rs	write	-	E2 common process start boundary	changed
+rust/pg-spawnd/src/reconcile_supervisors.rs	write	-	E3 original target reconciliation	changed
+rust/worker-core/src/admission/ledger.rs	write	-	E2 extend existing target reservation ledger	changed
+rust/worker-core/src/admission/tests.rs	write	-	E2 maintain ledger coverage for existing call paths	changed
+docs/operations/spawner-admission-queue.md	write	-	E1 E2 E3 controller, replay and deadline	changed
+docs/operations/spawner-remote-placement.md	write	-	E1 E2 exact remote startup	changed
+docs/placement-rules.md	write	-	E1 enrolled fixed checkout requirements	changed
+docs/SPAWNER.md	write	-	E1 E2 checked start contract	changed
+capabilities.toml	write	-	E3 register replay command	changed
+docs-map.d/<fragment>.map	write	400	E3 map replay source and fixtures to queue operator docs, rust/plangraph-cli/src/fixed_checkout_admission.rs to docs/operations/spawner-admission-queue.md, rust/plangraph-cli/tests/fixed_checkout_admission.rs to docs/operations/spawner-admission-queue.md, rust/pg-spawnd/tests/fixed_checkout_drain.rs to docs/operations/spawner-admission-queue.md	new
+changelog.d/WRITERS-NEVER-DIE-ON-A-WAIT.md	write	400	E1 E2 E3 deployment note	new
+rust/plangraph-cli/tests/fixed_checkout_admission.rs	write	400	X1 E1 E2 E3 B1 ten_fixed_checkouts_drain_at_pinned_commit_after_floor_recovers, X7 E1 E2 B2 fixed_checkout_refusal_and_crash_release_reservation, X8 E1 B2 fixed_checkout_preview_is_read_only	new
+rust/pg-spawnd/tests/fixed_checkout_drain.rs	write	400	X2 E1 E2 B1 queued_forwarding_retains_admitted_benchmarks, X3 E2 B2 competing_controllers_reserve_last_target_slot_once, X4 E2 B2 forwarded_no_ref_starts_at_pinned_worker_head, X5 E2 B2 fresh_tree_handoff_rechecks_head_and_floor_before_exec, X6 E3 B2 lost_remote_launch_receipt_reconciles_without_second_start	new

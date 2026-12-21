@@ -1,0 +1,9 @@
+path	disposition	budget	entry_points	label
+docs/spawner-leg-state.md	write	-	E1 E2 E3 operator verification procedure, X1 E1 B1 go_models_served, X2 E2 B2 mimo_listing_review_and_card_eligibility, X3 E3 B3 bare_user_unit_returns_verdict	changed
+catalog/ai-registry.json	write	-	E2 conditional one-row model identity correction	changed
+configuration/opencode/providers.json	write	-	E2 conditional matching client model identity	changed
+deploy/omniroute/clients/opencode.jsonc	write	-	E2 conditional generated client mapping	changed
+deploy/omniroute/clients/models.md	write	-	E2 conditional generated model guide	changed
+deploy/omniroute/combos.json	write	-	E2 conditional generated combo mapping	changed
+deploy/omniroute/custom-models.json	write	-	E2 conditional upstream deployed model declaration	changed
+changelog.d/WS-OPENCODE-GO-LOGIN-LIVE-SEAT.md	write	400	E1 E2 E3 deploy follow-up	new

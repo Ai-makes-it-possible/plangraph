@@ -1,8 +1,17 @@
-path	write	budget	entry points	new or changed
-tests/test_keeper_messages.py	write	-20	Delete the complete parametrized test_wait_releases_lock_and_rereads_without_notify definition	changed
-rust/plangraph-cli/tests/keeper_events.rs	write	3	Register the Unix message regression module	changed
-rust/plangraph-cli/tests/keeper_events/messages.rs	write	240	E1 messages::wait_releases_lock_and_rereads_without_notify	new
-docs-map.d/7674d8d98233a95466c0b2b7b12feae75ab3bffeb0bf1dc8d3b8d347fbfd4657.map	write	1	Map the new Rust test file to docs/keeper-postgres.md	new
-docs/KEEPER.md	write	0	Replace the existing test-coverage text with the Rust case reference without growing the file	changed
-docs/keeper-postgres.md	write	6	Record the authorized fixture and exact Rust case	changed
-changelog.d/LE-KEEPER-MESSAGES-WAIT-TEST-FLAKES-IN-THE-MERGE-QUEUE.md	write	3	Keeper message wait regression port	new
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs	write	yes	E1 E2 B1 B2 X1 X2	changed, X1 new keeper_messages_wait_releases_lock_and_rereads_without_notify; X2 new keeper_messages_wait_emits_one_attributed_timing_record
+tests/test_keeper_messages.py	write	yes	E1 E2 B1 B2	changed, delete the superseded parameterized block only
+docs/keeper-operations.md	write	yes	E1 E2 B1 B2	changed, document message wait and its preserved timing contract
+changelog.d/LE-KEEPER-MESSAGES-WAIT-TEST-FLAKES-IN-THE-MERGE-QUEUE.md	write	yes	E1 E2 B1 B2	new, record deterministic regression coverage
+src/plangraph/keeper/api.py	read	yes	E1 E2 B1 B2	base reference
+src/plangraph/keeper/api_routes.py	read	yes	E1 E2 B1 B2	base reference
+src/plangraph/keeper/messages_poll.py	read	yes	E1 E2 B1 B2	base reference
+src/plangraph/keeper/timing.py	read	yes	E2 B2	base reference
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	read	yes	E1 E2 B1 B2	base reference
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	read	yes	E1 E2 B1 B2	base reference
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch.rs	read	yes	E1 E2 B1 B2	base reference
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	read	yes	E1 E2 B1 B2	base reference
+rust/test_support/python.rs	read	yes	E1 E2 B1 B2	base reference
+docs/specs/LE-KEEPER-SNAPSHOT-REBUILD-HOLDS-THE-GLOBAL-LOCK-CLIENTS-TIME-OUT.md	read	yes	E1 E2 B1 B2	base reference
+src/plangraph/keeper/auth.py	read	yes	E2 B2	base reference
+tests/test_keeper_api.py	read	yes	E1 E2 B1 B2	base reference

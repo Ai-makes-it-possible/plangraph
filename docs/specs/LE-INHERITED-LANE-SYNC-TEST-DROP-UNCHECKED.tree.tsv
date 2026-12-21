@@ -1,10 +1,18 @@
-path	write	budget	entry points	new or changed
-rust/pg-spawnd/Cargo.toml	write	-	production syn dependency	changed
-rust/pg-spawnd/src/test_inventory.rs	write	-	test-name inventory	new
-rust/pg-spawnd/src/main.rs	write	-	test inventory module	changed
-rust/pg-spawnd/src/cli.rs	write	-	test-inventory dispatch	changed
-tools/ci_commit_gate.py	write	-	test-drop-report, _names_at	changed
-tools/merge_batch_util.py	write	-	go_key_block	changed
-rust/pg-spawnd/tests/land_test_drop.rs	write	-	real advisory, train facts, rust_test_inventory_matches_the_cargo_test_harness	new
-rust/plangraph-cli/tests/landing_report.rs	write	-	go_request_includes_the_keeper_timeline_before_the_plan_block	changed
-changelog.d/inherited-lane-sync-test-drop.md	write	-	advisory report	new
+path	disposition	budget	entry points	new or changed
+rust/pg-spawnd/src/cli.rs	write	12	Register the sole test-drop-report advisory	changed
+rust/pg-spawnd/src/main.rs	write	4	Register lane test advisory module	changed
+rust/pg-spawnd/src/test_inventory.rs	write	48	Replace the private traversal with the shared Rust inventory call	changed
+rust/pg-spawnd/src/test_drop.rs	write	55	Read typed parts and delegate to the shared advisory	new
+rust/worker-core/src/test_drop.rs	write	300	Shared Rust inventory, report, immutable Git history and schema	new
+rust/worker-core/src/lib.rs	write	3	Export shared test_drop module	changed
+rust/worker-core/Cargo.toml	write	2	Use existing syn version with full syntax parsing	changed
+rust/Cargo.lock	write	2	Record the worker-core syn dependency	changed
+rust/pg-spawnd/Cargo.toml	write	3	Move syn with visit to dev-dependencies for the existing agent-view guard tests	changed
+rust/pg-spawnd/tests/land_test_drop.rs	write	220	Extend landed inventory coverage with advisory fixtures | new tests: train_reports_lane_only_tests_dropped_by_sync_or_resolution, train_facts_show_an_empty_report_for_retained_or_restored_tests | retained tests: rust_test_inventory_matches_the_cargo_test_harness	changed
+docs/ci-gate.md	write	22	Advisory inputs, activation and gate contract	changed
+docs/landing-train.md	write	14	Head-bound TEST-DROP facts	changed
+docs-map.d/unmapped.json	write	2	Remove the advisory fixture entry once mapped	changed
+docs-map.d/<land-test-drop>.map	write	1	Map the advisory and inventory fixture to the gate guide for rust/pg-spawnd/tests/land_test_drop.rs	new
+changelog.d/inherited-lane-sync-test-drop.md	write	5	Implementation and Gate-Edit activation disposition	new
+docs-map.d/<spawner-test-drop>.map	write	1	Map rust/pg-spawnd/src/test_drop.rs to the gate guide	new
+docs-map.d/<core-test-drop>.map	write	1	Map rust/worker-core/src/test_drop.rs to the gate guide	new

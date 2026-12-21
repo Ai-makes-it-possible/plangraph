@@ -1,0 +1,55 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-DAEMON-RESTART-FROM-OUTSIDE": {
+      "outcome": "Run Claude daemon maintenance from an outside executor and surface confirmed restart losses in resume-digest.",
+      "read_set": [
+        "capabilities.toml",
+        "deploy/systemd/pg-fleet-lifecycle.service",
+        "docs/SESSION-LIFECYCLE.md",
+        "docs/site-config.md",
+        "docs/spawner-sessions.md",
+        "rust/pg-spawnd/src/session/restart/cli.rs",
+        "rust/pg-spawnd/src/session/restart/lifecycle.rs",
+        "rust/pg-spawnd/src/session/restart/lifecycle_recovery_tests.rs",
+        "rust/pg-spawnd/src/session/restart/shutdown.rs",
+        "rust/plangraph-cli/src/site/mod.rs",
+        "rust/plangraph-cli/src/site/resume.rs",
+        "rust/plangraph-cli/tests/site_resume_cli.rs",
+        "rust/worker-core/src/lib.rs",
+        "skills/fleet-handoff/SKILL.md"
+      ],
+      "write_set": [
+        "capabilities.toml",
+        "changelog.d/LE-DAEMON-RESTART-FROM-OUTSIDE.md",
+        "docs-map.d/<fragment>.map",
+        "docs/SESSION-LIFECYCLE.md",
+        "docs/site-config.md",
+        "docs/spawner-sessions.md",
+        "rust/pg-spawnd/src/session/restart/cli.rs",
+        "rust/pg-spawnd/src/session/restart/shutdown.rs",
+        "rust/pg-spawnd/tests/daemon_restart_receipt.rs",
+        "rust/plangraph-cli/src/site/mod.rs",
+        "rust/plangraph-cli/src/site/resume_restart.rs",
+        "rust/plangraph-cli/tests/site_resume_restart.rs",
+        "rust/worker-core/src/daemon_restart_receipt.rs",
+        "rust/worker-core/src/lib.rs"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "printf '%s\\n' 'E1 same_boot_restart_publishes_pre_and_post_session_receipts' && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test daemon_restart_receipt same_boot_restart_publishes_pre_and_post_session_receipts && printf '%s\\n' 'B1 resume_digest_reports_confirmed_loss_even_when_role_stays_live' && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test site_resume_restart resume_digest_reports_confirmed_loss_even_when_role_stays_live",
+      "window_class": null,
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 45000
+    }
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "KEEPER-PROJECT-ACCESS-GEN-ANALYSIS": {
+      "outcome": "Give the dedicated session principal read and define/edit access to the assigned project and retire the interim controller after workstation verification.",
+      "read_set": [
+        "CONTRIBUTING.md",
+        "docs/site-config.md",
+        "rust/plangraph-cli/src/keeper_define.rs",
+        "rust/plangraph-cli/src/keeper_events.rs",
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/site/keeper_as.rs",
+        "src/plangraph/keeper/auth.py",
+        "src/plangraph/keeper/cli_admin.py"
+      ],
+      "write_set": [
+        "docs/keeper/gen-analysis-access-receipt.tsv",
+        "changelog.d/KEEPER-PROJECT-ACCESS-GEN-ANALYSIS.md"
+      ],
+      "exports": [
+        "workstation access receipt"
+      ],
+      "forbid_paths": [
+        "src/plangraph/keeper/**",
+        "src/plangraph/inbox/**",
+        "tools/new_code_allowlist.txt",
+        "deploy/systemd/plangraph-keeper.service"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "awk -F '\\t' 'NR==1 && $0==\"step\\tresult\\tdetail\" { ok++ } NR==2 && NF==3 && $1==\"grant\" && $2==\"pass\" && $3~/^[1-9][0-9]*$/ { ok++ } NR==3 && $0==\"whoami\\tpass\\tl1 read,define_edit\" { ok++ } NR==4 && $0==\"define-check\\tpass\\tno-items-created\" { ok++ } NR==5 && $0==\"revoke\\tpass\\t401\" { ok++ } END { exit !(NR==5 && ok==5) }' docs/keeper/gen-analysis-access-receipt.tsv && test -s changelog.d/KEEPER-PROJECT-ACCESS-GEN-ANALYSIS.md",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "live-step"
+      ],
+      "estimate_tokens": 6400
+    }
+  },
+  "spec_facts": {
+    "scope": [
+      "The five-line execution receipt and the sanitized changelog fragment are the repository deliverables."
+    ],
+    "scope_exclusions": [
+      "Python source and tests remain frozen. The deployed unit and proxy retain their existing entry points."
+    ],
+    "decisions": [
+      "Required Keeper dependency plangraph:KEEPER-PRINCIPAL-PROJECT-SCOPE-EDIT must be done and deployed before the workstation check."
+    ],
+    "open_approvals": [],
+    "verification": []
+  }
+}

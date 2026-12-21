@@ -1,0 +1,73 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "P1C-RECEIPT": {
+      "outcome": "Persist one serving receipt for each harness attempt on every role and fence review acceptance by served family.",
+      "read_set": [
+        "capabilities.toml",
+        "docs/REVIEW-METHOD.md",
+        "docs/SPAWNER.md",
+        "docs/native-codex-writer.md",
+        "docs/spawner-seats.md",
+        "docs/specs/COMBINED-RANGE-REVIEW-GATE-ON-ALPHA.md",
+        "rust/pg-spawnd/src/cli_review.rs",
+        "rust/pg-spawnd/src/gateway_witness.rs",
+        "rust/pg-spawnd/src/gateway_witness_rows.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/pg-spawnd/src/review_artifacts.rs",
+        "rust/pg-spawnd/src/review_part_executor.rs",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/plangraph-cli/src/review_gate_join_tests.rs",
+        "rust/worker-core/src/review_part_acceptance.rs",
+        "rust/worker-core/src/review_part_acceptance_tests.rs",
+        "rust/worker-core/src/run/record.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "rust/pg-spawnd/src/cli_review.rs",
+        "rust/pg-spawnd/src/gateway_witness.rs",
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/pg-spawnd/src/review_part_executor.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/harness_receipt.rs",
+        "rust/pg-spawnd/src/harness_receipt_tests.rs",
+        "rust/worker-core/src/review_part_acceptance.rs",
+        "docs/REVIEW-METHOD.md",
+        "docs/spawner-seats.md",
+        "docs/SPAWNER.md",
+        "capabilities.toml",
+        "changelog.d/P1C-RECEIPT.md",
+        "docs/native-codex-writer.md",
+        "rust/worker-core/src/review_part_acceptance_tests.rs",
+        "docs-map.d/54318b26b5f6c600f9984fbc80204fe8e861235d5a51857a0c88992e0f2b4606.map",
+        "docs-map.d/dd1c41bfa2c384a2802a093943235138252d5beb88d7473f7953303e9928e97c.map"
+      ],
+      "exports": [
+        "per-attempt harness witness receipt",
+        "existing served_family fields"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check",
+        "rg -n -F -e 'fn receipt_distinguishes_missing_unreachable_and_harness_reported(' -- rust/pg-spawnd/src/harness_receipt_tests.rs # X1 new",
+        "rg -n -F -e 'fn receipt_witness_state_blocks_stale_observed_fields(' -- rust/worker-core/src/review_part_acceptance_tests.rs # X2 new",
+        "rg -n -F -e 'fn receipt_stays_bound_to_its_attempt(' -- rust/pg-spawnd/src/harness_receipt_tests.rs # X3 new"
+      ],
+      "check_cmd": "bash -o pipefail -c 'run_named(){ local manifest=\"$1\" name=\"$2\"; shift 2; cargo test --locked --manifest-path \"$manifest\" \"$@\" \"$name\" -- --exact --color never | grep -Fx \"test $name ... ok\"; }; run_named rust/Cargo.toml harness_receipt::tests::receipt_distinguishes_missing_unreachable_and_harness_reported -p pg-spawnd --bin pg-spawnd && run_named rust/Cargo.toml review_split::part_acceptance::tests::receipt_witness_state_blocks_stale_observed_fields -p pg-worker-core --lib && run_named rust/Cargo.toml harness_receipt::tests::receipt_stays_bound_to_its_attempt -p pg-spawnd --bin pg-spawnd && run_named rust/Cargo.toml review::gate::tests::joined::gate_refuses_a_joined_receipt_with_a_writer_family -p plangraph-cli --lib'",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "auth"
+      ],
+      "estimate_tokens": 24500
+    }
+  }
+}

@@ -1,0 +1,204 @@
+//! Add process RSS samples to Keeper's existing per-verb request timing record.
+use super::{
+    batch::{invoke, method},
+    MethodDef, Object, Python, Raw, Result,
+};
+
+static ENTER: MethodDef = method(c"native_timing_enter", enter);
+static EMIT: MethodDef = method(c"native_timing_emit", emit);
+
+fn request_event(py: &Python, event: &Object<'_>) -> Result<bool> {
+    let builtins = py.module("builtins")?;
+    Ok(
+        builtins.method("type", &[event])?.value == builtins.attr("str")?.value
+            && py
+                .text("request_timing")?
+                .method("__eq__", &[event])?
+                .truth()?,
+    )
+}
+
+/// Install once in the daemon interpreter and leave non-request records unchanged.
+pub(super) fn install(py: &Python) -> Result<()> {
+    let timing = py.module("plangraph.keeper.timing")?;
+    let timer = timing.attr("RequestTimer")?;
+    let ready = py
+        .module("builtins")?
+        .method("hasattr", &[&timer, &py.text("_native_rss")?])?;
+    if ready.truth()? {
+        return Ok(());
+    }
+    let wrapped = py.scoped_callable(&ENTER, &timer.attr("__enter__")?)?;
+    let descriptor = py.object(
+        unsafe { (py.0.instance_method)(wrapped.value) },
+        "timing method",
+    )?;
+    timer.set("__enter__", &descriptor)?;
+    timing.set("_emit", &py.scoped_callable(&EMIT, &timing.attr("_emit")?)?)?;
+    timer.set("_native_rss", &py.module("builtins")?.attr("True")?)
+}
+
+/// Sample before the request takes the global lock and retain the sample in its timing context.
+unsafe extern "C" fn enter(original: Raw, args: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        let timer = args.tuple_at(0)?;
+        let sample = (request_event(py, &timer.attr("event")?)?
+            && timer.attr("verb")?.truth()?
+            && timer.attr("log_timing")?.truth()?)
+        .then(rss_kib)
+        .flatten();
+        let result = original.call_preserving_error(&[&timer], || Ok(()))?;
+        if result.is_some() {
+            if let Some(sample) = sample {
+                let _ = timer
+                    .attr("parts")
+                    .and_then(|parts| parts.set("_rss_kib", &py.json(&sample)?));
+            }
+        }
+        Ok(result)
+    })
+}
+
+/// Append the signed delta to the same queued line the original emitter produced.
+unsafe extern "C" fn emit(original: Raw, args: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        let args = [
+            args.tuple_at(0)?,
+            args.tuple_at(1)?,
+            args.tuple_at(2)?,
+            args.tuple_at(3)?,
+            args.tuple_at(4)?,
+        ];
+        let forward = || {
+            original
+                .call_preserving_error(&[&args[0], &args[1], &args[2], &args[3], &args[4]], || {
+                    Ok(())
+                })
+        };
+        if !request_event(py, &args[0])? {
+            return forward();
+        }
+        let parts = &args[4];
+        let builtins = py.module("builtins")?;
+        let sample = parts.attr_or_none("_rss_kib")?;
+        if builtins.method("type", &[&sample])?.value != builtins.attr("int")?.value {
+            return forward();
+        }
+        let mut overflow = 0;
+        let before = unsafe { (py.0.integer_value)(sample.value, &mut overflow) };
+        if overflow != 0 || before < 0 {
+            return forward();
+        }
+        let pending = parts.attr_or_none("pending")?;
+        if builtins.method("type", &[&pending])?.value != builtins.attr("list")?.value {
+            return forward();
+        }
+        let count = pending.method("__len__", &[])?.decode_json::<i64>()?;
+        let result = forward()?;
+        if result.is_some() && pending.method("__len__", &[])?.decode_json::<i64>()? > count {
+            if let Some(after) = rss_kib() {
+                append(py, &pending, count, after - before)?;
+            }
+        }
+        Ok(result)
+    })
+}
+
+/// Append the delta only to the line newly queued by the original emitter.
+fn append(py: &Python, pending: &Object<'_>, index: i64, delta: i64) -> Result<()> {
+    let index = py.int(index as _)?;
+    let line = py.decode(&pending.method("__getitem__", &[&index])?)?;
+    if line.starts_with("keeper: request_timing ") {
+        pending.method(
+            "__setitem__",
+            &[&index, &py.text(&format!("{line} rss_delta_kib={delta}"))?],
+        )?;
+    }
+    Ok(())
+}
+
+/// Read the Linux process resident size in KiB. Missing samples leave the original timing intact.
+fn rss_kib() -> Option<i64> {
+    let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
+    let pages: i64 = statm.split_whitespace().nth(1)?.parse().ok()?;
+    let bytes = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    (bytes > 0)
+        .then(|| pages.checked_mul(bytes).map(|bytes| bytes / 1024))
+        .flatten()
+}
+
+/// Suppressed requests and maintenance timings must leave stderr and queued lines alone.
+#[cfg(test)]
+pub(in super::super) fn exercise_emissions<'py>(py: &'py Python) -> Result<()> {
+    let timing = py.module("plangraph.keeper.timing")?;
+    let sys = py.module("sys")?;
+    let stderr = sys.attr("stderr")?;
+    let capture = py.module("io")?.method("StringIO", &[])?;
+    sys.set("stderr", &capture)?;
+    let result = (|| {
+        install(py)?;
+        let parts = timing.method("_Parts", &[])?;
+        let pending = py.json(&Vec::<String>::new())?;
+        let zero = py.int(0)?;
+        let request = py.text("request_timing")?;
+        let write = py.text("write")?;
+        let parts_class = timing.attr("_Parts")?;
+        let writer = py.text("writer_timing")?;
+        let emit = |event: &Object<'py>, parts: &Object<'py>| {
+            timing.method("_emit", &[event, &write, &zero, &zero, parts])
+        };
+        parts.set("pending", &pending)?;
+        let unsampled = parts_class.call(&[], &[])?;
+        unsampled.set("pending", &pending)?;
+        emit(&writer, &unsampled)?;
+        parts.set("_rss_kib", &zero)?;
+        parts.set("verb", &py.text("quiet_fixture")?)?;
+        assert_eq!(pending.method("__len__", &[])?.decode_json::<usize>()?, 1);
+        // A suppressed event must not annotate an earlier queued request.
+        pending.method("clear", &[])?;
+        let previous = "keeper: request_timing fixture";
+        pending.method("append", &[&py.text(previous)?])?;
+        emit(&request, &parts)?;
+        assert_eq!(pending.decode_json::<Vec<String>>()?, [previous]);
+        pending.method("clear", &[])?;
+        emit(&request, &parts)?;
+        assert!(pending.decode_json::<Vec<String>>()?.is_empty());
+        parts.set("pending", &py.module("builtins")?.attr("None")?)?;
+        emit(&request, &parts)?;
+        parts.set("pending", &py.text("not a list")?)?;
+        emit(&request, &parts)?;
+        parts.set("pending", &pending)?;
+        parts.set("verb", &py.text("close_merged_auto")?)?;
+        parts.set("total_ms", &zero)?;
+        let invalid_event = py.json(&Vec::<String>::new())?;
+        emit(&invalid_event, &parts)?;
+        assert!(pending.decode_json::<Vec<String>>()?.is_empty());
+        let builtins = py.module("builtins")?;
+        for invalid in [
+            builtins.attr("True")?,
+            py.json(&1.5)?,
+            py.text("bad sample")?,
+            builtins.method("object", &[])?,
+            builtins.method("int", &[&py.text("18446744073709551616")?])?,
+        ] {
+            parts.set("_rss_kib", &invalid)?;
+            emit(&request, &parts)?;
+            let lines = pending.decode_json::<Vec<String>>()?;
+            assert_eq!(lines.len(), 1, "{lines:?}");
+            assert!(!lines[0].contains("rss_delta_kib="), "{lines:?}");
+            pending.method("clear", &[])?;
+        }
+        parts.set("_rss_kib", &zero)?;
+        emit(&request, &parts)?;
+        if cfg!(target_os = "linux") {
+            let lines = pending.decode_json::<Vec<String>>()?;
+            assert_eq!(lines.len(), 1);
+            assert!(lines[0].contains(" rss_delta_kib="), "{lines:?}");
+        }
+        let messages = py.decode(&capture.method("getvalue", &[])?)?;
+        assert!(messages.is_empty(), "{messages}");
+        Ok(())
+    })();
+    sys.set("stderr", &stderr)?;
+    result
+}

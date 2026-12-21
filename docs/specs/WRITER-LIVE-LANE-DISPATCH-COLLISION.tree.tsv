@@ -1,0 +1,15 @@
+path	disposition	budget	entry points	new or changed
+rust/pg-spawnd/src/lane_launch.rs	write	56	normalize one collision disposition and override decision	changed
+rust/pg-spawnd/src/lane_keeper.rs	write	35	Return checked item and holder with authorized override evidence	changed
+rust/pg-spawnd/src/lane_admit.rs	write	22	native propagation and launch record binding	changed
+rust/pg-spawnd/src/lane_guard.rs	write	28	Publish admitted native holder evidence to the owner record	changed
+rust/pg-spawnd/src/lane_guard_tests.rs	write	35	Assert evidence survives publication only with trusted admission	changed
+rust/pg-spawnd/src/lane_admit_tests.rs	write	65	native collision and reason parity fixtures | new tests: writer_lane_collision_records_applied_override_in_both_launch_records	changed
+rust/pg-spawnd/src/session/external_run.rs	write	28	keep applied override evidence from the shared guard	changed
+rust/pg-spawnd/src/session/mod.rs	write	15	Pass actual recheck result to fleet registration	changed
+rust/pg-spawnd/src/session/lane_tests.rs	write	78	brief and launch record fixtures | new tests: writer_lane_collision_names_holder_in_external_brief_and_native_dispatch, writer_lane_collision_recheck_records_only_final_authorized_holder	changed
+rust/pg-spawnd/src/session/tests.rs	write	35	Migrate clean preview closures and restart record assertions | new tests: writer_lane_collision_unused_reason_does_not_appear_as_applied	changed
+rust/pg-spawnd/tests/lane_admit/keeper.rs	write	40	Cover applied holder evidence at the native Keeper CLI boundary	changed
+docs/native-writer-progress-admission.md	write	18	scope of deliberate override and evidence	changed
+capabilities.toml	write	8	update the existing capability or document the new surface	changed
+changelog.d/WRITER-LIVE-LANE-DISPATCH-COLLISION.md	write	4	implementation and deploy disposition	new
