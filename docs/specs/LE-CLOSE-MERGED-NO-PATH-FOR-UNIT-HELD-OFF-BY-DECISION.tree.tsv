@@ -1,0 +1,13 @@
+path	disposition	budget	entry points	new or changed
+capabilities.toml	write	required	E1 B1	changed
+changelog.d/LE-CLOSE-MERGED-NO-PATH-FOR-UNIT-HELD-OFF-BY-DECISION.md	write	required	E1 B1	new
+deploy/systemd/README.md	write	required	E1 B1	changed
+docs-map.d/<fragment>.map	write	required	E1 B1	new
+docs/keeper-operations.md	write	required	E1 B1	changed
+docs/keeper/keeper-decision-close.md	write	required	E1 B1	changed
+rust/plangraph-cli/src/keeper_policy.rs	write	required	E1 B1	changed
+rust/plangraph-cli/src/keeper_policy/deploy_snapshot.rs	write	required	E1 B1	changed
+rust/plangraph-cli/src/keeper_policy/deploy_snapshot/hold.rs	write	required	E1 B1	new
+rust/plangraph-cli/src/merge_close/deploy_scan.rs	write	required	E1 B1	changed
+rust/plangraph-cli/tests/keeper_merge_refresh/deploy_snapshot.rs	write	required	B1	changed
+rust/plangraph-cli/tests/merge_close.rs	write	required	E1	changed

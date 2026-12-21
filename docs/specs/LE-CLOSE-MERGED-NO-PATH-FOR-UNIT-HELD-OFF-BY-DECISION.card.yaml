@@ -1,0 +1,52 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-CLOSE-MERGED-NO-PATH-FOR-UNIT-HELD-OFF-BY-DECISION": {
+      "outcome": "Let an active, protected decision hold satisfy exactly the unit deployment obligation it names.",
+      "read_set": [
+        "capabilities.toml",
+        "deploy/systemd/README.md",
+        "docs/keeper-operations.md",
+        "docs/keeper/keeper-decision-close.md",
+        "docs/specs/LE-DEPLOY-GUARD-CLOSED-UNBUILT.md",
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "rust/plangraph-cli/src/keeper_policy/deploy_snapshot.rs",
+        "rust/plangraph-cli/src/keeper_policy/deploy_snapshot/topology.rs",
+        "rust/plangraph-cli/src/merge_close/deploy_scan.rs",
+        "rust/plangraph-cli/tests/keeper_merge_refresh/deploy_snapshot.rs",
+        "rust/plangraph-cli/tests/merge_close.rs",
+        "src/plangraph/keeper/evidence_decisions.py",
+        "src/plangraph/keeper/store_close.py"
+      ],
+      "write_set": [
+        "capabilities.toml",
+        "changelog.d/LE-CLOSE-MERGED-NO-PATH-FOR-UNIT-HELD-OFF-BY-DECISION.md",
+        "deploy/systemd/README.md",
+        "docs-map.d/<fragment>.map",
+        "docs/keeper-operations.md",
+        "docs/keeper/keeper-decision-close.md",
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "rust/plangraph-cli/src/keeper_policy/deploy_snapshot.rs",
+        "rust/plangraph-cli/src/keeper_policy/deploy_snapshot/hold.rs",
+        "rust/plangraph-cli/src/merge_close/deploy_scan.rs",
+        "rust/plangraph-cli/tests/keeper_merge_refresh/deploy_snapshot.rs",
+        "rust/plangraph-cli/tests/merge_close.rs"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "printf '%s\\n' 'E1 close_merged_records_verified_decision_unit_hold' && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test merge_close close_merged_records_verified_decision_unit_hold && printf '%s\\n' 'B1 decision_hold_mismatch_or_activation_leaves_deploy_pending' && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_refresh decision_hold_mismatch_or_activation_leaves_deploy_pending",
+      "window_class": null,
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 45000
+    }
+  }
+}

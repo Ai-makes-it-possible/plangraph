@@ -1,0 +1,72 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-CODING-VM-TIMERS-FAIL-UNOWNED": {
+      "outcome": "Route actionable unit failures to manifest owners and preserve bounded recovery for the three reported unit paths.",
+      "read_set": [
+        "capabilities.toml",
+        "deploy/host-ready/host-ready.service",
+        "deploy/host-ready/host-ready.timer",
+        "deploy/manifest.toml",
+        "deploy/systemd/README.md",
+        "deploy/systemd/pg-reconcile-merged.service",
+        "deploy/systemd/pg-reconcile-merged.timer",
+        "deploy/systemd/pg-worker-liveness.service",
+        "deploy/systemd/pg-worker-liveness.timer",
+        "docs/host-tools.md",
+        "docs/keeper-operations.md",
+        "docs/specs/LE-MERGE-CLOSE-UNIT-FAILS-ON-THE-REFRESH-DEADLINE.md",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/install_check.rs",
+        "rust/pg-spawnd/src/install_check_tests.rs",
+        "rust/pg-spawnd/src/worker_liveness.rs",
+        "rust/pg-spawnd/tests/worker_liveness.rs",
+        "rust/plangraph-cli/src/deploy_manifest/mod.rs",
+        "rust/plangraph-cli/src/deploy_manifest/tests.rs",
+        "rust/plangraph-cli/src/deploy_manifest/validate.rs",
+        "rust/plangraph-cli/src/host_link_bridge.rs",
+        "rust/plangraph-cli/src/merge_close/refresh.rs",
+        "rust/plangraph-cli/src/merge_close_unit.rs",
+        "rust/plangraph-cli/tests/merge_close_scheduled.rs",
+        "rust/worker-core/src/host_link.rs",
+        "src/plangraph/spawner/host_ready.py"
+      ],
+      "write_set": [
+        "capabilities.toml",
+        "changelog.d/LE-CODING-VM-TIMERS-FAIL-UNOWNED.md",
+        "deploy/host-ready/host-ready.service",
+        "deploy/manifest.toml",
+        "deploy/systemd/README.md",
+        "deploy/systemd/pg-reconcile-merged.service",
+        "deploy/systemd/pg-worker-liveness.service",
+        "docs/host-tools.md",
+        "docs/keeper-operations.md",
+        "rust/pg-spawnd/src/install_check.rs",
+        "rust/pg-spawnd/src/install_check_tests.rs",
+        "rust/pg-spawnd/src/worker_liveness.rs",
+        "rust/pg-spawnd/tests/worker_liveness.rs",
+        "rust/plangraph-cli/src/deploy_manifest/mod.rs",
+        "rust/plangraph-cli/src/deploy_manifest/tests.rs",
+        "rust/plangraph-cli/src/deploy_manifest/validate.rs",
+        "rust/plangraph-cli/src/host_link_bridge.rs",
+        "rust/plangraph-cli/src/merge_close_unit.rs",
+        "rust/plangraph-cli/tests/merge_close_scheduled.rs"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "printf '%s\\n' 'E1 reconcile_unit_waits_for_live_refresh_and_alerts_owner_on_terminal_failure' && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test merge_close_scheduled reconcile_unit_waits_for_live_refresh_and_alerts_owner_on_terminal_failure && printf '%s\\n' 'B1 worker_alert_ack_or_refusal_names_alert_and_manifest_owner' && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test worker_liveness worker_alert_ack_or_refusal_names_alert_and_manifest_owner && printf '%s\\n' 'X1 check_install_exit_two_explains_failed_proof' && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd check_install_exit_two_explains_failed_proof && printf '%s\\n' 'X2 host_ready_service_resolves_configured_codex_and_installed_probe' && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib host_ready_service_resolves_configured_codex_and_installed_probe",
+      "window_class": null,
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 45000
+    }
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-CLAIM-HEARTBEAT-WITHOUT-WORK": {
+      "outcome": "Detect live leases with no claim work after two hours and release eligible high-priority claims after six.",
+      "read_set": [
+        "capabilities.toml",
+        "deploy/systemd/plangraph-crit-path-stall.timer",
+        "docs/KEEPER.md",
+        "docs/keeper-operations.md",
+        "docs/keeper/crit-path-stall.md",
+        "rust/pg-spawnd/src/native_batch_services.rs",
+        "rust/plangraph-cli/src/keeper_events.rs",
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "rust/plangraph-cli/src/oversight/checks/keeper.rs",
+        "rust/plangraph-cli/tests/oversight_operational.rs",
+        "src/plangraph/keeper/cli_verbs.py",
+        "src/plangraph/keeper/store_context.py",
+        "src/plangraph/keeper/store_verbs.py"
+      ],
+      "write_set": [
+        "capabilities.toml",
+        "changelog.d/LE-CLAIM-HEARTBEAT-WITHOUT-WORK.md",
+        "docs-map.d/<fragment>.map",
+        "docs/KEEPER.md",
+        "docs/keeper-operations.md",
+        "docs/keeper/crit-path-stall.md",
+        "rust/plangraph-cli/src/keeper_events.rs",
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "rust/plangraph-cli/src/keeper_policy/claim_activity.rs",
+        "rust/plangraph-cli/src/oversight/checks/keeper.rs",
+        "rust/plangraph-cli/tests/keeper_claim_activity.rs",
+        "rust/plangraph-cli/tests/oversight_operational.rs"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "printf '%s\\n' 'E1 idle_claim_digest_alerts_once_and_work_resets_clock' && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight_operational idle_claim_digest_alerts_once_and_work_resets_clock && printf '%s\\n' 'B1 idle_claim_release_requires_six_hours_priority_and_fresh_epoch' && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_claim_activity idle_claim_release_requires_six_hours_priority_and_fresh_epoch && printf '%s\\n' 'X1 heartbeat_batch_lists_only_the_renewed_idle_claims' && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_claim_activity heartbeat_batch_lists_only_the_renewed_idle_claims",
+      "window_class": null,
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 45000
+    }
+  }
+}

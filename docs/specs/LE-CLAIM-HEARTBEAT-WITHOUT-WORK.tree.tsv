@@ -1,0 +1,13 @@
+path	disposition	budget	entry points	new or changed
+capabilities.toml	write	required	E1 B1 X1	changed
+changelog.d/LE-CLAIM-HEARTBEAT-WITHOUT-WORK.md	write	required	E1 B1 X1	new
+docs-map.d/<fragment>.map	write	required	E1 B1 X1	new
+docs/KEEPER.md	write	required	E1 B1 X1	changed
+docs/keeper-operations.md	write	required	E1 B1 X1	changed
+docs/keeper/crit-path-stall.md	write	required	E1 B1 X1	changed
+rust/plangraph-cli/src/keeper_events.rs	write	required	E1	changed
+rust/plangraph-cli/src/keeper_policy.rs	write	required	E1 B1 X1	changed
+rust/plangraph-cli/src/keeper_policy/claim_activity.rs	write	required	E1 B1 X1	new
+rust/plangraph-cli/src/oversight/checks/keeper.rs	write	required	E1	changed
+rust/plangraph-cli/tests/keeper_claim_activity.rs	write	required	B1 X1	new
+rust/plangraph-cli/tests/oversight_operational.rs	write	required	E1	changed

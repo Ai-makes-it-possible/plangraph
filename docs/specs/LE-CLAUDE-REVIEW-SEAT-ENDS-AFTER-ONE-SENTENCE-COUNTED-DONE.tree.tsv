@@ -1,0 +1,10 @@
+path	disposition	budget	entry points	new or changed
+capabilities.toml	write	required	E1 B1	changed
+changelog.d/LE-CLAUDE-REVIEW-SEAT-ENDS-AFTER-ONE-SENTENCE-COUNTED-DONE.md	write	required	E1 B1	new
+docs-map.d/<fragment>.map	write	required	E1 B1	new
+docs/SPAWNER.md	write	required	E1 B1	changed
+docs/spawner-seats.md	write	required	E1 B1	changed
+rust/pg-spawnd/src/review_no_verdict_retry_tests.rs	write	required	E1 B1	new
+rust/pg-spawnd/src/review_retry.rs	write	required	E1 B1	changed
+rust/pg-spawnd/src/review_retry/no_verdict.rs	write	required	E1 B1	new
+rust/pg-spawnd/src/runs.rs	write	required	E1 B1	changed
