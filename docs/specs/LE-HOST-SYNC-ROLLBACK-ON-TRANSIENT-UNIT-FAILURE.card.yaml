@@ -1,0 +1,78 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-HOST-SYNC-ROLLBACK-ON-TRANSIENT-UNIT-FAILURE": {
+      "outcome": "Keep a verified scheduled host release when a newly failed unit recovers on its single rerun, and give host-sync inbox edits a bounded lock wait.",
+      "read_set": [
+        "rust/plangraph-cli/src/host_sync.rs",
+        "rust/plangraph-cli/src/atomic.rs",
+        "rust/plangraph-cli/src/host_sync_release.rs",
+        "rust/plangraph-cli/src/host_sync_release/refresh_main.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_cli.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_config.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_markers.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_restore.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_unit_owner.rs",
+        "rust/plangraph-cli/src/host_sync_release/units.rs",
+        "rust/plangraph-cli/src/oversight/finding.rs",
+        "rust/plangraph-cli/src/oversight/mod.rs",
+        "rust/worker-core/src/host_command.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout.rs",
+        "deploy/systemd/plangraph-host-sync.service",
+        "docs/specs/HOST-UNITS-ON-CURRENT.md",
+        "docs/specs/HOST-SYNC-OLD-CLI-INSTALLS-NEXT-RELEASE.md",
+        "docs/specs/HOST-SYNC-TIMER-CANARY-FIRST.md",
+        "docs/specs/PIPELINE-ROLLOUT-BINARY-DIGEST-READBACK.md",
+        "CONTRIBUTING.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/host_sync_release/rollout_health.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_preview.rs",
+        "rust/plangraph-cli/src/oversight/release.rs",
+        "rust/plangraph-cli/src/oversight/inbox.rs",
+        "rust/plangraph-cli/src/host_sync_release/process_reader.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/false_alarm.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/unit_regressions.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/review.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/first_cycle.rs",
+        "deploy/systemd/README.md",
+        "docs/host-tools.md",
+        "changelog.d/LE-HOST-SYNC-ROLLBACK-ON-TRANSIENT-UNIT-FAILURE.md"
+      ],
+      "exports": [
+        "E1 B1 B2 B3 plangraph host-sync run [CONFIG]",
+        "E2 B4 plangraph oversight inbox --role attended-impl --json --open",
+        "E3 B5 plangraph host-sync run --dry-run [CONFIG]",
+        "X1 transient_unit_failure_keeps_candidate_release",
+        "X2 reports_only_units_that_first_fail_after_activation",
+        "X3 reports_running_retry_as_new_only_when_last_invocation_did_not_fail",
+        "X4 review_fix_successful_user_start_job_supersedes_older_failure",
+        "X5 review_probe_is_excluded_from_release_health_by_default",
+        "X6 rollout_reverts_the_unit_change_instead_of_the_candidate_tip",
+        "X7 first_start_failure_does_not_restore_previous_release",
+        "X8 host_sync_inbox_waits_for_lock_until_deadline",
+        "X9 dry_run_previews_the_exact_release_without_writing_files",
+        "X10 process_reader_refusal_stages_release_with_one_alert"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "src/",
+        "deploy/manifest.toml",
+        "deploy/systemd/plangraph-host-sync.service",
+        "deploy/systemd/plangraph-host-sync.timer"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib process_reader_refusal_stages_release_with_one_alert",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 18000
+    }
+  }
+}
