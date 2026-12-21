@@ -639,6 +639,7 @@ pub fn reconcile_with(
     }
     let mut proposals = Vec::new();
     let mut refusals = std::collections::BTreeMap::new();
+    let mut deployment_pending = Vec::new();
     for row in close {
         proposals.push(json!({"action": "CLOSE", "item": row}));
     }
@@ -656,13 +657,17 @@ pub fn reconcile_with(
         let action = match tag {
             "decision_merge_only" => "CLOSE",
             "unmerged_work_or_lanes_unknown" => "SLICE-OPEN",
-            "deploy_pending" | "seats_missing" | "owner_hold" | "role_not_applicable" => continue,
+            "deploy_pending" => {
+                deployment_pending.push(row);
+                continue;
+            }
+            "seats_missing" | "owner_hold" | "role_not_applicable" => continue,
             _ => "RESCOPE",
         };
         proposals.push(json!({"action": action, "item": row}));
     }
     let batch = json!({"merged_not_done": count, "alert": alert, "refusals": refusals,
-                       "proposals": proposals});
+                       "proposals": proposals, "deployment_pending": deployment_pending});
     let text = batch.to_string();
     pg_worker_core::run::record_io::atomic_write_private(state, text.as_bytes())
         .map_err(|err| format!("write watcher state {}: {err}", state.display()))?;
