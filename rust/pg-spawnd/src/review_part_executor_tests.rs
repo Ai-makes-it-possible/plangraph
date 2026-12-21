@@ -1,5 +1,6 @@
 #[cfg(unix)]
 use super::*;
+use crate::launch::PreparedLaunch;
 
 /// A spare with a fully reusable target needs a family join even when other scopes are covered.
 #[cfg(unix)]
@@ -19,7 +20,7 @@ fn review_part_spare_reports_join_for_its_complete_subset() {
         "run_id":"run-reused","chosen_leg":leg,"status":"completed","exit_code":0,
         "stdout_tail":"VERDICT: PASS\n",
     }})];
-    let result = crate::review_part_executor::run(
+    let result = crate::review_part_executor::run::<PreparedLaunch>(
         &runs,
         state.path(),
         &args,
@@ -51,7 +52,7 @@ fn review_part_s13_spare_executor_persists_hard_launch_errors() {
         .clone();
     let leg = json!({"id":"opencode-go-deepseek-v4-flash"});
     let route = json!({"first_leg":leg,"legs":[leg]});
-    let result = crate::review_part_executor::run(
+    let result = crate::review_part_executor::run::<PreparedLaunch>(
         &runs,
         state.path(),
         &args,
@@ -105,7 +106,7 @@ fn review_part_s12_spare_executor_reports_capacity_refusal() {
         .flatten()
         .unwrap();
     for held in [Some(slot), None] {
-        let result = crate::review_part_executor::run(
+        let result = crate::review_part_executor::run::<PreparedLaunch>(
             &runs,
             state.path(),
             &args,
@@ -347,7 +348,7 @@ fn split_executor_does_not_retry_parameter_errors() {
             &scopes,
             &mut |_, _| {
                 launches += 1;
-                Err(crate::placement::parameter("invalid fixture diff_ref"))
+                Err::<PreparedLaunch, _>(crate::placement::parameter("invalid fixture diff_ref"))
             },
         )
         .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
@@ -387,7 +388,7 @@ fn split_executor_stops_after_repeated_launch_failures() {
         &scopes,
         &mut |_, _| {
             launches += 1;
-            Err(crate::errors::ToolError::Internal(
+            Err::<PreparedLaunch, _>(crate::errors::ToolError::Internal(
                 "launch adapter failed (exit 1)".into(),
             ))
         },

@@ -160,8 +160,9 @@ jobs:
           fi
           extra=()
           if [ "${{ github.event_name }}" = pull_request ] && { [ "${PR_ACTION:-}" = opened ] || [ "${PR_ACTION:-}" = labeled ]; }; then
-            if gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/statuses?per_page=100" > "$RUNNER_TEMP/statuses.json"; then
-              extra=(--statuses "$RUNNER_TEMP/statuses.json" --pr-number "$PR_NUMBER" --merge "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID")
+            if gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/statuses?per_page=100" > "$RUNNER_TEMP/statuses.json" &&
+              gh api "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/runs?head_sha=$HEAD_SHA&event=pull_request&per_page=100" > "$RUNNER_TEMP/runs.json"; then
+              extra=(--statuses "$RUNNER_TEMP/statuses.json" --runs "$RUNNER_TEMP/runs.json" --pr-number "$PR_NUMBER" --merge "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID")
             fi
           elif [ "${{ github.event_name }}" = push ] && [ -n "$LAND_CREATOR_ID" ]; then
             if gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/statuses?per_page=100" > "$RUNNER_TEMP/statuses.json"; then
@@ -170,14 +171,13 @@ jobs:
             fi
           fi
           if [ "${{ github.event_name }}" = merge_group ]; then
-            args=(--full)
+            args=(--full --base "$BASE_SHA")
           else
             args=(--event "${{ github.event_name }}"
               --base-ref "$PR_BASE_REF" --head-ref "$PR_HEAD_REF" --labels "$PR_LABELS"
               --base "$BASE_SHA" --head "$HEAD_SHA" "${extra[@]}")
           fi
           env -u GH_TOKEN cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci select "${args[@]}"
-          echo "base=$BASE_SHA" >> "$GITHUB_OUTPUT"
       # Resolve the source once so every shard uses the same weights even if another train lands mid-run.
       - name: Select timings from the latest green full run landed on main
         id: durations

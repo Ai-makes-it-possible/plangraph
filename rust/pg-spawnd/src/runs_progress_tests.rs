@@ -39,7 +39,7 @@ fn round_refusal_is_saved_before_launch_and_does_not_consume_a_round() {
                 "fixture",
                 json!("implement"),
                 json!({}),
-                |_, _| panic!("refused writer launched"),
+                |_, _| -> Result<PreparedLaunch, ToolError> { panic!("refused writer launched") },
             )
             .ok()
             .unwrap();

@@ -1,7 +1,7 @@
 //! Admit, persist and reconcile the attempts of each planned review part.
 use crate::{
     errors::ToolError,
-    launch::LaunchSpec,
+    launch::PreparedLaunch,
     placement::{parameter, Args},
     review_part_scope::{PartDispatch, ScopePlan},
     review_split::{admit_group, aggregate_group_seats, save_seat_group, SeatVerdict},
@@ -63,7 +63,7 @@ fn unix_seconds() -> u64 {
 
 /// Execute one family slot of a manifest under the spawner's normal admission policy.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn run(
+pub(crate) fn run<L: Into<PreparedLaunch>>(
     runs: &Runs,
     state: &Path,
     args: &Args,
@@ -74,7 +74,7 @@ pub(crate) fn run(
     cwd: &Path,
     dry: bool,
     scopes: &ScopePlan,
-    launch: &mut impl FnMut(&Path, &mut Value) -> Result<LaunchSpec, ToolError>,
+    launch: &mut impl FnMut(&Path, &mut Value) -> Result<L, ToolError>,
 ) -> Result<Value, ToolError> {
     let manifest = &scopes.plan.manifest;
     let manifest_digest = manifest.digest();

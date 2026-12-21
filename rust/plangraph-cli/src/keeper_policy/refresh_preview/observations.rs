@@ -119,7 +119,7 @@ fn warm_landings<'py>(
             }
         }
     }
-    py.warm_delivery_classes(git, project, index, &seen)?;
+    py.warm_delivery_classes(scan, git, project, index, &seen)?;
     let commits = py.json(&commits)?;
     let ci = scan.method("_adapter", &[&py.text("ci")?])?;
     let forge = timed(py, "merged_pr_for", false, || {

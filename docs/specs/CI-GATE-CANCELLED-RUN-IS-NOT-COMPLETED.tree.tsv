@@ -1,0 +1,8 @@
+rust/plangraph-cli/src/ci_select/evidence.rs	write	-	TRAIN_CI and duplicate	changed
+rust/plangraph-cli/src/ci_select/command.rs	write	-	select	changed
+rust/plangraph-cli/src/ci_select/policy_tests.rs	write	-	ci_select_landing_and_duplicate_evidence	changed
+rust/plangraph-cli/tests/ci_workflow_rules/tree_reuse.rs	write	-	selector and gate replay	changed
+.github/workflows/tests.yml	write	-	select job Rust CLI inputs	changed
+capabilities.toml	write	-	CI full pull request result reuse	changed
+docs/ci-gate.md	write	-	user-facing behavior	changed
+changelog.d/CI-GATE-CANCELLED-RUN-IS-NOT-COMPLETED.md	write	-	change entry	new

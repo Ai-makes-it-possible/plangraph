@@ -1,5 +1,6 @@
 use super::*;
 use crate::errors::{RefusalKind, ToolError};
+use crate::launch::PreparedLaunch;
 use pg_worker_core::run::record::Status;
 
 /// A fallback queue refusal replaces the earlier launch refusal for the same scope.
@@ -23,7 +24,7 @@ fn review_part_spare_reports_latest_refusal_for_one_scope() {
         .flatten()
         .unwrap();
     let first_reason = "seat_leg_limited: fixture-first quota";
-    let result = crate::review_part_executor::run(
+    let result = crate::review_part_executor::run::<PreparedLaunch>(
         &runs,
         state.path(),
         &args,

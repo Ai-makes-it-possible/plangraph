@@ -448,10 +448,19 @@ It warms the range before locking, closes in pages, and publishes or queues the 
 A complete apply advances the private state directory's cursors for successful repositories and retains pending keys.
 Failed repositories retain their cursors. The journal reports partial deliveries as `merged-part`.
 
-A landing whose changed paths are all under `docs/specs/`, `changelog.d/`,
-or `docs-map.d/*.map` supplies no delivery evidence. Keeper reports
-`spec_only_landing` in `listed` when every landing for the item is spec-only.
-A landing that also changes code can close the item through the usual gates.
+Keeper reports `spec_only_landing` when no contributing commit touches a path outside
+`docs/specs/`, `changelog.d/` and `docs-map.d/*.map`. Multi-item landings require the
+item's own `Plan-Item` on contributing commits. Untagged commits count for a single item.
+Merges of main supply no paths. See [plain merge evidence](site-config.md#plain-merge-evidence).
+
+The deployment scan reports `owner_hold` for missing feeder units on the local
+host while `feeder.off` is present. It uses the deploy role map for missing
+host and unit pairs, so a keeper-only host has no snapshot-pull requirement.
+When a row contains additional missing evidence, the row stays deployment
+pending without a row-level reason, and the feeder pairs carry their own hold
+disposition. The listed refusal retains `deploy_pending`.
+The hold and role exclusions explain the refusal in the report. Closing an
+item still requires Keeper's deployment evidence.
 
 Run `plangraph merge-close --keeper-scope --full` once to rebuild the historical
 index, apply eligible items, and seed the cursors. The same explicit command

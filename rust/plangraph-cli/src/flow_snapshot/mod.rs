@@ -130,11 +130,7 @@ pub(super) fn state_dir(env: &Env) -> Result<PathBuf, String> {
 }
 
 fn config_dir(env: &Env) -> Result<PathBuf, String> {
-    Ok(env
-        .get("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or(home(env)?.join(".config"))
-        .join("plangraph"))
+    Ok(crate::paths::config_from_env(&home(env)?, env))
 }
 
 pub(super) fn now() -> Result<u64, String> {

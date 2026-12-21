@@ -183,6 +183,7 @@ impl<'py> Session<'py> {
         for field in ["merge_close_decision", "require_seats"] {
             store.set(field, &cfg.attr(field)?)?;
         }
+        py.bind_plain_merge_projects(&store, config)?;
         let namespace = py.module("types")?.attr("SimpleNamespace")?;
         let db = cfg.attr("db_options")?;
         let dsn = db.method("get", &[&py.text("dsn")?])?;

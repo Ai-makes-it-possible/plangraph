@@ -1,0 +1,8 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/site/keeper_as/router_write.rs	write	120	Detect and parse router evidence and call the shared transport	new
+docs/site-config.md	write	12	Router evidence command and arguments	changed
+capabilities.toml	write	4	Router evidence capability	changed
+changelog.d/KEEPER-EVIDENCE-ROUTER-CLI.md	write	1	Release note	new
+rust/plangraph-cli/src/site/keeper_as.rs	write	35	Resolve the shared profile	changed
+rust/plangraph-cli/src/site/mod.rs	write	14	Dispatch the native write	changed
+rust/plangraph-cli/tests/site_keeper.rs	write	90	Exercise CLI with the fixture transport	changed

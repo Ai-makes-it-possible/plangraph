@@ -1,6 +1,6 @@
 //! Local runs; review quota fallthrough is supported; writer checks/continuation, delivery,
 //! dispatch refusal and D3622 liveness remain unported; packs/env use Python.
-use crate::{errors::ToolError, placement::Args};
+use crate::{errors::ToolError, launch::PreparedLaunch, placement::Args};
 use pg_worker_core::run::{
     record::{new_job_id, new_run_id, RunRecord, Status},
     slot_bind::BindError,
@@ -48,17 +48,14 @@ impl Runs {
             crate::launch::LaunchAdapter::from_env().request_for_launch(state, request, timeout)
         })
     }
-    fn spawn_using(
+    fn spawn_using<L: Into<PreparedLaunch>>(
         &self,
         state: &Path,
         args: &Args,
         host: &str,
         role: Value,
         plan: Value,
-        mut launch_adapter: impl FnMut(
-            &Path,
-            &mut Value,
-        ) -> Result<crate::launch::LaunchSpec, ToolError>,
+        mut launch_adapter: impl FnMut(&Path, &mut Value) -> Result<L, ToolError>,
     ) -> Result<Value, ToolError> {
         crate::lab::guard_prompt(args)?;
         let (run_id, job_id) = (new_run_id(), new_job_id());
@@ -94,9 +91,10 @@ impl Runs {
             "review_of":args.get("review_of"),
             "prompt":args["prompt"],"card":args["card"],"cwd":cwd.to_string_lossy(),"state":state.to_string_lossy()
         });
-        let mut launch = launch_adapter(state, &mut launch_req)?;
+        let mut launch = launch_adapter(state, &mut launch_req)?.into();
         if role == "review" && shadow.is_none() {
-            if let Some(scopes) = crate::review_part_scope::plan(args, &leg, &launch)? {
+            if let Some(scopes) = crate::review_part_scope::plan(args, &leg, &launch.spec)? {
+                drop(launch);
                 drop(admission);
                 return crate::review_part_executor::run(
                     self,
@@ -113,7 +111,7 @@ impl Runs {
                 );
             }
         }
-        let review = crate::prompt::prepare_launch(args, &leg, &mut launch, dry)?;
+        let review = crate::prompt::prepare_launch(args, &leg, &mut launch.spec, dry)?;
         crate::launch::verify_review_head(&launch_req, review.as_ref())?;
         let mut args = args.clone();
         args.insert(
@@ -158,12 +156,16 @@ impl Runs {
         leg: &Value,
         run_id: &str,
         job_id: &str,
-        mut launch: crate::launch::LaunchSpec,
+        launch: impl Into<PreparedLaunch>,
         review: Option<&crate::cli_review::Dispatch>,
         admission_fields: &Value,
         dry: bool,
         part: Option<&crate::review_part_scope::PartDispatch<'_>>,
     ) -> Result<Value, ToolError> {
+        let PreparedLaunch {
+            spec: mut launch,
+            cargo_target,
+        } = launch.into();
         let lab = crate::lab::Lab::load_or_warn();
         if lab.enabled {
             let repos = crate::prompt::repos();
@@ -375,7 +377,13 @@ impl Runs {
                 gateway,
             );
             if role == "review" {
-                finish = crate::review_cargo::finishing(state, run_id, &launch.env, finish);
+                finish = crate::review_cargo::finishing(
+                    state,
+                    run_id,
+                    &launch.env,
+                    cargo_target,
+                    finish,
+                );
             }
             let spec = RunSpec {
                 run_id: run_id.to_owned(),

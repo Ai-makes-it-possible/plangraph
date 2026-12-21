@@ -1,6 +1,47 @@
 //! Destination policy exercised through the real push bridge.
 use super::*;
 
+/// A shared integration merge does not fold either of its descendant tranches.
+#[test]
+fn stacked_tranche_shares_a_merge_without_folding_the_open_pr() {
+    let mut f = Fixture::new();
+    let repo = f.dir.path();
+    let shared = f.head.clone();
+    git(repo, &["checkout", "-qb", "open-tranche", &shared]);
+    git(
+        repo,
+        &[
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "open\n\nWriter: codex/gpt-test",
+        ],
+    );
+    let open = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["checkout", "-qb", "pushed-tranche", &shared]);
+    git(
+        repo,
+        &[
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "pushed\n\nWriter: codex/gpt-test",
+        ],
+    );
+    f.head = git(repo, &["rev-parse", "HEAD"]);
+    let tranche = pull(3, "open-tranche", &open, false, None);
+    let output = f.check("feature", &f.base, json!([tranche]));
+    assert!(output.status.success(), "{}", diagnostics(&output));
+
+    let output = f.check(
+        "feature",
+        &f.base,
+        json!([tranche, pull(1, "part", &f.part, false, None)]),
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", diagnostics(&output));
+    assert!(diagnostics(&output).contains(&format!("open_pr_merged {}", f.part)));
+}
+
 /// The offline bridge returns the Rust refusal alongside trailer violations.
 #[test]
 fn snapshot_refusal_is_reported_with_remaining_trailer_violations() {

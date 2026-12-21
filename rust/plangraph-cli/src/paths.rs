@@ -1,4 +1,17 @@
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    ffi::OsStr,
+    path::{Path, PathBuf},
+};
+
+/// Resolve the configuration directory for a captured command environment.
+pub(crate) fn config_from_env(home: &Path, env: &BTreeMap<String, String>) -> PathBuf {
+    pg_worker_core::host_projection::config_dir_with_xdg(
+        home,
+        env.get("XDG_CONFIG_HOME").map(OsStr::new),
+    )
+}
+
 pub fn state(home: &Path) -> PathBuf {
     std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)

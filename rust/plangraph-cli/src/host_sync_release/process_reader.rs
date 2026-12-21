@@ -1,5 +1,5 @@
 //! Promote the capability-bearing reader from the same landed release as hygiene.
-use super::{current_readback, git, state_path, Env, InstallHost, ReleaseReceipt};
+use super::{current_readback, git, state_path, Env, InstallHost, Readback, ReleaseReceipt};
 use crate::{
     land::{
         deploy_host::{RealSys, Sys},
@@ -106,7 +106,7 @@ pub(super) fn refresh(
 pub(super) fn promote(repo: &Path, home: &Path) -> io::Result<()> {
     let lock = fs::File::open(state_path(home).join("release-install.lock"))?;
     lock.try_lock_shared().map_err(io::Error::other)?;
-    let receipt = current_readback(repo, home, false, false)?;
+    let receipt = current_readback(repo, home, false, Readback::Promotion)?;
     let head = receipt["head"]
         .as_str()
         .ok_or_else(|| io::Error::other("release head missing"))?;
@@ -195,6 +195,7 @@ mod tests {
         let (repo, head) = landed_repo();
         let receipt = ReleaseReceipt {
             schema: 2,
+            units: Default::default(),
             build_head: head.clone(),
             activated_head: Some(head.clone()),
             rust_tree: String::new(),
@@ -275,7 +276,12 @@ mod tests {
                 &release,
                 artifacts.path(),
                 &names,
-                None,
+                (
+                    None,
+                    None,
+                    super::super::unit_plan::prepare(repo.path(), &release, home.path(), &[])
+                        .unwrap(),
+                ),
             )
             .unwrap();
             let receipt = ReleaseReceipt::load(&stamp, &release).unwrap();

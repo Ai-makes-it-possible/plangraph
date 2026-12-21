@@ -44,6 +44,27 @@ fn deploy_manifest_names_every_unit_file_and_binary_target() {
     assert!(problems.is_empty(), "\n{}", problems.join("\n"));
 }
 
+/// Refuse the retired landing-train timer even if both unit files are present again.
+#[test]
+fn deploy_manifest_rejects_reintroduced_landing_train_units() {
+    let manifest = Manifest::parse(
+        "[[unit]]\nname='pg-land-train-tick'\nfiles=['pg-land-train-tick.service','pg-land-train-tick.timer']\nhosts=['keeper']\nfirst_run='old tick'",
+    ).unwrap();
+    let units = [
+        "systemd/pg-land-train-tick.service",
+        "systemd/pg-land-train-tick.timer",
+    ]
+    .map(str::to_owned)
+    .into();
+    let problems = manifest.coverage(&units, &BTreeSet::new());
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.contains("retired") && problem.contains("pg-land-train-tick")),
+        "{problems:?}"
+    );
+}
+
 #[test]
 fn deploy_manifest_declares_every_path_a_unit_runs_a_binary_from_every_env_file_and_every_installer(
 ) {
@@ -289,16 +310,4 @@ fn oversight_service_continues_to_keeper_after_an_observer_failure() {
     assert!(commands.next().is_none());
     assert!(unit.contains("WorkingDirectory=%h/code/plangraph"));
     assert!(unit.contains("Environment=PYTHONPATH=%h/code/plangraph/src"));
-}
-
-/// A timer-started landing tick pulls network readiness into its start transaction.
-#[test]
-fn land_train_tick_waits_for_network_online() {
-    let unit = include_str!("../../../deploy/systemd/pg-land-train-tick.service");
-    assert!(unit
-        .lines()
-        .any(|line| line == "Wants=network-online.target"));
-    assert!(unit
-        .lines()
-        .any(|line| line == "After=network-online.target"));
 }

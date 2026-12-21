@@ -191,7 +191,11 @@ impl Cycle<'_> {
                 &self.sha,
                 self.home,
                 config.with_keeper_backup,
-                !self.dry_run,
+                if self.dry_run {
+                    super::super::Readback::Preview
+                } else {
+                    super::super::Readback::Full
+                },
             )
             .map_err(|error| error.to_string())
             {
