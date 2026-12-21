@@ -1,39 +1,43 @@
-# Verify the train gate and GO request expose the same lane-only test drops
+# Report the same lane-only test drops in the train gate and GO request
 
-plan_source: Supplied keeper item `plangraph:TRAIN-GATE-REPORT-LANE-TEST-DROPS`, folded into `plangraph:LE-INHERITED-LANE-SYNC-TEST-DROP-UNCHECKED`.
+plan_source: Supplied keeper item `plangraph:TRAIN-GATE-REPORT-LANE-TEST-DROPS`, depends on the shared advisory from `plangraph:LE-INHERITED-LANE-SYNC-TEST-DROP-UNCHECKED`.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: 4266feff29a6f38fac4bb4dbf1c860a8a338d0217abf2da7fe352ded1b832fea
-tree SHA-256: 891bf623d60edde4f8143c1471310c9374a3da737613c8c8f37f1263ea04dab2
+card SHA-256: 81c377e86ab3d82d4273faba37b853daed63aae44d7c91ae08197c71e29ce370
+tree SHA-256: a594e24c937f9a7d525515471b0005dcec96709cc004d79ba24c14fc0c7f3326
 evidence_after_deploy: Use the same receipt as the canonical spec and verify that the gate and GO request name the same dropping commit for the same train head.
 
 ## Objective
 
-Verify that the canonical lane-only test-drop advisory reports losses at both train boundaries without changing the gate exit.
+Expose the canonical lane-only advisory through the Rust train gate and GO request entry points.
 
 ## Decision sources
 
-The implementation contract, including losses already present at a recorded part tip, is [LE-INHERITED-LANE-SYNC-TEST-DROP-UNCHECKED](LE-INHERITED-LANE-SYNC-TEST-DROP-UNCHECKED.md). Main already provides the Rust inventory via `rust/pg-spawnd/src/cli.rs:324` and `rust/pg-spawnd/src/test_inventory.rs::names`.
+Use the report from [LE-INHERITED-LANE-SYNC-TEST-DROP-UNCHECKED](LE-INHERITED-LANE-SYNC-TEST-DROP-UNCHECKED.md) and the frozen included part heads from `rust/plangraph-cli/src/land/train.rs::Manifest`. `rust/plangraph-cli/src/land/cut_gate.rs::check` runs the base-pinned mandatory gate. `tools/merge_batch_util.py::go_key_block` supplies the existing GO facts used by `tools/merge_batch_land.py::cmd_go_req`. Require routing's Gate-Edit grant for the gate scope before implementation.
 
 ## State and ownership
 
-Use the canonical report, exact base, candidate and included part heads. The canonical item owns code, fixtures and Gate-Edit activation. This item owns the verification of matching report evidence.
+Bind the manifest base and candidate to the resolved Git revisions. Use the included PR numbers and heads from that manifest in both calls. Missing or stale report evidence is an advisory unavailability. Produce a fresh report from immutable history and leave the mandatory gate result intact. The GO adapter reads and writes a single request line and has no publishing or approval authority.
 
 ## Call paths
 
-Verify the gate warning and the GO-REQ fact immediately before PLAN through the Rust callers identified in the canonical spec. Follow the existing `tools/merge_batch_util.py::go_key_block` integration boundary when confirming the native replacements. The old Python paths and fixtures are read-only.
+- Add optional `--manifest FILE` to `plangraph land-train cut-check` via `rust/plangraph-cli/src/land/cut_gate.rs::run_cli`. Run the current pinned mandatory gate on the original exact base and head. With a manifest, emit the shared advisory on stderr on both success and refusal while retaining the original exit result. Calls without the flag keep their existing behavior.
+- Add `plangraph land-train go-req-report --repo DIR --manifest FILE --request-file FILE` in `rust/plangraph-cli/src/land/cli.rs::run_inner`. Accept the assembled request from the existing GO formatter as an input, verify its unique head matches the manifest, and insert the canonical compact `TEST-DROP` fact immediately before its unique PLAN block. Retain the original GO-KEYS, GO-DEFERRED, timeline and migration fields. Reject a stale, ambiguous or already annotated request. A valid request with unavailable report inputs carries an explicit unavailable advisory. Emit the result to stdout for the authorized orchestration caller to use.
 
 ## Reuse
 
-Use the existing inventory and the sole canonical advisory and fixtures. Confirm the complete dropped-test identity, part and full removal commit. An unavailable result cannot stand in for an empty report.
+Use the public `pg_worker_core::test_drop` API delivered by the prerequisite. Share manifest validation and rendering between the two commands in a single Rust adapter. Preserve the frozen GO formatter and mandatory gate as existing callers. This card adds the read-only Rust GO reporting step and the optional Rust train-gate advisory without replacing the mandatory gate.
 
 ## Tests
 
-Use the canonical `train_reports_lane_only_tests_dropped_by_sync_or_resolution` and `train_facts_show_an_empty_report_for_retained_or_restored_tests` fixtures. The canonical report tests are a prerequisite. Use the same report for the activated gate and GO-REQ verification.
+- New `cut_check_test_drop_preserves_gate_exit` in `rust/plangraph-cli/src/land/cut_check_tests.rs` (changed file) drives the actual cut-check entry with a pinned gate, a pre-tip loss and an invalid range. Assert unchanged mandatory accept/refuse statuses with the advisory enabled and disabled.
+- New `go_request_test_drop_matches_cut_check` in `rust/plangraph-cli/tests/landing_report.rs` (changed file) calls both installed Rust CLI consumers against one local Git train and a request with GO-KEYS, timeline, migration and PLAN. Assert identical JSON and exact head, part, identity and dropping SHA. Cover empty and unavailable advisories and refuse a request bound to another head. Preserve the existing formatter fixture unchanged.
 
 ## Non-goals
 
-This verification card has no implementation write set. The canonical work includes all caller port and grant dependencies.
+The canonical report and test inventory belong to the prerequisite. Python, workflow configuration and the protected merge queue remain outside this change.
 
 ## Acceptance
 
-Run the card check after the canonical change lands. Close verification only after comparing the two outputs and their exact head against the exercised fixture or the authorized live train. The report covers a pre-tip inherited sync, integration loss, retained and restored tests, and an unchanged mandatory gate result.
+Run both card targets and require both named fixtures to execute. Keep the GO request and gate advisory for the same pinned head. Use the reporting step in a live train only after routing records the grant and enables that caller.
+
+Resolve the named docs-map placeholders to the required filename hashes of their tree rows' source paths before implementation (`CONTRIBUTING.md:517`).

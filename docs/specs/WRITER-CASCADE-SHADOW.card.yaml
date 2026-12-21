@@ -19,8 +19,8 @@
         "rust/pg-spawnd/src/native_writer_sandbox_tests.rs",
         "rust/pg-spawnd/src/native_writer_commands.rs",
         "docs/writer-feeder.md",
-        "docs-map.d/fa47247aa77420f4f3839487d7e85c9653c0eac4b3b79fa9d637c71d874466c0.map",
-        "docs-map.d/29cdf78f8eaff94b66f42b2b5392029ab604b437ad8fd178776a9c1ed10e5b3a.map",
+        "docs-map.d/<writer-cascade>.map",
+        "docs-map.d/<writer-cascade-tests>.map",
         "capabilities.toml",
         "changelog.d/WRITER-CASCADE-SHADOW.md"
       ],
@@ -42,7 +42,11 @@
         "money",
         "live-step"
       ],
-      "estimate_tokens": 45968
+      "estimate_tokens": 45968,
+      "check_reads": [
+        "rust/plangraph-cli/src/feeder/writer_cascade_tests.rs",
+        "rust/pg-spawnd/src/native_writer_sandbox_tests.rs"
+      ]
     }
   }
 }

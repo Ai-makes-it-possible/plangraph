@@ -3,10 +3,10 @@ rust/plangraph-cli/src/land/cli.rs	write	36	build --on and legacy entry reuse; e
 rust/plangraph-cli/src/land/train.rs	write	28	optional, versioned predecessor provenance in build and candidate evidence	changed
 rust/plangraph-cli/src/land/mod.rs	write	4	register speculative module	changed
 rust/plangraph-cli/src/land/speculative.rs	write	225	new predecessor validation, candidate reparent and CAS promotion	new
-rust/plangraph-cli/src/land/speculative_tests.rs	write	270	local forge and ref-promotion fixtures	new
+rust/plangraph-cli/src/land/speculative_tests.rs	write	270	local forge and ref-promotion fixtures | new tests: speculative_next_refuses_while_predecessor_is_open, speculative_next_promotes_on_exact_merge_and_equal_trees, speculative_next_discards_on_main_move_or_tree_mismatch, speculative_next_rejects_wrong_ci_attempt_and_non_tested_ff_mode	new
 rust/plangraph-cli/src/land/go_land.rs	write	42	apply verification at tested-ff boundary when activated	changed
 docs/landing-train.md	write	38	flag, mode, refusal and evidence contract	changed
-docs-map.d/bbdb0954fb8a0ec8e6e508000b6f5040ba70932daec9056811d969b1d43c3f78.map	write	1	map rust/plangraph-cli/src/land/speculative.rs to the affected guide	new
-docs-map.d/690832506f375ef67555d6b867bf3bb524fc13189943e87bc60a3a28d12ab6d3.map	write	1	map rust/plangraph-cli/src/land/speculative_tests.rs to the affected guide	new
+docs-map.d/<speculative>.map	write	1	map rust/plangraph-cli/src/land/speculative.rs to the affected guide	new
+docs-map.d/<speculative-tests>.map	write	1	map rust/plangraph-cli/src/land/speculative_tests.rs to the affected guide	new
 capabilities.toml	write	8	update the existing capability or document the new surface	changed
 changelog.d/TRAIN-SPECULATIVE-NEXT.md	write	4	implementation and deploy disposition	new

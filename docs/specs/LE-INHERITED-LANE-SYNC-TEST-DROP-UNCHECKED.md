@@ -1,14 +1,14 @@
-# Report lane-only test drops from the train gate
+# Compute the shared lane-only test-drop advisory
 
 plan_source: Keeper item `plangraph:LE-INHERITED-LANE-SYNC-TEST-DROP-UNCHECKED`, `lessons/catalogue.jsonl:218`, D-6606, D-6618, D-6623, D-6624 and D-7133. Includes the report and pre-tip ancestry requirements of `plangraph:TRAIN-GATE-REPORT-LANE-TEST-DROPS`.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: 1821d95b06cbeae57cef70d266c041bf36a28acb265289a64ff319ecd15c0993
-tree SHA-256: d665cc72f6b7a78c0540067fc675492afcb1e572c2728e663f25d10c7c762d2a
-evidence_after_deploy: Keep the exact base, included part heads, candidate head, both report outputs and the resolved dropping commits from the next authorized train.
+card SHA-256: 4a2f3342db8ce4dbe90539e1c0f465632627e9c8de9c17561a25da2b05b90778
+tree SHA-256: 2b2c9b71428a1e2e2af756a582ae1a3f4d005413e1ee42d5ca92c7372458c83e
+evidence_after_deploy: Retain the advisory JSON with the exact base, part heads, candidate and dropping commits from a sealed Git replay.
 
 ## Objective
 
-Publish the same advisory for lane-only test losses in the commit gate and the train facts used by the PR body and GO request.
+Compute one head-bound Rust advisory for tests lost from included lanes.
 
 ## Decision sources
 
@@ -20,27 +20,34 @@ Read immutable Git objects. An included part's reviewed history can contain a la
 
 ## Call paths
 
-The sole Rust advisory is `pg-spawnd test-drop-report --base BASE --head TRAIN --parts FILE`. Each part row has an included PR and exact full head. Validate the snapshot binding before inspecting objects. Use one structured result, including an explicit empty or unavailable result, for the warning at the commit gate and the `TEST-DROP` fact before PLAN. Preserve GO-KEYS and GO-DEFERRED. The existing shared rendering edge is `tools/merge_batch_util.py::go_key_block`, reached by `tools/merge_batch_land.py::render_body` and `::cmd_go_req`. Those frozen Python callers identify the integration points for the Rust caller ports. The report can be built and exercised directly. Enabling it in either production consumer requires the corresponding Rust caller and a routing Gate-Edit grant for the protected gate path. Once enabled, both consumers use the same report and neither may synthesize a separate advisory. The report never changes the mandatory gate result.
+Expose the report in `pg_worker_core::test_drop` and through `pg-spawnd test-drop-report --base BASE --head TRAIN --parts FILE`. Each part row binds an included PR and exact full head. Validate the revisions and their Git relationships before inspecting objects. Return structured empty and unavailable outcomes as well as drops. The caller card [TRAIN-GATE-REPORT-LANE-TEST-DROPS](TRAIN-GATE-REPORT-LANE-TEST-DROPS.md) owns both consumers and its Gate-Edit prerequisite.
 
 ## Reuse
 
-Call the landed `rust/pg-spawnd/src/test_inventory.rs::names` traversal for Rust identities. Keep the existing `test-inventory` CLI at `rust/pg-spawnd/src/cli.rs:324` and its harness parity regression. Use `tools/ci_commit_gate.py::_test_names_from_content`, `_names_at`, `_commit_removes_test` and `_merge_removes_test` as the legacy parity oracle for path classification, Python, JavaScript, shell, and filename-only identity and merge behavior. The native gate port must reuse the Rust extractor from this advisory. Keep the historical gate and GO Python source and tests frozen. Share the native PR-body and GO-REQ fact rendering through the successor to `go_key_block`.
+Move the existing syntax-tree traversal in `rust/pg-spawnd/src/test_inventory.rs::names` to the public worker-core report module. The `test-inventory` CLI at `rust/pg-spawnd/src/cli.rs:324` calls that same implementation. Use the existing `syn` version and required parsing features in `rust/pg-spawnd/Cargo.toml`, with an explicit worker-core dependency and refreshed lockfile. Keep `syn` with `visit` as a spawner dev dependency for `rust/pg-spawnd/src/agent_view_guard_tests.rs:3`. Preserve the original inventory's command and test harness parity. Use `tools/ci_commit_gate.py::_test_names_from_content`, `_names_at`, `_commit_removes_test` and `_merge_removes_test` as read-only parity references for file and test identity semantics.
 
 ## Tests
 
-- `train_reports_lane_only_tests_dropped_by_sync_or_resolution` drives the real Rust advisory against an inherited sync with the loss before the pinned tip and against a train resolution after a pinned tip. The same bound report drives both consumers and carries the full dropping SHA, part and identity while preserving a zero gate exit for an otherwise valid fixture.
-- `train_facts_show_an_empty_report_for_retained_or_restored_tests` checks kept, restored, renamed, excluded and landing-base cases, with a separate unavailable result for a stale snapshot or unreadable object.
-- Preserve `rust_test_inventory_matches_the_cargo_test_harness` in `rust/pg-spawnd/tests/land_test_drop.rs:98`. Use the actual built binary. The common report contract has `head`, `status`, `drops` and `error`, with row fields `part_pr`, `part_head`, `path`, `test_name`, `file_evidence` and `removal_commit`.
-- Verify both native consumers through authorized caller fixtures. Use `rust/plangraph-cli/tests/landing_report.rs` as the existing GO placement fixture and preserve the GO-KEYS, timeline, and PLAN assertions when the Rust caller is available.
+All cases below run in `rust/pg-spawnd/tests/land_test_drop.rs` (changed file).
+
+- New `train_reports_lane_only_tests_dropped_by_sync_or_resolution` drives the advisory binary over an inherited sync with loss before the pinned tip and a train resolution after the pin. Assert the part, test identity, full removal commit and exact head.
+- New `train_facts_show_an_empty_report_for_retained_or_restored_tests` covers kept, restored, renamed, excluded and landing-base cases. Stale snapshots and unreadable objects yield unavailable.
+- Existing `rust_test_inventory_matches_the_cargo_test_harness` stays active through the shared inventory implementation (`rust/pg-spawnd/tests/land_test_drop.rs:98`). Use the actual built binary. The report contract has `head`, `status`, `drops` and `error`. Each drop has `part_pr`, `part_head`, `path`, `test_name`, `file_evidence` and `removal_commit`.
+
+| Test file | File change | Test IDs and status |
+| --- | --- | --- |
+| `rust/pg-spawnd/tests/land_test_drop.rs` | changed | new `train_reports_lane_only_tests_dropped_by_sync_or_resolution`, `train_facts_show_an_empty_report_for_retained_or_restored_tests`<br>retained `rust_test_inventory_matches_the_cargo_test_harness` |
 
 ## Non-goals
 
-Keep the current mandatory gate and base-test protection. One advisory serves both item keys. Source for frozen callers is read-only under D-7207.
+Gate and GO caller changes belong to the dependent card. The existing mandatory gate and the frozen Python source and fixtures retain their behavior.
 
 ## Acceptance
 
-Run `cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test land_test_drop` for the report and inventory. Before activation, confirm the Gate-Edit grant and amend the canonical card with the verified Rust consumer files and their executable gate and GO tests. The final deployed check compares the gate advisory and GO fact for the same head against the independently inspected Git history.
+Run the card's report and inventory fixture command. Require a sealed Git replay with the expected JSON for a named loss, an empty result for a restoration and an explicit unavailable result for incomplete evidence. The dependent card owns deployed parity.
+
+Resolve the named docs-map placeholders to the required filename hashes of their tree rows' source paths before implementation (`CONTRIBUTING.md:517`).
 
 ## Open questions
 
-- Can both native callers receive the existing pinned train snapshot? Use it where available. Otherwise require one typed snapshot from the same train producer before activating either consumer. Default to using the pinned snapshot and hold activation on a missing caller port.
+The consumer card resolves request and snapshot transport. The advisory accepts one typed, immutable request regardless of transport.

@@ -2,8 +2,8 @@
 
 plan_source: Supplied item `plangraph:WRITER-EFFORT-CHOSEN-BY-ORCHESTRATOR-NOT-GATED`, sb4 order, 2026-12-21 10:33 UTC.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: 7d750610ef0aeaead4cb1f275dd7344a1f69a386f62136fdd9877e52799c3e37
-tree SHA-256: 7616f0bc2bb47b26af8bd34b6433a52682033aefb6a087e012410daa82f6caae
+card SHA-256: 8656621d804afda484be814aaac723f40770fcc192b135049e39cb8a4dfcf051
+tree SHA-256: 9ecc0ff3d900198a80c6aece299554fb1db228df0e7f14cdc300193020649bd9
 evidence_after_deploy: No separate deploy beyond the normal spawner binary and its shipped model configuration.
 
 ## Objective
@@ -32,6 +32,10 @@ Use the shipped registry and the parent session propagation represented in `rust
 - `writer_effort_allowlist_refuses_other_supported_values_with_choices` checks omitted, invalid and valid lists. Exercise the existing catalog schema validation and assert the Rust loader rejects a value outside the model ladder.
 - `writer_effort_keeps_authorized_default_and_records_parent` covers omitted and null effort, argv, owner record and resume.
 
+| Test file | File change | Test IDs and status |
+| --- | --- | --- |
+| `rust/pg-spawnd/src/native_writer_host_tests.rs` | changed | new `writer_effort_all_supported_values_launch_without_decision`, `writer_effort_allowlist_refuses_other_supported_values_with_choices`, `writer_effort_keeps_authorized_default_and_records_parent` |
+
 ## Non-goals
 
 No web page, reviewer-policy change or utility function changes.
@@ -39,6 +43,8 @@ No web page, reviewer-policy change or utility function changes.
 ## Acceptance
 
 Run the card command. Check the installed defaults against the resolved ruling and use a stub executable for all four named efforts.
+
+Resolve the named docs-map placeholders to the required filename hashes of their tree rows' source paths before implementation (`CONTRIBUTING.md:517`).
 
 ## Open questions
 

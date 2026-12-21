@@ -3,14 +3,14 @@ rust/pg-spawnd/src/session/mod.rs	write	25	writer launch verification before reg
 rust/pg-spawnd/src/session/external_run.rs	write	40	pin batch, parent and host on registration and resume	changed
 rust/pg-spawnd/src/session/arguments.rs	write	12	require card for fresh writer role	changed
 rust/pg-spawnd/src/records_ps.rs	write	40	owner-derived batch projection	changed
-rust/pg-spawnd/tests/fleet_ps.rs	write	105	multi-host roster fixture	changed
-rust/pg-spawnd/tests/fleet_launch/records.rs	write	110	launch and duplicate batch fixtures	changed
-rust/pg-spawnd/tests/fleet_launch_parity.rs	write	32	List and dispatch the exact writer_batch_ledger_launch test via the custom harness	changed
+rust/pg-spawnd/tests/fleet_ps.rs	write	105	multi-host roster fixture | new tests: writer_batch_ledger_lists_live_writers_with_batch_and_host	changed
+rust/pg-spawnd/tests/fleet_launch/records.rs	write	110	launch and duplicate batch fixtures | new tests: writer_batch_ledger_refuses_writer_launch_without_card_or_batch, writer_batch_ledger_refuses_duplicate_batch_without_reason	changed
+rust/pg-spawnd/tests/fleet_launch_parity.rs	write	32	List and dispatch the exact writer_batch_ledger_launch test via the custom harness | new tests: writer_batch_ledger_launch	changed
 rust/plangraph-cli/src/handoff_form.rs	write	65	join handoff Writers to live child roster	changed
-rust/plangraph-cli/src/handoff_form_tests.rs	write	95	missing child and incomplete roster cases	changed
+rust/plangraph-cli/src/handoff_form_tests.rs	write	95	missing child and incomplete roster cases | new tests: handoff_writer_roster_fails_for_unlisted_live_child	changed
 skills/fleet-handoff/SKILL.md	write	15	roster-backed Writers field	changed
 docs/spawner-ps.md	write	18	writer batch fields and unknown host status	changed
 rust/plangraph-cli/src/landing_hosts.rs	write	34	stop_writers consumes verified roster for the merged batch	changed
-rust/plangraph-cli/tests/landing_hosts.rs	write	55	verify exact merged batch retires only matching owners	changed
+rust/plangraph-cli/tests/landing_hosts.rs	write	55	verify exact merged batch retires only matching owners | new tests: writer_batch_ledger_retires_only_the_merged_batch_owners	changed
 capabilities.toml	write	8	update the existing capability or document the new surface	changed
 changelog.d/WRITER-BATCH-LEDGER-ENFORCED.md	write	4	implementation and deploy disposition	new

@@ -21,7 +21,7 @@
         "tests/test_ui_hosts.py",
         "rust/pg-spawnd/src/adapter.rs",
         "src/plangraph/spawner/host_ready_source.py",
-        "rust/pg-spawnd/tests/native_writer_fixture/codex.rs"
+        "rust/pg-spawnd/tests/native_resume_route.rs"
       ],
       "write_set": [
         "deploy/feeder/policy.toml",
@@ -49,6 +49,7 @@
         "rust/pg-spawnd/tests/placement_spawn.rs",
         "rust/pg-spawnd/tests/native_writer.rs",
         "rust/pg-spawnd/tests/native_writer_fixture/card.rs",
+        "rust/pg-spawnd/tests/native_writer_fixture/codex.rs",
         "rust/pg-spawnd/tests/native_evidence.rs",
         "rust/pg-spawnd/tests/empty_diff_spawn.rs",
         "rust/pg-spawnd/tests/review_diff_split.rs",
@@ -117,14 +118,14 @@
         "capabilities.toml",
         "changelog.d/measured-writer-admission.md",
         "rust/pg-spawnd/src/native_writer_admission.rs",
-        "docs-map.d/f30e512ba51350a1231c9e2cf445ec05a0c08dcf3adce2488d1b2182aeffd8de.map",
+        "docs-map.d/<native-writer-admission>.map",
         "rust/pg-spawnd/src/native_writer_placement.rs",
-        "docs-map.d/273f543e7fa80169a225824f3bc1804cd049bf4859b2743b6eda406347ec1bba.map"
+        "docs-map.d/<native-writer-placement>.map"
       ],
       "exports": [
         "pg_worker_core::admission measured observations and decisions",
         "pg-spawnd native-writer-policy versioned measured-admission action",
-        "pg-spawnd native-writer-policy capacity legacy positional reply"
+        "legacy capacity, record, limit, writer-places, profile and occupancy replies"
       ],
       "forbid_paths": [
         ".github/",
@@ -133,7 +134,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_writer_policy && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_spawn placement_spawn_ && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib feeder_live_uses_shared_resource_decision_without_caps && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test host_idle_capacity && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib slots::",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_writer_policy && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_spawn placement_spawn_ && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib feeder_live_uses_shared_resource_decision_without_caps && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test host_idle_capacity && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib slots:: && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_writer && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_resume_route",
       "check_kind": "change",
       "heldout_check": null,
       "window_class": "256k",
@@ -142,7 +143,13 @@
         "migration",
         "public-contract"
       ],
-      "estimate_tokens": 108000
+      "estimate_tokens": 108000,
+      "check_reads": [
+        "rust/pg-spawnd/src/native_writer_policy.rs",
+        "rust/pg-spawnd/tests/placement_spawn.rs",
+        "rust/plangraph-cli/src/feeder/runtime/live_tests.rs",
+        "rust/worker-core/tests/host_idle_capacity.rs"
+      ]
     }
   }
 }

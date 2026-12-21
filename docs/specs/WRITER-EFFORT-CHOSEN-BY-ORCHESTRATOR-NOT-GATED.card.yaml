@@ -16,7 +16,7 @@
         "rust/pg-spawnd/src/native_writer_effort.rs",
         "rust/pg-spawnd/src/native_writer_host_tests.rs",
         "docs/native-codex-writer.md",
-        "docs-map.d/0fdadc5e9714ed896c8e1772bc5a6c9f015330b5f21205c7916f6bc03e7accfb.map",
+        "docs-map.d/<native-writer-effort>.map",
         "capabilities.toml",
         "changelog.d/WRITER-EFFORT-CHOSEN-BY-ORCHESTRATOR-NOT-GATED.md"
       ],
@@ -37,7 +37,10 @@
       "risk_tags": [
         "public-contract"
       ],
-      "estimate_tokens": 29536
+      "estimate_tokens": 29536,
+      "check_reads": [
+        "rust/pg-spawnd/src/native_writer_host_tests.rs"
+      ]
     }
   }
 }

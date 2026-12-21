@@ -34,7 +34,11 @@
       "risk_tags": [
         "public-contract"
       ],
-      "estimate_tokens": 22256
+      "estimate_tokens": 22256,
+      "check_reads": [
+        "rust/plangraph-cli/src/land/accept_tests.rs",
+        "rust/plangraph-cli/src/land/accept_policy.rs"
+      ]
     }
   }
 }

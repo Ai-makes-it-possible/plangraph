@@ -2,8 +2,8 @@
 
 plan_source: Supplied keeper digest and 2026-12-21 incident under D-7362/D-7363, with D-6480, D-6495, D-6612, D-6649, D-7028, D-7032 and D-7034.
 base commit: 1121cd96ab8169b5f2060d398bba54f26ec64fad
-card SHA-256: de1526fe7b60d0489276cd96f27c852e9cce63bb6507c376a350eca2cda1f22e
-tree SHA-256: 2cff05767ead6ab91193078aad7b735ba3fbe25dc886bd0f7cc2a493dbf37e5d
+card SHA-256: c782e7df19c09828ae70a08d45eca9c4e377558eaec3aa97dba3a6bac99f0e0d
+tree SHA-256: 0810758b96016f9620efb7076e5049b56fde8211f16dc465dc912d1157302cac
 evidence_after_deploy: On an owner-approved Windows-memory host, capture release and timer readback, automatic reclaim telemetry and writer/test wait and recovery receipts during a sustained WSL test workload.
 
 ## Objective
@@ -40,7 +40,7 @@ Install the checked release binary and units on the target, atomically reconcile
 
 ## Reuse
 
-Reuse the existing guard, timer, verified binary, release lock and target rollout receipts. Reuse the writer-cap PR's only admission reader, WSL memory probe and wait contract. Preserve the installation prerequisite in the existing HOST-CODE-SYNC rollout. Fleet candidate readiness from the placement spec does not replace the target preflight.
+Reuse the existing guard, timer, verified binary, release lock and target rollout receipts. Reuse the writer-cap PR's only admission reader, WSL memory probe and wait contract. Its preflight fixture owns writer-start evidence. Preserve the installation prerequisite in the existing HOST-CODE-SYNC rollout. Fleet candidate readiness from the placement spec does not replace the target preflight.
 
 ## Tests
 
@@ -48,7 +48,13 @@ Reuse the existing guard, timer, verified binary, release lock and target rollou
 - `wsl_guard_failed_activation_reconciles_on_retry` verifies incomplete receipt on failure and safe replay on the same target.
 - `wsl_guard_reclaims_below_floor_and_records_each_outcome` drives the timer's Rust command with fake readings and reclaim, testing below/equal-floor behavior, interop refusal, failed reclaim and unavailable post-sample. Assert exactly one cache drop for an eligible tick.
 - `affected_test_run_waits_for_windows_headroom_before_child` and `host_run_long_test_waits_on_execution_host` drive managed test launch with high guest RAM but low Windows RAM, then recovery. Assert no child during the wait and one child after recovery, with telemetry for each wait. Include stale telemetry, bounded expiry and both language workload fixtures through the same entry point.
-- The writer-cap PR's `placement_spawn_rechecks_resources_before_target_registration` must prove matching Windows-floor wait behavior and telemetry for writer starts.
+
+| Test file | File change | Test IDs and status |
+| --- | --- | --- |
+| `rust/plangraph-cli/tests/host_sync_rollout/wsl_guard.rs` | new | new `wsl_guard_rollout_applies_only_to_windows_policy`, `wsl_guard_failed_activation_reconciles_on_retry` |
+| `rust/pg-spawnd/tests/host_tools.rs` | changed | new `wsl_guard_reclaims_below_floor_and_records_each_outcome` |
+| `rust/plangraph-cli/tests/affected_test_run.rs` | changed | new `affected_test_run_waits_for_windows_headroom_before_child` |
+| `rust/plangraph-cli/tests/site_host_run.rs` | changed | new `host_run_long_test_waits_on_execution_host` |
 
 ## Non-goals
 
@@ -57,6 +63,8 @@ Keep reclaim to form (a), preserve Windows commit remediation as an operator dec
 ## Acceptance
 
 Run the card's checks after the shared admission contract is available. On the approved host, observe a 30-minute representative managed Rust and Python test load. Prove automatic reclaim without a root hand step, Windows free physical memory at or above the 12 GiB admission floor during the sustained phase, and successful admission above that floor. Capture one controlled below-floor writer and long-test wait and their later admissions with timestamps and reclaim evidence. Verify rollout readback, retire the manual stopgap and record CI and review acceptance. Python workloads here are existing test commands.
+
+Resolve the named docs-map placeholders to the required filename hashes of their tree rows' source paths before implementation (`CONTRIBUTING.md:517`).
 
 ## Open questions
 

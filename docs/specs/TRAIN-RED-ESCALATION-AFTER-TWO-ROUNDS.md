@@ -2,8 +2,8 @@
 
 plan_source: Supplied item `plangraph:TRAIN-RED-ESCALATION-AFTER-TWO-ROUNDS`, sb4 order, 2026-12-21 10:33 UTC.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: d2cf1d4a7f2940c494f2dcf03f76af4f12c9268b6345fc573b8705afeb084ea7
-tree SHA-256: 34fde8e3d24f51d45265f3be05895a1d32c6cecebcdc46a8830c3727f3e01d5d
+card SHA-256: c13afdbbda0b6906ad0814fc93aea89d8745b3731bf3898b56352332c2090e1f
+tree SHA-256: be06f8ec173f1dd434ef06ead3c7a9db1b44393281e3ae6a375e7e6027af4326
 evidence_after_deploy: After authorized rollout, query distinct completed CI attempts per landed lineage and compare with the historical four-to-six range for trains 9–11.
 
 ## Objective
@@ -28,10 +28,17 @@ Use `rust/plangraph-cli/src/land/split.rs::Session::red`, `stacks` and `with_des
 
 ## Tests
 
-- `red_escalation_two_distinct_rounds_drops_attributed_stack` drives the tick and driver transitions from a first failed attempt through a fix and second red. Assert the first round durably records a fix without a replacement or CI dispatch and the second holds transitive descendants and schedules the fresh replacement.
+- `red_escalation_two_distinct_rounds_drops_attributed_stack` drives the tick transition from a first failed attempt through a fix and second red. Assert the first round durably records a fix without a replacement or CI dispatch and the second holds transitive descendants and schedules the fresh replacement.
+- `red_escalation_driver_observes_the_same_two_round_threshold` checks the equivalent first and second red behavior at the driver entry.
 - `red_escalation_without_attribution_splits_by_stack` preserves inseparable stacks and keeps independently green work eligible.
 - `red_escalation_restart_keeps_count_without_double_dispatch` restarts after one red and after durable replacement publication.
 - `red_escalation_refuses_landing_on_different_tested_tree` drives GO validation with stale, forged-tree and valid replacement receipts.
+
+| Test file | File change | Test IDs and status |
+| --- | --- | --- |
+| `rust/plangraph-cli/src/land/tick_tests.rs` | changed | new `red_escalation_two_distinct_rounds_drops_attributed_stack`, `red_escalation_restart_keeps_count_without_double_dispatch` |
+| `rust/plangraph-cli/src/land/driver_tests.rs` | changed | new `red_escalation_driver_observes_the_same_two_round_threshold` |
+| `rust/plangraph-cli/src/land/red_escalation_tests.rs` | new | new `red_escalation_without_attribution_splits_by_stack`, `red_escalation_refuses_landing_on_different_tested_tree` |
 
 ## Non-goals
 
@@ -40,6 +47,8 @@ The existing protected queue and CI semantics retain their authority. The spec c
 ## Acceptance
 
 Run the card's fixture selection. The live comparison must identify its sample, CI definition, denominator and exact landed lineages.
+
+Resolve the named docs-map placeholders to the required filename hashes of their tree rows' source paths before implementation (`CONTRIBUTING.md:517`).
 
 ## Open questions
 

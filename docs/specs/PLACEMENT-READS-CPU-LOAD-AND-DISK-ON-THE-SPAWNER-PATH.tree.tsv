@@ -7,8 +7,8 @@ rust/plangraph-cli/src/feeder/sources.rs	write	32	Consume Rust-produced readines
 rust/worker-core/src/package_placement.rs	write	95	Use shared resource comparison and rank admitted hosts	changed
 rust/worker-core/src/package_placement_resources.rs	write	38	Carry measured inputs and threshold provenance into reports	changed
 rust/worker-core/tests/package_placement.rs	write	85	Assert shared resource boundaries and deterministic rank	changed
-rust/pg-spawnd/tests/placement_resources.rs	write	245	End-to-end local and remote readiness, rank and pre-exec recheck	new
+rust/pg-spawnd/tests/placement_resources.rs	write	245	End-to-end local and remote readiness, rank and pre-exec recheck | new tests: placement_spawn_prefers_lower_load_at_equal_ram, placement_spawn_refuses_load_ceiling_and_work_disk_floor, placement_spawn_keeper_build_override_routes_review_seats, host_ready_publishes_local_and_remote_resource_provenance	new
 docs/host-tools.md	write	40	Document the readiness and provenance contract	changed
 changelog.d/spawner-resource-placement.md	write	8	Document the spawner placement change	new
-docs-map.d/5d8a17501293137678af7c2d02a2d7244f3c4e895b657a45efcc39fd212cf1d0.map	write	1	Map the new spawner placement integration test to host tools documentation	new
-docs-map.d/9b680ded7a6571e69b6f0ada2d018a443b29c6cdbf95eb5702ac306c2b162bb0.map	write	1	Map the readiness publisher to host tools documentation	new
+docs-map.d/<placement-resources>.map	write	1	Map the new spawner placement integration test to host tools documentation for rust/pg-spawnd/tests/placement_resources.rs	new
+docs-map.d/<placement-readiness>.map	write	1	Map the readiness publisher to host tools documentation for rust/pg-spawnd/src/placement_readiness.rs	new

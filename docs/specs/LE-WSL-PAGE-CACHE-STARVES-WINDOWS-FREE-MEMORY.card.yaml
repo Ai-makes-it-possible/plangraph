@@ -29,7 +29,7 @@
         "rust/plangraph-cli/tests/site_host_run.rs",
         "docs/operations/worker-disks.md",
         "changelog.d/wsl-cache-reclaim.md",
-        "docs-map.d/c25cbaad2cbb9d0ea652434141f9644165cf184abfaea9778299ff651d079f4a.map"
+        "docs-map.d/<wsl-guard>.map"
       ],
       "exports": [
         "pg-spawnd host wsl-cache-guard --min-free-mb N",
@@ -43,7 +43,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd wsl_guard && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test host_tools wsl_guard && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout wsl_guard && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test affected_test_run affected_test_run_waits_for_windows_headroom_before_child && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test site_host_run host_run_long_test_waits_on_execution_host",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test host_tools wsl_guard && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout wsl_guard && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test affected_test_run affected_test_run_waits_for_windows_headroom_before_child && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test site_host_run host_run_long_test_waits_on_execution_host",
       "check_kind": "change",
       "heldout_check": null,
       "window_class": "128k",
@@ -51,7 +51,13 @@
         "live-step",
         "public-contract"
       ],
-      "estimate_tokens": 45000
+      "estimate_tokens": 45000,
+      "check_reads": [
+        "rust/plangraph-cli/tests/host_sync_rollout/wsl_guard.rs",
+        "rust/pg-spawnd/tests/host_tools.rs",
+        "rust/plangraph-cli/tests/affected_test_run.rs",
+        "rust/plangraph-cli/tests/site_host_run.rs"
+      ]
     }
   }
 }

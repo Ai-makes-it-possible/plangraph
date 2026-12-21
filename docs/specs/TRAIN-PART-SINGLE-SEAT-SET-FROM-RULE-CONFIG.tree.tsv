@@ -1,7 +1,7 @@
 path	disposition	budget	entry points	new or changed
-rust/plangraph-cli/src/land/accept_policy.rs	write	58	SingleSeats::configured and source, fallback and docs tests	changed
+rust/plangraph-cli/src/land/accept_policy.rs	write	58	SingleSeats::configured and source, fallback and docs tests | changed tests: documented_single_seats_match_the_route_policy | retained tests: single_seat_configuration_changes_eligibility	changed
 rust/plangraph-cli/src/land/accept.rs	write	16	gate source plumbing and output	changed
-rust/plangraph-cli/src/land/accept_tests.rs	write	60	end-to-end default and override coverage	changed
+rust/plangraph-cli/src/land/accept_tests.rs	write	60	end-to-end default and override coverage | new tests: single_seat_reports_bundled_rule_source_when_runtime_override_is_unset, single_seat_reports_explicit_missing_or_invalid_policy	changed
 docs/SPAWNER.md	write	8	Add a discoverable link to the canonical single-seat rules	changed
 docs/spawner-reliability.md	write	14	document provenance and fallback	changed
 docs/landing-train.md	write	10	document fallback boundary and retain refusal semantics	changed

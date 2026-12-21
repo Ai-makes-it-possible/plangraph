@@ -2,8 +2,8 @@
 
 plan_source: Supplied keeper digest, D-6967 and owner orders D-7362 and D-7363, 2026-12-21.
 base commit: 1121cd96ab8169b5f2060d398bba54f26ec64fad
-card SHA-256: b7051a23997d38095a40d63ab81757ef5dc330b02c343b05a0b4a18b077bfc14
-tree SHA-256: c223c67be97bd45aa5c6ffe71dfd7e355151e483754408337173133bcf963abc
+card SHA-256: 188c7a04cc1fcccd4e3a800b95543d108db8abcad77ed790cf3a1254ee38fba3
+tree SHA-256: 9e9f3cd656c1bce116ce84d644fbfe05406618a85c93be93294a65dbed508e23
 evidence_after_deploy: Place three build-capable review seats away from a keeper/controller host whose measured load per core meets or exceeds its configured build threshold, and retain all candidate decisions with the run receipts.
 
 ## Objective
@@ -39,6 +39,10 @@ Use `host_probe::CpuHeadroom`, the existing host probe transport and identity va
 - `placement_spawn_keeper_build_override_routes_review_seats` compares typed build and model-only requests on the same fixtures, including three consecutive review dispatches. Verify the lower build ceiling governs only applicable work and every admission has a receipt.
 - `host_ready_publishes_local_and_remote_resource_provenance` drives both transports with the same Rust probe contract and ensures a pinned forwarded host rechecks optimistic readiness. Confirm dry run starts no child.
 
+| Test file | File change | Test IDs and status |
+| --- | --- | --- |
+| `rust/pg-spawnd/tests/placement_resources.rs` | new | new `placement_spawn_prefers_lower_load_at_equal_ram`, `placement_spawn_refuses_load_ceiling_and_work_disk_floor`, `placement_spawn_keeper_build_override_routes_review_seats`, `host_ready_publishes_local_and_remote_resource_provenance` |
+
 ## Non-goals
 
 Leave route authorization, non-resource eligibility, reservation semantics, provider selection and guard installation with their existing owners. Use the one resource reader from the writer-cap PR.
@@ -46,6 +50,8 @@ Leave route authorization, non-resource eligibility, reservation semantics, prov
 ## Acceptance
 
 Run the card's checks. Capture real review receipts after deployment on a controller whose load has naturally crossed its configured build ceiling. Show three alternative placements and retain candidate and target decisions, including disk and RAM readings.
+
+Resolve the named docs-map placeholders to the required filename hashes of their tree rows' source paths before implementation (`CONTRIBUTING.md:517`).
 
 ## Open questions
 

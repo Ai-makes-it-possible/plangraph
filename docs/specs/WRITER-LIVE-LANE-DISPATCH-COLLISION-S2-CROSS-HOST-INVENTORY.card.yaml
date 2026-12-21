@@ -20,7 +20,7 @@
         "rust/pg-spawnd/tests/lane_admit.rs",
         "rust/pg-spawnd/tests/lane_admit/cross_host_inventory.rs",
         "docs/native-writer-progress-admission.md",
-        "docs-map.d/d4dec8adf942f6e531900c597b147bc984f589d0a777d708873729b24b9cab79.map",
+        "docs-map.d/<cross-host-inventory>.map",
         "capabilities.toml",
         "changelog.d/cross-host-writer-claim.md"
       ],
@@ -44,7 +44,10 @@
         "migration",
         "live-step"
       ],
-      "estimate_tokens": 41444
+      "estimate_tokens": 41444,
+      "check_reads": [
+        "rust/pg-spawnd/tests/lane_admit/cross_host_inventory.rs"
+      ]
     }
   }
 }

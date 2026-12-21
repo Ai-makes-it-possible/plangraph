@@ -2,8 +2,8 @@
 
 plan_source: Supplied item `plangraph:TRAIN-SPECULATIVE-NEXT`, sb4 order, 2026-12-21 10:33 UTC.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: 550440daa00859c9998c03b6425eb8c78d785dbd79525dfa523d630956b7868d
-tree SHA-256: cd3a7fc9da6b22994f92116bbc1c81a08df10985b8469799f85761db9f3b1cf1
+card SHA-256: 0c33a637074b26d7946b88d25eba53215c376d09d96985cdd7b6ec9da388fbf0
+tree SHA-256: c859cf4003f652c7af70ca20905843eb793bdbb35924f65550527d7fe80ab1a1
 evidence_after_deploy: With explicit landing authority, record two consecutive trains with overlapping full CI intervals, both final tree proofs and green main.
 
 ## Objective
@@ -33,6 +33,10 @@ Use `rust/plangraph-cli/src/land/ci_full.rs` for CI tree evidence, existing open
 - `speculative_next_discards_on_main_move_or_tree_mismatch` covers a newer same-tree tip, differing merge tree and a predecessor head replacement.
 - `speculative_next_rejects_wrong_ci_attempt_and_non_tested_ff_mode` invokes all promotion paths and simulates main moving after validation. Assert no ref moved.
 
+| Test file | File change | Test IDs and status |
+| --- | --- | --- |
+| `rust/plangraph-cli/src/land/speculative_tests.rs` | new | new `speculative_next_refuses_while_predecessor_is_open`, `speculative_next_promotes_on_exact_merge_and_equal_trees`, `speculative_next_discards_on_main_move_or_tree_mismatch`, `speculative_next_rejects_wrong_ci_attempt_and_non_tested_ff_mode` |
+
 ## Non-goals
 
 This spec grants no authority to reactivate a retired path, change protected main, add a workflow or edit Python policy.
@@ -40,6 +44,8 @@ This spec grants no authority to reactivate a retired path, change protected mai
 ## Acceptance
 
 Run the card command on a fixture remote. For an authorized live trial, capture predecessor PR/head and realized merge commit, candidate head/tree, CI run/attempt intervals and the promoted tip/tree.
+
+Resolve the named docs-map placeholders to the required filename hashes of their tree rows' source paths before implementation (`CONTRIBUTING.md:517`).
 
 ## Open questions
 

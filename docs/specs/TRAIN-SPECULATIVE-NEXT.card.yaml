@@ -18,8 +18,8 @@
         "rust/plangraph-cli/src/land/speculative_tests.rs",
         "rust/plangraph-cli/src/land/go_land.rs",
         "docs/landing-train.md",
-        "docs-map.d/bbdb0954fb8a0ec8e6e508000b6f5040ba70932daec9056811d969b1d43c3f78.map",
-        "docs-map.d/690832506f375ef67555d6b867bf3bb524fc13189943e87bc60a3a28d12ab6d3.map",
+        "docs-map.d/<speculative>.map",
+        "docs-map.d/<speculative-tests>.map",
         "capabilities.toml",
         "changelog.d/TRAIN-SPECULATIVE-NEXT.md"
       ],
@@ -42,7 +42,10 @@
         "public-contract",
         "live-step"
       ],
-      "estimate_tokens": 47684
+      "estimate_tokens": 47684,
+      "check_reads": [
+        "rust/plangraph-cli/src/land/speculative_tests.rs"
+      ]
     }
   }
 }

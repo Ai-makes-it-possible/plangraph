@@ -2,8 +2,8 @@
 
 plan_source: Supplied item `plangraph:TRAIN-GPT-ALONE-D6804`, sb4 order, 2026-12-21 10:33 UTC.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: 063fb0fd818d7afa3c9b21858a404f7c6fbd5a3fe4d046a94869e710c451c251
-tree SHA-256: 70882de1155d3937aebf189cea94adf14f28ce2f21841ab871370edd883f400f
+card SHA-256: 7f6470891955fd4b5e2d0d54add43951c45859212479294d42bd00a232d2714a
+tree SHA-256: a5b7f1b0e26c2334fc4fcb05af4b72100864a997fc40351f439788d5d6d7ec80
 evidence_after_deploy: Record routing's current decision and deploy disposition for the landing binary in the implementation fragment.
 
 ## Objective
@@ -31,6 +31,11 @@ Use `pg_worker_core::writer_families::keeper_families`, the existing Rust helper
 - `gpt_high_with_metadata_and_another_writer_family_counts_alone_through_accept_gate` feeds a real receipt and run record, then varies effort, decision, head and writer-family membership one at a time.
 - `gpt_high_with_metadata_refuses_mixed_blank_unknown_and_same_family` covers empty and partially invalid arrays.
 - `the_isolation_probe_fails_when_the_import_fails` and `resolver_is_the_installed_one_not_the_checkout` exercise the same resolver invocation with an unavailable installation and a competing checkout import. Tests live in the `writer_families` module.
+
+| Test file | File change | Test IDs and status |
+| --- | --- | --- |
+| `rust/plangraph-cli/src/land/accept_tests.rs` | changed | new `gpt_high_with_metadata_and_another_writer_family_counts_alone_through_accept_gate`, `gpt_high_with_metadata_refuses_mixed_blank_unknown_and_same_family` |
+| `rust/worker-core/src/writer_families_tests.rs` | changed | new `the_isolation_probe_fails_when_the_import_fails`, `resolver_is_the_installed_one_not_the_checkout` |
 
 ## Non-goals
 

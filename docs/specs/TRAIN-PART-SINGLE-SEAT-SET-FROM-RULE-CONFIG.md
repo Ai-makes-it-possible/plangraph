@@ -2,8 +2,8 @@
 
 plan_source: Supplied item `plangraph:TRAIN-PART-SINGLE-SEAT-SET-FROM-RULE-CONFIG`, sb4 order, 2026-12-21 10:33 UTC.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: 1f457f44fad0bafaf12360d99a96aba8aff158768df9a7473cafd6760e47434c
-tree SHA-256: 2729a98ed1a43efb75ee5d79e381c28bdadc239b71b4f4ec2dfa27a2ef62335d
+card SHA-256: db83c6441942d4dc535b94ba71428e9aa50b504c97029de691b1e5e7bb54f9cd
+tree SHA-256: 733a3dd4a38dc39b8a29f9465f023c5f504158d5dedc8a46148f4d4fafaea83e
 evidence_after_deploy: No separate deploy beyond the installed landing binary. On the next authorized build retain the manifest rule per part and the selected rule source.
 
 ## Objective
@@ -32,6 +32,11 @@ Reuse `SingleSeats::parse`, `Rule::qualifies`, and `documented_single_seats_matc
 - `single_seat_reports_explicit_missing_or_invalid_policy` exercises the selected error contract and checks malformed policy remains a refusal.
 - Extend `documented_single_seats_match_the_route_policy` to reject a wrong SPAWNER link or canonical rule mismatch.
 - Preserve `single_seat_configuration_changes_eligibility` and the expiry suite.
+
+| Test file | File change | Test IDs and status |
+| --- | --- | --- |
+| `rust/plangraph-cli/src/land/accept_tests.rs` | changed | new `single_seat_reports_bundled_rule_source_when_runtime_override_is_unset`, `single_seat_reports_explicit_missing_or_invalid_policy` |
+| `rust/plangraph-cli/src/land/accept_policy.rs` | changed | changed `documented_single_seats_match_the_route_policy`<br>retained `single_seat_configuration_changes_eligibility` |
 
 ## Non-goals
 

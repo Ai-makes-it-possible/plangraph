@@ -2,34 +2,42 @@
   "project": "plangraph",
   "cards": {
     "LE-INHERITED-LANE-SYNC-TEST-DROP-UNCHECKED": {
-      "outcome": "Provide the one Rust lane-only test-drop advisory and integrate its results through the authorized Rust train gate and GO consumers.",
+      "outcome": "Compute the head-bound lane-only test-drop advisory in Rust and expose it through a shared API and the pg-spawnd CLI.",
       "read_set": [
         "lessons/catalogue.jsonl",
         "tools/ci_commit_gate.py",
         "tools/merge_batch_util.py",
         "tools/merge_batch_land.py",
         "rust/plangraph-cli/src/land/train.rs",
-        "rust/pg-spawnd/src/test_inventory.rs",
         "rust/plangraph-cli/tests/landing_report.rs",
         "tests/test_ci_commit_gate_merges.py",
         "tests/test_merge_batch_land.py",
-        "tests/test_ci_commit_gate.py"
+        "tests/test_ci_commit_gate.py",
+        "docs/specs/TRAIN-GATE-REPORT-LANE-TEST-DROPS.md",
+        "rust/pg-spawnd/src/agent_view_guard_tests.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/cli.rs",
         "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/test_inventory.rs",
         "rust/pg-spawnd/src/test_drop.rs",
+        "rust/worker-core/src/test_drop.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust/pg-spawnd/Cargo.toml",
         "rust/pg-spawnd/tests/land_test_drop.rs",
         "docs/ci-gate.md",
         "docs/landing-train.md",
         "docs-map.d/unmapped.json",
-        "docs-map.d/c8f4a13e7567052141756157018af49fcf695f8af7f79492e0946d7a9d7ff15d.map",
-        "docs-map.d/325833e47acf438e4915d8ede987a73eb42517078b30584bc89ddd4452136a13.map",
-        "changelog.d/inherited-lane-sync-test-drop.md"
+        "docs-map.d/<land-test-drop>.map",
+        "changelog.d/inherited-lane-sync-test-drop.md",
+        "docs-map.d/<spawner-test-drop>.map",
+        "docs-map.d/<core-test-drop>.map"
       ],
       "exports": [
-        "pg-spawnd test-drop-report",
-        "head-bound TEST-DROP report"
+        "pg_worker_core::test_drop report and inventory",
+        "pg-spawnd test-drop-report"
       ],
       "forbid_paths": [
         ".github/",
@@ -46,7 +54,10 @@
       "risk_tags": [
         "public-contract"
       ],
-      "estimate_tokens": 46000
+      "estimate_tokens": 46000,
+      "check_reads": [
+        "rust/pg-spawnd/tests/land_test_drop.rs"
+      ]
     }
   }
 }

@@ -2,8 +2,8 @@
 
 plan_source: Supplied item `plangraph:WRITER-CAP-TRIM`, sb4 order, 2026-12-21 10:33 UTC.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: cab1892e0663c5238bd980a543acdf06e19048fc1014a4be0da0d934c7df1c2d
-tree SHA-256: b9597260ecb7b739e382653d486c103a2d3e5ad961da62e4aad8befe5c5bab4a
+card SHA-256: 02ba5dc76262467af8bf4cf9a006c6081ff3dba04818792d53bc50e5523d1c5d
+tree SHA-256: 619beb78d4c4c60a6790ea77dfefd22c70b7e4f783fda33c07d802687d6f254c
 evidence_after_deploy: Record the deploy disposition and a before/after busy-cap report if the installed admission path is rolled out.
 
 ## Objective
@@ -32,6 +32,11 @@ Use existing inventory, final protection, run/PID evidence and cargo-pool leases
 - `test_busy_primary_build_units_survive_admission_trim` protects a live primary build and checks continued refusal.
 - `writer_trim_mode_preserves_leased_and_review_slots` covers nested mounts, stale inventories, incomplete process evidence and reacquired leases.
 
+| Test file | File change | Test IDs and status |
+| --- | --- | --- |
+| `rust/pg-spawnd/tests/host_tools.rs` | changed | new `test_busy_cap_trims_idle_slot_and_remeasures_before_deciding`, `test_busy_primary_build_units_survive_admission_trim` |
+| `rust/worker-core/src/bin/pg_disk_hygiene/writer_trim_tests.rs` | new | new `writer_trim_mode_preserves_leased_and_review_slots` |
+
 ## Non-goals
 
 No age-based trim, review pool cleanup or new Python policy. Review deletion safety before enabling live use.
@@ -39,6 +44,8 @@ No age-based trim, review pool cleanup or new Python policy. Review deletion saf
 ## Acceptance
 
 Run the card checks in order and verify an admission succeeds only after remeasurement. Keep the legacy tests frozen.
+
+Resolve the named docs-map placeholders to the required filename hashes of their tree rows' source paths before implementation (`CONTRIBUTING.md:517`).
 
 ## Open questions
 

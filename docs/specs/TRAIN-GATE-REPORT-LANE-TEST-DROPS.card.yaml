@@ -2,18 +2,33 @@
   "project": "plangraph",
   "cards": {
     "TRAIN-GATE-REPORT-LANE-TEST-DROPS": {
-      "outcome": "Verify the canonical lane-only test-drop report in the train gate and GO request.",
+      "outcome": "Publish the canonical lane-only TEST-DROP advisory from the Rust train gate and GO request consumers.",
       "read_set": [
         "docs/specs/LE-INHERITED-LANE-SYNC-TEST-DROP-UNCHECKED.md",
         "docs/specs/LE-INHERITED-LANE-SYNC-TEST-DROP-UNCHECKED.card.yaml",
+        "rust/plangraph-cli/src/land/train.rs",
         "rust/pg-spawnd/tests/land_test_drop.rs",
-        "rust/plangraph-cli/tests/landing_report.rs",
         "tools/ci_commit_gate.py",
         "tools/merge_batch_util.py",
-        "tools/merge_batch_land.py"
+        "tools/merge_batch_land.py",
+        "rust/worker-core/src/lib.rs"
       ],
-      "write_set": [],
-      "exports": [],
+      "write_set": [
+        "rust/plangraph-cli/src/land/cli.rs",
+        "rust/plangraph-cli/src/land/mod.rs",
+        "rust/plangraph-cli/src/land/cut_gate.rs",
+        "rust/plangraph-cli/src/land/test_drop_report.rs",
+        "rust/plangraph-cli/src/land/cut_check_tests.rs",
+        "rust/plangraph-cli/tests/landing_report.rs",
+        "docs/ci-gate.md",
+        "docs/landing-train.md",
+        "docs-map.d/<train-test-drop-report>.map",
+        "changelog.d/train-test-drop-consumers.md"
+      ],
+      "exports": [
+        "land-train cut-check --manifest",
+        "land-train go-req-report"
+      ],
       "forbid_paths": [
         ".github/",
         "tools/new_code_allowlist.txt"
@@ -21,7 +36,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test land_test_drop",
+      "check_cmd": "bash -e -o pipefail -c 'cargo test --offline --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib cut_check_test_drop_preserves_gate_exit | grep -F \"cut_check_test_drop_preserves_gate_exit ... ok\"; cargo test --offline --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test landing_report go_request_test_drop_matches_cut_check -- --exact | grep -Fx \"test go_request_test_drop_matches_cut_check ... ok\"'",
       "heldout_check": null,
       "window_class": "256k",
       "risk_tags": [
@@ -29,9 +44,9 @@
         "live-step"
       ],
       "estimate_tokens": 12000,
-      "check_kind": "regression",
+      "check_kind": "change",
       "check_reads": [
-        "rust/pg-spawnd/tests/land_test_drop.rs",
+        "rust/plangraph-cli/src/land/cut_check_tests.rs",
         "rust/plangraph-cli/tests/landing_report.rs"
       ]
     }

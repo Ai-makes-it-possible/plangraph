@@ -1,11 +1,11 @@
 path	disposition	budget	entry points	new or changed
 rust/pg-spawnd/src/native_writer_commands.rs	write	28	Trigger the narrow trim from native target cargo admission	changed
-rust/pg-spawnd/tests/host_tools.rs	write	105	Exercise native-writer target preflight and its busy-cap retry	changed
+rust/pg-spawnd/tests/host_tools.rs	write	105	Exercise native-writer target preflight and its busy-cap retry | new tests: test_busy_cap_trims_idle_slot_and_remeasures_before_deciding, test_busy_primary_build_units_survive_admission_trim	changed
 rust/worker-core/src/bin/pg-disk-hygiene.rs	write	25	dispatch writer-only trim mode through focused module	changed
 rust/worker-core/src/bin/pg_disk_hygiene/writer_trim.rs	write	150	independent slot lease and final protection	new
-rust/worker-core/src/bin/pg_disk_hygiene/writer_trim_tests.rs	write	165	leased, primary and review fixtures	new
+rust/worker-core/src/bin/pg_disk_hygiene/writer_trim_tests.rs	write	165	leased, primary and review fixtures | new tests: writer_trim_mode_preserves_leased_and_review_slots	new
 docs/native-codex-writer.md	write	15	bounded trim and refusal evidence	changed
-docs-map.d/c22f7ef0bfd356c2f82df0a03e40f3f017c163532464b3e2d2782b3c2bf851e9.map	write	1	map rust/worker-core/src/bin/pg_disk_hygiene/writer_trim.rs to the affected guide	new
-docs-map.d/cb951e4cf5bdefbef6b671b544588a678b220597ba3887f86dbddaf8df65e81b.map	write	1	map rust/worker-core/src/bin/pg_disk_hygiene/writer_trim_tests.rs to the affected guide	new
+docs-map.d/<writer-trim>.map	write	1	map rust/worker-core/src/bin/pg_disk_hygiene/writer_trim.rs to the affected guide	new
+docs-map.d/<writer-trim-tests>.map	write	1	map rust/worker-core/src/bin/pg_disk_hygiene/writer_trim_tests.rs to the affected guide	new
 capabilities.toml	write	8	update the existing capability or document the new surface	changed
 changelog.d/WRITER-CAP-TRIM.md	write	4	implementation and deploy disposition	new

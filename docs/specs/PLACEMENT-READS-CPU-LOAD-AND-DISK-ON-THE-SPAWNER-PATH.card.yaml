@@ -27,8 +27,8 @@
         "rust/pg-spawnd/tests/placement_resources.rs",
         "docs/host-tools.md",
         "changelog.d/spawner-resource-placement.md",
-        "docs-map.d/5d8a17501293137678af7c2d02a2d7244f3c4e895b657a45efcc39fd212cf1d0.map",
-        "docs-map.d/9b680ded7a6571e69b6f0ada2d018a443b29c6cdbf95eb5702ac306c2b162bb0.map"
+        "docs-map.d/<placement-resources>.map",
+        "docs-map.d/<placement-readiness>.map"
       ],
       "exports": [
         "pg-spawnd probe readiness observation",
@@ -49,7 +49,10 @@
         "live-step",
         "public-contract"
       ],
-      "estimate_tokens": 30000
+      "estimate_tokens": 30000,
+      "check_reads": [
+        "rust/pg-spawnd/tests/placement_resources.rs"
+      ]
     }
   }
 }

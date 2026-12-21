@@ -45,7 +45,14 @@
         "public-contract",
         "live-step"
       ],
-      "estimate_tokens": 40924
+      "estimate_tokens": 40924,
+      "check_reads": [
+        "rust/pg-spawnd/tests/fleet_launch/records.rs",
+        "rust/pg-spawnd/tests/fleet_launch_parity.rs",
+        "rust/pg-spawnd/tests/fleet_ps.rs",
+        "rust/plangraph-cli/src/handoff_form_tests.rs",
+        "rust/plangraph-cli/tests/landing_hosts.rs"
+      ]
     }
   }
 }

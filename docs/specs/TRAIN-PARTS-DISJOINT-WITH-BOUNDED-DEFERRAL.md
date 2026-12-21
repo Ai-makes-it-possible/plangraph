@@ -2,8 +2,8 @@
 
 plan_source: Supplied item `plangraph:TRAIN-PARTS-DISJOINT-WITH-BOUNDED-DEFERRAL`, sb4 order, 2026-12-21 10:33 UTC.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: b368975e42827c06907447afd0418c43aa69bb6db94aeb0e0f160366e1fa9deb
-tree SHA-256: e79256d9ef6f5ef36d279d134aa6e5f9f38d3f6b8745d07690cd7a359c05e600
+card SHA-256: 8babc163f8fc596b1f2ed1d7a19431d60eab08c7cf9560c8aeaa44d89d5225d4
+tree SHA-256: 9066e597f03db55bda2cafd06fac220458d61a5650c3f3604d59ce8f9c94f15c
 evidence_after_deploy: On an authorized replay or rollout, report shared-path pair fraction, longest overlap or target wait, conflicts and every above-target candidate's reason.
 
 ## Objective
@@ -16,7 +16,7 @@ Start only after routing records D-6679 decision 5, `plangraph:LAND-ROLLOUT-SHAD
 
 ## State and ownership
 
-Persist each distinct settled selection position and each head's overlap/target deferral age in the coordinator's current journal. Failed freezes, retries and dry runs don't advance age. Keep age for unchanged heads across restart. Reset on successful inclusion or deliberate withdrawal. Record all READY decisions against the frozen snapshot, including the blocking part/path for Overlap, configured target for Target, capacity for Cap, a concrete unlanded parent and existing conflict reasons. Keep dependency-closed stacks. Due work is prioritized ahead of discretionary overlap decisions, subject to the hard cap and independent blockers.
+Persist each distinct settled selection position and each head's overlap/target deferral age in the coordinator's current journal. Failed freezes, retries and dry runs don't advance age. Keep age for unchanged heads across restart. Reset on successful inclusion or deliberate withdrawal. Record all READY decisions against the frozen snapshot, including the blocking part/path for Overlap, configured target for Target, capacity for Cap, a concrete unlanded parent and existing conflict reasons. Keep dependency-closed stacks. Due work is prioritized ahead of discretionary overlap decisions, subject to the configured target, hard cap and independent blockers.
 
 ## Call paths
 
@@ -29,9 +29,13 @@ Add the workspace `pg-train-model` path dependency to the landing CLI and update
 ## Tests
 
 - `bounded_deferral_nine_common_path_parts_land_one_one_seven` drives the builder with policy (a), including a shared documentation path.
-- `bounded_deferral_caps_101_due_parts_with_one_cap_reason` uses `target = cap = 100` and checks stable ordering and reentry of the last part. With a lower target, the model returns Target after the target is filled even for due parts (`rust/pg-train-model/src/dynamics/rules.rs:95`). Add `bounded_deferral_matches_model_at_target_and_cap` to compare both cases at the production selection and verification doors.
+- `bounded_deferral_caps_101_due_parts_with_one_cap_reason` uses `target = cap = 100` and checks stable ordering and reentry of the last part. With a lower target, the model returns Target after the target is filled even for due parts (`rust/pg-train-model/src/dynamics/rules.rs:98`). Add `bounded_deferral_matches_model_at_target_and_cap` to compare both cases at the production selection and verification doors.
 - `bounded_deferral_verifier_requires_every_ready_reason` deletes or alters a disposition after build and proves refusal.
 - `bounded_deferral_persists_age_and_refuses_reverted_train_10_parent` restarts between selections and uses a parent included then reverted while its SHA remains an ancestor.
+
+| Test file | File change | Test IDs and status |
+| --- | --- | --- |
+| `rust/plangraph-cli/src/land/deferral_tests.rs` | new | new `bounded_deferral_nine_common_path_parts_land_one_one_seven`, `bounded_deferral_caps_101_due_parts_with_one_cap_reason`, `bounded_deferral_matches_model_at_target_and_cap`, `bounded_deferral_verifier_requires_every_ready_reason`, `bounded_deferral_persists_age_and_refuses_reverted_train_10_parent` |
 
 ## Non-goals
 
@@ -40,6 +44,8 @@ The rule does not take effect early, retire append-only handling or change the c
 ## Acceptance
 
 Run the card command and compare matched replay windows against the stated 169/295 pair baseline. Report the chosen bound and actual age at inclusion, conflict count, oversize reason, and any dependency blockers separately.
+
+Resolve the named docs-map placeholders to the required filename hashes of their tree rows' source paths before implementation (`CONTRIBUTING.md:517`).
 
 ## Open questions
 

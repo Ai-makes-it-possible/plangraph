@@ -2,8 +2,8 @@
 
 plan_source: Supplied item `plangraph:WRITER-LIVE-LANE-DISPATCH-COLLISION`, sb4 order, 2026-12-21 10:33 UTC.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: 82205ea323f2bc615a73c9f02d1fae12bb15a7069e6e1fe6c1413403fc81fa53
-tree SHA-256: c2f67fdbf5f286b48b05a98f05d81195e2d06863ebbede54095196d4e7fc1204
+card SHA-256: a288047fe193a17d89562c13d60464c867d91fb5981e67cc5735b1ff194c194b
+tree SHA-256: f148924e2da4d2291c94f46f69f6e9392622a6b3d51508721c75797fc9650089
 evidence_after_deploy: No separate deploy beyond the spawner binary. Retain paired admission traces showing the same held lane and applied reason.
 
 ## Objective
@@ -20,7 +20,7 @@ Keep the requested reason in private launch input and use a typed shared result 
 
 ## Call paths
 
-Return structured holder data from `rust/pg-spawnd/src/lane_keeper.rs::admit` through `lane_launch.rs::check_writer_lanes`. Keep the request and result distinct in `session/external_run.rs::fresh_prompt_with` and `::recheck_with`. Pass the rechecked result from `session/mod.rs` to registration. Have `lane_admit.rs::admit_with` put the result on the admitted card and `lane_guard.rs::publish_marker` persist that evidence on the native run. Inspect the secondary `native_batch_admission.rs::check_scope` boundary to ensure a valid applied override and a hard native ownership collision retain their documented handling. If routing authorizes local lane overrides too, include that exact boundary and its tests in a revised card before dispatch.
+Return structured holder data from `rust/pg-spawnd/src/lane_keeper.rs::admit` through `lane_launch.rs::check_writer_lanes`. Keep the request and result distinct in `rust/pg-spawnd/src/session/external_run.rs::fresh_prompt_with` and `::recheck_with`. Pass the rechecked result from `session/mod.rs` to registration. Have `lane_admit.rs::admit_with` put the result on the admitted card and `lane_guard.rs::publish_marker` persist that evidence on the native run. Inspect the secondary `native_batch_admission.rs::check_scope` boundary to ensure a valid applied override and a hard native ownership collision retain their documented handling. If routing authorizes local lane overrides too, include that exact boundary and its tests in a revised card before dispatch.
 
 ## Reuse
 
@@ -33,6 +33,12 @@ Keep `lane_launch::check_writer_lanes`, `lane_guard::check_keys` and `lane_keepe
 - `writer_lane_collision_unused_reason_does_not_appear_as_applied` covers clean admission through both entry points and checks records. Update the clean preview and restart fixtures in `session/tests.rs` to assert the optional request stays distinct from actual applied evidence.
 - `writer_lane_collision_recheck_records_only_final_authorized_holder` changes the Keeper holder between preview and registration, including a cleared collision. A changed holder cannot reuse the old override.
 - Cover a local writer collision and a Keeper-only collision separately with the routing-approved override behavior.
+
+| Test file | File change | Test IDs and status |
+| --- | --- | --- |
+| `rust/pg-spawnd/src/session/lane_tests.rs` | changed | new `writer_lane_collision_names_holder_in_external_brief_and_native_dispatch`, `writer_lane_collision_recheck_records_only_final_authorized_holder` |
+| `rust/pg-spawnd/src/lane_admit_tests.rs` | changed | new `writer_lane_collision_records_applied_override_in_both_launch_records` |
+| `rust/pg-spawnd/src/session/tests.rs` | changed | new `writer_lane_collision_unused_reason_does_not_appear_as_applied` |
 
 ## Non-goals
 

@@ -1,1 +1,11 @@
 path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/land/cli.rs	write	18	Wire go-req-report dispatch and usage	changed
+rust/plangraph-cli/src/land/mod.rs	write	3	Register the shared report adapter	changed
+rust/plangraph-cli/src/land/cut_gate.rs	write	45	Emit optional advisory while preserving the pinned mandatory result	changed
+rust/plangraph-cli/src/land/test_drop_report.rs	write	150	Bind the shared report to the manifest and render the GO request fact	new
+rust/plangraph-cli/src/land/cut_check_tests.rs	write	75	new tests: cut_check_test_drop_preserves_gate_exit	changed
+rust/plangraph-cli/tests/landing_report.rs	write	110	new tests: go_request_test_drop_matches_cut_check	changed
+docs/ci-gate.md	write	16	Describe cut-check advisory and grant	changed
+docs/landing-train.md	write	20	Describe the GO request report adapter and pinned inputs	changed
+docs-map.d/<train-test-drop-report>.map	write	1	Map rust/plangraph-cli/src/land/test_drop_report.rs to the gate and train guides	new
+changelog.d/train-test-drop-consumers.md	write	5	Record the two consumers and live activation conditions	new

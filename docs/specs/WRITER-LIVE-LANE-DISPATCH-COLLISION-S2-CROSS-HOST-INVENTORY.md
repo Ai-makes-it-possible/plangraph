@@ -2,8 +2,8 @@
 
 plan_source: Supplied item `plangraph:WRITER-LIVE-LANE-DISPATCH-COLLISION-S2-CROSS-HOST-INVENTORY`, sb4 order, 2026-12-21 10:33 UTC.
 base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-card SHA-256: 31691b46044ce3637fb6f9e789e3b4ba31ddd4e8127fd5207150d9941eb446a7
-tree SHA-256: 2c425bdff1d469cfe5e80bb867dd262d02e18f3720cd14dcdee8d7ccfed5045c
+card SHA-256: e2bc1d2ab89cc925293de5d135c6e2b0091234e6e050d2e5c97e61e344452e54
+tree SHA-256: 02bf7f57d9aebd92429494d813cc78cb13b2fac0b619b736cffd95bc9ce4c234
 evidence_after_deploy: After authorized Keeper deployment, record a two-host dry run using one fixture key, the named refusal and claim release or expiry evidence.
 
 ## Objective
@@ -30,6 +30,10 @@ Reuse `lane_guard::canonical_keys`, current same-host ownership checks, and the 
 
 In the cross-host inventory fixture, drive normal launch with two independent spawner state roots and one Keeper service. Cover `two_hosts_claim_one_key_second_is_refused_with_holder_lane_and_host`, `keeper_unreachable_refuses_without_override`, `claim_released_on_failed_launch` and `claim_lease_expires_after_crash`. Race the two starts at a barrier. Restart one owner. Verify idempotent retry and that stale release cannot remove the other epoch. Preserve existing frozen Keeper tests as evidence, with native CAS tests in the server prerequisite.
 
+| Test file | File change | Test IDs and status |
+| --- | --- | --- |
+| `rust/pg-spawnd/tests/lane_admit/cross_host_inventory.rs` | new | new `two_hosts_claim_one_key_second_is_refused_with_holder_lane_and_host`, `keeper_unreachable_refuses_without_override`, `claim_released_on_failed_launch`, `claim_lease_expires_after_crash` |
+
 ## Non-goals
 
 No inline Keeper API change or second authority in the spawner. A branch inventory read cannot grant a lease. Unavailability cannot be bypassed by reason text.
@@ -37,6 +41,8 @@ No inline Keeper API change or second authority in the spawner. A branch invento
 ## Acceptance
 
 Run the card's `cross_host_inventory` fixture target. Also require the existing or separately landed server CAS check and the two-host dry-run receipt under the deployed contract.
+
+Resolve the named docs-map placeholders to the required filename hashes of their tree rows' source paths before implementation (`CONTRIBUTING.md:517`).
 
 ## Open questions
 

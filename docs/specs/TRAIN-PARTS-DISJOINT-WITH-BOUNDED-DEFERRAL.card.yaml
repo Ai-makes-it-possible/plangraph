@@ -22,8 +22,8 @@
         "rust/plangraph-cli/src/land/deferral_tests.rs",
         "rust/plangraph-cli/src/land/tick_plan.rs",
         "docs/landing-train.md",
-        "docs-map.d/f3ba71bacc99b990c0f19cb23fa4bf9769b6ef38632aa8d4613474ce1cb02e2e.map",
-        "docs-map.d/f28ddeb535fff57b1ad5176854296abbfddd8549efbcb1d5c090f604ee792515.map",
+        "docs-map.d/<deferral>.map",
+        "docs-map.d/<deferral-tests>.map",
         "capabilities.toml",
         "changelog.d/TRAIN-PARTS-DISJOINT-WITH-BOUNDED-DEFERRAL.md"
       ],
@@ -45,7 +45,10 @@
         "public-contract",
         "live-step"
       ],
-      "estimate_tokens": 50336
+      "estimate_tokens": 50336,
+      "check_reads": [
+        "rust/plangraph-cli/src/land/deferral_tests.rs"
+      ]
     }
   }
 }

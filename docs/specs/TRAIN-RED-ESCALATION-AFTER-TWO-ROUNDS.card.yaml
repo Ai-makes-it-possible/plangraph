@@ -24,7 +24,7 @@
         "rust/plangraph-cli/src/land/mod.rs",
         "rust/plangraph-cli/src/land/red_escalation_tests.rs",
         "docs/landing-train.md",
-        "docs-map.d/2e78deca4cb985f7dbde0d432fa35ad4a10bbab9774ed0f47987e83ba97d3158.map",
+        "docs-map.d/<red-escalation-tests>.map",
         "capabilities.toml",
         "changelog.d/TRAIN-RED-ESCALATION-AFTER-TWO-ROUNDS.md"
       ],
@@ -46,7 +46,12 @@
         "public-contract",
         "live-step"
       ],
-      "estimate_tokens": 40352
+      "estimate_tokens": 40352,
+      "check_reads": [
+        "rust/plangraph-cli/src/land/tick_tests.rs",
+        "rust/plangraph-cli/src/land/driver_tests.rs",
+        "rust/plangraph-cli/src/land/red_escalation_tests.rs"
+      ]
     }
   }
 }
