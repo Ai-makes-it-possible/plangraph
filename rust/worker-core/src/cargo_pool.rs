@@ -135,7 +135,7 @@ pub fn configured_cap_bytes() -> u64 {
     cap_bytes_from(raw.as_deref(), file.as_deref())
 }
 
-/// Level the post-run trim leaves a target at: below the cap, so the next build starts with room.
+/// Pre-push target for stale-variant trimming, leaving room below the cap.
 pub fn watermark_bytes(cap_bytes: u64) -> u64 {
     cap_bytes / 100 * WATERMARK_PERCENT + cap_bytes % 100 * WATERMARK_PERCENT / 100
 }

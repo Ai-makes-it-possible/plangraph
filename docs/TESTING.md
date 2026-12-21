@@ -211,6 +211,12 @@ and exclusions before the check reads the harness declarations.
 
 ## Preflight Rust target and sccache
 
+The Linux `stable_slot_build_reuse` fixture runs owned fast checks in a numbered
+slot, ages compiled and run outputs for an unrelated crate's build script, and
+checks Cargo's freshness trace after the next source-only commit. Its cleanup
+arm measures the slot and uses the production post-run code path. The worker-core
+disk runtime fixtures cover the cap boundary and stale-first reclamation above it.
+
 A clean persistent fast-check slot advances with an ordinary detached
 checkout, preserving timestamps of unchanged files even when Git has stale
 index stat data. A slot with tracked edits uses a forced checkout to restore

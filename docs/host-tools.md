@@ -97,10 +97,10 @@ counter differences. Run on an idle host to attribute those differences to the t
 The shared target cap defaults to 32 GiB per root. A valid
 `PLANGRAPH_CARGO_TARGET_CAP_GB` value takes precedence over the host file
 `cargo-target-cap-gb` in `$XDG_CONFIG_HOME/plangraph` (default
-`~/.config/plangraph`). Both take a nonnegative GiB value. Post-run trimming
-removes the oldest idle incremental sessions and stale
+`~/.config/plangraph`). Both take a nonnegative GiB value. Above the cap, routine
+post-run trimming removes the oldest idle incremental sessions and stale
 `build/<crate>-<hash>` variants, keeping the newest compile unit and run unit per crate and profile.
-Candidates must be idle over one hour; recent, unknown and sole variants survive.
+It stops at the cap. Candidates must be idle over one hour; recent, unknown and sole variants survive.
 `pg-disk-hygiene --repo` also checks the main checkout's own `rust/target` once
 idle for an hour, identified by Cargo's `CACHEDIR.TAG` or `.rustc_info.json`.
 The cap triggers reclamation. Protected artifacts may keep usage above it.

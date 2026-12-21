@@ -104,8 +104,10 @@ Caller and per-worktree target overrides are replaced; children also receive
 `PLANGRAPH_CARGO_TARGET_CAP_GB` or the host file `cargo-target-cap-gb` under
 `$XDG_CONFIG_HOME/plangraph` (default `~/.config/plangraph`). It defaults to
 32 GiB per target or pool slot, above the measured 20.9 to 25.9 GB of a cold
-full-workspace debug test build. Post-run trimming targets 75% of the cap by
-evicting eligible [idle variants](../host-tools.md#rust-host-tools-disk-hygiene), oldest first.
+full-workspace debug test build. Routine post-run trimming starts above the cap
+and evicts eligible [idle variants](../host-tools.md#rust-host-tools-disk-hygiene),
+oldest first, until usage reaches the cap. Pre-push trimming keeps its
+75% target for idle variants.
 If the target is still above the cap, trimming can remove Cargo-marked debug
 profiles. Over-cap busy hosts refuse a building role with
 `cargo_target_cap`, which names the measured cache path. If a conflicting lease

@@ -524,8 +524,12 @@ fn post_run_caps_identified_debug_only_when_idle() {
     )
     .unwrap();
 
-    let run =
-        |building| post_run_cargo_using(&checkout, &target, 80, true, |_| Ok(building)).unwrap();
+    let run = |building| {
+        post_run_cargo_using(&checkout, &target, 80, AdmittedTrim::PrePush, |_| {
+            Ok(building)
+        })
+        .unwrap()
+    };
     let lease = crate::cargo_cache::try_exclusive_lease(&target)
         .unwrap()
         .unwrap();
@@ -579,7 +583,7 @@ fn post_run_trim_keeps_the_referenced_target_and_trims_an_idle_one() {
             .unwrap(),
         )
         .unwrap();
-        post_run_cargo_using(&checkout, &target, 50, true, |scope| {
+        post_run_cargo_using(&checkout, &target, 50, AdmittedTrim::PrePush, |scope| {
             Ok(inventory.blocks(scope))
         })
         .unwrap()
@@ -590,7 +594,49 @@ fn post_run_trim_keeps_the_referenced_target_and_trims_an_idle_one() {
 
 #[test]
 #[cfg(target_os = "linux")]
-fn post_run_trims_fifty_stale_build_variants_under_the_watermark_keeping_live_ones() {
+fn routine_cleanup_keeps_warm_outputs_between_watermark_and_cap() {
+    let parent = tempfile::tempdir().unwrap();
+    let checkout = parent.path().join("checkout");
+    let target = parent.path().join("target");
+    let stale = target.join("debug/build/sample-0000000000000001");
+    let current = target.join("debug/build/sample-0000000000000002");
+    fs::create_dir(&checkout).unwrap();
+    for unit in [&stale, &current] {
+        fs::create_dir_all(unit).unwrap();
+        fs::write(unit.join("build-script-build"), [0; 100]).unwrap();
+    }
+    let age = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+    for path in [&stale, &stale.join("build-script-build")] {
+        fs::File::open(path).unwrap().set_modified(age).unwrap();
+    }
+    let deps = target.join("debug/deps");
+    fs::create_dir(&deps).unwrap();
+    fs::write(deps.join("libsample.rlib"), [0; 200]).unwrap();
+    let cap = crate::cargo_pool_trim::pool_slot_size(&target).unwrap();
+    let slot = crate::cargo_pool::acquire_check_slot(&target, 2, "leased-fixture", None).unwrap();
+    fs::write(slot.path.join("keep"), b"leased").unwrap();
+
+    let run = |cap| {
+        post_run_cargo_using(&checkout, &target, cap, AdmittedTrim::Routine, |_| {
+            Ok(false)
+        })
+        .unwrap()
+    };
+    for cap in [cap + 100, cap] {
+        let report = run(cap);
+        assert_eq!(report.freed_bytes, 0, "{report:?}");
+        assert!(stale.is_dir());
+    }
+    let report = run(cap - 1);
+    assert_eq!(report.freed_bytes, 100, "{report:?}");
+    assert!(!stale.exists());
+    assert!(current.is_dir() && deps.join("libsample.rlib").is_file());
+    assert!(slot.path.join("keep").is_file());
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn post_run_trims_stale_build_variants_to_the_cap_keeping_live_ones() {
     let parent = tempfile::tempdir().unwrap();
     let checkout = parent.path().join("checkout");
     let target = parent.path().join("target");
@@ -625,24 +671,31 @@ fn post_run_trims_fifty_stale_build_variants_under_the_watermark_keeping_live_on
     let cap = 5200;
     assert_eq!(crate::cargo_pool::watermark_bytes(cap), 3900);
     let size = || crate::disk_hygiene::scan(&target).unwrap().0;
-    assert!(size() > cap);
+    let before = size();
+    assert!(before > cap);
     // A held lease or a running build keeps every variant, however far over the cap the target is.
     let lease = crate::cargo_cache::try_exclusive_lease(&target)
         .unwrap()
         .unwrap();
-    let held = post_run_cargo_using(&checkout, &target, cap, false, |_| Ok(false)).unwrap();
+    let held = post_run_cargo_using(&checkout, &target, cap, AdmittedTrim::Routine, |_| {
+        Ok(false)
+    })
+    .unwrap();
     assert!(held.actions.is_empty() && stale.iter().all(|p| p.exists()));
     drop(lease);
-    let building = post_run_cargo_using(&checkout, &target, cap, false, |_| Ok(true)).unwrap();
+    let building =
+        post_run_cargo_using(&checkout, &target, cap, AdmittedTrim::Routine, |_| Ok(true)).unwrap();
     assert!(building.actions.is_empty() && stale.iter().all(|p| p.exists()));
-    let report = post_run_cargo_using(&checkout, &target, cap, false, |_| Ok(false)).unwrap();
+    let report = post_run_cargo_using(&checkout, &target, cap, AdmittedTrim::Routine, |_| {
+        Ok(false)
+    })
+    .unwrap();
     assert!(
-        size() <= crate::cargo_pool::watermark_bytes(cap),
+        size() <= cap && size() > crate::cargo_pool::watermark_bytes(cap),
         "{}",
         size()
     );
-    // Oldest first: the freshest stale variants survive, the oldest are gone.
-    assert!(!stale[49].exists() && !stale[48].exists());
+    let count = ((before - cap).div_ceil(100)) as usize;
     let removed = report
         .actions
         .iter()
@@ -652,22 +705,22 @@ fn post_run_trims_fifty_stale_build_variants_under_the_watermark_keeping_live_on
     let expected = stale
         .iter()
         .rev()
-        .take(removed.len())
+        .take(count)
         .map(|p| p.display().to_string())
         .collect::<Vec<_>>();
     assert_eq!(removed, expected, "oldest variants go first");
+    assert!(stale[..stale.len() - count]
+        .iter()
+        .all(|path| path.exists()));
+    assert!(stale[stale.len() - count..]
+        .iter()
+        .all(|path| !path.exists()));
     assert!(live.exists() && other.exists());
     assert!(
         profile.join("build").exists(),
         "debug profile kept under the cap"
     );
-    assert!(
-        report.freed_bytes >= 1300
-            && report
-                .actions
-                .iter()
-                .all(|a| !a.contains("ffffffffffffffff"))
-    );
+    assert_eq!(report.freed_bytes, count as u64 * 100);
 }
 
 #[test]

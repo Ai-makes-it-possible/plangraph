@@ -283,16 +283,22 @@ pub fn post_run_cargo(
         checkout,
         pin,
         crate::cargo_pool::configured_cap_bytes(),
-        false,
+        AdmittedTrim::Routine,
     )
 }
 
-/// Reclaim the pinned target, optionally restricting all eviction to identified Cargo output.
+#[derive(Clone, Copy)]
+enum AdmittedTrim {
+    Routine,
+    PrePush,
+}
+
+/// Reclaim the pinned target under the policy of its caller.
 fn reclaim_admitted_target(
     checkout: &Path,
     pin: &crate::cargo_build_target::Placement,
     cap: u64,
-    require_cargo_output: bool,
+    trim: AdmittedTrim,
 ) -> io::Result<Report> {
     #[cfg(target_os = "linux")]
     let _mount = crate::cargo_cache::BuildMount::open(pin)?;
@@ -302,7 +308,7 @@ fn reclaim_admitted_target(
         checkout,
         &pin.primary,
         cap,
-        require_cargo_output,
+        trim,
         host_cache_busy(process_references),
     )
 }
@@ -327,7 +333,7 @@ fn pre_push_cargo_with_cap(
     if measure()? < cap {
         return Ok(());
     }
-    let report = reclaim_admitted_target(checkout, pin, cap, true)?;
+    let report = reclaim_admitted_target(checkout, pin, cap, AdmittedTrim::PrePush)?;
     let bytes = measure()?;
     if bytes < cap {
         return Ok(());
@@ -348,7 +354,7 @@ fn post_run_cargo_using(
     checkout: &Path,
     target: &Path,
     cap: u64,
-    require_cargo_output: bool,
+    trim: AdmittedTrim,
     busy: impl FnMut(&Path) -> io::Result<bool>,
 ) -> io::Result<Report> {
     if crate::cleanup_policy::Policy::load()?.protects_repo(checkout)? {
@@ -363,11 +369,16 @@ fn post_run_cargo_using(
         live: vec![],
     };
     let mut report = Report::default();
+    let (variant_cap, require_cargo_output) = match trim {
+        AdmittedTrim::Routine => (cap, false),
+        // Push admission requires space strictly below the cap.
+        AdmittedTrim::PrePush => (crate::cargo_pool::watermark_bytes(cap), true),
+    };
     shared_cache_levels(
         target,
         &guards,
         false,
-        (crate::cargo_pool::watermark_bytes(cap), cap),
+        (variant_cap, cap),
         require_cargo_output,
         false,
         true,
@@ -502,6 +513,9 @@ fn shared_cache_levels(
             return Ok(());
         }
     };
+    if !pressure && bytes <= variant_cap.min(cap) {
+        return Ok(());
+    }
     let candidates =
         match crate::shared_target::candidates(&canonical, std::time::SystemTime::now()) {
             Ok(candidates) => candidates,
