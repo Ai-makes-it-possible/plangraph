@@ -1,41 +1,63 @@
-# LE-WSL-PAGE-CACHE-STARVES-WINDOWS-FREE-MEMORY
+# Automatically reclaim WSL cache and defer starts under the Windows RAM floor
 
-plan_source: Supplied keeper digest, D-6480, D-6495, D-6612, D-6649, D-7032 and D-7034, and the implementation at the pinned base.
-base commit: 24894d0b703f28880f85df0e8e0f944a12cf1bdf
-card SHA-256: e0351b9923645e9ef15ff06d85d7376dc4fcb1571ac3f7c131a07e31daaefed5
-tree SHA-256: 0bc5840b8fba948cc7b31322f54533f87c72980440acf5751609848c25f874c2
-evidence_after_deploy: On one approved Windows-memory host, record the deployed release, active three-minute system timer and before/after Windows free-memory journal fields, then verify placement can admit above its existing floor before retiring the stopgap.
+plan_source: Supplied keeper digest and 2026-12-21 incident under D-7362/D-7363, with D-6480, D-6495, D-6612, D-6649, D-7028, D-7032 and D-7034.
+base commit: 1121cd96ab8169b5f2060d398bba54f26ec64fad
+card SHA-256: d6433ec5fc067ee77cf0ffef24df84a4671588e07387388f2bd519b5ff4f2290
+tree SHA-256: c38bfd72c28db296af8bace4aafa8937c1fd23c394274d0e4da52725d9870547
+evidence_after_deploy: On an owner-approved Windows-memory host, capture release and timer readback, automatic reclaim telemetry and writer/test wait and recovery receipts during a sustained WSL test workload.
 
 ## Objective
 
-Activate the existing WSL system cache guard from the normal host-code-sync release path for Windows-memory placement hosts.
+Prevent WSL guest page cache from starving Windows physical memory during managed test runs and writer starts.
 
 ## Decision sources
 
-The guest had abundant available RAM while Windows fell below the placement floor. D-6495 selects form (a) and keeps the manual guard until the managed timer is witnessed. The root service, three-minute timer and Windows interop implementation already exist (`deploy/systemd/pg-wsl-cache-guard.service:3`, `deploy/systemd/pg-wsl-cache-guard.timer:5`, `rust/pg-spawnd/src/host_tools.rs::wsl_guard`). Use the exact local placement row and `memory_source=windows`. Use its positive `cache_guard_min_free_mb` or 20480. The manifest labels the unit WSL and system-scoped (`deploy/manifest.toml:325`). The release must use the same policy copy used for placement. The release host identity selects the row.
+The 2026-11-27 incidents distinguish Windows physical free RAM from commit. A page-cache drop lifted available physical memory from 25.7 to 35.3 GiB while committed memory held at about 284.7 GiB. The operator's 64 GB cap and restart under D-7028 reduced commit to 175.5 GiB. On 2026-12-12 the workstation reached 0.8 GB free despite the 64 GB cap and gradual reclaim. The 2026-12-21 incident reports 4.6 GB free on 2026-12-18, with an invalid full test run (530 failures and 115 errors). Dropping cache recovered Windows free RAM to 55 GB without restarting WSL. That evidence supports form (a), the existing floor-triggered system watchdog. The measured cap plus gradual reclaim failed to sustain the physical floor. Keep commit headroom as separate telemetry when available and never score a physical reclaim by a commit drop.
+
+The recorded configuration for the settings-first option is exactly:
+
+```ini
+[wsl2]
+memory=64GB
+
+[experimental]
+autoMemoryReclaim=gradual
+```
+
+**Operator only.** Changing those lines in the Windows user's `.wslconfig`, and restarting with `wsl --shutdown` if needed, require the owner's express instruction on the workstation shared with basic-analysis. Preserve the other keys. If the owner authorizes a restart, preserve the persistent Windows keep-alive, wait for the WSL user bus and services, restore transient units via the existing host procedure and record readback of the cap, keep-alive and service health. The default watchdog rollout applies no Windows configuration change.
 
 ## State and ownership
 
-Host sync owns the root installation and timer. The existing installer checks the root binary, creates the environment only when absent, and installs unit files atomically per file (`rust/plangraph-cli/src/host_sync_wsl.rs::{install,check_root_binary}`). For the managed guard, replace its exact generated environment assignment atomically when the selected floor changes. Refuse a symlink or invalid managed file. Leave the generic create-once helper in place for other environment files. After the release's verified binary is available, reload systemd and enable/start the timer. Configuration, install and activation errors leave the guard step pending and the stopgap available. Replays reconcile the files and active timer before acknowledging completion. Hosts with a valid non-Windows row report a skip with zero privileged operations. Missing or ambiguous selected rows refuse. Preview reports intended work and dry run has zero writes. Use the existing rollout serialization. Installer, reload and activation must run on the target host.
+Host sync owns the root install, generated floor setting and three-minute system timer. Read the exact target row with `memory_source=windows` using `rust/plangraph-cli/src/host_sync_wsl.rs::floor`. Its positive `cache_guard_min_free_mb` overrides the existing 20,480 MiB default. Use the configured Windows admission floor from the writer-cap PR, initially 12,288 MiB per the incident, with the reclaim trigger higher than that floor. The two thresholds govern different actions. Missing or ambiguous selected rows fail the guard step. Valid non-Windows rows skip before privileged operations.
+
+Install the checked release binary and units on the target, atomically reconcile the one generated assignment on changes, then reload systemd and enable/start the timer. `rust/plangraph-cli/src/host_sync_wsl.rs::install` currently writes the config only when absent. Keep that general helper for other uses. The managed step refuses symlinks or invalid files, records failures before claiming success and is idempotent on replay. Dry run has zero writes. Keep the legacy stopgap until the new guard is active and its release, reclaim and admission evidence is verified. Driver retires the stopgap.
 
 ## Call paths
 
-Wire the managed release apply path through the existing guard installer and target system service runner. Feed its selected policy path and host identity, then surface activation failure through the existing rollout result before success settles. Keep the explicit installer CLI path and its staging-only behavior (`rust/plangraph-cli/src/host_sync.rs:122`, `docs/operations/worker-disks.md:119`). The service uses the verified root binary. It exits successfully with a named skip on interop failure. A low reading runs sync then writes only the page-cache reclaim value. A failed second Windows read remains visible in the completed reclaim log (`rust/pg-spawnd/src/host_tools.rs::reclaim`).
+- Wire `rust/plangraph-cli/src/host_sync_release/rollout.rs::activate` to the existing guard installer and the target service runner before release settlement. Keep the existing staging CLI `host-sync --install-wsl-guard`. Reuse `deploy/systemd/pg-wsl-cache-guard.service` and `pg-wsl-cache-guard.timer`, already declared in `deploy/manifest.toml`. The system timer supplies the required privilege automatically.
+- `rust/pg-spawnd/src/host_tools.rs::wsl_guard` samples live Windows free physical memory using the low-level Windows probe shared with the admission reader. Below the reclaim floor, `::reclaim` syncs then drops page cache, and resamples immediately. On interop failure it logs a named skip and changes no cache. Log every attempt/result in the service journal with host, timestamp, threshold and before/after values or missing reason, including the outcome when the post-reclaim measurement fails.
+- Writer starts, including retries, use item 1's live target admission and wait telemetry. Wire managed long-test launches through that same pre-exec call on the actual runner from `rust/plangraph-cli/src/affected_test_run.rs::execute` and `rust/plangraph-cli/src/site/host_run.rs::run`. Use explicit managed test/build intent even for a legacy test workload. Do this immediately before starting a child, including remote execution. Under the Windows floor, or while its required reading is unavailable, book a typed wait and recheck with the existing retry bounds. No parent-side cached success permits the target to start. Record every wait with the owner/run or invocation ID and sample details, and link the eventual start or timeout to the wait. The test wrapper consumes the shared decision and wait recording from item 1. It contains no memory reader or second set of floors.
 
 ## Reuse
 
-Use `host_sync_wsl::floor`, the existing root binary check and unit definitions, and the existing host-sync rollout preview, target command runner and receipt. Keep the service's existing virtualization check.
+Reuse the existing guard, timer, verified binary, release lock and target rollout receipts. Reuse the writer-cap PR's only admission reader, WSL memory probe and wait contract. Preserve the installation prerequisite in the existing HOST-CODE-SYNC rollout. Fleet candidate readiness from the placement spec does not replace the target preflight.
 
 ## Tests
 
-Add `wsl_guard_rollout_applies_only_to_windows_policy` through the rollout fixture with Windows default and custom floors, Linux skip, missing/duplicate/invalid selected rows and an unprivileged dry run. Assert the exact install/reload/enable ordering, default or configured value, and a later policy change replacing the old floor. Add `wsl_guard_failed_activation_reconciles_on_retry` with a failed activation followed by a successful same-release replay. Assert the first run cannot claim guard completion and both runs use the same target. Keep the existing installer skip regression.
+- `wsl_guard_rollout_applies_only_to_windows_policy` verifies the default and custom floor, threshold change, dry run, non-Windows skip, malformed configuration and target-side install/reload/enable ordering.
+- `wsl_guard_failed_activation_reconciles_on_retry` verifies incomplete receipt on failure and safe replay on the same target.
+- `wsl_guard_reclaims_below_floor_and_records_each_outcome` drives the timer's Rust command with fake readings and reclaim, testing below/equal-floor behavior, interop refusal, failed reclaim and unavailable post-sample. Assert exactly one cache drop for an eligible tick.
+- `affected_test_run_waits_for_windows_headroom_before_child` and `host_run_long_test_waits_on_execution_host` drive managed test launch with high guest RAM but low Windows RAM, then recovery. Assert no child during the wait and one child after recovery, with telemetry for each wait. Include stale telemetry, bounded expiry and both language workload fixtures through the same entry point.
+- The writer-cap PR's `placement_spawn_rechecks_resources_before_target_registration` must prove matching Windows-floor wait behavior and telemetry for writer starts.
 
 ## Non-goals
 
-Forms (b) and (c), changes to placement admission or WSL reclaim policy, and live effects during implementation review.
+Keep reclaim to form (a), preserve Windows commit remediation as an operator decision and limit launch wrapping to managed paths. The implementation and host-sync rollout never alter the shared workstation's `.wslconfig` or restart WSL.
 
 ## Acceptance
 
-```sh
-cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout wsl_guard && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync wsl_guard_install_skips_non_windows_placement
-```
+Run the card's checks after the shared admission contract is available. On the approved host, observe a 30-minute representative managed Rust and Python test load. Prove automatic reclaim without a root hand step, Windows free physical memory at or above the 12 GiB admission floor during the sustained phase, and successful admission above that floor. Capture one controlled below-floor writer and long-test wait and their later admissions with timestamps and reclaim evidence. Verify rollout readback, retire the manual stopgap and record CI and review acceptance. Python workloads here are existing test commands.
+
+## Open questions
+
+- **Can settings alone sustain the floor?** Deploy the watchdog backed by the 12 December and 18 December evidence, or run an owner-approved settings-only trial before selecting it? Default: watchdog. For a settings-only choice, show sustained Windows physical headroom at the same workload and persistent telemetry for every reclaim. A settings trial with a restart needs its own operator approval.

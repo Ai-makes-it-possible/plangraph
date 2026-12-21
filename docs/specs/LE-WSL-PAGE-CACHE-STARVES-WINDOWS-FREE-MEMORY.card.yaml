@@ -2,39 +2,55 @@
   "project": "plangraph",
   "cards": {
     "LE-WSL-PAGE-CACHE-STARVES-WINDOWS-FREE-MEMORY": {
-      "outcome": "Activate the existing WSL system cache guard from the normal host-code-sync release path for Windows-memory placement hosts.",
+      "outcome": "Automatically reclaim WSL page cache and defer managed test runs and writer starts under the Windows free-RAM floor.",
       "read_set": [
-        "rust/pg-spawnd/src/host_tools.rs",
+        "docs/specs/WRITER-PLACES-FROM-MEASURED-USE-NOT-A-FIXED-FORMULA.md",
         "rust/worker-core/src/wsl.rs",
+        "rust/worker-core/src/admission/mod.rs",
+        "rust/plangraph-cli/src/host_sync.rs",
         "deploy/systemd/pg-wsl-cache-guard.service",
         "deploy/systemd/pg-wsl-cache-guard.timer",
-        "deploy/manifest.toml",
-        "docs/operations/worker-disks.md"
+        "deploy/manifest.toml"
       ],
       "write_set": [
         "rust/plangraph-cli/src/host_sync_release/rollout.rs",
         "rust/plangraph-cli/src/host_sync_wsl.rs",
         "rust/plangraph-cli/src/host_sync_release/rollout_cli.rs",
+        "rust/pg-spawnd/src/host_tools.rs",
+        "rust/pg-spawnd/tests/host_tools.rs",
+        "rust/plangraph-cli/src/affected_test_run.rs",
+        "rust/plangraph-cli/src/affected_test_run/runner.rs",
+        "rust/plangraph-cli/src/site/host_run.rs",
+        "rust/plangraph-cli/src/site/host_run/script.rs",
         "rust/plangraph-cli/tests/host_sync_rollout.rs",
         "rust/plangraph-cli/tests/host_sync_rollout/wsl_guard.rs",
-        "docs/operations/worker-disks.md"
+        "rust/plangraph-cli/tests/affected_test_run.rs",
+        "rust/plangraph-cli/tests/site_host_run.rs",
+        "docs/operations/worker-disks.md",
+        "changelog.d/LE-WSL-PAGE-CACHE-STARVES-WINDOWS-FREE-MEMORY-RECLAIM.md",
+        "docs-map.d/c25cbaad2cbb9d0ea652434141f9644165cf184abfaea9778299ff651d079f4a.map"
       ],
       "exports": [
-        "host-sync --install-wsl-guard POLICY HOST",
-        "host-sync run"
+        "pg-spawnd host wsl-cache-guard --min-free-mb N",
+        "plangraph host-sync --install-wsl-guard POLICY HOST",
+        "Managed test preflight via the shared spawner admission interface"
       ],
       "forbid_paths": [
-        "CHANGELOG.md",
+        ".github/",
         "tools/new_code_allowlist.txt"
       ],
-      "smoke_checks": [],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout wsl_guard && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync wsl_guard_install_skips_non_windows_placement",
-      "window_class": null,
-      "risk_tags": [
-        "live-step"
+      "smoke_checks": [
+        "git diff --check"
       ],
-      "estimate_tokens": 15000,
-      "check_kind": "change"
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd wsl_guard && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test host_tools wsl_guard && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout wsl_guard && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test affected_test_run affected_test_run_waits_for_windows_headroom_before_child && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test site_host_run host_run_long_test_waits_on_execution_host",
+      "check_kind": "change",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 45000
     }
   }
 }

@@ -1,0 +1,12 @@
+path	disposition	budget	entry points	new or changed
+rust/pg-spawnd/src/placement.rs	write	110	spawn_adapter and shared native/checkout routing	changed
+rust/pg-spawnd/src/cli.rs	write	65	Extend target probe output with the shared resource snapshot	changed
+rust/worker-core/src/package_placement.rs	write	95	Use shared resource comparison and rank admitted hosts	changed
+rust/worker-core/src/package_placement_resources.rs	write	38	Carry measured inputs and threshold provenance into reports	changed
+rust/worker-core/tests/package_placement.rs	write	85	Assert shared resource boundaries and deterministic rank	changed
+src/plangraph/spawner/host_ready_source.py	write	65	Replace redundant resource probe code with the Rust probe call	changed
+src/plangraph/spawner/host_ready.py	write	28	Carry authoritative Rust readiness results through transport	changed
+rust/pg-spawnd/tests/placement_resources.rs	write	245	End-to-end local and remote readiness, rank and pre-exec recheck	new
+docs/host-tools.md	write	40	Document the readiness and provenance contract	changed
+changelog.d/PLACEMENT-READS-CPU-LOAD-AND-DISK-ON-THE-SPAWNER-PATH.md	write	8	Document the spawner placement change	new
+docs-map.d/5d8a17501293137678af7c2d02a2d7244f3c4e895b657a45efcc39fd212cf1d0.map	write	1	Map the new spawner placement integration test to host tools documentation	new
