@@ -1,0 +1,42 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WRITER-LIVE-LANE-DISPATCH-COLLISION": {
+      "outcome": "Enforce the same live-lane refusal and auditable deliberate override before external brief generation and native dispatch.",
+      "read_set": [
+        "rust/pg-spawnd/src/lane_guard.rs",
+        "rust/pg-spawnd/src/lane_keeper.rs",
+        "rust/pg-spawnd/src/native_batch_admission.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/lane_launch.rs",
+        "rust/pg-spawnd/src/lane_admit.rs",
+        "rust/pg-spawnd/src/lane_admit_tests.rs",
+        "rust/pg-spawnd/src/session/external_run.rs",
+        "rust/pg-spawnd/src/session/lane_tests.rs",
+        "docs/native-writer-progress-admission.md",
+        "capabilities.toml",
+        "changelog.d/WRITER-LIVE-LANE-DISPATCH-COLLISION.md"
+      ],
+      "exports": [
+        "rust/pg-spawnd/src/lane_launch.rs (normalize one collision disposition and override decision)",
+        "rust/pg-spawnd/src/lane_admit.rs (native propagation and launch record binding)",
+        "rust/pg-spawnd/src/lane_admit_tests.rs (native collision and reason parity fixtures)"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd writer_lane_collision",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 27508
+    }
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WRITER-PLACES-FROM-MEASURED-USE-NOT-A-FIXED-FORMULA": {
+      "outcome": "Admit native writers using measured headroom and report the limiting factor on every capacity refusal.",
+      "read_set": [
+        "src/plangraph/spawner/overflow.py",
+        "src/plangraph/spawner/host_ready_source.py",
+        "rust/plangraph-cli/src/feeder/runtime/live_tests.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/native_writer_policy.rs",
+        "rust/pg-spawnd/src/native_writer_policy_tests.rs",
+        "rust/worker-core/src/admission/mod.rs",
+        "rust/worker-core/src/admission/writer_places.rs",
+        "rust/worker-core/src/host_profile.rs",
+        "rust/plangraph-cli/src/feeder/capacity.rs",
+        "rust/plangraph-cli/src/feeder/runtime/capacity_line.rs",
+        "configuration/hosts/example-host.toml",
+        "docs/writer-feeder.md",
+        "docs-map.d/abf9c5744c9a42d454f7ea83128a96fed30488f79bf8411ae5fbeec80a154100.map",
+        "capabilities.toml",
+        "changelog.d/WRITER-PLACES-FROM-MEASURED-USE-NOT-A-FIXED-FORMULA.md"
+      ],
+      "exports": [
+        "rust/pg-spawnd/src/native_writer_policy.rs (replace hardware_writer_places and make decision use shared budget)",
+        "rust/pg-spawnd/src/native_writer_policy_tests.rs (native readiness and dispatch measured-capacity fixtures)",
+        "rust/worker-core/src/admission/mod.rs (shared budget module registration)"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd measured_writer_places && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib measured_writer_capacity",
+      "heldout_check": null,
+      "window_class": "256k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 40404
+    }
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "TRAIN-PARTS-DISJOINT-WITH-BOUNDED-DEFERRAL": {
+      "outcome": "Record a verifiable disposition for every ready part and readmit overlap-deferred parts within the authorized bound.",
+      "read_set": [
+        "rust/pg-train-model/src/dynamics/rules.rs",
+        "rust/pg-train-model/src/dynamics/verify.rs",
+        "rust/pg-train-model/tests/dynamics_dispositions.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/land/admission.rs",
+        "rust/plangraph-cli/src/land/train.rs",
+        "rust/plangraph-cli/src/land/build.rs",
+        "rust/plangraph-cli/src/land/mod.rs",
+        "rust/plangraph-cli/src/land/deferral.rs",
+        "rust/plangraph-cli/src/land/deferral_tests.rs",
+        "rust/plangraph-cli/src/land/tick_plan.rs",
+        "docs/landing-train.md",
+        "docs-map.d/f3ba71bacc99b990c0f19cb23fa4bf9769b6ef38632aa8d4613474ce1cb02e2e.map",
+        "docs-map.d/f28ddeb535fff57b1ad5176854296abbfddd8549efbcb1d5c090f604ee792515.map",
+        "capabilities.toml",
+        "changelog.d/TRAIN-PARTS-DISJOINT-WITH-BOUNDED-DEFERRAL.md"
+      ],
+      "exports": [
+        "rust/plangraph-cli/src/land/admission.rs (selection and path-set use)",
+        "rust/plangraph-cli/src/land/train.rs (typed reasons and parent settlement proof)",
+        "rust/plangraph-cli/src/land/build.rs (wire existing build, path helper and manifest verification to a focused module)"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib bounded_deferral",
+      "heldout_check": null,
+      "window_class": "256k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 50336
+    }
+  }
+}

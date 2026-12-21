@@ -1,0 +1,46 @@
+# Honor supported native writer efforts by default
+
+plan_source: Supplied item `plangraph:WRITER-EFFORT-CHOSEN-BY-ORCHESTRATOR-NOT-GATED`, sb4 order, 2026-12-21 10:33 UTC.
+base commit: 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
+card SHA-256: c77c3fd6cb7e2ee874fa674ff6fbe9d92b3561c999d7db53aaa5b80cd9a2177b
+tree SHA-256: 89909b9bb4d1fe5aef7311fb0bff0ba72da44daff6ff780ec664478ffdb77ba0
+evidence_after_deploy: No separate deploy beyond the normal spawner binary and its shipped model configuration.
+
+## Objective
+
+Allow every supported native writer effort unless its model configuration limits it, and record the effective effort with its parent session.
+
+## Decision sources
+
+The supplied 15 December owner instruction supersedes the earlier writer decision requirement. Main's `rust/pg-spawnd/src/native_writer_host.rs::writer_effort` uses high as of D-7223, requires an effort decision for other values and rejects max. The item says unchanged default and also names medium. `catalog/ai-registry.json:129` has an empty Sol model effort ladder. Represent the four named supported values explicitly under approved registry policy. Read typed `card.effort`.
+
+## State and ownership
+
+Resolve the trusted model and effective effort in normal launch validation. Apply supported values intersected with the configured optional list. Report allowed values on refusal. Persist model, effective effort and parent session on the owner run and reuse on resume. Dry run and refusal start no writer. Omitted and null effort use the authorized default, subject to the same validation.
+
+## Call paths
+
+Route `native_writer_host.rs::check_launch_card`, `native_writer_commands.rs` and `model_args` through a single resolver. Assert supervisor argv and run record agree. Remove the writer-only decision requirement.
+
+## Reuse
+
+Use the shipped registry and the parent session propagation represented in `rust/plangraph-cli/src/plan_order_launch.rs`. Extract the effort policy from the already large host module. Use the native writer launch fixture.
+
+## Tests
+
+- `writer_effort_all_supported_values_launch_without_decision` drives normal host launch and checks medium, high, xhigh and max.
+- `writer_effort_allowlist_refuses_other_supported_values_with_choices` checks omitted, invalid and valid lists.
+- `writer_effort_keeps_authorized_default_and_records_parent` covers omitted and null effort, argv, owner record and resume.
+
+## Non-goals
+
+No web page, reviewer-policy change or utility function changes.
+
+## Acceptance
+
+Run the card command. Check the installed defaults against the resolved ruling and use a stub executable for all four named efforts.
+
+## Open questions
+
+- Which default is unchanged? The options are high from D-7223 on main, or medium if routing confirms the item supersedes D-7223. The proposed default is keep high.
+- Where does the optional list live? The options are alongside supported model values in the installed catalog, or in trusted site configuration layered over it. The proposed default is catalog. Routing approves the registry delta.

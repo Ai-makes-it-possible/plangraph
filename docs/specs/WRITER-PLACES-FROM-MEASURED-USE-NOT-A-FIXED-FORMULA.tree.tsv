@@ -1,0 +1,13 @@
+path	disposition	budget	entry points	new or changed
+rust/pg-spawnd/src/native_writer_policy.rs	write	58	replace hardware_writer_places and make decision use shared budget	changed
+rust/pg-spawnd/src/native_writer_policy_tests.rs	write	165	native readiness and dispatch measured-capacity fixtures	changed
+rust/worker-core/src/admission/mod.rs	write	4	shared budget module registration	changed
+rust/worker-core/src/admission/writer_places.rs	write	155	shared measured writer-place decision	new
+rust/worker-core/src/host_profile.rs	write	16	trusted profile ceiling and configured inputs	changed
+rust/plangraph-cli/src/feeder/capacity.rs	write	55	migrate existing feeder calculation to shared Rust decision	changed
+rust/plangraph-cli/src/feeder/runtime/capacity_line.rs	write	12	publish deciding factor with evidence	changed
+configuration/hosts/example-host.toml	write	12	document optional ceiling and queue settings	changed
+docs/writer-feeder.md	write	26	describe measured admission and live proof	changed
+docs-map.d/abf9c5744c9a42d454f7ea83128a96fed30488f79bf8411ae5fbeec80a154100.map	write	1	map rust/worker-core/src/admission/writer_places.rs to the affected guide	new
+capabilities.toml	write	8	update the existing capability or document the new surface	changed
+changelog.d/WRITER-PLACES-FROM-MEASURED-USE-NOT-A-FIXED-FORMULA.md	write	4	implementation and deploy disposition	new

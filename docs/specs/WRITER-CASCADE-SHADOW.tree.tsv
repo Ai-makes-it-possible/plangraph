@@ -1,0 +1,12 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/feeder/mod.rs	write	3	register campaign module	changed
+rust/plangraph-cli/src/feeder/run.rs	write	24	opt-in shadow campaign intake and report delegation	changed
+rust/plangraph-cli/src/feeder/writer_cascade.rs	write	235	cohort journal, attempt projection and summary	new
+rust/plangraph-cli/src/feeder/writer_cascade_tests.rs	write	250	cap, isolation and reporting fixtures	new
+rust/pg-spawnd/src/native_writer_sandbox.rs	write	38	separate candidate workspace and production ref protection	changed
+rust/pg-spawnd/src/native_writer_commands.rs	write	32	shadow attempt capability and scoped output	changed
+docs/writer-feeder.md	write	28	sample, verification and accounting	changed
+docs-map.d/fa47247aa77420f4f3839487d7e85c9653c0eac4b3b79fa9d637c71d874466c0.map	write	1	map rust/plangraph-cli/src/feeder/writer_cascade.rs to the affected guide	new
+docs-map.d/29cdf78f8eaff94b66f42b2b5392029ab604b437ad8fd178776a9c1ed10e5b3a.map	write	1	map rust/plangraph-cli/src/feeder/writer_cascade_tests.rs to the affected guide	new
+capabilities.toml	write	8	update the existing capability or document the new surface	changed
+changelog.d/WRITER-CASCADE-SHADOW.md	write	4	implementation and deploy disposition	new

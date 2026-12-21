@@ -1,0 +1,13 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/land/admission.rs	write	42	selection and path-set use	changed
+rust/plangraph-cli/src/land/train.rs	write	47	typed reasons and parent settlement proof	changed
+rust/plangraph-cli/src/land/build.rs	write	35	wire existing build, path helper and manifest verification to a focused module	changed
+rust/plangraph-cli/src/land/mod.rs	write	4	module registration	changed
+rust/plangraph-cli/src/land/deferral.rs	write	230	decision, disposition verification and persisted age	new
+rust/plangraph-cli/src/land/deferral_tests.rs	write	265	policy replay and reverted-parent fixtures	new
+rust/plangraph-cli/src/land/tick_plan.rs	write	37	commit deferral ages once per settled selection	changed
+docs/landing-train.md	write	34	policy, bounds, replay evidence and hard cap	changed
+docs-map.d/f3ba71bacc99b990c0f19cb23fa4bf9769b6ef38632aa8d4613474ce1cb02e2e.map	write	1	map rust/plangraph-cli/src/land/deferral.rs to the affected guide	new
+docs-map.d/f28ddeb535fff57b1ad5176854296abbfddd8549efbcb1d5c090f604ee792515.map	write	1	map rust/plangraph-cli/src/land/deferral_tests.rs to the affected guide	new
+capabilities.toml	write	8	update the existing capability or document the new surface	changed
+changelog.d/TRAIN-PARTS-DISJOINT-WITH-BOUNDED-DEFERRAL.md	write	4	implementation and deploy disposition	new

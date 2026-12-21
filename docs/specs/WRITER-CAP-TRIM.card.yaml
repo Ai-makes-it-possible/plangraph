@@ -1,0 +1,45 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WRITER-CAP-TRIM": {
+      "outcome": "Give a busy writer-cap admission one mount-safe trim and fresh measurement while preserving caches an active or review build can use.",
+      "read_set": [
+        "tests/test_cargo_cap_dead_runs.py",
+        "rust/worker-core/src/disk_hygiene_plan_discovery.rs",
+        "rust/worker-core/src/disk_runtime.rs"
+      ],
+      "write_set": [
+        "src/plangraph/spawner/host_ready.py",
+        "rust/pg-spawnd/src/host_tools.rs",
+        "rust/pg-spawnd/src/native_writer_policy_tests.rs",
+        "rust/worker-core/src/bin/pg-disk-hygiene.rs",
+        "rust/worker-core/src/bin/pg_disk_hygiene/writer_trim.rs",
+        "rust/worker-core/src/bin/pg_disk_hygiene/writer_trim_tests.rs",
+        "docs/native-codex-writer.md",
+        "docs-map.d/c22f7ef0bfd356c2f82df0a03e40f3f017c163532464b3e2d2782b3c2bf851e9.map",
+        "docs-map.d/cb951e4cf5bdefbef6b671b544588a678b220597ba3887f86dbddaf8df65e81b.map",
+        "capabilities.toml",
+        "changelog.d/WRITER-CAP-TRIM.md"
+      ],
+      "exports": [
+        "src/plangraph/spawner/host_ready.py (local_disk_admission busy return)",
+        "rust/pg-spawnd/src/host_tools.rs (target-side narrow admission trim adapter)",
+        "rust/pg-spawnd/src/native_writer_policy_tests.rs (production entry busy-cap retry tests)"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd busy_cap && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd test_busy_primary_build_units_survive_admission_trim && cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --bin pg-disk-hygiene writer_trim_mode",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 39416
+    }
+  }
+}

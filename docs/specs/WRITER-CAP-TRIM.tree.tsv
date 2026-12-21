@@ -1,0 +1,12 @@
+path	disposition	budget	entry points	new or changed
+src/plangraph/spawner/host_ready.py	write	2	local_disk_admission busy return → one Rust invocation subject to owner valve	changed
+rust/pg-spawnd/src/host_tools.rs	write	22	target-side narrow admission trim adapter	changed
+rust/pg-spawnd/src/native_writer_policy_tests.rs	write	105	production entry busy-cap retry tests	changed
+rust/worker-core/src/bin/pg-disk-hygiene.rs	write	25	dispatch writer-only trim mode through focused module	changed
+rust/worker-core/src/bin/pg_disk_hygiene/writer_trim.rs	write	150	independent slot lease and final protection	new
+rust/worker-core/src/bin/pg_disk_hygiene/writer_trim_tests.rs	write	165	leased, primary and review fixtures	new
+docs/native-codex-writer.md	write	15	bounded trim and refusal evidence	changed
+docs-map.d/c22f7ef0bfd356c2f82df0a03e40f3f017c163532464b3e2d2782b3c2bf851e9.map	write	1	map rust/worker-core/src/bin/pg_disk_hygiene/writer_trim.rs to the affected guide	new
+docs-map.d/cb951e4cf5bdefbef6b671b544588a678b220597ba3887f86dbddaf8df65e81b.map	write	1	map rust/worker-core/src/bin/pg_disk_hygiene/writer_trim_tests.rs to the affected guide	new
+capabilities.toml	write	8	update the existing capability or document the new surface	changed
+changelog.d/WRITER-CAP-TRIM.md	write	4	implementation and deploy disposition	new

@@ -1,0 +1,9 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/land/accept_policy.rs	write	58	SingleSeats::configured and source, fallback and docs tests	changed
+rust/plangraph-cli/src/land/accept.rs	write	16	gate source plumbing and output	changed
+rust/plangraph-cli/src/land/accept_tests.rs	write	60	end-to-end default and override coverage	changed
+docs/SPAWNER.md	write	8	canonical rules anchor instead of a second rule listing	changed
+docs/spawner-reliability.md	write	14	document provenance and fallback	changed
+docs/landing-train.md	write	10	document fallback boundary and retain refusal semantics	changed
+capabilities.toml	write	8	update the existing capability or document the new surface	changed
+changelog.d/TRAIN-PART-SINGLE-SEAT-SET-FROM-RULE-CONFIG.md	write	4	implementation and deploy disposition	new

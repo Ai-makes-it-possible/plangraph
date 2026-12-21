@@ -1,0 +1,47 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WRITER-CASCADE-SHADOW": {
+      "outcome": "Compare the shadow cascade and production writer on up to 30 paired low-risk batches using attempt rows and independent verification.",
+      "read_set": [
+        "rust/worker/src/attempt.rs",
+        "rust/pg-spawnd/src/attempt_coverage.rs",
+        "rust/plangraph-cli/src/feeder/attempts.rs",
+        "rust/plangraph-cli/src/feeder/shadow.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/feeder/mod.rs",
+        "rust/plangraph-cli/src/feeder/run.rs",
+        "rust/plangraph-cli/src/feeder/writer_cascade.rs",
+        "rust/plangraph-cli/src/feeder/writer_cascade_tests.rs",
+        "rust/pg-spawnd/src/native_writer_sandbox.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "docs/writer-feeder.md",
+        "docs-map.d/fa47247aa77420f4f3839487d7e85c9653c0eac4b3b79fa9d637c71d874466c0.map",
+        "docs-map.d/29cdf78f8eaff94b66f42b2b5392029ab604b437ad8fd178776a9c1ed10e5b3a.map",
+        "capabilities.toml",
+        "changelog.d/WRITER-CASCADE-SHADOW.md"
+      ],
+      "exports": [
+        "rust/plangraph-cli/src/feeder/mod.rs (register campaign module)",
+        "rust/plangraph-cli/src/feeder/run.rs (opt-in shadow campaign intake and report delegation)",
+        "rust/plangraph-cli/src/feeder/writer_cascade.rs (cohort journal, attempt projection and summary)"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib writer_cascade_shadow",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "money",
+        "live-step"
+      ],
+      "estimate_tokens": 45968
+    }
+  }
+}

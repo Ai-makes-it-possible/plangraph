@@ -1,0 +1,49 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WRITER-LIVE-LANE-DISPATCH-COLLISION-S2-CROSS-HOST-INVENTORY": {
+      "outcome": "Prevent two hosts from starting an unapproved writer for the same key by binding launch to a Keeper lease with holder evidence.",
+      "read_set": [
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/store_verbs.py",
+        "tools/ci_commit_gate.py",
+        "rust/worker/src/keeper_claim.rs",
+        "rust/pg-spawnd/src/native_batch_services.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/lane_keeper.rs",
+        "rust/pg-spawnd/src/lane_launch.rs",
+        "rust/pg-spawnd/src/lane_admit.rs",
+        "rust/pg-spawnd/src/session/external_run.rs",
+        "rust/pg-spawnd/src/external_run.rs",
+        "rust/pg-spawnd/tests/lane_admit.rs",
+        "rust/pg-spawnd/tests/lane_admit/cross_host_inventory.rs",
+        "docs/native-writer-progress-admission.md",
+        "docs-map.d/d4dec8adf942f6e531900c597b147bc984f589d0a777d708873729b24b9cab79.map",
+        "capabilities.toml",
+        "changelog.d/WRITER-LIVE-LANE-DISPATCH-COLLISION-S2-CROSS-HOST-INVENTORY.md"
+      ],
+      "exports": [
+        "rust/pg-spawnd/src/lane_keeper.rs (use atomic reservation, renew and release endpoints)",
+        "rust/pg-spawnd/src/lane_launch.rs (tie reservation to launch owner and compensation)",
+        "rust/pg-spawnd/src/lane_admit.rs (transfer validated target lease to registration)"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd cross_host_inventory",
+      "heldout_check": null,
+      "window_class": "256k",
+      "risk_tags": [
+        "auth",
+        "migration",
+        "live-step"
+      ],
+      "estimate_tokens": 41444
+    }
+  }
+}

@@ -1,0 +1,12 @@
+path	disposition	budget	entry points	new or changed
+rust/pg-spawnd/src/lane_keeper.rs	write	70	use atomic reservation, renew and release endpoints	changed
+rust/pg-spawnd/src/lane_launch.rs	write	45	tie reservation to launch owner and compensation	changed
+rust/pg-spawnd/src/lane_admit.rs	write	45	transfer validated target lease to registration	changed
+rust/pg-spawnd/src/session/external_run.rs	write	55	fleet registration, retry and release parity	changed
+rust/pg-spawnd/src/external_run.rs	write	22	reconcile crash-owned registrations	changed
+rust/pg-spawnd/tests/lane_admit.rs	write	4	register two-host fixture	changed
+rust/pg-spawnd/tests/lane_admit/cross_host_inventory.rs	write	255	concurrent CAS and lease lifecycle across two spawner states	new
+docs/native-writer-progress-admission.md	write	27	lease, outage, release and receipt contract	changed
+docs-map.d/d4dec8adf942f6e531900c597b147bc984f589d0a777d708873729b24b9cab79.map	write	1	map rust/pg-spawnd/tests/lane_admit/cross_host_inventory.rs to the affected guide	new
+capabilities.toml	write	8	update the existing capability or document the new surface	changed
+changelog.d/WRITER-LIVE-LANE-DISPATCH-COLLISION-S2-CROSS-HOST-INVENTORY.md	write	4	implementation and deploy disposition	new

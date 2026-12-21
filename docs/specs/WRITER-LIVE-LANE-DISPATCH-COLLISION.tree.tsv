@@ -1,0 +1,9 @@
+path	disposition	budget	entry points	new or changed
+rust/pg-spawnd/src/lane_launch.rs	write	56	normalize one collision disposition and override decision	changed
+rust/pg-spawnd/src/lane_admit.rs	write	22	native propagation and launch record binding	changed
+rust/pg-spawnd/src/lane_admit_tests.rs	write	65	native collision and reason parity fixtures	changed
+rust/pg-spawnd/src/session/external_run.rs	write	28	keep applied override evidence from the shared guard	changed
+rust/pg-spawnd/src/session/lane_tests.rs	write	78	brief and launch record fixtures	changed
+docs/native-writer-progress-admission.md	write	18	scope of deliberate override and evidence	changed
+capabilities.toml	write	8	update the existing capability or document the new surface	changed
+changelog.d/WRITER-LIVE-LANE-DISPATCH-COLLISION.md	write	4	implementation and deploy disposition	new

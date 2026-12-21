@@ -1,0 +1,13 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/land/tick_recovery.rs	write	42	recover → typed result, attribution and threshold	changed
+rust/plangraph-cli/src/land/tick_plan.rs	write	32	replace and settle recovery idempotently	changed
+rust/plangraph-cli/src/land/train_pace.rs	write	58	lineage and round persistence alongside pace	changed
+rust/plangraph-cli/src/land/driver_recovery.rs	write	32	coordinator parity, replacement and held descendants	changed
+rust/plangraph-cli/src/land/split.rs	write	25	reuse stack split after threshold	changed
+rust/plangraph-cli/src/land/go_verify.rs	write	20	exact replacement tree invariant, move verification into focused module as needed	changed
+rust/plangraph-cli/src/land/mod.rs	write	3	register fixture module	changed
+rust/plangraph-cli/src/land/red_escalation_tests.rs	write	265	two-round replay and landing refusal tests	new
+docs/landing-train.md	write	25	activation, round definition and replacement evidence	changed
+docs-map.d/2e78deca4cb985f7dbde0d432fa35ad4a10bbab9774ed0f47987e83ba97d3158.map	write	1	map rust/plangraph-cli/src/land/red_escalation_tests.rs to the affected guide	new
+capabilities.toml	write	8	update the existing capability or document the new surface	changed
+changelog.d/TRAIN-RED-ESCALATION-AFTER-TWO-ROUNDS.md	write	4	implementation and deploy disposition	new
