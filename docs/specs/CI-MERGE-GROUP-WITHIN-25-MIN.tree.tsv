@@ -8,7 +8,7 @@ rust/plangraph-cli/src/ci_select/docs-only.patterns	write	4	Positive text and ex
 rust/plangraph-cli/src/ci_select/gate.rs	write	75	Independently recompute the queue tier and required jobs	changed
 rust/plangraph-cli/src/ci_select/queue.rs	write	350	E7 queue_policy_rejects_untrusted_artifacts and E10 queue_retry_executes_failed_identity_once through the separately owned command, protected queue routing	new
 rust/plangraph-cli/src/ci_watch/flake_artifact/mod.rs	write	-25	Extract partition matching from the retry-owned landed file and connect verified queue attempts to the parser	changed
-rust/plangraph-cli/src/ci_watch/flake_artifact/partitions.rs	write	180	Parse canonical partition artifact and job identities for the new queue matrix and legacy attempts	new
+rust/plangraph-cli/src/ci_watch/flake_artifact/partitions.rs	write	180	Parse the shared Postgres index-attempt name and corroborate the expanded queue and legacy job inventories	new
 docs-map.d/6d347ebf45b2d7a22dd761f53e99a39e7a8d6da45fdd463352b9b1d1562a080b.map	write	1	Map queue partition verification to docs/ci-gate.md	new
 rust/plangraph-cli/src/ci_watch/flake_artifact/tests.rs	write	12	E6 attributed_queue_retry_is_delivered_once delegates to the layout module	changed
 rust/plangraph-cli/src/ci_watch/flake_artifact/layout_tests.rs	write	125	Keeper attempt, shard and name compatibility fixtures with replay and rejection cases	changed
@@ -23,8 +23,8 @@ tests/test_pr887_regressions.py	write	-35	Delete only the two expression and sha
 tests/test_ci_rust_toolchain.py	write	-29	Delete only the parametrized self-hosted setup case covered in Rust and its unused parameter table	changed
 rust/test_support/ci_workflow_selection.rs	write	105	Shared token-free replay and scoped fixture inputs for both crates	changed
 rust/pg-spawnd/tests/ci_merge_policy.rs	write	-65	E9 full_tier_needs_every_workflow_job delegates to the extracted workflow-contract module	changed
-rust/pg-spawnd/tests/ci_merge_policy/full_tier.rs	write	-24	Move selector consumer inventory into the workflow-contract module and share the existing YAML job visitor	changed
-rust/pg-spawnd/tests/ci_merge_policy/workflow_contract.rs	write	185	Required-job graph, selector consumer inventory and queue replay assertions	new
+rust/pg-spawnd/tests/ci_merge_policy/full_tier.rs	write	-24	Move selector consumer inventory and make the shared visit_jobs visitor pub(super) for the sibling module	changed
+rust/pg-spawnd/tests/ci_merge_policy/workflow_contract.rs	write	185	Required-job graph, selector consumer inventory and queue replay through the shared full-tier visitor	new
 docs-map.d/47feb11cfefc375af82919840efc1cef2345983ea064b8d630a8a39a081fa804.map	write	1	Map the extracted workflow fixture to docs/TESTING.md	new
 rust/plangraph-cli/src/land/main_gh_tests.rs	write	-40	E11 the_matrix_file_names_every_job_of_the_workflow delegates to the extracted matrix assertion helper	changed
 rust/plangraph-cli/src/land/main_gh_tests/workflow_matrix.rs	write	115	Extract current matrix assertions and cover queue workflow jobs without growing the parent	new
