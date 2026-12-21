@@ -225,7 +225,9 @@ fn remove_idle(
     ) {
         Ok(true) => {
             if apply {
-                let _ = fs::remove_file(cargo_pool::lease_file_path(dir)?);
+                if let Ok(receipt) = cargo_pool::lease_file_path(dir) {
+                    let _ = fs::remove_file(receipt);
+                }
             }
             report.actions.push(format!(
                 "{} {} (dead run target)",

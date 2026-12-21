@@ -49,17 +49,7 @@ impl GuardHost<'_> {
     }
 
     fn environment_present(&self, path: &Path) -> bool {
-        if path.is_file()
-            || path
-                .parent()
-                .and_then(|parent| fs::read_dir(parent).ok())
-                .is_some_and(|entries| {
-                    entries.flatten().any(|entry| {
-                        Some(entry.file_name().as_os_str()) == path.file_name()
-                            && entry.file_type().is_ok_and(|kind| kind.is_file())
-                    })
-                })
-        {
+        if self.sys.guard_environment_visible(path) {
             return true;
         }
         #[cfg(unix)]
@@ -72,9 +62,26 @@ impl GuardHost<'_> {
     }
 }
 
+pub(super) fn visible_guard_environment(path: &Path) -> bool {
+    path.is_file()
+        || path
+            .parent()
+            .and_then(|parent| fs::read_dir(parent).ok())
+            .is_some_and(|entries| {
+                entries.flatten().any(|entry| {
+                    Some(entry.file_name().as_os_str()) == path.file_name()
+                        && entry.file_type().is_ok_and(|kind| kind.is_file())
+                })
+            })
+}
+
 fn missing(out: &mut Findings, kind: &str, name: &str) {
+    finding(out, "MISSING", kind, name);
+}
+
+fn finding(out: &mut Findings, status: &str, kind: &str, name: &str) {
     out.insert(format!(
-        "MISSING {kind} {}",
+        "{status} {kind} {}",
         name.replace(char::is_whitespace, "%20")
     ));
 }
@@ -260,10 +267,7 @@ fn load_explicit(
                         path.display()
                     ));
                 } else {
-                    out.insert(format!(
-                        "UNVERIFIED file {}: presence and contents unreadable to this user",
-                        path.display()
-                    ));
+                    finding(out, "UNVERIFIED", "file", &path.to_string_lossy());
                 }
                 return true;
             }

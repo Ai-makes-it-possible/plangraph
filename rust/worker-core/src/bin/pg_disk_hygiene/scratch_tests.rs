@@ -132,6 +132,8 @@ fn disk_hygiene_discovers_stale_fast_check_targets_in_configured_cache() {
 fn idle_fast_check_cache_is_swept_without_disk_pressure() {
     let (tmp, repo, _) = support::fixture();
     let cache = tmp.path().join("cache");
+    let legacy = tmp.path().join(".cache");
+    fs::create_dir(&legacy).unwrap();
     let stale = cache.join("plangraph/fc-fixture");
     let other = cache.join("plangraph/unrelated-target");
     let now = SystemTime::now();
@@ -178,6 +180,13 @@ fn idle_fast_check_cache_is_swept_without_disk_pressure() {
     ));
     assert!(!stale.exists(), "{report:?}");
     assert!(other.exists(), "{report:?}");
+    assert!(
+        report
+            .kept
+            .iter()
+            .all(|entry| entry.path != legacy.join("plangraph")),
+        "{report:?}"
+    );
 }
 
 #[test]

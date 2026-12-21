@@ -166,6 +166,10 @@ pub(super) fn run(args: &[OsString]) -> i32 {
                 "PLAN create {} if absent with {FLOOR_ENV}={floor}",
                 etc.join(ENV_FILE).display()
             );
+            println!(
+                "PLAN install {}",
+                etc.join(UNIT_DIR).join(ENV_RECEIPT).display()
+            );
             return Ok("OK WSL cache guard: dry-run plan");
         }
         binary?;

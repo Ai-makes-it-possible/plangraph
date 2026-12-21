@@ -194,6 +194,8 @@ home cache are eligible after 24 hours idle even
 when the disk is above its cleanup floor. The synchronous post-run cap pass
 defers shared-target eviction while any build runs on the host or a process
 references the target. [Shared-cache busy check](../rust/worker-core/src/disk_runtime.rs#L406-L413).
+Removing a disposable target leaves its sibling lock file in place so clients
+that opened it continue to coordinate on the same inode.
 
 `pg-spawnd host startup-writability` reports run-root and Cargo-target
 writability independently of the sampler's build hold. Build placement still

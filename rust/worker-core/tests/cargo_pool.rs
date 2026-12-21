@@ -59,7 +59,7 @@ fn temporary_check_target_survives_an_open_artifact() {
     assert!(lock.is_file());
     pg_worker_core::disk_runtime::test_support::with_current_process(|| drop(check));
     assert!(!idle.exists());
-    assert!(!lock.exists());
+    assert!(lock.is_file());
 }
 
 #[test]

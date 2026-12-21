@@ -242,8 +242,12 @@ impl Layout<'_> {
             }
             let scratch = !only_fast_checks && self.scratch.contains(root);
             let fast_check_cache = only_fast_checks || root == &cache;
+            let legacy_scan = only_fast_checks.then(|| boundary.join("plangraph"));
             let mut boundary_kept = false;
             let mut keep = |path: &Path, reason| {
+                if reason == "vanished" && legacy_scan.as_deref() == Some(path) {
+                    return;
+                }
                 if path == boundary && std::mem::replace(&mut boundary_kept, true) {
                     return;
                 }
@@ -262,14 +266,8 @@ impl Layout<'_> {
                     &mut keep,
                 )?);
             }
-            let (mut targets, complete) = if only_fast_checks {
-                idle_targets::targets_in(
-                    &boundary.join("plangraph"),
-                    1,
-                    &excluded,
-                    &mut permit,
-                    keep,
-                )?
+            let (mut targets, complete) = if let Some(legacy_scan) = &legacy_scan {
+                idle_targets::targets_in(legacy_scan, 1, &excluded, &mut permit, keep)?
             } else {
                 idle_targets::targets_in(&boundary, 2, &excluded, &mut permit, keep)?
             };

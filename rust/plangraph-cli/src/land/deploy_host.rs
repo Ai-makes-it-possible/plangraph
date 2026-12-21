@@ -7,7 +7,8 @@
 //! prints the invocation the restart started. `bin:<name>` is built and published by
 //! `host-sync --install-release` and read back with `host-sync --check-release`, so `installed` means the
 //! published binary was built from a tree that contains the landed revision. `check` is the install dry
-//! run: one `MISSING binary|file|env|path NAME` line per absent thing.
+//! run: `MISSING binary|file|env|path NAME` for an absent prerequisite and
+//! `UNVERIFIED file NAME` when permissions prevent establishing presence.
 use super::deploy_derive::Crates;
 use super::deploy_run::{RunRead, ABSENT};
 use crate::deploy_manifest::systemd::Properties;
@@ -33,6 +34,10 @@ pub trait Sys {
 
     fn read_guard_environment(&self, path: &std::path::Path) -> std::io::Result<String> {
         std::fs::read_to_string(path)
+    }
+
+    fn guard_environment_visible(&self, path: &std::path::Path) -> bool {
+        super::deploy_host_check::visible_guard_environment(path)
     }
 
     /// Emit an advisory without changing the host check's machine-readable findings.

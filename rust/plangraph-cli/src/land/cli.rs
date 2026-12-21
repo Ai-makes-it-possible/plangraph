@@ -352,12 +352,7 @@ pub fn run(home: &Path, args: &[String]) -> i32 {
     match result {
         Ok(lines) => {
             lines.iter().for_each(|l| println!("{l}"));
-            // The host install dry run exits 1 when prerequisites cannot be proved.
-            let missing = args.first().is_some_and(|c| c == "deploy-host")
-                && lines
-                    .iter()
-                    .any(|l| l.starts_with("MISSING ") || l.starts_with("UNVERIFIED "));
-            i32::from(missing)
+            result_exit_code(args.first().map(String::as_str), &lines)
         }
         Err(e) => {
             eprintln!("{e}");
@@ -368,6 +363,16 @@ pub fn run(home: &Path, args: &[String]) -> i32 {
             }
         }
     }
+}
+
+/// The host install dry run exits 1 when prerequisites cannot be proved.
+pub(super) fn result_exit_code(command: Option<&str>, lines: &[String]) -> i32 {
+    i32::from(
+        command == Some("deploy-host")
+            && lines
+                .iter()
+                .any(|line| line.starts_with("MISSING ") || line.starts_with("UNVERIFIED ")),
+    )
 }
 
 pub(super) fn run_inner(

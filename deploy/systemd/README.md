@@ -411,7 +411,7 @@ For a Windows-memory WSL worker, run
 `plangraph land-train deploy-host --op check --unit pg-wsl-cache-guard.timer --repo CHECKOUT --rev LANDED`.
 The read-only check validates the installed root executable and checks for an
 effective positive `PG_WSL_FREE_MB` when it can read the service environment.
-The installer also writes a root-owned receipt with the environment path.
+The dry-run plan lists the root-owned receipt the installer writes with the environment path.
 When the file is private, the check can report presence from visible file
 metadata or that receipt and leaves floor verification to the privileged
 operator. Older installations with a hidden environment path need a receipt

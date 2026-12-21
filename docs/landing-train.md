@@ -113,8 +113,10 @@ The fleet helper sets that parser path to the binary built for the CI checkout.
 parts that touch it, including replay commits and merge resolutions. The accepted writer range supplies
 each replayed part's item keys and `Deploy:` trailers. Hosts come from the `Deploy-Hosts:` of the
 part's items (`--declared`, item key to hosts), else the `Deploy:` trailers of its commits, and each must be
-authorized. `CMD HOST FAMILY` is the host install dry run: exit 0 with no output passes, and it prints one
-`MISSING binary|file|env|path NAME` line per absent thing. The command prints `deploy: unit@host, ...` for
+authorized. `CMD HOST FAMILY` is the host install dry run. Exit 0 with no output passes.
+`MISSING binary|file|env|path NAME` identifies an absent prerequisite.
+`UNVERIFIED file NAME` blocks deployment when the probe cannot prove the file is present.
+The command prints `deploy: unit@host, ...` for
 the GO-REQ (only passing targets) and one `blocker` line per refused target; `--blockers-out` writes a
 `pg define` file with a blocker item for each. When a train raises the keeper Postgres schema version (`schema_pg.py MIGRATIONS`), the line also carries `MIGRATION <version>` and `keeper deploy: plangraph keeper-restart CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE, never a plain restart`, computed by the shared AST reader (`schema_pg.registry_version`) via `plangraph land-train keeper-schema`.
 

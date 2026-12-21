@@ -106,7 +106,8 @@ fn run_fixture(cleanup: bool, watermark: bool) {
     assert!(cold.contains("Compiling independent"), "{cold}");
     let registration = fs::read(slot.join(".git")).unwrap();
     let mut timestamps = Vec::new();
-    let units = age_build_script_units(&target, &mut timestamps);
+    let mut newer_units = Vec::new();
+    let units = age_build_script_units(&target, &mut timestamps, &mut newer_units);
     if cleanup {
         let reader = write_ready_script(
                 &root,
@@ -156,6 +157,7 @@ fn run_fixture(cleanup: bool, watermark: bool) {
             watermark,
             "{trace}"
         );
+        assert!(newer_units.iter().all(|unit| unit.is_dir()), "{trace}");
     }
     // Restore the surviving build's original clock before asking Cargo about freshness.
     // Cargo also uses some of these mtimes to detect newer inputs.
@@ -222,6 +224,11 @@ fn check_cleanup(target: PathBuf) {
     println!("{report:?}");
     let expect_reclaim = std::env::var("PG_TEST_STABLE_SLOT_EXPECT_RECLAIM").as_deref() == Ok("1");
     assert_eq!(report.freed_bytes > 0, expect_reclaim, "{report:?}");
+    if expect_reclaim {
+        let oldest = preview.actions[0].strip_prefix("would-remove ").unwrap();
+        let expected = format!("removed {oldest}");
+        assert_eq!(report.actions.first(), Some(&expected), "{report:?}");
+    }
 }
 
 fn setup(repo: &Path) -> String {
@@ -306,6 +313,7 @@ fn advance(repo: &Path, run: impl FnOnce() -> String) -> String {
 fn age_build_script_units(
     target: &Path,
     timestamps: &mut Vec<(PathBuf, SystemTime)>,
+    newer_units: &mut Vec<PathBuf>,
 ) -> Vec<PathBuf> {
     let build = target.join("debug/build");
     let mut units = Vec::new();
@@ -344,10 +352,12 @@ fn age_build_script_units(
         } else {
             format!("{:016x}", index + 1)
         };
-        let sibling = unit.with_file_name(name).join(marker);
+        let newer = unit.with_file_name(name);
+        let sibling = newer.join(marker);
         assert!(!sibling.exists());
         fs::create_dir_all(sibling.parent().unwrap()).unwrap();
         fs::write(sibling, b"newer fixture build-script unit").unwrap();
+        newer_units.push(newer);
     }
     units.into_iter().map(|(path, _)| path).collect()
 }

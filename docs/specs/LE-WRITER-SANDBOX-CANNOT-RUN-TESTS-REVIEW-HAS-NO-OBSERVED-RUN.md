@@ -2,7 +2,7 @@
 
 - plan_source. Keeper item `plangraph:LE-WRITER-SANDBOX-CANNOT-RUN-TESTS-REVIEW-HAS-NO-OBSERVED-RUN`, supplied batch digest.
 - base commit. `e75569ca387213a86155c6c1a8727b4f225d4b9a`.
-- card SHA-256. `e8bdc05eda25fea26c94568d16cd04b6307ffa593326308a9c24e806d0b99b96`.
+- card SHA-256. `2866172e79fd1541ef6f3ccac8a7afa08be34e4b842d8b8b4389307744ea02fc`.
 - tree SHA-256. `c9d73168246c1a7ae906b46e38c4612d96bf49a4f2b2f0f7f54172975692f5ad`.
 - evidence_after_deploy. Record a native writer and an isolated split review on the affected platform, including interpreter and Git-write probes, exact reviewed head and identical receipt ID on every part.
 

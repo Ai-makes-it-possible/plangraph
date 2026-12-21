@@ -88,12 +88,7 @@ fn reclaim_temporary_check_target(path: &Path, original: &fs::Metadata) {
     );
     let mut stderr = io::stderr().lock();
     match outcome {
-        Ok(true) => {
-            // This exclusive lease belongs to a unique, disposable target name.
-            if let Ok(lock) = crate::cargo_cache::lease_lock_path(path) {
-                let _ = fs::remove_file(lock);
-            }
-        }
+        Ok(true) => {}
         Ok(false) => {
             let _ = writeln!(
                 stderr,

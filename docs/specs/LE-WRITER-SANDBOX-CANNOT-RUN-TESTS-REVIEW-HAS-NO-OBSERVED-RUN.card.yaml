@@ -39,7 +39,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_check_receipt observed_tests && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test review_cmd observed_tests",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd review_check_receipt_tests && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test review_cmd dry_run_defers_binary_evidence_to_split_review",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

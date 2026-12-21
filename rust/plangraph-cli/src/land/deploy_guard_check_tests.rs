@@ -16,6 +16,7 @@ struct Host {
     owner: Cell<u32>,
     guard_probes: Cell<usize>,
     notices: RefCell<Vec<String>>,
+    hidden_environment: bool,
 }
 
 impl Sys for Host {
@@ -47,6 +48,10 @@ impl Sys for Host {
 
     fn check_notice(&self, notice: &str) {
         self.notices.borrow_mut().push(notice.into());
+    }
+
+    fn guard_environment_visible(&self, path: &Path) -> bool {
+        !self.hidden_environment && crate::land::deploy_host_check::visible_guard_environment(path)
     }
 }
 
@@ -91,6 +96,7 @@ impl Host {
             owner: Cell::new(0),
             guard_probes: Cell::new(0),
             notices: RefCell::default(),
+            hidden_environment: false,
         };
         executable(&host.binary(), 0o755);
         host
@@ -131,6 +137,34 @@ fn unreadable_guard_environment_is_not_reported_as_missing() {
         *host.notices.borrow(),
         ["/etc/plangraph/wsl-cache-guard.env: present, contents unreadable to this user"]
     );
+}
+
+#[test]
+fn hidden_unreceipted_guard_environment_is_a_blocking_finding() {
+    let mut host = Host::new();
+    host.hidden_environment = true;
+    fs::remove_file(
+        host.root
+            .path()
+            .join("etc/systemd/system/pg-wsl-cache-guard.env-present"),
+    )
+    .unwrap();
+    let floor = host.floor();
+    let parent = floor.parent().unwrap();
+    let parent_permissions = fs::metadata(parent).unwrap().permissions();
+    fs::set_permissions(&floor, fs::Permissions::from_mode(0o000)).unwrap();
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o000)).unwrap();
+    let findings = host.check("pg-wsl-cache-guard.timer");
+    fs::set_permissions(parent, parent_permissions).unwrap();
+    assert_eq!(
+        findings,
+        ["UNVERIFIED file /etc/plangraph/wsl-cache-guard.env"]
+    );
+    assert_eq!(
+        crate::land::cli::result_exit_code(Some("deploy-host"), &findings),
+        1
+    );
+    assert!(host.notices.borrow().is_empty());
 }
 
 #[test]
