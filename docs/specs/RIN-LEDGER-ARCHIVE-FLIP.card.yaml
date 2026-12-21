@@ -1,0 +1,53 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "RIN-LEDGER-ARCHIVE-FLIP": {
+      "outcome": "Replace the Closes import with verified keeper-native decision closes before archiving the private data repository read-only.",
+      "read_set": [
+        "docs/keeper-operations.md",
+        "docs/keeper/keeper-decision-close.md",
+        "src/plangraph/keeper/evidence_decisions.py",
+        "src/plangraph/keeper/store_withdraw.py",
+        "tools/md_sync.py",
+        "tools/md_sync_dclose.py",
+        "tools/md_sync_plan.py",
+        "rust/plangraph-cli/src/site/keeper_as/router_write.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview.rs",
+        "src/plangraph/keeper/store_close.py",
+        "src/plangraph/keeper/store_decision_close.py",
+        "src/plangraph/keeper/store_answer.py"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/ledger_close.rs",
+        "src/plangraph/keeper/store_close.py",
+        "src/plangraph/keeper/store_decision_close.py",
+        "src/plangraph/keeper/store_answer.py",
+        "rust/plangraph-cli/tests/keeper_ledger_archive.rs",
+        "docs/keeper-operations.md",
+        "changelog.d/keeper-ledger-archive.md"
+      ],
+      "exports": [
+        "close_on_decision",
+        "close_decision",
+        "keeper structured decision closure scope"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_ledger_archive",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "secrets",
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 25000
+    }
+  }
+}

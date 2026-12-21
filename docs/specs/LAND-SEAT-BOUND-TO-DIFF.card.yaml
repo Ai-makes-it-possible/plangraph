@@ -1,0 +1,52 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LAND-SEAT-BOUND-TO-DIFF": {
+      "outcome": "Count a stored review seat only when its reviewed diff matches the independently verified diff for the landed item or part.",
+      "read_set": [
+        "rust/pg-spawnd/src/cli_review_binding.rs",
+        "rust/plangraph-cli/src/review_git.rs",
+        "rust/plangraph-cli/src/land/delta.rs",
+        "src/plangraph/keeper/evidence_spawner.py",
+        "src/plangraph/keeper/evidence_git.py",
+        "src/plangraph/keeper/store_runs.py",
+        "docs/KEEPER.md",
+        "rust/worker-core/src/lib.rs",
+        "rust/plangraph-cli/src/land/merge_body.rs",
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "src/plangraph/keeper/store_waiver.py"
+      ],
+      "write_set": [
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/review_diff.rs",
+        "rust/pg-spawnd/src/cli_review_binding.rs",
+        "rust/plangraph-cli/src/land/merge_body.rs",
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "rust/plangraph-cli/src/keeper_policy/land_seat.rs",
+        "src/plangraph/keeper/store_waiver.py",
+        "rust/plangraph-cli/tests/land_seat_diff.rs",
+        "changelog.d/land-seat-diff.md"
+      ],
+      "exports": [
+        "review_binding.base_sha",
+        "review_binding.head_sha",
+        "review_binding.diff_sha256",
+        "Review-Run"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test land_seat_diff",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "public-contract"
+      ],
+      "estimate_tokens": 18500
+    }
+  }
+}

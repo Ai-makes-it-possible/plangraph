@@ -1,0 +1,7 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	75	keeper service scheduling	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/question_deadline.rs	write	260	keeper-owned deadline processing	new
+src/plangraph/keeper/store_card_questions.py	write	95	delegation to shared Rust timeout guard and removal of replaced policy	changed
+rust/plangraph-cli/tests/keeper_question_deadline.rs	write	330	keeper scheduled question sweep and owner answer	new
+docs/contract/keeper-contract-v1-routes.md	write	75	owner question deadlines and outcomes	changed
+changelog.d/keeper-question-deadline.md	write	20	release notes	new

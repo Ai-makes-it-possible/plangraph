@@ -1,0 +1,54 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "REVIEW-MAX-LEGS-MUSE-EMBER-AND-SUBQ": {
+      "outcome": "Select and dispatch review seats through the spawner using the owner-ordered roster and reset-aware admission.",
+      "read_set": [
+        "docs/spawner-leg-state.md",
+        "catalog/ai-registry.json",
+        "src/plangraph/planner/legs.py",
+        "src/plangraph/planner/seats.py",
+        "src/plangraph/routing_support/leg_state.py",
+        "rust/worker-core/src/review_part_client.rs",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "src/plangraph/planner/route_policy.json",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/review_route.rs",
+        "rust/pg-spawnd/src/review_health.rs",
+        "rust/pg-spawnd/src/native_writer_review_route.rs",
+        "rust/plangraph-cli/src/review_dispatch.rs",
+        "rust/pg-spawnd/tests/review_route_policy.rs"
+      ],
+      "write_set": [
+        "catalog/ai-registry.json",
+        "src/plangraph/planner/route_policy.json",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/review_route.rs",
+        "rust/pg-spawnd/src/review_health.rs",
+        "rust/pg-spawnd/src/native_writer_review_route.rs",
+        "rust/plangraph-cli/src/review_dispatch.rs",
+        "rust/pg-spawnd/tests/review_route_policy.rs",
+        "changelog.d/review-route-owner-order.md"
+      ],
+      "exports": [
+        "placement::route",
+        "gemini-helium-high",
+        "muse-ember-1.1 max",
+        "claude-sonnet-5-5 high"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_route_policy",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 19500
+    }
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CI-RUNNERS-HOSTED-AND-SELF-HOSTED-BALANCED": {
+      "outcome": "Choose hosted or eligible self-hosted Linux execution per CI job and measure its effect on delivery time without running fork code on a self-hosted runner.",
+      "read_set": [
+        "docs/ci-gate.md",
+        "docs/operations/ci-runners.md",
+        "docs/specs/CI-WORKSTATION-RUNNER.md",
+        "rust/plangraph-cli/src/runner/mod.rs",
+        "rust/plangraph-cli/src/ci_watch/timing/mod.rs",
+        ".github/workflows/tests.yml",
+        "rust/plangraph-cli/src/ci_watch/scan.rs"
+      ],
+      "write_set": [
+        ".github/workflows/tests.yml",
+        "rust/plangraph-cli/src/runner/mod.rs",
+        "rust/plangraph-cli/src/runner/admission.rs",
+        "rust/plangraph-cli/src/ci_watch/scan.rs",
+        "rust/plangraph-cli/src/ci_watch/timing/mod.rs",
+        "rust/plangraph-cli/src/ci_watch/timing/jobs.rs",
+        "rust/plangraph-cli/tests/ci_runner_balance.rs",
+        "docs/operations/ci-runners.md",
+        "docs/ci-gate.md",
+        "changelog.d/ci-runner-balance.md"
+      ],
+      "exports": [
+        "ci-gate",
+        "runner admission",
+        "CI Watch job queue and runtime"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test ci_runner_balance",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "secrets",
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 24500
+    }
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "KEEPER-QUESTION-DEADLINE-SWEEP": {
+      "outcome": "Resolve due eligible keeper owner questions from their authorized stored defaults and expose outcomes in the same keeper queue.",
+      "read_set": [
+        "src/plangraph/keeper/store_card_questions.py",
+        "src/plangraph/keeper/store_card_values.py",
+        "src/plangraph/keeper/oversight.py",
+        "src/plangraph/inbox/routes.py",
+        "rust/worker/src/workflow_question.rs",
+        "src/plangraph/web/page_model.js",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "docs/contract/keeper-contract-v1-routes.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/question_deadline.rs",
+        "src/plangraph/keeper/store_card_questions.py",
+        "rust/plangraph-cli/tests/keeper_question_deadline.rs",
+        "docs/contract/keeper-contract-v1-routes.md",
+        "changelog.d/keeper-question-deadline.md"
+      ],
+      "exports": [
+        "question_timeout",
+        "question_resolved",
+        "question_overdue"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_question_deadline",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 16500
+    }
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "DATA-REPO-INTO-KEEPER": {
+      "outcome": "Move private decisions, owner questions and plans into the keeper database and render them on the authenticated keeper page.",
+      "read_set": [
+        "docs/KEEPER.md",
+        "src/plangraph/keeper/schema_pg.py",
+        "src/plangraph/keeper/schema_pg_baseline.py",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/web/page_model.js",
+        "src/plangraph/web/page_needs.js",
+        "src/plangraph/web/page_qa.js",
+        "tools/md_sync_plan.py",
+        "src/plangraph/keeper/store_card_questions.py",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/main.rs",
+        "src/plangraph/keeper/snapshot_filter.py"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_data.rs",
+        "rust/plangraph-cli/src/keeper_data/import.rs",
+        "rust/plangraph-cli/src/keeper_data/project.rs",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/main.rs",
+        "src/plangraph/keeper/snapshot_filter.py",
+        "rust/plangraph-cli/tests/keeper_data_migration.rs",
+        "docs/KEEPER.md",
+        "changelog.d/keeper-data-migration.md"
+      ],
+      "exports": [
+        "keeper data import",
+        "snapshot.decisions",
+        "snapshot.questions",
+        "keeper plan item graph"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_data_migration",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "secrets",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 26000
+    }
+  }
+}

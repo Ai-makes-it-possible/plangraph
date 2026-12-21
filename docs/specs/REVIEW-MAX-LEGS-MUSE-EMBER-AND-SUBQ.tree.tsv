@@ -1,0 +1,10 @@
+path	write	budget	entry points	new or changed
+catalog/ai-registry.json	write	120	catalog model and effort declarations	changed
+src/plangraph/planner/route_policy.json	write	55	review route policy and limits	changed
+rust/pg-spawnd/src/placement.rs	write	160	placement::route	changed
+rust/pg-spawnd/src/review_route.rs	write	240	review route eligibility and order	changed
+rust/pg-spawnd/src/review_health.rs	write	100	review health observations	changed
+rust/pg-spawnd/src/native_writer_review_route.rs	write	90	native writer review route dispatch	changed
+rust/plangraph-cli/src/review_dispatch.rs	write	180	repository review seat dispatch	changed
+rust/pg-spawnd/tests/review_route_policy.rs	write	300	review route; spawn and retry fixtures	changed
+changelog.d/review-route-owner-order.md	write	20	release notes	new

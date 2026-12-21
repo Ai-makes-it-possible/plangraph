@@ -1,0 +1,9 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview.rs	write	45	keeper service policy installation	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/ledger_close.rs	write	340	keeper-native decision lookup and close policy	new
+src/plangraph/keeper/store_close.py	write	100	delegation to native close authorization and removal of replaced lookup	changed
+src/plangraph/keeper/store_decision_close.py	write	120	delegation for verified decision closes and removal of replaced Markdown input	changed
+src/plangraph/keeper/store_answer.py	write	85	decision-backed owner answer delegation and removal of replaced lookup	changed
+rust/plangraph-cli/tests/keeper_ledger_archive.rs	write	390	decision close; owner answer; archive-independent path	new
+docs/keeper-operations.md	write	125	private cutover and rollback runbook	changed
+changelog.d/keeper-ledger-archive.md	write	20	release notes	new

@@ -1,0 +1,10 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/keeper_data.rs	write	280	keeper data import preview and apply	new
+rust/plangraph-cli/src/keeper_data/import.rs	write	300	pinned private snapshot normalization	new
+rust/plangraph-cli/src/keeper_data/project.rs	write	210	decision and question snapshot projection	new
+rust/plangraph-cli/src/lib.rs	write	15	register keeper data module	changed
+rust/plangraph-cli/src/main.rs	write	30	dispatch keeper data command	changed
+src/plangraph/keeper/snapshot_filter.py	write	55	delegation to data projection and removal of replaced view assembly	changed
+rust/plangraph-cli/tests/keeper_data_migration.rs	write	380	keeper data import; authenticated snapshot/page	new
+docs/KEEPER.md	write	100	keeper authority and web view contract	changed
+changelog.d/keeper-data-migration.md	write	20	release notes	new

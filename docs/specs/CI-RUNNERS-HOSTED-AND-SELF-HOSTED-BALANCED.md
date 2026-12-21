@@ -1,0 +1,47 @@
+# CI-RUNNERS-HOSTED-AND-SELF-HOSTED-BALANCED
+
+- plan_source. Supplied item `plangraph:CI-RUNNERS-HOSTED-AND-SELF-HOSTED-BALANCED`, owner words D-7358 and D-7360 (2026-12-21), relayed in the spec brief.
+- base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`.
+- card SHA-256. `fa4860e5d78ec04969ec8049e5cd602746ce440a077ff8920398469fc85dc9dc`.
+- tree SHA-256. `1af5321d898380fb386dca2aef838dda1006a9a3ae6009ebc8d00cf545170273`.
+- evidence_after_deploy. Capture externally enforced admission readbacks, anonymous runner-role capacity checks and equivalent hosted/split cohorts. Report queue and run percentiles, workflow wall time, failures and the resulting routing decision.
+
+## Objective
+
+Choose hosted or eligible self-hosted Linux execution per CI job and measure its effect on delivery time without running fork code on a self-hosted runner.
+
+## Decision sources
+
+- D-7358 and D-7360 require mixed hosted and self-hosted execution, automatically selected per job. Use the two build-host Linux roles, including the workstation's WSL environment, before the controller role. Admit the controller last and only on fresh memory and keeper-health evidence. Configure machine identities outside the public tree.
+- Every `pull_request` and manual dispatch stays hosted under this design. For `merge_group` or protected default-branch `push`, independently prove that the exact executed candidate contains no fork PR code. Check trusted service-side run provenance and full candidate membership, including every candidate PR in a merge group, and for push include every introduced change since the last verified boundary. A merge queue event, a main push, an approval or a workflow expression alone cannot establish this property. Unknown, mixed-origin or incomplete provenance stays hosted. Keep workflow limitations enforceable by the runner-access boundary outside PR-editable workflow code (`.github/workflows/tests.yml:5`, `.github/workflows/tests.yml:458`, `.github/workflows/tests.yml:1031`, `docs/ci-gate.md:100`).
+- **Q1. Which trusted admission control can this repository enforce?** Options are an externally restricted runner group and a protected workflow plus exact-job single-use admission, or equivalent external isolation that proves those same constraints. Default to the first once an admin verifies repository and plan capability. Keep public CI hosted wherever the external control cannot be proven. Repository-wide labels and approval-only gating do not qualify.
+- **Q2. Which jobs and memory floor start the trial?** Options are a limited retryable Linux suite subset or all eligible Linux jobs with equivalent resource controls. Default to a bounded Rust canary on the two build roles, then expand by measured job class. For the controller, choose either a keeper reserve plus per-job peak and safety margin or a dedicated hard-capped runner allocation with equivalent spare capacity. Default to the measured reserve policy. The operator supplies numeric thresholds, measurement freshness and job caps before enabling the controller.
+- **Q3. What earns continued split routing?** Options are a fixed matched-cohort rule or an owner-approved threshold with a time budget. Default to matching event, job class, suite selection and cache regime, then requiring lower workflow wall-time p50, non-regressing p95 and no failure-rate regression. Set minimum sample size and observation window before enrolling the trial. Inconclusive cohorts retain the hosted setting for that class.
+
+## State and ownership
+
+A trusted dispatcher reads approved host capacity, job class and GitHub provenance. It grants a short-lived single-job reservation only for the exact admitted run/attempt/job under a verified workflow revision. Fresh isolated Linux environments must lack keeper access and access to other runner or workstation state. Enforce controller capacity atomically against outstanding grants. Stale, busy, offline or insufficient hosts lose eligibility. Release on completion, cancellation, launch failure and expiry. Fall back to hosted if capacity or authority is absent before scheduling self-hosted, and preserve a bounded recovery for a lost runner so the required gate cannot wait indefinitely. Never reuse an assignment for a different run or candidate. Apply the event/provenance contract to every self-hosted label and retire contradictory Windows opt-ins from this workflow (`.github/workflows/tests.yml:1421`, `.github/workflows/tests.yml:1493`, `.github/workflows/tests.yml:1750`, `docs/operations/ci-runners.md:5`).
+
+CI Watch owns attempt-keyed metrics collected from trusted Actions job data. Record workflow/event, job and matrix class, run/attempt/job identity, runner kind and result. Calculate queue wait from the job becoming queued to start, and runtime from start to completion. Treat missing timestamps and skipped/cancelled attempts explicitly. If the jobs endpoint lacks a per-job queued timestamp, use a trusted queued event or record queue wait unknown. Keep hosted and self-hosted distributions and workflow wall time as separate measures. Retain samples across reruns and deduplicate repeated observations (`rust/plangraph-cli/src/ci_watch/github.rs::Github`, `rust/plangraph-cli/src/ci_watch/timing/mod.rs::observe`, `docs/ci-gate.md:252`).
+
+## Call paths
+
+Keep `select` and the final `ci-gate` hosted. The trusted selector and runner-access boundary share a per-job admission result; eligible Linux jobs adopt that result at scheduling and use it for cache/target handling. Preserve existing job names, suite selection, required gate behavior and exact-revision evidence. CI Watch reads same-attempt job rows and produces the cohort comparison. Treat host enrollment and repository settings as explicit deployment actions. The implementation workflow edit is planned in this card (`.github/workflows/tests.yml:34`, `.github/workflows/tests.yml:1750`, `docs/ci-gate.md:100`).
+
+## Reuse
+
+Use `plangraph runner` isolation, setup and check, the data-runner item's verified roster and job readback method, and CI Watch jobs/timing collection. The data-runner proof establishes operational capacity. Verify admission and workload isolation for the public repository separately (`docs/operations/ci-runners.md:5`, `docs/specs/CI-WORKSTATION-RUNNER.md`).
+
+## Tests
+
+- `public_events_and_fork_lineage_never_admit_self_hosted` exercises runner admission and workflow contract fixtures for fork and same-repo PRs, dispatch, mixed merge group, main push including fork changes and unproven ancestry. Assert refusal even with self-hosted variables enabled and verify a proven safe candidate is eligible. The base has event expressions without full candidate proof.
+- `runner_fallback_respects_controller_reserve` exercises slot choice across both build hosts, stale/offline capacity, concurrent grants, controller memory floor, cancellation and expiry. Ensure untouched hosted gate behavior.
+- `timing_compares_attempts_and_runner_kinds` drives CI Watch ingestion with retries, partial timestamps, matrix rows and differing suite classes. Prove the selected decision can distinguish a faster runtime from slower end-to-end delivery.
+
+## Non-goals
+
+Self-hosted pull-request execution, changes to required-check identity or coverage, replacing the data repository runner, and public publication of host inventory.
+
+## Acceptance
+
+Run the card check. Require the deployment evidence before enabling the split. Verify that a trusted merge-group or push can use both kinds, fork lineage stays hosted, and telemetry yields a recorded routing decision for each trial class.
