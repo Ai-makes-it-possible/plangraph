@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb3 order from pipeline-plan-1100 via attended-impl-1101 on 2026-12-21 at 10.33 UTC. SHA-256 68b4f977adbdcc1f6f65ae187ddb1a60d2fc84daa6855f4f7e16d174b48aab60 identifies the supplied order locator, key and item title.
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 1ff30f22a2433d3d560d8296ed2c4d1076dc272e1a8d29b2159d6f97a3ca3c71
-- tree SHA-256. e71e362e487d0a0cd935e676bda03c9ab80b2889b5c3a69c1873a0a215af02d4
+- card SHA-256. 47868551193a36f389edd9125e02ec03c46f752486d60bbd6de6570e5018a120
+- tree SHA-256. 234e73b8cb3ff3b3ada28c519c2ee0ef4503ae4587a7a4f19d8fc0d3ecc12af6
 - evidence_after_deploy. Compare matched cold and warm plangraph-cli checks before and after under the same toolchain and writer load. Report target and build paths, slot waits, peak pool bytes, fallback/refusal counts and compile work per round.
 
 ## Objective

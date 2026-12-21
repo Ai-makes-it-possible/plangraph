@@ -1,7 +1,9 @@
 path	disposition	required	row IDs	label
-docs/host-tools.md	write	yes	E1	changed, target 400 lines. Add the Claude live-readback checklist to Three-host writer and review rollout
-rust/pg-spawnd/src/session/request.rs	read	yes	E1 E2	Numbered writer request and forwarding
-rust/pg-spawnd/src/session/placement.rs	read	yes	E1 E2	Ready host selection and memory
-rust/pg-spawnd/src/placement.rs	read	yes	E1 E2	Native review host placement
+docs/host-tools.md	write	yes	E1 E2 S1 S2	changed, short runbook update. Add the Claude live-readback checklist to Three-host writer and review rollout
+rust/pg-spawnd/src/session/request.rs	read	yes	E1 S1	Numbered writer request and forwarding
+rust/pg-spawnd/src/session/placement.rs	read	yes	E1 S1	Ready host selection and memory
+rust/pg-spawnd/src/placement.rs	read	yes	E2 S2	Native review host placement
 rust/pg-spawnd/src/records.rs	read	yes	E1 E2	Durable run record lookup
-docs/SPAWNER.md	read	yes	E1	Placement receipt shape
+rust/pg-spawnd/tests/fleet_launch/records.rs	read	yes	E1 S1	Existing writer launch record fixture
+rust/pg-spawnd/tests/placement_spawn.rs	read	yes	E2 S2	Existing placement fixture
+docs/SPAWNER.md	read	yes	E1 E2	Placement receipt shape

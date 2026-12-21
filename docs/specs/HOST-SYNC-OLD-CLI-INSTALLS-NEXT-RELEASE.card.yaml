@@ -7,20 +7,29 @@
         "deploy/manifest.toml",
         "rust/plangraph-cli/src/deploy_manifest/mod.rs",
         "rust/plangraph-cli/src/deploy_manifest/stamp.rs",
+        "rust/plangraph-cli/src/host_sync.rs",
+        "rust/plangraph-cli/src/host_sync_release/fleet.rs",
+        "rust/plangraph-cli/src/host_sync_release/restart_plan.rs",
         "rust/plangraph-cli/src/host_sync_release/rollout_artifacts.rs",
         "rust/plangraph-cli/src/host_sync_release/rollout_restore.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/host_sync_release.rs",
         "rust/plangraph-cli/src/host_sync_release/build.rs",
+        "rust/plangraph-cli/src/host_sync_release/claude_hooks.rs",
         "rust/plangraph-cli/src/host_sync_release/unit_plan.rs",
+        "rust/plangraph-cli/src/host_sync_release/units.rs",
+        "rust/plangraph-cli/src/host_sync_release/readback.rs",
         "rust/plangraph-cli/src/host_sync_release/publication.rs",
         "rust/plangraph-cli/src/host_sync_release/refresh_main.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout.rs",
         "rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs",
         "rust/plangraph-cli/src/host_sync_release/rollout_preview.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_unit_owner.rs",
         "rust/plangraph-cli/tests/host_sync_release.rs",
         "rust/plangraph-cli/tests/host_sync_release/refresh_main.rs",
         "rust/plangraph-cli/tests/host_sync_rollout/timer_canary.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/unit_regressions.rs",
         "docs/fleet-sync.md",
         "deploy/systemd/README.md",
         "docs/host-tools.md",
@@ -30,7 +39,8 @@
       "exports": [
         "plangraph host-sync run",
         "plangraph host-sync --refresh-main",
-        "plangraph host-sync --install-release"
+        "plangraph host-sync --install-release",
+        "plangraph host-sync --check-release"
       ],
       "forbid_paths": [
         ".github/",

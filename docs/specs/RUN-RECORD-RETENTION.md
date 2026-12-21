@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb3 order from pipeline-plan-1100 via attended-impl-1101 on 2026-12-21 at 10.33 UTC. SHA-256 18bb13d436084549826f190d9d633d31409723699a8813f2c0103dbd04230533 identifies the supplied order locator, key and item title.
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 64938ced4004b004044afe60ae9fad35b1585290a201fa10d7a5b09f44ce4309
-- tree SHA-256. 90a28ed24472b44ed91c4d699821e3af06b174fbbdbff12394e2b4efbda34cbd
+- card SHA-256. 9710cb9cb9966cf486ab5dd3ff7e9b8258410304425a2217f4f99da6f2631f5f
+- tree SHA-256. 2bbb9ecb6e26859a62937398ee5f8a8d7e472638c5adbf708a881e32aee8c074
 - evidence_after_deploy. Record a dry-run inventory, a bounded approved automatic pass on an enrolled host, archive readback, Keeper projection comparison and bytes moved or reclaimed, with a second pass showing idempotence.
 
 ## Objective
@@ -12,7 +12,7 @@ Archive settled spawner run records after 30 days in the existing scheduled reap
 
 ## Decision sources
 
-- The supplied inventory is motivation. Use recorded terminal end time strictly older than 30 days and authoritative local settlement, with no live process, unresolved owner, pending notification or active replay. Ignore directory mtime as eligibility. Reuse the existing run ownership, publication and reaper checks (`records_inventory.rs::idle_for_restart`, `run_owner_client.rs::settled`, `reap_run_dirs.rs::lock_writer`).
+- Use a recorded terminal end time strictly older than 30 days and authoritative local settlement. In pg-worker-core, call `sweep_runs.rs::finished`, whose ownership predicate uses `run/record.rs::is_terminal_status` through `releases_ownership`. Retain records with live processes, unresolved ownership, pending notifications or active replay. Recheck under `reap_run_dirs.rs::lock_writer`. Directory mtime supplies no eligibility evidence.
 - Inventory every consumer of record fields before choosing the compact allowlist. Keep the existing record path, run identity, host, terminal status and timestamps, plus any fields needed for ownership and required downstream projections. `src/plangraph/fleet_snapshot.py::FleetProjection` reads `run_id`, `host` and `status`. Retain full `result` readback by verified hydration if the compact fields cannot satisfy it. Preserve concurrently consumed ledgers, verdicts, delivery markers and review evidence until their readers have an approved archive contract.
 - Open question. Where may the full private archive live? Default option is a configured archive root on separate approved storage, with the current state volume receiving only the compact digest after verified archive publication. The other option is an approved same-volume compressed archive, with measured positive savings and enough staging headroom. If unavailable, report and keep the source. Any broader deletion or age-out needs its own authority.
 - The approval-gated run-directory path already quarantines and deletes eligible directories after its own seven-day check (`reap_run_dirs.rs::report` and `inspect`). On hosts enrolled for archival, that path must defer the managed records to the retention owner and protect published digests, including inspection under the writer lock. Check any directories already quarantined and preserve the existing owned recovery path. Keep worktree cleanup independent of retention.
@@ -25,7 +25,7 @@ The current scheduled reaper is the sole archiving owner. Serialize with the exi
 ## Call paths
 
 - E1. The existing `pg-worktree-sweep.timer` and service invoke the Rust maintenance command (`deploy/systemd/pg-worktree-sweep.service`, `pg-worktree-sweep.rs::run`). Extend that scheduled path. Its independent report and approval modes must not mutate state while reporting.
-- E2. Keeper fleet snapshot reads the existing `runs/<id>/record.json` through `RunRecordCache.read` and `FleetProjection.load`. Native result and ownership readers reach `records.rs::read_record` and `records_inventory.rs::checked_runs`.
+- E2. Keeper fleet snapshot reads the existing `runs/<id>/record.json` through `RunRecordCache.read` and `FleetProjection.load`. Native result and ownership readers reach `records.rs::read_record` and `records_inventory.rs::checked_runs`. Keep the compact record compatible with `records_inventory.rs::idle_for_restart` and `run_owner_client.rs::settled` on that consumer side.
 
 ## Reuse
 
@@ -33,7 +33,7 @@ Extend the existing scheduled cleanup and reaper. Reuse `reap_run_dirs` guarded 
 
 ## Tests
 
-- X1. E1, changed. cargo target run_record_retention::scheduled_run_retention_keeps_unsettled_and_archives_only_old_terminal_records. Asserts B1's result that the existing sweep entry previews and archives selected aged runs, keeps busy, pending, unknown and boundary rows, and retries safely across an interrupted archive/replace sequence.
+- X1. E1, changed. cargo target run_record_retention::scheduled_run_retention_keeps_unsettled_and_archives_only_old_terminal_records. Asserts B1's result that the existing sweep entry previews and archives selected aged runs, keeps busy, pending, unknown and boundary rows, and retries safely across an interrupted archive/replace sequence. Add this regression in the new integration target at `rust/worker-core/tests/run_record_retention.rs`.
 - X2. E2, changed. cargo target pg-spawnd::runs::record_tests::archived_run_record_preserves_projection_and_result. Asserts B2's result that the compact record parses in the existing Keeper shape and Rust readers return matching historical result and terminal ownership, while a damaged archive is refused.
 
 ## Non-goals

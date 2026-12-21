@@ -5,6 +5,8 @@
       "outcome": "Report per-subscription-window feasibility at 500 and 1,000 landed commits per day, with explicit unknown outcomes where observations cannot support attribution.",
       "read_set": [
         "docs/specs/THROUGHPUT-TELEMETRY.md",
+        "skills/evidence-acquisition/SKILL.md",
+        "skills/evidence-article/SKILL.md",
         "src/plangraph/routing_support/quota_snapshots.py",
         "src/plangraph/keeper/schema_pg.py",
         "rust/plangraph-cli/src/feeder/quota.rs",

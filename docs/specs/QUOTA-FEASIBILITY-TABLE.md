@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb3 order from pipeline-plan-1100 via attended-impl-1101 on 2026-12-21 at 10.33 UTC. SHA-256 75ae011f6c9cb63fb2ed9f6b67c41628622e963471bb5a98969b9c1f608d89e5 identifies the supplied order locator, key and item title.
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. da574a70f1bc973d5ea3c85da669f23f1beb0519a1a9d9ad64c145a79cb9ff34
-- tree SHA-256. 78e78bf771253051fcaded62df9de501962a78a5813f65572bb730bf00d0a81a
+- card SHA-256. bc70ded36ddc11c017fb47342c1799b4e3bad43681441144097ceda57d34129d
+- tree SHA-256. 9c3c91fb6d64aa0da44358fe72f2c0b03674c710a9e6b0af0cc01e3bd7d3226f
 - evidence_after_deploy. Publish the dated private evidence article, retained queries, source window and input counts. Repeat the same report after each wave and keep unsupported windows in the table.
 
 ## Objective

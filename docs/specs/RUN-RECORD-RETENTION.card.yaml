@@ -6,6 +6,8 @@
       "read_set": [
         "src/plangraph/keeper/run_records.py",
         "src/plangraph/fleet_snapshot.py",
+        "rust/worker-core/src/sweep_runs.rs",
+        "rust/worker-core/src/run/record.rs",
         "rust/pg-spawnd/src/run_owner_client.rs",
         "deploy/systemd/pg-worktree-sweep.service",
         "rust/plangraph-cli/src/throughput/runs.rs",

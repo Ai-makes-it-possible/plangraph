@@ -8,6 +8,8 @@
         "rust/pg-spawnd/src/session/placement.rs",
         "rust/pg-spawnd/src/placement.rs",
         "rust/pg-spawnd/src/records.rs",
+        "rust/pg-spawnd/tests/fleet_launch/records.rs",
+        "rust/pg-spawnd/tests/placement_spawn.rs",
         "docs/SPAWNER.md"
       ],
       "write_set": [

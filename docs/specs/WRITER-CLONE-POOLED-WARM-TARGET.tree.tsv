@@ -17,6 +17,11 @@ rust/pg-spawnd/tests/native_writer.rs	write	yes	E2 B2	changed, target 400 lines.
 docs/specs/FAST-CHECKS-REUSE-BUILDS-STABLE-SLOT-CHECKOUT.md	read	yes	E1	Stable checkout reuse precedent
 docs/specs/LE-WS-CPU-AND-DISK-SPENT-ON-DUPLICATE-RUST-BUILDS.md	read	yes	E1	Shared cache and disk precedents
 rust/worker-core/src/shared_target.rs	read	yes	E3 B3	Existing warm output recognition
-rust/worker-core/src/cargo_run_target.rs	read	yes	E1 B1	Existing per-run acquisition and cleanup
+rust/worker-core/src/cargo_run_target.rs	read	yes	E2 B2	Existing per-run acquisition and cleanup
+rust/worker-core/src/cargo_pool_command.rs	read	yes	E3 B3	Shared build resource configuration
+rust/worker-core/src/rust_build.rs	read	yes	E1 E2 E3	Compiler and job settings
+rust/pg-spawnd/src/native_writer_host.rs	read	yes	E2 B2	Native writer target and build environment
+rust/pg-spawnd/src/native_writer_lab.rs	read	yes	E2 B2	Native lab writer target and build environment
+skills/evidence-acquisition/SKILL.md	read	yes	E1 E2 S1	Paired live evidence plan
 rust/plangraph-cli/src/fast_check_queue.rs	read	yes	E1 B1	Existing bounded wait and class policy
 rust/worker-core/src/bin/pg-host-readiness.rs	read	yes	E1 B1	Standalone clone preparation contract

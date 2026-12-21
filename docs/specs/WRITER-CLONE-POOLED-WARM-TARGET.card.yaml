@@ -8,6 +8,11 @@
         "docs/specs/LE-WS-CPU-AND-DISK-SPENT-ON-DUPLICATE-RUST-BUILDS.md",
         "rust/worker-core/src/shared_target.rs",
         "rust/worker-core/src/cargo_run_target.rs",
+        "rust/worker-core/src/cargo_pool_command.rs",
+        "rust/worker-core/src/rust_build.rs",
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/pg-spawnd/src/native_writer_lab.rs",
+        "skills/evidence-acquisition/SKILL.md",
         "rust/plangraph-cli/src/fast_check_queue.rs",
         "rust/worker-core/src/bin/pg-host-readiness.rs"
       ],

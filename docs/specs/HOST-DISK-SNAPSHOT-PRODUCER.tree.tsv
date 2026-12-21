@@ -2,13 +2,19 @@ path	disposition	required	row IDs	label
 rust/plangraph-cli/src/flow_snapshot/live.rs	write	yes	E1 B1	changed, target 400 lines. Live collection wiring and optional readers
 rust/plangraph-cli/src/flow_snapshot/disks.rs	write	yes	E1 B1	new, target 400 lines. Per-host disk projection and validation
 rust/plangraph-cli/src/flow_snapshot/live_tests.rs	write	yes	E1 B1	changed, target 400 lines. Producer observation tests
+rust/plangraph-cli/tests/flow_snapshot.rs	write	yes	E1 B1	changed, target 400 lines. Published snapshot preserves measurement presence
+rust/worker-core/src/flow_collect/mod.rs	write	yes	E1 B1	changed, target 400 lines. Serialize omitted and explicitly empty consumer lists distinctly
+rust/worker-core/src/bin/flow_watchdog_hosts/disks.rs	write	yes	E2 B2	changed, target 400 lines. Preserve consumer presence through grouping and local fallback
 rust/worker-core/tests/flow_watchdog_hosts.rs	write	yes	E2 B2	changed, target 400 lines. Captured payload consumer regression
 rust/worker-core/tests/fixtures/flow-snapshot-device-disks.json	write	yes	E2 B2	new, target 400 lines. Sanitized captured contract fixture
 docs/flow-watchdog.md	write	yes	E1	changed, target 400 lines. Producer and consumer deployment guidance
 capabilities.toml	write	yes	E1	changed, target 400 lines. Flow snapshot capability contract
 changelog.d/HOST-DISK-SNAPSHOT-PRODUCER.md	write	yes	E1	new, target 400 lines. Release note
 docs-map.d/8a1354b81eb58fe7e119022281def0b9027187b7d9fce2c5b2d91328277c04f5.map	write	yes	E1	new, target 400 lines. Map the new flow snapshot disk module to its public documentation
-rust/worker-core/src/bin/flow_watchdog_hosts/disks.rs	read	yes	E2 B2	Watchdog keyed-disk reader
+rust/plangraph-cli/src/flow_snapshot/mod.rs	read	yes	E1 B1	CLI assembles and publishes the live submodule output
+rust/worker-core/src/flow_collect/derive.rs	read	yes	E1 B1	Validated host rows feed snapshot serialization
+rust/worker-core/src/bin/flow_watchdog_hosts/mod.rs	read	yes	E2 B2	Bare and measured alert selection
 rust/worker-core/src/work_disks.rs	read	yes	E1 B1	Configured mounts and probe identity
 rust/worker-core/src/disk_watermark.rs	read	yes	E1 B1	Existing local measurement and consumer ranking
+deploy/manifest.toml	read	yes	E1 B1	Collector deployment prerequisite
 deploy/watchdog/flow-watchdog.service	read	yes	E2 B2	Deployed reader input

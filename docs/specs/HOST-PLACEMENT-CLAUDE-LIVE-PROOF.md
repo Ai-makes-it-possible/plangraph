@@ -2,8 +2,8 @@
 
 - plan_source. Supplied sb3 order from pipeline-plan-1100 via attended-impl-1101 on 2026-12-21 at 10.33 UTC. SHA-256 052b6d28eca9072654f4cc5bf197691405abe629063ed98a483183d583db64af identifies the supplied order locator, key and item title.
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 36f53d82b1a986f90c9c7f167f5f63c1efdf174c7e1656e98dc501a1f6d4eb89
-- tree SHA-256. 19a61845c93ed66838998aa7fc0ce51c9d53d4ae104d0ea2f35e6da6f09bd62e
+- card SHA-256. 32544560da45e7b00472c8cd4e3d843ab107270bea3b46039e502c62429594b4
+- tree SHA-256. 8725aea409e365b6f3dd16e17bdfae141de4e4a083a719599022f418c422c2b2
 - evidence_after_deploy. Attach the workspace-trust closure decision and four private run receipts identifying the two canonical placements, roles, reasons and live starts.
 
 ## Objective
