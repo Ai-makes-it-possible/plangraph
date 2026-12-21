@@ -222,8 +222,13 @@ fn fallback_seats(
     }
 }
 
+/// Describe a skipped reviewer in the route history.
+pub(crate) fn route_skip(leg: &Value, reason: &str, refusal_run: Value) -> Value {
+    json!({"leg":leg,"reason":reason,"refusal_run":refusal_run})
+}
+
 pub(crate) fn push_route_skip(plan: &mut Value, reason: &str, refusal_run: Value) {
-    let skip = json!({"leg":plan["first_leg"]["id"],"reason":reason,"refusal_run":refusal_run});
+    let skip = route_skip(&plan["first_leg"]["id"], reason, refusal_run);
     if !plan["skipped"].is_array() {
         plan["skipped"] = json!([]);
     }
@@ -262,7 +267,7 @@ pub(crate) fn cover_with_fallback(
         state,
         args,
         started,
-        total.max(crate::seat_fallback::LEGS.len()),
+        total.max(pg_worker_core::review_split::REQUIRED_SEATS),
         paths,
         |open| {
             serde_json::from_str(&placement::route(state, open)?)

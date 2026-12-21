@@ -6,7 +6,7 @@ const HYDROGEN: &str = "agy-gemini-4-hydrogen-high";
 
 fn leg(id: &str) -> Value {
     json!({"id": id, "harness": if id.starts_with("opencode") {"opencode"} else {"agy"},
-        "model": id, "family": "x"})
+        "model": id, "family": pg_worker_core::review_split::required_review_leg(id).map_or("x", |leg| leg.family)})
 }
 fn route(ids: &[&str]) -> Value {
     json!({"first_leg": leg(ids[0]), "legs": ids.iter().map(|i| leg(i)).collect::<Vec<_>>(),
@@ -55,7 +55,7 @@ fn a_missing_weak_seat_starts_none() {
                 message.starts_with("seat_fallback_unavailable:"),
                 "{message}"
             );
-            assert!(message.contains(LEGS[1]));
+            assert!(message.contains("need 2"));
         }
         _ => panic!("one weak seat alone is not the fallback"),
     }
@@ -388,15 +388,9 @@ fn a_failed_seat_group_with_a_zero_unstarted_count_is_still_a_failure() {
 }
 
 #[test]
-fn the_meta_muse_leg_stands_in_for_an_absent_go_muse_leg() {
-    let plans = seat_plans(&route(&[HYDROGEN, "opencode-meta-muse-ember", LEGS[1]]))
-        .ok()
-        .unwrap();
-    let firsts: Vec<_> = plans
-        .iter()
-        .map(|p| p["first_leg"]["id"].as_str().unwrap())
-        .collect();
-    assert_eq!(firsts, ["opencode-meta-muse-ember", LEGS[1]]);
+fn the_meta_muse_leg_does_not_fill_a_missing_family() {
+    let result = seat_plans(&route(&[HYDROGEN, "opencode-meta-muse-ember", LEGS[1]]));
+    assert!(result.is_err());
 }
 
 #[test]

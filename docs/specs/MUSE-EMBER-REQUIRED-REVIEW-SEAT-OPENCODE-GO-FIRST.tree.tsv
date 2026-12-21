@@ -1,8 +1,33 @@
-path	access	changed_lines_budget	entry_points	status
-src/plangraph/planner/seats.py	write	16	smart branch only, 15 deletions and one bridge call	changed
-rust/plangraph-cli/src/routing_policy.rs	write	25	native review-selection dispatch	changed
-rust/plangraph-cli/src/routing_policy/muse_review.rs	write	160	ordinary order and smart Muse selection	new
-rust/pg-spawnd/src/seat_fallback.rs	write	90	retain eligible Muse preference through native fallback	changed
-rust/plangraph-cli/tests/routing_policy.rs	write	140	new muse-review command and canonical input fixtures	changed
-rust/pg-spawnd/tests/review_route_policy.rs	write	145	actual review routes and quota fixtures	changed
-rust/plangraph-cli/src/router_batch_tests.rs	write	80	GO same-head and substitute regression	changed
+path	disposition	required	row IDs	label
+capabilities.toml	write	yes	D1 E1 E2	predicted
+changelog.d/MUSE-EMBER-REQUIRED-REVIEW-SEAT-OPENCODE-GO-FIRST.md	write	yes	D1 E1 E2	predicted
+docs-map.d/1a882d8a1f0dd1ea0a711b9a81d72b24d2509dc5e10b722cb30c262a49c97f47.map	write	yes	D1 E1 E2	predicted
+docs-map.d/7f0219bfbaff90cfad273475789f6cd5930ee2c7166cd0dfb46655b9542c6350.map	write	yes	D1 E1 E2	predicted
+docs-map.d/unmapped.json	write	yes	D1 E1 E2	predicted
+docs/REVIEW-METHOD.md	write	yes	D1 E1 E2	predicted
+docs/SPAWNER.md	write	yes	D1 E1 E2	predicted
+docs/landing-train.md	write	yes	D1 E1 E2	predicted
+docs/routing.md	write	yes	D1 E1 E2	predicted
+docs/specs/MUSE-EMBER-REQUIRED-REVIEW-SEAT-OPENCODE-GO-FIRST.card.yaml	write	yes	D1 E1 E2	predicted
+docs/specs/MUSE-EMBER-REQUIRED-REVIEW-SEAT-OPENCODE-GO-FIRST.md	write	yes	D1 E1 E2	predicted
+docs/specs/MUSE-EMBER-REQUIRED-REVIEW-SEAT-OPENCODE-GO-FIRST.tree.tsv	write	yes	D1 E1 E2	predicted
+rust/pg-spawnd/src/review_part_attempt.rs	write	yes	D1 E1 E2	predicted
+rust/pg-spawnd/src/review_part_executor.rs	write	yes	D1 E1 E2	predicted
+rust/pg-spawnd/src/review_part_families.rs	write	yes	D1 E1 E2	predicted
+rust/pg-spawnd/src/review_part_scope.rs	write	yes	D1 E1 E2	predicted
+rust/pg-spawnd/src/review_split_tests.rs	write	yes	X1 X2 X3	predicted
+rust/pg-spawnd/src/seat_admission.rs	write	yes	D1 E1 E2	predicted
+rust/pg-spawnd/src/seat_fallback.rs	write	yes	D1 E1 E2	predicted
+rust/pg-spawnd/src/seat_fallback_registry_tests.rs	write	yes	X1 X2 X3	predicted
+rust/pg-spawnd/src/seat_fallback_tests.rs	write	yes	X1 X2 X3	predicted
+rust/pg-spawnd/src/spawn.rs	write	yes	D1 E1 E2	predicted
+rust/pg-spawnd/tests/review_part_memory.rs	write	yes	X1 X2 X3	predicted
+rust/plangraph-cli/src/land/accept.rs	write	yes	D1 E1 E2	predicted
+rust/plangraph-cli/src/land/accept_tests.rs	write	yes	X1 X2 X3	predicted
+rust/plangraph-cli/src/router_batch.rs	write	yes	D1 E1 E2	predicted
+rust/plangraph-cli/src/router_batch_tests.rs	write	yes	X1 X2 X3	predicted
+rust/plangraph-cli/tests/review_part.rs	write	yes	X1 X2 X3	predicted
+rust/worker-core/src/review_part_acceptance.rs	write	yes	D1 E1 E2	predicted
+rust/worker-core/src/review_part_acceptance_tests.rs	write	yes	X1 X2 X3	predicted
+rust/worker-core/src/review_part_receipt.rs	write	yes	D1 E1 E2	predicted
+rust/worker-core/src/review_split.rs	write	yes	D1 E1 E2	predicted

@@ -1,5 +1,6 @@
 //! Convert a joined split review to the native writer's verdict and findings.
 use pg_worker_core::review_split::{compact_receipt, validate_review_join, SeatVerdict};
+use pg_worker_core::review_text::{completed_seat_verdict, record_answer};
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path};
 
@@ -15,7 +16,8 @@ pub(crate) fn verdict(
     let mut seen = BTreeSet::new();
     let mut merged = Vec::new();
     for record in group["seats"].as_array().into_iter().flatten() {
-        if record["status"] != "completed" {
+        let answer = record_answer(record).unwrap_or_default();
+        if completed_seat_verdict(record, &answer).is_none() {
             continue;
         }
         let paths: Vec<String> = serde_json::from_value(record["review_group"]["paths"].clone())

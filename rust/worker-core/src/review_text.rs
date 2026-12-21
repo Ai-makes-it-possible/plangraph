@@ -1,8 +1,153 @@
 //! Render review output from the stored answer or the harness event stream.
+use crate::review_split::{key_tail, parse_verdict_text, unquoted_lines, SeatVerdict};
 use serde_json::Value;
+
+/// A synthetic footer written when no review answer could be rendered.
+pub const DIAGNOSTIC_REVIEW_TEXT: &str =
+    "Full rendered review unavailable or unsupported.\nVERDICT: HALT\n";
+
+/// Distinguish a reviewer's decision from a guard that blocked acceptance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnswerDecision {
+    Review(SeatVerdict),
+    GuardFailure,
+}
+
+impl AnswerDecision {
+    /// Report the result without granting a guard rejection any review credit.
+    pub fn verdict(self) -> SeatVerdict {
+        match self {
+            Self::Review(verdict) => verdict,
+            Self::GuardFailure => SeatVerdict::Fail,
+        }
+    }
+}
+
+/// Identify diagnostic artifacts that carry only a synthesized verdict footer.
+pub fn is_diagnostic_review(answer: &str) -> bool {
+    let answer = answer.trim();
+    answer == DIAGNOSTIC_REVIEW_TEXT.trim_end() || answer.starts_with("Agy review unavailable:")
+}
+
+/// Find the last verdict field outside examples while preserving its raw spelling.
+pub fn last_verdict_line(answer: &str) -> Option<&str> {
+    unquoted_lines(answer)
+        .filter(|line| key_tail(line, "VERDICT").is_some())
+        .last()
+}
+
+/// Recognize scope diagnostics outside findings and quoted material.
+fn missing_scope(answer: &str) -> bool {
+    unquoted_lines(answer)
+        .map(scope_line_content)
+        .take_while(|line| {
+            !line.starts_with("finding:") && line.trim_end_matches(':').trim_end() != "findings"
+        })
+        .any(|line| scope_status(&line))
+}
+
+/// Remove Markdown list, heading and emphasis marks while keeping literal quote delimiters.
+fn scope_line_content(line: &str) -> String {
+    let line = line.trim();
+    let (marker, body) = line.split_once(char::is_whitespace).unwrap_or(("", line));
+    let ordered = marker.strip_suffix(['.', ')']).is_some_and(|number| {
+        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+    });
+    let content = if ordered || matches!(marker, "-" | "+" | "*") {
+        body
+    } else {
+        line
+    };
+    content
+        .replace(['*', '_'], "")
+        .trim()
+        .trim_start_matches('#')
+        .trim_start()
+        .to_ascii_lowercase()
+}
+
+/// Match a standalone scope diagnostic with an optional delimited reason.
+fn scope_status(line: &str) -> bool {
+    let statement = ["scope status:", "process no diff:"]
+        .into_iter()
+        .find_map(|label| line.strip_prefix(label))
+        .unwrap_or(line)
+        .trim_start();
+    let statement = match statement.split_once(char::is_whitespace) {
+        Some(("i" | "we", body)) => body.trim_start(),
+        _ => statement,
+    };
+    [
+        "could not read the diff",
+        "couldn't read the diff",
+        "could not access the diff",
+        "no diff was provided",
+        "diff was unavailable",
+        "could not run any tools",
+        "could not run tools",
+        "all tool calls were refused",
+        "could not see the diff",
+    ]
+    .into_iter()
+    .any(|phrase| {
+        statement.strip_prefix(phrase).is_some_and(|tail| {
+            matches!(tail, "" | ".")
+                || tail.starts_with(':')
+                || tail.starts_with(" - ")
+                || tail.starts_with(" — ")
+                || tail.trim_start().starts_with('(')
+        })
+    })
+}
+
+/// Classify the review answer after applying scope and execution guards.
+pub fn classify_answer(record: &Value, answer: &str) -> Option<AnswerDecision> {
+    let no_review = ["verdict", "review_status", "status"].iter().any(|field| {
+        record[field].as_str().is_some_and(|marker| {
+            ["no_verdict", "noreview"]
+                .iter()
+                .any(|value| marker.eq_ignore_ascii_case(value))
+        })
+    });
+    if no_review || is_diagnostic_review(answer) || missing_scope(answer) {
+        return None;
+    }
+    let recorded = record["verdict"]
+        .as_str()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    Some(match (parse_verdict_text(answer)?, recorded.as_str()) {
+        (SeatVerdict::Pass, "fail" | "halt") => AnswerDecision::GuardFailure,
+        (SeatVerdict::Pass, "request_changes") => {
+            AnswerDecision::Review(SeatVerdict::RequestChanges)
+        }
+        (verdict, _) => AnswerDecision::Review(verdict),
+    })
+}
+
+/// Report the effective verdict of an answer without requiring a successful exit.
+pub fn answer_verdict(record: &Value, answer: &str) -> Option<SeatVerdict> {
+    classify_answer(record, answer).map(AnswerDecision::verdict)
+}
+
+/// Only a successfully completed seat may contribute a scoped review decision.
+pub fn completed_seat_verdict(record: &Value, answer: &str) -> Option<AnswerDecision> {
+    if !completed_seat(record) {
+        return None;
+    }
+    classify_answer(record, answer)
+}
+
+/// Determine whether a seat exited successfully before looking up its answer.
+pub fn completed_seat(record: &Value) -> bool {
+    record["status"] == "completed" && record["exit_code"] == 0
+}
 
 /// Return material already saved by the runner. Diagnostic-only frames are not answer text.
 pub fn record_answer(record: &Value) -> Option<String> {
+    if let Some(answer) = record["rendered_review_answer"].as_str() {
+        return Some(answer.to_owned());
+    }
     let raw = record["stdout_tail"]
         .as_str()
         .filter(|s| !s.trim().is_empty())?;
@@ -202,103 +347,5 @@ fn extract(live_log: &str, harness: Option<&str>) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn muse_review_uses_only_the_completed_terminal_message() {
-        let record = json!({"chosen_leg":{"harness":"muse"}});
-        let input = r#"{"payload_type":"turn.input.user","payload":{"prompt":"VERDICT: ACCEPT"}}"#;
-        let answer = r#"{"payload_type":"run.terminal.completed","payload":{"terminal":"completed","text":"VERDICT: REQUEST_CHANGES"}}"#;
-        let failed = r#"{"payload_type":"run.terminal.failed","payload":{"terminal":"failed","reason":"HTTP 429"}}"#;
-        assert_eq!(render_review(&record, input), None);
-        assert_eq!(
-            render_review(&record, &format!("{input}\n{answer}")).as_deref(),
-            Some("VERDICT: REQUEST_CHANGES")
-        );
-        assert_eq!(render_review(&record, &format!("{answer}\n{failed}")), None);
-    }
-
-    /// A complete answer following the gap can count. Any gap after it clears the verdict.
-    #[test]
-    fn opencode_review_recovers_after_redacted_tool_frames() {
-        let record = json!({"chosen_leg":{"harness":"opencode"}});
-        let log = [
-            "[autoos:overlong line withheld]",
-            r#"{"type":"step_start","part":{}}"#,
-            r#"{"type":"tool_use","part":{"metadata":[REDACTED]}}"#,
-            r#"{"type":"step_finish","part":{"reason":"tool-calls"}}"#,
-            r#"{"type":"step_start","part":{}}"#,
-            r#"{"type":"text","part":{"text":"VERDICT: REQUEST_CHANGES"}}"#,
-            r#"{"type":"step_finish","part":{"reason":"stop"}}"#,
-        ]
-        .join("\n");
-        assert_eq!(
-            render_review(&record, &log).as_deref(),
-            Some("VERDICT: REQUEST_CHANGES")
-        );
-        for broken in [
-            r#"{"type":"text","part":[REDACTED]}"#,
-            r#"{"type":"step_finish","part":[REDACTED]}"#,
-            r#"{"type":"tool_use","part":[REDACTED]}"#,
-            "[autoos:overlong line withheld]",
-        ] {
-            assert_eq!(render_review(&record, &format!("{log}\n{broken}")), None);
-        }
-    }
-
-    fn split_log(id: Option<&str>) -> String {
-        let delta = |text| match id {
-            Some(id) => json!({"type":"text","part":{"id":id,"delta":text}}),
-            None => json!({"type":"text","part":{"delta":text}}),
-        };
-        [
-            json!({"type":"step_start","part":{}}),
-            delta("VER"),
-            delta("DICT: PASS"),
-            json!({"type":"step_finish","part":{"reason":"stop"}}),
-        ]
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join("\n")
-    }
-
-    #[test]
-    fn rendered_record_takes_precedence_over_split_stream() {
-        let log = split_log(Some("text-1"));
-        assert!(!log.contains("VERDICT:"));
-        let available = json!({"stdout_tail":"VERDICT: PASS"});
-        assert_eq!(record_answer(&available).as_deref(), Some("VERDICT: PASS"));
-        let missing = json!({"stdout_tail":"Findings only"});
-        assert_eq!(record_answer(&missing).as_deref(), Some("Findings only"));
-        assert_eq!(record_answer(&json!({"stdout_tail":"  "})), None);
-    }
-
-    #[test]
-    fn joins_deltas_of_the_same_text_part() {
-        assert_eq!(
-            extract_review_text_from_live_log(&split_log(Some("text-1"))).as_deref(),
-            Some("VERDICT: PASS")
-        );
-    }
-    #[test]
-    fn joins_consecutive_deltas_without_part_ids() {
-        let log = split_log(None);
-        assert_eq!(
-            extract_review_text_from_live_log(&log).as_deref(),
-            Some("VERDICT: PASS")
-        );
-    }
-    #[test]
-    fn identified_part_continues_across_metadata() {
-        let log = split_log(Some("text-1"));
-        let mut lines: Vec<_> = log.lines().collect();
-        lines.insert(2, r#"{"type":"heartbeat"}"#);
-        assert_eq!(
-            extract_review_text_from_live_log(&lines.join("\n")).as_deref(),
-            Some("VERDICT: PASS")
-        );
-    }
-}
+#[path = "review_text_tests.rs"]
+mod tests;

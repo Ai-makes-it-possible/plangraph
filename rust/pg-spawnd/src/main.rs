@@ -22,6 +22,7 @@ mod errors;
 mod evidence;
 mod evidence_row;
 mod fleet_snapshot;
+mod gateway_witness;
 mod gitconfig_guard;
 #[cfg(target_os = "linux")]
 mod hand_run;
