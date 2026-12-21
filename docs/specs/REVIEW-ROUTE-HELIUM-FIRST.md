@@ -2,8 +2,8 @@
 
 - plan_source. D-7366 option b, with the D-7362 and D-7363 review preference SHA-256 72e920ced3853c6cb7dbdfb7a3df12f1b250f70fb834c5186581c7961448ff9c
 - base commit. c8f476826839f2c6e1cbace480d9cfa4bcadbe2b
-- card SHA-256. 65fcc92fbec2e2daa9e08422ae653d80efec5409e479b61b440b959d958492d2
-- tree SHA-256. cff569c6f75ecaad629b83142cef5b4849d8024f67c11e79d93db16e9498fe16
+- card SHA-256. 2e8cbf6142c4bd748f0719eeb504bfbf4a36d0a7863e9d7cab49fddae2775db5
+- tree SHA-256. fca7005ed1f82b2381dd3bc1f6e615fe3adb134c3939ea1779fa1582181fd138
 - evidence_after_deploy. Record the landed candidate head, ordinary and protected preview receipts, the launch attempt order, and the queued fallback check and CI receipt.
 
 ## Objective
@@ -13,7 +13,7 @@ Prefer Gemini Helium high, Muse Ember at max effort, SubQ, then Sonnet among adm
 ## Decision sources
 
 - The plan digest covers the supplied decision summary in the header, through “review preference” and its trailing newline. D-7366 option b assigns the Helium priority change and selector-refusal regression to this item.
-- The header pins the published main snapshot used for design review. The implementation base is pending the landing of the T8 replay in PR #1539. The published replay at `4c5afa1fc` supplies the T8-only files marked in the tree. Its `src/plangraph/config/spawner-review-order.json:4` leads with Hydrogen and `rust/pg-spawnd/src/seat_admission.rs:245–259` recognizes only the existing missing-leg diagnostic during queued reroute. Before dispatch, pin the landed main commit in the header, recheck the full card scope and baseline assertions at that commit, and then restore the ancestry smoke check and refresh the digests.
+- The header pins the published main snapshot used for design review. The implementation base is pending the landing of the T8 replay in PR #1539. The published replay at `25a1714c1` supplies the T8-only files marked in the tree. Its `src/plangraph/config/spawner-review-order.json:4` leads with Hydrogen and `rust/pg-spawnd/src/seat_admission.rs:245–259` recognizes only the existing missing-leg diagnostic during queued reroute. The card lists every T8-only path as a required read so readiness rejects a base with missing files. Its check command verifies those paths are tracked before invoking Cargo. Before dispatch, pin the landed main commit in the header, recheck the full card scope and baseline assertions at that commit, restore the ancestry smoke check and refresh the digests.
 - The T8 Hydrogen-first catalog is the prerequisite for the ordinary native order. This item supersedes the ordinary native first-seat preference in `docs/specs/REVIEW-ORDER-HYDROGEN-MUSE-SUBQ.md:11,16` when Helium-first routing lands. Catalog ownership stays with the same registry and Rust renderer. Carry forward the sibling item's Kimi scope and the Python cutover dependency at lines 18–24. Sequence any remaining edits in the sibling's overlapping paths and carry the Helium-first preference forward in that follow-up.
 - Preserve planner precedence when its smart order is disabled. `src/plangraph/planner/routing.py:478–481,550–553` protects the exact `auth` and `secrets` tags, explicit or inferred from the card and comparison paths, and verified train-delta documents as defined by `src/plangraph/planner/route_policy.py::train_delta_document`. `src/plangraph/planner/seats.py::uses_smart_review` also disables smart order for `witness_required`, D-6804, or a normalized writer set containing OpenAI and no Anthropic. High or critical risk and unrelated tags still feed the existing admission and coverage rules at `routing.py:497,779–782`.
 - Use `rust/worker-core/src/review_part_acceptance.rs::REQUIRED_LEGS` for required coverage and `src/plangraph/spawner/gateway_witness.py::witness_gate_legs` for the witness boundary. Preserve the existing large-context SubQ precedence at `src/plangraph/planner/routing.py:476,759–763` above the window in `src/plangraph/planner/readiness.py:27`.
@@ -67,4 +67,4 @@ Keep Python frozen and retain existing transports, required votes, capacity limi
 | B5 | E3 | Native review launch uses the Helium model and original AGY quota identity, records the real serving seat and obeys protected ordering on fallthrough. | X6 X7 |
 | B6 | E5 | The supervisor can reach weak-pair fallback for each queued selector-availability refusal. Unrelated errors and late responses keep their existing results. | X10 |
 
-Pass the card's smoke, implementation and independent verification checks. Update `docs/routing.md`, `docs/spawner-leg-state.md` and `docs/native-codex-writer.md` with the same order, guard and fallback behavior.
+Pass the card's smoke and implementation checks for B1–B6. The held-out routing-policy suite checks compatibility with the existing planner, including quota fallback, required seats and the large-context boundary. X1–X12 supply evidence for the Helium change. Update `docs/routing.md`, `docs/spawner-leg-state.md` and `docs/native-codex-writer.md` with the same order, guard and fallback behavior.

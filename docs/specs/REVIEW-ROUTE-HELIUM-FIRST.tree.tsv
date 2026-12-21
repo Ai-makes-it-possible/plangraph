@@ -52,4 +52,11 @@ rust/pg-spawnd/src/muse.rs	read	yes	E1 B2	T8 base. Native Muse test module and e
 rust/pg-spawnd/tests/agy_quota.rs	read	yes	E4 B4	base. Catalog integration test target
 rust/pg-spawnd/tests/review_quota.rs	read	yes	E3 E5	base. Existing quota and fallthrough regression target
 rust/pg-spawnd/tests/review_quota/bounded.rs	read	yes	E3 E5	base. Existing bounded retry controls
-rust/pg-spawnd/tests/review_route_policy.rs	read	yes	E1 E4	base. Independent gate fixture outside the write scope
+rust/pg-spawnd/tests/review_route_policy.rs	read	yes	E1 E4	base. Frozen planner compatibility suite outside the write scope
+src/plangraph/config/spawner-review-order.json	read	yes	E4 B4	T8 base. Required existing input for dispatch
+rust/pg-spawnd/src/review_order_catalog.rs	read	yes	E1 E4	T8 base. Required existing input for dispatch
+rust/pg-spawnd/src/review_order_catalog_tests.rs	read	yes	E4 B4	T8 base. Required existing input for dispatch
+rust/pg-spawnd/src/muse_route.rs	read	yes	E1 B2	T8 base. Required existing input for dispatch
+rust/pg-spawnd/src/muse_tests.rs	read	yes	E1 B2	T8 base. Required existing input for dispatch
+rust/pg-spawnd/tests/agy_quota/catalog.rs	read	yes	E4 B4	T8 base. Required existing input for dispatch
+rust/pg-spawnd/tests/review_catalog_bridge.rs	read	yes	E4 B4	T8 base. Required existing input for dispatch

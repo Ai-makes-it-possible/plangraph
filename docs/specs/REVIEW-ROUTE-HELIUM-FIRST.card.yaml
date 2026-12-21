@@ -25,7 +25,14 @@
         "rust/pg-spawnd/tests/agy_quota.rs",
         "rust/pg-spawnd/tests/review_quota.rs",
         "rust/pg-spawnd/tests/review_quota/bounded.rs",
-        "rust/pg-spawnd/tests/review_route_policy.rs"
+        "rust/pg-spawnd/tests/review_route_policy.rs",
+        "src/plangraph/config/spawner-review-order.json",
+        "rust/pg-spawnd/src/review_order_catalog.rs",
+        "rust/pg-spawnd/src/review_order_catalog_tests.rs",
+        "rust/pg-spawnd/src/muse_route.rs",
+        "rust/pg-spawnd/src/muse_tests.rs",
+        "rust/pg-spawnd/tests/agy_quota/catalog.rs",
+        "rust/pg-spawnd/tests/review_catalog_bridge.rs"
       ],
       "write_set": [
         "catalog/ai-registry.json",
@@ -77,14 +84,14 @@
         "git diff --check",
         "cargo fmt --manifest-path rust/Cargo.toml --check -p pg-spawnd"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib --bins --test agy_quota --test agy_review_spawn --test review_catalog_bridge --test review_quota",
+      "check_cmd": "git ls-files --error-unmatch -- src/plangraph/config/spawner-review-order.json rust/pg-spawnd/src/review_order_catalog.rs rust/pg-spawnd/src/review_order_catalog_tests.rs rust/pg-spawnd/src/muse_route.rs rust/pg-spawnd/src/muse_tests.rs rust/pg-spawnd/tests/agy_quota/catalog.rs rust/pg-spawnd/tests/review_catalog_bridge.rs rust/pg-spawnd/src/route_utility_shadow.rs rust/pg-spawnd/src/muse.rs > /dev/null && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib --bins --test agy_quota --test agy_review_spawn --test review_catalog_bridge --test review_quota",
       "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_route_policy",
-      "window_class": "128k",
+      "window_class": "1m",
       "risk_tags": [
         "auth",
         "public-contract"
       ],
-      "estimate_tokens": 14000
+      "estimate_tokens": 195000
     }
   }
 }
