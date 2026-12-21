@@ -1,15 +1,66 @@
-path	disposition	budget	entry points	new or changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	12	E1 install before daemon.run	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	35	E1 E2 declare snapshot_cache and bridge byte arguments and keyword-aware callbacks	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache.rs	write	215	E1 E2 bridge existing daemon, writer and HTTP callbacks	new
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/cache.rs	write	260	E1 E2 E4 single build per head, immutable artifacts and publication fence	new
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/views.rs	write	150	E3 validated derived representations and bounded entries	new
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/timing.rs	write	160	E5 per-call outcomes and hold, build, encode and bytes	new
-rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs	write	30	E1 register child test module and share exact child interpreter selection	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests/snapshot_cache.rs	write	570	X1 new keeper_snapshot_cache_coalesces_one_head | X2 new keeper_snapshot_cache_advances_on_committed_head | X3 new keeper_snapshot_cache_serves_s1_projections | X4 new keeper_snapshot_cache_checks_permissions_on_hits | X5 new keeper_snapshot_cache_retries_failed_generations | X6 new keeper_snapshot_cache_keeps_file_lifecycle | X7 new keeper_snapshot_cache_reports_per_call_cost	new
-docs/keeper-operations.md	write	30	E1 E5 installed path, evidence and timing fields (docs-map coverage)	changed
-docs/keeper-snapshot-staleness.md	write	32	E1 E2 E4 Q1 head freshness and file publication semantics	changed
-docs/contract/keeper-contract-v1.md	write	16	E2 E4 Section 8 HTTP body and signed file lifecycle	changed
-docs/contract/keeper-contract-v1-routes.md	write	12	E3 selector and validation contract for Q2 default A	changed
-docs/contract/keeper-contract-v1.json	write	12	E3 snapshot route query fields and filtered response shape for Q2 default A	changed
-changelog.d/KEEPER-SNAPSHOT-SERVE-COST.md	write	6	E1 E2 E3 E4 E5 identify the shared snapshot service change	new
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	yes	E1 B1	changed, install native bindings before daemon.run
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	yes	E1 E2 B1 B2	changed, register cache callback module and bridge Python bytes and keyword calls
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache.rs	write	yes	E1 E2 E3 B1 B2 B3	new, lazy server owner and daemon, writer and HTTP callbacks
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/cache.rs	write	yes	E1 E2 E4 B1 B2 B4	new, one capture per head, immutable artifacts and prepared publication
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/views.rs	write	yes	E3 B3	new, parked S2a validation and bounded S1 derived views
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/timing.rs	write	yes	E5 B5	new, per-call timing and body cost metrics
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs	write	yes	E1 B1 X6	changed, declare test module and make interpreter selection caller-aware
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests/snapshot_cache.rs	write	yes	E1 E2 E3 E4 E5 E6 B1 B2 B3 B4 B5 B6 X1 X2 X3 X4 X5 X6 X7 X8	new, X1 new keeper_snapshot_cache_coalesces_one_head; X2 new keeper_snapshot_cache_advances_on_committed_head; X3 new keeper_snapshot_cache_serves_s1_projections; X4 new keeper_snapshot_cache_checks_permissions_on_hits; X5 new keeper_snapshot_cache_retries_failed_generations; X6 new keeper_snapshot_cache_keeps_file_lifecycle; X7 new keeper_snapshot_cache_reports_per_call_cost; X8 new keeper_snapshot_cache_keeps_idle_consumers_coherent
+docs/keeper-operations.md	write	yes	E1 E5 E6 B1 B5 B6	changed, installed cache behavior, timing fields and idle-head evidence
+docs/keeper-snapshot-staleness.md	write	yes	E1 E2 E4 E6 B1 B2 B4 B6	changed, head freshness and per-consumer idle-head semantics
+docs/contract/keeper-contract-v1.md	write	yes	E2 E4 E6 B2 B4 B6	changed, HTTP body and signed file lifecycle
+docs/contract/keeper-contract-v1-routes.md	write	yes	E3 B3	changed, HTTP snapshot query and validation contract
+docs/contract/keeper-contract-v1.json	write	yes	E3 B3	changed, snapshot selector fields and filtered response shape
+changelog.d/KEEPER-SNAPSHOT-SERVE-COST.md	write	yes	E1 E2 E3 E4 E5 E6	new, signed snapshot service changelog
+src/plangraph/keeper/anchor.py	read	yes	E1 E2 B1 B2	base reference
+src/plangraph/keeper/api.py	read	yes	E1 E2 B1 B2	base reference
+src/plangraph/keeper/api_routes.py	read	yes	E1 E2 B1 B2	base reference
+src/plangraph/keeper/auth.py	read	yes	E1 E2 B1 B2	base reference
+src/plangraph/keeper/cli_verbs.py	read	yes	E1 E2 B1 B2	base reference
+src/plangraph/keeper/context_sources.py	read	yes	E2 E3 B2 B3	base reference
+src/plangraph/keeper/daemon.py	read	yes	E1 E2 B1 B2	base reference
+src/plangraph/keeper/db.py	read	yes	E1 E2 B1 B2	base reference
+src/plangraph/keeper/db_pg.py	read	yes	E1 E2 B1 B2	base reference
+src/plangraph/keeper/fmt.py	read	yes	E2 E3 B2 B3	base reference
+src/plangraph/keeper/snapshot_filter.py	read	yes	E2 E3 B2 B3	base reference
+src/plangraph/keeper/snapshot_io.py	read	yes	E1 E4 B1 B4	base reference
+src/plangraph/keeper/snapshot_pull.py	read	yes	E1 E4 B1 B4	base reference
+src/plangraph/keeper/snapshot_serve.py	read	yes	E1 E4 B1 B4	base reference
+src/plangraph/keeper/snapshot_sign.py	read	yes	E1 E4 B1 B4	base reference
+src/plangraph/keeper/snapshot_writer.py	read	yes	E1 E4 B1 B4	base reference
+src/plangraph/keeper/store.py	read	yes	E1 E2 B1 B2	base reference
+src/plangraph/keeper/store_bus_hosts.py	read	yes	E1 E2 B1 B2	base reference
+src/plangraph/keeper/store_context.py	read	yes	E2 E3 B2 B3	base reference
+src/plangraph/keeper/store_read.py	read	yes	E2 E3 B2 B3	base reference
+src/plangraph/keeper/store_support.py	read	yes	E1 E2 B1 B2	base reference
+src/plangraph/keeper/timing.py	read	yes	E1 E2 E5 B1 B2 B5	base reference
+src/plangraph/fleet_snapshot.py	read	yes	E1 E4 B1 B4	base reference
+src/plangraph/views_progress.py	read	yes	E2 E3 B2 B3	base reference
+docs/KEEPER.md	read	yes	E1 E2 E4 B1 B2 B4	base reference
+docs/SNAPSHOT-SERVE-PATH.md	read	yes	E1 E4 B1 B4	base reference
+docs/specs/LE-KEEPER-SNAPSHOT-REBUILD-HOLDS-THE-GLOBAL-LOCK-CLIENTS-TIME-OUT.md	read	yes	E1 E2 E4 B1 B2 B4	base reference
+docs/specs/KEEPER-SNAPSHOT-SERVE-IMPORT-BROKEN.md	read	yes	E1 E4 B1 B4	base reference
+deploy/systemd/plangraph-keeper.service	read	yes	E1 E2 E4 B1 B2 B4	base reference
+deploy/systemd/pg-snapshot-pull.service	read	yes	E1 E4 B1 B4	base reference
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch.rs	read	yes	E1 E2 B1 B2	base reference
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	read	yes	E1 E2 B1 B2	base reference
+rust/worker-core/src/test_postgres.rs	read	yes	E1 E2 E6 B1 B2 B6	base reference
+rust/test_support/keeper_postgres.rs	read	yes	E1 E2 E6 B1 B2 B6	base reference
+tests/keeper_util.py	read	yes	E1 E2 E6 B1 B2 B6	base reference
+tests/contract/test_contract_file.py	read	yes	E1 E2 B1 B2	base reference
+tests/contract/test_http_surface.py	read	yes	E1 E2 B1 B2	base reference
+tests/test_snapshot_filter.py	read	yes	E2 E3 B2 B3	base reference
+tests/test_keeper_snapshot_writer.py	read	yes	E1 E4 B1 B4	base reference
+tests/test_m2b_signed_snapshot.py	read	yes	E1 E4 B1 B4	base reference
+src/plangraph/keeper/cli_output_verbs.py	read	yes	E6 B6 X8	base reference
+src/plangraph/live_follow.py	read	yes	E6 B6 X8	base reference
+src/plangraph/render.py	read	yes	E6 B6 X8	base reference
+src/plangraph/web/page_stamp.js	read	yes	E6 B6 X8	base reference
+deploy/systemd/plangraph-render.service	read	yes	E6 B6 X8	base reference
+tools/apply_batch.py	read	yes	E6 B6 X8	base reference
+tools/apply_batch_transport.py	read	yes	E6 B6 X8	base reference
+tools/md_sync.py	read	yes	E6 B6 X8	base reference
+tools/md_sync_archive.py	read	yes	E6 B6 X8	base reference
+tests/test_keeper_api.py	read	yes	E1 E2 E6 B1 B2 B6	base reference
+tests/test_render_stamp.py	read	yes	E6 B6 X8	base reference

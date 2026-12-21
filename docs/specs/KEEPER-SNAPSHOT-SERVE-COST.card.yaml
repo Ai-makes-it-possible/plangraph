@@ -43,7 +43,18 @@
         "tests/contract/test_http_surface.py",
         "tests/test_snapshot_filter.py",
         "tests/test_keeper_snapshot_writer.py",
-        "tests/test_m2b_signed_snapshot.py"
+        "tests/test_m2b_signed_snapshot.py",
+        "src/plangraph/keeper/cli_output_verbs.py",
+        "src/plangraph/live_follow.py",
+        "src/plangraph/render.py",
+        "src/plangraph/web/page_stamp.js",
+        "deploy/systemd/plangraph-render.service",
+        "tools/apply_batch.py",
+        "tools/apply_batch_transport.py",
+        "tools/md_sync.py",
+        "tools/md_sync_archive.py",
+        "tests/test_keeper_api.py",
+        "tests/test_render_stamp.py"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
@@ -67,13 +78,21 @@
         "E3 GET /v1/snapshot S1 selectors",
         "E4 existing signed file and SSH envelope",
         "E5 snapshot_serve_timing",
+        "E6 idle-head md-sync, archive and render compatibility",
+        "B1 startup cache owner",
+        "B2 authorized coherent head",
+        "B3 S1 and S2a projection contract",
+        "B4 retry and verified publication",
+        "B5 per-call cost and production serve target",
+        "B6 idle-head consumer compatibility",
         "X1 new keeper_snapshot_cache_coalesces_one_head",
         "X2 new keeper_snapshot_cache_advances_on_committed_head",
         "X3 new keeper_snapshot_cache_serves_s1_projections",
         "X4 new keeper_snapshot_cache_checks_permissions_on_hits",
         "X5 new keeper_snapshot_cache_retries_failed_generations",
         "X6 new keeper_snapshot_cache_keeps_file_lifecycle",
-        "X7 new keeper_snapshot_cache_reports_per_call_cost"
+        "X7 new keeper_snapshot_cache_reports_per_call_cost",
+        "X8 new keeper_snapshot_cache_keeps_idle_consumers_coherent"
       ],
       "forbid_paths": [
         "src/plangraph/keeper/",
