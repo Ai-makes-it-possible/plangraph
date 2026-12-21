@@ -2,8 +2,8 @@
 
 plan_source: PLAN-pipeline-2026-12-17.v1.1.md §3.3 A10, §7, §12 D-z and MAP2-plan-to-keeper.md, as cited by the imported spec at `01037fc87` and the supplied Keeper digest
 base commit: `e75569ca3`
-card SHA-256: `a879c47f50ef56fa61e2d2e9cf58a77d7ed08880d7247e6c9eafcbf70b7ebb5a`
-tree SHA-256: `db47c960aea5ae1ee5306ba8149841cf8d570d64cee4d93f13c28bfb71ae984d`
+card SHA-256: `6158b0e35b75f867907cdb66f53bb0d22ef6327bbc7e0f62e57b195574efdcae`
+tree SHA-256: `6898fd9bb9e5439a11df8787cb6a8b9bce07f8c995db197a8b6a3ba8958c7c80`
 evidence_after_deploy: sanitized Keeper acknowledgement baseline, closures and attribution gaps
 
 ## Objective
@@ -41,7 +41,7 @@ In `review_part_families.rs::dispatch`, enqueue after validated history C06 and 
 
 ## Reuse
 
-Use `review_part_families.rs::dispatch/save_join_history`, the split Git measurement and the G3/G4/G0b validators (typed findings: the parser in `rust/pg-spawnd/src/pre_review.rs::finding_head`, which is private to the pg-spawnd binary, moves to `pg-worker-core` (listed in the card's write set) and both callers use that one copy; join roster and per-part votes: `rust/worker-core/src/review_part_acceptance.rs::validate_review_join_with_families`; reuse them, add no second parser or vote rule), and the existing Rust `keeper_outbox` queue, locking and transport. Send findings for positive and negative source rows. Keep original immutable payloads beside the protected receipt and join source run IDs against the existing acceptance reporting path.
+Use `review_part_families.rs::dispatch/save_join_history`, the split Git measurement and the G3/G4/G0b validators (typed findings: the parser in `rust/pg-spawnd/src/pre_review.rs::finding_head`, which is private to the pg-spawnd binary, moves to `rust/worker-core/src/review_finding.rs` (exported from `rust/worker-core/src/lib.rs`; card write set and tree rows added) and both `pre_review.rs` and the part-credit path use that one copy; join roster and per-part votes: `rust/worker-core/src/review_part_acceptance.rs::validate_review_join_with_families`; reuse them, add no second parser or vote rule), and the existing Rust `keeper_outbox` queue, locking and transport. Send findings for positive and negative source rows. Keep original immutable payloads beside the protected receipt and join source run IDs against the existing acceptance reporting path.
 
 ## Tests
 
