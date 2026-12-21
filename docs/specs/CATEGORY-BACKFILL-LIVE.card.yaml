@@ -9,7 +9,11 @@
         "src/plangraph/keeper/cli_output_verbs.py",
         "src/plangraph/keeper/api_routes.py",
         "deploy/manifest.toml",
-        "docs/keeper-backup.md"
+        "docs/keeper-backup.md",
+        "docs/specs/CATEGORY-RANK-CORE.md",
+        "src/plangraph/keeper/store_ops.py",
+        "tools/apply_batch.py",
+        "rust/plangraph-cli/tests/apply_batch_freshness.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy.rs",
@@ -21,18 +25,16 @@
         "changelog.d/CATEGORY-BACKFILL-LIVE.md"
       ],
       "exports": [
-        "backfill-categories deterministic dry-run",
-        "revision-bound category edit batch",
-        "E1 category_backfill_dry_run_classifies_keys_and_tracks_without_writes",
-        "B1 category_backfill_batch_refuses_changed_or_terminal_rows"
+        "rust/plangraph-cli/tests/category_backfill.rs:category_backfill_dry_run_classifies_keys_and_tracks_without_writes",
+        "rust/plangraph-cli/tests/category_backfill.rs:category_backfill_batch_refuses_changed_or_terminal_rows"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "git diff --check"
+        "if true; then printf '%s\\n' 'UNCLAIMABLE - CATEGORY-RANK-CORE native category API and coherent snapshot required' >&2; exit 1; fi"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test category_backfill",
+      "check_cmd": "# X1 category_backfill_dry_run_classifies_keys_and_tracks_without_writes\n# X2 category_backfill_batch_refuses_changed_or_terminal_rows\nif true; then printf '%s\\n' 'UNCLAIMABLE - CATEGORY-RANK-CORE native category API and coherent snapshot required' >&2; exit 1; fi",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

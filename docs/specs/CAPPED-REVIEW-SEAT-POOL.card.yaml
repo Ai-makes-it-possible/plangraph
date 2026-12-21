@@ -21,8 +21,6 @@
         "rust/pg-spawnd/src/review_retry_cargo_tests.rs",
         "rust/worker-core/src/cargo_pool.rs",
         "rust/worker-core/src/cargo_cache.rs",
-        "rust/worker-core/src/lib.rs",
-        "rust/worker-core/src/review_slot_pool.rs",
         "rust/worker-core/src/cargo_pool_trim.rs",
         "rust/worker-core/src/cargo_pool_trim_tests.rs",
         "rust/worker-core/src/disk_hygiene_plan_discovery.rs",
@@ -33,14 +31,12 @@
         "changelog.d/CAPPED-REVIEW-SEAT-POOL.md"
       ],
       "exports": [
-        "capped home review pool",
-        "supervisor-owned fallback slot lease",
-        "E1 test_fallback_review_card_resolves_inside_the_capped_home_pool",
-        "B1 test_launch_spec_write_or_flush_failure_releases_caller_owned_slot",
-        "B2 queued_empty_slot_survives_hygiene",
-        "X1 split_and_retry_keep_the_lease_until_supervisor_accepts",
-        "X2 survivor_evidence_prevents_slot_reuse",
-        "X3 abandoned_subcap_slots_respect_the_fixed_budget"
+        "rust/pg-spawnd/src/runs_review_cargo_tests.rs:test_fallback_review_card_resolves_inside_the_capped_home_pool",
+        "rust/pg-spawnd/src/runs_review_cargo_tests.rs:test_launch_spec_write_or_flush_failure_releases_caller_owned_slot",
+        "rust/pg-spawnd/src/runs_review_cargo_tests.rs:queued_empty_slot_survives_hygiene",
+        "rust/pg-spawnd/src/review_retry_cargo_tests.rs:split_and_retry_keep_the_lease_until_supervisor_accepts",
+        "rust/pg-spawnd/src/review_retry_cargo_tests.rs:survivor_evidence_prevents_slot_reuse",
+        "rust/worker-core/src/cargo_pool_trim_tests.rs:abandoned_subcap_slots_respect_the_fixed_budget"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
@@ -48,7 +44,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd review_cargo && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib cargo_pool_trim",
+      "check_cmd": "# X1 test_fallback_review_card_resolves_inside_the_capped_home_pool\n# X2 test_launch_spec_write_or_flush_failure_releases_caller_owned_slot\n# X3 queued_empty_slot_survives_hygiene\n# X4 split_and_retry_keep_the_lease_until_supervisor_accepts\n# X5 survivor_evidence_prevents_slot_reuse\n# X6 abandoned_subcap_slots_respect_the_fixed_budget\ncargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd runs::review_cargo_tests:: && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd review_retry::cargo_tests:: && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib cargo_pool_trim::tests::",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

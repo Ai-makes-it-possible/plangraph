@@ -1,10 +1,10 @@
 # CATEGORY-BACKFILL-LIVE
 
-plan_source. Supplied keeper digest for `plangraph:CATEGORY-BACKFILL-LIVE` in batch sb19-1102.
-base commit. `00bd13543`.
-card SHA-256. `2b1824a5b9957b5d19f3fc310fb0919f0551895acaffd1de7c7bd4e43e09ea78`.
-tree SHA-256. `bcd65be8f381bdd9e0bacfe2bb359255f5e4fd37078ee6e034853c81888729a5`.
-evidence_after_deploy. Retain backup receipt, rule version, before and after counts, sampled review, applied transaction receipt and unresolved count or zero.
+- plan_source. Supplied keeper digest for `plangraph:CATEGORY-BACKFILL-LIVE` in batch sb19-1102. SHA-256 of the reviewed input 1adb2f627f0a0f08ff1439eef8f6f3d99add2192455065886d8ef8581a7f45ce
+- base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
+- card SHA-256. cbf1dde93ca6631449e9230b507511b0d1862543a10da1a670e59309a9d57eb3
+- tree SHA-256. a6cae00190af7df89f129a15e4ba173810968a9ffdcdaa2ebbb6e78203f72d66
+- evidence_after_deploy. Retain backup receipt, rule version, before and after counts, sampled review, applied transaction receipt and unresolved count or zero.
 
 ## Objective
 
@@ -12,26 +12,29 @@ Classify nonterminal Keeper items using auditable rules and a sampled review bef
 
 ## Decision sources
 
-D-6826 assigns deterministic rules and sampled model classification to this lane after CATEGORY-RANK-CORE. ITEM-CATEGORY-RANKED supplies per-row provenance and conflict protection. Its former broad backfill coverage is implemented here through the core category contract. A reviewed sample is every twentieth row of the proposed model output. The retained Round 2 category commit has the twelve-category variant of the case-insensitive, first-match key and track rules. In precedence order its rule outputs are security, network, telemetry, speed, efficiency-tokens, efficiency-quality, reliability, bug-fix, planning, ui-ux and cleanup. Port the exact match expressions from that reference and send unmatched records to the sampled pass.
+**Claim status: UNCLAIMABLE.** CATEGORY-RANK-CORE native category API and coherent snapshot required. The card stays out of READY until the owner lands the prerequisites and the packet is amended.
+
+D-6826 assigns ordered deterministic key-and-track matching and sampled model review. The historical category change at `2471b9378`, file `src/plangraph/keeper/store_metrics.py`, defines eleven first-match rules. The twelfth rank seed, feature, is not a deterministic output. Port the exact case-insensitive expressions in their original order. Treat the historical anchor as source material distinct from the pinned main APIs.
 
 ## State and ownership
 
-Read one revisioned snapshot of nonterminal, uncategorized plangraph items. Generate deterministic edits keyed on item key and track and return the remainder. Dry-run writes no Keeper data. Add only the remainder to the approved model classification; sort by stable key before sampling. Validate category and expected item revision for every row and retain rule ID or sampled model provenance. Reject stale or newly categorized items through the native batch contract and regenerate/review on conflict. Apply one authorized batch after an operator-approved backup. Explicitly report nonterminal records protected by active ownership or goal/gate class with their disposition, so the final count covers the whole nonterminal project.
+Read candidate rows and the authoritative event watermark `base_seq` from the same Keeper snapshot. Dry-run only derives the proposed operations and remainder. In sorted key order sample every twentieth proposed model row. Bind the audited apply to that same `base_seq`. Reuse `src/plangraph/keeper/store_ops.py::_check_base_seq`, which atomically checks for events newer than the watermark on touched keys. A concurrent edit on any touched key rejects the whole batch before applying an operation. An unrelated key’s newer event does not reject the batch. Neither `epoch` nor catalog revision guards a general definition edit. Keep authorization, backup, rule or review provenance, and per-row disposition. Report protected nonterminal rows and the final uncategorized count.
 
 ## Call paths
 
-Expose backfill-categories through the native Keeper tool boundary after core lands. Use the apply-batch preview entry from `rust/plangraph-cli/src/main.rs:53` and the existing authorized live batch for the final edit. Use the Keeper deployment entry at `deploy/manifest.toml:194` for scope readback and the installed backup procedure documented in `docs/keeper-backup.md:1`. The model pass remains a separate spawner run and its result is an input file, with no model call in Keeper.
+Read an authenticated coherent snapshot from CATEGORY-RANK-CORE's native service. Build one `base_seq`-bound category-edit batch. Use the existing atomic live apply request at `src/plangraph/keeper/api_routes.py::_apply_ops` with `dry_run=true` for the transactional preview, and the same request and base sequence with `dry_run=false` after approval. The offline check at `rust/plangraph-cli/src/main.rs:53` may lint the file shape only. Never use per-op mode. `tools/apply_batch.py:350` refuses that mode for base-sequence-bound inputs.
+
+- E1. Exercise `category_backfill_dry_run_classifies_keys_and_tracks_without_writes` at its entry point described below.
+- E2. Exercise `category_backfill_batch_refuses_changed_or_terminal_rows` at its entry point described below.
 
 ## Reuse
 
-Use CATEGORY-RANK-CORE's transaction and category validation, existing batch evidence and current Keeper categories counts. The current read and output surfaces are `src/plangraph/keeper/store_metrics.py:1` and `src/plangraph/keeper/cli_output_verbs.py:1`.
+Reuse CATEGORY-RANK-CORE’s category field and ensure its native edit/apply integration preserves the existing base_seq semantics. Put the category-free batch preview fixture alongside the existing stateful apply freshness checks. The model pass remains a routed operation outside Keeper.
 
 ## Tests
 
-| ID | Test | File | Status | Entry point and expected result |
-| --- | --- | --- | --- | --- |
-| E1 | `category_backfill_dry_run_classifies_keys_and_tracks_without_writes` | `rust/plangraph-cli/tests/category_backfill.rs` | new | Drive the CLI on a revisioned fixture and verify exact edits, provenance and remainder plus unchanged storage. |
-| B1 | `category_backfill_batch_refuses_changed_or_terminal_rows` | `rust/plangraph-cli/tests/category_backfill.rs` | new | Preview reviewed category edits with a concurrent update and verify atomic rejection and preserved human input. |
+- X1. E1, changed. cargo target category_backfill::category_backfill_dry_run_classifies_keys_and_tracks_without_writes. Asserts B1's outcome. `rust/plangraph-cli/tests/category_backfill.rs` (new).
+- X2. E2, changed. cargo target category_backfill::category_backfill_batch_refuses_changed_or_terminal_rows. Asserts B2's outcome. `rust/plangraph-cli/tests/category_backfill.rs` (new).
 
 ## Non-goals
 
@@ -39,13 +42,19 @@ Keep production scheduling and model classification inside existing routed opera
 
 ## Acceptance
 
-Run from the checkout root.
+| ID | Entry | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | Drive the CLI on a revisioned fixture and verify exact edits, provenance and remainder plus unchanged storage. | X1 |
+| B2 | E2 | Submit a real authenticated dry-run batch and apply after a touched-key edit on a second connection. Assert atomic conflict and preservation of both the human edit and untouched category values. Verify a new untouched-key event is allowed. | X2 |
+
+Run the card check from the checkout root.
 
 ```sh
-cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test category_backfill
+# X1 category_backfill_dry_run_classifies_keys_and_tracks_without_writes
+# X2 category_backfill_batch_refuses_changed_or_terminal_rows
+if true; then printf '%s\n' 'UNCLAIMABLE - CATEGORY-RANK-CORE native category API and coherent snapshot required' >&2; exit 1; fi
 ```
-
-Bind the native Keeper routes from CATEGORY-RANK-CORE before claim. Live acceptance requires approved backup, reviewed sample, one apply receipt and fresh categories readback.
+After core lands and its paths and event watermark are verified, run cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test category_backfill. Live closure also requires the authorized backup, sampled review, single apply receipt and fresh categories readback.
 
 ## Open questions
 

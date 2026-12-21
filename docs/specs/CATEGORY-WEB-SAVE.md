@@ -1,10 +1,10 @@
 # CATEGORY-WEB-SAVE
 
-plan_source. Supplied keeper digest for `plangraph:CATEGORY-WEB-SAVE` in batch sb19-1102.
-base commit. `00bd13543`.
-card SHA-256. `034bcf98df210b21c2f87fa5c16feda1579ed1d162b4d1ff3df9e8997d4d8c47`.
-tree SHA-256. `45dcc004a82417ea63d71b32df74d25dbc7670f8826a459a661e3f8fee8cdbd9`.
-evidence_after_deploy. For browser write, retain authorization, audit event and reload readback. For waiver, retain its D-id and a deployed read-only page check.
+- plan_source. Supplied keeper digest for `plangraph:CATEGORY-WEB-SAVE` in batch sb19-1102. SHA-256 of the reviewed input 73420b40f3e4251a4f7959615be8b2828b6487e08e21be7b89d320fb54367bea
+- base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
+- card SHA-256. 33da42e3e59b3f685efac86d2072a06d24a9148ad757c4eddac05d038a12cab5
+- tree SHA-256. cd0e2265f028379070d884acba922f6b8f3ab120537afebfd260d2b148627002
+- evidence_after_deploy. For browser write, retain authorization, audit event and reload readback. For waiver, retain its D-id and a deployed read-only page check.
 
 ## Objective
 
@@ -12,7 +12,9 @@ Resolve the operator-authorized category reorder path and verify its chosen brow
 
 ## Decision sources
 
-D-6826 explicitly requires a router-session D-id. CATEGORY-WEB-TABLE is read-only and CATEGORY-RANK-CORE owns the single category order transaction. The broad ITEM-CATEGORY-RANKED design includes browser persistence. This slice requires the operator decision before any auth or browser write changes.
+**Claim status: UNCLAIMABLE.** CATEGORY-WEB-TABLE and router browser-save or waiver decision required. The card stays out of READY until the owner lands the prerequisites and the packet is amended.
+
+D-6826 explicitly requires a router-session D-id. CATEGORY-WEB-TABLE is read-only and CATEGORY-RANK-CORE owns the single category order transaction. The broad ITEM-CATEGORY-RANKED design includes browser persistence. This slice requires the operator decision before any auth or browser write changes. CATEGORY-WEB-TABLE must land first and owns creation of the browser module.
 
 ## State and ownership
 
@@ -20,7 +22,9 @@ If authorized, use the existing authenticated operator session and a short-lived
 
 ## Call paths
 
-Use the Rust category table from CATEGORY-WEB-TABLE and the native rank verb from CATEGORY-RANK-CORE. A drag and equivalent keyboard move submit one order intent through the chosen authenticated page write route. The old client and keeper route proposals refer to `src/plangraph/web/page_table_view.js:1` and `src/plangraph/keeper/api_routes.py:1`; the Rust panel and native service supersede them under D-7207.
+The authorized branch changes the existing `rust/item-category-web/src/browser.rs` from CATEGORY-WEB-TABLE. At activation list it as changed, add its landed `Cargo.toml` and `src/lib.rs` to the read scope, and bind the actual gateway, deployment and rank route. Keep the API transaction with CATEGORY-RANK-CORE. The waiver branch leaves the browser read-only and may need only the waiver record and a verification case.
+
+- E1. Verify the prerequisite and amend the implementation packet before releasing the claim hold.
 
 ## Reuse
 
@@ -28,11 +32,7 @@ Reuse the core authorization, reorder transaction and catalog revision, and inst
 
 ## Tests
 
-| ID | Test | File | Status | Entry point and expected result |
-| --- | --- | --- | --- | --- |
-| E1 | `category_reorder_persists_after_router_drag_and_reload` | `rust/pg-category-table/tests/category_reorder_browser.rs` | new | Authorized option only. Drag and keyboard interactions persist and reload the new list, while non-router use is refused. |
-| B1 | `category_reorder_api_checks_role_project_and_revision` | `rust/plangraph-cli/tests/category_reorder_api.rs` | new | Authorized option only. Drive the existing rank operation with valid, expired and unauthorized contexts and a stale catalog. |
-| X1 | `category_reorder_waiver_keeps_table_read_only` | `rust/pg-category-table/tests/category_reorder_browser.rs` | new | Waiver option only. Inspect the published category panel and find no reorder control or write attempt. |
+Executable closure tests will be bound in the activation amendment after the prerequisites land.
 
 ## Non-goals
 
@@ -40,14 +40,16 @@ Keep authentication changes gated on the operator's approved design and use the 
 
 ## Acceptance
 
-Run from the checkout root.
+| ID | Entry | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | Keep the implementation unclaimable until the verified owner paths and closure checks are bound in the card and tree. | judged: prerequisite path missing or authority pending / prerequisite landed and this card amended / owner route and affected tests in the amended packet |
+
+Run the card check from the checkout root.
 
 ```sh
-cargo test --locked --manifest-path rust/Cargo.toml -p pg-category-table --test category_reorder_browser && \
-cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test category_reorder_api
+if true; then printf '%s\n' 'UNCLAIMABLE - CATEGORY-WEB-TABLE and router browser-save or waiver decision required' >&2; exit 1; fi
 ```
-
-Record the D-id, then make the card and tree specific to the chosen branch. For browser writes, include the actual issuer, route and deploy files in that revision. For a waiver, remove the conditional API target from the card, quote the waiver and prove the read-only browser behavior.
+The failing readiness command is intentional. The activation amendment replaces this packet's scope and check with the verified implementation and production tests. With the D-id in scope, choose a single command and test set. Browser-write tests cover drag/keyboard, reload, authorization and catalog revision. Waiver tests check that the published table offers no reorder control and sends no writes.
 
 ## Open questions
 

@@ -13,39 +13,29 @@
         "src/plangraph/keeper/store_input.py",
         "src/plangraph/views.py",
         "rust/plangraph-cli/src/feeder/form.rs",
-        "src/plangraph/keeper/cli_admin.py"
+        "src/plangraph/keeper/cli_admin.py",
+        "src/plangraph/keeper/store_metrics.py",
+        "src/plangraph/keeper/store_ops.py",
+        "src/plangraph/keeper/snapshot_filter.py",
+        "rust/plangraph-cli/src/feeder/selection.rs",
+        "rust/plangraph-cli/tests/keeper_storage_schema.rs",
+        "rust/test_support/keeper_postgres.rs",
+        "docs/KEEPER.md",
+        "docs/keeper-postgres.md"
       ],
       "write_set": [
-        "rust/plangraph-cli/src/keeper_policy.rs",
-        "rust/plangraph-cli/src/keeper_policy/category_rank.rs",
-        "rust/plangraph-cli/src/feeder/selection.rs",
-        "rust/plangraph-cli/src/feeder/mod.rs",
-        "rust/plangraph-cli/src/feeder/form.rs",
-        "rust/plangraph-cli/tests/category_rank.rs",
-        "rust/plangraph-cli/tests/feeder_contracts.rs",
-        "docs/KEEPER.md",
-        "docs/keeper-operations.md",
-        "docs/keeper-postgres.md",
-        "docs/contract/keeper-contract-v1.json",
-        "docs/writer-feeder.md",
-        "docs-map.d/<fragment>.map",
-        "changelog.d/CATEGORY-RANK-CORE.md"
+        "docs/specs/CATEGORY-RANK-CORE.md",
+        "docs/specs/CATEGORY-RANK-CORE.card.yaml",
+        "docs/specs/CATEGORY-RANK-CORE.tree.tsv"
       ],
-      "exports": [
-        "category and category_rank on item projections",
-        "categories, add-category, rank-categories",
-        "E1 category_rank_ready_and_snapshot_read_same_order",
-        "B1 category_rank_legacy_unknown_and_migrated_rows",
-        "B2 category_rank_reorder_is_complete_and_atomic",
-        "X1 feeder_orders_categories_after_class_before_priority"
-      ],
+      "exports": [],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "git diff --check"
+        "if true; then printf '%s\\n' 'UNCLAIMABLE - native PostgreSQL migration, Keeper transaction and snapshot projection required' >&2; exit 1; fi"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test category_rank && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_contracts feeder_orders_categories",
+      "check_cmd": "if true; then printf '%s\\n' 'UNCLAIMABLE - native PostgreSQL migration, Keeper transaction and snapshot projection required' >&2; exit 1; fi",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

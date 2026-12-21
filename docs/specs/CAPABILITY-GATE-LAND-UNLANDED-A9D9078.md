@@ -1,10 +1,10 @@
 # CAPABILITY-GATE-LAND-UNLANDED-A9D9078
 
-plan_source. Supplied keeper digest for `plangraph:CAPABILITY-GATE-LAND-UNLANDED-A9D9078` in batch sb19-1102.
-base commit. `00bd13543`.
-card SHA-256. `2285b0ca554a8b585a9e7b461fa75a2511a9e1dcb03ac97a399d7105896faa62`.
-tree SHA-256. `263365fd6e96bb462c499a0fbd459f1cef0cb7e3d0b171faa439afe341baf12d`.
-evidence_after_deploy. Record a PR CI pass with two independent declarations and the pg-policy and pre-push refusals for a duplicate owner and duplicate key.
+- plan_source. Supplied keeper digest for `plangraph:CAPABILITY-GATE-LAND-UNLANDED-A9D9078` in batch sb19-1102. SHA-256 of the reviewed input dc4912d2bd561d88311a02138e2fa7ae8172d762d4b1bb23c56de72137803af4
+- base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
+- card SHA-256. eed02a7caa38975021a0912de6e61954e15f290bab102e31dffb4e2eb98fc243
+- tree SHA-256. 4d58f98851913e33b5a72ff5ae5bcbff9a54e7b913b42fddd6b50af9e494d059
+- evidence_after_deploy. Record a PR CI pass with two independent declarations and the pg-policy and pre-push refusals for a duplicate owner and duplicate key.
 
 ## Objective
 
@@ -12,45 +12,54 @@ Enforce unique capability ownership across committed source changes and per-item
 
 ## Decision sources
 
-B9a landed file-size enforcement. The preserved gate commit titled “Enforce capability ownership on committed source changes” supplies the Rust scanner and ownership semantics. The 19 December pipeline decision assigns capability records to per-item fragments. The earlier CAPABILITIES-PER-CHANGE-FRAGMENTS spec assumes a separate plangraph-cli reader and a base map. Its reader placement and base-map schema conflict with this port and need a joint amendment before claim. The existing command documentation registry at `capabilities.toml:1` has a different shape.
+**Claim status: UNCLAIMABLE.** DUP-GATES and fragment migration amendments required. The card stays out of READY until the owner lands the prerequisites and the packet is amended.
+
+DUP-GATES owns the port of the preserved Rust gate, protected artifact activation, the push hook and required CI wiring. CAPABILITIES-PER-CHANGE-FRAGMENTS currently specifies a plangraph-cli reader and base-map representation. **Prerequisites before claim**: land the shared DUP-GATES reader, approve and record a joint amendment of both incumbent specs to select pg-policy as the only reader, and bind the data migration to deliver real ownership declarations. Keep the gate dormant until the protected activation contract and real data are available. The data amendment names every migration file, verifies the baseline owners and designates a single owner for those writes.
 
 ## State and ownership
 
-Load the base and proposed ranges from Git objects, so an uncommitted edit cannot supply a missing owner or conceal a duplicate. Read regular direct-child TOML blobs in lexical order. Keep declaration paths through validation. Refuse duplicate public keys even if rows match and print both fragment paths. Apply the port's structural source scan and explicit owner, alternate, and debt rules. Report a rejected new implementation with the capability and canonical owner. Reject invalid inputs without leaving generated registry state.
+Enumerate regular direct-child TOML blobs from the exact checked Git tree in lexical order. Keep relative declaration provenance through the existing ownership rules. Two files with the same public key fail with both paths even if their values match. An invalid proposed fragment cannot erase a previously declared owner. A second implementation is rejected with the canonical owner. Require at least one real migrated owner and alternate to be validated at activation, using a pinned committed tree.
 
 ## Call paths
 
-Register the port in `rust/pg-policy/src/main.rs::run` so the normal policy route and direct `--capabilities` mode share one range evaluator. Bind the pre-push invocation to the proposed head and trusted base already resolved by `tools/hooks/pre-push::commit_gate`, before optional local preflight. The hook change is one call into Rust under an authorized Gate-Edit. For every PR, add the capability command to the native guard list driven by `.github/workflows/tests.yml:353` and `rust/plangraph-cli/src/ci_select/gate.rs::repository_guards`. Verify that the guard selects the proposed PR range and rejects both duplicates and second implementations without a workflow edit.
+Extend the single committed-range reader and its blob enumeration after DUP-GATES lands. DUP-GATES owns unpackaged push invocation through `tools/hooks/pre-push::commit_gate` and CI activation. The owner amendment must bind explicit base and tested head for PR and joined merge-group events, including docs-only changes and two independently green PRs that conflict on their joined head. On the pinned base `rust/plangraph-cli/src/ci_select/gate.rs:14` declares static commands, `rust/plangraph-cli/src/ci_select/gate.rs:103` pins the list, and `.github/workflows/tests.yml:352` dispatches repository guards on PR events only. If the owner extends that driver, update its exact list and argument tests in the same owner change. A Gate-Edit D-id controls the protected hook and workflow edits in the owner lane.
+
+- E1. Exercise `independent_fragments_pass` at its entry point described below.
+- E2. Exercise `joined_duplicate_key_names_both_paths` at its entry point described below.
+- E3. Exercise `fragment_owner_drives_second_implementation_refusal` at its entry point described below.
 
 ## Reuse
 
-Port the preserved Rust modules by responsibility, splitting the syntax module further if the rebased source exceeds the file cap. Use existing committed-range Git resolution from `rust/pg-policy/src/main.rs::run`. Keep the existing trusted file-size checks.
+Use DUP-GATES's ownership scanner, protected artifact selection, push entry and CI activation. Extend its sole reader after the prerequisite amendment eliminates the competing plangraph-cli registry design.
 
 ## Tests
 
-| ID | Test | File | Status | Entry point and expected result |
-| --- | --- | --- | --- | --- |
-| E1 | `independent_fragments_pass` | `rust/pg-policy/tests/capabilities_gate.rs` | new | Run the normal and explicit policy paths across two committed fragments and verify both declarations are active. |
-| B1 | `duplicate_fragment_key_names_both_paths` | `rust/pg-policy/tests/capabilities_gate.rs` | new | Run pg-policy with conflicting committed fragments and verify refusal cites both relative paths. |
-| X1 | `second_implementation_refused_by_policy_and_pre_push` | `rust/pg-policy/tests/capabilities_gate.rs` | new | Drive policy and a local installed hook against the same disposable push range and compare the owner diagnostic. |
-| X2 | `repository_guards_run_capabilities_and_propagate_refusal` | `rust/plangraph-cli/src/ci_select/gate.rs` | changed | Drive the required guard's Cargo fixture and prove the capabilities range command runs and its failure makes the guard red. |
+- X1. E1, changed. cargo target capabilities_fragments::independent_fragments_pass. Asserts B1's outcome. `rust/pg-policy/tests/capabilities_fragments.rs` (new).
+- X2. E2, changed. cargo target capabilities_fragments::joined_duplicate_key_names_both_paths. Asserts B2's outcome. `rust/pg-policy/tests/capabilities_fragments.rs` (new).
+- X3. E3, changed. cargo target capabilities_fragments::fragment_owner_drives_second_implementation_refusal. Asserts B3's outcome. `rust/pg-policy/tests/capabilities_fragments.rs` (new).
 
 ## Non-goals
 
-Keep source ownership enforcement in pg-policy and use the data migration item to settle declaration conversion.
+Keep source discovery, trusted installation, hook edits and required CI wiring under DUP-GATES. Keep declaration file creation under the coordinated migration card.
 
 ## Acceptance
 
-Run from the checkout root.
+| ID | Entry | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | Run the owner gate on committed real-root layout fixtures. Independent declarations pass and duplicate or empty ownership inputs refuse. | X1 |
+| B2 | E2 | Evaluate a joined head made from two independently passing fragment changes. Assert both paths appear in the refusal. | X2 |
+| B3 | E3 | Run the canonical checker across a new source implementation with an existing fragment owner and assert the owner diagnostic. | X3 |
+
+Run the card check from the checkout root.
 
 ```sh
-cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test capabilities_gate && \
-cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph repository_guards_run_capabilities
+# X1 independent_fragments_pass
+# X2 joined_duplicate_key_names_both_paths
+# X3 fragment_owner_drives_second_implementation_refusal
+if true; then printf '%s\n' 'UNCLAIMABLE - DUP-GATES and fragment migration amendments required' >&2; exit 1; fi
 ```
-
-
+After both prerequisites land, activate this delta with cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test capabilities_fragments. The owner integration checks must also prove protected pre-push and PR/merge-group parity on an actual migrated catalog.
 
 ## Open questions
 
-- Q1. Which reader/schema should the fragment migration expose? Options are the restored pg-policy Catalog with normalized per-item owner records, or an operator-amended common schema before either change lands. Default is to amend the migration card to feed the pg-policy Catalog once, with existing command documentation obligations accounted for.
-- Q2. Which Gate-Edit D-id authorizes the pre-push invocation? Options are use a matching operator decision if one already covers the edit, or request a new decision. Default is hold the hook edit until the authorization is recorded.
+- Q1. Which rollout order should the joint amendment record? Options are land the reader dormant and activate with the migrated declarations, or land reader, data and activation together under the authorized owner. Default is the dormant reader followed by a protected activation after data readback.

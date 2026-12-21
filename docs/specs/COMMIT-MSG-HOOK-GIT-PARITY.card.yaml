@@ -16,14 +16,17 @@
         "rust/pg-hook/tests/commit_message.rs",
         "rust/pg-hook/tests/commit_message/git_parity.rs",
         "docs/rust-hooks.md",
-        "changelog.d/COMMIT-MSG-HOOK-GIT-PARITY.md"
+        "changelog.d/COMMIT-MSG-HOOK-GIT-PARITY.md",
+        "rust/pg-hook/tests/git_install.rs"
       ],
       "exports": [
-        "commit-msg saved-message parity",
-        "E1 empty_message_preserves_following_verbose_option",
-        "B1 edited_standalone_prefix_does_not_change_git_auto_prefix",
-        "B2 scissors_flag_without_editor_preserves_comments",
-        "X1 no_message_clears_earlier_message_and_uses_editor_cleanup"
+        "rust/pg-hook/tests/commit_message/git_parity.rs:empty_message_preserves_following_verbose_option",
+        "rust/pg-hook/tests/commit_message/git_parity.rs:edited_standalone_prefix_does_not_change_git_auto_prefix",
+        "rust/pg-hook/tests/commit_message/git_parity.rs:scissors_flag_without_editor_preserves_comments",
+        "rust/pg-hook/tests/commit_message/git_parity.rs:no_message_clears_earlier_message_and_uses_editor_cleanup",
+        "rust/pg-hook/tests/git_install.rs:custom_prepare_hook_refuses_before_install_writes",
+        "rust/pg-hook/tests/commit_message/git_parity.rs:abandoned_editor_capture_cannot_affect_next_commit",
+        "rust/pg-hook/tests/commit_message/git_parity.rs:unverifiable_git_argv_refuses_ambiguous_cleanup"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
@@ -31,7 +34,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook",
+      "check_cmd": "# X1 empty_message_preserves_following_verbose_option\n# X2 edited_standalone_prefix_does_not_change_git_auto_prefix\n# X3 scissors_flag_without_editor_preserves_comments\n# X4 no_message_clears_earlier_message_and_uses_editor_cleanup\n# X5 custom_prepare_hook_refuses_before_install_writes\n# X6 abandoned_editor_capture_cannot_affect_next_commit\n# X7 unverifiable_git_argv_refuses_ambiguous_cleanup\ncargo test --locked --manifest-path rust/Cargo.toml -p pg-hook",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

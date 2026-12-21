@@ -1,12 +1,25 @@
-path	write	budget	entry points	new or changed
-rust/Cargo.toml	write	8	Register category table workspace package	changed
-rust/Cargo.lock	write	30	Lock native browser dependencies	changed
-rust/pg-category-table/Cargo.toml	write	45	Category table crate and web bindings	new
-rust/pg-category-table/src/lib.rs	write	235	Snapshot model and sorted table query	new
-rust/pg-category-table/src/browser.rs	write	245	Read-only mount, controls and URL state	new
-rust/pg-category-table/tests/category_table.rs	write	230	Rust table model fixtures / E1 category_table_uses_rank_priority_and_age / B1 category_table_uses_catalog_and_uncategorized_bucket	new
-rust/pg-category-table/tests/category_browser.rs	write	235	Published page browser checks / X1 category_filter_round_trips_on_published_page	new
-src/plangraph/web/page_template.html	write	18	Category panel mount	changed
-docs/KEEPER.md	write	20	Category page contract	changed
-docs-map.d/<fragment>.map	write	12	Map browser and test sources	new
-changelog.d/CATEGORY-WEB-TABLE.md	write	12	Release note and deployment action	new
+path	disposition	required	row IDs	label
+docs/specs/ITEM-CATEGORY-RANKED.md	read	yes	E1	Pinned source or prerequisite
+src/plangraph/render.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/web/page_table_model.js	read	yes	E1	Pinned source or prerequisite
+src/plangraph/web/page_table_view.js	read	yes	E1	Pinned source or prerequisite
+src/plangraph/web/page_table_url.js	read	yes	E1	Pinned source or prerequisite
+src/plangraph/web/page_table_ctl.js	read	yes	E1	Pinned source or prerequisite
+src/plangraph/web/page_ui_filters.js	read	yes	E1	Pinned source or prerequisite
+src/plangraph/web/page_model.js	read	yes	E1	Pinned source or prerequisite
+docs/contract/keeper-contract-v1.json	read	yes	E1	Pinned source or prerequisite
+docs/specs/CATEGORY-RANK-CORE.md	read	yes	E1	Pinned source or prerequisite
+docs/specs/CATEGORY-RANK-CORE.card.yaml	read	yes	E1	Pinned source or prerequisite
+docs/specs/ITEM-CATEGORY-RANKED.card.yaml	read	yes	E1	Pinned source or prerequisite
+rust/Cargo.toml	write	yes	E1	changed. Register category table workspace package
+rust/Cargo.lock	write	yes	E1	changed. Lock native browser dependencies
+rust/item-category-web/Cargo.toml	write	yes	E1	new. Category table crate and web bindings
+rust/item-category-web/src/lib.rs	write	yes	E1	new. Snapshot model and sorted table query
+rust/item-category-web/src/browser.rs	write	yes	E1	new. Read-only mount, controls and URL state
+rust/item-category-web/tests/category_table.rs	write	yes	X1 X2	new. Rust table model fixtures / category_table_uses_rank_priority_and_age / category_table_uses_catalog_and_uncategorized_bucket
+rust/item-category-web/tests/category_browser.rs	write	yes	X3	new. Published page browser checks / category_filter_round_trips_on_published_page
+src/plangraph/web/page_template.html	write	yes	E1	changed. Category panel mount
+docs/KEEPER.md	write	yes	E1	changed. Category page contract
+docs-map.d/<fragment>.map	write	yes	E1	new. Map browser and test sources
+changelog.d/CATEGORY-WEB-TABLE.md	write	yes	E1	new. Release note and deployment action
+rust/item-category-web/src/model.rs	write	yes	E1	new. Umbrella-owned shared browser model moved into this slice

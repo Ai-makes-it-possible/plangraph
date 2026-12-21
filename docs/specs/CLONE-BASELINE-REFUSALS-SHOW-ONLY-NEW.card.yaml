@@ -8,25 +8,18 @@
         "docs/ci-gate.md"
       ],
       "write_set": [
-        "rust/pg-policy/src/main.rs",
-        "rust/pg-policy/src/clone_baseline.rs",
-        "rust/pg-policy/tests/clone_baseline.rs",
-        "docs/ci-gate.md",
-        "docs-map.d/<fragment>.map",
-        "changelog.d/CLONE-BASELINE-REFUSALS-SHOW-ONLY-NEW.md"
+        "docs/specs/CLONE-BASELINE-REFUSALS-SHOW-ONLY-NEW.md",
+        "docs/specs/CLONE-BASELINE-REFUSALS-SHOW-ONLY-NEW.card.yaml",
+        "docs/specs/CLONE-BASELINE-REFUSALS-SHOW-ONLY-NEW.tree.tsv"
       ],
-      "exports": [
-        "clone baseline count and new-pair refusal",
-        "E1 clone_baseline_prints_one_refusal_and_thirty_known",
-        "B1 clone_baseline_known_only_merge_passes"
-      ],
+      "exports": [],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "git diff --check"
+        "if true; then printf '%s\\n' 'UNCLAIMABLE - identify and verify the existing clone checker and merge helper owner' >&2; exit 1; fi"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test clone_baseline",
+      "check_cmd": "if true; then printf '%s\\n' 'UNCLAIMABLE - identify and verify the existing clone checker and merge helper owner' >&2; exit 1; fi",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

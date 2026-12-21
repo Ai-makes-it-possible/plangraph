@@ -12,35 +12,37 @@
         "src/plangraph/web/page_table_ctl.js",
         "src/plangraph/web/page_ui_filters.js",
         "src/plangraph/web/page_model.js",
-        "docs/contract/keeper-contract-v1.json"
+        "docs/contract/keeper-contract-v1.json",
+        "docs/specs/CATEGORY-RANK-CORE.md",
+        "docs/specs/CATEGORY-RANK-CORE.card.yaml",
+        "docs/specs/ITEM-CATEGORY-RANKED.card.yaml"
       ],
       "write_set": [
         "rust/Cargo.toml",
         "rust/Cargo.lock",
-        "rust/pg-category-table/Cargo.toml",
-        "rust/pg-category-table/src/lib.rs",
-        "rust/pg-category-table/src/browser.rs",
-        "rust/pg-category-table/tests/category_table.rs",
-        "rust/pg-category-table/tests/category_browser.rs",
+        "rust/item-category-web/Cargo.toml",
+        "rust/item-category-web/src/lib.rs",
+        "rust/item-category-web/src/browser.rs",
+        "rust/item-category-web/tests/category_table.rs",
+        "rust/item-category-web/tests/category_browser.rs",
         "src/plangraph/web/page_template.html",
         "docs/KEEPER.md",
         "docs-map.d/<fragment>.map",
-        "changelog.d/CATEGORY-WEB-TABLE.md"
+        "changelog.d/CATEGORY-WEB-TABLE.md",
+        "rust/item-category-web/src/model.rs"
       ],
       "exports": [
-        "read-only category-enabled table mount",
-        "category URL filter",
-        "E1 category_table_uses_rank_priority_and_age",
-        "B1 category_table_uses_catalog_and_uncategorized_bucket",
-        "X1 category_filter_round_trips_on_published_page"
+        "rust/item-category-web/tests/category_table.rs:category_table_uses_rank_priority_and_age",
+        "rust/item-category-web/tests/category_table.rs:category_table_uses_catalog_and_uncategorized_bucket",
+        "rust/item-category-web/tests/category_browser.rs:category_filter_round_trips_on_published_page"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "git diff --check"
+        "if true; then printf '%s\\n' 'UNCLAIMABLE - CATEGORY-RANK-CORE wire contract and umbrella renderer ownership required' >&2; exit 1; fi"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-category-table --test category_table && cargo test --locked --manifest-path rust/Cargo.toml -p pg-category-table --test category_browser",
+      "check_cmd": "# X1 category_table_uses_rank_priority_and_age\n# X2 category_table_uses_catalog_and_uncategorized_bucket\n# X3 category_filter_round_trips_on_published_page\nif true; then printf '%s\\n' 'UNCLAIMABLE - CATEGORY-RANK-CORE wire contract and umbrella renderer ownership required' >&2; exit 1; fi",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

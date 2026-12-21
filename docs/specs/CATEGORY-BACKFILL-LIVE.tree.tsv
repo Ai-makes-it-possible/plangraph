@@ -1,8 +1,18 @@
-path	write	budget	entry points	new or changed
-rust/plangraph-cli/src/keeper_policy.rs	write	12	Register deterministic dry-run	changed
-rust/plangraph-cli/src/keeper_policy/category_backfill.rs	write	225	Rules and revisioned edit plan	new
-rust/plangraph-cli/tests/category_backfill.rs	write	220	Dry-run and batch preview / E1 category_backfill_dry_run_classifies_keys_and_tracks_without_writes / B1 category_backfill_batch_refuses_changed_or_terminal_rows	new
-docs/keeper-operations.md	write	35	Backup, sampling, apply and counts	changed
-docs/KEEPER.md	write	20	Backfill command contract	changed
-docs-map.d/<fragment>.map	write	8	Map backfill sources	new
-changelog.d/CATEGORY-BACKFILL-LIVE.md	write	12	Release note and deployment action	new
+path	disposition	required	row IDs	label
+docs/specs/ITEM-CATEGORY-RANKED.md	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/store_metrics.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/cli_output_verbs.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/api_routes.py	read	yes	E1	Pinned source or prerequisite
+deploy/manifest.toml	read	yes	E1	Pinned source or prerequisite
+docs/keeper-backup.md	read	yes	E1	Pinned source or prerequisite
+docs/specs/CATEGORY-RANK-CORE.md	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/store_ops.py	read	yes	E1	Pinned source or prerequisite
+tools/apply_batch.py	read	yes	E1	Pinned source or prerequisite
+rust/plangraph-cli/tests/apply_batch_freshness.rs	read	yes	E1	Pinned source or prerequisite
+rust/plangraph-cli/src/keeper_policy.rs	write	yes	E1	changed. Register deterministic dry-run
+rust/plangraph-cli/src/keeper_policy/category_backfill.rs	write	yes	E1	new. Rules and revisioned edit plan
+rust/plangraph-cli/tests/category_backfill.rs	write	yes	X1 X2	new. Live dry-run and atomic base_seq conflict / category_backfill_dry_run_classifies_keys_and_tracks_without_writes / category_backfill_batch_refuses_changed_or_terminal_rows
+docs/keeper-operations.md	write	yes	E1	changed. Backup, sampling, apply and counts
+docs/KEEPER.md	write	yes	E1	changed. Backfill command contract
+docs-map.d/<fragment>.map	write	yes	E1	new. Map backfill sources
+changelog.d/CATEGORY-BACKFILL-LIVE.md	write	yes	E1	new. Release note and deployment action

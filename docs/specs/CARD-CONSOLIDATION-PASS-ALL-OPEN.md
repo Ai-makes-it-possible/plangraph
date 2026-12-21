@@ -1,10 +1,10 @@
 # CARD-CONSOLIDATION-PASS-ALL-OPEN
 
-plan_source. Supplied keeper digest for `plangraph:CARD-CONSOLIDATION-PASS-ALL-OPEN` in batch sb19-1102.
-base commit. `00bd13543`.
-card SHA-256. `64aabc43a389123e87ba06cc08bc0454fcd8fd22e9fd46b7e91feb2c07a39d2a`.
-tree SHA-256. `d7dc680de718636e15fe25294a3fc41afd0f302abcaac089e0c3c7c0342ca4f7`.
-evidence_after_deploy. Attach canonical and duplicate disposition table, before and after open counts, audited batch receipt and a real define preview showing the closest key.
+- plan_source. Supplied keeper digest for `plangraph:CARD-CONSOLIDATION-PASS-ALL-OPEN` in batch sb19-1102. SHA-256 of the reviewed input ed3e8c8d4a5c68242d7a335562dba999355319c563b2dae45586b76622c7f1ee
+- base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
+- card SHA-256. 914a776da06c5e30072451d9762653fa19354f13ed16cf64b920abc9db190f28
+- tree SHA-256. a21775fbc303e34952d4177949494c59fed45301e5b0bb604e633a1488ea5bd1
+- evidence_after_deploy. Record the canonical table, before and after open counts, single batch receipt and a real define response with the shared policy.
 
 ## Objective
 
@@ -12,27 +12,27 @@ Consolidate duplicate open lanes through one audited router batch and require an
 
 ## Decision sources
 
-D-6386 and D-6389 direct a read-only planning pass across a frozen snapshot. LE-CONSOLIDATION-PASS covers lesson items; reuse prior dispositions where they remain valid. The supplied examples establish that root cause and owned capability, including acceptance obligations, identify a duplicate. Title similarity only proposes candidates.
+**Claim status: UNCLAIMABLE.** ITEM-SUPERSEDE-GATE native create path and verified integration scope required. The card stays out of READY until the owner lands the prerequisites and the packet is amended.
+
+D-6386 and D-6389 direct a read-only planning pass across a frozen snapshot. LE-CONSOLIDATION-PASS covers lesson items; reuse prior dispositions where they remain valid. The supplied examples establish that root cause and owned capability, including acceptance obligations, identify a duplicate. Title similarity only proposes candidates. ITEM-SUPERSEDE-GATE is the sole owner for transactional similarity scoring and disposition. It defines the shared Jaccard score, threshold, sorted qualifying replies and bound acknowledgments. The top-three define response is a presentation of its ranked list. Keep every qualifying match available for complete dispositions.
 
 ## State and ownership
 
-Produce a table with canonical key, duplicate keys, reason, done lines to fold, expected revision and proposed final edges. Use the existing twelve-entry list as candidates once supplied. A routing reviewer confirms dispositions. Apply one atomic router batch and read back each cancelled record's survivor. A survivor must stay live and retain valid dependency edges. Reconcile before and after counts against accepted dispositions and concurrent state. At define, compare against open items and emit the top three ordered candidates with scores and the threshold source. Above threshold require either duplicate_of with canonical key or not_duplicate. An affirmative duplicate answer records the relationship without creating a second independent lane. Stable ties use the key.
+Produce a table with canonical key, duplicate keys, reason, done lines to fold, expected revision and proposed final edges. Use the existing twelve-entry list as candidates once supplied. A routing reviewer confirms dispositions. Apply one atomic router batch and read back each cancelled record's survivor. A survivor must stay live and retain valid dependency edges. Reconcile before and after counts against accepted dispositions and concurrent state. Use the existing batch base sequence check under the Keeper transaction. Identify the canonical survivor and its carried done lines in each audited cancellation. Presentation may show three candidates first while preserving exhaustive acknowledgments. Default mapping is `duplicate_of` to the owner's supersession disposition for an existing duplicate and `not_duplicate` to its per-match distinct disposition, subject to the operator agreeing the input names and direction for proposed creates.
 
 ## Call paths
 
-Read the open snapshot once for planning and through the authoritative transaction for define. Use the router batch command at `rust/plangraph-cli/src/router_batch.rs::run` and preview at `rust/plangraph-cli/src/apply_batch_dry_run.rs::run`. Wire the definition guard through `rust/plangraph-cli/src/keeper_define.rs::run` and its server counterpart for CLI, HTTP and batch defines. Retry after fresh validation if the compared snapshot changed.
+Use the open snapshot for the clustering artifact, `rust/plangraph-cli/src/router_batch.rs::run` for router orchestration, and the live `src/plangraph/keeper/api_routes.py::_apply_ops` transaction. Current authoritative creates use `src/plangraph/keeper/store_create.py::_create`. `rust/plangraph-cli/src/keeper_define.rs::run` is only a check client. Activation requires ITEM-SUPERSEDE-GATE's production define, import, edit and batch integration to land. Bind the presentation and dispositions there, with real HTTP create tests and a concurrent definition case.
+
+- E1. Verify the prerequisite and amend the implementation packet before releasing the claim hold.
 
 ## Reuse
 
-Use the existing dry-run and batch outcomes, item audit events and exact key normalization. Preserve the current Keeper create entry `src/plangraph/keeper/store_create.py::create_items` by attaching the guard to its native transaction replacement.
+Reuse the ITEM-SUPERSEDE-GATE score, threshold, transaction, identity, retry and complete disposition behavior. Use the existing audited router batch and attached candidate table. The consolidation item adds no similarity module.
 
 ## Tests
 
-| ID | Test | File | Status | Entry point and expected result |
-| --- | --- | --- | --- | --- |
-| E1 | `repeated_open_title_requires_a_disposition_before_define` | `rust/plangraph-cli/tests/card_duplicates.rs` | new | Define a repeated title via Keeper and assert the prior key and stable top three, then submit not_duplicate and prove creation. |
-| B1 | `duplicate_of_links_survivor_without_second_open_lane` | `rust/plangraph-cli/tests/card_duplicates.rs` | new | Submit a valid duplicate_of and a terminal or foreign key and assert recorded relationship and refusal respectively. |
-| X1 | `consolidation_batch_preserves_done_lines_and_checks_revisions` | `rust/plangraph-cli/tests/card_duplicates.rs` | new | Preview and apply reviewed edits in a fixture, checking counts, survivor audit and a stale revision rollback. |
+Executable closure tests will be bound in the activation amendment after the prerequisites land.
 
 ## Non-goals
 
@@ -40,15 +40,18 @@ Keep consolidation disposition under router authority. Related slices can retain
 
 ## Acceptance
 
-Run from the checkout root.
+| ID | Entry | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | Keep the implementation unclaimable until the verified owner paths and closure checks are bound in the card and tree. | judged: prerequisite path missing or authority pending / prerequisite landed and this card amended / owner route and affected tests in the amended packet |
+
+Run the card check from the checkout root.
 
 ```sh
-cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test card_duplicates
+if true; then printf '%s\n' 'UNCLAIMABLE - ITEM-SUPERSEDE-GATE native create path and verified integration scope required' >&2; exit 1; fi
 ```
-
-Before implementation bind the server transaction paths. Closure includes the attached consolidation table, CI and review ACCEPT.
+The failing readiness command is intentional. The activation amendment replaces this packet's scope and check with the verified implementation and production tests. Restore closure cases for actual repeated-title create and accepted explicit disposition, duplicate-to-survivor behavior without a second live definition, and atomic consolidation with preserved done lines and stale-base refusal.
 
 ## Open questions
 
-- Q1. How should similarity be scored and calibrated? Options are reuse an existing comparable scorer after measured fixture validation, or submit a deterministic normalized title scorer and threshold for approval. Default is a deterministic proposal with the historical twelve rows and close nonduplicates as calibration, pending router acceptance.
-- Q2. Where is the canonical native define guard and retained merge table? Options are extend the existing native define transaction when available and use the supplied routing artifact, or land the Rust server port and recreate the candidate list from the frozen snapshot. Default is request the list and native integration paths before claim.
+- Q1. Which user-facing disposition spelling should the define response accept? Options are expose the shared native dispositions directly or map the original digest’s words onto them without changing the owner’s storage. Default is one presentation adapter after the owner contract is reviewed.
+- Q2. Where is the original twelve-candidate artifact? Options are use the retained routing copy or recreate proposals from a pinned snapshot. Default is recover the routing copy before an authorized consolidation.

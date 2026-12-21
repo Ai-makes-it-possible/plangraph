@@ -1,16 +1,18 @@
 # CONTEXT-RESOLVER
 
-plan_source. Supplied keeper digest for `plangraph:CONTEXT-RESOLVER` in batch sb19-1102.
-base commit. `00bd13543`.
-card SHA-256. `08bb193555e511da6fc265a4c7307695570b0baed6b60b21848f13cfa61a3275`.
-tree SHA-256. `c2eafb5816f44b0f69e4046e0761dc55a979653b5c581a3fae8cb1fc322f78c3`.
-evidence_after_deploy. Record warm representative p95, one request per resolution, matching CLI and MCP payloads, and stale and adoption counts by role.
+- plan_source. Supplied keeper digest for `plangraph:CONTEXT-RESOLVER` in batch sb19-1102. SHA-256 of the reviewed input 97d20db234bf14d349793254cde258bae70261bc86aff59a8fc853284adc82b1
+- base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
+- card SHA-256. 2981cd458a6c0b5826482dcd4f5ae6b74f4ddfbd4fd5e7835453b7925433d184
+- tree SHA-256. abf3ccd8b58fd0b397161cdba6fb33a57a10ea5455e6fff2eb0b2e85e79b70e7
+- evidence_after_deploy. Record warm representative p95, one request per resolution, matching CLI and MCP payloads, and stale and adoption counts by role.
 
 ## Objective
 
 Return one reproducible in-force item and rule context from a single coherent Keeper read.
 
 ## Decision sources
+
+**Claim status: UNCLAIMABLE.** Coherent Keeper endpoint, native MCP registration and router status integration required. The card stays out of READY until the owner lands the prerequisites and the packet is amended.
 
 D-5080, D-5112 and D-5115 assign the input contract to RULE-SCOPES, DECISIONS-INDEX and REPO-MIRROR. Read their typed identifiers and applicability fields. Resolve effective decisions at the snapshot revision. Include linked decisions regardless of age and recent operator decisions in a 48-hour window evaluated against the snapshot clock. The accepted 21 November handoff also requires evidence, exact base, pending decision and live children references.
 
@@ -20,20 +22,27 @@ The Keeper response owns the item, graph revisions, rules and decision facts, an
 
 ## Call paths
 
-Add context and rules beside nav in `rust/pg-ctx/src/main.rs::run`. Extend the native Keeper MCP runtime around `rust/pg-mcp/src/lib.rs::tools_list`. Preserve the existing local-only fixture behavior of `rust/pg-mcp/src/lib.rs::handle`; it currently refuses all tool calls and has no authenticated transport. Route the active server through an injected resolver client, bound to the authenticated request. One authenticated Keeper request retrieves the aggregate payload. Record and compare stamps through the claim and submit client, spawner preparation and final launch, including queued launch. Surface adoption and stale counts in router status using the same receipts. Server-side stamp refusal belongs to CONTEXT-STAMP-ENFORCE.
+Expose context and rules through `rust/pg-ctx/src/main.rs::run`. Publish a native `pg-ctx context-mcp` runtime with its own advertised `context` tool, authorized by the same client identity as `pg-ctx context`. Keep the local `rust/pg-mcp/src/lib.rs::tools_list` and `rust/pg-mcp/src/lib.rs::handle` fixture contract intact. Keep companion Python TOOLS and both fixture suites intact. Wire the actual MCP client registration and its deployment path in the activation amendment. Record and compare stamps in `rust/worker/src/keeper_claim.rs::claim_lane`, the native submit outbox at `rust/plangraph-cli/src/keeper_outbox/transport.rs::bind_submit`, during spawner preparation and at final launch. Include queued/retried launches and direct routes outside the two native clients when the route owners are verified. Invoke a bounded installed `pg-ctx` command over its versioned JSON boundary from other crates; keep git and syntax dependencies inside pg-ctx. Feed the same counted receipts to the owner of routerctl status, which `docs/stall-watchdog.md:67` identifies as external.
+
+- E1. Exercise `context_resolver_uses_one_coherent_snapshot` at its entry point described below.
+- E2. Exercise `context_resolver_refuses_budget_and_unbound_required_blobs` at its entry point described below.
+- E3. Exercise `context_tool_matches_cli_resolution` at its entry point described below.
+- E4. Exercise `context_stamp_warns_and_counts_stale_at_launch` at its entry point described below.
+- E5. Exercise `claim_context_stamps_warn_and_preserve_claim` at its entry point described below.
+- E6. Exercise `submit_context_stamps_persist_across_retry` at its entry point described below.
 
 ## Reuse
 
-Use `rust/pg-ctx/src/mirror.rs::Mirror` and its public watermark accessor. Extend the mirror module with a bounded blob read at the declared commit if the upstream aggregate needs it. Existing nav queries via `rust/pg-ctx/src/nav/mod.rs::navigate` are separate and continue to operate.
+Use `rust/pg-ctx/src/mirror.rs::Mirror`, its public watermark accessor, and its existing repository ownership. Share the Rust resolver between the CLI and the runtime tool. The package that owns the native context runtime owns transport and tool-list advertisement, leaving the legacy fixture snapshot isolated.
 
 ## Tests
 
-| ID | Test | File | Status | Entry point and expected result |
-| --- | --- | --- | --- | --- |
-| E1 | `context_resolver_uses_one_coherent_snapshot` | `rust/pg-ctx/tests/context_resolver.rs` | new | Count HTTP requests then assert output stability, snapshot revision, applicable rule set and linked and recent decisions. |
-| B1 | `context_resolver_refuses_budget_and_unbound_required_blobs` | `rust/pg-ctx/tests/context_resolver.rs` | new | Exercise strict budget, required watermark mismatch and adversarial paths, with no partial rules on refusal. |
-| X1 | `context_tool_matches_cli_resolution` | `rust/pg-mcp/tests/context_tool.rs` | new | Compare the MCP tool response to the CLI for the same pinned fixture. |
-| X2 | `context_stamp_warns_and_counts_stale_at_launch` | `rust/pg-spawnd/src/context_stamp_tests.rs` | new | Drive prepared and queued launch with changed and absent stamps and inspect run evidence without refusal. |
+- X1. E1, changed. cargo target context_resolver::context_resolver_uses_one_coherent_snapshot. Asserts B1's outcome. `rust/pg-ctx/tests/context_resolver.rs` (new).
+- X2. E2, changed. cargo target context_resolver::context_resolver_refuses_budget_and_unbound_required_blobs. Asserts B2's outcome. `rust/pg-ctx/tests/context_resolver.rs` (new).
+- X3. E3, changed. cargo target context_mcp::context_tool_matches_cli_resolution. Asserts B3's outcome. `rust/pg-ctx/tests/context_mcp.rs` (new).
+- X4. E4, changed. cargo target pg-spawnd::context_stamp_tests::context_stamp_warns_and_counts_stale_at_launch. Asserts B4's outcome. `rust/pg-spawnd/src/context_stamp_tests.rs` (new).
+- X5. E5, changed. cargo target pg_worker::keeper::state_tests::claim_context_stamps_warn_and_preserve_claim. Asserts B5's outcome. `rust/worker/src/keeper_state_tests.rs` (changed).
+- X6. E6, changed. cargo target plangraph::keeper_outbox::tests::submit_context_stamps_persist_across_retry. Asserts B6's outcome. `rust/plangraph-cli/src/keeper_outbox/tests.rs` (changed).
 
 ## Non-goals
 
@@ -41,17 +50,29 @@ Keep reference validation and spawn context packing in CARD-REFS and CARD-PREHYD
 
 ## Acceptance
 
-Run from the checkout root.
+| ID | Entry | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | Count HTTP requests then assert output stability, snapshot revision, applicable rule set and linked and recent decisions. | X1 |
+| B2 | E2 | Exercise strict budget, required watermark mismatch and adversarial paths, with no partial rules on refusal. | X2 |
+| B3 | E3 | Start the deployed native stdio runtime. Discover context through tools/list and compare the authenticated call with the CLI over the same snapshot. Verify missing authorization refuses. Legacy parity remains intact. | X3 |
+| B4 | E4 | Drive prepared and queued launch with changed and absent stamps and inspect run evidence without refusal. | X4 |
+| B5 | E5 | Observe matching, stale and missing stamps during the real native claim path. Record a warning without blocking the valid claim. | X5 |
+| B6 | E6 | Exercise deployed-submit-shaped outbox writes after a stale context, checking one recorded warn receipt and stable retry behavior. | X6 |
+
+Run the card check from the checkout root.
 
 ```sh
-cargo test --locked --manifest-path rust/Cargo.toml -p pg-ctx --test context_resolver && \
-cargo test --locked --manifest-path rust/Cargo.toml -p pg-mcp --test context_tool && \
-cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd context_stamp
+# X1 context_resolver_uses_one_coherent_snapshot
+# X2 context_resolver_refuses_budget_and_unbound_required_blobs
+# X3 context_tool_matches_cli_resolution
+# X4 context_stamp_warns_and_counts_stale_at_launch
+# X5 claim_context_stamps_warn_and_preserve_claim
+# X6 submit_context_stamps_persist_across_retry
+if true; then printf '%s\n' 'UNCLAIMABLE - coherent Keeper endpoint, native MCP registration and router status integration required' >&2; exit 1; fi
 ```
-
-Before claim, amend the card for the dependency-owned server and status files. Before closure, time warm deployed reads, demonstrate p95 under one second, and observe stamped claim, submit, spawn and launch receipts.
+After activation run the pg-ctx context_resolver and context_mcp test targets, the affected pg-worker and plangraph-cli transition checks, and the pg-spawnd context_stamp tests. Record all four deployed transition receipts, matching CLI/MCP results, and observed router role totals and p95.
 
 ## Open questions
 
-- Q1. Which native Keeper aggregate-read and router status entry points will be delivered by the dependencies? Options are extend their authenticated native dispatch or schedule the necessary Rust port first. Default is bind to the dependency-owned dispatch and hold claim until concrete caller and deployment paths are recorded.
-- Q2. Which budget unit should context and rules expose? Options are UTF-8 bytes or a versioned token estimator used across the pack. Default is UTF-8 bytes with the unit included in diagnostics, pending agreement with CARD-PACK-TOKENS.
+- Q1. Where are the deployed Keeper aggregate read, native MCP registration and router status reader? Options are extend the prerequisite's authorized native endpoints or schedule the required owner ports. Default is bind the actual server, registration, claim/submit routing and status file paths before release.
+- Q2. Which public budget unit applies? Options are UTF-8 bytes or the agreed versioned token estimator. Default is UTF-8 bytes pending agreement with CARD-PACK-TOKENS.

@@ -8,7 +8,10 @@
         "src/plangraph/spawner/launch_spec.py",
         "rust/pg-ctx/src/lib.rs",
         "rust/pg-spawnd/src/context_usage.rs",
-        "rust/pg-spawnd/src/launch_io.rs"
+        "rust/pg-spawnd/src/launch_io.rs",
+        "src/plangraph/spawner/context_pack.py",
+        "docs/specs/CARD-REFS.md",
+        "docs/specs/CONTEXT-RESOLVER.md"
       ],
       "write_set": [
         "rust/pg-spawnd/src/main.rs",
@@ -21,13 +24,15 @@
         "docs/operations/spawner-card-routing.md",
         "docs/operations/spawner-writer-launch.md",
         "docs-map.d/<fragment>.map",
-        "changelog.d/CARD-PREHYDRATED-CONTEXT.md"
+        "changelog.d/CARD-PREHYDRATED-CONTEXT.md",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/pg-spawnd/src/review_retry.rs"
       ],
       "exports": [
-        "launch card.context resolution manifest",
-        "E1 card_context_delivers_pinned_files_rules_and_keeper_links",
-        "B1 card_context_refuses_broken_ref_before_adapter_start",
-        "X1 card_context_truncates_only_optional_text_at_declared_bound"
+        "rust/pg-spawnd/src/card_context_tests.rs:card_context_delivers_pinned_files_rules_and_keeper_links",
+        "rust/pg-spawnd/src/card_context_tests.rs:card_context_refuses_broken_ref_before_adapter_start",
+        "rust/pg-spawnd/src/card_context_tests.rs:card_context_truncates_only_optional_text_at_declared_bound",
+        "rust/pg-spawnd/src/card_context_tests.rs:card_context_reprepare_does_not_repeat_hydration"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
@@ -35,7 +40,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd card_context",
+      "check_cmd": "# X1 card_context_delivers_pinned_files_rules_and_keeper_links\n# X2 card_context_refuses_broken_ref_before_adapter_start\n# X3 card_context_truncates_only_optional_text_at_declared_bound\n# X4 card_context_reprepare_does_not_repeat_hydration\ncargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd card_context",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

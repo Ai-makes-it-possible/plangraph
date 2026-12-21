@@ -16,17 +16,16 @@
         "changelog.d/CLONES-GET-APPROVED-MACHINE-PATHS.md"
       ],
       "exports": [
-        "writer clone approved machine-paths provision",
-        "E1 clone_writer_provisions_approved_corpus_record",
-        "B1 clone_writer_missing_machine_record_names_expected_file"
+        "rust/worker-core/tests/host_readiness/packed_clone.rs:clone_writer_provisions_approved_corpus_record",
+        "rust/worker-core/tests/host_readiness/packed_clone.rs:clone_writer_missing_machine_record_names_expected_file"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "git diff --check"
+        "if true; then printf '%s\\n' 'UNCLAIMABLE - corpus resolver and all fleet clone callers must be verified' >&2; exit 1; fi"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test host_readiness clone_writer",
+      "check_cmd": "# X1 clone_writer_provisions_approved_corpus_record\n# X2 clone_writer_missing_machine_record_names_expected_file\nif true; then printf '%s\\n' 'UNCLAIMABLE - corpus resolver and all fleet clone callers must be verified' >&2; exit 1; fi",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

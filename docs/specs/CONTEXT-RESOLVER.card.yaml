@@ -7,11 +7,15 @@
         "src/plangraph/keeper/api.py",
         "src/plangraph/keeper/store_context.py",
         "src/plangraph/keeper/mcp.py",
-        "rust/worker/src/keeper_claim.rs",
-        "rust/plangraph-cli/src/keeper_outbox/transport.rs",
-        "docs/contract/keeper-contract-v1.json",
         "tests/fixtures/keeper_mcp_tools.json",
-        "rust/pg-mcp/tests/snapshot.rs"
+        "rust/pg-mcp/tests/snapshot.rs",
+        "rust/pg-mcp/Cargo.toml",
+        "rust/pg-mcp/src/lib.rs",
+        "tests/test_keeper_mcp_snapshot.py",
+        "docs/stall-watchdog.md",
+        "rust/worker/src/keeper.rs",
+        "rust/worker/Cargo.toml",
+        "rust/plangraph-cli/src/keeper_outbox/mod.rs"
       ],
       "write_set": [
         "rust/pg-ctx/src/lib.rs",
@@ -20,42 +24,44 @@
         "rust/pg-ctx/src/context_render.rs",
         "rust/pg-ctx/src/mirror.rs",
         "rust/pg-ctx/Cargo.toml",
-        "rust/pg-mcp/Cargo.toml",
-        "rust/pg-mcp/src/lib.rs",
         "rust/Cargo.lock",
         "rust/pg-ctx/tests/context_resolver.rs",
-        "rust/pg-mcp/tests/context_tool.rs",
         "rust/pg-spawnd/src/launch.rs",
         "rust/pg-spawnd/src/native_writer_commands.rs",
         "rust/pg-spawnd/src/main.rs",
         "rust/pg-spawnd/src/context_stamp.rs",
         "rust/pg-spawnd/src/context_stamp_tests.rs",
-        "rust/pg-spawnd/Cargo.toml",
         "rust/pg-ctx/README.md",
         "docs/repo-mirror.md",
         "docs/keeper/mcp-rust.md",
         "docs/operations/spawner-writer-launch.md",
         "docs-map.d/<fragment>.map",
-        "rust/pg-mcp/src/context_tool.rs",
         "docs/contract/keeper-contract-v1.json",
-        "changelog.d/CONTEXT-RESOLVER.md"
+        "changelog.d/CONTEXT-RESOLVER.md",
+        "rust/pg-ctx/src/context_mcp.rs",
+        "rust/pg-ctx/tests/context_mcp.rs",
+        "rust/worker/src/keeper_claim.rs",
+        "rust/worker/src/keeper_state_tests.rs",
+        "rust/plangraph-cli/src/keeper_outbox/transport.rs",
+        "rust/plangraph-cli/src/keeper_outbox/tests.rs",
+        "deploy/manifest.toml",
+        "deploy/systemd/README.md"
       ],
       "exports": [
-        "pg-ctx context --item K --role R --budget N",
-        "pg-ctx rules --role R --scope T",
-        "Keeper MCP context",
-        "E1 context_resolver_uses_one_coherent_snapshot",
-        "B1 context_resolver_refuses_budget_and_unbound_required_blobs",
-        "X1 context_tool_matches_cli_resolution",
-        "X2 context_stamp_warns_and_counts_stale_at_launch"
+        "rust/pg-ctx/tests/context_resolver.rs:context_resolver_uses_one_coherent_snapshot",
+        "rust/pg-ctx/tests/context_resolver.rs:context_resolver_refuses_budget_and_unbound_required_blobs",
+        "rust/pg-ctx/tests/context_mcp.rs:context_tool_matches_cli_resolution",
+        "rust/pg-spawnd/src/context_stamp_tests.rs:context_stamp_warns_and_counts_stale_at_launch",
+        "rust/worker/src/keeper_state_tests.rs:claim_context_stamps_warn_and_preserve_claim",
+        "rust/plangraph-cli/src/keeper_outbox/tests.rs:submit_context_stamps_persist_across_retry"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "git diff --check"
+        "if true; then printf '%s\\n' 'UNCLAIMABLE - coherent Keeper endpoint, native MCP registration and router status integration required' >&2; exit 1; fi"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-ctx --test context_resolver && cargo test --locked --manifest-path rust/Cargo.toml -p pg-mcp --test context_tool && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd context_stamp",
+      "check_cmd": "# X1 context_resolver_uses_one_coherent_snapshot\n# X2 context_resolver_refuses_budget_and_unbound_required_blobs\n# X3 context_tool_matches_cli_resolution\n# X4 context_stamp_warns_and_counts_stale_at_launch\n# X5 claim_context_stamps_warn_and_preserve_claim\n# X6 submit_context_stamps_persist_across_retry\nif true; then printf '%s\\n' 'UNCLAIMABLE - coherent Keeper endpoint, native MCP registration and router status integration required' >&2; exit 1; fi",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

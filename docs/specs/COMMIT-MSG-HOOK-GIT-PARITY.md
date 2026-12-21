@@ -1,10 +1,10 @@
 # COMMIT-MSG-HOOK-GIT-PARITY
 
-plan_source. Supplied keeper digest for `plangraph:COMMIT-MSG-HOOK-GIT-PARITY` in batch sb19-1102.
-base commit. `00bd13543`.
-card SHA-256. `bbb1c92a54f9a7a8e2038d11fc1f6d5b07fdd539e0076f32ea73636c562af4cb`.
-tree SHA-256. `351212b02f496a88ed2c9a40d4b2644fac6df05c690dea08ed5f85f9a78dd704`.
-evidence_after_deploy. Capture the saved message bytes and the installed commit-msg and range-check decisions for each real-Git case after the hook refresh.
+- plan_source. Supplied keeper digest for `plangraph:COMMIT-MSG-HOOK-GIT-PARITY` in batch sb19-1102. SHA-256 of the reviewed input 5b34a6c609a9e37e3490c7f60232bd0fdd04d63c886b8869c39a25a5b118f884
+- base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
+- card SHA-256. d32bc6aac454bf8096f4573f01aaf5f32e98eaa0b1d861744d002bd1877de1c4
+- tree SHA-256. ebf6ce4a5b53ea265ae04e7fe955b2f19f286df6a24d92813250b24a59ef98c5
+- evidence_after_deploy. Capture the saved message bytes and the installed commit-msg and range-check decisions for each real-Git case after the hook refresh.
 
 ## Objective
 
@@ -16,11 +16,19 @@ D-6860, D-6861 and D-7088 and the preserved patch “Read the git commit options
 
 ## State and ownership
 
-Read NUL-delimited Git argv without erasing empty argument values. Resolve the final message-source and editor state with ordered options, including clear-on-negation for accumulated message arguments. Preserve override precedence for cleanup and verbose options. Capture the Git-selected prefix before edit, tied to this worktree and commit attempt, with fresh identity on every invocation. Consume attempt state only on a matching commit and handle abandoned or failed editors without carrying state into the next commit. Apply Git whitespace cleanup for scissors with no editor, and the Git-selected marker and prefix for editor invocations.
+On Linux, obtain the immediate Git parent's NUL-delimited argv from `/proc/<ppid>/cmdline`; remove only its final terminator and preserve empty arguments. Accept Git aliases and wrappers when execution reaches a verified actual `git commit` process; reject ambiguous argv rather than guessing from shell text. For an unavailable or unreadable proc record, use trusted pre-edit metadata only when it uniquely determines the same cleanup (for example, a fixed-prefix editor scissors marker). If ambiguity remains, fail closed with a supported-entry diagnostic. Verify the parent identity on both reads if a PID could have been reused. Resolve the final message-source and editor state with ordered options, including clear-on-negation for accumulated message arguments. Preserve override precedence for cleanup and verbose options. Capture the Git-selected prefix before edit, tied to this worktree and commit attempt, with fresh identity on every invocation. Consume attempt state only on a matching commit and handle abandoned or failed editors without carrying state into the next commit. Apply Git whitespace cleanup for scissors with no editor, and the Git-selected marker and prefix for editor invocations.
 
 ## Call paths
 
-Continue to validate from `rust/pg-hook/src/commit_msg.rs::run`. Keep the installed shared validator input and staged-doc path at `rust/pg-hook/src/commit_msg.rs:117` and `rust/pg-hook/src/commit_msg.rs:210`. The proposed prefix-capture path uses a managed prepare-commit-msg hook installed by `rust/pg-hook/src/commit_msg.rs::install` with strict handling of existing custom hooks. Use `rust/pg-policy/src/main.rs::class_search` and the installed trailer range gate to cross-check the saved commit.
+Continue to validate from `rust/pg-hook/src/commit_msg.rs::run`. Keep the installed shared validator input and staged-doc path at `rust/pg-hook/src/commit_msg.rs:118` and `rust/pg-hook/src/commit_msg.rs:267` and `rust/pg-hook/src/commit_msg.rs:210`. The proposed prefix-capture path uses a managed prepare-commit-msg hook installed by `rust/pg-hook/src/commit_msg.rs::install` with strict handling of existing custom hooks. Use `rust/pg-policy/src/main.rs::class_search` and the installed trailer range gate to cross-check the saved commit. Preflight custom and symlinked prepare hooks before writing any snapshot, binary or worktree config. Use a per-invocation capture tied to the message path and attempt identity. A fresh prepare invalidates abandoned state before it snapshots this attempt. Consume matching state once and refuse stale metadata.
+
+- E1. Exercise `empty_message_preserves_following_verbose_option` at its entry point described below.
+- E2. Exercise `edited_standalone_prefix_does_not_change_git_auto_prefix` at its entry point described below.
+- E3. Exercise `scissors_flag_without_editor_preserves_comments` at its entry point described below.
+- E4. Exercise `no_message_clears_earlier_message_and_uses_editor_cleanup` at its entry point described below.
+- E5. Exercise `custom_prepare_hook_refuses_before_install_writes` at its entry point described below.
+- E6. Exercise `abandoned_editor_capture_cannot_affect_next_commit` at its entry point described below.
+- E7. Exercise `unverifiable_git_argv_refuses_ambiguous_cleanup` at its entry point described below.
 
 ## Reuse
 
@@ -28,12 +36,13 @@ Reuse Git stripspace and the existing shared trailer gate. Rebase the option par
 
 ## Tests
 
-| ID | Test | File | Status | Entry point and expected result |
-| --- | --- | --- | --- | --- |
-| E1 | `empty_message_preserves_following_verbose_option` | `rust/pg-hook/tests/commit_message/git_parity.rs` | new | Drive git commit with a separate empty message value and assert Git and both validators agree. |
-| B1 | `edited_standalone_prefix_does_not_change_git_auto_prefix` | `rust/pg-hook/tests/commit_message/git_parity.rs` | new | Use an editor fixture and compare the saved body with what the hook validated when the chosen prefix differs from a literal edited line. |
-| B2 | `scissors_flag_without_editor_preserves_comments` | `rust/pg-hook/tests/commit_message/git_parity.rs` | new | Use explicit scissors with a supplied message and compare the full saved body and trailer result. |
-| X1 | `no_message_clears_earlier_message_and_uses_editor_cleanup` | `rust/pg-hook/tests/commit_message/git_parity.rs` | new | Drive a message followed by its negation and compare the saved body and gate result after editor cleanup. |
+- X1. E1, changed. cargo target commit_message::git_parity::empty_message_preserves_following_verbose_option. Asserts B1's outcome. `rust/pg-hook/tests/commit_message/git_parity.rs` (new).
+- X2. E2, changed. cargo target commit_message::git_parity::edited_standalone_prefix_does_not_change_git_auto_prefix. Asserts B2's outcome. `rust/pg-hook/tests/commit_message/git_parity.rs` (new).
+- X3. E3, changed. cargo target commit_message::git_parity::scissors_flag_without_editor_preserves_comments. Asserts B3's outcome. `rust/pg-hook/tests/commit_message/git_parity.rs` (new).
+- X4. E4, changed. cargo target commit_message::git_parity::no_message_clears_earlier_message_and_uses_editor_cleanup. Asserts B4's outcome. `rust/pg-hook/tests/commit_message/git_parity.rs` (new).
+- X5. E5, changed. cargo target git_install::custom_prepare_hook_refuses_before_install_writes. Asserts B5's outcome. `rust/pg-hook/tests/git_install.rs` (changed).
+- X6. E6, changed. cargo target commit_message::git_parity::abandoned_editor_capture_cannot_affect_next_commit. Asserts B6's outcome. `rust/pg-hook/tests/commit_message/git_parity.rs` (new).
+- X7. E7, changed. cargo target commit_message::git_parity::unverifiable_git_argv_refuses_ambiguous_cleanup. Asserts B7's outcome. `rust/pg-hook/tests/commit_message/git_parity.rs` (new).
 
 ## Non-goals
 
@@ -41,12 +50,28 @@ Preserve trailer policy, existing merge commit handling, and the staged docs gat
 
 ## Acceptance
 
-Run from the checkout root.
+| ID | Entry | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | Drive git commit with a separate empty message value and assert Git and both validators agree. | X1 |
+| B2 | E2 | Use an editor fixture and compare the saved body with what the hook validated when the chosen prefix differs from a literal edited line. | X2 |
+| B3 | E3 | Use explicit scissors with a supplied message and compare the full saved body and trailer result. | X3 |
+| B4 | E4 | Drive a message followed by its negation and compare the saved body and gate result after editor cleanup. | X4 |
+| B5 | E5 | Use a custom prepare hook and compare its bytes, installed fixtures and worktree configuration before and after the refusal. | X5 |
+| B6 | E6 | Abort the editor then commit with a different verified prefix and assert the old capture never applies. | X6 |
+| B7 | E7 | Use an injected unavailable or invalid Git parent reader. Verify a deterministic cleanup uses trusted capture and an ambiguous invocation refuses. | X7 |
+
+Run the card check from the checkout root.
 
 ```sh
+# X1 empty_message_preserves_following_verbose_option
+# X2 edited_standalone_prefix_does_not_change_git_auto_prefix
+# X3 scissors_flag_without_editor_preserves_comments
+# X4 no_message_clears_earlier_message_and_uses_editor_cleanup
+# X5 custom_prepare_hook_refuses_before_install_writes
+# X6 abandoned_editor_capture_cannot_affect_next_commit
+# X7 unverifiable_git_argv_refuses_ambiguous_cleanup
 cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook
 ```
-
 All four cases use real Git, compare saved bytes and validator outcomes, and retain existing hook tests. Record zero HIGH findings from the counted review.
 
 ## Open questions

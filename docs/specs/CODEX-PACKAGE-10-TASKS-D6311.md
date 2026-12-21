@@ -1,10 +1,10 @@
 # CODEX-PACKAGE-10-TASKS-D6311
 
-plan_source. Supplied keeper digest for `plangraph:CODEX-PACKAGE-10-TASKS-D6311` in batch sb19-1102.
-base commit. `00bd13543`.
-card SHA-256. `6eb449d797bfca3e2baad0b1cb1523fe103b4bf2ac63208f4d619bbeab0f97e4`.
-tree SHA-256. `b50e08cbc6d3911c4a2a7f3321932589dc265e0548fdcc50503f79e0c92d8b51`.
-evidence_after_deploy. Record one real ten-task package with writer identity, checkpoint configuration and ledger decision, tests and evaluations, reviewer IDs and delta rounds.
+- plan_source. Supplied keeper digest for `plangraph:CODEX-PACKAGE-10-TASKS-D6311` in batch sb19-1102. SHA-256 of the reviewed input 4945818b7acacc176f6004832aca44789310fdfd36fac231393f3484127acd64
+- base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
+- card SHA-256. cbac77fcaf075904810d70800a19819dd4ec6f6a87c8f57382d762eabd05a3ec
+- tree SHA-256. cab06758f790dc8c706ceb8b13159c288ba8485e3e165044a794cad4ec3d74f5
+- evidence_after_deploy. Record one real ten-task package with writer identity, checkpoint configuration and ledger decision, tests and evaluations, reviewer IDs and delta rounds.
 
 ## Objective
 
@@ -12,27 +12,31 @@ Run up to ten tasks in one Codex gpt-6.2-sol writer session with in-session chec
 
 ## Decision sources
 
-D-6311 governs package size. The 19 November amendment keeps one writer context and assigns task selection to WORK-MODE-S4-CONSUME. The 20 November amendment preserves reviewer contexts across rounds. MERGE-TELEMETRY-LEDGER-D6311 must supply the evidence for changing checkpoint limits. Main currently hardcodes limits at `rust/pg-hook/src/checkpoint_size.rs:5` and documents them in `skills/phase-batch-orchestration/SKILL.md:42`.
+**Claim status: UNCLAIMABLE.** Review continuation, checkpoint ledger decision and package-worktree caller required. The card stays out of READY until the owner lands the prerequisites and the packet is amended.
+
+D-6311 governs package size. The 19 November amendment keeps one writer context and assigns task selection to WORK-MODE-S4-CONSUME. The 20 November amendment preserves reviewer contexts across rounds. MERGE-TELEMETRY-LEDGER-D6311 must supply the evidence for changing checkpoint limits. Main currently hardcodes limits at `rust/pg-hook/src/checkpoint_size.rs::MAX_BYTES` and `rust/pg-hook/src/checkpoint_size.rs::MAX_FILES` and documents them in `skills/phase-batch-orchestration/SKILL.md:42`. LE-REVIEW-ROUND-STARTS-NEW-REVIEWER-SESSION is a required predecessor and owns per-seat identity, resume, restart rules and verdict binding.
 
 ## State and ownership
 
-Bind the selected package items, single writer provider and session, approved config revision and checkpoint limit in the run evidence. Reject 11 tasks at admission. Permit successive checkpoints within one writer context, with affected tests, evaluations and fix round evidence. Keep reviewer session identity per reviewer role, family and reviewed checkpoint. Round one starts a reviewer and records its provider session ID. Later rounds resume it with the delta and outstanding findings. Start fresh only when provider evidence shows the prior context is gone or over window, and record that reason before starting. Retry evidence writes idempotently keyed to round and checkpoint.
+Keep a single writer provider, writer session and ten-item admitted roster for the full package. Record package identity, evidence/checkpoint configuration and each round’s existing review run reference. The review continuation owner retains all provider session IDs and round delta/restart decisions. The package stores references to matched review receipts and records test/evaluation and fix-round evidence. Refuse 11 items before placement or child launch.
 
 ## Call paths
 
-Update phase-batch orchestration and its external package-worktree caller. `docs/SPAWNER.md:606` identifies that external boundary. Use `rust/pg-spawnd/src/native_batch_admission.rs::check` for placement and bind the same package validation at target registration. Native writer command `rust/pg-spawnd/src/native_writer_commands.rs::execute` and `rust/pg-spawnd/src/native_writer_review.rs:392` carry the runtime side. Read configured byte and file limits in `rust/pg-hook/src/checkpoint_size.rs::run`. The package brief includes tests, evaluations, reviewers and fixes in the writer session. Codex reviews use exec resume, Gemini uses conversation IDs and Claude retains the same subagent as the recorded reviewer.
+Use `rust/pg-spawnd/src/native_batch_admission.rs::check` for placement and apply the same count check in native target registration. D-6311’s external package-worktree boundary is documented at `docs/SPAWNER.md:606`. Point the package to the LE continuation entry with the previous review run ID and current checkpoint, and identify the external production caller before activation. Apply the approved configuration to `rust/pg-hook/src/checkpoint_size.rs::run`.
+
+- E1. Exercise `native_package_accepts_ten_and_refuses_eleven` at its entry point described below.
+- E2. Exercise `checkpoint_budget_reads_approved_limits` at its entry point described below.
+- E3. Exercise `native_package_records_shared_continuation_receipts` at its entry point described below.
 
 ## Reuse
 
-Use `rust/pg-spawnd/src/native_writer_review_record.rs::record_review`, the native writer's existing resume flow and the existing checkpoint-size command and tests. Preserve family independence rules and route order.
+Reuse the LE spec’s planned shared `review_continuation` and `run::review_session` owner interfaces after they land. Record a reference to the admitted review receipt and delta evidence with the package round. Avoid a package-owned reviewer session store or provider resume builder.
 
 ## Tests
 
-| ID | Test | File | Status | Entry point and expected result |
-| --- | --- | --- | --- | --- |
-| E1 | `native_package_accepts_ten_and_refuses_eleven` | `rust/pg-spawnd/src/native_package_admission_tests.rs` | new | Drive native package admission with 10 and 11 and assert no child for the refused package. |
-| B1 | `checkpoint_budget_reads_approved_limits` | `rust/pg-hook/tests/checkpoint_size.rs` | changed | Run against a fixture configuration with distinct budgets and verify committed diff boundaries and configuration evidence. |
-| X1 | `package_review_round_resumes_recorded_context` | `rust/pg-spawnd/src/native_writer_review_group_tests.rs` | changed | Simulate multiple rounds, assert resume uses the same provider ID and delta, and check both recorded exceptions to fresh start. |
+- X1. E1, changed. cargo target pg-spawnd::native_package_admission_tests::native_package_accepts_ten_and_refuses_eleven. Asserts B1's outcome. `rust/pg-spawnd/src/native_package_admission_tests.rs` (new).
+- X2. E2, changed. cargo target checkpoint_size::checkpoint_budget_reads_approved_limits. Asserts B2's outcome. `rust/pg-hook/tests/checkpoint_size.rs` (changed).
+- X3. E3, changed. cargo target pg-spawnd::native_package_admission_tests::native_package_records_shared_continuation_receipts. Asserts B3's outcome. `rust/pg-spawnd/src/native_package_admission_tests.rs` (new).
 
 ## Non-goals
 
@@ -40,15 +44,21 @@ Keep task selection with WORK-MODE-S4-CONSUME and avoid switching model or write
 
 ## Acceptance
 
-Run from the checkout root.
+| ID | Entry | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | Drive native package admission with 10 and 11 and assert no child for the refused package. | X1 |
+| B2 | E2 | Run against a fixture configuration with distinct budgets and verify committed diff boundaries and configuration evidence. | X2 |
+| B3 | E3 | Across two package checkpoints observe the real shared continuation call and receipt link. Verify package evidence reads the same provider identity from its receipt, with any fresh-seat reason recorded by the shared owner. | X3 |
+
+Run the card check from the checkout root.
 
 ```sh
-cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test checkpoint_size && \
-cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_package && \
-cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd package_review_round
+# X1 native_package_accepts_ten_and_refuses_eleven
+# X2 checkpoint_budget_reads_approved_limits
+# X3 native_package_records_shared_continuation_receipts
+if true; then printf '%s\n' 'UNCLAIMABLE - review continuation, checkpoint ledger decision and package-worktree caller required' >&2; exit 1; fi
 ```
-
-Verify the production package-worktree caller and ledger decision before claim. Record one authorized live ten-task run before closure.
+When the prerequisites are verified, run cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test checkpoint_size and cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_package. Before closure record an authorized real ten-task run.
 
 ## Open questions
 

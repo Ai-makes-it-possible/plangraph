@@ -1,18 +1,19 @@
-path	write	budget	entry points	new or changed
-rust/pg-ctx/src/lib.rs	write	8	Expose typed references	changed
-rust/pg-ctx/src/refs.rs	write	310	Reference grammar and pinned resolution	new
-rust/pg-ctx/src/nav/mod.rs	write	30	Public AST and doc lookup wrapper	changed
-rust/pg-ctx/src/nav/syntax.rs	write	70	Stable AST identification	changed
-rust/pg-ctx/tests/card_refs.rs	write	290	Mirror and parse fixtures / E1 typed_refs_resolve_files_symbols_creates_and_docs / B1 typed_refs_reject_ambiguous_missing_and_unsafe_targets	new
-rust/plangraph-cli/src/keeper_define.rs	write	45	Forward typed refs in define	changed
-rust/plangraph-cli/tests/card_refs_contract.rs	write	250	Keeper mutation and READY behavior / X1 legacy_lint_and_enrolled_mutation_and_ready_share_ref_validation	new
-rust/pg-spawnd/src/launch.rs	write	35	Validate pinned launch refs	changed
-rust/pg-spawnd/src/native_writer_flow.rs	write	40	Verify completed create refs	changed
-rust/pg-spawnd/src/launch_tests.rs	write	130	Register and share fixture with reference regressions	changed
-docs/repo-mirror.md	write	30	Reference kinds and pins	changed
-docs/KEEPER.md	write	30	Card and compatibility behavior	changed
-docs/operations/spawner-card-routing.md	write	20	Spawn and create verification	changed
-docs-map.d/<fragment>.map	write	14	Map typed reference callers	new
-docs/native-codex-writer.md	write	22	Delivered create-ref verification	changed
-rust/pg-spawnd/src/launch_card_refs_tests.rs	write	145	Launch and create-ref contract cases / X2 card_refs_spawn_refuses_bad_ref_and_verifies_delivered_create	new
-changelog.d/CARD-REFS.md	write	12	Release note and deployment action	new
+path	disposition	required	row IDs	label
+src/plangraph/planner/card.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/planner/readiness.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/store_cards.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/store_card_updates.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/schema_pg.py	read	yes	E1	Pinned source or prerequisite
+rust/pg-ctx/src/mirror.rs	read	yes	E1	Pinned source or prerequisite
+rust/pg-ctx/src/nav/markdown.rs	read	yes	E1	Pinned source or prerequisite
+docs/contract/keeper-contract-v1.json	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/store_create.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/store_ops.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/api.py	read	yes	E1	Pinned source or prerequisite
+rust/plangraph-cli/src/keeper_define.rs	read	yes	E1	Pinned source or prerequisite
+rust/pg-spawnd/src/launch.rs	read	yes	E1	Pinned source or prerequisite
+rust/pg-spawnd/src/native_writer_flow.rs	read	yes	E1	Pinned source or prerequisite
+rust/pg-ctx/src/lib.rs	read	yes	E1	Pinned source or prerequisite
+docs/specs/CARD-REFS.md	write	yes	E1	changed. Activation amendment only
+docs/specs/CARD-REFS.card.yaml	write	yes	E1	changed. Activation amendment only
+docs/specs/CARD-REFS.tree.tsv	write	yes	E1	changed. Activation amendment only

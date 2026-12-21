@@ -8,17 +8,20 @@
         "docs/specs/LE-REVIEW-ROUND-STARTS-NEW-REVIEWER-SESSION.card.yaml",
         "rust/pg-spawnd/src/work_mode_settings.rs",
         "rust/pg-spawnd/src/native_writer_flow.rs",
-        "rust/worker-core/src/bin/pg-package-host.rs"
+        "rust/worker-core/src/bin/pg-package-host.rs",
+        "docs/specs/LE-REVIEW-ROUND-STARTS-NEW-REVIEWER-SESSION.md",
+        "docs/specs/LE-REVIEW-ROUND-STARTS-NEW-REVIEWER-SESSION.tree.tsv",
+        "docs/REVIEW-METHOD.md",
+        "rust/pg-spawnd/src/native_writer_review_record.rs",
+        "rust/pg-spawnd/src/native_writer_review_group.rs",
+        "rust/pg-spawnd/src/native_writer_review_group_tests.rs",
+        "rust/pg-spawnd/src/native_writer_review.rs"
       ],
       "write_set": [
         "skills/phase-batch-orchestration/SKILL.md",
         "rust/pg-hook/src/checkpoint_size.rs",
         "rust/pg-hook/tests/checkpoint_size.rs",
         "rust/pg-spawnd/src/native_writer_commands.rs",
-        "rust/pg-spawnd/src/native_writer_review.rs",
-        "rust/pg-spawnd/src/native_writer_review_record.rs",
-        "rust/pg-spawnd/src/native_writer_review_group.rs",
-        "rust/pg-spawnd/src/native_writer_review_group_tests.rs",
         "rust/pg-spawnd/src/main.rs",
         "rust/pg-spawnd/src/native_package_admission_tests.rs",
         "docs/checkpoints/checkpoint-size.md",
@@ -31,20 +34,17 @@
         "changelog.d/CODEX-PACKAGE-10-TASKS-D6311.md"
       ],
       "exports": [
-        "ten-task Codex package envelope",
-        "checkpoint limits keyed to ledger decision",
-        "review revision and provider session binding",
-        "E1 native_package_accepts_ten_and_refuses_eleven",
-        "B1 checkpoint_budget_reads_approved_limits",
-        "X1 package_review_round_resumes_recorded_context"
+        "rust/pg-spawnd/src/native_package_admission_tests.rs:native_package_accepts_ten_and_refuses_eleven",
+        "rust/pg-hook/tests/checkpoint_size.rs:checkpoint_budget_reads_approved_limits",
+        "rust/pg-spawnd/src/native_package_admission_tests.rs:native_package_records_shared_continuation_receipts"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "git diff --check"
+        "if true; then printf '%s\\n' 'UNCLAIMABLE - review continuation, checkpoint ledger decision and package-worktree caller required' >&2; exit 1; fi"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test checkpoint_size && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_package && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd package_review_round",
+      "check_cmd": "# X1 native_package_accepts_ten_and_refuses_eleven\n# X2 checkpoint_budget_reads_approved_limits\n# X3 native_package_records_shared_continuation_receipts\nif true; then printf '%s\\n' 'UNCLAIMABLE - review continuation, checkpoint ledger decision and package-worktree caller required' >&2; exit 1; fi",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

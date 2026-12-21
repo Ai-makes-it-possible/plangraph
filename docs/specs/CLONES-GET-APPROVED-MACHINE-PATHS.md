@@ -1,10 +1,10 @@
 # CLONES-GET-APPROVED-MACHINE-PATHS
 
-plan_source. Supplied keeper digest for `plangraph:CLONES-GET-APPROVED-MACHINE-PATHS` in batch sb19-1102.
-base commit. `00bd13543`.
-card SHA-256. `9eb16589e30dff08acb64e14b910d86e56561648fec0b37b81074f077bf146a0`.
-tree SHA-256. `b74de44bf863618d66c16065c905ceb204bf0ae23c5a49cf6913764821ba1f2e`.
-evidence_after_deploy. Run the authorized dry run in a writer clone with the host record and retain the named missing-record failure from a disposable clone.
+- plan_source. Supplied keeper digest for `plangraph:CLONES-GET-APPROVED-MACHINE-PATHS` in batch sb19-1102. SHA-256 of the reviewed input aa8804b59cac813ea7b48fc0f15f0b6cc24f75c37792eab3cf6d55432cce4473
+- base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
+- card SHA-256. 4a246de84a2abebb57d14765e433ec3b1f19db498f1c549cea8ea0f0d2967761
+- tree SHA-256. 9d19eefa1fac85276a5e59e8e16be78cc70108c9e3ce2a84b5b201f8886a4506
+- evidence_after_deploy. Run the authorized dry run in a writer clone with the host record and retain the named missing-record failure from a disposable clone.
 
 ## Objective
 
@@ -12,15 +12,20 @@ Provision writer clones with the host's approved path record and make the corpus
 
 ## Decision sources
 
-The supplied digest names the host-owned machine-paths record and a bad repository-default fallback. `rust/worker-core/src/host_readiness_native.rs::clone_writer_checkout` is the tracked writer clone implementation, exposed at `rust/worker-core/src/bin/pg-host-readiness.rs:43`. The named starmaze_config resolver has no matching tracked source on this base. Locate its owner before wiring the consumer.
+**Claim status: UNCLAIMABLE.** Corpus resolver and all fleet clone callers must be verified. The card stays out of READY until the owner lands the prerequisites and the packet is amended.
+
+The supplied digest names the host-owned machine-paths record and a bad repository-default fallback. `rust/worker-core/src/host_readiness_native.rs::clone_writer_checkout` is the tracked writer clone implementation, exposed at `rust/worker-core/src/bin/pg-host-readiness.rs:43`. The corpus resolver resolver has no matching tracked source on this base. Locate its owner before wiring the consumer.
 
 ## State and ownership
 
-Host configuration owns the single approved path record outside Git. Validate the real input before publishing a ready clone. Transfer an immutable snapshot or link as decided by the site. Avoid exposing the record through tracked files, diagnostics or committed Git objects. On missing or malformed input report the record location at the consuming boundary, and ensure the clone is not handed to a writer on a failed setup.
+The host site owns the approved path record. Verify it before cloning. Provision the checkout and private copied record in one sibling staging directory on the same filesystem. Publish by a no-replace rename after successful clone, record installation and validation. Failure removes only the attempt-owned directory, leaving destination absent or its prior unrelated content unchanged. A failed temporary cleanup leaves an attempt directory excluded from ready-clone discovery. The consumer reports its missing record without falling back to repository defaults.
 
 ## Call paths
 
-Extend the existing clone helper and its CLI to consume an explicit site-sourced record. Retain the clone helper's independent object store. Route the consumer's corpus_root and source_root through the clone's supplied record on its normal dry-run entry, with a specific error when missing. The resolver and clone launch callers outside this repository need their exact roots and revisions before implementation.
+Extend the actual tracked clone entry and its CLI. Preserve independent clone object storage and stage the record before an admitted destination can appear. Route corpus_root and source_root through the owner's real dry-run invocation after the external consumer and rollout paths are verified.
+
+- E1. Exercise `clone_writer_provisions_approved_corpus_record` at its entry point described below.
+- E2. Exercise `clone_writer_missing_machine_record_names_expected_file` at its entry point described below.
 
 ## Reuse
 
@@ -28,10 +33,8 @@ Use the existing canonical source and destination handling in `rust/worker-core/
 
 ## Tests
 
-| ID | Test | File | Status | Entry point and expected result |
-| --- | --- | --- | --- | --- |
-| E1 | `clone_writer_provisions_approved_corpus_record` | `rust/worker-core/tests/host_readiness/packed_clone.rs` | changed | Run the real clone helper and load fixture roots from the provisioned record through the selected resolver. |
-| B1 | `clone_writer_missing_machine_record_names_expected_file` | `rust/worker-core/tests/host_readiness/packed_clone.rs` | changed | Run clone provisioning and the selected resolver with missing input and verify the named file and explicit failure. |
+- X1. E1, changed. cargo target host_readiness::packed_clone::clone_writer_provisions_approved_corpus_record. Asserts B1's outcome. `rust/worker-core/tests/host_readiness/packed_clone.rs` (changed).
+- X2. E2, changed. cargo target host_readiness::packed_clone::clone_writer_missing_machine_record_names_expected_file. Asserts B2's outcome. `rust/worker-core/tests/host_readiness/packed_clone.rs` (changed).
 
 ## Non-goals
 
@@ -39,15 +42,21 @@ Keep actual machine values in site configuration and preserve the clone's curren
 
 ## Acceptance
 
-Run from the checkout root.
+| ID | Entry | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | Run the real clone helper and load fixture roots from the provisioned record through the selected resolver. | X1 |
+| B2 | E2 | Run clone provisioning with a missing record and inject a post-clone copy failure. Assert the named missing file, no ready-looking destination, and unchanged prior unrelated directories. Check the corpus resolver error through the agreed owner fixture. | X2 |
+
+Run the card check from the checkout root.
 
 ```sh
-cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test host_readiness clone_writer
+# X1 clone_writer_provisions_approved_corpus_record
+# X2 clone_writer_missing_machine_record_names_expected_file
+if true; then printf '%s\n' 'UNCLAIMABLE - corpus resolver and all fleet clone callers must be verified' >&2; exit 1; fi
 ```
-
-
+After the owner and paths are pinned, run cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test host_readiness clone_writer.
 
 ## Open questions
 
-- Q1. Which checkout owns starmaze_config and which fleet clone creation commands must receive the approved record? Options are integrate the tracked host-readiness helper plus the external resolver rollout, or route through an already existing owner-provided provisioner. Default is require owner checkout and call sites before claiming full delivery.
+- Q1. Which checkout owns the corpus resolver and which fleet clone creation commands must receive the approved record? Options are integrate the tracked host-readiness helper plus the external resolver rollout, or route through an already existing owner-provided provisioner. Default is require owner checkout and call sites before claiming full delivery.
 - Q2. How should clones receive updates? Options are an atomic private copy at creation, or a verified host-managed link. Default is a private copy with an explicit failure naming the record, pending site approval.

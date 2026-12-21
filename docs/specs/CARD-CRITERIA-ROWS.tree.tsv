@@ -1,10 +1,17 @@
-path	write	budget	entry points	new or changed
-rust/plangraph-cli/src/keeper_define.rs	write	50	Pass criteria through native define	changed
-rust/plangraph-cli/src/keeper_policy.rs	write	15	Register row validation and rendering	changed
-rust/plangraph-cli/src/keeper_policy/card_criteria.rs	write	280	Row rules, summary and close eligibility	new
-rust/plangraph-cli/tests/card_criteria.rs	write	280	Authenticated workflow and migration checks / E1 criteria_round_trip_and_render_bounded_done_summary / B1 criteria_requires_a_code_row / X1 criteria_defers_unavailable_checks_and_blocks_close / X2 legacy_card_criteria_remain_readable_after_migration	new
-docs/KEEPER.md	write	25	New criteria inputs and legacy reads	changed
-docs/keeper-operations.md	write	20	Migration and deferred close handling	changed
-docs/contract/keeper-contract-v1.json	write	60	Criteria and evidence wire fields	changed
-docs-map.d/<fragment>.map	write	8	Map native row policy and tests	new
-changelog.d/CARD-CRITERIA-ROWS.md	write	12	Release note and deployment action	new
+path	disposition	required	row IDs	label
+src/plangraph/planner/card.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/store_close.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/schema.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/schema_pg.py	read	yes	E1	Pinned source or prerequisite
+rust/test_support/keeper_postgres.rs	read	yes	E1	Pinned source or prerequisite
+rust/plangraph-cli/tests/keeper_storage_schema.rs	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/store_create.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/store_input.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/store_read.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/item_fields.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/store_ops.py	read	yes	E1	Pinned source or prerequisite
+docs/keeper-postgres.md	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/api.py	read	yes	E1	Pinned source or prerequisite
+docs/specs/CARD-CRITERIA-ROWS.md	write	yes	E1	changed. Activation amendment only
+docs/specs/CARD-CRITERIA-ROWS.card.yaml	write	yes	E1	changed. Activation amendment only
+docs/specs/CARD-CRITERIA-ROWS.tree.tsv	write	yes	E1	changed. Activation amendment only

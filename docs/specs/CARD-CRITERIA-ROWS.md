@@ -1,10 +1,10 @@
 # CARD-CRITERIA-ROWS
 
-plan_source. Supplied keeper digest for `plangraph:CARD-CRITERIA-ROWS` in batch sb19-1102.
-base commit. `00bd13543`.
-card SHA-256. `7e0d8e4cbbf1c0a57636f5cf04e43653f58862762c70105a349b62c93f7cb518`.
-tree SHA-256. `2d192ebde79e16a7f362f5fedd73955b47f6f0a457c5d7537b59538820ffa7d9`.
-evidence_after_deploy. Record one deployed legacy row, one new row with criterion evidence and a deferred check that blocks close.
+- plan_source. Supplied keeper digest for `plangraph:CARD-CRITERIA-ROWS` in batch sb19-1102. SHA-256 of the reviewed input d93c81423e57037f689ab6a58ddc4ba16d6bdd2fbac5a023f251f7066633a60d
+- base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
+- card SHA-256. 4f9010075ca7e64c860f9d00ca349937e6c1702d84a8706e0ebb2dacae95fb50
+- tree SHA-256. da74f944fc7e7a990bbab1ec0e8caead09ec440f1bd8bfdbc198600358e7df81
+- evidence_after_deploy. Record one deployed legacy row, one new row with criterion evidence and a deferred check that blocks close.
 
 ## Objective
 
@@ -12,28 +12,27 @@ Persist checkable criterion rows and render their compact done summary while pre
 
 ## Decision sources
 
-D-5174 defines row-backed criteria. D-6117 and D-6329 and the 19 November amendment replace the old Python test target with Rust. The companion plan lists check references such as a check index with an optional exact test name, and illustrates anti as a boolean marker. Use those field shapes with the supplied done behavior. PLAN-LINT owns its dependency checks. Current storage reads plain criteria through `src/plangraph/keeper/store_cards.py:118` and the native define entry starts at `rust/plangraph-cli/src/keeper_define.rs::run`.
+**Claim status: UNCLAIMABLE.** Native Keeper schema, item edit, evidence and close paths required. The card stays out of READY until the owner lands the prerequisites and the packet is amended.
+
+D-5174, D-6117 and D-6329 require typed criteria under PLAN-LINT. Current done text is an item field carried by `src/plangraph/keeper/store_create.py:404` and `src/plangraph/keeper/store_read.py:209`. `src/plangraph/keeper/store_create.py:42` includes `done_criteria` in the router's active edit set. D-7207 requires an authoritative Rust transaction port before a migration or close guard can be claimed.
 
 ## State and ownership
 
-The Keeper stores structured rows as JSON with stable unique criterion IDs. Preserve the legacy free text for rows without the new JSON column populated. For enrolled new items derive the done summary from the validated rows on read, with a deterministic bound of 600 characters. Preserve evidence association by criterion ID across edits. Accept code, judged and attested classes and code, glance, judge and human stages, with the documented anti field and check_ref included in the row. Refuse an enrolled submission with only judged or attested criteria using no_code_row. An unavailable tool or host yields defer, never a passing row. Close checks current criterion evidence and blocks on defer.
+The proposed JSON array uses exactly `id`, `text`, `check_ref`, `class`, `anti` and `stage`. IDs are positive decimal ordinals prefixed with uppercase C, with no leading zero, unique per item and stable when reordered. `text` is nonblank. `check_ref` is `check[N]`, `check[N]::test_name`, or `heldout_check`, with zero-based index and exact spelling against the named check. `anti` is a JSON boolean and defaults to false if omitted on input. Proposed allowed pairs are code/code, judged/glance, judged/judge and attested/human. A set with no code row refuses `no_code_row`. The owner must confirm this matrix against PLAN-LINT before freezing the schema. Keep original free text for legacy items without criteria. For enrolled items derive `done_criteria` in saved row order with a deterministic 600-character bound. Preserve evidence for unchanged row semantics when IDs move. Treat text, check, class, anti or stage changes as a new evidence generation for the same ID. An unavailable check yields `defer`, which prevents close.
 
 ## Call paths
 
-Wire validation to native define and update regardless of CLI, HTTP or batch entry, and persistence to the Keeper transaction. The native close path must enforce row state and match evidence to the current criterion identity. Project the derived done summary through the ordinary item and card read paths. Record migration version on both supported database engines.
+Port the item create and edit boundary, including authenticated router edits of claimed and in-review items at `src/plangraph/keeper/store_create.py::edit_definition`, import and HTTP batch mutations. Preserve the existing epoch bump for semantic done-criteria edits at `src/plangraph/keeper/store_create.py:653`. Enroll row-backed writes through the same transaction and reject direct summary edits for enrolled rows. Require active evidence for the current item, criterion ID and check semantics at the native close boundary. The current define preview and Python storage do not provide these hooks.
+
+- E1. Verify the prerequisite and amend the implementation packet before releasing the claim hold.
 
 ## Reuse
 
-Reuse the existing native define door and the dependency-owned native Keeper persistence and evidence boundary. Use the existing local and PostgreSQL Keeper fixtures in `rust/test_support/keeper_postgres.rs:1` and `rust/plangraph-cli/tests/keeper_storage_schema.rs:1` after checking visibility from the new integration test.
+Use PLAN-LINT’s single Rust validator when its interface is verified. Follow production PostgreSQL migration and release tests. The existing `rust/test_support/keeper_postgres.rs:125` fixture is PostgreSQL-only. Specify a separate native local storage fixture if local support is approved; do not treat the PostgreSQL fixture as SQLite coverage.
 
 ## Tests
 
-| ID | Test | File | Status | Entry point and expected result |
-| --- | --- | --- | --- | --- |
-| E1 | `criteria_round_trip_and_render_bounded_done_summary` | `rust/plangraph-cli/tests/card_criteria.rs` | new | Define and read through Keeper on both storage fixtures, checking exact row JSON, evidence by id and bounded derived summary. |
-| B1 | `criteria_requires_a_code_row` | `rust/plangraph-cli/tests/card_criteria.rs` | new | Submit judged-only and attested-only cards and assert no_code_row and unchanged storage. |
-| X1 | `criteria_defers_unavailable_checks_and_blocks_close` | `rust/plangraph-cli/tests/card_criteria.rs` | new | Run with a missing tool and unavailable host, then attempt close and check the defer state and refusal. |
-| X2 | `legacy_card_criteria_remain_readable_after_migration` | `rust/plangraph-cli/tests/card_criteria.rs` | new | Upgrade a legacy database and verify its original done text on read. |
+Executable closure tests will be bound in the activation amendment after the prerequisites land.
 
 ## Non-goals
 
@@ -41,14 +40,18 @@ Keep free-text legacy reads supported and keep the implementation and tests in R
 
 ## Acceptance
 
-Run from the checkout root.
+| ID | Entry | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | Keep the implementation unclaimable until the verified owner paths and closure checks are bound in the card and tree. | judged: prerequisite path missing or authority pending / prerequisite landed and this card amended / owner route and affected tests in the amended packet |
+
+Run the card check from the checkout root.
 
 ```sh
-cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test card_criteria
+if true; then printf '%s\n' 'UNCLAIMABLE - native Keeper schema, item edit, evidence and close paths required' >&2; exit 1; fi
 ```
-
-Before implementation bind the native server routes and migrations to this card. Verify real Keeper persistence and close behavior with both database engines.
+The failing readiness command is intentional. The activation amendment replaces this packet's scope and check with the verified implementation and production tests. Name the real durable storage and migration files and fixture for each supported engine. Restore closure cases for exact canonical JSON and bounded render, no-code refusal, missing-check defer and close refusal, and legacy migration with an authorized active-item done-text edit and unchanged evidence IDs.
 
 ## Open questions
 
-- Q1. Which native Keeper migration and transactional hooks are available for define, edit, evidence and close? Options are extend the PLAN-LINT-owned native path, or schedule an explicit Rust port first. Default is to hold claim until the native server write set is verified and recorded.
+- Q1. Which committed native port owns schema, item create/edit, evidence and close? Options are extend the PLAN-LINT owner transaction once it exists, or schedule a prerequisite Rust service port. Default is require the native paths and migration/deployment owner before activation.
+- Q2. Does PLAN-LINT accept the proposed ID grammar and class/stage matrix? Options are use the proposed schema or adopt the dependency’s exact published schema. Default is adopt PLAN-LINT’s compatible contract and record the approved pair matrix and fixtures in the activation amendment.

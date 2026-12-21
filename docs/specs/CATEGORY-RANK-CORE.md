@@ -1,10 +1,10 @@
 # CATEGORY-RANK-CORE
 
-plan_source. Supplied keeper digest for `plangraph:CATEGORY-RANK-CORE` in batch sb19-1102.
-base commit. `00bd13543`.
-card SHA-256. `a1d42d282b10a2d13951a87581502477506d8c40bef8d56ab714431860e330de`.
-tree SHA-256. `c5bda73ac60a276db3067d798b1d315863c68f3dd233653dc15e64db10471b13`.
-evidence_after_deploy. Record SQLite and PostgreSQL upgrade checks and one deployed readback showing a changed category order in all three consumers.
+- plan_source. Supplied keeper digest for `plangraph:CATEGORY-RANK-CORE` in batch sb19-1102. SHA-256 of the reviewed input 4434ec6833627005bf264f461fbebbcaa06ba8c1a5897e36d666a9bf64d655a8
+- base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
+- card SHA-256. 9504d7eec60f00372e4119ac9dd7766874ebd2a6905fb52c99cdda95658aa9e4
+- tree SHA-256. d336e35ae7b4335428c00c3354e9b82bd820affbe125481223b2b87283765aba
+- evidence_after_deploy. Record PostgreSQL migration and history-preservation results, followed by a deployed category reorder reflected in ready, snapshot and feeder.
 
 ## Objective
 
@@ -12,28 +12,27 @@ Persist per-project category ordering in Keeper and expose one rank projection t
 
 ## Decision sources
 
-D-6826 slices the ITEM-CATEGORY-RANKED umbrella. Use wildcard default rows with an explicit project override and one Keeper-computed ordinal. This slice's proposed wire contract uses numeric tail rank for uncategorized rows and the digest's ready tie-break including unblocks and estimate. ITEM-CATEGORY-RANKED specified null tail rank, catalog revision and a simpler comparator. Reconcile the umbrella before implementation so CATEGORY-WEB-TABLE and CATEGORY-BACKFILL-LIVE get one contract. Preserve `docs/specs/PRIORITY-INHERIT-EFFECTIVE.md`'s numeric inheritance projection. The retained Round 2 category commit has the digest's twelve seeds in order: speed, efficiency-tokens, efficiency-quality, bug-fix, reliability, telemetry, security, network, planning, ui-ux, feature and cleanup. These seeds supersede the nine listed by the umbrella.
+**Claim status: UNCLAIMABLE.** Native PostgreSQL migration, Keeper transaction and snapshot projection required. The card stays out of READY until the owner lands the prerequisites and the packet is amended.
+
+D-6826 slices ITEM-CATEGORY-RANKED. The supplied slice specifies wildcard default rows, one Keeper-computed numeric ordinal, and the ready tie-break including unblocks and estimate. Those explicit slice requirements supersede the umbrella’s nullable tail rank and simpler comparator. Keep the umbrella catalog revision as a separate wire field. The retained Round 2 category design seeds speed, efficiency-tokens, efficiency-quality, bug-fix, reliability, telemetry, security, network, planning, ui-ux, feature and cleanup. Preserve PRIORITY-INHERIT-EFFECTIVE’s numeric projection. D-7209 retired SQLite copy (`docs/KEEPER.md:82`); validate the PostgreSQL upgrade and backup path.
 
 ## State and ownership
 
-Keeper owns a nullable category and a categories(project, name, rank) table with a unique name and rank per list. Add appends to the wildcard list. Reorder replaces one project's complete list atomically, validating the set and current revision. Resolve an item once against the applicable list. Missing or unknown values receive list length and contribute to the uncategorized count. Run migration and seeds idempotently on SQLite and PostgreSQL and preserve both in copy. Legacy snapshots lacking category fields retain legacy priority and order behavior.
+Keeper owns a nullable item category, `categories(project, name, rank)` with name and rank unique per catalog, and a separate `category_catalog_versions(project, revision)` row for each materialized list. Use a DB sequence for monotonic revisions. Effective lists without an override read `*` and its revision. `add-category` appends to `*` and every materialized project list in one transaction, preserving each existing order. Update the version of every affected list. `rank-categories` accepts an exact permutation of all names in the effective catalog plus its expected revision. Lock and verify that revision in the transaction, refuse unknown, duplicate or omitted names, and create the first project override from the wildcard view inside the same transaction. Unknown or missing item categories emit `category_rank = len(effective_list)` and increment the uncategorized count. Versioned snapshots expose `category`, `category_rank`, `effective_priority`, `priority_via`, catalog revision, ordered categories and count. Old snapshots without category metadata retain their legacy sort.
 
 ## Call paths
 
-Integrate with Keeper define, edit, import, ready, and snapshot publication. Current anchors include `src/plangraph/keeper/store_create.py::create_items`, `src/plangraph/keeper/store_create.py::edit_definition`, `src/plangraph/keeper/store_read.py::ready_data`, `src/plangraph/keeper/store_read.py::snapshot`, and `src/plangraph/keeper/store_create.py::import_items`. Sort the eligible ready group before limiting using category rank ascending, effective priority descending, creation oldest first, unblocks descending, estimate ascending, and key. Keep existing eligibility and ancillary groups. The feeder in `rust/plangraph-cli/src/feeder/selection.rs::pick_batch` applies its repair/live class first, then category rank, effective priority, age and key consistently for eligible rows and formed batches.
+Port the authenticated category define, edit, import, ready, snapshot and catalog verbs at the verified native Keeper transaction. Current reads are `src/plangraph/keeper/store_read.py::ready_data` and `src/plangraph/keeper/store_read.py::snapshot`. Current mutation anchors include `src/plangraph/keeper/store_create.py::create_items` and `src/plangraph/keeper/store_create.py::import_items`. Sort ready rows before limiting by category rank, effective priority descending, age ascending, unblocks descending, estimate ascending and key. Keep feeder’s live-PR and CI classes first. Carry the same ordering facts through feeder DTO, grouping and launch. Extend `rust/plangraph-cli/src/feeder/selection.rs::decode_task` to read emitted unblocks/estimate, including explicit missing placement shared with Keeper; verify defaults on old snapshots. Document and exercise category joins in batch construction as well as ordinary picks.
+
+- E1. Verify the prerequisite and amend the implementation packet before releasing the claim hold.
 
 ## Reuse
 
-Use the inherited priority in `src/plangraph/keeper/store_read.py::ready_data` and existing feeder decode and grouping. Native Keeper storage and publication must be wired through the owning Rust path so all three consumers share one projection.
+Use inherited priority and ready eligibility, the existing feeder class and decode path, and PostgreSQL upgrade fixtures that retain landing-stage history across migration. CATEGORY-WEB-TABLE, CATEGORY-WEB-SAVE and CATEGORY-BACKFILL-LIVE depend on this single published category contract.
 
 ## Tests
 
-| ID | Test | File | Status | Entry point and expected result |
-| --- | --- | --- | --- | --- |
-| E1 | `category_rank_ready_and_snapshot_read_same_order` | `rust/plangraph-cli/tests/category_rank.rs` | new | Serve an authenticated speed p8 and efficiency p10 case, reorder and read both projections again. |
-| B1 | `category_rank_legacy_unknown_and_migrated_rows` | `rust/plangraph-cli/tests/category_rank.rs` | new | Upgrade both storage fixtures and copy into PostgreSQL, then verify legacy snapshot load and uncategorized count and tail rank. |
-| B2 | `category_rank_reorder_is_complete_and_atomic` | `rust/plangraph-cli/tests/category_rank.rs` | new | Reject stale, missing and repeated project categories and show no partial change. |
-| X1 | `feeder_orders_categories_after_class_before_priority` | `rust/plangraph-cli/tests/feeder_contracts.rs` | changed | Drive ready decode and actual batch picks across rank changes and ensure repair class remains first. |
+Executable closure tests will be bound in the activation amendment after the prerequisites land.
 
 ## Non-goals
 
@@ -41,16 +40,17 @@ Keep browser writes, backfill, telemetry and reserved shares in their own items.
 
 ## Acceptance
 
-Run from the checkout root.
+| ID | Entry | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | Keep the implementation unclaimable until the verified owner paths and closure checks are bound in the card and tree. | judged: prerequisite path missing or authority pending / prerequisite landed and this card amended / owner route and affected tests in the amended packet |
+
+Run the card check from the checkout root.
 
 ```sh
-cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test category_rank && \
-cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_contracts feeder_orders_categories
+if true; then printf '%s\n' 'UNCLAIMABLE - native PostgreSQL migration, Keeper transaction and snapshot projection required' >&2; exit 1; fi
 ```
-
-
+The failing readiness command is intentional. The activation amendment replaces this packet's scope and check with the verified implementation and production tests. Restore coverage for ready/feeder/snapshot tie parity, wildcard add after an override, stale/duplicate/missing permission-safe reorder attempts, PostgreSQL upgrade retaining landing-stage rows, and legacy category-free snapshots.
 
 ## Open questions
 
-- Q1. Which category wire form should all consumers use? Options are this slice's numeric tail rank with an explicit legacy-absent distinction, or the umbrella's nullable rank and revision. Default is numeric tail rank plus the umbrella's catalog revision, pending agreement on compatibility.
-- Q2. Where will the Keeper native migration, import and snapshot projection live? Options are extend the existing planned native migration boundary or schedule the frozen paths' Rust port first. Default is hold claim until the native endpoints, integration files and deployment ownership are added to this card.
+- Q1. Which Rust service owns the PostgreSQL migration, import and published projection? Options are bind the umbrella’s verified native transaction or schedule a separate prerequisite port. Default is hold until the owner and exact deployment, source and test paths are named.

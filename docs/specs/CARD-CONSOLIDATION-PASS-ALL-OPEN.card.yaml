@@ -8,32 +8,24 @@
         "src/plangraph/keeper/api.py",
         "rust/plangraph-cli/src/router_batch.rs",
         "rust/plangraph-cli/src/apply_batch_dry_run.rs",
-        "docs/specs/KEEPER-HYGIENE.card.yaml"
+        "docs/specs/KEEPER-HYGIENE.card.yaml",
+        "docs/specs/ITEM-SUPERSEDE-GATE.md",
+        "docs/specs/ITEM-SUPERSEDE-GATE.card.yaml",
+        "src/plangraph/keeper/store_ops.py"
       ],
       "write_set": [
-        "rust/plangraph-cli/src/keeper_define.rs",
-        "rust/plangraph-cli/src/keeper_policy.rs",
-        "rust/plangraph-cli/src/keeper_policy/card_duplicates.rs",
-        "rust/plangraph-cli/tests/card_duplicates.rs",
-        "docs/KEEPER.md",
-        "docs/keeper-operations.md",
-        "docs-map.d/<fragment>.map",
-        "changelog.d/CARD-CONSOLIDATION-PASS-ALL-OPEN.md"
+        "docs/specs/CARD-CONSOLIDATION-PASS-ALL-OPEN.md",
+        "docs/specs/CARD-CONSOLIDATION-PASS-ALL-OPEN.card.yaml",
+        "docs/specs/CARD-CONSOLIDATION-PASS-ALL-OPEN.tree.tsv"
       ],
-      "exports": [
-        "define duplicate_of and not_duplicate",
-        "canonical consolidation disposition table",
-        "E1 repeated_open_title_requires_a_disposition_before_define",
-        "B1 duplicate_of_links_survivor_without_second_open_lane",
-        "X1 consolidation_batch_preserves_done_lines_and_checks_revisions"
-      ],
+      "exports": [],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "git diff --check"
+        "if true; then printf '%s\\n' 'UNCLAIMABLE - ITEM-SUPERSEDE-GATE native create path and verified integration scope required' >&2; exit 1; fi"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test card_duplicates",
+      "check_cmd": "if true; then printf '%s\\n' 'UNCLAIMABLE - ITEM-SUPERSEDE-GATE native create path and verified integration scope required' >&2; exit 1; fi",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

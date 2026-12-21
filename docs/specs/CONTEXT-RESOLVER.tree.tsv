@@ -1,26 +1,41 @@
-path	write	budget	entry points	new or changed
-rust/pg-ctx/src/lib.rs	write	8	Export context resolver	changed
-rust/pg-ctx/src/main.rs	write	45	Dispatch context and rules	changed
-rust/pg-ctx/src/context.rs	write	310	Snapshot transport and resolution	new
-rust/pg-ctx/src/context_render.rs	write	225	Canonical output and budget	new
-rust/pg-ctx/src/mirror.rs	write	55	Pinned blob input	changed
-rust/pg-ctx/Cargo.toml	write	10	Authenticated HTTP transport dependencies	changed
-rust/pg-mcp/Cargo.toml	write	8	Resolver crate dependency	changed
-rust/pg-mcp/src/lib.rs	write	55	MCP registration and resolver call	changed
-rust/Cargo.lock	write	25	Dependencies	changed
-rust/pg-ctx/tests/context_resolver.rs	write	310	Single-response CLI contracts / E1 context_resolver_uses_one_coherent_snapshot / B1 context_resolver_refuses_budget_and_unbound_required_blobs	new
-rust/pg-mcp/tests/context_tool.rs	write	120	Real MCP dispatch / X1 context_tool_matches_cli_resolution	new
-rust/pg-spawnd/src/launch.rs	write	35	Stamp refresh at launch	changed
-rust/pg-spawnd/src/native_writer_commands.rs	write	35	Record prepared context identity	changed
-rust/pg-spawnd/src/main.rs	write	5	Register stamp observation module	changed
-rust/pg-spawnd/src/context_stamp.rs	write	190	Stamp comparison and run evidence	new
-rust/pg-spawnd/src/context_stamp_tests.rs	write	230	Pre-launch comparison checks / X2 context_stamp_warns_and_counts_stale_at_launch	new
-rust/pg-spawnd/Cargo.toml	write	8	Resolver crate dependency	changed
-rust/pg-ctx/README.md	write	40	CLI contract	changed
-docs/repo-mirror.md	write	35	Pinned context input	changed
-docs/keeper/mcp-rust.md	write	25	Tool contract	changed
-docs/operations/spawner-writer-launch.md	write	20	Warning evidence	changed
-docs-map.d/<fragment>.map	write	12	Map new launch observation sources	new
-rust/pg-mcp/src/context_tool.rs	write	170	Authenticated runtime context adapter	new
-docs/contract/keeper-contract-v1.json	write	45	Aggregate context wire contract	changed
-changelog.d/CONTEXT-RESOLVER.md	write	12	Release note and deployment action	new
+path	disposition	required	row IDs	label
+src/plangraph/keeper/api.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/store_context.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/mcp.py	read	yes	E1	Pinned source or prerequisite
+tests/fixtures/keeper_mcp_tools.json	read	yes	E1	Pinned source or prerequisite
+rust/pg-mcp/tests/snapshot.rs	read	yes	E1	Pinned source or prerequisite
+rust/pg-mcp/Cargo.toml	read	yes	E1	Pinned source or prerequisite
+rust/pg-mcp/src/lib.rs	read	yes	E1	Pinned source or prerequisite
+tests/test_keeper_mcp_snapshot.py	read	yes	E1	Pinned source or prerequisite
+docs/stall-watchdog.md	read	yes	E1	Pinned source or prerequisite
+rust/worker/src/keeper.rs	read	yes	E1	Pinned source or prerequisite
+rust/worker/Cargo.toml	read	yes	E1	Pinned source or prerequisite
+rust/plangraph-cli/src/keeper_outbox/mod.rs	read	yes	E1	Pinned source or prerequisite
+rust/pg-ctx/src/lib.rs	write	yes	E1	changed. Export context resolver
+rust/pg-ctx/src/main.rs	write	yes	E1	changed. Dispatch context and rules
+rust/pg-ctx/src/context.rs	write	yes	E1	new. Snapshot transport and resolution
+rust/pg-ctx/src/context_render.rs	write	yes	E1	new. Canonical output and budget
+rust/pg-ctx/src/mirror.rs	write	yes	E1	changed. Pinned blob input
+rust/pg-ctx/Cargo.toml	write	yes	E1	changed. Authenticated HTTP transport dependencies
+rust/Cargo.lock	write	yes	E1	changed. Dependencies
+rust/pg-ctx/tests/context_resolver.rs	write	yes	X1 X2	new. Single-response CLI contracts / context_resolver_uses_one_coherent_snapshot / context_resolver_refuses_budget_and_unbound_required_blobs
+rust/pg-spawnd/src/launch.rs	write	yes	E1	changed. Stamp refresh at launch
+rust/pg-spawnd/src/native_writer_commands.rs	write	yes	E1	changed. Record prepared context identity
+rust/pg-spawnd/src/main.rs	write	yes	E1	changed. Register stamp observation module
+rust/pg-spawnd/src/context_stamp.rs	write	yes	E1	new. Stamp comparison and run evidence
+rust/pg-spawnd/src/context_stamp_tests.rs	write	yes	X4	new. Pre-launch comparison checks / context_stamp_warns_and_counts_stale_at_launch
+rust/pg-ctx/README.md	write	yes	E1	changed. CLI contract
+docs/repo-mirror.md	write	yes	E1	changed. Pinned context input
+docs/keeper/mcp-rust.md	write	yes	E1	changed. Tool contract
+docs/operations/spawner-writer-launch.md	write	yes	E1	changed. Warning evidence
+docs-map.d/<fragment>.map	write	yes	E1	new. Map new launch observation sources
+docs/contract/keeper-contract-v1.json	write	yes	E1	changed. Aggregate context wire contract
+changelog.d/CONTEXT-RESOLVER.md	write	yes	E1	new. Release note and deployment action
+rust/pg-ctx/src/context_mcp.rs	write	yes	E1	new. Separate authenticated deployed context catalog, dispatcher and runtime
+rust/pg-ctx/tests/context_mcp.rs	write	yes	X3	new. Real native stdio initialization, list, authorization and tool dispatch / context_tool_matches_cli_resolution
+rust/worker/src/keeper_claim.rs	write	yes	E1	changed. Record and compare item context stamp around native claim
+rust/worker/src/keeper_state_tests.rs	write	yes	X5	changed. Claim transition warning and receipt coverage / claim_context_stamps_warn_and_preserve_claim
+rust/plangraph-cli/src/keeper_outbox/transport.rs	write	yes	E1	changed. Bind submit request warning evidence to resolved context
+rust/plangraph-cli/src/keeper_outbox/tests.rs	write	yes	X6	changed. Submit fresh and stale stamp coverage / submit_context_stamps_persist_across_retry
+deploy/manifest.toml	write	yes	E1	changed. Context tool and bounded installed stamp-client rollout and first run
+deploy/systemd/README.md	write	yes	E1	changed. Document native context runtime registration and rollout

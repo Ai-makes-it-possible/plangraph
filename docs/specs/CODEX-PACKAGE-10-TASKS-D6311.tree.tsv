@@ -1,19 +1,27 @@
-path	write	budget	entry points	new or changed
-skills/phase-batch-orchestration/SKILL.md	write	35	Ten-item envelope, in-session brief and runtime	changed
-rust/pg-hook/src/checkpoint_size.rs	write	85	Configured evidence-backed check	changed
-rust/pg-hook/tests/checkpoint_size.rs	write	80	Config and range check / B1 checkpoint_budget_reads_approved_limits	changed
-rust/pg-spawnd/src/native_writer_commands.rs	write	50	Native package count and identity admission	changed
-rust/pg-spawnd/src/native_writer_review.rs	write	85	Resume or record approved restart	changed
-rust/pg-spawnd/src/native_writer_review_record.rs	write	55	Persist per-reviewer session	changed
-rust/pg-spawnd/src/native_writer_review_group.rs	write	40	Same reviewer binding across rounds	changed
-rust/pg-spawnd/src/native_writer_review_group_tests.rs	write	120	Control review session lifecycle / X1 package_review_round_resumes_recorded_context	changed
-rust/pg-spawnd/src/main.rs	write	7	Register package admission tests	changed
-rust/pg-spawnd/src/native_package_admission_tests.rs	write	190	Ten and eleven task fixtures / E1 native_package_accepts_ten_and_refuses_eleven	new
-docs/checkpoints/checkpoint-size.md	write	30	Ledger-backed checkpoint limits	changed
-docs/rust-hooks.md	write	20	Configuration contract	changed
-docs/native-codex-writer.md	write	35	Single package context and recorded evidence	changed
-docs/SPAWNER.md	write	20	External package wiring contract	changed
-docs-map.d/<fragment>.map	write	14	Map package admission and context records	new
-rust/pg-spawnd/src/native_batch_admission.rs	write	24	Validate package count before placement	changed
-docs/writer-feeder.md	write	15	Package admission rule	changed
-changelog.d/CODEX-PACKAGE-10-TASKS-D6311.md	write	12	Release note and deployment action	new
+path	disposition	required	row IDs	label
+docs/checkpoints/FRESH-BASE-FLEET-LAUNCH.md	read	yes	E1	Pinned source or prerequisite
+docs/specs/LE-REVIEW-ROUND-STARTS-NEW-REVIEWER-SESSION.card.yaml	read	yes	E1	Pinned source or prerequisite
+rust/pg-spawnd/src/work_mode_settings.rs	read	yes	E1	Pinned source or prerequisite
+rust/pg-spawnd/src/native_writer_flow.rs	read	yes	E1	Pinned source or prerequisite
+rust/worker-core/src/bin/pg-package-host.rs	read	yes	E1	Pinned source or prerequisite
+docs/specs/LE-REVIEW-ROUND-STARTS-NEW-REVIEWER-SESSION.md	read	yes	E1	Pinned source or prerequisite
+docs/specs/LE-REVIEW-ROUND-STARTS-NEW-REVIEWER-SESSION.tree.tsv	read	yes	E1	Pinned source or prerequisite
+docs/REVIEW-METHOD.md	read	yes	E1	Pinned source or prerequisite
+rust/pg-spawnd/src/native_writer_review_record.rs	read	yes	E1	Pinned source or prerequisite
+rust/pg-spawnd/src/native_writer_review_group.rs	read	yes	E1	Pinned source or prerequisite
+rust/pg-spawnd/src/native_writer_review_group_tests.rs	read	yes	E1	Pinned source or prerequisite
+rust/pg-spawnd/src/native_writer_review.rs	read	yes	E1	Pinned source or prerequisite
+skills/phase-batch-orchestration/SKILL.md	write	yes	E1	changed. Ten-item envelope, in-session brief and runtime
+rust/pg-hook/src/checkpoint_size.rs	write	yes	E1	changed. Configured evidence-backed check
+rust/pg-hook/tests/checkpoint_size.rs	write	yes	X2	changed. Config and range check / checkpoint_budget_reads_approved_limits
+rust/pg-spawnd/src/native_writer_commands.rs	write	yes	E1	changed. Native package count and identity admission
+rust/pg-spawnd/src/main.rs	write	yes	E1	changed. Register package admission tests
+rust/pg-spawnd/src/native_package_admission_tests.rs	write	yes	X1 X3	new. Ten and eleven task fixtures / native_package_accepts_ten_and_refuses_eleven / native_package_records_shared_continuation_receipts
+docs/checkpoints/checkpoint-size.md	write	yes	E1	changed. Ledger-backed checkpoint limits
+docs/rust-hooks.md	write	yes	E1	changed. Configuration contract
+docs/native-codex-writer.md	write	yes	E1	changed. Single package context and recorded evidence
+docs/SPAWNER.md	write	yes	E1	changed. External package wiring contract
+docs-map.d/<fragment>.map	write	yes	E1	new. Map package admission and context records
+rust/pg-spawnd/src/native_batch_admission.rs	write	yes	E1	changed. Validate package count before placement
+docs/writer-feeder.md	write	yes	E1	changed. Package admission rule
+changelog.d/CODEX-PACKAGE-10-TASKS-D6311.md	write	yes	E1	new. Release note and deployment action

@@ -1,8 +1,17 @@
-path	write	budget	entry points	new or changed
-rust/pg-category-table/src/browser.rs	write	85	Dependency-created category panel, reorder if authorized	new
-rust/pg-category-table/tests/category_reorder_browser.rs	write	210	Authorized or waiver browser contract / E1 category_reorder_persists_after_router_drag_and_reload / X1 category_reorder_waiver_keeps_table_read_only	new
-rust/plangraph-cli/tests/category_reorder_api.rs	write	175	Authorized branch API contract / B1 category_reorder_api_checks_role_project_and_revision	new
-docs/KEEPER.md	write	25	Approved reorder or waiver	changed
-docs/keeper-operations.md	write	20	Audit and deployment path	changed
-docs-map.d/<fragment>.map	write	10	Map chosen tests and browser scope	new
-changelog.d/CATEGORY-WEB-SAVE.md	write	12	Release note and deployment action	new
+path	disposition	required	row IDs	label
+docs/specs/ITEM-CATEGORY-RANKED.md	read	yes	E1	Pinned source or prerequisite
+src/plangraph/web/page_table_view.js	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/api_routes.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/store_tokens.py	read	yes	E1	Pinned source or prerequisite
+rust/plangraph-cli/src/keeper_policy.rs	read	yes	E1	Pinned source or prerequisite
+docs/contract/keeper-contract-v1.json	read	yes	E1	Pinned source or prerequisite
+docs/specs/CATEGORY-WEB-TABLE.md	read	yes	E1	Pinned source or prerequisite
+docs/specs/CATEGORY-WEB-TABLE.card.yaml	read	yes	E1	Pinned source or prerequisite
+docs/specs/CATEGORY-RANK-CORE.md	read	yes	E1	Pinned source or prerequisite
+docs/specs/ITEM-CATEGORY-RANKED.card.yaml	read	yes	E1	Pinned source or prerequisite
+docs/specs/CATEGORY-WEB-SAVE.md	write	yes	E1	changed. Activation amendment only
+docs/specs/CATEGORY-WEB-SAVE.card.yaml	write	yes	E1	changed. Activation amendment only
+docs/specs/CATEGORY-WEB-SAVE.tree.tsv	write	yes	E1	changed. Activation amendment only
+rust/item-category-web/src/browser.rs	sibling	no	E1	changed only after explicit browser-write approval and owner landing
+rust/item-category-web/Cargo.toml	sibling	no	E1	read after CATEGORY-WEB-TABLE creates the shared crate
+rust/item-category-web/src/lib.rs	sibling	no	E1	read after CATEGORY-WEB-TABLE creates the shared crate

@@ -1,12 +1,22 @@
-path	write	budget	entry points	new or changed
-rust/pg-spawnd/src/main.rs	write	8	Register card hydration	changed
-rust/pg-spawnd/src/launch.rs	write	40	Hydrate card before adapter	changed
-rust/pg-spawnd/src/native_writer_commands.rs	write	30	Use hydrated writer context	changed
-rust/pg-spawnd/src/card_context.rs	write	275	Pinned resolution and bounded serialization	new
-rust/pg-spawnd/src/card_context_tests.rs	write	250	Launch context fixtures / E1 card_context_delivers_pinned_files_rules_and_keeper_links / B1 card_context_refuses_broken_ref_before_adapter_start / X1 card_context_truncates_only_optional_text_at_declared_bound	new
-rust/pg-spawnd/Cargo.toml	write	8	Use pg-ctx if dependency is absent	changed
-rust/Cargo.lock	write	12	Build graph	changed
-docs/operations/spawner-card-routing.md	write	25	Context contract and refusal	changed
-docs/operations/spawner-writer-launch.md	write	20	Delivered evidence	changed
-docs-map.d/<fragment>.map	write	10	Map hydration sources	new
-changelog.d/CARD-PREHYDRATED-CONTEXT.md	write	12	Release note and deployment action	new
+path	disposition	required	row IDs	label
+src/plangraph/planner/context_pack.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/spawner/launch_spec.py	read	yes	E1	Pinned source or prerequisite
+rust/pg-ctx/src/lib.rs	read	yes	E1	Pinned source or prerequisite
+rust/pg-spawnd/src/context_usage.rs	read	yes	E1	Pinned source or prerequisite
+rust/pg-spawnd/src/launch_io.rs	read	yes	E1	Pinned source or prerequisite
+src/plangraph/spawner/context_pack.py	read	yes	E1	Pinned source or prerequisite
+docs/specs/CARD-REFS.md	read	yes	E1	Pinned source or prerequisite
+docs/specs/CONTEXT-RESOLVER.md	read	yes	E1	Pinned source or prerequisite
+rust/pg-spawnd/src/main.rs	write	yes	E1	changed. Register card hydration
+rust/pg-spawnd/src/launch.rs	write	yes	E1	changed. Hydrate card before adapter
+rust/pg-spawnd/src/native_writer_commands.rs	write	yes	E1	changed. Use hydrated writer context
+rust/pg-spawnd/src/card_context.rs	write	yes	E1	new. Pinned resolution and bounded serialization
+rust/pg-spawnd/src/card_context_tests.rs	write	yes	X1 X2 X3 X4	new. Launch context fixtures / card_context_delivers_pinned_files_rules_and_keeper_links / card_context_refuses_broken_ref_before_adapter_start / card_context_truncates_only_optional_text_at_declared_bound / card_context_reprepare_does_not_repeat_hydration
+rust/pg-spawnd/Cargo.toml	write	yes	E1	changed. Use pg-ctx if dependency is absent
+rust/Cargo.lock	write	yes	E1	changed. Build graph
+docs/operations/spawner-card-routing.md	write	yes	E1	changed. Context contract and refusal
+docs/operations/spawner-writer-launch.md	write	yes	E1	changed. Delivered evidence
+docs-map.d/<fragment>.map	write	yes	E1	new. Map hydration sources
+changelog.d/CARD-PREHYDRATED-CONTEXT.md	write	yes	E1	new. Release note and deployment action
+rust/pg-spawnd/src/runs.rs	write	yes	E1	changed. Bind hydrated artifact and rendered prompt to the owned run and retry
+rust/pg-spawnd/src/review_retry.rs	write	yes	E1	changed. Reuse the verified prepared prompt on retry when eligible

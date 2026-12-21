@@ -1,10 +1,10 @@
 # CARD-PREHYDRATED-CONTEXT
 
-plan_source. Supplied keeper digest for `plangraph:CARD-PREHYDRATED-CONTEXT` in batch sb19-1102.
-base commit. `00bd13543`.
-card SHA-256. `3027a82ce96bcec5e7a9c9781547e07f38b47388ca9a9009250ccb6d2430dc41`.
-tree SHA-256. `ae651bad7e359d174ad4909c617d2e8433a398ae3d5067ca55ce828fd8ffd440`.
-evidence_after_deploy. Collect paired run tool reads with and without hydration and report the fraction with card.context, with the original sample of zero of 1,479 shown separately.
+- plan_source. Supplied keeper digest for `plangraph:CARD-PREHYDRATED-CONTEXT` in batch sb19-1102. SHA-256 of the reviewed input 614b6fc465b0c950b483e533dceb922e94f1f21b37ea870c186c9eb6e5ff0c21
+- base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
+- card SHA-256. fcc986a8d1b23db521d6d4cb74d51336df9cb8ad28d4e5acc3a0aecc1ab21134
+- tree SHA-256. 99bd38e34b9858a93fe97e209ebec5129f784fb52c0687ea7cabe24f3bda8afe
+- evidence_after_deploy. Record resolved artifacts and paired tool reads, comparing the original zero-of-1,479 legacy card.context baseline separately from new hydration adoption.
 
 ## Objective
 
@@ -16,23 +16,27 @@ D-6677 establishes the hydration step after CARD-REFS. Use its typed pins and CO
 
 ## State and ownership
 
-The native spawner owns a versioned `card.context` value and resolution manifest before admission. Record source kind, revision, resolved range and whether each optional section was truncated. Include all cited rules and existing write-ref content in full. A create ref contributes its validated absent-target status and parent provenance. Refuse if mandatory text exceeds the selected bound or a named reference fails. Cut only optional sections at declared valid UTF-8 boundaries and preserve source bytes. Persist and hand off the same resolved card to the launched agent, with revalidation at queued launch if the pin expired.
+Preserve the legacy `card.context` slice list of `{path,start,end}` entries accepted by `src/plangraph/spawner/context_pack.py:171`. Store the resolved manifest in a separate, server-owned `prehydrated_context` launch artifact. Bind it to the original prompt, item, role, exact Keeper/mirror revisions, validated refs and rendering budget. Row provenance records the source and exact byte range. Retain mandatory write references and cited rules in full. Refuse claimed mandatory overflows or broken refs. Cut optional bytes only on declared UTF-8 boundaries. A create reference contributes its validated absent-target status and parent provenance. Cache the sealed per-run result: duplicate preparations of identical admitted inputs reuse it and reconstruct the outgoing prompt from the original bytes once. A different pin, role or prompt triggers fresh validation. Caller-supplied data can neither replace nor attest to the artifact.
 
 ## Call paths
 
-Hydrate before the adapter handoff at `rust/pg-spawnd/src/launch.rs::request_for_launch` and native writer prompt consumption at `rust/pg-spawnd/src/native_writer_commands.rs::execute`. Share one resolver and serialized format across both paths. Bind persisted launch evidence to the delivered card and avoid duplicate hydration of identical admitted input.
+At `rust/pg-spawnd/src/launch.rs::request_for_launch` resolve into the launch artifact and append its rendered block to the outbound `request.prompt` before adapter serialization. Send the original legacy `card.context` through the existing Python adapter. That adapter validates the slice list at `src/plangraph/spawner/launch_spec.py:284` and passes the supplied prompt into `_leg_prompt` at `src/plangraph/spawner/launch_spec.py:297`; the rendered block therefore reaches the agent through the existing adapter without Python changes. Extend `rust/pg-spawnd/src/native_writer_commands.rs::execute` to use the same function before the native prompt handoff. Reuse the same artifact on queue admission, split or retry for an unchanged pin. Verify the actual final prompt bound and refuse if legacy preparation cannot deliver the mandatory text.
+
+- E1. Exercise `card_context_delivers_pinned_files_rules_and_keeper_links` at its entry point described below.
+- E2. Exercise `card_context_refuses_broken_ref_before_adapter_start` at its entry point described below.
+- E3. Exercise `card_context_truncates_only_optional_text_at_declared_bound` at its entry point described below.
+- E4. Exercise `card_context_reprepare_does_not_repeat_hydration` at its entry point described below.
 
 ## Reuse
 
-Use the public interfaces planned by CARD-REFS and CONTEXT-RESOLVER. Use `rust/pg-spawnd/src/runs.rs::store_prompt` for the existing persisted prompt boundary.
+Reuse CARD-REFS and CONTEXT-RESOLVER's approved typed interfaces and the existing prompt record boundary `rust/pg-spawnd/src/runs.rs::store_prompt`. Continue invoking the frozen legacy slice parser with its existing type. Pack ordering stays with CARD-PACK-TOKENS.
 
 ## Tests
 
-| ID | Test | File | Status | Entry point and expected result |
-| --- | --- | --- | --- | --- |
-| E1 | `card_context_delivers_pinned_files_rules_and_keeper_links` | `rust/pg-spawnd/src/card_context_tests.rs` | new | Prepare a real launch fixture and inspect delivered exact write text, rules, links, and pins. |
-| B1 | `card_context_refuses_broken_ref_before_adapter_start` | `rust/pg-spawnd/src/card_context_tests.rs` | new | Inject an unresolved typed reference and assert the child and launch artifacts are absent. |
-| X1 | `card_context_truncates_only_optional_text_at_declared_bound` | `rust/pg-spawnd/src/card_context_tests.rs` | new | Exercise multibyte optional text, protected text and mandatory overflow, checking exact output bounds and refusal. |
+- X1. E1, changed. cargo target pg-spawnd::card_context_tests::card_context_delivers_pinned_files_rules_and_keeper_links. Asserts B1's outcome. `rust/pg-spawnd/src/card_context_tests.rs` (new).
+- X2. E2, changed. cargo target pg-spawnd::card_context_tests::card_context_refuses_broken_ref_before_adapter_start. Asserts B2's outcome. `rust/pg-spawnd/src/card_context_tests.rs` (new).
+- X3. E3, changed. cargo target pg-spawnd::card_context_tests::card_context_truncates_only_optional_text_at_declared_bound. Asserts B3's outcome. `rust/pg-spawnd/src/card_context_tests.rs` (new).
+- X4. E4, changed. cargo target pg-spawnd::card_context_tests::card_context_reprepare_does_not_repeat_hydration. Asserts B4's outcome. `rust/pg-spawnd/src/card_context_tests.rs` (new).
 
 ## Non-goals
 
@@ -40,13 +44,22 @@ Keep context ordering with CARD-PACK-TOKENS and leave prompt compression out of 
 
 ## Acceptance
 
-Run from the checkout root.
+| ID | Entry | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | Prepare a real launch fixture and inspect delivered exact write text, rules, links, and pins. | X1 |
+| B2 | E2 | Inject an unresolved typed reference and assert the child and launch artifacts are absent. | X2 |
+| B3 | E3 | Exercise multibyte optional text, protected text and mandatory overflow, checking exact output bounds and refusal. | X3 |
+| B4 | E4 | Use an adapter fixture plus same admitted input and changed pin. Assert one resolver call and one rendered block on repeat, then a fresh resolution. Also pass a valid legacy slice through the frozen adapter and compare the final provider prompt. | X4 |
+
+Run the card check from the checkout root.
 
 ```sh
+# X1 card_context_delivers_pinned_files_rules_and_keeper_links
+# X2 card_context_refuses_broken_ref_before_adapter_start
+# X3 card_context_truncates_only_optional_text_at_declared_bound
+# X4 card_context_reprepare_does_not_repeat_hydration
 cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd card_context
 ```
-
-
 
 ## Open questions
 

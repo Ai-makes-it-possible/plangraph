@@ -1,9 +1,12 @@
-path	write	budget	entry points	new or changed
-rust/plangraph-cli/src/keeper_define.rs	write	50	Define duplicate disposition inputs	changed
-rust/plangraph-cli/src/keeper_policy.rs	write	15	Register duplicate proposal policy	changed
-rust/plangraph-cli/src/keeper_policy/card_duplicates.rs	write	255	Candidate ranking and explicit disposition	new
-rust/plangraph-cli/tests/card_duplicates.rs	write	255	Keeper define and atomic batch tests / E1 repeated_open_title_requires_a_disposition_before_define / B1 duplicate_of_links_survivor_without_second_open_lane / X1 consolidation_batch_preserves_done_lines_and_checks_revisions	new
-docs/KEEPER.md	write	30	Define candidate response	changed
-docs/keeper-operations.md	write	25	Router review and one-shot consolidation	changed
-docs-map.d/<fragment>.map	write	8	Map duplicate policy and tests	new
-changelog.d/CARD-CONSOLIDATION-PASS-ALL-OPEN.md	write	12	Release note and deployment action	new
+path	disposition	required	row IDs	label
+src/plangraph/keeper/store_create.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/api.py	read	yes	E1	Pinned source or prerequisite
+rust/plangraph-cli/src/router_batch.rs	read	yes	E1	Pinned source or prerequisite
+rust/plangraph-cli/src/apply_batch_dry_run.rs	read	yes	E1	Pinned source or prerequisite
+docs/specs/KEEPER-HYGIENE.card.yaml	read	yes	E1	Pinned source or prerequisite
+docs/specs/ITEM-SUPERSEDE-GATE.md	read	yes	E1	Pinned source or prerequisite
+docs/specs/ITEM-SUPERSEDE-GATE.card.yaml	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/store_ops.py	read	yes	E1	Pinned source or prerequisite
+docs/specs/CARD-CONSOLIDATION-PASS-ALL-OPEN.md	write	yes	E1	changed. Activation amendment only
+docs/specs/CARD-CONSOLIDATION-PASS-ALL-OPEN.card.yaml	write	yes	E1	changed. Activation amendment only
+docs/specs/CARD-CONSOLIDATION-PASS-ALL-OPEN.tree.tsv	write	yes	E1	changed. Activation amendment only

@@ -5,39 +5,32 @@
       "outcome": "Persist checkable criterion rows and render their compact done summary while preserving legacy card reads.",
       "read_set": [
         "src/plangraph/planner/card.py",
-        "src/plangraph/keeper/store_cards.py",
         "src/plangraph/keeper/store_close.py",
         "src/plangraph/keeper/schema.py",
         "src/plangraph/keeper/schema_pg.py",
         "rust/test_support/keeper_postgres.rs",
-        "rust/plangraph-cli/tests/keeper_storage_schema.rs"
+        "rust/plangraph-cli/tests/keeper_storage_schema.rs",
+        "src/plangraph/keeper/store_create.py",
+        "src/plangraph/keeper/store_input.py",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/keeper/item_fields.py",
+        "src/plangraph/keeper/store_ops.py",
+        "docs/keeper-postgres.md",
+        "src/plangraph/keeper/api.py"
       ],
       "write_set": [
-        "rust/plangraph-cli/src/keeper_define.rs",
-        "rust/plangraph-cli/src/keeper_policy.rs",
-        "rust/plangraph-cli/src/keeper_policy/card_criteria.rs",
-        "rust/plangraph-cli/tests/card_criteria.rs",
-        "docs/KEEPER.md",
-        "docs/keeper-operations.md",
-        "docs/contract/keeper-contract-v1.json",
-        "docs-map.d/<fragment>.map",
-        "changelog.d/CARD-CRITERIA-ROWS.md"
+        "docs/specs/CARD-CRITERIA-ROWS.md",
+        "docs/specs/CARD-CRITERIA-ROWS.card.yaml",
+        "docs/specs/CARD-CRITERIA-ROWS.tree.tsv"
       ],
-      "exports": [
-        "criterion row id, text, check_ref, class, anti and stage",
-        "derived done_criteria",
-        "E1 criteria_round_trip_and_render_bounded_done_summary",
-        "B1 criteria_requires_a_code_row",
-        "X1 criteria_defers_unavailable_checks_and_blocks_close",
-        "X2 legacy_card_criteria_remain_readable_after_migration"
-      ],
+      "exports": [],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "git diff --check"
+        "if true; then printf '%s\\n' 'UNCLAIMABLE - native Keeper schema, item edit, evidence and close paths required' >&2; exit 1; fi"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test card_criteria",
+      "check_cmd": "if true; then printf '%s\\n' 'UNCLAIMABLE - native Keeper schema, item edit, evidence and close paths required' >&2; exit 1; fi",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

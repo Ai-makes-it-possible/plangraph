@@ -7,41 +7,34 @@
         "capabilities.toml",
         "docs/specs/CAPABILITIES-PER-CHANGE-FRAGMENTS.md",
         ".github/workflows/tests.yml",
-        "rust/pg-policy/src/lib.rs"
+        "rust/pg-policy/src/lib.rs",
+        "docs/specs/DUP-GATES.md",
+        "docs/specs/DUP-GATES.card.yaml",
+        "docs/specs/DUP-GATES.tree.tsv",
+        "docs/specs/CAPABILITIES-PER-CHANGE-FRAGMENTS.card.yaml",
+        "docs/specs/CAPABILITIES-PER-CHANGE-FRAGMENTS.tree.tsv",
+        "rust/plangraph-cli/src/ci_select/gate.rs"
       ],
       "write_set": [
-        "rust/pg-policy/src/main.rs",
-        "rust/pg-policy/src/capabilities.rs",
         "rust/pg-policy/src/capabilities_map.rs",
-        "rust/pg-policy/src/capabilities_syntax.rs",
         "rust/pg-policy/src/capabilities_tree.rs",
-        "rust/pg-policy/Cargo.toml",
-        "rust/Cargo.lock",
-        "rust/pg-policy/tests/capabilities_gate.rs",
-        "tools/hooks/pre-push",
+        "rust/pg-policy/tests/capabilities_fragments.rs",
         "docs/capabilities.md",
-        "docs/ci-gate.md",
-        "docs/rust-hooks.md",
-        "docs-map.d/<fragment>.map",
-        "CONTRIBUTING.md",
-        "rust/plangraph-cli/src/ci_select/gate.rs",
-        "changelog.d/capability-ownership-gate.md"
+        "changelog.d/capability-ownership-gate.md",
+        "docs-map.d/<fragment>.map"
       ],
       "exports": [
-        "pg-policy --capabilities --base REV --head REV",
-        "committed capabilities.d catalog",
-        "E1 independent_fragments_pass",
-        "B1 duplicate_fragment_key_names_both_paths",
-        "X1 second_implementation_refused_by_policy_and_pre_push",
-        "X2 repository_guards_run_capabilities_and_propagate_refusal"
+        "rust/pg-policy/tests/capabilities_fragments.rs:independent_fragments_pass",
+        "rust/pg-policy/tests/capabilities_fragments.rs:joined_duplicate_key_names_both_paths",
+        "rust/pg-policy/tests/capabilities_fragments.rs:fragment_owner_drives_second_implementation_refusal"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "git diff --check"
+        "if true; then printf '%s\\n' 'UNCLAIMABLE - DUP-GATES and fragment migration amendments required' >&2; exit 1; fi"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test capabilities_gate && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph repository_guards_run_capabilities",
+      "check_cmd": "# X1 independent_fragments_pass\n# X2 joined_duplicate_key_names_both_paths\n# X3 fragment_owner_drives_second_implementation_refusal\nif true; then printf '%s\\n' 'UNCLAIMABLE - DUP-GATES and fragment migration amendments required' >&2; exit 1; fi",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

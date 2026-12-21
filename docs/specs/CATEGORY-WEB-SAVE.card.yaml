@@ -9,30 +9,25 @@
         "src/plangraph/keeper/api_routes.py",
         "src/plangraph/keeper/store_tokens.py",
         "rust/plangraph-cli/src/keeper_policy.rs",
-        "docs/contract/keeper-contract-v1.json"
+        "docs/contract/keeper-contract-v1.json",
+        "docs/specs/CATEGORY-WEB-TABLE.md",
+        "docs/specs/CATEGORY-WEB-TABLE.card.yaml",
+        "docs/specs/CATEGORY-RANK-CORE.md",
+        "docs/specs/ITEM-CATEGORY-RANKED.card.yaml"
       ],
       "write_set": [
-        "rust/pg-category-table/src/browser.rs",
-        "rust/pg-category-table/tests/category_reorder_browser.rs",
-        "rust/plangraph-cli/tests/category_reorder_api.rs",
-        "docs/KEEPER.md",
-        "docs/keeper-operations.md",
-        "docs-map.d/<fragment>.map",
-        "changelog.d/CATEGORY-WEB-SAVE.md"
+        "docs/specs/CATEGORY-WEB-SAVE.md",
+        "docs/specs/CATEGORY-WEB-SAVE.card.yaml",
+        "docs/specs/CATEGORY-WEB-SAVE.tree.tsv"
       ],
-      "exports": [
-        "operator-approved category reorder outcome",
-        "E1 category_reorder_persists_after_router_drag_and_reload",
-        "B1 category_reorder_api_checks_role_project_and_revision",
-        "X1 category_reorder_waiver_keeps_table_read_only"
-      ],
+      "exports": [],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
-        "git diff --check"
+        "if true; then printf '%s\\n' 'UNCLAIMABLE - CATEGORY-WEB-TABLE and router browser-save or waiver decision required' >&2; exit 1; fi"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-category-table --test category_reorder_browser && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test category_reorder_api",
+      "check_cmd": "if true; then printf '%s\\n' 'UNCLAIMABLE - CATEGORY-WEB-TABLE and router browser-save or waiver decision required' >&2; exit 1; fi",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [
