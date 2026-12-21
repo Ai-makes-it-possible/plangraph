@@ -192,7 +192,7 @@ impl Objects {
     }
 
     /// Read original plan trailers when the work index suppresses cancellation metadata.
-    pub(super) fn raw_plan_items(&mut self, sha: &str) -> Read<Rc<Vec<String>>> {
+    pub(in crate::keeper_policy) fn raw_plan_items(&mut self, sha: &str) -> Read<Rc<Vec<String>>> {
         if let Some(items) = self.plans.get(sha) {
             return Ok(Rc::clone(items));
         }

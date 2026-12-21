@@ -109,11 +109,13 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
     if !root.status.success() {
         return Err("cannot locate checkout".into());
     }
+    let root = Path::new(std::str::from_utf8(&root.stdout)?.trim_end());
     // MERGE_HEAD is worktree-specific. Git also invokes commit-msg for merges.
     let merge = Command::new("git")
         .args(["rev-parse", "--verify", "-q", "MERGE_HEAD"])
         .output()?;
     if merge.status.success() {
+        writer_commit::check_staged_docs(root)?;
         return Ok(0);
     }
     if merge.status.code() != Some(1) {
@@ -260,14 +262,9 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
     if violations.is_empty() {
         if let Some(allowed) = std::env::var_os(writer_commit::ITEMS) {
             let allowed = allowed.to_str().ok_or("invalid writer item list")?;
-            let root = std::str::from_utf8(&root.stdout)?.trim_end();
-            writer_commit::check(
-                Path::new(root),
-                &gate_script,
-                &cleaned.stdout,
-                &block,
-                allowed,
-            )?;
+            writer_commit::check(root, &gate_script, &cleaned.stdout, &block, allowed)?;
+        } else {
+            writer_commit::check_staged_docs(root)?;
         }
     }
     Ok(i32::from(!violations.is_empty()))

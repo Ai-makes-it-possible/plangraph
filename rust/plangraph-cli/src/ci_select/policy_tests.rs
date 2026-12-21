@@ -3,6 +3,24 @@ use serde_json::{json, Value};
 
 use super::{evidence, gate, selection};
 
+/// A manually dispatched workflow retains the caller's explicit full selection.
+#[test]
+fn review_regression_ci_full_on_an_explicit_event() {
+    let argv = [
+        "--full",
+        "--event",
+        "workflow_dispatch",
+        "--head-ref",
+        "refs/heads/feature",
+    ]
+    .map(str::to_owned);
+    let args = super::args::Args::parse(&argv, &["full"], &["event", "head-ref"]).unwrap();
+    assert_eq!(
+        super::command::selection_mode(&args, args.candidate().unwrap()),
+        (true, false)
+    );
+}
+
 #[test]
 fn ci_select_always_job_list_has_all_four_policy_checks() {
     assert_eq!(
@@ -77,6 +95,7 @@ fn ci_select_selection_golden() {
                 | "src/plangraph/keeper/store_create.py"
                 | "src/plangraph/keeper/store_input.py"
                 | "src/plangraph/keeper/store_tiers.py"
+                | "examples/batch/demo-source.md"
                 | "tools/apply_batch.py"
                 | "tools/apply_batch_atomic.py"
                 | "tools/apply_batch_transport.py"
@@ -276,12 +295,23 @@ fn ci_select_landing_and_duplicate_evidence() {
     assert!(evidence::landing(&[auth, built, refused], &tree, 12).is_none());
     let statuses = [json!({"context": "train-ci", "state": "success",
         "creator": {"login": "github-actions[bot]"}, "description": format!("{tree} pr 37 run 12 attempt 1")})];
+    let runs = json!({"workflow_runs": [{"id": 12, "head_sha": tree, "event": "pull_request",
+        "status": "completed", "conclusion": "success", "run_attempt": 1}]});
     assert_eq!(
-        evidence::duplicate(&statuses, &tree, 37, 15),
+        evidence::duplicate(&statuses, &runs, &tree, &tree, 37, 15),
         Some("success")
     );
-    assert_eq!(evidence::duplicate(&statuses, &tree, 37, 12), None);
-    assert_eq!(evidence::duplicate(&statuses, &tree, 36, 15), None);
+    for (runs, head, pr, run) in [
+        (&Value::Null, tree.as_str(), 37, 15),
+        (&runs, "wrong head", 37, 15),
+        (&runs, tree.as_str(), 37, 12),
+        (&runs, tree.as_str(), 36, 15),
+    ] {
+        assert_eq!(
+            evidence::duplicate(&statuses, runs, head, &tree, pr, run),
+            None
+        );
+    }
 }
 
 /// Replay the old gate's tests, with the approved removal of the Windows requirement.

@@ -1,0 +1,4 @@
+rust/pg-hook/src/pre_push/ancestry.rs	write	-	Git::check	changed
+rust/plangraph-cli/tests/pre_push_open_pr/policy.rs	write	-	live pre-push bridge regression	changed
+docs/rust-hooks.md	write	-	user-facing behavior	changed
+changelog.d/LE-BATCH-FAST-CHECKS-STOP-AT-OPEN-PR-MERGED.md	write	-	change entry	new

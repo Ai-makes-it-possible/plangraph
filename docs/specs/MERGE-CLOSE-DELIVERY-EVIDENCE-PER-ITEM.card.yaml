@@ -1,0 +1,31 @@
+project: plangraph
+cards:
+  MERGE-CLOSE-DELIVERY-EVIDENCE-PER-ITEM:
+    outcome: Attribute automatic Keeper close evidence to the item whose commits delivered it.
+    read_set:
+      - src/plangraph/keeper/context_sources.py
+      - src/plangraph/keeper/store_waiver.py
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/observations.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs
+      - rust/plangraph-cli/src/keeper_policy/deploy_snapshot/topology.rs
+    write_set:
+      - rust/plangraph-cli/src/keeper_policy/deploy_snapshot.rs
+      - rust/plangraph-cli/src/keeper_policy/deploy_snapshot/topology.rs
+      - rust/plangraph-cli/src/keeper_policy/deploy_snapshot/objects.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery.rs
+      - docs/keeper-operations.md
+      - changelog.d/MERGE-CLOSE-DELIVERY-EVIDENCE-PER-ITEM.md
+    exports:
+      - Frozen close refusal spec_only_landing
+    forbid_paths:
+      - src/plangraph/keeper/
+    smoke_checks:
+      - git diff --check
+    check_cmd: >-
+      cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch
+    heldout_check: null
+    window_class: 128k
+    risk_tags: [public-contract, live-step]
+    estimate_tokens: 16000

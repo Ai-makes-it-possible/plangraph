@@ -363,7 +363,7 @@ fn state_of(record: &RunRecord) -> &Path {
 }
 type Prepared = (
     String,
-    crate::launch::LaunchSpec,
+    crate::launch::PreparedLaunch,
     Option<crate::cli_review::Dispatch>,
     Option<Value>,
 );
@@ -408,7 +408,7 @@ fn prepare(
             ));
         }
     }
-    let review = crate::prompt::prepare_launch_group(args, leg, &mut launch, false, group)?;
+    let review = crate::prompt::prepare_launch_group(args, leg, &mut launch.spec, false, group)?;
     crate::launch::verify_review_head(&request, review.as_ref())?;
     if let Some(dispatch) = &review {
         if value["head_sha"]
@@ -450,7 +450,11 @@ fn advance(
         .and_then(Path::parent)
         .unwrap();
     let run_id = value["run_id"].as_str().unwrap();
-    let (job_id, mut launch, review, writers) = prepared;
+    let (job_id, prepared_launch, review, writers) = prepared;
+    let crate::launch::PreparedLaunch {
+        spec: mut launch,
+        cargo_target,
+    } = prepared_launch;
     let mut metadata = json!({"cwd":launch.cwd});
     let mut plan = value["plan"].clone();
     if crate::seat_fallback::bind_coverage(&mut plan, &value["seat_group"], &leg)? {
@@ -586,7 +590,8 @@ fn advance(
         group,
         followup.take(),
     );
-    let finish = crate::review_cargo::finishing(state_of(record), run_id, &launch.env, finish);
+    let finish =
+        crate::review_cargo::finishing(state_of(record), run_id, &launch.env, cargo_target, finish);
     Ok(RunSpec {
         run_id: run_id.into(),
         job_id,
@@ -801,7 +806,7 @@ mod tests {
             &previous,
             1,
             leg.clone(),
-            (new_job_id(), launch, review, None),
+            (new_job_id(), launch.into(), review, None),
             None,
             None,
             &mut None,
@@ -924,7 +929,7 @@ mod tests {
             &previous,
             1,
             leg.clone(),
-            (new_job_id(), launch, review, None),
+            (new_job_id(), launch.into(), review, None),
             None,
             slot,
             &mut None,

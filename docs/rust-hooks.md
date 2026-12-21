@@ -85,8 +85,8 @@ so its changelog check can run without a nested Cargo build.
 
 The `rust/pg-hook/**` rule maps the hook crate to this doc. The shared workspace
 manifest and lock file remain unmapped under the docs map's shared-file policy.
-The writer commit hook checks documentation against its proposed commit tree
-through the shared Rust checker.
+The commit hook checks the staged tree with CI's Rust docs-map policy. Its test publishes
+the gate script through the shared fixture writer. The writer gate also verifies the changelog.
 Merge policy tests retain the unique crate-local mapping and its existing doc,
 and preserve all workspace members in main's path order, including `pg-reap`.
 Hook ports, property tests, 14-day zero-diff observation, rollback canary and settings
@@ -192,7 +192,7 @@ into the checkout's `tools/hooks`, and sets worktree-scoped `core.hooksPath` to 
 (including its existing pre-push). Re-run after changing the Rust entry point or validator.
 The installer snapshots `tools/ci_commit_gate.py` into the ignored
 `tools/hooks/.commit-msg-gate`; the binary calls that installed validator: both CI and Git use `message_violations` for Writer, strict Hand-Edit,
-and `Changelog: skip (<reason>)` validation. An active merge (`MERGE_HEAD`) bypasses the hook.
+and `Changelog: skip (<reason>)` validation. An active merge (`MERGE_HEAD`) bypasses trailer checks and still runs the staged docs-map check.
 Missing files, interpreters, and failed Git probes refuse the commit.
 Git editor comments are stripped for validation with `git stripspace --strip-comments`
 (respecting `core.commentChar` and `core.commentString`); the original message file stays intact.
@@ -380,8 +380,8 @@ SHA in `PLANGRAPH_WRITER_LAUNCH_BASE`. The rule covers the first push,
 including before any PR exists or when GitHub is unavailable.
 
 Other branches use the live open-PR snapshot and exact folds from their
-recognized PR plan or local batch record. An advanced foreign PR still counts
-when it contains the merged parent. A malformed snapshot refuses the push.
+recognized PR plan or local batch record. A foreign PR counts if it contains
+the parent and lacks the merge itself. A malformed snapshot refuses the push.
 The checker accepts `--snapshot BASE HEAD OPEN_HEADS FOLDED_HEADS CWD` to
 evaluate the same ancestry policy with files. An empty folded-heads or
 working-directory argument uses no folded parts or the current directory.

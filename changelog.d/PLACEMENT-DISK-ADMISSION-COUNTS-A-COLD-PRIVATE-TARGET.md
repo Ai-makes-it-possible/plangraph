@@ -1,0 +1,1 @@
+Unix reviews on hosts with configured build mounts use a private target under per-run launch scratch. Discarded preparations release their private target, and the supervisor reclaims the targets it receives after the review closes. Hosts without configured build mounts retain their existing targets. Writer and review-probe Cargo admission stay on their existing paths.
