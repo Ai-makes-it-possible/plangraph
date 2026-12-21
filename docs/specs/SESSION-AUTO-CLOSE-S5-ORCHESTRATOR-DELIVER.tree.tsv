@@ -1,8 +1,19 @@
-path	disposition	budget	entry_points	label
-skills/unattended-orchestration/cards/batch.md	write	24	E1 fleet delivery	changed
-skills/phase-batch-orchestration/SKILL.md	write	19	E1 phase handoff	changed
-skills/batch-writer/SKILL.md	write	18	E1 same-session follow-up	changed
-skills/batch-writer/references/procedures.md	write	24	E1 head-bound fix steps	changed
-docs/skills/rule-disposition.md	write	12	B1 align applicable rule references	changed
-changelog.d/SESSION-AUTO-CLOSE-S5.md	write	8	B1 document publishing step	new
-docs/general-skills.md	write	8	E1 fleet delivery procedure pointer	changed
+path	disposition	required	row IDs	label
+skills/unattended-orchestration/cards/batch.md	write	yes	E1	changed
+skills/phase-batch-orchestration/SKILL.md	write	yes	E1	changed
+skills/batch-writer/SKILL.md	write	yes	E1	changed
+skills/batch-writer/references/procedures.md	write	yes	E1	changed
+docs/skills/rule-disposition.md	write	yes	B1	changed
+changelog.d/SESSION-AUTO-CLOSE-S5.md	write	yes	B1	new
+docs/general-skills.md	write	yes	E1	changed
+rust/pg-policy/tests/repository_configuration.rs	write	yes	E1 B1 X1	new
+docs/SESSION-LIFECYCLE.md	read	yes	E1	reference
+docs/specs/FIX-ROUND-RESUME-THROUGH-SPAWNER.md	read	yes	E1	reference
+tests/test_skill_rule_disposition.py	read	yes	E1	reference
+skills/unattended-orchestration/cards/batch.md	read	yes	E1	reference
+skills/phase-batch-orchestration/SKILL.md	read	yes	E1	reference
+skills/batch-writer/SKILL.md	read	yes	E1	reference
+skills/batch-writer/references/procedures.md	read	yes	E1	reference
+docs/skills/rule-disposition.md	read	yes	E1	reference
+docs/general-skills.md	read	yes	E1	reference
+rust/pg-policy/tests/repository_configuration.rs	read	yes	E1	reference

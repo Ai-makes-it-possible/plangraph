@@ -1,4 +1,13 @@
-path	disposition	budget	entry_points	label
-docs/state-shadow.md	write	32	E1 B1 cutover results and transcript measurements	changed
-docs/session-cutover-model.md	write	28	E2 E3 B2 B3 activation and handoff evidence	changed
-changelog.d/SESSION-STATE-AUTOMATION.md	write	8	B3 deployment evidence reference	new
+path	disposition	required	row IDs	label
+docs/state-shadow.md	write	yes	E1 B1	changed
+docs/session-cutover-model.md	write	yes	E2 E3 B2 B3	changed
+changelog.d/SESSION-STATE-AUTOMATION.md	write	yes	B3	new
+docs/session-state-cutover-evidence.tsv	write	yes	E1 E2 E3 B1 B2	new
+rust/plangraph-cli/src/state_shadow/mod.rs	read	yes	E1	reference
+rust/plangraph-cli/src/state_shadow/journal.rs	read	yes	E1	reference
+rust/plangraph-cli/src/state_shadow/wake.rs	read	yes	E1	reference
+rust/pg-spawnd/src/session/restart/successor.rs	read	yes	E1	reference
+docs/specs/SSA-CUT-TIME-BUDGET.md	read	yes	E1	reference
+docs/state-shadow.md	read	yes	E1	reference
+docs/session-cutover-model.md	read	yes	E1	reference
+rust/worker/src/attempt.rs	read	yes	E1	reference

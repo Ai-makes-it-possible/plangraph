@@ -27,7 +27,8 @@
       "risk_tags": [
         "live-step"
       ],
-      "estimate_tokens": 6200
+      "estimate_tokens": 6200,
+      "check_kind": "regression"
     }
   },
   "spec_facts": {

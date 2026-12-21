@@ -13,7 +13,8 @@
         "rust/plangraph-cli/src/feeder/runtime/capacity_line.rs",
         "rust/plangraph-cli/tests/feeder.rs",
         "docs/writer-feeder.md",
-        "rust/plangraph-cli/tests/feeder_support/mod.rs"
+        "rust/plangraph-cli/tests/feeder_support/mod.rs",
+        "rust/plangraph-cli/src/feeder/run.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/feeder/sources.rs",
@@ -25,7 +26,8 @@
         "changelog.d/SESSION-AUTO-CLOSE-S3.md",
         "rust/plangraph-cli/tests/feeder_support/mod.rs",
         "rust/plangraph-cli/src/feeder/resume_markers.rs",
-        "docs-map.d/<fragment>.map"
+        "rust/plangraph-cli/src/feeder/run.rs",
+        "rust/plangraph-cli/src/feeder/lanes.rs"
       ],
       "forbid_paths": [
         ".github/",
@@ -34,7 +36,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder",
+      "check_cmd": "cargo nextest run --offline --locked --manifest-path rust/Cargo.toml --no-tests=fail -p plangraph-cli -E 'binary(=feeder) & test(=stopped_lane_releases_slot_and_retains_ownership)'",
       "window_class": "128k",
       "risk_tags": [
         "public-contract"
@@ -52,7 +54,17 @@
         "acceptance": "B1",
         "path": "rust/plangraph-cli/tests/feeder.rs",
         "name": "stopped_lane_releases_slot_and_retains_ownership",
-        "label": "changed"
+        "label": "new",
+        "detail": "Cover stopped PS rows, duplicate stale live rows and absent live rows with retained admission evidence. Verify exactly one resumable count, no running slot or RAM charge and continued item/file exclusion. Verify a newer running launch supersedes stale stopped evidence.",
+        "cargo_target": "feeder",
+        "test_path": "stopped_lane_releases_slot_and_retains_ownership"
+      }
+    ],
+    "docs_map_prerequisites": [
+      {
+        "owner": "docs-map owner",
+        "source": "rust/plangraph-cli/src/feeder/resume_markers.rs",
+        "target": "docs/writer-feeder.md"
       }
     ]
   }

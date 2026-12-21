@@ -1,15 +1,34 @@
-path	disposition	budget	entry_points	label
-skills/review/SKILL.md	write	18	E1 evidence class	changed
-src/plangraph/review/review_brief.md	write	22	E1 evidence policy and context	changed
-rust/pg-spawnd/src/native_writer_review.rs	write	35	E1 exact-head evidence context	changed
-rust/pg-spawnd/src/round_progress_verdict.rs	write	44	E2 structured verdict reduction	changed
-rust/pg-spawnd/src/native_writer.rs	write	20	E2 native count and disposition	changed
-rust/worker-core/src/review_text.rs	write	49	E2 review verdict normalization	changed
-rust/pg-spawnd/src/round_progress_tests.rs	write	70	X1 E2 B1 evidence_only_counts_zero_without_request_changes	changed
-rust/worker-core/src/review_text_tests.rs	write	65	X2 E2 B1 standalone_evidence_does_not_override_code_or_guard_failure	changed
-rust/pg-spawnd/src/native_writer_host_review_tests.rs	write	65	X3 E1 B2 review_prompt_includes_head_bound_route_and_fast_check_paths	changed
-docs/REVIEW-METHOD.md	write	20	E1 E2 evidence distinction	changed
-docs/native-writer-progress-admission.md	write	20	E2 backwards compatible verdict schema	changed
-docs/native-codex-writer.md	write	17	E2 native count behavior	changed
-docs/SPAWNER.md	write	15	E1 context producer	changed
-changelog.d/LE-SEAT-COUNTS-MISSING-LIVE-EVIDENCE-AS-WRITER-MED.md	write	8	B1 B2 release step	new
+path	disposition	required	row IDs	label
+skills/review/SKILL.md	write	yes	E1	changed
+src/plangraph/review/review_brief.md	write	yes	E1	changed
+rust/pg-spawnd/src/native_writer_review.rs	write	yes	E1	changed
+rust/pg-spawnd/src/round_progress_verdict.rs	write	yes	E2	changed
+rust/pg-spawnd/src/native_writer.rs	write	yes	E2	changed
+rust/worker-core/src/review_text.rs	write	yes	E2	changed
+rust/pg-spawnd/src/round_progress_tests.rs	write	yes	E2 B1 X1	new
+rust/worker-core/src/review_text_tests.rs	write	yes	E2 B1 X2	new
+rust/pg-spawnd/src/native_writer_host_review_tests.rs	write	yes	E1 B2 X3	new
+docs/REVIEW-METHOD.md	write	yes	E1 E2	changed
+docs/native-writer-progress-admission.md	write	yes	E2	changed
+docs/native-codex-writer.md	write	yes	E2	changed
+changelog.d/LE-SEAT-COUNTS-MISSING-LIVE-EVIDENCE-AS-WRITER-MED.md	write	yes	B1 B2	new
+rust/pg-spawnd/src/native_review_verdict.rs	write	yes	E2 B1 X4	new
+docs/specs/FIX-ROUNDS-ESCALATE-AFTER-THREE.md	read	yes	E1	reference
+rust/worker-core/src/writer_families.rs	read	yes	E1	reference
+rust/pg-spawnd/src/pre_review.rs	read	yes	E1	reference
+skills/review/SKILL.md	read	yes	E1	reference
+src/plangraph/review/review_brief.md	read	yes	E1	reference
+rust/pg-spawnd/src/native_writer_review.rs	read	yes	E1	reference
+rust/pg-spawnd/src/round_progress_verdict.rs	read	yes	E1	reference
+rust/pg-spawnd/src/native_writer.rs	read	yes	E1	reference
+rust/worker-core/src/review_text.rs	read	yes	E1	reference
+rust/pg-spawnd/src/round_progress_tests.rs	read	yes	E1	reference
+rust/worker-core/src/review_text_tests.rs	read	yes	E1	reference
+rust/pg-spawnd/src/native_writer_host_review_tests.rs	read	yes	E1	reference
+docs/REVIEW-METHOD.md	read	yes	E1	reference
+docs/native-writer-progress-admission.md	read	yes	E1	reference
+docs/native-codex-writer.md	read	yes	E1	reference
+docs/SPAWNER.md	read	yes	E1	reference
+rust/worker-core/src/review_split.rs	read	yes	E1	reference
+rust/pg-spawnd/src/native_review_verdict.rs	read	yes	E1	reference
+rust/pg-spawnd/src/review_artifacts.rs	read	yes	E1	reference

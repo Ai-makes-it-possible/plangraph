@@ -1,14 +1,28 @@
-path	disposition	budget	entry_points	label
-rust/pg-spawnd/src/batch_writer_brief.rs	write	44	E1 expand and validate review context	changed
-rust/pg-spawnd/src/cli_review.rs	write	25	E1 E2 dispatch	changed
-rust/pg-spawnd/src/cli_review_checkout.rs	write	34	E2 checkout binding	changed
-rust/pg-spawnd/src/review_read_only.rs	write	150	E2 search command policy	new
-rust/pg-spawnd/src/review_retry.rs	write	25	E1 E2 fallback enforcement	changed
-rust/pg-spawnd/src/cli_review_tests.rs	write	65	X1 E1 B1 unfilled_item_key_is_refused_before_seat_spawn	changed
-rust/pg-spawnd/tests/agy_review_spawn.rs	write	90	X2 E2 B2 review_seat_can_search_checkout_but_cannot_write	changed
-docs/SPAWNER.md	write	20	E1 E2 review launch permissions	changed
-docs/REVIEW-METHOD.md	write	18	E1 E2 review context and search	changed
-capabilities.toml	write	5	E2 seat search behavior	changed
-docs-map.d/<fragment>.map	write	2	E2 new source map, resolve canonical path before dispatch	new
-changelog.d/LE-SEAT-BRIEF-FILLED-AND-READ-ONLY-SEARCH.md	write	8	B1 B2 review launcher deploy	new
-rust/pg-spawnd/src/main.rs	write	4	E2 module declaration	changed
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/batch_writer_brief.rs	write	yes	E1	changed
+rust/pg-spawnd/src/cli_review.rs	write	yes	E1 E2	changed
+rust/pg-spawnd/src/cli_review_checkout.rs	write	yes	E2	changed
+rust/pg-spawnd/src/cli_review_tests.rs	write	yes	E1 B1 X1	new
+rust/pg-spawnd/tests/agy_review_spawn.rs	write	yes	E2 B2 X2	new
+docs/REVIEW-METHOD.md	write	yes	E1 E2	changed
+capabilities.toml	write	yes	E2	changed
+changelog.d/LE-SEAT-BRIEF-FILLED-AND-READ-ONLY-SEARCH.md	write	yes	B1 B2	new
+rust/pg-spawnd/src/prompt.rs	write	yes	E1 E2	changed
+rust/pg-spawnd/src/agent_read_tools.rs	write	yes	E2	new
+src/plangraph/review/review_brief.md	read	yes	E1	reference
+rust/pg-spawnd/src/pre_review.rs	read	yes	E1	reference
+rust/pg-spawnd/src/native_writer_review.rs	read	yes	E1	reference
+rust/pg-spawnd/src/review_part_launch.rs	read	yes	E1	reference
+rust/worker-core/src/workspace_resolver.rs	read	yes	E1	reference
+rust/pg-spawnd/src/batch_writer_brief.rs	read	yes	E1	reference
+rust/pg-spawnd/src/cli_review.rs	read	yes	E1	reference
+rust/pg-spawnd/src/cli_review_checkout.rs	read	yes	E1	reference
+rust/pg-spawnd/src/review_retry.rs	read	yes	E1	reference
+rust/pg-spawnd/src/cli_review_tests.rs	read	yes	E1	reference
+rust/pg-spawnd/tests/agy_review_spawn.rs	read	yes	E1	reference
+docs/SPAWNER.md	read	yes	E1	reference
+docs/REVIEW-METHOD.md	read	yes	E1	reference
+capabilities.toml	read	yes	E1	reference
+rust/pg-spawnd/src/main.rs	read	yes	E1	reference
+src/plangraph/spawner/opencode_isolation.py	read	yes	E1	reference
+docs/specs/LE-CODE-NAVIGATION-DONE-ITEMS-NEVER-REACHED-THE-WRITER-HOSTS.md	read	yes	E1	reference

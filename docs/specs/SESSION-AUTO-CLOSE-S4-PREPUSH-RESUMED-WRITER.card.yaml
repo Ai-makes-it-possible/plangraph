@@ -12,14 +12,16 @@
         "docs/specs/FIX-ROUND-RESUME-THROUGH-SPAWNER.md",
         "rust/pg-hook/src/pre_push.rs",
         "rust/pg-hook/tests/pre_push.rs",
-        "docs/rust-hooks.md"
+        "docs/rust-hooks.md",
+        "rust/pg-session-resume/src/lib.rs"
       ],
       "write_set": [
         "rust/pg-hook/src/pre_push.rs",
-        "rust/pg-hook/src/pre_push/resumed_writer.rs",
         "rust/pg-hook/tests/pre_push.rs",
         "docs/rust-hooks.md",
-        "changelog.d/SESSION-AUTO-CLOSE-S4.md"
+        "changelog.d/SESSION-AUTO-CLOSE-S4.md",
+        "rust/pg-hook/Cargo.toml",
+        "rust/Cargo.lock"
       ],
       "forbid_paths": [
         ".github/",
@@ -28,7 +30,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-hook --test pre_push",
+      "check_cmd": "cargo nextest run --offline --locked --manifest-path rust/Cargo.toml --no-tests=fail -p pg-hook -E 'binary(=pre_push) & test(=resumed_lane_writer_requires_a_matching_findings_receipt)'",
       "window_class": "128k",
       "risk_tags": [
         "auth",
@@ -47,7 +49,10 @@
         "acceptance": "B1",
         "path": "rust/pg-hook/tests/pre_push.rs",
         "name": "resumed_lane_writer_requires_a_matching_findings_receipt",
-        "label": "changed"
+        "label": "new",
+        "detail": "Drive the real lane pre-push command with the prerequisite ordinary-admission fixtures. Verify known ordinary and acknowledged resumed pass, unknown remains refused, and mismatched handle, lane, reviewed head or prompt refuses on both remote and offline paths.",
+        "cargo_target": "pre_push",
+        "test_path": "resumed_lane_writer_requires_a_matching_findings_receipt"
       }
     ]
   }

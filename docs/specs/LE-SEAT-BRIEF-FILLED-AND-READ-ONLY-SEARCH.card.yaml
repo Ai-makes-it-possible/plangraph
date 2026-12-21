@@ -18,22 +18,21 @@
         "docs/SPAWNER.md",
         "docs/REVIEW-METHOD.md",
         "capabilities.toml",
-        "rust/pg-spawnd/src/main.rs"
+        "rust/pg-spawnd/src/main.rs",
+        "src/plangraph/spawner/opencode_isolation.py",
+        "docs/specs/LE-CODE-NAVIGATION-DONE-ITEMS-NEVER-REACHED-THE-WRITER-HOSTS.md"
       ],
       "write_set": [
         "rust/pg-spawnd/src/batch_writer_brief.rs",
         "rust/pg-spawnd/src/cli_review.rs",
         "rust/pg-spawnd/src/cli_review_checkout.rs",
-        "rust/pg-spawnd/src/review_read_only.rs",
-        "rust/pg-spawnd/src/review_retry.rs",
         "rust/pg-spawnd/src/cli_review_tests.rs",
         "rust/pg-spawnd/tests/agy_review_spawn.rs",
-        "docs/SPAWNER.md",
         "docs/REVIEW-METHOD.md",
         "capabilities.toml",
-        "docs-map.d/<fragment>.map",
         "changelog.d/LE-SEAT-BRIEF-FILLED-AND-READ-ONLY-SEARCH.md",
-        "rust/pg-spawnd/src/main.rs"
+        "rust/pg-spawnd/src/prompt.rs",
+        "rust/pg-spawnd/src/agent_read_tools.rs"
       ],
       "forbid_paths": [
         ".github/",
@@ -42,7 +41,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-spawnd cli_review && cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test agy_review_spawn",
+      "check_cmd": "for selected in 'binary(=pg-spawnd) & test(=cli_review::tests::unfilled_item_key_is_refused_before_seat_spawn)' 'binary(=agy_review_spawn) & test(=review_seat_can_search_checkout_but_cannot_write)'; do cargo nextest run --offline --locked --manifest-path rust/Cargo.toml --no-tests=fail -p pg-spawnd -E \"$selected\" || exit $?; done",
       "window_class": "128k",
       "risk_tags": [
         "auth",
@@ -61,7 +60,10 @@
         "acceptance": "B1",
         "path": "rust/pg-spawnd/src/cli_review_tests.rs",
         "name": "unfilled_item_key_is_refused_before_seat_spawn",
-        "label": "changed"
+        "label": "new",
+        "detail": "Drive first and fallback prompt transport with an unresolved item_key embedded in a declared field and prove no child. A fully resolved field and a literal variable in the appended source pass the template gate.",
+        "cargo_target": "pg-spawnd",
+        "test_path": "cli_review::tests::unfilled_item_key_is_refused_before_seat_spawn"
       },
       {
         "id": "X2",
@@ -71,7 +73,17 @@
         "acceptance": "B2",
         "path": "rust/pg-spawnd/tests/agy_review_spawn.rs",
         "name": "review_seat_can_search_checkout_but_cannot_write",
-        "label": "changed"
+        "label": "new",
+        "detail": "Use the selected tools-enabled fixture through the shared review policy. Verify all three searches run inside the checkout and a representative write is refused.",
+        "cargo_target": "agy_review_spawn",
+        "test_path": "review_seat_can_search_checkout_but_cannot_write"
+      }
+    ],
+    "docs_map_prerequisites": [
+      {
+        "owner": "prerequisite",
+        "source": "rust/pg-spawnd/src/agent_read_tools.rs",
+        "target": "docs/REVIEW-METHOD.md"
       }
     ]
   }

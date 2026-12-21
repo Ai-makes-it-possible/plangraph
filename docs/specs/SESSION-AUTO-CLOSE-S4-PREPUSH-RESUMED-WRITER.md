@@ -1,10 +1,10 @@
 # SESSION-AUTO-CLOSE-S4-PREPUSH-RESUMED-WRITER
 
-- plan_source — Supplied keeper item `plangraph:SESSION-AUTO-CLOSE-S4-PREPUSH-RESUMED-WRITER`, batch sb13-1102, 2026-12-21 12.33 UTC.
-- base commit — `38e38aaee`.
-- card SHA-256 — `7fef4a6e902285bc5298348c27c427876c87f2b58fd24c8db7ac8142703ce5e4`.
-- tree SHA-256 — `219b9ca7124a86e067163f8e70c7258c8748c3e7c2670761980ee8e4cc1ec600`.
-- evidence_after_deploy — Required. Use an authorized lane fixture for the positive and negative push paths after gate release.
+- plan_source. Supplied keeper item plangraph:SESSION-AUTO-CLOSE-S4-PREPUSH-RESUMED-WRITER, batch sb13-1102, 2026-12-21 12.33 UTC. Brief SHA-256 3e877a3704b3561587b0539ced6326bd282df9be537d1538e94341fe95e7c300
+- base commit. 38e38aaeec06debd679eec24dfd8741763d6d1ad
+- card SHA-256. fb843a7985e5beb95251a3c4b33e9e2c03f0ed4b45853fc3b0e62f688abc268a
+- tree SHA-256. 8adfc635381003a2565997671ab64f997774fdf9aa0a3cb9be85f9420ebec07b
+- evidence_after_deploy. Required. Use an authorized lane fixture for the positive and negative push paths after gate release.
 
 ## Objective
 
@@ -12,23 +12,25 @@ Recognize a proved same-session fix round at the writer’s pre-push gate.
 
 ## Decision sources
 
-D-6826 assigns the gate to the writer-flow owner and requires a routing D-id for edits. Main’s tools/hooks/pre-push:244 delegates open-PR checks to Rust. Its trailer validator checks writer identity shape only at tools/ci_commit_gate.py:527. A recorded resume does not establish separate push authority.
+D-6826 assigns gate authority to the writer-flow owner and requires a routing D-id. tools/hooks/pre-push:259 and tools/hooks/pre-push:264 run the Python trailer gate before dispatching the Rust open-PR command. On main, rust/pg-hook/src/pre_push.rs:108 classifies branch or launch-base shape for ancestry. It does not authenticate a writer. The ordinary-writer admission source is a prerequisite that the gate owner must land or identify with a reviewed head and route before this card is admitted.
 
 ## State and ownership
 
-Consume a completed resume receipt and its numbered findings pair from the lifecycle owner. Bind current writer identity, lane, reviewed parent, worktree and round, and use the receipt’s exact prompt comparison. The pushed fix commit can differ from the reviewed parent. A caller-provided handle or arbitrary findings path cannot grant access. Unknown, stale, unacknowledged or mismatched resume evidence gets no exception. Existing ordinary writer authority and all other push checks still apply.
+The prerequisite Rust gate owns ordinary writer identity and unknown-session refusal. It supplies the verified writer run, original session, lane, worktree, reviewed head and round from trusted local admission. Neither a trailer shape nor an environment flag can create that proof. In this slice a resumed writer presents the same admission and a matching acknowledged lifecycle receipt. Bind the pushed head’s ancestry to the reviewed parent and the exact findings pair. Refuse unknown, unbound, stale or unacknowledged evidence. No fallthrough or offline shortcut grants access outside ordinary admission.
 
 ## Call paths
 
-E1. At the existing Rust pre-push entry rust/pg-hook/src/pre_push.rs::run_with_prior_ci, add the managed lane writer check before an offline or remote PR result can grant passage. The installed tools/hooks/pre-push:537 lane path already invokes that entry through the CLI. Published receipt refs and train admission stay on their existing path.
+- E1. Wire a resumed-writer arm into the prerequisite’s ordinary-writer decision in rust/pg-hook/src/pre_push.rs::run_with_prior_ci before remote or offline ancestry checks. This is the existing lane route through tools/hooks/pre-push:264 and tools/hooks/pre-push:538. The gate owner confirms the prerequisite covers every managed lane path before dispatch. Preserve Python trailer checking, fast-check verification and ordinary writer decisions.
 
 ## Reuse
 
-Reuse the settled receipt from SESSION-CLOSE-RESUME-ON-FINDINGS and the reviewed-head pair from SESSION-CLOSE-FINDINGS-CONTRACT. Read the same receipt schema and check the facts it proves through the lifecycle owner’s public reader if it lands in that crate. Keep the current Git ancestry and exact-head fast-check gates.
+Use the lifecycle owner’s public settled receipt reader from SESSION-CLOSE-RESUME-ON-FINDINGS as a Rust library dependency. Add the path dependency to rust/pg-hook/Cargo.toml and update rust/Cargo.lock. Consume the reviewed-head pair from SESSION-CLOSE-FINDINGS-CONTRACT. The Rust pre-push path owns this use and the trust policy. The data reader handles bound evidence.
 
 ## Tests
 
-- **X1 · E1 · B1 · changed** — `rust/pg-hook/tests/pre_push.rs` / `resumed_lane_writer_requires_a_matching_findings_receipt`. Drive the production gate with admitted ordinary and resumed writers and a rejected unknown writer. Include stale review head, wrong identity or worktree, modified prompt, and an offline GitHub check.
+The renderer’s changed marker denotes a check affected by the implementation. The test status and tree label identify whether its function is new on this base.
+
+- X1. E1, changed. cargo target pre_push::resumed_lane_writer_requires_a_matching_findings_receipt. Asserts B1's observable. New test in rust/pg-hook/tests/pre_push.rs. Drive the real lane pre-push command with the prerequisite ordinary-admission fixtures. Verify known ordinary and acknowledged resumed pass, unknown remains refused, and mismatched handle, lane, reviewed head or prompt refuses on both remote and offline paths.
 
 ## Non-goals
 
@@ -36,10 +38,12 @@ Keep the existing Python hook and its gate dispatch intact. Keep reviewer identi
 
 ## Acceptance
 
-B1. Check the real lane pre-push behavior and confirm a denied session receives no bypass. Gate owner signs off on exact paths and accepted evidence source before rollout.
+| Row | Entry | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | Check the real lane pre-push behavior and confirm a denied session receives no bypass. Gate owner signs off on exact paths and accepted evidence source before rollout. | X1 |
 
-Run `cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-hook --test pre_push`.
+Run the card’s check command: `cargo nextest run --offline --locked --manifest-path rust/Cargo.toml --no-tests=fail -p pg-hook -E 'binary(=pre_push) & test(=resumed_lane_writer_requires_a_matching_findings_receipt)'`.
 
 ## Open questions
 
-- Q1. What proves ordinary writer identity at this gate? A (default) The writer-flow owner names its trusted admission source and maps the existing checks before adding resumed-writer handling. B Land the parent writer-flow gate first and extend it once a runtime source exists. What receipt interface should the gate consume? A (default) The lifecycle owner’s versioned public receipt via an existing CLI boundary. B A shared reader as a separately scoped dependency edit.
+- Q1. Which reviewed writer-flow gate provides ordinary identity and unknown-session refusal? A (default) Land the writer-flow owner’s prerequisite first and bind the tested integration to its typed source and exact path. B If a different gate is selected, amend and review this card’s scope and tests before dispatch. The branch classifier on the base supplies no identity. Hold dispatch until the prerequisite is resolved.

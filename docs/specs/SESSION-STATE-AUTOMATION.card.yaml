@@ -10,12 +10,14 @@
         "rust/pg-spawnd/src/session/restart/successor.rs",
         "docs/specs/SSA-CUT-TIME-BUDGET.md",
         "docs/state-shadow.md",
-        "docs/session-cutover-model.md"
+        "docs/session-cutover-model.md",
+        "rust/worker/src/attempt.rs"
       ],
       "write_set": [
         "docs/state-shadow.md",
         "docs/session-cutover-model.md",
-        "changelog.d/SESSION-STATE-AUTOMATION.md"
+        "changelog.d/SESSION-STATE-AUTOMATION.md",
+        "docs/session-state-cutover-evidence.tsv"
       ],
       "forbid_paths": [
         ".github/",
@@ -24,13 +26,14 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-session-cutover-model",
+      "check_cmd": "awk -F '\\t' 'NR==1 {if ($0!=\"role\\tbefore_s\\tafter_s\\tbefore_calls\\tafter_calls\\tmissing_events\\textra_polls\\tgo_ref\\trollback_ref\\tfirst_action_s\\tevidence_ref\") exit 1; next} NF!=11 || ($1!=\"plan-order\" && $1!=\"routing\") || seen[$1]++ || $2!=\"7200\" || $3!=\"7200\" || $4!~/^[0-9]+$/ || $5!~/^[0-9]+$/ || $6!=\"0\" || $7!=\"0\" || $8!~/[^[:space:]-]/ || $9!~/[^[:space:]-]/ || $11!~/[^[:space:]-]/ || ($1==\"plan-order\" && ($10!~/^[0-9]+$/ || $10>=120)) || ($1==\"routing\" && $10!=\"-\") {exit 1} END {if (NR!=3 || !seen[\"plan-order\"] || !seen[\"routing\"]) exit 1}' docs/session-state-cutover-evidence.tsv",
       "window_class": "128k",
       "risk_tags": [
         "live-step",
         "public-contract"
       ],
-      "estimate_tokens": 6800
+      "estimate_tokens": 6800,
+      "check_kind": "change"
     }
   },
   "spec_facts": {

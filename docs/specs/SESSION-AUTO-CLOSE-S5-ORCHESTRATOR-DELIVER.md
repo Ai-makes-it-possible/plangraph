@@ -1,10 +1,10 @@
 # SESSION-AUTO-CLOSE-S5-ORCHESTRATOR-DELIVER
 
-- plan_source — Supplied keeper item `plangraph:SESSION-AUTO-CLOSE-S5-ORCHESTRATOR-DELIVER`, batch sb13-1102, 2026-12-21 12.33 UTC.
-- base commit — `38e38aaee`.
-- card SHA-256 — `d4c57c68c7622767657b02f1ed09e4abd0ad536bf622751f21d952ac1af31e15`.
-- tree SHA-256 — `7b9d9f813efe6447a89791c563b8d7204c9c26f8b83f5a1c28532cc89c3d3d9e`.
-- evidence_after_deploy — Publish the skill text after the deliver CLI exists. S2 collects a live delivery witness.
+- plan_source. Supplied keeper item plangraph:SESSION-AUTO-CLOSE-S5-ORCHESTRATOR-DELIVER, batch sb13-1102, 2026-12-21 12.33 UTC. Brief SHA-256 3e877a3704b3561587b0539ced6326bd282df9be537d1538e94341fe95e7c300
+- base commit. 38e38aaeec06debd679eec24dfd8741763d6d1ad
+- card SHA-256. aad9055c86ca068bc63b14bd2271feaad19d77bc69c5fee9d12ab722d5dea6cd
+- tree SHA-256. 3522b08ee6023c602f2b3e6f166be5735a8f5f57a89bc01488268658900d73b3
+- evidence_after_deploy. Publish the skill text after the deliver CLI exists. S2 collects a live delivery witness.
 
 ## Objective
 
@@ -20,15 +20,19 @@ The orchestrator owns the written findings and reviewed head. Deliver locks and 
 
 ## Call paths
 
-E1. Update the batch card, phase skill, batch-writer skill and fix-round procedures to pass lane, full reviewed head and findings bytes using the CLI contract from SESSION-CLOSE-FINDINGS-CONTRACT. Apply only to lanes covered by the fleet lifecycle record. Include CI red and routing findings only when they have the matching head and can be delivered as the numbered round.
+- E1. Update the batch card, phase skill, batch-writer skill and fix-round procedures with the literal command pg-session-resume deliver --lane LANE --head REVIEWED_HEAD --findings FILE. Apply only to managed fleet lanes covered by the lifecycle record. Bind CI or routing findings to their reviewed head before publication. A refusal instructs the actor to inspect the owned numbered pair and leaves the same lane pending. The native writer transport and reviewer resumption keep their current scope.
 
 ## Reuse
 
 Use the deliver contract and the established fix-round head fence in skills/batch-writer/references/procedures.md:63. Native writer transport retains its separately specified ownership until routing explicitly changes it.
 
+Extend the existing repository configuration Rust test target to check the actual fix-round sections. Keep the existing rule-disposition check as an additional smoke check.
+
 ## Tests
 
-Acceptance uses the existing checks and the recorded operational evidence below.
+The renderer’s changed marker denotes a check affected by the implementation. The test status and tree label identify whether its function is new on this base.
+
+- X1. E1, changed. cargo target repository_configuration::fleet_fix_round_skills_name_head_bound_deliver. Asserts B1's observable. New test in rust/pg-policy/tests/repository_configuration.rs. Require the literal head-bound command in the actual fleet fix-round sections and a refusal path that preserves the same lane. Remove or alter the command in fixture text and assert the same checker fails.
 
 ## Non-goals
 
@@ -36,9 +40,11 @@ Keep review launches, reviewer resumption, thresholds and native Codex continuat
 
 ## Acceptance
 
-B1. Repository skill checks pass and a fleet fix-round instruction walk-through uses the deliver command and its matching head, with no fresh writer action in the refusal path.
+| Row | Entry | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | All applicable fix-round sections contain the actual head-bound deliver instruction and preserve the same fleet lane on refusal. Repository rule-disposition checks also pass. | X1 |
 
-Run `python3 -m pytest -q tests/test_skill_rule_disposition.py`.
+Run the card’s check command: `cargo nextest run --offline --locked --manifest-path rust/Cargo.toml --no-tests=fail -p pg-policy -E 'binary(=repository_configuration) & test(=fleet_fix_round_skills_name_head_bound_deliver)'`.
 
 ## Open questions
 

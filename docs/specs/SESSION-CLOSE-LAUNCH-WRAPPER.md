@@ -1,10 +1,10 @@
 # SESSION-CLOSE-LAUNCH-WRAPPER
 
-- plan_source — Supplied keeper item `plangraph:SESSION-CLOSE-LAUNCH-WRAPPER`, batch sb13-1102, 2026-12-21 12.33 UTC.
-- base commit — `38e38aaee`.
-- card SHA-256 — `a4f68e3eab31fe30d8b41c277cbc10d1f1c1d00f8dfdda70656c7536c7912d4e`.
-- tree SHA-256 — `138bf5af5aa0bb4e42df0a302aa9e34b6ce7b94b42768cfa3353a3222f02f388`.
-- evidence_after_deploy — Deploy with resume support before the systemd witness.
+- plan_source. Supplied keeper item plangraph:SESSION-CLOSE-LAUNCH-WRAPPER, batch sb13-1102, 2026-12-21 12.33 UTC. Brief SHA-256 3e877a3704b3561587b0539ced6326bd282df9be537d1538e94341fe95e7c300
+- base commit. 38e38aaeec06debd679eec24dfd8741763d6d1ad
+- card SHA-256. 9c69cdcdb4d24b9a4d538eebddfd25edc73acc1c869a6dd83ee59aa61083109d
+- tree SHA-256. 4f9ee57eddea80f67495e96e6c2da30af1a93f10edff7b8f9063713f0facd1dc
+- evidence_after_deploy. Deploy with resume support before the systemd witness.
 
 ## Objective
 
@@ -16,24 +16,28 @@ D-6826 slice 3. The old off-main find_process, launch_start and process_holds_pr
 
 ## State and ownership
 
-The tick owns the durable claim with claim ID, lane, round, transcript offset and worktree. The wrapper owns a locked claim sidecar outside launch/sessions. It persists its PID and start time before starting the child, then records child PID and start time, successful exec and eventual child exit. If it cannot persist owner identity, it does not deliver. If it cannot determine whether a child received argv, the tick treats that claim as uncertain and uses only claim-bound recovery evidence.
+The tick persists the claim ID, lane, round, transcript offset and worktree before starting the wrapper. For each validated claim, the wrapper locks <state>/launch/resume-claims/<claim>.lock and writes <state>/launch/resume-claims/<claim>.json by private atomic rename. The lock file is a stable, separate inode and is never renamed, unlinked or used as JSON. A duplicate wrapper refuses while the lock is held and also refuses any claim with a recorded delivered child after unlock. The wrapper holds the lock until child exit is recorded. Persist and sync wrapper PID and start time before starting the child, then persist child PID/start, positive exec and eventual exit. A failed owner write sends no prompt. Recover unknown outcomes conservatively from claim identity and actual receipt.
 
 ## Call paths
 
-E1. Add pg-session-resume launch --claim ID at rust/pg-session-resume/src/main.rs::run. Run a detached wrapper process group with PG_RESUME_CLAIM and exact worktree. Pass the original handle and whole prompt as one argv element, without shell evaluation. Recovery adopts only sidecar identity tied to claim, cwd and start time. The wrapper stage is callable from the later tick state machine. Land after the findings-contract slice because both edit the same CLI/module roots and lifecycle guide. When scope overlaps, rebase and retain the earlier entry point.
+- E1. Add pg-session-resume launch --claim ID at rust/pg-session-resume/src/main.rs::run. Run a detached wrapper process group with PG_RESUME_CLAIM and exact worktree. Pass the original handle and whole prompt as one argv element, without shell evaluation. Recovery adopts only sidecar identity tied to claim, cwd and start time. The wrapper stage is callable from the later tick state machine. Land after the findings-contract slice because both edit the same CLI/module roots and lifecycle guide. When scope overlaps, rebase and retain the earlier entry point. The supervisor may observe the stable lock or the sidecar, but never probes liveness by locking the replaceable JSON inode. Read the v1 findings pair from SESSION-CLOSE-FINDINGS-CONTRACT and reject an invalid payload before constructing argv.
 
 ## Reuse
 
 Reuse rust/pg-session-resume/src/lock.rs::Lock, rust/pg-session-resume/src/record.rs::write_private and the existing Linux process identity inspection. Extend rust/pg-session-resume/src/host.rs::Host only with the launch and liveness operations needed by the later tick. Keep rust/pg-session-resume/src/system.rs::proc_start_ticks as the stat parser.
 
+rust/pg-session-resume/src/lock.rs::Lock owns only the .lock inode. rust/pg-session-resume/src/record.rs::write_private owns only the .json replacement. Update the existing Fake Host alongside its new required interface.
+
 ## Tests
 
-- **X1 · E1 · B1 · new** — `rust/pg-session-resume/tests/launch.rs` / `sidecar_has_wrapper_identity_before_child_argv_is_delivered`. Use the wrapper CLI and a fixture that verifies the owner sidecar exists on entry and that exact argv and child exit are recorded.
-- **X2 · E1 · B2 · new** — `rust/pg-session-resume/tests/launch.rs` / `killed_tick_leaves_a_recoverable_launch`. Interrupt the caller after spawn and recover only the same claim. Reject unrelated or reused identity and exclude sidecars from the launch record scan.
-- **X3 · E1 · B1 · new** — `rust/pg-session-resume/tests/launch.rs` / `sidecar_records_child_exit_after_writer_exited`. Assert the sidecar retains original identity and records exit for a short-lived fixture writer.
-- **X4 · E1 · B2 · new** — `rust/pg-session-resume/tests/launch.rs` / `unrelated_shell_with_handle_and_resume_flag_is_never_adopted`. Confirm an unrelated fixture process with matching visible text cannot replace the recorded child.
-- **X5 · E1 · B2 · new** — `rust/pg-session-resume/tests/launch.rs` / `adoption_needs_claim_env_cwd_and_start_time`. Exercise one mismatching field per fixture and ensure each refuses identity adoption.
-- **X6 · E1 · B2 · new** — `rust/pg-session-resume/tests/launch.rs` / `sidecar_is_not_loaded_as_a_launch_record`. Run the production record loader against the fixture state and assert it discovers only its launch record.
+The renderer’s changed marker denotes a check affected by the implementation. The test status and tree label identify whether its function is new on this base.
+
+- X1. E1, changed. cargo target launch::sidecar_has_wrapper_identity_before_child_argv_is_delivered. Asserts B1's observable. New test in rust/pg-session-resume/tests/launch.rs. Use the wrapper CLI and a fixture that verifies the owner sidecar exists on entry and that exact argv and child exit are recorded.
+- X2. E1, changed. cargo target launch::killed_tick_leaves_a_recoverable_launch. Asserts B2's observable. New test in rust/pg-session-resume/tests/launch.rs. Interrupt the tick and atomically rewrite the JSON while a fixture wrapper holds the stable lock. Verify the same claim remains recoverable, a second wrapper cannot launch, and observation never truncates the sidecar.
+- X3. E1, changed. cargo target launch::sidecar_records_child_exit_after_writer_exited. Asserts B1's observable. New test in rust/pg-session-resume/tests/launch.rs. Assert the sidecar retains original identity and records exit for a short-lived fixture writer.
+- X4. E1, changed. cargo target launch::unrelated_shell_with_handle_and_resume_flag_is_never_adopted. Asserts B2's observable. New test in rust/pg-session-resume/tests/launch.rs. Confirm an unrelated fixture process with matching visible text cannot replace the recorded child.
+- X5. E1, changed. cargo target launch::adoption_needs_claim_env_cwd_and_start_time. Asserts B2's observable. New test in rust/pg-session-resume/tests/launch.rs. Exercise one mismatching field per fixture and ensure each refuses identity adoption.
+- X6. E1, changed. cargo target launch::sidecar_is_not_loaded_as_a_launch_record. Asserts B2's observable. New test in rust/pg-session-resume/tests/launch.rs. Run the production record loader against the fixture state and assert it discovers only its launch record.
 
 ## Non-goals
 
@@ -41,9 +45,18 @@ Leave pending selection, receipt consumption and retry limits to SESSION-CLOSE-R
 
 ## Acceptance
 
-B1. Verify persisted launch ordering and byte-preserving argv. B2. A lost tick leaves one recoverable claim and cannot cause unrelated process adoption.
+| Row | Entry | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | Verify persisted launch ordering and byte-preserving argv. | X1 X3 |
+| B2 | E1 | A lost tick leaves one recoverable claim and cannot cause unrelated process adoption. | X2 X4 X5 X6 |
 
-Run `cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-session-resume --test launch`.
+Run the card’s check command: `for selected in 'binary(=launch) & test(=sidecar_has_wrapper_identity_before_child_argv_is_delivered)' 'binary(=launch) & test(=killed_tick_leaves_a_recoverable_launch)' 'binary(=launch) & test(=sidecar_records_child_exit_after_writer_exited)' 'binary(=launch) & test(=unrelated_shell_with_handle_and_resume_flag_is_never_adopted)' 'binary(=launch) & test(=adoption_needs_claim_env_cwd_and_start_time)' 'binary(=launch) & test(=sidecar_is_not_loaded_as_a_launch_record)'; do cargo nextest run --offline --locked --manifest-path rust/Cargo.toml --no-tests=fail -p pg-session-resume -E "$selected" || exit $?; done`.
+
+## Prerequisites for dispatch
+
+The docs-map owner must land a separate policy change mapping rust/pg-session-resume/** to docs/SESSION-LIFECYCLE.md before this card is admitted. Compute the canonical fragment from that exact source pattern with rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path, and reconcile docs-map.d/unmapped.json if the mapping covers existing inventory paths.
+
+The implementation card uses the already-landed mapping. It carries no unresolved fragment path or policy edit.
 
 ## Open questions
 

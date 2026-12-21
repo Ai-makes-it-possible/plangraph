@@ -13,7 +13,6 @@
       "write_set": [
         "rust/pg-session-resume/tests/systemd.rs",
         "docs/SESSION-LIFECYCLE.md",
-        "docs-map.d/<fragment>.map",
         "changelog.d/SESSION-CLOSE-SYSTEMD-TICK-TEST.md"
       ],
       "forbid_paths": [
@@ -23,12 +22,13 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-session-resume --test systemd -- --nocapture",
+      "check_cmd": "PG_REQUIRE_SYSTEMD_TICK=1 cargo nextest run --offline --locked --manifest-path rust/Cargo.toml --no-tests=fail -p pg-session-resume --success-output final -E 'binary(=systemd) & test(=resumed_writer_survives_transient_user_tick_and_receives_findings)'",
       "window_class": "128k",
       "risk_tags": [
         "live-step"
       ],
-      "estimate_tokens": 8100
+      "estimate_tokens": 8100,
+      "check_kind": "change"
     }
   },
   "spec_facts": {
@@ -41,7 +41,17 @@
         "acceptance": "B1",
         "path": "rust/pg-session-resume/tests/systemd.rs",
         "name": "resumed_writer_survives_transient_user_tick_and_receives_findings",
-        "label": "new"
+        "label": "new",
+        "detail": "Exercise two real transient ticks, assert receipt and child liveness, and print the named PASS marker only after verified cleanup. On a missing bus report SKIP in ordinary mode and fail in required mode.",
+        "cargo_target": "systemd",
+        "test_path": "resumed_writer_survives_transient_user_tick_and_receives_findings"
+      }
+    ],
+    "docs_map_prerequisites": [
+      {
+        "owner": "docs-map owner",
+        "source": "rust/pg-session-resume/**",
+        "target": "docs/SESSION-LIFECYCLE.md"
       }
     ]
   }

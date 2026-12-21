@@ -8,7 +8,8 @@
         "deploy/systemd/pg-session-resume.service",
         "deploy/systemd/pg-session-resume.timer",
         "rust/pg-session-resume/src/main.rs",
-        "docs/SESSION-LIFECYCLE.md"
+        "docs/SESSION-LIFECYCLE.md",
+        "rust/worker/src/attempt.rs"
       ],
       "write_set": [
         "docs/SESSION-LIFECYCLE.md",
@@ -21,12 +22,13 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "systemctl --user is-enabled pg-session-resume.timer && systemctl --user is-active pg-session-resume.timer",
+      "check_cmd": "rg -Fx '### Workstation timer and Stop hook activation' docs/SESSION-LIFECYCLE.md && rg -Fx 'Deployment evidence: matching stop, resume and resume-acked' docs/SESSION-LIFECYCLE.md",
       "window_class": "128k",
       "risk_tags": [
         "live-step"
       ],
-      "estimate_tokens": 6200
+      "estimate_tokens": 6200,
+      "check_kind": "change"
     }
   },
   "spec_facts": {

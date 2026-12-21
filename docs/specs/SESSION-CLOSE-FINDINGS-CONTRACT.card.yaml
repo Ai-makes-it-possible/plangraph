@@ -25,10 +25,10 @@
         "rust/pg-session-resume/tests/deliver.rs",
         "docs/SESSION-LIFECYCLE.md",
         "capabilities.toml",
-        "docs-map.d/<fragment>.map",
         "changelog.d/SESSION-CLOSE-FINDINGS-CONTRACT.md",
         "rust/pg-session-resume/tests/findings_reap.rs",
-        "rust/pg-session-resume/tests/contract.rs"
+        "rust/pg-session-resume/tests/contract.rs",
+        "rust/pg-session-resume/src/lock.rs"
       ],
       "forbid_paths": [
         ".github/",
@@ -37,7 +37,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-session-resume",
+      "check_cmd": "for selected in 'binary(=deliver) & test(=deliver_numbers_rounds_and_writes_the_sidecar)' 'binary(=deliver) & test(=concurrent_producers_never_share_a_round)' 'binary(=findings_reap) & test(=pending_round_keeps_session_from_reaping)' 'binary(=deliver) & test(=deliver_refuses_bad_input)' 'binary(=contract) & test(=malformed_latest_head_authorizes_nothing)'; do cargo nextest run --offline --locked --manifest-path rust/Cargo.toml --no-tests=fail -p pg-session-resume -E \"$selected\" || exit $?; done",
       "window_class": "128k",
       "risk_tags": [
         "public-contract"
@@ -55,7 +55,10 @@
         "acceptance": "B1",
         "path": "rust/pg-session-resume/tests/deliver.rs",
         "name": "deliver_numbers_rounds_and_writes_the_sidecar",
-        "label": "new"
+        "label": "new",
+        "detail": "Drive deliver while another process holds the global tick lock. Verify flags, normalized filenames, head bytes, prompt bytes, directory-sync order and numbering after a sidecar-only interruption.",
+        "cargo_target": "deliver",
+        "test_path": "deliver_numbers_rounds_and_writes_the_sidecar"
       },
       {
         "id": "X2",
@@ -65,7 +68,10 @@
         "acceptance": "B1",
         "path": "rust/pg-session-resume/tests/deliver.rs",
         "name": "concurrent_producers_never_share_a_round",
-        "label": "new"
+        "label": "new",
+        "detail": "Start two producers with bounded lock contention and require two unique complete pairs. Force lane-lock timeout and I/O error separately, asserting nonzero and their distinct diagnostics.",
+        "cargo_target": "deliver",
+        "test_path": "concurrent_producers_never_share_a_round"
       },
       {
         "id": "X3",
@@ -75,7 +81,10 @@
         "acceptance": "B2",
         "path": "rust/pg-session-resume/tests/findings_reap.rs",
         "name": "pending_round_keeps_session_from_reaping",
-        "label": "new"
+        "label": "new",
+        "detail": "Exercise a matching pending round, old and wrong-head rounds, and malformed latest HEAD via reap_idle.",
+        "cargo_target": "findings_reap",
+        "test_path": "pending_round_keeps_session_from_reaping"
       },
       {
         "id": "X4",
@@ -85,7 +94,10 @@
         "acceptance": "B1",
         "path": "rust/pg-session-resume/tests/deliver.rs",
         "name": "deliver_refuses_bad_input",
-        "label": "new"
+        "label": "new",
+        "detail": "Refuse invalid lane/head and missing or empty input, malformed UTF-8, NUL and the first byte past 65536. Verify zero visible prompt/sidecar pairs for those inputs.",
+        "cargo_target": "deliver",
+        "test_path": "deliver_refuses_bad_input"
       },
       {
         "id": "X5",
@@ -95,7 +107,17 @@
         "acceptance": "B2",
         "path": "rust/pg-session-resume/tests/contract.rs",
         "name": "malformed_latest_head_authorizes_nothing",
-        "label": "new"
+        "label": "new",
+        "detail": "Evaluate the pending-pair contract with a valid status HEAD followed by a malformed one and assert a named refusal.",
+        "cargo_target": "contract",
+        "test_path": "malformed_latest_head_authorizes_nothing"
+      }
+    ],
+    "docs_map_prerequisites": [
+      {
+        "owner": "docs-map owner",
+        "source": "rust/pg-session-resume/**",
+        "target": "docs/SESSION-LIFECYCLE.md"
       }
     ]
   }

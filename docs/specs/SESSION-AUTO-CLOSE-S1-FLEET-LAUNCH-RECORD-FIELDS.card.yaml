@@ -14,7 +14,10 @@
         "rust/pg-spawnd/src/session/mod.rs",
         "rust/pg-spawnd/src/session/storage.rs",
         "rust/pg-spawnd/tests/fleet_launch/records.rs",
-        "docs/spawner-sessions.md"
+        "docs/spawner-sessions.md",
+        "rust/pg-session-resume/src/engine.rs",
+        "rust/pg-session-resume/tests/lifecycle.rs",
+        "rust/pg-session-resume/Cargo.toml"
       ],
       "write_set": [
         "rust/pg-spawnd/src/session/external_run.rs",
@@ -26,7 +29,8 @@
         "docs/spawner-sessions.md",
         "changelog.d/SESSION-AUTO-CLOSE-S1.md",
         "rust/pg-spawnd/src/session/runtime_record.rs",
-        "docs-map.d/<fragment>.map"
+        "rust/pg-spawnd/Cargo.toml",
+        "rust/Cargo.lock"
       ],
       "forbid_paths": [
         ".github/",
@@ -35,7 +39,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity",
+      "check_cmd": "cargo nextest run --offline --locked --manifest-path rust/Cargo.toml --no-tests=fail -p pg-spawnd -E 'binary(=fleet_launch_parity) & test(=records::codex_and_opencode_launch_records_feed_idle_reap)'",
       "window_class": "128k",
       "risk_tags": [
         "public-contract",
@@ -54,7 +58,17 @@
         "acceptance": "B1",
         "path": "rust/pg-spawnd/tests/fleet_launch/records.rs",
         "name": "codex_and_opencode_launch_records_feed_idle_reap",
-        "label": "changed"
+        "label": "new",
+        "detail": "Launch Codex and OpenCode fixtures through the typed destination path. Pass the emitted records to reap_idle through the scoped dev-dependency. A complete idle record stops with the original handle. A stale start records the old launch stopped with no signal to the reused PID. Missing turn-end evidence keeps the valid corresponding runtime alive.",
+        "cargo_target": "fleet_launch_parity",
+        "test_path": "records::codex_and_opencode_launch_records_feed_idle_reap"
+      }
+    ],
+    "docs_map_prerequisites": [
+      {
+        "owner": "docs-map owner",
+        "source": "rust/pg-spawnd/src/session/runtime_record.rs",
+        "target": "docs/spawner-sessions.md"
       }
     ]
   }

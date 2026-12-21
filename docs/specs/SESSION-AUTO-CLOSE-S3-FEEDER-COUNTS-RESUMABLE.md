@@ -1,10 +1,10 @@
 # SESSION-AUTO-CLOSE-S3-FEEDER-COUNTS-RESUMABLE
 
-- plan_source — Supplied keeper item `plangraph:SESSION-AUTO-CLOSE-S3-FEEDER-COUNTS-RESUMABLE`, batch sb13-1102, 2026-12-21 12.33 UTC.
-- base commit — `38e38aaee`.
-- card SHA-256 — `8e5fbc803396c43bab47c6aaa170490eb580311fe1515202c0b11cadb3eaa2cf`.
-- tree SHA-256 — `f57a7921644fa0abbdc76503133281dc8af70af06787677e0d3e415ec465be71`.
-- evidence_after_deploy — Required. After feeder deploy, record an exact-lane capacity row across one stop and resume.
+- plan_source. Supplied keeper item plangraph:SESSION-AUTO-CLOSE-S3-FEEDER-COUNTS-RESUMABLE, batch sb13-1102, 2026-12-21 12.33 UTC. Brief SHA-256 3e877a3704b3561587b0539ced6326bd282df9be537d1538e94341fe95e7c300
+- base commit. 38e38aaeec06debd679eec24dfd8741763d6d1ad
+- card SHA-256. b9bdcff68abf5ef9a178305892ecc2c18922b9a7e3574d4e71fdf670fb603f18
+- tree SHA-256. cf864a64f868ee68cadc8868679e88d2a7ba5d0720807875250c0a01a80d3a4d
+- evidence_after_deploy. Required. After feeder deploy, record an exact-lane capacity row across one stop and resume.
 
 ## Objective
 
@@ -20,7 +20,7 @@ Keep lane item/file ownership and running resource accounting separate. Match th
 
 ## Call paths
 
-E1. Add the lane-marker join in rust/plangraph-cli/src/feeder/sources.rs::runs after roster merge and before host facts. In rust/plangraph-cli/src/feeder/sources.rs::apply_facts preserve ownership while removing matched stopped rows from the running and unmeasured RAM counts. Set the existing writer_place_released flag for matched stopped rows and tag their existing capacity_wait fact with the lifecycle reason. Expose a separate resumable count in feeder runtime capacity output. Ensure an already claimed stopped lane is not selected for a new writer. Put marker reconciliation in its own module and keep sources.rs as the caller. Use the current run association for a stopped lane missing from ps. Ask the lifecycle owner to confirm the marker keeps a proven association sufficient to project that lane.
+- E1. Extend rust/plangraph-cli/src/feeder/sources.rs::runs and rust/plangraph-cli/src/feeder/lanes.rs::live_lane_runs at the collection boundary. The marker is the sole lifecycle input. Join it to retained ownership evidence by lane, host, launch run and launch timestamp before filtering active rows. Select the newest valid transition for that launch. A stopped marker changes the feeder’s typed local lifecycle projection to resumable and sets writer_place_released. A running marker for the current launch restores ordinary running capacity. Discard any unverified resumable projection from an external PS row. Include a stopped row with no live roster entry only when a retained admission row identifies the same lane and claim. Use rust/plangraph-cli/src/feeder/run.rs::Run::active so verified resumable records remain active for item/file ownership. rust/plangraph-cli/src/feeder/selection.rs:226 already gates claim and write overlap on the active and writer predicates. Keep host-capacity facts separate. Exclude the verified resumable row’s running slot and unmeasured RAM, count it once by launch identity and surface the count in capacity output. A stale marker never suppresses a newer live run.
 
 ## Reuse
 
@@ -28,7 +28,9 @@ Reuse the existing run association and feeder host projection. Reuse marker iden
 
 ## Tests
 
-- **X1 · E1 · B1 · changed** — `rust/plangraph-cli/tests/feeder.rs` / `stopped_lane_releases_slot_and_retains_ownership`. Run feeder with a stopped marker and duplicate stale live roster evidence. Assert one resumable, a released slot and the original item/file claim. Repeat with running, malformed and old markers to assert conservative handling. Include a stopped lane whose live roster row has aged out, with a matching retained ownership row.
+The renderer’s changed marker denotes a check affected by the implementation. The test status and tree label identify whether its function is new on this base.
+
+- X1. E1, changed. cargo target feeder::stopped_lane_releases_slot_and_retains_ownership. Asserts B1's observable. New test in rust/plangraph-cli/tests/feeder.rs. Cover stopped PS rows, duplicate stale live rows and absent live rows with retained admission evidence. Verify exactly one resumable count, no running slot or RAM charge and continued item/file exclusion. Verify a newer running launch supersedes stale stopped evidence.
 
 ## Non-goals
 
@@ -36,9 +38,17 @@ Apply the feeder edit only through the feeder owner. Keep launch-record lifecycl
 
 ## Acceptance
 
-B1. Feeder integration tests prove the capacity and ownership outcomes. Obtain the routing handoff before implementing.
+| Row | Entry | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | Feeder integration tests prove the capacity and ownership outcomes. Obtain the routing handoff before implementing. | X1 |
 
-Run `cargo test --offline --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder`.
+Run the card’s check command: `cargo nextest run --offline --locked --manifest-path rust/Cargo.toml --no-tests=fail -p plangraph-cli -E 'binary(=feeder) & test(=stopped_lane_releases_slot_and_retains_ownership)'`.
+
+## Prerequisites for dispatch
+
+The docs-map owner must land a separate policy change mapping rust/plangraph-cli/src/feeder/resume_markers.rs to docs/writer-feeder.md before this card is admitted. Compute the canonical fragment from that exact source pattern with rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path, and reconcile docs-map.d/unmapped.json if the mapping covers existing inventory paths.
+
+The implementation card uses the already-landed mapping. It carries no unresolved fragment path or policy edit.
 
 ## Open questions
 
