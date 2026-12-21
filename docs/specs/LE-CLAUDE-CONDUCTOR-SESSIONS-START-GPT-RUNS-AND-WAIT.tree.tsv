@@ -1,0 +1,24 @@
+path	disposition	budget	entry points	new or changed
+capabilities.toml	write	required	E1 B1	changed
+changelog.d/LE-CLAUDE-CONDUCTOR-SESSIONS-START-GPT-RUNS-AND-WAIT.md	write	required	E1 B1	new
+docs-map.d/<fragment>.map	write	required	E1 B1	new
+docs/SPAWNER.md	write	required	E1 B1	changed
+docs/native-codex-writer.md	write	required	E1 B1	changed
+docs/operations/spawner-run-queries.md	write	required	E1 B1	changed
+docs/spawner-sessions.md	write	required	E1 B1	changed
+rust/pg-spawnd/src/bin/plangraph-spawn.rs	write	required	E1 B1	changed
+rust/pg-spawnd/src/conductor_activity.rs	write	required	E1 B1	new
+rust/pg-spawnd/src/main.rs	write	required	E1 B1	changed
+rust/pg-spawnd/src/native_writer_remote_resume.rs	write	required	E1 B1	changed
+rust/pg-spawnd/src/native_writer_scope.rs	write	required	E1 B1	changed
+rust/pg-spawnd/src/placement.rs	write	required	E1 B1	changed
+rust/pg-spawnd/src/run_query_cli.rs	write	required	E1 B1	changed
+rust/pg-spawnd/src/runs.rs	write	required	E1 B1	changed
+rust/pg-spawnd/src/spawn.rs	write	required	E1	changed
+rust/pg-spawnd/src/tools.rs	write	required	E1 B1	changed
+rust/pg-spawnd/src/tools_list.json	write	required	E1 B1	changed
+rust/pg-spawnd/src/transport_unix.rs	write	required	E1 B1	changed
+rust/pg-spawnd/tests/conductor_activity.rs	write	required	B1	new
+rust/pg-spawnd/tests/conductor_admission.rs	write	required	E1 B1	new
+skills/batch-writer/SKILL.md	write	required	E1 B1	changed
+skills/unattended-orchestration/SKILL.md	write	required	E1 B1	changed
