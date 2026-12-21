@@ -3,7 +3,7 @@
 plan_source: Supplied item contract for plangraph:PLACEMENT-R11-ROUTING-PORT, batch sb11-1102
 base commit: 38e38aaee
 card SHA-256: ed687a5b088fbe1395ffe412e9ce09be8e2b32624d5495e6a34b7a30fd3e9ade
-tree SHA-256: 760871dbb0a9d3df86a66790cffe54cc6c0465fa8d3376bc25d6e84621c8c2cd
+tree SHA-256: 96f41483e817b063cd88937362ae5f76d8745371c4e76e7037d359bfe0029e8f
 evidence_after_deploy: Record the compared function, input generation, covered CLI and daemon entries, and resolved mismatches for every cut. Attach final dependency and deployed import read-back before removing the adapter.
 
 ## Objective
@@ -28,7 +28,9 @@ E3. Preserve the response and side-effect ordering at `rust/pg-spawnd/src/launch
 
 E4. Migrate the Rust CLI callers in this card and exercise the installed daemon with no Python adapter for native route and launch. Use the verified Python consumers in the read set as compatibility controls, including tools, embedded Python and package-level imports. A fresh full import inventory is a prerequisite of any later deletion card. Check remaining imports and deployed consumers when planning later deletion.
 
-E5. Add `probe --all-reviewers` to `rust/pg-spawnd/src/run_query_cli.rs::installed`. The shipped executable forwards argv to the daemon at `rust/pg-spawnd/src/bin/plangraph-spawn.rs:19`. Keep one dispatch path. Add the optional boolean `all_reviewers` to Rust-only MCP probe discovery in `rust/pg-spawnd/src/tools.rs::tools` and forward it through the same typed selector in `rust/pg-spawnd/src/placement.rs`. Use the Python entry and current unit at `deploy/systemd/plangraph-review-probe.service:11` as read-only references for timeout, JSON envelope and exit status. Share selector validation across the two native doors, including the all-writers control, the combined sweep and mutual exclusion with explicit legs. Verify the advertised selector and update the existing Rust catalogue parity assertions. The embedded shared catalogue stays compatible with frozen Python consumers. The bootstrap and watchdog files are read-only boundary evidence.
+E5. Add `probe --all-reviewers` to `rust/pg-spawnd/src/run_query_cli.rs::installed`. The shipped executable forwards argv to the daemon at `rust/pg-spawnd/src/bin/plangraph-spawn.rs:19`. Add the optional boolean `all_reviewers` to Rust-only MCP discovery in `rust/pg-spawnd/src/tools.rs::tools`. Both native doors use the same typed selector in `rust/pg-spawnd/src/placement.rs::probe`. Accept the union of explicit `--leg` IDs, `--all-writers` and `--all-reviewers`, including any combination. Validate unknown explicit IDs before selection. Visit active explicit and writer candidates in catalog order, then append routed reviewer candidates. Deduplicate by leg ID and keep the initial selection's profile, including the named Hydrogen rule. The reference selector is `src/plangraph/spawner/leg_probe.py:615` and `src/plangraph/spawner/leg_probe.py:632`. Preserve the Python per-leg timeout and keep the existing unit configuration as read-only scope evidence.
+
+Carry the probe result envelope and its CLI exit status through the probe-specific path. With `--json`, print the full result on stdout for a successful sweep (exit 0), an ordinary failed sweep (exit 1), or a nonempty sweep with every row in `host-not-ready` (exit 3). A probe parameter refusal prints the existing `status: refused`, `refusal: ParameterRefused`, `error` and `exit_code: 2` envelope and exits 2. CLI argument syntax errors retain the usage path. These outcomes follow `src/plangraph/spawner/cli.py:414` and `src/plangraph/spawner/cli.py:428`. MCP returns the normal result envelope for completed sweeps, including exit 3, and retains native parameter error handling for invalid selectors. Keep probe outcomes out of the route and spawn error conversion at `rust/pg-spawnd/src/placement.rs:60`. Verify Rust-only discovery and update the existing Rust catalogue parity assertions while preserving the frozen shared catalogue.
 
 ## Reuse
 
@@ -41,7 +43,7 @@ Use the existing transport and JSON contracts, catalog schema and route-policy d
 - **E3**, new test in a changed file, `rust/pg-spawnd/tests/placement_tools.rs`, `route_and_launch_shadow_leave_live_state_untouched` drives adapter route and launch-spec requests with disposable state.
 - **E4**, new test in a changed file, `rust/pg-spawnd/tests/placement_spawn.rs`, `native_route_and_launch_run_without_python_adapter` drives installed CLI and daemon after compatibility migration.
 
-- **E5**, new test in a changed file, `rust/pg-spawnd/tests/placement_tools.rs`, `installed_review_probe_preserves_all_reviewers_selector` drives the installed CLI and MCP probe with fixture reviewers, timeout and JSON checks. Verify the Rust `tools/list` selector and the on-demand single- and combined-sweep behavior against the Python contract.
+- **E5**, new test in a changed file, `rust/pg-spawnd/tests/placement_tools.rs`, `installed_review_probe_preserves_all_reviewers_selector` drives the installed CLI and MCP probe with fixture legs. Mix explicit IDs with each sweep flag and then with both. Assert catalog order, deduplication, initial profile, per-leg timeout and the Rust `tools/list` selector. Require the full JSON envelope and exact CLI exits for success, ordinary failure, invalid selection and an all-host-not-ready sweep. Assert MCP returns the same host-not-ready rows, and cover a mixed sweep to prove it retains the ordinary failure exit.
 
 ## Non-goals
 
