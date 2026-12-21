@@ -1,54 +1,87 @@
 project: plangraph
 cards:
   KEEPER-REVERT-FALSE-CLOSE:
-    outcome: "Let an authorized router reopen a done item whose recorded automatic close had only spec-only delivery."
+    outcome: "Restore a done item to its earlier active state through an audited router-only reversal."
     read_set:
-      - "src/plangraph/keeper/store_waiver.py"
+      - "docs/specs/KEEPER-EVENT-FOLD-AND-TERMINAL-LOCK-IN-RUST.md"
+      - "docs/specs/KEEPER-EVIDENCE-ROUTER-CLI.md"
+      - "docs/specs/MERGE-CLOSE-DELIVERY-EVIDENCE-PER-ITEM.md"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/reconcile.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/frozen_apply.rs"
+      - "rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs"
+      - "rust/plangraph-cli/src/keeper_deploy.rs"
+      - "src/plangraph/keeper/api.py"
+      - "src/plangraph/keeper/api_routes.py"
       - "src/plangraph/keeper/store.py"
       - "src/plangraph/keeper/store_reopen.py"
       - "src/plangraph/keeper/store_legacy.py"
+      - "src/plangraph/keeper/store_waiver.py"
+      - "src/plangraph/keeper/store_decision_close.py"
+      - "src/plangraph/keeper/store_review.py"
+      - "src/plangraph/keeper/store_answer.py"
+      - "src/plangraph/keeper/store_read.py"
+      - "src/plangraph/keeper/store_needs.py"
+      - "src/plangraph/keeper/anchor.py"
+      - "src/plangraph/keeper/changelog.py"
+      - "src/plangraph/keeper/schema_pg.py"
+      - "src/plangraph/keeper/schema_pg_baseline.py"
+      - "src/plangraph/keeper/db_pg.py"
       - "src/plangraph/keeper/events.py"
-      - "src/plangraph/keeper/api.py"
-      - "rust/plangraph-cli/src/site/keeper_as.rs"
-      - src/plangraph/keeper/api_routes.py
-      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs
-      - src/plangraph/keeper/schema_pg_baseline.py
-      - src/plangraph/keeper/db_pg.py
-      - src/plangraph/keeper/store_exec.py
-      - src/plangraph/keeper/store_review.py
-      - src/plangraph/keeper/store_read.py
-      - src/plangraph/keeper/store_needs.py
-      - src/plangraph/keeper/anchor.py
-      - src/plangraph/keeper/changelog.py
+      - "src/plangraph/keeper/store_support.py"
+      - "src/plangraph/views.py"
+      - "rust/plangraph-cli/tests/keeper_events/contract.rs"
+      - "rust/worker-core/src/writer_docs_map.rs"
+      - "deploy/manifest.toml"
+      - "deploy/systemd/plangraph-keeper.service"
     write_set:
-      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs
-      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs
-      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs
-      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/revert_close.rs
-      - rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs
-      - rust/pg-keeper-state/src/lib.rs
-      - rust/pg-keeper-state/src/registry.rs
-      - rust/pg-keeper-state/src/fold.rs
-      - rust/pg-keeper-state/src/lock.rs
-      - rust/plangraph-cli/tests/keeper_events/contract.rs
-      - rust/plangraph-cli/src/site/mod.rs
-      - rust/plangraph-cli/src/site/keeper_as.rs
-      - rust/plangraph-cli/src/site/keeper_as/router_write.rs
-      - docs/keeper-operations.md
-      - capabilities.toml
-      - changelog.d/KEEPER-REVERT-FALSE-CLOSE.md
-      - docs-map.d/KEEPER-REVERT-FALSE-CLOSE.map
-      - rust/plangraph-cli/src/keeper_restart.rs
-      - rust/plangraph-cli/src/keeper_restart/false_close.rs
+      - "rust/plangraph-cli/src/site/mod.rs"
+      - "rust/plangraph-cli/src/site/keeper_as.rs"
+      - "rust/plangraph-cli/src/site/keeper_as/router_write.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/revert_close.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs"
+      # Dependency output named by the fold spec; verify the deployed path at dispatch.
+      - "rust/pg-keeper-state/src/lib.rs"
+      # Dependency output named by the fold spec; verify the deployed path at dispatch.
+      - "rust/pg-keeper-state/src/registry.rs"
+      # Dependency output named by the fold spec; verify the deployed path at dispatch.
+      - "rust/pg-keeper-state/src/fold.rs"
+      # Dependency output named by the fold spec; verify the deployed path at dispatch.
+      - "rust/pg-keeper-state/src/lock.rs"
+      - "rust/plangraph-cli/src/keeper_restart.rs"
+      - "rust/plangraph-cli/src/keeper_restart/false_close.rs"
+      - "rust/plangraph-cli/src/keeper_restart/migrations.toml"
+      - "rust/plangraph-cli/src/land/keeper_schema.rs"
+      - "rust/plangraph-cli/tests/keeper_events.rs"
+      # E1 new router_reopens_code_landed_and_spec_only_done_items
+      # E2 new router_reversal_reblocks_dependants
+      # B1 new router_reversal_requires_reason_and_router
+      # B2 new router_reversal_is_atomic_and_reclose_locks_again
+      # X1 new reversal_migration_preserves_history_and_guards
+      # X2 new merge_close_does_not_reuse_reversed_close_evidence
+      - "rust/plangraph-cli/tests/keeper_events/revert_close.rs"
+      - "docs/keeper-operations.md"
+      - "docs/site-config.md"
+      - "docs/keeper-postgres.md"
+      - "docs/KEEPER.md"
+      - "docs/landing-train.md"
+      - "docs/contract/keeper-contract-v1-routes.md"
+      - "capabilities.toml"
+      - "changelog.d/KEEPER-REVERT-FALSE-CLOSE.md"
+      - "docs-map.d/<recovery-route>.map"
+      - "docs-map.d/<recovery-restart>.map"
+      - "docs-map.d/<recovery-migration>.map"
+      - "docs-map.d/<recovery-registry>.map"
+      - "docs-map.d/<recovery-tests>.map"
     exports:
-      - "plangraph keeper --as router revert-false-close KEY --decision D-NNN"
+      - "plangraph keeper --as router revert-false-close KEY --reason REASON --decision D-NNN"
       - "Keeper write route revert_false_close"
-    forbid_paths: ["src/plangraph/keeper/"]
-    smoke_checks:
-      - git diff --check
-    check_cmd: >-
-      cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_events
+      - "Keeper event false_close_reverted"
+    forbid_paths: [".github/", "src/plangraph/", "tools/"]
+    smoke_checks: ["git diff --check"]
+    check_cmd: "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_events revert_close::"
     heldout_check: null
     window_class: 128k
     risk_tags: [auth, migration, public-contract, live-step]
-    estimate_tokens: 24000
+    estimate_tokens: 29000
