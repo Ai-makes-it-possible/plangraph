@@ -1,0 +1,48 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-KEEPER-MESSAGES-WAIT-TEST-FLAKES-IN-THE-MERGE-QUEUE": {
+      "outcome": "Replace the flaky message-wait timing assertion with a deterministic Rust regression that proves the wait releases the Keeper lock and re-reads state without a notification.",
+      "read_set": [
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/messages_poll.py",
+        "src/plangraph/keeper/timing.py",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/test_support/python.rs",
+        "docs/specs/LE-KEEPER-SNAPSHOT-REBUILD-HOLDS-THE-GLOBAL-LOCK-CLIENTS-TIME-OUT.md",
+        "src/plangraph/keeper/auth.py",
+        "tests/test_keeper_api.py"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs",
+        "tests/test_keeper_messages.py",
+        "docs/keeper-operations.md",
+        "changelog.d/LE-KEEPER-MESSAGES-WAIT-TEST-FLAKES-IN-THE-MERGE-QUEUE.md"
+      ],
+      "exports": [
+        "E1 Keeper message wait",
+        "E2 authenticated poll timing",
+        "B1 lock release and reread",
+        "B2 single attributed timing record",
+        "X1 new keeper_messages_wait_releases_lock_and_rereads_without_notify",
+        "X2 new keeper_messages_wait_emits_one_attributed_timing_record"
+      ],
+      "forbid_paths": [
+        "deploy/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_policy::refresh_preview::daemon::tests::keeper_messages_wait_",
+      "heldout_check": null,
+      "window_class": "256k",
+      "risk_tags": [],
+      "estimate_tokens": 80000
+    }
+  }
+}
