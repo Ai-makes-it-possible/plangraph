@@ -4,11 +4,11 @@ rust/plangraph-cli/src/review_args.rs	write	yes	E1	changed
 rust/plangraph-cli/src/review.rs	write	yes	E1	changed
 rust/plangraph-cli/src/review_dispatch.rs	write	yes	E1	changed
 docs/REVIEW-METHOD.md	write	yes	E1	changed
-docs/SPAWNER.md	write	yes	E1	changed
 capabilities.toml	write	yes	E1	changed
 rust/plangraph-cli/tests/review_same_head_round.rs	write	yes	E1 B1 X1	new
 changelog.d/LE-REVIEW-SAME-HEAD-ROUND-EMPTY-DELTA-NO-VERDICT.md	write	yes	E1	new
 docs-map.d/<fragment>.map	write	yes	E1	new
+docs/spawner/LE-REVIEW-SAME-HEAD-ROUND-EMPTY-DELTA-NO-VERDICT.md	write	yes	E1	new
 rust/pg-spawnd/src/native_writer_review.rs	read	yes	E1	observed
 rust/pg-spawnd/src/native_writer_host_tests.rs	read	yes	E1	observed
 skills/review/SKILL.md	read	yes	E1	observed

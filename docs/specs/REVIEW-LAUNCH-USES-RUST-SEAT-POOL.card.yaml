@@ -27,12 +27,12 @@
         "rust/pg-spawnd/src/review_retry.rs",
         "rust/pg-spawnd/src/review_seat_lease.rs",
         "rust/pg-spawnd/src/main.rs",
-        "docs/SPAWNER.md",
         "docs/spawner-operations.md",
         "capabilities.toml",
         "rust/pg-spawnd/tests/review_seat_lease.rs",
         "changelog.d/REVIEW-LAUNCH-USES-RUST-SEAT-POOL.md",
-        "docs-map.d/<fragment>.map"
+        "docs-map.d/<fragment>.map",
+        "docs/spawner/REVIEW-LAUNCH-USES-RUST-SEAT-POOL.md"
       ],
       "forbid_paths": [
         ".github/",

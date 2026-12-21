@@ -17,11 +17,11 @@
         "rust/plangraph-cli/src/review.rs",
         "rust/plangraph-cli/src/review_dispatch.rs",
         "docs/REVIEW-METHOD.md",
-        "docs/SPAWNER.md",
         "capabilities.toml",
         "rust/plangraph-cli/tests/review_same_head_round.rs",
         "changelog.d/LE-REVIEW-SAME-HEAD-ROUND-EMPTY-DELTA-NO-VERDICT.md",
-        "docs-map.d/<fragment>.map"
+        "docs-map.d/<fragment>.map",
+        "docs/spawner/LE-REVIEW-SAME-HEAD-ROUND-EMPTY-DELTA-NO-VERDICT.md"
       ],
       "forbid_paths": [
         ".github/",

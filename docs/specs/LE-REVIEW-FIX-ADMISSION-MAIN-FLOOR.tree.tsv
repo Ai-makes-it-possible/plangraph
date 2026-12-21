@@ -9,6 +9,8 @@ capabilities.toml	write	yes	E1 E2	changed
 rust/pg-spawnd/tests/review_fix_floor.rs	write	yes	E1 B1 X1 E2 B2 X2	new
 changelog.d/LE-REVIEW-FIX-ADMISSION-MAIN-FLOOR.md	write	yes	E1 E2	new
 docs-map.d/<fragment>.map	write	yes	E1 E2	new
+rust/pg-spawnd/src/native_writer_fix_floor.rs	write	yes	E1 E2	new
+rust/pg-spawnd/src/native_writer_host.rs	write	yes	E1 E2	changed
 src/plangraph/spawner/base_fresh.py	read	yes	E1 E2	observed
 rust/pg-spawnd/src/native_writer.rs	read	yes	E1 E2	observed
 rust/pg-spawnd/src/native_writer_review_record.rs	read	yes	E1 E2	observed

@@ -23,7 +23,9 @@
         "capabilities.toml",
         "rust/pg-spawnd/tests/review_fix_floor.rs",
         "changelog.d/LE-REVIEW-FIX-ADMISSION-MAIN-FLOOR.md",
-        "docs-map.d/<fragment>.map"
+        "docs-map.d/<fragment>.map",
+        "rust/pg-spawnd/src/native_writer_fix_floor.rs",
+        "rust/pg-spawnd/src/native_writer_host.rs"
       ],
       "forbid_paths": [
         ".github/",

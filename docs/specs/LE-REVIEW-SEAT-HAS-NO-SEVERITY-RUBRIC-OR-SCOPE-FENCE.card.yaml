@@ -24,12 +24,12 @@
         "rust/pg-spawnd/src/review_cargo.rs",
         "skills/review/SKILL.md",
         "docs/REVIEW-METHOD.md",
-        "docs/SPAWNER.md",
         "docs/native-codex-writer.md",
         "capabilities.toml",
         "rust/pg-spawnd/tests/review_scope_fence.rs",
         "changelog.d/LE-REVIEW-SEAT-HAS-NO-SEVERITY-RUBRIC-OR-SCOPE-FENCE.md",
-        "docs-map.d/<fragment>.map"
+        "docs-map.d/<fragment>.map",
+        "docs/spawner/LE-REVIEW-SEAT-HAS-NO-SEVERITY-RUBRIC-OR-SCOPE-FENCE.md"
       ],
       "forbid_paths": [
         ".github/",

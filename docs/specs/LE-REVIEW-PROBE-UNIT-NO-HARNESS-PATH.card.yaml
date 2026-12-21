@@ -10,13 +10,15 @@
         "src/plangraph/routing_support/clients.py",
         "deploy/systemd/plangraph-review-probe.service",
         "deploy/systemd/claude-daemon.service",
-        "deploy/systemd/pg-fleet-lifecycle.service"
+        "deploy/systemd/pg-fleet-lifecycle.service",
+        "rust/pg-spawnd/src/cli.rs",
+        "src/plangraph/spawner/leg_probe.py"
       ],
       "write_set": [
         "rust/pg-spawnd/tests/review_probe_path.rs",
         "deploy/systemd/README.md",
-        "docs/SPAWNER.md",
-        "changelog.d/LE-REVIEW-PROBE-UNIT-NO-HARNESS-PATH.md"
+        "changelog.d/LE-REVIEW-PROBE-UNIT-NO-HARNESS-PATH.md",
+        "docs/spawner/LE-REVIEW-PROBE-UNIT-NO-HARNESS-PATH.md"
       ],
       "forbid_paths": [
         ".github/",

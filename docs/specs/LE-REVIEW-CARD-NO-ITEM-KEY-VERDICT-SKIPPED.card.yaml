@@ -1,6 +1,6 @@
 # X1 E1 B1 new rust/pg-spawnd/tests/review_item_delivery.rs review_spawn_binds_item_before_start
 # X2 E2 B2 new rust/pg-spawnd/tests/review_item_delivery.rs keyless_legacy_delivery_raises_one_alert
-# X3 E2 B2 new rust/plangraph-cli/tests/review_go_delivery.rs go_rejects_skipped_verdict_and_requires_keeper_readback
+# X3 E3 B3 new rust/plangraph-cli/tests/review_go_delivery.rs go_rejects_skipped_verdict_and_requires_keeper_readback
 {
   "project": "plangraph",
   "cards": {
@@ -9,14 +9,16 @@
       "read_set": [
         "src/plangraph/spawner/service.py",
         "src/plangraph/spawner/item_key.py",
-        "src/plangraph/spawner/notify.py",
         "src/plangraph/keeper/store_runs.py",
         "src/plangraph/keeper/cli_check.py",
         "src/plangraph/keeper/store_read.py",
         "tools/seat_verdict.py",
         "rust/pg-spawnd/src/review_part_keeper.rs",
         "docs/specs/PART-REVIEWS-POST-PER-ITEM-KEEPER-VERDICTS.md",
-        "rust/worker-core/src/writer_docs_map_snapshot.rs"
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "src/plangraph/keeper/api_routes.py",
+        "rust/worker-core/src/writer_docs_map.rs",
+        "rust/pg-spawnd/src/health_report_rows.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/spawn.rs",
@@ -26,8 +28,6 @@
         "rust/pg-spawnd/src/review_item_delivery.rs",
         "rust/pg-spawnd/src/main.rs",
         "rust/plangraph-cli/src/land/finish_close.rs",
-        "docs/SPAWNER.md",
-        "docs/KEEPER.md",
         "docs/landing-train.md",
         "capabilities.toml",
         "rust/pg-spawnd/src/runs_prepared.rs",
@@ -37,11 +37,14 @@
         "rust/pg-spawnd/tests/review_item_delivery.rs",
         "rust/plangraph-cli/tests/review_go_delivery.rs",
         "changelog.d/LE-REVIEW-CARD-NO-ITEM-KEY-VERDICT-SKIPPED.md",
-        "docs-map.d/<fragment>.map"
+        "docs-map.d/<fragment>.map",
+        "src/plangraph/spawner/notify.py",
+        "rust/pg-spawnd/src/cli.rs",
+        "docs/keeper/LE-REVIEW-CARD-NO-ITEM-KEY-VERDICT-SKIPPED.md",
+        "docs/spawner/LE-REVIEW-CARD-NO-ITEM-KEY-VERDICT-SKIPPED.md"
       ],
       "forbid_paths": [
         ".github/",
-        "src/plangraph/",
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
