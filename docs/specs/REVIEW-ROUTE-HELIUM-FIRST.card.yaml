@@ -8,18 +8,24 @@
         "rust/pg-spawnd/Cargo.toml",
         "src/plangraph/planner/legs.py",
         "src/plangraph/planner/routing.py",
+        "src/plangraph/planner/seats.py",
+        "src/plangraph/planner/route_policy.py",
         "src/plangraph/planner/route_policy.json",
+        "src/plangraph/review/family.py",
         "src/plangraph/spawner/gateway_witness.py",
+        "src/plangraph/spawner/service.py",
         "src/plangraph/planner/readiness.py",
         "src/plangraph/routing_support/risk.py",
         "rust/pg-spawnd/src/attempt_outcome.rs",
         "rust/pg-spawnd/src/route_utility_shadow.rs",
         "rust/pg-spawnd/src/seat_fallback.rs",
         "rust/worker-core/src/review_part_acceptance.rs",
+        "rust/worker-core/src/writer_families.rs",
         "rust/pg-spawnd/src/muse.rs",
         "rust/pg-spawnd/tests/agy_quota.rs",
         "rust/pg-spawnd/tests/review_quota.rs",
-        "rust/pg-spawnd/tests/review_quota/bounded.rs"
+        "rust/pg-spawnd/tests/review_quota/bounded.rs",
+        "rust/pg-spawnd/tests/review_route_policy.rs"
       ],
       "write_set": [
         "catalog/ai-registry.json",
@@ -41,6 +47,7 @@
         "rust/pg-spawnd/src/launch.rs",
         "rust/pg-spawnd/src/launch_tests.rs",
         "rust/pg-spawnd/src/launch_io.rs",
+        "rust/pg-spawnd/src/launch_writers.rs",
         "rust/pg-spawnd/src/leg_ref.rs",
         "rust/pg-spawnd/src/review_health.rs",
         "rust/pg-spawnd/src/spawn.rs",
@@ -55,22 +62,23 @@
         "changelog.d/REVIEW-ROUTE-HELIUM-FIRST.md"
       ],
       "exports": [
-        "pg-spawnd render-review-order",
-        "seat_leg_limited"
+        "rust/pg-spawnd/src/review_order_catalog.rs:execute",
+        "rust/pg-spawnd/src/seat_admission.rs:admit"
       ],
       "forbid_paths": [
         "src/plangraph/planner/legs.py",
         "src/plangraph/planner/routing.py",
         "src/plangraph/planner/route_policy.json",
         "src/plangraph/spawner/gateway_witness.py",
+        "rust/pg-spawnd/tests/review_route_policy.rs",
         "tools/new_code_decisions_index.txt"
       ],
       "smoke_checks": [
-        "git merge-base --is-ancestor 234529091fac HEAD",
         "git diff --check",
         "cargo fmt --manifest-path rust/Cargo.toml --check -p pg-spawnd"
       ],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib --bins --test agy_quota --test agy_review_spawn --test review_catalog_bridge --test review_quota",
+      "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_route_policy",
       "window_class": "128k",
       "risk_tags": [
         "auth",
