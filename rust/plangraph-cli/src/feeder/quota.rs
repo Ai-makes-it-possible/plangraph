@@ -2,7 +2,8 @@ use super::adapters::{quota_snapshots, Env};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-pub(super) fn field<'a>(r: &'a Value, names: &[&str]) -> Option<&'a Value> {
+/// Read the first non-null alias supplied by the producer.
+pub(crate) fn field<'a>(r: &'a Value, names: &[&str]) -> Option<&'a Value> {
     names.iter().find_map(|n| r.get(n).filter(|v| !v.is_null()))
 }
 /// Read the provider and account from a quota snapshot row.
@@ -23,18 +24,25 @@ fn identity_with(row: &Value, empty_id_is_absent: bool) -> Option<(&str, &str)> 
         .unwrap_or(suffix);
     Some((provider, account))
 }
-pub(super) fn observed(row: &Value) -> Option<&Value> {
+/// Decode the observation timestamp field across supported producer formats.
+pub(crate) fn observed(row: &Value) -> Option<&Value> {
     field(row, &["created_at", "createdAt", "timestamp"])
 }
-pub(super) fn window(row: &Value) -> Option<&str> {
+/// Decode the window kind across supported producer formats.
+pub(crate) fn window(row: &Value) -> Option<&str> {
     field(row, &["window_key", "windowKey"]).and_then(Value::as_str)
 }
-pub(super) fn remaining_percent(row: &Value) -> Option<f64> {
-    if field(row, &["is_exhausted", "isExhausted"])
-        .is_some_and(|v| v == true || v == 1 || v == "1" || v == "true")
-    {
-        return Some(0.0);
+/// Read the producer's exhaustion flag independently of its percentage.
+pub(crate) fn exhaustion(row: &Value) -> Option<bool> {
+    match field(row, &["is_exhausted", "isExhausted"])? {
+        v if v == true || v == 1 || v == "1" || v == "true" => Some(true),
+        v if v == false || v == 0 || v == "0" || v == "false" => Some(false),
+        _ => None,
     }
+}
+
+/// Read the observed percentage without using the policy exhaustion flag.
+pub(crate) fn observed_remaining_percent(row: &Value) -> Option<f64> {
     field(
         row,
         &[
@@ -45,6 +53,14 @@ pub(super) fn remaining_percent(row: &Value) -> Option<f64> {
     )
     .and_then(Value::as_f64)
     .filter(|q| (0.0..=100.0).contains(q))
+}
+
+/// Decode effective quota headroom for routing, treating exhaustion as zero.
+pub(super) fn remaining_percent(row: &Value) -> Option<f64> {
+    if exhaustion(row) == Some(true) {
+        return Some(0.0);
+    }
+    observed_remaining_percent(row)
 }
 fn stamp(v: &Value) -> Option<i64> {
     if let Some(n) = v.as_f64() {
@@ -77,7 +93,7 @@ const STAMP_BOUND_NS: i128 = 1_000_000_000_000_000_000_000_000;
 /// instant has a rank, clamped to +-`STAMP_BOUND_NS`; whether it is a usable reading (not
 /// future, not before 1970, not after `STAMP_MAX_NS`) is the caller's decision, taken after the
 /// newest row is chosen.
-pub(super) fn stamp_ns(v: &Value) -> Option<i128> {
+pub(crate) fn stamp_ns(v: &Value) -> Option<i128> {
     use chrono::{DateTime, NaiveDateTime, Utc};
     let text = v.as_f64().map(|n| n.to_string());
     let s = text.as_deref().or_else(|| v.as_str().map(str::trim))?;

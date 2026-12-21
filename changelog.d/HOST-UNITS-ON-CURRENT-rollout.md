@@ -1,0 +1,3 @@
+- Preflight host release unit inputs and roles before publication, honor timer holds, and replace checkout symlinks while retaining their rollback state.
+- Ship the current Omnigraph snapshot CLI, initialize scheduled Keeper cursors from recorded merges, and report site-dependent unit skips.
+- Keep releases on first-start failures and attribute unit-regression reverts to the landing that changed the failed unit.

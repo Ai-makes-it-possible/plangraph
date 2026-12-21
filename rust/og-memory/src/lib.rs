@@ -31,6 +31,7 @@ pub mod manifest;
 pub mod memory_file;
 mod secret;
 pub mod sync;
+pub mod transport_config;
 mod writer_privacy;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};

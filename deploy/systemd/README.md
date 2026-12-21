@@ -52,7 +52,7 @@ unverified host.
 | pg-host-link.service + .timer | Tailscale link to the coordinator | worker host |
 | pg-host-ssh-link@.service + @.timer | SSH link and outage evidence for each configured worker | coordinator |
 | pg-ci-watch.service + .timer | Rust CI failure scan and keeper fix tasks every 5 min; see [CI watch](../../docs/ci-watch.md) | CI watcher host |
-| pg-merge-close.service + .timer | `plangraph merge-close --keeper-scope` applies eligible merged items every ten minutes through Keeper. The first explicit full run seeds the durable cursors. The service uses `PG_URL` and a system `PG_TOKEN_FILE`. See [scheduled Keeper merge close](../../docs/keeper-operations.md#scheduled-keeper-merge-close). | keeper host |
+| pg-merge-close.service + .timer | `plangraph merge-close --keeper-scope` applies eligible merged items every ten minutes through Keeper. The first pass seeds its durable cursors from Keeper evidence. The service uses `PG_URL` and a system `PG_TOKEN_FILE`. See [scheduled Keeper merge close](../../docs/keeper-operations.md#scheduled-keeper-merge-close). | keeper host |
 | pg-merge-close-continue.service + .timer | Continues an outstanding pass from the legacy `--scheduled` command within its freshness window. | keeper host |
 | pg-reconcile-merged.service + .timer | Hourly proposal-only dry run using a system Keeper token. Routing reads the `reconcile-merged` batch line from the service journal and the latest `watch.json` in the unit's state directory. | keeper host |
 | pg-route-shadow.service + .timer | daily `plangraph route-shadow --days 14 --out-dir` at 00:20 UTC: one `route-shadow-YYYY-MM-DD.json` in `~/.local/state/plangraph/route-shadow` with the static-versus-utility rows, the pinned share and the failure rate per group; needs `PG_URL` and `PG_TELEMETRY_TOKEN_FILE` (a token file path) in `plangraph.env`; see [routing](../../docs/routing.md#route-shadow-comparison) | keeper host |
@@ -194,17 +194,36 @@ leg and runs before Cargo admission. The card supplies the spawner's minimum
 positive token estimate because the probe makes no model request. A site-specific
 probe wrapper without the `spawn` subcommand still receives its configured `--dry-run`
 arguments.
-Host sync installs the release's manifest files for the host's roles and enables
-and starts their user timers and services. The release receipt's `units` map
+Host sync installs the release's eligible manifest files as regular files,
+replacing checkout symlinks atomically. It enables and starts eligible user
+timers and services. The release receipt's `units` map
 records each file's installation, enablement and skip reason. Root-owned units,
 rendered output and template instances keep their documented setup steps. The
 optional `units` array publishes additional tracked definitions from
 `deploy/systemd`, including files in that directory omitted by role selection.
 Families shipped in other directories keep their manifest scope. Release
 readback verifies explicit copies against the pinned definitions, with separate
-activation requirements. Missing role information blocks a role-scoped release
-before binaries are replaced. Host sync preserves runtime enablement and removes
-previously installed landing-train tick definitions after disarming the timer.
+activation requirements. Missing role information blocks the candidate before
+checkout advance. Each family that lacks site configuration waits for those
+inputs and names them in its receipt. Host sync can reconcile the family on the
+same release once the inputs are available. This covers
+the production checkout alert handler in `prod-checkout.env`, the snapshot
+reader's `reader.json`, Omnigraph configuration in `og-memory.env`, and the
+throughput, critical-path and quota observer environment files. Provision
+the site values on the host. Host releases publish the current `og-memory` CLI
+alongside its snapshot timer.
+
+Host sync preserves operator-disabled timers and leaves masked families' files
+and activation untouched, including template timers. The receipt retains
+explicit copy requests withheld by a mask. `merge-close.off` under
+`~/.config/plangraph` holds both merge-close timers, even if the marker is a
+dangling link. Host sync suspends persistent and runtime enablement in their
+original scopes and restores it when the marker is lifted. The receipt reports
+a restored companion timer when a service is the activation target. Install and
+readback reject unknown enablement states for companion timers. An owner hold
+suppresses activation of the associated service. An invalid hold record withholds
+its family and names its timer in the receipt. Host sync disarms the old
+landing-train timer before removing its installed definitions.
 The dry run shows unit operations from the candidate revision. The
 `with_keeper_backup` flag includes the Keeper backup binary. Set PATH and the
 pinned Cargo target in `host-sync.env` for the local build fallback.
@@ -236,15 +255,22 @@ receipt permits a local build. An unreadable source or corrupt matching
 release stops the cycle. The controller copies binaries from a matching receipt.
 
 Only the exact main tip with green required checks can roll out. The canary
-publishes a shared receipt after health passes. Each failed binary, Keeper
+publishes a shared receipt after health passes. Every follower's timer cycle
+checks that receipt for the same candidate revision before installing. Each failed binary, Keeper
 whoami, or dry-run spawn probe gets one retry after a short pause. The installed
 `pg-spawnd` runs a read-only state-directory probe within the command timeout.
-Host-sync counts new unit failures using the pre-install failed-unit snapshot
-and the user journal's last completed result before installation.
+Host sync counts a unit failure against rollout health when the unit was running,
+starting or had a previous successful run. It checks the pre-install manager
+and journal state and reports first-start failures separately in the journal.
 `non_release_health_units` defaults to `["plangraph-review-probe.service"]`.
 Oversight still monitors that service's failures. Set `[]` to include all units.
 
 Local activation errors restore the previous files and checkout for retry.
+Rollback restores the previous symlink when a unit lived in a checkout. A
+confirmed unit regression keys the revert request on a main landing between
+the last receipted release and the candidate that changed the failed unit's
+definition or its manifest row. An unchanged unit, conflicting ownership,
+or a mix of unit and other health failures withholds the revert.
 Once a host has a valid good receipt, the first health failure for a release
 writes a shared `<sha>.pending` marker and rolls back. The next eligible
 cycle tries that head again. Successful activation removes the pending marker.

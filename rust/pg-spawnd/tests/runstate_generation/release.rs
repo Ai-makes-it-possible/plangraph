@@ -66,6 +66,28 @@ pub(super) fn install_release(home: &Path) -> PathBuf {
     let head = git(&["rev-parse", "HEAD"]);
     git(&["update-ref", "refs/remotes/origin/main", &head]);
 
+    #[cfg(target_os = "linux")]
+    {
+        // The fixture reads back an enabled host-sync timer.
+        let config = home.join(".config/plangraph");
+        fs::create_dir_all(&config).unwrap();
+        fs::write(config.join("host-sync.env"), "").unwrap();
+        fs::write(
+            config.join("host-sync.json"),
+            serde_json::json!({
+                "repo": repo,
+                "shared_state": home.join("rollout"),
+                "github_repo": "example/fixture",
+                "host": "fixture",
+                "canary": "fixture",
+                "whoami": ["plangraph", "keeper", "whoami"],
+                "spawn": ["plangraph", "spawn", "--dry-run"]
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
+
     let metadata = Command::new(env!("CARGO"))
         .args([
             "metadata",

@@ -1,5 +1,6 @@
 [Unit]
 Description=Alert when a failed Keeper snapshot pull leaves a stale local copy
+ConditionPathExists=%h/.config/plangraph/reader.json
 
 [Service]
 Type=oneshot

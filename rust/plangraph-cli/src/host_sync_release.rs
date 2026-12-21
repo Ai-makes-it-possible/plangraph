@@ -34,8 +34,12 @@ use readback::current_readback;
 use readback::{readback, Readback};
 #[path = "host_sync_release/rollout_artifacts.rs"]
 mod rollout_artifacts;
+#[path = "host_sync_release/unit_files.rs"]
+mod unit_files;
 #[path = "host_sync_release/unit_plan.rs"]
 mod unit_plan;
+#[path = "host_sync_release/unit_preconditions.rs"]
+mod unit_preconditions;
 #[path = "host_sync_release/units.rs"]
 mod units;
 use rollout_artifacts::BuildRelease;
@@ -107,7 +111,10 @@ fn install(repo: &Path, home: &Path, keeper: bool) -> io::Result<()> {
         plan::plan,
         None,
         units::Changes::default(),
-        || Ok(()),
+        || {
+            let head = git(repo, &["rev-parse", "HEAD"])?;
+            claude_hooks::install(repo, &head, home, None, |_| Ok(()))
+        },
     )?;
     super::host_profile::observe_local_release(repo, home, |_| Ok(()))
 }
@@ -147,7 +154,9 @@ fn install_with<T>(
         .ok_or_else(|| io::Error::other("another host release install is running"))?;
     let stamp = stamp_path(&state, keeper);
     let release = ReleaseStamp::from_repo(&repo)?;
-    let unit_plan = unit_plan::prepare(&repo, &release, home, changes.explicit)?;
+    let explicit = changes.explicit;
+    let plan_units = || unit_plan::prepare(&repo, &release, home, explicit, host.systemd());
+    let unit_plan = plan_units()?;
     let tree = &release.rust_tree;
     if let Some(source) = source {
         source.receipt.verify(&release)?;
@@ -229,7 +238,7 @@ fn install_with<T>(
             &release,
             artifacts,
             &names,
-            (None, changes.snapshot, unit_plan),
+            (None, changes.snapshot, plan_units()?),
         )?;
         Ok((names, observation))
     })
@@ -255,8 +264,6 @@ pub(super) fn run(args: &[OsString]) -> i32 {
         .ok_or_else(|| io::Error::other("HOME is not set"))
         .and_then(|home| {
             let repo = Path::new(repo);
-            let head = git(repo, &["rev-parse", "HEAD"])?;
-            claude_hooks::install(repo, &head, home, None, |_| Ok(()))?;
             install(repo, home, keeper)
         });
     match result {
