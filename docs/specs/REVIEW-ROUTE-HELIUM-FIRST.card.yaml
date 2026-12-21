@@ -1,0 +1,68 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "REVIEW-ROUTE-HELIUM-FIRST": {
+      "outcome": "Prefer Helium, Muse max and SubQ in ordinary native reviews while preserving guarded order and queued fallback.",
+      "read_set": [
+        "src/plangraph/planner/legs.py",
+        "src/plangraph/planner/routing.py",
+        "src/plangraph/planner/route_policy.json",
+        "src/plangraph/spawner/gateway_witness.py",
+        "rust/pg-spawnd/src/attempt_outcome.rs",
+        "rust/pg-spawnd/src/route_utility_shadow.rs",
+        "rust/pg-spawnd/src/seat_fallback.rs",
+        "rust/worker-core/src/review_part_acceptance.rs"
+      ],
+      "write_set": [
+        "catalog/ai-registry.json",
+        "src/plangraph/config/spawner-review-order.json",
+        "rust/pg-spawnd/src/review_order_catalog.rs",
+        "rust/pg-spawnd/src/review_order_catalog_tests.rs",
+        "rust/pg-spawnd/src/review_route.rs",
+        "rust/pg-spawnd/src/cli_review.rs",
+        "rust/pg-spawnd/src/cli_review_tests.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/placement_validation_tests.rs",
+        "rust/pg-spawnd/src/prompt_git.rs",
+        "rust/pg-spawnd/src/muse_route.rs",
+        "rust/pg-spawnd/src/muse_tests.rs",
+        "rust/pg-spawnd/src/seat_admission.rs",
+        "rust/pg-spawnd/src/seat_admission_tests.rs",
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/pg-spawnd/src/launch_io.rs",
+        "rust/pg-spawnd/src/leg_ref.rs",
+        "rust/pg-spawnd/src/review_health.rs",
+        "rust/pg-spawnd/src/spawn.rs",
+        "rust/pg-spawnd/tests/agy_quota/catalog.rs",
+        "rust/pg-spawnd/tests/review_catalog_bridge.rs",
+        "docs/routing.md",
+        "docs/spawner-leg-state.md",
+        "docs/native-codex-writer.md",
+        "changelog.d/REVIEW-ROUTE-HELIUM-FIRST.md"
+      ],
+      "exports": [
+        "pg-spawnd render-review-order",
+        "seat_leg_limited"
+      ],
+      "forbid_paths": [
+        "src/plangraph/planner/legs.py",
+        "src/plangraph/planner/routing.py",
+        "src/plangraph/planner/route_policy.json",
+        "src/plangraph/spawner/gateway_witness.py",
+        "tools/new_code_decisions_index.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check",
+        "cargo fmt --manifest-path rust/Cargo.toml --check -p pg-spawnd"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --lib --bins --test agy_quota --test review_catalog_bridge",
+      "heldout_check": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd queued_review_uses_weak_pair_when_a_selector_becomes_unavailable",
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "public-contract"
+      ],
+      "estimate_tokens": 14000
+    }
+  }
+}

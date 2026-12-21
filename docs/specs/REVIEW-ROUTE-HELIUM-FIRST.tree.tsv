@@ -1,0 +1,26 @@
+path	mode	budget	entry points	state
+catalog/ai-registry.json	write	40	Native review model and priority	changed
+src/plangraph/config/spawner-review-order.json	write	120	Generated registry projection	changed
+rust/pg-spawnd/src/review_order_catalog.rs	write	45	Catalog-backed rank	changed
+rust/pg-spawnd/src/review_order_catalog_tests.rs	write	55	Native and required ranks	changed
+rust/pg-spawnd/src/review_route.rs	write	170	Review projection, guarded rank and selector refusal	changed
+rust/pg-spawnd/src/cli_review.rs	write	40	Review-only binding and quota key	changed
+rust/pg-spawnd/src/cli_review_tests.rs	write	125	Route and selector regression cases	changed
+rust/pg-spawnd/src/placement.rs	write	55	Guarded review adapter path	changed
+rust/pg-spawnd/src/placement_validation_tests.rs	write	65	Diff guard integration	changed
+rust/pg-spawnd/src/prompt_git.rs	write	45	Bounded route diff path read	changed
+rust/pg-spawnd/src/muse_route.rs	write	30	Native Muse witness precedence	changed
+rust/pg-spawnd/src/muse_tests.rs	write	45	Native Muse order tests	changed
+rust/pg-spawnd/src/seat_admission.rs	write	25	Classify selector unavailability on reroute	changed
+rust/pg-spawnd/src/seat_admission_tests.rs	write	75	Queued fallback and hard-error controls	changed
+rust/pg-spawnd/src/launch.rs	write	30	Apply the review-only AGY template	changed
+rust/pg-spawnd/src/launch_io.rs	write	45	Check the actual model argument	changed
+rust/pg-spawnd/src/leg_ref.rs	write	15	Advertise the alias only for review	changed
+rust/pg-spawnd/src/review_health.rs	write	35	Preserve guarded order on demotion	changed
+rust/pg-spawnd/src/spawn.rs	write	30	Respect guarded route at launch and host fallthrough	changed
+rust/pg-spawnd/tests/agy_quota/catalog.rs	write	25	Exact catalog order contract	changed
+rust/pg-spawnd/tests/review_catalog_bridge.rs	write	25	Frozen planner and native projection contract	changed
+docs/routing.md	write	40	Ordinary, guarded and witnessed review order	changed
+docs/spawner-leg-state.md	write	30	Review priority and AGY quota linkage	changed
+docs/native-codex-writer.md	write	20	Native writer review entry point	changed
+changelog.d/REVIEW-ROUTE-HELIUM-FIRST.md	write	15	Public change fragment	new
