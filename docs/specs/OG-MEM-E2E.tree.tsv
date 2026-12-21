@@ -1,0 +1,23 @@
+path	disposition	required	row IDs	label
+rust/og-memory/tests/binary_scan.rs	write	yes	X3	changed file; later_file_scans_after_outage_without_duplicate_graph_facts (new test)
+rust/pg-spawnd/src/memory_legs_tests.rs	write	yes	X1	changed file; enabled_non_claude_writer_recalls_and_submits_on_shared_mock (new test)
+docs/og-memory-contract.md	write	yes	E1 E2 E3	changed; canary procedure and graph verification
+docs/native-codex-writer.md	write	yes	E1 E2 E3	changed; non-Claude launch and submission evidence
+changelog.d/og-mem-e2e-follow-up.md	write	yes	E1 E2 E3	new; document proof coverage and the separate live step
+rust/og-memory/tests/writer_graph.rs	write	yes	X2	changed file; project_scoped_recall_uses_saved_transport_state (new test)
+deploy/systemd/og-memory-sync.service	read	yes	E1 E2 E3	base reference
+deploy/systemd/og-memory-sync.timer	read	yes	E1 E2 E3	base reference
+docs/native-codex-writer.md	read	yes	E1 E2 E3	base reference
+docs/og-memory-contract.md	read	yes	E1 E2 E3	base reference
+docs/specs/OG-MEM-IMPORT.md	read	yes	E1 E2 E3	base reference
+docs/specs/OG-MEM-SYNC.md	read	yes	E1 E2 E3	base reference
+rust/og-memory/Cargo.toml	read	yes	E1 E2 E3	base reference
+rust/og-memory/src/io.rs	read	yes	E1 E2 E3	base reference
+rust/og-memory/src/mock_transport.rs	read	yes	E1 E2 E3	base reference
+rust/og-memory/src/sync.rs	read	yes	E1 E2 E3	base reference
+rust/og-memory/tests/binary_http.rs	read	yes	E1 E2 E3	base reference
+rust/og-memory/tests/binary_scan.rs	read	yes	E1 E2 E3	base reference
+rust/og-memory/tests/writer_graph.rs	read	yes	E1 E2 E3	base reference
+rust/pg-spawnd/src/memory_legs.rs	read	yes	E1 E2 E3	base reference
+rust/pg-spawnd/src/memory_legs_tests.rs	read	yes	E1 E2 E3	base reference
+rust/pg-spawnd/src/runs.rs	read	yes	E1 E2 E3	base reference

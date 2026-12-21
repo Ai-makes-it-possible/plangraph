@@ -1,0 +1,11 @@
+path	disposition	required	row IDs	label
+deploy/manifest.toml	read	yes	E1 E2	base reference
+docs/host-tools.md	read	yes	E1 E2	base reference
+docs/site-config.md	read	yes	E1 E2	base reference
+docs/specs/DATA-RULES-DECISIONS-LESSONS-IN-OMNIGRAPH.md	read	yes	E1 E2	base reference
+docs/specs/HANDOFF-CHECK-INTO-PLANGRAPH.md	read	yes	E1 E2	base reference
+docs/specs/OG-MEM-SYNC.md	read	yes	E1 E2	base reference
+src/plangraph/keeper/cli.py	read	yes	E1 E2	base reference
+src/plangraph/keeper/cli_verbs.py	read	yes	E1 E2	base reference
+src/plangraph/keeper/store_cards.py	read	yes	E1 E2	base reference
+src/plangraph/keeper/store_read.py	read	yes	E1 E2	base reference

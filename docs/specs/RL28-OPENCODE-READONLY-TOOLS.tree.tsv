@@ -1,0 +1,39 @@
+path	disposition	required	row IDs	label
+rust/worker-core/src/lib.rs	write	yes	E1 E2 E3 E4	changed; register and export seat_tools
+rust/worker-core/src/seat_tools.rs	write	yes	E1 E2 E3 E4	new; new shared render, effective policy verification and repository privacy projection
+rust/pg-spawnd/src/launch.rs	write	yes	E1 E2 E3 E4	changed; validate OpenCode review config before returning launch specification
+rust/pg-spawnd/tests/opencode_review_permissions.rs	write	yes	X1 X2 X3	new file; opencode_review_allows_checkout_reads (new test) / opencode_review_refuses_extra_allow (new test) / opencode_review_denies_writes_and_external_directories (new test)
+docs/operations/spawner-mimo-seats.md	write	yes	E1 E2 E3 E4	changed; read-only config, isolation and permission-denied result
+docs/routing.md	write	yes	E1 E2 E3 E4	changed; policy command boundary and repository-derived privacy
+capabilities.toml	write	yes	E1 E2 E3 E4	changed; update or register the user-facing command or behavior
+changelog.d/RL28-OPENCODE-READONLY-TOOLS.md	write	yes	E1 E2 E3 E4	new; document behavior and deploy evidence
+rust/worker-core/src/events/opencode.rs	write	yes	E1 E2 E3 E4	changed; expose the shared permission-denial event classifier
+rust/worker/src/opencode_events.rs	write	yes	X4	changed file; permission_denied_counts_structured_tool_errors_only (new test)
+rust/worker-core/src/run/monitor.rs	write	yes	E1 E2 E3 E4	changed; emit structured native permission_denied outcome
+docs-map.d/e87dc71368fe373729aa0e352af6ff69c537b34d0f247026c4b150520551a5bb.map	write	yes	E1 E2 E3 E4	new; rust/worker-core/src/seat_tools.rs mapped to docs/operations/spawner-mimo-seats.md
+docs-map.d/f36eeb44b8c9128be1d69c44dc07497fe4b751b58a678133894e77f60a1eb8e2.map	write	yes	E1 E2 E3 E4	new; rust/pg-spawnd/tests/opencode_review_permissions.rs mapped to docs/operations/spawner-mimo-seats.md
+rust/worker-core/src/run/capture.rs	write	yes	X3	changed; frame and count attributed OpenCode stdout before truncation
+rust/worker-core/src/run/finalize.rs	write	yes	X3	changed; persist the bound attempt count and bounded event before finish hook
+capabilities.toml	read	yes	E1 E2 E3 E4	base reference
+docs/REVIEW-METHOD.md	read	yes	E1 E2 E3 E4	base reference
+docs/SPAWNER.md	read	yes	E1 E2 E3 E4	base reference
+docs/TESTING.md	read	yes	E1 E2 E3 E4	base reference
+docs/operations/spawner-mimo-seats.md	read	yes	E1 E2 E3 E4	base reference
+docs/routing.md	read	yes	E1 E2 E3 E4	base reference
+docs/specs/LE-CODE-NAVIGATION-DONE-ITEMS-NEVER-REACHED-THE-WRITER-HOSTS.md	read	yes	E1 E2 E3 E4	base reference
+rust/pg-spawnd/src/launch.rs	read	yes	E1 E2 E3 E4	base reference
+rust/pg-spawnd/src/runs.rs	read	yes	E1 E2 E3 E4	base reference
+rust/plangraph-cli/src/lib.rs	read	yes	E1 E2 E3 E4	base reference
+rust/plangraph-cli/src/port_commands.rs	read	yes	E1 E2 E3 E4	base reference
+rust/worker-core/src/events/opencode.rs	read	yes	E1 E2 E3 E4	base reference
+rust/worker-core/src/host_projection.rs	read	yes	E1 E2 E3 E4	base reference
+rust/worker-core/src/hosts.rs	read	yes	E1 E2 E3 E4	base reference
+rust/worker-core/src/lib.rs	read	yes	E1 E2 E3 E4	base reference
+rust/worker-core/src/run/capture.rs	read	yes	E1 E2 E3 E4	base reference
+rust/worker-core/src/run/finalize.rs	read	yes	E1 E2 E3 E4	base reference
+rust/worker-core/src/run/monitor.rs	read	yes	E1 E2 E3 E4	base reference
+rust/worker/src/harness.rs	read	yes	E1 E2 E3 E4	base reference
+rust/worker/src/opencode_events.rs	read	yes	E1 E2 E3 E4	base reference
+rust/worker/tests/fixtures/opencode/real-permission-denied-external.jsonl	read	yes	E1 E2 E3 E4	base reference
+src/plangraph/spawner/opencode_isolation.py	read	yes	E1 E2 E3 E4	base reference
+src/plangraph/spawner/runner.py	read	yes	E1 E2 E3 E4	base reference
