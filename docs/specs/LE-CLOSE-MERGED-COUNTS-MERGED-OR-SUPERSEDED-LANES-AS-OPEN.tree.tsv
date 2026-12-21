@@ -7,6 +7,11 @@ docs/keeper/keeper-decision-close.md	write	required	E1 B1	changed
 rust/plangraph-cli/src/keeper_policy.rs	write	required	E1 B1	changed
 rust/plangraph-cli/src/keeper_policy/lane_ancestry.rs	write	required	E1 B1	changed
 rust/plangraph-cli/src/keeper_policy/lane_classification.rs	write	required	E1 B1	new
+rust/plangraph-cli/src/keeper_policy/refresh_observations.rs	write	required	E1 B1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview.rs	write	required	E1 B1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/lanes.rs	write	required	E1 B1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	required	E1 B1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/lane_close.rs	write	required	E1 B1	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/report.rs	write	required	E1 B1	changed
 rust/plangraph-cli/src/merge_close.rs	write	required	B1	changed
-rust/plangraph-cli/tests/keeper_merge_refresh.rs	write	required	E1	changed
-rust/plangraph-cli/tests/merge_close.rs	write	required	B1	changed
+rust/plangraph-cli/tests/keeper_lane_classification.rs	write	required	E1 B1	new

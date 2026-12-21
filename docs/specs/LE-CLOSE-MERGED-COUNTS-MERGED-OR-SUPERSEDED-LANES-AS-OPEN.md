@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper digest for `plangraph:LE-CLOSE-MERGED-COUNTS-MERGED-OR-SUPERSEDED-LANES-AS-OPEN`.
 - base commit. `38e38aaee`.
-- card SHA-256. db244069d73dc2fb71f562a0bbdeb34dc8d50779ce5a1620c59afdd292d3ab82
-- tree SHA-256. e7a62d77f5bd021ac1610314a40ca1a2ffe4e913acc78a9e266b82a800319da7
+- card SHA-256. 85c573f854b0494a0e868820c0bc509262bdc9d13171dabd21ab0596b42443b0
+- tree SHA-256. 4204b2ae03e2392e439f247b8fa8a71f71accc577c98a21a386ce0a3db500f1c
 - evidence_after_deploy. Preview and apply the historical NATIVE-CARGO-COMMAND-LEASE close under D-7110 if it is still eligible. Otherwise use a current authorized canary with ancestor and superseded lanes and record both classes.
 
 ## Objective
@@ -12,14 +12,7 @@ Classify each observed lane at merge close and block only on unmerged or unknown
 
 ## Decision sources
 
-D-7110 is the historical GO and D-7111 specifies lane closure. `src/plangraph/keeper/context_sources.py::open_lanes` already removes reachable lane tips and verified closed PRs before returning blockers. It does not return a class or evaluate tree equivalence or keyed supersession. Extend the ancestry observation in `rust/plangraph-cli/src/keeper_policy/lane_ancestry.rs::codes` with immutable, repository-scoped proof.
-
-### Open questions
-
-- Q1. How should the pinned lane proof reach manual and automatic Keeper closes? Default: land the Rust lane-evidence port as a prerequisite and have both close paths consume its result. Alternative: first authorize a one-line bridge cutover in a separate item. Finalize the authoritative caller write paths before dispatch.
-- Q2. Which history is sufficient for per-path supersession? Default: a later reachable exact-key commit actually changes that path, lies outside the lane’s ancestry, and the path has no later unattributed reversal. Alternative: require the later change on the named GO delivery itself.
-
-The defaults below the choices are proposals for the driver. Confirm them before dispatch and update affected paths if the selected option changes the interface.
+D-7110 is the historical merge authorization. D-7111 specifies lane classification. Base `src/plangraph/keeper/context_sources.py::open_lanes` already removes reachable tips and verified closed PRs. Keep the raw Git ancestry 0/1/unknown contract of `rust/plangraph-cli/src/keeper_policy/lane_ancestry.rs::codes`. Carry merge/supersession classes in a distinct per-item observation keyed by repository, item, lane tip and pinned default tip. A later reachable commit must carry the exact item trailer and actually replace each differing path. Require a later commit outside the lane history and no intervening unattributed reversal.
 
 ## State and ownership
 
@@ -27,16 +20,16 @@ Use a single pinned default tip, lane tip and merge base. First classify ancesto
 
 ## Call paths
 
-Use the canonical lane enumeration for manual close (`src/plangraph/keeper/store_waiver.py:264`), the automatic branch (`src/plangraph/keeper/store_runs.py:542`), and the frozen refresh. Preserve existing exact-head closed-PR observations and include them as a separate disposition. Show the same classification in preview, close receipt and scheduled report. A Rust CLI report cannot replace the transaction's blocker check.
+Install a Rust-backed classifier on the shared lane observation used by `src/plangraph/keeper/store_waiver.py:263`, `src/plangraph/keeper/store_runs.py:541` and show. Bind it from the installed daemon ready hook and from the native preview session. Preserve the Python callers’ list-or-unknown compatibility through the callback and retain typed classifications separately in the scan/close response. Warm the per-item proof and hosted closed-PR results in `rust/plangraph-cli/src/keeper_policy/refresh_preview/lanes.rs::warm` and `rust/plangraph-cli/src/keeper_policy/refresh_observations.rs::observe`. Keep the raw ancestry memo for its existing consumers. Frozen apply reads the exact matching proof or refuses unknown. Project classes and reasons through the frozen report and scheduled/text rendering. The close guard itself consumes the filtered blocker list before recording done.
 
 ## Reuse
 
-Extend `rust/plangraph-cli/src/keeper_policy/lane_ancestry.rs::codes` inside its existing module boundary and reuse the exact Plan-Item trailer contract. Pin the current default ref through the existing close/refresh path.
+Reuse the exact Git refs and lane enumeration semantics of `src/plangraph/keeper/context_sources.py::open_lanes`. Reuse the same-module ancestry and trailer readers and its existing authenticated daemon and preview binding. Keep closed-PR observation independent of Git equivalence.
 
 ## Tests
 
-- E1 · changed · `rust/plangraph-cli/tests/keeper_merge_refresh.rs` · `lane_proof_covers_ancestor_identical_and_same_item_supersession`. Exercise the native policy with real Git histories for ancestor, identical tree entries, keyed replacement, rename and deleted path cases. Assert lane name and class.
-- B1 · changed · `rust/plangraph-cli/tests/merge_close.rs` · `close_uses_classified_lanes_and_refuses_unmerged_or_unknown`. Drive preview and apply against the production Keeper port fixture. Substitute an unrelated commit, mixed covered/uncovered paths and unreadable history. Assert refusal and no close event.
+- E1 · new · `rust/plangraph-cli/tests/keeper_lane_classification.rs` · `lane_proof_covers_ancestor_identical_and_same_item_supersession`. Drive real Git histories through the native lane policy. Assert ancestor, byte equality, keyed replacement, rename and deletion classes, and unchanged raw 0/1 memo semantics.
+- B1 · new · `rust/plangraph-cli/tests/keeper_lane_classification.rs` · `close_uses_classified_lanes_and_refuses_unmerged_or_unknown`. Drive installed authenticated manual and frozen automatic close, plus scheduled readback. Verify mixed real work and unreadable history refuse and that pinned ancestor/superseded rows classify in the close receipt.
 
 ## Non-goals
 
@@ -44,8 +37,6 @@ Branch deletion, land-App provisioning, GO authority, and review and deploy proo
 
 ## Acceptance
 
-Run the card’s `check_cmd` and require each named case to run and pass. Record the live evidence listed above.
+Run the card check against Git fixtures and the installed daemon for manual close and frozen automatic apply, and check the scheduled report. Coordinate the shared Rust daemon and report files with the deploy-hold and reconcile work.
 
-Coordinate the shared manual and scheduled close output with the deploy-hold item. Preserve the merged-lane classification in the combined receipt.
-
-Update the mapped reference docs and the capability entry, and add the item changelog fragment. Map new source in `docs-map.d/<fragment>.map`.
+Update mapped reference docs and the capability entry, and add the item changelog fragment. Map new source in `docs-map.d/<fragment>.map`.

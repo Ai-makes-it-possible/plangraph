@@ -7,5 +7,8 @@ docs/keeper-operations.md	write	required	E1 B1	changed
 docs/keeper/keeper-decision-close.md	write	required	E1 B1	changed
 rust/plangraph-cli/src/keeper_policy.rs	write	required	E1 B1	changed
 rust/plangraph-cli/src/keeper_policy/decision_close.rs	write	required	E1 B1	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview.rs	write	required	E1 B1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	required	E1 B1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_close.rs	write	required	E1 B1	new
 rust/plangraph-cli/tests/keeper_decision_close.rs	write	required	E1 B1	new
 skills/router-core/SKILL.md	write	required	E1 B1	changed

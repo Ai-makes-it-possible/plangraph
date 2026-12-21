@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper digest for `plangraph:LE-DAEMON-RESTART-FROM-OUTSIDE`.
 - base commit. `38e38aaee`.
-- card SHA-256. a0297b2c58b5fae2d82556fde5444788b5f4e0b70ae62e4cdb6b0d40cd316774
-- tree SHA-256. 55aac3aa772d1b7d953b8c70d681d36f50379d8be44345d7d5636a37fef66da7
+- card SHA-256. 210854cd54b865407da7d909a2f18bae80e739ab3b24ea3e99d14f0d5010f047
+- tree SHA-256. f1cc9b559895dc36cf0ede44f74d661ad8a5abf3d65a5c77999482cda6e03339
 - evidence_after_deploy. On an approved planned restart, retain the outside executor record, daemon invocation IDs before and after, and recovery readback for the affected background sessions.
 
 ## Objective
@@ -12,30 +12,24 @@ Run Claude daemon maintenance from an outside executor and surface confirmed res
 
 ## Decision sources
 
-D-5860, D-6143 and D-6763 explain the incident. Main already runs boot-resume and pre-shutdown outside the daemon dependency (`deploy/systemd/pg-fleet-lifecycle.service:3` and `deploy/systemd/pg-fleet-lifecycle.service:10`; `docs/SESSION-LIFECYCLE.md:126`). The remaining contract is an explicit outside-executor runbook and restart-loss attribution in the native resume digest.
-
-### Open questions
-
-- Q1. Which durable restart evidence should the digest consume? Default: systemd invocation change plus an existing pre-shutdown session inventory and current boot-resume outcome. Alternative: consume a typed planned-maintenance receipt written by the outside executor. Confirm whether pre-shutdown contains exact session IDs before dispatch; if it does not, add its producer and docs mapping to the write set.
-
-The defaults below the choices are proposals for the driver. Confirm them before dispatch and update affected paths if the selected option changes the interface.
+D-5860, D-6143 and D-6763 establish outside-executor maintenance. Main’s lifecycle unit runs boot-resume at `deploy/systemd/pg-fleet-lifecycle.service:10` and pre-shutdown at `deploy/systemd/pg-fleet-lifecycle.service:11`. The current pair output has only handoff, card and time (`rust/pg-spawnd/src/session/restart/shutdown.rs:120`). The current boot-resume guard keys on kernel boot ID (`rust/pg-spawnd/src/session/restart/cli.rs:196`, `rust/pg-spawnd/src/session/restart/shutdown.rs:167`). Use a daemon-invocation receipt for restart attribution. Leave kernel boot recovery governed by its existing guard.
 
 ## State and ownership
 
-The service manager owns daemon lifecycle. Correlate exact background session identities present before the invocation change with post-restart loss, resume or replacement. A role already served elsewhere remains visible as live without implying that its former session survived. Missing inventory or unrelated disappearance is unknown. The digest only reads existing evidence and creates no resume action.
+Persist a versioned restart receipt below the lifecycle state root, keyed by the outgoing daemon service invocation. Pre-shutdown records schema version, UTC observation time, systemd InvocationID for the daemon, and exact live local background session IDs and role names; keep the handoff pair records for their existing purpose. An incomplete roster is marked unknown. The existing boot-resume entry reads the incoming daemon InvocationID and writes a post observation only when it differs from the outgoing invocation. Record observation time, exact post-roster identities and observed recovery disposition, including skipped, manual resume and replacement where proved. Re-read after documented manual resume during the same invocation. An absent old background session plus verified invocation change is restart loss, even if another session serves the same role. An unchanged or unreadable invocation, mismatched snapshots or incomplete roster yields unknown. Use atomic writes, reject stale/out-of-order post observations and keep one receipt per restart.
 
 ## Call paths
 
-Document using a tmux/host session or an outside transient service, then verify the built-in boot-resume and use the existing `claude --bg --resume` command for unresolved sessions. Extend `plangraph resume-digest --role` at `rust/plangraph-cli/src/site/mod.rs:270` to display confirmed restart losses and recovery disposition.
+Pre-shutdown and boot-resume capture the managed daemon’s systemd InvocationID using the existing command wrapper with a bounded deadline. Capture the post-roster outside the per-role kernel-boot guard so a same-boot restart still has a receipt. The outside executor keeps the runbook’s explicit background resume for unresolved sessions and invokes a readback through the same lifecycle command after any manual resumption. The native `plangraph resume-digest --role` reader at `rust/plangraph-cli/src/site/mod.rs:270` consumes the resulting receipt and prints exact session IDs and recovery or unknown without starting anything.
 
 ## Reuse
 
-Use the existing lifecycle unit ordering and role/session journal. Keep Keeper and Git digest sections on the existing native path, and use exact session ID in restart correlation.
+Reuse lifecycle host roster, local placement and session identity extraction and worker-core atomic record I/O. Share the versioned receipt type between producer and reader via the worker-core public module. Do not use the kernel boot guard or handoff pair as the restart-loss proof.
 
 ## Tests
 
-- E1 · changed · `rust/plangraph-cli/tests/site_resume_cli.rs` · `resume_digest_reports_daemon_restart_loss_and_recovery`. Drive native digest against fixture pre/post inventories and invocation change. Assert the missing background session is reported despite another live row for its role and that resumed sessions show their disposition.
-- B1 · changed · `rust/plangraph-cli/tests/site_resume_cli.rs` · `resume_digest_leaves_unproved_restart_loss_unknown`. Supply absent invocation evidence and unrelated exit. Verify no false restart-loss assertion and no session mutation.
+- E1 · new · `rust/pg-spawnd/tests/daemon_restart_receipt.rs` · `same_boot_restart_publishes_pre_and_post_session_receipts`. Drive pre-shutdown and boot-resume commands in a fixture with an existing kernel boot record and two service InvocationIDs. Assert the exact old and new sessions, observer result and stable deduplication.
+- B1 · new · `rust/plangraph-cli/tests/site_resume_restart.rs` · `resume_digest_reports_confirmed_loss_even_when_role_stays_live`. Run native resume-digest on real-format fixture receipts. Assert loss of the old exact ID and an evidenced recovery disposition, and that absent or unchanged invocation and incomplete rosters remain unknown.
 
 ## Non-goals
 
@@ -43,6 +37,6 @@ Preserve automatic boot recovery and retire/transfer rules. Keep this item’s r
 
 ## Acceptance
 
-Run the card’s `check_cmd` and require each named case to run and pass. Record the live evidence listed above.
+Run the card check. Verify the producer and reader with a same-kernel-boot, two-daemon-invocation fixture. Recheck exact ExecStart and ExecStop behavior in the installed unit on an authorized canary.
 
-Update the mapped reference docs and the capability entry, and add the item changelog fragment. Map new source in `docs-map.d/<fragment>.map`.
+Update mapped reference docs and the capability entry, and add the item changelog fragment. Map new source in `docs-map.d/<fragment>.map`.

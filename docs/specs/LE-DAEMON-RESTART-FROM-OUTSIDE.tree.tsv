@@ -4,6 +4,12 @@ changelog.d/LE-DAEMON-RESTART-FROM-OUTSIDE.md	write	required	E1 B1	new
 docs-map.d/<fragment>.map	write	required	E1 B1	new
 docs/SESSION-LIFECYCLE.md	write	required	E1 B1	changed
 docs/site-config.md	write	required	E1 B1	changed
+docs/spawner-sessions.md	write	required	E1 B1	changed
+rust/pg-spawnd/src/session/restart/cli.rs	write	required	E1 B1	changed
+rust/pg-spawnd/src/session/restart/shutdown.rs	write	required	E1 B1	changed
+rust/pg-spawnd/tests/daemon_restart_receipt.rs	write	required	E1	new
 rust/plangraph-cli/src/site/mod.rs	write	required	E1 B1	changed
 rust/plangraph-cli/src/site/resume_restart.rs	write	required	E1 B1	new
-rust/plangraph-cli/tests/site_resume_cli.rs	write	required	E1 B1	changed
+rust/plangraph-cli/tests/site_resume_restart.rs	write	required	B1	new
+rust/worker-core/src/daemon_restart_receipt.rs	write	required	E1 B1	new
+rust/worker-core/src/lib.rs	write	required	E1 B1	changed

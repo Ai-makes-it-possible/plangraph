@@ -5,18 +5,25 @@
       "outcome": "Close authorized router-owned decision-only settings without a claim and use the existing answer path for owner questions.",
       "read_set": [
         "capabilities.toml",
+        "deploy/systemd/plangraph-keeper.service",
         "docs/KEEPER.md",
         "docs/keeper-operations.md",
         "docs/keeper/keeper-decision-close.md",
         "rust/plangraph-cli/src/keeper_define.rs",
         "rust/plangraph-cli/src/keeper_policy.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
         "rust/plangraph-cli/src/site/keeper_as/router_write.rs",
         "skills/plangraph-planning/SKILL.md",
         "skills/router-core/SKILL.md",
+        "src/plangraph/keeper/api_routes.py",
         "src/plangraph/keeper/cli_verbs.py",
         "src/plangraph/keeper/mcp_tools.py",
         "src/plangraph/keeper/store_answer.py",
-        "src/plangraph/keeper/store_decision_close.py"
+        "src/plangraph/keeper/store_close.py",
+        "src/plangraph/keeper/store_create.py",
+        "src/plangraph/keeper/store_decision_close.py",
+        "src/plangraph/keeper/store_support.py"
       ],
       "write_set": [
         "capabilities.toml",
@@ -27,6 +34,9 @@
         "docs/keeper/keeper-decision-close.md",
         "rust/plangraph-cli/src/keeper_policy.rs",
         "rust/plangraph-cli/src/keeper_policy/decision_close.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_close.rs",
         "rust/plangraph-cli/tests/keeper_decision_close.rs",
         "skills/router-core/SKILL.md"
       ],

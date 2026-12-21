@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper digest for `plangraph:LE-DECISION-ONLY-ITEM-CLOSE-PATH`.
 - base commit. `38e38aaee`.
-- card SHA-256. 8517b06f083ae84c884ff777db6aabb9e7f9b5f52004b80555d122b475dea571
-- tree SHA-256. 8d14fb47c70c996e7c7393a34263f6e41d3fe455f06bac97e9bb266cd0f9f983
+- card SHA-256. 334bcd0927d817b47cf739c994020c80d60a5d0b25a07d6d019771f66b2e8708
+- tree SHA-256. 8e867b47d9af7faaa82e0d1a2209d2836c3cae7db41736eb257694919cf8b972
 - evidence_after_deploy. Record a router canary closing an eligible declared setting directly from open and a protected decision closing a question through the selected answer workflow.
 
 ## Objective
@@ -12,26 +12,19 @@ Close authorized router-owned decision-only settings without a claim and use the
 
 ## Decision sources
 
-D-5955, D-6143 and D-6298 cover the setting-close case. The D-7360 incident adds owner questions. Main already exposes a router-only `src/plangraph/keeper/store_answer.py::answer` that closes an active question or decision with a matching protected Closes entry. The reported incident took the distinct close route. Main's `src/plangraph/keeper/store_decision_close.py::close_decision` has exact CLOSE and protected-ref proof but retains claimant and declaration gates. Extend only the declared setting path and document the question policy explicitly.
-
-### Open questions
-
-- Q1. Which command is the supported question close? Default: route it through existing Keeper `answer` MCP tool with answer text and protected Closes proof. Alternative: authorize a `close --decision-ref` alias invoking that same answer transition with an explicit answer source.
-- Q2. Where will the claim-free authorization run? Default: apply it in the native Keeper mutation port as a prerequisite. Alternative: authorize a compatibility cutover separately. The authoritative define/close caller paths must be verified and added before dispatch.
-
-The defaults below the choices are proposals for the driver. Confirm them before dispatch and update affected paths if the selected option changes the interface.
+D-5955, D-6143 and D-6298 describe claim-free setting close. D-7360 adds the owner-question incident. Base Keeper define already accepts the explicit router declaration with tier none and decision-only evidence. Preserve that validation and test it through the real define entry point. `src/plangraph/keeper/store_decision_close.py::close_decision` verifies exact CLOSE and protected-ref proof but requires claimed or in-review state and pre-recorded decision evidence. The signed router-owned open setting path adds atomic evidence and done. Owner questions use the existing router-only `answer` operation (`src/plangraph/keeper/api_routes.py::_answer`, `src/plangraph/keeper/store_answer.py::answer`) and its protected Closes check.
 
 ## State and ownership
 
-The define request persists `review_tier: none` and `evidence_kinds: [decision]` for explicitly declared decision-only settings. The close transaction checks router ownership and exact key naming in Closes and CLOSE, validates the protected default ref and records decision evidence and done together, without creating an epoch or claim. Preserve digest revalidation and existing epoch rules for claimed routes. Retain existing legacy declared-item compatibility, operator-task restrictions and live/deploy gates.
+The existing authenticated Keeper store owns define and close. Only an owning router can close an explicitly declared tier-none setting from open without a claim. Direct close requires exact whole Closes and CLOSE tokens, a unique verified protected row and a current state/epoch digest. Do preflight ref reads outside the write lock, then verify the pinned proof and ownership under the lock. Use the store's normal transaction, live/deploy checks, append and projection primitives. Commit the evidence and done event together or roll back both. No claim is created. Keep existing claimed-route and operator-task rules. Return the existing receipt for an identical valid replay.
 
 ## Call paths
 
-E1. Extend the authoritative define and close operation to use the shared native policy after Q2, across pg CLI and HTTP. B1. Give one actionable refusal naming the missing token, tier, proof or claim where applicable. Router-core documents declaration and close proof, with a separate command for owner-question answers. Share verified evidence and mutation semantics with LE-CLOSES-TOKEN-LEAVES-TIER-NONE-ITEMS-IN-REVIEW-AND-CLOSE-NEEDS-THREE-STEPS.
+Implement the native mutation in the listed Rust module and bind it on the existing store’s `close_on_decision` method from `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs::ready`. The installed daemon already accepts native Keeper hooks via `deploy/systemd/plangraph-keeper.service:12`. Keep the existing CLI and HTTP surfaces, router authorization and retry semantics. Route ineligible legacy calls to the original method so their exact refusal continues; eligible open closes go through the Rust transaction. Keep define on the existing authenticated route. Add shared native proof validation and a separate entry for the trusted bare-token md-sync batch in LE-CLOSES-TOKEN-LEAVES-TIER-NONE-ITEMS-IN-REVIEW-AND-CLOSE-NEEDS-THREE-STEPS. Only that sync path may supply the bare-token proof. Document direct close and the existing question answer path in router-core.
 
 ## Reuse
 
-Use the protected row fetch and existing decision proof semantics in `src/plangraph/keeper/store_decision_close.py:25`; use the public answer operation for question transitions. The Rust define preview in `rust/plangraph-cli/src/keeper_define.rs::run_compat` is a read-only client and cannot grant authority.
+Reuse `src/plangraph/keeper/store_decision_close.py::_row` and its protected-ref and row uniqueness checks through the installed daemon’s existing interpreter bridge. Reuse `src/plangraph/keeper/store_answer.py::answer` for questions. Keep the existing store’s proof, transaction and event boundary as the sole authority. The read-only Rust define preview is a caller for verification, not the writer.
 
 ## Tests
 
@@ -44,8 +37,6 @@ Grant no claim or close rights beyond explicitly declared decision-only settings
 
 ## Acceptance
 
-Run the card’s `check_cmd` and require each named case to run and pass. Record the live evidence listed above.
+Run the card check against the installed native daemon with real Keeper backing, defined through the authenticated API. Record one real direct close and one question answer. Land this authority before the md-sync batch adapter or deliver both in the same reviewed scope.
 
-Schedule this authority before the sync-orchestration item if they are separate work packets.
-
-Update the mapped reference docs and the capability entry, and add the item changelog fragment. Map new source in `docs-map.d/<fragment>.map`.
+Update mapped reference docs and the capability entry, and add the item changelog fragment. Map new source in `docs-map.d/<fragment>.map`.

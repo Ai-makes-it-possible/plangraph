@@ -12,13 +12,7 @@ Retry a pinned Claude review once on its admitted leg when usable HEAD and VERDI
 
 ## Decision sources
 
-`rust/pg-spawnd/src/review_retry.rs::hook_with_group` already maps missing review evidence to failed/no_verdict and honors `no_fallthrough`. Its same-leg transport branch (`rust/pg-spawnd/src/review_retry.rs::retry_transport`) is different from a successful process exit lacking review evidence. The new retry is explicitly bound to the originally admitted pinned Claude leg. Preserve evidence rules already enforced by `rust/pg-spawnd/src/native_review_verdict.rs:16`.
-
-### Open questions
-
-- Q1. How should a same-leg retry denied by admission be reported? Default: retain first no_verdict and attach the retry refusal, with no extra attempt. Alternative: raise a seat-owner alert as well.
-
-The defaults below the choices are proposals for the driver. Confirm them before dispatch and update affected paths if the selected option changes the interface.
+`rust/pg-spawnd/src/review_retry.rs::hook_with_group` already labels missing review evidence and transitions to Failed in its terminal path. Before that terminal transition, `rust/pg-spawnd/src/review_retry.rs:74` can record the no-verdict result after the attempt has been passed to the finalizer as Completed. Use one classification before attempt finalization. Keep the transport retry budget separate. A denied same-leg replacement retains the original failure plus a bounded refusal reason. Preserve the established verdict obligations in `rust/pg-spawnd/src/native_review_verdict.rs:16`.
 
 ## State and ownership
 
@@ -26,7 +20,7 @@ The run supervisor keeps the exact head and original seat binding. Record the fa
 
 ## Call paths
 
-Finish a real pinned review through the same hook used by run status. After final text classification, reserve and start at most one same-leg attempt using the current prepare path. A no-fallthrough pin still bars changing legs. Publish served_model_mismatch from the witnessed attempt in the normal end line using the fields already carried by `rust/pg-spawnd/src/runs.rs:712`. Preserve checkout ownership until the previous process group has stopped.
+Use the existing completion hook and its verdict parser. Move the pinned Claude missing-verdict classification before `rust/pg-spawnd/src/runs.rs::finish_with_allowlist` records the attempt outcome. Pass it `Status::Failed` with exit 6 and `no_verdict` for an otherwise completed attempt with no admissible review. Reserve one same-leg replacement only after the failed attempt is recorded and the previous group has stopped. Keep the run under supervision during the retry. If unavailable or exhausted, publish terminal `Failed` before status readers can observe completion. Preserve the model mismatch witness in the run-end record (`rust/pg-spawnd/src/runs.rs:712`).
 
 ## Reuse
 
@@ -43,8 +37,6 @@ Preserve exact-head acceptance, family fallback on paths without the explicit pi
 
 ## Acceptance
 
-Run the card’s `check_cmd` and require each named case to run and pass. Record the live evidence listed above.
+Run the card check. The terminal attempt record and public agent status must both report failure when the retry exhausts. Extract the pinned-seat classification and preparation from the existing completion flow to keep the oversized retry owner from growing.
 
-Replace the equivalent inline branch with the module call to keep the oversized retry owner from growing.
-
-Update the mapped reference docs and the capability entry, and add the item changelog fragment. Map new source in `docs-map.d/<fragment>.map`.
+Update mapped reference docs and the capability entry, and add the item changelog fragment. Map new source in `docs-map.d/<fragment>.map`.

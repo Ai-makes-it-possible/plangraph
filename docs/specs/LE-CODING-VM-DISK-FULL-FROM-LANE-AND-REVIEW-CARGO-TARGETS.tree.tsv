@@ -5,15 +5,25 @@ configuration/hosts/example-host.toml	write	required	E1	changed
 deploy/systemd/README.md	write	required	E1 B1 X1	changed
 deploy/systemd/disk-hygiene.env.example	write	required	B1 X1	changed
 deploy/systemd/pg-disk-hygiene.service	write	required	B1 X1	changed
-docs-map.d/<fragment>.map	write	required	E1 B1 X1	new
+docs-map.d/<fragment>.map	write	required	E1 B1 X1 X2	new
+docs/SPAWNER.md	write	required	E1 B1 X1 X2	changed
 docs/host-tools.md	write	required	E1 B1 X1	changed
 docs/operations/spawner-disk-admission.md	write	required	E1 B1 X1	changed
 docs/operations/worker-disks.md	write	required	E1 B1 X1	changed
+docs/spawner-operations.md	write	required	E1 B1 X1 X2	changed
+rust/pg-spawnd/src/jobs.rs	write	required	E1 B1 X1 X2	changed
 rust/pg-spawnd/src/launch_io.rs	write	required	E1	changed
 rust/pg-spawnd/src/native_writer.rs	write	required	E1	changed
-rust/pg-spawnd/tests/placement_spawn.rs	write	required	E1	changed
+rust/pg-spawnd/src/native_writer_session.rs	write	required	E1 B1 X1 X2 X2	changed
+rust/pg-spawnd/src/tools.rs	write	required	E1 B1 X1 X2	changed
+rust/pg-spawnd/src/tools_list.json	write	required	E1 B1 X1 X2	changed
+rust/pg-spawnd/src/transport_unix.rs	write	required	E1 B1 X1 X2	changed
+rust/pg-spawnd/tests/disk_pressure_admission.rs	write	required	E1	new
+rust/pg-spawnd/tests/disk_pressure_control.rs	write	required	X2	new
 rust/worker-core/src/bin/pg-disk-hygiene.rs	write	required	B1 X1	changed
 rust/worker-core/src/bin/pg_disk_hygiene/build_pressure.rs	write	required	B1 X1	new
 rust/worker-core/src/disk_growth.rs	write	required	B1 X1	changed
+rust/worker-core/src/disk_pressure_control.rs	write	required	E1 B1 X1 X2	new
+rust/worker-core/src/lib.rs	write	required	E1 B1 X1 X2	changed
 rust/worker-core/src/work_disks.rs	write	required	E1	changed
 rust/worker-core/src/work_disks/placement.rs	write	required	E1	changed

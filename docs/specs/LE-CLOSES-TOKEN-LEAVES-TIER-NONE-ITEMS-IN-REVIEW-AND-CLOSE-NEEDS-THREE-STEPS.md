@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper digest for `plangraph:LE-CLOSES-TOKEN-LEAVES-TIER-NONE-ITEMS-IN-REVIEW-AND-CLOSE-NEEDS-THREE-STEPS`.
 - base commit. `38e38aaee`.
-- card SHA-256. 04466bd80255cf535780fdf48b2b1964d76bebd32d61e21d464d513f908a2e22
-- tree SHA-256. 44a8105c27f9acb55c2f02ab03f8b0770737c786eae62bc41b08a7be2ed35f9c
+- card SHA-256. a48bd75179b8cf5e5ee6d832f0bb05ed201a56d9224a70a4b353a89aafdb5aeb
+- tree SHA-256. 42329b9b645d08ea84000ac3e496fd8d3efe7087b570c2cc892ee4af3250a984
 - evidence_after_deploy. Record a synchronized decision-only canary with one applied decision, one close transition and the pass output. Include a blocked example with its explicit refusal code.
 
 ## Objective
@@ -12,31 +12,24 @@ Apply a merged Closes token to an eligible tier-none item in one sync pass or re
 
 ## Decision sources
 
-D-6997, D-7000 and D-7003 are the historical closure sequence. The sync distinguishes bare Closes tokens from keyed commit evidence (`tools/md_sync_dclose.py:24`, `tools/md_sync.py:8`). A bare token supplies intent for an eligible tier-none item from a merged decision. Preserve the stricter keyed-commit route and seat/deploy enforcement. Pair with LE-DECISION-ONLY-ITEM-CLOSE-PATH for shared close authority, with merge sync providing orchestration only.
-
-### Open questions
-
-- Q1. Which protected token proves bare-token authority? Default: require both Closes and exact CLOSE until a ruling explicitly gives bare Closes equivalent authority for declared decision-only items. Alternative: approve bare Closes for the md-sync path only. Under the default, log the missing CLOSE token in the same pass.
-- Q2. Where does the native sync join production? Default: port the current md-sync decision-close step and bind the Keeper transaction before dispatch. Alternative: move the step to the protected merge-close consumer with cursor and replay parity. Confirm the deployment caller and add its write paths.
-
-The defaults below the choices are proposals for the driver. Confirm them before dispatch and update affected paths if the selected option changes the interface.
+D-6997, D-7000 and D-7003 describe the original closure detour. Main already plans evidence and close together in `tools/md_sync_dclose.py::_plan_decision`. That path adds a legacy move before its live-evidence check, so a hold can leave the item in review without a planned close. `tools/md_sync_dclose.py::_plan_listed` separately leaves a code item named without a commit in review. Keep that code path and the keyed-commit route. For an explicitly decision-only tier-none item, a unique protected, merged router decision with a whole bare Closes token is sufficient in the md-sync path. This supersedes the legacy move for that class. Direct decision close continues to require exact CLOSE as well as Closes under the decision-only close spec.
 
 ## State and ownership
 
-Process each item independently under the same pinned merged row and current item epoch. Persist evidence and close atomically, or return an explicit per-key refusal without an orphan proof. A replay returns the existing close receipt for the same row and item. Any required seat, deploy obligation, live evidence or exact decision proof that is missing is logged with its exact code. Keep a still-blocked item visible in review when that is its valid state. Read no-deploy status from an explicit structured field on the row or an authoritative existing no-deploy disposition.
+Keep the recognized md-sync batch and its pinned source binding. Verify the external row independently from the protected merged decision source before trusting its bare token. A caller-supplied batch name, note or claimed decision ID alone confers no authority. Under Keeper's write lock recheck the item, decision and live/deploy proof. The shared native close authority records evidence and done together, or returns a precise blocker without partial decision evidence. Replay the same key and row as a no-op. A code, seat or deployment requirement still produces an explicit reason on the appropriate review path. A blocked decision-only item remains review-visible with the actual blocker. Accept an explicit no-deploy disposition only from the trusted structured source or verified existing item data.
 
 ## Call paths
 
-The production md-sync decision step consumes the pinned rows and calls one apply operation carrying the decision and scoped item key. Use the native policy dispatch once the launcher and authoritative Keeper endpoint are wired under Q2. The old legacy state projection must not be the terminal result of processing an eligible row.
+Keep the installed md-sync caller at `tools/md_sync.py:394`, which uses the existing `apply_ops` endpoint (`src/plangraph/keeper/api_routes.py:243`). Install a Rust callback on the server's md-sync batch processing from the daemon ready hook. Use the validated batch name, source pin, selected operation group and authenticated router identity to choose the handler. For a matching decision-only group, replace its legacy move/evidence/close operations with one shared native decision transaction. A legacy-only blocked group still produces its verified blocker. If md-sync produces no ops, preserve the planner's existing held/refused log (`tools/md_sync.py:330` and `tools/md_sync_dclose.py::_held`); the daemon receives no call in that case. For existing applied groups, keep the batch's outer atomicity and one-pass retry/drop semantics. Return per-key outcome through the existing batch report so the installed sync logs it. Pass through unrelated or keyed-commit ops with their established validation and preserve ordering for dependent ops. The shared authority and its bridge are exported within the Keeper policy crate. The shared authority in LE-DECISION-ONLY-ITEM-CLOSE-PATH lands first, or both scopes land together.
 
 ## Reuse
 
-Reuse the protected row parser semantics in `src/plangraph/keeper/evidence_decisions.py::parse_rows` and the verified close transaction contract in `src/plangraph/keeper/store_decision_close.py::close_decision` through its supported service boundary or its native port. Keep row parsing shared with the direct close path.
+Reuse the existing frozen md-sync operation plan as input and the native decision authority’s held-out verification of protected rows. Keep the existing apply_ops authorization, source-pin checks, savepoint and dry-run/rollback semantics. The frozen Python caller serves as the real entry point in the regression, with no source edit.
 
 ## Tests
 
-- E1 · new · `rust/plangraph-cli/tests/keeper_decision_sync.rs` · `merged_closes_token_finishes_in_one_sync_pass`. Run a real merge-pin fixture through the sync step twice. Assert one done transition, evidence bound to the row and valid no-deploy reason.
-- B1 · new · `rust/plangraph-cli/tests/keeper_decision_sync.rs` · `merged_closes_token_logs_precise_missing_proof`. Drive missing decision or live evidence, missing seat and deploy-required fixtures, plus an unmerged row. Check stable blocker reasons and no improper done events.
+- E1 · new · `rust/plangraph-cli/tests/keeper_decision_sync.rs` · `merged_closes_token_finishes_in_one_sync_pass`. Invoke unchanged md-sync on a declared tier-none setting with a protected merged bare Closes token and no CLOSE token. Check exactly one done event and current decision proof across replay.
+- B1 · new · `rust/plangraph-cli/tests/keeper_decision_sync.rs` · `merged_closes_token_logs_precise_missing_proof`. Exercise denied authorization, unmerged source, blocked live proof and code items that need seats or deploy evidence. Assert exact reason in sync log and no improper done event.
 
 ## Non-goals
 
@@ -44,8 +37,6 @@ Preserve review tiers, explicit commit-token closes and the protected decision s
 
 ## Acceptance
 
-Run the card’s `check_cmd` and require each named case to run and pass. Record the live evidence listed above.
+Run the card check with real md-sync subprocess, authenticated native Keeper and a protected fixture repository. Record the one-pass result, plus exact blocked-code and missing-proof messages. Verify the dependency on LE-DECISION-ONLY-ITEM-CLOSE-PATH is recorded before dispatch.
 
-Schedule the underlying decision-close authority before sync orchestration unless the two items share one reviewed writer scope.
-
-Update the mapped reference docs and the capability entry, and add the item changelog fragment. Map new source in `docs-map.d/<fragment>.map`.
+Update mapped reference docs and the capability entry, and add the item changelog fragment. Map new source in `docs-map.d/<fragment>.map`.

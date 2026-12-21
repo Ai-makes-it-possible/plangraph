@@ -8,6 +8,8 @@
         "docs/host-tools.md",
         "docs/native-codex-writer.md",
         "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/pg-spawnd/src/native_writer_host_review_tests.rs",
+        "rust/pg-spawnd/src/native_writer_review.rs",
         "rust/pg-spawnd/src/native_writer_sandbox.rs",
         "rust/pg-spawnd/src/native_writer_session.rs",
         "rust/plangraph-cli/src/codex_readiness.rs",
@@ -18,10 +20,11 @@
       "write_set": [
         "capabilities.toml",
         "changelog.d/LE-CODING-VM-NATIVE-CODEX-NO-BWRAP-SANDBOX.md",
+        "docs-map.d/<fragment>.map",
         "docs/host-tools.md",
         "docs/native-codex-writer.md",
-        "rust/plangraph-cli/src/codex_readiness.rs",
-        "rust/plangraph-cli/src/codex_readiness_tests.rs"
+        "rust/plangraph-cli/src/codex_readiness_tests.rs",
+        "rust/worker-core/tests/host_readiness_receipts.rs"
       ],
       "exports": [],
       "forbid_paths": [
@@ -31,7 +34,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "printf '%s\\n' 'E1 workspace_write_commit_passes_in_the_real_sandbox_when_it_can_start' && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib workspace_write_commit_passes_in_the_real_sandbox_when_it_can_start -- --ignored",
+      "check_cmd": "printf '%s\\n' 'E1 workspace_write_readiness_requires_current_matching_receipt' && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test host_readiness_receipts workspace_write_readiness_requires_current_matching_receipt && (if [ \"${PLANGRAPH_CHECK_LIVE_SANDBOX:-0}\" = 1 ]; then printf '%s\\n' 'B1 workspace_write_commit_passes_in_the_real_sandbox_when_it_can_start' && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib workspace_write_commit_passes_in_the_real_sandbox_when_it_can_start -- --ignored; fi)",
       "window_class": null,
       "risk_tags": [
         "public-contract",

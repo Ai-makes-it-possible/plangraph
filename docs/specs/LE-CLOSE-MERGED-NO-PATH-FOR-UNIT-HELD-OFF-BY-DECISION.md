@@ -2,8 +2,8 @@
 
 - plan_source. Supplied keeper digest for `plangraph:LE-CLOSE-MERGED-NO-PATH-FOR-UNIT-HELD-OFF-BY-DECISION`.
 - base commit. `38e38aaee`.
-- card SHA-256. 9eee3013015bada529d1716a5fd59c47dd15ddc907ec4c235462323f43efdaf5
-- tree SHA-256. 65fd7cccd92cb92c803a3b8a67b1464949355dfc0a3c1ff0468ae9b4696ce334
+- card SHA-256. 8cc96a707ddd8fa457f9704717a2e45c9c86e261ecccc1199f1503fd3a8170ba
+- tree SHA-256. d91bbdb24b8222cd151a2a311e916882087861166cdb83686bfacf9e37f172cd
 - evidence_after_deploy. Run a close preview for ROUTE-ORDER-D6804 using the D-7010 unit hold if still valid and applicable. Record the decision, host/unit pair and resulting close or exact blocker.
 
 ## Objective
@@ -12,31 +12,24 @@ Let an active, protected decision hold satisfy exactly the unit deployment oblig
 
 ## Decision sources
 
-D-6958, D-7010 and D-7014 describe the held review-probe deployment, whose role in route order is documented by the route-order spec for D-6804. `src/plangraph/keeper/store_close.py::_deploy_pending` owns the authoritative proof check. `rust/plangraph-cli/src/merge_close/deploy_scan.rs::held_pair` is a report-side helper for the local feeder hold. Keep that diagnostic distinct from verified evidence. Extend the mapped deploy contract while preserving LE-DEPLOY-GUARD-CLOSED-UNBUILT for every applicable pair without an active decision hold.
-
-### Open questions
-
-- Q1. How should existing decisions authorize a typed hold? Default: the protected decision reader verifies an exact unit and applicable host scope, with an explicit amendment if the historical row cannot be represented exactly. Alternative: approve a typed backfill mapping bound to the protected row revision. Confirm the row and syntax before dispatch.
-- Q2. Which path consumes the proof transactionally? Default: the native Keeper deploy-evidence port is a prerequisite and owns submission, close and removal. Alternative: authorize a separate compatibility cutover. Record that port’s verified write paths before dispatch.
-
-The defaults below the choices are proposals for the driver. Confirm them before dispatch and update affected paths if the selected option changes the interface.
+D-6958, D-7010 and D-7014 describe the held review-probe deployment. A protected decision must explicitly name the normalized unit and its host scope, with activation or supersession resolving the hold. If the historical row lacks exact scope, routing must record an amendment before using it. This supplements the merge-close pending gate only. `src/plangraph/keeper/evidence.py::deploy_missing` and `src/plangraph/keeper/evidence_types.py::live_evidence_status` both use deploy evidence. Preserve that evidence contract and LE-DEPLOY-GUARD-CLOSED-UNBUILT.
 
 ## State and ownership
 
-A persisted receipt binds the item, host, unit, decision, relevant protected revision and deployment obligation. Enforce exact normalized identifiers, current authority and an active hold at evidence admission and close. Retry the same receipt idempotently. A subsequent activation or superseding decision invalidates hold coverage for future closes and requires a real deploy readback. Close receipts preserve the historical proof and its type.
+The protected decision row is the sole authority. A typed `decision_hold` receipt binds item, epoch, host, unit, decision and protected revision. Store it on the close event alongside the existing evidence as a distinct receipt field. Never construct a verified `kind: deploy` row from a hold. Pin successful hold observations for preview and recompute or reject them under the close transaction if the item, required pair, decision revision or activation changes. A later activation or withdrawal requires real deployment proof. Dry run displays the disposition without writing a receipt.
 
 ## Call paths
 
-E1. Submit a typed hold through the normal evidence boundary, verify against the protected decision source, then use it in manual and scheduled close before `deploy_pending` is decided. B1. Report held pairs with their authority and keep mismatched or expired pairs pending. Classify a hold once in the policy and show the result in the Rust scheduled report.
+Bind the hold gate in the installed Keeper daemon ready hook and the native preview session. The Rust adapter wraps `src/plangraph/keeper/store_close.py::_deploy_pending`, calls the existing deployment calculation, and removes only pairs covered by a currently valid hold. Leave the generic live-proof check on its original input. Bind the verified coverage to the actual manual and automatic close transaction and close event. Surface proof kind and authority in preview, frozen report and scheduled response, including when another pair blocks closure. Update both existing report consumers of `rust/plangraph-cli/src/merge_close/deploy_scan.rs::held_pair`. Keep the local feeder `owner_hold` label distinct from a verified decision hold.
 
 ## Reuse
 
-Reuse the canonical host/unit requirements from the existing deploy snapshot, protected row and supersession semantics from the decision adapter, and the merge-close report renderer. Keep `rust/plangraph-cli/src/merge_close/deploy_scan.rs::held_pair` for its established feeder reporting behavior.
+Reuse the canonical host/unit calculation and protected decision reader through the installed Rust daemon adapter. Address the known call paths `rust/plangraph-cli/src/keeper_policy/refresh_preview/report.rs:157` and `rust/plangraph-cli/src/merge_close.rs:211` through the same typed report projection.
 
 ## Tests
 
-- E1 · changed · `rust/plangraph-cli/tests/merge_close.rs` · `close_merged_records_verified_decision_unit_hold`. Exercise manual and automatic close with valid hold and active DEPLOY controls. Assert a hold proof kind and current decision ref, plus untouched coverage for other pairs.
-- B1 · changed · `rust/plangraph-cli/tests/keeper_merge_refresh/deploy_snapshot.rs` · `decision_hold_mismatch_or_activation_leaves_deploy_pending`. Drive the existing snapshot fixture with no hold, wrong unit, wrong host, unprotected row and later activation. Assert each affected pair remains pending.
+- E1 · new · `rust/plangraph-cli/tests/keeper_deploy_hold.rs` · `close_merged_records_verified_decision_unit_hold`. Exercise manual and automatic authenticated closes. Assert decision hold fields in preview, receipt and scheduled text, and inspect stored evidence for zero fabricated deploy rows.
+- B1 · new · `rust/plangraph-cli/tests/keeper_deploy_hold.rs` · `invalid_hold_leaves_pending_and_valid_hold_cannot_prove_live`. Drive absent, mismatched, unprotected and withdrawn holds and a valid hold with an independent live-proof requirement. Assert both gates and the unaffected pair labels.
 
 ## Non-goals
 
@@ -44,8 +37,6 @@ Continue to require real active or successful-oneshot proof for deployed units. 
 
 ## Acceptance
 
-Run the card’s `check_cmd` and require each named case to run and pass. Record the live evidence listed above.
+Run the card check using the installed Keeper daemon for manual and scheduled apply. Read back a canary hold and one live-proof refusal. Coordinate shared daemon hooks and report paths with the lane-classification item.
 
-Coordinate the shared close receipt with the lane-classification and reconcile-unit items. Their reasons and proof types must remain independently readable.
-
-Update the mapped reference docs and the capability entry, and add the item changelog fragment. Map new source in `docs-map.d/<fragment>.map`.
+Update mapped reference docs and the capability entry, and add the item changelog fragment. Map new source in `docs-map.d/<fragment>.map`.
