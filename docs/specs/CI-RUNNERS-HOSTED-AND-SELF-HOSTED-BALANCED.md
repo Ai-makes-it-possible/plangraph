@@ -2,8 +2,8 @@
 
 - plan_source. Supplied item `plangraph:CI-RUNNERS-HOSTED-AND-SELF-HOSTED-BALANCED`, owner words D-7358 and D-7360 (2026-12-21), relayed in the spec brief.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`.
-- card SHA-256. `fa4860e5d78ec04969ec8049e5cd602746ce440a077ff8920398469fc85dc9dc`.
-- tree SHA-256. `1af5321d898380fb386dca2aef838dda1006a9a3ae6009ebc8d00cf545170273`.
+- card SHA-256. `11c7e2f0b53eb66b29f76ab9d7ac128ab05a85dae57331b8c6190ab274431b21`.
+- tree SHA-256. `90025be3ee573d49aa8b7ac7cd2931f6af3e9c6e0f8ae8972250b985d365d49f`.
 - evidence_after_deploy. Capture externally enforced admission readbacks, anonymous runner-role capacity checks and equivalent hosted/split cohorts. Report queue and run percentiles, workflow wall time, failures and the resulting routing decision.
 
 ## Objective
@@ -14,9 +14,11 @@ Choose hosted or eligible self-hosted Linux execution per CI job and measure its
 
 - D-7358 and D-7360 require mixed hosted and self-hosted execution, automatically selected per job. Use the two build-host Linux roles, including the workstation's WSL environment, before the controller role. Admit the controller last and only on fresh memory and keeper-health evidence. Configure machine identities outside the public tree.
 - Every `pull_request` and manual dispatch stays hosted under this design. For `merge_group` or protected default-branch `push`, independently prove that the exact executed candidate contains no fork PR code. Check trusted service-side run provenance and full candidate membership, including every candidate PR in a merge group, and for push include every introduced change since the last verified boundary. A merge queue event, a main push, an approval or a workflow expression alone cannot establish this property. Unknown, mixed-origin or incomplete provenance stays hosted. Keep workflow limitations enforceable by the runner-access boundary outside PR-editable workflow code (`.github/workflows/tests.yml:5`, `.github/workflows/tests.yml:458`, `.github/workflows/tests.yml:1031`, `docs/ci-gate.md:100`).
+- This item supersedes the manual self-hosted Linux and Windows trial-dispatch design in `tests.yml` specified by LAND-FREEZE-ON-RED-MAIN. The earlier branch trial requires four inputs and both Windows jobs, which cannot validate this new protected-event Linux pool. Keep the red-main and exact-revision gate and preserve the trial verifier for historical receipts. A manual dispatch of `tests.yml` uses hosted runners and cannot authorize the new pool or change runner variables. Validate the new policy through exact eligible protected-event canaries and external admission readbacks (`docs/specs/LAND-FREEZE-ON-RED-MAIN.md:18`, `docs/specs/LAND-FREEZE-ON-RED-MAIN.md:19`, `docs/specs/LAND-FREEZE-ON-RED-MAIN.md:20`).
 - **Q1. Which trusted admission control can this repository enforce?** Options are an externally restricted runner group and a protected workflow plus exact-job single-use admission, or equivalent external isolation that proves those same constraints. Default to the first once an admin verifies repository and plan capability. Keep public CI hosted wherever the external control cannot be proven. Repository-wide labels and approval-only gating do not qualify.
 - **Q2. Which jobs and memory floor start the trial?** Options are a limited retryable Linux suite subset or all eligible Linux jobs with equivalent resource controls. Default to a bounded Rust canary on the two build roles, then expand by measured job class. For the controller, choose either a keeper reserve plus per-job peak and safety margin or a dedicated hard-capped runner allocation with equivalent spare capacity. Default to the measured reserve policy. The operator supplies numeric thresholds, measurement freshness and job caps before enabling the controller.
 - **Q3. What earns continued split routing?** Options are a fixed matched-cohort rule or an owner-approved threshold with a time budget. Default to matching event, job class, suite selection and cache regime, then requiring lower workflow wall-time p50, non-regressing p95 and no failure-rate regression. Set minimum sample size and observation window before enrolling the trial. Inconclusive cohorts retain the hosted setting for that class.
+- **Q4. Does the old variable workflow need a replacement trial lane?** Options are to retire its operational use in this public workflow or seek separate owner approval for an isolated, access-restricted branch trial that cannot admit public workflow jobs. Default to retiring live use here and keeping historical receipts readable.
 
 ## State and ownership
 
@@ -34,7 +36,7 @@ Use `plangraph runner` isolation, setup and check, the data-runner item's verifi
 
 ## Tests
 
-- `public_events_and_fork_lineage_never_admit_self_hosted` exercises runner admission and workflow contract fixtures for fork and same-repo PRs, dispatch, mixed merge group, main push including fork changes and unproven ancestry. Assert refusal even with self-hosted variables enabled and verify a proven safe candidate is eligible. The base has event expressions without full candidate proof.
+- `public_events_and_fork_lineage_never_admit_self_hosted` exercises runner admission and workflow contract fixtures for fork and same-repo PRs, dispatch, mixed merge group, main push including fork changes and unproven ancestry. Assert refusal even with self-hosted variables enabled and verify a proven safe candidate is eligible. Include an old four-input dispatch fixture. It remains hosted and cannot mint a receipt authorizing the new pool. Verify the historical verifier still rejects a legacy trial receipt missing either required Windows result. The base has event expressions without full candidate proof.
 - `runner_fallback_respects_controller_reserve` exercises slot choice across both build hosts, stale/offline capacity, concurrent grants, controller memory floor, cancellation and expiry. Ensure untouched hosted gate behavior.
 - `timing_compares_attempts_and_runner_kinds` drives CI Watch ingestion with retries, partial timestamps, matrix rows and differing suite classes. Prove the selected decision can distinguish a faster runtime from slower end-to-end delivery.
 

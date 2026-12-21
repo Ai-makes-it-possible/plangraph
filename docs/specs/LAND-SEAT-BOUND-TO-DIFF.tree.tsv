@@ -4,7 +4,8 @@ rust/worker-core/src/review_diff.rs	write	220	canonical review diff identity	new
 rust/pg-spawnd/src/cli_review_binding.rs	write	150	Dispatch::new; finish checkout validation	changed
 rust/plangraph-cli/src/land/merge_body.rs	write	90	land merge-body; Review-Run citations	changed
 rust/plangraph-cli/src/keeper_policy.rs	write	35	native keeper policy dispatcher	changed
-rust/plangraph-cli/src/keeper_policy/land_seat.rs	write	220	keeper landed review diff validation	new
-src/plangraph/keeper/store_waiver.py	write	80	merged-seat delegation and deletion of replaced logic	changed
+rust/plangraph-cli/src/keeper_policy/land_seat.rs	write	305	landed diff comparison and in-process keeper policy bridge	new
+src/plangraph/keeper/store_waiver.py	write	4	D-7207 merge-unblock only: up to 3 deleted spawner-call lines plus 1 Rust call	changed
 rust/plangraph-cli/tests/land_seat_diff.rs	write	340	land merge-body; keeper close preview/apply	new
 changelog.d/land-seat-diff.md	write	20	release notes	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs	write	22	register Rust landed-seat method on keeper class	changed

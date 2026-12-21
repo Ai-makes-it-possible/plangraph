@@ -2,5 +2,5 @@ path	write	budget	entry points	new or changed
 rust/pg-spawnd/src/cli_review.rs	write	150	cli_review::finish	changed
 rust/pg-spawnd/src/runs.rs	write	130	native terminal attempt finalization	changed
 rust/pg-spawnd/src/review_retry.rs	write	100	review_retry::witness	changed
-rust/pg-spawnd/tests/stored_review_witness.rs	write	300	review --repo --seats; keeper merged close	new
+rust/pg-spawnd/tests/stored_review_witness.rs	write	300	review --repo --head --seats; keeper merged close	new
 changelog.d/stored-review-witness.md	write	20	release notes	new

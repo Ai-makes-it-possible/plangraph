@@ -2,9 +2,18 @@ path	write	budget	entry points	new or changed
 catalog/ai-registry.json	write	120	catalog model and effort declarations	changed
 src/plangraph/planner/route_policy.json	write	55	review route policy and limits	changed
 rust/pg-spawnd/src/placement.rs	write	160	placement::route	changed
-rust/pg-spawnd/src/review_route.rs	write	240	review route eligibility and order	changed
-rust/pg-spawnd/src/review_health.rs	write	100	review health observations	changed
+rust/pg-spawnd/src/review_route.rs	write	410	authoritative roster, review candidate ranking and seat selection	changed
+rust/pg-spawnd/src/review_health.rs	write	110	exclude stale quota-origin health signals from eligibility	changed
 rust/pg-spawnd/src/native_writer_review_route.rs	write	90	native writer review route dispatch	changed
 rust/plangraph-cli/src/review_dispatch.rs	write	180	repository review seat dispatch	changed
 rust/pg-spawnd/tests/review_route_policy.rs	write	300	review route; spawn and retry fixtures	changed
 changelog.d/review-route-owner-order.md	write	20	release notes	new
+src/plangraph/planner/legs.py	write	10	delete hard-coded review roster and slot lines; one-line Rust catalog call	changed
+src/plangraph/planner/seats.py	write	10	delete hard-coded smart roster and slot rules; one-line Rust seat selector call	changed
+src/plangraph/planner/routing.py	write	10	delete legacy native review ranking and selection; one-line Rust route call	changed
+rust/plangraph-cli/src/routing_policy.rs	write	125	compatibility commands for Rust review route and roster	changed
+rust/pg-spawnd/src/review_route/quota.rs	write	230	review quota identity, evidence and reset admission	new
+docs/spawner-leg-state.md	write	50	Helium quota identity and reviewed compatibility boundaries	changed
+rust/pg-spawnd/src/launch.rs	write	90	LaunchAdapter request admission shared by initial review and retry	changed
+rust/pg-spawnd/Cargo.toml	write	15	reuse workspace SQLite dependency for Rust review quota reads	changed
+rust/Cargo.lock	write	20	lock review quota adapter dependency	changed

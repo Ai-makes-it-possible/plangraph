@@ -12,7 +12,8 @@
         "docs/keeper/keeper-decision-close.md",
         "rust/pg-spawnd/src/cli_review.rs",
         "rust/pg-spawnd/src/runs.rs",
-        "rust/pg-spawnd/src/review_retry.rs"
+        "rust/pg-spawnd/src/review_retry.rs",
+        "rust/plangraph-cli/src/review_args.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/cli_review.rs",
@@ -22,7 +23,7 @@
         "changelog.d/stored-review-witness.md"
       ],
       "exports": [
-        "review --repo CHECKOUT --seats",
+        "review --repo CHECKOUT --head SHA --seats",
         "run record completion",
         "keeper spawner record mirror"
       ],

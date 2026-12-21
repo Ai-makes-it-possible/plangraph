@@ -2,8 +2,8 @@
 
 - plan_source. Supplied item `plangraph:RIN-LEDGER-ARCHIVE-FLIP`, owner words D-7358 and D-7360 (2026-12-21), relayed in the spec brief.
 - base commit. `6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad`.
-- card SHA-256. `13280eee87e4f684a7c775cf8dc79d115874c073aed4f1fd8503419316938dbf`.
-- tree SHA-256. `50247507b02484b2742181f0ee6a1e0f90d90db1571ae6372e5bef7ef3599022`.
+- card SHA-256. `230675637ecc820369317d1ad334d421d24e2aba2a345c40f1ab76ec5604bf1f`.
+- tree SHA-256. `d155c4bf4da4ded54803c9d7ef60e9d2bb4884bca24d6a1e3dda249ea5e333d8`.
 - evidence_after_deploy. Retain private parity and archive readbacks, including a keeper-native close with the archive unavailable, and publish only counts, state transitions and synthetic acceptance receipts.
 
 ## Objective
@@ -24,7 +24,12 @@ After DATA-REPO-INTO-KEEPER imports and reconciles the canonical data, compare l
 
 ## Call paths
 
-Wire the native policy into the keeper's existing decision-close and decision-backed question-answer doors through the current Rust service boundary. Match their established semantics and retire the deployed md-sync Closes consumer at cutover. Inventory remaining Markdown authority consumers, including withdraw/reopen and decision verification for evidence and waivers. Prove each has a resolved keeper path or the explicitly approved read-only compatibility behavior before retiring the repository. Test close behavior with the private checkout unavailable and prove the generated view cannot grant a close by itself (`src/plangraph/keeper/store_withdraw.py`, `src/plangraph/keeper/evidence_decisions.py::DecisionsAdapter`, `src/plangraph/keeper/api_routes.py::_close_on_decision`, `rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs::serve`).
+Install the Rust structured decision resolver at native keeper startup, using the existing service binding on the store and its read views. Bind the decision adapter used by `CloseMixin._decision_evidence` and `_closes_token_sha`, the `_row` and `_proof` functions called by `store_decision_close.close_decision`, and the answer-authority check used by `AnswerMixin._check_answer_decision`. Use the same accepted decision revision and exact scoped key/commit inputs at each entry. The replacement `_row` returns a token for the immutable keeper decision revision. The replacement `_proof` checks the exact accepted key in the typed record and binds the decision evidence receipt to that revision. Preserve transactional rechecks, epoch/claim constraints and the event transaction. Use typed accepted decision scope rather than translating it back to Markdown or granting authority through the exported view (`rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs::install_gate`, `src/plangraph/keeper/store_close.py::_decision_evidence`, `src/plangraph/keeper/store_close.py::_closes_token_sha`, `src/plangraph/keeper/store_decision_close.py::close_decision`, `src/plangraph/keeper/store_answer.py::_check_answer_decision`).
+
+Keep Python source frozen at these entry points. Install the replacements in Rust so the archived path no longer invokes the displaced file-backed decision authorizers. The tree assigns all behavior budget to Rust. If an adapter seam needs a source edit, record it as a scope decision with the operator before implementation. D-7207 and D-7358 allow only deletions and a one-line Rust command call for an actual merge blocker, with at most ten changed Python lines total per PR, including deletions (`src/plangraph/keeper/store_close.py:504`).
+
+Retire deployed md-sync Closes import at cutover. Inventory remaining Markdown authority consumers, including withdraw/reopen, verification of attached evidence and waivers. Require a resolved keeper path or approved private read-only compatibility for each before archiving. Exercise each close variant with the private checkout unavailable and verify the generated view cannot authorize a close (`src/plangraph/keeper/store_withdraw.py`, `src/plangraph/keeper/evidence_decisions.py::DecisionsAdapter`, `src/plangraph/keeper/api_routes.py::_close_on_decision`).
+
 
 ## Reuse
 

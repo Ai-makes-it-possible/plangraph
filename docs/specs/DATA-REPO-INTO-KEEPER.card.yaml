@@ -15,7 +15,11 @@
         "src/plangraph/keeper/store_card_questions.py",
         "rust/plangraph-cli/src/lib.rs",
         "rust/plangraph-cli/src/main.rs",
-        "src/plangraph/keeper/snapshot_filter.py"
+        "src/plangraph/keeper/snapshot_filter.py",
+        "src/plangraph/keeper/snapshot_io.py",
+        "src/plangraph/keeper/item_fields.py",
+        "src/plangraph/keeper/api.py",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_data.rs",
@@ -23,19 +27,22 @@
         "rust/plangraph-cli/src/keeper_data/project.rs",
         "rust/plangraph-cli/src/lib.rs",
         "rust/plangraph-cli/src/main.rs",
-        "src/plangraph/keeper/snapshot_filter.py",
         "rust/plangraph-cli/tests/keeper_data_migration.rs",
         "docs/KEEPER.md",
-        "changelog.d/keeper-data-migration.md"
+        "changelog.d/keeper-data-migration.md",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "src/plangraph/keeper/store_read.py"
       ],
       "exports": [
         "keeper data import",
+        "keeper data snapshot-project",
         "snapshot.decisions",
         "snapshot.questions",
         "keeper plan item graph"
       ],
       "forbid_paths": [
-        "tools/new_code_allowlist.txt"
+        "tools/new_code_allowlist.txt",
+        "src/plangraph/keeper/snapshot_filter.py"
       ],
       "smoke_checks": [
         "git diff --check"

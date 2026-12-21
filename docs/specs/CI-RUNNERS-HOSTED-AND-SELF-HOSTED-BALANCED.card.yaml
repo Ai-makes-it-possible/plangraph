@@ -10,7 +10,9 @@
         "rust/plangraph-cli/src/runner/mod.rs",
         "rust/plangraph-cli/src/ci_watch/timing/mod.rs",
         ".github/workflows/tests.yml",
-        "rust/plangraph-cli/src/ci_watch/scan.rs"
+        "rust/plangraph-cli/src/ci_watch/scan.rs",
+        "docs/specs/LAND-FREEZE-ON-RED-MAIN.md",
+        "deploy/ci-watch/matrix.toml"
       ],
       "write_set": [
         ".github/workflows/tests.yml",

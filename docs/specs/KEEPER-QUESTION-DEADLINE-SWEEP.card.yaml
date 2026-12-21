@@ -11,15 +11,20 @@
         "rust/worker/src/workflow_question.rs",
         "src/plangraph/web/page_model.js",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
-        "docs/contract/keeper-contract-v1-routes.md"
+        "docs/contract/keeper-contract-v1-routes.md",
+        "rust/worker/NEEDS_INPUT.md",
+        "rust/worker/src/keeper.rs",
+        "src/plangraph/keeper/schema_pg.py",
+        "src/plangraph/keeper/schema_pg_baseline.py",
+        "src/plangraph/keeper/item_fields.py",
+        "src/plangraph/keeper/daemon.py"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/question_deadline.rs",
-        "src/plangraph/keeper/store_card_questions.py",
         "rust/plangraph-cli/tests/keeper_question_deadline.rs",
         "docs/contract/keeper-contract-v1-routes.md",
-        "changelog.d/keeper-question-deadline.md"
+        "changelog.d/keeper-question-deadline.md",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/question_deadline.rs"
       ],
       "exports": [
         "question_timeout",
@@ -27,7 +32,8 @@
         "question_overdue"
       ],
       "forbid_paths": [
-        "tools/new_code_allowlist.txt"
+        "tools/new_code_allowlist.txt",
+        "src/plangraph/keeper/store_card_questions.py"
       ],
       "smoke_checks": [
         "git diff --check"

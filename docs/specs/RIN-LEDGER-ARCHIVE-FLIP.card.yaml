@@ -15,17 +15,16 @@
         "rust/plangraph-cli/src/keeper_policy/refresh_preview.rs",
         "src/plangraph/keeper/store_close.py",
         "src/plangraph/keeper/store_decision_close.py",
-        "src/plangraph/keeper/store_answer.py"
+        "src/plangraph/keeper/store_answer.py",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/ledger_close.rs",
-        "src/plangraph/keeper/store_close.py",
-        "src/plangraph/keeper/store_decision_close.py",
-        "src/plangraph/keeper/store_answer.py",
         "rust/plangraph-cli/tests/keeper_ledger_archive.rs",
         "docs/keeper-operations.md",
-        "changelog.d/keeper-ledger-archive.md"
+        "changelog.d/keeper-ledger-archive.md",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs"
       ],
       "exports": [
         "close_on_decision",
@@ -33,7 +32,10 @@
         "keeper structured decision closure scope"
       ],
       "forbid_paths": [
-        "tools/new_code_allowlist.txt"
+        "tools/new_code_allowlist.txt",
+        "src/plangraph/keeper/store_close.py",
+        "src/plangraph/keeper/store_decision_close.py",
+        "src/plangraph/keeper/store_answer.py"
       ],
       "smoke_checks": [
         "git diff --check"

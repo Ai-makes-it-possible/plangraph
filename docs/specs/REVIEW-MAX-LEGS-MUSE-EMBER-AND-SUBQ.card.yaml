@@ -17,7 +17,19 @@
         "rust/pg-spawnd/src/review_health.rs",
         "rust/pg-spawnd/src/native_writer_review_route.rs",
         "rust/plangraph-cli/src/review_dispatch.rs",
-        "rust/pg-spawnd/tests/review_route_policy.rs"
+        "rust/pg-spawnd/tests/review_route_policy.rs",
+        "rust/worker-core/src/health.rs",
+        "docs/routing.md",
+        "src/plangraph/spawner/leg_probe.py",
+        "src/plangraph/spawner/seat_artifact.py",
+        "src/plangraph/keeper/evidence_spawner.py",
+        "src/plangraph/routing_support/catalog_seed.py",
+        "rust/worker-core/src/run/review_quota.rs",
+        "rust/pg-spawnd/src/launch.rs",
+        "src/plangraph/planner/routing.py",
+        "rust/plangraph-cli/src/routing_policy.rs",
+        "rust/pg-spawnd/Cargo.toml",
+        "rust/Cargo.lock"
       ],
       "write_set": [
         "catalog/ai-registry.json",
@@ -28,7 +40,16 @@
         "rust/pg-spawnd/src/native_writer_review_route.rs",
         "rust/plangraph-cli/src/review_dispatch.rs",
         "rust/pg-spawnd/tests/review_route_policy.rs",
-        "changelog.d/review-route-owner-order.md"
+        "changelog.d/review-route-owner-order.md",
+        "src/plangraph/planner/legs.py",
+        "src/plangraph/planner/seats.py",
+        "src/plangraph/planner/routing.py",
+        "rust/plangraph-cli/src/routing_policy.rs",
+        "rust/pg-spawnd/src/review_route/quota.rs",
+        "docs/spawner-leg-state.md",
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/pg-spawnd/Cargo.toml",
+        "rust/Cargo.lock"
       ],
       "exports": [
         "placement::route",
