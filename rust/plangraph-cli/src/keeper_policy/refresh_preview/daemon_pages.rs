@@ -1,5 +1,5 @@
 //! Accumulate the verified dispositions from successive Keeper close pages.
-use super::Result;
+use super::{scope, Object, Result, Session};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -49,4 +49,62 @@ impl Pages {
         }
         Ok(())
     }
+}
+
+/// Select candidates on a committed reader and apply each delivery on the writer.
+pub(super) fn apply_committed<'py>(
+    session: &Session<'py>,
+    scope: Option<&scope::Selection>,
+    principal: &Object<'py>,
+    bundle: &Object<'py>,
+    after: &Object<'py>,
+    seats: &Object<'py>,
+) -> Result<Object<'py>> {
+    let py = session.py;
+    let yes = py.module("builtins")?.attr("True")?;
+    let stack = py.module("contextlib")?.method("ExitStack", &[])?;
+    let result = (|| {
+        let Some(view) = py.open_merge_reader(&stack, &session.server)? else {
+            return Ok(None);
+        };
+        view.attr("__dict__")?.method("update", &[bundle])?;
+        py.merge_reader_hooks(&stack, &session.server, &view, Some(principal))?;
+        if let Some(scope) = scope {
+            scope.bind_page(session, &view, &session.none, after)?;
+        }
+        let close = py.module("functools")?.attr("partial")?.call(
+            &[&view.attr("close_merged_auto")?, principal],
+            &[
+                ("apply", &yes),
+                ("frozen", &yes),
+                ("limit", &py.int(scope::PAGE_SIZE as _)?),
+                ("after", after),
+                ("require_seats", seats),
+            ],
+        )?;
+        close.call_preserving_error(&[], || Ok(()))
+    })();
+    let result = match result {
+        Ok(None) => Err(format!(
+            "keeper committed merge close failed: {}",
+            py.exception_summary().unwrap_or_else(|error| error)
+        )),
+        Ok(Some(page)) => Ok(page),
+        Err(error) => Err(error),
+    };
+    let cleanup = stack.attr("close").and_then(|close| {
+        if close.call_preserving_error(&[], || Ok(()))?.is_none() {
+            return Err(py.exception_summary()?);
+        }
+        Ok(())
+    });
+    if let Err(error) = &cleanup {
+        if result.is_err() {
+            eprintln!(
+                "keeper: merge close reader cleanup failed: {}",
+                pg_worker_core::redact::redact(error)
+            );
+        }
+    }
+    result.and_then(|page| cleanup.map(|()| page))
 }

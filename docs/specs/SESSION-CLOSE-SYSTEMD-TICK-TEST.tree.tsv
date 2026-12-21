@@ -1,0 +1,15 @@
+path	disposition	required	row IDs	label
+rust/pg-session-resume/tests/systemd.rs	write	yes	E1 B1 X1 E2 B2 X2	new
+docs/SESSION-LIFECYCLE.md	write	yes	E1	changed
+changelog.d/SESSION-CLOSE-SYSTEMD-TICK-TEST.md	write	yes	B1	new
+deploy/systemd/pg-session-resume.service	read	yes	E1	reference
+deploy/systemd/pg-session-resume.timer	read	yes	E1	reference
+rust/pg-session-resume/src/main.rs	read	yes	E1	reference
+rust/pg-session-resume/src/system.rs	read	yes	E1	reference
+docs/SESSION-LIFECYCLE.md	read	yes	E1	reference
+rust/pg-session-resume/src/launch.rs	read	yes	E1	prerequisite
+rust/pg-session-resume/src/resume.rs	read	yes	E1	prerequisite
+rust/pg-session-resume/src/contract.rs	read	yes	E1	reference
+rust/pg-session-resume/tests/common/mod.rs	read	yes	E1 E2	reference
+docs/specs/SESSION-CLOSE-LAUNCH-WRAPPER.md	read	yes	E1	prerequisite
+docs/specs/SESSION-CLOSE-RESUME-ON-FINDINGS.md	read	yes	E1	prerequisite

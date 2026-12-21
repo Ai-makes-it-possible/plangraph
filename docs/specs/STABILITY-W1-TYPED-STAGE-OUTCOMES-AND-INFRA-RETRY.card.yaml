@@ -1,0 +1,44 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "STABILITY-W1-TYPED-STAGE-OUTCOMES-AND-INFRA-RETRY": {
+      "outcome": "Record typed native stage outcomes and preserve the first actionable cause while allowing one same-head transient retry.",
+      "read_set": [],
+      "write_set": [
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/pg-spawnd/src/native_writer_stage.rs",
+        "rust/pg-spawnd/src/native_writer_flow.rs",
+        "rust/pg-spawnd/src/native_writer_check_host.rs",
+        "rust/pg-spawnd/src/native_writer_push.rs",
+        "rust/pg-spawnd/src/native_writer_review.rs",
+        "rust/pg-spawnd/src/native_writer_test_driver.rs",
+        "rust/pg-spawnd/src/native_writer_infra_tests.rs",
+        "rust/pg-spawnd/src/attempt_outcome.rs",
+        "rust/pg-spawnd/tests/attempt_outcome.rs",
+        "changelog.d/native-stage-outcomes.md",
+        "docs/native-codex-writer.md",
+        "docs/SPAWNER.md"
+      ],
+      "exports": [
+        "typed native stage outcome",
+        "first actionable cause",
+        "same-head retry history"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_writer:: && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test attempt_outcome",
+      "heldout_check": null,
+      "window_class": "256k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 50000
+    }
+  }
+}

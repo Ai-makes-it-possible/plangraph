@@ -129,16 +129,46 @@ fn split_review_reclaims_the_parent_target_before_preparing_parts() {
     assert!(part_prepared);
 }
 
+/// Run the real review finish hook with a reader that cannot supply host-wide evidence.
 #[test]
 fn native_review_reclaims_its_private_cargo_target_on_success_and_failure() {
     use std::os::unix::fs::MetadataExt;
 
-    let mut retained = Vec::new();
-    for (harness, family, exit, status) in [
-        ("claude", "anthropic", 0, "completed"),
-        ("claude", "anthropic", 1, "failed"),
-        ("agy", "gemini", 0, "completed"),
-        ("agy", "gemini", 1, "failed"),
+    const FIXTURE: &str = "PG_REVIEW_REAP_FIXTURE_CHILD";
+    if std::env::var_os(FIXTURE).is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "runs::review_cargo_tests::native_review_reclaims_its_private_cargo_target_on_success_and_failure",
+                "--nocapture",
+            ])
+            .env(FIXTURE, "1")
+            .env("PG_PROCESS_INVENTORY", "reader")
+            .env("PG_PROCESS_CWD_READER", dir.path().join("missing-reader"))
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        print!("{stdout}");
+        assert!(
+            output.status.success() && stdout.contains("test result: ok. 1 passed;"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let probe = pg_worker_core::disk_runtime::hygiene_references(
+        std::time::Instant::now() + Duration::from_secs(2),
+    );
+    println!("host-wide hygiene probe: {}", probe.unwrap_err());
+    for (harness, family, exit, external, status) in [
+        ("claude", "anthropic", Some(0), false, "completed"),
+        ("claude", "anthropic", Some(0), false, "failed"),
+        ("claude", "anthropic", Some(1), false, "failed"),
+        ("agy", "gemini", Some(0), false, "completed"),
+        ("agy", "gemini", Some(1), false, "failed"),
+        ("claude", "anthropic", None, false, "failed"),
+        ("claude", "anthropic", Some(1), true, "failed"),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let runs = Runs::new(Arc::new(
@@ -153,6 +183,7 @@ fn native_review_reclaims_its_private_cargo_target_on_success_and_failure() {
         std::fs::create_dir(&unrelated).unwrap();
         std::fs::write(unrelated.join("keep"), "shared").unwrap();
         let mut target = None;
+        let mut unstarted_bytes = None;
         let args = json!({"prompt":"fixture","card":{},"wait_seconds":10});
         let result = runs
             .spawn_using(
@@ -166,20 +197,35 @@ fn native_review_reclaims_its_private_cargo_target_on_success_and_failure() {
                         .join("launch")
                         .join(request["run_id"].as_str().unwrap())
                         .join("plangraph-claude-review-fixture");
-                    let cargo = scratch.join("cargo-target");
+                    std::fs::create_dir_all(&scratch).unwrap();
+                    let cargo = if external {
+                        unrelated.clone()
+                    } else {
+                        scratch.join("cargo-target")
+                    };
                     std::fs::create_dir_all(&cargo).unwrap();
                     std::fs::write(scratch.join("keep"), "adapter artifact").unwrap();
-                    target = Some(cargo.clone());
+                    let argv = if let Some(exit) = exit {
+                        let verdict = if status == "completed" { "VERDICT: PASS" } else { "no verdict" };
+                        vec![
+                            "/bin/sh".into(),
+                            "-c".into(),
+                            format!("dd if=/dev/zero of=\"$CARGO_TARGET_DIR/output\" bs=4096 count=4 2>/dev/null && stat -c '%s %b' \"$CARGO_TARGET_DIR/output\" && printf '%s\\n' '{verdict}' && exit {exit}"),
+                        ]
+                    } else {
+                        let artifact = cargo.join("output");
+                        std::fs::write(&artifact, vec![0; 16384]).unwrap();
+                        let metadata = std::fs::metadata(artifact).unwrap();
+                        unstarted_bytes = Some((metadata.len(), metadata.blocks()));
+                        vec![dir.path().join("missing-reviewer").display().to_string()]
+                    };
+                    target = Some((scratch.clone(), cargo.clone()));
                     let mut env = BTreeMap::from([("CARGO_TARGET_DIR".into(), cargo.display().to_string())]);
                     if harness == "claude" {
                         env.insert("CLAUDE_CODE_TMPDIR".into(), scratch.display().to_string());
                     }
                     Ok(crate::launch::LaunchSpec {
-                        argv: vec![
-                            "/bin/sh".into(),
-                            "-c".into(),
-                            format!("dd if=/dev/zero of=\"$CARGO_TARGET_DIR/output\" bs=4096 count=4 2>/dev/null && stat -c '%b' \"$CARGO_TARGET_DIR/output\" && printf 'VERDICT: PASS\\n' && exit {exit}"),
-                        ],
+                        argv,
                         cwd: dir.path().into(),
                         env,
                         stdin: Some("fixture".into()),
@@ -193,36 +239,55 @@ fn native_review_reclaims_its_private_cargo_target_on_success_and_failure() {
             )
             .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
         assert_eq!(result["status"], status, "{result}");
-        let target = target.unwrap();
-        let before = result["stdout_tail"]
-            .as_str()
-            .unwrap()
-            .lines()
-            .next()
-            .unwrap()
-            .parse::<u64>()
-            .unwrap()
-            * 512;
+        assert_eq!(result["pid"].is_number(), exit.is_some(), "{result}");
+        assert!(result["survivors"].is_null(), "{result}");
+        if exit.is_some() && status == "failed" {
+            assert_eq!(result["review_status"], "no_verdict", "{result}");
+        }
+        let (scratch, target) = target.unwrap();
+        let (length, blocks) = unstarted_bytes.unwrap_or_else(|| {
+            let mut sizes = result["stdout_tail"]
+                .as_str()
+                .unwrap()
+                .lines()
+                .next()
+                .unwrap()
+                .split_whitespace();
+            (
+                sizes.next().unwrap().parse::<u64>().unwrap(),
+                sizes.next().unwrap().parse::<u64>().unwrap(),
+            )
+        });
+        let before = blocks * 512;
         let after = std::fs::metadata(target.join("output")).map_or(0, |meta| meta.blocks() * 512);
-        println!("native review {status}: allocated payload {before}B before exit, {after}B after terminal");
-        assert!(before >= 16384);
+        println!(
+            "native review {status}: exit={}, survivors={}, events={}, allocated {before}B before exit, {after}B after terminal",
+            result["exit_code"], result["survivors"], result["events"]
+        );
+        assert_eq!(length, 16384);
         assert_eq!(
-            std::fs::read_to_string(target.parent().unwrap().join("keep")).unwrap(),
+            std::fs::read_to_string(scratch.join("keep")).unwrap(),
             "adapter artifact"
         );
         assert_eq!(
             std::fs::read_to_string(unrelated.join("keep")).unwrap(),
             "shared"
         );
-        if target.exists() {
-            retained.push((harness, status));
+        let keep = external || exit.is_none();
+        assert_eq!(target.exists(), keep, "{result}");
+        assert_eq!(after, if keep { before } else { 0 }, "{result}");
+        let journal = dir.path().join("cleanup.ndjson");
+        if keep {
+            assert!(!journal.exists(), "{result}");
+        } else {
+            let journal = std::fs::read_to_string(journal).unwrap();
+            assert!(journal.lines().any(|line| {
+                let entry: Value = serde_json::from_str(line).unwrap();
+                entry["event"] == "removed" && entry["rule"] == "reaped-review-cargo-target"
+            }));
         }
         assert!(runs
             .supervisor
             .wait_finished(result["run_id"].as_str().unwrap(), Duration::from_secs(5)));
     }
-    assert!(
-        retained.is_empty(),
-        "terminal reviews retained cargo-target: {retained:?}"
-    );
 }

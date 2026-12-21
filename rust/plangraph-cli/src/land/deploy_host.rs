@@ -1,13 +1,13 @@
-//! The host side of a train deploy (`land-train deploy-host --op check|install|read|disable --unit U
-//! --repo CHECKOUT --rev LANDED`), run on the host that installs. It works from the host's checkout, which
-//! must contain the landed revision before anything is installed.
+//! `land-train deploy-host --op check|install|read|disable --unit U --repo CHECKOUT --rev LANDED`
+//! runs on the installing host from a checkout that contains the landed revision.
 //!
 //! A unit is one the deploy manifest names; its family's files are copied into the user unit directory when
 //! they differ, the enabled unit is enabled, and the unit is restarted (a oneshot runs once); `install`
 //! prints the invocation the restart started. `bin:<name>` is built and published by
 //! `host-sync --install-release` and read back with `host-sync --check-release`, so `installed` means the
 //! published binary was built from a tree that contains the landed revision. `check` is the install dry
-//! run: one `MISSING binary|file|env|path NAME` line per absent thing.
+//! run: `MISSING binary|file|env|path NAME` for an absent prerequisite and
+//! `UNVERIFIED file NAME` when permissions prevent establishing presence.
 use super::deploy_derive::Crates;
 use super::deploy_run::{RunRead, ABSENT};
 use crate::deploy_manifest::systemd::Properties;
@@ -17,9 +17,32 @@ use std::path::PathBuf;
 
 /// The commands a host step runs, so tests see them without a host.
 pub trait Sys {
-    /// Runs `argv`; returns whether it exited 0 and its stdout.
+    /// Run a host command and return its exit status and detail.
     fn run(&self, argv: &[&str]) -> Result<(bool, String), String>;
     fn home(&self) -> PathBuf;
+
+    /// Root used to resolve the explicit paths of the privileged WSL guard.
+    fn system_root(&self) -> PathBuf {
+        PathBuf::from("/")
+    }
+
+    /// Read the privileged executable's owner from its filesystem metadata.
+    fn system_file_uid(&self, metadata: &std::fs::Metadata) -> std::io::Result<u32> {
+        crate::host_sync::wsl_guard::owner_uid(metadata)
+    }
+
+    fn read_guard_environment(&self, path: &std::path::Path) -> std::io::Result<String> {
+        std::fs::read_to_string(path)
+    }
+
+    fn guard_environment_visible(&self, path: &std::path::Path) -> bool {
+        super::deploy_host_check::visible_guard_environment(path)
+    }
+
+    /// Emit an advisory without changing the host check's machine-readable findings.
+    fn check_notice(&self, notice: &str) {
+        eprintln!("{notice}");
+    }
 
     /// Check for the existing root-owned reader enrolled by the operator.
     #[cfg(target_os = "linux")]
@@ -34,22 +57,37 @@ pub trait Sys {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "deploy_host_retry_test.rs"]
+mod retry_test;
+
 pub struct RealSys;
 
-impl Sys for RealSys {
-    /// Run host commands, using the bundled host-sync when no standalone command is installed.
-    fn run(&self, argv: &[&str]) -> Result<(bool, String), String> {
+impl RealSys {
+    /// Run host commands, calling `pause` between retries on a busy executable.
+    pub(crate) fn run_with_retry_pause(
+        &self,
+        argv: &[&str],
+        mut pause: impl FnMut(std::time::Duration),
+    ) -> Result<(bool, String), String> {
+        use std::process::{Child, Command, Stdio};
         let (cmd, args) = argv.split_first().ok_or("empty command")?;
-        let mut command = std::process::Command::new(cmd);
+        let mut command = Command::new(cmd);
         command.args(args);
+        let mut run = |command: &mut Command| {
+            command.stdin(Stdio::null());
+            command.stdout(Stdio::piped()).stderr(Stdio::piped());
+            pg_worker_core::stall::spawn_retrying_with(|| command.spawn(), &mut pause)
+                .and_then(Child::wait_with_output)
+        };
         #[cfg(target_os = "linux")]
         let output = if args == ["--hygiene-references"] {
             pg_worker_core::host_command::capture(&mut command, std::time::Duration::from_secs(30))
         } else {
-            command.output()
+            run(&mut command)
         };
         #[cfg(not(target_os = "linux"))]
-        let output = command.output();
+        let output = run(&mut command);
         let out = output
             .or_else(|error| {
                 if *cmd != "host-sync" || error.kind() != std::io::ErrorKind::NotFound {
@@ -63,16 +101,26 @@ impl Sys for RealSys {
                         crate::host_sync::release::binary_dir(&self.home())
                             .join(crate::host_sync::release::executable("plangraph"))
                     });
-                std::process::Command::new(bundled)
-                    .arg("host-sync")
-                    .args(args)
-                    .output()
+                run(Command::new(bundled).arg("host-sync").args(args))
             })
             .map_err(|e| format!("{cmd}: {e}"))?;
-        Ok((
-            out.status.success(),
-            String::from_utf8_lossy(&out.stdout).into_owned(),
-        ))
+        let ok = out.status.success();
+        let detail = if !ok
+            && *cmd == "host-sync"
+            && args.first() == Some(&"--install-env")
+            && !out.stderr.is_empty()
+        {
+            &out.stderr
+        } else {
+            &out.stdout
+        };
+        Ok((ok, String::from_utf8_lossy(detail).into_owned()))
+    }
+}
+
+impl Sys for RealSys {
+    fn run(&self, argv: &[&str]) -> Result<(bool, String), String> {
+        self.run_with_retry_pause(argv, pg_worker_core::stall::pause_host_command_retry)
     }
     fn home(&self) -> PathBuf {
         std::env::var_os("HOME")
@@ -262,7 +310,7 @@ impl Step<'_> {
         }
         let entry = self.entry(&manifest, unit)?;
         Ok(super::deploy_host_check::check_unit(
-            &self.repo, &home, &entry,
+            &self.repo, &home, &entry, self.sys,
         ))
     }
 
@@ -279,6 +327,12 @@ impl Step<'_> {
             return Ok(None);
         }
         let entry = self.entry(&self.manifest()?, unit)?;
+        if let Some(family) = &entry.env_family {
+            let (ok, detail) = self.sys.run(&["host-sync", "--install-env", family])?;
+            if !ok {
+                return Err(format!("host-sync --install-env {family} failed: {detail}"));
+            }
+        }
         let dir = self.sys.home().join(".config/systemd/user");
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         for file in entry.files.iter().filter(|f| !f.ends_with(".in")) {

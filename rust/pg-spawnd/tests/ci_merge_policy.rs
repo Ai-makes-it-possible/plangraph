@@ -10,6 +10,7 @@ mod full_tier;
 #[cfg(target_os = "linux")]
 #[path = "../../test_support/ci_workflow_selection.rs"]
 mod selector_replay;
+use saphyr::{LoadableYamlNode, Yaml};
 use std::path::PathBuf;
 
 fn root() -> PathBuf {
@@ -146,7 +147,14 @@ fn full_tier_needs_every_workflow_job() {
     assert!(gate.contains(
         "success() && github.event_name == 'pull_request' && needs.select.outputs.full == 'true'"
     ));
-    assert!(workflow.contains("types: [opened, synchronize, reopened, edited, labeled]"));
+    let yaml = Yaml::load_from_str(&workflow).unwrap();
+    let triggers: Vec<_> = yaml[0]["on"]["pull_request"]["types"]
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .map(|event| event.as_str().unwrap())
+        .collect();
+    assert_eq!(triggers, ["opened", "synchronize", "reopened", "labeled"]);
     assert!(!workflow.contains("ready_for_review"));
 }
 

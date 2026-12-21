@@ -1,0 +1,16 @@
+path	disposition	budget	entry_points	label
+rust/pg-policy/src/main.rs	write	-	E1 register Rust guard	changed
+rust/pg-policy/src/wall_clock_assertions.rs	write	400	E1 Python assertion scan and test inventory	new
+rust/pg-policy/tests/wall_clock_assertions.rs	write	400	E1 B1 scanner and empty baseline, X1 E1 B1 detects_short_elapsed_assertions_and_rejects_stale_inventory, X4 E1 B1 strict_guard_accepts_zero_and_refuses_one_short_wall_clock_assertion	new
+rust/worker-core/src/redact.rs	write	-	E2 production scan work accounting	changed
+rust/worker-core/src/lib.rs	write	-	E2 register test module	changed
+rust/worker-core/src/redact_work_tests.rs	write	400	E2 B2 X3 E2 B2 unterminated_pem_charges_only_linear_work_and_masks_all_modes	new
+docs/TESTING.md	write	-	E1 E2 cutover and named test evidence	changed
+docs/ci-gate.md	write	-	Update mapped guidance for this change	changed
+docs-map.d/<fragment>.map	write	400	rust/pg-policy/src/wall_clock_assertions.rs to docs/TESTING.md, rust/pg-policy/tests/wall_clock_assertions.rs to docs/TESTING.md, rust/worker-core/src/redact_work_tests.rs to docs/TESTING.md	new
+changelog.d/WALL-CLOCK-ASSERTIONS-CONVERT-TO-INJECTED-CLOCK.md	write	400	Release and deployment note	new
+rust/pg-hook/src/main.rs	write	-	E2 dispatch the Rust hook mask command	changed
+rust/pg-hook/src/hook_mask.rs	write	400	E2 port the legacy hook masking scanner and work accounting	new
+rust/pg-hook/tests/hook_mask.rs	write	400	E2 B2 X2 E2 B2 hostile_lines_charge_only_linear_work_and_keep_masking_parity	new
+docs/rust-hooks.md	write	-	E2 document the Rust hook mask entry and migration	changed
+capabilities.toml	write	-	E2 register existing pg-hook binary's hook mask verb	changed

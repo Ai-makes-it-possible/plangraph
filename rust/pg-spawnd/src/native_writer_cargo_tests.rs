@@ -112,46 +112,41 @@ fn pre_review_lint_reports_the_cargo_operation_and_budget() {
     let args = "clippy -p pg-spawnd";
     let mut cargo = Command::new("cargo");
     cargo.args(args.split_ascii_whitespace());
-    let error = run_pre_review_lint(&mut cargo, args, |_, budget| {
-        assert_eq!(budget, Duration::from_secs(900));
+    let budget = Duration::from_secs(540);
+    let error = run_pre_review_lint(&mut cargo, args, budget, |_, observed| {
+        assert_eq!(observed, budget);
         Err(io::Error::new(io::ErrorKind::TimedOut, "command timed out"))
     })
     .unwrap_err();
     assert_eq!(
         error,
-        "cargo clippy -p pg-spawnd timed out after 900 seconds"
+        "cargo clippy -p pg-spawnd timed out after 540 seconds"
     );
 }
 
 /// A format success followed by a cold Clippy timeout names the package that timed out.
 #[test]
 fn pre_review_clippy_uses_the_build_limit_and_labels_a_timeout() {
-    let commands = [("fmt -- --check", false), ("clippy -p fixture", true)];
-    for (args, times_out) in commands {
-        let mut cargo = Command::new("cargo");
-        cargo.args(args.split_ascii_whitespace());
-        let result = run_pre_review_lint(&mut cargo, args, |command, budget| {
-            assert_eq!(command.get_program(), "cargo");
-            assert_eq!(budget, Duration::from_secs(900));
-            if times_out {
-                Err(io::Error::new(io::ErrorKind::TimedOut, "command timed out"))
-            } else {
-                Ok(Output {
-                    status: std::process::ExitStatus::default(),
-                    stdout: Vec::new(),
-                    stderr: Vec::new(),
-                })
-            }
-        });
-        if times_out {
-            assert_eq!(
-                result.unwrap_err(),
-                "cargo clippy -p fixture timed out after 900 seconds"
-            );
-        } else {
-            result.unwrap();
+    let plan = "rust/fmt: cargo fmt -- --check\nrust/clippy: cargo clippy -p fixture\n";
+    let mut observed = Vec::new();
+    let error = run_pre_review_lints(plan, |args, budget| {
+        let args = args.join(" ");
+        observed.push((args.clone(), budget.as_secs()));
+        match args.as_str() {
+            "fmt -- --check" => Ok(()),
+            "clippy -p fixture" => Err("command timed out".into()),
+            _ => panic!("unexpected lint {args}"),
         }
-    }
+    })
+    .unwrap_err();
+    assert_eq!(
+        observed,
+        [
+            (String::from("fmt -- --check"), 120),
+            (String::from("clippy -p fixture"), 540),
+        ]
+    );
+    assert_eq!(error, "rust/clippy: command timed out");
 }
 
 #[test]
@@ -204,7 +199,9 @@ fn a_resumed_run_gets_its_old_target_back_and_a_completed_run_removes_it() {
         "an unfinished run keeps it"
     );
     assert_eq!(target_of(&resumed, None), target);
-    resumed.end_cargo_target(true);
+    pg_worker_core::disk_runtime::test_support::with_current_process(|| {
+        resumed.end_cargo_target(true);
+    });
     assert!(!target.exists(), "a completed run removes it");
 }
 
@@ -348,9 +345,12 @@ fn pre_review_clippy_uses_the_cold_build_budget_and_names_its_timeout() {
     let error = host
         .pre_review_lints_with(|command, timeout| {
             assert!(command.get_args().any(|arg| arg == "clippy"));
-            assert_eq!(timeout, Duration::from_secs(900));
+            assert_eq!(timeout, Duration::from_secs(540));
             Err(io::Error::new(io::ErrorKind::TimedOut, "command timed out"))
         })
         .unwrap_err();
-    assert_eq!(error, "cargo clippy -p fixture timed out after 900 seconds");
+    assert_eq!(
+        error,
+        "rust/clippy: cargo clippy -p fixture timed out after 540 seconds"
+    );
 }

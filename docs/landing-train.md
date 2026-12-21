@@ -119,10 +119,19 @@ The fleet helper sets that parser path to the binary built for the CI checkout.
 parts that touch it, including replay commits and merge resolutions. The accepted writer range supplies
 each replayed part's item keys and `Deploy:` trailers. Hosts come from the `Deploy-Hosts:` of the
 part's items (`--declared`, item key to hosts), else the `Deploy:` trailers of its commits, and each must be
-authorized. `CMD HOST FAMILY` is the host install dry run: exit 0 with no output passes, and it prints one
-`MISSING binary|file|env|path NAME` line per absent thing. The command prints `deploy: unit@host, ...` for
+authorized. `CMD HOST FAMILY` is the host install dry run. Exit 0 with no output passes.
+`MISSING binary|file|env|path NAME` identifies an absent prerequisite.
+`UNVERIFIED file NAME` blocks deployment when the probe cannot prove the file is present.
+The command prints `deploy: unit@host, ...` for
 the GO-REQ (only passing targets) and one `blocker` line per refused target; `--blockers-out` writes a
 `pg define` file with a blocker item for each. When a train raises the keeper Postgres schema version (`schema_pg.py MIGRATIONS`), the line also carries `MIGRATION <version>` and `keeper deploy: plangraph keeper-restart CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE, never a plain restart`, computed by the shared AST reader (`schema_pg.registry_version`) via `plangraph land-train keeper-schema`.
+
+The WSL cache guard system family also requires a root-owned, non-symlink
+executable without group or other write permission and a positive memory floor.
+Its service and timer names select the same read-only prerequisite check. The
+check reports a proved but unreadable environment on stderr. If permissions hide
+its presence and no trusted installer receipt is available, it reports an
+`UNVERIFIED file` blocker. The privileged operator verifies the effective floor.
 
 The planner prints `deploy plan sha256 DIGEST` for the compact JSON plan. With `--probe hosts --hosts FILE`,
 remote Linux steps use a Bash login shell. The digest covers target order, part attribution, item keys,
@@ -499,6 +508,14 @@ schema 1 (`binaries.<name> = sha256`) and schema 2 (`binaries.<name>.sha256`), a
 whose files do not ship in a deployed unit or binary. When `PG_LANDING_HOSTS` or
 `PG_LAND_DEPLOY_HOSTS` is unset, host registry lookup falls back to the site config's
 `paths.hosts` (`~/.config/plangraph/hosts.json` by default).
+
+Binary install and readback retry briefly when a host command is still open
+for writing. Other startup errors retain their normal handling.
+The host command runner test holds the executable open in a separate
+process and releases it from the first retry callback. The deployment
+integration test starts the CLI with a busy executable for both install
+and readback. The test-support retry callback waits for the fixture to
+release its writer before the CLI retries.
 
 The tests workflow reports affected checks on the pull request's `ci-gate`.
 The merge group receives a separate `ci-gate` for the full suite before GitHub

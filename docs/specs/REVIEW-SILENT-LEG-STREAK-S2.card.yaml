@@ -1,0 +1,36 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "REVIEW-SILENT-LEG-STREAK-S2": {
+      "outcome": "Suppress a reviewer leg for 24 hours after a deduplicated streak of silent terminal runs.",
+      "read_set": [
+        "src/plangraph/spawner/exit_outcome.py",
+        "src/plangraph/planner/measured_down.py",
+        "rust/pg-spawnd/src/records.rs",
+        "rust/pg-spawnd/src/review_retry.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/review_health.rs",
+        "rust/pg-spawnd/src/review_silence.rs",
+        "rust/pg-spawnd/tests/review_silence_route.rs",
+        "docs/spawner-seats.md",
+        "changelog.d/review-silent-leg-streak-s2.md",
+        "docs-map.d/<fragment>.map"
+      ],
+      "exports": [
+        "suppress_silent"
+      ],
+      "forbid_paths": [
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_silence_route",
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 32793
+    }
+  }
+}

@@ -1,0 +1,1 @@
+- Exercise host deployment install and readback through the CLI with a concurrent executable writer.

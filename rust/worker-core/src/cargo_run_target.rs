@@ -122,7 +122,7 @@ pub fn acquire_at(
                 return Err(io::Error::other("relocated run target disappeared"));
             }
             if !seed(primary, dir, copy_budget) {
-                fs::create_dir(dir)?;
+                crate::run::record_io::create_private_dir(dir)?;
             }
         }
         Err(e) => return Err(e),
@@ -209,10 +209,7 @@ fn seed(primary: &Path, dir: &Path, budget: u64) -> bool {
         let Ok(entries) = seed_entries(&source) else {
             continue;
         };
-        let Ok(scratch) = tempfile::Builder::new()
-            .prefix(SEED_PREFIX)
-            .suffix(SEED_SUFFIX)
-            .tempdir_in(root)
+        let Ok(scratch) = crate::run::record_io::private_temp_dir(root, SEED_PREFIX, SEED_SUFFIX)
         else {
             continue;
         };
@@ -303,9 +300,6 @@ pub fn reclaim_run_target_for(
             "relocated target lies outside its pool cleanup boundary",
         ));
     }
-    let Some(_cargo_locks) = hold_cargo_locks(path) else {
-        return Ok(false);
-    };
     let policy = crate::cleanup_policy::Policy::load()?;
     let default_state = crate::cleanup_policy::site_state()?;
     let state = state.unwrap_or(&default_state);
@@ -313,7 +307,7 @@ pub fn reclaim_run_target_for(
     if owner.protected {
         return Err(crate::cleanup_policy::protected());
     }
-    remove_guarded_if(
+    remove_idle_target(
         root,
         path,
         true,
@@ -322,8 +316,25 @@ pub fn reclaim_run_target_for(
             Some(state),
             "terminal-run-cargo-target",
         ),
-        |_| true,
     )
+}
+
+/// Recheck process references before taking Cargo locks and hold them through removal.
+fn remove_idle_target(
+    root: &Path,
+    path: &Path,
+    apply: bool,
+    journal: (Option<&Path>, Option<&Path>, &str),
+) -> io::Result<bool> {
+    let mut cargo_locks = None;
+    remove_guarded_if(root, path, apply, journal, |target| {
+        if !crate::cargo_pool_trim::target_has_no_references(target) {
+            return false;
+        }
+        // Inspect references before our own Cargo lock descriptors enter the target.
+        cargo_locks = hold_cargo_locks(target);
+        cargo_locks.is_some()
+    })
 }
 
 #[path = "cargo_run_target_sweep.rs"]

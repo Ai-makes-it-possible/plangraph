@@ -1,0 +1,44 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WS-OPENCODE-GO-LOGIN-LIVE-SEAT": {
+      "outcome": "Verify live OpenCode Go login and supported model service from the workstation, plus MiMo capacity and bare-unit harness resolution on the coding host.",
+      "read_set": [
+        "docs/specs/LE-OPENCODE-ZEN-FREE-ID-FAILS-WHILE-OPENCODE-GO-IS-ACTIVE.md",
+        "rust/pg-spawnd/src/health_cli.rs",
+        "rust/pg-spawnd/src/gateway_witness.rs",
+        "tools/registry.py",
+        "docs/opencode-gateway.md",
+        "docs/specs/GLM-5-3-FLASH\u002dRETIRED\u002dFROM-ALL-ROUTES.md",
+        "docs/specs/GEMINI-AI-PRO-TRIAL\u002dLEGS-VIA-OMNIROUTE.md"
+      ],
+      "write_set": [
+        "docs/spawner-leg-state.md",
+        "catalog/ai-registry.json",
+        "configuration/opencode/providers.json",
+        "deploy/omniroute/clients/opencode.jsonc",
+        "deploy/omniroute/clients/models.md",
+        "deploy/omniroute/combos.json",
+        "deploy/omniroute/custom-models.json",
+        "changelog.d/WS-OPENCODE-GO-LOGIN-LIVE-SEAT.md"
+      ],
+      "exports": [
+        "X1 E1 B1 go_models_served",
+        "X2 E2 B2 mimo_listing_review_and_card_eligibility",
+        "X3 E3 B3 bare_user_unit_returns_verdict"
+      ],
+      "forbid_paths": [],
+      "smoke_checks": [
+        "git diff --check",
+        "jq -e . catalog/ai-registry.json configuration/opencode/providers.json >/dev/null"
+      ],
+      "check_cmd": "test -s \"$LEG_PROOF\" && for p in go_models_served mimo_listing_review_and_card_eligibility bare_user_unit_returns_verdict; do rg -q \"^### $p$\" docs/spawner-leg-state.md || exit 1; done && jq -e 'def id: type == \"string\" and length > 0; .version == 1 and .x1.discovery == true and .x1.listener_ok == true and (.x1.deepseek_run|id) and (.x1.approved_run|id) and (.x1.approval|id) and .x1.served_exact == true and (.x2.provider_model|id) and .x2.provider_model == .x2.served_model and (.x2.review_run|id) and .x2.verdict == true and (.x2.eligible_input | type) == \"number\" and .x2.eligible_input >= 300000 and .x2.retirement_verified == true and .x2.active_retired_aliases == 0 and .x3.bare_unit == true and .x3.harness_resolved == true and (.x3.unit_run|id) and .x3.unit_run == .x3.verdict_run and .x3.verdict == true' \"$LEG_PROOF\" >/dev/null",
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "live-step"
+      ],
+      "estimate_tokens": 12500
+    }
+  }
+}

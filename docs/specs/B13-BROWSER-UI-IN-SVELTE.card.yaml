@@ -1,0 +1,65 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "B13-BROWSER-UI-IN-SVELTE": {
+      "outcome": "Port the browser UI to a static SvelteKit SPA after the Keeper contract and scoped frontend language authorization are on main.",
+      "read_set": [
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/render.py",
+        "src/plangraph/web/page_pages.js",
+        "docs/plans/ui/2026-10-17-ui-plan.yaml",
+        "tests/browser/test_views_shell.py",
+        "tests/browser/test_views_pages.py",
+        "tests/browser/test_views_graph.py",
+        "tools/new_code_allowlist.txt",
+        "tools/new_code_decisions_index.txt",
+        "rust/pg-policy/src/lib.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/settings_web.rs",
+        "rust/pg-spawnd/src/settings_web/next.rs",
+        "rust/pg-spawnd/tests/settings_web_next.rs",
+        "ui/package.json",
+        "ui/package-lock.json",
+        "ui/svelte.config.js",
+        "ui/vite.config.ts",
+        "ui/tsconfig.json",
+        "ui/playwright.config.ts",
+        "ui/components.json",
+        "ui/src/app.html",
+        "ui/src/routes/+layout.ts",
+        "ui/src/routes/+layout.svelte",
+        "ui/src/routes/+page.svelte",
+        "ui/src/lib/keeper/client.ts",
+        "ui/src/lib/keeper/schema.d.ts",
+        "ui/src/lib/keeper/events.ts",
+        "ui/src/lib/keeper/client.test.ts",
+        "ui/tests/parallel-shell.spec.ts",
+        "docs/ui/VIEWS.md",
+        "docs/host-tools.md",
+        "capabilities.toml",
+        "docs-map.d/<fragment>.map",
+        "changelog.d/B13-BROWSER-UI-IN-SVELTE.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check",
+        "git grep -q -F 'ui/**/*.ts |' HEAD -- tools/new_code_allowlist.txt",
+        "git grep -q -F 'ui/svelte.config.js |' HEAD -- tools/new_code_allowlist.txt"
+      ],
+      "check_cmd": "git grep -q -F 'ui/**/*.ts |' HEAD -- tools/new_code_allowlist.txt && git grep -q -F 'ui/svelte.config.js |' HEAD -- tools/new_code_allowlist.txt && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test settings_web_next && npm --prefix ui test # X1 E2 E3",
+      "window_class": "256k",
+      "risk_tags": [
+        "public-contract",
+        "auth"
+      ],
+      "estimate_tokens": 58000
+    }
+  }
+}

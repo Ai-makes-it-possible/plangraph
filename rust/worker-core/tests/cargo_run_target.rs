@@ -4,10 +4,9 @@
 use pg_worker_core::{
     cargo_cache::{try_exclusive_lease, try_shared_lease},
     cargo_pool,
-    cargo_run_target::{
-        acquire_run_target, reclaim_run_target, run_target_path, sweep_at_for_tests,
-    },
+    cargo_run_target::{self, acquire_run_target, run_target_path},
     disk_hygiene::Report,
+    disk_runtime::test_support::with_current_process,
 };
 use std::{
     fs,
@@ -18,6 +17,44 @@ use std::{
 fn warm(slot: &Path) {
     fs::create_dir_all(slot.join("debug/deps")).unwrap();
     fs::write(slot.join("debug/deps/libdep.rlib"), "compiled").unwrap();
+}
+
+#[test]
+fn scheduled_sweep_preserves_the_lock_for_a_reusable_fast_check_name() {
+    use pg_worker_core::cargo_cache::lease_lock_path;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let primary = tmp.path().join("target");
+    let state = tmp.path().join("state");
+    fs::create_dir(&state).unwrap();
+    let target = run_target_path(&primary, "run-fast-check-fixture").unwrap();
+    fs::create_dir(target.parent().unwrap()).unwrap();
+    drop(try_exclusive_lease(&target).unwrap().unwrap());
+
+    sweep_at_for_tests(
+        &primary,
+        Some(&state),
+        true,
+        SystemTime::now(),
+        &mut Report::default(),
+    )
+    .unwrap();
+
+    assert!(!target.exists());
+    assert!(lease_lock_path(&target).unwrap().is_file());
+}
+
+/// Sweep the actual targets against the fixture process's cwd and open files.
+fn sweep_at_for_tests(
+    primary: &Path,
+    state: Option<&Path>,
+    apply: bool,
+    now: SystemTime,
+    report: &mut Report,
+) -> std::io::Result<u64> {
+    with_current_process(|| {
+        cargo_run_target::sweep_at_for_tests(primary, state, apply, now, report)
+    })
 }
 
 #[test]
@@ -180,8 +217,40 @@ fn two_runs_get_two_targets_and_a_resume_reuses_its_own() {
         "a fast check finds its run's target as a leased slot"
     );
     assert_eq!(cargo_pool::busy_slots(&primary).unwrap(), 2);
-    assert!(reclaim_run_target(again).unwrap());
+    assert!(with_current_process(|| cargo_run_target::reclaim_run_target(again)).unwrap());
     assert!(!path.exists());
+}
+
+/// The terminal run's lease cannot prove that an independent reader has closed its files.
+#[cfg(target_os = "linux")]
+#[test]
+fn terminal_run_keeps_its_target_while_a_file_is_open() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let private = tmp.path().join("private");
+    pg_worker_core::run::record_io::ensure_private_dir(&private).unwrap();
+    let primary = private.join("target");
+    let state = tmp.path().join("state");
+    let reclaim = |lease| {
+        with_current_process(|| cargo_run_target::reclaim_run_target_for(lease, None, Some(&state)))
+            .unwrap()
+    };
+    let lease = acquire_run_target(&primary, "run-reader", 0).unwrap();
+    let target = lease.path.clone();
+    assert_eq!(
+        fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    fs::create_dir(target.join("debug")).unwrap();
+    fs::write(target.join("debug/.cargo-lock"), []).unwrap();
+    let open = fs::File::create(target.join("build-output")).unwrap();
+    assert!(!reclaim(lease));
+    assert!(target.is_dir());
+    drop(open);
+    let lease = acquire_run_target(&primary, "run-reader", 0).unwrap();
+    assert!(reclaim(lease));
+    assert!(!target.exists());
 }
 
 #[test]
@@ -191,6 +260,8 @@ fn sweep_reclaims_abandoned_seed_copies_and_keeps_the_held_one() {
     let pool = cargo_pool::pool_root(&primary).unwrap();
     let abandoned = pool.join(".seed-123.tmp");
     let busy = pool.join(".seed-fixture.tmp");
+    pg_worker_core::run::record_io::ensure_private_dir(&abandoned).unwrap();
+    pg_worker_core::run::record_io::ensure_private_dir(&busy).unwrap();
     warm(&abandoned);
     warm(&busy);
     let active = try_exclusive_lease(&busy).unwrap().unwrap();
@@ -217,6 +288,8 @@ fn the_sweep_keeps_a_live_runs_target_and_removes_a_dead_ones() {
     let (dead_path, running_path) = (dead.path.clone(), running.path.clone());
     drop(dead);
     drop(running);
+    let receipt = pg_worker_core::cargo_pool::lease_file_path(&dead_path).unwrap();
+    fs::write(&receipt, "left by a stopped writer").unwrap();
     for (id, status) in [
         ("run-dead", "failed"),
         ("run-live", "running"),
@@ -237,12 +310,18 @@ fn the_sweep_keeps_a_live_runs_target_and_removes_a_dead_ones() {
         dead_path.exists() && running_path.exists(),
         "recent targets stay"
     );
+    sweep_at_for_tests(&primary, Some(&state), false, day(1), &mut report).unwrap();
+    assert!(dead_path.exists() && receipt.exists());
     sweep_at_for_tests(&primary, Some(&state), true, day(1), &mut report).unwrap();
     assert!(
         !dead_path.exists(),
         "a terminal run's idle target is removed"
     );
     assert!(running_path.exists(), "an unfinished run keeps its target");
+    assert!(
+        !receipt.exists(),
+        "applied removal also retires the dead lease receipt"
+    );
     assert!(live.path.exists(), "a held target is never removed");
     sweep_at_for_tests(&primary, Some(&state), true, day(3), &mut report).unwrap();
     assert!(
@@ -374,10 +453,13 @@ fn dead_target_cleanup_journals_actual_removal() {
         let mut report = Report::default();
         sweep_at_for_tests(&primary, Some(&state), apply, now, &mut report).unwrap();
         assert_eq!(target.exists(), !apply);
-        assert!(report
-            .actions
-            .iter()
-            .any(|line| line.contains(target.to_str().unwrap())));
+        assert!(
+            report
+                .actions
+                .iter()
+                .any(|line| line.contains(target.to_str().unwrap())),
+            "{report:?}"
+        );
         assert_eq!(log.exists(), apply);
     }
     let lines = fs::read_to_string(log).unwrap();

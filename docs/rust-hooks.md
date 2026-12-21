@@ -345,6 +345,8 @@ The changelog job fetches `origin/main` on manual dispatch and lets the checker
 resolve the merge base. The Rust fixture exercises a multi-commit lane after
 main advances, with and without a changelog fragment in its first commit.
 The same test target checks the required jobs and the file-size ratchet.
+Pull requests run the [repository guards](ci-gate.md#pr-repository-guards)
+even when CI reuses a full result.
 
 The ready test fixtures generate their handoff with the checkout-built Rust CLI.
 The Rust integration test runs the hook directly with an isolated tool path.

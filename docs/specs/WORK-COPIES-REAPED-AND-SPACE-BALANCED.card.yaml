@@ -1,0 +1,46 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WORK-COPIES-REAPED-AND-SPACE-BALANCED": {
+      "outcome": "Reap eligible registered work copies within one hygiene interval and withdraw pressure-bound hosts before placement exhausts their drives.",
+      "read_set": [
+        "rust/worker-core/src/work_copies/store.rs",
+        "rust/worker-core/src/work_disks.rs",
+        "rust/worker-core/src/work_disks/placement.rs",
+        "rust/worker-core/src/run/finalize.rs",
+        "rust/plangraph-cli/src/work_root.rs",
+        "deploy/systemd/pg-disk-hygiene.service",
+        "deploy/systemd/pg-disk-hygiene.timer",
+        "docs/specs/WORKTREE-REAPER.md",
+        "docs/specs/DISK-HYGIENE-CLEANS-WITHOUT-PRIVILEGED-READER.md"
+      ],
+      "write_set": [
+        "rust/worker-core/src/work_copies/reap.rs",
+        "rust/worker-core/src/disk_finished_runs.rs",
+        "rust/worker-core/src/bin/pg-disk-hygiene.rs",
+        "rust/worker-core/src/work_copies_tests.rs",
+        "rust/worker-core/src/package_placement.rs",
+        "rust/worker-core/tests/package_placement.rs",
+        "docs/host-tools.md",
+        "docs/pg-reap.md",
+        "docs/operations/spawner-disk-admission.md",
+        "changelog.d/WORK-COPIES-REAPED-AND-SPACE-BALANCED.md"
+      ],
+      "exports": [
+        "X1 E1 E3 B1 hygiene_reaps_terminal_writer_train_review_and_reports_kept_copies",
+        "X2 E2 B2 pressure_withdraws_host_until_current_sample_recovers"
+      ],
+      "forbid_paths": [],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "sh -ec 'one() { result=$(cargo test --offline --locked --manifest-path rust/Cargo.toml -p \"$@\") || { printf \"%s\\n\" \"$result\"; return 1; }; printf \"%s\\n\" \"$result\"; printf \"%s\\n\" \"$result\" | grep -Eq \"^test result: ok[.] 1 passed; 0 failed; 0 ignored;\"; }; one pg-worker-core --features test-support --lib hygiene_reaps_terminal_writer_train_review_and_reports_kept_copies; one pg-worker-core --test package_placement pressure_withdraws_host_until_current_sample_recovers'",
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "live-step"
+      ],
+      "estimate_tokens": 34000
+    }
+  }
+}

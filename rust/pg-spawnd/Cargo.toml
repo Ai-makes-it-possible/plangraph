@@ -66,8 +66,3 @@ fancy-regex = "0.16"
 [[test]]
 name = "fleet_launch_parity"
 harness = false
-
-[[test]]
-name = "review_check_receipt"
-path = "src/main.rs"
-test = false

@@ -1,0 +1,85 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SESSION-AUTO-CLOSE-S1-FLEET-LAUNCH-RECORD-FIELDS": {
+      "outcome": "Publish complete launch-owned runtime identity and idle markers for Codex and OpenCode.",
+      "read_set": [
+        "rust/pg-session-resume/src/record.rs",
+        "rust/pg-session-resume/src/system.rs",
+        "rust/pg-session-resume/tests/system_reap.rs",
+        "rust/pg-spawnd/src/session/request.rs",
+        "rust/pg-spawnd/src/session/remote.rs",
+        "rust/pg-spawnd/src/session/external_run.rs",
+        "rust/pg-spawnd/src/session/arguments.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/session/storage.rs",
+        "rust/pg-spawnd/tests/fleet_launch/records.rs",
+        "docs/spawner-sessions.md",
+        "rust/pg-session-resume/src/engine.rs",
+        "rust/pg-session-resume/tests/lifecycle.rs",
+        "rust/pg-session-resume/Cargo.toml",
+        "rust/pg-spawnd/tests/fleet_launch_parity.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/session/external_run.rs",
+        "rust/pg-spawnd/src/session/arguments.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/session/storage.rs",
+        "rust/pg-spawnd/src/session/remote.rs",
+        "rust/pg-spawnd/tests/fleet_launch/records.rs",
+        "docs/spawner-sessions.md",
+        "changelog.d/SESSION-AUTO-CLOSE-S1.md",
+        "rust/pg-spawnd/src/session/runtime_record.rs",
+        "rust/pg-spawnd/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust/pg-spawnd/tests/fleet_launch_parity.rs"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo nextest run --offline --locked --manifest-path rust/Cargo.toml --no-tests=fail -p pg-spawnd -E 'binary(=fleet_launch_parity) & test(=records::codex_and_opencode_launch_records_feed_idle_reap)'",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 11700
+    }
+  },
+  "spec_facts": {
+    "verification": [
+      {
+        "id": "X1",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B1",
+        "path": "rust/pg-spawnd/tests/fleet_launch/records.rs",
+        "name": "codex_and_opencode_launch_records_feed_idle_reap",
+        "label": "new",
+        "detail": "Launch the two fixtures through the typed destination path and pass the records to reap_idle. Require the complete idle record to stop with its original handle, the stale identity to stop the old record without signaling the reused PID, and a missing marker to leave its matching runtime live. The custom harness in rust/pg-spawnd/tests/fleet_launch_parity.rs:70 lists records::codex_and_opencode_launch_records_feed_idle_reap and dispatches that exact name to the records fixture before the parity-only guard at rust/pg-spawnd/tests/fleet_launch_parity.rs:89. List and dispatch share the same exact name. A direct unfiltered run also executes it. X1 remains Linux-only.",
+        "cargo_target": "fleet_launch_parity",
+        "test_path": "records::codex_and_opencode_launch_records_feed_idle_reap"
+      }
+    ],
+    "docs_map_prerequisites": [
+      {
+        "owner": "docs-map owner",
+        "source": "rust/pg-spawnd/src/session/runtime_record.rs",
+        "target": "docs/spawner-sessions.md",
+        "keeper_key": "plangraph:SESSION-CLOSE-DOCS-MAP",
+        "key_status": "proposed for registration"
+      }
+    ],
+    "dependencies": [
+      {
+        "key": "plangraph:SESSION-CLOSE-DOCS-MAP",
+        "requirement": "Proposed for registration. Policy owner lands the new runtime-record module mapping."
+      }
+    ]
+  }
+}

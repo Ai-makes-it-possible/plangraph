@@ -57,7 +57,23 @@ pub(super) fn candidates(paths: &str) -> Vec<&str> {
     candidates
 }
 
-fn caps(root: &Path) -> Result<BTreeMap<&'static str, usize>, String> {
+struct SizePolicy {
+    limit: usize,
+    headroom: usize,
+    document_caps: BTreeMap<String, usize>,
+}
+
+impl SizePolicy {
+    /// Give a document its usable line budget after reserving headroom.
+    fn usable_cap(&self, document: &str) -> usize {
+        self.document_caps
+            .get(document)
+            .map_or(self.limit, |cap| self.limit.min(cap - self.headroom))
+    }
+}
+
+/// Read the file-size checker's limits from the checkout that owns the documents.
+fn size_policy(root: &Path) -> Result<SizePolicy, String> {
     // Read the gate's values from the same revision as the reference files.
     let path = "tools/check_file_size.py";
     let source =
@@ -78,10 +94,7 @@ fn caps(root: &Path) -> Result<BTreeMap<&'static str, usize>, String> {
         .captures(&source)
         .ok_or_else(|| format!("{path}: missing DOC_CAPS"))?;
     let entry = Regex::new(r#"^\s*"([^"]+)"\s*:\s*(\d+)\s*$"#).unwrap();
-    let mut caps: BTreeMap<_, _> = AREAS
-        .iter()
-        .map(|(_, reference)| (*reference, limit))
-        .collect();
+    let mut document_caps = BTreeMap::new();
     for raw in map[1].split(',').filter(|raw| !raw.trim().is_empty()) {
         let c = entry
             .captures(raw)
@@ -89,13 +102,15 @@ fn caps(root: &Path) -> Result<BTreeMap<&'static str, usize>, String> {
         let cap = c[2]
             .parse::<usize>()
             .ok()
-            .and_then(|n| n.checked_sub(headroom))
+            .filter(|cap| *cap >= headroom)
             .ok_or_else(|| format!("{path}: invalid DOC_CAPS value for {}", &c[1]))?;
-        if let Some(current) = caps.get_mut(&c[1]) {
-            *current = limit.min(cap);
-        }
+        document_caps.insert(c[1].to_owned(), cap);
     }
-    Ok(caps)
+    Ok(SizePolicy {
+        limit,
+        headroom,
+        document_caps,
+    })
 }
 
 fn block(item: &str, body: &str) -> String {
@@ -154,19 +169,55 @@ fn line_count(text: &str) -> usize {
     breaks + usize::from(end < text.len())
 }
 
+/// Preserve the spawner document budget and its prompt-rules contract.
+#[test]
+fn spawner_size_and_prompt_rules_pointer() {
+    let root = std::env::current_dir().unwrap();
+    let root = root
+        .ancestors()
+        .find(|dir| dir.join("rust/Cargo.toml").is_file())
+        .unwrap();
+    let policy = size_policy(root).unwrap();
+    let document = "docs/SPAWNER.md";
+    assert_eq!(policy.document_caps[document], 728);
+    assert!(policy.headroom >= 60);
+    let text = fs::read_to_string(root.join("docs/SPAWNER.md")).unwrap();
+    let cap = policy.usable_cap(document);
+    assert!(line_count(&text) <= cap, "{document} exceeds {cap} lines");
+    assert_eq!(
+        text.matches("(operations/spawner-prompt-rules.md)").count(),
+        1
+    );
+    let rules = fs::read_to_string(root.join("docs/operations/spawner-prompt-rules.md")).unwrap();
+    assert!(line_count(&rules) <= 400);
+    for contract in [
+        "render_fixer_brief",
+        "refuted by a named test",
+        "`not done:`",
+        "reason",
+        "Never echo an unchecked checklist",
+        "`Remaining gaps`",
+        "python3 tools/affected_tests.py --base origin/main --run",
+        "COMMIT before finishing",
+    ] {
+        assert!(rules.contains(contract), "missing prompt rule: {contract}");
+    }
+}
+
 struct Edit {
     path: PathBuf,
     text: String,
     fragments: Vec<PathBuf>,
 }
 
+/// Fold the selected fragments within each reference document's line budget.
 pub(super) fn fold(root: &Path, paths: &[&str], apply: bool) -> Result<Report, String> {
     let mut report = Report::default();
     if paths.is_empty() {
         return Ok(report);
     }
     let root = &root.canonicalize().map_err(|e| format!("checkout: {e}"))?;
-    let caps = caps(root)?;
+    let policy = size_policy(root)?;
     let mut edits = Vec::new();
     for (area, reference) in AREAS {
         let mut fragments = paths
@@ -178,7 +229,7 @@ pub(super) fn fold(root: &Path, paths: &[&str], apply: bool) -> Result<Report, S
         }
         let path = regular_file(root, reference)?;
         let mut text = fs::read_to_string(&path).map_err(|e| format!("{reference}: {e}"))?;
-        let cap = caps[reference];
+        let cap = policy.usable_cap(reference);
         let mut remove = Vec::new();
         for (relative, item) in fragments {
             // An item-shaped symlink or other special file can match the docs map by name.

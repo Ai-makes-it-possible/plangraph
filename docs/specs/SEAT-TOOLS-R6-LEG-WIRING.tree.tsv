@@ -1,0 +1,41 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/launch.rs	write	yes	E1	changed
+rust/pg-spawnd/src/runs.rs	write	yes	E1 E2	changed
+rust/pg-spawnd/src/review_retry.rs	write	yes	E1	changed
+rust/pg-spawnd/tests/review_tools_seat.rs	write	yes	E2 B1 X1 E1 B2 X2	new
+docs/spawner-seats.md	write	yes	E1 E2	changed
+docs/workspace-resolver.md	write	yes	E1	changed
+docs/SPAWNER.md	write	yes	E1	changed
+docs/spawner-reliability.md	write	yes	E1	changed
+changelog.d/SEAT-TOOLS-R6-LEG-WIRING.md	write	yes	B1 B2	new
+rust/pg-spawnd/src/review_check_receipt.rs	write	yes	E2 X1	changed
+rust/worker-core/src/run/monitor.rs	write	yes	E1 X2	changed
+rust/worker-core/src/run/supervise.rs	write	yes	E1 X2	changed
+rust/worker-core/src/writer_cleanup.rs	write	yes	E1 X2	changed
+docs/routing.md	write	yes	E1	changed
+rust/worker-core/src/seat_pool.rs	read	yes	E1	reference
+rust/worker-core/src/workspace_resolver.rs	read	yes	E1	reference
+rust/pg-spawnd/src/review_cargo.rs	read	yes	E1	reference
+rust/pg-spawnd/src/review_route.rs	read	yes	E1	reference
+rust/pg-spawnd/src/review_test_evidence.rs	read	yes	E1	reference
+src/plangraph/review/qoder.py	read	yes	E1	reference
+src/plangraph/planner/legs.py	read	yes	E1	reference
+rust/pg-spawnd/src/launch.rs	read	yes	E1	reference
+rust/pg-spawnd/src/runs.rs	read	yes	E1	reference
+rust/pg-spawnd/src/review_part_launch.rs	read	yes	E1	reference
+rust/pg-spawnd/src/review_retry.rs	read	yes	E1	reference
+rust/pg-spawnd/src/cli_review_checkout.rs	read	yes	E1	reference
+rust/pg-spawnd/src/main.rs	read	yes	E1	reference
+docs/spawner-seats.md	read	yes	E1	reference
+docs/workspace-resolver.md	read	yes	E1	reference
+docs/SPAWNER.md	read	yes	E1	reference
+docs/spawner-reliability.md	read	yes	E1	reference
+docs/REVIEW-METHOD.md	read	yes	E1	reference
+capabilities.toml	read	yes	E1	reference
+rust/pg-spawnd/src/prompt.rs	read	yes	E1	reference
+rust/pg-spawnd/src/review_check_receipt.rs	read	yes	E1	reference
+rust/worker-core/src/run/group.rs	read	yes	E1	reference
+rust/worker-core/src/run/monitor.rs	read	yes	E1	reference
+rust/worker-core/src/run/supervise.rs	read	yes	E1	reference
+rust/worker-core/src/writer_cleanup.rs	read	yes	E1	reference
+docs/specs/LE-SEAT-BRIEF-FILLED-AND-READ-ONLY-SEARCH.md	read	yes	E1	prerequisite

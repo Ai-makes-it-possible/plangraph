@@ -1,0 +1,1 @@
+- Verify the WSL cache guard's root executable and effective positive memory floor in the read-only deploy check.

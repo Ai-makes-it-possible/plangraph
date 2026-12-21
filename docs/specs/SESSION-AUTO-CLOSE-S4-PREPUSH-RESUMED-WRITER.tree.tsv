@@ -1,0 +1,17 @@
+path	disposition	required	row IDs	label
+rust/pg-hook/src/pre_push.rs	write	yes	E1	changed
+rust/pg-hook/tests/pre_push.rs	write	yes	E1 B1 X1	new
+docs/rust-hooks.md	write	yes	E1	changed
+changelog.d/SESSION-AUTO-CLOSE-S4.md	write	yes	B1	new
+rust/pg-hook/Cargo.toml	write	yes	E1	changed
+rust/Cargo.lock	write	yes	E1	changed
+tools/hooks/pre-push	read	yes	E1	reference
+tools/ci_commit_gate.py	read	yes	E1	reference
+rust/plangraph-cli/src/land/beta_push.rs	read	yes	E1	reference
+rust/pg-hook/Cargo.toml	read	yes	E1	reference
+rust/pg-session-resume/src/record.rs	read	yes	E1	reference
+docs/specs/FIX-ROUND-RESUME-THROUGH-SPAWNER.md	read	yes	E1	reference
+rust/pg-hook/src/pre_push.rs	read	yes	E1	reference
+rust/pg-hook/tests/pre_push.rs	read	yes	E1	reference
+docs/rust-hooks.md	read	yes	E1	reference
+rust/pg-session-resume/src/lib.rs	read	yes	E1	reference

@@ -132,7 +132,8 @@ branch and head before proceeding to CI classification. If a crash splits
 the two checkpoint writes, the host verifies the publication and draft before
 completing the saved transition.
 At terminal exit the worker can remove the target under its lease. A live Cargo
-lock defers removal to the idle-target sweep. The worker drives the batch writer loop itself (R-batch-01..04, 06;
+lock defers removal to the idle-target sweep. Removal also requires process evidence that no
+process still references the target; without that evidence the target stays for the sweep. The worker drives the batch writer loop itself (R-batch-01..04, 06;
 `rust/pg-spawnd/src/native_writer.rs`). The worker reads the writer's status file for each batch item. A turn that commits
 and leaves items open continues in the same session with the remaining keys, with
 up to six continuation turns. A turn with no commit beyond the base runs no gate.
@@ -168,10 +169,10 @@ The lint plan uses the committed base-to-head paths so local writer reports
 stay outside the crate selection.
 Fast-check replay tests run their scripts through a fixture interpreter that
 answers the pytest availability probe, so those Rust tests need no pytest.
-Each planned Cargo format command and each selected Clippy crate gets a
-900-second deadline. The pre-review gate keeps the full lint selection and
-runs the Clippy crates sequentially. A timeout names the Cargo command and
-its deadline in the pre-review gate failure.
+Each planned Cargo format command gets 120 seconds. Each selected Clippy crate
+gets 540 seconds. The pre-review gate keeps the full lint selection and runs
+the Clippy crates sequentially. A timeout names the affected step, Cargo
+command and deadline.
 A pre-review timeout ends the round as `gate_unavailable` and preserves the
 saved head for recheck without opening a writer fix turn.
 The native language-gate wrapper runs the checkout's `pg-policy --fast-check`
@@ -265,7 +266,7 @@ ledger and caps it at
 `MAX_ROUNDS` (exit 3 with `round_stop` `round_cap`, `no_progress` or
 `slow_progress`; `no_session` when Codex
 reported no session ID to resume). Before review, each planned Clippy command
-has fifteen minutes to lint its targets in the writer's reserved Cargo slot. A
+has nine minutes to lint its targets in the writer's reserved Cargo slot. A
 timeout names the Cargo command and its limit. ACCEPT starts the affected
 tests and lints.
 The exact-head receipt at `<git-dir>/fast-checks/<head>` keeps check timings and

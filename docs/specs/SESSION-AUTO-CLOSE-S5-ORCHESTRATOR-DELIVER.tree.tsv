@@ -1,0 +1,19 @@
+path	disposition	required	row IDs	label
+skills/unattended-orchestration/cards/batch.md	write	yes	E1	changed
+skills/phase-batch-orchestration/SKILL.md	write	yes	E1	changed
+skills/batch-writer/SKILL.md	write	yes	E1	changed
+skills/batch-writer/references/procedures.md	write	yes	E1	changed
+docs/skills/rule-disposition.md	write	yes	B1	changed
+changelog.d/SESSION-AUTO-CLOSE-S5.md	write	yes	B1	new
+docs/general-skills.md	write	yes	E1	changed
+rust/pg-policy/tests/repository_configuration.rs	write	yes	E1 B1 X1	new
+docs/SESSION-LIFECYCLE.md	read	yes	E1	reference
+docs/specs/FIX-ROUND-RESUME-THROUGH-SPAWNER.md	read	yes	E1	reference
+tests/test_skill_rule_disposition.py	read	yes	E1	reference
+skills/unattended-orchestration/cards/batch.md	read	yes	E1	reference
+skills/phase-batch-orchestration/SKILL.md	read	yes	E1	reference
+skills/batch-writer/SKILL.md	read	yes	E1	reference
+skills/batch-writer/references/procedures.md	read	yes	E1	reference
+docs/skills/rule-disposition.md	read	yes	E1	reference
+docs/general-skills.md	read	yes	E1	reference
+rust/pg-policy/tests/repository_configuration.rs	read	yes	E1	reference

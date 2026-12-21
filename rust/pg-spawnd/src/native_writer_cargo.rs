@@ -58,9 +58,9 @@ fn pre_review_lint_commands(command: &str) -> Vec<Vec<&str>> {
 fn run_pre_review_lint(
     cargo: &mut Command,
     command: &str,
+    budget: Duration,
     capture: impl FnOnce(&mut Command, Duration) -> io::Result<Output>,
 ) -> Result<(), String> {
-    let budget = Duration::from_secs(900);
     let output = capture(cargo, budget).map_err(|error| {
         if error.kind() == io::ErrorKind::TimedOut {
             format!(
@@ -330,26 +330,15 @@ impl Host {
                 .current_dir(&self.cwd),
         )?;
         let mut place = None;
-        for args in plan
-            .lines()
-            .filter_map(|line| {
-                let (label, args) = line.split_once(": cargo ")?;
-                let verb = label.rsplit_once('/')?.1;
-                (matches!(verb, "fmt" | "clippy")
-                    && args.split_ascii_whitespace().next() == Some(verb))
-                .then_some(args)
-            })
-            .flat_map(pre_review_lint_commands)
-        {
+        run_pre_review_lints(&plan, |args, budget| {
             let mut lint = self.command("cargo");
-            lint.args(&args).current_dir(&self.cwd);
+            lint.args(args).current_dir(&self.cwd);
             self.apply_cargo_build(&mut lint)?;
             if place.is_none() {
                 place = Some(self.claim_build_place(&self.cargo_build()?)?);
             }
-            run_pre_review_lint(&mut lint, &args.join(" "), &mut run_lint)?;
-        }
-        Ok(())
+            run_pre_review_lint(&mut lint, &args.join(" "), budget, &mut run_lint)
+        })
     }
 
     /// Construct the owned fast-check command with the writer's admitted build mount.
@@ -383,6 +372,32 @@ impl Host {
         self.apply_cargo_target(&mut command)?;
         Ok(command)
     }
+}
+
+/// Run only the planned lint steps with their format or cold-build deadline.
+fn run_pre_review_lints(
+    plan: &str,
+    mut run: impl FnMut(&[&str], Duration) -> Result<(), String>,
+) -> Result<(), String> {
+    for (label, args, budget) in plan.lines().filter_map(|line| {
+        let (label, args) = line.split_once(": cargo ")?;
+        let verb = label.rsplit_once('/')?.1;
+        let seconds = match verb {
+            "fmt" => 120,
+            "clippy" => 540,
+            _ => return None,
+        };
+        (args.split_ascii_whitespace().next() == Some(verb)).then_some((
+            label,
+            args,
+            Duration::from_secs(seconds),
+        ))
+    }) {
+        for command in pre_review_lint_commands(args) {
+            run(&command, budget).map_err(|error| format!("{label}: {error}"))?;
+        }
+    }
+    Ok(())
 }
 
 /// Prepare a Cargo directory without following a replacement mount or overlapping the checkout.
@@ -422,7 +437,7 @@ mod tests;
 #[test]
 fn alpha_regression_writer_docs_match_native_admission() {
     let docs = include_str!("../../../docs/native-codex-writer.md");
-    assert!(docs.contains("has fifteen minutes to lint"));
+    assert!(docs.contains("has nine minutes to lint"));
     assert!(docs.contains(&format!("Omit the field to use `{}`", super::WRITER_EFFORT)));
     assert!(docs.contains(&format!(
         "omit `effort`, include `{}`",

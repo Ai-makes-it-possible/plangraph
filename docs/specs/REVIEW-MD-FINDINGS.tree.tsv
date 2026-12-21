@@ -1,0 +1,31 @@
+path	disposition	required	row IDs	label
+REVIEW.md	write	yes	E1	new (budget 80 lines)
+src/plangraph/review/tail.md	write	yes	E1	changed (budget 45 lines)
+examples/site.toml.example	write	yes	E2	changed (budget 45 lines)
+rust/pg-spawnd/src/main.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/native_writer_review.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/review_part_scope.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/native_review_verdict.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/review_guide.rs	write	yes	E1	new (budget 160 lines)
+rust/worker-core/src/lib.rs	write	yes	E1	changed (budget 60 lines)
+rust/worker-core/src/review_findings.rs	write	yes	E1	new (budget 160 lines)
+rust/plangraph-cli/src/review.rs	write	yes	E1	changed (budget 60 lines)
+rust/plangraph-cli/src/review_dispatch.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/tests/review_findings_round.rs	write	yes	E1 E2 B1 B2 B3 B4 X1 X2 X3 X4	new (budget 200 lines)
+docs/spawner-seats.md	write	yes	E1	changed (budget 45 lines)
+capabilities.toml	write	yes	E1	changed (budget 45 lines)
+changelog.d/review-guide-findings.md	write	yes	E1	new (budget 1 lines)
+docs/REVIEW-METHOD.md	write	yes	E1	changed (budget 45 lines)
+docs/SPAWNER.md	write	yes	E1	changed (budget 45 lines)
+rust/plangraph-cli/src/site/config.rs	write	yes	E2	changed (budget 60 lines)
+rust/plangraph-cli/tests/site_config.rs	write	yes	E2 B5 X5	changed (budget 60 lines)
+rust/plangraph-cli/src/review_outcome.rs	write	yes	E1	changed (budget 60 lines)
+rust/worker-core/src/lab_profile.rs	write	yes	E2	changed (budget 60 lines)
+docs/site-config.md	write	yes	E2	changed (budget 60 lines)
+rust/plangraph-cli/tests/review_findings_cli.rs	write	yes	E1 B6 X6	new (budget 200 lines)
+docs-map.d/<fragment>.map	write	yes	E1 E2	new (budget 4 one-line fragments)
+src/plangraph/review/prompt.py	read	yes	E1	base
+src/plangraph/review/verdict.py	read	yes	E1	base
+rust/pg-spawnd/src/pre_review.rs	read	yes	E1	base
+rust/pg-spawnd/src/cli_review_binding.rs	read	yes	E1	base
+rust/worker-core/src/review_split.rs	read	yes	E1	base

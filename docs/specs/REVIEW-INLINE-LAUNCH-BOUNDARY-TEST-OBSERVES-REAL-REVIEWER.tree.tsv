@@ -1,0 +1,13 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/tests/review_inline_boundary.rs	write	yes	E1 B1 X1	new (budget 200 lines)
+changelog.d/review-inline-observed-boundary.md	write	yes	E1	new (budget 1 lines)
+rust/pg-spawnd/tests/fixtures/review_inline_witness.rs	write	yes	E1	new (budget 200 lines)
+docs/SPAWNER.md	write	yes	E1	changed (budget 45 lines)
+docs-map.d/<fragment>.map	write	yes	E1	new (budget 2 one-line fragments)
+tests/test_spawner_review_tools_inline_launch_boundary.py	read	yes	E1	base
+src/plangraph/spawner/service.py	read	yes	E1	base
+src/plangraph/spawner/runner.py	read	yes	E1	base
+rust/pg-spawnd/src/cli_review_checkout.rs	read	yes	E1	base
+rust/pg-spawnd/src/runs.rs	read	yes	E1	base
+rust/pg-spawnd/src/prompt.rs	read	yes	E1	base
+rust/pg-spawnd/tests/agy_review_spawn.rs	read	yes	E1	base

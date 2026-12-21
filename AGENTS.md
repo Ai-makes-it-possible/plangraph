@@ -77,7 +77,9 @@ run in parallel and merge automatically when the queue's required checks are gre
 - Language: all code is written in Rust with Rust tests. Python is frozen (D-7207): no new
   Python and no changed Python line, tests included. Where Python is wrong or must change,
   build the behaviour in Rust, point the callers at it and delete the Python; the only
-  Python edits are deletions and the one line that calls the Rust command. No new shell or
+  Python edits are deletions and the one line that calls the Rust command. Valve (owner,
+  D-7358): up to 10 changed Python lines in one pull request, only to unblock a merge, with
+  the Rust port filed as a keeper item the same day and named in the commit. No new shell or
   Node source file and no new line in `tools/new_code_allowlist.txt` without an operator D-id.
 - One implementation per capability: extend what exists, add no second copy. Comments
   state behaviour; history goes in commits.

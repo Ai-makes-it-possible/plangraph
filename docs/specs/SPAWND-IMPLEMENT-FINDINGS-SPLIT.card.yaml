@@ -1,0 +1,49 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SPAWND-IMPLEMENT-FINDINGS-SPLIT": {
+      "outcome": "Dispatch implement findings as Rust-managed fixer groups that each inherit the admitted placement.",
+      "read_set": [
+        "src/plangraph/settings.py",
+        "src/plangraph/routing_support/fixer.py",
+        "rust/plangraph-cli/src/review_git.rs",
+        "src/plangraph/spawner/seat_spawn.py",
+        "src/plangraph/planner/routing.py",
+        "tests/test_review_method.py",
+        "rust/pg-spawnd/src/run_query_cli.rs",
+        "rust/pg-spawnd/src/placement.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/spawn.rs",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/pg-spawnd/src/fixer_split.rs",
+        "changelog.d/SPAWND-IMPLEMENT-FINDINGS-SPLIT.md",
+        "docs/operations/spawner-writer-launch.md",
+        "docs/SPAWNER.md",
+        "docs-map.d/b4cfa2aac788566abeee9e7ea7b461091fd346b68c7cbca157cb291073aaba21.map",
+        "capabilities.toml",
+        "rust/pg-spawnd/tests/implement_findings_spawn.rs",
+        "docs-map.d/f001ff5c11fcbbe357f2094931e704eaf114130acfdcbf32eb96b51cc7e9e047.map"
+      ],
+      "exports": [
+        "card.findings",
+        "writers"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd implement_findings_split_ && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test implement_findings_spawn implement_findings_split_installed_front",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 13100
+    }
+  }
+}
