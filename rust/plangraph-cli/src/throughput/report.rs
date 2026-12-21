@@ -47,7 +47,7 @@ impl Db {
         let complete = format!(
             "EXISTS(SELECT 1 FROM {joined} j WHERE j.repo=l.repo AND j.landed_sha=l.landed_sha)"
         );
-        let days = query(&format!("WITH train AS (
+        let mut days = query(&format!("WITH train AS (
             SELECT date(landed_at) AS day, COUNT(*) AS trains, SUM(json_array_length(parts)) AS train_parts,
             SUM(CASE WHEN unixepoch(landed_at)>=unixepoch(build_started_at)
                 THEN unixepoch(landed_at)-unixepoch(build_started_at) END) AS train_seconds
@@ -112,6 +112,7 @@ impl Db {
         let build = "CASE WHEN unixepoch(l.landed_at)>=unixepoch(l.build_started_at)
             THEN unixepoch(l.landed_at)-unixepoch(l.build_started_at) END";
         let trains = query(&format!("SELECT l.train,l.landed_sha,l.landed_at,json_array_length(l.parts) AS parts,
+            'membership_unknown' AS membership_status,
             {build} AS build_seconds,
             1+{reruns} AS attempts, {reruns} AS ci_reruns, {left_out} AS drops, {fix_tasks} AS fix_tasks,
             {red_main} AS red_runs,
@@ -122,16 +123,29 @@ impl Db {
             FROM landing l LEFT JOIN {accept} a ON a.repo=l.repo AND a.sha=l.landed_sha
             WHERE l.repo=?1 AND {in_window}
             GROUP BY l.train,l.landed_sha ORDER BY l.landed_at,l.landed_sha"))?;
-        let hours = query("SELECT strftime('%Y-%m-%dT%H:00:00Z',h.bucket,'unixepoch') AS hour,h.commits,h.items_closed,
+        let mut hours = query("SELECT strftime('%Y-%m-%dT%H:00:00Z',h.bucket,'unixepoch') AS hour,h.commits,h.items_closed,
+            h.through-h.bucket AS observed_seconds,
             (SELECT COUNT(*) FROM throughput_item_landing i WHERE i.repo=h.repo AND i.landed>=h.bucket
                 AND i.landed<h.through) AS items_landed,
             (SELECT COALESCE(SUM(json_array_length(l.parts)),0) FROM landing l WHERE l.repo=h.repo
                 AND unixepoch(l.landed_at)>=h.bucket AND unixepoch(l.landed_at)<h.through) AS batches_merged
             FROM throughput_hourly h WHERE h.repo=?1 ORDER BY h.bucket")?;
         let readiness = super::readiness::report(&transaction, repo)?;
+        let quota_samples = super::subscriptions::samples(&transaction, repo)?;
+        let (membership, membership_gaps) = super::landings::report(&transaction, repo)?;
+        let (live_completions, live_completion_gaps) = super::completions::roll_up(
+            &transaction,
+            repo,
+            (&membership, &membership_gaps),
+            &mut hours,
+            &mut days,
+        )?;
         transaction.commit().map_err(database_error)?;
         Ok(
-            json!({"days":days,"hours":hours,"trains":trains,"writers":writers,"models":models,"quota":quota,"week_over_week":weeks,"readiness":readiness}),
+            json!({"days":days,"hours":hours,"trains":trains,"writers":writers,"models":models,"quota":quota,"quota_samples":quota_samples,"week_over_week":weeks,"readiness":readiness,
+                "landing_membership":membership,"landing_membership_gaps":membership_gaps,
+                "quota_comparison":super::subscriptions::comparison_scope(),
+                "live_completions":live_completions,"live_completion_gaps":live_completion_gaps}),
         )
     }
 }

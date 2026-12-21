@@ -1,11 +1,14 @@
 //! Hourly throughput collection in the landing database, with UTC daily rollups.
 mod ancestry;
+mod completions;
 mod database;
 mod items_landed;
 pub use items_landed::items_landed;
+mod landings;
 mod readiness;
 mod report;
 mod runs;
+mod subscriptions;
 pub mod weekly;
 
 use chrono::{DateTime, Utc};
@@ -82,6 +85,26 @@ fn git_ancestry(reference: &str) -> Result<String, String> {
     .map_err(|error| format!("cannot read main ancestry: {error}"))
 }
 
+/// Collect candidate item keys in a validated Git range.
+fn plan_items(range: &str, project: &str) -> Result<Vec<String>, String> {
+    Ok(
+        git(&["log", "--format=%(trailers:key=Plan-Item,valueonly)", range])?
+            .lines()
+            .map(str::trim)
+            .filter_map(|value| {
+                let (owner, key) = value.split_once(':')?;
+                (owner == project
+                    && !key.is_empty()
+                    && key
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"._:-".contains(&byte)))
+                .then(|| value.to_owned())
+            })
+            .collect(),
+    )
+}
+
+/// Collect first-parent arrivals and the commit ranges they introduced.
 fn arrivals(reference: &str, project: &str, start: i64, end: i64) -> Result<Vec<Arrival>, String> {
     let revision = git(&[
         "rev-parse",
@@ -119,30 +142,12 @@ fn arrivals(reference: &str, project: &str, start: i64, end: i64) -> Result<Vec<
                         (fields.next().unwrap_or_default(), fields.collect())
                     })
                     .collect();
-            let trailers = git(&[
-                "log",
-                "--format=%(trailers:key=Plan-Item,valueonly)",
-                &range,
-            ])?;
-            let items = trailers
-                .lines()
-                .map(str::trim)
-                .filter_map(|value| {
-                    let (owner, key) = value.split_once(':')?;
-                    (owner == project
-                        && !key.is_empty()
-                        && key
-                            .bytes()
-                            .all(|byte| byte.is_ascii_alphanumeric() || b"._:-".contains(&byte)))
-                    .then(|| value.to_owned())
-                })
-                .collect();
             Ok(Arrival {
                 sha: sha.into(),
                 at,
                 commits: members.len() as u64,
                 members,
-                items,
+                items: plan_items(&range, project)?,
                 parts: None,
                 part_heads: None,
             })
@@ -254,49 +259,12 @@ fn timestamp(text: &str) -> Result<i64, String> {
         .map_err(|_| "expected an RFC3339 timestamp".into())
 }
 
-fn snapshot(
-    path: &Path,
-    project: &str,
-    start: i64,
-    end: i64,
-    hours: &mut BTreeMap<i64, Hour>,
-) -> Result<(), String> {
-    let data: Value = read_input(path)?;
-    if let Some(generated) = data["generated"].as_str() {
-        if timestamp(generated)? < end {
-            return Err("keeper snapshot predates the requested cutoff".into());
-        }
-    }
-    let items = data["items"]
-        .as_array()
-        .ok_or("keeper snapshot has no items array")?;
-    let mut seen = std::collections::HashSet::new();
-    for item in items
-        .iter()
-        .filter(|v| v["project"] == project && v["state"] == "done")
-    {
-        let Some(done) = item["done_at"].as_str() else {
-            continue;
-        };
-        let at = timestamp(done)?;
-        if (start..end).contains(&at) {
-            let key = item["key"].as_str().ok_or("keeper item has no key")?;
-            if seen.insert(key) {
-                hours
-                    .get_mut(&(at.div_euclid(HOUR) * HOUR))
-                    .unwrap()
-                    .items_closed += 1;
-            }
-        }
-    }
-    Ok(())
-}
-
 fn read_input(path: &Path) -> Result<Value, String> {
     let data = fs::read(path).map_err(|e| format!("cannot read throughput input: {e}"))?;
     serde_json::from_slice(&data).map_err(|e| format!("invalid throughput input: {e}"))
 }
 
+/// Collect Git and external evidence before opening the database write transaction.
 fn collect(
     db: &database::Db,
     env: &Env,
@@ -317,17 +285,33 @@ fn collect(
         .step_by(HOUR as usize)
         .map(|t| (t, Hour::default()))
         .collect();
-    let arrivals = arrivals(reference, project, start, end)?;
+    // A queue commit can be prepared before the current collection window.
+    let mut arrivals = arrivals(
+        reference,
+        project,
+        start.saturating_sub(2 * HOUR).max(0),
+        end,
+    )?;
     let trains = train_arrivals(db, repo, reference, start, end)?;
+    let queue = landings::collect(repo, project, reference, &arrivals);
+    arrivals.retain(|arrival| window.contains(&arrival.at));
     for arrival in &arrivals {
         hours
             .get_mut(&(arrival.at.div_euclid(HOUR) * HOUR))
             .ok_or("landing outside collection window")?
             .commits += arrival.commits;
     }
-    snapshot(keeper, project, start, end, &mut hours)?;
+    let snapshot = completions::snapshot(keeper, project, start, end, &mut hours)?;
+    let live = completions::releases(&snapshot, project, start..end);
     let inputs = runs::Inputs::load(env)?;
-    db.store(repo, end, &hours, &arrivals, &trains, &inputs)?;
+    db.store(
+        repo,
+        end,
+        &hours,
+        (&arrivals, &trains),
+        (&queue, &live),
+        &inputs,
+    )?;
     let display =
         |seconds| DateTime::<Utc>::from_timestamp(seconds, 0).map(|time| time.to_rfc3339());
     Ok(json!({"hours": hours.len(), "from": display(start), "through": display(end)}))
@@ -344,6 +328,7 @@ fn database_path(home: &Path, env: &Env) -> PathBuf {
         .join("plangraph/landing-telemetry.sqlite3")
 }
 
+/// Dispatch collection, observation, export and report operations.
 fn execute(home: &Path, env: &Env, args: &[String]) -> Result<Value, String> {
     let db = database::Db(database_path(home, env));
     match args {
@@ -351,6 +336,9 @@ fn execute(home: &Path, env: &Env, args: &[String]) -> Result<Value, String> {
             &db, env, repo, project, reference, Path::new(keeper), timestamp(start)?..timestamp(end)?,
         ),
         [verb, repo] if verb == "report" => db.report(repo),
+        [verb, checkout] if verb == "export-quota" => {
+            subscriptions::export(env, Path::new(checkout))
+        }
         [verb, repo, project, keeper] if verb == "observe-ready" => {
             readiness::observe(&db, env, repo, project, Path::new(keeper))
         }
@@ -365,7 +353,7 @@ fn execute(home: &Path, env: &Env, args: &[String]) -> Result<Value, String> {
             let end = end.min(start.saturating_add(31 * 24 * HOUR));
             collect(&db, env, repo, project, reference, Path::new(keeper), start..end)
         }
-        _ => Err("usage: plangraph throughput collect FORGE_REPO KEEPER_PROJECT MAIN_REF KEEPER_SNAPSHOT FROM_UTC UNTIL_UTC | throughput tick FORGE_REPO KEEPER_PROJECT MAIN_REF KEEPER_SNAPSHOT | throughput observe-ready FORGE_REPO KEEPER_PROJECT KEEPER_SNAPSHOT | throughput report FORGE_REPO".into()),
+        _ => Err("usage: plangraph throughput collect FORGE_REPO KEEPER_PROJECT MAIN_REF KEEPER_SNAPSHOT FROM_UTC UNTIL_UTC | throughput tick FORGE_REPO KEEPER_PROJECT MAIN_REF KEEPER_SNAPSHOT | throughput observe-ready FORGE_REPO KEEPER_PROJECT KEEPER_SNAPSHOT | throughput export-quota REPO_CHECKOUT | throughput report FORGE_REPO".into()),
     }
 }
 
