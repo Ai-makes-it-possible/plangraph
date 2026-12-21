@@ -94,7 +94,7 @@ fn install_worktree_sweep(home: &Path, config: &Path) -> io::Result<()> {
     create(&config.join("worktree-sweep.env"), contents.as_bytes())
 }
 
-fn install(family: &str, home: &Path, args: &[OsString]) -> io::Result<()> {
+pub(crate) fn install(family: &str, home: &Path, args: &[OsString]) -> io::Result<()> {
     // The unit EnvironmentFile= directives use %h/.config.
     let config = home.join(".config/plangraph");
     match (family, args) {

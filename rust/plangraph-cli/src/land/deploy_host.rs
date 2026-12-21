@@ -21,6 +21,16 @@ pub trait Sys {
     fn run(&self, argv: &[&str]) -> Result<(bool, String), String>;
     fn home(&self) -> PathBuf;
 
+    /// Root used to resolve the explicit paths of the privileged WSL guard.
+    fn system_root(&self) -> PathBuf {
+        PathBuf::from("/")
+    }
+
+    /// Read the privileged executable's owner from its filesystem metadata.
+    fn guard_binary_uid(&self, metadata: &std::fs::Metadata) -> std::io::Result<u32> {
+        crate::host_sync::wsl_guard::binary_uid(metadata)
+    }
+
     /// Check for the existing root-owned reader enrolled by the operator.
     #[cfg(target_os = "linux")]
     fn process_reader_enrolled(&self) -> std::io::Result<bool> {
@@ -262,7 +272,7 @@ impl Step<'_> {
         }
         let entry = self.entry(&manifest, unit)?;
         Ok(super::deploy_host_check::check_unit(
-            &self.repo, &home, &entry,
+            &self.repo, &home, &entry, self.sys,
         ))
     }
 

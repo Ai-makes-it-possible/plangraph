@@ -118,6 +118,10 @@ authorized. `CMD HOST FAMILY` is the host install dry run: exit 0 with no output
 the GO-REQ (only passing targets) and one `blocker` line per refused target; `--blockers-out` writes a
 `pg define` file with a blocker item for each. When a train raises the keeper Postgres schema version (`schema_pg.py MIGRATIONS`), the line also carries `MIGRATION <version>` and `keeper deploy: plangraph keeper-restart CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE, never a plain restart`, computed by the shared AST reader (`schema_pg.registry_version`) via `plangraph land-train keeper-schema`.
 
+The WSL cache guard system family also requires a root-owned, non-symlink
+executable without group or other write permission and a positive memory floor.
+Its service and timer names select the same read-only prerequisite check.
+
 The planner prints `deploy plan sha256 DIGEST` for the compact JSON plan. With `--probe hosts --hosts FILE`,
 remote Linux steps use a Bash login shell. The digest covers target order, part attribution, item keys,
 blockers and skipped families. Use `--plan-out FILE` to retain the proposal. Settlement previews reuse

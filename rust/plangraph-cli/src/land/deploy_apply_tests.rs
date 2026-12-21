@@ -6,6 +6,9 @@ use pg_worker_core::executable_test_support::write_executable;
 use std::cell::RefCell;
 use std::path::PathBuf;
 
+#[cfg(unix)]
+#[path = "deploy_guard_check_tests.rs"]
+mod guard_check_tests;
 #[path = "deploy_apply_state_tests.rs"]
 mod state_tests;
 

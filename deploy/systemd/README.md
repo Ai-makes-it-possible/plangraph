@@ -407,6 +407,15 @@ then runs
 checks the executable, installs the units and writes the memory floor if its
 file is absent. The policy's default floor is 20480 MiB.
 
+For a Windows-memory WSL worker, run
+`plangraph land-train deploy-host --op check --unit pg-wsl-cache-guard.timer --repo CHECKOUT --rev LANDED`.
+The read-only check validates the installed root executable and the effective
+positive `PG_WSL_FREE_MB` in the service environment. On a native Linux worker,
+check the disk hygiene family. After the approved WSL install, read back
+`systemctl cat pg-wsl-cache-guard.service pg-wsl-cache-guard.timer` and
+`systemctl list-timers pg-wsl-cache-guard.timer`. Check the first sample with
+`journalctl -u pg-wsl-cache-guard.service`.
+
 After verifying the new system timer, retire the temporary user timer in the
 same deploy with `systemctl --user disable --now plangraph-ws-cache-guard.timer`
 on the host where it ran. Check `plangraph-disk-clean.timer` for overlapping
