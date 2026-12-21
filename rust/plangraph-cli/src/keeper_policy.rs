@@ -5,7 +5,7 @@ mod lane_ancestry;
 mod local;
 mod merge_refresh;
 mod merge_scope;
-mod merged_pr_batch;
+pub(crate) mod merged_pr_batch;
 mod refresh_observations;
 #[cfg(unix)]
 mod refresh_preview;

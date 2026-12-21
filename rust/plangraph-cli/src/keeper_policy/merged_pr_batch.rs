@@ -96,15 +96,9 @@ impl Request {
             return;
         };
         let shas: Vec<_> = shas.into_iter().collect();
-        for batch in shas.chunks(QUERY_LIMIT) {
-            if Instant::now() >= deadline {
-                break;
-            }
-            *requests += 1;
-            if let Some(response) = query(gh, &slug, batch, deadline) {
-                answers.extend(parse(&response, &slug, &branch, batch));
-            }
-        }
+        let (rows, count) = read_associations(gh, &slug, &branch, &shas, deadline);
+        answers.extend(rows);
+        *requests += count;
     }
 
     /// Match the existing adapter's checkout and remote-qualified target rules.
@@ -151,6 +145,32 @@ impl Request {
         };
         (!branch.is_empty()).then(|| (slug, branch.to_owned()))
     }
+}
+
+/// Read exact commit associations, retaining explicit misses and omitting unavailable responses.
+pub(crate) fn read_associations(
+    gh: &Path,
+    slug: &str,
+    branch: &str,
+    shas: &[&str],
+    deadline: Instant,
+) -> (BTreeMap<String, Value>, usize) {
+    let mut answers = BTreeMap::new();
+    let mut requests = 0;
+    for batch in shas.chunks(QUERY_LIMIT) {
+        if Instant::now() >= deadline {
+            break;
+        }
+        let exact: Vec<_> = batch.iter().copied().filter(|sha| valid_sha(sha)).collect();
+        if exact.is_empty() {
+            continue;
+        }
+        requests += 1;
+        if let Some(response) = query(gh, slug, &exact, deadline) {
+            answers.extend(parse(&response, slug, branch, &exact));
+        }
+    }
+    (answers, requests)
 }
 
 /// Read the few Git repository facts needed to establish scope.

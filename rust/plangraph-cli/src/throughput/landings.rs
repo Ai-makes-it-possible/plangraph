@@ -1,0 +1,207 @@
+//! Verified landing membership sourced from bounded first-parent forge lookups.
+use super::{
+    database::{database_error, query, table_exists},
+    git, plan_items, timestamp, Arrival,
+};
+use crate::keeper_policy::merged_pr_batch::read_associations;
+use rusqlite::{params, Connection};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+pub(super) struct Observation {
+    sha: String,
+    at: i64,
+    membership: Result<Value, &'static str>,
+}
+
+/// Establish the branch measured by the protected main queue.
+fn main_reference(reference: &str) -> bool {
+    matches!(
+        reference,
+        "main" | "refs/heads/main" | "origin/main" | "refs/remotes/origin/main"
+    ) || (reference == "HEAD"
+        && git(&["symbolic-ref", "--quiet", "HEAD"])
+            .is_ok_and(|head| head.trim() == "refs/heads/main"))
+}
+
+/// Resolve external evidence outside the database transaction.
+pub(super) fn collect(
+    repo: &str,
+    project: &str,
+    reference: &str,
+    arrivals: &[Arrival],
+    window: Range<i64>,
+) -> Vec<Observation> {
+    let answers = if main_reference(reference) {
+        let shas: BTreeSet<_> = arrivals
+            .iter()
+            .map(|arrival| arrival.sha.as_str())
+            .collect();
+        let shas: Vec<_> = shas.into_iter().collect();
+        read_associations(
+            Path::new("gh"),
+            repo,
+            "main",
+            &shas,
+            Instant::now() + Duration::from_secs(20),
+        )
+        .0
+    } else {
+        BTreeMap::new()
+    };
+    arrivals
+        .iter()
+        .map(|arrival| Observation {
+            sha: arrival.sha.clone(),
+            at: arrival.at,
+            membership: match answers.get(&arrival.sha) {
+                None => Err("queue_association_unavailable"),
+                Some(row) if row.is_null() => Err("no_merged_pr"),
+                Some(row) => envelope(repo, project, arrival, row, &window),
+            },
+        })
+        .collect()
+}
+
+/// Keep original PR and landed identities separate and limit attribution to the observed topology.
+fn envelope(
+    repo: &str,
+    project: &str,
+    arrival: &Arrival,
+    pr: &Value,
+    window: &Range<i64>,
+) -> Result<Value, &'static str> {
+    let at = pr["merged_at"]
+        .as_str()
+        .and_then(|value| timestamp(value).ok())
+        .filter(|at| window.contains(at))
+        .ok_or("queue_merge_time_outside_window")?;
+    let number = pr["number"].as_u64().ok_or("queue_pr_missing")?;
+    let head = pr["head"]["sha"].as_str().ok_or("queue_head_missing")?;
+    let parents = arrival
+        .members
+        .iter()
+        .find(|(sha, _)| sha == &arrival.sha)
+        .map_or(&[][..], |(_, parents)| parents.as_slice());
+    let (mode, items, commits) = match parents {
+        [base, second] if second == head => (
+            "merge",
+            plan_items(&format!("{base}..{head}"), project).ok(),
+            arrival.commits.checked_sub(1),
+        ),
+        [_] if arrival.commits == 1 => ("single_commit", Some(arrival.items.clone()), Some(1)),
+        _ => ("topology_unknown", None, None),
+    };
+    let items = items.map(|keys| keys.into_iter().collect::<BTreeSet<_>>());
+    Ok(json!({
+        "version":1,"repo":repo,"destination":"refs/heads/main","landed_sha":arrival.sha,
+        "source":"protected_queue","mode":mode,"merged_at":pr["merged_at"],"landed_at":at,
+        "base_sha":parents.first(),"tested_head":null,"part_count":1,
+        "parts":[{"pr":number,"head":head,"items":items,"commits":commits,"source_receipt":pr}],
+        "queue_check":null,"queue_check_gap":"queue_check_unobserved",
+    }))
+}
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS throughput_landing_membership(
+    repo TEXT NOT NULL, landed_sha TEXT NOT NULL, landed_at INTEGER NOT NULL,
+    digest TEXT NOT NULL, envelope TEXT NOT NULL, PRIMARY KEY(repo,landed_sha)
+);
+CREATE TABLE IF NOT EXISTS throughput_landing_membership_gap(
+    repo TEXT NOT NULL, landed_sha TEXT NOT NULL, observed_at INTEGER NOT NULL,
+    reason TEXT NOT NULL, PRIMARY KEY(repo,landed_sha)
+);";
+
+/// Keep the first immutable envelope and expose subsequent contradictions as gaps.
+pub(super) fn store(
+    db: &Connection,
+    repo: &str,
+    observations: &[Observation],
+) -> rusqlite::Result<()> {
+    db.execute_batch(SCHEMA)?;
+    let mut legacy = db.prepare(
+        "SELECT EXISTS(SELECT 1 FROM landing WHERE repo=?1 AND landed_sha=?2
+        AND json_array_length(parts)>1)",
+    )?;
+    let mut insert =
+        db.prepare("INSERT OR IGNORE INTO throughput_landing_membership VALUES(?1,?2,?3,?4,?5)")?;
+    let mut prior = db.prepare(
+        "SELECT EXISTS(SELECT 1 FROM throughput_landing_membership
+        WHERE repo=?1 AND landed_sha=?2 AND (?3 IS NULL OR digest=?3))",
+    )?;
+    let mut gap = db.prepare("INSERT INTO throughput_landing_membership_gap VALUES(?1,?2,?3,?4)
+        ON CONFLICT(repo,landed_sha) DO UPDATE SET observed_at=excluded.observed_at,reason=excluded.reason
+        WHERE throughput_landing_membership_gap.reason!='membership_conflict'")?;
+    let mut clear = db.prepare(
+        "DELETE FROM throughput_landing_membership_gap
+        WHERE repo=?1 AND landed_sha=?2 AND reason!='membership_conflict'",
+    )?;
+    for observation in observations {
+        let sha = &observation.sha;
+        if legacy.query_row(params![repo, sha], |row| row.get::<_, bool>(0))? {
+            gap.execute(params![repo, sha, observation.at, "membership_unknown"])?;
+            continue;
+        }
+        match &observation.membership {
+            Ok(envelope) => {
+                let bytes = envelope.to_string();
+                let digest = format!("{:x}", Sha256::digest(bytes.as_bytes()));
+                insert.execute(params![
+                    repo,
+                    sha,
+                    envelope["landed_at"].as_i64(),
+                    digest,
+                    bytes
+                ])?;
+                if prior.query_row(params![repo, sha, digest], |row| row.get::<_, bool>(0))? {
+                    clear.execute(params![repo, sha])?;
+                } else {
+                    gap.execute(params![repo, sha, observation.at, "membership_conflict"])?;
+                }
+            }
+            Err(reason) => {
+                if !prior.query_row(params![repo, sha, Option::<&str>::None], |row| {
+                    row.get::<_, bool>(0)
+                })? {
+                    gap.execute(params![repo, sha, observation.at, reason])?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Read immutable envelopes and coverage gaps, including from databases predating the migration.
+pub(super) fn report(db: &Connection, repo: &str) -> Result<(Vec<Value>, Vec<Value>), String> {
+    if !table_exists(db, "throughput_landing_membership").map_err(database_error)? {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let rows = query(
+        db,
+        "SELECT m.envelope,m.digest FROM throughput_landing_membership m
+        WHERE m.repo=?1 ORDER BY m.landed_at,m.landed_sha",
+        repo,
+    )?;
+    let gaps = query(
+        db,
+        "SELECT landed_sha,observed_at,reason FROM throughput_landing_membership_gap
+        WHERE repo=?1 ORDER BY observed_at,landed_sha",
+        repo,
+    )?;
+    let rows = rows
+        .into_iter()
+        .map(|row| {
+            let mut envelope: Value = serde_json::from_str(row["envelope"].as_str().unwrap_or(""))
+                .map_err(|_| "invalid stored landing membership")?;
+            envelope["digest"] = row["digest"].clone();
+            Ok(envelope)
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok((rows, gaps))
+}

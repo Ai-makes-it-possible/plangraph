@@ -3,6 +3,7 @@ mod ancestry;
 mod database;
 mod items_landed;
 pub use items_landed::items_landed;
+mod landings;
 mod readiness;
 mod report;
 mod runs;
@@ -83,6 +84,26 @@ fn git_ancestry(reference: &str) -> Result<String, String> {
     .map_err(|error| format!("cannot read main ancestry: {error}"))
 }
 
+/// Collect candidate item keys in a validated Git range.
+fn plan_items(range: &str, project: &str) -> Result<Vec<String>, String> {
+    Ok(
+        git(&["log", "--format=%(trailers:key=Plan-Item,valueonly)", range])?
+            .lines()
+            .map(str::trim)
+            .filter_map(|value| {
+                let (owner, key) = value.split_once(':')?;
+                (owner == project
+                    && !key.is_empty()
+                    && key
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"._:-".contains(&byte)))
+                .then(|| value.to_owned())
+            })
+            .collect(),
+    )
+}
+
+/// Collect first-parent arrivals and the commit ranges they introduced.
 fn arrivals(reference: &str, project: &str, start: i64, end: i64) -> Result<Vec<Arrival>, String> {
     let revision = git(&[
         "rev-parse",
@@ -120,30 +141,12 @@ fn arrivals(reference: &str, project: &str, start: i64, end: i64) -> Result<Vec<
                         (fields.next().unwrap_or_default(), fields.collect())
                     })
                     .collect();
-            let trailers = git(&[
-                "log",
-                "--format=%(trailers:key=Plan-Item,valueonly)",
-                &range,
-            ])?;
-            let items = trailers
-                .lines()
-                .map(str::trim)
-                .filter_map(|value| {
-                    let (owner, key) = value.split_once(':')?;
-                    (owner == project
-                        && !key.is_empty()
-                        && key
-                            .bytes()
-                            .all(|byte| byte.is_ascii_alphanumeric() || b"._:-".contains(&byte)))
-                    .then(|| value.to_owned())
-                })
-                .collect();
             Ok(Arrival {
                 sha: sha.into(),
                 at,
                 commits: members.len() as u64,
                 members,
-                items,
+                items: plan_items(&range, project)?,
                 parts: None,
                 part_heads: None,
             })
@@ -298,6 +301,7 @@ fn read_input(path: &Path) -> Result<Value, String> {
     serde_json::from_slice(&data).map_err(|e| format!("invalid throughput input: {e}"))
 }
 
+/// Collect Git and external evidence before opening the database write transaction.
 fn collect(
     db: &database::Db,
     env: &Env,
@@ -320,6 +324,7 @@ fn collect(
         .collect();
     let arrivals = arrivals(reference, project, start, end)?;
     let trains = train_arrivals(db, repo, reference, start, end)?;
+    let queue = landings::collect(repo, project, reference, &arrivals, start..end);
     for arrival in &arrivals {
         hours
             .get_mut(&(arrival.at.div_euclid(HOUR) * HOUR))
@@ -328,7 +333,7 @@ fn collect(
     }
     snapshot(keeper, project, start, end, &mut hours)?;
     let inputs = runs::Inputs::load(env)?;
-    db.store(repo, end, &hours, &arrivals, &trains, &inputs)?;
+    db.store(repo, end, &hours, (&arrivals, &trains), &queue, &inputs)?;
     let display =
         |seconds| DateTime::<Utc>::from_timestamp(seconds, 0).map(|time| time.to_rfc3339());
     Ok(json!({"hours": hours.len(), "from": display(start), "through": display(end)}))

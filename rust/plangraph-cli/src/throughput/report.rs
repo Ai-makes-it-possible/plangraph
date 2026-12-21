@@ -130,9 +130,11 @@ impl Db {
             FROM throughput_hourly h WHERE h.repo=?1 ORDER BY h.bucket")?;
         let readiness = super::readiness::report(&transaction, repo)?;
         let quota_samples = super::subscriptions::samples(&transaction, repo)?;
+        let (membership, membership_gaps) = super::landings::report(&transaction, repo)?;
         transaction.commit().map_err(database_error)?;
         Ok(
-            json!({"days":days,"hours":hours,"trains":trains,"writers":writers,"models":models,"quota":quota,"quota_samples":quota_samples,"week_over_week":weeks,"readiness":readiness}),
+            json!({"days":days,"hours":hours,"trains":trains,"writers":writers,"models":models,"quota":quota,"quota_samples":quota_samples,"week_over_week":weeks,"readiness":readiness,
+                "landing_membership":membership,"landing_membership_gaps":membership_gaps}),
         )
     }
 }

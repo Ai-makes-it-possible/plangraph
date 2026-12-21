@@ -9,3 +9,5 @@ and coverage of observed waits to landing. Deploy the readiness service and time
 
 Publish quota snapshot history through the read-only adapter and keep original
 observations and resets alongside hourly headroom.
+
+Record verified main-queue PR membership and explicit association gaps.

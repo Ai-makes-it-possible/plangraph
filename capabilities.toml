@@ -13,6 +13,9 @@ documentation = "docs/ci-gate.md#event-based-suite-selection"
 ["plangraph throughput export-quota"]
 documentation = "docs/throughput-telemetry.md#publish-quota-history"
 
+["plangraph throughput report"]
+documentation = "docs/throughput-telemetry.md#parts-landing-rows-and-quota-windows"
+
 ["plangraph affected-test-run"]
 documentation = "docs/TESTING.md#fast-writer-l2-and-pr-checks"
 

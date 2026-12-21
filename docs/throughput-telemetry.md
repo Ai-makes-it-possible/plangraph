@@ -132,3 +132,10 @@ first-parent arrival never replaces the row of the train that carried it. Rows m
 marked legacy and dropped once verified part rows exist for their landing, so re-collecting does not count a landing
 twice and collecting another window never brings a retired sample back. Hourly counts of items landed and batches
 merged stop at the hour's observed end (`through`), so a landing after a partial-hour cutoff is not counted.
+
+The queue collector checks first-parent commits against the forge's bounded
+PR association reader. The report's `landing_membership` rows identify the
+landed SHA, the original PR head, the first-parent base, and introduced
+commits when the topology supports attribution. The digest pins the
+membership envelope. `landing_membership_gaps` records missing or conflicting
+associations, and each membership reports missing queue-check evidence.
