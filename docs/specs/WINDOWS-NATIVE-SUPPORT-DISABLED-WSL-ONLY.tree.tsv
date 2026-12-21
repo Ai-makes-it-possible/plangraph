@@ -148,7 +148,7 @@ docs/native-codex-writer.md	write	-	Update mapped guidance for this change	chang
 deploy/systemd/README.md	write	-	Update mapped guidance for this change	changed
 CONTRIBUTING.md	write	-	Update mapped guidance for this change	changed
 docs/KEEPER.md	write	-	Update mapped guidance for this change	changed
-docs/landing-train.md	write	-	Update mapped guidance for this change	changed
+docs/landing-train.md	write	-	E1 E2 historical join-check opt-in and default	changed
 docs/rust-hooks.md	write	-	Update mapped guidance for this change	changed
 docs/stall-watchdog.md	write	-	Update mapped guidance for this change	changed
 docs/REVIEW-METHOD.md	write	-	Update mapped guidance for this change	changed
@@ -156,3 +156,7 @@ docs/routing.md	write	-	Update mapped guidance for this change	changed
 docs/turn-budget-hook.md	write	-	Update mapped guidance for this change	changed
 docs-map.d/<fragment>.map	write	400	rust/plangraph-cli/tests/native_windows_feature.rs to docs/placement-rules.md	new
 changelog.d/WINDOWS-NATIVE-SUPPORT-DISABLED-WSL-ONLY.md	write	400	Release and deployment note	new
+rust/worker-core/src/watch.rs	write	-	E2 gate the Windows watch module declaration	changed
+rust/pg-spawnd/tests/windows_ci_commands.rs	write	-	E1 B1 X4 E1 B1 windows_replay_covers_the_spawn_and_worker_core_legs	changed
+rust/plangraph-cli/src/land/join_regressions.rs	write	-	E1 E2 X5 E1 E2 B2 joined_regressions_windows_cross_check_requires_opt_in	changed
+rust/plangraph-cli/src/land/join-regressions.toml	write	-	E1 E2 retain Windows target inventory for explicit opt-in	changed

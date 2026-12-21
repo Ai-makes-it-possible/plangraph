@@ -2,8 +2,8 @@
 
 plan_source: Supplied WALL-CLOCK-ASSERTIONS-CONVERT-TO-INJECTED-CLOCK digest, D-7292, D-7304 and the skipped-writer incident. D-7207 controls the Rust migration.
 base commit: 00bd13543
-card SHA-256: 375a0e109f926ba795c48ab52d5005479c2fdd8429d1faadfca19bf01208e882
-tree SHA-256: dd6d1f8fd21b006539426bfce9235e53d38a6c21b0ea530b42b3edb5671f41c6
+card SHA-256: 91ce121f35d340d327ec496ee4803a04ffa81d007e80a94bc8eb8ca5698f6362
+tree SHA-256: 3fc7e1146a64f0db8c4f1a2fa7415a73706cf85065ef73350866099746131737
 evidence_after_deploy: No deploy needed for the guard and test changes. Retain a 22-row retirement manifest and ordinary CI evidence from the guard's cutover, including failure on an injected bound violation.
 
 ## Objective
@@ -20,7 +20,11 @@ Use the numbered source inventory below for parity review. Each checked-off conv
 
 ## Call paths
 
-E1 is the Rust policy command and the existing Python guard's scan surface at migration time. E2 is public worker-core output/source redaction through rust/worker-core/src/redact.rs::redact and redact_source, plus fixture parity against the legacy policy before retirement. The twenty other behavior ports must name their Rust owners and caller cutovers before the parent is writer-ready. Every L row is source inventory, and X rows are tests for the Rust guard/redaction patch described here.
+E1 is the Rust policy command and the existing Python guard's scan surface at migration time. E2 has two production doors. For L20 extend the worker-core scanner called by rust/worker-core/src/redact.rs::redact and redact_source and reproduce the three legacy modes from src/plangraph/spawner/env_redact.py.
+
+For L1 port the hook masking contract at tools/hooks/redact_common.py:131. Put the Rust hook adapter in rust/pg-hook/src/hook_mask.rs behind the existing pg-hook binary in rust/pg-hook/src/main.rs. Share worker-core primitives where their output agrees. Preserve caller-provided replacement, empty and nontext behavior, and remaining hook masking rules. Drive the Rust command in X2.
+
+Legacy consumers in tools/hooks/fleet_report.py:149, tools/hooks/pre-push:350 and tools/autoos_refs_core.py:41–51 enter through a separately approved caller migration. Keep L1 in the inventory until those production paths consume the Rust door with parity. The twenty other behavior ports must name their Rust owners and caller cutovers before the parent is writer-ready. Every L row is source inventory, and X rows are tests for the Rust guard and masking this patch covers.
 
 | Source row | Existing assertion | Replacement requirement |
 | --- | --- | --- |
@@ -32,17 +36,17 @@ E1 is the Rust policy command and the existing Python guard's scan surface at mi
 | L6 | `tests/test_jev_client.py::test_timeout_is_recorded_and_bounded` | Advance the request clock past its deadline and assert the timeout record. |
 | L7 | `tests/test_keeper_bus_fatal.py::test_fatal_before_on_fatal_wiring_exits_75` | Drive startup failure before handler registration and assert exit 75. |
 | L8 | `tests/test_keeper_ready_scale.py::test_cold_read_builds_in_the_request_expired_read_serves_the_old_index` | Cross the freshness threshold through the cold and expired index paths. |
-| L9 | `tests/test_keeper_review_jev_shadow.py::test_a_failing_jev_never_changes_the_verdict_result` | Count bounded parser work on adversarial sizing while preserving the clause verdict. |
-| L10 | `tests/test_keeper_seat_clause_tier.py::test_adversarial_length` | Advance time through a burst of writes and require publication within the configured interval. |
-| L11 | `tests/test_keeper_snapshot_writer.py::test_a_steady_stream_cannot_starve_the_file` | Hold an index build and observe reads serving a complete prior snapshot. |
-| L12 | `tests/test_keeper_snapshot_writer.py::test_show_answers_during_a_fleet_build_of_7000_records` | Advance the total response budget during a drip even when each individual read succeeds. |
-| L13 | `tests/test_kg_export.py::test_slow_drip_response_hits_total_budget` | Advance the read deadline on a silent service and verify cancellation. |
-| L14 | `tests/test_m2b_anchor.py::test_silent_service_times_out_quickly` | Complete success, timeout and error cases with independently controlled fixture time. |
-| L15 | `tests/test_planner_jev_shadow.py::test_guarded_ok_timeout_and_error` | Advance each named kind past its timeout bound before recording the result. |
-| L16 | `tests/test_planner_jev_shadow.py::test_timeout_is_bounded_and_reported_for_every_kind` | Advance the detached log-read deadline and verify output/count cutoff. |
-| L17 | `tests/test_prod_audit_detached.py::test_stalled_log_runtime_count_is_capped` | Spend the entire budget in interpreter startup and verify the audit does not proceed. |
-| L18 | `tests/test_prod_audit_safety.py::test_interpreter_startup_is_inside_deadline` | Advance the audit deadline while the worker remains stalled. |
-| L19 | `tests/test_prod_audit_safety.py::test_stalled_audit_is_bounded` | Inject review observer failure and verify matching production decision inputs and output. |
+| L9 | `tests/test_keeper_review_jev_shadow.py::test_a_failing_jev_never_changes_the_verdict_result` | Inject observer error and timeout using a fake clock. Keep the accepted and changes-requested verdicts identical to production and record observer status without an answer. |
+| L10 | `tests/test_keeper_seat_clause_tier.py::test_adversarial_length` | Count work on adversarial clause text while requiring the same parser verdict. |
+| L11 | `tests/test_keeper_snapshot_writer.py::test_a_steady_stream_cannot_starve_the_file` | Advance fake monotonic time through a steady write stream. Require the first rebuild by the maximum delay and preserve the later flush. |
+| L12 | `tests/test_keeper_snapshot_writer.py::test_show_answers_during_a_fleet_build_of_7000_records` | Block the 7,000-record fleet build. Require the independent show request to return its item while the build remains blocked, then verify the build completes. |
+| L13 | `tests/test_kg_export.py::test_slow_drip_response_hits_total_budget` | Exhaust the total response budget on a slow drip even when each individual read succeeds. |
+| L14 | `tests/test_m2b_anchor.py::test_silent_service_times_out_quickly` | Advance the read deadline while the service accepts but never answers. Require the submission to fail and release the lock. |
+| L15 | `tests/test_planner_jev_shadow.py::test_guarded_ok_timeout_and_error` | Control the clock for success, a timed-out wait and a raised error. Require the three guarded result classes. |
+| L16 | `tests/test_planner_jev_shadow.py::test_timeout_is_bounded_and_reported_for_every_kind` | Exhaust the deadline for each observer kind and require its timeout result in the report. |
+| L17 | `tests/test_prod_audit_detached.py::test_stalled_log_runtime_count_is_capped` | Advance the detached log-read deadline. Require the runtime count to be capped and preserve the usable audit output. |
+| L18 | `tests/test_prod_audit_safety.py::test_interpreter_startup_is_inside_deadline` | Charge interpreter startup to the audit deadline. With a stalled interpreter require the checkout to finish and the helper process to exit. |
+| L19 | `tests/test_prod_audit_safety.py::test_stalled_audit_is_bounded` | Advance the audit deadline while the worker remains stalled. Require the caller to finish within its budget and verify descendant cleanup. |
 | L20 | `tests/test_redact_output_rules.py::test_unterminated_pem_scan_is_linear` | Double unterminated block input and count scan work while asserting complete masking. |
 | L21 | `tests/test_review_jev_hook.py::test_a_bad_jev_never_blocks_plan_actions_or_changes_the_plan` | Fail the observer across supported plan commands and verify the same production state. |
 | L22 | `tests/test_spawn_cli.py::test_cli_wait_returns_after_the_dispatcher_died` | Simulate dispatcher death and the scheduled next check that releases the waiter. |
@@ -52,17 +56,18 @@ For each mapping below, use the canonical fragment name from `rust/worker-core/s
 - `rust/pg-policy/src/wall_clock_assertions.rs -> docs/TESTING.md`
 - `rust/pg-policy/tests/wall_clock_assertions.rs -> docs/TESTING.md`
 - `rust/worker-core/src/redact_work_tests.rs -> docs/TESTING.md`
+- Register the new pg-hook scanner command in capabilities.toml and document it in docs/rust-hooks.md. The existing rust/pg-hook/** map covers both new hook paths.
 
 ## Reuse
 
-Use the tree-sitter Python grammar already used by rust/pg-policy/src/test_sources.rs. Reuse the Rust production redaction modes and their existing parity fixtures. Preserve fail-closed masking and actual selected output on malformed inputs. Keep the fake monotonic pattern used by the budget regression at the base.
+Use the tree-sitter Python grammar already used by rust/pg-policy/src/test_sources.rs. Reuse the Rust production redaction modes and their existing parity fixtures for L20. For L1 derive expected outputs from the existing hook masking fixtures and count work in the hook port's actual production scan, including work delegated to shared primitives. Preserve fail-closed masking and actual selected output on malformed inputs. Keep the fake monotonic pattern used by the budget regression at the base.
 
 ## Tests
 
 | Test | Entry | Case | File | Label | Named test or probe | Expected result |
 | --- | --- | --- | --- | --- | --- | --- |
 | X1 | E1 | B1 | `rust/pg-policy/tests/wall_clock_assertions.rs` | new | `detects_short_elapsed_assertions_and_rejects_stale_inventory` | Drive the guard with short, long, reversed, nested and timestamp-subtraction cases and require exact source identity and stale row refusal. |
-| X2 | E2 | B2 | `rust/worker-core/src/redact_work_tests.rs` | new | `hostile_lines_charge_only_linear_work_and_keep_masking_parity` | Invoke the production scanner on increasing hostile input families. Assert output parity and bounded work, with a deliberately rescanning fixture to prove the bound can fail. |
+| X2 | E2 | B2 | `rust/pg-hook/tests/hook_mask.rs` | new | `hostile_lines_charge_only_linear_work_and_keep_masking_parity` | Invoke the Rust hook command on increasing hostile input sizes and all legacy families. Require exact hook output for the default and caller-supplied masks and an upper bound on total work. A deliberately rescanning input adapter must fail that bound. |
 | X3 | E2 | B2 | `rust/worker-core/src/redact_work_tests.rs` | new | `unterminated_pem_charges_only_linear_work_and_masks_all_modes` | Exercise truncated fake blocks through the active redaction modes at increasing lengths, asserting masking output and deterministic work bounds. |
 | X4 | E1 | B1 | `rust/pg-policy/tests/wall_clock_assertions.rs` | new | `strict_guard_accepts_zero_and_refuses_one_short_wall_clock_assertion` | Drive strict mode on clean and dirty trees and exercise missing or unreadable input. Final production invocation requires an empty inventory. |
 
@@ -75,7 +80,7 @@ Duration microbenchmarks, retry/quarantine and weakening the guard remain outsid
 Run the card checks. Final item completion additionally requires all 22 Rust parity and failure receipts, a strict whole-tree guard reporting zero assertions and zero exemptions, the legacy guard retirement and one accepted review. Keep the item blocked pending the approved port/cutover decision. The supplied evidence does not authorize silently deleting the Python checks.
 
 ```sh
-sh -ec 'one() { result=$(cargo test --offline --locked --manifest-path rust/Cargo.toml -p "$@") || { printf "%s\n" "$result"; return 1; }; printf "%s\n" "$result"; printf "%s\n" "$result" | grep -Eq "^test result: ok[.] 1 passed; 0 failed; 0 ignored;"; }; one pg-policy --test wall_clock_assertions detects_short_elapsed_assertions_and_rejects_stale_inventory; one pg-worker-core --lib hostile_lines_charge_only_linear_work_and_keep_masking_parity; one pg-worker-core --lib unterminated_pem_charges_only_linear_work_and_masks_all_modes; one pg-policy --test wall_clock_assertions strict_guard_accepts_zero_and_refuses_one_short_wall_clock_assertion'
+sh -ec 'one() { result=$(cargo test --offline --locked --manifest-path rust/Cargo.toml -p "$@") || { printf "%s\n" "$result"; return 1; }; printf "%s\n" "$result"; printf "%s\n" "$result" | grep -Eq "^test result: ok[.] 1 passed; 0 failed; 0 ignored;"; }; one pg-policy --test wall_clock_assertions detects_short_elapsed_assertions_and_rejects_stale_inventory; one pg-hook --test hook_mask hostile_lines_charge_only_linear_work_and_keep_masking_parity; one pg-worker-core --lib unterminated_pem_charges_only_linear_work_and_masks_all_modes; one pg-policy --test wall_clock_assertions strict_guard_accepts_zero_and_refuses_one_short_wall_clock_assertion'
 ```
 
 ## Open questions

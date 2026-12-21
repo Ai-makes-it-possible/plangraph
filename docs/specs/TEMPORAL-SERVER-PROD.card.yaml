@@ -8,7 +8,9 @@
         "docs/ci-parallel.md",
         "docs/plans/2026-10-16-orchestration-setup.md",
         "docs/plan/rtp1-predeploy-gaps.md",
-        "src/plangraph/projector/temporal_source.py"
+        "src/plangraph/projector/temporal_source.py",
+        "rust/plangraph-cli/tests/deploy_manifest.rs",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs"
       ],
       "write_set": [
         "deploy/systemd/pg-temporal.service",
@@ -31,7 +33,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "sh -ec 'one() { result=$(cargo test --offline --locked --manifest-path rust/Cargo.toml -p \"$@\") || { printf \"%s\\n\" \"$result\"; return 1; }; printf \"%s\\n\" \"$result\"; printf \"%s\\n\" \"$result\" | grep -Eq \"^test result: ok[.] 1 passed; 0 failed; 0 ignored;\"; }; one plangraph-cli --test temporal_prod_check production_check_requires_pin_tls_and_both_worker_health_receipts; one plangraph-cli --test temporal_prod_check backup_check_requires_isolated_successful_restore'",
+      "check_cmd": "sh -ec 'one() { result=$(cargo test --offline --locked --manifest-path rust/Cargo.toml -p \"$@\") || { printf \"%s\\n\" \"$result\"; return 1; }; printf \"%s\\n\" \"$result\"; printf \"%s\\n\" \"$result\" | grep -Eq \"^test result: ok[.] 1 passed; 0 failed; 0 ignored;\"; }; one plangraph-cli --test temporal_prod_check production_check_requires_pin_tls_and_both_worker_health_receipts; one plangraph-cli --test temporal_prod_check backup_check_requires_isolated_successful_restore' && cargo test --offline --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test deploy_manifest",
       "window_class": "128k",
       "risk_tags": [
         "auth",

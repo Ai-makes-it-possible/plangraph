@@ -8,7 +8,16 @@
         "rust/pg-spawnd/src/spawn.rs",
         "rust/pg-spawnd/src/attempt_outcome.rs",
         "rust/pg-spawnd/tests/attempt_outcome.rs",
-        "docs/specs/LE-ATTEMPT-ROWS-MISSING-ON-MOST-SPAWN-PATHS.md"
+        "docs/specs/LE-ATTEMPT-ROWS-MISSING-ON-MOST-SPAWN-PATHS.md",
+        "rust/pg-spawnd/src/records.rs",
+        "rust/worker-core/src/run/record_io.rs",
+        "rust/worker-core/src/work_copies/disposable.rs",
+        "src/plangraph/spawner/notify.py",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/store_card_updates.py",
+        "src/plangraph/keeper/schema.py",
+        "rust/plangraph-cli/tests/deploy_manifest.rs",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/bin/plangraph-replay.rs",
@@ -19,7 +28,9 @@
         "docs/operations/replay-deck.md",
         "capabilities.toml",
         "docs-map.d/<fragment>.map",
-        "changelog.d/AB-REPLAY-DECK.md"
+        "changelog.d/AB-REPLAY-DECK.md",
+        "deploy/manifest.toml",
+        "deploy/systemd/README.md"
       ],
       "exports": [
         "X1 E1 B1 deck_rejects_ambiguous_base_and_keeps_holdout_outside_arm",
@@ -30,7 +41,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "sh -ec 'one() { result=$(cargo test --offline --locked --manifest-path rust/Cargo.toml -p \"$@\") || { printf \"%s\\n\" \"$result\"; return 1; }; printf \"%s\\n\" \"$result\"; printf \"%s\\n\" \"$result\" | grep -Eq \"^test result: ok[.] 1 passed; 0 failed; 0 ignored;\"; }; one plangraph-cli --test replay_deck deck_rejects_ambiguous_base_and_keeps_holdout_outside_arm; one plangraph-cli --test replay_deck replay_records_one_attempt_per_row_arm_across_retry; one plangraph-cli --test replay_deck paired_report_counts_canaries_discordance_and_incomplete_rows'",
+      "check_cmd": "sh -ec 'one() { result=$(cargo test --offline --locked --manifest-path rust/Cargo.toml -p \"$@\") || { printf \"%s\\n\" \"$result\"; return 1; }; printf \"%s\\n\" \"$result\"; printf \"%s\\n\" \"$result\" | grep -Eq \"^test result: ok[.] 1 passed; 0 failed; 0 ignored;\"; }; one plangraph-cli --test replay_deck deck_rejects_ambiguous_base_and_keeps_holdout_outside_arm; one plangraph-cli --test replay_deck replay_records_one_attempt_per_row_arm_across_retry; one plangraph-cli --test replay_deck paired_report_counts_canaries_discordance_and_incomplete_rows' && cargo test --offline --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test deploy_manifest",
       "window_class": "128k",
       "risk_tags": [
         "public-contract",

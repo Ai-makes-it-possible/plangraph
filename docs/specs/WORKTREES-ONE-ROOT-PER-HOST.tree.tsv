@@ -12,3 +12,9 @@ docs/operations/spawner-disk-admission.md	write	-	E1 worktree admission	changed
 rust/pg-spawnd/src/native_writer_commands.rs	write	-	E2 replace flat native writer worktree admission	changed
 rust/pg-spawnd/tests/native_writer.rs	write	-	E2 B1, X4 E2 B1 native_run_records_project_root_before_creating_checkout	changed
 changelog.d/WORKTREES-ONE-ROOT-PER-HOST.md	write	400	Release and deployment note	new
+rust/worker-core/src/work_copies/disposable.rs	write	-	E1 managed constructor for production callers	changed
+rust/plangraph-cli/src/land/git.rs	write	-	E1 registered train creation	changed
+rust/plangraph-cli/src/land/docs_fold_git.rs	write	-	E1 registered docs-fold train creation	changed
+rust/plangraph-cli/src/land/finish_data.rs	write	-	E1 registered data train creation	changed
+rust/pg-spawnd/src/cli_review_checkout.rs	write	-	E1 registered review creation	changed
+docs/landing-train.md	write	-	Update the existing docs-map guidance	changed

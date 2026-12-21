@@ -1,3 +1,3 @@
 path	disposition	budget	entry_points	label
-docs/operations/spawner-disk-admission.md	write	-	E1 E2 E3 workstation rollout and live evidence, X1 E1 B1 profile_and_mount_live_probe, X2 E2 E3 B2 timer_and_parallel_admission_probe	changed
 changelog.d/WS-WORK-DRIVES-ROLLOUT.md	write	400	E1 E2 E3 deployment evidence	new
+docs/operations/worker-disks.md	write	180	E1 E2 E3 X1 E1 B1 profile_and_mount_live_probe, X2 E2 E3 B2 timer_and_parallel_admission_probe	changed

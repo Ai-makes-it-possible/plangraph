@@ -2,7 +2,7 @@ path	disposition	budget	entry_points	label
 deploy/systemd/pg-temporal.service	write	400	E1 proposed service for owner deployment	new
 deploy/systemd/pg-temporal-backup.service	write	400	E2 proposed nightly dump door	new
 deploy/systemd/pg-temporal-backup.timer	write	400	E2 proposed nightly systemd schedule	new
-deploy/manifest.toml	write	-	E1 E2 register reviewed units	changed
+deploy/manifest.toml	write	-	E1 E2 register reviewed units and temporal-prod-check binary	changed
 rust/plangraph-cli/src/bin/temporal-prod-check.rs	write	400	E1 E2 E3 new Rust verifier	new
 rust/plangraph-cli/tests/temporal_prod_check.rs	write	400	E1 E2 E3 B1 B2, X1 E1 E3 B1 production_check_requires_pin_tls_and_both_worker_health_receipts, X2 E2 B2 backup_check_requires_isolated_successful_restore	new
 docs/plan/rtp1-live-run.md	write	-	E1 E2 E3 operations and proof	changed
