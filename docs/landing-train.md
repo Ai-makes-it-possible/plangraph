@@ -496,8 +496,9 @@ whose files do not ship in a deployed unit or binary. When `PG_LANDING_HOSTS` or
 
 Binary install and readback retry briefly when a host command is still open
 for writing. Other startup errors retain their normal handling.
-The busy-command test closes the write descriptor on the first retry. The
-deployment integration test checks install and readback through the CLI.
+The host command runner test holds the executable open in a separate
+process and releases it from the first retry callback. The deployment
+integration test checks install and readback through the CLI.
 
 The tests workflow reports affected checks on the pull request's `ci-gate`.
 The merge group receives a separate `ci-gate` for the full suite before GitHub
