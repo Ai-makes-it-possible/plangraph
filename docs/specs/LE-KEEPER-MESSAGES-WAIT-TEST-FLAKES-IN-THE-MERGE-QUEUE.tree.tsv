@@ -1,0 +1,5 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs	write	145	E1 X1 new keeper_messages_wait_releases_lock_and_rereads_without_notify	changed
+tests/test_keeper_messages.py	write	21	E1 delete the superseded parameterized test block	changed
+docs/keeper-operations.md	write	3	E1 document message wait regression and preserved timing semantics (docs-map coverage)	changed
+changelog.d/LE-KEEPER-MESSAGES-WAIT-TEST-FLAKES-IN-THE-MERGE-QUEUE.md	write	4	E1 record deterministic merge-queue regression coverage	new

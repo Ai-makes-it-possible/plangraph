@@ -1,0 +1,96 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "KEEPER-SNAPSHOT-SERVE-COST": {
+      "outcome": "Build and sign the canonical Keeper snapshot once per committed head and reuse its published bytes and derived views for reads until the head advances.",
+      "read_set": [
+        "src/plangraph/keeper/anchor.py",
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/auth.py",
+        "src/plangraph/keeper/cli_verbs.py",
+        "src/plangraph/keeper/context_sources.py",
+        "src/plangraph/keeper/daemon.py",
+        "src/plangraph/keeper/db.py",
+        "src/plangraph/keeper/db_pg.py",
+        "src/plangraph/keeper/fmt.py",
+        "src/plangraph/keeper/snapshot_filter.py",
+        "src/plangraph/keeper/snapshot_io.py",
+        "src/plangraph/keeper/snapshot_pull.py",
+        "src/plangraph/keeper/snapshot_serve.py",
+        "src/plangraph/keeper/snapshot_sign.py",
+        "src/plangraph/keeper/snapshot_writer.py",
+        "src/plangraph/keeper/store.py",
+        "src/plangraph/keeper/store_bus_hosts.py",
+        "src/plangraph/keeper/store_context.py",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/keeper/store_support.py",
+        "src/plangraph/keeper/timing.py",
+        "src/plangraph/fleet_snapshot.py",
+        "src/plangraph/views_progress.py",
+        "docs/KEEPER.md",
+        "docs/SNAPSHOT-SERVE-PATH.md",
+        "docs/specs/LE-KEEPER-SNAPSHOT-REBUILD-HOLDS-THE-GLOBAL-LOCK-CLIENTS-TIME-OUT.md",
+        "docs/specs/KEEPER-SNAPSHOT-SERVE-IMPORT-BROKEN.md",
+        "deploy/systemd/plangraph-keeper.service",
+        "deploy/systemd/pg-snapshot-pull.service",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/worker-core/src/test_postgres.rs",
+        "rust/test_support/keeper_postgres.rs",
+        "tests/keeper_util.py",
+        "tests/contract/test_contract_file.py",
+        "tests/contract/test_http_surface.py",
+        "tests/test_snapshot_filter.py",
+        "tests/test_keeper_snapshot_writer.py",
+        "tests/test_m2b_signed_snapshot.py"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/cache.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/views.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/timing.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests/snapshot_cache.rs",
+        "docs/keeper-operations.md",
+        "docs/keeper-snapshot-staleness.md",
+        "docs/contract/keeper-contract-v1.md",
+        "docs/contract/keeper-contract-v1-routes.md",
+        "docs/contract/keeper-contract-v1.json",
+        "changelog.d/KEEPER-SNAPSHOT-SERVE-COST.md"
+      ],
+      "exports": [
+        "E1 installed keeper-policy serve-merge-refresh",
+        "E2 GET /v1/snapshot full JSON and text",
+        "E3 GET /v1/snapshot S1 selectors",
+        "E4 existing signed file and SSH envelope",
+        "E5 snapshot_serve_timing",
+        "X1 new keeper_snapshot_cache_coalesces_one_head",
+        "X2 new keeper_snapshot_cache_advances_on_committed_head",
+        "X3 new keeper_snapshot_cache_serves_s1_projections",
+        "X4 new keeper_snapshot_cache_checks_permissions_on_hits",
+        "X5 new keeper_snapshot_cache_retries_failed_generations",
+        "X6 new keeper_snapshot_cache_keeps_file_lifecycle",
+        "X7 new keeper_snapshot_cache_reports_per_call_cost"
+      ],
+      "forbid_paths": [
+        "src/plangraph/keeper/",
+        "deploy/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "test -n \"$PLANGRAPH_TEST_PG_DSN\" && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_snapshot_cache_",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "public-contract"
+      ],
+      "estimate_tokens": 46000
+    }
+  }
+}

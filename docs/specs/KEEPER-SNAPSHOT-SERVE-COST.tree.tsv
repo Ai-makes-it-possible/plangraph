@@ -1,0 +1,15 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	12	E1 install before daemon.run	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	35	E1 E2 declare snapshot_cache and bridge byte arguments and keyword-aware callbacks	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache.rs	write	215	E1 E2 bridge existing daemon, writer and HTTP callbacks	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/cache.rs	write	260	E1 E2 E4 single build per head, immutable artifacts and publication fence	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/views.rs	write	150	E3 validated derived representations and bounded entries	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/timing.rs	write	160	E5 per-call outcomes and hold, build, encode and bytes	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs	write	30	E1 register child test module and share exact child interpreter selection	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests/snapshot_cache.rs	write	570	X1 new keeper_snapshot_cache_coalesces_one_head | X2 new keeper_snapshot_cache_advances_on_committed_head | X3 new keeper_snapshot_cache_serves_s1_projections | X4 new keeper_snapshot_cache_checks_permissions_on_hits | X5 new keeper_snapshot_cache_retries_failed_generations | X6 new keeper_snapshot_cache_keeps_file_lifecycle | X7 new keeper_snapshot_cache_reports_per_call_cost	new
+docs/keeper-operations.md	write	30	E1 E5 installed path, evidence and timing fields (docs-map coverage)	changed
+docs/keeper-snapshot-staleness.md	write	32	E1 E2 E4 Q1 head freshness and file publication semantics	changed
+docs/contract/keeper-contract-v1.md	write	16	E2 E4 Section 8 HTTP body and signed file lifecycle	changed
+docs/contract/keeper-contract-v1-routes.md	write	12	E3 selector and validation contract for Q2 default A	changed
+docs/contract/keeper-contract-v1.json	write	12	E3 snapshot route query fields and filtered response shape for Q2 default A	changed
+changelog.d/KEEPER-SNAPSHOT-SERVE-COST.md	write	6	E1 E2 E3 E4 E5 identify the shared snapshot service change	new
