@@ -16,3 +16,6 @@ Count queue merges and verified releases independently from Keeper closures.
 
 Bucket queue associations by forge merge time, expose unknown attribution,
 and bound quota history reads only for export.
+
+Limit reported membership gaps to observed periods and identify the digest
+of the stored landing envelope.

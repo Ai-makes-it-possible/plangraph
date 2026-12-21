@@ -229,8 +229,16 @@ pub(super) fn report(db: &Connection, repo: &str) -> Result<(Vec<Value>, Vec<Val
     )?;
     let gaps = query(
         db,
-        "SELECT landed_sha,observed_at,reason FROM throughput_landing_membership_gap
-        WHERE repo=?1 ORDER BY observed_at,landed_sha",
+        "WITH gaps AS (
+            SELECT g.landed_sha,COALESCE(m.landed_at,g.observed_at) AS observed_at,g.reason
+            FROM throughput_landing_membership_gap g
+            LEFT JOIN throughput_landing_membership m USING(repo,landed_sha)
+            WHERE g.repo=?1
+        )
+        SELECT g.landed_sha,g.observed_at,g.reason FROM gaps g
+        WHERE EXISTS(SELECT 1 FROM throughput_hourly h
+            WHERE h.repo=?1 AND h.bucket=(g.observed_at/3600)*3600 AND g.observed_at<h.through)
+        ORDER BY g.observed_at,g.landed_sha",
         repo,
     )?;
     let rows = rows
@@ -241,7 +249,7 @@ pub(super) fn report(db: &Connection, repo: &str) -> Result<(Vec<Value>, Vec<Val
             let fields = envelope
                 .as_object_mut()
                 .ok_or("invalid stored landing membership")?;
-            fields.insert("digest".into(), row["digest"].clone());
+            fields.insert("stored_envelope_digest".into(), row["digest"].clone());
             fields.insert("membership_status".into(), json!("membership_unknown"));
             omit_unproved_linear_attribution(&mut envelope);
             for part in envelope["parts"].as_array_mut().into_iter().flatten() {

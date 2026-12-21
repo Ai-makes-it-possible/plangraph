@@ -4,6 +4,7 @@ mod fixture;
 
 use fixture::Queue;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 /// Pin both original heads, retain missing check coverage, and expose conflicting replay.
 #[test]
@@ -102,30 +103,89 @@ fn queue_landing_counts_one_batch_and_keeps_live_and_close_distinct() {
 #[test]
 fn queue_landing_uses_forge_time_across_hour_boundary() {
     let queue = Queue::new();
-    queue.forge_at(&queue.merge_head, "2026-11-21T12:00:00Z", 1);
-    queue.collect();
+    queue.forge_only_merge_at("2026-11-21T12:00:00Z");
+    queue.collect_window("2026-11-21T11:00:00Z", "2026-11-21T11:15:00Z");
     let first = queue.report();
-    assert_eq!(first["hours"][0]["verified_batches_merged"], 1);
-    assert!(!first["landing_membership"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|row| row["landed_sha"] == queue.merge));
+    assert_eq!(first["hours"][0]["commits"], 2);
+    assert_eq!(first["hours"][0]["verified_batches_merged"], 0);
+    assert_eq!(first["landing_membership"], json!([]));
     queue.disable_forge();
     queue.collect_window("2026-11-21T12:00:00Z", "2026-11-21T13:00:00Z");
     let next = queue.report();
-    assert_eq!(next["hours"][0]["verified_batches_merged"], 1);
+    assert_eq!(next["hours"][0]["verified_batches_merged"], 0);
+    assert_eq!(next["hours"][1]["hour"], "2026-11-21T12:00:00Z");
+    assert_eq!(next["hours"][1]["commits"], 0);
     assert_eq!(next["hours"][1]["verified_batches_merged"], 1);
-    assert!(next["landing_membership"]
-        .as_array()
+    assert_eq!(next["landing_membership"][0]["landed_sha"], queue.merge);
+    assert_eq!(
+        next["landing_membership"][0]["merged_at"],
+        "2026-11-21T12:00:00Z"
+    );
+    assert_eq!(next["landing_membership_gaps"], json!([]));
+}
+
+/// A failed lookback outside an observed hour contributes no coverage gap.
+#[test]
+fn queue_report_limits_lookup_gaps_to_captured_hours() {
+    let queue = Queue::new();
+    queue.disable_forge();
+    queue.collect_window("2026-11-21T12:00:00Z", "2026-11-21T13:00:00Z");
+    assert_eq!(queue.report()["landing_membership_gaps"], json!([]));
+
+    queue.collect_window("2026-11-21T11:00:00Z", "2026-11-21T11:15:00Z");
+    let report = queue.report();
+    let gaps = report["landing_membership_gaps"].as_array().unwrap();
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
+    assert_eq!(gaps[0]["landed_sha"], queue.merge);
+    assert_eq!(gaps[0]["reason"], "queue_association_unavailable");
+}
+
+/// A conflict pinned to an observed forge merge stays visible outside Git-time coverage.
+#[test]
+fn queue_report_keeps_conflicts_for_covered_membership() {
+    let queue = Queue::new();
+    queue.forge_at(&queue.merge_head, "2026-11-21T12:00:00Z", 1);
+    queue.collect_window("2026-11-21T12:00:00Z", "2026-11-21T13:00:00Z");
+    queue.forge_at(&queue.squash_head, "2026-11-21T12:00:00Z", 1);
+    queue.collect_window("2026-11-21T12:00:00Z", "2026-11-21T13:00:00Z");
+    let report = queue.report();
+    let gap = &report["landing_membership_gaps"][0];
+    assert_eq!(gap["landed_sha"], queue.merge);
+    assert_eq!(
+        gap["observed_at"],
+        report["landing_membership"][0]["landed_at"]
+    );
+    assert_eq!(gap["reason"], "membership_conflict");
+    assert_eq!(report["hours"][0]["verified_batches_merged"], 0);
+}
+
+/// The reported digest hashes the exact envelope stored before read-time projection.
+#[test]
+fn queue_report_digest_identifies_the_stored_envelope() {
+    let queue = Queue::new();
+    queue.collect();
+    let stored: String = queue
+        .db()
+        .query_row(
+            "SELECT envelope FROM throughput_landing_membership WHERE landed_sha=?1",
+            [&queue.merge],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let report = queue.report();
+    let mut shown = report["landing_membership"][0].clone();
+    assert_eq!(
+        shown["stored_envelope_digest"],
+        format!("{:x}", Sha256::digest(stored.as_bytes()))
+    );
+    shown
+        .as_object_mut()
         .unwrap()
-        .iter()
-        .any(|row| row["landed_sha"] == queue.merge && row["merged_at"] == "2026-11-21T12:00:00Z"));
-    assert!(next["landing_membership_gaps"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|row| row["reason"] != "queue_merge_time_outside_window"));
+        .remove("stored_envelope_digest");
+    assert_ne!(
+        shown,
+        serde_json::from_str::<serde_json::Value>(&stored).unwrap()
+    );
 }
 
 /// A proved PR with unknown item attribution cannot yield complete item totals.
@@ -208,7 +268,10 @@ fn membership_replay_preserves_equivalent_legacy_serialization() {
         [format!("{{{reordered}}}"), queue.merge.clone()]).unwrap();
     queue.collect();
     let report = queue.report();
-    assert_eq!(report["landing_membership"][0]["digest"], "previous-order");
+    assert_eq!(
+        report["landing_membership"][0]["stored_envelope_digest"],
+        "previous-order"
+    );
     assert!(!report["landing_membership_gaps"]
         .as_array()
         .unwrap()

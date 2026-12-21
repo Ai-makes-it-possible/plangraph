@@ -118,6 +118,21 @@ impl Queue {
 
     /// Control forge publication time and the linear PR's commit count independently of Git.
     pub fn forge_at(&self, merge_head: &str, merged_at: &str, linear_commits: u64) {
+        self.forge_for(
+            merge_head,
+            merged_at,
+            linear_commits,
+            &[&self.merge, &self.squash, &self.unmatched],
+        );
+    }
+
+    /// Answer a partial-hour request containing only the first landing.
+    pub fn forge_only_merge_at(&self, merged_at: &str) {
+        self.forge_for(&self.merge_head, merged_at, 1, &[&self.merge]);
+    }
+
+    /// Render the associations for the exact SHAs the fixture window requests.
+    fn forge_for(&self, merge_head: &str, merged_at: &str, linear_commits: u64, shas: &[&String]) {
         let pr = |number, sha: &str, head: &str, at| {
             json!({"number":number,"mergedAt":at,"baseRefName":"main",
                 "baseRepository":{"nameWithOwner":REPO},"mergeCommit":{"oid":sha},
@@ -141,7 +156,11 @@ impl Queue {
         ];
         associations.sort_by(|a, b| a.0.cmp(b.0));
         let mut repository = json!({"nameWithOwner":REPO,"defaultBranchRef":{"name":"main"}});
-        for (index, (sha, nodes)) in associations.into_iter().enumerate() {
+        for (index, (sha, nodes)) in associations
+            .into_iter()
+            .filter(|(sha, _)| shas.contains(sha))
+            .enumerate()
+        {
             repository[format!("c{index}")] = json!({"oid":sha,"associatedPullRequests":{
                 "totalCount":nodes.len(),"pageInfo":{"hasNextPage":false},"nodes":nodes}});
         }

@@ -143,10 +143,14 @@ continue to use the Git arrival clock. The `landing_membership` rows identify
 the landed SHA, original PR head and first-parent base. An ordinary merge
 with the exact second parent or a linear landing of a proved single-commit PR
 can identify introduced commits. Other linear landings leave the range unknown.
-The digest pins the ordered envelope. The checked journal roster stays
+`stored_envelope_digest` is the SHA-256 of the exact stored envelope bytes
+before the report adds coverage fields or suppresses unproved attribution.
+The checked journal roster stays
 `membership_unknown`, and protected review status stays `unknown` while
 the corresponding owner inputs are unavailable. `landing_membership_gaps`
-records missing or conflicting forge associations.
+reports missing or conflicting forge associations only within captured hours.
+It uses the stored forge merge time when membership exists and the Git arrival
+time otherwise.
 
 Hourly and daily reports count verified queue batches once per PR and
 verified merged items once per key. The batch total still includes legacy
