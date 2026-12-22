@@ -44,7 +44,7 @@ fn test_workflow_commit_trailers_step_runs_always_on_pull_request() {
     );
     assert_eq!(
         metadata["env"]["EARLY"].as_str(),
-        Some("${{ needs.new-code-lang.result }}")
+        Some("${{ needs.new-code-lang.outputs.trailers }}")
     );
     let fallback = metadata["run"].as_str().unwrap();
     assert!(fallback.contains("git show \"$BASE:tools/ci_commit_gate.py\""));
@@ -53,7 +53,7 @@ fn test_workflow_commit_trailers_step_runs_always_on_pull_request() {
     let migration_fallback = step(gate, "Require MIGRATION on a keeper schema rise");
     assert_eq!(
         migration_fallback["env"]["EARLY"].as_str(),
-        metadata["env"]["EARLY"].as_str()
+        Some("${{ needs.new-code-lang.outputs.migration }}")
     );
     assert!(migration_fallback["run"]
         .as_str()

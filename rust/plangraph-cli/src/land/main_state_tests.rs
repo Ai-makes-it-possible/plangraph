@@ -698,8 +698,8 @@ fn selection_matrix() -> Matrix {
     .map(|(j, s)| (j.to_string(), s.to_string()))
     .collect();
     Matrix {
-        optional: Default::default(),
         tiers: BTreeMap::from([("hosted".to_owned(), hosted)]),
+        ..Matrix::default()
     }
 }
 

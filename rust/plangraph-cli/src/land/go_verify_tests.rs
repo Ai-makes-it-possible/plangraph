@@ -49,6 +49,7 @@ pub(super) fn green() -> Evidence {
             repo: "owner/name".into(),
             workflow: WORKFLOW_PATH.into(),
             workflow_sha256: p.workflow_sha256.clone(),
+            candidate_matrix: None,
             event: EVENT.into(),
             run_id: 5,
             attempt: 2,
@@ -164,6 +165,59 @@ fn the_workflow_event_and_binding_are_pinned() {
     let mut e = green();
     e.ci.tier = "fast".into();
     assert_eq!(codes(&e), ["tier_unknown"]);
+}
+
+/// A head that changes the workflow is judged by its own digest and job list, only under a grant for it.
+#[test]
+fn a_granted_workflow_change_is_judged_by_the_candidate_job_list() {
+    let pins = pins();
+    let mut candidate = pins.matrix.clone();
+    for tier in candidate.tiers.values_mut() {
+        tier.insert("A job only the candidate has".into(), "added".into());
+    }
+    let mut e = green();
+    e.ci.tier = "hosted".into();
+    e.ci.workflow_sha256 = "0".repeat(64);
+    e.ci.candidate_matrix = Some(candidate.clone());
+    e.ci.jobs = jobs(&pins, "hosted", 2);
+    e.changed_paths.push(WORKFLOW_PATH.into());
+    let ungranted = codes(&e);
+    assert!(ungranted.contains(&"workflow_unpinned"), "{ungranted:?}");
+    assert!(
+        ungranted.contains(&"operator_path_unauthorized"),
+        "{ungranted:?}"
+    );
+    e.grants.push(Grant {
+        d_id: "D-7".into(),
+        prefix: ".github/workflows/".into(),
+        head: HEAD.into(),
+    });
+    let refused = verify(&e, &pins);
+    assert_eq!(
+        (refused[0].code, refused[0].detail.as_str(), refused.len()),
+        ("job_missing", "A job only the candidate has", 1)
+    );
+    e.ci.jobs.push(GoJob {
+        name: "A job only the candidate has".into(),
+        conclusion: Some("success".into()),
+        attempt: 2,
+    });
+    assert!(codes(&e).is_empty(), "{:?}", codes(&e));
+    for required in ["ci-gate", "New code is Rust"] {
+        let mut without = candidate.clone();
+        without.tiers.get_mut("hosted").unwrap().remove(required);
+        e.ci.candidate_matrix = Some(without);
+        let refused = verify(&e, &pins);
+        assert_eq!(
+            (refused[0].code, refused[0].detail.as_str()),
+            ("job_list_incomplete", required)
+        );
+    }
+    e.ci.candidate_matrix = None;
+    assert!(codes(&e).contains(&"workflow_unpinned"));
+    e.ci.candidate_matrix = Some(candidate);
+    e.grants[0].head = "c".repeat(40);
+    assert!(codes(&e).contains(&"workflow_unpinned"));
 }
 
 #[test]
@@ -423,7 +477,7 @@ fn verified_remerge_exports_go_evidence_for_its_exact_train() {
 #[test]
 fn a_failed_or_missing_job_that_hosts_the_early_policy_checks_is_refused_by_name() {
     let pins = pins();
-    let name = "Checks: scrub, file size, new code, changelog, docs, Rust lint";
+    let name = "New code is Rust";
     for tier in ["self", "hosted"] {
         let mut e = green();
         e.ci.tier = tier.into();
@@ -443,8 +497,7 @@ fn a_failed_or_missing_job_that_hosts_the_early_policy_checks_is_refused_by_name
 
 /// The jobs that run beside the suites and that ci-gate reads on top of the Python job list: the pinned matrix
 /// names them, so a run without one, or with one that did not succeed, is refused by name in every full tier.
-const ADDED_JOBS: [&str; 6] = [
-    "Checks: scrub, file size, new code, changelog, docs, Rust lint",
+const ADDED_JOBS: [&str; 5] = [
     "Rust cross check and doc tests",
     "Rust worker admission-policy guard tests",
     "Fleet projection helper (one release build)",

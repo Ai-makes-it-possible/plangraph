@@ -1,9 +1,11 @@
-//! One build of the head per artifact, checked by job output; small checks in one job; no head build in ci-gate.
-use super::{jobs, needs, step_named, steps, workflow, Command, Value};
+//! One build of the head per artifact, checked by job output before use; small checks in one job.
+use super::gate_outcomes::{gate, green_needs};
+use super::{jobs, load, needs, step_named, steps, workflow, Command, Value};
+use serde_json::json;
 use std::path::Path;
 
-/// Run one workflow step script and report whether it succeeded, with its standard error.
-fn bash(script: &str, dir: &Path, envs: &[(&str, &str)]) -> (bool, String, String) {
+/// Run one workflow step script and report success, standard output and standard error.
+pub(super) fn bash(script: &str, dir: &Path, envs: &[(&str, &str)]) -> (bool, String, String) {
     let out = Command::new("bash")
         .args(["-c", script])
         .current_dir(dir)
@@ -20,7 +22,7 @@ fn bash(script: &str, dir: &Path, envs: &[(&str, &str)]) -> (bool, String, Strin
 }
 
 /// The text a step runs, whether it is a shell step or a bounded step.
-fn script(step: &Value) -> &str {
+pub(super) fn script(step: &Value) -> &str {
     step["run"]
         .as_str()
         .or_else(|| step["with"]["command"].as_str())
@@ -35,6 +37,7 @@ fn the_small_checks_are_one_job_with_one_checkout_that_ci_gate_needs() {
         assert!(!jobs.contains_key(gone), "{gone} is a job again");
     }
     assert!(needs(&wf, "ci-gate").iter().any(|id| id == "new-code-lang"));
+    assert_eq!(jobs["new-code-lang"]["name"], "New code is Rust");
     let checkouts = steps(&jobs["new-code-lang"])
         .into_iter()
         .filter(|step| step["uses"] == "actions/checkout@v4")
@@ -42,16 +45,86 @@ fn the_small_checks_are_one_job_with_one_checkout_that_ci_gate_needs() {
     assert_eq!(checkouts, 1);
 }
 
+/// Every check step with its exact condition: none waits for the success of an earlier step.
 #[test]
 fn every_small_check_runs_after_an_earlier_one_failed() {
     let wf = workflow();
-    let list = steps(&wf["jobs"]["new-code-lang"]);
-    let checks: Vec<_> = list.iter().filter(|step| step["id"].is_string()).collect();
-    assert!(checks.len() >= 10, "{checks:?}");
-    for step in checks {
-        let condition = step["if"].as_str().unwrap_or("");
-        assert!(condition.starts_with("${{ !cancelled()"), "{step}");
+    let unique = "!cancelled() && needs.select.outputs.duplicate == ''";
+    let hosted =
+        "!cancelled() && needs.select.outputs.rust == 'true' && env.CI_SELF_HOSTED_RUN != '1'";
+    let pool = "!cancelled() && env.CI_SELF_HOSTED_RUN == '1'";
+    let expected = [
+        ("new-code-lang", "scrub", unique.to_owned()),
+        ("new-code-lang", "file-size", unique.to_owned()),
+        ("new-code-lang", "new-code", unique.to_owned()),
+        ("new-code-lang", "trailers", format!("{unique} && (github.event_name == 'pull_request' || github.event_name == 'push')")),
+        ("new-code-lang", "migration", format!("{unique} && github.event_name == 'pull_request' && needs.select.outputs.full == 'true'")),
+        ("new-code-lang", "spec-links", "!cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.select.outputs.base != ''".to_owned()),
+        ("new-code-lang", "changelog", "!cancelled()".to_owned()),
+        ("new-code-lang", "rust-cache", hosted.to_owned()),
+        ("new-code-lang", "fmt", hosted.to_owned()),
+        ("new-code-lang", "clippy", hosted.to_owned()),
+        ("rust-cross", "fmt", pool.to_owned()),
+        ("rust-cross", "clippy", pool.to_owned()),
+    ];
+    for (job, id, condition) in &expected {
+        let step = steps(&wf["jobs"][job])
+            .into_iter()
+            .find(|step| step["id"] == *id)
+            .unwrap_or_else(|| panic!("{job}: {id}"));
+        assert_eq!(step["if"], format!("${{{{ {condition} }}}}"), "{job}: {id}");
         assert!(step["continue-on-error"].is_null(), "{step}");
+    }
+    let listed = expected
+        .iter()
+        .filter(|row| row.0 == "new-code-lang")
+        .count();
+    let found = steps(&wf["jobs"]["new-code-lang"])
+        .iter()
+        .filter(|step| step["id"].is_string())
+        .count();
+    assert_eq!(found, listed, "a check step without a pinned condition");
+}
+
+#[test]
+fn ci_gate_reads_each_check_from_the_outcome_of_its_own_step() {
+    let wf = workflow();
+    for job in ["new-code-lang", "rust-cross"] {
+        for (name, value) in wf["jobs"][job]["outputs"].as_object().unwrap() {
+            assert_eq!(value, &format!("${{{{ steps.{name}.outcome }}}}"), "{job}");
+            assert!(steps(&wf["jobs"][job])
+                .iter()
+                .any(|step| step["id"] == **name));
+        }
+    }
+    let gate = steps(&wf["jobs"]["ci-gate"]);
+    let used: Vec<String> = gate
+        .iter()
+        .filter_map(|step| step["env"].as_object())
+        .flat_map(|env| env.values())
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    for job in ["new-code-lang", "rust-cross"] {
+        assert!(
+            !used
+                .iter()
+                .any(|value| value.contains(&format!("needs.{job}.result"))),
+            "ci-gate reads the whole result of {job}"
+        );
+    }
+    let mut outputs: Vec<&String> = wf["jobs"]["new-code-lang"]["outputs"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .collect();
+    outputs.sort();
+    for name in outputs {
+        let reference = format!("needs.new-code-lang.outputs.{name} }}}}");
+        assert!(
+            used.iter().any(|value| value.contains(&reference)),
+            "ci-gate never reads {name}"
+        );
     }
 }
 
@@ -91,7 +164,7 @@ fn a_failed_small_check_is_reported_under_its_old_name_and_fails_the_job() {
         let (green, log, _) = bash(script(report), dir.path(), &envs);
         assert!(green, "{log}");
         assert!(log.contains("Rust lint: fmt and clippy: skipped"), "{log}");
-        envs.push((variable, "success failure"));
+        envs.push((variable, "failure success"));
         let (green, log, _) = bash(script(report), dir.path(), &envs);
         assert!(!green, "{variable}");
         assert!(log.contains(&format!("::error::{name} failed")), "{log}");
@@ -101,141 +174,63 @@ fn a_failed_small_check_is_reported_under_its_old_name_and_fails_the_job() {
     }
 }
 
-#[test]
-fn a_failed_small_job_fails_every_check_name_of_the_base_gate() {
-    let wf = workflow();
-    let gate = step_named(&wf["jobs"]["ci-gate"], "Gate").unwrap();
-    assert_eq!(
-        gate["env"]["CHECKS_RESULT"],
-        "${{ needs.new-code-lang.result }}"
-    );
-    let dir = tempfile::tempdir().unwrap();
-    let needs =
-        r#"{"select":{"result":"success","outputs":{}},"new-code-lang":{"result":"success"}}"#;
-    for (result, passes) in [("success", true), ("failure", false), ("", false)] {
-        let (green, _, stderr) = bash(
-            gate["run"].as_str().unwrap(),
-            dir.path(),
-            &[
-                ("CI_BASE_POLICY", "fixture_policy"),
-                ("BASH_FUNC_fixture_policy%%", POLICY),
-                ("EVENT", "push"),
-                ("BASE_SHA", "base"),
-                ("HEAD_SHA", "head"),
-                ("PR_BASE_REF", ""),
-                ("PR_HEAD_REF", "main"),
-                ("PR_LABELS", "[]"),
-                ("SELECT_FULL", "false"),
-                ("SELECT_AFFECTED", ""),
-                ("SELECT_TESTED", ""),
-                ("SELECT_DUPLICATE", ""),
-                ("SELECT_RUST_PACKAGES", ""),
-                ("CHECKS_RESULT", result),
-                ("NEEDS_JSON", needs),
-            ],
-        );
-        assert_eq!(green, passes, "{result}: {stderr}");
-    }
-}
-
-/// A base policy that passes only when the three former job names carry a success.
-const POLICY: &str = r#"() { for name in scrub file-size changelog-docs; do
-  [[ "$4" == *"\"$name\":{\"result\":\"success\"}"* ]] || return 1; done; }"#;
-
-#[test]
-fn ci_gate_runs_no_program_built_from_the_head() {
-    let wf = workflow();
-    let gate = &wf["jobs"]["ci-gate"];
-    for step in steps(gate) {
-        let text = script(step);
-        if step["name"] == "Build the base CI policy" {
-            continue;
-        }
-        for line in text.lines().filter(|line| {
-            let line = line.trim_start();
-            line.starts_with("cargo run") || line.starts_with("cargo build")
-        }) {
-            // The dispatch and new-ref fallback has no base commit to build a program from.
-            assert!(
-                step["name"] == "Gate"
-                    || line.contains("--manifest-path \"$source/rust/Cargo.toml\"")
-                        && text.contains("git archive HEAD^1"),
-                "{step}"
-            );
-        }
-        assert!(
-            !text.contains("$(cargo") && !text.contains("GH_TOKEN cargo"),
-            "{step}"
-        );
-        assert!(
-            !step["uses"].as_str().unwrap_or("").contains("artifact"),
-            "{step}"
-        );
-    }
-    for (name, command) in [
-        ("Verify computed GO", "land-train go-verify"),
-        (
-            "Require MIGRATION on a keeper schema rise",
-            "land-train require-migration",
-        ),
-        ("Post ci-full evidence", "ci ci-full"),
-    ] {
-        let text = script(step_named(gate, name).unwrap());
-        assert!(
-            text.lines()
-                .any(|line| line.contains("$CI_BASE_POLICY") || line.contains("${CI_BASE_POLICY:?"))
-                && text.contains(command),
-            "{name}: {text}"
-        );
-    }
-}
-
-/// Every consumer of a head artifact, with the job output that carries its SHA-256.
-const CONSUMERS: [(&str, &str, &str); 5] = [
-    (
-        "readme-clean",
-        "Verify the shared helper",
-        "needs.helper.outputs.sha256",
-    ),
-    (
-        "pytest",
-        "Verify the shared helper",
-        "needs.helper.outputs.sha256",
-    ),
-    (
-        "pytest-postgres",
-        "Verify the shared helper",
-        "needs.helper.outputs.sha256",
-    ),
-    (
-        "pytest-postgres",
-        "Verify the PostgreSQL fixtures",
-        "needs.postgres-fixtures.outputs.sha256",
-    ),
-    (
-        "rust-test",
-        "Verify the Rust test archive",
-        "needs.rust.outputs.rust-tests-sha256",
-    ),
-];
-
+/// The composite is the only door to the shared helper, and every user of it states the digest.
 #[test]
 fn every_consumer_checks_its_artifact_against_the_job_output() {
     let wf = workflow();
-    for (job, name, output) in CONSUMERS {
-        let step = step_named(&wf["jobs"][job], name).unwrap_or_else(|| panic!("{job}: {name}"));
+    let mut users = vec![];
+    for (id, job) in jobs(&wf) {
+        for step in steps(job) {
+            if step["uses"] == "./.github/actions/fleet-helper" {
+                users.push(id.as_str());
+                assert_eq!(
+                    step["with"]["sha256"], "${{ needs.helper.outputs.sha256 }}",
+                    "{id}"
+                );
+                assert!(needs(&wf, id).iter().any(|need| need == "helper"), "{id}");
+            }
+        }
+    }
+    users.sort_unstable();
+    assert_eq!(users, ["pytest", "pytest-postgres", "readme-clean"]);
+    assert_eq!(
+        wf["jobs"]["helper"]["outputs"]["sha256"],
+        "${{ steps.sum.outputs.sha256 }}"
+    );
+}
+
+/// An archive is downloaded, checked against the job output and only then used.
+#[test]
+fn every_archive_is_checked_against_the_job_output_before_its_first_use() {
+    let wf = workflow();
+    for (job, name, output, archive) in [
+        (
+            "pytest-postgres",
+            "Verify the PostgreSQL fixtures",
+            "needs.postgres-fixtures.outputs.sha256",
+            "postgres-fixtures.tar.zst",
+        ),
+        (
+            "rust-test",
+            "Verify the Rust test archive",
+            "needs.rust.outputs.rust-tests-sha256",
+            "rust-tests.tar.zst",
+        ),
+    ] {
+        let list = steps(&wf["jobs"][job]);
+        let verify = list.iter().position(|step| step["name"] == name).unwrap();
         assert_eq!(
-            step["env"]["SHA256"],
-            format!("${{{{ {output} }}}}"),
-            "{job}"
+            list[verify]["env"]["SHA256"],
+            format!("${{{{ {output} }}}}")
         );
-        assert!(step["continue-on-error"].is_null());
+        assert!(list[verify]["continue-on-error"].is_null());
+        let first_use = list
+            .iter()
+            .position(|step| step["name"] != name && script(step).contains(archive))
+            .unwrap();
+        assert!(verify < first_use, "{job}: used before it is checked");
         let producer = output.split('.').nth(1).unwrap();
         assert!(needs(&wf, job).iter().any(|id| id == producer), "{job}");
-        assert!(wf["jobs"][producer]["outputs"]
-            .as_object()
-            .unwrap()
-            .contains_key(output.rsplit('.').next().unwrap()));
     }
 }
 
@@ -243,71 +238,55 @@ fn every_consumer_checks_its_artifact_against_the_job_output() {
 fn a_missing_or_changed_artifact_fails_the_test_job() {
     let wf = workflow();
     let dir = tempfile::tempdir().unwrap();
-    let helper = dir.path().join("fleet-helper");
-    std::fs::create_dir(&helper).unwrap();
-    for name in [
-        "pg-spawnd",
-        "plangraph",
-        "pg-policy",
-        "libpg_spawnd.so",
-        "tree",
-    ] {
-        std::fs::write(helper.join(name), name).unwrap();
-    }
     std::fs::write(dir.path().join("postgres-fixtures.tar.zst"), "fixtures").unwrap();
     std::fs::write(dir.path().join("rust-tests.tar.zst"), "tests").unwrap();
-    let root = dir.path().to_str().unwrap();
-    let sum = |text: &str| bash(text, dir.path(), &[]).1.trim().to_owned();
-    let helper_sum = sum("cd fleet-helper && sha256sum pg-spawnd plangraph pg-policy libpg_spawnd.so tree | sha256sum | cut -d' ' -f1");
-    let fixtures_sum = sum("sha256sum postgres-fixtures.tar.zst | cut -d' ' -f1");
-    let tests_sum = sum("sha256sum rust-tests.tar.zst | cut -d' ' -f1");
-    let shared = helper.join("plangraph");
-    for (job, name, good) in [
-        ("pytest", "Verify the shared helper", &helper_sum),
+    let here = dir.path().to_str().unwrap();
+    for (job, name, archive) in [
         (
             "pytest-postgres",
             "Verify the PostgreSQL fixtures",
-            &fixtures_sum,
+            "postgres-fixtures.tar.zst",
         ),
-        ("rust-test", "Verify the Rust test archive", &tests_sum),
+        (
+            "rust-test",
+            "Verify the Rust test archive",
+            "rust-tests.tar.zst",
+        ),
     ] {
+        let good = bash(
+            &format!("sha256sum {archive} | cut -d' ' -f1"),
+            dir.path(),
+            &[],
+        )
+        .1;
         let step = step_named(&wf["jobs"][job], name).unwrap();
         let run = |sha256: &str, temp: &str| {
-            bash(
-                script(step),
-                dir.path(),
-                &[
-                    ("SHA256", sha256),
-                    ("RUNNER_TEMP", temp),
-                    ("RUST_SHARD_DIR", temp),
-                    ("PLANGRAPH_BIN", shared.to_str().unwrap()),
-                ],
-            )
-            .0
+            let envs = [
+                ("SHA256", sha256),
+                ("RUNNER_TEMP", temp),
+                ("RUST_SHARD_DIR", temp),
+            ];
+            bash(script(step), dir.path(), &envs).0
         };
-        assert!(run(good, root), "{job}: {name}");
-        assert!(!run(&"0".repeat(64), root), "{job}: changed");
-        assert!(!run("", root), "{job}: no output");
-        assert!(!run(good, "/nonexistent"), "{job}: no artifact");
+        assert!(run(good.trim(), here), "{job}");
+        assert!(!run(&"0".repeat(64), here), "{job}: changed");
+        assert!(!run("", here), "{job}: no output");
+        assert!(!run(good.trim(), "/nonexistent"), "{job}: no archive");
     }
 }
 
+/// A run that shares the helper has no build of its own to fall back on.
 #[test]
 fn a_local_build_never_stands_in_for_the_helper_of_the_run() {
-    let wf = workflow();
-    let step = step_named(&wf["jobs"]["pytest"], "Verify the shared helper").unwrap();
-    assert_eq!(step["if"], "needs.helper.result != 'skipped'");
-    let dir = tempfile::tempdir().unwrap();
-    let (green, _, stderr) = bash(
-        script(step),
-        dir.path(),
-        &[
-            ("SHA256", "any"),
-            ("RUNNER_TEMP", dir.path().to_str().unwrap()),
-            ("PLANGRAPH_BIN", "/elsewhere/target/release/plangraph"),
-        ],
-    );
-    assert!(!green && stderr.contains("is missing"), "{stderr}");
+    let action = load(".github/actions/fleet-helper/action.yml");
+    let mut builds = 0;
+    for step in steps(&action["runs"]) {
+        if script(step).contains("cargo build") || step["uses"] == "actions/cache/restore@v4" {
+            builds += 1;
+            assert_eq!(step["if"], "inputs.shared != 'true'", "{step}");
+        }
+    }
+    assert_eq!(builds, 2);
 }
 
 #[test]
@@ -325,4 +304,64 @@ fn python_shards_compile_no_part_of_the_head_beside_the_helper() {
         fleet["with"]["shared"],
         "${{ needs.helper.result != 'skipped' }}"
     );
+}
+
+/// A job that failed before its first check step has no outcome to show for any of them.
+#[test]
+fn a_failed_small_job_fails_every_check_name_of_the_base_gate() {
+    let mut needs = green_needs();
+    needs["new-code-lang"]["result"] = json!("failure");
+    let none = ["SCRUB", "FILE_SIZE", "SPEC_LINKS", "CHANGELOG"].map(|check| (check, ""));
+    let (passed, log) = gate(&needs, &none);
+    assert!(!passed, "{log}");
+    for refusal in [
+        "scrub: skipped",
+        "file-size: skipped",
+        "new-code-lang: failure",
+        "changelog-docs: skipped",
+    ] {
+        assert!(log.contains(refusal), "{refusal}: {log}");
+    }
+}
+
+#[test]
+fn ci_gate_runs_no_program_built_from_the_head() {
+    let wf = workflow();
+    for step in steps(&wf["jobs"]["ci-gate"]) {
+        let uses = step["uses"].as_str().unwrap_or("");
+        assert!(
+            !uses.starts_with("./") || uses == "./.github/actions/setup-rust",
+            "{step}"
+        );
+        assert!(!uses.contains("artifact"), "{step}");
+        let builds: Vec<_> = script(step)
+            .lines()
+            .filter(|line| line.contains("cargo run") || line.contains("cargo build"))
+            .collect();
+        match step["name"].as_str().unwrap_or("") {
+            "Build the base CI policy" | "Gate" => {}
+            "Verify computed GO" => assert!(
+                builds.len() == 1
+                    && builds[0]
+                        .trim()
+                        .starts_with("(cd \"$source\" && cargo run "),
+                "{builds:?}"
+            ),
+            _ => assert!(builds.is_empty(), "{step}"),
+        }
+    }
+    for (name, command) in [
+        (
+            "Require MIGRATION on a keeper schema rise",
+            "land-train require-migration",
+        ),
+        ("Post ci-full evidence", "ci ci-full"),
+    ] {
+        let text = script(step_named(&wf["jobs"]["ci-gate"], name).unwrap());
+        assert!(
+            text.lines()
+                .any(|line| line.contains(command) && line.contains("CI_BASE_POLICY")),
+            "{name}: {text}"
+        );
+    }
 }

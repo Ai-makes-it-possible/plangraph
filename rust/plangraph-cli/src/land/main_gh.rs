@@ -3,6 +3,7 @@ use super::ci_full::TestedTree;
 use super::main_state::{admit, observe, Answer, Attempt, Job, Matrix, Run, Source, TipLedger};
 use crate::atomic;
 use crate::ci_watch::github::{self, Gh, Github};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use chrono::DateTime;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -12,6 +13,7 @@ use std::path::{Path, PathBuf};
 /// The expected jobs per tier; one file for the watcher, the gates and the tests.
 pub const MATRIX: &str = include_str!("../../../../deploy/ci-watch/matrix.toml");
 const WORKFLOW: &str = "actions/workflows/tests.yml/runs";
+const WORKFLOW_FILE: &str = ".github/workflows/tests.yml";
 
 /// The matrix file `deploy/ci-watch/matrix.toml`: tier name -> job display name -> suite.
 pub fn matrix_from_toml(text: &str) -> Result<Matrix, String> {
@@ -22,7 +24,19 @@ pub fn matrix_from_toml(text: &str) -> Result<Matrix, String> {
         .into_iter()
         .flat_map(BTreeMap::into_keys)
         .collect();
-    Ok(Matrix { tiers, optional })
+    let mut legacy = BTreeMap::new();
+    tiers.retain(|name, jobs| match name.strip_prefix("legacy-") {
+        Some(tier) => {
+            legacy.insert(tier.to_owned(), std::mem::take(jobs));
+            false
+        }
+        None => true,
+    });
+    Ok(Matrix {
+        tiers,
+        optional,
+        legacy,
+    })
 }
 
 fn epoch(value: &Value, field: &str) -> i64 {
@@ -287,6 +301,23 @@ impl<G: Github> Source for GhSource<G> {
     }
     fn branch(&self) -> String {
         self.branch.clone()
+    }
+    fn inventory(&mut self, tip: &str, matrix: &Matrix) -> Result<Matrix, String> {
+        if matrix.legacy.is_empty() {
+            return Ok(matrix.clone());
+        }
+        let file = self
+            .gh
+            .value(&format!("contents/{WORKFLOW_FILE}?ref={tip}"))?;
+        let encoded: String = file["content"]
+            .as_str()
+            .ok_or("the workflow file of the commit has no content")?
+            .split_whitespace()
+            .collect();
+        let bytes = STANDARD
+            .decode(encoded)
+            .map_err(|e| format!("the workflow file of the commit: {e}"))?;
+        Ok(matrix.for_workflow(&String::from_utf8_lossy(&bytes)))
     }
 }
 

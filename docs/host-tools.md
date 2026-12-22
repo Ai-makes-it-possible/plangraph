@@ -564,6 +564,10 @@ the response supplies an applied version. The quota hold check reads
 `quota-pause` from the configured spawner state directory.
 The repository checks use `PG_REPO` or the checkout
 under `~/code/plangraph`, independent of the service's working directory.
+The `ci.main-red` check and `plangraph main-state` take the expected jobs from the
+workflow file of the judged commit: a commit whose workflow still declares the
+small checks as jobs is held to them (`legacy-*` tables of
+`deploy/ci-watch/matrix.toml`). Reading that file uses the GitHub contents API.
 
 The keeper host's `ci.variables` check reads the GitHub Actions repository
 variable names for the checkout's `origin` every 30 minutes. The oversight

@@ -121,6 +121,7 @@ fn from_forge(forge: &mut Forge, e: Evidence, publisher: u64) -> Result<Evidence
             replay: e.replay.clone(),
             tree: e.tree.clone(),
             workflow_sha256: e.ci.workflow_sha256.clone(),
+            candidate_matrix: e.ci.candidate_matrix.clone(),
             approvals: e.approvals.clone(),
             delta: e.delta.clone(),
             changed_paths: e.changed_paths.clone(),

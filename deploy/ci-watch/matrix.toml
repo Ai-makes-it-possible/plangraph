@@ -2,9 +2,11 @@
 # tier "fast" is the fast jobs a tested fast-forward tip runs on main (its full CI ran before it became the tip).
 # Both full runner tiers run four Python shards per backend.
 # Rust test land::main_gh_tests keeps this equal to .github/workflows/tests.yml.
+# A legacy-<tier> table holds the jobs that a commit's own workflow may still declare: main-state requires them,
+# beside the tier, of a commit whose workflow declares every one of them.
 [self]
 "Select suites for this change" = "select"
-"Checks: scrub, file size, new code, changelog, docs, Rust lint" = "new-code-lang"
+"New code is Rust" = "new-code-lang"
 "Python tests, general (shard 1 of 4)" = "python"
 "Python tests, general (shard 2 of 4)" = "python"
 "Python tests, general (shard 3 of 4)" = "python"
@@ -29,7 +31,7 @@
 
 [hosted]
 "Select suites for this change" = "select"
-"Checks: scrub, file size, new code, changelog, docs, Rust lint" = "new-code-lang"
+"New code is Rust" = "new-code-lang"
 "Python tests, general (shard 1 of 4)" = "python"
 "Python tests, general (shard 2 of 4)" = "python"
 "Python tests, general (shard 3 of 4)" = "python"
@@ -54,8 +56,25 @@
 
 [fast]
 "Select suites for this change" = "select"
-"Checks: scrub, file size, new code, changelog, docs, Rust lint" = "new-code-lang"
+"New code is Rust" = "new-code-lang"
 "ci-gate" = "ci-gate"
+
+[legacy-self]
+"Public scrub: no private names or secrets" = "scrub"
+"File size limit (400 lines)" = "file-size"
+"Changelog fragment and docs" = "changelog-docs"
+"Rust lint: fmt and clippy" = "rust"
+
+[legacy-hosted]
+"Public scrub: no private names or secrets" = "scrub"
+"File size limit (400 lines)" = "file-size"
+"Changelog fragment and docs" = "changelog-docs"
+"Rust lint: fmt and clippy" = "rust"
+
+[legacy-fast]
+"Public scrub: no private names or secrets" = "scrub"
+"File size limit (400 lines)" = "file-size"
+"Changelog fragment and docs" = "changelog-docs"
 
 # Transitional jobs for runs whose comparison base still uses the Python gate.
 [optional]

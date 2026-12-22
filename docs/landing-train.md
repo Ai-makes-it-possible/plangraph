@@ -164,8 +164,22 @@ observed main tip and the matching pull-request base. On full-tier pull requests
 
 The `ci-gate` job uses the Rust verifier for landing evidence, in the program built from the base
 commit. The retired Python module evaluated caller-supplied snapshots and had no production entry point.
-The pinned job matrix names the one job `new-code-lang` for scrub, file size, language, changelog,
+The pinned job matrix names one job, `New code is Rust`, for scrub, file size, language, changelog,
 docs and Rust lint.
+
+#### A head that changes the workflow
+
+The pins belong to the verifying binary, so they cannot know a workflow a head changes. When the
+evidence carries a `Gate-Edit` grant for `.github/workflows/tests.yml` at the exact head, the verifier
+accepts that head's workflow digest and judges its jobs by `ci.candidate_matrix`, the job list of
+`deploy/ci-watch/matrix.toml` at the head (`operator_path_unauthorized` still asks for a grant for that
+file). The list must name `ci-gate` and `New code is Rust` (`job_list_incomplete`). Without the grant
+or the list the refusal stays `workflow_unpinned`.
+
+This takes effect from the next landing on: a verifier built before this rule ignores the list. It also
+needs grants in the evidence, and `go-collect` writes none today (no grant producer exists yet). The
+change that introduces the rule therefore lands without a computed GO: CI writes no GO evidence file,
+so the step passes, and the pull request lands through the merge queue on the checks of the merge run.
 
 ### Collect GO evidence
 

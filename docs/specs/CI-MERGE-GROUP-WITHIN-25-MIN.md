@@ -92,17 +92,17 @@ Jobs that compile the head (all use `--locked` unless noted; dev and test share 
 | Job | Builds, profile, features and flags | After this slice |
 | --- | --- | --- |
 | `select` | `plangraph-cli --bin plangraph`, dev, default features | unchanged (base-policy slice) |
-| `new-code-lang` and the four jobs merged into it | `pg-policy` (dev). PRs: `plangraph` plus the repository guard tests (dev), Clippy `--all-targets -D warnings` (check) | one job, one checkout |
+| `new-code-lang` (`New code is Rust`) and the four jobs merged into it | `pg-policy` (dev). PRs: `plangraph` plus the repository guard tests (dev), Clippy `--all-targets -D warnings` (check) | one job, one checkout; with the pool on, the lint runs in `rust-cross` |
 | `helper` | release, `pg-spawnd`, `plangraph`, `pg-policy`, `libpg_spawnd.so`, `-j 4` | states the SHA-256 |
 | `readme-clean` | the same release build again, `-j 2` | takes the helper |
 | `pytest` (4 shards) | `pg-policy`, dev, in every shard | takes the helper's `pg-policy` |
 | `pytest-postgres` shard 0 | `pg-telemetry --test postgres`, test, `-j 2` | unchanged |
 | `postgres-fixtures` | nextest archive, profile `postgres`, three crates, named test targets, workspace paths | states the SHA-256 |
 | `rust` | `pg-jail`, `pg-spawnd --lib` (dev), nextest archive, profile `ci`, workspace or affected packages, namespace paths | states the SHA-256 |
-| `rust-cross` | `cargo check` for windows-gnu, `cargo test --doc` | unchanged |
+| `rust-cross` | `cargo check` for windows-gnu, `cargo test --doc` | unchanged; adds Clippy only with the pool on |
 | `rust-worker` (2), `rust-worker-guard` | worker workspace: Clippy, doc tests, nextest `ci` in each partition, two guard binaries | unchanged |
 | `rust-spike`, Windows jobs | own workspace or platform | unchanged |
-| `ci-gate` | full PRs: `plangraph` from the head (`ci-full`, migration fallback, GO check) | builds nothing from the head |
+| `ci-gate` | full PRs: `plangraph` from the head (`ci-full`, migration fallback, GO check) | judges with programs built from the base commit |
 
 Still built twice: the three fixture crates (`postgres-fixtures` and `rust`), worker partition 2, the doc test libraries. GitHub `needs` is static, so database shards fed by `rust` would wait for its affected Rust tests, and on full runs for a job that took 17.5 minutes beside fixtures that took 15.8. A second compile in a parallel job costs runner minutes, not elapsed time.
 

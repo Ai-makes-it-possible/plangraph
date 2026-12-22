@@ -321,8 +321,14 @@ pub(super) fn replay() {
                 }
             );
         }
-        let policy_jobs = ["scrub", "file-size", "new-code-lang", "changelog-docs"];
-        for (base, head, claim, skipped_job, passes) in [
+        // The former jobs arrive only as step outcomes: without the gate step's alias they are missing.
+        let policy_checks = [
+            ("new-code-lang", ""),
+            ("scrub", "SCRUB"),
+            ("file-size", "FILE_SIZE"),
+            ("changelog-docs", "CHANGELOG"),
+        ];
+        for (base, head, claim, skipped_check, passes) in [
             (&base, &docs, &docs, None, true),
             (&base, &docs, &rust, None, false),
             (&base, &rust, &docs, None, false),
@@ -331,25 +337,29 @@ pub(super) fn replay() {
             (&into_docs, &out_of_docs, &out_of_docs, None, false),
         ]
         .into_iter()
-        .chain(policy_jobs.map(|job| (&base, &docs, &docs, Some(job), false)))
+        .chain(policy_checks.map(|(job, _)| (&base, &docs, &docs, Some(job), false)))
         .chain(rejected.iter().map(|head| (&docs, head, head, None, false)))
         {
-            let mut needs = json!({
-                "select": {"result": "success", "outputs": {"base": base, "docs-only-head": claim}},
-            });
-            for job in policy_jobs {
-                let result = if skipped_job == Some(job) {
+            let outcome = |job| {
+                if skipped_check == Some(job) {
                     "skipped"
                 } else {
                     "success"
-                };
-                needs[job] = json!({"result": result});
-            }
+                }
+            };
+            let needs = json!({
+                "select": {"result": "success", "outputs": {"base": base, "docs-only-head": claim}},
+                "new-code-lang": {"result": outcome("new-code-lang")},
+            });
+            let outcomes = policy_checks[1..]
+                .iter()
+                .map(|&(job, variable)| (variable, outcome(job)));
             let result = Command::new("bash")
                 .args(["-c", gate["run"].as_str().unwrap()])
                 .current_dir(root)
                 .env_clear()
                 .env("PATH", "/usr/bin:/bin")
+                .envs(outcomes)
                 .env("CI_BASE_POLICY", env!("CARGO_BIN_EXE_plangraph"))
                 .env("NEEDS_JSON", needs.to_string())
                 .env("EVENT", event)

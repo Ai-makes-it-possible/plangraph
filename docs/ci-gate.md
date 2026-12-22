@@ -205,7 +205,7 @@ A `Commit trailers` step (`tools/ci_commit_gate.py`) checks each PR commit for a
 The `new-code-lang` job runs the base-pinned commit trailer check on pull
 requests and pushes beside the suites. Full pull requests also check migration
 declarations there. The required gate checks commit trailers and applicable
-migration declarations when early policy did not complete. Title, description,
+migration declarations when the step that checks them did not succeed. Title, description,
 and base edits leave the existing gate result in place.
 
 ### Tree-wide guard evidence
@@ -379,13 +379,13 @@ Audit of what a full run executes. A test is marked duplicate only when it runs 
 | Job id | Display name | Runs | Same-store/platform duplicate |
 | --- | --- | --- | --- |
 | `select` | Select suites for this change | `tools/ci_select.py` | none |
-| `new-code-lang` | Checks: scrub, file size, new code, changelog, docs, Rust lint | Scrub tool, `tools/check_file_size.py`, `tools/check_new_code_lang.py`, then native changelog and skill-link checks for docs-only PRs and merge groups, repository Cargo guards on regular PRs, `pg-policy --check-changelog-docs` on other events, and fmt and Clippy when Rust is selected. | none |
+| `new-code-lang` | New code is Rust | Scrub tool, `tools/check_file_size.py`, `tools/check_new_code_lang.py`, then native changelog and skill-link checks for docs-only PRs and merge groups, repository Cargo guards on regular PRs, `pg-policy --check-changelog-docs` on other events, and fmt and Clippy when Rust is selected and the pool is off. | none |
 | `pytest` | Python tests, general (shard N of M) | General Python tests across four full-run shards. Browser and keeper storage tests have separate jobs. | none |
 | `pytest-postgres` | Python tests, Postgres keeper: contract and storage (shard N of M) | Keeper contracts and storage tests, including `test_keeper_pg_*`, `test_projector_ddl` and `test_worker_claim`, on PostgreSQL. | none |
 | `browser` | UI tests in headless Chromium | `tests/browser` (excluded from `pytest`) | none |
 | `rust` | Rust workspace on Linux: fmt, clippy, tests | replays affected Rust tests or builds the shared nextest archive for the full run | none |
-| `rust-lint` | (no job) | formatting and Clippy are steps of `new-code-lang` | none |
-| `rust-cross` | Rust cross check and doc tests | runs cross-target checks and doctests alongside the archive job | none |
+| `rust-lint` | (no job) | formatting and Clippy are steps of `new-code-lang`, or of `rust-cross` with `CI_SELF_HOSTED` | none |
+| `rust-cross` | Rust cross check and doc tests | runs cross-target checks and doctests alongside the archive job, and the Rust lint with `CI_SELF_HOSTED` | none |
 | `rust-test` | Rust workspace tests (shard N of 3) | nextest hash partitions for the full workspace, slices for package-scoped runs, and `native_writer` under Python 3.14 on the first leg | Fast-check integration tests use the pinned pytest environment. `pg-spawnd --test native_writer` runs in the workspace test (Python 3.12) and again (Python 3.14). |
 | `rust-windows` | Rust spawner and worker core tests on Windows | `cargo test -p pg-spawnd`, `-p pg-worker-core` | runs crates also tested by `rust`, on Windows: different platform |
 | `rust-worker` | Rust worker crate (two matrix jobs) | partition 1 runs fmt, Clippy and tests. Partition 2 runs tests on full runs. Affected runs replay the selected worker tests in partition 1. | none |
@@ -536,27 +536,40 @@ snapshot tests to launch the landing journal.
 
 ## One small job, one build per artifact
 
-The job `new-code-lang` runs the public scrub, the file size limit, the language
-rule, the changelog and docs checks and the Rust lint from one checkout. Every
-check runs even when an earlier one failed. Its last step names each check by
-the name its own job had (`Public scrub: no private names or secrets`, `File size
-limit (400 lines)`, `New code is Rust`, `Changelog fragment and docs`, `Rust lint:
-fmt and clippy`) in the log and the job summary. The base gate policy still
-requires `scrub`, `file-size` and `changelog-docs`; the `Gate` step lets the
-result of `new-code-lang` stand for them.
+The job `new-code-lang` (display name `New code is Rust`, the name the landing
+tools require) runs the public scrub, the file size limit, the language rule,
+the changelog and docs checks and the Rust lint from one checkout. Every check
+runs even when an earlier one failed. Its last step names each check by the name
+its own job had (`Public scrub: no private names or secrets`, `File size limit
+(400 lines)`, `New code is Rust`, `Changelog fragment and docs`, `Rust lint:
+fmt and clippy`) in the log and the job summary.
+
+`ci-gate` reads the outcome of each single check step from the job outputs,
+never the result of the whole job. The base gate policy still requires `scrub`,
+`file-size` and `changelog-docs`; the `Gate` step gives each the outcome of its
+own step, and these entries decide over any key of the same name. The trailer
+and migration fallbacks run unless their own step succeeded.
+
+With `CI_SELF_HOSTED` the Rust lint runs on the workstation pool, as two steps
+of `rust-cross`; without it, in the hosted `new-code-lang`. The `Gate` step
+requires one successful fmt and one successful clippy step from either job.
 
 The jobs `helper`, `postgres-fixtures` and `rust` state the SHA-256 of what they
-upload as a job output. The consuming test jobs check the downloaded file against
-that output and fail when the file is missing or differs. `pytest`,
+upload as a job output. The composite action `fleet-helper` checks the shared
+helper's files against it before it runs any of them; a missing, added or
+changed file fails the job and no local build stands behind it. The fixtures and
+the Rust test archive are checked before their first use. `pytest`,
 `pytest-postgres` and `readme-clean` therefore wait for `helper` when it runs,
 and the Python shards take `pg-policy` from it. The PostgreSQL fixtures keep
 their own job: GitHub `needs` is static, so database shards that took them from
 `rust` would wait for that job's affected Rust tests.
 
-`ci-gate` builds nothing from the head. The computed GO, migration and `ci-full`
-steps run the program built from the base commit; without one, the GO step builds
-it from the first parent of the merge checkout. The one exception is the
-selector gate of a manual dispatch or a new ref, which has no base commit.
+`ci-gate` judges with programs built from the base commit. The computed GO,
+migration and `ci-full` steps run the program built from the base commit; without
+one, the GO step builds it in a tree of the first parent of the merge checkout.
+The trailer fallback runs the base checker inside a worktree of the base commit,
+so the Plan-Item coverage program it starts is the base's too. The one exception
+is the selector gate of a manual dispatch or a new ref, which has no base commit.
 
 ## Python dependencies
 

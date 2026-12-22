@@ -258,15 +258,27 @@ jobs:
 
   # The small checks share one job and one checkout. Every check runs even when an earlier one failed, and the
   # report at the end names each failed check by the name its own job had. ci-gate needs this job.
-  # The job id stays new-code-lang (job ids are stable, docs/ci-gate.md).
+  # The job keeps the id and the name new-code-lang had: the landing tools require it by that name. ci-gate reads
+  # the outcome of each check step from the job outputs, never the result of the whole job.
+  # With CI_SELF_HOSTED the Rust lint runs on the workstation pool, in the job rust-cross.
   new-code-lang:
-    name: 'Checks: scrub, file size, new code, changelog, docs, Rust lint'
+    name: 'New code is Rust'
     needs: select
     if: ${{ !cancelled() && needs.select.result != 'skipped' && (github.event_name == 'pull_request' || needs.select.outputs.duplicate == '') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
       CARGO_BUILD_JOBS: "4"
+      CI_SELF_HOSTED_RUN: ${{ (vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && '1' || '0' }}
+    outputs:
+      scrub: ${{ steps.scrub.outcome }}
+      file-size: ${{ steps.file-size.outcome }}
+      trailers: ${{ steps.trailers.outcome }}
+      migration: ${{ steps.migration.outcome }}
+      spec-links: ${{ steps.spec-links.outcome }}
+      changelog: ${{ steps.changelog.outcome }}
+      fmt: ${{ steps.fmt.outcome }}
+      clippy: ${{ steps.clippy.outcome }}
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
@@ -384,7 +396,7 @@ jobs:
       # saved on a pull request ref can be restored by that pull request alone, and every train is a new one.
       - uses: actions/cache/restore@v4
         id: rust-cache
-        if: ${{ !cancelled() && needs.select.outputs.rust == 'true' }}
+        if: ${{ !cancelled() && needs.select.outputs.rust == 'true' && env.CI_SELF_HOSTED_RUN != '1' }}
         with:
           path: |
             ~/.cargo/registry
@@ -396,21 +408,21 @@ jobs:
           restore-keys: rust-lint-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: cargo fmt --check
         id: fmt
-        if: ${{ !cancelled() && needs.select.outputs.rust == 'true' }}
+        if: ${{ !cancelled() && needs.select.outputs.rust == 'true' && env.CI_SELF_HOSTED_RUN != '1' }}
         working-directory: rust
-        run: cargo fmt --check
+        run: &lint-fmt cargo fmt --check
       # RUST_PACKAGES names the changed crates and their dependents; empty runs the whole workspace.
       - name: cargo clippy
         id: clippy
-        if: ${{ !cancelled() && needs.select.outputs.rust == 'true' }}
+        if: ${{ !cancelled() && needs.select.outputs.rust == 'true' && env.CI_SELF_HOSTED_RUN != '1' }}
         working-directory: rust
-        env:
+        env: &lint-env
           RUST_PACKAGES: ${{ needs.select.outputs.rust-packages }}
-        run: |
+        run: &lint-clippy |
           packages=(); for p in $RUST_PACKAGES; do packages+=(-p "$p"); done
           cargo clippy "${packages[@]}" --all-targets -- -D warnings
       - uses: ./.github/actions/cache-save
-        if: ${{ success() && needs.select.outputs.rust == 'true' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.rust-cache.outputs.cache-hit != 'true' }}
+        if: ${{ success() && needs.select.outputs.rust == 'true' && env.CI_SELF_HOSTED_RUN != '1' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.rust-cache.outputs.cache-hit != 'true' }}
         with:
           path: |
             ~/.cargo/registry
@@ -469,22 +481,7 @@ jobs:
       - uses: ./.github/actions/fleet-helper
         with:
           shared: ${{ needs.helper.result != 'skipped' }}
-      - name: Verify the shared helper
-        if: needs.helper.result != 'skipped'
-        env:
-          SHA256: ${{ needs.helper.outputs.sha256 }}
-        run: &verify-shared-helper |
-          set -euo pipefail
-          dir="$RUNNER_TEMP/fleet-helper"
-          if [ "${PLANGRAPH_BIN:-}" != "$dir/plangraph" ]; then
-            echo "The shared helper of this run is missing: the test jobs take no other build." >&2
-            exit 1
-          fi
-          actual=$(cd "$dir" && sha256sum pg-spawnd plangraph pg-policy libpg_spawnd.so tree | sha256sum | cut -d' ' -f1)
-          if [ "$actual" != "$SHA256" ]; then
-            echo "The shared helper does not match the SHA-256 of the helper job." >&2
-            exit 1
-          fi
+          sha256: ${{ needs.helper.outputs.sha256 }}
       - name: Run README 15-minute path in a clean Python 3.12 container
         shell: bash
         env:
@@ -562,7 +559,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/fleet-helper"
-          printf 'sha256=%s\n' "$(sha256sum pg-spawnd plangraph pg-policy libpg_spawnd.so tree | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          printf 'sha256=%s\n' "$(find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: pg-spawnd-release
@@ -691,12 +688,7 @@ jobs:
         uses: ./.github/actions/fleet-helper
         with:
           shared: ${{ needs.select.outputs.full == 'true' }}
-      - name: Verify the shared helper
-        if: needs.helper.result != 'skipped'
-        timeout-minutes: 3
-        env:
-          SHA256: ${{ needs.helper.outputs.sha256 }}
-        run: *verify-shared-helper
+          sha256: ${{ needs.helper.outputs.sha256 }}
       - name: Take the language policy from the helper
         timeout-minutes: 3
         shell: bash
@@ -1132,12 +1124,7 @@ jobs:
         uses: ./.github/actions/fleet-helper
         with:
           shared: ${{ needs.select.outputs.full == 'true' }}
-      - name: Verify the shared helper
-        if: needs.helper.result != 'skipped'
-        timeout-minutes: 3
-        env:
-          SHA256: ${{ needs.helper.outputs.sha256 }}
-        run: *verify-shared-helper
+          sha256: ${{ needs.helper.outputs.sha256 }}
       - uses: ./.github/actions/cache-save
         timeout-minutes: 3
         if: ${{ matrix.shard == 0 && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.fleet.outputs.cache-hit != 'true' }}
@@ -1383,6 +1370,9 @@ jobs:
       run:
         working-directory: rust
     env: *rust-linux-env
+    outputs:
+      fmt: ${{ steps.fmt.outcome }}
+      clippy: ${{ steps.clippy.outcome }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-rust
@@ -1419,6 +1409,15 @@ jobs:
           packages=(); for p in $RUST_PACKAGES; do if grep -Fxq "$p" <<< "$libraries"; then packages+=(-p "$p"); fi; done
           if [ -n "$RUST_PACKAGES" ] && [ ${#packages[@]} -eq 0 ]; then echo "no selected crate has a library"; exit 0; fi
           cargo test --doc "${packages[@]}"
+      - name: cargo fmt --check
+        id: fmt
+        if: ${{ !cancelled() && env.CI_SELF_HOSTED_RUN == '1' }}
+        run: *lint-fmt
+      - name: cargo clippy
+        id: clippy
+        if: ${{ !cancelled() && env.CI_SELF_HOSTED_RUN == '1' }}
+        env: *lint-env
+        run: *lint-clippy
       - uses: ./.github/actions/cache-save
         if: ${{ success() && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && env.CI_SELF_HOSTED_RUN != '1' && steps.rust-cache.outputs.cache-hit != 'true' }}
         with:
@@ -1920,14 +1919,39 @@ jobs:
           SELECT_PYTEST: ${{ needs.select.outputs.pytest }}
           SELECT_BASE: ${{ needs.select.outputs.base }}
           SELECT_RESULT: ${{ needs.select.result }}
-          CHECKS_RESULT: ${{ needs.new-code-lang.result }}
+          SELECT_RUST: ${{ needs.select.outputs.rust }}
+          SCRUB: ${{ needs.new-code-lang.outputs.scrub }}
+          FILE_SIZE: ${{ needs.new-code-lang.outputs.file-size }}
+          SPEC_LINKS: ${{ needs.new-code-lang.outputs.spec-links }}
+          CHANGELOG: ${{ needs.new-code-lang.outputs.changelog }}
+          FMT: ${{ needs.new-code-lang.outputs.fmt }} ${{ needs.rust-cross.outputs.fmt }}
+          CLIPPY: ${{ needs.new-code-lang.outputs.clippy }} ${{ needs.rust-cross.outputs.clippy }}
         run: |
           set -euo pipefail
-          # The gate policy knows these checks by their former jobs. The job new-code-lang runs them all, so
-          # its result stands for each; a key already in the needs object wins (the later duplicate counts).
-          if [[ "$NEEDS_JSON" == \{* ]]; then
-            alias="{\"result\":\"${CHECKS_RESULT:-missing}\"}"
-            NEEDS_JSON="{\"scrub\":$alias,\"file-size\":$alias,\"changelog-docs\":$alias,${NEEDS_JSON#\{}"
+          # The lint ran in exactly one of its two jobs, so one step of each pair succeeded.
+          if [ "${SELECT_RUST:-}" = true ] && [ -z "${SELECT_DUPLICATE:-}" ] && [ "${SELECT_RESULT:-success}" = success ]; then
+            for lint in "cargo fmt: ${FMT:-}" "cargo clippy: ${CLIPPY:-}"; do
+              case "$lint " in
+                *" failure "* | *" cancelled "*) ;;
+                *" success "*) continue ;;
+              esac
+              echo "ci-gate: Rust lint did not pass, ${lint%%:*}: ${lint#*:}" >&2
+              exit 1
+            done
+          fi
+          # The gate policy knows these checks by their former jobs; each takes the outcome of its own step. The
+          # entries come last in the object, so they decide over any earlier key of the same name.
+          if [[ "$NEEDS_JSON" == \{*\} ]]; then
+            changelog=${CHANGELOG:-skipped}
+            case "${SPEC_LINKS:-skipped}" in
+              success | skipped) ;;
+              *) changelog=$SPEC_LINKS ;;
+            esac
+            alias=
+            for check in "scrub=${SCRUB:-skipped}" "file-size=${FILE_SIZE:-skipped}" "changelog-docs=$changelog"; do
+              alias+=",\"${check%%=*}\":{\"result\":\"${check#*=}\"}"
+            done
+            NEEDS_JSON="${NEEDS_JSON%\}}$alias}"
           fi
           args=(--needs "$NEEDS_JSON" --event "$EVENT"
             --base-ref "$PR_BASE_REF" --head-ref "$PR_HEAD_REF" --labels "$PR_LABELS")
@@ -1983,6 +2007,8 @@ jobs:
           AFFECTED: ${{ needs.select.outputs.affected }}
           RUST: ${{ needs.select.outputs.rust }}
           RUST_WORKER: ${{ needs.select.outputs.rust-worker }}
+          SPEC_LINKS: ${{ needs.new-code-lang.outputs.spec-links }}
+          CHANGELOG: ${{ needs.new-code-lang.outputs.changelog }}
           PYTEST: ${{ needs.select.outputs.pytest }}
           PYTEST_PG: ${{ needs.select.outputs.pytest-postgres }}
           WINDOWS_REQUIRED: ${{ needs.select.outputs.windows-required }}
@@ -1993,7 +2019,11 @@ jobs:
             result=$(jq -r --arg job "$1" '.[$job].result // "missing"' <<< "$NEEDS_JSON")
             if [ "$result" != success ]; then echo "$1: $result" >&2; status=1; fi
           }
-          if [ "$EVENT" = pull_request ]; then require new-code-lang; fi
+          # A pull request needs the changelog and docs checks even when it reuses an earlier full run.
+          if [ "$EVENT" = pull_request ] && { [ "${CHANGELOG:-}" != success ] || [[ "${SPEC_LINKS:-}" != @(success|skipped) ]]; }; then
+            echo "changelog-docs: changelog ${CHANGELOG:-missing}, spec links ${SPEC_LINKS:-missing}" >&2
+            status=1
+          fi
           if [ "$SELECT_RESULT" != success ] || [ -n "$DUPLICATE" ]; then exit "$status"; fi
           if [ "$RUST" = true ]; then
             require rust-cross
@@ -2012,7 +2042,7 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
           PUSH_AFTER: ${{ github.sha }}
-          EARLY: ${{ needs.new-code-lang.result }}
+          EARLY: ${{ needs.new-code-lang.outputs.trailers }}
         run: |
           set -euo pipefail
           # The job new-code-lang ran this same check beside the suites; a run where it did not succeed checks here.
@@ -2032,7 +2062,10 @@ jobs:
             exit 0
           fi
           git show "$BASE:tools/ci_commit_gate.py" > "$RUNNER_TEMP/ci_commit_gate_base.py"
-          python3 "$RUNNER_TEMP/ci_commit_gate_base.py" check --base "$BASE" --head "$HEAD" --exempt tools/ci_commit_exempt.txt
+          # The checker builds its Plan-Item coverage program from the checkout it stands in: the base commit's.
+          base_tree=$(mktemp -d)
+          git worktree add --detach --quiet "$base_tree" "$BASE"
+          (cd "$base_tree" && python3 "$RUNNER_TEMP/ci_commit_gate_base.py" check --base "$BASE" --head "$HEAD" --exempt tools/ci_commit_exempt.txt)
       # The trusted verifier of a computed GO (land-train go-verify): it refuses evidence with a skipped or
       # missing job, a moved head, a stale base or an operator-class path without a grant. The collector
       # writes the evidence file of the train pull request to GO_EVIDENCE; without one there is no GO to
@@ -2050,11 +2083,11 @@ jobs:
           if [ -n "${CI_BASE_POLICY:-}" ]; then
             "$CI_BASE_POLICY" land-train go-verify --evidence "$GO_EVIDENCE"
           else
-            # No prebuilt program: build it from the base commit, the first parent of this merge checkout.
+            # No prebuilt program: build it in the base commit's tree, the first parent of this merge checkout.
             source=$(mktemp -d)
             trap 'rm -rf "$source"' EXIT
             git archive HEAD^1 | tar -xf - -C "$source"
-            cargo run --locked --quiet --manifest-path "$source/rust/Cargo.toml" -p plangraph-cli --bin plangraph -- land-train go-verify --evidence "$GO_EVIDENCE"
+            (cd "$source" && cargo run --locked --quiet --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- land-train go-verify --evidence "$GO_EVIDENCE")
           fi
       # A pull request that raises the keeper schema version must name it: its body holds the standalone line
       # `MIGRATION <version>` (merge-batch writes it; land copies it into the GO row and refuses a GO without it).
@@ -2066,7 +2099,7 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          EARLY: ${{ needs.new-code-lang.result }}
+          EARLY: ${{ needs.new-code-lang.outputs.migration }}
         run: |
           set -euo pipefail
           # The job new-code-lang ran this same rule beside the suites; a run where it did not succeed checks here.

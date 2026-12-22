@@ -241,7 +241,7 @@ A merge resolution that removes a test needs its own `Test-Removal: D-<id>`
 trailer, including when a later commit restores the test.
 
 CI job ids stay fixed; each job's display name and the per-job audit are in [the CI gate page](docs/ci-gate.md).
-`tools/merge_batch_land.py` names no job for the small checks: they run in `new-code-lang`, which `ci-gate` requires.
+`tools/merge_batch_land.py` requires `New code is Rust`: that job runs all the small checks, and `ci-gate` requires each of them.
 
 plangraph is public; the plans it tracks usually are not. Keep that difference clean.
 

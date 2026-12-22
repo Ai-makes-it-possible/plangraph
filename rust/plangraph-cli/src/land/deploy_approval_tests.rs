@@ -46,6 +46,7 @@ fn valid_evidence(head: &str, tree: &str) -> Evidence {
             repo: "fleet/plangraph".into(),
             workflow: WORKFLOW_PATH.into(),
             workflow_sha256: pins.workflow_sha256.clone(),
+            candidate_matrix: None,
             event: EVENT.into(),
             run_id: 99,
             attempt: 1,

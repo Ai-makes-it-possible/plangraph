@@ -160,11 +160,11 @@ fn test_workflow_gate_needs_every_always_job() {
         .unwrap()
         .strip_suffix(']')
         .unwrap();
-    // One job runs every always-on check; the gate step lets its result stand for each of them.
+    // One job runs every always-on check; the gate step gives each former job the outcome of its step.
     let checks = "new-code-lang";
     assert!(dependencies.split(", ").any(|item| item == checks));
     for name in always.into_iter().filter(|&name| name != checks) {
-        assert!(gate.contains(&format!("\\\"{name}\\\":$alias")), "{name}");
+        assert!(gate.contains(&format!("\"{name}=")), "{name}");
     }
     let job = workflow_job(checks);
     assert!(job.lines().any(|line| line == "    needs: select"));

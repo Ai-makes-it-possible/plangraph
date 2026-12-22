@@ -165,7 +165,7 @@ fn run_gate(
             });
     }
     let mut needs = json!({"select": {"result": "success", "outputs": outputs}});
-    for job in ["scrub", "file-size", "new-code-lang", "changelog-docs"]
+    for job in ["new-code-lang"]
         .into_iter()
         .chain(SUITES.into_iter().filter(|&job| outputs[job] == "true"))
     {
@@ -177,6 +177,7 @@ fn run_gate(
         .args(["-c", gate["run"].as_str().unwrap()])
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
+        .envs(["SCRUB", "FILE_SIZE", "CHANGELOG"].map(|check| (check, "success")))
         .env("CI_BASE_POLICY", policy)
         .env("EVENT", event)
         .env("PR_BASE_REF", "main")

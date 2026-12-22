@@ -11,6 +11,12 @@ use std::process::Command;
 #[path = "ci_workflow_rules/docs_only.rs"]
 mod docs_only;
 #[cfg(target_os = "linux")]
+#[path = "ci_workflow_rules/gate_outcomes.rs"]
+mod gate_outcomes;
+#[cfg(target_os = "linux")]
+#[path = "ci_workflow_rules/helper_digest.rs"]
+mod helper_digest;
+#[cfg(target_os = "linux")]
 #[path = "ci_workflow_rules/one_build.rs"]
 mod one_build;
 #[path = "ci_workflow_rules/pull_request.rs"]
@@ -349,6 +355,15 @@ fn only_the_expected_jobs_may_run_on_a_workstation_runner() {
         "rust-windows-core",
     ];
     let wf = workflow();
+    // With the pool on, the lint runs in the pool job rust-cross; the hosted job reads the same switch.
+    let pool = format!("${{{{ ({linux}) && '1' || '0' }}}}");
+    for job in ["new-code-lang", "rust-cross"] {
+        assert_eq!(
+            wf["jobs"][job]["env"]["CI_SELF_HOSTED_RUN"],
+            pool.as_str(),
+            "{job}"
+        );
+    }
     let mut seen = vec![];
     for (id, job) in jobs(&wf) {
         let runner = job["runs-on"].as_str().unwrap();

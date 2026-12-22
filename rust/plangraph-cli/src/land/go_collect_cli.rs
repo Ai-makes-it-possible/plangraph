@@ -9,6 +9,8 @@ use crate::keeper_commit_map::Aliases;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, path::Path, process::Command};
 
+const MATRIX_PATH: &str = "deploy/ci-watch/matrix.toml";
+
 /// Read project-scoped GO decisions with their literal heads, including historical matches.
 pub(super) fn approvals(
     text: &str,
@@ -178,6 +180,10 @@ pub(super) fn collect_live(
         );
         let tree = git::out(repo, &["rev-parse", &format!("{head}^{{tree}}")])?;
         let workflow = git::bytes(repo, &["show", &format!("{head}:{WORKFLOW_PATH}")])?;
+        let candidate_matrix = git::bytes(repo, &["show", &format!("{head}:{MATRIX_PATH}")])
+            .ok()
+            .map(|text| main_gh::matrix_from_toml(&String::from_utf8_lossy(&text)))
+            .transpose()?;
         let paths = git::bytes(
             repo,
             &[
@@ -208,6 +214,7 @@ pub(super) fn collect_live(
         Ok(Local {
             tree,
             workflow_sha256: format!("{:x}", Sha256::digest(workflow)),
+            candidate_matrix,
             approvals: decision_ledger(data, observed)?,
             delta,
             changed_paths,

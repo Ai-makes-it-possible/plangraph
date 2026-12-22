@@ -1,6 +1,7 @@
 use super::main_gh::*;
 use super::main_state::*;
 use crate::ci_watch::github::Github;
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 
 const README_JOB: &str = "Clean container: README 15-minute path";
@@ -108,6 +109,11 @@ impl Github for Fixture {
         self.calls.push(endpoint.to_owned());
         if endpoint == "git/ref/heads/main" {
             return Ok(json!({"object": {"sha": TIP}}));
+        }
+        if endpoint.starts_with("contents/") {
+            return Ok(contents(include_str!(
+                "../../../../.github/workflows/tests.yml"
+            )));
         }
         if endpoint.starts_with("git/commits/") {
             return Ok(json!({"tree": {"sha": TREE}}));
@@ -658,4 +664,129 @@ fn when_either_status_has_no_time_the_apis_newest_first_order_stands() {
             .unwrap()
             .fast
     );
+}
+
+/// A contents-API answer for a workflow file, with the line breaks GitHub puts into the encoding.
+fn contents(workflow: &str) -> Value {
+    let encoded = STANDARD.encode(workflow);
+    let lines: Vec<_> = encoded
+        .as_bytes()
+        .chunks(60)
+        .map(|chunk| std::str::from_utf8(chunk).unwrap())
+        .collect();
+    json!({"encoding": "base64", "content": lines.join("\n")})
+}
+
+/// A workflow from before the small jobs were merged.
+const FORMER_WORKFLOW: &str = "jobs:
+  scrub:
+    name: 'Public scrub: no private names or secrets'
+  file-size:
+    name: 'File size limit (400 lines)'
+  changelog-docs:
+    name: 'Changelog fragment and docs'
+  rust-lint:
+    name: 'Rust lint: fmt and clippy'
+";
+const FORMER_JOBS: [&str; 4] = [
+    "Public scrub: no private names or secrets",
+    "File size limit (400 lines)",
+    "Changelog fragment and docs",
+    "Rust lint: fmt and clippy",
+];
+
+/// The inventory follows the workflow of the judged commit, not the newest list.
+#[test]
+fn main_state_reads_the_job_inventory_from_the_workflow_of_the_commit() {
+    let matrix = matrix_from_toml(MATRIX).unwrap();
+    let former = matrix.for_workflow(FORMER_WORKFLOW);
+    for tier in ["self", "hosted", "fast"] {
+        for job in FORMER_JOBS {
+            assert!(!matrix.tiers[tier].contains_key(job), "{tier}: {job}");
+            let required = tier != "fast" || job != "Rust lint: fmt and clippy";
+            assert_eq!(
+                former.tiers[tier].contains_key(job),
+                required,
+                "{tier}: {job}"
+            );
+        }
+    }
+    let current = include_str!("../../../../.github/workflows/tests.yml");
+    assert_eq!(matrix.for_workflow(current).tiers, matrix.tiers);
+
+    let run = |names: Vec<&String>| Run {
+        id: 1,
+        event: "push".into(),
+        attempts: vec![Attempt {
+            number: 1,
+            status: "completed".into(),
+            conclusion: Some("success".into()),
+            started: 1,
+            concluded: 2,
+            tier: "hosted".into(),
+            jobs: names
+                .into_iter()
+                .map(|name| Job {
+                    name: name.clone(),
+                    conclusion: Some("success".into()),
+                    partial_log: false,
+                    tests: vec![],
+                })
+                .collect(),
+        }],
+        refname: "main".into(),
+        fast: false,
+    };
+    let merged = run(matrix.tiers["hosted"].keys().collect());
+    assert_eq!(
+        evaluate(&matrix, std::slice::from_ref(&merged), 0, 10, 1800),
+        State::Green
+    );
+    let lacking = evaluate(&former, &[merged], 0, 10, 1800);
+    assert!(matches!(lacking, State::Red { .. }), "{lacking:?}");
+    let complete = run(former.tiers["hosted"].keys().collect());
+    assert_eq!(evaluate(&former, &[complete], 0, 10, 1800), State::Green);
+}
+
+/// The GitHub source reads that workflow at the judged commit; an unreadable one proves nothing.
+#[test]
+fn the_github_source_takes_the_inventory_from_the_contents_of_the_tip() {
+    struct Former(bool, Vec<String>);
+    impl Github for Former {
+        fn pages(&mut self, _: &str, _: Option<&str>) -> Result<Vec<Value>, String> {
+            Err("no pages".into())
+        }
+        fn page(&mut self, _: &str, _: Option<&str>) -> Result<Vec<Value>, String> {
+            Err("no page".into())
+        }
+        fn log(&mut self, _: u64) -> Result<String, String> {
+            Err("no logs".into())
+        }
+        fn rerun(&mut self, _: u64) -> Result<(), String> {
+            Err("no rerun".into())
+        }
+        fn value(&mut self, endpoint: &str) -> Result<Value, String> {
+            self.1.push(endpoint.to_owned());
+            Ok(if self.0 {
+                contents(FORMER_WORKFLOW)
+            } else {
+                json!({})
+            })
+        }
+    }
+    let matrix = matrix_from_toml(MATRIX).unwrap();
+    let mut source = GhSource {
+        gh: Former(true, vec![]),
+        branch: "main".into(),
+        now: || 1_800_000_000,
+        land_app: None,
+    };
+    let read = source.inventory(TIP, &matrix).unwrap();
+    assert_eq!(read, matrix.for_workflow(FORMER_WORKFLOW));
+    assert_eq!(
+        source.gh.1,
+        [format!("contents/.github/workflows/tests.yml?ref={TIP}")]
+    );
+    source.gh.0 = false;
+    assert!(source.inventory(TIP, &matrix).is_err());
 }

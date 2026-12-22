@@ -62,14 +62,38 @@ impl Run {
 }
 
 /// The expected jobs per runner tier, each with the suite it belongs to.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Matrix {
     pub tiers: BTreeMap<String, BTreeMap<String, String>>,
     #[serde(default)]
     pub optional: BTreeSet<String>,
+    /// Per tier, the jobs a commit's own workflow may still declare from before they were merged away.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub legacy: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl Matrix {
+    /// The inventory of the commit whose workflow file is `workflow`: a tier's legacy jobs are required of it
+    /// when it declares every one of them.
+    pub fn for_workflow(&self, workflow: &str) -> Matrix {
+        let declared: BTreeSet<&str> = workflow
+            .lines()
+            .filter_map(|line| line.strip_prefix("    name: "))
+            .map(|name| name.trim().trim_matches(['\'', '"']))
+            .collect();
+        let mut matrix = self.clone();
+        for (tier, jobs) in &self.legacy {
+            if jobs.keys().all(|job| declared.contains(job.as_str())) {
+                matrix
+                    .tiers
+                    .entry(tier.clone())
+                    .or_default()
+                    .extend(jobs.clone());
+            }
+        }
+        matrix
+    }
+
     fn suite<'a>(&'a self, tier: &str, job: &'a str) -> Option<&'a str> {
         self.tiers.get(tier)?.get(job).map(String::as_str)
     }
@@ -460,6 +484,10 @@ pub trait Source {
     fn branch(&self) -> String {
         "main".into()
     }
+    /// The job inventory that proves the commit `tip`, by the content of its workflow.
+    fn inventory(&mut self, _tip: &str, matrix: &Matrix) -> Result<Matrix, String> {
+        Ok(matrix.clone())
+    }
 }
 
 /// The keeper's record of when a tip was first observed.
@@ -487,7 +515,8 @@ fn signature(runs: &[Run]) -> Vec<(u64, u32, String)> {
 fn pass(
     source: &mut impl Source,
     ledger: &mut impl TipLedger,
-) -> Result<(String, Vec<Run>, i64, i64), String> {
+    matrix: &Matrix,
+) -> Result<(String, Vec<Run>, i64, i64, Matrix), String> {
     let tip = source.tip().map_err(|e| format!("read ref: {e}"))?;
     let known = ledger.last();
     let now = source.now();
@@ -508,7 +537,10 @@ fn pass(
     if signature(&first) != signature(&second) {
         return Err("runs changed during the read".into());
     }
-    Ok((tip, second, first_seen, t))
+    let inventory = source
+        .inventory(&tip, matrix)
+        .map_err(|e| format!("job inventory: {e}"))?;
+    Ok((tip, second, first_seen, t, inventory))
 }
 
 /// Main's state with evidence. A ref without forward-only protection answers at once; three failed or
@@ -531,10 +563,10 @@ pub fn observe(source: &mut impl Source, ledger: &mut impl TipLedger, matrix: &M
     }
     let mut failing = String::new();
     for _ in 0..TRIES {
-        match pass(source, ledger) {
-            Ok((tip, runs, first_seen, t)) => {
+        match pass(source, ledger, matrix) {
+            Ok((tip, runs, first_seen, t, inventory)) => {
                 let now = source.now();
-                let state = evaluate_for(&source.branch(), matrix, &runs, first_seen, now, t);
+                let state = evaluate_for(&source.branch(), &inventory, &runs, first_seen, now, t);
                 return Answer {
                     tip,
                     state,

@@ -31,6 +31,7 @@ GREEN = ("pass", "skipping")
 # tests.yml). The API reports the display name; the id still counts for runs of older heads.
 JOB_DISPLAY = {
     "select": "Select suites for this change",
+    "new-code-lang": "New code is Rust",
     "browser": "UI tests in headless Chromium",
     "rust": "Rust workspace on Linux: fmt, clippy, tests",
     "rust-worker": "Rust worker crate: fmt, clippy, tests",

@@ -28,7 +28,7 @@ fn repository_guards_gate_pull_requests_without_affected_rust() {
     assert_eq!(check["env"]["EVENT"], "${{ github.event_name }}");
     let script = check["run"].as_str().unwrap();
     let requirement = script
-        .find("if [ \"$EVENT\" = pull_request ]; then require new-code-lang; fi")
+        .find("echo \"changelog-docs: changelog ${CHANGELOG:-missing}")
         .unwrap();
     assert!(requirement < script.find("[ -n \"$DUPLICATE\" ]").unwrap());
     assert!(script.contains("[ -n \"$DUPLICATE\" ]; then exit \"$status\""));
