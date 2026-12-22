@@ -5,6 +5,9 @@ use crate::{
     errors::{RefusalKind, ToolError},
     placement::{parameter, Args},
 };
+use pg_worker_core::test_postgres::{
+    local_status, request_bit, request_repo, Requirements, Status, UNAVAILABLE,
+};
 use serde_json::Value;
 use std::{
     io::{Read, Write},
@@ -13,11 +16,12 @@ use std::{
 
 const USAGE: &str = "usage: pg-spawnd lane-admit --state PATH (JSON {prompt, card} on stdin)";
 /// The refusal reasons of the lane guard, as they open a refusal message.
-const REASONS: [&str; 4] = [
+const REASONS: [&str; 5] = [
     "lane_unreadable",
     "lane_collision",
     "lane_too_many_keys",
     "keeper_lanes_unknown",
+    UNAVAILABLE,
 ];
 
 /// The stable reason a refusal message opens with, when the lane guard refused.
@@ -76,30 +80,6 @@ fn execute_with(
     writeln!(out, "{}", admitted["card"]).map_err(|error| error.to_string())
 }
 
-/// The item keys a launch card names: its singular `item_key` (else `item`, else the key the
-/// spawner inherits from `PLANGRAPH_SPAWN_ITEM`, the precedence of the run record) and each
-/// member of a batch card, those the record grammar accepts.
-pub(crate) fn card_keys(card: &Value, inherited: Option<String>) -> Vec<String> {
-    let blank = |value: &Value| value.is_null() || value.as_str() == Some("");
-    let singular = [&card["item_key"], &card["item"]];
-    let mut keys: Vec<String> = if singular.into_iter().all(blank) {
-        inherited.into_iter().collect()
-    } else {
-        singular
-            .into_iter()
-            .filter_map(|value| value.as_str().map(str::to_owned))
-            .collect()
-    };
-    keys.extend(
-        card["item_keys"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|value| value.as_str().map(str::to_owned)),
-    );
-    keys.retain(|key| crate::records::valid_item(key));
-    keys
-}
 /// Refuse a native writer for an item key another live writer run holds, naming the run; a run
 /// whose liveness cannot be decided refuses with the reason `lane_unreadable`. Check only: the admitted
 /// keys replace the card's `item_keys`, with the mark that they were admitted; any `item_keys`
@@ -129,9 +109,11 @@ fn admit_with(
     let prompt = args["prompt"]
         .as_str()
         .ok_or_else(|| parameter("prompt must be a string"))?;
-    let extra = card_keys(card, inherited_item);
+    let extra = pg_worker_core::writer_batch_input::card_keys(card, inherited_item.as_deref())
+        .map_err(parameter)?;
     let keys = launch_keys(prompt, &extra).map_err(parameter)?;
-    let repo = card["repo"].as_str().map(Path::new);
+    let repo = request_repo(card).map_err(parameter)?;
+    check_postgres_fixture(repo, card, &keys, local_status)?;
     let reason = card
         .get("lane_override_reason")
         .map(|value| {
@@ -164,6 +146,58 @@ fn admit_with(
         card.insert("lane_override".into(), Value::String(reason));
     }
     Ok(admitted)
+}
+
+/// Resolve requirements for the real roster and probe the destination before lane admission.
+fn check_postgres_fixture(
+    repo: Option<&Path>,
+    card: &Value,
+    keys: &[String],
+    probe: impl FnOnce(&Path) -> Status,
+) -> Result<(), ToolError> {
+    let explicit = request_bit(card).map_err(parameter)?;
+    let repo = repo.unwrap_or(Path::new("."));
+    let specs = (!keys.is_empty())
+        .then(|| Requirements::new(repo))
+        .transpose()
+        .map_err(parameter)?;
+    let pinned = specs
+        .as_ref()
+        .map(|specs| specs.batch(keys))
+        .transpose()
+        .map_err(parameter)?
+        .unwrap_or_default();
+    if explicit || pinned {
+        let checkout;
+        let project = if let Some(specs) = &specs {
+            specs.repo()
+        } else {
+            checkout = Requirements::checkout_root(repo).map_err(parameter)?;
+            &checkout
+        };
+        let status = probe(project);
+        if status != Status::Present {
+            #[cfg(target_os = "linux")]
+            let detected_host = pg_spawnd::session::local_hostname;
+            #[cfg(not(target_os = "linux"))]
+            let detected_host = || std::env::var("COMPUTERNAME").unwrap_or_default();
+            let host = std::env::var("PLANGRAPH_HOST_NAME")
+                .ok()
+                .filter(|name| pg_worker_core::fleet_series::valid_host(name))
+                .unwrap_or_else(detected_host);
+            let host = if pg_worker_core::fleet_series::valid_host(&host) {
+                &host
+            } else {
+                "unknown"
+            };
+            return Err(ToolError::Refused {
+                kind: RefusalKind::Lane(UNAVAILABLE),
+                message: format!("{UNAVAILABLE}: {host}: {}", status.label()),
+                legs: vec![],
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Admit against fixture run records and a Keeper response with no open lanes.

@@ -100,6 +100,13 @@ pub(crate) fn config_root() -> PathBuf {
         .unwrap_or_default()
         .join("plangraph")
 }
+/// Identify the configured owner of the local supervisor's records.
+pub(crate) fn local_host() -> Option<String> {
+    HostRegistry::load(&config_root().join("hosts.json"))
+        .ok()
+        .map(|r| r.self_host().id.clone())
+}
+
 pub(crate) fn repos() -> BTreeMap<String, RepoEntry> {
     HostRegistry::load(&config_root().join("hosts.json"))
         .map(|r| r.self_host().repos.clone())

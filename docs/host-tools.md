@@ -20,6 +20,10 @@ well-known include files that match its system protoc and repeat the check.
 Temporal builds use the SDK's vendored descriptor compiler. Verify the worker
 build during the Dell push-gate probe with its normal shared Cargo target.
 
+Standalone `plangraph-cli` and `pg-spawnd` builds both preserve JSON object
+order when serializing part-credit generations. The outbox checks those
+bytes against the producer's stored digests before replay.
+
 Build `pg-disk-hygiene` with `cd rust && cargo build -p pg-worker-core --bin
 pg-disk-hygiene --bin pg-process-cwds --release`, using the environment's shared `CARGO_TARGET_DIR`.
 
@@ -743,3 +747,27 @@ contention. A timeout leaves the previous findings intact and reports the inbox
 error alongside the original release outcome.
 
 See the [host release runbook](../deploy/systemd/README.md#host-release-binaries).
+
+## Writer PostgreSQL test readiness
+
+The worker-only fixture uses PostgreSQL 16 server tools and the test checkout's
+Python and psycopg. In the Plangraph checkout, run
+`plangraph host-sync --install-env writer-test-postgres` as the writer account
+after the site package provisioner installs the tools. The manifest then
+activates `plangraph-writer-test-postgres.service`.
+
+Run `pg-host-readiness --project PATH --registry FILE --state DIR --json` on
+the actual writer host. Use the current Plangraph checkout for `PATH`, the
+registry at `~/.config/plangraph/hosts.json` for `FILE`, and the state directory
+at `~/.local/state/plangraph` for `DIR`. The `postgres_test_fixture` field
+contains a fixed category such as `present`, `missing_tools`, or `connection_failed`. Fixture
+availability is independent of general host readiness and does not affect the
+JSON `ok` field. The registry binds the
+observation to its `self` host. If the periodic sampler publishes only legacy
+fields, rerun this command on the destination immediately before ranking
+fixture-required work.
+
+For provisioning from another directory, pass `--project PATH` to
+`host-sync --install-env writer-test-postgres`. Deployment passes the selected
+checkout so provisioning can use its test interpreter. An explicit `PG_BIN`
+must identify a complete PostgreSQL 16 tool directory.

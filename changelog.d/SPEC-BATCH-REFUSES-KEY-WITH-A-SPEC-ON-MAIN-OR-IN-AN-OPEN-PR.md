@@ -1,0 +1,1 @@
+- Refuse proposed spec batches when a requested Markdown spec is on origin/main or touched by an open pull request.
