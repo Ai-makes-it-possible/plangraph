@@ -836,10 +836,9 @@ mod tests {
         assert!(apply_facts(f.clone(), &[], &p, 1001, false, Some("other"), None).is_err());
         let stale = json!([{"provider":"codex","connection_id":"a","window_key":"day","created_at":1,"remaining_percentage":99}]);
         p.quota_max_age_seconds = 100;
+        // A stale row is no reading: the sample keeps its own quota, which is above the floor.
         let actual = apply_facts(f, &[], &p, 1001, false, None, Some(&stale)).unwrap();
-        assert_eq!(
-            admit(&actual, &p),
-            Admission::Refuse("provider_quota".into())
-        );
+        assert_eq!(actual.quota_remaining_percent, Some(80.0));
+        assert_eq!(admit(&actual, &p), Admission::Admit);
     }
 }
