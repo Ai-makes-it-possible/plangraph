@@ -59,6 +59,8 @@ test("what was taken is said only after a read of the answers that was made afte
   await app.open(`#/questions/${COLOUR}`)
   const sentence = page.getByTestId("otherwise")
   await expect(sentence).toHaveText("Without your answer by 2030-01-05: Blue.")
+  // The button stands there only once the state has been read.
+  await expect(page.getByRole("button", { name: "Save answer" })).toBeVisible()
   service.unread = 500
   await page.clock.fastForward(121_000)
   await expect(page.getByTestId("question-view")).toContainText("Deadline 2030-01-05, over")
