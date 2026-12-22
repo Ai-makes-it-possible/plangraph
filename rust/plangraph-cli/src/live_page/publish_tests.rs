@@ -93,3 +93,29 @@ fn publish_copies_assets_and_preserves_the_page_inode() {
         assert_eq!(fs::read_to_string(&served).unwrap(), duplicate);
     }
 }
+
+/// The nginx example protects each served asset with the page's authentication rules.
+#[test]
+fn graph_libraries_share_plan_page_authentication() {
+    let config = include_str!("../../../../deploy/nginx/plan-page.conf.example");
+    let blocks = config
+        .split("location ")
+        .skip(1)
+        .map(|block| block.split('}').next().unwrap());
+    let mut protected = 0;
+    for block in blocks {
+        if !block
+            .lines()
+            .any(|line| line.trim_start().starts_with("alias "))
+        {
+            continue;
+        }
+        assert!(block
+            .lines()
+            .any(|line| line.trim_start().starts_with("auth_basic \"")));
+        assert!(block.contains("auth_basic_user_file "));
+        assert!(!block.contains("satisfy any"));
+        protected += 1;
+    }
+    assert_eq!(protected, 2);
+}
