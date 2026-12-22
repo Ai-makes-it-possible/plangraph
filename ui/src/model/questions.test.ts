@@ -163,8 +163,8 @@ describe("what happens without an answer", () => {
     unanswered(list([item("Q", "open", { ...ready, choices: { ...choices, ...over }, description: parts(...lines) })])[0]!, known, NOW)
 
   test("the default, with the day until which an answer counts", () => {
-    expect(says({ deadline: "2030-01-10" })).toEqual({ sentence: "Without your answer by 2030-01-10: Blue.", short: "No answer by 2030-01-10: Blue" })
-    expect(says({})).toEqual({ sentence: "Without your answer: Blue.", short: "No answer: Blue" })
+    expect(says({ deadline: "2030-01-10" })).toEqual({ sentence: "Without your answer by 2030-01-10: Blue.", short: "If you do not answer by 2030-01-10: Blue" })
+    expect(says({})).toEqual({ sentence: "Without your answer: Blue.", short: "If you do not answer: Blue" })
   })
 
   test("after the day it says what was taken, but only once it is known that no answer came", () => {
@@ -176,7 +176,7 @@ describe("what happens without an answer", () => {
   })
 
   test("the reason for no default, and nothing where there is neither", () => {
-    const waits = { sentence: "Without your answer this waits: both work.", short: "No answer: it waits" }
+    const waits = { sentence: "Without your answer this waits: both work.", short: "If you do not answer: it waits" }
     expect(says({ default: null }, ["No default: both work."])).toEqual(waits)
     // A default that is no option counts as missing.
     expect(says({ default: "z", deadline: "2030-01-09" }, ["No default: both work."])).toEqual(waits)

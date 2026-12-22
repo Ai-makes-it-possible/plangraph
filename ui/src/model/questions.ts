@@ -97,13 +97,13 @@ export const isOver = (deadline: string, now: number) => deadline < new Date(now
 export function unanswered({ item, parts }: Question, known: boolean, now: number): { sentence: string; short: string } | null {
   const { choices } = item
   const taken = choices?.options.find((option) => option.id === choices.default)?.label
-  if (!taken) return parts.noDefault ? { sentence: `Without your answer this waits: ${parts.noDefault}`, short: "No answer: it waits" } : null
+  if (!taken) return parts.noDefault ? { sentence: `Without your answer this waits: ${parts.noDefault}`, short: "If you do not answer: it waits" } : null
   const by = choices!.deadline
-  if (!by) return { sentence: `Without your answer: ${taken}.`, short: `No answer: ${taken}` }
+  if (!by) return { sentence: `Without your answer: ${taken}.`, short: `If you do not answer: ${taken}` }
   if (known && isOver(by, now)) {
     return { sentence: `No answer came by ${by}, so this was taken: ${taken}. You can still change it.`, short: `Taken after ${by}: ${taken}` }
   }
-  return { sentence: `Without your answer by ${by}: ${taken}.`, short: `No answer by ${by}: ${taken}` }
+  return { sentence: `Without your answer by ${by}: ${taken}.`, short: `If you do not answer by ${by}: ${taken}` }
 }
 
 /** The three parts of the page. Only what `waiting` holds is counted in the menu. */
