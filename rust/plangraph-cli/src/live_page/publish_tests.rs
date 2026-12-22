@@ -187,28 +187,36 @@ fn publish_refuses_symlinked_library_directory_asset_and_page() {
     }
 }
 
-/// The nginx example protects each served asset with the page's authentication rules.
+/// The nginx example asks for the login in every location that is not a bare redirect.
 #[test]
-fn graph_libraries_share_plan_page_authentication() {
-    let config = include_str!("../../../../deploy/nginx/plan-page.conf.example");
+fn every_served_plan_location_requires_a_login() {
+    let config: String = include_str!("../../../../deploy/nginx/plan-page.conf.example")
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .map(|line| format!("{line}\n"))
+        .collect();
     let blocks = config
         .split("location ")
         .skip(1)
         .map(|block| block.split('}').next().unwrap());
     let mut protected = 0;
     for block in blocks {
-        if !block
+        if block
             .lines()
-            .any(|line| line.trim_start().starts_with("alias "))
+            .any(|line| line.trim_start().starts_with("return 301 "))
         {
             continue;
         }
         assert!(block
             .lines()
             .any(|line| line.trim_start().starts_with("auth_basic \"")));
-        assert!(block.contains("auth_basic_user_file "));
-        assert!(!block.contains("satisfy any"));
+        assert!(block
+            .lines()
+            .any(|line| line.trim_start().starts_with("auth_basic_user_file /")));
+        for open in ["satisfy any", "auth_basic off", "allow all"] {
+            assert!(!block.contains(open), "{open}: {block}");
+        }
         protected += 1;
     }
-    assert_eq!(protected, 2);
+    assert_eq!(protected, 4);
 }
