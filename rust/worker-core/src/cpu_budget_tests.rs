@@ -68,6 +68,13 @@ fn a_clock_jump_after_sleep_or_a_stall_narrows() {
             (State::Present, "clock_jump")
         );
     }
+    // A step back that the monotonic advance would hide if the sign were dropped.
+    let mut machine = Machine::default();
+    feed(&mut machine, 100, Ok(4000));
+    assert!(machine.tick(Clock {
+        mono: Duration::from_millis(100_500),
+        wall: Duration::from_secs(1_000_090),
+    }));
     // Both clocks advance but the loop did not run.
     let mut machine = Machine::default();
     feed(&mut machine, 100, Ok(4000));
@@ -75,8 +82,9 @@ fn a_clock_jump_after_sleep_or_a_stall_narrows() {
     assert_eq!(machine.state(), State::Present);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
-fn the_budget_file_caps_cores_and_a_stale_or_bad_file_falls_back() {
+fn the_budget_file_holds_for_its_writer_and_a_stale_or_bad_file_falls_back() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(FILE_NAME);
     assert_eq!(cap_from(&path, 100), None, "no file is an unmanaged host");
@@ -87,11 +95,33 @@ fn the_budget_file_caps_cores_and_a_stale_or_bad_file_falls_back() {
         idle_s: Some(1900),
         reason: "idle".into(),
         at: 1000,
+        writer: Writer::this_process(),
     };
+    assert!(!budget.writer.boot.is_empty());
     budget.write(&path).unwrap();
     assert_eq!(cap_from(&path, 1020), Some(24));
     assert_eq!(cap_from(&path, 1021), Some(4), "older than 20 s");
-    assert_eq!(cap_from(&path, 900), Some(4), "written in the future");
+    assert_eq!(cap_from(&path, 999), Some(4), "written in the future");
+    let own = budget.writer.clone();
+    for writer in [
+        Writer {
+            boot: "another boot".into(),
+            ..own.clone()
+        },
+        Writer {
+            start: own.start + 1,
+            ..own.clone()
+        },
+        Writer {
+            pid: u32::MAX,
+            ..own.clone()
+        },
+    ] {
+        budget.writer = writer;
+        budget.write(&path).unwrap();
+        assert_eq!(cap_from(&path, 1000), Some(4), "{:?}", budget.writer);
+    }
+    budget.writer = own;
     budget.cores = 0;
     budget.write(&path).unwrap();
     assert_eq!(cap_from(&path, 1000), Some(1));
@@ -99,7 +129,12 @@ fn the_budget_file_caps_cores_and_a_stale_or_bad_file_falls_back() {
     assert_eq!(cap_from(&path, 1000), Some(6));
     std::fs::remove_file(&path).unwrap();
     std::fs::create_dir(&path).unwrap();
-    assert_eq!(cap_from(&path, 1000), Some(6), "unreadable");
+    assert_eq!(cap_from(&path, 1000), Some(6), "not a file");
+    std::fs::remove_dir(&path).unwrap();
+    let pipe = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: the path is a NUL-terminated string that outlives the call.
+    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+    assert_eq!(cap_from(&path, 1000), Some(6), "a pipe is not opened");
 }
 
 #[test]

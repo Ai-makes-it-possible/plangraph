@@ -51,7 +51,9 @@ mod linux {
                 .join(FILE_NAME),
             record: state.join("plangraph/owner-cpu.json"),
             proc: path_from("PG_OWNER_CPU_PROC", || "/proc".into()),
-            online: "/sys/devices/system/cpu/online".into(),
+            online: path_from("PG_OWNER_CPU_ONLINE", || {
+                "/sys/devices/system/cpu/online".into()
+            }),
         })
     }
 
@@ -72,7 +74,7 @@ mod linux {
         let line = match args {
             ["watch"] => return watch(out),
             ["status"] => status(&paths()?),
-            ["failsafe"] => account()?.failsafe(mode()?)?,
+            ["failsafe"] => account()?.failsafe()?,
             ["release"] => account()?.release()?,
             _ => return Err(USAGE.into()),
         };
@@ -81,10 +83,13 @@ mod linux {
 
     /// Run until the service manager stops the process.
     fn watch(out: &mut dyn Write) -> Result<(), String> {
-        let mode = mode()?;
-        let (mut watcher, lines) = Watcher::start(mode, account()?)?;
+        let mode = mode();
+        let mut lines = Vec::new();
+        let started = Watcher::start(mode.clone(), account()?, &mut lines);
         print(out, &lines)?;
-        notify("READY=1")?;
+        let mut watcher = started?;
+        let mode = mode?;
+        let mut ready = false;
         let program = path_from("PG_OWNER_CPU_PROBE", windows_powershell);
         let mut probe = (mode != Mode::Off).then(|| Probe::powershell(program));
         let started = Instant::now();
@@ -101,6 +106,13 @@ mod linux {
                 probe.restart();
             }
             print(out, &step.lines)?;
+            if !ready {
+                if !watcher.complete() {
+                    return Err("owner-cpu: the first step left threads wide".into());
+                }
+                notify("READY=1")?;
+                ready = true;
+            }
             notify("WATCHDOG=1")?;
             std::thread::sleep(TICK);
         }

@@ -13,12 +13,14 @@ fn command(root: &Path, mode: &str, args: &[&str]) -> Command {
     for directory in ["proc", "run"] {
         std::fs::create_dir_all(root.join(directory)).unwrap();
     }
+    std::fs::write(root.join("online"), "0-31\n").unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"));
     command
         .args(["host", "owner-cpu"])
         .args(args)
         .env("PG_OWNER_CPU", mode)
         .env("PG_OWNER_CPU_PROC", root.join("proc"))
+        .env("PG_OWNER_CPU_ONLINE", root.join("online"))
         .env("PG_OWNER_CPU_RUNTIME_DIR", root.join("run"))
         .env("XDG_STATE_HOME", root.join("state"))
         .env_remove("NOTIFY_SOCKET");
@@ -88,6 +90,8 @@ fn observe_notifies_records_probe_readings_and_publishes_no_budget() {
     }
     let shown = status(root.path());
     assert!(shown["record"]["invalid"].as_u64() > Some(0), "{shown}");
+    let reason = shown["record"]["last_reason"].as_str().unwrap_or_default();
+    assert!(reason.starts_with("parse_error"), "{shown}");
     assert_eq!(shown["record"]["mode"], "observe");
     assert_eq!(shown["condition_met"], false);
     assert!(shown["budget"].is_null(), "{shown}");
@@ -102,17 +106,62 @@ fn enforce_publishes_and_the_off_restart_withdraws_the_budget() {
     assert_eq!(shown["budget"]["state"], "PRESENT", "{shown}");
     assert!(shown["budget"]["cores"].as_u64().is_some_and(|n| n <= 6));
 
-    let line = run(root.path(), "off", "failsafe");
-    assert!(line.contains("status=skipped mode=off"), "{line}");
-    let line = run(root.path(), "enforce", "failsafe");
-    assert!(line.contains("failsafe threads=0"), "{line}");
-    assert!(budget.exists());
+    // The failsafe reads no mode, and leaves the dead writer's file to readers.
+    let written = std::fs::read(&budget).unwrap();
+    for mode in ["enforce", "off", "on"] {
+        let line = run(root.path(), mode, "failsafe");
+        assert!(line.contains("failsafe threads=0"), "{line}");
+    }
+    assert_eq!(std::fs::read(&budget).unwrap(), written);
 
     let watch = Watch::start(root.path(), "off", "/bin/false");
     assert!(!budget.exists());
     assert_eq!(status(root.path())["record"]["mode"], "off");
     drop(watch);
     assert!(run(root.path(), "off", "release").contains("release threads=0"));
+}
+
+#[test]
+fn an_enforcing_watcher_that_cannot_publish_is_never_ready() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("notify");
+    let socket = UnixDatagram::bind(&path).unwrap();
+    socket.set_nonblocking(true).unwrap();
+    let output = command(root.path(), "enforce", &["watch"])
+        .env("PG_OWNER_CPU_RUNTIME_DIR", root.path().join("absent"))
+        .env("PG_OWNER_CPU_PROBE", "/bin/false")
+        .env("NOTIFY_SOCKET", &path)
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    assert!(socket.recv(&mut [0; 64]).is_err(), "no READY=1");
+}
+
+#[test]
+fn the_public_probe_reports_the_published_cap() {
+    use pg_worker_core::cpu_budget::{boot_secs, Budget, State, Writer};
+    let own = std::thread::available_parallelism().unwrap().get();
+    assert!(own > 1, "a cap of one shows only with two CPUs allowed");
+    let dir = tempfile::tempdir().unwrap();
+    Budget {
+        cores: 1,
+        present_cores: 1,
+        state: State::Present,
+        idle_s: None,
+        reason: "fixture".into(),
+        at: boot_secs(),
+        writer: Writer::this_process(),
+    }
+    .write(&dir.path().join("plangraph-cpu-budget.json"))
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+        .args(["probe", "--json", "--host-id", "fixture"])
+        .env("PG_OWNER_CPU_RUNTIME_DIR", dir.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let probe: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(probe["cpus"], 1, "{probe}");
 }
 
 #[test]
@@ -129,6 +178,14 @@ fn unknown_modes_and_actions_are_refused_by_name() {
     ] {
         let output = command(root.path(), mode, &args).output().unwrap();
         assert!(!output.status.success(), "{output:?}");
+        // An unknown mode is read only after the start has narrowed.
+        if args == ["watch"] {
+            let printed = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                printed.starts_with("owner-cpu start threads=0"),
+                "{output:?}"
+            );
+        }
         let error = String::from_utf8_lossy(&output.stderr);
         assert!(error.contains(expected), "{error}");
     }

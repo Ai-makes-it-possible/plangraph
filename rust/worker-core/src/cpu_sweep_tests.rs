@@ -7,6 +7,13 @@ pub(crate) struct Fake {
     refused: Option<(i32, i32)>,
 }
 
+impl Fake {
+    /// Fail every `set` of `tid` with `errno`.
+    pub(crate) fn refuse(&mut self, tid: i32, errno: i32) {
+        self.refused = Some((tid, errno));
+    }
+}
+
 impl Affinity for Fake {
     fn get(&mut self, tid: i32) -> io::Result<CpuSet> {
         self.masks
@@ -58,12 +65,9 @@ fn narrowing_and_widening_keep_deliberate_narrower_pins() {
         (13, set([25, 26])),
         (20, online.clone()),
     ]);
-    let rule = Rule::Limit {
-        budget: &narrow,
-        previous: None,
-    };
-    let report = sweep(root.path(), 1000, &rule, &mut fake).unwrap();
-    assert_eq!((report.threads, report.changed, report.failed), (4, 3, 0));
+    let report = sweep(root.path(), 1000, &Rule::Narrow(&narrow), &mut fake).unwrap();
+    assert_eq!((report.threads, report.changed.len()), (4, 3));
+    assert!(report.failed.is_empty());
     assert_eq!(fake.masks[&10], narrow);
     assert_eq!(fake.masks[&11], set([30, 31]));
     assert_eq!(
@@ -73,19 +77,21 @@ fn narrowing_and_widening_keep_deliberate_narrower_pins() {
     assert_eq!(fake.masks[&13], set([26]));
     assert_eq!(fake.masks[&20], online, "another account is not touched");
 
-    let rule = Rule::Limit {
+    let pins = Pins::new();
+    let rule = Rule::Widen {
         budget: &wide,
-        previous: Some(&narrow),
+        previous: &narrow,
+        pins: &pins,
     };
     let report = sweep(root.path(), 1000, &rule, &mut fake).unwrap();
-    assert_eq!(report.changed, 2);
+    assert_eq!(report.changed.len(), 2);
     assert_eq!(fake.masks[&10], wide);
     assert_eq!(fake.masks[&12], wide);
     assert_eq!(fake.masks[&11], set([30, 31]));
     assert_eq!(fake.masks[&13], set([26]));
 
     let report = sweep(root.path(), 1000, &Rule::Release(&online), &mut fake).unwrap();
-    assert_eq!(report.changed, 4);
+    assert_eq!(report.changed.len(), 4);
     assert!((10..14).all(|tid| fake.masks[&tid] == online));
 }
 
@@ -93,19 +99,37 @@ fn narrowing_and_widening_keep_deliberate_narrower_pins() {
 fn an_exited_thread_is_silent_and_a_refusal_is_named() {
     let online = set(0..8);
     let root = proc_fixture(&[(10, 1000, &[10, 11])]);
-    let mut fake = Fake {
-        refused: Some((10, libc::EPERM)),
-        ..Fake::default()
-    };
+    let mut fake = Fake::default();
+    fake.refuse(10, libc::EPERM);
     fake.masks.insert(10, online.clone());
     let budget = budget_set(&online, 6);
-    let rule = Rule::Limit {
-        budget: &budget,
-        previous: None,
-    };
-    let report = sweep(root.path(), 1000, &rule, &mut fake).unwrap();
-    assert_eq!((report.threads, report.changed, report.failed), (2, 0, 1));
-    assert!(report.first_error.unwrap().starts_with("tid 10:"));
+    let report = sweep(root.path(), 1000, &Rule::Narrow(&budget), &mut fake).unwrap();
+    assert_eq!((report.threads, report.changed.len()), (2, 0));
+    assert!(report.failed[0].starts_with("tid 10:"), "{report:?}");
+    let error = report.outcome("start").unwrap_err();
+    assert!(error.contains("failed=1\n  tid 10:"), "{error}");
+}
+
+#[test]
+fn an_unreadable_process_is_a_miss_and_a_binary_name_is_not() {
+    let online = set(0..8);
+    let budget = budget_set(&online, 6);
+    let root = proc_fixture(&[(10, 1000, &[10]), (11, 1000, &[11]), (12, 1000, &[12])]);
+    // 11 has a task list that cannot be read, 12 a process name that is not UTF-8.
+    fs::remove_dir_all(root.path().join("11/task")).unwrap();
+    fs::write(root.path().join("11/task"), "").unwrap();
+    fs::write(
+        root.path().join("12/status"),
+        b"Name:\t\xff\xfe\nUid:\t1000\t1000\t1000\t1000\n",
+    )
+    .unwrap();
+    let mut fake = Fake::default();
+    fake.masks
+        .extend([(10, online.clone()), (12, online.clone())]);
+    let report = sweep(root.path(), 1000, &Rule::Narrow(&budget), &mut fake).unwrap();
+    assert_eq!(fake.masks[&12], budget);
+    assert_eq!(report.failed.len(), 1, "{report:?}");
+    assert!(report.failed[0].starts_with("pid 11 task:"), "{report:?}");
 }
 
 #[test]
@@ -140,13 +164,10 @@ fn real_affinity_pins_and_releases_only_the_own_child() {
     let root = proc_fixture(&[(pid, uid, &[pid])]);
     let mut affinity = LinuxAffinity;
     let allowed = affinity.get(pid).unwrap();
+    assert!(allowed.len() > 1, "a pin shows only with two CPUs allowed");
     let budget = budget_set(&allowed, 1);
-    let rule = Rule::Limit {
-        budget: &budget,
-        previous: None,
-    };
-    let report = sweep(root.path(), uid, &rule, &mut affinity).unwrap();
-    assert_eq!((report.threads, report.failed), (1, 0), "{report:?}");
+    let report = sweep(root.path(), uid, &Rule::Narrow(&budget), &mut affinity).unwrap();
+    assert_eq!((report.threads, report.changed.len()), (1, 1), "{report:?}");
     assert_eq!(affinity.get(pid).unwrap(), budget);
     sweep(root.path(), uid, &Rule::Release(&allowed), &mut affinity).unwrap();
     assert_eq!(affinity.get(pid).unwrap(), allowed);

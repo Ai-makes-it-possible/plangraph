@@ -768,33 +768,44 @@ account's user manager. The limit needs that manager, so enable linger.
 The watcher keeps one Windows `powershell.exe` child that reports the idle time,
 its own session and the console session every 5 s. A reading counts only when
 both sessions match and are not session 0. A mismatch, an unreadable line, an
-exit, 20 s of silence or a clock jump after sleep means the owner is present;
-the child is restarted with backoff. Video playback and gamepad input count as
-idle.
+exit, 20 s of silence or a clock step in either direction means the owner is
+present; the child is restarted with backoff. Video playback and gamepad input
+count as idle.
 
-Every 2 s the watcher sets the affinity of every thread of the account to the
-highest 6 or 24 online CPUs. Narrowing intersects a mask with that set and uses
+Narrowing to 6 depends on no mode, record, budget file or probe. It runs at every
+start, before the mode is read, at every stop (`ExecStopPost`,
+`owner-cpu failsafe`), and on every doubt about the owner. It goes over every
+thread, names each one it could not change and fails when one is left wide. The
+unit is ready only after the first narrowing and the first step have succeeded,
+and it keeps being restarted until they do.
+
+In `enforce`, every 2 s the watcher sets the affinity of every thread of the
+account to the highest 6 or 24 online CPUs. Narrowing intersects a mask with that set and uses
 the whole set when the intersection is empty. Widening changes only masks equal
-to the previous set, so narrower pins survive. The limit counts virtual CPUs of
+to the 6-CPU set, and returns a thread whose narrower pin it clipped to that
+pin, so narrower pins survive. A restarted watcher does not know the pins an
+earlier one clipped. The limit counts virtual CPUs of
 the WSL machine. Root and other accounts are outside it, a new process from an
 unpinned parent runs unpinned for up to 2 s, and a process can widen its own
 mask until the next sweep.
 
 Builds read `/run/user/<uid>/plangraph-cpu-budget.json` (`cores`,
-`present_cores`, `state`, `idle_s`, `reason`, `at`). Job counts, placement and
+`present_cores`, `state`, `idle_s`, `reason`, `at`, `writer`). `at` counts
+seconds since boot, and `writer` names the boot and the watcher process. Job counts, placement and
 feeder pacing use the smaller of the process's CPUs and `cores`. A Cargo pool,
 a host profile's `pool_slots` included, gets one build place (check slot) at 6
 cores and up to 4 at 24, beside slot zero, which stays the writers'. No file
-means an unmanaged host. A file older than 20 s counts as `present_cores`, an
-unreadable one as 6. The writer cap does not change, running Cargo keeps its job
+means an unmanaged host. A file older than 20 s, or whose boot or writing
+process is gone, counts as `present_cores`, an unreadable one as 6. The writer cap does not change, running Cargo keeps its job
 count, and a native writer keeps the `CARGO_BUILD_JOBS` set at its start.
 
 `PG_OWNER_CPU` in `~/.config/plangraph/owner-cpu.env` selects the mode:
 
-- `observe` (default) logs readings and writes no budget or mask. After
-  `enforce` it first releases the leftover masks.
+- `observe` (default) logs readings. It holds the 6-CPU limit: it narrows as
+  above, never widens and publishes no budget.
 - `enforce` applies the limit. The operator switches to it.
-- `off` releases every mask an enforcing watcher left and removes the file.
+- `off` narrows at start like every mode, then gives every thread all CPUs and
+  removes the file. Its stop narrows again.
 
 `pg-spawnd host owner-cpu status` prints the mode, the published budget and the
 observe record. `condition_met` is true after 3 hours of observing that include
@@ -802,9 +813,9 @@ one change to AWAY and back on valid samples, otherwise after 24 hours with at
 least one valid sample. Check `invalid` and `last_reason` for session mismatches
 before switching.
 
-`owner-cpu failsafe` is the unit's `ExecStopPost`: in `enforce` it narrows to 6
-so a stopped watcher does not leave 24. `owner-cpu release` gives every thread
-of the account all CPUs; a running enforcing watcher narrows them again.
+`owner-cpu release` gives every thread of the account all CPUs and fails,
+keeping the budget file, when it misses one; a running enforcing watcher narrows
+them again.
 
 ### Before enforce
 
@@ -823,5 +834,13 @@ Copy `deploy/systemd/owner-cpu.env.example`, then
 `systemctl --user enable --now pg-owner-cpu.service`. In observe mode confirm
 that the probe reaches the console session without opening a window. After
 switching to `enforce`, check an ssh shell, a `wsl -e` launch, the CI runner and
-sccache with `taskset -pc <pid>`. To roll back, set `off`, restart the service,
-then disable it, and only then roll back binaries.
+sccache with `taskset -pc <pid>`.
+
+To roll back, in this order:
+
+1. `systemctl --user disable --now pg-owner-cpu.service`. The stop narrows every
+   thread to 6.
+2. `pg-spawnd host owner-cpu release`.
+3. Move `~/.config/plangraph/owner-cpu.env` aside. Host sync then waits for this
+   missing input instead of enabling the unit again.
+4. Roll back binaries.

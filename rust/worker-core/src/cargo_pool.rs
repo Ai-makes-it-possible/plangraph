@@ -106,7 +106,7 @@ fn reclaim_temporary_check_target(path: &Path, original: &fs::Metadata) {
     }
 }
 
-fn unix_secs() -> u64 {
+pub(crate) fn unix_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()

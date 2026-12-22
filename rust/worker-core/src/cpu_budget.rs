@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 /// Cores while the owner is at the machine, or when that cannot be told.
@@ -88,8 +88,8 @@ impl Machine {
     pub fn tick(&mut self, now: Clock) -> bool {
         let jumped = self.last_tick.is_some_and(|last| {
             let mono = now.mono.saturating_sub(last.mono);
-            let wall = now.wall.abs_diff(last.wall);
-            mono > CLOCK_JUMP || wall.abs_diff(mono) > CLOCK_JUMP
+            // A wall clock stepping back counts as much as one stepping forward.
+            mono > CLOCK_JUMP || now.wall.abs_diff(last.wall + mono) > CLOCK_JUMP
         });
         self.last_tick = Some(now);
         if jumped {
@@ -133,7 +133,56 @@ impl Machine {
     }
 }
 
-/// What the watcher publishes for builds. `at` is Unix seconds.
+/// The boot and process that wrote a budget; the file holds for that pair only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Writer {
+    pub boot: String,
+    pub pid: u32,
+    pub start: u64,
+}
+
+impl Writer {
+    /// The process `pid` of this boot; `None` once it is gone.
+    pub fn of(pid: u32) -> Option<Self> {
+        #[cfg(target_os = "linux")]
+        {
+            let proc = Path::new("/proc");
+            let boot = fs::read_to_string(proc.join("sys/kernel/random/boot_id")).ok()?;
+            Some(Writer {
+                boot: boot.trim().to_owned(),
+                pid,
+                start: crate::run::group_unix::proc_start_time(proc, pid)?,
+            })
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = pid;
+            None
+        }
+    }
+
+    pub fn this_process() -> Self {
+        Self::of(std::process::id()).unwrap_or_default()
+    }
+}
+
+/// Seconds since boot, suspend included, on a clock that no time step moves.
+pub fn boot_secs() -> u64 {
+    #[cfg(target_os = "linux")]
+    {
+        let mut time = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: the kernel writes one timespec into the valid value passed.
+        if unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut time) } == 0 {
+            return u64::try_from(time.tv_sec).unwrap_or_default();
+        }
+    }
+    0
+}
+
+/// What the watcher publishes for builds. `at` is `boot_secs` at the writing.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Budget {
     pub cores: usize,
@@ -142,6 +191,7 @@ pub struct Budget {
     pub idle_s: Option<u64>,
     pub reason: String,
     pub at: u64,
+    pub writer: Writer,
 }
 
 impl Budget {
@@ -154,7 +204,14 @@ impl Budget {
 
 /// The core cap the file at `path` sets; `None` when there is no file (an unmanaged host).
 pub fn cap_from(path: &Path, now: u64) -> Option<usize> {
-    let bytes = match fs::read(path) {
+    // Opening a pipe would block until someone writes to it.
+    let bytes = match fs::metadata(path).and_then(|found| {
+        if found.is_file() {
+            fs::read(path)
+        } else {
+            Err(io::Error::other("not a file"))
+        }
+    }) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
         Err(_) => return Some(PRESENT_CORES),
@@ -162,7 +219,10 @@ pub fn cap_from(path: &Path, now: u64) -> Option<usize> {
     let Ok(budget) = serde_json::from_slice::<Budget>(&bytes) else {
         return Some(PRESENT_CORES);
     };
-    let fresh = budget.at.abs_diff(now) <= STALE_SECS;
+    let fresh = now
+        .checked_sub(budget.at)
+        .is_some_and(|age| age <= STALE_SECS)
+        && Writer::of(budget.writer.pid).as_ref() == Some(&budget.writer);
     let cores = if fresh {
         budget.cores
     } else {
@@ -186,17 +246,9 @@ pub fn runtime_dir() -> Option<PathBuf> {
     None
 }
 
-/// Unix seconds now.
-pub fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
-
 /// The cap in force on this host now; `None` on an unmanaged host.
 pub fn current_cap() -> Option<usize> {
-    cap_from(&runtime_dir()?.join(FILE_NAME), unix_now())
+    cap_from(&runtime_dir()?.join(FILE_NAME), boot_secs())
 }
 
 /// The CPUs a build may plan for: the process's affinity, at most the published budget.

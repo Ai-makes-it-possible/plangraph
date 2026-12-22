@@ -1,7 +1,10 @@
 //! The watcher behind `pg-spawnd host owner-cpu`: apply the presence state to the account's
 //! threads, publish the budget and keep the record that ends observe mode.
-use crate::cpu_budget::{unix_now, Budget, Clock, Machine, State, PRESENT_CORES};
-use crate::cpu_sweep::{budget_set, parse_cpu_list, sweep, Affinity, CpuSet, Report, Rule};
+use crate::cargo_pool::unix_secs;
+use crate::cpu_budget::{
+    boot_secs, Budget, Clock, Machine, State, Writer, AWAY_CORES, PRESENT_CORES,
+};
+use crate::cpu_sweep::{budget_set, parse_cpu_list, sweep, Affinity, CpuSet, Pins, Report, Rule};
 use crate::run::record_io::atomic_write_private;
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::PathBuf, time::Duration};
@@ -76,11 +79,15 @@ impl Record {
     }
 }
 
-fn read_record(paths: &Paths) -> Record {
-    fs::read(&paths.record)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+/// The kept record; an absent one is empty, any other failure is named.
+fn read_record(paths: &Paths) -> Result<Record, String> {
+    let path = &paths.record;
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Record::default()),
+        Err(error) => Err(error),
+    }
+    .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// One account's threads and the files that describe their limit.
@@ -104,6 +111,13 @@ impl<A: Affinity> Account<A> {
             .map_err(|e| format!("{}: {e}", self.paths.proc.display()))
     }
 
+    /// Keep every thread inside the present budget. Every doubt ends here, so this reads no
+    /// mode, record, budget file or probe.
+    pub fn narrow(&mut self) -> Result<Report, String> {
+        let present = budget_set(&self.online()?, PRESENT_CORES);
+        self.sweep(&Rule::Narrow(&present))
+    }
+
     fn publish(&self, online: &CpuSet, machine: &Machine) -> Result<(), String> {
         let path = &self.paths.budget;
         Budget {
@@ -112,59 +126,40 @@ impl<A: Affinity> Account<A> {
             state: machine.state(),
             idle_s: machine.idle_s(),
             reason: machine.reason().to_owned(),
-            at: unix_now(),
+            at: boot_secs(),
+            writer: Writer::this_process(),
         }
         .write(path)
         .map_err(|e| format!("{}: {e}", path.display()))
     }
 
-    /// Give every thread all online CPUs and withdraw the budget file.
+    fn withdraw(&self) -> Result<(), String> {
+        match fs::remove_file(&self.paths.budget) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                Err(format!("{}: {error}", self.paths.budget.display()))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Give every thread all online CPUs and withdraw the budget file, which stays while any
+    /// thread is left behind.
     pub fn release(&mut self) -> Result<String, String> {
         let online = self.online()?;
-        let report = self.sweep(&Rule::Release(&online))?;
-        match fs::remove_file(&self.paths.budget) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("{}: {error}", self.paths.budget.display())),
-        }
-        Ok(summary("release", &report))
+        let line = self.sweep(&Rule::Release(&online))?.outcome("release")?;
+        self.withdraw()?;
+        Ok(line)
     }
 
-    /// Narrow to the present budget after the enforcing watcher stopped.
-    pub fn failsafe(&mut self, mode: Mode) -> Result<String, String> {
-        if mode != Mode::Enforce {
-            return Ok(format!(
-                "owner-cpu failsafe status=skipped mode={}",
-                mode.name()
-            ));
-        }
-        let online = self.online()?;
-        let budget = budget_set(&online, PRESENT_CORES);
-        let mut present = Machine::default();
-        present.narrow("failsafe");
-        self.publish(&online, &present)?;
-        let report = self.sweep(&Rule::Limit {
-            budget: &budget,
-            previous: None,
-        })?;
-        Ok(summary("failsafe", &report))
+    /// Narrow after the watcher stopped, whatever mode it ran in.
+    pub fn failsafe(&mut self) -> Result<String, String> {
+        self.narrow()?.outcome("failsafe")
     }
-}
-
-fn summary(action: &str, report: &Report) -> String {
-    let mut line = format!(
-        "owner-cpu {action} threads={} changed={} failed={}",
-        report.threads, report.changed, report.failed
-    );
-    if let Some(error) = &report.first_error {
-        line.push_str(&format!(" first_error={error:?}"));
-    }
-    line
 }
 
 /// What the recorded evidence says, as one JSON line.
 pub fn status(paths: &Paths) -> String {
-    let record = read_record(paths);
+    let record = read_record(paths).unwrap_or_default();
     let budget: Option<serde_json::Value> = fs::read(&paths.budget)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok());
@@ -191,27 +186,40 @@ pub struct Watcher<A> {
     observed: Duration,
     last_step: Option<Duration>,
     last_sweep: Option<Duration>,
-    /// The budget in force and the last different one.
-    applied: Option<CpuSet>,
-    previous: Option<CpuSet>,
+    pins: Pins,
+    /// Threads the last sweep could not change.
     failed: usize,
 }
 
 impl<A: Affinity> Watcher<A> {
-    /// Outside enforce, masks left by an enforcing watcher are released first.
-    pub fn start(mode: Mode, mut account: Account<A>) -> Result<(Self, Vec<String>), String> {
-        let mut lines = vec![format!("owner-cpu watch mode={}", mode.name())];
-        if mode != Mode::Enforce && account.paths.budget.exists() {
-            lines.push(account.release()?);
+    /// Narrow first, then read the mode: an unknown mode or a bad record leaves the account
+    /// narrow. `off` then releases; `observe` publishes no budget and never widens. `lines`
+    /// holds what was done, also when the start fails.
+    pub fn start(
+        mode: Result<Mode, String>,
+        mut account: Account<A>,
+        lines: &mut Vec<String>,
+    ) -> Result<Self, String> {
+        let report = account.narrow()?;
+        lines.push(report.outcome("start")?);
+        let mode = mode?;
+        lines.push(format!("owner-cpu watch mode={}", mode.name()));
+        match mode {
+            Mode::Off => lines.push(account.release()?),
+            Mode::Observe => account.withdraw()?,
+            Mode::Enforce => {}
         }
-        let mut record = if mode == Mode::Off {
-            Record::default()
-        } else {
-            read_record(&account.paths)
+        let mut record = match read_record(&account.paths) {
+            Ok(record) if mode != Mode::Off => record,
+            Ok(_) => Record::default(),
+            Err(error) => {
+                lines.push(format!("owner-cpu record ignored: {error}"));
+                Record::default()
+            }
         };
         record.mode = mode.name().into();
         record.away_seen = false;
-        let watcher = Self {
+        let mut watcher = Self {
             observed: Duration::from_secs(record.observed_s),
             account,
             mode,
@@ -219,16 +227,22 @@ impl<A: Affinity> Watcher<A> {
             record,
             last_step: None,
             last_sweep: None,
-            applied: None,
-            previous: None,
+            pins: Pins::new(),
             failed: 0,
         };
+        let online = watcher.account.online()?;
+        watcher.remember_pins(&online, &report);
         watcher.save()?;
-        Ok((watcher, lines))
+        Ok(watcher)
     }
 
     pub fn record(&self) -> &Record {
         &self.record
+    }
+
+    /// Whether the last sweep changed every thread it had to.
+    pub fn complete(&self) -> bool {
+        self.failed == 0
     }
 
     /// Advance to `now` with the probe's new samples.
@@ -260,9 +274,19 @@ impl<A: Affinity> Watcher<A> {
                 idle(self.machine.idle_s()),
             ));
         }
+        let doubt = step.restart_probe || samples.iter().any(Result::is_err);
+        let due = self
+            .last_sweep
+            .is_none_or(|last| now.mono.saturating_sub(last) >= SWEEP_EVERY);
+        // Observe sweeps only on a doubt, or to retry what a sweep left wide.
+        let periodic = due && (self.mode == Mode::Enforce || self.failed > 0);
+        if doubt || changed || periodic {
+            self.last_sweep = Some(now.mono);
+            self.apply_budget(changed, &mut step.lines)?;
+        }
         if self.mode == Mode::Observe {
             if let Some(last) = self.last_step.filter(|_| !step.restart_probe) {
-                self.observed += now.mono.saturating_sub(last);
+                self.observed = self.observed.saturating_add(now.mono.saturating_sub(last));
             }
             self.record.observed_s = self.observed.as_secs();
             if changed || !samples.is_empty() {
@@ -270,13 +294,6 @@ impl<A: Affinity> Watcher<A> {
             }
         }
         self.last_step = Some(now.mono);
-        let due = self
-            .last_sweep
-            .is_none_or(|last| now.mono.saturating_sub(last) >= SWEEP_EVERY);
-        if self.mode == Mode::Enforce && (changed || due) {
-            self.last_sweep = Some(now.mono);
-            self.enforce(changed, &mut step.lines)?;
-        }
         Ok(step)
     }
 
@@ -293,7 +310,7 @@ impl<A: Affinity> Watcher<A> {
         }
         match sample {
             Ok(idle_s) => {
-                self.record.valid += 1;
+                self.record.valid = self.record.valid.saturating_add(1);
                 if self.mode == Mode::Observe {
                     lines.push(format!(
                         "owner-cpu observe idle_s={idle_s} state={}",
@@ -302,35 +319,55 @@ impl<A: Affinity> Watcher<A> {
                 }
             }
             Err(reason) => {
-                self.record.invalid += 1;
+                self.record.invalid = self.record.invalid.saturating_add(1);
                 self.record.last_reason = reason.clone();
                 lines.push(format!("owner-cpu probe invalid reason={reason:?}"));
             }
         }
     }
 
-    /// The budget file goes first, so a mask never exists without it.
-    fn enforce(&mut self, changed: bool, lines: &mut Vec<String>) -> Result<(), String> {
+    /// Narrowing goes before the budget file and widening after it, so no file failure can
+    /// keep a mask wide and no mask is widened without its file.
+    fn apply_budget(&mut self, changed: bool, lines: &mut Vec<String>) -> Result<(), String> {
         let online = self.account.online()?;
-        self.account.publish(&online, &self.machine)?;
-        let budget = budget_set(&online, self.machine.cores());
-        if self.applied.as_ref() != Some(&budget) {
-            self.previous = self.applied.replace(budget.clone());
+        let enforce = self.mode == Mode::Enforce;
+        let report = if enforce && self.machine.state() == State::Away {
+            self.account.publish(&online, &self.machine)?;
+            self.account.sweep(&Rule::Widen {
+                budget: &budget_set(&online, AWAY_CORES),
+                previous: &budget_set(&online, PRESENT_CORES),
+                pins: &self.pins,
+            })?
+        } else {
+            let report = self.account.narrow()?;
+            self.remember_pins(&online, &report);
+            if enforce {
+                self.account.publish(&online, &self.machine)?;
+            }
+            report
+        };
+        if changed || report.failed.len() != self.failed {
+            lines.push(report.outcome("sweep").unwrap_or_else(|misses| misses));
         }
-        let report = self.account.sweep(&Rule::Limit {
-            budget: &budget,
-            previous: self.previous.as_ref(),
-        })?;
-        if changed || report.failed != self.failed {
-            lines.push(summary("sweep", &report));
-        }
-        self.failed = report.failed;
+        self.failed = report.failed.len();
         Ok(())
+    }
+
+    /// A mask that did not span the away budget was someone's own restriction.
+    fn remember_pins(&mut self, online: &CpuSet, report: &Report) {
+        let away = budget_set(online, AWAY_CORES);
+        for (tid, before) in &report.changed {
+            if before.is_superset(&away) {
+                self.pins.remove(tid);
+            } else {
+                self.pins.insert(*tid, before.clone());
+            }
+        }
     }
 
     fn save(&self) -> Result<(), String> {
         let mut record = self.record.clone();
-        record.at = unix_now();
+        record.at = unix_secs();
         let path = &self.account.paths.record;
         serde_json::to_vec(&record)
             .map_err(io::Error::other)

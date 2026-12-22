@@ -261,12 +261,7 @@ fn inspect(dir: &Path, namespace: &fs::Metadata, uid: u32, row: &mut Process) ->
         return Err(io::Error::other("different PID namespace"));
     }
     let status = fs::read_to_string(dir.join("status"))?;
-    let ids: Vec<_> = status
-        .lines()
-        .find_map(|line| line.strip_prefix("Uid:"))
-        .unwrap_or_default()
-        .split_whitespace()
-        .collect();
+    let ids: Vec<_> = crate::cpu_sweep::status_uids(&status).collect();
     if ids.len() != 4
         || ids
             .iter()

@@ -1,1 +1,1 @@
-- `pg-owner-cpu.service` and `pg-spawnd host owner-cpu` hold the fleet account on a WSL workstation to 6 CPUs while the owner is present and 24 after 30 idle minutes; build jobs, pool build places and placement follow the published budget. It starts in observe mode.
+- `pg-owner-cpu.service` and `pg-spawnd host owner-cpu` hold the fleet account on a WSL workstation to 6 CPUs while the owner is present and 24 after 30 idle minutes; build jobs, pool build places and placement follow the published budget. It starts in observe mode, which holds the 6-CPU limit and never widens.

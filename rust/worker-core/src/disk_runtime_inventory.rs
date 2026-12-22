@@ -258,12 +258,9 @@ fn process_access(pid: &Path, uid: u32) -> io::Result<Option<ProcessAccess>> {
         Err(error) if vanished(&error) => return Ok(None),
         Err(error) => return Err(error),
     };
-    let uids = status
-        .lines()
-        .find_map(|line| line.strip_prefix("Uid:"))
-        .and_then(|line| line.split_whitespace().map(|id| id.parse().ok()).collect())
-        .filter(|uids: &Vec<u32>| !uids.is_empty());
-    let uids = uids
+    let uids = crate::cpu_sweep::status_uids(&status)
+        .map(|id| id.parse::<u32>().ok())
+        .collect::<Option<Vec<_>>>()
         .filter(|uids| uids.len() == 4)
         .ok_or_else(invalid_inventory)?;
     let permitted = status

@@ -1,7 +1,13 @@
 //! Set CPU affinity on every thread of one account, found under `/proc`.
-use std::{collections::BTreeSet, fs, io, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
+    path::Path,
+};
 
 pub type CpuSet = BTreeSet<usize>;
+/// Threads whose own, narrower restriction a narrowing clipped, with the mask they had.
+pub type Pins = BTreeMap<i32, CpuSet>;
 
 pub trait Affinity {
     fn get(&mut self, tid: i32) -> io::Result<CpuSet>;
@@ -10,41 +16,83 @@ pub trait Affinity {
 
 /// Which mask a thread gets.
 pub enum Rule<'a> {
-    /// Keep it inside `budget`; a mask equal to the `previous` budget follows the new one, so
-    /// widening leaves deliberate narrower pins alone.
-    Limit {
+    /// Keep it inside the set; a mask with no CPU in it gets the whole set.
+    Narrow(&'a CpuSet),
+    /// As `Narrow`, but a mask equal to the `previous` budget follows the new one, or returns to
+    /// its pin, so widening leaves deliberate narrower pins alone.
+    Widen {
         budget: &'a CpuSet,
-        previous: Option<&'a CpuSet>,
+        previous: &'a CpuSet,
+        pins: &'a Pins,
     },
     /// Give every thread all online CPUs.
     Release(&'a CpuSet),
 }
 
 impl Rule<'_> {
-    fn mask(&self, current: &CpuSet) -> CpuSet {
+    fn mask(&self, tid: i32, current: &CpuSet) -> CpuSet {
         match self {
             Rule::Release(online) => (*online).clone(),
-            Rule::Limit { budget, previous } => {
-                if *previous == Some(current) {
-                    return (*budget).clone();
-                }
-                let narrowed: CpuSet = current.intersection(budget).copied().collect();
-                if narrowed.is_empty() {
-                    (*budget).clone()
+            Rule::Narrow(budget) => clip(current, budget),
+            Rule::Widen {
+                budget,
+                previous,
+                pins,
+            } => {
+                if current == *previous {
+                    pins.get(&tid)
+                        .map_or_else(|| (*budget).clone(), |pin| clip(pin, budget))
                 } else {
-                    narrowed
+                    clip(current, budget)
                 }
             }
         }
     }
 }
 
+fn clip(current: &CpuSet, budget: &CpuSet) -> CpuSet {
+    let inside: CpuSet = current.intersection(budget).copied().collect();
+    if inside.is_empty() {
+        budget.clone()
+    } else {
+        inside
+    }
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Report {
     pub threads: usize,
-    pub changed: usize,
-    pub failed: usize,
-    pub first_error: Option<String>,
+    /// Each changed thread with the mask it had.
+    pub changed: Vec<(i32, CpuSet)>,
+    /// One line for each thread or process that may still be outside its mask.
+    pub failed: Vec<String>,
+}
+
+impl Report {
+    /// The summary of a complete sweep; an error naming every miss otherwise.
+    pub fn outcome(&self, action: &str) -> Result<String, String> {
+        let mut line = format!(
+            "owner-cpu {action} threads={} changed={} failed={}",
+            self.threads,
+            self.changed.len(),
+            self.failed.len()
+        );
+        if self.failed.is_empty() {
+            return Ok(line);
+        }
+        for miss in &self.failed {
+            line.push_str("\n  ");
+            line.push_str(miss);
+        }
+        Err(line)
+    }
+
+    /// Record a miss, unless the thread or process has simply exited.
+    fn miss(&mut self, what: &str, error: &io::Error) {
+        if error.kind() != io::ErrorKind::NotFound && error.raw_os_error() != Some(libc::ESRCH) {
+            self.failed.push(format!("{what}: {error}"));
+        }
+    }
 }
 
 /// Apply `rule` to all threads of the processes whose real user id is `uid`.
@@ -57,34 +105,51 @@ pub fn sweep(
 ) -> io::Result<Report> {
     let mut report = Report::default();
     for entry in fs::read_dir(proc_root)? {
-        let process = entry?.path();
-        if number(&process).is_none() || real_uid(&process) != Some(uid) {
-            continue;
-        }
-        let Ok(tasks) = fs::read_dir(process.join("task")) else {
+        let process = match entry {
+            Ok(entry) => entry.path(),
+            Err(error) => {
+                report.miss("process list", &error);
+                continue;
+            }
+        };
+        let Some(pid) = number(&process) else {
             continue;
         };
-        for tid in tasks
-            .filter_map(Result::ok)
-            .filter_map(|task| number(&task.path()))
-        {
+        match real_uid(&process) {
+            Ok(owner) if owner == uid => {}
+            Ok(_) => continue,
+            Err(error) => {
+                report.miss(&format!("pid {pid} status"), &error);
+                continue;
+            }
+        }
+        let tasks = match fs::read_dir(process.join("task")) {
+            Ok(tasks) => tasks,
+            Err(error) => {
+                report.miss(&format!("pid {pid} task"), &error);
+                continue;
+            }
+        };
+        for task in tasks {
+            let tid = match task {
+                Ok(task) => number(&task.path()),
+                Err(error) => {
+                    report.miss(&format!("pid {pid} task"), &error);
+                    continue;
+                }
+            };
+            let Some(tid) = tid else { continue };
             report.threads += 1;
             let outcome = affinity.get(tid).and_then(|current| {
-                let mask = rule.mask(&current);
+                let mask = rule.mask(tid, &current);
                 if mask == current {
-                    return Ok(false);
+                    return Ok(None);
                 }
-                affinity.set(tid, &mask).map(|()| true)
+                affinity.set(tid, &mask).map(|()| Some(current))
             });
             match outcome {
-                Ok(changed) => report.changed += usize::from(changed),
-                Err(error) if error.raw_os_error() == Some(libc::ESRCH) => {}
-                Err(error) => {
-                    report.failed += 1;
-                    report
-                        .first_error
-                        .get_or_insert_with(|| format!("tid {tid}: {error}"));
-                }
+                Ok(before) => report.changed.extend(before.map(|before| (tid, before))),
+                Err(error) => report.miss(&format!("tid {tid}"), &error),
             }
         }
     }
@@ -95,10 +160,22 @@ fn number(path: &Path) -> Option<i32> {
     path.file_name()?.to_str()?.parse().ok()
 }
 
-fn real_uid(process: &Path) -> Option<u32> {
-    let status = fs::read_to_string(process.join("status")).ok()?;
-    let ids = status.lines().find_map(|line| line.strip_prefix("Uid:"))?;
-    ids.split_whitespace().next()?.parse().ok()
+/// The ids of the `Uid:` row of a proc status: real, effective, saved and filesystem.
+pub(crate) fn status_uids(status: &str) -> std::str::SplitWhitespace<'_> {
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("Uid:"))
+        .unwrap_or_default()
+        .split_whitespace()
+}
+
+/// Read as bytes: a process name need not be UTF-8.
+fn real_uid(process: &Path) -> io::Result<u32> {
+    let status = fs::read(process.join("status"))?;
+    status_uids(&String::from_utf8_lossy(&status))
+        .next()
+        .and_then(|id| id.parse().ok())
+        .ok_or_else(|| io::Error::other("no Uid row"))
 }
 
 /// Parse the kernel's CPU list form, such as `0-5,8`.

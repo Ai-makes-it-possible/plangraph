@@ -181,6 +181,8 @@ Set `PG_ENDED_RUN_PROCESS_ROOTS` to canonical hand-writer, review or brief
 directories, separated by colons, and set a positive
 `PG_ENDED_RUN_PROCESS_MIN_AGE_SECS` for orphaned anchors. A host with empty
 roots reports that the pass is disabled. The example age is one hour.
+A candidate counts as the account's own only when all four ids of its `Uid:`
+row are the account's.
 Protected project paths are excluded from root enrollment and candidate
 selection, including reserved names and entries in `protected-projects.json`.
 

@@ -1,7 +1,7 @@
 //! The owner-presence probe: one long-lived Windows PowerShell child that prints the time since
 //! the last keyboard or mouse input, restarted with backoff whenever it cannot be trusted.
 use std::{
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Read},
     path::PathBuf,
     process::{Child, Command, Stdio},
     sync::mpsc::{self, Receiver, TryRecvError},
@@ -9,6 +9,9 @@ use std::{
 };
 
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
+/// Bytes of one probe line, and lines kept or handled at a time.
+const LINE_LIMIT: u64 = 4096;
+const QUEUE: usize = 16;
 
 /// Prints `idle_ms=<ms> session=<own> console=<console>` every 5 s until its stdout closes.
 const SCRIPT: &str = r#"$ErrorActionPreference = 'Stop'
@@ -42,7 +45,7 @@ pub fn parse_sample(line: &str) -> Result<u64, String> {
         fields
             .next()
             .and_then(|field| field.strip_prefix(key))
-            .and_then(|value| value.parse::<u64>().ok())
+            .and_then(|value| value.parse::<u32>().ok())
     };
     let parsed = (field("idle_ms="), field("session="), field("console="));
     let ((Some(idle_ms), Some(session), Some(console)), None) = (parsed, fields.next()) else {
@@ -54,13 +57,15 @@ pub fn parse_sample(line: &str) -> Result<u64, String> {
             "session_mismatch session={session} console={console}"
         ));
     }
-    Ok(idle_ms / 1000)
+    Ok(u64::from(idle_ms / 1000))
 }
 
 struct Running {
     child: Child,
     lines: Receiver<String>,
     heard: Duration,
+    /// The child was seen dead; its last lines get until the next poll to arrive.
+    exited: bool,
 }
 
 impl Drop for Running {
@@ -110,28 +115,46 @@ impl Probe {
                 }
             }
         }
-        while let Some(running) = self.running.as_mut() {
-            let failure = match running.lines.try_recv() {
-                Ok(line) if line.trim().is_empty() => continue,
+        let Some(running) = self.running.as_mut() else {
+            return samples;
+        };
+        let mut failure = None;
+        // Bounded, so a flooding child cannot hold up the silence check or the caller.
+        for _ in 0..QUEUE {
+            match running.lines.try_recv() {
+                Ok(line) if line.trim().is_empty() => {}
                 Ok(line) => {
                     running.heard = now;
                     match parse_sample(line.trim()) {
                         Ok(idle) => {
                             self.backoff = Duration::ZERO;
                             samples.push(Ok(idle));
-                            continue;
                         }
-                        Err(reason) => reason,
+                        Err(reason) => {
+                            failure = Some(reason);
+                            break;
+                        }
                     }
                 }
-                Err(TryRecvError::Disconnected) => "probe_exit".into(),
-                Err(TryRecvError::Empty)
-                    if now.saturating_sub(running.heard) >= crate::cpu_budget::SAMPLE_TIMEOUT =>
-                {
-                    "probe_silent".into()
+                Err(TryRecvError::Disconnected) => {
+                    failure = Some("probe_exit".into());
+                    break;
                 }
                 Err(TryRecvError::Empty) => break,
-            };
+            }
+        }
+        // A descendant holding stdout must not speak for a probe that has exited.
+        let failure = failure.or_else(|| {
+            let exited = !matches!(running.child.try_wait(), Ok(None));
+            if std::mem::replace(&mut running.exited, exited) && exited {
+                Some("probe_exit".into())
+            } else if now.saturating_sub(running.heard) >= crate::cpu_budget::SAMPLE_TIMEOUT {
+                Some("probe_silent".into())
+            } else {
+                None
+            }
+        });
+        if let Some(failure) = failure {
             samples.push(Err(failure));
             self.back_off(now);
         }
@@ -158,21 +181,31 @@ impl Probe {
             .stderr(Stdio::inherit())
             .spawn()?;
         let stdout = child.stdout.take().expect("piped stdout");
-        let (sender, lines) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).split(b'\n') {
-                let Ok(line) = line else { break };
-                let line = String::from_utf8_lossy(&line).into_owned();
-                if sender.send(line).is_err() {
-                    break;
-                }
-            }
-        });
-        Ok(Running {
+        let (sender, lines) = mpsc::sync_channel(QUEUE);
+        // Built first: dropping it stops the child when the reader cannot start.
+        let running = Running {
             child,
             lines,
             heard: now,
-        })
+            exited: false,
+        };
+        std::thread::Builder::new().spawn(move || {
+            let mut stdout = BufReader::new(stdout);
+            loop {
+                let mut line = Vec::new();
+                match (&mut stdout).take(LINE_LIMIT).read_until(b'\n', &mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+                if sender
+                    .send(String::from_utf8_lossy(&line).into_owned())
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })?;
+        Ok(running)
     }
 }
 
@@ -198,6 +231,7 @@ mod tests {
             "idle_ms=-1 session=1 console=1",
             "idle_ms=5 session=1",
             "session=1 idle_ms=5 console=1",
+            "idle_ms=4294967296 session=1 console=1",
             "idle_ms=5 session=1 console=1 more",
             "Add-Type : cannot add type",
         ] {
@@ -247,6 +281,33 @@ mod tests {
             [Err("probe_silent".to_owned())]
         );
         assert!(probe.running.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_exited_probe_is_noticed_while_a_descendant_still_holds_its_stdout() {
+        let mut probe = fixture("sleep 5 & exit 0");
+        assert_eq!(wait(&mut probe, 0), [Err("probe_exit".to_owned())]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_flood_of_blank_lines_still_ends_as_silence() {
+        let mut probe = fixture("while :; do echo; done");
+        assert!(probe.poll(Duration::ZERO).is_empty());
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(
+            probe.poll(Duration::from_secs(20)),
+            [Err("probe_silent".to_owned())]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_endless_line_is_cut_and_refused() {
+        let mut probe = fixture("head -c 100000 /dev/zero | tr '\\0' x; exec sleep 30");
+        let samples = wait(&mut probe, 0);
+        assert!(samples[0].as_ref().unwrap_err().starts_with("parse_error"));
     }
 
     #[cfg(unix)]
