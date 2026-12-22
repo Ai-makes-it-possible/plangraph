@@ -1,12 +1,4 @@
-/* plangraph page — DetailPanel (docked 380 px, BottomSheet ≤ 700 px), the
- * legacy list view, tabs and init (UI-PLAN §9/§10, T2).
- *
- * Legacy contract kept intact: PlanPage.selectNode / focusNode / renderDetails /
- * renderList / setTab / rerender / init still exist and behave as before for
- * page_ui.js (graph tap, project chips). The NEW panel reads only `vm`
- * (PlanUI.buildViewModel) and `ui` (PlanUI.Store) — `ui.sel` drives it — never
- * the raw snapshot; all content is built with createElement/textContent.
- */
+/* Item details, the responsive sheet, and shared page initialization. */
 (function (global) {
   "use strict";
 
@@ -44,7 +36,7 @@
                     V && known ? V.humanize(k) : k);
       b.type = "button";
       b.title = k;
-      if (known) b.addEventListener("click", function () { focusNode(k); });
+      if (known) b.addEventListener("click", function () { PP.focusNode(k); });
       else b.disabled = true;
       dd.appendChild(b);
     });
@@ -82,13 +74,11 @@
     var show = PP.el("button", null, "Show in table");
     show.type = "button";
     show.addEventListener("click", function () {
-      var U = UI();
-      if (U) U.set("view", "table");
-      setTab("list");
+      PlanUI.Pages.show("table");
     });
     var expand = PP.el("button", null, "Expand in graph");
     expand.type = "button";
-    expand.addEventListener("click", function () { focusNode(rec.key); });
+    expand.addEventListener("click", function () { PP.focusNode(rec.key); });
     var copy = PP.el("button", null, "Copy key");
     copy.type = "button";
     copy.addEventListener("click", function () { copyKey(rec.key, copy); });
@@ -136,14 +126,14 @@
       return;
     }
     body.appendChild(PP.el("p", "dp-crumb",
-      [rec.project, rec.phase, rec.title || key].filter(Boolean).join(" › ")));
+      [rec.project, rec.phase || "No phase", rec.title || key].filter(Boolean).join(" › ")));
 
     var head = PP.el("div", "details-head");
     head.appendChild(PP.el("h2", null, key));
     var close = PP.el("button", "details-close", "\u00d7");
     close.type = "button";
     close.setAttribute("aria-label", "Close details");
-    close.addEventListener("click", function () { selectNode(null); });
+    close.addEventListener("click", function () { PP.selectNode(null); });
     head.appendChild(close);
     body.appendChild(head);
     body.appendChild(PP.el("p", "details-title", rec.title || key));
@@ -238,82 +228,6 @@
 
   /* ---- legacy hooks (page_ui.js and the old page call these) -------------- */
 
-  function selectNode(key) {
-    state.selected = key;
-    var U = UI();
-    if (U && U.get("sel") !== key) U.set("sel", key);   // mount's subscriber renders
-    else render(key);
-    if (state.cy) {
-      state.cy.nodes().unselect();
-      if (key) {
-        var n = state.cy.getElementById(key);
-        if (n && n.length) n.select();
-      }
-    }
-  }
-
-  function focusNode(key) {
-    setTab("graph");
-    selectNode(key);
-    var U = UI();
-    if (U) U.set("view", "graph");
-    if (state.cy) {
-      var n = state.cy.getElementById(key);
-      if (n && n.length) {
-        state.cy.animate({ center: { eles: n } }, { duration: 250 });
-        n.select();
-      }
-    }
-  }
-
-  /* ---- list view (legacy table stand-in until T4) ------------------------- */
-
-  function row(it, st, blockers) {
-    var li = PP.el("li", "row row-" + st);
-    var b = PP.el("button", "row-main");
-    b.type = "button";
-    b.appendChild(PP.el("span", "row-key", it.key));
-    b.appendChild(PP.el("span", "row-title", it.title || ""));
-    var meta = "est " + PG.estimate(it) + "h";
-    if (state.unblocks[it.key]) meta += " · unblocks " + state.unblocks[it.key];
-    if (it.owner) meta += " · " + it.owner;
-    b.appendChild(PP.el("span", "row-meta", meta));
-    b.addEventListener("click", function () { selectNode(it.key); });
-    li.appendChild(b);
-    if (blockers && blockers.length) li.appendChild(PP.el("div", "row-blockers", "blocked by " + blockers.join(", ")));
-    return li;
-  }
-
-  function section(box, title, rows) {
-    box.appendChild(PP.el("h2", "list-h", title + " (" + rows.length + ")"));
-    if (!rows.length) { box.appendChild(PP.el("p", "muted", "none")); return; }
-    var ul = PP.el("ul", "list");
-    rows.forEach(function (r) { ul.appendChild(r); });
-    box.appendChild(ul);
-  }
-
-  function renderList() {
-    var bx = PP.$("list-content");
-    PP.clear(bx);
-    var vis = PP.visibleItems();
-    if (!vis.length) {
-      bx.appendChild(PP.el("p", "muted", state.items.length ? "No items match the current filters." : "This snapshot has no items."));
-      return;
-    }
-    var ready = state.ready.filter(PP.visible);
-    var inprog = state.inProgress.filter(PP.visible);
-    var blocked = state.items.filter(function (it) { return PP.visible(it) && state.blocked[it.key]; });
-    var done = vis.filter(function (it) { return it.state === "done"; });
-    var cancelled = vis.filter(function (it) { return it.state === "cancelled"; });
-    section(bx, "Ready", ready.map(function (it) { return row(it, "ready", null); }));
-    section(bx, "Blocked-by", blocked.map(function (it) { return row(it, state.display[it.key], state.blocked[it.key]); }));
-    section(bx, "In progress", inprog.map(function (it) { return row(it, state.display[it.key], null); }));
-    section(bx, "Done", done.map(function (it) { return row(it, "done", null); }));
-    if (cancelled.length) section(bx, "Cancelled", cancelled.map(function (it) { return row(it, "cancelled", null); }));
-  }
-
-  /* ---- tabs, rerender, boot (legacy entry points) ------------------------- */
-
   function setTab(name) {
     PP.$("tab-graph").classList.toggle("active", name === "graph");
     PP.$("tab-list").classList.toggle("active", name === "list");
@@ -323,7 +237,7 @@
     PP.$("panel-list").hidden = name !== "list";
     if (name === "graph") {
       var ready = function () {
-        if (!state.cy) PP.renderGraph();
+        if (!state.cy) { if (PP.renderGraph) PP.renderGraph(); }
         else { state.cy.resize(); }
       };
       if (typeof global.requestAnimationFrame === "function") global.requestAnimationFrame(ready);
@@ -331,26 +245,9 @@
     }
   }
 
-  function rerender() {
-    PP.renderGraph();
-    if (PP.renderTable) PP.renderTable(); else renderList();
-    PP.renderChips();
-    PP.renderLegend();
-    PP.renderHeader();
-    if (state.selected) render(state.selected);
-  }
-
   function bind() {
     if (bind.done) return;
     bind.done = true;
-    if (!global.PlanUI || !global.PlanUI.Pages) {      // legacy path without the page router
-      PP.$("tab-graph").addEventListener("click", function () { setTab("graph"); var U = UI(); if (U) U.set("view", "graph"); });
-      PP.$("tab-list").addEventListener("click", function () { setTab("list"); var U = UI(); if (U) U.set("view", "table"); });
-    }
-    PP.$("collapse-done").addEventListener("change", function (e) {
-      state.collapseDone = !!e.target.checked;
-      rerender();
-    });
     if (global.matchMedia) {
       var mq = global.matchMedia("(prefers-color-scheme: dark)"), re = function () { PP.renderLegend(); if (state.cy) PP.renderGraph(); };
       if (mq.addEventListener) mq.addEventListener("change", re);
@@ -375,20 +272,15 @@
   }
 
   function init() {
-    if (!state.booted && !state.snapshot) initData(); // page_boot pre-boot skips this
+    if (!state.snapshot) initData();
     bind();
     if (body) render(state.selected);
-    renderList();
-    PP.renderGraph();
+    if (PP.renderGraph) PP.renderGraph();
     setTab("graph");
   }
 
-  PP.selectNode = selectNode;
-  PP.focusNode = focusNode;
-  PP.renderList = renderList;
   PP.renderDetails = render;        // legacy name kept for page_ui.js callers
   PP.setTab = setTab;
-  PP.rerender = rerender;
   PP.init = init;
   PP.initData = initData;
   PlanUI.DetailPanel = { mount: mount, render: render, snap: snap };

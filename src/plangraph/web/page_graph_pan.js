@@ -17,6 +17,7 @@
     cy.on("mouseout", "node", function () { var c = cy.container(); if (c) c.title = ""; });
     var cc = cy.container(); if (cc && cc.addEventListener) cc.addEventListener("mouseleave", function () { cc.title = ""; });
     cy.on("vmousedown", function (e) {
+      if (typeof cy.stop === "function") cy.stop(true);
       var p = cy.pan();
       pd = { x: e.renderedPosition.x, y: e.renderedPosition.y, pan: { x: p.x, y: p.y }, moved: false, manual: e.target !== cy };
     });
@@ -37,8 +38,7 @@
     };
   }
 
-  /* Fresh-load overview (D-639 browser check): every project collapsed and no
-   * focus -> GraphViewport.initial() fits all elements instead of anchoring. */
+  /* Fit the whole overview when every project is collapsed and there is no focus. */
   function uiVal(ui, key) {
     try {
       if (ui && typeof ui.get === "function") { var v = ui.get(key); if (v !== undefined) return v; }
@@ -77,6 +77,62 @@
     return { zoom: cy.zoom(), pan: cy.pan(), box: bb };
   }
 
+  /** Restore deliberate collapse state or open the project with the most unfinished items. */
+  function startingClusters(vm, saved) {
+    var overview = PlanUI.overviewState(vm, { level: "project" });
+    var collapsed = saved.collapsedProjects;
+    var legacyOverview = !saved.focusProject && collapsed &&
+      vm.projects.every(function (p) { return collapsed.has(p.name); });
+    if (saved.graphStateVersion || (!legacyOverview && (collapsed || saved.collapsedPhases))) {
+      return {
+        collapsedProjects: collapsed || new Set(),
+        collapsedPhases: saved.collapsedPhases || (saved.graphStateVersion && !collapsed ? new Set() : overview.collapsedPhases)
+      };
+    }
+    if (saved.focusProject === "all") return overview;
+    var counts = new Map();
+    vm.items.forEach(function (item) {
+      if (item.state !== "done" && item.state !== "cancelled") {
+        counts.set(item.project, (counts.get(item.project) || 0) + 1);
+      }
+    });
+    var selected = vm.items.get(saved.sel);
+    var preferred = selected ? selected.project : saved.focusProject;
+    var first = vm.projects.find(function (p) { return p.name === preferred; });
+    if (!first) {
+      first = vm.projects.reduce(function (best, p) {
+        return !best || (counts.get(p.name) || 0) > (counts.get(best.name) || 0) ? p : best;
+      }, null);
+    }
+    if (first) {
+      overview.collapsedProjects.delete(first.name);
+      if (first.phases.length === 1) overview.collapsedPhases.delete(first.name + "|" + first.phases[0].name);
+    }
+    return overview;
+  }
+
+  /** Find a compound that was opened through the shared collapse state. */
+  function openingBox(before, after, layout) {
+    if (!before) return null;
+    return [["collapsedProjects", "p:"], ["collapsedPhases", "ph:"]].reduce(function (found, entry) {
+      if (found) return found;
+      return Array.from(before[entry[0]]).reduce(function (box, id) {
+        return box || (!after[entry[0]].has(id) && layout[entry[1] + id]) || null;
+      }, null);
+    }, null);
+  }
+
+  /** Return the camera viewport for a final layout box with room for labels. */
+  function fitBox(cy, box, inset) {
+    var size = PlanUI.freshCanvasSize(cy), margins = inset || { left: 0, right: 0, top: 0, bottom: 0 };
+    var raw = Math.min((size.w - margins.left - margins.right - 48) / box.w,
+      (size.h - margins.top - margins.bottom - 48) / box.h);
+    return PlanUI.panZoomFor(box, size, Math.max(cy.minZoom(), Math.min(1, raw)), margins);
+  }
+
+  PlanUI.startingClusters = startingClusters;
+  PlanUI.openingBox = openingBox;
+  PlanUI.fitGraphBox = fitBox;
   PlanUI.PanDrag = { install: install };
   PlanUI.isOverviewState = isOverviewState; PlanUI.fitOverview = fitOverview;
   if (typeof module !== "undefined" && module.exports) module.exports = PlanUI;

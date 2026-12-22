@@ -249,6 +249,11 @@ The feeder's `deploy/feeder/house-rules.md`, policy, and service are Rust test i
 `src/plangraph/review/prompt.py`. Rust tests check the feeder templates and default
 policy, exercise the Python review brief, and compare the Rust and Python output delimiters.
 
+## Web interface
+
+`ui/` holds the new plan interface (TypeScript and React, D-7467). TypeScript and React are allowed
+below `ui/` only. Build and test commands are in [ui/README.md](ui/README.md).
+
 ## Setup and tests
 
 New devstack keeper configs require `PLANGRAPH_DECISIONS_REPO` naming a decisions
@@ -560,7 +565,8 @@ entry point also runs all these rules. Hook, CI and fast checks share
 The SSH tests' loopback and documentation-range IPv6 values are scoped by file,
 rule, and SHA-256 in `scrub_ci.toml`.
 The worker-core Cargo manifest has a value-scoped high-entropy exception for
-the public Windows SDK process feature.
+the public Windows SDK process feature. The elkjs browser bundle lives at
+`tests/browser/assets/elk.bundled.js` and has path-specific scrub and file-size exceptions.
 
 Install the pre-push scrub gate (scans the files changed in the pushed commits with
 `tools/split/scrub_check.py`, refuses on any hit, prints only `file:line: rule`):
