@@ -257,16 +257,20 @@ function Flow(props: CanvasProps) {
 
   const boxOfEvent = (target: EventTarget) => (target as HTMLElement).closest("[data-box]")?.getAttribute("data-box") ?? null
 
-  // Where the pointer was at its last event: a box that slides under a resting pointer sends one too.
-  const pointer = useRef("")
-  const onPointer = (event: PointerEvent) => {
+  // A box that slides or is painted under a resting mouse sends `pointerover`, so that event picks
+  // nothing: it only drops the held box once another one lies there.
+  const onPointerOver = (event: PointerEvent) => {
     if (event.pointerType !== "mouse") return
-    const at = `${event.screenX},${event.screenY}`
-    const moved = at !== pointer.current
-    pointer.current = at
     const box = boxOfEvent(event.target)
-    // A resting pointer picks nothing; it only loses the box that has moved away from under it.
-    setHover((held) => (moved || box === held ? box : null))
+    setHover((held) => (box === held ? held : null))
+  }
+  // Where the mouse was at its last move.
+  const pointer = useRef("")
+  const onPointerMove = (event: PointerEvent) => {
+    const at = `${event.screenX},${event.screenY}`
+    if (event.pointerType !== "mouse" || at === pointer.current) return
+    pointer.current = at
+    setHover(boxOfEvent(event.target))
   }
 
   return (
@@ -282,12 +286,14 @@ function Flow(props: CanvasProps) {
       data-open={open?.join(",")}
       className="relative size-full"
       onKeyDown={onKeyDown}
-      onPointerOver={onPointer}
-      onPointerMove={onPointer}
+      onPointerOver={onPointerOver}
+      onPointerMove={onPointerMove}
       onPointerLeave={() => setHover(null)}
       onFocus={(e) => {
         const box = e.target.matches(":focus-visible") ? boxOfEvent(e.target) : null
         setFocus(box)
+        // The last input wins: a resting mouse waits until it moves again.
+        if (box !== null) setHover(null)
         if (box !== null && !placing.current) show(box)
       }}
       onBlur={() => setFocus(null)}

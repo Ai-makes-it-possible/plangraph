@@ -300,3 +300,45 @@ test("a group opened by keyboard keeps its own boxes clear", async ({ app, page 
   await page.waitForTimeout(600)
   await expect(faded(page, 2)).toHaveCount(0)
 })
+
+/** Puts the mouse on the part of a box that is inside the graph. */
+async function pointAt(page: Page, box: string) {
+  const view = (await page.getByTestId("graph").boundingBox())!
+  const r = (await page.locator(`[data-box="${box}"]`).boundingBox())!
+  const middle = (from: number, to: number) => (from + to) / 2
+  await page.mouse.move(
+    middle(Math.max(r.x, view.x), Math.min(r.x + r.width, view.x + view.width)),
+    middle(Math.max(r.y, view.y), Math.min(r.y + r.height, view.y + view.height)),
+  )
+}
+
+test("Back to the graph under a resting mouse fades nothing", async ({ app, page }) => {
+  test.skip(phone(page), "a finger does not rest over the page")
+  app.files = chained(["g0", "g1"], 3)
+  await graph(app, page, `${PROJECT}?open=g0`)
+  await page.waitForTimeout(350)
+  await pointAt(page, "p:G0P0")
+  await expect(page.locator(".box-dim")).not.toHaveCount(0)
+  await go(page, "#/now")
+  await expect(page.getByTestId("graph")).toHaveCount(0)
+  await page.goBack()
+  await painted(page)
+  await page.waitForTimeout(600)
+  await expect(page.locator(".box-dim")).toHaveCount(0)
+})
+
+test("the keyboard focus ends the hover of a resting mouse", async ({ app, page }) => {
+  test.skip(phone(page), "a finger does not rest over the page")
+  app.files = chained(["g0", "g1", "g2"], 3)
+  await graph(app, page, `${PROJECT}?open=g0`)
+  await page.waitForTimeout(350)
+  await pointAt(page, "g:g1")
+  await expect(faded(page, 0)).toHaveCount(3)
+  const header = page.locator('[data-box="g:g0"]')
+  await header.focus()
+  await page.keyboard.press("Shift+Tab")
+  await page.keyboard.press("Tab")
+  await expect(header).toBeFocused()
+  await page.waitForTimeout(600)
+  await expect(faded(page, 0)).toHaveCount(0)
+})
