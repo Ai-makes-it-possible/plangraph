@@ -115,6 +115,9 @@ pub struct Choice {
 
 /// Apply the writer host policy, including the fixture gate for required requests.
 pub fn refusal(candidate: &Candidate, policy: &Policy, now: u64) -> Option<String> {
+    if !fleet_series::valid_host(&candidate.id) {
+        return Some("invalid host id".into());
+    }
     if let Some(reason) = policy
         .worker_host_state
         .as_ref()
@@ -149,8 +152,6 @@ pub fn refusal(candidate: &Candidate, policy: &Policy, now: u64) -> Option<Strin
         "workstation not allowed"
     } else if !policy.allow_fallback && policy.fallback_hosts.contains(&candidate.id) {
         "role not permitted on fallback host"
-    } else if !fleet_series::valid_host(&candidate.id) {
-        "invalid host id"
     } else if let Some(reason) = candidate.readiness.as_ref().map_or_else(
         || Some("missing readiness".into()),
         |record| record.refusal(&candidate.id, WRITER_SANDBOX, now),

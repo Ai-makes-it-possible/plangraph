@@ -226,7 +226,7 @@ fn batch_brief(items: &[Task], rules: &str, status: &str) -> String {
         "push":false,
         "review_cmd":"the native worker starts the review of another family on the exact head",
         "review_wait_seconds":1800, "round_cap":8, "trailers":trailers}});
-    format!("PLANGRAPH-BATCH-INPUT-V1\n{input}")
+    format!("{}{input}", pg_worker_core::writer_batch_input::PREFIX)
 }
 /// Keep eligible work in order and record fixture refusals before forming a batch.
 fn filter_postgres(items: &mut Vec<Value>, skipped: &mut Vec<Value>, repo: &Path, host: &str) {
@@ -234,17 +234,17 @@ fn filter_postgres(items: &mut Vec<Value>, skipped: &mut Vec<Value>, repo: &Path
     if items.is_empty() {
         return;
     }
-    let specs = Requirements::new(Some(repo));
+    let specs = Requirements::new(repo);
     let mut fixture = None;
     items.retain(|item| {
         let key = item["key"].as_str().expect("validated key");
-        let required = match &specs {
-            Ok(specs) => specs.required(key),
-            Err(error) => Err(*error),
+        let (required, project) = match &specs {
+            Ok(specs) => (specs.required(key), specs.repo()),
+            Err(error) => (Err(*error), repo),
         };
         let reason = match required {
             Ok(true) => {
-                let status = *fixture.get_or_insert_with(|| local_status(repo));
+                let status = *fixture.get_or_insert_with(|| local_status(project));
                 (status != Status::Present)
                     .then(|| format!("{UNAVAILABLE}: {host}: {}", status.label()))
             }

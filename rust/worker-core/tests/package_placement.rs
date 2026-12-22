@@ -336,6 +336,11 @@ fn postgres_requirement_refuses_ineligible_hosts() {
         requires_postgres_test_fixture: true,
         ..Policy::default()
     };
+    let invalid = host("invalid\nhost", 32000, 0.1);
+    assert_eq!(
+        pg_worker_core::package_placement::refusal(&invalid, &required, 130).as_deref(),
+        Some("invalid host id")
+    );
     let hosts = [ordinary, ready, stale];
     let decision = choose(&hosts, &required, 130);
     assert_eq!(decision.host.as_deref(), Some("ready"));

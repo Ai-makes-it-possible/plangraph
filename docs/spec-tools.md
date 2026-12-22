@@ -62,3 +62,6 @@ this check after refreshing `origin/main` and before creating a writer checkout
 or starting a seat. Pass the full proposed list, surface the refusal, and abort
 the entire launch on nonzero. Each new attempt takes a fresh observation.
 Concurrent batches can both pass before either publishes a pull request.
+
+A clear result also requires matching head and base revisions in the pull list
+and post-file readback, and an explicit open state in the readback.

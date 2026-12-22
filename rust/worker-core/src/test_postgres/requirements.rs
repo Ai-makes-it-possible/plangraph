@@ -3,9 +3,15 @@ use crate::{
     host_command,
     run::record::{normalize_item_key, valid_item_key},
     workspace_resolver::git_command,
+    writer_batch_input,
 };
+use saphyr::{LoadableYamlNode, Scalar, Yaml};
 use serde_json::Value;
-use std::{collections::BTreeSet, path::Path, time::Duration};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 pub const UNAVAILABLE: &str = "postgres_test_fixture_unavailable";
 const MAIN: &str = "refs/remotes/origin/main";
@@ -21,56 +27,59 @@ pub fn request_bit(request: &Value) -> Result<bool, &'static str> {
         })
         .transpose()?
         .unwrap_or_default();
-    let check = selected_check(request.get("check_cmd"))?;
+    let check = request
+        .get("check_cmd")
+        .filter(|value| !value.is_null())
+        .map(|value| value.as_str().ok_or("check_cmd must be a string"))
+        .transpose()?;
+    let check = selected_check(check)?;
     Ok(bit || check)
 }
 
 /// Read the roster sent by the package caller, including the versioned batch envelope.
-pub fn request_keys(request: &Value) -> Result<Vec<String>, &'static str> {
-    let card = &request["card"];
-    let mut keys: Vec<_> = ["item_key", "item"]
-        .into_iter()
-        .filter_map(|key| card[key].as_str())
-        .map(str::to_owned)
-        .collect();
-    if keys.iter().all(String::is_empty) {
-        keys.extend(std::env::var("PLANGRAPH_SPAWN_ITEM").ok());
-    }
-    if let Some(roster) = card.get("item_keys").filter(|value| !value.is_null()) {
-        for key in roster.as_array().ok_or("invalid batch member list")? {
-            keys.push(key.as_str().ok_or("invalid batch member key")?.into());
-        }
-    }
-    let prompt = request["prompt"].as_str().unwrap_or_default();
-    if let Some(batch) = prompt
-        .strip_prefix("PLANGRAPH-BATCH-INPUT-V1")
-        .and_then(|rest| {
-            rest.strip_prefix('\n')
-                .or_else(|| rest.strip_prefix("\r\n"))
-        })
-    {
-        let batch: Value = serde_json::from_str(batch).map_err(|_| "invalid batch input")?;
-        for item in batch["items"]
-            .as_array()
-            .ok_or("invalid batch member list")?
-        {
-            keys.push(
-                item["key"]
-                    .as_str()
-                    .ok_or("invalid batch member key")?
-                    .into(),
-            );
+pub fn request_keys(request: &Value) -> Result<Vec<String>, String> {
+    let inherited = std::env::var("PLANGRAPH_SPAWN_ITEM").ok();
+    let mut keys = writer_batch_input::card_keys(&request["card"], inherited.as_deref())?;
+    let prompt = request["prompt"]
+        .as_str()
+        .ok_or("launch prompt must be a string")?;
+    if let Some(batch) = writer_batch_input::decode(prompt) {
+        let batch = batch?;
+        writer_batch_input::require_members(&batch.items)?;
+        for item in batch.items {
+            writer_batch_input::validate_member_key(&item.key)?;
+            keys.push(item.key);
         }
     } else {
         keys.extend(brief_keys(prompt));
     }
     Ok(keys
         .into_iter()
-        .filter(|key| valid_item_key(key))
         .map(|key| normalize_item_key(&key))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect())
+}
+
+/// Parse the one canonical YAML document used by spec-card consumers.
+pub fn parse_card(text: &str) -> Result<Yaml<'_>, &'static str> {
+    let mut docs = Yaml::load_from_str(text).map_err(|_| "invalid trusted spec card YAML")?;
+    if docs.len() != 1 || docs[0].as_mapping().is_none() {
+        return Err("expected one spec card mapping");
+    }
+    Ok(docs.remove(0))
+}
+
+/// Select the repo named by the card or the current checkout when it is omitted.
+pub fn request_repo(card: &Value) -> Result<Option<&Path>, &'static str> {
+    card.get("repo")
+        .map(|repo| {
+            repo.as_str()
+                .filter(|path| !path.trim().is_empty())
+                .map(Path::new)
+                .ok_or("invalid launch repository path")
+        })
+        .transpose()
 }
 
 /// The fixed statement forms that assign a key in a plain writer brief.
@@ -109,44 +118,47 @@ fn statement_key(line: &str) -> Option<String> {
 }
 
 /// Snapshot the trusted main tree once for the launch or feeder tick.
-pub struct Requirements<'a> {
-    repo: Option<&'a Path>,
-    tree: Option<String>,
+pub struct Requirements {
+    repo: PathBuf,
+    tree: String,
 }
 
-impl<'a> Requirements<'a> {
-    /// Non-checkout consumers can still supply an independent affirmative request bit.
-    pub fn new(repo: Option<&'a Path>) -> Result<Self, &'static str> {
-        let tree = repo
-            .filter(|repo| repo.join(".git").symlink_metadata().is_ok())
-            .map(|repo| {
-                let tree = git(
-                    repo,
-                    &["rev-parse", "--verify", &format!("{MAIN}^{{tree}}")],
-                )
-                .map_err(|_| "trusted origin/main tree unavailable")?;
-                Ok::<_, &'static str>(tree.trim().to_owned())
-            })
-            .transpose()?;
-        Ok(Self { repo, tree })
+impl Requirements {
+    /// Resolve a checkout, including a Git worktree or subdirectory, and pin its origin/main tree.
+    pub fn new(repo: &Path) -> Result<Self, &'static str> {
+        let top = git(repo, &["rev-parse", "--show-toplevel"])
+            .map_err(|_| "trusted spec repository unavailable")?;
+        let repo = PathBuf::from(top.trim_end_matches(['\r', '\n']));
+        if !repo.is_absolute() {
+            return Err("trusted spec repository unavailable");
+        }
+        let tree = git(
+            &repo,
+            &["rev-parse", "--verify", &format!("{MAIN}^{{tree}}")],
+        )
+        .map_err(|_| "trusted origin/main tree unavailable")?;
+        Ok(Self {
+            repo,
+            tree: tree.trim().to_owned(),
+        })
     }
 
-    /// Read only the card named by the actual key, from the pinned Git tree.
+    /// Use the resolved checkout for the Python interpreter as well as committed cards.
+    pub fn repo(&self) -> &Path {
+        &self.repo
+    }
+
+    /// Read only the card named by the canonical item key, from the pinned Git tree.
     pub fn required(&self, key: &str) -> Result<bool, &'static str> {
-        let (Some(repo), Some(tree)) = (self.repo, &self.tree) else {
-            return Ok(false);
-        };
-        let Some((project, id)) = key.split_once(':') else {
-            return Ok(false);
-        };
-        if id.is_empty()
-            || id.len() > 180
-            || !id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
-        {
-            return Ok(false);
+        if !valid_item_key(key) {
+            return Err("invalid fixture requirement item key");
         }
+        let key = normalize_item_key(key);
+        let (project, id) = key
+            .split_once(':')
+            .ok_or("invalid fixture requirement item key")?;
+        let repo = &self.repo;
+        let tree = &self.tree;
         let path = format!("docs/specs/{id}.card.yaml");
         let entry = git(repo, &["ls-tree", "--full-tree", tree, "--", &path])?;
         if entry.is_empty() {
@@ -164,8 +176,8 @@ impl<'a> Requirements<'a> {
             })
             .ok_or("invalid trusted spec card entry")?;
         let text = git(repo, &["cat-file", "blob", blob])?;
-        let value: Value = serde_json::from_str(&text).map_err(|_| "invalid trusted spec card")?;
-        if let Some(card_project) = value.get("project") {
+        let value = parse_card(&text)?;
+        if let Some(card_project) = value.as_mapping_get("project") {
             if card_project
                 .as_str()
                 .ok_or("invalid trusted spec project")?
@@ -174,10 +186,16 @@ impl<'a> Requirements<'a> {
                 return Ok(false);
             }
         }
-        let card = value["cards"][id]
-            .as_object()
+        let card = value
+            .as_mapping_get("cards")
+            .and_then(|cards| cards.as_mapping_get(id))
+            .filter(|item| item.as_mapping().is_some())
             .ok_or("trusted spec lacks its item card")?;
-        selected_check(card.get("check_cmd"))
+        let selector = match card.as_mapping_get("check_cmd") {
+            None | Some(Yaml::Value(Scalar::Null)) => None,
+            Some(value) => Some(value.as_str().ok_or("trusted check_cmd must be a string")?),
+        };
+        selected_check(selector)
     }
 
     /// Check every member, even when one already declares a requirement.
@@ -200,12 +218,10 @@ fn git(repo: &Path, args: &[&str]) -> Result<String, &'static str> {
 }
 
 /// Recognize the managed wrapper or an explicit shell expansion of the fixture variable.
-fn selected_check(value: Option<&Value>) -> Result<bool, &'static str> {
-    let Some(value) = value else { return Ok(false) };
-    if value.is_null() {
+fn selected_check(selector: Option<&str>) -> Result<bool, &'static str> {
+    let Some(selector) = selector else {
         return Ok(false);
-    }
-    let selector = value.as_str().ok_or("trusted check_cmd must be a string")?;
+    };
     let tokens = shlex::split(selector).ok_or("malformed trusted check_cmd")?;
     let wrapper = tokens
         .windows(2)

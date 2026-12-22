@@ -5,7 +5,10 @@ use std::{ffi::OsString, io, path::Path};
 use pg_worker_core::{
     host_command,
     run::record_io,
-    test_postgres::{private_dir, private_file, sanitize, Managed, POSTGRES_ENV},
+    test_postgres::{
+        check_private_file, private_dir, private_file, read_private_file, sanitize, Managed,
+        POSTGRES_ENV,
+    },
     test_process::{self, Streams},
 };
 #[cfg(unix)]
@@ -21,12 +24,12 @@ use std::{
 };
 
 /// Create the managed fixture on Unix writer hosts.
-pub(super) fn install(home: &Path) -> io::Result<()> {
+pub(super) fn install(home: &Path, project: &Path) -> io::Result<()> {
     #[cfg(unix)]
-    return provision(home).map_err(io::Error::other);
+    return provision(home, project).map_err(io::Error::other);
     #[cfg(not(unix))]
     {
-        let _ = home;
+        let _ = (home, project);
         Err(io::Error::other("writer test PostgreSQL needs a Unix host"))
     }
 }
@@ -75,7 +78,7 @@ fn lock(fixture: &Managed) -> io::Result<File> {
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(&path)?;
-    private_file(&path)?;
+    check_private_file(&file.metadata()?)?;
     file.lock()?;
     Ok(file)
 }
@@ -85,8 +88,6 @@ fn lock(fixture: &Managed) -> io::Result<File> {
 fn owned_cluster(fixture: &Managed) -> io::Result<()> {
     private_dir(&fixture.data)?;
     for file in [
-        ".plangraph-writer-fixture",
-        "PG_VERSION",
         "postgresql.conf",
         "pg_hba.conf",
         "pg_ident.conf",
@@ -94,8 +95,13 @@ fn owned_cluster(fixture: &Managed) -> io::Result<()> {
     ] {
         private_file(&fixture.data.join(file))?;
     }
-    if fs::read(fixture.data.join(".plangraph-writer-fixture"))? != b"writer-test-postgres-v1\n"
-        || fs::read(fixture.data.join("PG_VERSION"))? != b"16\n"
+    let marker = b"writer-test-postgres-v1\n";
+    let version = b"16\n";
+    if read_private_file(
+        &fixture.data.join(".plangraph-writer-fixture"),
+        marker.len(),
+    )? != marker
+        || read_private_file(&fixture.data.join("PG_VERSION"), version.len())? != version
     {
         return Err(io::Error::other("unknown writer test cluster"));
     }
@@ -145,11 +151,9 @@ fn complete(command: &mut Command, budget: Duration) -> io::Result<()> {
 
 /// Prepare directories and atomically publish the assignment after checking the real server.
 #[cfg(unix)]
-fn provision(home: &Path) -> Result<(), &'static str> {
+fn provision(home: &Path, project: &Path) -> Result<(), &'static str> {
     let fixture = Managed::new(home).map_err(|status| status.label())?;
-    fixture
-        .client(&std::env::current_dir().map_err(|_| "missing_checkout")?)
-        .map_err(|status| status.label())?;
+    fixture.client(project).map_err(|status| status.label())?;
     let installed = match fixture.read_assignment() {
         Ok(_) => true,
         Err(pg_worker_core::test_postgres::Status::MissingAssignment) => false,
@@ -160,8 +164,10 @@ fn provision(home: &Path) -> Result<(), &'static str> {
     record_io::ensure_private_dir(&fixture.socket).map_err(|_| "unsafe_socket")?;
     private_dir(&fixture.socket).map_err(|_| "unsafe_socket")?;
     initialize(&fixture)?;
-    if !fixture.live() {
-        rehearse(&fixture)?;
+    match fixture.live() {
+        Ok(()) => (),
+        Err(pg_worker_core::test_postgres::Status::ConnectionFailed) => rehearse(&fixture)?,
+        Err(status) => return Err(status.label()),
     }
 
     // Recheck under the lock before touching the assignment, including after a concurrent install.
@@ -237,7 +243,10 @@ fn rehearse(fixture: &Managed) -> Result<(), &'static str> {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    if !fixture.live() {
+    if let Err(status) = fixture.live() {
+        if status != pg_worker_core::test_postgres::Status::ConnectionFailed {
+            return Err(status.label());
+        }
         complete(
             fixture
                 .command("createdb")
@@ -248,7 +257,7 @@ fn rehearse(fixture: &Managed) -> Result<(), &'static str> {
         )
         .map_err(|_| "database_creation_failed")?;
     }
-    fixture.live().then_some(()).ok_or("connection_failed")
+    fixture.live().map_err(|status| status.label())
 }
 
 /// Replace host-sync with the foreground service process.
@@ -293,11 +302,16 @@ fn select(fixture: &Managed, program: &OsString, args: &[OsString]) -> Result<i3
     };
     let host = fixture.socket.to_string_lossy();
     let encoded = dsn.split_once("?host=").expect("managed socket DSN").1;
+    let encoded_socket = regex::RegexBuilder::new(&regex::escape(encoded))
+        .case_insensitive(true)
+        .unicode(false)
+        .build()
+        .map_err(|_| "selector_redaction_failed")?;
     let scrub = |bytes: &[u8]| {
-        String::from_utf8_lossy(bytes)
-            .replace(&dsn, "[redacted]")
-            .replace(host.as_ref(), "[redacted]")
-            .replace(encoded, "[redacted]")
+        let text = String::from_utf8_lossy(bytes).replace(host.as_ref(), "[redacted]");
+        encoded_socket
+            .replace_all(&text.replace(&dsn, "[redacted]"), "[redacted]")
+            .into_owned()
     };
     io::stdout()
         .write_all(scrub(&output.stdout).as_bytes())

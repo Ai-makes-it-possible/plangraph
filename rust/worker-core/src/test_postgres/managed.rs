@@ -42,16 +42,16 @@ pub fn local_status(project: &Path) -> Status {
 }
 
 #[cfg(unix)]
-pub use unix::{private_dir, private_file, Managed};
+pub use unix::{check_private_file, private_dir, private_file, read_private_file, Managed};
 
 #[cfg(unix)]
 mod unix {
     use super::{env, Path, Status};
     use crate::{host_command, test_postgres as shared, test_process::executable};
     use std::{
-        fs::{self, Metadata},
-        io,
-        os::unix::fs::MetadataExt,
+        fs::{self, Metadata, OpenOptions},
+        io::{self, Read},
+        os::unix::fs::{MetadataExt, OpenOptionsExt},
         path::PathBuf,
         process::Command,
         time::Duration,
@@ -66,11 +66,16 @@ mod unix {
         pub tools: PathBuf,
     }
 
+    /// Compare file metadata to the current account without following its path again.
+    fn owned(metadata: &Metadata) -> bool {
+        // SAFETY: geteuid has no preconditions.
+        metadata.uid() == unsafe { libc::geteuid() }
+    }
+
     /// Check ownership and mode without following a symlink.
     fn private(path: &Path, valid: impl FnOnce(&Metadata) -> bool) -> io::Result<()> {
         let metadata = fs::symlink_metadata(path)?;
-        // SAFETY: geteuid has no preconditions.
-        if metadata.uid() != unsafe { libc::geteuid() } || !valid(&metadata) {
+        if !owned(&metadata) || !valid(&metadata) {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "unsafe writer fixture path",
@@ -86,9 +91,43 @@ mod unix {
 
     /// Verify an owner-only regular file with no other hard links.
     pub fn private_file(path: &Path) -> io::Result<()> {
-        private(path, |meta| {
-            meta.is_file() && meta.mode() & 0o7777 == 0o600 && meta.nlink() == 1
-        })
+        check_private_file(&fs::symlink_metadata(path)?)
+    }
+
+    /// Validate a private file from the metadata of the descriptor that will be used.
+    pub fn check_private_file(meta: &Metadata) -> io::Result<()> {
+        if !owned(meta) || !meta.is_file() || meta.mode() & 0o7777 != 0o600 || meta.nlink() != 1 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "unsafe writer fixture file",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Read a bounded private file without following links or blocking on a special file.
+    pub fn read_private_file(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)?;
+        let metadata = file.metadata()?;
+        check_private_file(&metadata)?;
+        if metadata.len() > limit as u64 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "oversized writer fixture file",
+            ));
+        }
+        let mut bytes = Vec::with_capacity(limit);
+        file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+        if bytes.len() > limit {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "oversized writer fixture file",
+            ));
+        }
+        Ok(bytes)
     }
 
     impl Managed {
@@ -100,7 +139,7 @@ mod unix {
             private(home, |meta| meta.is_dir() && meta.mode() & 0o022 == 0)
                 .map_err(|_| Status::UnsafeAssignment)?;
             let path = env::var_os("PATH").unwrap_or_default();
-            let tools = shared::find_tools(&path, |directory| {
+            let compatible = |directory: &Path| {
                 executable(&directory.join("psql"))
                     && host_command::capture(
                         Command::new(directory.join("initdb")).arg("--version"),
@@ -113,7 +152,12 @@ mod unix {
                                 .nth(2)
                                 .is_some_and(|version| version.split('.').next() == Some("16"))
                     })
-            })
+            };
+            let tools = match env::var_os("PG_BIN").filter(|path| !path.is_empty()) {
+                Some(directory) => Some(PathBuf::from(directory))
+                    .filter(|path| shared::complete_tools(path) && compatible(path)),
+                None => shared::find_tools(&path, compatible),
+            }
             .ok_or(Status::MissingTools)?;
             let root = home.join(".local/state/plangraph/writer-test-postgres");
             let assignment = home.join(".config/plangraph/writer-test-postgres.env");
@@ -125,10 +169,7 @@ mod unix {
                     .take_while(|parent| *parent != home)
                 {
                     match fs::symlink_metadata(parent) {
-                        Ok(meta)
-                            if meta.is_dir()
-                                && meta.uid() == unsafe { libc::geteuid() }
-                                && meta.mode() & 0o022 == 0 => {}
+                        Ok(meta) if meta.is_dir() && owned(&meta) && meta.mode() & 0o022 == 0 => {}
                         Err(error) if error.kind() == io::ErrorKind::NotFound => (),
                         _ => return Err(Status::UnsafeAssignment),
                     }
@@ -150,15 +191,16 @@ mod unix {
 
         /// Read the dedicated assignment after verifying identity and mode.
         pub fn read_assignment(&self) -> Result<String, Status> {
-            private_file(&self.assignment).map_err(|error| match error.kind() {
-                io::ErrorKind::NotFound => Status::MissingAssignment,
-                _ => Status::UnsafeAssignment,
-            })?;
             let dsn = self.dsn();
             let assignment = format!("{}={dsn}\n", shared::POSTGRES_ENV[0]);
-            if fs::metadata(&self.assignment).map(|m| m.len()).ok() != Some(assignment.len() as u64)
-                || fs::read(&self.assignment).ok().as_deref() != Some(assignment.as_bytes())
-            {
+            let bytes =
+                read_private_file(&self.assignment, assignment.len()).map_err(
+                    |error| match error.kind() {
+                        io::ErrorKind::NotFound => Status::MissingAssignment,
+                        _ => Status::UnsafeAssignment,
+                    },
+                )?;
+            if bytes != assignment.as_bytes() {
                 return Err(Status::UnsafeAssignment);
             }
             Ok(dsn)
@@ -167,7 +209,7 @@ mod unix {
         /// Use the test checkout's interpreter, with the standard system fallback.
         pub fn client(&self, project: &Path) -> Result<(), Status> {
             let local = project.join(".venv/bin/python");
-            let python = if local.is_file() {
+            let python = if executable(&local) {
                 local
             } else {
                 let path = env::var_os("PATH").unwrap_or_default();
@@ -222,12 +264,12 @@ mod unix {
         }
 
         /// Make a bounded query over the expected socket and verify the database and data directory.
-        pub fn live(&self) -> bool {
-            if [&self.root, &self.data, &self.socket]
-                .into_iter()
-                .any(|p| private_dir(p).is_err())
-            {
-                return false;
+        pub fn live(&self) -> Result<(), Status> {
+            for path in [&self.root, &self.data, &self.socket] {
+                private_dir(path).map_err(|error| match error.kind() {
+                    io::ErrorKind::NotFound => Status::ConnectionFailed,
+                    _ => Status::UnsafeAssignment,
+                })?;
             }
             host_command::capture(
                 self.command("psql")
@@ -235,15 +277,17 @@ mod unix {
                     .args(["-XAtw", "-U", "postgres", "-d", "keeper", "-c",
                         "SELECT current_setting('data_directory') WHERE current_database() = 'keeper' AND inet_server_addr() IS NULL"]),
                 Duration::from_secs(3),
-            ).is_ok_and(|out| out.status.success()
+            ).ok().filter(|out| out.status.success()
                 && out.stdout.strip_suffix(b"\n") == Some(self.data.as_os_str().as_encoded_bytes()))
+                .map(|_| ()).ok_or(Status::ConnectionFailed)
         }
 
         /// Authorize the child environment only after all readiness checks pass.
         pub fn connect(&self, project: &Path) -> Result<String, Status> {
             let dsn = self.read_assignment()?;
             self.client(project)?;
-            self.live().then_some(dsn).ok_or(Status::ConnectionFailed)
+            self.live()?;
+            Ok(dsn)
         }
     }
 }

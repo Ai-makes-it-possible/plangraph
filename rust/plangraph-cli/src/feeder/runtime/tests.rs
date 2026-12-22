@@ -262,8 +262,9 @@ fn postgres_requirement_filters_before_feeder_claim() {
     .unwrap();
     fs::write(
         repo.path().join("docs/specs/FREE.card.yaml"),
-        r#"{"cards":{"FREE":{"check_cmd":"echo '$PLANGRAPH_TEST_PG_DSN' # $PLANGRAPH_TEST_PG_DSN"}}}"#,
-    ).unwrap();
+        "project: plangraph\ncards:\n  FREE:\n    check_cmd: |\n      echo '$PLANGRAPH_TEST_PG_DSN' # $PLANGRAPH_TEST_PG_DSN\n",
+    )
+    .unwrap();
     git(&["add", "docs"]);
     git(&[
         "-c",
@@ -276,7 +277,7 @@ fn postgres_requirement_filters_before_feeder_claim() {
     ]);
     git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
     let ready = json!({"items":[
-        {"key":"plangraph:REQUIRED","priority":9,"files":["src/a.rs"]},
+        {"key":"plangraph:plangraph:REQUIRED","priority":9,"files":["src/a.rs"]},
         {"key":"plangraph:FREE","priority":8,"files":["src/b.rs"]}
     ]});
     let mut claims = Claims::default();
@@ -293,11 +294,34 @@ fn postgres_requirement_filters_before_feeder_claim() {
         &mut claims,
     );
     assert_eq!(claims.0, ["plangraph:FREE"], "{row}");
+    let mut refused = Claims::default();
+    let missing = repo.path().join("missing");
+    let refused_row = tick(
+        &ready,
+        &[],
+        &facts,
+        &Policy::default(),
+        "",
+        missing.to_str().unwrap(),
+        "reviews",
+        false,
+        &mut refused,
+    );
+    assert!(refused.0.is_empty());
+    assert!(refused_row["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["reason"]
+            .as_str()
+            .unwrap()
+            .contains("trusted spec repository unavailable")));
+
     assert!(row["skipped"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|item| item["item_key"] == "plangraph:REQUIRED"
+        .any(|item| item["item_key"] == "plangraph:plangraph:REQUIRED"
             && item["reason"]
                 .as_str()
                 .unwrap()

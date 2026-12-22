@@ -157,6 +157,7 @@ pub mod workspace_launch;
 pub mod workspace_resolver;
 pub mod workspace_verify;
 pub mod worktree;
+pub mod writer_batch_input;
 pub mod writer_blob;
 mod writer_changelog;
 pub mod writer_cleanup;

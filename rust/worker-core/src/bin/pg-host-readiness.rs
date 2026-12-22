@@ -30,8 +30,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 /// Prepare a standalone clone or report readiness for the selected host.
-fn run() -> io::Result<bool> {
-    let mut args = env::args().skip(1);
+fn run(mut args: impl Iterator<Item = String>, out: &mut impl io::Write) -> io::Result<bool> {
     let first = args.next();
     if first.as_deref() == Some("--child-start") {
         return Ok(true);
@@ -186,20 +185,20 @@ fn run() -> io::Result<bool> {
         .save(&state)?;
     }
     if json {
-        println!("{}", json_report(&report)?);
+        writeln!(out, "{}", json_report(&report)?)?;
         return Ok(true);
     }
-    println!("{}", postgres_status_line(&report));
+    writeln!(out, "{}", postgres_status_line(&report))?;
     for finding in &report.profile_drift {
-        println!("DRIFT {finding}");
+        writeln!(out, "DRIFT {finding}")?;
     }
     let sandbox_refusal = report.sandbox_status.refusal();
     let ready = readiness_ok(&report);
     if ready {
-        println!("READY");
+        writeln!(out, "READY")?;
     }
     for error in report.errors.iter().chain(sandbox_refusal.iter()) {
-        println!("MISSING {error}");
+        writeln!(out, "MISSING {error}")?;
     }
     Ok(ready)
 }
@@ -214,7 +213,7 @@ fn postgres_status_line(report: &Report) -> String {
 }
 
 fn main() -> std::process::ExitCode {
-    match run() {
+    match run(env::args().skip(1), &mut io::stdout().lock()) {
         Ok(true) => 0,
         Ok(false) => 1,
         Err(e) => {
@@ -241,6 +240,11 @@ fn readiness_ok(report: &Report) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    mod postgres {
+        include!("pg-host-readiness/postgres_tests.rs");
+    }
+
     use super::*;
     use pg_worker_core::disk_runtime::DiskSpace;
 
@@ -276,99 +280,4 @@ fn round2_json_and_text_readiness_refuse_drive_drift() {
     };
     assert!(!readiness_ok(&report));
     assert_eq!(json_report(&report).unwrap()["ok"], false);
-}
-
-/// Verify fixture observations stay independent of general host readiness.
-#[cfg(all(test, unix))]
-#[test]
-fn postgres_fixture_reports_presence_without_global_failure() {
-    use pg_worker_core::{executable_test_support::write_private_executable, test_postgres};
-    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
-    const CHILD: &str = "PLANGRAPH_READINESS_FIXTURE_CASE";
-    if let Ok(expected) = env::var(CHILD) {
-        let status = test_postgres::local_status(&env::current_dir().unwrap());
-        assert_eq!(status.label(), expected);
-        let report = Report {
-            postgres_test_fixture: Some(status),
-            sandbox_status: host_readiness::SandboxStatus::from_probe(Ok(())),
-            ..Report::default()
-        };
-        assert!(readiness_ok(&report));
-        assert_eq!(
-            json_report(&report).unwrap()["postgres_test_fixture"],
-            expected
-        );
-        assert_eq!(
-            postgres_status_line(&report),
-            format!("postgres_test_fixture {expected}")
-        );
-        return;
-    }
-
-    let dir = tempfile::tempdir().unwrap();
-    let home = dir.path();
-    let root = home.join(".local/state/plangraph/writer-test-postgres");
-    for path in [
-        root.join("data"),
-        root.join("socket"),
-        home.join(".config/plangraph"),
-    ] {
-        pg_worker_core::run::record_io::ensure_private_dir(&path).unwrap();
-    }
-    for (name, script) in [
-        ("initdb", "echo 'initdb (PostgreSQL) 16.4'"),
-        ("postgres", "exit 0"), ("pg_isready", "exit 0"), ("createdb", "exit 0"),
-        ("psql", "test -e \"$HOME/connected\" && echo \"$HOME/.local/state/plangraph/writer-test-postgres/data\""),
-        ("python3", "test -e \"$HOME/client\""),
-    ] {
-        write_private_executable(home.join(name), format!("#!/bin/sh\n{script}\n"));
-    }
-    let check = |status: &str| {
-        let output = Command::new(env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "postgres_fixture_reports_presence_without_global_failure",
-            ])
-            .env_clear()
-            .env("HOME", home)
-            .env("PATH", home)
-            .env("PG_BIN", home)
-            .env(CHILD, status)
-            .current_dir(home)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stdout)
-        );
-        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
-    };
-    check("missing_assignment");
-    let mut socket = String::new();
-    use std::fmt::Write;
-    for byte in root.join("socket").as_os_str().as_encoded_bytes() {
-        write!(socket, "%{byte:02X}").unwrap();
-    }
-    let assignment = home.join(".config/plangraph/writer-test-postgres.env");
-    pg_worker_core::run::record_io::atomic_write_private(
-        &assignment,
-        format!("PLANGRAPH_TEST_PG_DSN=postgresql://postgres@/keeper?host={socket}\n").as_bytes(),
-    )
-    .unwrap();
-    fs::set_permissions(&assignment, fs::Permissions::from_mode(0o644)).unwrap();
-    check("unsafe_assignment");
-    fs::set_permissions(&assignment, fs::Permissions::from_mode(0o600)).unwrap();
-    check("client_unavailable");
-    fs::write(home.join("client"), "").unwrap();
-    check("connection_failed");
-    fs::write(home.join("connected"), "").unwrap();
-    check("present");
-
-    let legacy: Record = serde_json::from_value(serde_json::json!({
-        "host":"fixture","sandbox":"workspace-write","checked_at":100,"errors":[],"sandbox_ok":true
-    }))
-    .unwrap();
-    assert_eq!(legacy.postgres_test_fixture, None);
-    assert_eq!(legacy.refusal("fixture", "workspace-write", 100), None);
 }

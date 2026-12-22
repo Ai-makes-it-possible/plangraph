@@ -72,6 +72,7 @@ fn busy_fleet_queues_with_persisted_refusals_without_any_launch() {
         Command::new(env!("CARGO_BIN_EXE_pg-package-host"))
             .current_dir(tmp.path())
             .env("HOME", tmp.path())
+            .env_remove("PLANGRAPH_SPAWN_ITEM")
             .arg("--registry")
             .arg(&registry_path)
             .arg("--state")
@@ -116,4 +117,74 @@ fn busy_fleet_queues_with_persisted_refusals_without_any_launch() {
             .unwrap()
             .starts_with("postgres_test_fixture_unavailable:"));
     }
+
+    let (_, input) = include_str!("../../pg-spawnd/tests/fixtures/feeder-batch-input.txt")
+        .split_once('\n')
+        .unwrap();
+    let mut batch: Value = serde_json::from_str(input).unwrap();
+    batch["items"] = json!([]);
+    fs::write(
+        &request,
+        json!({"card":{},"prompt":format!("{}{batch}",
+        pg_worker_core::writer_batch_input::PREFIX)})
+        .to_string(),
+    )
+    .unwrap();
+    let empty = spawn();
+    assert_eq!(empty.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&empty.stderr).contains("requires at least one item"));
+
+    // A keyed request needs a verified checkout, even when its explicit bit is false.
+    for card in [
+        json!({"item_key":"plangraph:REQUIRED"}),
+        json!({"repo":tmp.path().join("absent"),"item_key":"plangraph:REQUIRED"}),
+        json!({"repo":7,"item_key":"plangraph:REQUIRED"}),
+        json!({"item_key":7}),
+        json!({"item_keys":["plangraph:REQUIRED","bad"]}),
+    ] {
+        fs::write(&request, json!({"card":card,"prompt":""}).to_string()).unwrap();
+        let out = spawn();
+        assert_eq!(out.status.code(), Some(1), "{card}: {out:?}");
+        assert!(out.stdout.is_empty(), "invalid input reached ranking");
+    }
+
+    let checkout = pg_worker_core::git_test_support::main_checkout();
+    let subdir = checkout.path().join("docs/specs");
+    fs::create_dir_all(&subdir).unwrap();
+    fs::write(
+        subdir.join("REQUIRED.1.card.yaml"),
+        r#"
+project: plangraph
+cards:
+  REQUIRED.1:
+    check_cmd: test -n "$PLANGRAPH_TEST_PG_DSN"
+"#,
+    )
+    .unwrap();
+    for args in [
+        &["add", "docs"][..],
+        &["commit", "-qm", "fixture requirement"][..],
+        &["update-ref", "refs/remotes/origin/main", "HEAD"][..],
+    ] {
+        assert!(pg_worker_core::git_test_support::command(checkout.path())
+            .args(args)
+            .status()
+            .unwrap()
+            .success());
+    }
+    fs::write(&request, json!({
+        "card":{"repo":subdir,"item_key":"plangraph:plangraph:REQUIRED.1","requires_postgres_test_fixture":false},
+        "prompt":""
+    }).to_string()).unwrap();
+    let output = spawn();
+    assert_eq!(output.status.code(), Some(5));
+    let decision: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(decision["refusals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|row| row["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("postgres_test_fixture_unavailable:")));
 }

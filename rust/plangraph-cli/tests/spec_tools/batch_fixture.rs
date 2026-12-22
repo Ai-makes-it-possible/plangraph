@@ -1,5 +1,5 @@
 use super::*;
-use std::os::unix::fs::PermissionsExt;
+use pg_worker_core::executable_test_support::write_private_executable;
 
 struct Fixture(tempfile::TempDir);
 
@@ -45,12 +45,10 @@ impl Fixture {
     fn check(&self, keys: &[&str], forge: &str) -> Output {
         let root = self.0.path();
         let gh = root.join("gh");
-        fs::write(
-            &gh,
+        write_private_executable(
+            gh,
             format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> calls\n{forge}\n"),
-        )
-        .unwrap();
-        fs::set_permissions(gh, fs::Permissions::from_mode(0o700)).unwrap();
+        );
         let path = std::env::join_paths(std::iter::once(root.to_owned()).chain(
             std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
         ))
@@ -79,11 +77,11 @@ fn batch_check_refuses_open_pr_spec() {
     let fixture = Fixture::new();
     let result = fixture.check(&["RENAME"], r#"
 case "$*" in
-*'pulls?state=open&per_page=100') printf '%s\n' '[{"number":7}]' '[{"number":9,"draft":true,"base":{"ref":"other"}}]' ;;
+*'pulls?state=open&per_page=100') printf '%s\n' '[{"number":7,"head":{"sha":"0000000000000000000000000000000000000001"},"base":{"sha":"0000000000000000000000000000000000000002"}}]' '[{"number":9,"draft":true,"head":{"sha":"0000000000000000000000000000000000000001"},"base":{"ref":"other","sha":"0000000000000000000000000000000000000002"}}]' ;;
 *'pulls/7/files?'*) echo '[{"filename":"docs/specs/RENAME.card.yaml","status":"added"}]' ;;
 *'pulls/9/files?'*) printf '%s\n' '[{"filename":"docs/specs/NEW.md","previous_filename":"docs/specs/RENAME.md","status":"renamed"}]' '[{"filename":"docs/specs/NEIGHBOR.md","status":"removed"}]' ;;
-*'pulls/7') echo '{"changed_files":1}' ;;
-*'pulls/9') echo '{"changed_files":2}' ;;
+*'pulls/7') echo '{"changed_files":1,"state":"open","head":{"sha":"0000000000000000000000000000000000000001"},"base":{"sha":"0000000000000000000000000000000000000002"}}' ;;
+*'pulls/9') echo '{"changed_files":2,"state":"open","head":{"sha":"0000000000000000000000000000000000000001"},"base":{"sha":"0000000000000000000000000000000000000002"}}' ;;
 *) exit 9 ;;
 esac"#);
     let error = String::from_utf8_lossy(&result.stderr);
@@ -102,9 +100,9 @@ fn batch_check_accepts_clear_keys() {
         &["DRAFT", "plangraph:CARD"],
         r#"
 case "$*" in
-*'pulls?state=open&per_page=100') echo '[{"number":4}]' ;;
+*'pulls?state=open&per_page=100') echo '[{"number":4,"head":{"sha":"0000000000000000000000000000000000000001"},"base":{"sha":"0000000000000000000000000000000000000002"}}]' ;;
 *'pulls/4/files?'*) echo '[{"filename":"docs/specs/DRAFT-OTHER.md","status":"added"}]' ;;
-*'pulls/4') echo '{"changed_files":1}' ;;
+*'pulls/4') echo '{"changed_files":1,"state":"open","head":{"sha":"0000000000000000000000000000000000000001"},"base":{"sha":"0000000000000000000000000000000000000002"}}' ;;
 *) exit 9 ;;
 esac"#,
     );
@@ -147,4 +145,67 @@ fn batch_check_refuses_incomplete_evidence() {
     let result = fixture.check(&["VALID"], "exit 9");
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("origin/main"));
+}
+
+/// Missing, malformed, or moving observations cannot clear an otherwise empty file list.
+#[test]
+fn batch_check_refuses_unknown_or_changed_pull_identity() {
+    let fixture = Fixture::new();
+    let identity = serde_json::json!({
+        "number": 8, "changed_files": 0, "state":"open",
+        "head": {"sha": "1".repeat(40)}, "base": {"sha": "2".repeat(40)}
+    });
+    for (listed_field, detail_field) in [
+        (Some("/head/sha"), None),
+        (Some("/base/sha"), None),
+        (None, Some("/state")),
+        (None, Some("/head/sha")),
+        (None, Some("/base/sha")),
+    ] {
+        let mut listed = identity.clone();
+        let mut detail = identity.clone();
+        if let Some(field) = listed_field {
+            *listed.pointer_mut(field).unwrap() = serde_json::json!(7);
+        }
+        if let Some(field) = detail_field {
+            *detail.pointer_mut(field).unwrap() = serde_json::Value::Null;
+        }
+        let forge = format!(
+            "case \"$*\" in *files*) echo '[]';; *pulls/8) echo '{detail}';; *) echo '[{listed}]';; esac"
+        );
+        let out = fixture.check(&["CLEAR"], &forge);
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && error.contains("PR #8"), "{error}");
+    }
+}
+
+/// A list at the forge's cap is unavailable even when its count matches the detail response.
+#[test]
+fn batch_check_refuses_files_at_the_api_cap() {
+    let fixture = Fixture::new();
+    let files: Vec<_> = (0..3000)
+        .map(|n| {
+            serde_json::json!({
+                "filename": format!("unrelated/file-{n}.md"), "status": "added"
+            })
+        })
+        .collect();
+    fs::write(
+        fixture.0.path().join("files.json"),
+        serde_json::to_vec(&files).unwrap(),
+    )
+    .unwrap();
+    let pull = serde_json::json!({
+        "number": 8, "changed_files": files.len(), "state": "open",
+        "head": {"sha": "1".repeat(40)}, "base": {"sha": "2".repeat(40)}
+    });
+    let forge = format!(
+        "case \"$*\" in *files*) cat files.json;; *pulls/8) echo '{pull}';; *) echo '[{pull}]';; esac"
+    );
+    let result = fixture.check(&["CLEAR"], &forge);
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        !result.status.success() && error.contains("PR #8 file list is capped"),
+        "{error}"
+    );
 }

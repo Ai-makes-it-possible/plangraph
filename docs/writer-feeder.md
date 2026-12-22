@@ -406,3 +406,6 @@ items' trusted cards from `origin/main`. An item whose check requires the
 writer PostgreSQL fixture is skipped with
 `postgres_test_fixture_unavailable` when the local probe fails. Other items
 continue through normal batch selection.
+
+Cards are read as YAML, including the JSON subset. Repeated project prefixes
+in Keeper keys resolve to the same trusted card as the canonical key.

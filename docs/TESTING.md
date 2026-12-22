@@ -518,3 +518,6 @@ scrubs connection values from captured output, and returns its exit status.
 Do not source the assignment into the writer's global environment. Ordinary
 affected runs continue to support their disposable clusters or explicit opt-in
 connections.
+
+The writer fixture regressions cover both bootstrap and service launch arguments,
+the private socket query, and readiness outcomes from the preflight command.

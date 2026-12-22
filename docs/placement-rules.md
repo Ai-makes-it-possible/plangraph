@@ -424,4 +424,9 @@ in the placement report.
 
 Native admission reads the actual member keys and probes the local fixture
 again before admitting a writer. Attended fixture-dependent launches should
-use this native admission path.
+use this native admission path. A fixture refusal uses the configured host
+label or the local machine name when available.
+
+The requirements lookup resolves checkout subdirectories to their Git root.
+An invalid launch roster or unavailable trusted tree refuses the request
+before host selection or lane admission.

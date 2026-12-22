@@ -745,3 +745,8 @@ availability is independent of general host readiness. The registry binds the
 observation to its `self` host. If the periodic sampler publishes only legacy
 fields, rerun this command on the destination immediately before ranking
 fixture-required work.
+
+For provisioning from another directory, pass `--project PATH` to
+`host-sync --install-env writer-test-postgres`. Deployment passes the selected
+checkout so provisioning can use its test interpreter. An explicit `PG_BIN`
+must identify a complete PostgreSQL 16 tool directory.

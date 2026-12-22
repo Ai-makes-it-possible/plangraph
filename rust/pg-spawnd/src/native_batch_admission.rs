@@ -75,7 +75,9 @@ fn holds_ref(record: &Value, directory: &Path, reference: &str) -> Result<bool, 
 
 /// Check a placement request which carries the card but no brief.
 pub(crate) fn check_card(state: &Path, card: &Value) -> Result<(), ToolError> {
-    let extra = crate::lane_admit::card_keys(card, std::env::var("PLANGRAPH_SPAWN_ITEM").ok());
+    let inherited = std::env::var("PLANGRAPH_SPAWN_ITEM").ok();
+    let extra = pg_worker_core::writer_batch_input::card_keys(card, inherited.as_deref())
+        .map_err(crate::placement::parameter)?;
     let keys = lane_guard::launch_keys("", &extra).map_err(crate::placement::parameter)?;
     check(state, card, &keys)
 }

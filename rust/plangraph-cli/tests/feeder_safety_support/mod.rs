@@ -20,13 +20,19 @@ pub struct Feeder {
 impl Feeder {
     pub fn new(host: &'static str) -> Self {
         let f = Self {
-            home: tempfile::tempdir().unwrap(),
+            home: pg_worker_core::git_test_support::main_checkout(),
             now: chrono::Utc::now().timestamp(),
             host,
         };
         for dir in ["bin", "docs/specs", CONFIG, STATE] {
             fs::create_dir_all(f.at(dir)).unwrap();
         }
+        let path = std::env::var_os("PATH").unwrap();
+        let git = std::env::split_paths(&path)
+            .map(|dir| dir.join("git"))
+            .find(|candidate| candidate.is_absolute() && candidate.is_file())
+            .expect("Git is required by feeder tests");
+        std::os::unix::fs::symlink(git, f.at("bin/git")).unwrap();
         f.write("token", "fixture-token");
         f.write("fixture.env", "");
         f.write("rules.md", "fixture rules");

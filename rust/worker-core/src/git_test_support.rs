@@ -88,6 +88,19 @@ pub fn command(root: &Path) -> Command {
     command
 }
 
+/// An isolated checkout with an empty pinned main tree for ordinary launch fixtures.
+pub fn main_checkout() -> tempfile::TempDir {
+    let repo = tempfile::tempdir().unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &["commit", "--allow-empty", "-qm", "fixture main"][..],
+        &["update-ref", "refs/remotes/origin/main", "HEAD"][..],
+    ] {
+        assert!(command(repo.path()).args(args).status().unwrap().success());
+    }
+    repo
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -3,7 +3,7 @@ use pg_worker_core::{
     hosts::HostRegistry,
     package_placement::{self, Policy},
     run::{record::new_run_id, record_io},
-    test_postgres::{request_bit, request_keys, Requirements},
+    test_postgres::{request_bit, request_keys, request_repo, Requirements},
 };
 use std::{
     env, fs, io,
@@ -14,15 +14,16 @@ use std::{
 fn postgres_required(request: &serde_json::Value) -> io::Result<bool> {
     let keys = request_keys(request).map_err(io::Error::other)?;
     let card = &request["card"];
-    let cwd = env::current_dir()?;
-    let repo = card["repo"].as_str().map_or(cwd.as_path(), Path::new);
+    let repo = request_repo(card)
+        .map_err(io::Error::other)?
+        .unwrap_or(Path::new("."));
     let declared = request_bit(request)
         .and_then(|bit| Ok(request_bit(card)? || bit))
         .map_err(io::Error::other)?;
     let pinned = if keys.is_empty() {
         false
     } else {
-        Requirements::new(Some(repo))
+        Requirements::new(repo)
             .and_then(|specs| specs.batch(&keys))
             .map_err(io::Error::other)?
     };

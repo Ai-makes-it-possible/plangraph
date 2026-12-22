@@ -6,7 +6,8 @@ use std::fs;
 #[test]
 fn keeper_checks_free_keys_only_after_local_admission() {
     let state = tempfile::tempdir().unwrap();
-    let args = json!({"prompt":"### demo:FREE | fixture\n", "card":{}});
+    let repo = pg_worker_core::git_test_support::main_checkout();
+    let args = json!({"prompt":"### demo:FREE | fixture\n", "card":{"repo":repo.path()}});
     let args = args.as_object().unwrap();
     let result = admit_with(
         state.path(),
@@ -55,7 +56,8 @@ fn matching_push_destination_does_not_authorize_a_legacy_held_lane() {
     fs::write(&record, &saved).unwrap();
 
     let cli = ["--state".into(), state.path().to_str().unwrap().into()];
-    let card = json!({"push_ref":branch, "lane_override_reason":"previously held branch",
+    let repo = pg_worker_core::git_test_support::main_checkout();
+    let card = json!({"repo":repo.path(),"push_ref":branch, "lane_override_reason":"previously held branch",
         "lane_admitted":true, "item_keys":[]});
     let admit = |prompt| {
         let request = json!({"prompt":prompt, "card":card}).to_string();
@@ -82,7 +84,11 @@ fn matching_push_destination_does_not_authorize_a_legacy_held_lane() {
 #[test]
 fn native_submit_requires_and_keeps_an_explicit_keeper_lane_override() {
     let state = tempfile::tempdir().unwrap();
-    let args = |card| json!({"prompt":"### demo:ONE | fixture", "card":card});
+    let repo = pg_worker_core::git_test_support::main_checkout();
+    let args = |mut card: Value| {
+        card["repo"] = json!(repo.path());
+        json!({"prompt":"### demo:ONE | fixture", "card":card})
+    };
     let admit = |args: Value| {
         admit_with(
             state.path(),
@@ -130,6 +136,7 @@ fn postgres_requirement_refuses_destination_before_admission() {
             .env(CHILD, "1")
             .env("HOME", home.path())
             .env("USERPROFILE", home.path())
+            .current_dir(home.path())
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -171,7 +178,8 @@ fn postgres_requirement_refuses_destination_before_admission() {
             .success());
     }
     fs::remove_file(repo.join("docs/specs/REQUIRED.card.yaml")).unwrap();
-    let args = json!({"prompt":"", "card":{"repo":repo, "item_keys":["plangraph:ORDINARY","plangraph:REQUIRED"],
+    let subdir = repo.join("docs/specs");
+    let args = json!({"prompt":"", "card":{"repo":subdir, "item_keys":["plangraph:ORDINARY","plangraph:plangraph:REQUIRED"],
         "requires_postgres_test_fixture":false}});
     let result = admit_with(repo, args.as_object().unwrap(), None, |_, _, _| {
         panic!("required fixture must be checked before Keeper admission")
@@ -181,5 +189,22 @@ fn postgres_requirement_refuses_destination_before_admission() {
         error.data.unwrap()["reason"],
         "postgres_test_fixture_unavailable"
     );
+    for invalid in [json!(repo.join("missing")), json!(7)] {
+        let mut invalid_args = args.clone();
+        invalid_args["card"]["repo"] = invalid;
+        let result = admit_with(repo, invalid_args.as_object().unwrap(), None, |_, _, _| {
+            panic!("an invalid checkout must stop before Keeper admission");
+        });
+        assert!(result.is_err());
+    }
+    let mut absent = args.clone();
+    absent["card"].as_object_mut().unwrap().remove("repo");
+    let result = admit_with(repo, absent.as_object().unwrap(), None, |_, _, _| {
+        panic!("an unresolved checkout must stop before Keeper admission");
+    });
+    let error = result.unwrap_err().into_error_data();
+    assert!(error
+        .message
+        .contains("trusted spec repository unavailable"));
     assert!(!repo.join("runs").exists());
 }

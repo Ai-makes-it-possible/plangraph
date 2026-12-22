@@ -58,12 +58,16 @@ fn find_tools(path: &std::ffi::OsStr, accept: impl Fn(&Path) -> bool) -> Option<
         installed.sort_unstable_by(|a, b| b.cmp(a));
         candidates.extend(installed);
     }
-    candidates.into_iter().find(|directory| {
-        ["initdb", "postgres", "pg_isready", "createdb"]
-            .iter()
-            .all(|tool| executable(&directory.join(tool)))
-            && accept(directory)
-    })
+    candidates
+        .into_iter()
+        .find(|directory| complete_tools(directory) && accept(directory))
+}
+
+/// Check that all server tools used by a private fixture share one directory.
+fn complete_tools(directory: &Path) -> bool {
+    ["initdb", "postgres", "pg_isready", "createdb"]
+        .iter()
+        .all(|tool| executable(&directory.join(tool)))
 }
 
 /// A PostgreSQL cluster and its private Unix socket, owned by its caller.
@@ -152,12 +156,14 @@ impl Fixture {
 }
 
 mod requirements;
-pub use requirements::{brief_keys, request_bit, request_keys, Requirements, UNAVAILABLE};
+pub use requirements::{
+    brief_keys, parse_card, request_bit, request_keys, request_repo, Requirements, UNAVAILABLE,
+};
 
 mod managed;
-pub use managed::{local_status, Status};
 #[cfg(unix)]
-pub use managed::{private_dir, private_file, Managed};
+pub use managed::{check_private_file, private_dir, private_file, read_private_file, Managed};
+pub use managed::{local_status, Status};
 
 /// Keep both fixture modes listening only on their private Unix socket.
 fn socket_server(command: &mut Command, data: &Path, socket: &Path) {

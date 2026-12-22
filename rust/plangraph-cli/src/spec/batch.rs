@@ -120,17 +120,22 @@ fn pull_files(
     let count = detail["changed_files"]
         .as_u64()
         .ok_or("file count unavailable")?;
-    let changed = ["head", "base"].into_iter().any(|part| {
-        listed[part]["sha"]
-            .as_str()
-            .is_some_and(|sha| detail[part]["sha"] != sha)
-    });
-    if changed
-        || detail["state"]
-            .as_str()
-            .is_some_and(|state| state != "open")
-    {
+    let state = detail["state"].as_str().ok_or("detail state unavailable")?;
+    if state != "open" {
         return Err("changed during file observation");
+    }
+    for part in ["head", "base"] {
+        let before = listed[part]["sha"]
+            .as_str()
+            .filter(|sha| super::full_sha(sha))
+            .ok_or("listed revision unavailable")?;
+        let after = detail[part]["sha"]
+            .as_str()
+            .filter(|sha| super::full_sha(sha))
+            .ok_or("detail revision unavailable")?;
+        if before != after {
+            return Err("changed during file observation");
+        }
     }
     if count >= 3000 || count != files.len() as u64 {
         return Err("file list is capped or inconsistent");
