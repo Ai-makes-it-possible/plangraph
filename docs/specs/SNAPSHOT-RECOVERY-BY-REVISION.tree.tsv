@@ -3,7 +3,8 @@ rust/worker-core/src/lib.rs	write	5	expose the feature-gated quota snapshot API	
 rust/worker-core/Cargo.toml	write	8	declare opt-in bundled SQLite support	changed
 rust/plangraph-cli/src/codex_booking/probe.rs	write	85	admit snapshot-only scheduled probes and capture exact exhausted revisions	changed
 rust/plangraph-cli/src/codex_booking.rs	write	70	shared booking attempt and retry floor, atomic revision settlement	changed
-rust/plangraph-cli/tests/codex_booking.rs	write	165	E2 test_verified_undated_revision_recovers_across_gate_instances with no booking and shared retry floor; E3 test_new_snapshot_arriving_during_probe_remains_limited	changed
+rust/plangraph-cli/tests/codex_booking.rs	write	8	register snapshot tests under the prerequisite's booking test target	changed
+rust/plangraph-cli/tests/codex_booking/snapshot.rs	write	190	E2 service entry and snapshot-only recovery; E3 newer revision; E5 retry floor, scope and settlement	new
 rust/plangraph-cli/Cargo.toml	write	5	enable the shared snapshot module for the booking command	changed
 rust/pg-spawnd/src/quota_snapshot.rs	write	140	shared gate for native route and launch using the common revision reader	new
 rust/pg-spawnd/src/main.rs	write	6	declare the native quota gate	changed
@@ -21,5 +22,6 @@ docs/host-tools.md	write	8	shared SQLite dependency and release compatibility	ch
 docs-map.d/<fragment>.map	write	8	map rust/pg-spawnd/src/quota_snapshot.rs to docs/spawner-leg-state.md	new
 docs-map.d/<shared-quota-fragment>.map	write	8	map rust/worker-core/src/quota_snapshot.rs to docs/spawner-leg-state.md	new
 docs-map.d/<quota-test-fragment>.map	write	8	map rust/pg-spawnd/tests/codex_quota.rs if still unmapped	new
+docs-map.d/<snapshot-service-test-fragment>.map	write	1	map rust/plangraph-cli/tests/codex_booking/snapshot.rs to docs/spawner-leg-state.md	new
 docs-map.d/unmapped.json	write	2	remove codex_quota.rs when mapping the fixture	changed
 changelog.d/quota-snapshot-revision-recovery.md	write	7	release step and changelog	new

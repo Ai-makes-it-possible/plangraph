@@ -1,13 +1,18 @@
 path	disposition	budget	entry points	new or changed
 rust/plangraph-cli/src/main.rs	write	9	Codex booking compatibility dispatch	changed
 rust/plangraph-cli/src/codex_booking.rs	write	260	SQLite status, reserve and settle	new
-rust/plangraph-cli/src/codex_booking/probe.rs	write	190	scheduled Codex proof and result shaping	new
-rust/plangraph-cli/tests/codex_booking.rs	write	290	command, transaction and scheduling parity	new
+rust/plangraph-cli/src/codex_booking/probe.rs	write	210	scheduled Codex candidate, proof and null or probe-row response	new
+rust/plangraph-cli/tests/codex_booking.rs	write	365	command and transaction cases plus scheduled-service CLI bridge coverage	new
 src/plangraph/routing_support/leg_state.py	write	20	Codex status call and deletions	changed
-src/plangraph/spawner/leg_probe.py	write	45	scheduled Codex call and obsolete branches	changed
+src/plangraph/spawner/leg_probe.py	write	45	one scheduled Codex call before legacy status and deletion of Codex recovery branch	changed
 tests/test_spawner_leg_state.py	write	95	delete only cases ported to Rust	changed
 tests/test_leg_probe_w1.py	write	95	delete only cases ported to Rust	changed
-docs/SPAWNER.md	write	22	quota probe and booking contract	new
+docs/SPAWNER.md	write	26	quota probe, scheduled handoff and booking contract	changed
+capabilities.toml	write	8	Codex booking CLI capability entries	changed
+docs-map.d/<booking-command-fragment>.map	write	1	map rust/plangraph-cli/src/codex_booking.rs to docs/SPAWNER.md	new
+docs-map.d/<booking-probe-fragment>.map	write	1	map rust/plangraph-cli/src/codex_booking/probe.rs to docs/SPAWNER.md	new
+docs-map.d/<booking-test-fragment>.map	write	1	map rust/plangraph-cli/tests/codex_booking.rs to docs/SPAWNER.md	new
+docs-map.d/<codex-quota-classifier-fragment>.map	write	1	map rust/worker-core/src/codex_quota.rs to docs/SPAWNER.md	new
 changelog.d/codex-booking-recovery.md	write	6	release entry	new
 rust/worker-core/src/review_text.rs	write	25	strict Codex JSON turn parser reuse	changed
 rust/worker-core/src/codex_quota.rs	write	100	shared Codex quota classifier and parser parity	new
