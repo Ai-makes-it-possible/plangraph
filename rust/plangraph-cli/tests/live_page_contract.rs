@@ -167,6 +167,37 @@ fn live_page_cli_reports_state_errors_and_stderr_alerts() {
     }
 }
 
+/// An overdue follow with no Keeper credential writes its delivery failure to the journal.
+#[test]
+fn live_page_cli_reports_failed_incident_delivery() {
+    let scratch = pg_page_check::Scratch::new().unwrap();
+    let root = scratch.path();
+    let head = "1111111111111111111111111111111111111111";
+    fs::create_dir(root.join("state")).unwrap();
+    fs::write(
+        root.join("state/ledger.json"),
+        json!({"followed_head":head, "behind_since":1}).to_string(),
+    )
+    .unwrap();
+    let message = format!("plangraph live page follow is stuck on {head} for more than 24 hours without a fresh caught-up comparison with origin/main");
+    for alert in [None, Some("false")] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+        let run = deployment(command.arg("live-page").arg("follow"), root)
+            .env("PG_URL", "http://127.0.0.1:1");
+        if let Some(program) = alert {
+            run.env("PLANGRAPH_ALERT_CMD", program);
+        }
+        let failed = capture(run, LIMIT).unwrap();
+        assert!(failed.status.success());
+        assert_eq!(only_json_line(&failed.stdout)["reason"], "no_token");
+        let mut expected = format!("live-page: PG_TOKEN_FILE required; {message}\n");
+        if alert.is_some() {
+            expected.push_str(&format!("live-page: alert command failed; {message}\n"));
+        }
+        assert_eq!(String::from_utf8(failed.stderr).unwrap(), expected);
+    }
+}
+
 /// Drive the real unit script through export, renderer handoff, and in-place publication.
 #[test]
 fn render_unit_hands_off_exact_export_with_each_state_default() {

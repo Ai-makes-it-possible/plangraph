@@ -61,6 +61,12 @@ fn merge_queue_success_is_enough_with_empty_pull_requests_and_pending_push() {
         TIP,
         &json!({"workflow_runs":[pending, pr.clone(), merged.clone()]})
     ));
+    let failed_push = run_row(TIP, "push", "main", "completed", json!("failure"));
+    assert!(green(
+        &cfg,
+        TIP,
+        &json!({"workflow_runs":[merged.clone(), failed_push]})
+    ));
     assert!(!green(&cfg, TIP, &json!({"workflow_runs":[pr]})));
     let mut from_ref = merged.clone();
     from_ref["path"] = json!(".github/workflows/tests.yml@refs/pull/42/merge");
@@ -355,5 +361,20 @@ fn quiet_main_then_blocked_merge_starts_a_fresh_alarm_window() {
             .unwrap()
             .contains("behind_since")
             == false
+    );
+}
+
+/// Keep hash-prefixed and quoted arguments as literal alert command words.
+#[test]
+fn alert_command_preserves_hash_words() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut env = environment(temp.path());
+    env.insert(
+        "PLANGRAPH_ALERT_CMD".into(),
+        r#"notify --channel #ops "two words" '' abc#def"#.into(),
+    );
+    assert_eq!(
+        Config::read(&env).unwrap().alert_cmd,
+        ["notify", "--channel", "#ops", "two words", "", "abc#def"]
     );
 }

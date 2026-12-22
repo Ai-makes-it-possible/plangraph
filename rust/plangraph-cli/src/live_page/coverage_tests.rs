@@ -1,5 +1,46 @@
 use super::*;
 
+/// A failed fresh comparison starts the clock even when the last comparison found no lag.
+#[test]
+fn fetch_and_git_failures_start_clock_when_caught_up() {
+    for failure in ["fetch", "rev-parse", "HEAD"] {
+        for recover in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let cfg = config(temp.path());
+            fs::write(&cfg.token_file, "GH_TOKEN=fixture").unwrap();
+            let mut fake = Fake::new(BTreeMap::new());
+            fake.tip = fake.head;
+            follow(&cfg, &fake, 10.).unwrap();
+            assert_eq!(State::load(&cfg.state).behind_since, None);
+            fake.git_failure = (failure != "HEAD").then_some(failure);
+            fake.broken_head = failure == "HEAD";
+            let reason = if failure == "fetch" {
+                "fetch_failed"
+            } else {
+                "git_failed"
+            };
+            assert_eq!(follow(&cfg, &fake, 20.).unwrap()["reason"], reason);
+            assert_eq!(State::load(&cfg.state).behind_since, Some(20.), "{failure}");
+            follow(&cfg, &fake, 86_420.).unwrap();
+            assert_eq!(*fake.incident_tries.borrow(), 0, "{failure}");
+            if recover {
+                fake.git_failure = None;
+                fake.broken_head = false;
+            }
+            follow(&cfg, &fake, 86_421.).unwrap();
+            assert_eq!(
+                *fake.incident_tries.borrow(),
+                usize::from(!recover),
+                "{failure}"
+            );
+            assert_eq!(
+                State::load(&cfg.state).behind_since,
+                (!recover).then_some(20.)
+            );
+        }
+    }
+}
+
 /// No progress keeps the same 24-hour window across all early follow responses.
 #[test]
 fn failed_follow_reasons_share_the_lag_clock() {
@@ -282,6 +323,10 @@ fn keeper_refusal_names_reason_without_echoing_response() {
         Err("PG_TOKEN_FILE required".into())
     );
     env.insert("PG_TOKEN_FILE".into(), token.display().to_string());
+    env.insert("PLANGRAPH_ALARM_ITEM".into(), "sample:ALARM".into());
+    assert!(include_str!("../../../../docs/keeper-operations.md")
+        .lines()
+        .any(|line| line.contains("plangraph live-page follow") && line.contains(STUCK_ITEM)));
     std::thread::scope(|scope| {
         scope.spawn(move || {
             let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -314,15 +359,17 @@ fn keeper_refusal_names_reason_without_echoing_response() {
                 if method == "POST" {
                     let mut body = vec![0; length];
                     input.read_exact(&mut body).unwrap();
-                    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["key"], STUCK_ITEM);
+                    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["key"], "sample:ALARM");
                 }
                 write!(stream, "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
             }
         });
-        assert_eq!(
-            deliver_incident(&env, STUCK_ITEM, "test"),
-            Err("keeper rejected or could not confirm the incident".into())
-        );
+        let cfg = config(temp.path());
+        assert!(!Process {
+            cfg: &cfg,
+            env: &env
+        }
+        .incident("test"));
         assert_eq!(STUCK_ITEM, "plangraph:PH-UI-STABLE");
     });
 }

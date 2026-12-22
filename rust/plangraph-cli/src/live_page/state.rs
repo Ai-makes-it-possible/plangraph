@@ -63,19 +63,23 @@ impl State {
     }
 
     /// Observe actual checkout progress independently of the verified green commit.
-    fn observe_progress(&mut self, head: &str, ahead: Option<bool>, now: f64) {
-        if self.followed_head.as_deref() != Some(head) {
-            self.followed_head = Some(head.to_owned());
-            self.behind_since = None;
-            self.stuck_incident = None;
-            self.stuck_command = None;
-        }
-        match ahead {
-            Some(false) => self.behind_since = None,
-            Some(true) if self.behind_since.is_none_or(|since| since > now) => {
-                self.behind_since = Some(now);
+    fn observe_progress(&mut self, head: Option<&str>, stalled: bool, now: f64) {
+        if let Some(head) = head {
+            if self
+                .followed_head
+                .as_deref()
+                .is_some_and(|previous| previous != head)
+            {
+                self.behind_since = None;
+                self.stuck_incident = None;
+                self.stuck_command = None;
             }
-            _ => {}
+            self.followed_head = Some(head.to_owned());
+        }
+        if !stalled {
+            self.behind_since = None;
+        } else if self.behind_since.is_none_or(|since| since > now) {
+            self.behind_since = Some(now);
         }
     }
 }
@@ -120,24 +124,15 @@ pub(super) fn follow(cfg: &Config, runner: &impl Effects, now: f64) -> io::Resul
     let current = runner.git(&["rev-parse", "HEAD"]);
     let tip = tip.as_deref().and_then(sha);
     let current = current.as_deref().and_then(sha);
-    if let Some(head) = current {
-        // A cached ref can establish lag during an outage, but only a fresh ref can clear it.
-        let ahead = tip.and_then(|tip| {
-            if tip == head {
-                return fetched.then_some(false);
-            }
-            // A checkout ahead of the remote has no upstream commits waiting.
-            let remote_is_ancestor = runner
-                .git(&["merge-base", "--is-ancestor", tip, head])
-                .is_some();
-            if remote_is_ancestor {
-                fetched.then_some(false)
-            } else {
-                Some(true)
-            }
+    // Only a successful fresh comparison can establish that no upstream commits are waiting.
+    let caught_up = fetched
+        && current.zip(tip).is_some_and(|(head, tip)| {
+            head == tip
+                || runner
+                    .git(&["merge-base", "--is-ancestor", tip, head])
+                    .is_some()
         });
-        state.observe_progress(head, ahead, now);
-    }
+    state.observe_progress(current, !caught_up, now);
     let result = match (super::read_token(&cfg.token_file), fetched, current, tip) {
         (None, _, _, _) => outcome("kept", "no_token", None),
         (_, false, _, _) => outcome("kept", "fetch_failed", None),
@@ -150,8 +145,16 @@ pub(super) fn follow(cfg: &Config, runner: &impl Effects, now: f64) -> io::Resul
         let head = result["sha"]
             .as_str()
             .expect("move reports its verified SHA");
-        state.observe_progress(head, tip.map(|tip| head != tip), now);
-    } else if let Some(head) = state.followed_head.clone() {
+        state.observe_progress(Some(head), tip != Some(head), now);
+    } else {
+        if result["reason"] == "git_failed" {
+            state.observe_progress(current, true, now);
+        }
+        let head = state
+            .followed_head
+            .clone()
+            .or_else(|| state.green_sha.clone())
+            .unwrap_or_else(|| "an unknown head".into());
         alarm(cfg, runner, &mut state, &head, now)?;
     }
     state.save(&cfg.state)?;
@@ -237,7 +240,7 @@ fn alarm(
     {
         return Ok(());
     }
-    let message = format!("plangraph live page follow is stuck on {current} for more than 24 hours while origin/{BRANCH} is ahead");
+    let message = format!("plangraph live page follow is stuck on {current} for more than 24 hours without a fresh caught-up comparison with origin/{BRANCH}");
     if state.stuck_incident.as_deref() != Some(current) && runner.incident(&message) {
         state.stuck_incident = Some(current.to_owned());
         state.save(&cfg.state)?;

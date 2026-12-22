@@ -44,13 +44,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn render_setup_checks_required_env_before_staging() {
+    #[cfg(target_os = "linux")]
+    fn live_page_setup_dispatch_checks_required_env_before_staging() {
         let home = tempfile::tempdir().unwrap();
         let config = home.path().join(".config/plangraph");
         fs::create_dir_all(&config).unwrap();
         let env = config.join("render.env");
         fs::write(&env, "PLANGRAPH_OUT=/example/out\n").unwrap();
-        let (status, rows) = run(home.path(), Mode::DryRun);
+        let dry_run = || super::super::run_selected(home.path(), "", Mode::DryRun, Some(COMPONENT));
+        let (status, rows) = dry_run();
         assert_eq!(status, 2);
         assert_eq!(rows, ["plangraph-render PLANGRAPH_LIVE_TREE is not set"]);
         assert!(!home.path().join(".config/systemd").exists());
@@ -59,7 +61,7 @@ mod tests {
             include_str!("../../../deploy/systemd/render.env.example"),
         )
         .unwrap();
-        let (status, rows) = run(home.path(), Mode::DryRun);
+        let (status, rows) = dry_run();
         assert_eq!(status, 0, "{rows:?}");
         assert_eq!(rows.len(), 2);
         assert!(!home.path().join(".config/systemd").exists());

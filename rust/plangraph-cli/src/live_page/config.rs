@@ -85,7 +85,7 @@ impl Config {
             workflow: get("PLANGRAPH_CI_WORKFLOW_PATH")
                 .unwrap_or(".github/workflows/tests.yml")
                 .into(),
-            alert_cmd: shlex::split(get("PLANGRAPH_ALERT_CMD").unwrap_or_default())
+            alert_cmd: alert_words(get("PLANGRAPH_ALERT_CMD").unwrap_or_default())
                 .ok_or("PLANGRAPH_ALERT_CMD is not a valid command line")?,
             grace: grace as f64,
         })
@@ -95,6 +95,20 @@ impl Config {
     pub(super) fn export(&self) -> PathBuf {
         self.state.with_file_name("render-tree")
     }
+}
+
+/// Split command words with comments disabled, preserving the previous configuration syntax.
+fn alert_words(command: &str) -> Option<Vec<String>> {
+    if command.contains('\0') {
+        return None;
+    }
+    // NUL cannot appear in an exec argument and has no syntactic meaning to shlex.
+    shlex::split(&command.replace('#', "\0")).map(|words| {
+        words
+            .into_iter()
+            .map(|word| word.replace('\0', "#"))
+            .collect()
+    })
 }
 
 /// Share the unit install and command's required-name checks.
