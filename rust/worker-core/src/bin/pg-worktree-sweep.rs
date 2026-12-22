@@ -34,22 +34,9 @@ fn run() -> io::Result<()> {
                 ..Default::default()
             }
         });
-        let empty = Vec::new();
-        let (removed, would_remove) = if report.dry_run {
-            (&empty, &report.actions)
-        } else {
-            (&report.actions, &empty)
-        };
         println!(
             "hand-writer-reap {}",
-            serde_json::json!({
-                "report_only": report.dry_run,
-                "removed": removed,
-                "would_remove": would_remove,
-                "kept": report.skipped,
-                "freed_bytes": report.freed_bytes,
-                "error": report.error,
-            })
+            pg_worker_core::automatic_reap::hand_writer_summary(&report)
         );
         return report
             .error
