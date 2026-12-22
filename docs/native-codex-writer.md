@@ -443,6 +443,10 @@ diffs, including when a writer restarts with open findings.
 
 ## Test selection
 
+Fast checks on a `batch/*` branch validate open part heads against the same
+record as the [pre-push open PR check](rust-hooks.md#pre-push-open-pr-check)
+before running tests for the batch diff.
+
 `pg-spawnd head-gate --worktree DIR --base REV --head SHA --brief FILE`
 runs the same completed-head checks used by native writers. It emits a JSON
 diagnostic and can persist it with `--record FILE`. An optional `--words FILE`

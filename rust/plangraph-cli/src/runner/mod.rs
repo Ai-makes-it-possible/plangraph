@@ -1,15 +1,18 @@
-//! `plangraph runner plan|install|check` (Linux CI host side).
+//! Linux CI host setup and protected repository runner placement.
 mod check;
 mod config;
 pub(crate) mod download;
 mod observe;
 mod plan;
+mod queue;
+#[cfg(target_os = "linux")]
+mod repository;
 mod steps;
 mod template;
 
 use std::path::{Path, PathBuf};
 
-const USAGE: &str = "usage: plangraph runner plan|install --os linux --count N [--config FILE] | runner check [--count N] [--config FILE]";
+const USAGE: &str = "usage: plangraph runner plan|install --os linux --count N [--config FILE] | runner check [--count N] [--config FILE] | runner register|unregister --token-file FILE [--config FILE] | runner canary-label SLOT | runner refresh-pool | runner select-pool EVENT_FILE";
 
 struct Args {
     os: Option<String>,
@@ -55,8 +58,17 @@ pub fn redact_url(url: &str) -> String {
     format!("{host}/{path}")
 }
 
+/// Dispatch host setup, enrollment and hosted CI placement through the runner CLI.
 fn run_inner(home: &Path, args: &[String]) -> Result<i32, String> {
     let (verb, rest) = args.split_first().ok_or(USAGE)?;
+    match (verb.as_str(), rest) {
+        #[cfg(target_os = "linux")]
+        ("register" | "unregister", _) => return repository::run(home, verb == "unregister", rest),
+        ("canary-label", [slot]) => return queue::canary(slot),
+        ("refresh-pool", []) => return queue::publish(),
+        ("select-pool", [event]) => return queue::select(Path::new(event)),
+        _ => {}
+    }
     let a = parse(rest).map_err(|e| format!("{e}\n{USAGE}"))?;
     let verb = verb.as_str();
     if !matches!(verb, "plan" | "install" | "check") {
@@ -116,6 +128,7 @@ fn run_inner(home: &Path, args: &[String]) -> Result<i32, String> {
     Ok(0)
 }
 
+/// Host and systemd mutations require root.
 fn require_root() -> Result<(), String> {
     let out = std::process::Command::new("id")
         .arg("-u")
@@ -124,6 +137,6 @@ fn require_root() -> Result<(), String> {
     if String::from_utf8_lossy(&out.stdout).trim() == "0" {
         Ok(())
     } else {
-        Err("install must run as root inside the CI host".into())
+        Err("runner host changes must run as root inside the CI host".into())
     }
 }

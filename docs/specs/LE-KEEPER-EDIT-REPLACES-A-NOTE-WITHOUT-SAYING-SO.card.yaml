@@ -1,0 +1,70 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-KEEPER-EDIT-REPLACES-A-NOTE-WITHOUT-SAYING-SO": {
+      "outcome": "Guard stored note text against accidental replacement and expose it through both forms of keeper show.",
+      "read_set": [
+        "src/plangraph/keeper/store_create.py",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/keeper/cli_output_verbs.py",
+        "src/plangraph/keeper/cli_verbs.py",
+        "src/plangraph/keeper/fmt.py",
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/store_ops.py",
+        "rust/plangraph-cli/src/keeper_define.rs",
+        "CONTRIBUTING.md",
+        "src/plangraph/keeper/store_input.py",
+        "src/plangraph/keeper/credential_guard.py",
+        "src/plangraph/keeper/daemon.py",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "docs/KEEPER.md",
+        "tools/check_file_size.py",
+        "docs/contract/keeper-contract-v1-routes.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/definition_note.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/site/mod.rs",
+        "rust/plangraph-cli/src/site/keeper_as.rs",
+        "rust/plangraph-cli/src/site/keeper_as/definition_note.rs",
+        "rust/plangraph-cli/tests/keeper_definition_note.rs",
+        "docs/contract/keeper-contract-v1.json",
+        "docs/contract/keeper-contract-v1-routes.md",
+        "docs/KEEPER.md",
+        "capabilities.toml",
+        "changelog.d/le-keeper-edit-replaces-a-note-without-saying-so.md",
+        "docs-map.d/<keeper-definition-note-rs-fragment>.map",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs",
+        "docs/keeper-operations.md",
+        "docs/site-config.md"
+      ],
+      "exports": [
+        "note_would_be_replaced",
+        "replace_note",
+        "--append-note",
+        "show --json",
+        "X1 edit_without_replace_refuses_and_preserves_all_fields (rust/plangraph-cli/tests/keeper_definition_note.rs; new)",
+        "X2 explicit_replace_accepts (rust/plangraph-cli/tests/keeper_definition_note.rs; new)",
+        "X3 append_preserves_exact_prefix (rust/plangraph-cli/tests/keeper_definition_note.rs; new)",
+        "X4 show_provides_compact_and_full_note (rust/plangraph-cli/tests/keeper_definition_note.rs; new)",
+        "X5 batch_note_guard_preserves_atomicity (rust/plangraph-cli/tests/keeper_definition_note.rs; new)"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_definition_note -- --include-ignored",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 38500
+    }
+  }
+}

@@ -1,0 +1,11 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/native_writer_tools.rs	read	yes	E1	base input
+rust/pg-spawnd/src/cli.rs	read	yes	E1	base input
+docs/operations/spawner-writer-launch.md	read	yes	E1	base input
+docs/operations/spawner-remote-placement.md	read	yes	E1	base input
+rust/pg-spawnd/src/tools.rs	read	yes	E1	base input
+rust/pg-spawnd/src/spawn.rs	read	yes	E1	base input
+rust/pg-spawnd/tests/native_tools.rs	read	yes	E1	base input
+docs/operations/spawner-remote-placement.md	write	yes	E1 B1	changed
+src/plangraph/views.py	read	yes	E1	base input
+rust/plangraph-cli/src/feeder/form.rs	read	yes	E1	base caller
