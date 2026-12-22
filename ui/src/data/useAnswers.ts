@@ -140,7 +140,8 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
     } else if (outcome.kind === "changed") {
       learn(key, outcome.question)
       const differs = (str(outcome.question.description) ?? "") !== sent.description
-      const changed = { before: draft.changed?.before ?? (differs ? sent.description : null) }
+      // Told against what was on the page last; an unchanged description keeps what an earlier change told.
+      const changed = { before: differs ? sent.description : (draft.changed?.before ?? null) }
       // What was chosen may not mean the same now, so it is chosen anew.
       put(key, { ...sent, options: [], request: null, unsure: false, changed })
       mark(key, null)

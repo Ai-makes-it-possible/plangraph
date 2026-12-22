@@ -129,6 +129,21 @@ test("a description that never had text of its own is not said to be removed", a
   await expect(full(page)).toHaveCount(0)
 })
 
+test("after a second change, a description that the first one brought is said to be removed", async ({ app, page }) => {
+  const item = colour(service.items)
+  item.description = "Decision parts:\nLive: no"
+  app.files["plan.json"] = plan(structuredClone(service.items), extra)
+  await open(app, page)
+  await words(page).fill("a dark one")
+  item.description = "The board asks for dark colours.\n\nDecision parts:\nLive: no"
+  await button(page, "Save answer").click()
+  await expect(full(page)).toContainText("The board asks for dark colours.")
+  item.description = "Decision parts:\nLive: no"
+  await button(page, "Save answer").click()
+  await expect(full(page)).toContainText("The description was removed.")
+  await expect(full(page)).toHaveAttribute("open")
+})
+
 test("options that may no longer be chosen together are all taken back", async ({ app, page }) => {
   await app.open("#/questions/harbour:Q-DAYS")
   await page.getByRole("checkbox", { name: /^Monday/ }).click()

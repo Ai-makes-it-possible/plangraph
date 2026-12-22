@@ -99,7 +99,7 @@ test("answer by pointer: Saved after the reply, then Taken without a reload", as
   await expect(page.getByTestId("delivery")).toHaveText("Not read by desk yet")
   await expect(page.getByTestId("your-answer")).toContainText("Green")
   await expect(page.getByText(/approved|signed/i)).toHaveCount(0)
-  expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.includes("answer")))).toEqual([])
+  expect(await page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.includes("answer")))).toEqual([])
   service.answers[COLOUR]!.delivery = "confirmed"
   await focus(page)
   await expect(page.getByTestId("delivery")).toHaveText("Taken by desk")
