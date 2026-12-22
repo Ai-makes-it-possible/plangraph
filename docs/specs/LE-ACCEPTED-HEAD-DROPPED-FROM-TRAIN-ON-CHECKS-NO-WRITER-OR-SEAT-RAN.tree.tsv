@@ -1,0 +1,26 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/fast_check_lane_gate.rs	write	yes	E1	changed
+rust/worker-core/src/fast_check_stamp/landing_gate/candidate.rs	write	yes	E1 E2 E3	changed
+rust/pg-hook/src/pre_push.rs	write	yes	E2	changed
+rust/plangraph-cli/src/ci_watch/open_heads.rs	write	yes	E3	changed
+skills/batch-writer/SKILL.md	write	yes	E1	changed
+docs/ci-gate.md	write	yes	E1 E2 E3	changed
+docs/rust-hooks.md	write	yes	E2	changed
+docs/landing-train.md	write	yes	E3	changed
+rust/plangraph-cli/tests/fast_checks/merge_candidate.rs	write	yes	E1 B1 X1 E3 B3 X3	changed | X1 new candidate_preflight_covers_seeded_per_part_failures | X3 new queue_receipt_records_writer_coverage_for_each_check
+rust/pg-hook/tests/per_part_check_inventory.rs	write	yes	E2 B2 X2	new | X2 new push_refuses_missing_required_per_part_check
+changelog.d/LE-ACCEPTED-HEAD-DROPPED-FROM-TRAIN-ON-CHECKS-NO-WRITER-OR-SEAT-RAN.md	write	yes	E1	new
+CONTRIBUTING.md	write	yes	E1	changed
+docs/host-tools.md	write	yes	E1	changed
+AGENTS.md	read	yes	E1	base input
+.github/workflows/tests.yml	read	yes	E1	base input
+tools/ci_commit_gate.py	read	yes	E1	base input
+docs/specs/CI-RUNS-ONCE-PER-TREE.md	read	yes	E1	base input
+docs/specs/CI-TRAIN-REDS-FOUND-BEFORE-CI.md	read	yes	E1	base input
+rust/plangraph-cli/tests/fast_checks.rs	read	yes	E1	base input
+rust/plangraph-cli/src/land/join_regressions.rs	read	yes	E1	base input
+rust/plangraph-cli/src/ci_watch/timing/mod.rs	read	yes	E1	base input
+rust/worker-core/src/fast_check_stamp/landing_gate.rs	read	yes	E1	base input
+rust/plangraph-cli/src/fast_check_worktree.rs	read	yes	E1	base input
+rust/plangraph-cli/src/ci_watch/mod.rs	read	yes	E1	base input
+rust/plangraph-cli/tests/fast_checks_foreign_repo.rs	read	yes	E1	base input

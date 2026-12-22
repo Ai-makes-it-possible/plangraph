@@ -1,0 +1,69 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-KEEPER-CANCEL-HOLDS-THE-GLOBAL-LOCK-WHILE-IT-VALIDATES-THE-WHOLE-GRAPH": {
+      "outcome": "Remove full-graph validation from the keeper's global cancel request lock without committing against stale graph state.",
+      "read_set": [
+        "src/plangraph/keeper/store_verbs.py",
+        "src/plangraph/keeper/store_support.py",
+        "src/plangraph/keeper/store_ops.py",
+        "src/plangraph/keeper/store.py",
+        "src/plangraph/keeper/timing.py",
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/views.py",
+        "src/plangraph/views_graph.py",
+        "tests/test_keeper_cancel_superseded.py",
+        "docs/specs/LE-KEEPER-SNAPSHOT-REBUILD-HOLDS-THE-GLOBAL-LOCK-CLIENTS-TIME-OUT.md",
+        "CONTRIBUTING.md",
+        "src/plangraph/keeper/snapshot_io.py",
+        "src/plangraph/keeper/daemon.py",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "src/plangraph/keeper/db_pg.py",
+        "src/plangraph/keeper/messages_poll.py",
+        "docs/KEEPER.md",
+        "tools/check_file_size.py",
+        "docs/keeper-operations.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/cancel.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "rust/plangraph-cli/src/keeper_policy/cancel_validation.rs",
+        "src/plangraph/keeper/store_verbs.py",
+        "rust/plangraph-cli/tests/keeper_cancel_lock.rs",
+        "docs/keeper-operations.md",
+        "changelog.d/le-keeper-cancel-holds-the-global-lock-while-it-validates-the-whole-graph.md",
+        "docs-map.d/<cancel-validation-rs-fragment>.map",
+        "docs-map.d/<keeper-cancel-lock-rs-fragment>.map",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs",
+        "docs/KEEPER.md"
+      ],
+      "exports": [
+        "POST /v1/cancel",
+        "cancelled",
+        "request_timing",
+        "X1 cancel_large_graph_lets_whoami_return (rust/plangraph-cli/tests/keeper_cancel_lock.rs; new)",
+        "X2 cancel_refuses_or_retries_concurrent_dependent_mutation (rust/plangraph-cli/tests/keeper_cancel_lock.rs; new)",
+        "X3 cancel_preserves_epoch_and_repair_semantics (rust/plangraph-cli/tests/keeper_cancel_lock.rs; new)"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_cancel_lock -- --include-ignored",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "live-step"
+      ],
+      "estimate_tokens": 47500
+    }
+  }
+}
