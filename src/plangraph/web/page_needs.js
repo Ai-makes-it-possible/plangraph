@@ -142,9 +142,9 @@
       k = eq >= 0 ? pairs[i].slice(0, eq) : pairs[i];
       v = eq >= 0 ? pairs[i].slice(eq + 1) : "";
       var decoded = function (raw) { try { return decodeURIComponent(raw); } catch (e) { return raw; } };
-      if (k === "n_type" || k === "n_project" || k === "n_state") {
+      if (eq >= 0 && (k === "n_type" || k === "n_project" || k === "n_state")) {
         parts = v.split(",").map(decoded);
-        for (j = 0; j < parts.length; j++) if (parts[j]) f[k.slice(2)].push(parts[j]);
+        for (j = 0; j < parts.length; j++) f[k.slice(2)].push(parts[j]);
       } else if (k === "n_priority") {
         parts = v.split(",");
         for (j = 0; j < parts.length; j++) {

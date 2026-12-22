@@ -123,7 +123,8 @@
       var c = $("cy");
       st.cy.resize();
       if (PlanUI.GraphView && PlanUI.GraphView.refreshInitialViewport) PlanUI.GraphView.refreshInitialViewport();
-      if (!reveal || !drawer() || !c || !st.selected || !$("details") || $("details").hidden) return;
+      if (!reveal || !drawer() || !c || !st.selected || !$("details") || $("details").hidden ||
+          PlanUI.GraphView.cameraBusy()) return;
       var n = st.cy.getElementById("t:" + st.selected);
       if (!n.length) return;
       var b = n.renderedBoundingBox(), pan = st.cy.pan();
@@ -300,7 +301,6 @@
   /* ---- boot: runs synchronously, before the deferred libs and first paint - */
   function boot() {
     PP.initData();                     // parse snapshot + header/chips/legend
-    PP.state.booted = true;
     var vm = PlanUI.buildViewModel(PP.state.snapshot);
     var initial = { settings: readSettings() };
     ui = new PlanUI.Store(initial);    // defaults + our `settings` object on top
@@ -311,7 +311,9 @@
 
     PlanUI.app = { ui: ui, store: ui, vm: vm, jump: function (k) {
       if (is("menu")) setSidebarOpen(false);
-      ui.set("view", "graph"); if (PlanUI.Pages) PlanUI.Pages.show("graph"); PP.focusNode(k); setScreen("graph"); focusAfter();
+      ui.patch({ page: "graph", view: "graph", sel: k });
+      if (PlanUI.Pages) PlanUI.Pages.show("graph");
+      PP.focusNode(k); setScreen("graph"); focusAfter();
     } };
     applySettings(ui.get("settings"));
     syncSB(ui);
@@ -378,8 +380,7 @@
     PP.selectNode(state.sel);
   }
 
-  function afterInit() {               // runs after legacy init(): cy exists here
-    PP.initData();                     // idempotent when boot() already parsed
+  function afterInit() {
     if (ui.get("view") === "table") PP.setTab("list");
     else PP.setTab("graph");
     restoreAddress(ui.get());

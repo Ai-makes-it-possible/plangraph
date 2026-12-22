@@ -226,21 +226,9 @@
     return d;
   }
 
-  /** Capture table-local grouping controls before they rebuild the table. */
-  function bindUrl(host) {
-    if (!host) return;
-    host.addEventListener("change", function (event) {
-      if (event.target.matches(".tt-grp select")) Promise.resolve().then(save);
-    }, true);
-    host.addEventListener("click", function (event) {
-      var button = event.target.closest(".tg-toggle, .tt-bar button");
-      if (button) Promise.resolve().then(save);
-    }, true);
-  }
-
   PlanUI.TableCtl = {
     state: state, pass: pass, colOn: colOn, operatorNeeded: operatorNeeded,
-    load: load, save: save, bar: bar, reset: reset, bindUrl: bindUrl
+    load: load, save: save, bar: bar, reset: reset
   };
   if (typeof module !== "undefined" && module.exports) module.exports = PlanUI;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -68,23 +68,24 @@
   function hDecS(raw) {
     try { return decodeURIComponent(raw); } catch (e) { return null; }
   }
-  function hEncList(set) {
+  /** Phase lists preserve empty entries, including an empty-only allow-list. */
+  function hEncList(set, allowEmpty) {
     var out = [];
     try {
       if (set && typeof set.forEach === "function") {
-        set.forEach(function (v) { if (v != null && String(v) !== "") out.push(hEnc(v)); });
+        set.forEach(function (v) { if (v != null && (allowEmpty || String(v) !== "")) out.push(hEnc(v)); });
       }
     } catch (e) { /* malformed set: encode what we have */ }
     return out.join(",");
   }
-  function hDecList(raw) {
+  function hDecList(raw, allowEmpty) {
     var set = new Set();
     try {
       String(raw == null ? "" : raw).split(",").forEach(function (p) {
-        if (!p) return;
+        if (!p && !allowEmpty) return;
         var d;
         try { d = decodeURIComponent(p); } catch (e) { return; }
-        if (d) set.add(d);
+        if (d || allowEmpty) set.add(d);
       });
     } catch (e) { return null; }
     return set.size ? set : null;
@@ -125,8 +126,7 @@
       var f = st.filters || {};
       var fpr = hEncList(f.projects);
       if (fpr) p.push("fpr=" + fpr);
-      var fph = hEncList(f.phases);
-      if (fph) p.push("fph=" + fph);
+      if (f.phases && f.phases.size) p.push("fph=" + hEncList(f.phases, true));
       var states = hEncList(f.states), owners = hEncList(f.owners);
       if (states) p.push("fst=" + states);
       if (owners) p.push("fow=" + owners);
@@ -165,7 +165,7 @@
         else if (k === "fp") { var f1 = hDecS(raw); if (f1) out.focusProject = f1; }
         else if (["fpr", "fph", "fst", "fow"].indexOf(k) >= 0) {
           var field = { fpr: "projects", fph: "phases", fst: "states", fow: "owners" }[k];
-          filters[field] = hDecList(raw) || new Set(); hasFilters = true;
+          filters[field] = hDecList(raw, k === "fph") || new Set(); hasFilters = true;
         }
         else if (k === "fop") { filters.operatorOnly = v === "1"; hasFilters = true; }
         else if (k === "fl") { filters.loopOnly = v === "1"; hasFilters = true; }

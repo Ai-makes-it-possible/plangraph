@@ -39,13 +39,13 @@
     });
     document.body.setAttribute("data-page", name);
     if (name === "table" && PP && PP.renderTable) PP.renderTable();
+    if (name === "needs" && PlanUI.NeedsPage) PlanUI.NeedsPage.render();
     if (name === "graph" && PP && PP.state && PP.state.cy) { try { PP.state.cy.resize(); } catch (e) { /* not ready */ } }
     if (name === "activity" && PlanUI.ActivityPage) {
       var range = PlanUI.PageURL.activity();
       if (range.mode === "custom") PlanUI.ActivityPage.setCustom(range.from, range.to);
       else PlanUI.ActivityPage.setPreset(range.mode);
       PlanUI.ActivityPage.render();
-      if (range.mode === "custom") showCustomRange($("sb-panel-activity"), range.from, range.to);
     }
     if (name === "progress" && PlanUI.ProgressPage && PlanUI.ProgressPage.render) PlanUI.ProgressPage.render();
     if (name === "agents" && PlanUI.AgentsPage) PlanUI.AgentsPage.render();
@@ -99,15 +99,6 @@
     });
   }
 
-  /** Keep the saved local dates in the Activity controls after their render. */
-  function showCustomRange(panel, from, to) {
-    var fields = panel && panel.querySelectorAll(".act-range input");
-    if (fields && fields.length === 2) {
-      if (from) fields[0].value = from;
-      if (to) fields[1].value = to;
-    }
-  }
-
   function mount(store) {
     ui = store;
     var bound = {};
@@ -122,19 +113,6 @@
         if (b && !bound[b.getAttribute("id")]) b.addEventListener("click", function () { show(pg); });
       });
     });
-    var activity = $("sb-panel-activity");
-    if (activity) activity.addEventListener("click", function (event) {
-      var control = event.target.closest(".act-range > button");
-      if (!control) return;
-      var fields = control.parentNode.querySelectorAll("input");
-      if (control.hasAttribute("aria-pressed")) PlanUI.PageURL.activity(control.textContent);
-      else if (fields.length === 2) {
-        var from = fields[0].value, to = fields[1].value;
-        PlanUI.PageURL.activity("custom", from, to);
-        Promise.resolve().then(function () { showCustomRange(activity, from, to); });
-      }
-    }, true);
-    if (PlanUI.TableCtl && PlanUI.TableCtl.bindUrl) PlanUI.TableCtl.bindUrl($("list-content"));
     bindResize();
   }
 
