@@ -37,17 +37,16 @@ Any role. Query: `n` (default 10), `all` (any value: no limit), `project`,
 `owner`, `mine` (`1`/`true`: items whose `owner` is the caller), `agent`
 (`1`/`true`: drop operator items). Default text. `fmt=json` gives
 `{items: [Item], needs_reconcile: [Item], spec_blocked: [{key, reasons}], spec_notices: [{key, code}], merged_count: count, unblocks: {key: count}}`
-[Ready]. `items` contains claimable work, ordered by priority desc, `unblocks`
+[Ready]. `items` contains graph-eligible work, ordered by priority desc, `unblocks`
 desc, `estimate_h`, and key. For JSON, `include_merged=1` includes work already
 merged on the default branch in `needs_reconcile`. Merged work stays out of
 `items`. `merged_count` counts merged rows among the selected candidates before applying `n`
 and is independent of `include_merged`. A non-integer `n` returns `400`. The native
 server filters spec-blocked lanes before applying `n`. The reason codes are
-`missing_edge`, `unmet_prerequisite`, `open_question`, `held_at_dispatch`
-and `unverified_packet`. Edge reasons include
+`missing_edge`, `unmet_prerequisite`, `open_question`, `held_at_dispatch`. Edge reasons include
 `prerequisite` and `state`. Question reasons include the spec-local `id`.
-Legacy packets and unavailable preflight observations keep ordinary eligibility.
-The notice codes are `legacy_classification_needed` and `spec_preflight_unavailable`.
+Missing, incomplete, malformed, legacy and unavailable packets keep ordinary eligibility.
+Each receives one of `needs_spec`, `unverified_packet`, `legacy_classification_needed` or `spec_preflight_unavailable`.
 HTTP text uses `Spec blocked KEY` and `Spec notice KEY` lines.
 If concurrent definition changes keep adding candidates while spec prerequisites
 are verified, ready returns a retryable `409` conflict.
@@ -140,7 +139,8 @@ Router, or l1 for its own projects. Body `{items:[ItemDef]}` or a bare array
 `wait`, `note`, `owner_family`, `choices`, `kg_refs`, `fixes`, `corrects`,
 `layer`, `role`, `agent_id`, `phase_kind`; other fields fold into `note`.
 `200 {created:[keys][, warnings:[...]]}` [Created]; `warnings` appears when a
-description is missing. State starts `open`. Errors: `400 validation|cycle`,
+description is missing. Successful lane definitions can also return
+`spec_notices: [{key, code}]`. State starts `open`. Errors: `400 validation|cycle`,
 `403` (project scope, cross-project dependency, tier), `409 conflict|locked`
 (key exists). Atomic: any failure creates nothing.
 
@@ -177,7 +177,7 @@ kg_refs, estimate_h, estimate_src, done_criteria, evidence_kinds, depends_on,
 track, owner, note, review_tier`, and `priority` (router only). `estimate_src`
 must be a non-empty string (≤ 64 chars) and needs a non-null `estimate_h`; an
 `estimate_h` edit without `estimate_src` stores the editing principal's name
-there. `200 {key}` [KeyOnly]
+there. `200 {key[, spec_notices]}` [EditResult]
 (`{key, priority}` when only `priority` was sent). Only `open` items are
 editable (`400 bad_state`); the router may change `review_tier`/`evidence_kinds`
 of a `claimed`/`in_review` item (this voids earlier verdicts). Lowering a tier

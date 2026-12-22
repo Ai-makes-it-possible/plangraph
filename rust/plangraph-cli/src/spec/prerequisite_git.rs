@@ -1,11 +1,9 @@
 //! Inventory a pinned revision and read only its canonical regular spec blobs.
 
 use super::{full_sha, key_parts, packet, prerequisites::Prerequisites, safe_stem};
-use pg_worker_core::host_command::{capture_with_environment_until, isolate_git};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    process::Command,
     time::Instant,
 };
 
@@ -19,6 +17,19 @@ pub(crate) enum Policy {
     Verified(Prerequisites),
     Unverified,
     Unavailable,
+}
+
+impl Policy {
+    /// Give each non-authoritative packet observation one notice.
+    pub(crate) fn notice(&self) -> Option<&'static str> {
+        match self {
+            Self::Absent => Some("needs_spec"),
+            Self::Legacy => Some("legacy_classification_needed"),
+            Self::Unverified => Some("unverified_packet"),
+            Self::Unavailable => Some("spec_preflight_unavailable"),
+            Self::Verified(_) => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -55,59 +66,41 @@ impl Inventory {
         }
         let repo = open(path)?;
         let id = object_id(rev)?;
-        let tree_id = {
+        let paths = {
             let root = repo
                 .find_commit(id)
                 .map_err(|_| "pinned spec commit is unavailable")?
                 .tree()
                 .map_err(|_| "pinned spec tree is unavailable")?;
-            child_tree(&root, "docs")?
+            let specs = child_tree(&root, "docs")?
                 .map(|docs| child_tree(&docs, "specs"))
                 .transpose()?
-                .flatten()
-                .map(|tree| tree.id().to_string())
-        };
-        let Some(tree_id) = tree_id else {
-            return Ok(Self {
-                repo,
-                paths: BTreeMap::new(),
-                deadline,
-            });
-        };
-        let mut git = Command::new("git");
-        isolate_git(&mut git);
-        let out = capture_with_environment_until(
-            git.current_dir(path).args([
-                "--no-replace-objects",
-                "ls-tree",
-                "-z",
-                "--full-tree",
-                &tree_id,
-            ]),
-            deadline,
-        )
-        .map_err(|_| "spec tree inventory unavailable within read budget")?;
-        if !out.status.success() {
-            return Err("spec tree inventory unavailable".into());
-        }
-        let text = std::str::from_utf8(&out.stdout).map_err(|_| "invalid spec tree inventory")?;
-        let mut paths = BTreeMap::<_, [Option<String>; 3]>::new();
-        for line in text.split_terminator('\0') {
-            let (object, name) = line.split_once('\t').ok_or("invalid spec tree entry")?;
-            if let Some((slot, stem)) = EXTENSIONS.iter().enumerate().find_map(|(slot, ext)| {
-                name.strip_suffix(ext)?
-                    .strip_suffix('.')
-                    .map(|stem| (slot, stem))
-            }) {
-                if !safe_stem(stem) {
-                    continue;
+                .flatten();
+            let mut paths = BTreeMap::<_, [Option<String>; 3]>::new();
+            if let Some(specs) = specs {
+                for entry in specs.iter() {
+                    if Instant::now() >= deadline {
+                        return Err("spec tree inventory unavailable within read budget".into());
+                    }
+                    let entry = entry.map_err(|_| "invalid spec tree entry")?;
+                    let Ok(name) = std::str::from_utf8(entry.filename().as_ref()) else {
+                        continue;
+                    };
+                    if let Some((slot, stem)) =
+                        EXTENSIONS.iter().enumerate().find_map(|(slot, ext)| {
+                            let stem = name.strip_suffix(ext)?.strip_suffix('.')?;
+                            safe_stem(stem).then_some((slot, stem))
+                        })
+                    {
+                        let blob = matches!(entry.mode().value(), 0o100644 | 0o100755)
+                            .then(|| entry.object_id().to_string());
+                        paths.entry(stem.to_owned()).or_default()[slot] =
+                            Some(blob.unwrap_or_default());
+                    }
                 }
-                let blob = object
-                    .strip_prefix("100644 blob ")
-                    .or_else(|| object.strip_prefix("100755 blob "));
-                paths.entry(stem.to_owned()).or_default()[slot] = Some(blob.unwrap_or("").into());
             }
-        }
+            paths
+        };
         Ok(Self {
             repo,
             paths,
@@ -201,7 +194,9 @@ pub(crate) fn observe(key: &str, inventory: &Inventory) -> Policy {
     };
     match inventory.packet(stem, Some(project)) {
         Ok((_, req)) => req.map_or(Policy::Legacy, Policy::Verified),
-        Err(reason) if reason == "absent_packet" => Policy::Absent,
+        Err(reason) if matches!(reason.as_str(), "absent_packet" | "incomplete_packet") => {
+            Policy::Absent
+        }
         Err(reason)
             if matches!(
                 reason.as_str(),
@@ -216,18 +211,14 @@ pub(crate) fn observe(key: &str, inventory: &Inventory) -> Policy {
 
 /// Bind a spec-backed lane to its own packet, leaving unrelated design references alone.
 pub(crate) fn bind(key: &str, design_ref: Option<&str>, policy: &Policy) -> Policy {
-    if matches!(policy, Policy::Legacy | Policy::Unavailable) {
+    if !matches!(policy, Policy::Verified(_)) {
         return policy.clone();
     }
     let Some(path) = design_ref.filter(|path| !path.is_empty()) else {
         return policy.clone();
     };
-    if matches!(policy, Policy::Absent) && !path.contains(PREFIX) {
-        return Policy::Absent;
-    }
-    if matches!(policy, Policy::Absent)
-        || key_parts(key).is_err()
-        || key_parts(key).is_ok_and(|(_, stem)| path != format!("{PREFIX}{stem}.md"))
+    if path.starts_with(PREFIX)
+        && key_parts(key).is_ok_and(|(_, stem)| path != format!("{PREFIX}{stem}.md"))
     {
         return Policy::Unverified;
     }

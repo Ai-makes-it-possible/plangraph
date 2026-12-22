@@ -178,12 +178,12 @@ record can count only when the caller has requested head-based evidence.
 
 [Per-item checkpoint and status notes](checkpoints/). Add new notes there, one file per item, rather than appending here.
 
-`ready` projects startable `items`, `needs_reconcile` rows with reasons,
+`ready` projects ranked `items`, `needs_reconcile` rows with reasons,
 `in_progress` rows with open PRs, `unknown` rows, `spec_blocked` lanes and `spec_notices`.
-HTTP text gives spec blockers and notices their own lines. Legacy packets and unavailable
-preflight observations keep ordinary eligibility. `-n` caps startable rows after filtering.
-Definition updates materialize required spec edges from the registered default
-revision. See [prerequisite drift](spec-tools.md#report-prerequisite-drift) for
+HTTP text gives spec blockers and notices their own lines. Missing, incomplete, malformed,
+legacy and unavailable packets keep ordinary eligibility. `-n` caps ready rows after filtering.
+Open definition updates materialize verified required edges and report packet
+notices in the reply. Writer-start admission owns spec confirmation. See [prerequisite drift](spec-tools.md#report-prerequisite-drift) for
 migration evidence. `ready --needs-reconcile` selects reconciliation rows.
 Untouched age, superseded-premise context and [spec landings](specs/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.md#decision-sources) remain informational, matching claim.
 Merged trailers, branch topology and open PR heads share a per-repository cached

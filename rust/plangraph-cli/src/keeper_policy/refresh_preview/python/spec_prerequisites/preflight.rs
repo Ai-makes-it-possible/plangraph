@@ -11,8 +11,6 @@ use std::{
 #[derive(Default)]
 pub(super) struct Prepared {
     pub(super) policies: BTreeMap<String, Policy>,
-    pins: BTreeMap<Source, String>,
-    projects: BTreeMap<String, Source>,
 }
 
 pub(super) const PREFLIGHT_BUDGET: Duration = Duration::from_secs(3);
@@ -23,28 +21,6 @@ impl Prepared {
         self.policies.get(key).map_or(Policy::Unavailable, |p| {
             prerequisite_git::bind(key, link, p)
         })
-    }
-
-    /// Recheck local refs without fetching or reading triplet blobs inside transactions.
-    pub(super) fn pins_current(&self) -> bool {
-        self.pins
-            .iter()
-            .all(|(source, rev)| source.tip().as_ref() == Ok(rev))
-    }
-
-    /// Check every pinned source once and isolate moved refs to their own projects.
-    pub(super) fn moved_projects(&self) -> BTreeSet<&str> {
-        let moved: BTreeSet<_> = self
-            .pins
-            .iter()
-            .filter(|(source, rev)| source.tip().as_ref() != Ok(*rev))
-            .map(|(source, _)| source)
-            .collect();
-        self.projects
-            .iter()
-            .filter(|(_, source)| moved.contains(source))
-            .map(|(project, _)| project.as_str())
-            .collect()
     }
 }
 
@@ -152,19 +128,11 @@ fn read_inventories(
         let observed = match sources.get(project) {
             Some(Ok(Some(source))) if Instant::now() < deadline => {
                 let result = inventory.entry(source).or_insert_with(|| {
-                    let rev = source.tip().map_err(|_| Policy::Unverified)?;
-                    let inv = Inventory::read(&source.repo, &rev, deadline)
-                        .map_err(|_| Policy::Unavailable)?;
-                    prepared.pins.insert(source.clone(), rev);
-                    Ok::<_, Policy>(inv)
+                    let rev = source.tip().map_err(|_| Policy::Unavailable)?;
+                    Inventory::read(&source.repo, &rev, deadline).map_err(|_| Policy::Unavailable)
                 });
                 match result {
-                    Ok(inventory) => {
-                        if !prepared.projects.contains_key(project) {
-                            prepared.projects.insert(project.to_owned(), source.clone());
-                        }
-                        prerequisite_git::observe(key, inventory)
-                    }
+                    Ok(inventory) => prerequisite_git::observe(key, inventory),
                     Err(policy) => policy.clone(),
                 }
             }
@@ -193,5 +161,4 @@ fn expired_budget_marks_unobserved_lanes_unavailable() {
         prepared.policy("demo:LANE", Some("docs/specs/LANE.md")),
         Policy::Unavailable
     ));
-    assert!(prepared.pins.is_empty());
 }

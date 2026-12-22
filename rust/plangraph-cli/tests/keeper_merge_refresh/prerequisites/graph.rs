@@ -1,7 +1,7 @@
 //! Seed graphs for the Keeper prerequisite daemon tests.
 
 use super::daemon::{lane, row, Keeper};
-use super::fixture::{declarations, scaffold};
+use super::fixture::{declarations, git, govern, repo, scaffold};
 use pyo3::prelude::*;
 use pyo3::types::PyList;
 use serde_json::{json, Value};
@@ -77,10 +77,10 @@ pub(super) fn check_legacy_ready(keeper: &Keeper, ready: &Value) {
         .unwrap()
         .iter()
         .any(|row| row["key"] == "demo:LEGACY"));
-    assert_eq!(
-        ready["spec_notices"],
-        json!([{"key":"demo:LEGACY","code":"legacy_classification_needed"}])
-    );
+    assert!(ready["spec_notices"]
+        .as_array()
+        .unwrap()
+        .contains(&json!({"key":"demo:LEGACY","code":"legacy_classification_needed"})));
     keeper.json(
         "edit_definition",
         Some(json!({"key":"demo:LEGACY","fields":{"title":"Edited legacy fixture"}})),
@@ -144,4 +144,152 @@ pub(super) fn assert_valid_seed(rows: &[Value], preview: &[Value]) {
         Ok(())
     })
     .unwrap();
+}
+
+/// Exercise the same seven packet classes through authenticated create, ready and edit.
+#[test]
+fn packet_classes_preserve_definition_and_ready_compatibility() {
+    let cases = [
+        ("UNLINKED", Some("needs_spec")),
+        ("MISSING", Some("needs_spec")),
+        ("INCOMPLETE", Some("needs_spec")),
+        ("BAD-DECLARATION", Some("unverified_packet")),
+        ("LEGACY", Some("legacy_classification_needed")),
+        ("MET", None),
+        ("UNMET", None),
+    ];
+    let repo = repo();
+    let root = repo.path();
+    compatibility_packets(root);
+    scaffold(root, "demo:INCOMPLETE");
+    std::fs::remove_file(root.join("docs/specs/INCOMPLETE.tree.tsv")).unwrap();
+    for (id, dep) in [("MET", "demo:FINISHED"), ("UNMET", "demo:WAITING")] {
+        scaffold(root, &format!("demo:{id}"));
+        govern(root, id, &[dep], &[], false);
+    }
+    git(root, &["add", "docs"]);
+    git(root, &["commit", "-qm", "packet classes"]);
+    let Some(mut keeper) = Keeper::start(root) else {
+        return;
+    };
+    keeper.json(
+        "import_items",
+        Some(json!({"items": with_goal("DEPS", vec![
+            lane("FINISHED"), lane("WAITING")
+        ])})),
+    );
+    keeper
+        .admin
+        .execute(
+            "UPDATE items SET state='done' WHERE key='demo:FINISHED'",
+            &[],
+        )
+        .unwrap();
+
+    let definitions = cases
+        .iter()
+        .enumerate()
+        .map(|(i, (id, _))| {
+            let mut def = lane(id);
+            def["description"] = json!(
+                "Why: Exercise the packet compatibility contract.
+How: Create and edit this fixture lane."
+            );
+            def["priority"] = json!(6 - i);
+            if *id != "UNLINKED" {
+                def["design_ref"] = json!(format!("docs/specs/{id}.md"));
+            }
+            def
+        })
+        .collect();
+    let create = keeper.json(
+        "create_items",
+        Some(json!({"items":with_goal("ALL-CLASSES", definitions)})),
+    );
+    let expected: Vec<_> = cases
+        .iter()
+        .filter_map(|(id, code)| Some(json!({"key":format!("demo:{id}"),"code":(*code)?})))
+        .collect();
+    assert_eq!(create["spec_notices"], json!(expected));
+
+    let created = keeper.snapshot();
+    assert_eq!(
+        row(&created, "demo:MET")["depends_on"],
+        json!(["demo:FINISHED"])
+    );
+    assert_eq!(
+        row(&created, "demo:UNMET")["depends_on"],
+        json!(["demo:WAITING"])
+    );
+    std::fs::write(root.join("docs/design.md"), "# Shared design guidance\n").unwrap();
+    git(root, &["add", "docs/design.md"]);
+    git(root, &["commit", "-qm", "shared docs update"]);
+    // Reproduce an existing definition from before prerequisites were materialized.
+    keeper
+        .admin
+        .execute("DELETE FROM edges WHERE src='demo:UNMET'", &[])
+        .unwrap();
+    let ready = keeper.json("ready?fmt=json&project=demo&all=1", None);
+    let candidate_keys: Vec<_> = ready["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["key"].as_str())
+        .collect();
+    let projected: Vec<_> = candidate_keys
+        .into_iter()
+        .filter(|key| cases.iter().any(|(id, _)| *key == format!("demo:{id}")))
+        .collect();
+    assert_eq!(
+        projected,
+        [
+            "demo:UNLINKED",
+            "demo:MISSING",
+            "demo:INCOMPLETE",
+            "demo:BAD-DECLARATION",
+            "demo:LEGACY",
+            "demo:MET"
+        ]
+    );
+    let notice_rows = ready["spec_notices"].as_array().unwrap();
+    for expected in &expected {
+        assert_eq!(
+            notice_rows
+                .iter()
+                .filter(|notice| *notice == expected)
+                .count(),
+            1
+        );
+    }
+    assert_eq!(
+        ready["spec_blocked"],
+        json!([{"key":"demo:UNMET","reasons":[
+            {"code":"missing_edge","prerequisite":"demo:WAITING","state":"open"},
+            {"code":"unmet_prerequisite","prerequisite":"demo:WAITING","state":"open"}
+        ]}])
+    );
+
+    for (id, code) in cases {
+        let key = format!("demo:{id}");
+        let result = keeper.json(
+            "edit_definition",
+            Some(json!({
+                "key":key,"fields":{"title":"Edited packet class"}
+            })),
+        );
+        if let Some(code) = code {
+            assert_eq!(result["spec_notices"], json!([{"key":key,"code":code}]));
+        } else {
+            assert!(result.get("spec_notices").is_none());
+        }
+    }
+    let edited = keeper.snapshot();
+    assert_eq!(
+        row(&edited, "demo:UNMET")["depends_on"],
+        json!(["demo:WAITING"])
+    );
+    assert_eq!(
+        row(&edited, "demo:MET")["depends_on"],
+        json!(["demo:FINISHED"])
+    );
 }

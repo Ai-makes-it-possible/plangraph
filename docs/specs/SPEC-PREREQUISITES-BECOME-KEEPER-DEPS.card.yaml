@@ -8,7 +8,6 @@
         "rust/plangraph-cli/src/batch_spec_facts.rs",
         "rust/plangraph-cli/src/spec/rows.rs",
         "rust/plangraph-cli/src/runner/download.rs",
-        "rust/plangraph-cli/src/keeper_define.rs",
         "rust/plangraph-cli/src/feeder/specs.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs",
         "rust/worker-core/src/host_command.rs",
@@ -87,7 +86,11 @@
         "rust/plangraph-cli/tests/keeper_merge_refresh/prerequisites/daemon.rs",
         "rust/plangraph-cli/tests/keeper_merge_refresh/prerequisites/graph.rs",
         "rust/plangraph-cli/tests/spec_tools/prerequisites.rs",
-        "docs-map.d/a3be111862c3abd2ccdd069418d8f7307cfacbd055374f1fabc5b21c2422de7e.map"
+        "docs-map.d/a3be111862c3abd2ccdd069418d8f7307cfacbd055374f1fabc5b21c2422de7e.map",
+        "rust/plangraph-cli/src/keeper_define.rs",
+        "rust/plangraph-cli/src/ci_watch/keeper/definition_preview.rs",
+        "rust/plangraph-cli/tests/keeper_define_check.rs",
+        "docs/KEEPER.md"
       ],
       "exports": [
         "E1 plangraph spec render strict prerequisite validation",

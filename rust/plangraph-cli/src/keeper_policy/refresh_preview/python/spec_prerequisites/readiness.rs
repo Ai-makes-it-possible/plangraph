@@ -27,21 +27,7 @@ unsafe extern "C" fn groups(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
         call.put("n", &none)?;
         let project: Option<String> = call.get("project")?.decode_json()?;
         let owner: Option<String> = call.get("owner")?.decode_json()?;
-        let candidates: Vec<Value> = store.method("_all_items", &[])?.decode_json()?;
-        let mut keys: BTreeSet<_> = candidates
-            .iter()
-            .filter(|row| {
-                row["state"] == "open"
-                    && project
-                        .as_ref()
-                        .is_none_or(|name| row["project"] == name.as_str())
-                    && owner
-                        .as_ref()
-                        .is_none_or(|name| row["owner"] == name.as_str())
-            })
-            .filter_map(lane_key)
-            .map(str::to_owned)
-            .collect();
+        let mut keys = candidate_keys(py, &store, project.as_deref(), owner.as_deref())?;
         let deadline = Instant::now() + PREFLIGHT_BUDGET;
         let mut retried = false;
         let (prepared, base, items) = loop {
@@ -49,17 +35,17 @@ unsafe extern "C" fn groups(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
             let Some(base) = call.forward()? else {
                 return Ok(None);
             };
-            let items: Vec<Value> = lookup(py, &base, "items")?.decode_json()?;
+            let ranked = lookup(py, &base, "items")?;
+            let items = ranked_items(py, &ranked)?;
             let missing: Vec<_> = items
                 .iter()
-                .filter_map(lane_key)
+                .filter_map(|(_, key)| key.as_ref())
                 .filter(|key| !prepared.policies.contains_key(*key))
                 .collect();
             if missing.is_empty() || Instant::now() >= deadline {
                 break (prepared, base, items);
             }
             // A writer can expose more lanes while preflight has released the lock.
-            // Re-rank after covering them so the edges and aliases match the ranked view.
             if retried {
                 return refuse(
                     py,
@@ -67,55 +53,58 @@ unsafe extern "C" fn groups(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
                     "ready candidates changed during spec preflight; retry ready",
                 );
             }
-            keys.extend(missing.into_iter().map(str::to_owned));
+            keys.extend(missing.into_iter().cloned());
             retried = true;
         };
-        let graph: Vec<Value> = store.method("_all_items", &[])?.decode_json()?;
-        let states = graph
-            .iter()
-            .filter_map(|row| Some((row["key"].as_str()?, row["state"].as_str()?)))
-            .collect::<BTreeMap<_, _>>();
-        let moved = prepared.moved_projects();
+        let mut states = None;
         let mut blocked = Vec::new();
         let mut notices = Vec::new();
-        let mut eligible = Vec::new();
-        for row in items {
-            let reasons = if let Some(key) = lane_key(&row) {
-                let mut policy = prepared.policy(key, row["design_ref"].as_str());
-                if moved.contains(row["project"].as_str().unwrap_or_default()) {
-                    policy = match policy {
-                        Policy::Verified(_) | Policy::Unverified => Policy::Unverified,
-                        _ => Policy::Unavailable,
-                    };
-                }
-                if let Some(code) = notice(&policy) {
+        let eligible = py.module("builtins")?.method("list", &[])?;
+        let append = eligible.attr("append")?;
+        let mut eligible_count = 0;
+        for (row, lane) in items {
+            if let Some(key) = lane {
+                let link = optional_text(py, &row, "design_ref", &none)?;
+                let policy = prepared.policy(&key, link.as_deref());
+                if let Some(code) = policy.notice() {
                     notices.push(json!({"key":key, "code":code}));
                 }
-                reasons(py, &store, &row, key, policy, &states)?
-            } else {
-                Vec::new()
-            };
-            if reasons.is_empty() {
-                eligible.push(row);
-            } else {
-                blocked.push(json!({"key": row["key"], "reasons": reasons}));
+                if let Policy::Verified(req) = policy {
+                    let row_project = py.decode(&lookup(py, &row, "project")?)?;
+                    let edges = if req.items.is_empty() {
+                        Vec::new()
+                    } else {
+                        if states.is_none() {
+                            states = Some(item_states(py, &store)?);
+                        }
+                        lookup(py, &row, "depends_on")?.decode_json()?
+                    };
+                    let reasons =
+                        reasons(py, &store, &row_project, &edges, &key, req, states.as_ref())?;
+                    if !reasons.is_empty() {
+                        blocked.push(json!({"key":key, "reasons":reasons}));
+                        continue;
+                    }
+                }
             }
+            append.call(&[&row], &[])?;
+            eligible_count += 1;
         }
         blocked.sort_by(|a, b| a["key"].as_str().cmp(&b["key"].as_str()));
         notices.sort_by(|a, b| a["key"].as_str().cmp(&b["key"].as_str()));
-        if limit.value != none.value {
+        let eligible = if limit.value == none.value {
+            eligible
+        } else {
             let builtins = py.module("builtins")?;
             let limit = builtins.method("int", &[&limit])?;
             let limit = builtins.method("max", &[&py.int(0)?, &limit])?;
-            let bound = py.json(&eligible.len())?;
+            let bound = py.int(eligible_count)?;
             let limit = builtins.method("min", &[&limit, &bound])?;
-            eligible.truncate(limit.decode_json::<usize>()?);
-        }
-        for (key, rows) in [
-            ("items", eligible),
-            ("spec_blocked", blocked),
-            ("spec_notices", notices),
-        ] {
+            let slice = builtins.method("slice", &[&limit])?;
+            eligible.method("__getitem__", &[&slice])?
+        };
+        base.method("__setitem__", &[&py.text("items")?, &eligible])?;
+        for (key, rows) in [("spec_blocked", blocked), ("spec_notices", notices)] {
             base.method("__setitem__", &[&py.text(key)?, &py.json(&rows)?])?;
         }
         Ok(Some(base))
@@ -204,41 +193,99 @@ fn render_text<'py>(
     py.text(&text)
 }
 
-/// Keep other Keeper kinds outside the spec dispatch policy.
-fn lane_key(row: &Value) -> Option<&str> {
-    row["key"].as_str().filter(|_| row["kind"] == "lane")
+/// Discover open lane keys without loading the Store's full item and edge snapshot.
+fn candidate_keys(
+    py: &Python,
+    store: &Object<'_>,
+    project: Option<&str>,
+    owner: Option<&str>,
+) -> Result<BTreeSet<String>> {
+    let mut query = String::from("SELECT key FROM items WHERE kind='lane' AND state='open'");
+    let mut params = Vec::new();
+    for (predicate, value) in [(" AND project=?", project), (" AND owner=?", owner)] {
+        if let Some(value) = value.filter(|value| !value.is_empty()) {
+            query.push_str(predicate);
+            params.push(py.text(value)?);
+        }
+    }
+    let params = py.arguments(&params.iter().collect::<Vec<_>>())?;
+    let rows = store
+        .attr("conn")?
+        .method("execute", &[&py.text(&query)?, &params])?;
+    let get_key = py
+        .module("operator")?
+        .method("itemgetter", &[&py.int(0)?])?;
+    collect_column(py, &rows, &get_key)
 }
 
-/// Report compatibility and temporary read issues without changing eligibility.
-fn notice(policy: &Policy) -> Option<&'static str> {
-    match policy {
-        Policy::Legacy => Some("legacy_classification_needed"),
-        Policy::Unavailable => Some("spec_preflight_unavailable"),
-        _ => None,
+/// Read the states only when a verified declaration needs them.
+fn item_states(py: &Python, store: &Object<'_>) -> Result<BTreeMap<String, String>> {
+    let rows = store
+        .attr("conn")?
+        .method("execute", &[&py.text("SELECT key, state FROM items")?])?;
+    let tuple = py.module("builtins")?.attr("tuple")?;
+    let pairs: Vec<(String, String)> = collect_column(py, &rows, &tuple)?;
+    Ok(pairs.into_iter().collect())
+}
+
+/// Decode a narrow projection of a DB cursor through its existing Python interface.
+fn collect_column<T: serde::de::DeserializeOwned>(
+    py: &Python,
+    rows: &Object<'_>,
+    project: &Object<'_>,
+) -> Result<T> {
+    let builtins = py.module("builtins")?;
+    let mapped = builtins.method("map", &[project, rows])?;
+    builtins.method("list", &[&mapped])?.decode_json()
+}
+
+/// Retain the ranked Python rows and decode only lane identities.
+fn ranked_items<'py>(
+    py: &'py Python,
+    rows: &Object<'py>,
+) -> Result<Vec<(Object<'py>, Option<String>)>> {
+    let len = rows.method("__len__", &[])?.decode_json::<i64>()?;
+    let get = rows.attr("__getitem__")?;
+    let lane = py.text("lane")?;
+    let mut ranked = Vec::with_capacity(len as usize);
+    for i in 0..len {
+        let row = get.call(&[&py.int(i)?], &[])?;
+        let kind = lookup(py, &row, "kind")?;
+        let key = if kind.method("__eq__", &[&lane])?.truth()? {
+            Some(py.decode(&lookup(py, &row, "key")?)?)
+        } else {
+            None
+        };
+        ranked.push((row, key));
     }
+    Ok(ranked)
+}
+
+/// Read an optional text field without converting the surrounding row.
+fn optional_text(
+    py: &Python,
+    row: &Object<'_>,
+    field: &str,
+    none: &Object<'_>,
+) -> Result<Option<String>> {
+    let value = lookup(py, row, field)?;
+    (value.value != none.value)
+        .then(|| py.decode(&value))
+        .transpose()
 }
 
 /// Test every prerequisite against committed edges and canonical done state.
 fn reasons<'py>(
     py: &'py Python,
     store: &Object<'py>,
-    row: &Value,
+    project: &str,
+    edges: &[Value],
     key: &str,
-    policy: Policy,
-    states: &BTreeMap<&str, &str>,
+    req: crate::spec::prerequisites::Prerequisites,
+    states: Option<&BTreeMap<String, String>>,
 ) -> Result<Vec<Value>> {
-    let req = match policy {
-        Policy::Absent | Policy::Legacy | Policy::Unavailable => return Ok(Vec::new()),
-        Policy::Unverified => return Ok(vec![json!({"code": "unverified_packet"})]),
-        Policy::Verified(req) => req,
-    };
     let canonical = |raw: &str| resolve(py, store, raw);
-    let edges = qualified(
-        py,
-        store,
-        row["project"].as_str().unwrap_or_default(),
-        row["depends_on"].as_array().map_or(&[][..], Vec::as_slice),
-    )?;
+    let edges = qualified(py, store, project, edges)?;
     let required = req
         .items
         .iter()
@@ -246,7 +293,9 @@ fn reasons<'py>(
         .collect::<Result<BTreeSet<_>>>()?;
     let mut reasons = Vec::new();
     for dep in required {
-        let state = states.get(dep.as_str()).copied().unwrap_or("unknown");
+        let state = states
+            .and_then(|states| states.get(&dep))
+            .map_or("unknown", String::as_str);
         if !edges.contains(&dep) {
             reasons.push(json!({"code": "missing_edge", "prerequisite": dep, "state": state}));
         }

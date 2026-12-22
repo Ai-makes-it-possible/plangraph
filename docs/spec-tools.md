@@ -96,9 +96,11 @@ confirmed missing edges through Keeper `apply_ops` with the export's
 `head_seq` as `base_seq` and a `depends_on` add form. On a sequence refusal or
 partial rollout, export again before preparing the next batch. Keep the
 before and after reports, edit receipts, serving revision and JSON and text
-ready readbacks for blocked and eligible controls. Legacy packets generate
-notices while the conversion runs. A separate enforcement change waits for a
-report with zero active legacy lanes. Measure the live request cost with
+ready readbacks for blocked and eligible controls. Ready and open definition writes
+report missing or incomplete packets as `needs_spec` and malformed packets as
+`unverified_packet`. Legacy packets and unavailable observations also generate notices.
+Only verified declarations can block ready. A separate writer-start requirement waits
+for a report with zero active legacy lanes. Measure the live request cost with
 `spec_preflight_ms` on Keeper's `request_timing` record when timing is enabled.
 
 Point `PG_URL` and `PG_TOKEN_FILE` at the scratch Keeper for the ready comparison.

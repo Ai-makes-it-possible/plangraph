@@ -4,13 +4,13 @@ mod edges;
 
 use super::transaction::{scoped, COMMIT, WRITE};
 use super::{
-    callback, item, kw_method, refuse, resolve, scope, with_preflight, MethodDef, Object, Prepared,
-    Python, Raw, Result, PRELOCK,
+    callback, item, kw_method, refuse, resolve, scope, with_preflight, Bound, MethodDef, Object,
+    Prepared, Python, Raw, Result, PRELOCK,
 };
 #[cfg(test)]
 pub(super) use edges::check_holder_dependencies;
 pub(super) use edges::qualified;
-use edges::{authorize_edit, authorize_holder_deps, derived_access, required, EDIT_OP, REMOVE_OP};
+use edges::{authorize_edit, derived_access, required, EDIT_OP, REMOVE_OP};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -122,19 +122,14 @@ unsafe extern "C" fn create(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
         }
         with_preflight(py, &store, keys, || {
             let scope = scope().unwrap();
-            if !scope.borrow().prepared.pins_current() {
-                return refuse(
-                    py,
-                    "conflict",
-                    "spec prerequisite ref moved; retry definition",
-                );
-            }
+            let mut notices = Vec::new();
             for row in &mut rows {
                 let Some(key) = create_key(row) else { continue };
                 let policy = scope
                     .borrow()
                     .prepared
                     .policy(&key, row["design_ref"].as_str());
+                let notice = policy.notice();
                 let req = match required(py, &store, policy, &key)? {
                     Ok(req) => req,
                     Err(reason) => return refuse(py, "bad_state", &reason),
@@ -158,10 +153,14 @@ unsafe extern "C" fn create(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
                     deps.extend(req);
                     row["depends_on"] = json!(deps);
                 }
-                scope.borrow_mut().touched.insert(key);
+                if let Some(code) = notice {
+                    notices.push(json!({"key":key, "code":code}));
+                } else {
+                    scope.borrow_mut().touched.insert(key);
+                }
             }
             call.put("items", &py.json(&rows)?)?;
-            call.forward()
+            add_notices(&call, &notices)
         })
     })
 }
@@ -201,51 +200,38 @@ unsafe extern "C" fn edit(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
         else {
             return call.forward();
         };
-        if row["kind"] != "lane" {
+        if !open_lane(&row) {
             return call.forward();
         }
         let principal = call.get("principal")?;
-        let Some(holder) = authorize_edit(&call, &store, &key, &row, &principal, &fields)? else {
-            return Ok(None);
-        };
-        if holder && authorize_holder_deps(py, &store, &key, &row, &fields["depends_on"])?.is_none()
-        {
+        if !authorize_edit(&call, &store, &key, &row, &principal)? {
             return Ok(None);
         }
         with_preflight(py, &store, BTreeSet::from([key.clone()]), || {
             let scope = scope().unwrap();
             let row = item(py, &store, &key)?;
-            if row["kind"] != "lane" {
+            if !open_lane(&row) {
                 return call.forward();
             }
-            let Some(holder) = authorize_edit(&call, &store, &key, &row, &principal, &fields)?
-            else {
+            if !authorize_edit(&call, &store, &key, &row, &principal)? {
                 return Ok(None);
-            };
-            let unchanged_holder = if holder {
-                let Some(unchanged) =
-                    authorize_holder_deps(py, &store, &key, &row, &fields["depends_on"])?
-                else {
-                    return Ok(None);
-                };
-                unchanged
-            } else {
-                false
-            };
+            }
             let link = fields
                 .get("design_ref")
                 .unwrap_or(&row["design_ref"])
                 .as_str();
             let policy = scope.borrow().prepared.policy(&key, link);
+            if let Some(code) = policy.notice() {
+                return add_notices(&call, &[json!({"key":key, "code":code})]);
+            }
             let req = match required(py, &store, policy, &key)? {
                 Ok(req) => req,
-                Err(_) if unchanged_holder => return call.forward(),
                 Err(reason) => return refuse(py, "bad_state", &reason),
             };
             if !req.is_empty() {
                 let old = row["depends_on"].as_array().cloned().unwrap_or_default();
                 let mut deps = match fields.get("depends_on") {
-                    Some(Value::Object(form)) if !holder => {
+                    Some(Value::Object(form)) => {
                         let item = store.method("_item", &[&py.text(&key)?])?;
                         let Some(expanded) = store
                             .attr("_deps_from_form")?
@@ -288,13 +274,31 @@ unsafe extern "C" fn edit(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
             }
             call.put("key", &py.text(&key)?)?;
             scope.borrow_mut().touched.insert(key.clone());
-            // Store authorizes holder additions against the complete candidate.
             call.forward()
         })
     })
 }
 
-/// Fail atomically if the pin moved or normalization dropped an indispensable edge.
+/// Apply declaration policy only before a lane is started.
+fn open_lane(row: &Value) -> bool {
+    row["kind"] == "lane" && row["state"] == "open"
+}
+
+/// Decorate only successful definition replies with their packet notices.
+fn add_notices<'py>(call: &Bound<'py>, notices: &[Value]) -> Result<Option<Object<'py>>> {
+    let result = call.forward()?;
+    if let Some(result) = &result {
+        if !notices.is_empty() {
+            result.method(
+                "__setitem__",
+                &[&call.py.text("spec_notices")?, &call.py.json(&notices)?],
+            )?;
+        }
+    }
+    Ok(result)
+}
+
+/// Fail atomically if normalization dropped an indispensable edge from open work.
 pub(super) fn check_commit<'py>(
     py: &'py Python,
     store: &Object<'py>,
@@ -304,16 +308,9 @@ pub(super) fn check_commit<'py>(
         return Ok(Some(result));
     };
     let scope = scope.borrow();
-    if !scope.prepared.pins_current() {
-        return refuse(
-            py,
-            "conflict",
-            "spec prerequisite ref moved; retry definition",
-        );
-    }
     for key in &scope.touched {
         let current = item(py, store, key)?;
-        if current["kind"] != "lane" {
+        if !open_lane(&current) {
             continue;
         }
         let policy = scope.prepared.policy(key, current["design_ref"].as_str());

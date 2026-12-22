@@ -210,6 +210,17 @@ fn definition_materializes_spec_edges() {
         )
         .unwrap();
     let mut reply = keeper.edit_as_holder("demo:HOLDER", json!(["MANUAL"]));
+    assert_eq!(reply.status().as_u16(), 403);
+    assert!(reply
+        .body_mut()
+        .read_to_string()
+        .unwrap()
+        .contains("additions only"));
+    assert_eq!(
+        row(&keeper.snapshot(), "demo:HOLDER")["depends_on"],
+        json!(["demo:MANUAL"])
+    );
+    let mut reply = keeper.edit_as_holder("demo:HOLDER", json!(["MANUAL", "HUMAN"]));
     assert!(
         reply.status().is_success(),
         "{:?}",
@@ -342,10 +353,8 @@ fn ready_excludes_open_spec_prerequisites() {
     assert_eq!(
         ready["spec_blocked"],
         json!([
-            {"key":"demo:BAD-DECLARATION","reasons":[{"code":"unverified_packet"}]},
             {"key":"demo:CANCEL-BLOCKED","reasons":[{"code":"missing_edge","prerequisite":"demo:STOPPED","state":"cancelled"},{"code":"unmet_prerequisite","prerequisite":"demo:STOPPED","state":"cancelled"}]},
             {"key":"demo:HOLD","reasons":[{"code":"open_question","id":"Q1"},{"code":"held_at_dispatch"}]},
-            {"key":"demo:INVALID","reasons":[{"code":"unverified_packet"}]},
             {"key":"demo:MISSING","reasons":[{"code":"missing_edge","prerequisite":"demo:DONE","state":"done"}]},
             {"key":"demo:TRAIN","reasons":[{"code":"unmet_prerequisite","prerequisite":"demo:DEP","state":"open"}]}
         ])
@@ -368,7 +377,6 @@ fn ready_excludes_open_spec_prerequisites() {
         "demo:HOLD: open_question Q1",
         "demo:HOLD: held_at_dispatch",
         "demo:MISSING: missing_edge demo:DONE done",
-        "demo:INVALID: unverified_packet",
     ] {
         assert!(text.contains(&format!("Spec blocked {blocker}")), "{text}");
     }
@@ -381,17 +389,12 @@ fn ready_excludes_open_spec_prerequisites() {
     );
     git(root, &["update-ref", "-d", "refs/heads/main"]);
     let moved = keeper.json("ready?fmt=json&project=demo&all=1", None);
-    let blocked = moved["spec_blocked"].as_array().unwrap();
-    for id in ["CANCEL-BLOCKED", "HOLD", "INVALID", "MISSING", "TRAIN"] {
-        let key = format!("demo:{id}");
-        assert!(!moved["items"]
+    assert_eq!(moved["spec_blocked"], json!([]));
+    assert!(
+        moved["spec_notices"]
             .as_array()
             .unwrap()
-            .iter()
-            .any(|row| row["key"] == key));
-        assert!(
-            blocked.contains(&json!({"key":key,"reasons":[{"code":"unverified_packet"}]})),
-            "{moved}"
-        );
-    }
+            .contains(&json!({"key":"demo:HOLD","code":"spec_preflight_unavailable"})),
+        "{moved}"
+    );
 }

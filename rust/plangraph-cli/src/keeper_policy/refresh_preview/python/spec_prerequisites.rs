@@ -188,13 +188,6 @@ unsafe extern "C" fn prelock(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
             store.set(name, &value)?;
         }
         let prepared = prepared?;
-        if !prepared.pins_current() {
-            return refuse(
-                call.py,
-                "conflict",
-                "spec prerequisite ref moved; retry batch",
-            );
-        }
         scope.borrow_mut().prepared = prepared;
         Ok(Some(result))
     })

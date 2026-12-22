@@ -3,7 +3,7 @@ use super::super::{
     callback, item, kw_method, refuse, resolve, scope, Bound, MethodDef, Object, Policy, Python,
     Raw, Result,
 };
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::collections::BTreeSet;
 
 pub(super) static EDIT_OP: MethodDef = kw_method(c"native_spec_edit_op", edit_op);
@@ -17,10 +17,8 @@ pub(super) fn required<'py>(
     key: &str,
 ) -> Result<std::result::Result<BTreeSet<String>, String>> {
     let req = match policy {
-        Policy::Absent | Policy::Legacy => return Ok(Ok(BTreeSet::new())),
-        Policy::Unverified => return Ok(Err(format!("{key}: unverified_packet"))),
-        Policy::Unavailable => return Ok(Err(format!("{key}: spec_preflight_unavailable"))),
         Policy::Verified(req) => req,
+        _ => return Ok(Ok(BTreeSet::new())),
     };
     let canonical = req
         .items
@@ -33,64 +31,18 @@ pub(super) fn required<'py>(
     Ok(Ok(canonical))
 }
 
-/// Check edit authority and the holder's live lease before evaluating spec dependencies.
+/// Authorize an open edit before reading its declaration.
 pub(super) fn authorize_edit<'py>(
     call: &Bound<'py>,
     store: &Object<'py>,
     key: &str,
     row: &Value,
     principal: &Object<'py>,
-    fields: &Map<String, Value>,
-) -> Result<Option<bool>> {
-    let py = call.py;
-    let project = py.text(row["project"].as_str().unwrap_or_default())?;
-    let current = store.method("_item", &[&py.text(key)?])?;
-    if !check(store, "_assert_unlocked", &[&current])? {
-        return Ok(None);
-    }
-    let holder = py.decode(&principal.attr("role")?)? != "router"
-        && row["state"] == "claimed"
-        && fields.len() == 1
-        && fields.contains_key("depends_on")
-        && py.decode(&principal.attr("name")?)? == row["claimed_by"];
-    if holder {
-        if !check(store, "_require_project", &[principal, &project])?
-            || !check(store, "_operator_dep_lease", &[&current, &call.get("now")?])?
-        {
-            return Ok(None);
-        }
-    } else if !check(store, "_may_manage", &[principal, &project])? {
-        return Ok(None);
-    }
-    Ok(Some(holder))
-}
-
-/// Let Store reject invalid holder requests before preflight. An unchanged list
-/// may become a valid addition once the spec contributes a missing edge.
-pub(super) fn authorize_holder_deps(
-    py: &Python,
-    store: &Object<'_>,
-    key: &str,
-    row: &Value,
-    deps: &Value,
-) -> Result<Option<bool>> {
-    let project = row["project"].as_str().unwrap_or_default();
-    if let Some(deps) = deps
-        .as_array()
-        .filter(|deps| deps.iter().all(Value::is_string))
-    {
-        let before = row["depends_on"].as_array().map_or(&[][..], Vec::as_slice);
-        if qualified(py, store, project, deps)? == qualified(py, store, project, before)? {
-            return Ok(Some(true));
-        }
-    }
-    let current = store.method("_item", &[&py.text(key)?])?;
-    let allowed = check(
-        store,
-        "_operator_dep_addition",
-        &[&current, &py.json(deps)?],
-    )?;
-    Ok(allowed.then_some(false))
+) -> Result<bool> {
+    let project = call.py.text(row["project"].as_str().unwrap_or_default())?;
+    let current = store.method("_item", &[&call.py.text(key)?])?;
+    Ok(check(store, "_assert_unlocked", &[&current])?
+        && check(store, "_may_manage", &[principal, &project])?)
 }
 
 /// Exercise the actual Store's holder validation without a database.
@@ -98,17 +50,28 @@ pub(super) fn authorize_holder_deps(
 pub(in super::super) fn check_holder_dependencies(py: &Python, store: &Object<'_>) -> Result<()> {
     use serde_json::json;
 
-    assert!(required(py, store, Policy::Legacy, "demo:LEGACY")?
-        .unwrap()
-        .is_empty());
+    for policy in [
+        Policy::Legacy,
+        Policy::Absent,
+        Policy::Unverified,
+        Policy::Unavailable,
+    ] {
+        assert!(required(py, store, policy, "demo:LEGACY")?
+            .unwrap()
+            .is_empty());
+    }
     let row = json!({"project":"demo","depends_on":["demo:MANUAL"]});
-    let graph =
-        py.json(&json!({"demo:HOLDER":row, "demo:HUMAN":{"operator":true,"state":"open"}}))?;
+    let graph = py.json(&json!({"demo:HUMAN":{"operator":true,"state":"open"}}))?;
     store.set("_item", &graph.attr("get")?)?;
     store.set("resolve_key", &py.module("builtins")?.attr("str")?)?;
-    let authorize = |deps| authorize_holder_deps(py, store, "demo:HOLDER", &row, &deps);
-    assert_eq!(authorize(json!(["MANUAL"]))?, Some(true));
-    assert_eq!(authorize(json!(["MANUAL", "HUMAN"]))?, Some(false));
+    let authorize = |deps| {
+        check(
+            store,
+            "_operator_dep_addition",
+            &[&py.json(&row)?, &py.json(&deps)?],
+        )
+    };
+    assert!(authorize(json!(["MANUAL", "HUMAN"]))?);
     for (deps, message) in [
         (
             json!({"add":["HUMAN"]}),
@@ -119,11 +82,15 @@ pub(in super::super) fn check_holder_dependencies(py: &Python, store: &Object<'_
             "operator dependencies must be additions only",
         ),
         (
+            json!(["MANUAL"]),
+            "operator dependencies must be additions only",
+        ),
+        (
             json!(["MANUAL", "other:HUMAN"]),
             "added dependencies must be open operator items",
         ),
     ] {
-        assert!(authorize(deps)?.is_none());
+        assert!(!authorize(deps)?);
         assert_eq!(py.exception_summary()?, format!("forbidden: {message}"));
     }
     Ok(())
@@ -151,32 +118,14 @@ unsafe extern "C" fn edit_op(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
         let store = call.get("self")?;
         let key = py.decode(&call.get("key")?)?;
         let row = item(py, &store, &key)?;
-        if row["kind"] != "lane" {
+        if !super::open_lane(&row) {
             return call.forward();
         }
-        let principal = call.get("principal")?;
-        let Some(holder) = authorize_edit(
-            &call,
-            &store,
-            &key,
-            &row,
-            &principal,
-            fields.as_object().unwrap(),
-        )?
-        else {
+        if !authorize_edit(&call, &store, &key, &row, &call.get("principal")?)? {
             return Ok(None);
-        };
-        let active_edit = matches!(row["state"].as_str(), Some("claimed" | "in_review"))
-            && py
-                .module("plangraph.keeper.store_create")?
-                .method("_active_edit_only", &[&py.json(&fields)?])?
-                .truth()?;
-        if row["state"] == "open"
-            || (active_edit && (holder || py.decode(&principal.attr("role")?)? == "router"))
-        {
-            if let Some(reason) = removal(&call, &store, &row, removed)? {
-                return refuse(py, "validation", &reason);
-            }
+        }
+        if let Some(reason) = removal(&call, &store, &row, removed)? {
+            return refuse(py, "validation", &reason);
         }
         call.forward()
     })
@@ -191,7 +140,7 @@ unsafe extern "C" fn dep_op(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
         let store = call.get("self")?;
         let key = call.py.decode(&call.get("key")?)?;
         let row = item(call.py, &store, &key)?;
-        if row["kind"] != "lane" {
+        if !super::open_lane(&row) {
             return call.forward();
         }
         let removed = [call.get("dep")?.decode_json()?];

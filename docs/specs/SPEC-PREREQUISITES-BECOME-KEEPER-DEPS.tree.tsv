@@ -1,4 +1,8 @@
 path	disposition	required	row IDs	label
+rust/plangraph-cli/src/keeper_define.rs	write	yes	E2 B2 X2	changed
+rust/plangraph-cli/src/ci_watch/keeper/definition_preview.rs	write	yes	E2 B2 X2	changed
+rust/plangraph-cli/tests/keeper_define_check.rs	write	yes	E2 B2 X2	changed
+docs/KEEPER.md	write	yes	E2 B2 X2	changed
 rust/test_support/python.rs	write	yes	E2 E3 B2 B3	changed
 rust/plangraph-cli/tests/keeper_merge_refresh/read_only.rs	write	yes	E3 B3	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/tests.rs	write	yes	E2 B2	changed
@@ -44,7 +48,6 @@ deploy/systemd/plangraph-keeper.service	read	yes	E2 E3 S1	observed
 rust/plangraph-cli/src/batch_spec_facts.rs	read	yes	E1 R1	observed
 rust/plangraph-cli/src/spec/rows.rs	read	yes	E1 R1	observed
 rust/plangraph-cli/src/runner/download.rs	read	yes	E1 R1	observed
-rust/plangraph-cli/src/keeper_define.rs	read	yes	E2	observed
 rust/plangraph-cli/src/feeder/specs.rs	read	yes	D5 E3	observed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs	read	yes	E2 E3 R2	observed
 rust/worker-core/src/host_command.rs	read	yes	E2 E3 E4 R3	observed
