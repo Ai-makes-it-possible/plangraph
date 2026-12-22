@@ -73,9 +73,16 @@ pub const SCRIPT: &str = r#"
         cy.panBy({x: 15, y: 22});
         const panned = take();
         document.querySelector('.details-close').click();
-        window.dispatchEvent(new Event('resize'));
+        const canvas = cy.container(), width = canvas.style.width;
+        canvas.style.width = (canvas.clientWidth - 32) + 'px';
+        try {
+          window.dispatchEvent(new Event('resize'));
+          await ready();
+          check(panned, 'closing details and resizing');
+        } finally {
+          canvas.style.width = width;
+        }
         await ready();
-        check(panned, 'closing details and resizing');
       };
       const inspect = (node, label) => {
         if (!node.length) { error(label + ': open box missing'); return; }
@@ -98,8 +105,8 @@ pub const SCRIPT: &str = r#"
             return from && from !== to && (visible.has(from) || visible.has(to));
           });
         });
-        if (needsEdge && !cy.edges().some(edge =>
-          edge.visible() && (visible.has(edge.data('source')) || visible.has(edge.data('target'))))) {
+        if (needsEdge && !cy.edges().some(edge => edge.visible() &&
+          [edge.source(), edge.target()].some(end => visible.has(end.id()) && inside(end)))) {
           error(label + ': no drawable edges for the open box');
         }
       };
@@ -163,7 +170,8 @@ pub const SCRIPT: &str = r#"
           error('start: expected exactly one open project, ' + first?.name);
         } else inspect(opened[0], 'start ' + first.name);
         if (location.hash.length >= 1024) error('start: graph hash is ' + location.hash.length + ' characters');
-        const question = vm.questions.find(row => vm.items.has(row.item) && row.status === 'open');
+        const snapshot = PlanPage.state.snapshot;
+        const question = (snapshot.questions || []).find(row => vm.items.has(row.item) && row.status === 'open');
         if (question) {
           PlanUI.Pages.show('needs');
           const link = document.getElementById('ny-row-' + question.id)?.querySelector('a.ny-id');
