@@ -1,56 +1,49 @@
-# Clean disks without the privileged process reader
+# DISK-HYGIENE-CLEANS-WITHOUT-PRIVILEGED-READER
 
-plan_source: pipeline-plan-1092 and owner order D-7330
-base commit: edf7ed7880b7fe48d74aabfe76f908bec73c66cd
-card SHA-256: b9686b415a933571de198c8819a7178cceddae5121ea7a8498cbda4d23b218df
-tree SHA-256: dae34a1205aa09f92aa3a743dcc314bbf2f5b1b80cf02a22e4f5f29e8f3eca6e
-evidence_after_deploy: Observe an apply on a configured single-UID host with a retained live tree and positive reclaimed bytes.
+- plan_source. pipeline-plan-1112 and D-7461 decision D2, superseding D-7330. Batch brief SHA-256 dce824d2027b76f6238912616145b28c30cb1696777042c4c0bff14cd4b0908d
+- base commit. ab516e986cd7da1db1f6db3d9f861b31e55132c4
+- card SHA-256. a727771438d42611a79b2acee5bfc3b695ed038c07c6a8ce55366a074852ace1
+- tree SHA-256. e4b5d42599a66eb3a5236e8809b5a668d0a45bef49ecf821542f03384e6caa49
+- evidence_after_deploy. Inspect the preview on each configured host, release deletion on that host, then observe a timer pass retaining a live tree and reclaiming positive bytes.
 
 ## Objective
 
-Reclaim idle worktrees and build output on Linux hosts whose work storage uses one agent UID when the privileged process reader is unavailable. D-7330 records repeated permission errors after the reader rejected the hygiene flag or returned a vanished-process error, with the work mount below 10% free. [rust/worker-core/src/disk_runtime_inventory.rs::resolve_hygiene]
+Reclaim idle rebuildable trees on Linux using only the host service UID. Make the first pass a preview and keep deletion behind an explicit per-host release.
 
-## Decision sources
+## Cleanup contract
 
-- The existing `PG_PROCESS_INVENTORY` setting accepts `own-user` for the disk-hygiene service on hosts that restrict use of its cleanup roots to the service UID. Linux can deny all path evidence for other UIDs, including system processes. This setting authorizes the use of the observable process evidence for those roots. Unset retains the conservative fallback. Explicit `reader` continues to require the helper. [rust/worker-core/src/disk_runtime.rs::reader_only; deploy/systemd/pg-disk-hygiene.service:6–11]
-- Use complete direct or privileged inventory before falling back. In own-user mode, read UID fields from process status and retain cwd, open file and Cargo target references from every readable process. Missing access to a foreign process or one of its files leaves other readable references available, including a file descriptor when the cwd or namespace is denied. Missing required evidence for a live process with the invoking UID remains a refusal. Compare PID start time before and after each scan. [rust/worker-core/src/disk_runtime_inventory.rs::process_access; rust/worker-core/src/disk_runtime_inventory.rs::scan_pid]
-- Pass all observed process references to the existing per-scope blocking function. A readable foreign cwd or open file under a candidate retains the candidate and reports `busy`. The existing pin, lease, run and path guards apply on discovery and before removal. [rust/worker-core/src/disk_hygiene.rs::HygieneInventory::blocking_reason; rust/worker-core/src/disk_hygiene_plan.rs::reclaim_with_final_protection]
+- Count and report a run directory without `record.json` and continue to its siblings. Protect the directory, including any `attempt.delivered` delivery marker. An unreadable or malformed existing record remains a protection error. [rust/worker-core/src/disk_hygiene.rs::Guards::load_reporting]
+- The default inventory collects readable cwd, executable, open files, maps and Cargo allocations from local proc. Retain positive evidence even when another operation for that PID fails. Report each unreadable PID and its process name when available. Recheck process paths, live run ownership, pins, site protections and leases at removal. An unreadable task alone gives no keep reason. Explicit reader mode is available for compatibility. [rust/worker-core/src/disk_runtime_inventory.rs::hygiene_cleanup_references_from; rust/worker-core/src/bin/pg_disk_hygiene/linux_pass.rs::execute_with]
+- Use a 24-hour minimum over the full candidate tree, keeping longer provider cutoffs. Terminal Git worktrees still require the existing clean, published commit and ownership proofs. Recognize owned test scratch under the account temp root and literal `/tmp`, including `pg-affected-*`, pytest basetemp, `pgtest-*`, `.tmp*` and `tmp*` with the selector lease marker or a producer layout such as `affected_outcomes.py`, `pg-spawnd` or `pytest-*`. Keep the selector lease where available and always observe the built-in `basic-analysis` protection. [rust/worker-core/src/disk_hygiene_plan_site_roots.rs::test_scratch_layout; rust/worker-core/src/disk_finished_runs.rs::sweep_finished_runs_with_units]
+- Host-sync publishes and reads back the user copy of `pg-process-cwds` through its ordinary binary receipt. Its legacy process modes count denied or vanished entries and its hygiene protocol includes unreadable PID diagnostics. Remove the root-owned reader destination from the deploy manifest. [rust/plangraph-cli/src/host_sync_release/process_reader.rs::current; rust/worker-core/src/bin/pg-process-cwds.rs; deploy/manifest.toml]
+- Report the minimum final `free_bytes` with `free_bytes_mount`, the mount name for each device, and the affected mount in pressure alarms. Ignore pseudo mounts without an owned cleanup tree. An owned tree on a tmpfs makes that filesystem eligible for sampling. [rust/worker-core/src/disk_hygiene_devices.rs::Layout::sample_cleanup_devices; rust/worker-core/src/disk_hygiene_plan.rs::HygieneReport::pressure_events]
+- The first pass writes `disk-hygiene-delete-preview.json` in state with the estimated bytes and eligible paths in descending size order. Apply requires the service's `--apply`, a previous preview and `PG_DISK_HYGIENE_DELETE=1`. Otherwise report `would_free_bytes` and finish in preview mode. [rust/worker-core/src/bin/pg_disk_hygiene/release.rs::ReleasePolicy]
 
-## State and ownership
+## Verification
 
-Reuse the PID snapshot, last-moment process refresh, and reader version. The fallback adds a process-local advisory that disk hygiene records in `skipped`. An own-user inventory that covers its configured scope can authorize cleanup. General process readers and callers with complete-inventory requirements keep the existing default behavior. Missing own-user evidence and pressure with zero progress remain errors. [rust/worker-core/src/bin/pg-disk-hygiene.rs::execute_with; rust/worker-core/src/disk_hygiene_plan.rs::HygieneReport::persist; rust/worker-core/src/disk_runtime_inventory.rs::read_hygiene_processes]
+Use isolated proc and state fixtures through the Linux pass. Cover missing records, unreadable foreign and own processes, readable cwd, exe, file and map references, fresh contents, pins, active runs, protected projects, marked temp layouts, mount filtering and the two deletion controls. Verify host release readback against the user binary.
 
-## Call paths
+## Entry points
 
-The Linux disk-hygiene binary selects the scope from its existing environment and invokes the shared scanner for discovery and final guards. The privileged helper continues to produce the complete snapshot from the same scanner. [rust/worker-core/src/bin/pg-disk-hygiene.rs::execute; rust/worker-core/src/disk_runtime_inventory.rs::hygiene_references_direct]
-
-## Reuse
-
-Use the existing path placement for deleted descriptors and mounted aliases, Cargo environment resolution, and `HygieneInventory::blocking_reason` for both inventory sources. [rust/worker-core/src/disk_runtime_inventory.rs::place; rust/worker-core/src/private_targets.rs::process_cargo_path]
-
-## Tests
-
-- `single_user_inventory_reclaims_idle_sibling` drives the normal reclaimer with the scoped proc fallback. A live fixture child supplies an actual same-UID cwd and Cargo target. Synthetic proc credentials and descriptor visibility represent a foreign UID, including an unreadable namespace and a readable file reference. The pass retains the busy trees, records their reasons and removes a stale accessible sibling.
-- `single_user_inventory_keeps_denied_own_processes_fail_closed` proves an unreadable live process with the calling UID keeps the scope unverified. Existing fallback tests continue to exercise conservative inventory and a functioning privileged reader. [rust/worker-core/src/disk_runtime_fallback_tests.rs::reader_fault_retains_readable_foreign_paths_and_names_the_fault]
-
-## Non-goals
-
-The reader protocol, privileged installation, other reapers' settings, and deployment remain separate. [rust/worker-core/src/disk_runtime_inventory.rs::read_hygiene_processes; rust/worker-core/src/reaper/automatic.rs::with_cleanup]
+- E1. Run the scheduled Linux filesystem hygiene pass.
+- E2. Publish and read back the user process reader through host-sync.
+- E3. Route a hygiene pressure event to Keeper.
 
 ## Acceptance
 
-Run the card check, disk-hygiene binary and integration tests, and observe a timer apply on a configured single-UID host after deployment. [deploy/systemd/pg-disk-hygiene.service:11]
+| ID | Entry | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | A delivery-only directory survives and its missing record is reported without aborting the pass. | X1 |
+| B2 | E1 | Observable process evidence, freshness, live runs, pins and protected projects keep the relevant trees. A preview precedes release, then apply removes eligible Cargo and test scratch. | X2 |
+| B3 | E1 | An empty tmpfs contributes no pressure reading. A tmpfs with owned scratch is sampled and named in the receipt. | X3 |
+| B4 | E2 | Host-sync verifies the user artifact digest and distinguishes its protocol readback. | X4 |
+| B5 | E3 | Routed pressure alerts include the mount when the outbox receipt provides one. | X5 |
+| S1 | E1 | Each configured host reclaims positive bytes after its deletion release and keeps a live tree. | judged: the fixture cannot attest deployed storage / the timer reports positive bytes and retains the live tree / the host preview and timer receipt |
 
-## Workstation follow-up at 8dd021459
+## Tests
 
-D-7353 uses the existing own-user setting after site approval. PID inventory
-ignores reference-free kernel threads, even if they remain visible and report
-UID 0. Live userspace processes still require the evidence defined above.
-Exercise both cases with synthetic proc entries.
-
-Hygiene also considers owned, top-level incident scratch families in literal
-`/tmp`. It uses a six-hour minimum for `pg-*`, `memgraph-*`,
-`native-writer-e2e-*` and `alphafix-*`, and 24 hours for `tmp.*` and
-`run-*`. Existing lease-aware rules take precedence. Apply the normal
-freshness, ownership, path and process guards. Configure writer and test
-`TMPDIR` on the work drive through the proposed site diff.
+- X1. E1, changed. cargo target pg-disk-hygiene::tests::delivery_only_run_does_not_abort_hygiene. Asserts B1's observable result.
+- X2. E1, changed. cargo target pg-disk-hygiene::release_tests::release_preview_and_apply_use_observable_processes. Asserts B2's observable result.
+- X3. E1, changed. cargo target pg-disk-hygiene::release_tests::release_preview_samples_tmpfs_only_when_it_has_cleanup_trees. Asserts B3's observable result.
+- X4. E2, changed. cargo target plangraph_cli::host_sync::release::process_reader::tests::release_readback_rejects_process_reader_without_inventory_protocol. Asserts B4's observable result.
+- X5. E3, changed. cargo target plangraph_cli::host_link_bridge::pressure_tests::hygiene_pressure_alert_names_the_mount. Asserts B5's observable result.

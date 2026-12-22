@@ -121,16 +121,21 @@ fn reap_candidates(
             Ok(row.size_bytes)
         });
         match result {
-            Ok(bytes) => report.actions.push(format!(
-                "{} {} bytes={}",
+            Ok(bytes) => {
                 if report.dry_run {
-                    "would-remove"
-                } else {
-                    "removed"
-                },
-                row.path.display(),
-                bytes,
-            )),
+                    report.projected.project(&row.path, bytes);
+                }
+                report.actions.push(format!(
+                    "{} {} bytes={}",
+                    if report.dry_run {
+                        "would-remove"
+                    } else {
+                        "removed"
+                    },
+                    row.path.display(),
+                    bytes,
+                ));
+            }
             Err(error) => report
                 .skipped
                 .push(format!("{}: {error}", row.path.display())),

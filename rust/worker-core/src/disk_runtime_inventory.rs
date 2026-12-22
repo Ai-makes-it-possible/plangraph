@@ -13,6 +13,9 @@ mod paths;
 #[cfg(test)]
 pub(super) use paths::place;
 use paths::{foreign_mounts, insert_link};
+#[path = "disk_runtime_observable.rs"]
+mod observable;
+use observable::{observe, record_unreadable, scan_maps};
 
 /// Bound each operation by the cleanup pass deadline.
 fn remaining(deadline: Instant) -> io::Result<Duration> {
@@ -24,7 +27,7 @@ fn remaining(deadline: Instant) -> io::Result<Duration> {
 /// Obtain hygiene evidence from proc or the authoritative reader. If the reader fails,
 /// preserve readable references and flag any resulting inventory as degraded.
 pub fn hygiene_references(deadline: Instant) -> io::Result<HygieneInventory> {
-    read_inventory(Path::new("/proc"), deadline, false)
+    read_inventory(Path::new("/proc"), deadline)
 }
 
 /// Read disk hygiene evidence under the scope configured for the cleanup service.
@@ -32,37 +35,48 @@ pub fn hygiene_cleanup_references(deadline: Instant) -> io::Result<HygieneInvent
     hygiene_cleanup_references_from(Path::new("/proc"), deadline)
 }
 
-/// Resolve the service setting before scanning the supplied proc filesystem.
-fn hygiene_cleanup_references_from(root: &Path, deadline: Instant) -> io::Result<HygieneInventory> {
-    let single_user =
-        std::env::var_os("PG_PROCESS_INVENTORY").is_some_and(|value| value == "own-user");
-    read_inventory(root, deadline, single_user)
-}
-
-/// Prefer complete evidence, using the service's local fallback only after a reader failure.
-fn read_inventory(
+/// Scan the supplied proc filesystem using the same policy as the hygiene service.
+pub fn hygiene_cleanup_references_from(
     root: &Path,
     deadline: Instant,
-    single_user: bool,
 ) -> io::Result<HygieneInventory> {
-    static READER_FAULT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     if reader_only() {
         return read_hygiene_processes(&process_reader(), deadline);
     }
+    scan_processes(root, deadline, ScanScope::Observable)
+}
 
+/// Preserve the strict inventory contract used outside the filesystem hygiene pass.
+fn read_inventory(root: &Path, deadline: Instant) -> io::Result<HygieneInventory> {
+    static READER_FAULT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let reader = || require_reader_evidence(read_hygiene_processes(&process_reader(), deadline)?);
+    if reader_only() {
+        return reader();
+    }
     // SAFETY: geteuid has no preconditions.
     let uid = unsafe { libc::geteuid() };
     resolve_hygiene(
         scan_hygiene_processes(root, deadline),
-        || read_cached_hygiene_processes(&process_reader(), deadline, &READER_FAULT),
         || {
-            if single_user {
-                scan_single_user_processes(root, deadline, uid)
-            } else {
-                scan_degraded_processes(root, deadline, uid)
-            }
+            require_reader_evidence(read_cached_hygiene_processes(
+                &process_reader(),
+                deadline,
+                &READER_FAULT,
+            )?)
         },
+        || scan_degraded_processes(root, deadline, uid),
     )
+}
+
+/// Reject an observable helper reply in callers that require every process.
+fn require_reader_evidence(rows: HygieneInventory) -> io::Result<HygieneInventory> {
+    if !rows.unreadable_processes.is_empty() {
+        return Err(io::Error::other(format!(
+            "{} unreadable processes",
+            rows.unreadable_processes.len()
+        )));
+    }
+    rows.require_complete()
 }
 
 /// Try the authoritative reader before relying on incomplete process evidence.
@@ -91,9 +105,13 @@ pub(super) fn resolve_hygiene(
     })
 }
 
-/// Read the hygiene inventory in the privileged, read-only helper.
+/// Read the observable hygiene inventory in the unprivileged helper.
 pub fn hygiene_references_direct() -> io::Result<HygieneInventory> {
-    scan_hygiene_processes(Path::new("/proc"), Instant::now() + Duration::from_secs(30))
+    scan_processes(
+        Path::new("/proc"),
+        Instant::now() + Duration::from_secs(30),
+        ScanScope::Observable,
+    )
 }
 
 pub(super) fn read_cached_hygiene_processes(
@@ -111,10 +129,8 @@ pub(super) fn read_cached_hygiene_processes(
     })
 }
 
-pub(super) fn read_hygiene_processes(
-    reader: &Path,
-    deadline: Instant,
-) -> io::Result<HygieneInventory> {
+/// Read and validate a versioned hygiene reply from an absolute user binary path.
+pub fn read_hygiene_processes(reader: &Path, deadline: Instant) -> io::Result<HygieneInventory> {
     let output = crate::host_command::capture(
         process_reader_command(reader)?.arg("--hygiene-references"),
         remaining(deadline)?.min(Duration::from_secs(30)),
@@ -243,7 +259,7 @@ pub(super) fn scan_hygiene_processes(
 enum ScanScope {
     Complete,
     Conservative(u32),
-    SingleUser(u32),
+    Observable,
 }
 
 struct ProcessAccess {
@@ -289,31 +305,6 @@ pub(super) fn scan_degraded_processes(
     scan_processes(root, deadline, ScanScope::Conservative(uid))
 }
 
-/// Require all own-UID paths and keep any readable foreign references on a single-user host.
-fn scan_single_user_processes(
-    root: &Path,
-    deadline: Instant,
-    uid: u32,
-) -> io::Result<HygieneInventory> {
-    let mut rows = scan_processes(root, deadline, ScanScope::SingleUser(uid))?;
-    rows.reader_notice =
-        Some("using own-user process inventory; foreign references may be unreadable".into());
-    Ok(rows)
-}
-
-/// Continue probing a foreign process when this part of its evidence is inaccessible.
-fn visible<T>(result: io::Result<T>, partial_foreign: bool) -> io::Result<Option<T>> {
-    match result {
-        Err(error)
-            if partial_foreign
-                && (error.kind() == io::ErrorKind::PermissionDenied || vanished(&error)) =>
-        {
-            Ok(None)
-        }
-        result => result.map(Some),
-    }
-}
-
 /// One process's cwd, open files, root, executable and Cargo target settings; `None` when
 /// the process vanished or its pid was reused during the read.
 fn scan_pid(
@@ -322,25 +313,21 @@ fn scan_pid(
     scope: ScanScope,
 ) -> io::Result<Option<HygieneInventory>> {
     let mut row = HygieneInventory::default();
-    let start = match start_time(pid) {
-        Ok(Some(start)) => start,
-        Ok(None) => return Ok(None),
+    let partial = matches!(scope, ScanScope::Observable);
+    let unreadable = std::cell::Cell::new(false);
+    let start = match observe(start_time(pid), partial, &unreadable) {
+        Ok(Some(None)) => return Ok(None),
+        Ok(start) => start.flatten(),
         Err(error) => return partial_process(pid, scope, row, error),
     };
-    let partial_foreign = match scope {
-        ScanScope::SingleUser(uid) => match process_access(pid, uid)? {
-            Some(access) => !access.owned,
-            None => return Ok(None),
-        },
-        _ => false,
-    };
     let scanned = (|| {
-        let foreign = visible(foreign_mounts(pid), partial_foreign)?.flatten();
+        let foreign = observe(foreign_mounts(pid), partial, &unreadable)?.flatten();
         let foreign = foreign.as_ref();
         let link = |path: &Path, paths: &mut _| {
-            visible(
-                insert_link(path, paths, foreign, partial_foreign),
-                partial_foreign,
+            observe(
+                insert_link(path, paths, foreign, partial),
+                partial,
+                &unreadable,
             )
             .map(drop)
         };
@@ -348,17 +335,26 @@ fn scan_pid(
         for name in ["root", "exe"] {
             link(&pid.join(name), &mut row.open_paths)?;
         }
-        if let Some(fds) = visible(fs::read_dir(pid.join("fd")), partial_foreign)? {
+        if let Some(fds) = observe(fs::read_dir(pid.join("fd")), partial, &unreadable)? {
             for fd in fds {
                 remaining(deadline)?;
                 match fd {
                     Ok(fd) => link(&fd.path(), &mut row.open_paths)?,
                     Err(error) if vanished(&error) => continue,
-                    Err(error) => return Err(error),
+                    Err(error) => {
+                        observe::<()>(Err(error), partial, &unreadable)?;
+                    }
                 }
             }
         }
-        let environ = visible(fs::read(pid.join("environ")), partial_foreign)?.unwrap_or_default();
+        match scan_maps(pid, deadline, &mut row, foreign) {
+            Err(error) if vanished(&error) => (),
+            result => {
+                observe(result, partial, &unreadable)?;
+            }
+        }
+        let environ =
+            observe(fs::read(pid.join("environ")), partial, &unreadable)?.unwrap_or_default();
         for field in environ.split(|byte| *byte == 0) {
             remaining(deadline)?;
             if let Some(value) = field
@@ -367,7 +363,7 @@ fn scan_pid(
                 .filter(|value| !value.is_empty())
             {
                 let target = process_cargo_path(pid, Path::new(OsStr::from_bytes(value)));
-                if let Some(target) = visible(target, partial_foreign)? {
+                if let Some(target) = observe(target, partial, &unreadable)? {
                     row.cargo_targets
                         .insert(target.into_os_string().into_encoded_bytes());
                 }
@@ -375,10 +371,17 @@ fn scan_pid(
         }
         Ok(())
     })();
-    match (start_time(pid), scanned) {
-        (Ok(time), _) if time != Some(start) => Ok(None),
+    let after = observe(start_time(pid), partial, &unreadable);
+    match (after, scanned) {
+        (Ok(Some(None)), _) => Ok(None),
+        (Ok(Some(time)), _) if start.is_some() && time != start => Ok(None),
         (_, Err(error)) | (Err(error), _) => partial_process(pid, scope, row, error),
-        (Ok(_), Ok(())) => Ok(Some(row)),
+        (Ok(_), Ok(())) => {
+            if unreadable.get() {
+                record_unreadable(pid, &mut row);
+            }
+            Ok(Some(row))
+        }
     }
 }
 

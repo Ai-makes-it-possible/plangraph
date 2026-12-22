@@ -372,14 +372,11 @@ The binary install precheck looks for Cargo on PATH and in the host rustup bin
 directory. Readback invokes `host-sync --check-release` and requires both a
 successful exit and a matching release receipt.
 
-On Linux, initial privileged process reader promotion is an operator step.
-From the installed checkout on the landed release, run
-`host-sync --promote-process-reader "$PWD"` with the host's authorized sudo
-commands available. Later landed installs refresh the privileged reader from
-the release receipt. If a privileged staging step fails, the release can
-activate with the existing root reader and an oversight finding for the owner.
-`host-sync --check-release` includes the privileged reader's protocol readback
-in `process_reader_current`.
+On Linux, host-sync publishes the process reader in `~/.local/bin` with
+disk hygiene. `host-sync --check-release` verifies its user artifact digest and
+reports the live protocol result in `process_reader_current`. Inspect the first
+hygiene preview and authorize deletion through the host configuration before
+expecting the timer to reclaim files.
 The controller's `host-sync --release-receipts` verifies artifacts concurrently
 within the fleet deadline using each host's installed Plangraph client.
 

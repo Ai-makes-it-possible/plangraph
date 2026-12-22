@@ -17,7 +17,7 @@ pub(crate) fn release_failure(
     release_observation(home, host, "host-sync", vec![signal], false)
 }
 
-/// Close release failure findings and close the promotion finding on verified reader readback.
+/// Close release failure findings and close any prior reader finding on verified readback.
 pub(crate) fn release_recovered(
     home: &Path,
     host: &str,
@@ -25,30 +25,9 @@ pub(crate) fn release_recovered(
 ) -> Result<(), String> {
     release_observation(home, host, "host-sync", Vec::new(), true)?;
     if reader_current {
-        process_reader_observation(home, host, None)?;
+        release_observation(home, host, "host-sync.process-reader", Vec::new(), true)?;
     }
     Ok(())
-}
-
-/// Track the one process reader promotion pending on this host, or clear it after verification.
-pub(crate) fn process_reader_observation(
-    home: &Path,
-    host: &str,
-    staged: Option<(&str, &str)>,
-) -> Result<(), String> {
-    let signals = staged
-        .map(|(sha, error)| {
-            let mut signal = Signal::new(
-                "process-reader",
-                Severity::Warn,
-                &format!("Process reader {sha} awaiting owner promotion: {error}"),
-            );
-            signal.evidence = serde_json::json!({"host": host, "sha": sha, "error": error});
-            signal
-        })
-        .into_iter()
-        .collect();
-    release_observation(home, host, "host-sync.process-reader", signals, true)
 }
 
 /// Publish worker profile drift without fencing an otherwise healthy binary release.

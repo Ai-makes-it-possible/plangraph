@@ -1,0 +1,70 @@
+//! Per-process diagnostics and positive evidence for unprivileged cleanup.
+use super::{paths, remaining, HygieneInventory};
+use std::{cell::Cell, ffi::OsStr, fs, io, os::unix::ffi::OsStrExt, path::Path, time::Instant};
+
+/// Keep collecting other process fields after a local read failure.
+pub(super) fn observe<T>(
+    result: io::Result<T>,
+    partial: bool,
+    unreadable: &Cell<bool>,
+) -> io::Result<Option<T>> {
+    match result {
+        Err(error) if partial && error.kind() != io::ErrorKind::TimedOut => {
+            unreadable.set(true);
+            Ok(None)
+        }
+        result => result.map(Some),
+    }
+}
+
+/// Record the PID and the kernel's short process name, if either name source is readable.
+pub(super) fn record_unreadable(pid: &Path, row: &mut HygieneInventory) {
+    if let Some(id) = pid.file_name().and_then(OsStr::to_str) {
+        let name = fs::read_to_string(pid.join("comm")).ok().or_else(|| {
+            let stat = fs::read_to_string(pid.join("stat")).ok()?;
+            let (_, after_open) = stat.split_once('(')?;
+            Some(after_open.rsplit_once(')')?.0.to_owned())
+        });
+        let name = name.map_or_else(
+            || "unknown".into(),
+            |name| {
+                name.trim()
+                    .chars()
+                    .filter(|ch| !ch.is_control())
+                    .take(64)
+                    .collect()
+            },
+        );
+        row.unreadable_processes.insert(id.to_owned(), name);
+    }
+}
+
+/// Hold mapped files even after the process has closed their descriptors.
+pub(super) fn scan_maps(
+    pid: &Path,
+    deadline: Instant,
+    row: &mut HygieneInventory,
+    foreign: Option<&paths::Foreign>,
+) -> io::Result<()> {
+    use std::io::BufRead as _;
+    let maps = io::BufReader::new(fs::File::open(pid.join("maps"))?);
+    for line in maps.split(b'\n') {
+        remaining(deadline)?;
+        let line = line?;
+        let mut fields = line.splitn(6, |b| *b == b' ');
+        let range = fields.next().unwrap_or_default();
+        let Some(path) = fields.nth(4) else { continue };
+        let path = path.trim_ascii_start();
+        if !path.starts_with(b"/") {
+            continue;
+        }
+        let name = Path::new(OsStr::from_bytes(path));
+        let map = pid.join("map_files").join(OsStr::from_bytes(range));
+        if let Ok(paths) = paths::place(name, fs::metadata(map).ok().as_ref(), foreign) {
+            row.open_paths.extend(paths);
+        }
+        // Readable names remain positive evidence when map_files requires capabilities.
+        paths::retain_visible_name(&mut row.open_paths, name);
+    }
+    Ok(())
+}

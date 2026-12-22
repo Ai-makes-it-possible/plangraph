@@ -105,7 +105,7 @@ impl Cycle<'_> {
         self.step = "install";
         let (names, failed_before) = install_with(
             repo,
-            &InstallHost::local(self.home, &config.host),
+            &InstallHost::local(self.home),
             config.with_keeper_backup,
             plan::plan,
             source.as_ref(),

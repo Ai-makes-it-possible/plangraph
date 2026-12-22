@@ -229,8 +229,11 @@ documentation = "docs/operations/spawner-disk-admission.md#review-attempt-cargo-
 ["plangraph lane-cleanup --close-probes"]
 documentation = "docs/lane-lifetime.md"
 
-["pg-disk-hygiene own-user process inventory"]
-documentation = "docs/host-tools.md#single-user-process-inventory"
+["pg-disk-hygiene observable process inventory"]
+documentation = "docs/host-tools.md#rust-host-tools-disk-hygiene"
+
+["pg-disk-hygiene host deletion release"]
+documentation = "docs/host-tools.md#host-deletion-release"
 
 ["pg-disk-hygiene hand-writer target cleanup"]
 documentation = "docs/pg-reap.md#hand-writer-target-hygiene"

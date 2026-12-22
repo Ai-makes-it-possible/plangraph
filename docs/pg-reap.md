@@ -248,6 +248,10 @@ considers only the caches.
 
 ### Hand-writer target hygiene
 
+The scheduled Linux hygiene pass uses observable process evidence and applies a
+24-hour idle floor, including to recognized temporary test trees. Its host
+release switch and first-pass preview are described in [host tools](host-tools.md#host-deletion-release).
+
 `pg-disk-hygiene --apply` uses the same configured roots for rebuildable
 `rust/target` directories. It verifies the Cargo cache tag and Git's ignored,
 untracked status for the entire target. The checkout is the scope for process,

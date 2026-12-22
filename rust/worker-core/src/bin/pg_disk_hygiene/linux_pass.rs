@@ -1,14 +1,19 @@
 //! The Linux filesystem cleanup pass and its diagnostic readbacks.
+pub(super) use super::release::ReleasePolicy;
 use super::*;
+#[path = "options.rs"]
+mod options;
+use options::Options;
 use pg_worker_core::{
     cargo_build_target::{BuildRoot, Sample},
-    disk_hygiene::{self, Candidate, Guards, HygieneInventory, ReclaimChecks, Thresholds},
+    disk_hygiene::{self, Candidate, Guards, HygieneInventory, ReclaimChecks},
 };
 
 #[allow(clippy::too_many_arguments)]
 /// Execute a cleanup pass and record process inventory faults and advisories.
 pub(super) fn execute_with(
     args: &[String],
+    release: ReleasePolicy,
     state: &Path,
     home: &Path,
     unit_dir: &Path,
@@ -21,56 +26,17 @@ pub(super) fn execute_with(
     caches: impl FnOnce() -> io::Result<(Vec<PathBuf>, Vec<PathBuf>, Option<PathBuf>)>,
     build: (Vec<BuildRoot>, Vec<Sample>),
 ) -> io::Result<HygieneReport> {
-    let (mut repo, mut pins) = (None, None);
-    let mut roots = Vec::new();
-    let (mut tmp_root, mut shm_root) = (None, None);
-    let (mut apply, mut dry) = (false, false);
-    let mut thresholds = Thresholds::default();
-    let mut cap = pg_worker_core::cargo_pool::configured_cap_bytes();
-    let mut args = args.iter();
-    while let Some(flag) = args.next() {
-        match flag.as_str() {
-            "--alarm-free-bytes" | "--cleanup-free-bytes" | "--shared-target-cap-bytes" => {
-                let value: u64 = args
-                    .next()
-                    .ok_or_else(|| io::Error::other("missing option value"))?
-                    .parse()
-                    .map_err(io::Error::other)?;
-                match flag.as_str() {
-                    "--alarm-free-bytes" => thresholds.alarm_free_bytes = value,
-                    "--cleanup-free-bytes" => thresholds.cleanup_free_bytes = value,
-                    _ => cap = value,
-                }
-            }
-            "--apply" => apply = true,
-            "--dry-run" => dry = true,
-            "--repo" | "--root" | "--pins" | "--tmp-root" | "--shm-root" | "--state" => {
-                let value = PathBuf::from(
-                    args.next()
-                        .filter(|value| !value.is_empty())
-                        .ok_or_else(|| io::Error::other("missing option value"))?,
-                );
-                match flag.as_str() {
-                    "--repo" => repo = Some(value),
-                    "--root" => roots.push(value),
-                    "--pins" => pins = Some(value),
-                    "--tmp-root" => tmp_root = Some(value),
-                    "--shm-root" => shm_root = Some(value),
-                    _ => {}
-                }
-            }
-            _ => return Err(io::Error::other("unknown option")),
-        }
-    }
-    if apply && dry {
-        return Err(io::Error::other("conflicting --apply --dry-run"));
-    }
-    let repo = repo.ok_or_else(|| io::Error::other("--repo required"))?;
-    if roots.is_empty() {
-        return Err(io::Error::other("--root required"));
-    }
-    let pins = pins.ok_or_else(|| io::Error::other("--pins required"))?;
-    let thresholds = thresholds.validate()?;
+    let Options {
+        repo,
+        pins,
+        mut roots,
+        tmp_root,
+        shm_root,
+        apply,
+        thresholds,
+        cap,
+    } = Options::parse(args)?;
+    let apply = apply && release.permits_delete(state)?;
     let mut report = HygieneReport::new(started, !apply);
     let (mounted, skipped) = build;
     for row in &skipped {
@@ -94,6 +60,7 @@ pub(super) fn execute_with(
             .summary
             .skipped
             .push(format!("{}: {reason}", run.to_string_lossy()));
+        report.missing_run_records += usize::from(reason == Guards::MISSING_RUN_RECORD);
     })?;
     let fast_checks =
         pg_worker_core::worktree::fast_check_state_dir(&repo).map_err(io::Error::other)?;
@@ -140,10 +107,14 @@ pub(super) fn execute_with(
     // Report incomplete process evidence once per run.
     let reader_fault = std::cell::RefCell::new(None);
     let reader_notice = std::cell::RefCell::new(None);
+    let unreadable = std::cell::RefCell::new(std::collections::BTreeMap::new());
     let unreadable_own_processes = std::cell::Cell::new(0);
     let inventory = |end| {
         inventory(end)
             .inspect(|rows| {
+                unreadable
+                    .borrow_mut()
+                    .extend(rows.unreadable_processes.clone());
                 unreadable_own_processes.set(
                     unreadable_own_processes
                         .get()
@@ -167,7 +138,7 @@ pub(super) fn execute_with(
     let tick = (budget.clock)();
     let initial = inventory(budget.start + budget.rank_for);
     let inventory_seconds = (budget.clock)().duration_since(tick).as_secs_f64();
-    let candidates = layout.discover_with_build_mounts(
+    let mut candidates = layout.discover_with_build_mounts(
         &mut report,
         budget,
         thresholds,
@@ -178,6 +149,10 @@ pub(super) fn execute_with(
         Some(state),
         writer_roots,
     )?;
+    let cutoff = SystemTime::now() - disk_hygiene::HYGIENE_IDLE;
+    for candidate in &mut candidates {
+        candidate.enforce_age_floor(cutoff);
+    }
     let initial = std::cell::RefCell::new(Some(initial));
     let inventory = |end| {
         initial
@@ -279,12 +254,14 @@ pub(super) fn execute_with(
                         return Ok(false);
                     }
                     let facts = inventory(end).inspect_err(|_| usable.set(false))?;
-                    Ok(!facts.blocks(tree)
+                    Ok(disk_hygiene::idle_tree(tree, cutoff, end)?
+                        && !facts.blocks(tree)
                         && final_protection(&item, end)?.is_none()
                         && (!apply || (tree.to_str().is_some() && budget.before_unlink(end))))
                 },
             )?;
             device.freed_bytes = device.freed_bytes.saturating_add(maintenance.freed_bytes);
+            report.summary.projected.extend(maintenance.projected);
             report.summary.actions.extend(maintenance.actions);
             report.summary.skipped.extend(maintenance.skipped);
             if maintenance.freed_bytes > 0 {
@@ -314,10 +291,13 @@ pub(super) fn execute_with(
             for (id, bytes) in freed {
                 if let Some(device) = report.devices.get_mut(&id) {
                     device.freed_bytes = device.freed_bytes.saturating_add(bytes);
+                } else {
+                    report.summary.freed_bytes = report.summary.freed_bytes.saturating_add(bytes);
                 }
             }
             report.sample_devices(free);
         }
+        report.summary.projected.extend(maintenance.projected);
         report.summary.actions.extend(maintenance.actions);
         report.summary.skipped.extend(maintenance.skipped);
     }
@@ -328,7 +308,10 @@ pub(super) fn execute_with(
             Some(state),
             end,
             apply,
-            copies::guard(end, budget.clock, &pins, state, inventory),
+            |tree| {
+                Ok(disk_hygiene::idle_tree(tree, cutoff, end)?
+                    && copies::guard(end, budget.clock, &pins, state, inventory)(tree)?)
+            },
             |path, bytes| {
                 removed = true;
                 let device = path.parent().and_then(|parent| parent.metadata().ok());
@@ -344,6 +327,7 @@ pub(super) fn execute_with(
         }
         match copies {
             Ok(copies) => {
+                report.summary.projected.extend(copies.projected);
                 report.summary.actions.extend(copies.actions);
                 report.summary.skipped.extend(copies.skipped);
             }
@@ -354,6 +338,7 @@ pub(super) fn execute_with(
         }
     }
     report.sync_timing(budget);
+    report.unreadable_processes = unreadable.into_inner();
     let unreadable_own_processes = unreadable_own_processes.get();
     if unreadable_own_processes != 0 {
         report.summary.skipped.push(format!(
@@ -386,5 +371,6 @@ pub(super) fn execute_with(
     report
         .stage_durations
         .insert("diagnostics", elapsed.as_secs_f64());
+    release.persist_preview(state, &report)?;
     Ok(report)
 }

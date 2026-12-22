@@ -73,6 +73,7 @@ fn cli_arguments_sweep_two_roots_even_with_an_offline_mount() {
     .map(str::to_owned);
     let report = execute_with(
         &args,
+        crate::release::ReleasePolicy::Unrestricted,
         fixture.path(),
         fixture.path(),
         &path("units"),
@@ -102,6 +103,7 @@ fn cli_arguments_sweep_two_roots_even_with_an_offline_mount() {
     *args.last_mut().unwrap() = "--apply".into();
     let report = execute_with(
         &args,
+        crate::release::ReleasePolicy::Unrestricted,
         fixture.path(),
         fixture.path(),
         &path("units"),
@@ -205,6 +207,7 @@ fn execute_with_trims_configured_and_fallback_review_pools() {
         let shared = vec![primary.clone()];
         let result = execute_with(
             &args,
+            crate::release::ReleasePolicy::Unrestricted,
             fixture.path(),
             &home,
             &path("units"),
@@ -256,4 +259,58 @@ fn execute_with_trims_configured_and_fallback_review_pools() {
             "slot directories are the launch owner's"
         );
     }
+}
+
+/// Delivery-only records do not stop a hygiene pass or lose their dedup marker.
+#[test]
+fn delivery_only_run_does_not_abort_hygiene() {
+    let state = tempfile::tempdir().unwrap();
+    let root = state.path();
+    let run = root.join("runs/run-delivery-only");
+    let repo = root.join("repo");
+    let pins = root.join("pins.json");
+    fs::create_dir_all(&run).unwrap();
+    fs::create_dir(&repo).unwrap();
+    fs::write(run.join("attempt.delivered"), "delivered").unwrap();
+    fs::write(&pins, "[]").unwrap();
+    assert!(pg_worker_core::git_test_support::command(&repo)
+        .args(["init", "--quiet"])
+        .status()
+        .unwrap()
+        .success());
+    let args = [
+        "--repo",
+        repo.to_str().unwrap(),
+        "--root",
+        root.to_str().unwrap(),
+        "--pins",
+        pins.to_str().unwrap(),
+        "--dry-run",
+    ]
+    .map(str::to_owned);
+    let report = execute_with(
+        &args,
+        crate::release::ReleasePolicy::Unrestricted,
+        root,
+        root,
+        &root.join("units"),
+        vec![],
+        &[],
+        &Budget::new(Instant::now(), &Instant::now),
+        Duration::ZERO,
+        |_| Ok(HygieneInventory::default()),
+        disk_runtime::disk_space,
+        || Ok((vec![], vec![], None)),
+        Default::default(),
+    )
+    .unwrap();
+    assert!(report
+        .summary
+        .skipped
+        .iter()
+        .any(|line| line.contains("run-delivery-only")));
+    assert_eq!(
+        fs::read_to_string(run.join("attempt.delivered")).unwrap(),
+        "delivered"
+    );
 }

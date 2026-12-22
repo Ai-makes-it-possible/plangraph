@@ -71,6 +71,17 @@ fn run_pressure_cli(
     support::capture(&mut pressure_cli(home, repo, root, reader, state, mode))
 }
 
+/// Seed the previous preview for tests of an already released host.
+fn release_fixture(command: &mut Command, state: &Path) {
+    fs::create_dir_all(state).unwrap();
+    fs::write(
+        state.join("disk-hygiene-delete-preview.json"),
+        r#"{"paths":[],"would_free_bytes":0}"#,
+    )
+    .unwrap();
+    command.env("PG_DISK_HYGIENE_DELETE", "1");
+}
+
 /// Supply the CLI with only the paths and process evidence belonging to this case.
 fn pressure_cli(
     home: &Path,
@@ -100,6 +111,9 @@ fn pressure_cli(
         .env("PLANGRAPH_CARGO_TARGET_DIR", home.join("shared"))
         .env("PG_PROCESS_INVENTORY", "reader")
         .env("PG_PROCESS_CWD_READER", reader);
+    if mode == "--apply" {
+        release_fixture(&mut command, &home.join(state));
+    }
     command
 }
 
@@ -171,12 +185,20 @@ if [ -e "$0.seen" ]; then echo '{busy}'; else touch "$0.seen"; echo '{empty}'; f
                 output
             );
             assert_eq!(event["process_reader"], report["process_reader"]);
-            assert!(!String::from_utf8_lossy(&output.stderr).contains("disk hygiene zero progress"));
+            assert!(
+                !String::from_utf8_lossy(&output.stderr).contains("disk hygiene zero progress on ")
+            );
         }
         if old {
             assert_eq!(report["error"], report["process_reader"]);
         } else {
-            assert_eq!(report["error"], "disk hygiene zero progress");
+            assert_eq!(
+                report["error"],
+                format!(
+                    "disk hygiene zero progress on {}",
+                    event["mount"].as_str().unwrap()
+                )
+            );
         }
         let kept = event["kept"].as_array().unwrap();
         assert_eq!(kept.len(), 5);
@@ -387,7 +409,9 @@ fn disk_hygiene_missing_or_malformed_pin_and_live_state_abort() {
     assert!(Guards::load(&pins, tmp.path()).is_err());
     fs::write(&pins, "[]").unwrap();
     fs::create_dir_all(tmp.path().join("runs/run-active")).unwrap();
-    assert!(Guards::load(&pins, tmp.path()).is_err());
+    assert!(Guards::load(&pins, tmp.path())
+        .unwrap()
+        .protects(&tmp.path().join("runs/run-active")));
     fs::write(
         tmp.path().join("runs/run-active/record.json"),
         "{\"status\":\"running\",\"cwd\":17}",
@@ -530,6 +554,7 @@ fn disk_hygiene_guard_failure_replaces_stale_healthy_report() {
     let pins = tmp.path().join("pins.json");
     fs::write(&pins, "[]").unwrap();
     fs::create_dir_all(tmp.path().join("runs/stray")).unwrap();
+    fs::write(tmp.path().join("runs/stray/record.json"), "malformed").unwrap();
     let output = support::capture(
         hygiene_command(tmp.path())
             .arg("--repo")
@@ -547,10 +572,7 @@ fn disk_hygiene_guard_failure_replaces_stale_healthy_report() {
     let row: serde_json::Value =
         serde_json::from_slice(&fs::read(tmp.path().join("disk-hygiene.json")).unwrap()).unwrap();
     assert_eq!(row["alarm"], true);
-    assert!(row["error"]
-        .as_str()
-        .unwrap()
-        .contains("record unavailable"));
+    assert!(row["error"].as_str().unwrap().contains("expected value"));
 }
 
 /// Check large ignored caches without listing every file through Git.
@@ -725,7 +747,10 @@ fn outbox_failure_keeps_the_pressure_report() {
     let (saved, queued) = report.persist(state, || Ok("fixture-worker".into()));
     assert!(queued.is_err());
     let row: serde_json::Value = serde_json::from_slice(&saved.unwrap()).unwrap();
-    assert_eq!(row["error"], "disk hygiene zero progress");
+    assert_eq!(
+        row["error"],
+        format!("disk hygiene zero progress on {}", state.display())
+    );
 }
 
 #[path = "disk_hygiene/protected_projects.rs"]

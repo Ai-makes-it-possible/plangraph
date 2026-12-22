@@ -73,14 +73,19 @@ claims, run state and root paths. Inspect the dry run and record a real cleanup
 with freed bytes. Give the heartbeat collector the newest `disk-hygiene.json`
 report for that host and surface its `alarm` or failure.
 
-The hygiene report's `free_bytes` is the lowest final free-space sample. The
-`devices` rows name the sampled path as `root` and show start and end samples and reclaimed or projected bytes for
-each filesystem. The `kept` rows give the paths and reasons for retained caches.
+The hygiene report's `free_bytes` is the lowest final free-space sample, with
+its mount in `free_bytes_mount`. Each device names the sampled `root` and the
+mount point, and reports start and end samples and reclaimed or projected bytes.
+A pseudo filesystem participates only when hygiene discovers an owned cleanup
+tree there. A tmpfs that holds the account's test scratch can therefore contribute
+a pressure reading. The first Linux invocation writes the deletion preview even
+when the service requests apply. Deletion also requires the per-host setting
+`PG_DISK_HYGIENE_DELETE=1`. The `kept` rows give the paths and reasons for retained caches.
 In apply mode, zero bytes reclaimed below a device's cleanup floor queues a
 Keeper routing alert and makes the run fail. Positive reclamation that leaves
 a device below its alarm floor queues an alert and allows the run to succeed
-if no other failure occurred. Each alert lists up to five kept paths with their
-reasons. The stall watchdog retries delivery from the private outbox until
+if no other failure occurred. Each alert names the affected mount and lists up to five kept paths with
+their reasons. The stall watchdog retries delivery from the private outbox until
 Keeper acknowledges the event ID. Dry runs publish the report without queuing
 pressure alerts.
 

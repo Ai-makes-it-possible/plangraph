@@ -43,18 +43,6 @@ pub trait Sys {
     fn check_notice(&self, notice: &str) {
         eprintln!("{notice}");
     }
-
-    /// Check for the existing root-owned reader enrolled by the operator.
-    #[cfg(target_os = "linux")]
-    fn process_reader_enrolled(&self) -> std::io::Result<bool> {
-        use std::io::ErrorKind;
-        use std::os::unix::fs::MetadataExt;
-        match std::fs::metadata(super::deploy_process_reader::READER) {
-            Ok(metadata) => Ok(metadata.is_file() && metadata.uid() == 0),
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(error),
-        }
-    }
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -367,15 +355,8 @@ impl Step<'_> {
                     let (ok, out) = self.sys.run(&argv)?;
                     let receipt: serde_json::Value =
                         serde_json::from_str(out.trim()).unwrap_or_default();
-                    #[cfg(target_os = "linux")]
-                    if ok && bin == "pg-process-cwds" && receipt["process_reader_current"] != false
-                    {
-                        use super::deploy_process_reader::{published, release_digest};
-                        let installed = match release_digest(&receipt, &head) {
-                            Some(digest) => published(self.sys, digest)?,
-                            None => false,
-                        };
-                        return Ok(binary_status(installed));
+                    if bin == "pg-process-cwds" && receipt["process_reader_current"] == false {
+                        return Ok(binary_status(false));
                     }
                     ok && parse_release_receipt(&receipt, bin, Some(&head))
                 }

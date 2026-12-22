@@ -232,7 +232,10 @@ fn partial_progress_below_alarm_floor_enqueues_and_reports_end_sample() {
     assert_eq!(row["free_bytes"], 7);
     assert_eq!(row["freed_bytes"], 9);
     assert_eq!(row["alarm"], true);
-    assert_eq!(row["error"], "disk hygiene zero progress");
+    assert!(row["error"]
+        .as_str()
+        .unwrap()
+        .starts_with("disk hygiene zero progress on "));
     assert_eq!(row["devices"][0]["start_free_bytes"], 11);
     assert_eq!(row["devices"][1]["start_free_bytes"], 23);
     assert_eq!(row["devices"][1]["end_free_bytes"], 22);
@@ -296,7 +299,7 @@ fn partial_progress_below_alarm_floor_enqueues_and_reports_end_sample() {
 pub(super) mod support;
 
 #[test]
-fn hand_writer_root_is_sampled_empty_and_calm_cleanup_uses_six_hours() {
+fn empty_writer_root_has_no_candidates_and_the_pass_uses_a_day_of_idle_time() {
     let (tmp, repo, trees) = support::fixture();
     let home = tmp.path().canonicalize().unwrap();
     let writers = home.join("writers");
@@ -319,6 +322,7 @@ fn hand_writer_root_is_sampled_empty_and_calm_cleanup_uses_six_hours() {
     let run = || {
         super::execute_with(
             &args,
+            crate::release::ReleasePolicy::Unrestricted,
             &home,
             &home,
             &home.join("units"),
@@ -340,13 +344,15 @@ fn hand_writer_root_is_sampled_empty_and_calm_cleanup_uses_six_hours() {
     };
     let empty = run();
     let device = writers.metadata().unwrap().dev();
-    assert_eq!(empty.devices[&device].root, writers);
+    if let Some(row) = empty.devices.get(&device) {
+        assert_eq!(row.root, writers);
+    }
     assert!(
         !empty.kept.iter().any(|row| row.path.starts_with(&writers)),
         "{empty:?}"
     );
 
-    let [younger, older] = [6 * 60 - 2, 6 * 60 + 2].map(|minutes| {
+    let [younger, older] = [24 * 60 - 2, 24 * 60 + 2].map(|minutes| {
         let clone = writers.join(format!("writer-{minutes}"));
         support::git(
             &repo,
@@ -760,6 +766,7 @@ fn discovers_all_mounted_build_pools() {
     let budget = Budget::new(start, &clock);
     let report = super::execute_with(
         &args,
+        crate::release::ReleasePolicy::Unrestricted,
         root,
         root,
         &root.join("units"),
@@ -844,6 +851,7 @@ fn finished_run_sweep_preserves_worktree_referenced_by_unit_alias() {
     let budget = Budget::new(Instant::now(), &Instant::now);
     let report = super::execute_with(
         &args,
+        crate::release::ReleasePolicy::Unrestricted,
         &root,
         &root,
         &units,

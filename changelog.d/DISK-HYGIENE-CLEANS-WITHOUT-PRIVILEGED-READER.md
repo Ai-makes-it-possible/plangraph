@@ -1,0 +1,1 @@
+- Disk hygiene uses observable Linux process references, reports unreadable tasks and mount pressure, and previews eligible idle trees before a host can release deletion.

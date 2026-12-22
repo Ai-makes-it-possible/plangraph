@@ -235,6 +235,7 @@ mod artifact_walk {
             Some(true)
         }
 
+        /// Advance the bounded ownership, age and project-protection walk by one entry.
         pub(crate) fn step(
             &mut self,
             root: &Path,
@@ -260,6 +261,9 @@ mod artifact_walk {
                     }
                 }
             };
+            if crate::disk_hygiene::reserved_component(&path) {
+                return Err("protected_project");
+            }
             let meta = fs::symlink_metadata(&path).map_err(|error| match error.kind() {
                 io::ErrorKind::NotFound => "vanished",
                 _ => "probe_unavailable",

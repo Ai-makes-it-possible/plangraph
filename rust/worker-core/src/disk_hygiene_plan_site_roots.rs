@@ -1,5 +1,6 @@
 //! Candidates from standalone writer roots and legacy temporary files.
 use super::{Candidate, HygieneReport, IDLE_SCRATCH};
+use crate::disk_hygiene::HYGIENE_IDLE;
 use crate::{automatic_reap, cleanup_policy::Policy, idle_targets::discovery_probe};
 use std::{
     collections::BTreeSet,
@@ -101,7 +102,7 @@ pub(super) fn hand_writer_protection(item: &Candidate, end: Instant) -> Option<&
 /// Return the minimum age of top-level legacy scratch, preserving specialized lease rules.
 pub(super) fn scratch_age(path: &Path) -> Option<Duration> {
     let name = path.file_name()?.to_str()?;
-    if name.ends_with(".plangraph-lock") || crate::affected_scratch::is_run(path) {
+    if name.ends_with(".plangraph-lock") || crate::affected_scratch::has_lease(path) {
         return None;
     }
     let has_prefix = |prefixes: &[&str]| {
@@ -110,6 +111,9 @@ pub(super) fn scratch_age(path: &Path) -> Option<Duration> {
                 .is_some_and(|name| !name.is_empty())
         })
     };
+    if test_scratch_name(name) && path.is_dir() {
+        return test_scratch_layout(path).then_some(HYGIENE_IDLE);
+    }
     if has_prefix(&["pg-", "memgraph-", "native-writer-e2e-", "alphafix-"]) {
         Some(Duration::from_secs(6 * 3600))
     } else if has_prefix(&["tmp.", "run-"]) {
@@ -117,6 +121,13 @@ pub(super) fn scratch_age(path: &Path) -> Option<Duration> {
     } else {
         None
     }
+}
+
+/// Identify the temporary directory names that require a test producer layout.
+fn test_scratch_name(name: &str) -> bool {
+    ["pg-affected-", "pytest-", "pgtest-", ".tmp", "tmp"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
 }
 
 /// Apply the age floor even during pressure and preserve stronger proofs for known caches.
@@ -144,6 +155,15 @@ pub(super) fn legacy_scratch(
         };
         let path = entry.path();
         let Some(age) = scratch_age(&path) else {
+            if !crate::affected_scratch::has_lease(&path)
+                && path.is_dir()
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(test_scratch_name)
+            {
+                keep(&path, "unrecognized");
+            }
             continue;
         };
         if existing.contains(&path) || excluded.iter().any(|root| path.starts_with(root)) {
@@ -152,9 +172,48 @@ pub(super) fn legacy_scratch(
         let item = Candidate::new(path.clone(), boundary.to_owned(), now - age);
         if let Some(mut item) = discovery_probe(item, &path, &mut keep)? {
             item.legacy_scratch = true;
+            item.fixtures = test_scratch_layout(&path);
             item.maintenance = true;
             found.push(item);
         }
     }
     Ok(())
+}
+
+/// Recognize generated basetemp layouts or explicit producer files in the scratch tree.
+pub(super) fn test_scratch_layout(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    let Ok(meta) = path.symlink_metadata() else {
+        return false;
+    };
+    if !meta.is_dir()
+        || !path
+            .join(".git")
+            .symlink_metadata()
+            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+    {
+        return false;
+    }
+    let owned_marker = |path: &Path| {
+        path.symlink_metadata()
+            .is_ok_and(|marker| marker.uid() == meta.uid() && (marker.is_file() || marker.is_dir()))
+    };
+    let mut entries_left = 64usize;
+    ["affected_outcomes.py", "pg-spawnd"]
+        .iter()
+        .any(|name| owned_marker(&path.join(name)))
+        || super::shm::pytest_run(path, || {
+            let room = entries_left != 0;
+            entries_left = entries_left.saturating_sub(1);
+            room
+        })
+        || fs::read_dir(path).is_ok_and(|entries| {
+            entries.flatten().take(64).any(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.starts_with("pytest-"))
+                    && owned_marker(&entry.path())
+            })
+        })
 }

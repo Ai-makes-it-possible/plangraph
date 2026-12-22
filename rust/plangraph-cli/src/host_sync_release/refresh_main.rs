@@ -136,8 +136,7 @@ fn activate(
     if git(repo, &["rev-parse", "HEAD"])? != expected {
         return Err(io::Error::other("checkout main differs from origin/main"));
     }
-    let env = Env::from_process();
-    let host = InstallHost::local(home, env.host_name.as_deref().unwrap_or("local"));
+    let host = InstallHost::local(home);
     install_with(
         repo,
         &host,

@@ -17,6 +17,7 @@ pub fn hygiene_command(binary: &str, home: &Path) -> Command {
         "PLANGRAPH_WORK_COPY_DSN",
         "PG_TEST_BUILD_MOUNT",
         "PG_PROCESS_INVENTORY",
+        "PG_DISK_HYGIENE_DELETE",
         "PG_PROCESS_CWD_READER",
         "XDG_CACHE_HOME",
         "XDG_CONFIG_HOME",
@@ -226,7 +227,7 @@ pub fn aged_rust_target(tree: &Path, size: usize) -> std::path::PathBuf {
     fs::create_dir_all(path.join("debug")).unwrap();
     fs::write(path.join(".rustc_info.json"), "{}").unwrap();
     fs::write(path.join("debug/output"), vec![0u8; size]).unwrap();
-    let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+    let old = std::time::SystemTime::now() - Duration::from_secs(25 * 3600);
     for entry in ["", ".rustc_info.json", "debug", "debug/output"] {
         fs::File::open(path.join(entry))
             .unwrap()
@@ -265,7 +266,7 @@ pub fn idle_writer_target(repo: &Path, clone: &Path) -> std::path::PathBuf {
     let target = aged_rust_target(clone, 8192);
     let tag = target.join("CACHEDIR.TAG");
     fs::write(&tag, "Signature: 8a477f597d28d172789f06886806bc55").unwrap();
-    let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+    let old = std::time::SystemTime::now() - Duration::from_secs(25 * 3600);
     for path in [&tag, &target] {
         fs::File::open(path).unwrap().set_modified(old).unwrap();
     }

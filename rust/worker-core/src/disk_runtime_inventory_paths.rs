@@ -60,7 +60,7 @@ pub(super) fn insert_link(
 }
 
 /// Keep the visible foreign spelling and any locally reachable alias as positive evidence.
-fn retain_visible_name(paths: &mut BTreeSet<Vec<u8>>, name: &Path) {
+pub(super) fn retain_visible_name(paths: &mut BTreeSet<Vec<u8>>, name: &Path) {
     let bytes = name.as_os_str().as_bytes();
     let name = Path::new(OsStr::from_bytes(
         bytes.strip_suffix(b" (deleted)").unwrap_or(bytes),

@@ -19,7 +19,7 @@ mod claude_hooks;
 pub(crate) mod fleet;
 #[cfg(target_os = "linux")]
 #[path = "host_sync_release/process_reader.rs"]
-pub(super) mod process_reader;
+mod process_reader;
 #[path = "host_sync_release/projections.rs"]
 mod projections;
 #[path = "host_sync_release/publication.rs"]
@@ -29,8 +29,6 @@ use publication::{publish_release, InstallHost};
 mod readback;
 use build::publish;
 pub(super) use readback::check;
-#[cfg(target_os = "linux")]
-use readback::current_readback;
 use readback::{readback, Readback};
 #[path = "host_sync_release/rollout_artifacts.rs"]
 mod rollout_artifacts;
@@ -103,8 +101,7 @@ pub(crate) fn binary_dir(home: &Path) -> PathBuf {
 
 /// Build or reuse a local release with the ordinary host installer.
 fn install(repo: &Path, home: &Path, keeper: bool) -> io::Result<()> {
-    let env = Env::from_process();
-    let host = InstallHost::local(home, env.host_name.as_deref().unwrap_or("local"));
+    let host = InstallHost::local(home);
     install_with(
         repo,
         &host,
@@ -212,7 +209,6 @@ fn install_with<T>(
         }
         receipt.activated_head = Some(release.head.clone());
         receipt.save(&stamp)?;
-        host.refresh_reader(&repo, &receipt)?;
         println!("SAME release {tree}");
         return Ok((names, observation));
     }

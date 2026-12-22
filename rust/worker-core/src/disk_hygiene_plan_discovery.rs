@@ -7,7 +7,9 @@ use crate::{
     disk_hygiene::Device,
     idle_targets,
 };
-use std::{collections::BTreeMap, os::unix::fs::MetadataExt, time::SystemTime};
+use std::{os::unix::fs::MetadataExt, time::SystemTime};
+#[path = "disk_hygiene_devices.rs"]
+mod devices;
 #[path = "disk_hygiene_shm.rs"]
 mod shm;
 #[path = "disk_hygiene_plan_site_roots.rs"]
@@ -137,6 +139,7 @@ impl Layout<'_> {
         let main_idle = now - crate::main_target::IDLE_AFTER;
         let legacy = now - idle_targets::IDLE_AFTER;
         let mut found = vec![];
+        let mut owned_worktree_devices = std::collections::BTreeSet::new();
         let mut sweep = vec![];
         let mut review_targets = Vec::new();
         let policy = crate::cleanup_policy::Policy::load()?;
@@ -158,6 +161,8 @@ impl Layout<'_> {
         );
         sweep.extend(0..found.len());
         let protected_repo = policy.protects_repo(self.repo)?;
+        // SAFETY: geteuid has no preconditions.
+        let uid = unsafe { libc::geteuid() };
         for (tree, locked, detached) in super::super::fast_worktrees::registered(
             self.repo,
             end.saturating_duration_since(clock()),
@@ -174,6 +179,9 @@ impl Layout<'_> {
             let Some(boundary) = root.or(main.then_some(&tree)) else {
                 continue;
             };
+            if let Some(meta) = tree.metadata().ok().filter(|meta| meta.uid() == uid) {
+                owned_worktree_devices.insert(meta.dev());
+            }
             if protected_repo || policy.protects_path(&tree) {
                 report.keep_boundary(tree, "protected_project");
                 continue;
@@ -289,7 +297,7 @@ impl Layout<'_> {
                     &excluded,
                     &mut permit,
                     idle,
-                    affected_scratch::is_run,
+                    affected_scratch::has_lease,
                     &mut keep,
                 )?);
             }
@@ -415,74 +423,16 @@ impl Layout<'_> {
         for row in builds.iter().filter(|row| !row.writable) {
             report.keep_boundary(row.mount.clone(), "read_only");
         }
-        let shm = self.shm.and_then(|root| root.canonicalize().ok());
-        let held_floors = state
-            .map(
-                |state| match crate::disk_pressure::held_cleanup_floors(state) {
-                    Ok(floors) => floors,
-                    Err(error) => {
-                        report
-                            .summary
-                            .skipped
-                            .push(format!("disk pressure floors unavailable: {error}"));
-                        report.keep_boundary(
-                            state.join(crate::disk_pressure::FILE),
-                            "pressure_floors_unavailable",
-                        );
-                        BTreeMap::new()
-                    }
-                },
-            )
-            .unwrap_or_default();
-        for path in builds
-            .iter()
-            .map(|row| row.mount.as_path())
-            .chain(writer_roots.iter().map(PathBuf::as_path))
-            .chain(self.roots.iter().map(PathBuf::as_path))
-            .chain([self.repo])
-            .chain(self.scratch.iter().map(PathBuf::as_path))
-            .chain(self.shared.iter().map(PathBuf::as_path))
-            .chain(shm.as_deref())
-            .chain(found.iter().map(|item| item.boundary.as_path()))
-        {
-            let Ok(root) = path.canonicalize() else {
-                continue;
-            };
-            let Ok(measured_device) = root.metadata().map(|meta| meta.dev()) else {
-                continue;
-            };
-            let build = builds.iter().find(|row| row.mount == path);
-            let id = build.map_or(measured_device, |row| row.device);
-            if report.devices.contains_key(&id) {
-                continue;
-            }
-            let Ok(space) = sample(&root) else {
-                report.keep_boundary(root, "root_unavailable");
-                continue;
-            };
-            if !root
-                .metadata()
-                .is_ok_and(|meta| meta.dev() == measured_device)
-            {
-                report.keep_boundary(root, "root_unavailable");
-                continue;
-            }
-            // A RAM-backed shm root is far smaller than the work disk: its floors are shares.
-            let limits = match &shm {
-                Some(shm) if root.starts_with(shm) => crate::disk_hygiene::Thresholds {
-                    alarm_free_bytes: 0,
-                    cleanup_free_bytes: 0,
-                },
-                _ => thresholds,
-            };
-            let mut limits = limits.for_filesystem(space.total);
-            if let Some(resume) = held_floors.get(&id) {
-                limits.cleanup_free_bytes = limits.cleanup_free_bytes.max(*resume);
-            }
-            report
-                .devices
-                .insert(id, Device::new(id, root, Some(space.free), limits));
-        }
+        self.sample_cleanup_devices(
+            &found,
+            owned_worktree_devices,
+            builds,
+            &writer_roots,
+            state,
+            report,
+            thresholds,
+            sample,
+        );
         sweep_idle(&mut found, &sweep, &report.devices, now);
         report
             .stage_durations
@@ -522,8 +472,12 @@ impl Layout<'_> {
         }
         if item.fixtures
             && !item.selector_scratch
+            && !item.legacy_scratch
             && !pytest_run(&item.path, || Instant::now() < end)
         {
+            return Ok(Some("unrecognized"));
+        }
+        if item.legacy_scratch && item.fixtures && !site_roots::test_scratch_layout(&item.path) {
             return Ok(Some("unrecognized"));
         }
         if item.cap.is_some() {
