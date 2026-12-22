@@ -349,10 +349,6 @@ pub(super) fn data(args: &[String]) -> Result<(), String> {
             super::preflight_cargo::policy_command(Path::new(root))
         }
         "preflight-train" => super::preflight_cargo::train(input)?,
-        "merge-path-policy" => json!([
-            preflight::shadow_required_policy(&input)?,
-            preflight::merge_path_policy()
-        ]),
         "policy-target" => {
             match super::policy_key::target(Path::new(text("root")), Path::new(text("target"))) {
                 Ok(target) => json!(target),

@@ -1,0 +1,118 @@
+{
+  "base": "60d33b0c45f649bc3b9244375ea914d8f57ce23f",
+  "provenance": "Sanitized synthetic GO and preflight REFUSE controls from tests/_merge_gate_support.py and tests/test_merge_gate.py at base. Captured with tools/merge_gate.py and the native CI policy at the same revision.",
+  "cases": [
+    {
+      "facts": {
+        "head_sha_at_check": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "head_sha_now": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "required_checks": [
+          "ci-gate",
+          "select",
+          "scrub",
+          "file-size",
+          "new-code-lang",
+          "changelog-docs",
+          "pytest",
+          "pytest-postgres",
+          "rust",
+          "rust-worker",
+          "rust-spike",
+          "browser"
+        ],
+        "ci_checks": [
+          {"name":"ci-gate","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"success"},
+          {"name":"select","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"success"},
+          {"name":"scrub","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"success"},
+          {"name":"file-size","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"success"},
+          {"name":"new-code-lang","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"success"},
+          {"name":"changelog-docs","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"success"},
+          {"name":"pytest","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"success"},
+          {"name":"pytest-postgres","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"success"},
+          {"name":"rust","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"success"},
+          {"name":"rust-worker","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"success"},
+          {"name":"rust-spike","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"success"},
+          {"name":"browser","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"success"}
+        ],
+        "seats": [
+          {
+            "family": "xiaomi",
+            "verdict": "VERDICT: ACCEPT",
+            "pinned": false,
+            "open_findings": []
+          }
+        ],
+        "writer_families": [
+          "openai"
+        ],
+        "changed_paths": [
+          "src/example.rs"
+        ],
+        "tier": "standard",
+        "plan_key": "demo:ITEM",
+        "item_key": "demo:ITEM",
+        "preflight_present": true,
+        "main_changed_production_paths": []
+      },
+      "stdout": "GO aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "facts": {
+        "head_sha_at_check": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "head_sha_now": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "required_checks": [
+          "ci-gate",
+          "select",
+          "scrub",
+          "file-size",
+          "new-code-lang",
+          "changelog-docs",
+          "pytest",
+          "pytest-postgres",
+          "rust",
+          "rust-worker",
+          "rust-spike",
+          "browser"
+        ],
+        "ci_checks": [
+          {"name":"ci-gate","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"success"},
+          {"name":"select","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"success"},
+          {"name":"scrub","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"success"},
+          {"name":"file-size","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"success"},
+          {"name":"new-code-lang","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"success"},
+          {"name":"changelog-docs","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"success"},
+          {"name":"pytest","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"success"},
+          {"name":"pytest-postgres","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"success"},
+          {"name":"rust","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"success"},
+          {"name":"rust-worker","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"success"},
+          {"name":"rust-spike","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"success"},
+          {"name":"browser","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"success"}
+        ],
+        "seats": [
+          {
+            "family": "xiaomi",
+            "verdict": "VERDICT: ACCEPT",
+            "pinned": false,
+            "open_findings": []
+          }
+        ],
+        "writer_families": [
+          "openai"
+        ],
+        "changed_paths": [
+          "src/example.rs"
+        ],
+        "tier": "standard",
+        "plan_key": "demo:ITEM",
+        "item_key": "demo:ITEM",
+        "preflight_present": false,
+        "main_changed_production_paths": []
+      },
+      "stdout": "REFUSE preflight_missing preflight record absent\n",
+      "stderr": "",
+      "exit": 1
+    }
+  ]
+}
