@@ -3,13 +3,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { projectName, type GroupsFile } from "@/data/groups"
 import type { Item } from "@/data/plan"
-import type { PullsFile } from "@/data/pulls"
 import { Canvas, nodeTypesOf, type CanvasNode } from "@/graph/Canvas"
 import { GroupList } from "@/graph/GroupList"
 import { PHASE_VIEWS } from "@/graph/nodes"
 import { PhasePanel } from "@/graph/PhasePanel"
 import { useScene } from "@/graph/useScene"
-import { indexItems, repositoryOf } from "@/model/details"
+import { indexItems } from "@/model/details"
 import { warmUp } from "@/model/engine"
 import { plural } from "@/lib/format"
 import { navigate, type ProjectRoute } from "@/lib/route"
@@ -29,10 +28,9 @@ interface Props {
   items: Item[]
   groups: GroupsFile
   route: ProjectRoute
-  pulls: PullsFile | null
 }
 
-export function ProjectPage({ items, groups, route, pulls }: Props) {
+export function ProjectPage({ items, groups, route }: Props) {
   const index = useMemo(() => indexItems(items), [items])
   const tree = useMemo(() => buildTree(items, route.project, groups), [items, route.project, groups])
   const phase = useMemo(
@@ -56,9 +54,8 @@ export function ProjectPage({ items, groups, route, pulls }: Props) {
   const [arrows, setArrows] = useState(false)
   const name = projectName(groups, route.project)
 
-  // The box to focus and to fit after a step.
+  // The box to focus after a step.
   const [wanted, setWanted] = useState<string | null>(null)
-  const lastOpened = useRef<string | null>(null)
 
   const go = (over: Partial<ProjectRoute>) => navigate({ ...route, open: openList, ...over })
   const toggle = (group: string) => {
@@ -67,7 +64,6 @@ export function ProjectPage({ items, groups, route, pulls }: Props) {
       const keeps = phase?.group !== group
       go({ open: openList.filter((g) => g !== group), ...(keeps ? {} : { phase: null, item: null, graph: false }) })
     } else {
-      lastOpened.current = group
       go({ open: [...openList, group] })
     }
   }
@@ -116,7 +112,17 @@ export function ProjectPage({ items, groups, route, pulls }: Props) {
     [scene, route.phase],
   )
   const rects = useMemo(() => new Map((scene?.boxes ?? []).map((b) => [b.id, b.rect])), [scene])
-  const path = useCallback((link: Link) => linkPath(scene!, rects, link), [scene, rects])
+  // A route around boxes is worked out once per picture, not again for every hover.
+  const paths = useMemo(() => new Map<string, string>(), [scene])
+  const path = useCallback(
+    (link: Link) => {
+      let found = paths.get(link.id)
+      if (found === undefined) paths.set(link.id, (found = linkPath(scene!, rects, link)))
+      return found
+    },
+    [scene, rects, paths],
+  )
+  const heads = useMemo(() => new Map(tree.groups.map((g) => [groupBox(g.id), { name: g.name, hue: g.hue }])), [tree])
   const arrowsOf = useCallback((box: string) => linksOf(tree, shown?.open ?? new Set(), box), [tree, shown])
   // At rest only the arrows between the phases of an open group; all of them by the switch.
   const restShown = useMemo(
@@ -125,11 +131,11 @@ export function ProjectPage({ items, groups, route, pulls }: Props) {
   )
 
   const details = marked !== null && (
-    <ItemDetails key={marked} itemKey={marked} index={index} repository={repositoryOf(route.project, pulls)} groups={groups} route={route} />
+    <ItemDetails key={marked} itemKey={marked} index={index} groups={groups} route={route} />
   )
   // A cancelled item has no box and no phase panel; its details stand alone.
   const alone = !phase && marked !== null && (
-    <aside data-testid="panel" aria-label="Item" className="absolute inset-0 z-10 flex flex-col bg-card sm:static sm:w-80 sm:shrink-0 sm:border-l xl:w-[26rem]">
+    <aside tabIndex={-1} data-testid="panel" aria-label="Item" className="absolute inset-0 z-10 flex flex-col bg-card sm:static sm:w-80 sm:shrink-0 sm:border-l xl:w-[26rem]">
       <Button variant="ghost" size="icon-lg" className="mt-1 mr-2 self-end" aria-label="Close the item" onClick={closeItem}>
         <X />
       </Button>
@@ -137,10 +143,25 @@ export function ProjectPage({ items, groups, route, pulls }: Props) {
     </aside>
   )
 
+  // A panel that lies over the list or the graph takes the focus, and what it covers is inert.
+  const covered = (phase !== undefined && (phone || route.graph)) || (!phase && marked !== null && phone)
+  const before = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    if (!covered) return
+    const panel = stage?.querySelector<HTMLElement>('[data-testid="panel"]')
+    if (!panel || panel.contains(document.activeElement)) return
+    if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) before.current = document.activeElement
+    panel.focus({ preventScroll: true })
+  }, [covered, stage, route.phase, route.item])
+  useEffect(() => {
+    if (covered) return
+    const held = before.current
+    before.current = null
+    if (held?.isConnected && (document.activeElement === document.body || document.activeElement === null)) held.focus({ preventScroll: true })
+  }, [covered])
+
   if (!tree.groups.length && marked === null) return <Note>There is nothing to show for this project in the plan.</Note>
 
-  // Only a step of the reader narrows the view; an address shows all of what it holds.
-  const fitTo = lastOpened.current !== null && open.has(lastOpened.current) ? lastOpened.current : null
   const list = <GroupList tree={tree} open={open} selected={route.phase} toggle={toggle} openPhase={openPhase} />
 
   return (
@@ -171,7 +192,7 @@ export function ProjectPage({ items, groups, route, pulls }: Props) {
         </div>
       </div>
       <div ref={setStage} className="relative flex min-h-0 flex-1">
-        <div className="relative min-w-0 flex-1 overflow-auto">
+        <div inert={covered} className="relative min-w-0 flex-1 overflow-auto">
           {!drawn ? (
             list
           ) : shown?.error ? (
@@ -183,6 +204,9 @@ export function ProjectPage({ items, groups, route, pulls }: Props) {
             <Canvas
               key={route.project}
               sceneKey={shown!.key}
+              pending={shown!.pending}
+              open={[...shown!.open].join(",")}
+              heads={heads}
               label={`Groups and phases of ${name}`}
               nodes={nodes}
               nodeTypes={nodeTypes}
@@ -192,7 +216,6 @@ export function ProjectPage({ items, groups, route, pulls }: Props) {
               path={path}
               arrowsOf={arrowsOf}
               selected={route.phase === null ? null : phaseBox(route.phase)}
-              focusBox={fitTo === null ? null : groupBox(fitTo)}
               wanted={wanted}
             />
           ) : (

@@ -1,4 +1,4 @@
-import type { Agent, AgentsFile } from "@/data/agents"
+import type { Agent, AgentsFile, Amount, Resources } from "@/data/agents"
 import type { Item, HostSample } from "@/data/plan"
 import { bytes } from "@/lib/format"
 import type { ItemIndex } from "./details"
@@ -20,10 +20,43 @@ export interface HostCard {
   readable: boolean
   reason: string | null
   collectedAt: string | null
+  lastContactAt: string | null
   failed: { source: string; reason: string }[]
+  /** The fleet sample of the plan. */
   load: { cpu: string | null; ram: string | null; disk: string | null }
+  /** What the agent file says about use and allowance. */
+  resources: Resources | null
   runs: Run[]
 }
+
+export interface Meter {
+  label: string
+  text: string
+  /** Used part of what is allowed, 0 to 1; null without both numbers. */
+  share: number | null
+}
+
+const figure = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1))
+
+function meter(label: string, unit: string, { used, allowed, total }: Amount, machine: boolean): Meter {
+  const main =
+    used !== null && allowed !== null
+      ? `${figure(used)} of ${figure(allowed)} ${unit}`
+      : used !== null
+        ? `${figure(used)} ${unit} used, allowance not measured`
+        : allowed !== null
+          ? `use not measured, ${figure(allowed)} ${unit} allowed`
+          : "not measured"
+  const size = !machine ? "" : total !== null ? `, machine has ${figure(total)}` : main === "not measured" ? "" : ", machine size not measured"
+  return { label, text: main + size, share: used !== null && allowed !== null && allowed > 0 ? Math.min(used / allowed, 1) : null }
+}
+
+export const meters = (r: Resources): Meter[] => [
+  meter("Cores", "cores", r.cores, true),
+  meter("Memory", "GB memory", r.memoryGb, true),
+  meter("Disk", "GB disk", r.diskGb, true),
+  meter("Places", "places", r.places, false),
+]
 
 const REASONS: Record<string, string> = {
   not_collected: "Its agents have not been collected.",
@@ -52,11 +85,14 @@ function run(agent: Agent, index: ItemIndex): Run {
   }
 }
 
-/** One card per host that the agent file or the fleet part of the plan names. */
-export function hostCards(file: AgentsFile, fleet: HostSample[], index: ItemIndex): HostCard[] {
+/**
+ * One card per host that the agent file or the fleet part of the plan names. Without a list of
+ * agents the hosts of the fleet part still stand.
+ */
+export function hostCards(file: AgentsFile | null, fleet: HostSample[], index: ItemIndex): HostCard[] {
   const samples = new Map(fleet.map((s) => [s.host, s]))
-  const load = (host: string): HostCard["load"] => {
-    const s = samples.get(host)
+  const load = (id: string): HostCard["load"] => {
+    const s = samples.get(id)
     const size = (value: number | null | undefined) => (value == null ? null : bytes(value))
     return {
       cpu: s?.cpuPercent == null ? null : `${Math.round(s.cpuPercent)} %`,
@@ -64,19 +100,27 @@ export function hostCards(file: AgentsFile, fleet: HostSample[], index: ItemInde
       disk: size(s?.diskFreeBytes),
     }
   }
-  const cards: HostCard[] = file.hosts.map((h) => ({
-    host: h.host,
-    readable: h.readable,
-    reason: h.readable ? null : reasonWords(h.reason),
-    collectedAt: h.collectedAt,
-    failed: h.failedSources.map((f) => ({ source: f.source, reason: reasonWords(f.reason) })),
-    load: load(h.host),
-    runs: h.agents.map((a) => run(a, index)).sort((a, b) => (a.ageS ?? Infinity) - (b.ageS ?? Infinity)),
-  }))
-  const known = new Set(cards.map((c) => c.host))
+  const known = new Set<string>()
+  const cards: HostCard[] = (file?.hosts ?? []).map((h) => {
+    // The id the file gives, else exactly the name; nothing is guessed.
+    const id = h.hostId ?? h.host
+    known.add(id)
+    return {
+      host: h.host,
+      readable: h.readable,
+      reason: h.readable ? null : reasonWords(h.reason),
+      collectedAt: h.collectedAt,
+      lastContactAt: h.lastContactAt,
+      failed: h.failedSources.map((f) => ({ source: f.source, reason: reasonWords(f.reason) })),
+      load: load(id),
+      resources: h.resources,
+      runs: h.agents.map((a) => run(a, index)).sort((a, b) => (a.ageS ?? Infinity) - (b.ageS ?? Infinity)),
+    }
+  })
   for (const { host } of fleet) {
     if (known.has(host)) continue
-    cards.push({ host, readable: false, reason: "No data about its agents.", collectedAt: null, failed: [], load: load(host), runs: [] })
+    const reason = file ? "No data about its agents." : "No list of agents."
+    cards.push({ host, readable: false, reason, collectedAt: null, lastContactAt: null, failed: [], load: load(host), resources: null, runs: [] })
   }
   return cards.sort((a, b) => Number(b.readable) - Number(a.readable) || a.host.localeCompare(b.host))
 }

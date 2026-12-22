@@ -9,7 +9,7 @@ export function listOrder(items: Item[]): Item[] {
   return [...items].sort(
     (a, b) =>
       Number(a.state === "done") - Number(b.state === "done") ||
-      b.priority - a.priority ||
+      (b.priority ?? 0) - (a.priority ?? 0) ||
       (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") ||
       a.key.localeCompare(b.key),
   )

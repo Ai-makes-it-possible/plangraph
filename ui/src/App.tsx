@@ -1,10 +1,11 @@
 import { useEffect, useMemo } from "react"
 import { noGroups, phaseKey, projectName, resolvePhase, type GroupsFile } from "@/data/groups"
-import type { Item } from "@/data/plan"
-import { useData } from "@/data/useData"
+import type { Failure, Loaded } from "@/data/load"
+import type { Item, PlanFile } from "@/data/plan"
+import { useData, type Data } from "@/data/useData"
 import { navigate, parseHash, projectRoute, redirect, useHash, type Route } from "@/lib/route"
 import { jumpTo } from "@/model/jump"
-import { OTHER, OTHER_NAME } from "@/model/tree"
+import { OTHER, OTHER_NAME, placeOf } from "@/model/tree"
 import { NowPage } from "@/pages/NowPage"
 import { ProjectList } from "@/pages/ProjectList"
 import { ProjectPage } from "@/pages/ProjectPage"
@@ -35,17 +36,39 @@ function pathOf(route: Route, groups: GroupsFile): Crumb[] {
 
 const NO_ITEMS: Item[] = []
 
+/** The address names an item: phase and group are where the item stands now, not what the address said. */
+function follow(route: Route, items: Item[], groups: GroupsFile): Route {
+  if (route.page !== "project" || route.item === null) return route
+  const item = items.find((i) => i.key === `${route.project}:${route.item}`)
+  if (!item) return route
+  if (item.state === "cancelled") return route.phase === null ? route : { ...route, phase: null }
+  const { group, phase } = placeOf(item, groups)
+  if (phase === route.phase) return route
+  return { ...route, phase, open: [...new Set([...route.open, group])] }
+}
+
+/** Why a file is not there, in one sentence; `name` is the file. */
+export const unavailable = (file: Loaded<unknown> & { ok: false }, what: string, name: string) =>
+  file.reason === "missing" ? `No data about ${what} yet.` : `${name} could not be read.`
+
 export function App() {
   const hash = useHash()
   const data = useData()
   const plan = data.plan?.ok ? data.plan.data : null
   const groups = useMemo(() => (data.groups?.ok ? data.groups.data : noGroups()), [data.groups])
-  const route = useMemo(() => {
+  const { route, moved } = useMemo(() => {
     const asked = parseHash(hash)
+    // Without the groups the place of an item is not known yet.
+    if (asked.page !== "project" || !data.groups) return { route: asked, moved: false }
     // An old phase name of an address opens the box that holds it now.
-    if (asked.page !== "project" || asked.phase === null) return asked
-    return { ...asked, phase: resolvePhase(groups, asked.project, asked.phase) }
-  }, [hash, groups])
+    const named = asked.phase === null ? asked : { ...asked, phase: resolvePhase(groups, asked.project, asked.phase) }
+    const route = follow(named, plan?.items ?? NO_ITEMS, groups)
+    return { route, moved: route !== named }
+  }, [hash, data.groups, groups, plan])
+  // The address is corrected without a new history entry.
+  useEffect(() => {
+    if (moved) redirect(route)
+  }, [moved, route])
   // Hidden projects are not searched.
   const searched = useMemo(() => plan?.items.filter((i) => !groups.projects.get(i.project)?.hidden) ?? NO_ITEMS, [plan, groups])
   // The old page's address becomes the address of the item in its project.
@@ -55,7 +78,6 @@ export function App() {
     const item = plan.items.find((i) => i.key === oldKey)
     if (item) redirect(jumpTo(item, groups, { page: "projects" }))
   }, [oldKey, plan, data.groups])
-  const pulls = data.pulls?.ok ? data.pulls.data : null
   return (
     <Shell
       route={route}
@@ -71,37 +93,57 @@ export function App() {
         />
       }
     >
-      {!data.plan || !data.groups ? (
-        <Note>Loading the plan…</Note>
-      ) : !data.plan.ok ? (
-        <Note>{data.plan.reason === "missing" ? "No data about the plan yet." : "The plan file could not be read."}</Note>
-      ) : (
-        <div className="flex h-full flex-col">
-          {!data.groups.ok && <GroupsNote reason={data.groups.reason} />}
-          {data.plan.data.unreadable > 0 && <Note>{data.plan.data.unreadable} entries of the plan could not be read and are not shown.</Note>}
-          <div className="min-h-0 flex-1 overflow-auto">
-          {route.page === "project" ? (
-            <ProjectPage key={route.project} items={data.plan.data.items} groups={groups} route={route} pulls={pulls} />
-          ) : route.page === "now" ? (
-            <NowPage plan={data.plan.data} agents={data.agents} groups={groups} />
-          ) : route.page === "pulls" ? (
-            <PullsPage pulls={data.pulls} items={data.plan.data.items} groups={groups} />
-          ) : route.page === "item" ? (
-            !data.plan.data.items.some((i) => i.key === route.key) && <Note>There is no item {route.key} in the plan.</Note>
-          ) : (
-            <ProjectList items={data.plan.data.items} groups={groups} />
-          )}
-          </div>
-        </div>
-      )}
+      <div className="flex h-full flex-col">
+        <Page route={route} data={data} plan={plan} groups={groups} />
+      </div>
     </Shell>
   )
 }
 
-function GroupsNote({ reason }: { reason: "missing" | "broken" }) {
+/** Every page shows what it can without the files it does not need. */
+function Page({ route, data, plan, groups }: { route: Route; data: Data; plan: PlanFile | null; groups: GroupsFile }) {
+  const planNote = !data.plan ? "Loading the plan…" : data.plan.ok ? null : unavailable(data.plan, "the plan", "plan.json")
+  const unread = plan && plan.unreadable > 0 && <Note>{plan.unreadable} entries of plan.json could not be read and are not shown.</Note>
+  // The pages of agents and pull requests stand without the plan; only the links to items need it.
+  if (route.page === "now" || route.page === "pulls") {
+    return (
+      <>
+        {planNote && <Note>{planNote} Items are not linked.</Note>}
+        {unread}
+        <div className="min-h-0 flex-1 overflow-auto">
+          {route.page === "now" ? (
+            <NowPage plan={plan} agents={data.agents} groups={groups} />
+          ) : (
+            <PullsPage pulls={data.pulls} items={plan?.items ?? NO_ITEMS} groups={groups} />
+          )}
+        </div>
+      </>
+    )
+  }
+  // Names, hidden projects and grouping come from the groups file, so these pages wait for it.
+  if (!plan || !data.groups) return <Note>{planNote ?? "Loading the groups…"}</Note>
+  return (
+    <>
+      {!data.groups.ok && <GroupsNote reason={data.groups.reason} />}
+      {groups.unreadable > 0 && <Note>{groups.unreadable} entries of groups.json could not be read and are skipped.</Note>}
+      {unread}
+      <div className="min-h-0 flex-1 overflow-auto">
+        {route.page === "project" ? (
+          <ProjectPage key={route.project} items={plan.items} groups={groups} route={route} />
+        ) : route.page === "item" ? (
+          !plan.items.some((i) => i.key === route.key) && <Note>There is no item {route.key} in the plan.</Note>
+        ) : (
+          <ProjectList items={plan.items} groups={groups} />
+        )}
+      </div>
+    </>
+  )
+}
+
+function GroupsNote({ reason }: { reason: Failure }) {
   return (
     <p data-testid="groups-note" className="border-b bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground sm:px-4">
-      {reason === "missing" ? "No data about groups yet" : "The groups file could not be read"}: every phase stands in “{OTHER_NAME}”.
+      {reason === "missing" ? "No data about groups yet" : "groups.json could not be read"}: every phase stands in “{OTHER_NAME}”.
     </p>
   )
 }

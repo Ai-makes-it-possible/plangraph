@@ -26,13 +26,17 @@ export function PullsPage({ pulls, items, groups }: { pulls: Loaded<PullsFile> |
 
   if (!pulls) return <Note>Loading the pull requests…</Note>
   if (!pulls.ok) {
-    return <Note>{pulls.reason === "missing" ? "No data about pull requests yet." : "The pull request file could not be read."}</Note>
+    return <Note>{pulls.reason === "missing" ? "No data about pull requests yet." : "pull-requests.json could not be read."}</Note>
   }
+  const { error, lastGoodAt, unreadable } = pulls.data
+  // Without a list that was once complete, or with rows that cannot be read, none is not zero.
+  const unknown = (error !== null && lastGoodAt === null) || unreadable > 0
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-4 p-3 sm:p-4">
       <h1 className="sr-only">Pull requests</h1>
       <DataTime file={pulls.data} now={now} />
-      {!grouped.length && <Note>No open pull request.</Note>}
+      {unreadable > 0 && <p className="text-sm text-warn">{unreadable} entries of pull-requests.json could not be read and are not shown.</p>}
+      {!grouped.length && <Note>{unknown ? "How many pull requests are open is not known." : "No open pull request."}</Note>}
       {grouped.map((group) => (
         <section key={group.waitsFor} className="rounded-xl border bg-card">
           <h2 className="border-b px-3 py-2 text-sm font-bold">
@@ -55,10 +59,11 @@ function DataTime({ file, now }: { file: PullsFile; now: number }) {
   if (file.error === null) {
     return <p className="text-xs text-muted-foreground">{age === null ? "Time of this data unknown." : `List as of ${duration(age)} ago.`}</p>
   }
-  const at = age === null ? null : day(new Date(stamp!).toISOString())
+  const at = day(stamp)
   return (
     <p className="text-sm text-warn">
-      The list could not be updated: {at === null ? "the time of this older list is unknown." : `it is from ${at} UTC (${duration(age!)} ago).`}
+      The list could not be updated:{" "}
+      {at === null ? "the time of an older list is unknown." : `it is from ${at} UTC${age === null ? "" : ` (${duration(age)} ago)`}.`}
     </p>
   )
 }

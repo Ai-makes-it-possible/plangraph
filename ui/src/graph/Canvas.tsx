@@ -8,6 +8,8 @@ import {
   ReactFlowProvider,
   useNodesState,
   useReactFlow,
+  useReactFlowStoreApi,
+  useViewport,
   useViewportStore,
   type Node,
   type NodeProps,
@@ -16,10 +18,10 @@ import {
 import "@xyflow/react/dist/style.css"
 import { Maximize } from "lucide-react"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type KeyboardEvent } from "react"
-import type { Rect } from "@/model/geometry"
+import { boundsOf, type Rect } from "@/model/geometry"
 import { isArrowKey, nextBox } from "@/model/nav"
-import type { Link } from "@/model/scene"
-import { focusView } from "@/model/view"
+import { AREA, groupBox, type Link } from "@/model/scene"
+import { fitView, focusView, keepCentre, pinnedNames, reveal, revealIn, startView, type Size, type View } from "@/model/view"
 import { FlowEdge, TONE, type FlowEdgeType } from "./FlowEdge"
 
 const MIN_ZOOM = 0.05
@@ -58,6 +60,10 @@ const edgeTypes = { flow: FlowEdge }
 export interface CanvasProps {
   /** Changes whenever other boxes or positions are shown. */
   sceneKey: string
+  /** A newer scene is being laid out. */
+  pending?: boolean
+  /** Ids of the groups this scene shows open. */
+  open?: string
   label: string
   nodes: CanvasNode[]
   nodeTypes: NodeTypes
@@ -66,10 +72,12 @@ export interface CanvasProps {
   path: (link: Link) => string
   arrowsOf: (box: string) => Link[]
   selected: string | null
-  /** The box to show when the whole would be too small to read. */
-  focusBox: string | null
-  /** The zoom below which the text of a box cannot be read. */
+  /** The zoom below which the text of a box cannot be read, when a group is opened. */
   readable: number
+  /** The view is never smaller than this; it then shows the beginning, or the picked box. */
+  floor?: number
+  /** Name and colour of the open areas, which stay at the top edge while their own head is off the screen. */
+  heads?: Map<string, { name: string; hue: number }>
   /** Told whether any arrow is drawn. */
   onArrows?: (some: boolean) => void
   /** Box to move the keyboard focus to once it is on screen. */
@@ -87,18 +95,194 @@ export function Canvas(props: CanvasProps) {
 const inside = (box: Rect, outer: Rect) =>
   box.x >= outer.x && box.y >= outer.y && box.x + box.width <= outer.x + outer.width && box.y + box.height <= outer.y + outer.height
 
-function Flow({ sceneKey, label, nodes, nodeTypes, links, path, arrowsOf, selected, focusBox, wanted, readable, onArrows }: CanvasProps) {
-  const chosen = useRef(selected)
-  chosen.current = selected
-  const [hover, setHover] = useState<string | null>(null)
-  const [focus, setFocus] = useState<string | null>(null)
-  const [ready, setReady] = useState<string | null>(null)
-  const root = useRef<HTMLDivElement>(null)
+const areaOf = (nodes: CanvasNode[], box: CanvasNode) => nodes.find((n) => n.type === "area" && n !== box && inside(box.rect, n.rect))?.rect
+
+const onScreen = (box: Rect, view: View, size: Size) =>
+  box.x * view.zoom + view.x < size.width &&
+  (box.x + box.width) * view.zoom + view.x > 0 &&
+  box.y * view.zoom + view.y < size.height &&
+  (box.y + box.height) * view.zoom + view.y > 0
+
+interface Painted extends Size {
+  key: string
+  nodes: CanvasNode[]
+}
+
+/**
+ * The view moves only when the reader opens a group or a phase, and then only as far as needed.
+ * A panel or a window that changes its size keeps the centre and the zoom.
+ */
+function useView({ sceneKey, open, nodes, selected, readable, floor }: CanvasProps) {
   const width = useViewportStore((s) => s.width)
   const height = useViewportStore((s) => s.height)
-  const { setViewport } = useReactFlow()
-  const moved = useRef(false)
+  const { viewportStore } = useReactFlowStoreApi()
+  const { setViewport, getViewport } = useReactFlow()
+  const painted = useRef<Painted | null>(null)
+  const [ready, setReady] = useState<string | null>(null)
+  const latest = useRef({ nodes, selected, open })
+  latest.current = { nodes, selected, open }
+  // Where a running move ends; the viewport itself is still on the way there.
+  const goal = useRef<{ view: View; until: number } | null>(null)
+  const revealing = useRef(false)
 
+  const current = useCallback(
+    (): View => (goal.current && performance.now() < goal.current.until ? goal.current.view : getViewport()),
+    [getViewport],
+  )
+  const move = useCallback(
+    (view: View, animate = true) => {
+      const still = !animate || matchMedia("(prefers-reduced-motion: reduce)").matches
+      goal.current = { view, until: performance.now() + (still ? 0 : MOVE_MS) }
+      void setViewport(view, { duration: still ? 0 : MOVE_MS })
+    },
+    [setViewport],
+  )
+
+  /** All of the picture, or what of it can be read. */
+  const whole = useCallback(
+    (boxes: CanvasNode[], size: Size) => {
+      const rects = boxes.map((n) => n.rect)
+      if (floor === undefined) return fitView(boundsOf(rects), size)
+      return startView(rects, boxes.findIndex((n) => n.id === latest.current.selected), size, floor)
+    },
+    [floor],
+  )
+
+  /** An opened box with its neighbours, at a readable size. */
+  const opening = useCallback(
+    (boxes: CanvasNode[], box: CanvasNode, size: Size) => {
+      // Boxes inside the opened one, or around it, are no neighbours of it.
+      const seen = boxes.filter((n) => n === box || (!inside(n.rect, box.rect) && !inside(box.rect, n.rect)))
+      const keep = boxes.find((n) => n.id === latest.current.selected && inside(n.rect, box.rect))?.rect
+      return focusView(seen.map((n) => n.rect), seen.indexOf(box), size, readable, keep)
+    },
+    [readable],
+  )
+
+  const step = useCallback(
+    (was: Painted, boxes: CanvasNode[], size: Size): View => {
+      if (floor !== undefined) return whole(boxes, size)
+      const areas = boxes.filter((n) => n.type === "area")
+      const opened = areas.filter((a) => !was.nodes.some((n) => n.id === a.id && n.type === "area"))
+      if (opened.length > 1) return whole(boxes, size)
+      const box = opened[0]
+      if (box) return opening(boxes, box, size)
+      // A group was closed: what the reader looked at stays where it was.
+      const from = keepCentre(current(), was, size)
+      const same = was.nodes.filter((n) => boxes.some((m) => m.id === n.id))
+      const closed = same.filter((n) => n.type === "area" && boxes.some((m) => m.id === n.id && m.type !== "area"))
+      const anchor = closed.find((n) => onScreen(n.rect, from, size)) ?? closed[0] ?? same[0]
+      if (!anchor) return whole(boxes, size)
+      const now = boxes.find((n) => n.id === anchor.id)!
+      const view = { zoom: from.zoom, x: from.x + (anchor.rect.x - now.rect.x) * from.zoom, y: from.y + (anchor.rect.y - now.rect.y) * from.zoom }
+      // What was closed is brought back where the reader was far inside it.
+      const seen = closed.length ? reveal(view, now.rect, size) : view
+      return boxes.some((n) => onScreen(n.rect, seen, size)) ? seen : whole(boxes, size)
+    },
+    [floor, whole, opening, current],
+  )
+
+  // A picked box is brought into view; the size is read after the panel it opens has taken its place.
+  useLayoutEffect(() => {
+    if (selected === null || !painted.current) return
+    revealing.current = true
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        revealing.current = false
+        const was = painted.current!
+        const { width, height } = viewportStore.getState()
+        const size = { width, height }
+        const view = keepCentre(current(), was, size)
+        painted.current = { ...was, width, height }
+        const box = latest.current.nodes.find((n) => n.id === selected)
+        move(box ? revealIn(view, box.rect, areaOf(latest.current.nodes, box), size) : view)
+      })
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      revealing.current = false
+    }
+  }, [selected, viewportStore, current, move])
+
+  // Positions change only with the scene, so hovering does not move the view.
+  useEffect(() => {
+    if (!width || !height) return
+    const size = { width, height }
+    const boxes = latest.current.nodes
+    const was = painted.current
+    if (!was) {
+      // A picture that starts with open groups starts at the last one opened.
+      const last = latest.current.open?.split(",").at(-1)
+      const area = last ? boxes.find((n) => n.type === "area" && n.id === groupBox(last)) : undefined
+      const view = area ? opening(boxes, area, size) : whole(boxes, size)
+      const box = boxes.find((n) => n.id === latest.current.selected)
+      move(box ? revealIn(view, box.rect, areaOf(boxes, box), size) : view, false)
+    } else if (was.key !== sceneKey) {
+      move(step(was, boxes, size))
+    } else if (revealing.current) {
+      return
+    } else if (was.width !== width || was.height !== height) {
+      move(keepCentre(current(), was, size), false)
+    }
+    painted.current = { key: sceneKey, nodes: boxes, width, height }
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setReady(sceneKey))
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [sceneKey, width, height, whole, opening, step, current, move])
+
+  const fit = useCallback(() => {
+    if (width && height) move(whole(latest.current.nodes, { width, height }))
+  }, [width, height, whole, move])
+
+  /** Keeps a box that the keyboard reaches on screen. */
+  const show = useCallback(
+    (id: string) => {
+      const box = latest.current.nodes.find((n) => n.id === id)
+      if (!box || !width || !height) return
+      const from = current()
+      // Of an open area only its head takes the focus.
+      const view =
+        box.type === "area"
+          ? reveal(from, { ...box.rect, height: AREA.head }, { width, height })
+          : revealIn(from, box.rect, areaOf(latest.current.nodes, box), { width, height })
+      if (view.x !== from.x || view.y !== from.y) move(view)
+    },
+    [width, height, current, move],
+  )
+
+  return { ready, fit, show }
+}
+
+function PinnedNames({ nodes, heads }: { nodes: CanvasNode[]; heads: NonNullable<CanvasProps["heads"]> }) {
+  const view = useViewport()
+  const width = useViewportStore((s) => s.width)
+  const height = useViewportStore((s) => s.height)
+  return pinnedNames(
+    nodes.filter((n) => n.type === "area"),
+    view,
+    { width, height },
+  ).map(({ id, left, width }) => (
+    <p
+      key={id}
+      aria-hidden
+      data-testid="pinned-name"
+      data-hue={heads.get(id)?.hue}
+      className="hue-head pointer-events-none absolute top-0 z-[4] flex min-h-9 items-center border-b px-3 text-sm leading-5 font-bold [overflow-wrap:anywhere]"
+      style={{ left, width }}
+    >
+      {heads.get(id)?.name}
+    </p>
+  ))
+}
+
+function Flow(props: CanvasProps) {
+  const { sceneKey, pending, open, label, nodes, nodeTypes, links, path, arrowsOf, selected, wanted, floor, heads, onArrows } = props
+  const [hover, setHover] = useState<string | null>(null)
+  const [focus, setFocus] = useState<string | null>(null)
+  const root = useRef<HTMLDivElement>(null)
+  const { ready, fit, show } = useView(props)
+  const placing = useRef(false)
   const present = useMemo(() => new Set(nodes.map((n) => n.id)), [nodes])
   const active = [hover, focus, selected].find((id) => id !== null && present.has(id)) ?? null
   const shown = useMemo(() => (active === null ? [] : arrowsOf(active)), [active, arrowsOf])
@@ -177,39 +361,14 @@ function Flow({ sceneKey, label, nodes, nodeTypes, links, path, arrowsOf, select
   const some = edges.length > 0
   useEffect(() => onArrows?.(some), [some, onArrows])
 
-  const fit = useCallback(
-    (focus: string | null) => {
-      if (!width || !height || !nodes.length) return
-      const opened = nodes.find((n) => n.id === focus)
-      // Boxes inside the opened one, or around it, are no neighbours of it.
-      const seen = nodes.filter((n) => n === opened || !opened || (!inside(n.rect, opened.rect) && !inside(opened.rect, n.rect)))
-      // The selected box inside the opened one stays in view.
-      const keep = nodes.find((n) => n.id === chosen.current && opened && inside(n.rect, opened.rect))?.rect
-      const next = focusView(seen.map((n) => n.rect), opened ? seen.indexOf(opened) : -1, { width, height }, readable, keep)
-      const still = matchMedia("(prefers-reduced-motion: reduce)").matches
-      void setViewport(next, { duration: moved.current && !still ? MOVE_MS : 0 })
-      moved.current = true
-    },
-    [width, height, nodes, readable, setViewport],
-  )
-
-  // Positions change only with the scene, so hovering does not refit.
-  const latest = useRef(() => {})
-  latest.current = () => fit(focusBox)
-  useEffect(() => {
-    if (!width || !height) return
-    latest.current()
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => setReady(sceneKey))
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [sceneKey, width, height])
-
   useEffect(() => {
     if (!wanted || ready !== sceneKey) return
     const held = document.activeElement
     if (held && held !== document.body && !root.current?.contains(held)) return
+    // The step that asked for this focus has placed the view already.
+    placing.current = true
     root.current?.querySelector<HTMLElement>(`[data-box="${CSS.escape(wanted)}"]`)?.focus({ preventScroll: true })
+    placing.current = false
   }, [wanted, ready, sceneKey])
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -235,11 +394,17 @@ function Flow({ sceneKey, label, nodes, nodeTypes, links, path, arrowsOf, select
       data-testid="graph"
       data-ready={ready ?? undefined}
       data-scene={sceneKey}
-      className="size-full"
+      data-pending={pending || undefined}
+      data-open={open}
+      className="relative size-full"
       onKeyDown={onKeyDown}
       onPointerOver={(e) => e.pointerType === "mouse" && setHover(boxOfEvent(e.target))}
       onPointerLeave={() => setHover(null)}
-      onFocus={(e) => setFocus(e.target.matches(":focus-visible") ? boxOfEvent(e.target) : null)}
+      onFocus={(e) => {
+        const box = e.target.matches(":focus-visible") ? boxOfEvent(e.target) : null
+        setFocus(box)
+        if (box !== null && !placing.current) show(box)
+      }}
       onBlur={() => setFocus(null)}
     >
       <ReactFlow
@@ -248,7 +413,7 @@ function Flow({ sceneKey, label, nodes, nodeTypes, links, path, arrowsOf, select
         edges={edges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
-        minZoom={MIN_ZOOM}
+        minZoom={floor ?? MIN_ZOOM}
         maxZoom={2}
         nodesDraggable={false}
         nodesConnectable={false}
@@ -260,11 +425,12 @@ function Flow({ sceneKey, label, nodes, nodeTypes, links, path, arrowsOf, select
         onScroll={(e) => e.currentTarget.scrollTo(0, 0)}
       >
         <Controls showInteractive={false} showFitView={false} showZoom={false} position="top-right">
-          <ControlButton onClick={() => fit(null)} title="Fit the graph" aria-label="Fit the graph">
+          <ControlButton onClick={fit} title="Fit the graph" aria-label="Fit the graph">
             <Maximize />
           </ControlButton>
         </Controls>
       </ReactFlow>
+      {heads && <PinnedNames nodes={nodes} heads={heads} />}
     </div>
   )
 }

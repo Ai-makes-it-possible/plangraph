@@ -26,7 +26,7 @@ export function projectRows(items: Item[], groups: GroupsFile): ProjectRow[] {
       rows.set(item.project, row)
     }
     count(row, item)
-    if (item.state === "open") row.priority = Math.max(row.priority ?? item.priority, item.priority)
+    if (item.state === "open" && item.priority !== null) row.priority = Math.max(row.priority ?? item.priority, item.priority)
   }
   for (const row of rows.values()) row.finished = groups.projects.get(row.name)?.finished === true || row.open + row.running === 0
   return [...rows.values()]

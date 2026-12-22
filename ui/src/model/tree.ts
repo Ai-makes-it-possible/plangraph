@@ -46,7 +46,11 @@ export interface Tree {
 export function placeOf(item: Item, groups: GroupsFile): Place {
   const phase = resolvePhase(groups, item.project, groups.itemPhases.get(item.key) ?? item.track ?? NO_PHASE)
   const group = groups.phases.get(phaseKey(item.project, phase)) ?? OTHER
-  return group !== OTHER && groups.unsorted.has(item.key) ? { phase: UNSORTED, group: OTHER } : { phase, group }
+  if (group === OTHER || !groups.unsorted.has(item.key)) return { phase, group }
+  // Another name for the box of the unsorted while a phase of a real group is called like it.
+  let box = UNSORTED
+  while (groups.phases.has(phaseKey(item.project, box))) box = `${box} (unsorted)`
+  return { phase: box, group: OTHER }
 }
 
 export function buildTree(items: Item[], project: string, file: GroupsFile): Tree {

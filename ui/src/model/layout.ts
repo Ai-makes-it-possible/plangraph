@@ -30,23 +30,33 @@ const GAP = 28
 /** Chains longer than this are folded. */
 const LONG_CHAIN = 12
 
-/** Number of nodes on the longest path; an edge that closes a cycle is not followed. */
+/** Number of nodes on the longest path; the nodes of a cycle count once each, in whatever order the edges come. */
 export function chainLength(edges: { source: string; target: string }[]): number {
   const next = new Map<string, string[]>()
   for (const { source, target } of edges) next.set(source, [...(next.get(source) ?? []), target])
-  const known = new Map<string, number>()
-  const walking = new Set<string>()
-  const from = (id: string): number => {
-    const hit = known.get(id)
-    if (hit !== undefined) return hit
-    if (walking.has(id)) return 0
-    walking.add(id)
-    const length = 1 + Math.max(0, ...(next.get(id) ?? []).map(from))
-    walking.delete(id)
-    known.set(id, length)
-    return length
+  // Tarjan: a part is complete when the walk returns to its first node, after all parts it leads to.
+  const found = new Map<string, number>()
+  const low = new Map<string, number>()
+  const open: string[] = []
+  const length = new Map<string, number>()
+  let longest = 0
+  const walk = (id: string) => {
+    const at = found.size
+    found.set(id, at)
+    low.set(id, at)
+    open.push(id)
+    for (const to of next.get(id) ?? []) {
+      if (!found.has(to)) walk(to)
+      if (!length.has(to)) low.set(id, Math.min(low.get(id)!, low.get(to)!))
+    }
+    if (low.get(id) !== at) return
+    const part = open.splice(open.indexOf(id))
+    const beyond = Math.max(0, ...part.flatMap((n) => (next.get(n) ?? []).map((to) => length.get(to) ?? 0)))
+    for (const n of part) length.set(n, part.length + beyond)
+    longest = Math.max(longest, part.length + beyond)
   }
-  return Math.max(0, ...[...next.keys()].map(from))
+  for (const id of next.keys()) if (!found.has(id)) walk(id)
+  return longest
 }
 
 /** Linked nodes in layers from left to right; the others in a grid below or beside. */

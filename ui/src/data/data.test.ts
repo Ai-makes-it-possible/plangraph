@@ -9,10 +9,10 @@ const reply = (body: string, status = 200, type = "application/json") => () =>
 describe("loading a file beside the page", () => {
   const read = (raw: unknown) => raw
 
-  test("a file is missing when the server has none, also when it answers with a page", async () => {
+  test("a file is missing when the server has none or answers with its page; a failed request is not that", async () => {
     expect(await loadFile("./x.json", read, reply("", 404))).toEqual({ ok: false, reason: "missing" })
     expect(await loadFile("./x.json", read, reply("<html>", 200, "text/html"))).toEqual({ ok: false, reason: "missing" })
-    expect(await loadFile("./x.json", read, () => Promise.reject(new Error("offline")))).toEqual({ ok: false, reason: "missing" })
+    expect(await loadFile("./x.json", read, () => Promise.reject(new Error("offline")))).toEqual({ ok: false, reason: "broken" })
   })
 
   test("a file is broken when it is no JSON or does not have the expected shape", async () => {
@@ -33,7 +33,7 @@ describe("plan.json", () => {
     expect(plan.unreadable).toBe(3)
     expect(plan.headSeq).toBe(7)
     expect(plan.items).toEqual([
-      expect.objectContaining({ key: "alpha:A", track: null, priority: 0, dependsOn: [], evidence: [], waitsOnOperator: false, description: "" }),
+      expect.objectContaining({ key: "alpha:A", track: null, priority: null, dependsOn: [], evidence: [], waitsOnOperator: false, description: "" }),
     ])
     expect(plan.fleet).toEqual([])
     expect(plan.agentsView).toBeNull()

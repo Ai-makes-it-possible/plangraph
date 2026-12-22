@@ -5,6 +5,7 @@ const executablePath = process.env.UI_BROWSER
 
 export default defineConfig({
   testDir: "tests",
+  globalSetup: "./tests/support/build.ts",
   workers: 1,
   forbidOnly: true,
   reporter: [["list"]],

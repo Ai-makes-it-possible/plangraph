@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test"
 import { harbourGroups, harbourItems, item, plan } from "./support/fixtures.ts"
+import { painted } from "./support/painted.ts"
 import { expect, noSidewaysOverflow, test, touchTargets, type App } from "./support/test.ts"
 
 const PROJECT = "#/project/harbour"
@@ -8,12 +9,6 @@ const phone = (page: Page) => (page.viewportSize()?.width ?? 0) < 640
 test.beforeEach(({ app }) => {
   app.files = { "plan.json": plan(harbourItems()), "groups.json": harbourGroups }
 })
-
-/** The graph has painted the scene it was last given. */
-const painted = (page: Page) =>
-  expect
-    .poll(() => page.getByTestId("graph").first().evaluate((el: HTMLElement) => el.dataset.ready === el.dataset.scene))
-    .toBe(true)
 
 /** Opens a project's graph; on the phone that is behind a button. */
 async function graph(app: App, page: Page, hash = PROJECT) {
@@ -99,6 +94,10 @@ test("UI-FLOW-L2: a group opens in place and closes by its name, Close all and E
   await wellPlaced(page, "interface")
   await page.getByRole("button", { name: "Close all" }).click()
   await expect(page.getByTestId("group-node")).toHaveCount(4)
+  // Closing does not move the view; the reader asks for all of it.
+  await painted(page)
+  await page.getByRole("button", { name: "Fit the graph" }).click()
+  await wellPlaced(page)
 
   await page.locator('[data-testid="group-node"][data-group="data"]').click()
   await expect(page.getByTestId("phase-node")).toHaveCount(3)

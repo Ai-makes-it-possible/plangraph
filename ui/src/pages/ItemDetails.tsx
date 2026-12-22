@@ -80,13 +80,11 @@ const unfinishedFirst = (deps: Dependency[]) =>
 export function ItemDetails({
   itemKey,
   index,
-  repository,
   groups,
   route,
 }: {
   itemKey: string
   index: ItemIndex
-  repository: string | null
 } & LinkContext) {
   const item = index.byKey.get(itemKey)
   if (!item) {
@@ -100,9 +98,9 @@ export function ItemDetails({
   const wait = waitsFor(item, index)
   const needs = unfinishedFirst(dependenciesOf(item, index))
   const neededBy = unfinishedFirst((index.dependents.get(item.key) ?? []).map((i) => ({ key: i.key, item: i })))
-  const rows = evidenceRows(item.evidence, repository)
+  const rows = evidenceRows(item.evidence)
   const facts = [
-    ["Priority", String(item.priority)],
+    ["Priority", item.priority === null ? null : String(item.priority)],
     ["Phase", placeOf(item, groups).phase],
     ["Role", item.role],
     ["Claimed by", item.claimedBy],

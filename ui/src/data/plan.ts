@@ -13,6 +13,10 @@ export interface Evidence {
   prs: number[]
   decision: string | null
   host: string | null
+  /** The hosts a deployment reached, each with the revision it runs. */
+  hosts: { host: string; revision: string | null }[]
+  /** The revisions a deployment landed. */
+  landings: string[]
 }
 
 export interface Review {
@@ -28,7 +32,7 @@ export interface Item {
   description: string
   state: ItemState
   track: string | null
-  priority: number
+  priority: number | null
   dependsOn: string[]
   doneCriteria: string | null
   waitsOnOperator: boolean
@@ -73,6 +77,8 @@ function readEvidence(value: unknown): Evidence {
     prs: [...new Set(prs)],
     decision: str(ref.id)?.startsWith("D-") ? str(ref.id) : str(ref.decision_id),
     host: str(ref.host),
+    hosts: Object.entries(raw(ref.hosts)).map(([host, revision]) => ({ host, revision: str(revision) })),
+    landings: strings(ref.landings),
   }
 }
 
@@ -89,7 +95,7 @@ function readItem(value: Raw): Item | null {
     description: str(value.description) ?? "",
     state,
     track: str(value.track),
-    priority: num(value.priority) ?? 0,
+    priority: num(value.priority),
     dependsOn: strings(value.depends_on),
     doneCriteria: str(value.done_criteria),
     waitsOnOperator: value.waits_on_operator === true,

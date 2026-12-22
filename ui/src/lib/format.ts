@@ -7,10 +7,14 @@ export function duration(seconds: number): string {
   return `${Math.floor(s / 86400)} days`
 }
 
-/** Seconds between a time stamp and now; null when there is no readable stamp. */
+/** How far two clocks may differ. */
+const SKEW_S = 120
+
+/** Seconds between a time stamp and now; null when there is no readable stamp, or it lies ahead. */
 export function secondsSince(stamp: string | null, now: number): number | null {
   const at = stamp ? Date.parse(stamp) : Number.NaN
-  return Number.isNaN(at) ? null : Math.max(0, (now - at) / 1000)
+  const seconds = (now - at) / 1000
+  return Number.isNaN(at) || seconds < -SKEW_S ? null : Math.max(0, seconds)
 }
 
 export function day(stamp: string | null): string | null {

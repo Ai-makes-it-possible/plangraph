@@ -2,7 +2,7 @@ import { Search as SearchIcon } from "lucide-react"
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { STATE } from "@/graph/states"
 import type { Item } from "@/data/plan"
-import { search } from "@/model/search"
+import { chosen, search } from "@/model/search"
 
 interface Props {
   items: Item[]
@@ -49,7 +49,8 @@ export function Search({ items, project, nameOf, pick }: Props) {
       const step = event.key === "ArrowDown" ? 1 : -1
       setActive((i) => (results.length ? (i + step + results.length) % results.length : 0))
     } else if (event.key === "Enter") {
-      choose(results[active])
+      // The rows on screen may still be those of what was typed before.
+      choose(chosen(items, query, { query: wanted, results }, active, project))
     } else if (event.key === "Escape") {
       event.preventDefault()
       setQuery("")

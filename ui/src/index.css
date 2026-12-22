@@ -125,9 +125,8 @@
 .box { transition: opacity 150ms; }
 .box-dim { opacity: 0.35; }
 
-/* One short, calm movement after a step; none for readers who ask for less motion. */
+/* New boxes and lines fade in; none for readers who ask for less motion. Boxes never glide: they would lie on one another. */
 @media (prefers-reduced-motion: no-preference) {
-  .react-flow__node { transition: transform 220ms ease-out; }
   .box, .flow-edge { animation: appear 220ms ease-out; }
 }
 @keyframes appear {

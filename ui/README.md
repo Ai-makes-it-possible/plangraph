@@ -21,10 +21,12 @@ The page reads files that lie beside its `index.html`:
 | --- | --- | --- |
 | `plan.json` | the published plan | the page says that there is no plan data |
 | `groups.json` | groups of phases (short and long names), project names, order, hidden, finished and paused projects, phases shown as one box, items not sorted yet | every phase stands in "Not sorted yet" |
-| `agents.json` | agents per host | the older `agents_view` of the plan is shown |
-| `pull-requests.json` | open pull requests; the item details use its repository for links | the page says that there is no data |
+| `agents.json` | agents per host; optional `host_id`, `last_contact_at` and `resources` (used, allowed and total cores, memory, disk; used and allowed places) | the older `agents_view` of the plan is shown, with its age |
+| `pull-requests.json` | open pull requests of one repository | the page says that there is no data |
 
-Each file is read and checked by one module in `src/data/`; no other code touches raw JSON.
+Each file is read and checked by one module in `src/data/`; no other code touches raw JSON. A file is
+absent only on 404 or when the start page comes back; a server fault, 20 s without an answer, a
+redirect or a wrong form make it "could not be read". A broken entry is skipped and counted.
 
 Addresses are in the hash, so no server rule is needed: `#/`, `#/now`, `#/pulls`,
 `#/project/<name>?open=<groups>&phase=<phase>&item=<id>&view=graph` and `#sel=<item key>`.

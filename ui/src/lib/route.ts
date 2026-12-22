@@ -30,7 +30,10 @@ function decode(part: string) {
 
 export function parseHash(hash: string): Route {
   const text = hash.replace(/^#/, "")
-  if (text.startsWith("sel=")) return { page: "item", key: decode(text.slice(4)) }
+  if (!text.startsWith("/")) {
+    const old = text.split("&").find((field) => field.startsWith("sel="))
+    if (old && old.length > 4) return { page: "item", key: decode(old.slice(4)) }
+  }
   const [path = "", query = ""] = text.replace(/^\//, "").split(/\?(.*)/s)
   const [head, ...rest] = path.split("/")
   if (head === "now") return { page: "now" }

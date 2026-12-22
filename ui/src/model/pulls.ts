@@ -18,7 +18,7 @@ export const REASON_GROUPS: { waitsFor: WaitsFor; title: string }[] = [
 export function reasonText({ waitsFor, detail, queuePosition }: PullRequest): string {
   const title = REASON_GROUPS.find((g) => g.waitsFor === waitsFor)!.title
   const more = (text: string) => (detail === null ? text : `${text}: ${detail}`)
-  if (waitsFor === "in_queue") return queuePosition === null ? "Waits in the queue" : `Waits in the queue at place ${queuePosition}`
+  if (waitsFor === "in_queue") return more(queuePosition === null ? "Waits in the queue" : `Waits in the queue at place ${queuePosition}`)
   if (waitsFor === "checks_running") return detail === null ? title : `${title} (${detail})`
   if (waitsFor === "finding_open" && detail !== null && /^\d+$/.test(detail)) {
     return `${plural(Number(detail), "finding")} ${detail === "1" ? "is" : "are"} open`

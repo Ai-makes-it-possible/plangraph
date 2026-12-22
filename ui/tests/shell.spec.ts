@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process"
 import { plan } from "./support/fixtures.ts"
 import { expect, noSidewaysOverflow, test, touchTargets } from "./support/test.ts"
 
@@ -6,7 +7,8 @@ test("UI-FLOW-TESTS: frame with page names, search, path, build stamp and data a
   for (const name of ["Projects", "Now", "Pull requests"]) {
     await expect(page.getByRole("link", { name, exact: true }).filter({ visible: true }).first()).toBeVisible()
   }
-  await expect(page.getByTestId("build-stamp")).toContainText("build ")
+  // The page under test is the one of this commit, not an older build.
+  await expect(page.getByTestId("build-stamp")).toContainText(`build ${execFileSync("git", ["rev-parse", "--short", "HEAD"]).toString().trim()}`)
   await expect(page.getByTestId("data-age")).toHaveAttribute("data-stale", "false")
   await expect(page.getByTestId("path")).toHaveText("Projects")
 
@@ -37,5 +39,5 @@ test("UI-FLOW-TESTS: a missing or broken plan gives a plain sentence", async ({ 
   await expect(page.getByText("No data about the plan yet.")).toBeVisible()
   app.files = { "plan.json": "{" }
   await page.reload()
-  await expect(page.getByText("The plan file could not be read.")).toBeVisible()
+  await expect(page.getByText("plan.json could not be read.")).toBeVisible()
 })

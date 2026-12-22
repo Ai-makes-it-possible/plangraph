@@ -57,7 +57,7 @@ test("WEB-NEXT-PULL-REQUESTS: a missing, broken or empty file is a sentence", as
 
   app.files["pull-requests.json"] = "{"
   await page.reload()
-  await expect(page.locator("main")).toContainText("The pull request file could not be read.")
+  await expect(page.locator("main")).toContainText("pull-requests.json could not be read.")
 
   app.files["pull-requests.json"] = pulls({ pull_requests: [] })
   await page.reload()

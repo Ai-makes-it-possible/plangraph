@@ -1,12 +1,14 @@
 import { Hand } from "lucide-react"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
 import type { Item } from "@/data/plan"
 import { spline, curve } from "@/model/curve"
 import { waitsForOwner } from "@/model/counts"
-import { workerEngine } from "@/model/engine"
+import { layoutJob, workerEngine } from "@/model/engine"
 import { ITEM_SIZE, itemView } from "@/model/items"
 import { layoutGraph, type Layout } from "@/model/layout"
+import { Recent } from "@/model/recent"
 import type { Link } from "@/model/scene"
+import { READABLE_ZOOM } from "@/model/view"
 import { Note } from "@/shell/Note"
 import { Canvas, nodeTypesOf, type BoxView, type CanvasNode } from "./Canvas"
 import { STATE } from "./states"
@@ -33,7 +35,7 @@ const ItemCard: BoxView = ({ id, data }) => {
       className={`size-full cursor-pointer rounded-lg bg-card text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring ${marked ? "ring-[3px] ring-ring" : ""}`}
     >
       <span className={`flex size-full flex-col overflow-hidden rounded-lg border px-3 py-1.5 ${state.tint}`}>
-        <span className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+        <span className="flex items-center justify-between gap-2 text-sm leading-5 text-muted-foreground">
           <span className="truncate font-mono">{item.id}</span>
           <span className="flex shrink-0 items-center gap-1">
             {waitsForOwner(item) && <Hand className="size-3 text-destructive" aria-label="waits for the owner" />}
@@ -41,39 +43,53 @@ const ItemCard: BoxView = ({ id, data }) => {
             {state.label}
           </span>
         </span>
-        <span className="mt-0.5 line-clamp-2 text-xs leading-4 break-words">{item.title}</span>
+        <span className="mt-0.5 line-clamp-2 text-sm leading-[18px] break-words">{item.title}</span>
       </span>
     </button>
   )
 }
 
 const nodeTypes = nodeTypesOf({ item: ItemCard })
-/** Laid out graphs are kept per phase, so going back is instant. */
-const kept = new WeakMap<Item[], Map<string, Layout>>()
+/** Laid out graphs are kept, so going back is instant. */
+const kept = new Recent<Layout>()
 
-export function ItemGraph({ items, marked, mark }: { items: Item[]; marked: string | null; mark: (item: Item) => void }) {
+export function ItemGraph({
+  items,
+  marked,
+  mark,
+  list,
+}: {
+  items: Item[]
+  marked: string | null
+  mark: (item: Item) => void
+  /** The same items as a list, for when there is no graph. */
+  list: ReactNode
+}) {
   // A marked item outside the first 150 takes the last place, which changes the graph.
   const view = useMemo(() => itemView(items, marked), [items, marked])
   const key = useMemo(() => view.shown.map((i) => i.key).join(" "), [view])
   const [result, setResult] = useState<{ key: string; layout?: Layout; error?: string }>()
 
   useEffect(() => {
-    let live = true
-    let known = kept.get(items)
-    if (!known) kept.set(items, (known = new Map()))
-    const hit = known.get(key)
+    const aspect = Math.max(0.6, innerWidth / Math.max(1, innerHeight))
+    const cache = JSON.stringify([key, aspect])
+    const hit = kept.get(cache)
     if (hit) {
       setResult({ key, layout: hit })
       return
     }
-    layoutGraph(workerEngine, {
-      nodes: view.shown.map((i) => ({ id: i.key, ...ITEM_SIZE })),
-      edges: view.links,
-      aspect: Math.max(0.6, innerWidth / Math.max(1, innerHeight)),
-      wrap: true,
-    }).then(
+    let live = true
+    const job = layoutJob("items", () =>
+      layoutGraph(workerEngine, {
+        nodes: view.shown.map((i) => ({ id: i.key, ...ITEM_SIZE })),
+        edges: view.links,
+        aspect,
+        wrap: true,
+      }),
+    )
+    job.done.then(
       (layout) => {
-        known.set(key, layout)
+        kept.set(cache, layout)
         if (live) setResult({ key, layout })
       },
       (error: unknown) => {
@@ -82,6 +98,7 @@ export function ItemGraph({ items, marked, mark }: { items: Item[]; marked: stri
     )
     return () => {
       live = false
+      job.drop()
     }
   }, [key])
 
@@ -117,7 +134,10 @@ export function ItemGraph({ items, marked, mark }: { items: Item[]; marked: stri
       </p>
       <div className="min-h-0 flex-1">
         {result?.key === key && result.error ? (
-          <Note>The graph could not be laid out: {result.error}. The list shows the same items.</Note>
+          <div className="h-full overflow-auto">
+            <Note>The graph could not be laid out: {result.error}. The list shows the same items.</Note>
+            {list}
+          </div>
         ) : layout ? (
           <Canvas
             sceneKey={key}
@@ -128,8 +148,8 @@ export function ItemGraph({ items, marked, mark }: { items: Item[]; marked: stri
             path={path}
             arrowsOf={arrowsOf}
             selected={marked !== null && rects.has(marked) ? marked : null}
-            focusBox={marked}
-            readable={0.55}
+            readable={READABLE_ZOOM}
+            floor={READABLE_ZOOM}
           />
         ) : (
           <Note>Laying out the graph…</Note>

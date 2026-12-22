@@ -33,8 +33,11 @@ export function PhasePanel({ phase, groupName, hue, marked, graph, setGraph, mar
   last.current = marked ?? last.current
   const at = last.current
   const markedAt = at === null ? -1 : ordered.findIndex((i) => i.key === at)
-  const [more, setMore] = useState(PAGE)
-  const length = Math.max(more, markedAt + 1)
+  const [range, setRange] = useState({ from: 0, to: PAGE })
+  // One page of the list, and the page of the marked item where that is another.
+  const shownFrom = markedAt >= 0 && (markedAt < range.from || markedAt >= range.to)
+  const from = shownFrom ? Math.floor(markedAt / PAGE) * PAGE : range.from
+  const to = shownFrom ? from + PAGE : range.to
   const current = useRef<HTMLButtonElement>(null)
 
   const reading = !graph && marked !== null
@@ -44,8 +47,56 @@ export function PhasePanel({ phase, groupName, hue, marked, graph, setGraph, mar
     else current.current?.scrollIntoView({ block: "nearest" })
   }, [marked, graph])
 
+  const list = (
+    <>
+      {from > 0 && (
+        <div className="p-3">
+          <Button variant="outline" className="h-10 w-full" onClick={() => setRange({ from: Math.max(0, from - PAGE), to })}>
+            Show {Math.min(PAGE, from)} earlier of {from}
+          </Button>
+        </div>
+      )}
+      <ul data-testid="item-list" className="divide-y">
+        {ordered.slice(from, to).map((item) => (
+          <li key={item.key}>
+            <button
+              ref={item.key === at ? current : undefined}
+              type="button"
+              data-testid="item-row"
+              data-key={item.key}
+              data-state={item.state}
+              aria-current={item.key === at || undefined}
+              onClick={() => mark(item)}
+              className="flex min-h-12 w-full flex-col gap-0.5 px-3 py-2 text-left outline-none hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset aria-[current=true]:bg-ring/15"
+            >
+              <span className="flex w-full items-center gap-2 text-xs text-muted-foreground">
+                <span className={`size-2 shrink-0 rounded-full ${STATE[item.state].dot}`} />
+                <span className="shrink-0">{STATE[item.state].label}</span>
+                <span className="min-w-0 truncate font-mono">{item.id}</span>
+                {waitsForOwner(item) && (
+                  <span className="ml-auto flex shrink-0 items-center gap-1 font-medium text-destructive">
+                    <Hand className="size-3" aria-hidden /> waits for the owner
+                  </span>
+                )}
+              </span>
+              <span className="line-clamp-2 text-sm break-words">{item.title}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {ordered.length > to && (
+        <div className="p-3">
+          <Button variant="outline" className="h-10 w-full" onClick={() => setRange({ from, to: to + PAGE })}>
+            Show {Math.min(PAGE, ordered.length - to)} more of {ordered.length - to}
+          </Button>
+        </div>
+      )}
+    </>
+  )
+
   return (
     <aside
+      tabIndex={-1}
       data-testid="panel"
       aria-label={`Phase ${phase.name}`}
       className={`absolute inset-0 z-10 flex flex-col bg-card ${graph ? "" : "sm:static sm:w-80 sm:shrink-0 sm:border-l xl:w-[26rem]"}`}
@@ -68,7 +119,7 @@ export function PhasePanel({ phase, groupName, hue, marked, graph, setGraph, mar
       </div>
       <div ref={body} className="min-h-0 flex-1 overflow-auto">
         {graph ? (
-          <ItemGraph items={phase.items} marked={marked} mark={mark} />
+          <ItemGraph items={phase.items} marked={marked} mark={mark} list={list} />
         ) : reading ? (
           <>
             <Button variant="ghost" className="mx-1 mt-1 h-10" onClick={unmark}>
@@ -77,43 +128,7 @@ export function PhasePanel({ phase, groupName, hue, marked, graph, setGraph, mar
             {details}
           </>
         ) : (
-          <>
-            <ul data-testid="item-list" className="divide-y">
-              {ordered.slice(0, length).map((item) => (
-                <li key={item.key}>
-                  <button
-                    ref={item.key === at ? current : undefined}
-                    type="button"
-                    data-testid="item-row"
-                    data-key={item.key}
-                    data-state={item.state}
-                    aria-current={item.key === at || undefined}
-                    onClick={() => mark(item)}
-                    className="flex min-h-12 w-full flex-col gap-0.5 px-3 py-2 text-left outline-none hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset aria-[current=true]:bg-ring/15"
-                  >
-                    <span className="flex w-full items-center gap-2 text-xs text-muted-foreground">
-                      <span className={`size-2 shrink-0 rounded-full ${STATE[item.state].dot}`} />
-                      <span className="shrink-0">{STATE[item.state].label}</span>
-                      <span className="min-w-0 truncate font-mono">{item.id}</span>
-                      {waitsForOwner(item) && (
-                        <span className="ml-auto flex shrink-0 items-center gap-1 font-medium text-destructive">
-                          <Hand className="size-3" aria-hidden /> waits for the owner
-                        </span>
-                      )}
-                    </span>
-                    <span className="line-clamp-2 text-sm break-words">{item.title}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-            {ordered.length > length && (
-              <div className="p-3">
-                <Button variant="outline" className="h-10 w-full" onClick={() => setMore(length + PAGE)}>
-                  Show {Math.min(PAGE, ordered.length - length)} more of {ordered.length - length}
-                </Button>
-              </div>
-            )}
-          </>
+          list
         )}
       </div>
     </aside>

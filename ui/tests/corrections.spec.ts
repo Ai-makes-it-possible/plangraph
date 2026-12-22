@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test"
 import { item, plan } from "./support/fixtures.ts"
+import { painted } from "./support/painted.ts"
 import { expect, noSidewaysOverflow, test, touchTargets, type App } from "./support/test.ts"
 
 const PROJECT = "#/project/harbour"
@@ -45,11 +46,6 @@ test.beforeEach(({ app }) => {
   app.files = files()
 })
 
-const painted = (page: Page) =>
-  expect
-    .poll(() => page.getByTestId("graph").first().evaluate((el: HTMLElement) => el.dataset.ready === el.dataset.scene))
-    .toBe(true)
-
 async function graph(app: App, page: Page, hash = PROJECT) {
   await app.open(hash)
   if (phone(page)) {
@@ -71,6 +67,8 @@ const overBoxes = (page: Page) =>
       id: n.dataset.id!,
       area: n.classList.contains("react-flow__node-area"),
       r: n.getBoundingClientRect(),
+      // Where the title bar of an open area ends.
+      head: n.querySelector("button[aria-expanded]")?.getBoundingClientRect().bottom ?? 0,
     }))
     const holds = (outer: DOMRect, r: DOMRect) => r.left >= outer.left - 1 && r.right <= outer.right + 1 && r.top >= outer.top - 1 && r.bottom <= outer.bottom + 1
     const found = new Set<string>()
@@ -85,7 +83,7 @@ const overBoxes = (page: Page) =>
         for (const n of nodes) {
           if (ends.includes(n) || ends.some((e) => holds(e.r, n.r))) continue
           // Of an area the arrow comes from, only its head with the name must stay free.
-          const bottom = n.area && ends.some((e) => holds(n.r, e.r)) ? n.r.top + 40 : n.r.bottom
+          const bottom = n.area && ends.some((e) => holds(n.r, e.r)) ? n.head : n.r.bottom
           if (p.x > n.r.left + 2 && p.x < n.r.right - 2 && p.y > n.r.top + 2 && p.y < bottom - 2) found.add(`${source}>${target} over ${n.id}`)
         }
       }

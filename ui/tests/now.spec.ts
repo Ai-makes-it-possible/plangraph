@@ -45,7 +45,7 @@ test("WEB-NEXT-NOW: one card per host with its runs, load and failed sources", a
   const two = cards.filter({ has: page.getByRole("heading", { name: "host-two" }) })
   await expect(two).toContainText("Its agents have not been collected.")
   await expect(two).toContainText("Last data 3 h 1 min old")
-  await expect(two.getByTestId("load")).toContainText("—")
+  await expect(two.getByTestId("load")).toContainText("not measured")
   await expect(cards.filter({ hasText: "host-three" })).toContainText("No agent runs.")
   await noSidewaysOverflow(page)
   await touchTargets(page)
@@ -71,5 +71,5 @@ test("WEB-NEXT-NOW: without agents.json the plan's older view is shown, without 
 test("WEB-NEXT-NOW: a broken agents.json is said, not shown as an error page", async ({ app, page }) => {
   app.files = { "plan.json": plan(items), "agents.json": "not json" }
   await app.open("#/now")
-  await expect(page.locator("main")).toContainText("The agent file could not be read.")
+  await expect(page.locator("main")).toContainText("agents.json could not be read.")
 })

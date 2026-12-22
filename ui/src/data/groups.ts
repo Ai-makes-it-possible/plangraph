@@ -1,4 +1,4 @@
-import { list, need, num, raw, str } from "./check"
+import { isRaw, need, num, str, table, type Raw } from "./check"
 
 export interface Group {
   id: string
@@ -33,6 +33,8 @@ export interface GroupsFile {
   /** Keys of the items that are not sorted into a group yet. */
   unsorted: Set<string>
   projects: Map<string, ProjectSetting>
+  /** Entries that are skipped because they cannot be used. */
+  unreadable: number
 }
 
 export const phaseKey = (project: string, phase: string) => JSON.stringify([project, phase])
@@ -44,6 +46,7 @@ export const noGroups = (): GroupsFile => ({
   itemPhases: new Map(),
   unsorted: new Set(),
   projects: new Map(),
+  unreadable: 0,
 })
 
 export const projectName = (file: GroupsFile, project: string) => file.projects.get(project)?.name ?? project
@@ -56,45 +59,54 @@ export function readGroups(value: unknown): GroupsFile {
   const file = need(value, "groups")
   if (file.schema !== 1) throw new Error("unknown schema")
   const result = noGroups()
-  result.groups = list(file.groups)
-    .map(raw)
-    .flatMap((g) => {
-      const id = str(g.id)
-      const name = str(g.name)
-      return id && name ? { id, name, longName: str(g.long_name), order: num(g.order) ?? Number.MAX_SAFE_INTEGER } : []
+  /** The entries of a table that can be used; the others are counted. */
+  const entries = <T>(value: unknown, read: (entry: Raw) => T | null): T[] =>
+    table(value).flatMap((entry) => {
+      const found = isRaw(entry) ? read(entry) : null
+      if (found === null) result.unreadable++
+      return found === null ? [] : [found]
     })
-    .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name))
+  result.groups = entries(file.groups, (g) => {
+    const id = str(g.id)
+    const name = str(g.name)
+    return id && name ? { id, name, longName: str(g.long_name), order: num(g.order) ?? Number.MAX_SAFE_INTEGER } : null
+  }).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name))
   const known = new Set(result.groups.map((g) => g.id))
   const sameAs = new Map<string, { project: string; phase: string; target: string }>()
-  for (const entry of list(file.phases).map(raw)) {
+  entries(file.phases, (entry) => {
     const project = str(entry.project)
     const phase = str(entry.phase)
     const group = str(entry.group)
-    if (!project || !phase) continue
-    if (group && known.has(group)) result.phases.set(phaseKey(project, phase), group)
+    if (!project || !phase || (group && !known.has(group))) return null
+    if (group) result.phases.set(phaseKey(project, phase), group)
     const target = str(entry.same_as)
     if (target) sameAs.set(phaseKey(project, phase), { project, phase, target })
-  }
+    return true
+  })
   for (const [key, { project, phase, target }] of sameAs) {
-    // Follow the chain to its end; a loop stops where it began.
+    // Follow the chain to its end; a mapping that runs in a circle is broken.
     let end = target
     const seen = new Set([phase])
     for (let next; !seen.has(end) && (next = sameAs.get(phaseKey(project, end))); end = next.target) seen.add(end)
-    if (end === phase) continue
+    if (seen.has(end)) {
+      result.unreadable++
+      continue
+    }
     result.aliases.set(key, end)
     const group = result.phases.get(key)
     if (group && !result.phases.has(phaseKey(project, end))) result.phases.set(phaseKey(project, end), group)
   }
-  for (const entry of list(file.items).map(raw)) {
+  entries(file.items, (entry) => {
     const key = str(entry.key)
-    if (!key) continue
+    if (!key) return null
     const phase = str(entry.phase)
     if (phase) result.itemPhases.set(key, phase)
     if (entry.shown === "not-sorted-yet") result.unsorted.add(key)
-  }
-  for (const entry of list(file.projects).map(raw)) {
+    return true
+  })
+  entries(file.projects, (entry) => {
     const project = str(entry.project)
-    if (!project) continue
+    if (!project) return null
     result.projects.set(project, {
       order: num(entry.order),
       name: str(entry.name),
@@ -102,6 +114,7 @@ export function readGroups(value: unknown): GroupsFile {
       finished: entry.finished === true,
       paused: typeof entry.paused === "string" ? entry.paused : entry.paused === true ? "" : null,
     })
-  }
+    return true
+  })
   return result
 }

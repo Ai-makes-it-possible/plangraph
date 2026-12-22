@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vitest"
 import { readPlan } from "@/data/plan"
-import { readPulls } from "@/data/pulls"
-import { dependenciesOf, evidenceRows, indexItems, repositoryOf, waitsFor } from "./details"
+import { dependenciesOf, evidenceRows, indexItems, waitsFor } from "./details"
 
 const item = (project: string, id: string, state: string, deps: string[] = [], extra = {}) => ({
   project,
@@ -60,29 +59,20 @@ describe("evidence", () => {
     ],
   }).items
 
-  test("commits and pull requests are linked when the repository is known", () => {
-    const rows = evidenceRows(with_!.evidence, "owner/plan")
+  test("commits and pull requests are linked only where the evidence names the repository", () => {
+    const rows = evidenceRows(with_!.evidence)
     expect(rows[0]!.parts).toEqual([{ text: "commit 0123456", href: `https://github.com/someone/tool/commit/${sha}` }])
-    expect(rows[1]!.parts).toEqual([{ text: "commit 0123456", href: `https://github.com/owner/plan/commit/${sha}` }])
-    expect(rows[2]!.parts).toEqual([
-      { text: "pull request #7", href: "https://github.com/owner/plan/pull/7" },
-      { text: "decision D-12" },
-    ])
-    expect(rows[3]!.parts).toEqual([{ text: "on h1" }])
-  })
-
-  test("without a repository, or with a value that is no commit, there is no link", () => {
-    const rows = evidenceRows(with_!.evidence, null)
     expect(rows[1]!.parts).toEqual([{ text: "commit 0123456" }])
+    expect(rows[2]!.parts).toEqual([{ text: "pull request #7" }, { text: "decision D-12" }])
+    expect(rows[3]!.parts).toEqual([{ text: "on h1" }])
     expect(rows[4]!.parts).toEqual([])
     expect(rows[5]!.parts).toEqual([])
-    expect(evidenceRows(with_!.evidence, "https://elsewhere.example/x")[1]!.parts).toEqual([{ text: "commit 0123456" }])
   })
 
-  test("the pull request list names the repository of the projects in it", () => {
-    const pulls = readPulls({ schema: 1, repository: "owner/plan", pull_requests: [{ number: 1, items: ["alpha:E"] }] })
-    expect(repositoryOf("alpha", pulls)).toBe("owner/plan")
-    expect(repositoryOf("field-notes", pulls)).toBeNull()
-    expect(repositoryOf("alpha", null)).toBeNull()
+  test("a deployment names the hosts it reached and the revisions it landed", () => {
+    const [deploy] = readPlan({
+      items: [item("alpha", "D", "done", [], { evidence: [{ kind: "deploy", ref: { hosts: { h1: sha, h2: null }, landings: [sha] } }] })],
+    }).items
+    expect(evidenceRows(deploy!.evidence)[0]!.parts).toEqual([{ text: "landed 0123456" }, { text: "on h1 at 0123456" }, { text: "on h2" }])
   })
 })

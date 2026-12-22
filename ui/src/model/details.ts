@@ -1,5 +1,4 @@
 import type { Evidence, Item } from "@/data/plan"
-import type { PullsFile } from "@/data/pulls"
 import { waitsForOwner } from "./counts"
 
 export interface ItemIndex {
@@ -47,22 +46,19 @@ export interface EvidenceRow {
 
 const REPOSITORY = /^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*$/
 const COMMIT = /^[0-9a-f]{7,40}$/i
+const short = (revision: string) => (COMMIT.test(revision) ? revision.slice(0, 7) : revision)
 
-/** Links only when both the repository and the value are what they claim to be. */
-export function evidenceRows(evidence: Evidence[], repository: string | null): EvidenceRow[] {
-  return evidence.map(({ kind, at, verified, commit, repo, prs, decision, host }) => {
-    const named = [repo, repository].find((r) => r !== null && REPOSITORY.test(r))
+/** A link only where the evidence itself names the repository, and the value is what it claims to be. */
+export function evidenceRows(evidence: Evidence[]): EvidenceRow[] {
+  return evidence.map(({ kind, at, verified, commit, repo, prs, decision, host, hosts, landings }) => {
+    const named = repo !== null && REPOSITORY.test(repo) ? repo : null
     const link = (path: string) => (named ? { href: `https://github.com/${named}/${path}` } : {})
     const parts: EvidenceRow["parts"] = prs.map((pr) => ({ text: `pull request #${pr}`, ...link(`pull/${pr}`) }))
-    if (commit && COMMIT.test(commit)) parts.push({ text: `commit ${commit.slice(0, 7)}`, ...link(`commit/${commit}`) })
+    if (commit && COMMIT.test(commit)) parts.push({ text: `commit ${short(commit)}`, ...link(`commit/${commit}`) })
+    for (const revision of landings) parts.push({ text: `landed ${short(revision)}`, ...(COMMIT.test(revision) ? link(`commit/${revision}`) : {}) })
     if (decision) parts.push({ text: `decision ${decision}` })
     if (host) parts.push({ text: `on ${host}` })
+    for (const each of hosts) parts.push({ text: each.revision === null ? `on ${each.host}` : `on ${each.host} at ${short(each.revision)}` })
     return { kind, at, verified, parts }
   })
-}
-
-/** The repository of the pull request list, for the projects whose items it names. */
-export function repositoryOf(project: string, pulls: PullsFile | null): string | null {
-  const named = pulls?.pullRequests.some((p) => p.items.some((key) => key.startsWith(`${project}:`)))
-  return named ? pulls!.repository : null
 }

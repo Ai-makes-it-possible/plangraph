@@ -62,3 +62,69 @@ export function focusView(
   }
   return { zoom, x: -x * zoom, y: -y * zoom }
 }
+
+export interface Size {
+  width: number
+  height: number
+}
+
+/** The height of the bar that keeps an open group's name at the top edge. */
+export const PINNED = 36
+
+/** The same point of the picture stays in the middle of a window that changes its size. */
+export const keepCentre = (view: View, from: Size, to: Size): View => ({
+  zoom: view.zoom,
+  x: view.x + (to.width - from.width) / 2,
+  y: view.y + (to.height - from.height) / 2,
+})
+
+/** How far a stretch must move to lie between `lo` and `hi`; of a longer one its start must show. */
+function into(start: number, length: number, lo: number, hi: number): number {
+  if (length > hi - lo) return start >= lo && start <= hi - PINNED ? 0 : lo - start
+  if (start < lo) return lo - start
+  return start + length > hi ? hi - start - length : 0
+}
+
+/** The least pan that shows `box`, keeping `top` pixels free above it. */
+export function reveal(view: View, box: Rect, size: Size, top = PADDING): View {
+  const x = into(box.x * view.zoom + view.x, box.width * view.zoom, PADDING, size.width - PADDING)
+  const y = into(box.y * view.zoom + view.y, box.height * view.zoom, top, size.height - PADDING)
+  return { zoom: view.zoom, x: view.x + x, y: view.y + y }
+}
+
+/**
+ * Shows the picked box of an open area: with the start of the area's name where both fit,
+ * else alone below the bar that carries the name.
+ */
+export function revealIn(view: View, box: Rect, area: Rect | undefined, size: Size): View {
+  if (!area) return reveal(view, box, size)
+  const height = box.y + box.height - area.y
+  const both = { x: Math.min(area.x, box.x), y: area.y, width: box.x + box.width - Math.min(area.x, box.x), height }
+  if (both.width * view.zoom <= size.width - 2 * PADDING && height * view.zoom <= size.height - 2 * PADDING) {
+    return reveal(view, both, size)
+  }
+  return reveal(view, box, size, PINNED + 8)
+}
+
+/** All boxes while readable; else the beginning, or the marked box, at the smallest readable size. */
+export function startView(boxes: Rect[], marked: number, size: Size, floor: number): View {
+  const all = fitView(boundsOf(boxes), size)
+  if (all.zoom >= floor || !boxes.length) return all
+  const box = boxes[marked]
+  if (box) return { zoom: floor, x: size.width / 2 - (box.x + box.width / 2) * floor, y: size.height / 2 - (box.y + box.height / 2) * floor }
+  const first = boxes.reduce((a, b) => (b.x < a.x || (b.x === a.x && b.y < a.y) ? b : a))
+  return { zoom: floor, x: PADDING - first.x * floor, y: PADDING - first.y * floor }
+}
+
+/** Open areas whose name is off the screen while some of the area is on it. */
+export function pinnedNames(areas: { id: string; rect: Rect }[], view: View, size: Size) {
+  return areas.flatMap(({ id, rect }) => {
+    const left = rect.x * view.zoom + view.x
+    const top = rect.y * view.zoom + view.y
+    const right = left + rect.width * view.zoom
+    const bottom = top + rect.height * view.zoom
+    const width = Math.min(size.width, right) - Math.max(0, left)
+    if ((top >= -4 && left >= -4) || top > size.height || bottom < PINNED || width < 120) return []
+    return { id, left: Math.max(0, left), width }
+  })
+}

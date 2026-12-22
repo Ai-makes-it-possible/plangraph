@@ -1,4 +1,5 @@
 import { ChevronDown, ChevronRight } from "lucide-react"
+import { useLayoutEffect, useRef } from "react"
 import { Progress } from "@/components/Progress"
 import { OTHER, type PhaseNode, type Tree } from "@/model/tree"
 import { countsText, Needs, quiet } from "./nodes"
@@ -17,10 +18,26 @@ export function GroupList({
   toggle: (group: string) => void
   openPhase: (phase: PhaseNode) => void
 }) {
+  const list = useRef<HTMLUListElement>(null)
+  const before = useRef<string[]>([])
+  const tapped = useRef(false)
+  // The group just opened, by tap or address, stands at the top of the list; so does the last
+  // open one after Back has closed another.
+  useLayoutEffect(() => {
+    const now = [...open]
+    const added = now.filter((id) => !before.current.includes(id))
+    const removed = before.current.some((id) => !open.has(id))
+    const target = added.at(-1) ?? (removed && !tapped.current ? now.at(-1) : undefined)
+    before.current = now
+    tapped.current = false
+    if (target !== undefined) list.current?.querySelector(`[data-item="${CSS.escape(target)}"]`)?.scrollIntoView({ block: "start" })
+  }, [open])
+
   return (
-    <ul data-testid="group-list" className="mx-auto flex w-full max-w-2xl flex-col gap-2.5 p-3">
+    // Room below, so that the last group can reach the top as well.
+    <ul ref={list} data-testid="group-list" className={`mx-auto flex w-full max-w-2xl flex-col gap-2.5 p-3 ${open.size ? "pb-[75dvh]" : ""}`}>
       {tree.groups.map((group) => (
-        <li key={group.id} data-hue={group.hue} className="hue-area rounded-xl">
+        <li key={group.id} data-item={group.id} data-hue={group.hue} className="hue-area scroll-mt-2 rounded-xl">
           <button
             type="button"
             data-testid="group-row"
@@ -29,7 +46,10 @@ export function GroupList({
             title={group.longName ?? undefined}
             aria-description={group.longName ?? undefined}
             aria-expanded={open.has(group.id)}
-            onClick={() => toggle(group.id)}
+            onClick={() => {
+              tapped.current = true
+              toggle(group.id)
+            }}
             className={`hue-head flex w-full flex-col gap-1.5 rounded-xl px-3 py-2.5 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring ${quiet(group.counts) ? "opacity-70" : ""}`}
           >
             <span className="flex w-full items-center gap-2">

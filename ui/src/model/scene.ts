@@ -9,7 +9,10 @@ import { PEEK, READABLE_ZOOM } from "./view"
 /** All boxes of a kind are of one size: a name takes up to two lines. */
 export const GROUP_SIZE = { width: 296, height: 164 }
 export const PHASE_SIZE = { width: 232, height: 132 }
-export const AREA = { pad: 20, header: 76, minWidth: 320 }
+/** Under its title bar (`head`) an open group leaves the same distance as at its sides. */
+export const AREA = { pad: 20, head: 72, header: 92, minWidth: 320 }
+/** A group of more phases is drawn in rows, and arrows only for the box that is picked. */
+export const ROWS_OVER = 40
 const GROUP_GAP = 64
 
 export const groupBox = (group: string) => `g:${group}`
@@ -64,9 +67,10 @@ function aggregate(tree: Tree, ends: (from: Place, to: Place) => [string, string
 
 /** One arrow per direction between groups, and the arrows within each open group. */
 export function restLinks(tree: Tree, open: Set<string>): Link[] {
+  const large = new Set(tree.groups.filter((g) => g.phases.length > ROWS_OVER).map((g) => g.id))
   return aggregate(tree, (from, to) => {
     if (from.group !== to.group) return [groupBox(from.group), groupBox(to.group)]
-    if (!open.has(from.group) || from.phase === to.phase) return null
+    if (!open.has(from.group) || large.has(from.group) || from.phase === to.phase) return null
     return [phaseBox(from.phase), phaseBox(to.phase)]
   })
 }
@@ -94,22 +98,19 @@ export async function composeScene(
   // An open group leaves room beside it for a part of the next one, at a readable size.
   const maxWidth = (view.width - beside - PEEK - 40) / READABLE_ZOOM - GROUP_GAP - 2 * AREA.pad
   const inner = new Map<string, Layout>()
-  await Promise.all(
-    tree.groups
-      .filter((g) => open.has(g.id))
-      .map(async (group) => {
-        const ids = new Set(group.phases.map((p) => phaseBox(p.name)))
-        inner.set(
-          group.id,
-          await layout({
-            nodes: group.phases.map((p) => ({ id: phaseBox(p.name), ...PHASE_SIZE })),
-            edges: links.filter((l) => ids.has(l.source) && ids.has(l.target)),
-            aspect: view.width / Math.max(1, view.height),
-            maxWidth,
-          }),
-        )
+  for (const group of tree.groups) {
+    if (!open.has(group.id)) continue
+    const ids = new Set(group.phases.map((p) => phaseBox(p.name)))
+    inner.set(
+      group.id,
+      await layout({
+        nodes: group.phases.map((p) => ({ id: phaseBox(p.name), ...PHASE_SIZE })),
+        edges: links.filter((l) => ids.has(l.source) && ids.has(l.target)).map(({ source, target }) => ({ source, target })),
+        aspect: view.width / Math.max(1, view.height),
+        maxWidth,
       }),
-  )
+    )
+  }
   // In a narrow view an area is no wider than one phase needs.
   const minWidth = Math.max(PHASE_SIZE.width + 2 * AREA.pad, Math.min(AREA.minWidth, maxWidth + 2 * AREA.pad))
   const sizes = tree.groups.map((group) => {
@@ -149,7 +150,8 @@ export function obstaclesOf(scene: Scene, link: Link): Rect[] {
   const ends = scene.boxes.filter((b) => b.id === link.source || b.id === link.target)
   return scene.boxes.flatMap((box) => {
     if (ends.includes(box) || ends.some((end) => inside(box.rect, end.rect))) return []
-    if (ends.some((end) => inside(end.rect, box.rect))) return { ...box.rect, height: AREA.header }
+    // A little more than the title bar, so that no route runs along its edge.
+    if (ends.some((end) => inside(end.rect, box.rect))) return { ...box.rect, height: AREA.head + 6 }
     return box.rect
   })
 }
