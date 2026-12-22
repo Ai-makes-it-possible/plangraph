@@ -375,5 +375,7 @@ fn a_policy_alias_to_a_cap_name_keeps_the_host_profile_ceiling() {
     );
     let row = tick_as(&feeder, "runner.example", &["--live-facts", "--dry-run"]);
     assert_eq!(row["limits"]["configured_writer_cap"], 5, "{row}");
+    // The ceiling comes from the profile alone; load pacing can lower the limit without it.
+    assert_eq!(row["capacity"]["writer_ceiling"], 1, "{row}");
     assert_eq!(row["capacity"]["writer_limit"], 1, "{row}");
 }
