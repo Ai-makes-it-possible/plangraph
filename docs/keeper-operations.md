@@ -531,3 +531,41 @@ Check for a `closed` row or a nonzero exit with the Keeper's refresh failure
 reason. If the scan is healthy but no item qualifies, the report lists the
 remaining dispositions. Compare the installed unit's `ExecStart` with the
 scoped service definition above when the controller still invokes `--scheduled`.
+
+## Feeder start budget
+
+`serve-merge-refresh` also serves `/v1/feeder_backoff`, the shared count of
+feeder starts per item. Its records are Keeper journal events
+(`feeder_reserved`, `feeder_dispatched`, `feeder_settled`, `feeder_stopped`,
+`feeder_released`), so the count holds across hosts, restarts, released claims and
+item epochs. It needs no schema change.
+
+- An item gets at most two starts in any rolling hour. An attempt settled as
+  `capacity` uses no start.
+- Failed starts in a row delay the next one by 10, 30 and 90 minutes, measured
+  from the recorded outcome. The third stops the item and appends one
+  `incident_appended` event to it. A success resets the streak.
+- A changed item definition (title, description, done criteria, dependencies or
+  card) or a new revision of its spec packet on the project's main ref opens a new
+  streak. The starts of the last hour still count.
+- A reservation without a recorded outcome holds the item as
+  `feeder_attempt_unresolved`.
+
+`GET /v1/feeder_backoff?fmt=json&project=plangraph` is read-only. It returns the
+limits and, per item with history, the count, streak, stop identity, next eligible
+time and unresolved attempts.
+
+`POST /v1/feeder_backoff` takes `op` `reserve`, `dispatch` or `settle` from the
+`l1` or `worker` principal that holds the claim, and `release` from the router.
+A release names `key`, a decision `reference` and either the current `stop`, or an
+unresolved `attempt` with `proof` that it started nothing and an item that is no
+longer claimed:
+
+```json
+{"op":"release","key":"plangraph:EXAMPLE","stop":"<stop from the read>","reference":"D-1"}
+```
+
+The daemon registers the five event types while it runs. The offline
+`admin verify` command does not load that registration and reports these records
+as `unknown_event_type`; its event type list needs them before the feeder leaves
+dry run.

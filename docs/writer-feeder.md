@@ -305,7 +305,7 @@ After installing the units and before enabling the timer, run
 `plangraph feed --once --live-facts --readback`. Readback
 ignores that switch, makes no claims, checks the Keeper principal for role
 `l1` or `worker`, and reports live Windows RAM probe failures even when cached
-RAM is usable. An eligible tick prints `would_spawn`. See [feeder decision evidence](feeder-decision-evidence.md) for parking, placement and coverage.
+RAM is usable. An eligible tick prints `would_spawn`. See [feeder decision evidence](feeder-decision-evidence.md) for parking, placement, start budgets and coverage.
 
 The feeder reads one day of ended writer attempts from Keeper. Until that
 history includes a successful writer on the host, the feeder admits one writer

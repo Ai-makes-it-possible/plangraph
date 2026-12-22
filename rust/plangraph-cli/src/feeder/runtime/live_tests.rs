@@ -412,9 +412,13 @@ esac"
     fn readback_ignores_the_kill_switch_and_checks_the_principal() {
         struct Principal(&'static str);
         impl Transport for Principal {
-            fn call(&self, verb: &str, _body: Option<Value>) -> Result<Value, String> {
+            fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
+                assert!(body.is_none(), "readback writes nothing: {verb}");
                 match verb {
                     "attempts?fmt=json&since=1d" => Ok(json!([])),
+                    "feeder_backoff?fmt=json&project=plangraph" => {
+                        Ok(json!({"limits":{},"items":{}}))
+                    }
                     "whoami?fmt=json" => Ok(json!({"name":"fixture","role":self.0})),
                     _ => panic!("unexpected Keeper verb: {verb}"),
                 }

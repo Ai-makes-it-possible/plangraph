@@ -7,9 +7,12 @@ use std::{fmt, fs, io};
 
 mod blocked;
 
-/// A complete refusal authorizes release of the attempt's claims.
+/// A complete refusal authorizes release of the attempt's claims and keeps its typed reason.
 #[derive(Debug)]
-pub(super) struct DefinitiveRefusal;
+pub(super) struct DefinitiveRefusal {
+    outcome: &'static str,
+    reason: String,
+}
 
 impl fmt::Display for DefinitiveRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -24,6 +27,19 @@ pub(super) fn definitive(error: &io::Error) -> bool {
     error
         .get_ref()
         .is_some_and(|inner| inner.is::<DefinitiveRefusal>())
+}
+
+/// How a launch that provably started no writer counts against the item's start budget.
+pub(super) fn outcome(error: &io::Error) -> (&'static str, String) {
+    let refusal = error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<DefinitiveRefusal>());
+    match refusal {
+        Some(refusal) => (refusal.outcome, refusal.reason.clone()),
+        // The tick ran out of time on a busy host before the spawner was asked.
+        None if error.kind() == io::ErrorKind::TimedOut => ("capacity", "tick_deadline".into()),
+        None => ("failure", super::backoff::redacted(&error.to_string())),
+    }
 }
 
 /// A durable admission can have a nonzero exit code. The receipt controls ownership.
@@ -44,7 +60,8 @@ pub(super) fn parse_launch(raw: &[u8], exit: Option<i32>) -> io::Result<Value> {
         && run["error"] != "refusal_record_unreadable"
         && pg_worker_core::run_finished(&run).unwrap_or_default()
     {
-        return Err(io::Error::other(DefinitiveRefusal));
+        let (outcome, reason) = super::backoff::classify(&run);
+        return Err(io::Error::other(DefinitiveRefusal { outcome, reason }));
     }
 
     Err(io::Error::other(format!(

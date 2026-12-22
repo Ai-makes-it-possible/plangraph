@@ -42,3 +42,21 @@ The tick budget is read at the start of each batch attempt. A source read is
 bounded by the service safety window. A begun batch proceeds through the
 independent request and launch caps. Losing a batch member causes a fresh
 pick after the feeder releases its remaining claims.
+
+## Start budget
+
+Each tick reads the [Keeper's start budget](keeper-operations.md#feeder-start-budget).
+Held items appear under `skipped` with their reason, count, streak and next
+eligible time. The row's `backoff` object carries the limits and, per ready item
+with history or a proposed start, the recorded count and the `would_be_count`. A
+dry run writes nothing. An unreadable budget is listed in `refusals` as
+`feeder_backoff_unavailable`.
+
+A live tick claims, reserves one start of every batch member, and takes a single
+dispatch grant before the spawner runs. A refused reservation releases the claims
+before any spawn or model call. The reservation is saved in the state directory as
+`attempt-<id>.json` until the Keeper confirms its settlement. A terminal
+successful run settles as success; a refusal for host load, memory, disk, quota or
+queue length, and a launch cut off by the tick deadline, settle as capacity; every
+other known end is a failure. A later tick settles from the spawner inventory. An
+attempt whose outcome cannot be proven stays reserved until a router release.

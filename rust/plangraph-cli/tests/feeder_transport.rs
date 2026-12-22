@@ -4,6 +4,11 @@
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
+#[path = "feeder_transport/backoff.rs"]
+mod feeder_backoff;
+#[allow(dead_code)]
+mod feeder_safety_support;
+
 use plangraph_cli::feeder::*;
 use serde_json::{json, Value};
 use std::io::Write;
@@ -192,6 +197,11 @@ case "$*" in
   *ready*) printf '{"items":[{"key":"plangraph:AAA-1","state":"open"}]}' ;;
   *snapshot*) printf '{"items":[{"key":"plangraph:AAA-1","state":"open"}]}' ;;
   *attempts*) printf '[]' ;;
+  *feeder_backoff*)
+    case "$*" in
+      *--data*) printf 'unexpected keeper write' >> "$HOME/unexpected"; exit 1 ;;
+      *) printf '{"limits":{},"items":{}}' ;;
+    esac ;;
   *whoami*) printf '{"name":"fixture","role":"%s"}' "$FIXTURE_ROLE" ;;
   *) printf 'unexpected keeper request' >> "$HOME/unexpected"; exit 1 ;;
 esac

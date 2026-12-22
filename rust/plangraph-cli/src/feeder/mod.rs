@@ -6,6 +6,7 @@ pub use batch_admission::run as admit_batch;
 mod attempts;
 pub use attempts::Fleet;
 mod backlog;
+mod backoff;
 mod capacity;
 mod deadline;
 mod form;
@@ -340,6 +341,12 @@ pub trait Launch {
     fn parked(&mut self, _claims: &BTreeMap<String, u64>) -> Result<Vec<Value>, String> {
         Ok(Vec::new())
     }
+    /// Reserve one start of every claimed member, or none; the rows name the members held back.
+    fn reserve(&mut self, _claims: &BTreeMap<String, u64>) -> Result<Vec<Value>, String> {
+        Ok(Vec::new())
+    }
+    /// Settle the reservation of a start that failed before the spawner was asked.
+    fn abandon(&mut self, _claims: &BTreeMap<String, u64>, _reason: &str) {}
     /// After `key` is claimed: the key of another claimed item (outside `batch`) whose files
     /// overlap `files`. The claimant yields to any such claim, so two hosts claiming at once
     /// never both keep overlapping files. The default has no shared registry to ask.

@@ -109,6 +109,31 @@ case "$verb" in
         [ "$current" = "$epoch" ] || exit 1
         /bin/rm "$HOME/held-$epoch" || exit 1
         printf '{}' ;;
+    feeder_backoff\?*)
+        if [ -z "$data" ]; then
+            if [ -f "$HOME/backoff-down" ]; then exit 1; fi
+            if [ -f "$HOME/backoff.json" ]; then /bin/cat "$HOME/backoff.json"
+            else printf '{"limits":{},"items":{}}'; fi
+        else
+            printf '%s\n' "$data" >> "$HOME/backoff-writes"
+            case "$data" in
+                *plangraph:AAA-[12]*) ;;
+                *) printf 'unknown member\n' >> "$HOME/unexpected"; exit 1 ;;
+            esac
+            case "$data" in
+                *'"op":"settle"'*) printf '{"settled":true}' ;;
+                *'"op":"reserve"'* | *'"op":"dispatch"'*)
+                    case "$data" in *plangraph:AAA-1*) [ -f "$HOME/held-11" ] || exit 1 ;; esac
+                    case "$data" in *plangraph:AAA-2*) [ -f "$HOME/held-22" ] || exit 1 ;; esac
+                    case "$data" in
+                        *'"op":"dispatch"'*) printf '{"dispatch":true}' ;;
+                        *)
+                            if [ -f "$HOME/reserve-lost" ]; then exit 1; fi
+                            printf '{"granted":true}' ;;
+                    esac ;;
+                *) printf 'unknown op\n' >> "$HOME/unexpected"; exit 1 ;;
+            esac
+        fi ;;
     *) printf '%s\n' "$verb" >> "$HOME/unexpected"; exit 1 ;;
 esac
 ) || exit 1
@@ -129,6 +154,7 @@ case "$*" in
             /bin/cat "$HOME/runs.json"
         fi ;;
     *'cli spawn'*)
+        if [ -f "$HOME/backoff-writes" ]; then /bin/cp "$HOME/backoff-writes" "$HOME/writes-at-spawn"; fi
         printf 'spawn\n' >> "$HOME/spawns"
         printf '%s\n' "$FIXTURE_RECEIPT"
         exit 2 ;;

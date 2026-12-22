@@ -1,0 +1,227 @@
+// The feeder start budget, driven through the installed Keeper routes on one journal.
+
+include!("feeder_backoff/journal.rs");
+
+#[test]
+fn feeder_backoff_shared_budget_survives_reopen() {
+    let Some(py) = test_interpreter("feeder_backoff_shared_budget_survives_reopen") else {
+        return;
+    };
+    let keeper = Journal::new(&py);
+    let one = keeper.claim("demo:ONE", "alpha");
+    let first = keeper.reserve("alpha", "a1", &[("demo:ONE", one)]);
+    assert_eq!(first["granted"], true, "{first}");
+    let replay = keeper.reserve("alpha", "a1", &[("demo:ONE", one)]);
+    assert_eq!((&replay["granted"], &replay["replay"]), (&json!(true), &json!(true)));
+    assert_eq!(keeper.count("feeder_reserved"), 1);
+    let dispatch = json!({"op":"dispatch","attempt":"a1","status":"s1",
+        "members":members_json(&[("demo:ONE", one)])});
+    assert_eq!(keeper.post("alpha", dispatch.clone()).unwrap()["dispatch"], true);
+    assert_eq!(keeper.post("alpha", dispatch).unwrap()["dispatch"], false);
+    assert_eq!(keeper.count("feeder_dispatched"), 1);
+    assert_eq!(keeper.view("demo:ONE")["reason"], "feeder_attempt_unresolved");
+    keeper.settle("alpha", "a1", "demo:ONE", "success");
+    keeper.release_claim("demo:ONE");
+
+    // A busy host's refusal uses no start of the hour.
+    keeper.at(60);
+    keeper.start("beta", "busy", "demo:ONE", "capacity");
+    keeper.at(120);
+    keeper.start("beta", "b1", "demo:ONE", "success");
+
+    keeper.reopen();
+    keeper.at(180);
+    let one = keeper.claim("demo:ONE", "alpha");
+    let two = keeper.claim("demo:TWO", "alpha");
+    let refused = keeper.reserve("alpha", "a2", &[("demo:TWO", two), ("demo:ONE", one)]);
+    assert_eq!(refused["granted"], false, "{refused}");
+    assert_eq!(refused["refusals"].as_array().unwrap().len(), 1, "{refused}");
+    assert_eq!(refused["refusals"][0]["item_key"], "demo:ONE");
+    assert_eq!(refused["refusals"][0]["reason"], "feeder_hour_limit");
+    assert_eq!(refused["refusals"][0]["next_eligible"], stamp(3600));
+    assert_eq!(keeper.count("feeder_reserved"), 3, "all or none");
+
+    // The window is half open: the first start leaves it after exactly one hour.
+    keeper.at(3599);
+    assert_eq!(keeper.reserve("alpha", "a3", &[("demo:ONE", one)])["granted"], false);
+    keeper.at(3600);
+    assert_eq!(keeper.reserve("alpha", "a3", &[("demo:ONE", one)])["granted"], true);
+}
+
+/// Failures delay, stop once with one incident, and only authority or new input releases.
+#[test]
+fn feeder_backoff_settlement_stops_once_and_releases_by_authority() {
+    let Some(py) = test_interpreter("feeder_backoff_settlement_stops_once_and_releases_by_authority")
+    else {
+        return;
+    };
+    let keeper = Journal::new(&py);
+    keeper.start("alpha", "f1", "demo:ONE", "failure");
+    assert_eq!(keeper.view("demo:ONE")["reason"], "feeder_retry_delay");
+    assert_eq!(keeper.view("demo:ONE")["next_eligible"], stamp(600));
+    keeper.at(600);
+    keeper.start("beta", "f2", "demo:ONE", "failure");
+    // The second delay ends at 2400 s; the hour limit holds longer and is named.
+    assert_eq!(keeper.view("demo:ONE")["reason"], "feeder_hour_limit");
+    assert_eq!(keeper.view("demo:ONE")["next_eligible"], stamp(3600));
+    assert_eq!(keeper.count("incident_appended"), 0);
+    keeper.at(3600);
+    let settled = keeper.start("alpha", "f3", "demo:ONE", "failure");
+    assert_eq!(settled["stopped"], true, "{settled}");
+    assert_eq!(keeper.view("demo:ONE")["reason"], "feeder_stopped");
+    let replay = keeper.settle("alpha", "f3", "demo:ONE", "success");
+    assert_eq!((&replay["replay"], &replay["disposition"]), (&json!(true), &json!("failure")));
+    assert_eq!(
+        (keeper.count("feeder_stopped"), keeper.count("incident_appended")),
+        (1, 1)
+    );
+    let incident = keeper.sql("SELECT payload FROM events WHERE type='incident_appended'", &[]);
+    let text = incident[0]["payload"].as_str().unwrap();
+    for part in ["demo:ONE", "alpha", "fixture refusal"] {
+        assert!(text.contains(part), "{text}");
+    }
+
+    let release = json!({"op":"release","key":"demo:ONE","stop":"f3","reference":"D-0001"});
+    let denied = keeper.post("alpha", release.clone()).unwrap_err();
+    assert!(denied.starts_with("forbidden"), "{denied}");
+    keeper.post("router", release).unwrap();
+    let view = keeper.view("demo:ONE");
+    assert_eq!((&view["streak"], &view["count"]), (&json!(0), &json!(2)), "{view}");
+    assert_eq!(view["reason"], "feeder_hour_limit");
+
+    // A changed definition starts a new streak; a late result of the old input cannot stop it.
+    keeper.at(10_000);
+    for (at, attempt) in [(10_000, "t1"), (13_600, "t2")] {
+        keeper.at(at);
+        keeper.start("alpha", attempt, "demo:TWO", "failure");
+    }
+    keeper.at(20_000);
+    let epoch = keeper.claim("demo:TWO", "alpha");
+    assert_eq!(keeper.reserve("alpha", "late", &[("demo:TWO", epoch)])["granted"], true);
+    keeper.sql("UPDATE items SET title='repaired' WHERE key='demo:TWO'", &[]);
+    let late = keeper.settle("alpha", "late", "demo:TWO", "failure");
+    assert_eq!(late["stopped"], false, "{late}");
+    assert_eq!(keeper.view("demo:TWO")["streak"], 0);
+    assert_eq!(keeper.count("incident_appended"), 1);
+
+    // A repaired spec on main releases a stopped item without a hand step.
+    for (at, attempt) in [(30_000, "h1"), (33_600, "h2"), (37_200, "h3")] {
+        keeper.at(at);
+        keeper.start("beta", attempt, "demo:THREE", "failure");
+    }
+    keeper.at(50_000);
+    assert_eq!(keeper.view("demo:THREE")["reason"], "feeder_stopped");
+    let spec = keeper.root.path().join("docs/specs");
+    std::fs::create_dir_all(&spec).unwrap();
+    std::fs::write(spec.join("THREE.md"), "first packet").unwrap();
+    git(keeper.root.path(), &["add", "-A"]);
+    git(keeper.root.path(), &["commit", "-qm", "spec"]);
+    // A packet that did not exist at the failures is not a new revision.
+    assert_eq!(keeper.view("demo:THREE")["reason"], "feeder_stopped");
+    for (at, attempt) in [(60_000, "s1"), (63_600, "s2"), (67_200, "s3")] {
+        keeper.sql("UPDATE items SET title='round two' WHERE key='demo:THREE'", &[]);
+        keeper.at(at);
+        keeper.start("beta", attempt, "demo:THREE", "failure");
+    }
+    keeper.at(80_000);
+    assert_eq!(keeper.view("demo:THREE")["reason"], "feeder_stopped");
+    std::fs::write(spec.join("THREE.md"), "repaired packet").unwrap();
+    git(keeper.root.path(), &["commit", "-qam", "repair spec"]);
+    assert_eq!(keeper.view("demo:THREE")["eligible"], true);
+
+    // Only the claimant settles; an unresolved dispatch needs proof and a free claim.
+    let epoch = keeper.claim("demo:THREE", "alpha");
+    assert_eq!(keeper.reserve("alpha", "u1", &[("demo:THREE", epoch)])["granted"], true);
+    let other = json!({"op":"settle","attempt":"u1","key":"demo:THREE","outcome":"success"});
+    assert!(keeper.post("beta", other).unwrap_err().starts_with("forbidden"));
+    let abandoned = json!({"op":"settle","attempt":"u1","key":"demo:THREE",
+        "outcome":"failure","abandoned":true});
+    assert!(keeper
+        .post("alpha", abandoned.clone())
+        .unwrap_err()
+        .starts_with("conflict"));
+    keeper
+        .post(
+            "alpha",
+            json!({"op":"dispatch","attempt":"u1","status":"s",
+                "members":members_json(&[("demo:THREE", epoch)])}),
+        )
+        .unwrap();
+    let release = json!({"op":"release","key":"demo:THREE","attempt":"u1",
+        "reference":"D-0002","proof":"run ended on its host"});
+    assert!(keeper
+        .post("router", release.clone())
+        .unwrap_err()
+        .starts_with("conflict"));
+    keeper.release_claim("demo:THREE");
+    let kept = keeper.post("alpha", abandoned).unwrap();
+    assert_eq!(kept["settled"], false, "a dispatched run is not abandoned: {kept}");
+    keeper.post("router", release).unwrap();
+    assert_eq!(keeper.view("demo:THREE")["unresolved"], json!([]));
+    let stale = keeper
+        .post(
+            "alpha",
+            json!({"op":"reserve","attempt":"x","host":"alpha",
+                "members":members_json(&[("demo:THREE", epoch)])}),
+        )
+        .unwrap_err();
+    assert!(stale.starts_with("epoch_stale") || stale.starts_with("bad_state"), "{stale}");
+}
+
+/// The native read agrees with the live evaluator and changes nothing.
+#[test]
+fn feeder_backoff_inspect_adds_no_keeper_events() {
+    let Some(py) = test_interpreter("feeder_backoff_inspect_adds_no_keeper_events") else {
+        return;
+    };
+    let keeper = Journal::new(&py);
+    keeper.start("alpha", "n1", "demo:ONE", "success");
+    for (at, attempt) in [(0, "s1"), (3600, "s2"), (7200, "s3")] {
+        keeper.at(at);
+        keeper.start("beta", attempt, "demo:TWO", "failure");
+    }
+    keeper.at(7200);
+    keeper.start("alpha", "n2", "demo:ONE", "success");
+    keeper.start("alpha", "n3", "demo:ONE", "success");
+    let state = || {
+        (
+            keeper.sql("SELECT seq,type,payload FROM events ORDER BY seq", &[]),
+            keeper.sql("SELECT * FROM audit_log", &[]),
+            keeper.sql("SELECT * FROM items ORDER BY key", &[]),
+        )
+    };
+    let before = state();
+    let view = keeper.inspect("beta").unwrap();
+    assert_eq!(view["limits"]["starts_per_hour"], 2);
+    assert_eq!(view["limits"]["stop_after"], 3);
+    assert_eq!(view["limits"]["delay_minutes"], json!([10, 30, 90]));
+    assert_eq!(view["items"]["demo:ONE"]["count"], 2, "{view}");
+    assert_eq!(view["items"]["demo:ONE"]["reason"], "feeder_hour_limit");
+    assert_eq!(view["items"]["demo:TWO"]["reason"], "feeder_stopped");
+    assert_eq!(view["items"]["demo:TWO"]["stopped"], "s3");
+    assert!(view["items"]["demo:THREE"].is_null(), "no history: {view}");
+    assert_eq!(keeper.inspect("outsider").unwrap_err().split(':').next(), Some("forbidden"));
+    assert_eq!(state(), before);
+
+    let epoch = keeper.claim("demo:ONE", "beta");
+    let live = keeper.reserve("beta", "n4", &[("demo:ONE", epoch)]);
+    assert_eq!(live["refusals"][0]["count"], view["items"]["demo:ONE"]["count"]);
+    assert_eq!(
+        live["refusals"][0]["next_eligible"],
+        view["items"]["demo:ONE"]["next_eligible"]
+    );
+    keeper.sql("UPDATE principals SET active=0 WHERE name='beta'", &[]);
+    assert!(keeper.inspect("beta").unwrap_err().starts_with("forbidden"));
+
+    // The journal stays readable: the replay knows every feeder record type.
+    let events = py.module("plangraph.keeper.events").unwrap();
+    let conn = keeper.store.borrow().attr("conn").unwrap();
+    let all = events.method("read_events", &[&conn]).unwrap();
+    let unknown = py.module("builtins").unwrap().method("list", &[]).unwrap();
+    events
+        .attr("fold")
+        .unwrap()
+        .call(&[&all], &[("unknown", &unknown)])
+        .unwrap();
+    assert_eq!(unknown.decode_json::<Value>().unwrap(), json!([]));
+}

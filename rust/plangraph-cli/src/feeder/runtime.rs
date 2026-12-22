@@ -1,7 +1,7 @@
 //! Thin I/O adapter. No selection logic belongs here; these calls can become activities.
 use super::adapters::{Adapters, Env, Keeper, Transport};
 use super::deadline::{check_source, Deadlines};
-use super::{capacity, sources, *};
+use super::{backoff, capacity, sources, *};
 use pg_worker_core::host_launch::feeder_off;
 use state::{append_event, exit_code, lock, raise_no_progress};
 use std::fs;
@@ -209,6 +209,19 @@ fn decide(
     }
     let mut filtered = ready.clone();
     let family_skips = attempts::skip_barren(&mut filtered, &facts.fleet);
+    // Dry and live ticks judge the start budget from the same Keeper projection.
+    let keys: Vec<String> = filtered["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item["key"].as_str().map(str::to_owned))
+        .collect();
+    let budget = keeper.map(backoff::inspect);
+    check_source()?;
+    let budget_skips = match &budget {
+        Some(Ok(view)) => backoff::filter(&mut filtered, view),
+        _ => Vec::new(),
+    };
     let ready = &filtered;
     let eligible = pick(ready, running, &policy).is_some();
     let configured_cap = writer_limit(&facts.host, &policy);
@@ -256,6 +269,9 @@ fn decide(
             }
         }
     }
+    if let Some(Err(error)) = &budget {
+        reasons.push(format!("feeder_backoff_unavailable: {error}"));
+    }
     check_source()?;
     let backlog = (o.landing_backlog)(&o.repo, env, policy.landing_backlog_max);
     if let Some(reason) = &backlog.refusal {
@@ -285,9 +301,13 @@ fn decide(
             "provider_quota_floor_percent": policy.quota_floor_percent,
             "landing_backlog": backlog,
         });
-        if !family_skips.is_empty() {
+        if let Some(Ok(view)) = &budget {
+            row["backoff"] = backoff::report(&keys, view, &row);
+        }
+        if !family_skips.is_empty() || !budget_skips.is_empty() {
             let mut skipped = row["skipped"].as_array().cloned().unwrap_or_default();
             skipped.extend(family_skips);
+            skipped.extend(budget_skips);
             row["skipped"] = json!(skipped);
         }
         if o.live && !o.dry && !off {

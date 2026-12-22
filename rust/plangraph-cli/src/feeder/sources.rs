@@ -228,6 +228,10 @@ pub(super) fn runs(
         read_only,
         &Keeper { env },
     )?;
+    if !read_only {
+        let rows = data["runs"].as_array().expect("decoded runs");
+        super::backoff::reconcile(&Keeper { env }, state, rows, source_deadline());
+    }
     // A terminal writer whose park is still unverified holds item scope but no writer place.
     data["runs"].as_array_mut().expect("decoded runs").extend(
         receipts

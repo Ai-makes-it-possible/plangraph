@@ -292,9 +292,22 @@ pub fn tick(
                 .iter()
                 .map(|(item, epoch)| (item.key.clone(), *epoch))
                 .collect();
-            match launch.parked(&claims) {
-                Ok(blocked) if blocked.is_empty() => (),
-                Ok(blocked) => {
+            // Members with a missing prerequisite or no start left are dropped; the rest is reserved.
+            let checked = launch
+                .parked(&claims)
+                .map_err(|e| format!("prerequisite check failed: {e}"))
+                .and_then(|blocked| {
+                    if !blocked.is_empty() {
+                        return Ok((blocked, true));
+                    }
+                    launch
+                        .reserve(&claims)
+                        .map(|rows| (rows, false))
+                        .map_err(|e| format!("start budget unavailable: {e}"))
+                });
+            match checked {
+                Ok((blocked, _)) if blocked.is_empty() => (),
+                Ok((blocked, prerequisite)) => {
                     let retained = release_held(&held, launch, &mut skipped);
                     ready["items"]
                         .as_array_mut()
@@ -305,13 +318,16 @@ pub fn tick(
                                     .iter()
                                     .any(|(key, _)| item["key"].as_str() == Some(key))
                         });
-                    parked.extend(blocked);
+                    if prerequisite {
+                        parked.extend(blocked);
+                    } else {
+                        skipped.extend(blocked);
+                    }
                     continue;
                 }
                 Err(error) => {
                     let failures = release_held(&held, launch, &mut skipped);
-                    let reason =
-                        with_failures(format!("prerequisite check failed: {error}"), &failures);
+                    let reason = with_failures(error, &failures);
                     break json!({"decision":"refused","item_key":seed.key,"reason":reason,"error":true});
                 }
             }
@@ -319,6 +335,7 @@ pub fn tick(
             let status = match launch.allocate_status(&status_path(&items, held[0].1, reviews)) {
                 Ok(status) => status,
                 Err(e) => {
+                    launch.abandon(&claims, &format!("status file unavailable: {e}"));
                     let failures = release_held(&held, launch, &mut skipped);
                     let reason = with_failures(format!("status file unavailable: {e}"), &failures);
                     break json!({"decision":"refused","item_key":items[0].key,"reason":reason,"error":true});

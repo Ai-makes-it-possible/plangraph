@@ -1,5 +1,5 @@
 use super::deadline::{deadlines, release_until, request_limit, source_deadline, DEADLINE};
-use super::{receipts, *};
+use super::{backoff, receipts, *};
 use pg_worker_core::host_command::capture_until;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Seek, Write};
@@ -288,6 +288,15 @@ impl<T: Transport> Launch for Adapters<'_, T> {
             })
             .collect())
     }
+    fn reserve(&mut self, claims: &BTreeMap<String, u64>) -> Result<Vec<Value>, String> {
+        let end = Some(batch_call_deadline());
+        backoff::reserve(&self.keeper, &self.state, &self.host, claims, end)
+    }
+    fn abandon(&mut self, claims: &BTreeMap<String, u64>, reason: &str) {
+        let failed = ("failure", backoff::redacted(reason));
+        let end = Some(batch_call_deadline());
+        backoff::abandon(&self.keeper, &self.state, claims, failed, end);
+    }
     /// Reserve a review directory and its status file exclusively for one launch.
     fn allocate_status(&mut self, wanted: &str) -> Result<String, String> {
         let path = Path::new(wanted);
@@ -389,16 +398,33 @@ impl<T: Transport> Launch for Adapters<'_, T> {
         // the spawner never ran. Once it ran, a lost or malformed receipt does not prove that
         // no writer started, and a freed name could be reserved again while that writer appends.
         let mut spawner_ran = false;
-        let result = self.launch(card, brief, claims, &mut spawner_ran);
+        // A reserved start needs its single dispatch grant before the subprocess may run.
+        let status = card["writer_status_path"].as_str().unwrap_or_default();
+        let end = Some(batch_call_deadline());
+        let result = backoff::dispatch(&self.keeper, &self.state, claims, status, end)
+            .map_err(io::Error::other)
+            .and_then(|()| self.launch(card, brief, claims, &mut spawner_ran));
         if result.is_err() && !spawner_ran {
             if let Some(path) = card["writer_status_path"].as_str() {
                 let _ = fs::remove_file(path);
             }
         }
-        result.map_err(|error| {
-            let refused = receipts::definitive(&error);
-            (command_error(error), spawner_ran && !refused)
-        })
+        match result {
+            Ok(run) => {
+                backoff::admitted(&self.state, claims, &run);
+                Ok(run)
+            }
+            Err(error) => {
+                let refused = receipts::definitive(&error);
+                // Only a proven end settles the reservation; anything else stays unresolved.
+                if refused || !spawner_ran {
+                    let outcome = receipts::outcome(&error);
+                    let end = Some(batch_call_deadline());
+                    backoff::abandon(&self.keeper, &self.state, claims, outcome, end);
+                }
+                Err((command_error(error), spawner_ran && !refused))
+            }
+        }
     }
 }
 impl<T: Transport> Adapters<'_, T> {
