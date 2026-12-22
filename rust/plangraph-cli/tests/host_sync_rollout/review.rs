@@ -1,6 +1,7 @@
 use super::*;
 
-fn open_findings(fixture: &Fixture) -> Vec<Value> {
+/// Read current findings through the attended inbox CLI.
+pub(super) fn open_findings(fixture: &Fixture) -> Vec<Value> {
     let output = fixture.command(&[
         "oversight",
         "inbox",
@@ -33,6 +34,57 @@ fn pending_checks_and_lock_contention_defer_quietly() {
         Fixture::git_at(&fixture.repo, &["rev-parse", "HEAD"]),
         fixture.base
     );
+}
+
+#[test]
+/// A healthy rollout can clear earlier findings after ordinary inbox contention.
+fn host_sync_inbox_waits_for_lock_until_deadline() {
+    let fixture = Fixture::new();
+    fixture.checks(Some("success"));
+    let program = fixture.tools.join("cargo");
+    let cargo = fs::read(&program).unwrap();
+    write_executable(&program, "#!/bin/sh\nexit 1\n");
+    assert!(!fixture.run().status.success());
+    assert!(!open_findings(&fixture).is_empty());
+    write_executable(program, cargo);
+    let inbox = fixture
+        .home
+        .join(".local/state/plangraph/oversight/inbox.plangraph-lock");
+    let lock = fs::OpenOptions::new().write(true).open(&inbox).unwrap();
+    lock.lock().unwrap();
+    let earlier = open_findings(&fixture);
+    let missing = fixture.home.join("missing-rollout.json");
+    let started = std::time::Instant::now();
+    let refused = fixture.command(&["host-sync", "run", missing.to_str().unwrap()]);
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(15));
+    assert!(
+        String::from_utf8_lossy(&refused.stderr)
+            .contains("inbox lock is held: contention deadline expired"),
+        "{refused:?}"
+    );
+    assert_eq!(open_findings(&fixture), earlier);
+    let receipt = fixture
+        .shared
+        .join("example~fixture")
+        .join(format!("{}.first.good", fixture.tip));
+    std::thread::scope(|scope| {
+        let activation = scope.spawn(|| fixture.run());
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !receipt.is_file() && std::time::Instant::now() < limit {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2300));
+        drop(lock);
+        let result = activation.join().unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert!(
+            !String::from_utf8_lossy(&result.stderr).contains("FAIL host-sync inbox"),
+            "{result:?}"
+        );
+    });
+    assert!(receipt.is_file());
+    assert!(open_findings(&fixture).is_empty());
 }
 
 #[test]

@@ -278,10 +278,12 @@ fn hosts_with(
         },
     }
 }
+/// Resolve the explicit inventory vocabulary or the shared host default.
 fn scrub_words(home: &Path) -> PathBuf {
     std::env::var_os("PLANGRAPH_SCRUB_WORDS")
         .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".config/plangraph/scrub-words.txt"))
+        .or_else(|| pg_worker_core::writer_publish::default_scrub_words(Some(home)))
+        .expect("an explicit home determines the default word list")
 }
 /// Publication step: the stored inventory is projected and masked again with the *current*
 /// private-word list and the secret redactor, so an older file never bypasses either.

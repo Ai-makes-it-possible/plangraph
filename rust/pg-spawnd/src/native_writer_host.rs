@@ -4,8 +4,14 @@ use crate::native_writer::{self, DiskSample, Driver};
 mod lab;
 #[path = "native_writer_merge.rs"]
 mod merge;
+#[path = "head_gate_publication.rs"]
+mod publication;
 use pg_worker_core::cargo_build_target::{Placement, PIN_ENV};
 use pg_worker_core::run::lifecycle;
+#[cfg(test)]
+pub(crate) use publication::{
+    install_publication_fixture as publication_fixture, isolate_publication_fixture,
+};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::{
@@ -141,37 +147,13 @@ impl Host {
         Err("disk_low: native writer has no admitted cargo target".into())
     }
 
-    /// Push `head` to `target` with its receipt in one push (a lane gets its designated receipt
-    /// ref, any other branch is pushed alone). The caller holds the mutation guard.
-    fn publish_head(&mut self, head: &str, target: &str) -> Result<(), String> {
-        // Writer work is done. Host reclamation takes its own exclusive lease.
-        self.end_cargo_target(false);
-        // Resolve the target on the owning host, outside the Codex .git masks.
-        if !cfg!(test)
-            || commands::read_record(&self.record_path)
-                .is_ok_and(|record| record.get("cargo_build").is_some())
-        {
-            let pin = self
-                .cargo_build()
-                .map_err(|error| format!("cargo push preflight: {error}"))?;
-            pg_worker_core::disk_runtime::pre_push_cargo(&self.cwd, &pin)
-                .map_err(|error| format!("cargo push preflight: {error}"))?;
-        }
-        pg_worker_core::fast_check_stamp::push_with_receipt(&self.cwd, head, target, |args| {
-            let mut command = self.command("git");
-            self.apply_cargo_target(&mut command)?;
-            output(
-                command
-                    .arg("-C")
-                    .arg(&self.cwd)
-                    .args(args)
-                    .env("PLANGRAPH_NATIVE_PUSH_RECORD", "1"),
-            )
-        })
-    }
+    /// Prepare a host command outside the writer child's attribution environment.
     fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
         let mut command = Command::new(program);
-        command.env("PATH", &self.tool_path);
+        command
+            .env("PATH", &self.tool_path)
+            .env_remove(pg_worker_core::writer_publish::WRITER_MODEL)
+            .env_remove(pg_worker_core::writer_publish::WRITER_RUN_ID);
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
@@ -198,6 +180,10 @@ impl Host {
         session: Option<&str>,
         directory: &Path,
     ) -> Result<Command, String> {
+        use pg_worker_core::writer_publish;
+        if writer_publish::is_managed_repository(&self.repo) {
+            writer_publish::verify_managed_hooks(&self.cwd)?;
+        }
         let pin = self.cargo_build()?;
         let cargo_target = self.prepare_turn_target(&pin)?;
         let git_dirs = crate::native_writer_sandbox::git_dirs(&self.cwd, Some(&self.tool_path))
@@ -210,6 +196,9 @@ impl Host {
         );
         let mut command = self.command(codex);
         crate::native_writer_sandbox::apply_env(&mut command, std::env::vars_os(), &self.tool_path);
+        command
+            .env(writer_publish::WRITER_MODEL, WRITER_MODEL)
+            .env(writer_publish::WRITER_RUN_ID, &self.run_id);
         command.env(
             "PG_WRITER_PLAN_ITEMS",
             serde_json::to_string(&context::item_keys(&self.brief)).map_err(|e| e.to_string())?,
@@ -479,6 +468,7 @@ fn receipt_text(text: &str) -> &str {
     if actual.is_some() && actual == count { receipt } else { text }
 }
 impl Host {
+    /// Create and provision the owned checkout at the pinned admission revision.
     fn prepare_at(&self, expected: Option<&str>) -> Result<String, String> {
         if !self.base_ref.starts_with("refs/heads/") && !self.base_ref.starts_with("refs/tags/") {
             return Err("base_ref must name a refs/heads/ or refs/tags/ ref".into());
@@ -519,6 +509,7 @@ impl Host {
             )?;
         }
         fs::create_dir_all(&self.reviews).map_err(|e| e.to_string())?;
+        self.install_writer_hooks()?;
         Ok(base)
     }
 }
@@ -534,9 +525,21 @@ pub(super) mod test_seam {
         static REVIEW: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
     }
 
-    pub(super) fn install(turn: Option<Vec<String>>, review: Option<Vec<String>>) {
-        TURN.with(|slot| *slot.borrow_mut() = turn);
-        REVIEW.with(|slot| *slot.borrow_mut() = review);
+    pub(crate) struct StandIns(Option<Vec<String>>, Option<Vec<String>>);
+
+    impl Drop for StandIns {
+        fn drop(&mut self) {
+            TURN.with(|slot| *slot.borrow_mut() = self.0.take());
+            REVIEW.with(|slot| *slot.borrow_mut() = self.1.take());
+        }
+    }
+
+    /// Scope each thread-local stand-in to the fixture that owns it.
+    pub(super) fn install(turn: Option<Vec<String>>, review: Option<Vec<String>>) -> StandIns {
+        StandIns(
+            TURN.with(|slot| slot.replace(turn)),
+            REVIEW.with(|slot| slot.replace(review)),
+        )
     }
 
     pub(super) fn turn() -> Option<Vec<String>> {

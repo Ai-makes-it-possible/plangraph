@@ -1,0 +1,1 @@
+- Stage and verify the candidate CLI before host-sync hands off activation and release readback. Enroll older hosts through an authorized schema-compatible bridge before extending the manifest.

@@ -107,7 +107,7 @@ fn copy_is_not_an_executable(path: &str, statement: &str) -> bool {
         "pg-repo-sync/src/preserve.rs" => args == ("&path", "&alternate"),
         "pg-ctx/src/mirror_backend.rs" => args == ("entry.path()", "target"),
         // The head gate stages the checkout-built policy binary for production execution.
-        "pg-spawnd/src/head_gate_policy.rs" => args == ("source", "&staged"),
+        "worker-core/src/writer_publish.rs" => args == ("source", "&staged"),
         "pg-hook/tests/status_files.rs" => {
             args == (r#"source.join(".gitignore")"#, r#"root.join(".gitignore")"#)
         }
@@ -178,8 +178,12 @@ fn the_hook_installer_gate_snapshot_must_use_the_record_writer() {
 /// Match the production copy by its source and destination.
 #[test]
 fn head_gate_exemption_names_the_staged_policy_copy() {
-    let path = "pg-spawnd/src/head_gate_policy.rs";
+    let path = "worker-core/src/writer_publish.rs";
     assert!(!unapproved_copy(path, &["fs::copy(source, &staged)?;"]));
+    assert!(unapproved_copy(
+        "pg-spawnd/src/head_gate_policy.rs",
+        &["fs::copy(source, &staged)?;"]
+    ));
     assert!(unapproved_copy(path, &["fs::copy(other, &staged)?;"]));
     assert!(unapproved_copy(path, &["fs::copy(source, &fixture)?;"]));
 }
