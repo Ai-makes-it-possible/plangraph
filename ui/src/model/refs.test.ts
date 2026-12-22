@@ -76,7 +76,7 @@ describe("references", () => {
       "pr:12x",
       "pr:a/b#1",
       "doc:../secret",
-      "doc:/etc/passwd",
+      "doc:/etc/hosts",
       "doc:a/./b",
       "doc:https://elsewhere.invalid",
       "doc:",
