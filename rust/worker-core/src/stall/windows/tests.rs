@@ -284,7 +284,7 @@ fn caller_creation_flags_do_not_break_supervision() {
     let runner =
         unsafe { windows_sys::Win32::System::Threading::GetPriorityClass(GetCurrentProcess()) };
     let below = windows_sys::Win32::System::Threading::BELOW_NORMAL_PRIORITY_CLASS;
-    assert!(priority == below.to_string() || (runner == 64 && priority == "64"));
+    assert_eq!(priority, if runner == 64 { 64 } else { below }.to_string());
 }
 
 /// The locally declared snapshot row keeps the layout and size the walk

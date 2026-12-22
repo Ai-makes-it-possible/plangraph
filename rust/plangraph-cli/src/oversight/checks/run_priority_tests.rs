@@ -6,7 +6,10 @@ use crate::oversight::{
 };
 use pg_worker_core::priority::{self, Class};
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, ffi::c_long};
+use std::{collections::BTreeMap, ffi::c_long, path::Path};
+
+#[path = "run_priority_reading_tests.rs"]
+mod reading;
 
 const PS: &str = "ps -eo pid=,ppid=,ni=,comm=";
 /// Raw I/O priorities: never set, best-effort level 7 and idle.
@@ -40,16 +43,31 @@ impl Host {
     fn process(&mut self, pid: u32, parent: u32, nice: i32, io: c_long, command: &str) {
         self.rows
             .push_str(&format!("{pid} {parent} {nice} {command}\n"));
-        let fields = format!("S {parent} 1 1 0 {} {}", "0 ".repeat(14), pid * 100);
-        let stat = format!("{pid} ({command}) {fields}");
-        self.probe.file(format!("/proc/{pid}/stat"), 1, 0, stat);
+        self.stat(pid, pid * 100);
         self.probe.io.insert(pid, io);
+    }
+
+    /// Write the stat line of `pid` as a process that started at `start`.
+    fn stat(&mut self, pid: u32, start: u32) {
+        let line = format!("{pid} (any) S 1 1 1 0 {} {start}", "0 ".repeat(14));
+        self.probe.file(format!("/proc/{pid}/stat"), 1, 0, line);
+    }
+
+    /// A running record of `run` whose leader is `pid` and whose cgroup is at `group`.
+    fn grouped(&self, run: &str, pid: u32, group: &Path) {
+        let record = json!({"run_id": run, "status": "running", "pid": pid,
+            "pid_start": pid * 100, "proc": {"group": group}});
+        self.record(run, &record.to_string());
     }
 
     fn observe(&mut self) -> Observation {
         self.probe
             .commands
             .insert(PS.into(), (0, self.rows.clone()));
+        self.observe_with(&self.probe)
+    }
+
+    fn observe_with(&self, probe: &dyn Probe) -> Observation {
         let env = BTreeMap::from([(
             "PLANGRAPH_SPAWN_STATE".to_owned(),
             self.state.path().to_str().unwrap().to_owned(),
@@ -58,7 +76,7 @@ impl Host {
         evaluate(&Context {
             check: &check,
             config: &config::Config::parse(config::BUILTIN).unwrap(),
-            probe: &self.probe,
+            probe,
             env: &env,
             home: self.state.path(),
             host: "fixture",

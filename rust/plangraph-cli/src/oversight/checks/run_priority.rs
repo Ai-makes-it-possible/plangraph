@@ -74,12 +74,56 @@ mod linux {
         Some((u32::try_from(pid.as_u64()?).ok()?, start.as_u64()?))
     }
 
-    /// The state and start time of `pid`; `None` once it is gone.
-    fn stat_of(ctx: &Context<'_>, pid: u32) -> Option<(char, u64)> {
+    /// One reading of a process.
+    #[derive(Clone, Copy)]
+    enum Reading {
+        /// Its state and start time.
+        There(char, u64),
+        /// Its file does not exist.
+        Gone,
+        Unreadable,
+    }
+
+    fn read(ctx: &Context<'_>, pid: u32) -> Reading {
         let path = format!("/proc/{pid}/stat");
-        let file = ctx.probe.file_chunk(Path::new(&path), None, 0).ok()??;
-        let (state, _, start) = parse_stat(&String::from_utf8_lossy(&file.bytes))?;
-        Some((state, start))
+        match ctx.probe.file_chunk(Path::new(&path), None, 0) {
+            Ok(None) => Reading::Gone,
+            Ok(Some(file)) => parse_stat(&String::from_utf8_lossy(&file.bytes))
+                .map_or(Reading::Unreadable, |(state, _, start)| {
+                    Reading::There(state, start)
+                }),
+            Err(_) => Reading::Unreadable,
+        }
+    }
+
+    /// Whether a reading shows that the process that started at `start` has ended.
+    fn ended(reading: Reading, start: u64) -> bool {
+        match reading {
+            Reading::There(state, found) => found != start || matches!(state, 'Z' | 'X'),
+            Reading::Gone => true,
+            Reading::Unreadable => false,
+        }
+    }
+
+    /// Each member that is there, with its start time as it is listed.
+    fn listed(
+        ctx: &Context<'_>,
+        pids: Vec<u32>,
+        run: &str,
+        unread: &mut BTreeSet<String>,
+    ) -> Vec<(u32, u64)> {
+        let mut members = Vec::new();
+        for pid in pids {
+            match read(ctx, pid) {
+                Reading::There(_, start) => members.push((pid, start)),
+                Reading::Gone => {}
+                Reading::Unreadable => {
+                    unread.insert(format!("process of run {run} not read"));
+                }
+            }
+        }
+        members.sort_unstable();
+        members
     }
 
     /// The processes under `root` by parent ids, for a record that names no cgroup.
@@ -106,21 +150,30 @@ mod linux {
         format!("{class} {}", value & 7)
     }
 
-    /// The members above agent priority, and whether every live one's I/O priority was read.
-    /// A member that ended since it was listed is left out.
+    /// The members above agent priority. One that ended or whose PID another process took is
+    /// left out; one that cannot be read is named in `unread`.
     fn above(
         ctx: &Context<'_>,
-        members: &[u32],
+        members: &[(u32, u64)],
         processes: &BTreeMap<u32, Process>,
-    ) -> (Vec<(String, Value)>, bool) {
+        run: &str,
+        unread: &mut BTreeSet<String>,
+    ) -> Vec<(String, Value)> {
         let mut found = Vec::new();
-        let mut read = true;
-        for &pid in members {
-            let Some(process) = processes.get(&pid) else {
+        for &(pid, start) in members {
+            let io = ctx.probe.io_priority(pid);
+            // Read again after `ps` and the I/O priority: they spoke of this member only if
+            // it still lives with the start time it was listed with.
+            let now = read(ctx, pid);
+            if ended(now, start) {
+                continue;
+            }
+            let (Reading::There(..), Some(process)) = (now, processes.get(&pid)) else {
+                unread.insert(format!("process of run {run} not read"));
                 continue;
             };
-            let Some(io) = ctx.probe.io_priority(pid) else {
-                read &= stat_of(ctx, pid).is_none_or(|(state, _)| matches!(state, 'Z' | 'X'));
+            let Some(io) = io else {
+                unread.insert(format!("I/O priority of run {run} not read"));
                 continue;
             };
             if process.nice >= Class::AGENT.nice && io_lowered(io) {
@@ -135,7 +188,7 @@ mod linux {
                 json!({"pid": pid, "command": process.command, "nice": process.nice, "io": io});
             found.push((text, evidence));
         }
-        (found, read)
+        found
     }
 
     /// Report one finding per running run with a process above agent priority.
@@ -148,8 +201,7 @@ mod linux {
         } else {
             (Vec::new(), None)
         };
-        let mut unread: Vec<String> = blind.into_iter().collect();
-        // Cgroups are listed before `ps`, so a member missing from its rows has ended.
+        let mut unread: BTreeSet<String> = blind.into_iter().collect();
         let mut runs = Vec::new();
         for record in records
             .iter()
@@ -159,16 +211,31 @@ mod linux {
             else {
                 continue;
             };
-            if stat_of(ctx, pid).is_none_or(|(_, found)| found != start) {
-                continue;
+            match read(ctx, pid) {
+                Reading::There(_, found) if found == start => {}
+                Reading::Unreadable => {
+                    unread.insert(format!("process of run {run} not read"));
+                    continue;
+                }
+                _ => continue,
             }
-            match record["proc"]["group"]
-                .as_str()
-                .map(|group| scope_members(Path::new(group)))
-            {
-                Some(Err(_)) => unread.push(format!("cgroup of run {run} not read")),
-                members => runs.push((run, pid, members.and_then(Result::ok))),
-            }
+            // A cgroup's members are listed and read before `ps`.
+            let members = match record["proc"]["group"].as_str().map(Path::new) {
+                None => None,
+                Some(group) => match (
+                    scope_members(group),
+                    group.join("cgroup.procs").try_exists(),
+                ) {
+                    (Ok(pids), Ok(true)) => Some(listed(ctx, pids, run, &mut unread)),
+                    // The group went with its leader: the run is finished.
+                    (Ok(_), Ok(false)) if ended(read(ctx, pid), start) => continue,
+                    _ => {
+                        unread.insert(format!("cgroup of run {run} not read"));
+                        continue;
+                    }
+                },
+            };
+            runs.push((run, pid, start, members));
         }
         let mut processes = BTreeMap::new();
         ctx.probe
@@ -177,13 +244,14 @@ mod linux {
                 Ok(())
             })?;
         let mut signals = Vec::new();
-        for (run, pid, members) in runs {
-            let mut members = members.unwrap_or_else(|| tree(pid, &processes));
-            members.sort_unstable();
-            let (found, read) = above(ctx, &members, &processes);
-            if !read {
-                unread.push(format!("I/O priority of run {run} not read"));
-            }
+        for (run, pid, start, members) in runs {
+            let members = match members {
+                Some(members) => members,
+                // The tree of a leader that ended may belong to another process with its PID.
+                None if ended(read(ctx, pid), start) => continue,
+                None => listed(ctx, tree(pid, &processes), run, &mut unread),
+            };
+            let found = above(ctx, &members, &processes, run, &mut unread);
             if found.is_empty() {
                 continue;
             }
@@ -204,6 +272,7 @@ mod linux {
         if !unread.is_empty() {
             signals.clear();
         }
+        let unread: Vec<_> = unread.into_iter().collect();
         Ok(Observation {
             signals,
             data: Value::Null,
