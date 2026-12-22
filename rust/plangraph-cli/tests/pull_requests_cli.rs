@@ -10,11 +10,14 @@ use std::{
 
 const FROM_FILE: &str = "credential-of-the-file";
 const FROM_ENVIRONMENT: &str = "credential-of-the-environment";
-/// Logs its arguments and credential variables, then answers both queries with empty pages.
+/// Logs its arguments and, by name, each credential variable that is set, then answers both
+/// queries with empty pages.
 const GH: &str = r#"#!/bin/sh
 if [ -z "$GH_LOG" ]; then exit 0; fi
 printf '%s\n' "$*" >> "$GH_LOG/arguments"
-printf '%s|%s|%s|%s\n' "$GH_TOKEN" "$GITHUB_TOKEN" "$GH_ENTERPRISE_TOKEN" "$GITHUB_ENTERPRISE_TOKEN" >> "$GH_LOG/credentials"
+for name in GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN; do
+  if held=$(printenv "$name"); then echo "$name $held" >> "$GH_LOG/seen"; fi
+done
 empty='{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}'
 case "$*" in
   *mergeQueue*) printf '{"data":{"repository":{"mergeQueue":{"entries":%s}}}}\n' "$empty" ;;
@@ -64,11 +67,10 @@ fn a_configured_token_file_is_the_only_credential_and_is_never_shown() {
     fs::write(&file, format!("GH_TOKEN={FROM_FILE}\n")).unwrap();
     let output = run(home.path(), Some(&file));
     assert!(output.status.success(), "{output:?}");
-    let credentials = read(&home.path().join("credentials"));
-    assert!(!credentials.is_empty());
-    for line in credentials.lines() {
-        assert_eq!(line, format!("{FROM_FILE}||{FROM_FILE}|"));
-    }
+    let credentials = read(&home.path().join("seen"));
+    // Both calls, the list and the queue, see these two variables and no other.
+    let set = format!("GH_TOKEN {FROM_FILE}\nGH_ENTERPRISE_TOKEN {FROM_FILE}\n");
+    assert_eq!(credentials, set.repeat(2));
     for shown in [
         read(&home.path().join("arguments")),
         read(&home.path().join("out.json")),
@@ -105,8 +107,9 @@ fn without_a_token_file_the_environment_credential_is_used() {
     let home = home();
     let output = run(home.path(), None);
     assert!(output.status.success(), "{output:?}");
-    let credentials = read(&home.path().join("credentials"));
-    assert!(credentials.starts_with(FROM_ENVIRONMENT), "{credentials}");
+    let credentials = read(&home.path().join("seen"));
+    let own = format!("GH_TOKEN {FROM_ENVIRONMENT}\n");
+    assert!(credentials.starts_with(&own), "{credentials}");
 }
 
 /// Serves the three answers from files; like `gh`, it fails on an answer with `errors`.
