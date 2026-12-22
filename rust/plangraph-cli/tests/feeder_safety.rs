@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
 
+#[path = "feeder_safety/deadline.rs"]
+mod deadline;
 mod feeder_safety_support;
 #[path = "feeder_safety/placement.rs"]
 mod placement;

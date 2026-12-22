@@ -438,6 +438,55 @@ esac"
         );
     }
 
+    /// A pacing snapshot still counts ready reviews after the work cutoff.
+    #[test]
+    fn pacing_snapshot_uses_the_hard_deadline() {
+        use crate::feeder::deadline::{DeadlineGuard, DEADLINE};
+        use std::cell::RefCell;
+
+        struct PacingKeeper {
+            hard: Instant,
+            guard: RefCell<Option<DeadlineGuard>>,
+        }
+        impl Transport for PacingKeeper {
+            fn call(&self, verb: &str, _: Option<Value>) -> Result<Value, String> {
+                if verb == "snapshot?fmt=json" {
+                    return Err(DEADLINE.into());
+                }
+                assert_eq!(verb, "attempts?fmt=json&since=1d");
+                let work = Instant::now();
+                *self.guard.borrow_mut() = Some(
+                    Deadlines {
+                        work,
+                        launch: self.hard,
+                        hard: self.hard,
+                    }
+                    .install(),
+                );
+                Ok(json!([]))
+            }
+            fn call_before(
+                &self,
+                verb: &str,
+                _: Option<Value>,
+                end: Option<Instant>,
+            ) -> Result<Value, String> {
+                assert_eq!(verb, "snapshot?fmt=json");
+                assert_eq!(end, Some(self.hard));
+                Ok(json!({"items":[{"key":"plangraph:REVIEW","state":"in_review"}]}))
+            }
+        }
+        let mut live = Live::new("fixture-worker", "[max_writers]\nfixture-worker = 5\n");
+        live.options.dry = false;
+        let keeper = PacingKeeper {
+            hard: Instant::now() + Duration::from_secs(60),
+            guard: RefCell::new(None),
+        };
+        let row = live.decision_with_keeper(&[], Some(&keeper)).unwrap();
+        assert_eq!(row["reason"], "tick_budget", "{row}");
+        assert_eq!(row["codex_pool"]["ready_items"], 2, "{row}");
+    }
+
     #[test]
     fn kill_switch_unknown_host_and_stale_quota_are_listed_together() {
         let mut live = Live::new("fixture-unknown", "[max_writers]\ndell = 5\n");

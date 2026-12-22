@@ -1,2 +1,2 @@
 - Re-pick a feeder batch after a member drops and apply the tick budget between attempts. The admitted launch and cleanup remain bounded by the feeder service window. Deploy the updated feeder binary and policy together.
-- Apply the tick work budget to Keeper discovery, including the first ready request. Keep non-Keeper discovery and admitted batches under their separate safety limits. Deploy the updated feeder binary on the approved dry-run hosts.
+- Apply the tick work budget to Keeper discovery, including the first ready request. Attempts and principal checks preserve the deadline reason in feeder output. Keep non-Keeper discovery and admitted batches under their separate safety limits. Deploy the updated feeder binary on the approved dry-run hosts.

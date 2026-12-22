@@ -46,7 +46,8 @@ resolution.
 ## Tick deadline
 
 The tick budget bounds pre-admission Keeper requests, starting with the ready
-request, and gates each new batch attempt. Other source reads use the service
-safety window. A begun batch proceeds through the independent request and
-launch caps. Losing a batch member causes a fresh
-pick after the feeder releases its remaining claims.
+request, and gates each new batch attempt. A Keeper read that reaches the
+cutoff reports `tick_deadline` in the decision and the scheduled shadow
+sample. Other source reads use the service safety window. A begun batch
+proceeds through the independent request and launch caps. Losing a batch
+member causes a fresh pick after the feeder releases its remaining claims.

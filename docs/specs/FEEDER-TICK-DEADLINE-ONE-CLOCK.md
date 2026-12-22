@@ -2,8 +2,8 @@
 
 - plan_source. Supplied Keeper digest and order F2.
 - base commit. b1c4eeed2d161168bef9beb39fb09daee0485c49
-- card SHA-256. 8e7a150b08e7d2800d3b604e2bb66c8cff33ae6199ea6704a95caabe554e0991
-- tree SHA-256. 3f9c60a1e01768b80a9c442eb965c8b20c41beceb2ceb1fcb5ef4f3b4d5dd7c6
+- card SHA-256. 23c96285ec95e5dce5fd84377e82d6214ec4c307efee475f239a741ba57065c9
+- tree SHA-256. db174b6fc9d468fd1771d285ab82308b29cc4f56c62957a54ed1ea25d08af7e7
 - evidence_after_deploy. Record an installed dry pass and the bounded tick result.
 
 ## Objective
@@ -16,7 +16,7 @@ D-6826 and f23e983a7. `runtime/command.rs::command` records the tick start and `
 
 ## State and ownership
 
-Keep the launch and cleanup safety caps, the 20-second Keeper call cap, and the claim epoch lease. Pre-admission Keeper reads use the work cutoff and report `tick_deadline` when it expires. Non-Keeper discovery and the post-batch pacing snapshot use the outer Rust safety cap. Expiration of the work cutoff reports `tick_budget` at the next attempt gate. An uncertain launch keeps its claims.
+Keep the launch and cleanup safety caps, the 20-second Keeper call cap, and the claim epoch lease. Pre-admission Keeper reads use the work cutoff and report `tick_deadline` when it expires. Attempt-history reads and principal checks in readback or scheduled shadow preserve that reason through the tick and shadow record. Non-Keeper discovery and the post-batch pacing snapshot use the outer Rust safety cap. Expiration of the work cutoff reports `tick_budget` at the next attempt gate. An uncertain launch keeps its claims.
 
 ## Call paths
 
@@ -28,7 +28,7 @@ Keep the existing re-selection and release paths and adapter-side timeout captur
 
 ## Tests
 
-Retain the four related `feeder_slots` behaviors and the production-adapter deadline test. `configured_work_budget_bounds_ready_and_validates_the_range` forces the first readiness request to stay pending past the one-second work cutoff, verifies the curl limit and request order, and keeps the original elapsed-time assertion. `source_reads_can_finish_after_the_batch_cutoff` covers non-Keeper discovery using the outer cap.
+Retain the four related `feeder_slots` behaviors and the production-adapter deadline test. `configured_work_budget_bounds_ready_and_validates_the_range` forces the first readiness request to stay pending past the one-second work cutoff, verifies the curl limit and request order, and keeps the original elapsed-time assertion. `source_reads_can_finish_after_the_batch_cutoff` covers non-Keeper discovery using the outer cap. The `feeder_safety` tests prefixed `keeper_deadline_` cover attempts and both principal-check modes. `pacing_snapshot_uses_the_hard_deadline` preserves the ready review count after the work cutoff.
 
 ## Non-goals
 
