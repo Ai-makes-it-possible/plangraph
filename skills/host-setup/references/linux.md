@@ -157,16 +157,18 @@ fi
 )
 ```
 
-When the file exists, keep a backup (`install -m 600 ~/.codex/config.toml ~/.codex/config.toml.bak`)
-and change only these two keys with your edit tool: the top-level `check_for_update_on_startup = false`
+When the file exists, make a new backup for every attempt
+(`install -m 600 ~/.codex/config.toml ~/.codex/config.toml.bak-$(date +%s)`), edit a copy in the
+same folder, validate the copy with the block below (set `CONFIG` to it) and move it into place
+only when it prints ok. Change only these two keys with your edit tool: the top-level `check_for_update_on_startup = false`
 and `trust_level = "trusted"` under `[projects."<home>/code/plangraph"]`. Search for those names
-and print no other content. Then validate; on failure, restore the backup:
+and print no other content.
 
 ```bash
-python3 - <<'PY' 2>/dev/null && echo "codex config ok" || echo "codex config NOT ok"
+CONFIG="${CONFIG:-$HOME/.codex/config.toml}" python3 - <<'PY' 2>/dev/null && echo "codex config ok" || { echo "codex config NOT ok" >&2; false; }
 import os, tomllib
 home = os.path.expanduser("~")
-with open(home + "/.codex/config.toml", "rb") as f:
+with open(os.environ["CONFIG"], "rb") as f:
     c = tomllib.load(f)
 assert c["check_for_update_on_startup"] is False
 assert c["projects"][home + "/code/plangraph"]["trust_level"] == "trusted"
