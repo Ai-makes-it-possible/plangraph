@@ -31,6 +31,11 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
   const here = { page: "questions", key: item.key } as const
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => heading.current?.focus(), [])
+  // A changed question is to be read again from its top, not from where "Save answer" is.
+  const changed = answers.status(item.key)?.kind === "changed"
+  useEffect(() => {
+    if (changed) heading.current?.parentElement?.scrollIntoView()
+  }, [changed])
   return (
     <article data-testid="question-view" className="mx-auto flex w-full max-w-2xl flex-col gap-5 px-3 py-4 sm:px-6 sm:py-8">
       <a href={hrefOf({ page: "questions", key: null })} className={`${LINK} flex min-h-10 items-center gap-1.5 self-start text-sm text-muted-foreground hover:underline`}>

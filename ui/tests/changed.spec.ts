@@ -50,6 +50,9 @@ test("an answer to a changed question is not stored; the question is shown as it
   await button(page, "Save answer").click()
   await expect(status(page)).toHaveText(SENTENCE)
   await expect(title(page)).toHaveText(item.title)
+  // Also on a small screen, the new title and the sentence are in sight after the press further down.
+  await expect(title(page)).toBeInViewport({ ratio: 1 })
+  await expect(status(page)).toBeInViewport({ ratio: 1 })
   await expect(page.getByTestId("question-view")).toContainText("It fades within a year.")
   await expect(radio(page, "Green")).not.toBeChecked()
   await expect(words(page)).toHaveValue("a dark one")
