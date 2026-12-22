@@ -1,6 +1,5 @@
 use super::*;
-#[path = "../../test_support/python.rs"]
-mod test_python;
+use crate::test_python;
 
 /// Run Git in a temporary repository whose real hooks and configuration are isolated.
 fn git(root: &Path, args: &[&str]) -> String {
