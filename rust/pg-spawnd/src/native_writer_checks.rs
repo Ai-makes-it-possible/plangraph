@@ -137,19 +137,18 @@ fn fast_checks_through_infra(
                 driver.save(record).map_err(|e| (6, e))?;
                 continue;
             }
-            return unavailable(driver, record, head, reason, failure);
+            // An excluded writer is no fallback. A temporary shortage can clear
+            // on the selected host, so keep that placement when parking.
         }
         match reason {
-            Refusal::NoCheckSlot => return unavailable(driver, record, head, reason, failure),
+            Refusal::NoCheckSlot | Refusal::PrepareTimeout | Refusal::CheckDeadline => {
+                return unavailable(driver, record, head, reason, failure);
+            }
             Refusal::TargetInvalid => {
                 wait::clear(driver, record).map_err(wait::driver_error)?;
                 record["fast_checks"] =
                     json!({"head":head,"status":"failed","cause":reason.marker(),"output":failure});
                 return Err((8, failure));
-            }
-            Refusal::PrepareTimeout => {
-                wait::clear(driver, record).map_err(wait::driver_error)?;
-                return Ok(Err(failure));
             }
             // The host-busy branch made its one replacement decision above.
             _ => {}
@@ -165,7 +164,7 @@ fn fast_checks_through_infra(
     }
 }
 
-/// Preserve a capacity refusal as a terminal result without giving the writer a fix turn.
+/// Preserve an infrastructure refusal as a terminal result without giving the writer a fix turn.
 fn unavailable(
     driver: &mut impl Driver,
     record: &mut Value,

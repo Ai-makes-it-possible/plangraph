@@ -3,6 +3,9 @@ use super::*;
 use pg_worker_core::fast_check_stamp::refusal::Refusal;
 use serde_json::json;
 
+#[path = "native_writer_check_outcome_tests.rs"]
+mod outcomes;
+
 /// Writer turns up to `commit_turns` each commit `head-<turn>`; fast checks answer from
 /// `checks` in order, then pass.
 struct Fake {

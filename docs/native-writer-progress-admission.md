@@ -132,15 +132,16 @@ the item text, counted files, confirmed findings and recorded failing-check
 counts. The planner groups files by failing area and puts shared test selection,
 execution or setup changes in their own slices. The job rejects a plan with
 missing or duplicated files or a shared test path mixed into another
-slice. Lockfiles and generated files are excluded. The job saves the submitted
+slice. Lockfiles and generated files are excluded. The job saves the
 submission intent before launching and the run ID before waiting. It charges
-one of its three attempts only when the
-planner started. A failure before launch is retried on the next pass and
-reported to routing once. A planner still running or queued at the wait limit
+one of its three attempts only when the planner started. Prelaunch refusals,
+including benchmark admission errors, retry on the next pass and are reported
+to routing once. A planner still running or queued at the wait limit
 is cancelled before the next submission. If an admission acknowledgment is
 lost, or the expired run cannot be read or cancelled after three tries, the
 job keeps the unresolved submission and reports the stop to routing for
-operator attention.
+operator attention. Failures fetching PR files, findings, or Keeper item text
+leave the saved planner and its confirmation count intact.
 The final report uses one delivery ID per job and reaches `sent` only after a
 receiver receipt of the form `sent <id> seq=<n>`.
 

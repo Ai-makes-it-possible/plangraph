@@ -113,9 +113,11 @@ impl Exec for SystemExec<'_> {
             });
         if code != 0 && !receipt {
             let name = format!("{tool:?}").to_lowercase();
-            // The spawn CLI uses exit 2 for a definitive admission refusal. Other
-            // errors without a receipt can arrive after a detached worker has started.
-            if tool == Tool::Spawner && args.first().is_some_and(|arg| arg == "spawn") && code != 2
+            // The spawn CLI uses exit 2 for admission refusals and 3 for benchmark
+            // preflight errors. Other errors can arrive after a detached worker starts.
+            if tool == Tool::Spawner
+                && args.first().is_some_and(|arg| arg == "spawn")
+                && !matches!(code, 2 | 3)
             {
                 return Err(ToolError::Internal(format!(
                     "replan_{name}_receipt_lost: {stderr}"

@@ -40,7 +40,7 @@ fn host_run_code(stdout: &str) -> Option<i32> {
 }
 
 /// Run the writer check in a bounded process group while keeping its Cargo environment.
-pub(super) fn run_local_check(
+pub(crate) fn run_local_check(
     command: &mut Command,
     budget: Duration,
     log: &str,
@@ -50,10 +50,10 @@ pub(super) fn run_local_check(
     command.env("PG_FAST_CHECK_SLOT_WAIT_S", "60");
     pg_worker_core::host_command::capture_task(command, budget).map_err(|error| {
         let failure = if error.kind() == std::io::ErrorKind::TimedOut {
-            format!(
+            Refusal::CheckDeadline.diagnostic(format_args!(
                 "local fast checks exceeded their {}s budget: {error}",
                 budget.as_secs()
-            )
+            ))
         } else {
             format!("local fast checks: {error}")
         };
@@ -262,7 +262,7 @@ mod tests {
             &path,
         )
         .unwrap_err();
-        assert!(error.starts_with("local fast checks exceeded"), "{error}");
+        assert_eq!(Refusal::classify(&error), Some(Refusal::CheckDeadline));
         assert!(
             !crate::native_writer::wait::check_capacity(&error),
             "{error}"

@@ -1,5 +1,6 @@
 //! Native CLI writer lifecycle, independent of placement and transport.
 use crate::writer_control::STOPPED;
+use pg_worker_core::fast_check_stamp::refusal::Refusal;
 use pg_worker_core::run::record::{REVIEW_UNSEATED, REVIEW_UNSEATED_EXIT};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -579,7 +580,7 @@ pub(crate) fn admit_disk(
         driver.check_disk_floor(DISK_FLOOR_GB)
     })
     .inspect_err(|reason| {
-        if reason != STOPPED {
+        if Refusal::classify(reason) == Some(Refusal::TargetInvalid) {
             record["reason"] = json!(reason);
         }
     })

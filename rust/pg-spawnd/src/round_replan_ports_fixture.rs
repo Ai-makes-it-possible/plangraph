@@ -4,6 +4,56 @@ use std::cell::RefCell;
 /// Name returned by the fake GitHub diff. The runner is classified by path without opening it.
 pub(super) const SHARED_RUNNER: &str = concat!("tools/", "affected_tests", ".py");
 
+/// Exercise the real adapter exit handling with and without a detached run receipt.
+#[cfg(unix)]
+#[test]
+fn benchmark_refusal_from_system_exec_keeps_submission_retryable() {
+    const CHILD: &str = "PG_REPLAN_BENCH_TEST_CHILD";
+    if let Some(state) = std::env::var_os(CHILD) {
+        let state = PathBuf::from(state);
+        let exec = SystemExec(&state);
+        for code in ["2", "3"] {
+            assert!(matches!(
+                exec.run(Tool::Spawner, &strings(&["spawn", code])),
+                Err(ToolError::Refused { message, .. }) if message.contains("fixture admission")
+            ));
+        }
+        assert!(matches!(
+            exec.run(Tool::Spawner, &strings(&["spawn", "1"])),
+            Err(ToolError::Internal(message)) if message.contains("receipt_lost")
+        ));
+        let receipt = exec
+            .run(Tool::Spawner, &strings(&["spawn", "receipt"]))
+            .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+        let run = parse(&receipt, "planner")
+            .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+        assert_eq!(run["run_id"], "run-planner");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let adapter = dir.path().join("adapter");
+    pg_worker_core::executable_test_support::write_private_executable(
+        &adapter,
+        "#!/bin/sh\nif [ \"$4\" = receipt ]; then\n  printf '%s\\n' '{\"status\":\"running\",\"run_id\":\"run-planner\"}'\n  exit 3\nfi\nprintf '%s\\n' 'fixture admission' >&2\nexit \"$4\"\n",
+    );
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            std::thread::current().name().unwrap(),
+            "--nocapture",
+        ])
+        .env(CHILD, dir.path())
+        .env("PG_SPAWND_ADAPTER", &adapter)
+        .env("PLANGRAPH_SUPERVISOR_SCOPE", "0")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
 /// A refused submission retries past the paid-attempt limit and tells routing once.
 #[test]
 fn failed_planner_submissions_retry_without_charging_and_report_once() {
@@ -71,6 +121,48 @@ fn an_unreadable_expired_planner_blocks_and_reports_once() {
     assert_eq!(exec.count("Spawner spawn"), 1);
     assert_eq!(exec.count("Spawner result"), 3);
     assert_eq!(exec.count("Bus send"), 1);
+}
+
+/// Metadata failures on passes after the wait deadline spend no planner confirmation polls.
+#[test]
+fn expired_planner_survives_pr_and_keeper_lookup_failures() {
+    let dir = tempfile::tempdir().unwrap();
+    replan::tests::refused_run(dir.path());
+    let exec = Recorder {
+        planner_wait_status: Some("running"),
+        planner_wait_unavailable: true,
+        ..Recorder::default()
+    };
+    let outcome = pass(dir.path(), &exec);
+    let path = dir.path().join("replans").join(&outcome[0].0);
+    let read = || serde_json::from_slice::<Value>(&std::fs::read(&path).unwrap()).unwrap();
+    let mut saved = read();
+    saved["plan_run"]["deadline"] = json!(1.0);
+    std::fs::write(&path, saved.to_string()).unwrap();
+    for lookup in [
+        "pr files",
+        "item description",
+        "pr files",
+        "item description",
+    ] {
+        *exec.metadata_failure.borrow_mut() = Some(lookup);
+        let outcome = pass(dir.path(), &exec);
+        assert!(outcome[0].1.contains(lookup), "{outcome:?}");
+    }
+    assert!(read()["plan_run"]["expired_polls"].is_null());
+    assert_eq!(exec.count("Spawner result"), 0);
+    *exec.metadata_failure.borrow_mut() = None;
+    let outcome = pass(dir.path(), &exec);
+    assert!(
+        outcome[0].1.contains("selected leg did not complete"),
+        "{outcome:?}"
+    );
+    assert!(read()["plan_run"].is_null());
+    assert_eq!(read()["plan_attempts"], 1);
+    assert_eq!(exec.count("Spawner spawn"), 1);
+    assert_eq!(exec.count("Spawner result"), 1);
+    assert_eq!(exec.count("Spawner cancel"), 1);
+    assert_eq!(exec.count("Bus send"), 0);
 }
 
 /// A queued prelaunch notice is obsolete once the final plan exists.
@@ -150,6 +242,7 @@ pub(crate) struct Recorder {
     pub(crate) defined: RefCell<Vec<Value>>,
     pub(crate) known: RefCell<Vec<String>>,
     pub(crate) close_fails: RefCell<bool>,
+    pub(crate) metadata_failure: RefCell<Option<&'static str>>,
     pub(crate) bus_queues: RefCell<bool>,
     pub(crate) bus_incomplete: RefCell<bool>,
     pub(crate) split_by_area: bool,
@@ -252,6 +345,9 @@ impl Exec for Recorder {
             (Tool::Spawner, "cancel", "run-planner") => {
                 Ok(json!({"status":"cancelled","run_id":"run-planner","exit_code":1}).to_string())
             }
+            (Tool::Gh, "pr", "view") if *self.metadata_failure.borrow() == Some("pr files") => {
+                Err(parameter("fixture pr files unavailable"))
+            }
             (Tool::Gh, "pr", "view") if self.split_by_area => Ok(json!({"files":[
                 {"path":"a/one.rs", "additions":700, "deletions":200},
                 {"path":"b/two.rs", "additions":80, "deletions":0},
@@ -267,6 +363,11 @@ impl Exec for Recorder {
                 Err(parameter("replan_gh_failed: gh down"))
             }
             (Tool::Gh, "pr", "close") => Ok(String::new()),
+            (Tool::Keeper, "--json", "show")
+                if *self.metadata_failure.borrow() == Some("item description") =>
+            {
+                Err(parameter("fixture item description unavailable"))
+            }
             (Tool::Keeper, "--json", "show") if args[2] == "p:I" => Ok(json!({"key":"p:I",
                 "kind":"lane", "track":"T3", "owner":"alice", "description":"Why: w\nHow: h"})
             .to_string()),

@@ -63,6 +63,20 @@ impl Attempt<'_> {
     pub(crate) fn settled(&mut self) {
         self.job["plan_run"] = Value::Null;
     }
+
+    /// Charge a failed confirmation at the planner boundary after its deadline.
+    pub(crate) fn confirm_poll<T>(&mut self, result: Result<T, ToolError>) -> Result<T, ToolError> {
+        result.inspect_err(|_| {
+            let run = &mut self.job["plan_run"];
+            if run["deadline"]
+                .as_f64()
+                .is_some_and(|deadline| deadline <= pg_worker_core::run::finalize::now())
+            {
+                let failures = run["expired_polls"].as_u64().unwrap_or(0);
+                run["expired_polls"] = json!(failures.saturating_add(1));
+            }
+        })
+    }
 }
 
 /// Read the charged count, including jobs created before it was added.
@@ -77,6 +91,7 @@ pub(super) fn attempt(
     ports: &dyn super::Ports,
 ) -> Result<(), ToolError> {
     let attempts = count(job);
+    let already_started = job["plan_run"]["counted"] == true;
     if job["plan_submission_pending"] == true {
         return block_unconfirmed(path, job, ports, "spawn receipt was lost after submission");
     }
@@ -92,26 +107,13 @@ pub(super) fn attempt(
                 return block_unconfirmed(path, job, ports, &error.into_error_data().message);
             }
             Err(error) if job["plan_run"].is_object() => {
-                let run = &mut job["plan_run"];
-                if run["deadline"]
-                    .as_f64()
-                    .is_some_and(|deadline| deadline <= pg_worker_core::run::finalize::now())
-                {
-                    let failures = run["expired_polls"].as_u64().unwrap_or(0) + 1;
-                    run["expired_polls"] = json!(failures);
-                    if failures >= MAX_EXPIRED_POLLS {
-                        return block_unconfirmed(
-                            path,
-                            job,
-                            ports,
-                            &error.into_error_data().message,
-                        );
-                    }
+                if job["plan_run"]["expired_polls"].as_u64().unwrap_or(0) >= MAX_EXPIRED_POLLS {
+                    return block_unconfirmed(path, job, ports, &error.into_error_data().message);
                 }
                 return Err(error);
             }
             Err(error) if count(job) < MAX_ATTEMPTS => {
-                if count(job) == attempts && job["plan_notice"].is_null() {
+                if !already_started && count(job) == attempts && job["plan_notice"].is_null() {
                     super::report::save_prelaunch_notice(path, job, &error)?;
                     super::report::try_prelaunch_notice(path, job, ports);
                 }

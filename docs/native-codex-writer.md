@@ -785,17 +785,20 @@ publication. A Cargo preparation timeout reports `host_busy` with
 When a remote build capacity refusal or preparation timeout occurs, or the
 remote pool has no dedicated check slot, the writer can try the same head
 once on its own eligible host and record the remote in `fallback_from`.
+A replacement host with a temporary capacity shortage waits when the writer
+host has already been excluded.
 
 An affected-tests timeout at the load limit exits `HOST_BUSY` (76). The writer
 handles a wrapped remote exit 76 as host busy. It can run the same head once
 on a different eligible host and records the original host in
-`host_busy_retry_from`. If no replacement qualifies or the replacement is
-also busy, the checks end as unavailable. Within the local check's
+`host_busy_retry_from`. If no replacement qualifies or the replacement also
+times out under load, the checks end as unavailable. Within the local check's
 1200-second overall deadline, `PG_FAST_CHECK_SLOT_WAIT_S` bounds the queue
 wait at 60 seconds. The child has its own 900-second preparation budget after
-slot acquisition. An expired overall deadline fails the check and writes the
-timeout reason to the log. Streams up to 4 MiB are redacted before taking
-their tails. Larger streams are omitted from the timeout diagnostic.
+slot acquisition. An expired local preparation or overall deadline returns
+`gate_unavailable` on the same head without a writer fix turn. The overall
+deadline writes the timeout reason to the check log. Streams up to 4 MiB are
+redacted before taking their tails. Larger streams are omitted from the timeout diagnostic.
 [Host-busy retry](../rust/pg-spawnd/src/native_writer_checks.rs)
 and [native wait support](../rust/pg-spawnd/src/native_writer_host_driver.rs#L89).
 

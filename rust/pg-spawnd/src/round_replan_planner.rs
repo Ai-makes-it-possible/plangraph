@@ -120,7 +120,7 @@ fn before_launch(error: &ToolError) -> bool {
 /// A queued or refused request has no launch evidence. An observed child or completed run does.
 fn observe(run: &Value, id: &str, attempt: &mut Attempt<'_>) -> Result<(), ToolError> {
     if run["run_id"] != id {
-        return Err(parameter("replan_planner_invalid: run id changed"));
+        return attempt.confirm_poll(Err(parameter("replan_planner_invalid: run id changed")));
     }
     if run["status"] == "completed" || run["pid"].as_u64().is_some_and(|pid| pid > 0) {
         attempt.started()?;
@@ -168,17 +168,20 @@ pub(super) fn run(
     let live = |run: &Value| matches!(run["status"].as_str(), Some("running" | "queued"));
     let mut run = match initial {
         Some(run) if !live(&run) => run,
-        _ => poll(ports, &id, deadline)?,
+        _ => attempt.confirm_poll(poll(ports, &id, deadline))?,
     };
     observe(&run, &id, attempt)?;
     if live(&run) {
-        let stopped = ports.exec.run(Tool::Spawner, &strings(&["cancel", &id]))?;
-        run = parse(&stopped, "planner_cancel")?;
+        let stopped = ports
+            .exec
+            .run(Tool::Spawner, &strings(&["cancel", &id]))
+            .and_then(|output| parse(&output, "planner_cancel"));
+        run = attempt.confirm_poll(stopped)?;
         observe(&run, &id, attempt)?;
         if !matches!(run["status"].as_str(), Some("cancelled" | "completed")) {
-            return Err(parameter(
+            return attempt.confirm_poll(Err(parameter(
                 "replan_planner_invalid: could not confirm planner cancellation",
-            ));
+            )));
         }
     }
     attempt.settled();

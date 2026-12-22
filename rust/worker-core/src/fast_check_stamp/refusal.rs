@@ -8,6 +8,7 @@ pub enum Refusal {
     NoCheckSlot,
     SlotTimeout,
     PrepareTimeout,
+    CheckDeadline,
     HostBusy,
     DiskLow,
     TargetInvalid,
@@ -23,6 +24,7 @@ impl Refusal {
             Self::NoCheckSlot => "no_check_slot",
             Self::SlotTimeout => "check_slot_timeout",
             Self::PrepareTimeout => "cargo_prepare_timeout",
+            Self::CheckDeadline => "check_execution_timeout",
             Self::HostBusy => super::HOST_BUSY,
             Self::DiskLow => "disk_capacity",
             Self::TargetInvalid => "cargo_target_unavailable",
@@ -88,9 +90,10 @@ impl Refusal {
             "no_check_slot" => Some(Self::NoCheckSlot),
             "check_slot_timeout" => Some(Self::SlotTimeout),
             "cargo_prepare_timeout" => Some(Self::PrepareTimeout),
+            "check_execution_timeout" => Some(Self::CheckDeadline),
             super::HOST_BUSY => Some(Self::HostBusy),
             "disk_capacity" => Some(Self::DiskLow),
-            "disk_low" if measured_floor(detail) => Some(Self::DiskLow),
+            "disk_low" if measured_shortage(detail) => Some(Self::DiskLow),
             "disk_low" | "cargo_target_unavailable" => Some(Self::TargetInvalid),
             "cargo_target_held" | "the run's cargo target is held by another process" => {
                 Some(Self::TargetHeld)
@@ -111,6 +114,7 @@ impl Refusal {
                 BUSY_EXIT
             }
             Self::HostBusy => HOST_BUSY_EXIT,
+            Self::CheckDeadline => 4,
             Self::DiskLow => 77,
             Self::TargetHeld => 78,
             Self::LeaseBusy => 79,
@@ -133,6 +137,7 @@ impl Refusal {
                     .unwrap_or(Self::PoolBusy),
             ),
             HOST_BUSY_EXIT => Some(Self::HostBusy),
+            4 => reports().find(|reason| *reason == Self::CheckDeadline),
             77 => Some(
                 reports()
                     .find(|reason| matches!(reason, Self::DiskLow | Self::TargetInvalid))
@@ -159,8 +164,24 @@ impl Refusal {
     }
 }
 
-/// Identify the legacy "need N bytes/GiB" form from an actual free-space measurement.
-fn measured_floor(detail: &str) -> bool {
+/// Recognize the shortage reports emitted by both generations of disk admission.
+fn measured_shortage(detail: &str) -> bool {
+    if detail.starts_with("build hold on device ")
+        || detail.starts_with("pinned build mount below configured floor: ")
+    {
+        return true;
+    }
+    if let Some(mounts) = detail.strip_prefix("no work mount ") {
+        return mounts.trim_end_matches(')').split("; ").any(|mount| {
+            mount
+                .strip_suffix(" bytes free")
+                .and_then(|report| report.rsplit_once(": "))
+                .and_then(|(_, space)| space.split_once(" of "))
+                .is_some_and(|(free, total)| {
+                    free.parse::<u64>().is_ok() && total.parse::<u64>().is_ok()
+                })
+        });
+    }
     let Some((amount, rest)) = detail.strip_prefix("need ").and_then(|s| s.split_once(' ')) else {
         return false;
     };
@@ -172,6 +193,26 @@ fn measured_floor(detail: &str) -> bool {
 fn legacy_disk_and_lease_failures_preserve_their_wait_disposition() {
     for (code, line, expected) in [
         (77, "disk_low: need 10 bytes free", Refusal::DiskLow),
+        (
+            77,
+            "disk_low: no work mount meets 5 GiB and 10% free (fixture: 10 of 100 bytes free)",
+            Refusal::DiskLow,
+        ),
+        (
+            77,
+            "disk_low: build hold on device 7, 10 bytes free",
+            Refusal::DiskLow,
+        ),
+        (
+            77,
+            "disk_low: pinned build mount below configured floor: fixture",
+            Refusal::DiskLow,
+        ),
+        (
+            77,
+            "disk_low: no work mount meets 5 GiB and 10% free (fixture: work mount unavailable)",
+            Refusal::TargetInvalid,
+        ),
         (
             77,
             "disk_low: host fixture: missing build drives",

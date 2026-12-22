@@ -73,6 +73,7 @@ family to a single owner. A route with fewer than two eligible families refuses
 before booking, and a failed seat in the initial group prevents approval.
 
 A native writer places its fast checks on the least-loaded eligible fleet host (see [native writer run contract](native-codex-writer.md#fast-check-placement)); `plangraph-spawn resume RUN_ID --prompt-file PATH` resumes a fix round on the owning host ([resume](native-codex-writer.md#resume-a-fix-round)).
+An expired local fast-check deadline keeps the tested head and records an unavailable gate.
 The placement probe receives the writer's Cargo target reservation. The check runner configures Cargo on the host that executes the check. Standalone native preflight uses the mount settings carried by its request when it has no launcher pin.
 The writer passes its previous named fast-check failures to that host for replay before the affected suite. It can switch once to its eligible writer host when the remote lacks Cargo capacity or times out during preparation.
 
