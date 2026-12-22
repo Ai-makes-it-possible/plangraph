@@ -1,0 +1,56 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CARD-PREHYDRATED-CONTEXT": {
+      "outcome": "Resolve an item's validated files, keeper links and rules into its launch card before starting the agent.",
+      "read_set": [
+        "src/plangraph/planner/context_pack.py",
+        "src/plangraph/spawner/launch_spec.py",
+        "rust/pg-ctx/src/lib.rs",
+        "rust/pg-spawnd/src/context_usage.rs",
+        "rust/pg-spawnd/src/launch_io.rs",
+        "src/plangraph/spawner/context_pack.py",
+        "docs/specs/CARD-REFS.md",
+        "docs/specs/CONTEXT-RESOLVER.md",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "rust/pg-spawnd/src/launch_tests.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/src/card_context.rs",
+        "rust/pg-spawnd/src/card_context_tests.rs",
+        "rust/pg-spawnd/Cargo.toml",
+        "rust/Cargo.lock",
+        "docs/operations/spawner-card-routing.md",
+        "docs/operations/spawner-writer-launch.md",
+        "changelog.d/CARD-PREHYDRATED-CONTEXT.md",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/pg-spawnd/src/runs/prompt_record.rs",
+        "docs-map.d/e474f2c0fb880ac67a7d34db1a895e98e977d8e9dd2899c42c0664285344951a.map",
+        "docs-map.d/177c1e3b65fc78dd879049f029458f755512d6232e7004cc9a547fed358bedc1.map",
+        "docs-map.d/47698b4436a747b3ebb13ee6f83a4f643487a4eca5f99648d02bec9ea5803be0.map"
+      ],
+      "exports": [
+        "rust/pg-spawnd/src/card_context_tests.rs:card_context_delivers_pinned_files_rules_and_keeper_links",
+        "rust/pg-spawnd/src/card_context_tests.rs:card_context_refuses_broken_ref_before_adapter_start",
+        "rust/pg-spawnd/src/card_context_tests.rs:card_context_truncates_only_optional_text_at_declared_bound",
+        "rust/pg-spawnd/src/card_context_tests.rs:card_context_reprepare_does_not_repeat_hydration"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "if true; then printf '%s\\n' 'UNCLAIMABLE - CONTEXT-RESOLVER launch and native writer splits required' >&2; exit 1; fi"
+      ],
+      "check_cmd": "if true; then printf '%s\\n' 'UNCLAIMABLE - CONTEXT-RESOLVER launch and native writer splits required' >&2; exit 1; fi",
+      "heldout_check": "sh -ec 'out=$(cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd launch::tests::contract_table -- --exact --format pretty --color never); printf \"%s\\n\" \"$out\"; printf \"%s\\n\" \"$out\" | grep -Fxq \"test launch::tests::contract_table ... ok\"'",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 31000
+    }
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-CHATGPT-MAIN-CANNOT-START-WRITERS-INSIDE-ITS-OWN-SANDBOX": {
+      "outcome": "Owner decision or evidence. Verify the attended wrapper can launch a sandboxed native writer through the authorized host service.",
+      "read_set": [
+        "rust/pg-spawnd/src/native_writer_tools.rs",
+        "rust/pg-spawnd/src/cli.rs",
+        "docs/operations/spawner-writer-launch.md",
+        "docs/operations/spawner-remote-placement.md",
+        "rust/pg-spawnd/src/tools.rs",
+        "rust/pg-spawnd/src/spawn.rs",
+        "rust/pg-spawnd/tests/native_tools.rs",
+        "src/plangraph/views.py",
+        "rust/plangraph-cli/src/feeder/form.rs"
+      ],
+      "write_set": [
+        "docs/operations/spawner-remote-placement.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github",
+        "tools/new_code_allowlist.txt",
+        "**"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "printf '%s\\n' 'External wrapper owner and production readback required' >&2 && false",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "auth",
+        "live-step"
+      ],
+      "estimate_tokens": 0
+    }
+  },
+  "spec_facts": {
+    "scope_exclusions": [],
+    "scope": [],
+    "decisions": [],
+    "open_approvals": [],
+    "verification": [
+      {
+        "label": "E1 B1",
+        "parts": [
+          {
+            "text": "The responsible owner records the judged acceptance evidence."
+          }
+        ]
+      }
+    ]
+  }
+}

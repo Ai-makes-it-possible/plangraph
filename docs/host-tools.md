@@ -114,9 +114,13 @@ The timer checks each candidate's owning path against process references and
 rechecks protection under its lease immediately before removal. A live build
 protects its own target while unrelated idle candidates can be reclaimed.
 Discovery checks marked `preflight-cargo-*` targets beside the configured
-shared target and marked `pg-affected-*` directories under scratch. Selector
-scratch uses the run's in-directory `.lease`. An active Cargo allocation can
-appear in the keep report even when it sits beyond the shallow cache scan.
+shared target and marked `pg-affected-*` directories under scratch. The
+`pg-affected-*` family and its contents require the selector's marker and
+in-directory `.lease` before removal, even at the generic scratch age.
+The keep report can include active Cargo allocations beyond the shallow cache scan.
+The cleanup CLI tests plant an idle cache in a separate writer checkout and
+verify that a fixture run reclaims its own idle target while leaving the
+inherited writer root untouched.
 Linux may hide cwds of non-dumpable user services even from their owner. Install
 `pg-process-cwds` root-owned at `/usr/local/libexec/pg-process-cwds` with only
 `cap_sys_ptrace=ep` (operator installation: `install -o root -g root -m 0755`
@@ -177,6 +181,20 @@ This setting relies on the host keeping workloads that use the cleanup roots
 under the service UID. Linux can hide paths held by other UIDs. The report
 includes an advisory in `skipped` when this inventory is used. Pressure and
 zero-progress alarms still use the measured disk readings.
+
+The process reader skips kernel threads and exited tasks. Live userspace
+processes still require the evidence appropriate to the configured inventory.
+
+### Temporary filesystem quota cleanup
+
+The periodic hygiene pass checks top-level temporary entries owned by the
+service UID. The minimum age is six hours for `pg-*`, `memgraph-*`,
+`native-writer-e2e-*` and `alphafix-*`, and 24 hours for `tmp.*` and `run-*`.
+The age applies to the entry and its contents. Existing lease-aware rules
+continue to cover selector scratch and recognized Cargo targets. Hygiene
+checks literal `/tmp` even when writer and test `TMPDIR` points to a work disk.
+These periodic age rules also reclaim a user's share when a tmpfs quota fills
+ahead of its filesystem-wide free-space floor.
 
 Every invocation with a usable state destination replaces
 `~/.local/state/plangraph/disk-hygiene.json` and appends `disk-hygiene.ndjson`.
@@ -635,6 +653,8 @@ admission checks the configured byte floors. On Linux it checks that configured
 mounts are present. On Windows it checks writable fixed volumes. The profile
 commands and readiness probe verify mounts before sampling free space. Both
 readiness output formats report a host with drive drift as unready.
+The disk hygiene profile readback uses the shipped unit's environment file
+list to recognize operator overrides, including the shared hand-writer file.
 
 Configure the work-copy library with `PLANGRAPH_WORK_COPY_DSN` and the
 registered host ID in `PLANGRAPH_WORK_COPY_HOST` or `HOST_LINK_ID`. Use a

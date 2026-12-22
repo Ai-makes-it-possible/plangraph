@@ -70,13 +70,29 @@ fn pressure_events_reach_the_host_link_outbox_after_a_failed_delivery() {
     })
     .unwrap();
     let mut statuses = Vec::new();
+    let mut ids = std::collections::BTreeSet::new();
     for row in fs::read_dir(state.path().join("watchdog/outbox")).unwrap() {
         let row = fs::read(row.unwrap().path()).unwrap();
         let event: serde_json::Value = serde_json::from_slice(&row).unwrap();
         assert_eq!(event["rule"], disk_pressure::RULE);
         assert_eq!(event["observed_at"], 100);
-        statuses.push(event["status"].as_str().unwrap().to_owned());
+        assert!(ids.insert(event["event_id"].as_str().unwrap().to_owned()));
+        statuses.push((
+            event["status"].as_str().unwrap().to_owned(),
+            event["recipient"].as_str().unwrap().to_owned(),
+        ));
     }
     statuses.sort();
-    assert_eq!(statuses, ["alarm", "hold"]);
+    assert_eq!(
+        statuses
+            .iter()
+            .map(|(status, to)| (status.as_str(), to.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("alarm", "attended-impl"),
+            ("alarm", "routing"),
+            ("hold", "attended-impl"),
+            ("hold", "routing")
+        ]
+    );
 }

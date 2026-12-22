@@ -1,0 +1,19 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/review_check_receipt.rs	write	yes	E3	changed
+skills/review/SKILL.md	write	yes	E2	changed
+skills/review/references/seat-output.md	write	yes	E2	changed
+docs/ci-gate.md	write	yes	E1 E3	changed
+docs/operations/spawner-check-role.md	write	yes	E3	changed
+docs/REVIEW-METHOD.md	write	yes	E2	changed
+docs/SPAWNER.md	write	yes	E3	changed
+rust/pg-policy/tests/capability_self.rs	write	yes	E1 B1 X1	new | X1 new capability_gate_checks_its_own_crate
+rust/pg-spawnd/src/native_review_verdict.rs	write	yes	E2 B2 X2	changed | X2 new untraced_review_finding_is_not_counted
+rust/pg-spawnd/src/review_check_receipt_tests.rs	write	yes	E3 B3 X3	changed | X3 new compile_failure_is_not_behavioral_red
+changelog.d/LE-CAPABILITY-GATE-CHECKS-ITSELF-AND-REVIEW-BRIEFS-NAME-CALL-SITES.md	write	yes	E1	new
+docs-map.d/*.map	write	yes	E1	new
+docs/specs/DUP-GATES.md	read	yes	E1	base input
+docs/specs/SKILL-RULES-TO-GATES.md	read	yes	E1	base input
+rust/pg-policy/src/main.rs	read	yes	E1	base input
+rust/worker-core/src/review_text.rs	read	yes	E1	base input
+tools/red_proof.py	read	yes	E1	base input
+rust/pg-spawnd/src/review_split.rs	read	yes	E1	base input

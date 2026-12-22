@@ -1,0 +1,13 @@
+path	disposition	budget	entry_points	label
+catalog/ai-registry.json	write	190	route policy and evidence-backed catalog dispositions	changed
+catalog/ai-registry.schema.json	write	35	typed route policy	changed
+catalog/ide-models.json	write	60	IDE render when changed	changed
+deploy/omniroute/combos.json	write	120	OmniRoute render when changed	changed
+deploy/omniroute/clients/litellm/config.yaml	write	75	LiteLLM managed render when changed	changed
+deploy/omniroute/clients/opencode.jsonc	write	60	OpenCode client sync when changed	changed
+deploy/omniroute/clients/openhands/config.toml	write	60	OpenHands client sync when changed	changed
+deploy/omniroute/clients/openhands/tier-profiles.json	write	75	OpenHands render when changed	changed
+deploy/omniroute/clients/models.md	write	55	models-doc render and policy note	changed
+docs/routing.md	write	35	approved policy, sources and cutover	changed
+rust/plangraph-cli/tests/omniroute_registry_cutover.rs	write	180	E1 enabled_routes_have_prompt_training_policy [new]; B1 disabled_catalog_declarations_stay_out_of_serving_routes [new]; X1 route_training_policy_drives_private_admission [new]	changed
+changelog.d/W4-CATALOG-SYNC.md	write	4	catalog and classification migration note	new

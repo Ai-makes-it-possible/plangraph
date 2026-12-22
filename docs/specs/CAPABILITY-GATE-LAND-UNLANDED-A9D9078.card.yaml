@@ -1,0 +1,46 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CAPABILITY-GATE-LAND-UNLANDED-A9D9078": {
+      "outcome": "Enforce unique capability ownership across committed source changes and per-item declarations in pg-policy, pre-push and PR CI.",
+      "read_set": [
+        "capabilities.toml",
+        "docs/specs/CAPABILITIES-PER-CHANGE-FRAGMENTS.md",
+        ".github/workflows/tests.yml",
+        "rust/pg-policy/src/lib.rs",
+        "docs/specs/DUP-GATES.md",
+        "docs/specs/DUP-GATES.card.yaml",
+        "docs/specs/DUP-GATES.tree.tsv",
+        "docs/specs/CAPABILITIES-PER-CHANGE-FRAGMENTS.card.yaml",
+        "docs/specs/CAPABILITIES-PER-CHANGE-FRAGMENTS.tree.tsv",
+        "rust/plangraph-cli/src/ci_select/gate.rs"
+      ],
+      "write_set": [
+        "rust/pg-policy/src/capabilities_map.rs",
+        "rust/pg-policy/src/capabilities_tree.rs",
+        "rust/pg-policy/tests/capabilities_fragments.rs",
+        "docs/capabilities.md",
+        "changelog.d/capability-ownership-gate.md",
+        "docs-map.d/5ef53668c36855e1b11e5983ef63a1999607cb5c5daf2bf9c324adcf53edb838.map"
+      ],
+      "exports": [
+        "rust/pg-policy/tests/capabilities_fragments.rs:independent_fragments_pass",
+        "rust/pg-policy/tests/capabilities_fragments.rs:joined_duplicate_key_names_both_paths",
+        "rust/pg-policy/tests/capabilities_fragments.rs:fragment_owner_drives_second_implementation_refusal"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "if true; then printf '%s\\n' 'UNCLAIMABLE - DUP-GATES and fragment migration amendments required' >&2; exit 1; fi"
+      ],
+      "check_cmd": "# X1 independent_fragments_pass\n# X2 joined_duplicate_key_names_both_paths\n# X3 fragment_owner_drives_second_implementation_refusal\nif true; then printf '%s\\n' 'UNCLAIMABLE - DUP-GATES and fragment migration amendments required' >&2; exit 1; fi",
+      "heldout_check": "if true; then printf '%s\\n' 'UNCLAIMABLE - DUP-GATES and fragment migration amendments required' >&2; exit 1; fi",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 38000
+    }
+  }
+}

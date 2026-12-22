@@ -1,0 +1,93 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SPEC-PREREQUISITES-BECOME-KEEPER-DEPS": {
+      "outcome": "Make reviewed spec prerequisites into Keeper edges and exclude lanes with outstanding spec gates from dispatchable ready rows.",
+      "read_set": [
+        "deploy/systemd/plangraph-keeper.service",
+        "rust/plangraph-cli/src/batch_spec_facts.rs",
+        "rust/plangraph-cli/src/spec/rows.rs",
+        "rust/plangraph-cli/src/runner/download.rs",
+        "rust/plangraph-cli/src/keeper_define.rs",
+        "rust/plangraph-cli/src/feeder/specs.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs",
+        "rust/worker-core/src/host_command.rs",
+        "rust/test_support/keeper_postgres.rs",
+        "rust/test_support/python.rs",
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/context_sources.py",
+        "src/plangraph/keeper/evidence_git.py",
+        "src/plangraph/keeper/fmt.py",
+        "src/plangraph/keeper/snapshot_filter.py",
+        "src/plangraph/keeper/store.py",
+        "src/plangraph/keeper/store_context.py",
+        "src/plangraph/keeper/store_create.py",
+        "src/plangraph/keeper/store_ops.py",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/keeper/store_rehome.py",
+        "src/plangraph/keeper/store_worker_helpers.py",
+        "src/plangraph/keeper/timing.py",
+        "src/plangraph/planner/card.py",
+        "docs/specs/LE-ITEMS-ACCEPTED-AND-CLAIMED-WITHOUT-A-SPEC.md",
+        "docs/specs/LAUNCH-PATHS-CONSUME-THE-APPROVED-SPEC-PACKET.md",
+        "docs/specs/SEAT-VERDICT-RECORD-IN-RUST.md",
+        "docs/specs/FEEDER-QUOTA-PUSH-TIMER.md",
+        "docs/specs/HOST-SYNC-OLD-CLI-INSTALLS-NEXT-RELEASE.md",
+        "docs/specs/MERGE-CLOSES-ITEMS-NO-AGENT-CALL.md",
+        "docs/specs/ADMISSION-REFUSES-HOST-NOT-ON-ACTIVATED-RELEASE.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/spec/mod.rs",
+        "rust/plangraph-cli/src/spec/render.rs",
+        "rust/plangraph-cli/src/spec/start.rs",
+        "rust/plangraph-cli/src/spec/packet.rs",
+        "rust/plangraph-cli/src/spec/prerequisites.rs",
+        "rust/plangraph-cli/src/spec/prerequisite_git.rs",
+        "rust/plangraph-cli/src/spec/prerequisite_report.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites/definitions.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites/readiness.rs",
+        "rust/plangraph-cli/tests/spec_tools.rs",
+        "rust/plangraph-cli/tests/keeper_merge_refresh.rs",
+        "rust/plangraph-cli/tests/keeper_merge_refresh/prerequisites.rs",
+        "rust/plangraph-cli/tests/keeper_merge_refresh/prerequisites/fixture.rs",
+        "docs/spec-tools.md",
+        "docs/keeper-operations.md",
+        "docs/contract/keeper-contract-v1-routes.md",
+        "docs/contract/keeper-contract-v1.json",
+        "skills/spec-creation/SKILL.md",
+        "capabilities.toml",
+        "changelog.d/SPEC-PREREQUISITES-BECOME-KEEPER-DEPS.md"
+      ],
+      "exports": [
+        "E1 plangraph spec render strict prerequisite validation",
+        "E2 Keeper define and edit materialize prerequisite item keys",
+        "E3 Keeper ready filters outstanding prerequisites",
+        "E4 plangraph spec prerequisites-report",
+        "E5 plangraph spec start emits explicit empty prerequisites"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "deploy/",
+        "src/",
+        "tests/",
+        "tools/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "sh -ec 'found=$(cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test spec_tools -- --list); printf \"%s\\n\" \"$found\" | rg -Fx \"spec_render_checks_dispatch_prerequisites: test\"; cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test spec_tools spec_render_checks_dispatch_prerequisites -- --exact; printf \"%s\\n\" \"$found\" | rg -Fx \"prerequisites_report_lists_spec_keeper_drift: test\"; cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test spec_tools prerequisites_report_lists_spec_keeper_drift -- --exact; printf \"%s\\n\" \"$found\" | rg -Fx \"spec_start_emits_explicit_empty_prerequisites: test\"; cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test spec_tools spec_start_emits_explicit_empty_prerequisites -- --exact; found=$(cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_refresh -- --list); printf \"%s\\n\" \"$found\" | rg -Fx \"prerequisites::definition_materializes_spec_edges: test\"; cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_refresh prerequisites::definition_materializes_spec_edges -- --exact; printf \"%s\\n\" \"$found\" | rg -Fx \"prerequisites::ready_excludes_open_spec_prerequisites: test\"; cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_refresh prerequisites::ready_excludes_open_spec_prerequisites -- --exact'",
+      "window_class": "256k",
+      "risk_tags": [
+        "migration",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 56000
+    }
+  }
+}

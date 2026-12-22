@@ -123,3 +123,11 @@ Routing uses a 60,000-token estimate in the 128k window for the single bounded w
 ## Open points for design approval
 
 None.
+
+## Workstation follow-up at 8dd021459
+
+D-7353 confirms the per-path reclaimer runs, but misses the device and the
+standalone writer targets. Sample configured hand-writer roots even when
+they contain zero candidates. Use the existing device rows and cleanup
+budgets. A fixture with one busy checkout and one idle checkout must free the
+idle target, record the busy path, and report the work filesystem sample.

@@ -1,0 +1,46 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "R6B-S2B-LEGACY-DAEMON-ADMISSION": {
+      "outcome": "Require bound daemon admission before each flagged legacy process launch.",
+      "read_set": [
+        "src/plangraph/spawner/seat_spawn.py",
+        "rust/pg-spawnd/src/lane_admit.rs",
+        "rust/worker-core/src/run/slot_bind.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/pg-spawnd/src/adapter.rs",
+        "src/plangraph/spawner/runner.py",
+        "docs/SPAWNER.md",
+        "rust/pg-spawnd/tests/placement_spawn.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/pg-spawnd/src/adapter.rs",
+        "src/plangraph/spawner/runner.py",
+        "rust/pg-spawnd/tests/placement_spawn.rs",
+        "changelog.d/r6b-legacy-admission.md",
+        "docs/spawner/LEGACY-ADMISSION.md"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_spawn -- --list | rg -F 'flagged_legacy_spawn_requires_bound_run: test' # E1 new",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_spawn -- --list | rg -F 'split_legacy_spawn_uses_the_same_exec_barrier: test' # E2 new",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_spawn -- --list | rg -F 'legacy_bridge_off_preserves_process_creation: test' # E3 new"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_spawn",
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "public-contract"
+      ],
+      "estimate_tokens": 17000
+    }
+  }
+}
