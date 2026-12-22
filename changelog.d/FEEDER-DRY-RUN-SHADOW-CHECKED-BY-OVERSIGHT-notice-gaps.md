@@ -1,0 +1,1 @@
+- Count a shadow tick with stale quota, an unreadable quota booking store or a failed Windows RAM probe as `source_unavailable`, so oversight reports the coverage gap while the feeder still decides. Deploy the updated CLI on the feeder hosts.

@@ -1,6 +1,7 @@
 //! Thin I/O adapter. No selection logic belongs here; these calls can become activities.
 use super::adapters::{Adapters, Env, Keeper, Transport};
 use super::deadline::{check_source, source_deadline, Deadlines, DEADLINE};
+use super::notices::NoticeKind;
 use super::{capacity, sources, *};
 use pg_worker_core::host_launch::feeder_off;
 use std::fs;
@@ -201,7 +202,7 @@ fn decide(
     let mut notices = BTreeMap::new();
     if let Some(error) = windows_error {
         notices.insert(
-            "windows_ram_live_probe",
+            NoticeKind::WindowsRamLiveProbe,
             format!("windows_ram_live_probe: {error}"),
         );
     }
@@ -213,7 +214,7 @@ fn decide(
                 .is_none_or(|q| !(0.0..=100.0).contains(&q)))
     {
         notices.insert(
-            "quota_stale",
+            NoticeKind::QuotaStale,
             stale_quota.unwrap_or_else(|| {
                 if incomplete_quota {
                     "quota_stale: incomplete Codex account observations".into()
@@ -225,7 +226,7 @@ fn decide(
     }
     if let Err(error) = bookings {
         notices.insert(
-            "quota_booking_unreadable",
+            NoticeKind::QuotaBookingUnreadable,
             format!("quota_booking_unreadable: {error}"),
         );
     }

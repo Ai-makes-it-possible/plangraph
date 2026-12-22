@@ -128,6 +128,7 @@ fn no_free_ram_above_the_floor_gives_no_slot_whatever_the_load() {
 #[cfg(target_os = "linux")]
 mod proc_fixture {
     use super::*;
+    mod shadow_gaps;
 
     /// A live decision on a fixture host: 16 000 000 kB available (3 slots above the 3 GB floor
     /// at 4 GB each), one eligible item and a fresh codex quota row.
