@@ -1,6 +1,6 @@
 //! Thin I/O adapter. No selection logic belongs here; these calls can become activities.
 use super::adapters::{Adapters, Env, Keeper, Transport};
-use super::deadline::{check_source, source_deadline, Deadlines};
+use super::deadline::{check_source, source_deadline, Deadlines, DEADLINE};
 use super::{capacity, sources, *};
 use pg_worker_core::host_launch::feeder_off;
 use state::{append_event, exit_code, lock, raise_no_progress};
@@ -202,7 +202,7 @@ fn decide(
         facts.kill_switch = false;
     }
     if let Some(keeper) = keeper {
-        facts.fleet = attempts::read(keeper, &facts.host, &policy, now);
+        facts.fleet = attempts::read(keeper, &facts.host, &policy, now)?;
         check_source()?;
     }
     let mut filtered = ready.clone();
@@ -250,6 +250,7 @@ fn decide(
                         reasons.push(format!("keeper_principal:{name}:{role}"));
                     }
                 }
+                Err(error) if error == DEADLINE => return Err(error),
                 Err(error) => reasons.push(format!("keeper_principal_unavailable: {error}")),
             }
         }

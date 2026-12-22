@@ -65,6 +65,10 @@ for arg do
     previous=$arg
 done
 [ "$write_out" = "$(printf '\n%%{http_code}\n%%{content_type}\n%%{size_download}')" ] || exit 1
+if [ "$verb" = "$FIXTURE_SLOW_KEEPER_VERB" ] && [ -n "$verb" ]; then
+    printf '%s\n' "$verb" > "$HOME/slow-keeper-started"
+    exec /bin/sleep 8
+fi
 status=200 content_type=application/json
 case "$verb" in
     ready\?*) if [ -f "$HOME/ready-status" ]; then status=$(/bin/cat "$HOME/ready-status"); fi ;;
