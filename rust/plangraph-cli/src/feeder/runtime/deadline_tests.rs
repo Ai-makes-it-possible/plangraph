@@ -1,4 +1,5 @@
 use super::super::deadline::DeadlineGuard;
+use super::state::append_event;
 use super::*;
 
 struct DeadlineFixture<'a> {
@@ -288,6 +289,7 @@ fn deadline_compensates_before_launch_and_retains_after_spawn() {
             scenario,
             phase: None,
         };
+        let checkout = pg_worker_core::git_test_support::main_checkout();
         let repo = d.path().to_string_lossy();
         let started_at = Instant::now();
         let row = tick(
@@ -296,7 +298,7 @@ fn deadline_compensates_before_launch_and_retains_after_spawn() {
             &facts,
             &policy,
             "rules",
-            &repo,
+            checkout.path().to_str().unwrap(),
             &repo,
             false,
             &mut launch,

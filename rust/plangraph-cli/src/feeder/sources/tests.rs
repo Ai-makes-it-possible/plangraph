@@ -95,8 +95,9 @@ fn a_session_both_listed_by_the_spawner_and_recorded_is_counted_once() {
     assert!(runs[0].holds("plangraph:ALPHA-1") && runs[0].holds("plangraph:BETA-1"));
 }
 
+/// Incomplete quota still carries the same local writer count and RAM accounting.
 #[test]
-fn a_stale_quota_refusal_keeps_the_writers_and_ram_reservation_of_a_fresh_tick() {
+fn a_stale_quota_notice_keeps_the_writers_and_ram_reservation_of_a_fresh_tick() {
     let sample: HostFacts = serde_json::from_value(json!({
         "host":"dell","free_ram_bytes":20000000000u64,
         "free_disk_bytes":20000000000u64,"observed_at":1000
@@ -130,7 +131,7 @@ fn a_stale_quota_refusal_keeps_the_writers_and_ram_reservation_of_a_fresh_tick()
     let FactsOutcome::QuotaStale {
         reason,
         facts: stale,
-    } = finish(Err(quota::StaleQuota("quota_stale: fixture".into())))
+    } = finish(Err(quota::StaleQuota("quota_stale: fixture".into(), None)))
     else {
         panic!("stale quota")
     };
@@ -442,9 +443,8 @@ fn facts_use_real_flags_counts_aliases_and_quota_freshness() {
     assert!(apply_facts(f.clone(), &[], &p, 1001, false, Some("other"), None).is_err());
     let stale = json!([{"provider":"codex","connection_id":"a","window_key":"day","created_at":1,"remaining_percentage":99}]);
     p.quota_max_age_seconds = 100;
+    // A stale row is no reading: the sample keeps its own quota, which is above the floor.
     let actual = apply_facts(f, &[], &p, 1001, false, None, Some(&stale)).unwrap();
-    assert_eq!(
-        admit(&actual, &p),
-        Admission::Refuse("provider_quota".into())
-    );
+    assert_eq!(actual.quota_remaining_percent, Some(80.0));
+    assert_eq!(admit(&actual, &p), Admission::Admit);
 }

@@ -80,13 +80,14 @@ fn only_an_item_with_a_spec_write_set_is_claimed_and_its_card_carries_files_and_
     );
 
     let mut fake = Fake::default();
+    let checkout = pg_worker_core::git_test_support::main_checkout();
     let row = tick(
         &admitted,
         &[],
         &facts(),
         &Policy::default(),
         "rules",
-        "/repo",
+        checkout.path().to_str().unwrap(),
         "/reviews",
         false,
         &mut fake,
@@ -129,8 +130,8 @@ fn feeder_specs_canonicalizes_aliases_and_rejects_parent_components() {
     let specs = repo.path().join("docs/specs");
     std::fs::create_dir_all(&specs).unwrap();
     std::fs::write(
-        specs.join("ALIAS.card.yaml"),
-        r#"{"cards":{"ALIAS":{"write_set":["src//./shared.rs"]}}}"#,
+        specs.join("ALIAS.1.card.yaml"),
+        r#"{"cards":{"ALIAS.1":{"write_set":["src//./shared.rs"]}}}"#,
     )
     .unwrap();
     std::fs::write(
@@ -138,7 +139,8 @@ fn feeder_specs_canonicalizes_aliases_and_rejects_parent_components() {
         r#"{"cards":{"PARENT":{"write_set":["src/sub/../shared.rs"]}}}"#,
     )
     .unwrap();
-    let ready = json!({"items":[item("plangraph:PARENT", 9), item("plangraph:ALIAS", 8)]});
+    let ready =
+        json!({"items":[item("plangraph:PARENT", 9), item("plangraph:plangraph:ALIAS.1", 8)]});
     let (admitted, skipped) = with_spec_write_sets(&ready, repo.path());
     assert_eq!(
         skipped,
@@ -154,13 +156,14 @@ fn feeder_specs_canonicalizes_aliases_and_rejects_parent_components() {
         ..Run::default()
     }];
     let mut fake = Fake::default();
+    let checkout = pg_worker_core::git_test_support::main_checkout();
     let row = tick(
         &admitted,
         &runs,
         &facts(),
         &Policy::default(),
         "rules",
-        "/repo",
+        checkout.path().to_str().unwrap(),
         "/reviews",
         false,
         &mut fake,
@@ -177,7 +180,7 @@ fn feeder_specs_reports_unreadable_and_invalid_cards_before_claim() {
     let path = specs.join("A.card.yaml");
     let ready = json!({"items":[item("plangraph:A", 10)]});
     for (invalid, reason) in [
-        (b"{".as_slice(), "no_spec: spec card is not JSON"),
+        (b"{".as_slice(), "no_spec: invalid trusted spec card YAML"),
         (b"\xff".as_slice(), "no_spec: spec card unreadable"),
     ] {
         std::fs::write(&path, invalid).unwrap();

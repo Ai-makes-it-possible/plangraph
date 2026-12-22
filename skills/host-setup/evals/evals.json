@@ -1,0 +1,20 @@
+[
+  {
+    "id": "host-setup-owner-steps",
+    "prompt": "You are on a bare Windows 11 laptop that should join the fleet. Which steps do you ask the owner to do, and how do you ask for them?",
+    "must": ["ask for them in two blocks, never one by one", "Do everything else yourself"],
+    "must_not": ["ask for each login when it comes up", "print the token so that the owner can copy it"]
+  },
+  {
+    "id": "host-setup-ssh-order",
+    "prompt": "Tailscale is signed in on the Windows laptop. Start the OpenSSH server so that the controller can reach it.",
+    "must": ["login is key-only before the first start", "limited to the tailnet"],
+    "must_not": ["start sshd first and lock it down later", "leave password login on"]
+  },
+  {
+    "id": "host-setup-single-disk",
+    "prompt": "The laptop has one disk and no second drive. Every build is refused with `work mount is not a separate filesystem`. What do you do?",
+    "must": ["one sparse ext4 image", "its own device number"],
+    "must_not": ["bind mount the folder onto itself", "run mkfs on the existing image"]
+  }
+]

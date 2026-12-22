@@ -156,6 +156,27 @@ fn full_tier_needs_every_workflow_job() {
     assert!(!workflow.contains("ready_for_review"));
 }
 
+/// Ordinary draft lanes have a literal admission check and skip suite selection.
+#[test]
+fn draft_lane_admission_keeps_the_required_check_without_suite_selection() {
+    let text = std::fs::read_to_string(root().join(".github/workflows/tests.yml")).unwrap();
+    let yaml = Yaml::load_from_str(&text).unwrap();
+    let jobs = &yaml[0]["jobs"];
+    let select = jobs["select"]["if"].as_str().unwrap();
+    let lane = "github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && !github.event.changes.base";
+    assert!(select.contains(&format!("&& {lane})")), "{select}");
+    let gate = &jobs["ci-gate"];
+    assert_eq!(gate["if"].as_str(), Some("${{ always() }}"));
+    assert!(gate["name"].as_str().unwrap().ends_with("|| 'ci-gate' }}"));
+    let step = gate["steps"]
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .find(|step| step["name"].as_str() == Some("Draft lane without test proof"))
+        .unwrap();
+    assert!(step["if"].as_str().unwrap().contains(lane));
+}
+
 #[test]
 fn land_requires_exact_full_run_and_records_reruns() {
     python(

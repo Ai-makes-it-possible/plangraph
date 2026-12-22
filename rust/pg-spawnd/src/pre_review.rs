@@ -11,6 +11,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+use pg_worker_core::review_text::finding_head;
 const CLASSES: [(&str, &[&str]); 4] = [
     (
         "Verify regression tests reproduce the fix and pass on this head",
@@ -35,28 +36,6 @@ pub(crate) fn finding_description(line: &str) -> Option<&str> {
         tail.split_once(" - ")
             .map_or(tail, |(_, description)| description)
     })
-}
-
-/// Return the leading finding token and its payload for plaintext or Markdown lists.
-fn finding_head(line: &str) -> Option<(&str, &str)> {
-    fn lead(s: &str) -> &str {
-        s.trim_start_matches(|c: char| c.is_whitespace() || "#-*[(".contains(c))
-    }
-    let mut rest = lead(line);
-    let digits = rest.trim_start_matches(|c: char| c.is_ascii_digit());
-    if digits.len() < rest.len() {
-        rest = lead(digits.strip_prefix(['.', ')'])?);
-    }
-    rest = lead(rest.strip_prefix("FINDING:").unwrap_or(rest));
-    if let Some(tail) = rest.strip_prefix("NEW-REQ") {
-        if !tail.starts_with(char::is_alphanumeric) {
-            return Some(("NEW-REQ", tail));
-        }
-    }
-    let end = rest
-        .find(|c: char| !c.is_alphanumeric())
-        .unwrap_or(rest.len());
-    Some(rest.split_at(end))
 }
 
 /// A standalone finding must cite the repository entry point that triggers it.

@@ -1,0 +1,26 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/owner_web/mod.rs	write	+220 lines	E1 E9	new
+rust/plangraph-cli/src/owner_web/serve.rs	write	+380 lines	E1 E2 E3 E4	new
+rust/plangraph-cli/src/owner_web/store.rs	write	+340 lines	E5 E6 E7 E8 E9	new
+rust/plangraph-cli/src/fleet_msg/endpoint.rs	write	+40 lines	E8	changed
+rust/plangraph-cli/src/fleet_msg/mod.rs	write	+6 lines	E8	changed
+rust/plangraph-cli/src/lib.rs	write	+2 lines	E1	changed
+rust/plangraph-cli/src/main.rs	write	+8 lines	E1	changed
+rust/plangraph-cli/Cargo.toml	write	+6 lines	E1	changed
+rust/Cargo.lock	write	+20 lines	E1	changed
+rust/plangraph-cli/tests/owner_web.rs	write	+30 lines	T1 to T9	new
+rust/plangraph-cli/tests/owner_web/support.rs	write	+250 lines	T1 to T7	new
+rust/plangraph-cli/tests/owner_web/doors.rs	write	+300 lines	T1 T8 T9	new
+rust/plangraph-cli/tests/owner_web/saves.rs	write	+390 lines	T2 T3 T4 T5 T6	new
+rust/plangraph-cli/tests/owner_web/keeper.rs	write	+200 lines	T7	new
+deploy/keeper-proxy/nginx.conf	write	+30 lines	proxy	changed
+deploy/keeper-proxy/docker-compose.yml	write	+3 lines	proxy	changed
+deploy/keeper-proxy/README.md	write	+40 lines	proxy	changed
+deploy/systemd/pg-owner-web.service	write	+22 lines	E1	new
+deploy/systemd/owner-web.toml.example	write	+16 lines	E1	new
+deploy/manifest.toml	write	+10 lines	E1	changed
+docs/owner-web.md	write	+70 lines	E1 to E9	new
+src/plangraph/keeper/store_messages.py	read	-	context	-
+src/plangraph/fleet_bus/contract.py	read	-	context	-
+rust/plangraph-cli/src/site/config.rs	read	-	context	-
+deploy/keeper-proxy/mint-certs.sh	read	-	context	-

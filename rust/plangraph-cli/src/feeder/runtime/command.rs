@@ -1,4 +1,59 @@
+//! Feeder command lifecycle and tick publication.
 use super::*;
+use state::{append_event, exit_code, lock, raise_no_progress};
+
+/// Parse the feeder's command line over its production defaults.
+pub(super) fn options(home: &Path, args: &[String]) -> Result<Options, String> {
+    let mut o = Options {
+        dry: false,
+        readback: false,
+        record_shadow: false,
+        started: None,
+        live: false,
+        policy: "deploy/feeder/policy.toml".into(),
+        facts: home.join(".config/plangraph/feeder-facts.json"),
+        rules: "deploy/feeder/house-rules.md".into(),
+        repo: std::env::current_dir().map_err(|_| "cwd unavailable")?,
+        proc: "/proc".into(),
+        open_psi: capacity::open_psi,
+        clock: || chrono::Utc::now().timestamp(),
+        disk_usage: pg_worker_core::disk_runtime::disk_usage,
+        local_quota: super::adapters::quota_snapshots,
+        landing_backlog: backlog::sample,
+    };
+    let mut once = false;
+    let mut explicit_facts = false;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--once" => once = true,
+            "--dry-run" => o.dry = true,
+            "--readback" => o.readback = true,
+            "--record-shadow" => o.record_shadow = true,
+            "--live-facts" => o.live = true,
+            "--policy" | "--facts" | "--house-rules" | "--repo" => {
+                let value = PathBuf::from(args.next().ok_or("option requires a path")?);
+                match arg.as_str() { "--policy" => o.policy=value, "--facts" => { o.facts=value; explicit_facts = true; },
+                    "--house-rules" => o.rules=value, _ => o.repo=value }
+            }
+            _ => return Err("usage: plangraph feed --once [--dry-run [--record-shadow] | --readback] [--live-facts | --facts PATH] [--policy PATH] [--house-rules PATH] [--repo PATH]".into()),
+        }
+    }
+    if !once {
+        return Err("feed requires --once; use the systemd timer for repetition".into());
+    }
+    if o.live && explicit_facts {
+        return Err("--live-facts and --facts are mutually exclusive".into());
+    }
+    if !o.repo.is_absolute() {
+        return Err("repo must be an absolute checkout path".into());
+    }
+    o.dry |= o.readback;
+    if o.record_shadow && (!o.dry || o.readback) {
+        return Err("--record-shadow requires --dry-run".into());
+    }
+    Ok(o)
+}
 
 /// Run the public feeder command under the production dry-only hold.
 pub fn run(home: &Path, env: &Env, args: &[String]) -> i32 {
@@ -18,7 +73,7 @@ fn command(home: &Path, env: &Env, args: &[String], dry_only: bool) -> i32 {
     }
     if let [verb, path] = args {
         if verb == "windows-ram-sample" {
-            return match super::super::windows_ram::publish_sample(Path::new(path)) {
+            return match super::windows_ram::publish_sample(Path::new(path)) {
                 Ok(()) => 0,
                 Err(error) => {
                     eprintln!("windows-ram-sample: {error}");
@@ -59,7 +114,7 @@ fn command(home: &Path, env: &Env, args: &[String], dry_only: bool) -> i32 {
             let code = exit_code(&row);
             (row, code)
         }
-        Err(e) if !o.dry && held_on_error => super::super::kill_switch::refusal(e),
+        Err(e) if !o.dry && held_on_error => super::kill_switch::refusal(e),
         Err(e) => {
             let code = if o.dry && !o.record_shadow && held_on_error {
                 0
@@ -92,6 +147,13 @@ fn command(home: &Path, env: &Env, args: &[String], dry_only: bool) -> i32 {
     row["dry_run"] = json!(o.dry);
     if o.dry && held_on_error {
         row["kill_switch_ignored"] = json!(true);
+    }
+    if let Err(error) = notices::observe(&state, &mut row, (o.clock)(), !o.dry || o.record_shadow) {
+        row["notice_state_error"] = json!(error.to_string());
+        eprintln!("cannot read or record feeder notice state: {error}");
+    }
+    if o.dry {
+        dry_decision::log(&row);
     }
     if o.record_shadow {
         let result = fs::create_dir_all(&state)

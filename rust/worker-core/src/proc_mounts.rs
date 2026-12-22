@@ -76,11 +76,32 @@ fn parse_rows<'a, T>(
 /// Return the filesystem type of the deepest mount containing a resolved path.
 #[cfg(target_os = "linux")]
 pub fn filesystem_type_at(table: &[u8], path: &Path) -> io::Result<Option<Vec<u8>>> {
-    Ok(parse_rows(table, |mount, filesystem| (mount, filesystem))?
-        .into_iter()
-        .filter(|(mount, _)| path.starts_with(&mount.point))
-        .max_by_key(|(mount, _)| mount.point.components().count())
-        .and_then(|(_, filesystem)| filesystem.map(<[u8]>::to_vec)))
+    Ok(mount_at(&mount_filesystems(table)?, path).and_then(|row| row.kind.map(<[u8]>::to_vec)))
+}
+
+/// A mount and the filesystem type recorded for it by the kernel.
+#[cfg(target_os = "linux")]
+pub(crate) struct MountFilesystem<'a> {
+    pub(crate) mount: Mount,
+    pub(crate) kind: Option<&'a [u8]>,
+}
+
+/// Decode mount names and types once for all device roots in a pass.
+#[cfg(target_os = "linux")]
+pub(crate) fn mount_filesystems(table: &[u8]) -> io::Result<Vec<MountFilesystem<'_>>> {
+    parse_rows(table, |mount, kind| MountFilesystem { mount, kind })
+}
+
+/// Find the deepest mount, preferring the most recently mounted row at that path.
+#[cfg(target_os = "linux")]
+pub(crate) fn mount_at<'a, 'b>(
+    mounts: &'a [MountFilesystem<'b>],
+    path: &Path,
+) -> Option<&'a MountFilesystem<'b>> {
+    mounts
+        .iter()
+        .filter(|row| path.starts_with(&row.mount.point))
+        .max_by_key(|row| row.mount.point.components().count())
 }
 
 pub(crate) fn read(pid: &Path) -> io::Result<Vec<Mount>> {

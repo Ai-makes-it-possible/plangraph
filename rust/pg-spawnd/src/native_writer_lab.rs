@@ -119,6 +119,8 @@ impl Host {
                     key.to_str(),
                     Some(
                         "PG_WRITER_PLAN_ITEMS"
+                            | pg_worker_core::writer_publish::WRITER_MODEL
+                            | pg_worker_core::writer_publish::WRITER_RUN_ID
                             | "PLANGRAPH_SCRUB_WORDS"
                             | super::session::LANGUAGE_BASE_ENV
                             | super::session::LANGUAGE_REFUSAL_ENV

@@ -26,8 +26,17 @@ fn simulate(
     dry: bool,
     host: &mut Host,
 ) -> Value {
+    let checkout = pg_worker_core::git_test_support::main_checkout();
     tick(
-        ready, runs, sample, policy, "rules", "/repo", "/reviews", dry, host,
+        ready,
+        runs,
+        sample,
+        policy,
+        "rules",
+        checkout.path().to_str().unwrap(),
+        "/reviews",
+        dry,
+        host,
     )
 }
 

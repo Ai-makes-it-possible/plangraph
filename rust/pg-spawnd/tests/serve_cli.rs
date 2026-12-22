@@ -209,6 +209,17 @@ fn tools_list_matches_embedded_fixture() {
                         .unwrap()
                         .contains("role=review"));
                 }
+            } else if native && tool["name"] == "plangraph_agent_result" {
+                let properties = tool["inputSchema"]["properties"].as_object_mut().unwrap();
+                for field in ["checked_item", "checked_head"] {
+                    let schema = properties
+                        .remove(field)
+                        .expect("checked scope advertised on the wire");
+                    assert_eq!(schema["type"], "string");
+                    assert!(schema["description"]
+                        .as_str()
+                        .is_some_and(|text| text.contains("grant")));
+                }
             }
         }
     }

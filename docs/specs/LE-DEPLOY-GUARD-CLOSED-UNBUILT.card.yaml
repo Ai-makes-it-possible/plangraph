@@ -2,59 +2,52 @@
   "project": "plangraph",
   "cards": {
     "LE-DEPLOY-GUARD-CLOSED-UNBUILT": {
-      "outcome": "Make deployment inventory, overdue debt and verified live proof visible and enforceable through current landing and close entry points.",
+      "outcome": "Use the existing inventory and overdue deployment guard at current queue admission and shared fleet digests.",
       "read_set": [
         "deploy/manifest.toml",
-        "rust/plangraph-cli/src/deploy_manifest/report.rs",
-        "rust/plangraph-cli/src/deploy_manifest/guard.rs",
-        "rust/plangraph-cli/src/deploy_manifest/ledger.rs",
-        "rust/plangraph-cli/src/land/deploy_guard.rs",
-        "tools/merge_batch_land.py",
-        "src/plangraph/keeper/evidence_types.py",
-        "src/plangraph/keeper/store_close.py",
-        "skills/attended-implementer/references/operating-model.md",
+        "docs/specs/KEEPER-STATE-DEPLOYED-SETTLEMENT.md",
+        "docs/specs/KEEPER-STATE-DEPLOYED.md",
+        "docs/specs/TRAIN-DEPLOYMENT-EVIDENCE-GO-ENFORCEMENT.md",
         "rust/plangraph-cli/src/ci_watch/github.rs",
-        "src/plangraph/keeper/store_review.py"
+        "rust/plangraph-cli/src/deploy_manifest/guard.rs",
+        "rust/plangraph-cli/src/deploy_manifest/mod.rs",
+        "tools/merge_batch_land.py"
       ],
       "write_set": [
-        "rust/plangraph-cli/src/land/deploy_guard.rs",
-        "rust/plangraph-cli/src/land/cli.rs",
-        "rust/plangraph-cli/src/deploy_manifest/report.rs",
-        "rust/plangraph-cli/src/watchers.rs",
-        "rust/plangraph-cli/src/site/resume.rs",
-        "rust/plangraph-cli/src/site/mod.rs",
-        "rust/plangraph-cli/tests/deploy_guard_core.rs",
-        "rust/plangraph-cli/tests/deploy_status.rs",
-        "rust/plangraph-cli/tests/site_resume_cli.rs",
-        "rust/plangraph-cli/tests/keeper_deploy_live_close.rs",
-        "skills/attended-implementer/references/operating-model.md",
+        "changelog.d/LE-DEPLOY-GUARD-CLOSED-UNBUILT.md",
+        "deploy/systemd/README.md",
+        "docs-map.d/<fragment>.map",
+        "docs/keeper-operations.md",
         "docs/landing-train.md",
-        "changelog.d/deploy-guard-queue-proof.md",
         "docs/site-config.md",
-        "docs-map.d/f5eb77ba0a9ff73129ce44826af2ab28787132876b6811e4155846c3d6f0097c.map"
+        "rust/plangraph-cli/src/deploy_manifest/report.rs",
+        "rust/plangraph-cli/src/land/cli.rs",
+        "rust/plangraph-cli/src/land/deploy_guard.rs",
+        "rust/plangraph-cli/src/site/resume.rs",
+        "rust/plangraph-cli/src/watchers.rs",
+        "rust/plangraph-cli/tests/deploy_guard_core.rs",
+        "rust/plangraph-cli/tests/site_resume_cli.rs",
+        "skills/attended-implementer/references/operating-model.md"
       ],
       "exports": [
-        "plangraph land-train deploy-guard",
-        "queue preflight receipt for exact candidate and protected base",
-        "plangraph deploy-status",
-        "live evidence close contract",
-        "plangraph land-train queue-admit --repo DIR --pr N --head HEAD --base BASE [--apply]"
+        "E1 queue deploy preflight",
+        "E2 fleet inventory digest"
       ],
       "forbid_paths": [
-        "tools/new_code_allowlist.txt"
+        ".github/",
+        "src/plangraph/keeper/"
       ],
       "smoke_checks": [
-        "git diff --check"
+        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test deploy_guard_core queue_admission_binds_head_and_overdue_deployment # X1",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test site_resume_cli inventory_debt_agrees_with_status_and_daily_digest # X2"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test deploy_guard_core --test deploy_status --test keeper_deploy_live_close && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test site_resume_cli deployment_debt",
-      "heldout_check": null,
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test deploy_guard_core --test site_resume_cli --test deploy_manifest",
       "window_class": "128k",
       "risk_tags": [
-        "auth",
-        "public-contract",
-        "live-step"
+        "live-step",
+        "public-contract"
       ],
-      "estimate_tokens": 56000
+      "estimate_tokens": 51000
     }
   }
 }

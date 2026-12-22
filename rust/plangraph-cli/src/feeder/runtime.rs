@@ -3,12 +3,13 @@ use super::adapters::{Adapters, Env, Keeper, Transport};
 use super::deadline::{check_source, source_deadline, Deadlines, DEADLINE};
 use super::{capacity, sources, *};
 use pg_worker_core::host_launch::feeder_off;
-use state::{append_event, exit_code, lock, raise_no_progress};
 use std::fs;
 
 mod capacity_line;
 use capacity_line::capacity_line;
 mod command;
+#[cfg(test)]
+use command::options;
 pub use command::{run, run_mechanical_tick};
 mod placement_record;
 mod state;
@@ -31,64 +32,10 @@ pub(super) struct Options {
     /// Opens `<proc>/pressure/cpu`; tests inject an error here.
     pub(super) open_psi: capacity::OpenPsi,
     clock: fn() -> i64,
-    pub(super) cpu_count: fn() -> std::io::Result<usize>,
     pub(super) disk_usage: fn(&Path) -> std::io::Result<u64>,
     local_quota: sources::LocalQuota,
     landing_backlog: fn(&Path, &Env, Option<usize>) -> backlog::Backlog,
 }
-fn options(home: &Path, args: &[String]) -> Result<Options, String> {
-    let mut o = Options {
-        dry: false,
-        readback: false,
-        record_shadow: false,
-        started: None,
-        live: false,
-        policy: "deploy/feeder/policy.toml".into(),
-        facts: home.join(".config/plangraph/feeder-facts.json"),
-        rules: "deploy/feeder/house-rules.md".into(),
-        repo: std::env::current_dir().map_err(|_| "cwd unavailable")?,
-        proc: "/proc".into(),
-        open_psi: capacity::open_psi,
-        clock: || chrono::Utc::now().timestamp(),
-        cpu_count: || std::thread::available_parallelism().map(std::num::NonZeroUsize::get),
-        disk_usage: pg_worker_core::disk_runtime::disk_usage,
-        local_quota: super::adapters::quota_snapshots,
-        landing_backlog: backlog::sample,
-    };
-    let mut once = false;
-    let mut explicit_facts = false;
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--once" => once = true,
-            "--dry-run" => o.dry = true,
-            "--readback" => o.readback = true,
-            "--record-shadow" => o.record_shadow = true,
-            "--live-facts" => o.live = true,
-            "--policy" | "--facts" | "--house-rules" | "--repo" => {
-                let value = PathBuf::from(args.next().ok_or("option requires a path")?);
-                match arg.as_str() { "--policy" => o.policy=value, "--facts" => { o.facts=value; explicit_facts = true; },
-                    "--house-rules" => o.rules=value, _ => o.repo=value }
-            }
-            _ => return Err("usage: plangraph feed --once [--dry-run [--record-shadow] | --readback] [--live-facts | --facts PATH] [--policy PATH] [--house-rules PATH] [--repo PATH]".into()),
-        }
-    }
-    if !once {
-        return Err("feed requires --once; use the systemd timer for repetition".into());
-    }
-    if o.live && explicit_facts {
-        return Err("--live-facts and --facts are mutually exclusive".into());
-    }
-    if !o.repo.is_absolute() {
-        return Err("repo must be an absolute checkout path".into());
-    }
-    o.dry |= o.readback;
-    if o.record_shadow && (!o.dry || o.readback) {
-        return Err("--record-shadow requires --dry-run".into());
-    }
-    Ok(o)
-}
-
 /// Load the configured feeder policy for both launches and manual proposals.
 pub(super) fn load_policy(path: &Path) -> Result<Policy, String> {
     toml::from_str(&fs::read_to_string(path).map_err(|_| "policy unreadable")?)
@@ -180,7 +127,11 @@ fn decide(
             .map_err(|_| "invalid host facts")?;
         (sample, None, None)
     };
-    let (outcome, windows) = sources::facts(
+    let sources::TickFacts {
+        outcome,
+        windows,
+        accounts,
+    } = sources::facts(
         env,
         &o.repo,
         sample,
@@ -197,6 +148,27 @@ fn decide(
         sources::FactsOutcome::QuotaStale { reason, facts } => (facts, Some(reason)),
     };
     facts.host = canonical_host(&facts.host, &policy);
+    let bookings = quota::booked::active_limits(home, env, now);
+    let best_fresh = accounts
+        .iter()
+        .filter(|(name, _)| {
+            !bookings
+                .as_ref()
+                .is_ok_and(|limits| limits.accounts.contains_key(*name))
+        })
+        .filter_map(|(_, account)| account.fresh)
+        .reduce(f64::max);
+    let all_fresh_booked =
+        best_fresh.is_none() && accounts.values().any(|account| account.fresh.is_some());
+    let booked_until = bookings
+        .as_ref()
+        .ok()
+        .and_then(|limits| limits.native_until);
+    facts.quota_remaining_percent = if all_fresh_booked {
+        None
+    } else {
+        best_fresh.or(facts.quota_remaining_percent)
+    };
     let kill_switch_ignored = o.dry && facts.kill_switch;
     if o.dry {
         facts.kill_switch = false;
@@ -208,7 +180,8 @@ fn decide(
     let mut filtered = ready.clone();
     let family_skips = attempts::skip_barren(&mut filtered, &facts.fleet);
     let ready = &filtered;
-    let eligible = pick(ready, running, &policy).is_some();
+    let candidate = pick_batch(ready, running, &policy);
+    let eligible = !candidate.is_empty();
     let configured_cap = writer_limit(&facts.host, &policy);
     let measurement = if let Some(measured) = measured {
         let free_ram_bytes = facts.free_ram_bytes;
@@ -225,10 +198,43 @@ fn decide(
     } else {
         None
     };
-    let windows_error = windows_error
-        .as_deref()
-        .filter(|_| o.readback || measured.is_some_and(|sample| sample.windows.is_none()));
-    let mut reasons = refusals_with_ram(&facts, &policy, stale_quota.as_deref(), windows_error);
+    let mut notices = BTreeMap::new();
+    if let Some(error) = windows_error {
+        notices.insert(
+            "windows_ram_live_probe",
+            format!("windows_ram_live_probe: {error}"),
+        );
+    }
+    let incomplete_quota = accounts.values().any(|account| account.incomplete);
+    if incomplete_quota
+        || (!all_fresh_booked
+            && facts
+                .quota_remaining_percent
+                .is_none_or(|q| !(0.0..=100.0).contains(&q)))
+    {
+        notices.insert(
+            "quota_stale",
+            stale_quota.unwrap_or_else(|| {
+                if incomplete_quota {
+                    "quota_stale: incomplete Codex account observations".into()
+                } else {
+                    "quota_stale: no usable Codex observation".into()
+                }
+            }),
+        );
+    }
+    if let Err(error) = bookings {
+        notices.insert(
+            "quota_booking_unreadable",
+            format!("quota_booking_unreadable: {error}"),
+        );
+    }
+    let mut reasons = refusals(&facts, &policy, None);
+    if (booked_until.is_some() || all_fresh_booked)
+        && !reasons.iter().any(|reason| reason == "provider_quota")
+    {
+        reasons.push("provider_quota".into());
+    }
     if let Some((reason, factor)) = reasons
         .iter_mut()
         .find(|reason| *reason == "max_writers")
@@ -278,10 +284,14 @@ fn decide(
         }
         // Every tick row names its host so the decision log line stands alone.
         row["host"] = json!(facts.host);
+        row["notices"] = json!(notices.values().collect::<Vec<_>>());
+        row["notice_kinds"] = json!(notices.keys().collect::<Vec<_>>());
         row["limits"] = json!({
             "configured_writer_cap": configured_cap,
             "provider_quota_remaining_percent": facts.quota_remaining_percent,
             "provider_quota_floor_percent": policy.quota_floor_percent,
+            "provider_quota_best_fresh_account_percent": best_fresh,
+            "provider_limit_until": booked_until,
             "landing_backlog": backlog,
         });
         if !family_skips.is_empty() {
@@ -312,9 +322,13 @@ fn decide(
     };
     if !eligible || !reasons.is_empty() {
         let reason = reasons.first().map_or("no_eligible_item", String::as_str);
-        return Ok(decorate(json!({
+        let mut row = json!({
             "decision":if eligible {"refused"} else {"idle"},"reason":reason,"refusals":reasons
-        })));
+        });
+        if o.dry && eligible {
+            row["first_refused"] = dry_decision::refused(&candidate, &facts.host, reason);
+        }
+        return Ok(decorate(row));
     }
     let rules = fs::read_to_string(&o.rules).map_err(|_| "house rules unreadable")?;
     let reviews = home.join(".local/share/plangraph/handoffs/plan-order/reviews");

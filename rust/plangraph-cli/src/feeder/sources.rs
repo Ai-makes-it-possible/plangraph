@@ -234,6 +234,7 @@ pub(super) fn runs(
     Ok((runs, snapshot))
 }
 #[allow(clippy::too_many_arguments)]
+/// Merge per-tick accounting and the available quota observation into the host sample.
 fn apply_facts(
     mut f: HostFacts,
     runs: &[Run],
@@ -259,12 +260,21 @@ fn apply_facts(
         .free_ram_bytes
         .saturating_sub(p.ram_per_run_bytes.saturating_mul(unmeasured));
     if let Some(rows) = quota {
-        f.quota_remaining_percent = super::quota::remaining(rows, now, p.quota_max_age_seconds);
+        f.quota_remaining_percent = super::quota::remaining(rows, now, p.quota_max_age_seconds)
+            .or(f.quota_remaining_percent);
     }
     Ok(f)
 }
 pub(super) type LocalQuota = fn(&Env, &Path) -> Result<Value, String>;
 
+#[derive(Debug)]
+pub(super) struct TickFacts {
+    pub outcome: FactsOutcome,
+    pub windows: Vec<Value>,
+    pub accounts: std::collections::BTreeMap<String, quota::AccountQuota>,
+}
+
+/// Collect live inputs with independent affirmative quota evidence and pool telemetry.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn facts(
     env: &Env,
@@ -277,7 +287,7 @@ pub(super) fn facts(
     now: i64,
     off: bool,
     read_quota: LocalQuota,
-) -> Result<(FactsOutcome, Vec<Value>), String> {
+) -> Result<TickFacts, String> {
     check_source()?;
     let mounts = work_disks::placement_disk_with_policy(
         env.get(work_disks::WORKTREE_MOUNTS).map(OsStr::new),
@@ -311,6 +321,13 @@ pub(super) fn facts(
         p.quota_facts_max_age_seconds,
         p.quota_max_age_seconds,
     );
+    let quota_rows = match &rows {
+        Ok(rows) => rows.as_ref(),
+        Err(quota::StaleQuota(_, partial)) => partial.as_ref(),
+    };
+    let accounts = quota_rows.map_or_else(Default::default, |rows| {
+        quota::account_quota(rows, "codex", now, p.quota_max_age_seconds)
+    });
     let windows = rows
         .as_ref()
         .ok()
@@ -323,17 +340,22 @@ pub(super) fn facts(
                 p.quota_max_age_seconds,
             )
         });
-    finish_facts(f, runs, p, now, off, host_override(env).or(local), rows)
-        .map(|outcome| (outcome, windows))
+    let outcome = finish_facts(f, runs, p, now, off, host_override(env).or(local), rows)?;
+    Ok(TickFacts {
+        outcome,
+        windows,
+        accounts,
+    })
 }
 
-/// Quota can refuse admission while the sampled capacity is still usable for diagnostics.
+/// A missing observation preserves the sample and carries its quota diagnostic.
 #[derive(Debug)]
 pub(super) enum FactsOutcome {
     Ready(HostFacts),
     QuotaStale { reason: String, facts: HostFacts },
 }
 
+/// Keep the host facts usable even when quota completeness checks fail.
 fn finish_facts(
     sample: HostFacts,
     runs: &[Run],
@@ -346,7 +368,7 @@ fn finish_facts(
     match quota {
         Ok(rows) => apply_facts(sample, runs, policy, now, off, local, rows.as_ref())
             .map(FactsOutcome::Ready),
-        Err(quota::StaleQuota(reason)) => {
+        Err(quota::StaleQuota(reason, _)) => {
             let facts = apply_facts(sample, runs, policy, now, off, local, None)?;
             Ok(FactsOutcome::QuotaStale { reason, facts })
         }

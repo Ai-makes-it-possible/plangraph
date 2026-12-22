@@ -93,13 +93,14 @@ fn related_ready_items_launch_one_batch_under_each_default_policy() {
     for policy in policies {
         let registry: Arc<Mutex<Registry>> = Arc::default();
         let mut host = Host::new(&registry, &items);
+        let checkout = pg_worker_core::git_test_support::main_checkout();
         tick(
             &ready(items.clone()),
             &[],
             &facts("dell"),
             &policy,
             "rules",
-            "/repo",
+            checkout.path().to_str().unwrap(),
             "/reviews",
             false,
             &mut host,
