@@ -59,7 +59,7 @@ runs it at 1440x900, 1024x768 and 390x844 unless the line names a size.
     inside the visible canvas. Otherwise pan stays as it was.
   - [V-GRAPH-3] Expanding a project or phase fits its final layout in the free canvas in one short animation. The fit accounts for the
     phone details sheet. Collapsing keeps the closed header under the pointer (within 4 px).
-  - [V-GRAPH-4] Opening or closing the details panel and resizing the window never trigger a fit or a zoom reset.
+  - [V-GRAPH-4] Opening or closing the details panel and resizing the window never trigger a fit or a zoom reset. Selection highlighting keeps the graph's node positions fixed.
   - [V-GRAPH-5] A focus action expands what is needed, then centres the target at zoom >= 0.75, in one animation. Nothing else moves
     the viewport during that animation.
 - Input during layout:

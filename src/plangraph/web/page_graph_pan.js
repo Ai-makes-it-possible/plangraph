@@ -17,6 +17,7 @@
     cy.on("mouseout", "node", function () { var c = cy.container(); if (c) c.title = ""; });
     var cc = cy.container(); if (cc && cc.addEventListener) cc.addEventListener("mouseleave", function () { cc.title = ""; });
     cy.on("vmousedown", function (e) {
+      if (typeof cy.stop === "function") cy.stop(true);
       var p = cy.pan();
       pd = { x: e.renderedPosition.x, y: e.renderedPosition.y, pan: { x: p.x, y: p.y }, moved: false, manual: e.target !== cy };
     });
@@ -37,8 +38,7 @@
     };
   }
 
-  /* Fresh-load overview (D-639 browser check): every project collapsed and no
-   * focus -> GraphViewport.initial() fits all elements instead of anchoring. */
+  /* Fit the whole overview when every project is collapsed and there is no focus. */
   function uiVal(ui, key) {
     try {
       if (ui && typeof ui.get === "function") { var v = ui.get(key); if (v !== undefined) return v; }

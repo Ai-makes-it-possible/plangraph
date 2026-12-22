@@ -1,8 +1,4 @@
-/* PlanUI GraphView — UI-PLAN §4, §5, §10, §11, §12 (T3b-1).
- * Creates and manages Cytoscape graph instance with §4 styles,
- * debounced reactive re-layout via ELK + stackProjects, semantic zoom,
- * anchor-stable panBy, phone focus-chip row, and jump/reveal support.
- */
+/* Manage Cytoscape, debounced ELK layouts, focus controls and the camera. */
 (function (global) {
   "use strict";
 
@@ -92,7 +88,7 @@
     cy.resize();
     if (cy.width() <= 0 || cy.height() <= 0) return;
     var selected = currentVM.items.get(currentUI.get("sel"));
-    var target = selected && cy.getElementById("p:" + selected.project);
+    var target = selected && cy.getElementById("t:" + selected.key);
     if (!target || !target.length) target = cy.nodes(".project-compound").first();
     if (target.length && lastStackedLayout[target.id()]) {
       fitOpened(lastStackedLayout[target.id()], 0);
@@ -109,8 +105,8 @@
 
   /** Fit the final layout box in the area the details sheet leaves visible. */
   function fitOpened(box, duration) {
-    var viewport = PlanUI.fitGraphBox(cy, box, isPhone() ? PlanUI.sheetInset() : null);
     cy.stop(true);
+    var viewport = PlanUI.fitGraphBox(cy, box, isPhone() ? PlanUI.sheetInset() : null);
     if (duration) cy.animate(viewport, { duration: duration });
     else cy.viewport(viewport);
   }
@@ -180,7 +176,7 @@
     });
 
     Promise.all(layoutPromises).then(function (results) {
-      if (epoch !== PlanUI.LayoutService.getEpoch()) return;
+      if (syncTimer || epoch !== PlanUI.LayoutService.getEpoch()) return;
       checkEngineBanner(false);
       var layoutsToStack = [];
       results.forEach(function (r) { if (r && r.layout) layoutsToStack.push(r.layout); });
@@ -222,6 +218,7 @@
       GraphExt.call("afterSync", null, ctx);
       var res = syncResolve; syncResolve = null; syncPromise = null; if (res) res();
     }).catch(function () {
+      if (syncTimer || epoch !== PlanUI.LayoutService.getEpoch()) return;
       checkEngineBanner(true);
       var res = syncResolve; syncResolve = null; syncPromise = null; if (res) res();
     });
@@ -237,43 +234,44 @@
     if (PP && PP.renderDetails) PP.renderDetails(key);
   }
 
+  var focusRequest = 0, pendingFocus = null;
+
+  /** A focus request owns the camera from selection through the final animation. */
+  function cameraBusy() { return pendingFocus || (cy && typeof cy.animated === "function" && cy.animated()); }
+
+  /** Reveal and lay out the target before computing its camera move. */
   function focusNode(key) {
-    if (!cy || !currentVM || !key) return;
-    var targetProj = PlanUI.focusProjectFor ? PlanUI.focusProjectFor(currentUI, currentVM, key) : null;
-    var prep = Promise.resolve();
-    if (targetProj && currentUI) {
-      if (typeof currentUI.patch === "function") currentUI.patch({ focusProject: targetProj });
-      else if (typeof currentUI.set === "function") currentUI.set("focusProject", targetProj);
-      prep = sync(true, true);
+    if (key && PlanUI.Pages && PlanUI.Pages.current() !== "graph" && PlanUI.app) {
+      return PlanUI.app.jump(key);
     }
-    prep.then(function () {
+    if (!cy || !currentVM || !key) return;
+    var request = ++focusRequest;
+    pendingFocus = key;
+    if (typeof cy.stop === "function") cy.stop(true);
+    selectNode(key);
+    var patch = PlanUI.revealPatch(currentVM, currentUI.get(), key) || {};
+    var target = currentVM.items.get(key);
+    var targetProj = target && currentUI.get("focusProject") === "all" ? target.project :
+      (PlanUI.focusProjectFor && PlanUI.focusProjectFor(currentUI, currentVM, key));
+    if (targetProj) patch.focusProject = targetProj;
+    currentUI.patch(patch);
+    sync(true, true).then(function () {
+      if (request !== focusRequest) return;
+      pendingFocus = null;
       if (!cy) return;
-      selectNode(key);
-      var patch = PlanUI.revealPatch(currentVM, currentUI ? currentUI.get() : null, key);
-      if (patch && currentUI) currentUI.patch(patch);
-      sync(true, true).then(function () {
-        if (!cy) return;
-        var z = Math.max(cy.zoom(), isPhone() ? 0.8 : 0.9);
-        var b = PlanUI.fitTarget(lastElements, lastStackedLayout, key);
-        var inset = PlanUI.sheetInset ? PlanUI.sheetInset() : null;
-        if (isPhone() && (!inset || !inset.bottom)) inset = { top: 0, bottom: 120, left: 0, right: 0 };
-        if (b) {
-          var v = PlanUI.panZoomFor(b, PlanUI.freshCanvasSize(cy), z, inset);
-          if (typeof cy.stop === "function") cy.stop(true);
-          cy.animate({ pan: v.pan, zoom: v.zoom }, { duration: 250 });
-        } else {
-          var node = cy.getElementById("t:" + key);
-          if (!node.length) node = cy.getElementById(key);
-          if (node && node.length) {
-            var nb = node.boundingBox();
-            var nv = PlanUI.panZoomFor({ x: nb.x1, y: nb.y1, w: nb.w, h: nb.h }, PlanUI.freshCanvasSize(cy), z, inset);
-            cy.animate({ pan: nv.pan, zoom: nv.zoom }, { duration: 250 });
-          }
-        }
-        var n = cy.getElementById("t:" + key);
-        if (!n.length) n = cy.getElementById(key);
-        if (n && n.length) n.select();
-      });
+      if (typeof cy.stop === "function") cy.stop(true);
+      var z = Math.max(cy.zoom(), isPhone() ? 0.8 : 0.9);
+      var b = PlanUI.fitTarget(lastElements, lastStackedLayout, key);
+      var inset = PlanUI.sheetInset ? PlanUI.sheetInset() : null;
+      if (isPhone() && (!inset || !inset.bottom)) inset = { top: 0, bottom: 120, left: 0, right: 0 };
+      var node = cy.getElementById("t:" + key);
+      if (!node.length) node = cy.getElementById(key);
+      if (!b && node.length) {
+        var bounds = node.boundingBox();
+        b = { x: bounds.x1, y: bounds.y1, w: bounds.w, h: bounds.h };
+      }
+      if (b) cy.animate(PlanUI.panZoomFor(b, PlanUI.freshCanvasSize(cy), z, inset), { duration: 250 });
+      if (node.length) node.select();
     });
   }
 
@@ -349,12 +347,13 @@
       if (typeof window !== "undefined") window.addEventListener("resize", function () { refreshInitialViewport(); });
 
       if (currentUI) {
-        var KEYS = ["collapsedPhases", "collapsedProjects", "expanded", "query", "filters", "matchMode", "revealMatches", "focusProject", "settings"];
+        var KEYS = ["collapsedPhases", "collapsedProjects", "expanded", "query", "filters", "matchMode", "revealMatches", "focusProject", "settings", "moreShown"];
         currentUI.subscribe(function (keys) {
           if (keys.some(function (k) { return KEYS.indexOf(k) >= 0; })) sync();
           if (keys.indexOf("focusProject") >= 0) updateFocusChips();
           if (keys.indexOf("sel") >= 0) {
             var selKey = currentUI.get("sel");
+            if (pendingFocus && selKey !== pendingFocus) { pendingFocus = null; focusRequest++; }
             if (cy) {
               cy.nodes().unselect();
               if (selKey) { var n = cy.getElementById("t:" + selKey); if (!n.length) n = cy.getElementById(selKey); if (n && n.length) n.select(); }
@@ -376,7 +375,7 @@
   PlanUI.GraphView = {
     mount: function (ui, vm) { currentUI = ui; currentVM = vm; initGraphView(); },
     sync: sync, getCy: function () { return cy; },
-    refreshInitialViewport: refreshInitialViewport
+    refreshInitialViewport: refreshInitialViewport, cameraBusy: cameraBusy
   };
   if (typeof window !== "undefined") window.__pgLayoutIdle = function () {
     return new Promise(function (resolve) { var waits = 0; (function pump() {
