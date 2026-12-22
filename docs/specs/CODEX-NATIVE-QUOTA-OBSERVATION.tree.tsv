@@ -1,0 +1,9 @@
+path	disposition	budget	entry points	status
+rust/plangraph-cli/src/feeder/quota.rs	write	35	E1 E2 | register native_observation and dispatch quota subcommands	changed
+rust/plangraph-cli/src/feeder/quota/native_observation.rs	write	300	E1 E2 | local JSONL observation, row validation and center composition	new
+rust/plangraph-cli/src/feeder/quota/tests.rs	write	75	E2 E3 B3 | X3 new native_quota_x3_round_trips_center_reader	changed
+rust/plangraph-cli/tests/quota_status.rs	write	140	E1 E2 B1 B2 B4 | X1 new native_quota_x1_projects_newest_event_only, X2 new native_quota_x2_reports_unusable_sessions, X4 new native_quota_x4_gates_writes_and_preserves_publication	changed
+docs/writer-feeder.md	write	35	E1 E2 E3 | report, publication, rollback and worker verification	changed
+capabilities.toml	write	10	E1 E2 | command documentation links	changed
+changelog.d/CODEX-NATIVE-QUOTA-OBSERVATION.md	write	3	E1 E2 E3 | release entry	new
+docs-map.d/<fragment>.map	write	1	E1 E2 | exact rule for quota/native_observation.rs	new

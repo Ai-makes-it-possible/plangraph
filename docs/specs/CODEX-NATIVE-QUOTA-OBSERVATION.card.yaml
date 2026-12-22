@@ -1,0 +1,45 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CODEX-NATIVE-QUOTA-OBSERVATION": {
+      "outcome": "Publish fresh native Codex quota observations in the center snapshot used by live feeder decisions.",
+      "read_set": [
+        "docs/specs/FEEDER-QUOTA-CENTER-SNAPSHOT-READ.md",
+        "docs/specs/FEEDER-QUOTA-PUSH-TIMER.md",
+        "docs/specs/THROUGHPUT-TELEMETRY.md",
+        "docs/site-scripts-inventory.md",
+        "CONTRIBUTING.md",
+        "docs-map.d/unmapped.json",
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/feeder/mod.rs",
+        "rust/plangraph-cli/src/feeder/adapters.rs",
+        "rust/plangraph-cli/src/feeder/pool.rs",
+        "rust/plangraph-cli/src/feeder/sources.rs",
+        "rust/worker-core/src/run/record_io.rs",
+        "src/plangraph/routing_support/quota_snapshots.py"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/feeder/quota.rs",
+        "rust/plangraph-cli/src/feeder/quota/native_observation.rs",
+        "rust/plangraph-cli/src/feeder/quota/tests.rs",
+        "rust/plangraph-cli/tests/quota_status.rs",
+        "docs/writer-feeder.md",
+        "capabilities.toml",
+        "changelog.d/CODEX-NATIVE-QUOTA-OBSERVATION.md",
+        "docs-map.d/<fragment>.map"
+      ],
+      "exports": [
+        "E1 plangraph quota native-observe",
+        "E2 plangraph quota native-merge for the site-managed pg-quota-facts-push envelope built via fetch_snapshot_rows",
+        "E3 center quota observed_at and rows envelope"
+      ],
+      "forbid_paths": [".github/", "deploy/", "src/", "tools/"],
+      "smoke_checks": ["git diff --check"],
+      "check_cmd": "sh -ec 'run_quota_tests() { cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli \"$@\"; }; cli=$(run_quota_tests --test quota_status); reader=$(run_quota_tests --lib feeder::quota::tests); printf \"%s\\n\" \"$cli\" \"$reader\"; for test in native_quota_x1_projects_newest_event_only native_quota_x2_reports_unusable_sessions native_quota_x3_round_trips_center_reader native_quota_x4_gates_writes_and_preserves_publication; do printf \"%s\\n\" \"$cli\" \"$reader\" | rg -q \"^test (.*::)?$test [.][.][.] ok$\"; done'",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": ["secrets", "public-contract", "live-step"],
+      "estimate_tokens": 24000
+    }
+  }
+}
