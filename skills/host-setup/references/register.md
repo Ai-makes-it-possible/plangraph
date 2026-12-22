@@ -25,7 +25,8 @@ tailscale ip -4   # on Windows, in PowerShell: & "$env:ProgramFiles\Tailscale\ta
 On Windows also read, in PowerShell: laptop = `[bool](Get-CimInstance Win32_Battery)`
 (`True` on a laptop); drives = the list of windows.md W3b; GPU =
 `(Get-CimInstance Win32_VideoController).Name`. Expected: one line per GPU, an empty result for
-none. Put what you read into the host profile `[traits]` (keys `arch`, `cpus`, `ram_gb`, `gpu`,
+none. Under WSL, send as free space that of the Windows drives (windows.md W3b): `df` inside Ubuntu
+shows only the size limit of a disk file. Put what you read into the host profile `[traits]` (keys `arch`, `cpus`, `ram_gb`, `gpu`,
 `net`, `low_power`; `low_power = true` on a laptop) and run the L8 install command again.
 
 Send to the controller: id, class, OS, cores, memory, drives with free space, GPU, laptop or not,

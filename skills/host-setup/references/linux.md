@@ -35,9 +35,10 @@ Docker is optional: use it only when `command -v docker` already succeeds. Do no
 
 ## L1b network and SSH (native Ubuntu, or inside WSL in place of windows.md W4 and W6)
 
-Check: `tailscale status` shows the controller, `systemctl is-active ssh ssh.socket` shows one `active`,
-`sudo sshd -T` prints `passwordauthentication no` and `permitrootlogin no`, and `10-tailscale.conf` (below)
-holds `RestartSec`. Tailscale first, only if it shows no controller (the operator completes the sign-in):
+Check: `tailscale status` shows the controller; `systemctl is-enabled ssh.service` prints `enabled`;
+`systemctl is-active ssh.service ssh.socket` prints `active`, then `inactive`; `systemctl show ssh.service -p Restart
+-p RestartPreventExitStatus` prints `on-failure` and an empty value; `sudo sshd -T` prints `passwordauthentication no`,
+`permitrootlogin no`, `listenaddress <tailnet address>:22`. Tailscale first, if no controller shows (operator signs in):
 
 ```sh
 command -v tailscale >/dev/null || curl -fsSL https://tailscale.com/install.sh | sh
@@ -80,10 +81,9 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 )
 ```
 
-The controller records this host key as in windows.md W6, then
-`ssh -o BatchMode=yes <fleet-user>@<address> true` passes. When Windows runs Tailscale too, then
-apply the packet rules of windows.md W6b. The drop-in retries `sshd` every 5 s while the tailnet
-address is missing at boot (not tested).
+The controller records this host key as in windows.md W6, then `ssh -o BatchMode=yes <fleet-user>@<address> true`
+passes. When Windows runs Tailscale too, then apply the packet rules of windows.md W6b. The drop-in
+retries `sshd` every 5 s while the tailnet address is missing at boot (not tested).
 
 ## L2 toolchains
 
@@ -188,8 +188,8 @@ placement worker does not need it. NOT AUTOMATED YET, as is `muse` (the release 
 
 ## L4 GitHub, repositories and work disk
 
-Check: `gh auth status` passes, `git -C ~/code/plangraph rev-parse --short HEAD` prints and
-`test -w "$WORK_ROOT/plangraph/worktrees"` passes.
+Check: `gh auth status` passes, `git -C ~/code/plangraph rev-parse --short HEAD` prints, and
+`test -w "$WORK_ROOT"` and `test -w "$WORK_ROOT/plangraph/worktrees"` pass.
 
 ```bash
 mkdir -p "$HOME/code" "$HOME/code/plangraph-worktrees"
@@ -207,24 +207,22 @@ data="$HOME/code/${DATA_SLUG##*/}"; [ -d "$data/.git" ] || gh repo clone "$DATA_
 ```
 
 `$WORK_ROOT` must be a mount with its own device number: build admission refuses a folder on `/`
-and a bind mount (`work mount is not a separate filesystem`). List the candidates first:
-`df -BG -t ext4 -t xfs -t btrfs --output=avail,source,target | sort -rn`.
+and a bind mount (`work mount is not a separate filesystem`). List the candidates first: `df -BG -t ext4 -t xfs -t btrfs --output=avail,source,target | sort -rn`.
 A candidate has at least 40 GB free, another source than `/`, and is no system mount (`/`, under
 `/boot`, `/home`, `/var`, `/usr`, `/tmp`). Use the one with the most free space as `$WORK_ROOT`;
-with none, or in doubt, take the image. Format nothing that holds a file system without the owner's typed yes. A machine with one disk
-gets one sparse ext4 image, sized to leave 20 percent free. Under WSL use windows.md W3b, or this
-block (it measures the drive of the distribution; Ubuntu mounts the image with no Windows task). Its
-drive lookup is not tested and cannot run over SSH: there set `DISTRO_DRIVE=/mnt/<drive>`.
-
-The block creates an image only when there is none, as a root-owned mode 0600 file, and formats
-it only then. An existing file that is not ext4 is never written to: the block stops.
+with none, or in doubt, take the image. Format nothing that holds a file system without the owner's typed yes.
+A machine with one disk gets one sparse ext4 image, sized to leave 20 percent free. Under WSL use windows.md W3b,
+or this block (it measures the drive of the distribution; Ubuntu mounts the image with no Windows task). Its
+drive lookup is not tested and cannot run over SSH: there set `DISTRO_DRIVE=/mnt/<drive>`. The block creates an
+image only when there is none, as a root-owned mode 0600 file, and formats it only then. An existing file that
+is not ext4 is never written to: the block stops.
 
 ```sh
 (
 set -eu
 : "${WORK_ROOT:?}"
 img=/var/lib/plangraph-work.img
-row="$img $WORK_ROOT ext4 loop,nofail 0 2"
+row="$img $WORK_ROOT ext4 loop,discard,nofail 0 2"
 stop() { echo "$*: stopping" >&2; exit 1; }
 case $WORK_ROOT in /mnt/wsl/*) mountpoint -q "$WORK_ROOT" || stop "$WORK_ROOT not mounted (W3b)" ;; esac
 disk=/; grep -qi microsoft /proc/version && disk=${DISTRO_DRIVE:-/mnt/$(powershell.exe -NoProfile -Command "(Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss | ? { \$_.GetValue('DistributionName') -eq '$WSL_DISTRO_NAME' }).GetValue('BasePath')" | tr -d '\r' | sed -E 's/^(\\\\\?\\)?(.):.*/\L\2/')}
@@ -243,7 +241,8 @@ if ! mountpoint -q "$WORK_ROOT" || sudo test -e "$img"; then
   have=$(awk -v i="$img" -v m="$WORK_ROOT" '$1 !~ /^#/ && ($1==i || $2==m) {print $1" "$2" "$3" "$4}' /etc/fstab)
   case "$have" in
     "") echo "$row" | sudo tee -a /etc/fstab >/dev/null ;;
-    "$img $WORK_ROOT ext4 loop,nofail") ;;
+    "$img $WORK_ROOT ext4 loop,discard,nofail") ;;
+    "$img $WORK_ROOT ext4 loop,nofail") echo "add discard to the fstab row: freed space stays used" ;;
     *) stop "conflicting /etc/fstab rows for $img or $WORK_ROOT" ;;
   esac
   sudo mkdir -p "$WORK_ROOT"
@@ -257,6 +256,7 @@ if sudo test -e "$img"; then
 fi
 held=$(sudo ls -A "$WORK_ROOT")   # only a new, empty file system changes its owner
 [ -n "$(printf '%s' "$held" | grep -vx 'lost+found')" ] || sudo chown "$USER:" "$WORK_ROOT"
+test -w "$WORK_ROOT" || stop "$WORK_ROOT holds files and is not writable: ask the owner before a chown"
 sudo install -d -o "$USER" "$WORK_ROOT/plangraph" "$WORK_ROOT/plangraph/worktrees" \
   "$WORK_ROOT/plangraph/cache" "$WORK_ROOT/plangraph/cargo-target" "$WORK_ROOT/plangraph/sccache"
 echo "work disk ok"
@@ -332,15 +332,16 @@ reports what is still missing.
 
 Every Linux host, also under WSL. Non-interactive SSH meets an early return in Ubuntu's `.bashrc`, so
 the `plangraph-ssh` lines go above it; readiness refuses Ubuntu's umask 0002, so `umask 022` is first in
-`~/.bashrc` and `~/.profile`. The block writes into the files (mode and links stay):
+`~/.bashrc` and `~/.profile`. The block moves a complete copy over each file (mode and links stay):
 
 ```bash
 (
 set -eu
 umask 022
-prepend() {  # file: stdin goes above its content
-  old=$(mktemp); [ ! -e "$1" ] || cat "$1" > "$old"
-  cat - "$old" > "$1"; rm "$old"
+prepend() {  # file: stdin goes above its content; a link stays, its target is replaced
+  t=$(readlink -f "$1"); [ -e "$t" ] || : > "$t"
+  new=$(mktemp "$t.XXXXXX"); cp -p "$t" "$new"   # keeps the mode
+  cat - "$t" > "$new"; mv "$new" "$t"            # one rename: never a half file
 }
 grep -qs 'plangraph-ssh' "$HOME/.bashrc" || prepend "$HOME/.bashrc" <<'RC'
 # plangraph-ssh
@@ -491,10 +492,9 @@ the operator adds an AppArmor profile for `bwrap` (NOT AUTOMATED YET).
 
 ## Test record
 
-`ubuntu:24.04` containers, no logins, no systemd: L1 to L3, the public clone, L5 to L7 setup,
-`host-profile check` and `env`, `--install-env`, `env check`, L1b's key-only config, `sshd -t`/`sshd -T`
-passed; `--install-host-profile` failed as expected. The first ten blocks and `pg-host-readiness` also
-built on `ubuntu:26.04`. A WSL host reached over Ubuntu ran L1b, the L4 image (drive set by hand), the
-release install, both `install_hooks.sh` steps and R5 (`READY`). Not tested: a computer restart, the
-L1b retry drop-in, the L4 drive lookup and mount guards, the L7 startup-file block on a host, the
-current Codex config step, `agy`, `herdr`, `muse`.
+`ubuntu:24.04` containers, no logins, no systemd: L1 to L3, the public clone, L5 to L7 setup, `host-profile check`
+and `env`, `--install-env`, `env check`, L1b's key-only config, `sshd -t`/`sshd -T` passed; `--install-host-profile`
+failed as expected. The first ten blocks and `pg-host-readiness` also built on `ubuntu:26.04`. A WSL host reached
+over Ubuntu ran L1b, the L4 image (drive set by hand), the release install, both `install_hooks.sh` steps and R5
+(`READY`). Not tested: a computer restart, the L1b retry drop-in, the L4 drive lookup, mount guards and `discard`
+row, the L7 startup-file block on a host, the current Codex config step, `agy`, `herdr`, `muse`.

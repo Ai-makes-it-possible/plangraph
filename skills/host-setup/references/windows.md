@@ -154,6 +154,13 @@ on the drive that `Get-WorkDrive` picks (W3), mounted into WSL under the name `p
 root is `/mnt/wsl/pgwork`. Never format a drive or partition; a drive that holds a file system is
 formatted only after the owner types a yes in the session.
 
+Inside Ubuntu, `df` of a disk file shows only the file's size limit. The free space that counts is
+that of the Windows drive that holds it (`df /mnt/<letter>`), for the distribution and every image.
+Freed space returns to Windows only from a sparse disk file mounted with `discard`: WSL mounts the
+distribution so and W2 asks for a sparse one (`sparseVhd`), and the L4 image in it has `discard`. A
+W3b image is `expandable`, not sparse: not tested whether it shrinks. Where WSL refuses a sparse disk
+(it asks for `--allow-unsafe`), do not force it; report that the space stays with the file.
+
 List the drives (admin not needed; the function is in W3). Read back: one row per fixed drive,
 most free first, with `Media` `SSD` or `HDD`.
 
@@ -189,18 +196,24 @@ if ($made -ne 0) { throw "diskpart failed" }
 Formatting is NOT AUTOMATED YET (plangraph:AUTOOS-OUT-S6-INSTALLER). In the admin PowerShell, after
 `wsl --mount --vhd <img> --bare`, run `sudo mkfs.ext4` only on a disk that was not there before, has
 the image's size (`lsblk -dnb -o NAME,SIZE`) and on which `sudo wipefs -n` exits 0 and prints
-nothing; on any other answer stop. Then `wsl --unmount <img>` and
-`wsl --mount --vhd <img> --name pgwork`. An existing image is never formatted: mount it with that
-last command; without ext4 on `/mnt/wsl/pgwork` it is incomplete, so report it and leave it.
+nothing; on any other answer stop. Then `wsl --unmount <img>`. An existing image is never formatted:
+when the block below finds no ext4 in it, it is incomplete, so report it and leave it.
 
-Then register the mount task (admin):
+Then mount it and register the mount task (admin). The block mounts the image itself, so it knows
+what is on `/mnt/wsl/pgwork`; with another disk there it stops: unmount that one
+(`wsl --unmount <its image>`) when no work runs, and repeat. Not tested.
 
 ```powershell
 & {
 $img = '<drive>:\wsl\pgwork.vhdx'
-$fs = "$(wsl -d Ubuntu-24.04 --exec findmnt -n -o FSTYPE --mountpoint /mnt/wsl/pgwork)"
-if (-not (Test-Path $img) -or $fs -ne "ext4") { throw "image or its ext4 missing, no task registered" }
-$a = New-ScheduledTaskAction -Execute "wsl.exe" -Argument "--mount --vhd $img --name pgwork"
+$arg = "--mount --vhd $img --name pgwork --options discard"
+$fs = { "$(wsl -d Ubuntu-24.04 --exec findmnt -n -o FSTYPE --mountpoint /mnt/wsl/pgwork)" }
+$have = (Get-ScheduledTask -TaskName plangraph-work-disk -ErrorAction SilentlyContinue).Actions.Arguments
+if ($have -eq $arg) { "the task already mounts $img"; return }
+if (& $fs) { throw "a disk is already on /mnt/wsl/pgwork, no task registered" }
+wsl --mount --vhd $img --name pgwork --options discard
+if ($LASTEXITCODE -ne 0 -or (& $fs) -ne "ext4") { throw "$img did not mount as ext4, no task registered" }
+$a = New-ScheduledTaskAction -Execute "wsl.exe" -Argument $arg
 $t = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
 $p = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -RunLevel Highest
 Register-ScheduledTask -TaskName "plangraph-work-disk" -Action $a -Trigger $t -Principal $p -Force
