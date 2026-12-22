@@ -17,9 +17,11 @@ use std::collections::BTreeSet;
 static APPLY: MethodDef = kw_method(c"native_spec_apply", apply);
 
 static CREATE: MethodDef = kw_method(c"native_spec_create", create);
+static EDIT_DEFINITION: MethodDef = kw_method(c"native_spec_edit_definition", edit_definition);
 static EDIT: MethodDef = kw_method(c"native_spec_edit", edit);
-pub(super) const HOOKS: [(&str, &MethodDef); 8] = [
+pub(super) const HOOKS: [(&str, &MethodDef); 9] = [
     ("_create", &CREATE),
+    ("edit_definition", &EDIT_DEFINITION),
     ("_edit", &EDIT),
     ("_apply_ops", &APPLY),
     ("_prelock", &PRELOCK),
@@ -28,6 +30,52 @@ pub(super) const HOOKS: [(&str, &MethodDef); 8] = [
     ("_write", &WRITE),
     ("_final_validation", &COMMIT),
 ];
+
+/// Check direct Store edits and their audit keys without a PostgreSQL fixture.
+#[cfg(test)]
+pub(super) fn check_edit_keys(py: &Python, store: &Object<'_>) -> Result<()> {
+    use super::super::batch::{invoke, method};
+
+    /// Record the verb, key, and refusal code from Store's real audit call.
+    unsafe extern "C" fn record_audit(audits: Raw, args: Raw) -> Raw {
+        invoke(audits, args, |py, audits, args| {
+            let entry =
+                py.arguments(&[&args.tuple_at(1)?, &args.tuple_at(2)?, &args.tuple_at(4)?])?;
+            audits.method("append", &[&entry]).map(Some)
+        })
+    }
+
+    static AUDIT: MethodDef = method(c"fixture_edit_key_audit", record_audit);
+    let builtins = py.module("builtins")?;
+    let audits = py.json(&json!([]))?;
+    store.set("now", &builtins.attr("int")?)?;
+    store.set("_check_principal", &builtins.attr("bool")?)?;
+    store.set("resolve_key", &builtins.attr("str")?)?;
+    store.set("_item", &py.dict()?.attr("get")?)?;
+    store.set("_audit", &py.scoped_callable(&AUDIT, &audits)?)?;
+    let principal = py
+        .module("plangraph.keeper.auth")?
+        .attr("Principal")?
+        .call(&[&py.text("fixture-router")?, &py.text("router")?], &[])?;
+    let edit = store.attr("edit_definition")?;
+    let fields = py.json(&json!({"title":"Still a fixture"}))?;
+    let invalid = [json!(19), json!(false), json!([]), json!({}), Value::Null];
+    let mut expected_audits = Vec::new();
+    for key in invalid {
+        assert!(edit
+            .call_preserving_error(&[&principal, &py.json(&key)?, &fields], || Ok(()))?
+            .is_none());
+        assert_eq!(py.exception_summary()?, "validation: key must be a string");
+        expected_audits.push(json!(["edit_definition", null, "validation"]));
+    }
+    assert!(edit
+        .call_preserving_error(&[&principal, &py.text("demo:MISSING")?, &fields], || Ok(()))?
+        .is_none());
+    assert_eq!(py.exception_summary()?, "not_found: no item 'demo:MISSING'");
+    expected_audits.push(json!(["edit_definition", "demo:MISSING", "not_found"]));
+    assert_eq!(audits.decode_json::<Vec<Value>>()?, expected_audits);
+    Ok(())
+}
 
 /// Return the canonical lane key from an otherwise unmodified create definition.
 pub(super) fn create_key(row: &Value) -> Option<String> {
@@ -118,6 +166,22 @@ unsafe extern "C" fn create(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
     })
 }
 
+/// Keep malformed keys out of the keyed audit path while retaining Store authorization.
+unsafe extern "C" fn edit_definition(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
+    callback(payload, args, kwargs, |call| {
+        let builtins = call.py.module("builtins")?;
+        let key = call.get("key")?;
+        if !builtins
+            .method("isinstance", &[&key, &builtins.attr("str")?])?
+            .truth()?
+        {
+            // Store audits the refusal without an item key. The edit hook supplies the error.
+            call.put("key", &builtins.attr("None")?)?;
+        }
+        call.forward()
+    })
+}
+
 /// Preserve replacement/derived dependency semantics and augment the current edit candidate.
 unsafe extern "C" fn edit(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
     callback(payload, args, kwargs, |call| {
@@ -125,7 +189,7 @@ unsafe extern "C" fn edit(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
         let store = call.get("self")?;
         let input: Value = call.get("key")?.decode_json()?;
         let Some(key) = input.as_str() else {
-            return call.forward();
+            return refuse(py, "validation", "key must be a string");
         };
         let key = resolve(py, &store, key)?;
         let row = item(py, &store, &key)?;

@@ -166,7 +166,8 @@ Router. Same body; honours `state` = `open|claimed|in_review` (claimed items get
 epoch 1 and `claimed_by = owner`). `done`/`cancelled` are `400`. [Created].
 
 ### `POST /v1/edit_definition`
-Router or l1 of the project. `{key, fields:{...}}`; editable: `title,
+Router or l1 of the project. The body `{key, fields:{...}}` requires a string `key`.
+Editable fields include `title,
 description, host, wait, layer, role, agent_id, phase_kind, fixes, choices,
 kg_refs, estimate_h, estimate_src, done_criteria, evidence_kinds, depends_on,
 track, owner, note, review_tier`, and `priority` (router only). `estimate_src`

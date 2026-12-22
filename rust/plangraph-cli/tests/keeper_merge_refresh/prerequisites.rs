@@ -136,10 +136,14 @@ fn definition_materializes_spec_edges() {
         400,
         "resolves to itself",
     );
-    for invalid in [json!(null), json!([]), json!(19), json!(false)] {
+    for invalid in [json!(null), json!([]), json!({}), json!(19), json!(false)] {
+        let reason = if invalid.is_null() {
+            "missing field 'key'"
+        } else {
+            "key must be a string"
+        };
         let body = json!({"key":invalid,"fields":{"title":"Still a fixture"}});
-        let reply = keeper.call("edit_definition", Some(&body), None, false);
-        assert!(reply.status().is_client_error(), "{}", reply.status());
+        keeper.refusal("edit_definition", body, false, 400, reason);
     }
 
     let false_inputs = [

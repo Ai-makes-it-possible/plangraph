@@ -356,6 +356,7 @@ impl Python {
         assert_eq!(descriptor()?.value, installed.value);
 
         definitions::check_holder_dependencies(self, &store)?;
+        definitions::check_edit_keys(self, &store)?;
         readiness::check_ready_races(self, namespace)?;
         let view = namespace.call(&[], &[])?;
         self.bind_spec_prerequisites(&view)?;
