@@ -17,7 +17,9 @@ fn call(args: &[&str], status: u16, reply: Value) -> (Output, Vec<Value>) {
     listener.set_nonblocking(true).unwrap();
     let temp = tempfile::tempdir().unwrap();
     let token = temp.path().join("token");
+    let env_file = temp.path().join("plangraph.env");
     fs::write(&token, "fixture").unwrap();
+    fs::write(&env_file, "").unwrap();
     let mut cli = Command::new(env!("CARGO_BIN_EXE_plangraph"))
         .arg("merge-close")
         .args(args)
@@ -26,6 +28,7 @@ fn call(args: &[&str], status: u16, reply: Value) -> (Output, Vec<Value>) {
             format!("http://{}", listener.local_addr().unwrap()),
         )
         .env("PG_TOKEN_FILE", token)
+        .env("PLANGRAPH_ENV_FILE", env_file)
         .env("NO_PROXY", "*")
         .env_remove("PG_MERGE_CLOSE_REQUIRE_SEATS")
         .stdout(std::process::Stdio::piped())
@@ -135,6 +138,9 @@ fn named_close_cli_preserves_exact_keys_and_prints_one_row_per_key() {
 /// Invalid argv yields a usage error even when transport configuration is absent.
 #[test]
 fn named_close_cli_rejects_modes_before_transport() {
+    let temp = tempfile::tempdir().unwrap();
+    let env_file = temp.path().join("plangraph.env");
+    fs::write(&env_file, "").unwrap();
     for args in [
         &["--key", "demo:A"][..],
         &["--dry-run", "--dry-run", "--key", "demo:A"],
@@ -149,6 +155,7 @@ fn named_close_cli_rejects_modes_before_transport() {
             .args(args)
             .env_remove("PG_URL")
             .env_remove("PG_TOKEN_FILE")
+            .env("PLANGRAPH_ENV_FILE", &env_file)
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(2), "{args:?} {output:?}");

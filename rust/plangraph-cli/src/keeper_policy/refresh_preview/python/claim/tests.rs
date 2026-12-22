@@ -4,14 +4,10 @@ mod keeper_postgres;
 mod note;
 mod paths;
 
-use super::super::super::{shared_library, Object, Python};
+use super::super::super::{daemon::test_support::interpreter_with, Object, Python};
 use pg_worker_core::git_test_support;
 use serde_json::{json, Value};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::{fs, path::Path};
 
 /// Run Git in an isolated fixture checkout.
 fn git(repo: &Path, args: &[&str]) -> String {
@@ -44,36 +40,27 @@ fn land(repo: &Path, item: &str, files: &[&str]) -> String {
 /// Drive the production native bindings in an isolated interpreter.
 #[test]
 fn keeper_allows_spec_only_claims_and_surfaces_the_landing_sha() {
-    const CHILD: &str = "PG_NATIVE_CLAIM_LANDINGS_CHILD";
     const DB: &str = "PG_NATIVE_CLAIM_LANDINGS_DB";
-    if std::env::var_os(CHILD).is_none() {
-        let (_, module) = module_path!().split_once("::").unwrap();
-        let selector =
-            format!("{module}::keeper_allows_spec_only_claims_and_surfaces_the_landing_sha");
-        let mut child = Command::new(std::env::current_exe().unwrap());
-        child
-            .args(["--exact", &selector, "--nocapture"])
-            .env(CHILD, "1")
-            .env_remove(DB);
-        let postgres = keeper_postgres::command();
-        if let Some(postgres) = &postgres {
-            child.env(DB, "1");
-            for (key, value) in postgres.get_envs() {
-                match value {
-                    Some(value) => child.env(key, value),
-                    None => child.env_remove(key),
-                };
+    let Some(py) = interpreter_with(
+        module_path!(),
+        "keeper_allows_spec_only_claims_and_surfaces_the_landing_sha",
+        |child| {
+            child.env_remove(DB);
+            let postgres = keeper_postgres::command();
+            if let Some(postgres) = &postgres {
+                child.env(DB, "1");
+                for (key, value) in postgres.get_envs() {
+                    match value {
+                        Some(value) => child.env(key, value),
+                        None => child.env_remove(key),
+                    };
+                }
             }
-        }
-        let output = child.output().unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            output.status.success() && stdout.contains("test result: ok. 1 passed;"),
-            "{selector}\n{stdout}\n{}",
-            String::from_utf8_lossy(&output.stderr),
-        );
+            postgres
+        },
+    ) else {
         return;
-    }
+    };
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();
     git(repo, &["init", "-qb", "main"]);
@@ -100,23 +87,6 @@ fn keeper_allows_spec_only_claims_and_surfaces_the_landing_sha() {
         &["merge", "--no-ff", "-qm", "Merge PR #42", "spec-lane"],
     );
 
-    let command = crate::test_python::command();
-    let interpreter = PathBuf::from(command.get_program());
-    let py = Python::new(&shared_library(&interpreter).unwrap(), &interpreter).unwrap();
-    let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src");
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
-    let sys_path = py.module("sys").unwrap().attr("path").unwrap();
-    for path in [sources, tests] {
-        sys_path
-            .method(
-                "insert",
-                &[
-                    &py.int(0).unwrap(),
-                    &py.text(path.to_str().unwrap()).unwrap(),
-                ],
-            )
-            .unwrap();
-    }
     py.bind_claim_landings().unwrap();
     py.bind_claim_landings().unwrap();
     let namespace = py
@@ -127,6 +97,7 @@ fn keeper_allows_spec_only_claims_and_surfaces_the_landing_sha() {
         .method("exec", &[&py.text(BRIDGE).unwrap(), &namespace])
         .unwrap();
     assert_projected_hints(&py, &namespace, &spec, &code);
+    assert_single_pinned_merge_lookup(&py, &namespace, repo);
     if std::env::var_os(DB).is_some() {
         builtins
             .method("exec", &[&py.text(STORE).unwrap(), &namespace])
@@ -158,7 +129,10 @@ fn assert_projected_hints(py: &Python, namespace: &Object<'_>, spec: &str, code:
     let pending: Value = get("pending").decode_json().unwrap();
     assert_eq!(pending["commits"], json!([]));
     assert!(pending["trailer_only"].is_null());
-    for hint in ["retried", "shown"] {
+    let malformed: Value = get("malformed").decode_json().unwrap();
+    assert!(malformed.get("trailer_only").is_none());
+    assert_eq!(malformed["commits"], json!([]));
+    for hint in ["retried", "shown", "work"] {
         let work: Value = get(hint).decode_json().unwrap();
         assert_eq!(work["commits"], json!([]));
         let trailer = &work["trailer_only"];
@@ -198,6 +172,72 @@ fn assert_projected_hints(py: &Python, namespace: &Object<'_>, spec: &str, code:
         by_repo[spec]["paths"],
         json!(["docs-map.d/claim.map", "docs/specs/claim.md"])
     );
+}
+
+/// Compare the direct and indexed witnesses and count the display's exact merge lookup.
+fn assert_single_pinned_merge_lookup(py: &Python, namespace: &Object<'_>, repo: &Path) {
+    let get = |key| {
+        namespace
+            .method("__getitem__", &[&py.text(key).unwrap()])
+            .unwrap()
+    };
+    let sources = get("context_sources");
+    let merge = sources.attr("_merge_of").unwrap();
+    let mocks = py.module("unittest.mock").unwrap();
+    let recorded = mocks
+        .attr("Mock")
+        .unwrap()
+        .call(&[], &[("wraps", &merge)])
+        .unwrap();
+    let patch = mocks
+        .attr("patch")
+        .unwrap()
+        .method(
+            "object",
+            &[&sources, &py.text("_merge_of").unwrap(), &recorded],
+        )
+        .unwrap();
+    let no = py.module("builtins").unwrap().attr("False").unwrap();
+    let context = get("context");
+    let head = git(repo, &["rev-parse", "main"]);
+    py.with(&patch, |_| {
+        for (id, name, field) in [
+            ("SPEC", "spec", "trailer_only"),
+            ("MIXED", "mixed", "commits"),
+            ("CODE", "code", "commits"),
+            ("EARLIER", "earlier", "commits"),
+        ] {
+            let key = py.text(&format!("demo:{id}"))?;
+            let project = py.text("demo")?;
+            let item =
+                py.json(&json!({"key":format!("demo:{id}"), "project":"demo", "state":"open"}))?;
+            recorded.method("reset_mock", &[])?;
+            let direct: Value = context.method("_work", &[&item, &no])?.decode_json()?;
+            let indexed: Value = context
+                .method(
+                    "_indexed_delivery",
+                    &[&get("indexes"), &key, &project, &get("book")],
+                )?
+                .decode_json()?;
+            let expected = py.decode(&get(name))?;
+            for work in [&direct, &indexed] {
+                let witness = if field == "commits" {
+                    &work[field][0]
+                } else {
+                    &work[field]
+                };
+                assert_eq!(witness["sha"], expected);
+                assert_eq!(witness["subject"], "land work");
+            }
+            assert_eq!(direct[field], indexed[field]);
+            recorded.method("assert_called_once", &[])?;
+            let args = recorded.attr("call_args")?.attr("args")?;
+            assert_eq!(py.decode(&args.tuple_at(2)?)?, head);
+            assert_eq!(py.decode(&args.tuple_at(3)?)?, expected);
+        }
+        Ok(())
+    })
+    .unwrap();
 }
 
 const BRIDGE: &str = r#"
@@ -260,18 +300,9 @@ context._adapter = lambda name: SlottedGit()
 work = context._indexed_delivery(scope("demo", "demo:SPEC", spec), "demo:SPEC", "demo", book)
 context._adapter = lambda name: adapter
 
-merge_reads = []
-original_merge = context_sources._merge_of
-def merge_of(*args):
-    merge_reads.append(args[-1])
-    return original_merge(*args)
-context_sources._merge_of = merge_of
 claim_inputs = {"book": book, "clock": {"carried": {}, "notes": {}, "last": {}, "reconfirmed": {}}}
 for item_id, sha in (("SPEC", spec), ("MIXED", mixed), ("CODE", code), ("EARLIER", earlier)):
     item = {"key": f"demo:{item_id}", "project": "demo", "state": "open"}
-    merge_reads.clear()
-    direct = context._work(item, False)
-    indexed = context._indexed_delivery(indexes, item["key"], "demo", book)
     for stale_checks in (True, False):
         try:
             context._claim_guard(item, None, shared=claim_inputs, stale_checks=stale_checks)
@@ -279,7 +310,6 @@ for item_id, sha in (("SPEC", spec), ("MIXED", mixed), ("CODE", code), ("EARLIER
             assert item_id != "SPEC" and sha[:8] in error.msg, (item_id, error)
         else:
             assert item_id == "SPEC", item_id
-context_sources._merge_of = original_merge
 assert indexes["demo"]["commits"]["SPEC"][0]["sha"] == spec
 assert context._work({"key": "demo:SPEC", "project": "demo"}, False)["commits"] == []
 

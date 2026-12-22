@@ -6,8 +6,9 @@ use super::{
 use crate::{
     host_sync::release::hold_entry_exists,
     keeper_policy::refresh_preview::{python::named_close::AUTHORITY, NamedPage},
-    merge_close::named::{decision_id, qualified, Request},
+    merge_close::named::{qualified, Request, INVALID_DECISION},
 };
+use pg_worker_core::review_run::valid_decision;
 use serde_json::{json, Value};
 use std::{cell::Cell, path::Path, time::Instant};
 
@@ -48,7 +49,7 @@ pub(in super::super) fn control<'py>(
         .map(|row| json!({"key":row["key"],"action":row["action"],"reason":row["reason"]}))
         .collect::<Vec<_>>();
     let record = json!({
-        "apply":raw["apply"].as_bool(), "decision":raw["decision"].as_str().filter(|id| decision_id(id)),
+        "apply":raw["apply"].as_bool(), "decision":raw["decision"].as_str().filter(|id| valid_decision(id)),
         "keys":keys, "elapsed_ms":started.elapsed().as_millis(), "dispositions":dispositions,
         "outcome":reply["scan"], "reason":reply["reason"],
     });
@@ -86,7 +87,11 @@ pub(super) fn authorize_at(
     if !hold_entry_exists(&marker).map_err(|_| "merge_close_hold_unreadable")? {
         return Ok(());
     }
-    let decision = py.text(decision.ok_or("merge_close_held: scoped decision required")?)?;
+    let decision = decision.ok_or("merge_close_held: scoped decision required")?;
+    if !valid_decision(decision) {
+        return Err(INVALID_DECISION.into());
+    }
+    let decision = py.text(decision)?;
     let adapter = store.method("_adapter", &[&py.text("decisions")?])?;
     let snapshot = adapter
         .method("snapshot", &[])

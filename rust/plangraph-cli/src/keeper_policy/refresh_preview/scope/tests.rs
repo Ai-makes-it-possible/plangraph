@@ -3,27 +3,17 @@ mod release;
 mod trace;
 mod warming;
 use super::*;
-use crate::keeper_policy::refresh_preview::{shared_library, Python};
+use crate::keeper_policy::refresh_preview::{daemon::test_support::interpreter_for, Python};
 
 /// Exercise the scope, observation and daemon adapters in a single Keeper interpreter.
 #[test]
 fn scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch() {
-    let command = crate::test_python::command();
-    let interpreter = PathBuf::from(command.get_program());
-    let py = Python::new(&shared_library(&interpreter).unwrap(), &interpreter).unwrap();
-    let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src");
-    py.module("sys")
-        .unwrap()
-        .attr("path")
-        .unwrap()
-        .method(
-            "insert",
-            &[
-                &py.int(0).unwrap(),
-                &py.text(sources.to_str().unwrap()).unwrap(),
-            ],
-        )
-        .unwrap();
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch",
+    ) else {
+        return;
+    };
     let builtins = py.module("builtins").unwrap();
     let none = builtins.attr("None").unwrap();
     let yes = builtins.attr("True").unwrap();

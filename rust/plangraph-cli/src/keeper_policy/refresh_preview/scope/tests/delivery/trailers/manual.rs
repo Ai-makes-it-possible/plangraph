@@ -19,11 +19,16 @@ pub(in super::super) fn exercise_manual<'py>(
         .as_str()
         .unwrap();
     let mixed = git_sha(repo, "HEAD~5^2");
+    let spec = git_sha(repo, "HEAD~6^2");
     fs::write(&decisions, format!(
         "| ID | PROJECT | DECISION | BY | DATE |\n\
          | D-6000 | demo | Waiver: merged-without-witnesses; Waives-seats: demo:CODE demo:MIXED; Cutoff: 2099-01-01T00:00:00Z | OPERATOR | 2099-01-02 |\n\
          | D-6001 | demo | GO {code} | ROUTER | 2099-01-02 |\n\
-         | D-6002 | demo | GO {mixed} | ROUTER | 2099-01-02 |\n"
+         | D-6002 | demo | GO {mixed} | ROUTER | 2099-01-02 |\n\
+         | D-6003 | demo | GO demo PR #2 GO-HEAD {mixed} demo:MIXED | ROUTER | 2099-01-02 |\n\
+         | D-6004 | demo | GO demo PR #3 GO-HEAD {mixed} demo:MIXED | ROUTER | 2099-01-02 |\n\
+         | D-6005 | demo | GO demo PR #2 GO-HEAD {mixed} demo:OTHER | ROUTER | 2099-01-02 |\n\
+         | D-6006 | demo | GO demo PR #1 GO-HEAD {spec} demo:SPEC | ROUTER | 2099-01-02 |\n"
     )).unwrap();
     let adapter = py
         .module("plangraph.keeper.evidence_decisions")
@@ -96,7 +101,16 @@ pub(in super::super) fn exercise_manual<'py>(
         .unwrap()
         .decode_json::<usize>()
         .unwrap();
-    for (key, go) in [("demo:MIXED", "D-6002"), ("demo:CODE", "D-6001")] {
+    for (key, decision, waiver, permitted) in [
+        ("demo:MIXED", "D-6002", false, false),
+        ("demo:MIXED", "D-6000", true, false),
+        ("demo:CODE", "D-6001", false, true),
+        ("demo:CODE", "D-6000", true, true),
+        ("demo:MIXED", "D-6003", false, true),
+        ("demo:MIXED", "D-6004", false, false),
+        ("demo:MIXED", "D-6005", false, false),
+        ("demo:SPEC", "D-6006", false, true),
+    ] {
         let row = json!({"key":key,"project":"demo","state":"in_review","epoch":1,
             "kind":"lane","review_tier":"standard","note":"no deploy needed: fixture"});
         let mut pinned = row.clone();
@@ -107,51 +121,48 @@ pub(in super::super) fn exercise_manual<'py>(
                 &stub(&py.json(&json!([pinned, null, []])).unwrap()),
             )
             .unwrap();
-        for waiver in [false, true] {
-            for apply in [false, true] {
-                fresh
-                    .set("side_effect", &py.json(&json!([row, row])).unwrap())
-                    .unwrap();
-                let body = py
-                    .json(&json!({
-                        "key":key,"decision_id":if waiver {"D-6000"} else {go},
-                        "dry_run":!apply,"apply":apply,"from_open":false,
-                        "waive_seats":if waiver {Some("D-6000")} else {None}
-                    }))
-                    .unwrap();
-                let reply = handler
-                    .attr("_write")
-                    .unwrap()
-                    .call_preserving_error(
-                        &[&py.text("close_merged").unwrap(), &body, &router],
-                        || Ok(()),
-                    )
-                    .unwrap();
-                if key == "demo:MIXED" {
-                    assert!(reply.is_none());
-                    let error = py.exception_summary().unwrap();
-                    let expected = if waiver {
-                        "spec_only_landing"
-                    } else {
-                        "merged_on_default_missing"
-                    };
-                    assert!(error.contains(expected), "{error}");
+        for apply in [false, true] {
+            fresh
+                .set("side_effect", &py.json(&json!([row, row])).unwrap())
+                .unwrap();
+            let body = py
+                .json(&json!({
+                    "key":key,"decision_id":decision,
+                    "dry_run":!apply,"apply":apply,"from_open":false,
+                    "waive_seats":if waiver {Some("D-6000")} else {None}
+                }))
+                .unwrap();
+            let reply = handler
+                .attr("_write")
+                .unwrap()
+                .call_preserving_error(&[&py.text("close_merged").unwrap(), &body, &router], || {
+                    Ok(())
+                })
+                .unwrap();
+            if !permitted {
+                assert!(reply.is_none());
+                let error = py.exception_summary().unwrap();
+                let expected = if waiver {
+                    "spec_only_landing"
                 } else {
-                    let reply: Value = reply
-                        .unwrap_or_else(|| {
-                            panic!(
-                                "manual close apply={apply} waiver={waiver}: {}",
-                                py.exception_summary().unwrap()
-                            )
-                        })
-                        .decode_json()
-                        .unwrap();
-                    assert_eq!(
-                        reply[if apply { "state" } else { "would_close" }],
-                        if apply { json!("done") } else { json!(true) },
-                        "{reply}"
-                    );
-                }
+                    "merged_on_default_missing"
+                };
+                assert!(error.contains(expected), "{error}");
+            } else {
+                let reply: Value = reply
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "manual close apply={apply} decision={decision}: {}",
+                            py.exception_summary().unwrap()
+                        )
+                    })
+                    .decode_json()
+                    .unwrap();
+                assert_eq!(
+                    reply[if apply { "state" } else { "would_close" }],
+                    if apply { json!("done") } else { json!(true) },
+                    "{reply}"
+                );
             }
         }
     }
@@ -161,7 +172,7 @@ pub(in super::super) fn exercise_manual<'py>(
             .unwrap()
             .decode_json::<usize>()
             .unwrap(),
-        before + 2
+        before + 4
     );
 }
 

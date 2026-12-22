@@ -47,6 +47,11 @@ fn named_close_hold_requires_authority_for_exact_scope() {
     symlink("absent", &marker).unwrap();
     for (keys, decision, expected) in [
         (&["demo:A"][..], None, "merge_close_held"),
+        (
+            &["demo:A"],
+            Some("42"),
+            "named close decision must match D-[0-9]+",
+        ),
         (&["demo:A"], Some("D-99"), "merge_close_decision_unrecorded"),
         (
             &["demo:A"],
@@ -123,11 +128,23 @@ fn named_close_scope_bounds_all_reads_and_writes() {
         .method("__new__", &[&class])
         .unwrap();
     handler.set("server", &server).unwrap();
-    for invalid in [
-        json!({"keys":["demo:A"]}),
-        json!({"keys":["demo:A"],"apply":0}),
-        json!({"keys":[],"apply":false}),
-        json!({"keys":["demo:A"],"apply":true,"decision":"42"}),
+    for (invalid, reason) in [
+        (
+            json!({"keys":["demo:A"]}),
+            "invalid named close request: keys and boolean apply are required",
+        ),
+        (
+            json!({"keys":["demo:A"],"apply":0}),
+            "invalid named close request: keys and boolean apply are required",
+        ),
+        (
+            json!({"keys":[],"apply":false}),
+            "named close requires qualified project:ITEM keys",
+        ),
+        (
+            json!({"keys":["demo:A"],"apply":true,"decision":"42"}),
+            "named close decision must match D-[0-9]+",
+        ),
     ] {
         let report: Value = handler
             .method(
@@ -142,6 +159,7 @@ fn named_close_scope_bounds_all_reads_and_writes() {
             .decode_json()
             .unwrap();
         assert_eq!(report["scan"], "failed", "{report}");
+        assert_eq!(report["reason"], reason, "{report}");
     }
     reader.method("assert_not_called", &[]).unwrap();
     let temp = tempfile::tempdir().unwrap();

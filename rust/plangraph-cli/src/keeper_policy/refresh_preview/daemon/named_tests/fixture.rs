@@ -211,6 +211,12 @@ pub(super) fn exercise_valid_pass<'py>(
     fs::create_dir_all(marker.parent().unwrap()).unwrap();
     symlink("absent", &marker).unwrap();
     for apply in [false, true] {
+        let malformed = request(apply, Some("42"), &keys[..]);
+        assert_eq!(malformed["scan"], "failed");
+        assert_eq!(
+            malformed["reason"],
+            "named close decision must match D-[0-9]+"
+        );
         assert_eq!(request(apply, None, &keys[..])["scan"], "failed");
         assert_eq!(
             request(apply, Some("D-42"), &["demo:A", "demo:NEIGHBOR"])["scan"],

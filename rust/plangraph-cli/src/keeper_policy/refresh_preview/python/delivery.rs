@@ -33,6 +33,7 @@ impl Python {
         let descriptor = self.module("functools")?.attr("partialmethod")?;
         for (class, name, callback) in [
             (class.owned(), "_merged_auto_proofs", &PROOFS),
+            (class.owned(), "_merged_go_proof", &manual::GO),
             (class, "_merged_work_commits", &manual::WORK),
             (
                 self.module("plangraph.keeper.store_close")?
@@ -49,7 +50,12 @@ impl Python {
                 .method("isinstance", &[&original, &descriptor])?
                 .truth()?
             {
-                let gate = self.scoped_callable(callback, &original)?;
+                let payload = if name == "_merged_heads" {
+                    self.arguments(&[&original, &self.trailer_candidates()?])?
+                } else {
+                    original
+                };
+                let gate = self.scoped_callable(callback, &payload)?;
                 class.set(name, &descriptor.call(&[&gate], &[])?)?;
             }
         }

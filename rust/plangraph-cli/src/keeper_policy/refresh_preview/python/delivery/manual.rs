@@ -54,8 +54,9 @@ unsafe extern "C" fn work(original: Raw, args: Raw) -> Raw {
 }
 
 /// Keep Keeper's head and PR proof logic with a delivery-only trailer lookup.
-unsafe extern "C" fn heads(original: Raw, args: Raw, kwargs: Raw) -> Raw {
-    invoke(original, args, |py, original, args| {
+unsafe extern "C" fn heads(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
+    invoke(payload, args, |py, payload, args| {
+        let original = payload.tuple_at(0)?;
         let store = args.tuple_at(0)?;
         let item = args.tuple_at(1)?;
         let Some(repo) = repository(py, &store, &item)? else {
@@ -65,7 +66,7 @@ unsafe extern "C" fn heads(original: Raw, args: Raw, kwargs: Raw) -> Raw {
         let none = py.module("builtins")?.attr("None")?;
         let read = py.module("functools")?.attr("partial")?.call(
             &[
-                &sources.attr("plan_item_commits")?,
+                &payload.tuple_at(1)?,
                 &repo.git,
                 &repo.name,
                 &item.method("__getitem__", &[&py.text("key")?])?,
@@ -86,15 +87,7 @@ unsafe extern "C" fn heads(original: Raw, args: Raw, kwargs: Raw) -> Raw {
             }
         };
         let (mut delivered, _) = classify(py, &repo, &item, commits)?;
-        let all_work = if unsafe { (py.0.tuple_size)(args.value) } > 2 {
-            args.tuple_at(2)?
-        } else if kwargs.is_null() {
-            none
-        } else {
-            unsafe { (py.0.incref)(kwargs) };
-            let kwargs = py.object(kwargs, "manual close keywords")?;
-            kwargs.method("get", &[&py.text("all_work")?])?
-        };
+        let all_work = all_work_arg(py, &args, kwargs, 2)?;
         if !all_work.truth()? {
             delivered.truncate(sources.attr("COMMIT_LIMIT")?.decode_json()?);
         }
@@ -116,6 +109,24 @@ unsafe extern "C" fn heads(original: Raw, args: Raw, kwargs: Raw) -> Raw {
         )?;
         function.call_preserving_error(&[&store, &item, &all_work], || Ok(()))
     })
+}
+
+/// Read the optional work-history argument from the native descriptor call.
+fn all_work_arg<'py>(
+    py: &'py Python,
+    args: &Object<'py>,
+    kwargs: Raw,
+    position: isize,
+) -> Result<Object<'py>> {
+    if unsafe { (py.0.tuple_size)(args.value) } > position {
+        args.tuple_at(position)
+    } else if kwargs.is_null() {
+        py.module("builtins")?.attr("False")
+    } else {
+        unsafe { (py.0.incref)(kwargs) };
+        py.object(kwargs, "manual close keywords")?
+            .method("get", &[&py.text("all_work")?])
+    }
 }
 
 /// Supply the already attributed candidates to the private head lookup.
@@ -189,4 +200,118 @@ fn classify(
         });
     }
     Ok((rows, projection.complete))
+}
+
+pub(super) static GO: MethodDef = MethodDef {
+    name: c"native_manual_go_proof".as_ptr(),
+    call: super::super::MethodCall { keywords: go },
+    flags: 0x0001 | 0x0002,
+    doc: std::ptr::null(),
+};
+
+/// Give Keeper a separately established named merge when the delivery-head set is empty.
+unsafe extern "C" fn go(original: Raw, args: Raw, kwargs: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        let store = args.tuple_at(0)?;
+        let item = args.tuple_at(1)?;
+        let decision = args.tuple_at(2)?;
+        let now = args.tuple_at(3)?;
+        let all_work = all_work_arg(py, &args, kwargs, 4)?;
+        let partial = py.module("functools")?.attr("partial")?;
+        let call = |view| {
+            partial.call(
+                &[&original, view, &item, &decision, &now],
+                &[("all_work", &all_work)],
+            )
+        };
+        let Some(repository) = store
+            .attr("_merge_repository")?
+            .call_preserving_error(&[&item], || Ok(()))?
+        else {
+            return Ok(None);
+        };
+        let home = item.method("__getitem__", &[&py.text("project")?])?;
+        let pinned = item.method("get", &[&py.text("_close_head")?])?;
+        if py.decode(&repository.tuple_at(0)?)? != py.decode(&home)?
+            || repository.tuple_at(1)?.truth()?
+            || !pinned.truth()?
+        {
+            return call(&store)?.call_preserving_error(&[], || Ok(()));
+        }
+        let Some(heads) = store
+            .attr("_merged_heads")?
+            .call_preserving_error(&[&item, &all_work], || Ok(()))?
+        else {
+            return Ok(None);
+        };
+        let view = py.module("copy")?.method("copy", &[&store])?;
+        view.set("_merged_heads", &py.select_page(&heads)?)?;
+        if heads.truth()? {
+            return call(&view)?.call_preserving_error(&[], || Ok(()));
+        }
+
+        // The established proof builder still verifies the decision and its item scope.
+        // Both reads use the same DecisionsAdapter snapshot for this evaluation.
+        let snapshot = store.method("_decisions_snapshot", &[&item, &now])?;
+        let exit = snapshot.attr("__exit__")?;
+        let none = py.module("builtins")?.attr("None")?;
+        snapshot.method("__enter__", &[])?;
+        let finish = || exit.call(&[&none, &none, &none], &[]).map(|_| ());
+        let prepared = (|| {
+            if let Some(proof) = named_pr(py, &store, &item, &home, &decision, &now)? {
+                view.set("_named_merge_proof", &py.select_page(&proof)?)?;
+            }
+            call(&view)
+        })();
+        match prepared {
+            Ok(proof) => proof.call_preserving_error(&[], finish),
+            Err(error) => {
+                finish()?;
+                Err(error)
+            }
+        }
+    })
+}
+
+/// Bind the exact reviewed head and matching merged PR using Keeper's existing resolver.
+fn named_pr<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    item: &Object<'py>,
+    home: &Object<'py>,
+    decision: &Object<'py>,
+    now: &Object<'py>,
+) -> Result<Option<Object<'py>>> {
+    let adapter = store.method("_ctx", &[item, now])?.attr("decisions")?;
+    if !adapter.truth()? {
+        return Ok(None);
+    }
+    let Some(text) = adapter
+        .attr("text")?
+        .call_preserving_error(&[decision], || Ok(()))?
+    else {
+        py.clear_exception();
+        return Ok(None);
+    };
+    let proofs = py.module("plangraph.keeper.store_waiver")?;
+    let statement = proofs.method("_go_statement", &[&text])?;
+    let binding = proofs.method("_go_binding", &[&statement, home])?;
+    let pr = binding.tuple_at(0)?;
+    if !pr.truth()? {
+        return Ok(None);
+    }
+    let Some(matched) = store
+        .attr("_merged_pr_bound_head")?
+        .call_preserving_error(&[item, &statement], || Ok(()))?
+    else {
+        py.clear_exception();
+        return Ok(None);
+    };
+    if !matched.truth()? {
+        return Ok(None);
+    }
+    let proof = py.dict()?;
+    proof.method("__setitem__", &[&py.text("head")?, &binding.tuple_at(1)?])?;
+    proof.method("__setitem__", &[&py.text("pr")?, &pr])?;
+    Ok(Some(proof))
 }

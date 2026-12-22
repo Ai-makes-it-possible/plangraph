@@ -45,7 +45,12 @@ impl Python {
             {
                 continue;
             }
-            let native = self.scoped_callable(callback, &original)?;
+            let payload = if name == "_work" {
+                self.arguments(&[&original, &self.trailer_candidates()?])?
+            } else {
+                original
+            };
+            let native = self.scoped_callable(callback, &payload)?;
             class.set(name, &descriptor.call(&[&native], &[])?)?;
         }
         Ok(())

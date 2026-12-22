@@ -1,10 +1,12 @@
 //! Send one exact-key request and render only validated dispositions.
 use super::{Env, SlowKeeper, Transport};
-use pg_worker_core::run::record::valid_item_key;
+use pg_worker_core::{review_run::valid_decision, run::record::valid_item_key};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+
+pub(crate) const INVALID_DECISION: &str = "named close decision must match D-[0-9]+";
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -23,8 +25,12 @@ impl Request {
         }
         let mut seen = BTreeSet::new();
         self.keys.retain(|key| seen.insert(key.clone()));
-        if self.decision.as_deref().is_some_and(|id| !decision_id(id)) {
-            return Err("named close decision must match D-[0-9]+".into());
+        if self
+            .decision
+            .as_deref()
+            .is_some_and(|id| !valid_decision(id))
+        {
+            return Err(INVALID_DECISION.into());
         }
         Ok(self)
     }
@@ -33,12 +39,6 @@ impl Request {
 /// Match the Keeper's single project separator and the shared run-record boundary.
 pub(crate) fn qualified(key: &str) -> bool {
     valid_item_key(key) && key.bytes().filter(|byte| *byte == b':').count() == 1
-}
-
-/// Match the Keeper decision reference syntax used by protected writes.
-pub(crate) fn decision_id(id: &str) -> bool {
-    id.strip_prefix("D-")
-        .is_some_and(|n| !n.is_empty() && n.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 /// Require one explicit mode and pass only named options to Keeper.
