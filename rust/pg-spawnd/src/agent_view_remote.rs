@@ -167,50 +167,63 @@ fn time_limit() -> Duration {
         .map_or(20, |seconds| seconds.clamp(1, 60));
     Duration::from_secs(seconds)
 }
+/// The entry that stands for every host of a configuration of no use.
+fn broken_config(reason: &str, why: &str) -> Value {
+    let mut entry = unavailable("unknown", reason);
+    entry["failed_sources"] = json!([{"source":HOST_CONFIG,"reason":why}]);
+    entry
+}
 /// One entry per configured host; a broken configuration is one `unknown` that names why.
 fn hosts_with(
     config: &Path,
     run: impl Fn(&str, &Value, Duration) -> Value + Send + Sync + 'static,
 ) -> Vec<Value> {
-    let broken = |reason, why| {
-        let mut entry = unavailable("unknown", reason);
-        entry["failed_sources"] = json!([{"source":HOST_CONFIG,"reason":why}]);
-        vec![entry]
-    };
     match read(config) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => vec![],
-        Err(e) => broken("source_unreadable", why(&e)),
+        Err(e) => vec![broken_config("source_unreadable", why(&e))],
         Ok(config) => match config["hosts"].as_object() {
             Some(entries) => gather(entries, time_limit(), run),
-            None => broken("config_unreadable", "invalid"),
+            None => vec![broken_config("config_unreadable", "invalid")],
         },
     }
 }
-/// A broken host configuration says nothing about the hosts: list those of the last written
-/// file in place of the one `unknown`. True when the configuration is broken.
-pub(super) fn keep_hosts(data: &mut Value, previous: &Value) -> bool {
-    let Some(hosts) = data["hosts"].as_array_mut() else {
-        return false;
-    };
-    let Some(at) = hosts.iter().position(config_broken) else {
-        return false;
-    };
-    let broken = hosts[at].clone();
-    // The first stored host is the one that wrote the file.
-    let kept: Vec<_> = previous["hosts"]
+/// The other hosts the last written file names; its first entry is the host that wrote it.
+fn named_before(previous: &Value) -> Vec<&str> {
+    previous["hosts"]
         .as_array()
         .into_iter()
         .flatten()
         .skip(1)
+        // The placeholder of an unusable configuration names no host.
+        .filter(|old| !(old["host"] == "unknown" && config_broken(old)))
         .filter_map(|old| old["host"].as_str())
-        .map(|host| {
-            let mut entry = broken.clone();
+        .collect()
+}
+/// A configuration that is broken, or gone while the last written file names other hosts, says
+/// nothing about them: list those in its place. True when the configuration is of no use.
+pub(super) fn keep_hosts(data: &mut Value, previous: &Value, config: &Path) -> bool {
+    let Some(hosts) = data["hosts"].as_array_mut() else {
+        return false;
+    };
+    let kept = named_before(previous);
+    let (replaced, entry) = match hosts.iter().position(config_broken) {
+        Some(at) => (at..at + 1, hosts[at].clone()),
+        None => {
+            let gone = hosts.len() == 1
+                && std::fs::metadata(config).is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
+            if !gone || kept.is_empty() {
+                return false;
+            }
+            (1..1, broken_config("source_unreadable", "missing"))
+        }
+    };
+    if !kept.is_empty() {
+        let listed = kept.into_iter().map(|host| {
+            let mut entry = entry.clone();
             entry["host"] = json!(host);
             entry
-        })
-        .collect();
-    if !kept.is_empty() {
-        hosts.splice(at..=at, kept);
+        });
+        hosts.splice(replaced, listed);
     }
     true
 }

@@ -275,7 +275,9 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     let mut data = json!({"generated_at":stamp,"hosts":hosts});
     super::agent_view_projection::mask_words(&mut data, &words);
     let previous = read(&stored).unwrap_or_default();
-    let broken_config = keep_hosts(&mut data, &previous);
+    // Only a run that lists the configured hosts has looked at the configuration.
+    let listed = !seen.contains("--local") || seen.contains("--write");
+    let broken_config = listed && keep_hosts(&mut data, &previous, &config);
     if broken_config || !seen.contains("--local") {
         carry(&mut data, &previous);
     }

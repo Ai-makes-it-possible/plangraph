@@ -21,7 +21,7 @@ The batch brief. Decisions taken by the writer:
 - A Claude job or a launcher session record is alive only when the daemon roster has a running worker for it (`row_is_live`). An unreadable roster gives `unknown`; a roster that is there but cannot be read or has not the form of one is also the failed source `claude-roster`.
 - A process that has exited and is not reaped (state `Z` in `/proc`) is dead.
 - A host configured with `state_dir` is read there with `pg-spawnd agents-view --state`.
-- A broken host configuration keeps the hosts of the last written file with their rows: `readable: false`, `stale: true` and the failed source `host-config`. Without an earlier file it is one `unknown` entry naming that source.
+- A broken host configuration keeps the hosts of the last written file with their rows: `readable: false`, `stale: true` and the failed source `host-config`. Without an earlier file it is one `unknown` entry naming that source. A configuration that is gone while the last written file names other hosts counts as broken, with the source word `missing`; only without such a host does a missing file mean there are none (to remove them all, write `{"hosts":{}}`).
 - Mirrors of another host's run (`is_origin_copy`) are left to the host that runs them.
 - Row fields added by this item are listed in the schema's `data_fields`, apart from `fields`: the frozen Python renderer and its tests compare the `fields` set exactly, so the old page is unchanged.
 

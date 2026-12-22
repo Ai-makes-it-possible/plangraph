@@ -121,3 +121,55 @@ fn a_broken_host_configuration_without_an_earlier_file_is_still_named() {
         json!([{"source":"host-config","reason":"unreadable"}])
     );
 }
+
+#[test]
+fn a_missing_host_configuration_keeps_the_hosts_the_last_file_names() {
+    let recent = chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now())
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path();
+    fs::write(path.join("words.txt"), "# none\n").unwrap();
+    put(
+        path,
+        ".local/state/plangraph/agents-view.json",
+        json!({"hosts":[
+            {"host":"here","readable":true,"collected_at":recent,"agents":[]},
+            {"host":"far","readable":true,"collected_at":recent,
+                "agents":[{"name":"remote-worker","state":"running"}]}]}),
+    );
+    // A run that neither collects nor writes does not look at the configuration.
+    let own = run(path, "/nonexistent", &["--json", "--local"]);
+    assert_eq!(own["hosts"].as_array().unwrap().len(), 1);
+    for flags in [
+        &["--json", "--write"][..],
+        &["--json", "--write"],
+        &["--json", "--write", "--local"],
+        &["--publish"],
+    ] {
+        let data = run(path, "/nonexistent", flags);
+        assert_eq!(data["hosts"].as_array().unwrap().len(), 2, "{flags:?}");
+        let far = &data["hosts"][1];
+        assert_eq!(far["host"], "far");
+        assert_eq!(far["readable"], false);
+        assert_eq!(far["stale"], true, "{flags:?}");
+        assert_eq!(far["collected_at"], recent);
+        assert_eq!(far["agents"][0]["name"], "remote-worker");
+        assert_eq!(
+            far["failed_sources"],
+            json!([{"source":"host-config","reason":"missing"}])
+        );
+    }
+}
+
+#[test]
+fn without_an_earlier_host_a_missing_configuration_means_no_other_hosts() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path();
+    fs::write(path.join("words.txt"), "# none\n").unwrap();
+    // First without any file, then from the file this run wrote.
+    for _ in 0..2 {
+        let data = run(path, "/nonexistent", &["--json", "--write"]);
+        assert_eq!(data["hosts"].as_array().unwrap().len(), 1);
+    }
+}
