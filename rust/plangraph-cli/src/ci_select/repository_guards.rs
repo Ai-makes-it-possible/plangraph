@@ -1,5 +1,6 @@
 //! Repository guard commands shared by CI and local fast checks.
 use super::{args::Args, selection};
+use pg_worker_core::gate_path_tables::read_gate_paths;
 use std::{path::Path, process::Command};
 
 const REPOSITORY_GUARDS: &[&[&str]] = &[
@@ -53,7 +54,7 @@ const EARLY_CI_GUARDS: &[&[&str]] = &[
     ],
 ];
 
-/// Detect changes that can affect workflow admission or job inventory.
+/// Detect additional inputs that can affect workflow admission or job inventory.
 fn early_path(path: &str) -> bool {
     path.starts_with(".github/")
         || path.starts_with("rust/plangraph-cli/src/ci_select/")
@@ -64,21 +65,30 @@ fn early_path(path: &str) -> bool {
         || path.starts_with("tools/new_code_")
         || path.starts_with("deploy/ci-watch/")
         || pg_worker_core::writer_docs_map::is_policy_path(path)
-        || path.rsplit('/').next() == Some(".gitattributes")
         || matches!(
             path,
             "rust/plangraph-cli/src/land/cut_gate.rs"
                 | "rust/plangraph-cli/src/land/main_gh_tests.rs"
-                | "rust/plangraph-cli/src/land/go_verify.rs"
-                | "tools/gate_wiring_check.py"
                 | ".filesize-allow"
                 | ".filesize-baseline"
         )
 }
 
+/// Enable early guards for a protected or CI input path, or when gate authority is unreadable.
+fn needs_early_guards(root: &Path, paths: &[String]) -> bool {
+    read_gate_paths(root).map_or(true, |gate| {
+        paths
+            .iter()
+            .any(|path| gate.is_match(path) || early_path(path))
+    })
+}
+
 /// Include the same repository and workflow checks in local fast checks on gate edits.
-pub(crate) fn early_commands(paths: &[String]) -> impl Iterator<Item = &'static [&'static str]> {
-    let needed = paths.iter().any(|path| early_path(path));
+pub(crate) fn early_commands(
+    root: &Path,
+    paths: &[String],
+) -> impl Iterator<Item = &'static [&'static str]> {
+    let needed = needs_early_guards(root, paths);
     REPOSITORY_GUARDS
         .iter()
         .chain(EARLY_CI_GUARDS)
@@ -101,14 +111,13 @@ pub(super) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
     let early = if argv.is_empty() {
         false
     } else {
-        selection::committed_paths(
+        let paths = selection::committed_paths(
             root,
             "pull_request",
             args.required("base")?,
             args.required("head")?,
-        )?
-        .iter()
-        .any(|path| early_path(path))
+        )?;
+        needs_early_guards(root, &paths)
     };
     repository_guards_with(Path::new("cargo"), early)
 }
@@ -173,6 +182,7 @@ fn run_guard(command: &mut Command, test: bool) -> Result<(), String> {
 /// Require every guard independently of suite selection.
 #[test]
 fn repository_guard_list_includes_every_required_guard() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     assert_eq!(
         REPOSITORY_GUARDS
             .iter()
@@ -192,9 +202,12 @@ fn repository_guard_list_includes_every_required_guard() {
         "docs-map.d/fixture.map",
         "nested/.gitattributes",
     ] {
-        assert_eq!(early_commands(&[path.into()]).count(), 7, "{path}");
+        assert_eq!(early_commands(&root, &[path.into()]).count(), 7, "{path}");
     }
-    assert_eq!(early_commands(&["docs/specs/fixture.md".into()]).count(), 0);
+    assert_eq!(
+        early_commands(&root, &["docs/specs/fixture.md".into()]).count(),
+        0
+    );
 }
 
 /// Treat a successful zero-match Cargo run as a guard failure and report all failures.
@@ -227,6 +240,7 @@ esac
 #[cfg(unix)]
 #[test]
 fn repository_guards_run_the_early_gate_edit_checks() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let fixture = tempfile::tempdir().unwrap();
     let cargo = pg_worker_core::executable_test_support::write_ready_script(
         fixture.path(),
@@ -261,9 +275,12 @@ printf 'test result: ok. 1 passed; 0 failed\n'
         })
         .collect();
     assert_eq!(&invoked[regular_calls.lines().count()..], early);
-    let planned: Vec<_> = early_commands(&[".github/workflows/tests.yml".into()])
+    let planned: Vec<_> = early_commands(&root, &[".github/workflows/tests.yml".into()])
         .map(|args| cargo_args(args).join(" "))
         .collect();
     assert_eq!(invoked, planned);
-    assert_eq!(early_commands(&["changelog.d/CHANGE.md".into()]).count(), 0);
+    assert_eq!(
+        early_commands(&root, &["changelog.d/CHANGE.md".into()]).count(),
+        0
+    );
 }

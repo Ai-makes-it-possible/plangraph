@@ -180,7 +180,7 @@ impl Gate {
                 let (selection, mut steps) = selector::plan(root, base, paths, train)?;
                 steps.splice(0..0, super::nextest::step_for(root, &selection, paths));
                 use crate::ci_select::repository_guards::{cargo_args, early_commands};
-                for guard in early_commands(paths).filter(|guard| guard[0] == "test") {
+                for guard in early_commands(root, paths).filter(|guard| guard[0] == "test") {
                     let name = guard.last().expect("early CI guard name");
                     let mut argv = vec!["cargo"];
                     argv.extend(cargo_args(guard));
@@ -243,13 +243,26 @@ fn declared_step(_root: &Path, _base: &str, _oid: &str) -> Result<(Step, TempDir
     Err(format!("{DECLARATION} requires Unix executable support"))
 }
 
+/// Set up a checkout that uses the native test selector.
+#[cfg(test)]
+fn native_selector_fixture() -> TempDir {
+    let root = tempfile::tempdir().unwrap();
+    let selector = root.path().join(CI_POLICY_SOURCE);
+    fs::create_dir_all(selector.parent().unwrap()).unwrap();
+    fs::write(selector, "").unwrap();
+    fs::create_dir_all(root.path().join("tools")).unwrap();
+    root
+}
+
 /// Spec edits exercise their tree-wide link guard without enabling a test suite.
 #[test]
 fn spec_changes_run_the_skill_link_guard_in_local_fast_checks() {
-    let root = tempfile::tempdir().unwrap();
-    let selector = root.path().join(CI_POLICY_SOURCE);
-    std::fs::create_dir_all(selector.parent().unwrap()).unwrap();
-    std::fs::write(selector, "").unwrap();
+    let root = native_selector_fixture();
+    fs::write(
+        root.path().join("tools/ci_commit_gate.py"),
+        "GATE_PATHS = ('policy/known.txt',)\n",
+    )
+    .unwrap();
     for path in ["docs/specs/example.card.yaml", "changelog.d/EXAMPLE.md"] {
         let plan = Gate::Selector
             .plan(root.path(), "base", &[path.into()], false)
@@ -270,6 +283,36 @@ fn spec_changes_run_the_skill_link_guard_in_local_fast_checks() {
         assert!(!plan.steps.iter().any(Step::is_test));
         assert!(!plan.steps.iter().any(|step| step.label == "affected-tests"));
     }
+}
+
+/// The writer reads added gate patterns from the checkout and fails closed on unreadable input.
+#[test]
+fn gate_paths_from_checkout_control_the_early_guards() {
+    let root = native_selector_fixture();
+    let source = root.path().join("tools/ci_commit_gate.py");
+    let path = ["docs/policy/extra/nested/a1.md".into()];
+    let plans_draft_lane = || {
+        Gate::Selector
+            .plan(root.path(), "base", &path, false)
+            .unwrap()
+            .steps
+            .iter()
+            .any(|step| step.label == "early-ci/draft_lane/test")
+    };
+    fs::write(&source, "GATE_PATHS = ('policy/known.txt',)\n").unwrap();
+    assert!(!plans_draft_lane());
+    fs::write(
+        &source,
+        "GATE_PATHS = ('policy/known.txt', 'docs/policy/*/[ab]?.md')\n",
+    )
+    .unwrap();
+    assert!(plans_draft_lane());
+    fs::write(&source, "GATE_PATHS = make_patterns()\n").unwrap();
+    assert!(plans_draft_lane());
+    fs::write(&source, [0xff]).unwrap();
+    assert!(plans_draft_lane());
+    fs::remove_file(&source).unwrap();
+    assert!(plans_draft_lane());
 }
 
 /// Gate-file edits get the named matrix, pin and draft-lane checks in the writer plan.

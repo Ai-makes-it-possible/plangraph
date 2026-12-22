@@ -216,6 +216,8 @@ and requires the pytest result. Ordinary shards use prefix-safe options from `pl
 A matching sibling leaves that guard in the ordinary shards. The dedicated process clears inherited pytest shard variables.
 Use `verify-tree-guard-receipt` to validate the artifact against the checked-out commit. Gate and workflow edits also
 trigger the matrix, workflow name, and draft lane checks in PR policy and local fast checks.
+Both routes read `GATE_PATHS` from the checkout's commit gate and use its case-sensitive patterns.
+They enable the early checks if the list is missing or unreadable.
 
 ## Changelog and documentation policy
 
