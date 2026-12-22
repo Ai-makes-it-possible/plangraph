@@ -321,7 +321,6 @@ def test_r6_phone_expanded_phase_has_tasks(page, site):
            len(shown), len(tasks), json.dumps({k: round(card[k], 1) for k in card})))
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="plangraph:UI-URL-HISTORY")
 def test_r7_back_stays_in_app(page, site):
     """R7 (UI-URL-HISTORY): after expand + select, Back moves to the previous app
     step instead of leaving the app (V-ALL-5)."""

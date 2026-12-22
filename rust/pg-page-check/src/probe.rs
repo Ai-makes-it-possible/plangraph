@@ -77,6 +77,42 @@ pub const SCRIPT: &str = r#"
         finish();
         return;
       }
+      if (location.hash.length >= 1024) error('start: graph hash is ' + location.hash.length + ' characters');
+      const hostsState = sessionStorage.getItem('pg-page-check-hosts');
+      if (!hostsState) {
+        PlanUI.Pages.show('hosts');
+        if (PlanUI.Pages.current() === 'hosts' && location.hash.includes('pg=hosts')) {
+          sessionStorage.setItem('pg-page-check-hosts', 'reload');
+          location.reload();
+          return;
+        }
+        error('Hosts page did not write its deep link');
+      }
+      if (hostsState === 'reload') {
+        const tab = document.getElementById('tab-hosts');
+        const panel = document.getElementById('panel-hosts');
+        if (PlanUI.Pages.current() !== 'hosts' || panel.hidden ||
+            tab.getAttribute('aria-controls') !== panel.id || tab.getAttribute('aria-selected') !== 'true' ||
+            panel.getAttribute('role') !== 'tabpanel' || panel.getAttribute('aria-labelledby') !== tab.id) {
+          error('reload did not restore the Hosts page');
+        }
+        sessionStorage.setItem('pg-page-check-hosts', 'checked');
+        PlanUI.Pages.show('graph');
+        await ready();
+      }
+      const historyLength = history.length;
+      PlanUI.Pages.show('progress');
+      if (PlanUI.Pages.current() !== 'progress' || !location.hash.includes('pg=progress')) {
+        error('page change was not written to the hash');
+      }
+      ui.set('query', 'probe');
+      ui.set('query', '');
+      if (history.length !== historyLength + 1) error('page or search created the wrong number of history entries');
+      else {
+        history.back();
+        await delay(500);
+        if (PlanUI.Pages.current() !== 'graph') error('Back did not restore the graph page');
+      }
       const opened = cy.nodes('.project-compound');
       if (!opened.length) error('start: no open project');
       for (const node of opened) inspect(node, 'start ' + node.id());
@@ -124,6 +160,18 @@ pub const SCRIPT: &str = r#"
         }
       }
       if (selected) {
+        if (location.hash.length >= 1024) error('expanded graph hash is ' + location.hash.length + ' characters');
+        if (ui.get('sel') !== selected) error('task tap did not select ' + selected);
+        else {
+          history.back();
+          await delay(500);
+          if (ui.get('sel') === selected || PlanUI.Pages.current() !== 'graph') {
+            error('Back did not undo the task selection');
+          }
+          history.forward();
+          await delay(500);
+          if (ui.get('sel') !== selected) error('Forward did not restore the task selection');
+        }
         sessionStorage.setItem('pg-page-check-reload', JSON.stringify({key: selected, faults}));
         location.reload();
         return;

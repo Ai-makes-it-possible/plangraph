@@ -16,14 +16,14 @@
 
   var PlanUI = (global.PlanUI = global.PlanUI || {});
 
-  /* §3 `ui`: everything components may read besides `vm`. Persisting it
-   * (localStorage / location.hash) is page_boot's job (T2), not the Store's. */
+  /* State shared by the views. The URL codec persists shareable fields. */
   function sidebarStartsOpen() {
     return !global.matchMedia || !global.matchMedia("(max-width: 1199px)").matches;
   }
 
   function freshDefaults() {
     return {
+      page: "graph",
       view: "graph",                     // "graph" | "table"
       sel: null,                         // selected key | null (hash param `sel`)
       query: "",
@@ -90,21 +90,35 @@
     return set.size ? set : null;
   }
   /* state-like → "#…", defaults omitted */
-  function hashEncode(st) {
+  function hashEncode(st, vm) {
     if (!st) return "";
     var p = [];
     try {
-      if (st.graphStateVersion) p.push("gc=2");
+      if (vm) p.push("gc=3");
+      else if (st.graphStateVersion) p.push("gc=2");
+      if (st.page && (vm || (st.page !== "graph" && st.page !== "table"))) p.push("pg=" + hEnc(st.page));
       if (st.view === "table") p.push("v=table");
       if (st.sel) p.push("sel=" + hEnc(st.sel));
       if (st.query) p.push("q=" + hEnc(st.query));
       var sb = st.sidebar || {};
       if (sb.tab && sb.tab !== "needs") p.push("sb=" + hEnc(sb.tab));
       if (typeof sb.open === "boolean" && sb.open !== sidebarStartsOpen()) p.push("so=" + (sb.open ? "1" : "0"));
-      var cp = hEncList(st.collapsedPhases);
-      if (cp || st.graphStateVersion) p.push("cph=" + cp);
-      var cr = hEncList(st.collapsedProjects);
-      if (cr) p.push("cpr=" + cr);
+      if (vm) {
+        var open = [], phases = [];
+        vm.projects.forEach(function (project) {
+          if (!st.collapsedProjects.has(project.name)) open.push(project.name);
+          project.phases.forEach(function (phase) {
+            var id = project.name + "|" + phase.name;
+            if (!st.collapsedPhases.has(id)) phases.push(id);
+          });
+        });
+        if (open.length) p.push("op=" + hEncList(open));
+        if (phases.length) p.push("oph=" + hEncList(phases));
+      } else {
+        var cp = hEncList(st.collapsedPhases), cr = hEncList(st.collapsedProjects);
+        if (cp || st.graphStateVersion) p.push("cph=" + cp);
+        if (cr) p.push("cpr=" + cr);
+      }
       var ex = hEncList(st.expanded);
       if (ex) p.push("ex=" + ex);
       if (st.focusProject) p.push("fp=" + hEnc(st.focusProject));
@@ -113,6 +127,11 @@
       if (fpr) p.push("fpr=" + fpr);
       var fph = hEncList(f.phases);
       if (fph) p.push("fph=" + fph);
+      var states = hEncList(f.states), owners = hEncList(f.owners);
+      if (states) p.push("fst=" + states);
+      if (owners) p.push("fow=" + owners);
+      if (f.operatorOnly) p.push("fop=1");
+      if (f.loopOnly) p.push("fl=1");
       if (f.edgeMode === "critical" || f.edgeMode === "blocking" || f.edgeMode === "cross") {
         p.push("em=" + hEnc(f.edgeMode));
       }
@@ -125,35 +144,141 @@
     var out = {};
     var s = String(str == null ? "" : str).replace(/^#/, "");
     if (!s) return out;
-    var fPr = null, fPh = null, fEm = null;
+    var filters = freshDefaults().filters, hasFilters = false, explicitEmptyPhases = false;
     s.split("&").forEach(function (pair) {
       try {
         var i = pair.indexOf("=");
         if (i < 1) return;
         var k = pair.slice(0, i), raw = pair.slice(i + 1), v = hDec(raw);
         if (k === "v") out.view = v === "table" ? "table" : "graph";
-        else if (k === "gc" && v === "2") out.graphStateVersion = 2;
+        else if (k === "gc" && (v === "2" || v === "3")) out.graphStateVersion = Number(v);
+        else if (k === "pg") out.page = v;
+        else if (k === "op") out.openProjects = hDecList(raw);
+        else if (k === "oph") out.openPhases = hDecList(raw);
         else if (k === "sel") { var s1 = hDecS(raw); if (s1) out.sel = s1; }
         else if (k === "q") { var q1 = hDecS(raw); if (q1) out.query = q1; }
         else if (k === "sb") { var t1 = hDecS(raw); if (t1) out.tab = t1; }
         else if (k === "so") out.open = v !== "0";
-        else if (k === "cph") { var a = hDecList(raw); if (a || !raw) out.collapsedPhases = a || new Set(); }
+        else if (k === "cph") { var a = hDecList(raw); if (a) out.collapsedPhases = a; else if (!raw) explicitEmptyPhases = true; }
         else if (k === "cpr") { var b = hDecList(raw); if (b) out.collapsedProjects = b; }
         else if (k === "ex") { var c = hDecList(raw); if (c) out.expanded = c; }
         else if (k === "fp") { var f1 = hDecS(raw); if (f1) out.focusProject = f1; }
-        else if (k === "fpr") { var d = hDecList(raw); if (d) fPr = d; }
-        else if (k === "fph") { var e = hDecList(raw); if (e) fPh = e; }
-        else if (k === "em") { if (v === "critical" || v === "blocking" || v === "cross") fEm = v; }
+        else if (["fpr", "fph", "fst", "fow"].indexOf(k) >= 0) {
+          var field = { fpr: "projects", fph: "phases", fst: "states", fow: "owners" }[k];
+          filters[field] = hDecList(raw) || new Set(); hasFilters = true;
+        }
+        else if (k === "fop") { filters.operatorOnly = v === "1"; hasFilters = true; }
+        else if (k === "fl") { filters.loopOnly = v === "1"; hasFilters = true; }
+        else if (k === "em" && ["critical", "blocking", "cross"].indexOf(v) >= 0) {
+          filters.edgeMode = v; hasFilters = true;
+        }
         else if (k === "mm") { if (v === "hide" || v === "dim") out.matchMode = v; }
       } catch (e) { /* one bad field never breaks the rest */ }
     });
-    if (fPr || fPh || fEm) {
-      out.filters = { projects: fPr || new Set(), phases: fPh || new Set(),
-        states: new Set(), owners: new Set(), operatorOnly: false, loopOnly: false,
-        edgeMode: fEm || "all" };
-    }
+    if (explicitEmptyPhases && out.graphStateVersion === 2) out.collapsedPhases = new Set();
+    if (hasFilters) out.filters = filters;
     return out;
   }
+  var PAGE_NAMES = ["graph", "table", "needs", "activity", "progress", "hosts", "agents", "knowledge", "settings"];
+  var coreKeys = /^(?:v|gc|pg|sel|q|sb|so|cph|cpr|op|oph|ex|fp|fpr|fph|fst|fow|fop|fl|em|mm)=/;
+  var extras = {}, urlUI, urlVM, restoring = false, queryRemainder = "", currentAddress = "";
+
+  /** Read legacy query fields first and let the canonical hash override them. */
+  function readAddress(vm) {
+    var loc = global.location || {};
+    var search = (loc.search || "").slice(1).split("&").filter(Boolean);
+    var hash = (loc.hash || "").slice(1).split("&").filter(Boolean);
+    var merged = new Map();
+    search.concat(hash).forEach(function (part) { merged.set(part.split("=")[0], part); });
+    var parts = Array.from(merged.values());
+    ["t", "n", "a"].forEach(function (kind) {
+      extras[kind] = parts.filter(function (part) { return part.indexOf(kind + "_") === 0; }).join("&");
+    });
+    queryRemainder = search.filter(function (part) { return !coreKeys.test(part) && !/^[tna]_/.test(part); }).join("&");
+    var state = hashDecode(parts.join("&"));
+    var def = freshDefaults();
+    if (state.graphStateVersion === 3) {
+      var overview = PlanUI.overviewState(vm, { level: "project" });
+      (state.openProjects || []).forEach(function (name) { overview.collapsedProjects.delete(name); });
+      (state.openPhases || []).forEach(function (name) { overview.collapsedPhases.delete(name); });
+      Object.assign(state, overview);
+    }
+    var page = state.page === "qa" ? "needs" : state.page;
+    if (PAGE_NAMES.indexOf(page) < 0) page = state.view || def.view;
+    if (!state.page && !state.view && extras.n) page = "needs";
+    else if (!state.page && !state.view && extras.t) page = "table";
+    return Object.assign(PlanUI.startingClusters(vm, state), {
+      page: page, view: page === "graph" || page === "table" ? page : (state.view || def.view),
+      sel: state.sel || null,
+      query: state.query || (extras.t && PlanUI.tableUrlDecode ? PlanUI.tableUrlDecode(extras.t).search : ""), expanded: state.expanded || def.expanded,
+      filters: state.filters || def.filters, focusProject: state.focusProject || null,
+      matchMode: state.matchMode || def.matchMode,
+      sidebar: { open: state.open === undefined ? def.sidebar.open : state.open,
+        tab: ["projects", "needs", "qa", "answers", "settings"].indexOf(state.tab) >= 0 ? state.tab : def.sidebar.tab }
+    });
+  }
+
+  /** Build one shareable address with state from the three view codecs. */
+  function address(state, parts) {
+    var hash = hashEncode(state, urlVM);
+    var extra = [parts.t, parts.n, parts.a].filter(Boolean).join("&");
+    if (extra) hash += (hash ? "&" : "#") + extra;
+    return global.location.pathname + (queryRemainder ? "?" + queryRemainder : "") + hash;
+  }
+
+  /** Only a changed page or selection creates a same-document history entry. */
+  function writeAddress(push) {
+    if (!urlUI || restoring || !global.history || !global.location) return;
+    var next = address(urlUI.get(), extras), loc = global.location;
+    if (next === loc.pathname + loc.search + loc.hash) return;
+    try { global.history[push ? "pushState" : "replaceState"](null, "", next); }
+    catch (e) { /* UI state remains usable when the browser denies history writes. */ }
+    currentAddress = loc.href;
+  }
+
+  /** Restore both browser traversal and externally changed fragments without echoing them. */
+  function mountAddress(ui, vm, restore) {
+    urlUI = ui; urlVM = vm;
+    ui.subscribe(function (keys) {
+      writeAddress(keys.indexOf("page") >= 0 || keys.indexOf("sel") >= 0);
+    });
+    function visit() {
+      if (currentAddress === global.location.href) return;
+      currentAddress = global.location.href;
+      restoring = true;
+      try { restore(readAddress(vm)); } finally { restoring = false; }
+    }
+    if (global.addEventListener) {
+      global.addEventListener("popstate", visit);
+      global.addEventListener("hashchange", visit);
+    }
+    currentAddress = global.location && global.location.href;
+  }
+
+  PlanUI.PageURL = {
+    read: readAddress, mount: mountAddress, replace: function () { writeAddress(false); },
+    get: function (kind) { return extras[kind] || ""; },
+    set: function (kind, value, mode) {
+      extras[kind] = value;
+      if (mode !== "defer") writeAddress(mode === "push");
+    },
+    activity: function (mode, from, to) {
+      if (mode) {
+        extras.a = "a_range=" + hEnc(mode) + (from ? "&a_start=" + hEnc(from) : "") +
+          (to ? "&a_end=" + hEnc(to) : "");
+        writeAddress(false);
+      }
+      var params = new URLSearchParams(extras.a || "");
+      return { mode: params.get("a_range") || params.get("a_mode") || "24h",
+        from: params.get("a_start") || "", to: params.get("a_end") || "" };
+    },
+    needsLink: function (value, key) {
+      return urlUI && global.location
+        ? address(Object.assign(urlUI.get(), { page: "needs", sel: key || null }), Object.assign({}, extras, { n: value }))
+        : "#pg=needs&" + value;
+    }
+  };
+
   PlanUI.hashEncode = hashEncode;
   PlanUI.hashDecode = hashDecode;
 

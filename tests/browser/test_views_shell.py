@@ -154,7 +154,7 @@ def test_v_all_4(page, site, size):
     assert _view(page) == "table", "view after reload: %r" % _view(page)
     assert _h2(page) == SEL_KEY, "details h2 after reload: %r" % _h2(page)
 
-@pytest.mark.parametrize("size", _sizes("UI-URL-HISTORY"), indirect=True)
+@pytest.mark.parametrize("size", _sizes(), indirect=True)
 def test_v_all_5(page, site, size):
     """V-ALL-5: selecting creates a history entry (back must restore state)."""
     _goto(page, site)
@@ -356,17 +356,9 @@ def _harbor_nodes(page):
         " return cy.nodes().map(n => n.id()).filter(i => i.indexOf('harbor') >= 0); }")
 
 
-@pytest.mark.parametrize("size", _sizes("UI-URL-HISTORY"), indirect=True)
+@pytest.mark.parametrize("size", _sizes(), indirect=True)
 def test_v_side_4(page, site, size):
-    """V-SIDE-4: eye state survives reload and the tree agrees with the graph.
-
-    The graph opens on the collapsed project overview, so ``p:harbor`` does not
-    exist until harbor is expanded: the toggle is asserted on a node that was
-    actually drawn, and its disappearance is checked against the nodes that were
-    there before (an empty lookup would pass with a broken eye)."""
     _goto(page, site)
-    probes.click_node(page, "pc:harbor")          # draw harbor, then toggle its eye
-    probes.wait_layout_idle(page)
     drawn = _harbor_nodes(page)
     assert "p:harbor" in drawn, \
         "harbor never expanded, there is nothing to toggle: %r" % sorted(drawn)

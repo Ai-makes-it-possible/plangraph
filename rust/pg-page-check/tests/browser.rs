@@ -86,3 +86,25 @@ fn rendered_graph_fits_open_projects() {
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
+
+/// The store alone parses and writes the sharing address.
+#[test]
+fn address_codec_owned_by_store() {
+    let boot = include_str!("../../../src/plangraph/web/page_boot.js");
+    let store = include_str!("../../../src/plangraph/web/page_store.js");
+    assert!(boot.lines().count() <= 400);
+    assert!(store.contains("function hashDecode"));
+    assert!(store.contains("function hashEncode"));
+    assert!(boot.contains("PlanUI.PageURL.read"));
+    for implementation in [
+        "function hashDecode",
+        "function hashEncode",
+        "location.search",
+        "history.replaceState",
+    ] {
+        assert!(
+            !boot.contains(implementation),
+            "{implementation} belongs in the store"
+        );
+    }
+}

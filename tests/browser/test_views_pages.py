@@ -146,7 +146,6 @@ def test_v_tab_1(page, site):
 
 
 @for_sizes
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="plangraph:UI-URL-HISTORY")
 def test_v_tab_2(page, site):
     """V-TAB-2: filters, sort, grouping and collapsed groups are in the URL.
 
@@ -290,7 +289,6 @@ def test_v_need_2(page, site):
 
 
 @for_sizes
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="plangraph:UI-URL-HISTORY")
 def test_v_need_3(page, site):
     """V-NEED-3: a row's ID link selects the item without reloading the page.
 
@@ -300,7 +298,7 @@ def test_v_need_3(page, site):
     _load(page, site)
     _show(page, "needs")
     page.evaluate("() => { window.__pgSentinel = 'alive'; }")
-    link = page.evaluate("() => { const a=document.querySelector('#sb-panel-needs a.ny-id'); return a ? a.id : null; }")
+    link = page.evaluate("() => { const a=document.querySelector('#sb-panel-needs a.ny-id'); return a ? a.closest('tr').id : null; }")
     assert link, "no needs-you ID link"
     page.evaluate("(id) => { document.getElementById(id).querySelector('a.ny-id').click(); }", link)
     page.wait_for_timeout(400)
@@ -550,7 +548,6 @@ def test_v_dec_3_principal_state(page, site):
 
 # ---------------------------------------------------------- Section 8: Activity
 @for_sizes
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="plangraph:UI-URL-HISTORY")
 def test_v_act_1(page, site):
     """V-ACT-1: the range is in the URL.
 

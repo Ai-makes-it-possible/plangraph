@@ -49,14 +49,14 @@
   }
 
   function save() {
-    var f = state.filters;
+    var f = state.filters, view = PlanUI.TablePage && PlanUI.TablePage.view;
     var st = {
       filters: {
         state: f.state.slice(), owner: f.owner.slice(), priority: f.priority.slice(),
         kind: f.kind.slice(), op: !!f.op, project: [], phase: []
       },
       cols: PlanUI.tableDefaults ? PlanUI.tableDefaults().cols : [], sort: [{ col: "priority", dir: "desc" }],
-      group: "project>phase", collapsed: [], search: ""
+      group: "project>phase", collapsed: view ? Object.keys(view.collapsed).filter(function (key) { return view.collapsed[key]; }) : [], search: ""
     };
     var q = PlanUI.tableUrlMerge ? (PlanUI.tableUrlMerge(base, st) || "") : "";
     var hid = hiddenIds();
@@ -68,24 +68,33 @@
       q = (q ? q + "&" : "?") + "t_vsort=" +
         encodeURIComponent(s.col) + ":" + encodeURIComponent(s.dir);
     }
-    try {
-      if (typeof document !== "undefined" && global.history && global.location) {
-        global.history.replaceState(null, "", global.location.pathname + q + global.location.hash);
-      }
-    } catch (e) { /* file:// may throw */ }
+    if (view && view.group !== "project") {
+      q = (q ? q + "&" : "?") + "t_vgroup=" + encodeURIComponent(view.group);
+    }
+    if (PlanUI.PageURL && PlanUI.app) PlanUI.PageURL.set("t", q.replace(/^\?/, ""));
     return q;
   }
 
   function load(search) {
-    var raw = search == null ? "" : String(search);
+    var live = PlanUI.PageURL && PlanUI.app;
+    var raw = live ? PlanUI.PageURL.get("t") : (search == null ? "" : String(search));
     var trimmed = raw;
     if (trimmed.charAt(0) === "?" || trimmed.charAt(0) === "#") trimmed = trimmed.slice(1);
     base = trimmed.split("&").filter(function (p) { return p && p.indexOf("t_") !== 0; }).join("&");
     state.filters = { state: [], owner: [], priority: [], kind: [], op: false };
     state.hide = {};
     state.sort = null;
+    var view = PlanUI.TablePage && PlanUI.TablePage.view;
+    if (view) {
+      view.group = "project"; view.sort = { col: "task", dir: "asc" };
+      view.collapsed = Object.create(null);
+    }
     if (PlanUI.tableUrlDecode) {
       var st = PlanUI.tableUrlDecode(raw);
+      if (st && view) {
+        if (st.group === "none") view.group = "";
+        st.collapsed.forEach(function (key) { view.collapsed[key] = true; });
+      }
       if (st && st.filters) {
         FACETS.forEach(function (k) {
           if (st.filters[k]) state.filters[k] = st.filters[k].slice();
@@ -99,6 +108,11 @@
       eq = pairs[i].indexOf("=");
       key = eq >= 0 ? pairs[i].slice(0, eq) : pairs[i];
       val = eq >= 0 ? pairs[i].slice(eq + 1) : "";
+      if (key === "t_vgroup" && view) {
+        try { val = decodeURIComponent(val); } catch (e) { continue; }
+        if (!val || PlanUI.TablePage.columns.some(function (col) { return col.id === val; })) view.group = val;
+        continue;
+      }
       if (key === "t_vsort") {
         try { val = decodeURIComponent(val); } catch (e) { val = val; }
         cp = val.indexOf(":");
@@ -212,9 +226,21 @@
     return d;
   }
 
+  /** Capture table-local grouping controls before they rebuild the table. */
+  function bindUrl(host) {
+    if (!host) return;
+    host.addEventListener("change", function (event) {
+      if (event.target.matches(".tt-grp select")) Promise.resolve().then(save);
+    }, true);
+    host.addEventListener("click", function (event) {
+      var button = event.target.closest(".tg-toggle, .tt-bar button");
+      if (button) Promise.resolve().then(save);
+    }, true);
+  }
+
   PlanUI.TableCtl = {
     state: state, pass: pass, colOn: colOn, operatorNeeded: operatorNeeded,
-    load: load, save: save, bar: bar, reset: reset
+    load: load, save: save, bar: bar, reset: reset, bindUrl: bindUrl
   };
   if (typeof module !== "undefined" && module.exports) module.exports = PlanUI;
 })(typeof window !== "undefined" ? window : globalThis);

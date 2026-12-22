@@ -28,9 +28,7 @@
   var LS_KEY = "plangraph.ui.settings.v1";
   var SIZES = ["S", "M", "L"], THEMES = ["auto", "light", "dark"];
   var BOOLS = ["showCritical", "showCross", "autoCollapseDone", "animate", "showAllEdges"];
-  var TABS = ["projects", "needs", "qa", "answers", "settings"];
   var body = document.body;
-  var HASH_PG = /[#&]pg=(qa|needs|settings|hosts)\b/.exec(location.hash);   // read before the first writeHash drops it
 
   function $(id) { return document.getElementById(id); }
   function is(str) {
@@ -141,16 +139,8 @@
     else setTimeout(run, 40);
   }
 
-  function writeHash() {
-    var h = PlanUI.hashEncode(ui.get());
-    var pg = PlanUI.Pages && PlanUI.Pages.current();
-    if (pg && pg !== "graph" && pg !== "table") h += (h ? "&" : "#") + "pg=" + pg;
-    try {
-      if (global.history && global.history.replaceState) {
-        global.history.replaceState(null, "", h || (location.pathname + location.search));
-      } else if (h && location.hash !== h) location.hash = h;
-    } catch (e) { /* file:// quirks: the view still works, links just stay plain */ }
-  }
+  /** Write the initial canonical address through the store. */
+  function writeHash() { PlanUI.PageURL.replace(); }
 
   /* ---- keyboard map: `/ e c F N Esc` (+ R6 ←/→) -------------------------- */
   function typing(e) {
@@ -271,7 +261,7 @@
       st.setAttribute("aria-expanded", on ? "false" : "true");
     });
     var header = document.querySelector(".top");
-    if (header) {
+    if (header && header.insertBefore) {
       var toggle = document.createElement("button");
       toggle.id = "sb-toggle"; toggle.type = "button"; toggle.className = "icon-btn desktop-only";
       toggle.textContent = "Projects"; toggle.setAttribute("aria-controls", "sidebar");
@@ -283,7 +273,7 @@
       if (is("menu")) closeOverlay(); else setSidebarOpen(false);
     });
     var legend = $("legend");
-    if (legend && legend.parentNode) {
+    if (legend && legend.parentNode && legend.parentNode.insertBefore) {
       var legendToggle = document.createElement("button");
       legendToggle.id = "legend-toggle"; legendToggle.type = "button"; legendToggle.className = "phone-only";
       legendToggle.textContent = "Colour legend"; legendToggle.setAttribute("aria-controls", "legend");
@@ -315,23 +305,12 @@
     var initial = { settings: readSettings() };
     ui = new PlanUI.Store(initial);    // defaults + our `settings` object on top
 
-    var h = PlanUI.hashDecode(location.hash); // restore BEFORE subscribing (no echo)
-    var patch = {};
-    if (h.view) patch.view = h.view;
-    if (h.sel) { patch.sel = h.sel; PP.state.selected = h.sel; }
-    if (h.query) patch.query = h.query;
-    Object.assign(patch, PlanUI.startingClusters(vm, h), { graphStateVersion: 2 });
-    if (h.expanded) patch.expanded = h.expanded;
-    if (h.focusProject) patch.focusProject = h.focusProject;
-    if (h.filters) patch.filters = h.filters;
-    if (h.matchMode) patch.matchMode = h.matchMode;
-    patch.sidebar = {
-      open: h.open === undefined ? ui.get("sidebar").open : h.open,
-      tab: TABS.indexOf(h.tab) >= 0 ? h.tab : "needs"
-    };
-    ui.patch(patch);
+    ui.patch(PlanUI.PageURL.read(vm));
+    PP.state.selected = ui.get("sel");
+    restoreEyes(ui.get("filters"), vm);
 
     PlanUI.app = { ui: ui, store: ui, vm: vm, jump: function (k) {
+      if (is("menu")) setSidebarOpen(false);
       ui.set("view", "graph"); if (PlanUI.Pages) PlanUI.Pages.show("graph"); PP.focusNode(k); setScreen("graph"); focusAfter();
     } };
     applySettings(ui.get("settings"));
@@ -371,22 +350,41 @@
         var s = $("search");
         if (s && s.value !== ui.get("query")) s.value = ui.get("query");
       }
-      writeHash();
     });
+  }
+
+  /** Rebuild the sidebar and table's off-switches from the persisted allow-lists. */
+  function restoreEyes(filters, vm) {
+    var projects = Object.create(null), phases = Object.create(null);
+    vm.projects.forEach(function (project) {
+      if (filters.projects.size && !filters.projects.has(project.name)) projects[project.name] = true;
+      project.phases.forEach(function (phase) {
+        if (filters.phases.size && !filters.phases.has(phase.name)) phases[phase.name] = true;
+      });
+    });
+    PP.state.projectsOff = projects;
+    PP.state.tracksOff = phases;
+  }
+
+  /** Apply a URL snapshot through the same view and selection entry points as a click. */
+  function restoreAddress(state) {
+    if (PlanUI.TableCtl) PlanUI.TableCtl.load(PlanUI.PageURL.get("t"));
+    if (PlanUI.NeedsPage && PlanUI.NeedsPage.restore) PlanUI.NeedsPage.restore(PlanUI.PageURL.get("n"));
+    restoreEyes(state.filters, PlanUI.app.vm);
+    ui.patch(state);
+    if (PlanUI.Sidebar && PlanUI.Sidebar.renderProjects) PlanUI.Sidebar.renderProjects();
+    if (PlanUI.Pages) PlanUI.Pages.show(state.page);
+    setScreen(state.page);
+    PP.selectNode(state.sel);
   }
 
   function afterInit() {               // runs after legacy init(): cy exists here
     PP.initData();                     // idempotent when boot() already parsed
     if (ui.get("view") === "table") PP.setTab("list");
     else PP.setTab("graph");
-    if (PlanUI.Pages) {
-      var m = HASH_PG || /[#&]pg=(qa|needs|settings|hosts)\b/.exec(location.hash);
-      PlanUI.Pages.onChange = writeHash;
-      var first = m ? m[1] : (ui.get("view") === "table" ? "table" : "graph");
-      PlanUI.Pages.show(first);
-      if (m) setScreen(first);
-    }
-    if (PP.state.selected) PP.selectNode(PP.state.selected);
+    restoreAddress(ui.get());
+    PlanUI.PageURL.mount(ui, PlanUI.app.vm, restoreAddress);
+    writeHash();
     if (ui.get("sidebar").open && global.matchMedia && global.matchMedia("(max-width: 700px)").matches) setScreen("menu");
     resizeGraph();
   }

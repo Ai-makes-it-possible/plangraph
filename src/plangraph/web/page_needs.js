@@ -141,9 +141,9 @@
       eq = pairs[i].indexOf("=");
       k = eq >= 0 ? pairs[i].slice(0, eq) : pairs[i];
       v = eq >= 0 ? pairs[i].slice(eq + 1) : "";
-      try { v = decodeURIComponent(v); } catch (e) { v = v; }
+      var decoded = function (raw) { try { return decodeURIComponent(raw); } catch (e) { return raw; } };
       if (k === "n_type" || k === "n_project" || k === "n_state") {
-        parts = v.split(",");
+        parts = v.split(",").map(decoded);
         for (j = 0; j < parts.length; j++) if (parts[j]) f[k.slice(2)].push(parts[j]);
       } else if (k === "n_priority") {
         parts = v.split(",");
@@ -152,15 +152,15 @@
           if (parts[j] !== "" && !isNaN(n)) f.priority.push(n);
         }
       } else if (k === "n_age") {
-        if (AGES.indexOf(v) >= 0) f.age = v;
+        if (AGES.indexOf(decoded(v)) >= 0) f.age = decoded(v);
       } else if (k === "n_sort") {
-        parts = v.split(":");
+        parts = decoded(v).split(":");
         if (COLS.indexOf(parts[0]) >= 0) {
           spec.col = parts[0];
           spec.dir = parts[1] === "asc" ? "asc" : "desc";
         }
       } else if (k === "n_row") {
-        row = v;
+        row = decoded(v);
       }
     }
     return { f: f, sort: spec, row: row };
