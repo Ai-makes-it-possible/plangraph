@@ -420,3 +420,6 @@ documentation = "docs/operations/ci-runners.md#merge-queue-canary-and-pool"
 
 ["plangraph runner select-pool"]
 documentation = "docs/operations/ci-runners.md#merge-queue-canary-and-pool"
+
+["plangraph oversight run --check run.priority"]
+documentation = "docs/operations/run-priority.md"

@@ -1,0 +1,150 @@
+//! Operating-system priority of fleet work (D-7489), so a loaded host stays usable: agent runs
+//! at nice 10, builds and tests at nice 15, both at I/O best-effort level 7 (below normal on
+//! Windows). Priority only ever drops: a higher nice value or an idle I/O class is kept.
+
+use std::{io, process::Command};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Class {
+    /// A writer, review seat or other agent run.
+    Agent,
+    /// A build, check or test.
+    Build,
+}
+
+impl Class {
+    /// The least nice value a process of this class runs at.
+    pub const fn nice(self) -> i32 {
+        match self {
+            Self::Agent => 10,
+            Self::Build => 15,
+        }
+    }
+}
+
+/// Start `command` in `class`; every process it starts inherits the priority. A service the user
+/// manager starts inherits nothing and takes [`unit_properties`] instead.
+pub fn apply(command: &mut Command, class: Class) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: `lower` makes only async-signal-safe system calls and does not allocate.
+        unsafe { command.pre_exec(move || lower(class)) };
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = class;
+        command.creation_flags(creation_flags());
+    }
+}
+
+/// `command` in the agent class, for a builder that hands the command on by value.
+pub fn agent(mut command: Command) -> Command {
+    apply(&mut command, Class::Agent);
+    command
+}
+
+/// Move this verb's process into `class`. Call it before the process starts threads or children:
+/// on Linux the priority belongs to the calling thread and to what that thread starts.
+pub fn enter(class: Class) {
+    if let Err(error) = lower(class) {
+        eprintln!("priority: the system refused the {class:?} priority: {error}");
+    }
+}
+
+#[cfg(unix)]
+fn lower(class: Class) -> io::Result<()> {
+    // SAFETY: both calls take plain integers and act on the calling thread.
+    if unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) } < class.nice()
+        && unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, class.nice()) } == -1
+    {
+        return Err(io::Error::last_os_error());
+    }
+    #[cfg(target_os = "linux")]
+    lower_io()?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn lower(_: Class) -> io::Result<()> {
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetPriorityClass};
+    let flags = creation_flags();
+    // SAFETY: the pseudo handle of the current process is always valid.
+    if flags != 0 && unsafe { SetPriorityClass(GetCurrentProcess(), flags) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(any(unix, windows)))]
+fn lower(_: Class) -> io::Result<()> {
+    Ok(())
+}
+
+/// The creation flag for a caller that assigns its own flag set. Zero for an idle parent: its
+/// child then inherits idle instead of being raised to below normal.
+#[cfg(windows)]
+pub fn creation_flags() -> u32 {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, GetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS, IDLE_PRIORITY_CLASS,
+    };
+    // SAFETY: the pseudo handle of the current process is always valid.
+    if unsafe { GetPriorityClass(GetCurrentProcess()) } == IDLE_PRIORITY_CLASS {
+        0
+    } else {
+        BELOW_NORMAL_PRIORITY_CLASS
+    }
+}
+
+#[cfg(target_os = "linux")]
+const IO_WHO_PROCESS: libc::c_int = 1;
+#[cfg(target_os = "linux")]
+const IO_CLASS_SHIFT: libc::c_long = 13;
+#[cfg(target_os = "linux")]
+const IO_BEST_EFFORT: libc::c_long = 2;
+#[cfg(target_os = "linux")]
+const IO_IDLE: libc::c_long = 3;
+#[cfg(target_os = "linux")]
+const IO_LEVEL: libc::c_long = 7;
+
+#[cfg(target_os = "linux")]
+fn io_idle() -> bool {
+    // SAFETY: ioprio_get takes plain integers.
+    let current = unsafe { libc::syscall(libc::SYS_ioprio_get, IO_WHO_PROCESS, 0) };
+    current >> IO_CLASS_SHIFT == IO_IDLE
+}
+
+#[cfg(target_os = "linux")]
+fn lower_io() -> io::Result<()> {
+    let value = (IO_BEST_EFFORT << IO_CLASS_SHIFT) | IO_LEVEL;
+    // SAFETY: ioprio_set takes plain integers and acts on the calling thread.
+    if !io_idle() && unsafe { libc::syscall(libc::SYS_ioprio_set, IO_WHO_PROCESS, 0, value) } == -1
+    {
+        let error = io::Error::last_os_error();
+        // A sandbox may filter the call; the nice value still holds and the run must start.
+        if !matches!(error.raw_os_error(), Some(libc::EPERM | libc::ENOSYS)) {
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+/// One `systemd-run` unit property as an argument.
+#[cfg(target_os = "linux")]
+pub fn unit_property(name: &str, value: impl std::fmt::Display) -> String {
+    format!("--property={name}={value}")
+}
+
+/// `systemd-run` arguments that give a service `class`, never above the caller's own priority.
+#[cfg(target_os = "linux")]
+pub fn unit_properties(class: Class) -> [String; 3] {
+    // SAFETY: getpriority takes plain integers.
+    let nice = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) }.max(class.nice());
+    let io = if io_idle() { "idle" } else { "best-effort" };
+    [
+        unit_property("Nice", nice),
+        unit_property("IOSchedulingClass", io),
+        unit_property("IOSchedulingPriority", IO_LEVEL),
+    ]
+}

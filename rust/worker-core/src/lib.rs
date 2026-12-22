@@ -91,6 +91,7 @@ pub mod pathjail;
 pub mod placement_rule_bridge;
 pub mod placement_rule_store;
 pub mod placement_rules;
+pub mod priority;
 pub mod private_targets;
 pub mod probe;
 #[cfg(unix)]

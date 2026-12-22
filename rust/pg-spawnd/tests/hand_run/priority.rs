@@ -1,0 +1,48 @@
+use super::detached_fixture;
+use pg_worker_core::priority::unit_property;
+use std::{fs, process::Command};
+
+#[test]
+/// A foreground run starts at agent priority; a unit inherits nothing and names it.
+fn hand_runs_start_at_agent_priority() {
+    let fixture = detached_fixture();
+    fixture.executable("codex", "exit 0");
+    let own = Command::new("nice").output().unwrap().stdout;
+    let own: i32 = String::from_utf8(own).unwrap().trim().parse().unwrap();
+    let expected = own.max(10);
+    let reviewer = fixture.executable(
+        "claude",
+        r#"/usr/bin/cut -d' ' -f19 /proc/self/stat > "$HOME/nice""#,
+    );
+    fixture.executable("systemd-run", r#"printf '%s\n' "$@" > "$HOME/unit-args""#);
+    for flags in [
+        &["--review"][..],
+        &[
+            "--unit",
+            "fixture",
+            "--result",
+            "result",
+            "--review-output",
+            "out",
+        ],
+    ] {
+        let output = fixture
+            .command(None)
+            .env("PLANGRAPH_SPAWN_STATE", fixture.root.path().join("spawner"))
+            .args(flags)
+            .arg("--")
+            .arg(&reviewer)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+    let nice = fs::read_to_string(fixture.root.path().join("nice")).unwrap();
+    assert_eq!(nice.trim(), expected.to_string());
+    let unit = fs::read_to_string(fixture.root.path().join("unit-args")).unwrap();
+    for property in [
+        unit_property("Nice", expected),
+        unit_property("IOSchedulingPriority", 7),
+    ] {
+        assert!(unit.lines().any(|line| line == property), "{unit}");
+    }
+}

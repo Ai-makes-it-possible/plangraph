@@ -392,3 +392,12 @@ hosts = ["worker"]
 dedup = "feeder.shadow:<host>"
 to = ["overseer"]
 limit = 1
+
+[[check]]
+id = "run.priority"
+signal = "fleet run or build processes at nice 0"
+algorithm = "threshold"
+period = 300
+hosts = ["all"]
+dedup = "run.priority:<host>:<subject>"
+to = ["overseer"]

@@ -118,12 +118,12 @@ pub(crate) fn spawner_command(repo_root: &Path) -> Command {
             for arg in parts {
                 cmd.arg(arg);
             }
-            return cmd;
+            return pg_worker_core::priority::agent(cmd);
         }
     }
     let mut cmd = review_python(repo_root);
     cmd.args(["-m", "plangraph.spawner.cli"]);
-    cmd
+    pg_worker_core::priority::agent(cmd)
 }
 
 pub(crate) fn resolve_state_dir(cli_state: Option<&Path>) -> Option<PathBuf> {

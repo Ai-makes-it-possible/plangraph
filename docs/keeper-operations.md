@@ -133,6 +133,8 @@ writes. The client saves a fresh invocation ID and one file per write before sen
 its entries in order. With no override, the client uses its local state directory and a queue
 bound to the run credential.
 
+The `plangraph` verbs that build or test (`fast-checks`, `ci`, `affected-test-run`, `test-vacuity`) lower themselves to [build priority](operations/run-priority.md); keeper verbs keep the caller's.
+
 `pg replay` resumes the same queue with the original run credential. The keeper authenticates
 before reading request bodies. A verified revoked run credential only permits exact receipt
 readback on the receipt routes. The keeper commits the mutation and its result together, so the

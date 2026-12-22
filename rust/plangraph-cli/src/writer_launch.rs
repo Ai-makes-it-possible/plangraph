@@ -57,6 +57,7 @@ fn launch(args: &[String]) -> Result<i32, String> {
             command.args([flag, value]);
         }
     }
+    pg_worker_core::priority::apply(&mut command, pg_worker_core::priority::Class::Agent);
     command
         .status()
         .map(|status| status.code().unwrap_or(1))

@@ -1,0 +1,1 @@
+- **HOST-RESOURCE-LIMITS (part):** Agent runs start at nice 10 and builds, checks and tests at nice 15, both at I/O best-effort level 7 (below normal on Windows); the `run.priority` oversight check lists fleet processes still at nice 0 (D-7489).

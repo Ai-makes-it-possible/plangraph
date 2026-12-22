@@ -97,6 +97,12 @@ pub fn run_with(
     command: impl Fn(&str) -> Command,
     prepare_policy: impl Fn(&mut Command) -> Result<Lease, String>,
 ) -> Result<Checks, String> {
+    // Set per command: recovery runs this gate inside the daemon, which keeps its own priority.
+    let command = |program: &str| {
+        let mut command = command(program);
+        pg_worker_core::priority::apply(&mut command, pg_worker_core::priority::Class::Build);
+        command
+    };
     if gate.base.starts_with('-') {
         return Err("base must be a commit or ref".into());
     }

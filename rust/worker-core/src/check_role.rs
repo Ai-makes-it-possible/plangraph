@@ -474,6 +474,7 @@ pub fn execute(args: &[String], mut input: impl Read, out: &mut dyn Write) -> Re
     let mut text = String::new();
     input.read_to_string(&mut text).map_err(|e| e.to_string())?;
     let role = CheckRole::parse(&text)?;
+    crate::priority::enter(crate::priority::Class::Build);
     let repo = Path::new(&repo);
     let mut tee = Tee {
         out,

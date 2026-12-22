@@ -92,6 +92,7 @@ pub fn run_check_scoped(
             },
         );
     }
+    crate::priority::apply(&mut c, crate::priority::Class::Build);
     let opts = Opts {
         timeout: Some(timeout),
         grace: Duration::from_secs(2),

@@ -151,6 +151,7 @@ fn run_pytest(
         .current_dir(checkout)
         .args(["-B", "-m", "pytest", "-q", "--"]);
     command.args(tests);
+    pg_worker_core::priority::apply(&mut command, pg_worker_core::priority::Class::Build);
     let output = pg_worker_core::host_command::capture(&mut command, budget)
         .map_err(|error| format!("joined regressions: {error}"))?;
     if !output.status.success() {
@@ -184,6 +185,7 @@ fn run_cargo(
         ));
     }
     cargo.current_dir(checkout.join("rust"));
+    pg_worker_core::priority::apply(&mut cargo, pg_worker_core::priority::Class::Build);
     let output = pg_worker_core::host_command::capture(&mut cargo, remaining)
         .map_err(|error| format!("joined regressions: {label}: {error}"))?;
     super::join_check::check_output(output)

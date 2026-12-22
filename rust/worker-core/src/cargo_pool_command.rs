@@ -57,19 +57,6 @@ pub fn configure_build_command(
         BuildMode::Writer => settings.apply(command, jobs),
         BuildMode::Suite => settings.apply_suite(command, jobs),
     }
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::process::CommandExt;
-        // SAFETY: the child only changes its own priority using async-signal-safe libc calls.
-        unsafe {
-            command.pre_exec(|| {
-                let priority = libc::getpriority(libc::PRIO_PROCESS, 0).max(10);
-                if libc::setpriority(libc::PRIO_PROCESS, 0, priority) == -1 {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-    }
+    crate::priority::apply(command, crate::priority::Class::Build);
     Ok(())
 }

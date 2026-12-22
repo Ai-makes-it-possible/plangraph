@@ -3,6 +3,7 @@ use pg_spawnd::external_run::Registered;
 use pg_worker_core::{
     cargo_build_target::{self, Placement, PIN_ENV},
     cargo_cache,
+    priority::{self, Class},
     writer_publish::{self, WRITER_MODEL, WRITER_RUN_ID},
 };
 use serde_json::json;
@@ -140,6 +141,7 @@ fn start_unit(
     let mut unit_command = Command::new(systemd_run);
     unit_command
         .args(["--user", "--collect", "--property=Type=exec"])
+        .args(priority::unit_properties(Class::Agent))
         .arg(format!("--unit={unit}"))
         .arg(format!("--working-directory={}", cwd.display()))
         .arg(format!("--setenv=PATH={path}"));
@@ -289,6 +291,7 @@ fn run_registered(
         }),
     )?;
     command.env_remove(WRITER_MODEL).env_remove(WRITER_RUN_ID);
+    priority::apply(command, Class::Agent);
     if let Some(model) = model {
         command
             .env(WRITER_MODEL, model)

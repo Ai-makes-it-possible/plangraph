@@ -72,14 +72,13 @@ fn service(exe: &Path, dir: &Path, unit: &str, env_names: &[String]) -> Command 
     let mut cmd = Command::new("systemd-run");
     // A transient service belongs to the user manager, not the caller's scope.
     // Type=exec makes admission wait for the runner's exec, not its completion.
-    cmd.args([
-        "--user",
-        "--quiet",
-        "--collect",
-        "--service-type=exec",
-        "--unit",
-    ])
-    .arg(unit);
+    cmd.args(["--user", "--quiet", "--collect", "--service-type=exec"]);
+    // The manager's service inherits no priority: a run's detached command keeps the run's.
+    #[cfg(target_os = "linux")]
+    cmd.args(pg_worker_core::priority::unit_properties(
+        pg_worker_core::priority::Class::Agent,
+    ));
+    cmd.arg("--unit").arg(unit);
     // `-E NAME` takes the value from systemd-run's own environment: no value on a command line.
     for name in env_names {
         cmd.arg("-E").arg(name);
@@ -262,8 +261,18 @@ mod tests {
             &[],
         );
         assert_eq!(command.get_program(), "systemd-run");
+        #[cfg(target_os = "linux")]
+        let priority =
+            pg_worker_core::priority::unit_properties(pg_worker_core::priority::Class::Agent);
+        #[cfg(not(target_os = "linux"))]
+        let priority: [String; 0] = [];
+        let mut args: Vec<_> = command.get_args().collect();
         assert_eq!(
-            command.get_args().collect::<Vec<_>>(),
+            args.drain(4..4 + priority.len()).collect::<Vec<_>>(),
+            priority.iter().map(String::as_str).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            args,
             [
                 "--user",
                 "--quiet",

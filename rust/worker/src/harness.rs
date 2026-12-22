@@ -411,7 +411,7 @@ fn confined_command(
             },
         );
     }
-    Ok(cmd)
+    Ok(pg_worker_core::priority::agent(cmd))
 }
 
 #[path = "harness_server.rs"]

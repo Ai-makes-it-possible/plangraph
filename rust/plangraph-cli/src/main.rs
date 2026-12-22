@@ -21,6 +21,13 @@ fn run() -> i32 {
         return pg_worker_core::host_projection_cli::run(native_args);
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Verbs that build or test: their whole process tree runs at build priority.
+    if matches!(
+        args.first().map(String::as_str),
+        Some("affected-test-run" | "ci" | "fast-checks" | "test-vacuity")
+    ) {
+        pg_worker_core::priority::enter(pg_worker_core::priority::Class::Build);
+    }
     if let [keeper, define, compat, flags @ ..] = args.as_slice() {
         if keeper == "keeper" && define == "define" && compat == "--compat-preview" {
             return plangraph_cli::keeper_define::run_compat(flags);
