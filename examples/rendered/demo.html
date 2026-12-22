@@ -113,8 +113,6 @@ body {
 }
 .tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-.toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
-
 /* ---- panels -------------------------------------------------------------- */
 .tabpanel { background: var(--panel); border-top: 1px solid var(--border); }
 .graph-wrap { position: relative; }
@@ -181,27 +179,6 @@ body {
 
 /* ---- list view ----------------------------------------------------------- */
 #list-content { padding: 12px 16px 48px; max-width: 900px; margin: 0 auto; }
-.list-h { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 18px 0 6px; }
-.list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.row { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; border-left-width: 6px; }
-.row-ready { border-left-color: var(--state-ready); }
-.row-blocked { border-left-color: var(--state-blocked); }
-.row-claimed { border-left-color: var(--state-claimed); }
-.row-in_review { border-left-color: var(--state-in_review); }
-.row-open { border-left-color: var(--state-open); }
-.row-done { border-left-color: var(--state-done); }
-.row-cancelled { border-left-color: var(--state-cancelled); }
-.row-main {
-  display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left;
-  appearance: none; cursor: pointer; font: inherit; color: var(--fg);
-  background: transparent; border: 0; padding: 9px 12px;
-}
-.row-main:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
-.row-key { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: var(--muted); }
-.row-title { font-weight: 600; }
-.row-meta { font-size: 12px; color: var(--muted); }
-.row-blockers { padding: 0 12px 9px; font-size: 12px; color: var(--state-blocked); }
-
 @media (max-width: 700px) {
   /* P4: single-row scrolling chip groups instead of a stacked block that
      pushes the canvas below the fold; the duplicate quick-filter row goes. */
@@ -436,7 +413,6 @@ html[data-theme="dark"] {
   --critical: #cc79a7;
 }
 
-/* ---- accessibility: 2 px focus ring on every control ------------------- */
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -445,9 +421,10 @@ html[data-theme="dark"] {
 
 /* ---- hit targets: 44 × 44 minimum at BOTH viewports (D3, A11) ---------- */
 button, input, select, textarea { min-height: 44px; min-width: 44px; }
-
-/* ---- header: search field + icon buttons ------------------------------- */
-.top { position: relative; align-items: center; gap: 10px 16px; padding: 10px 16px; }
+.top { position: relative; flex: 0 0 64px; align-items: center; gap: 10px 16px; padding: 10px 16px; }
+.top-title .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.top .tabs { min-width: 0; overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
+.top .tabs button { flex: 0 0 auto; }
 .top-title { min-width: 0; }
 .top-title h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .searchwrap { display: flex; align-items: center; }
@@ -487,12 +464,6 @@ body { display: flex; flex-direction: column; }
 }
 #panel-graph .graph-wrap { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 #cy { flex: 1 1 0; min-height: 220px; touch-action: none; }
-.t4-note {
-  margin: 0; padding: 8px 16px; font-size: 12px; color: var(--fg);
-  background: color-mix(in srgb, var(--accent) 15%, var(--panel));
-  border-bottom: 1px solid var(--border);
-}
-
 #sidebar {
   flex: 0 0 var(--sb-w); width: var(--sb-w); min-width: 0;
   display: flex; flex-direction: column;
@@ -501,7 +472,6 @@ body { display: flex; flex-direction: column; }
   overflow: hidden;
 }
 .sb-close { display: none; }
-.sb-tabs { display: flex; flex-direction: column; flex: 0 0 auto; border-bottom: 1px solid var(--border); }
 .sb-tab {
   appearance: none; cursor: pointer; font: inherit; text-align: left;
   position: relative;                             /* rail badge is absolute */
@@ -512,12 +482,6 @@ body { display: flex; flex-direction: column; }
 }
 .sb-tab:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
 .sb-tab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
-.sb-ico {
-  flex: 0 0 auto; width: 22px; height: 22px; border-radius: 6px;
-  display: inline-flex; align-items: center; justify-content: center;
-  font-size: 13px; font-weight: 700;
-  background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent);
-}
 .sb-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sb-count {
   flex: 0 0 auto; min-width: 24px; text-align: center;
@@ -628,11 +592,19 @@ body { display: flex; flex-direction: column; }
   font-size: 11px; color: var(--muted);
 }
 
-/* ---- scrim + phone tab bar ---------------------------------------------- */
-#sb-scrim { position: fixed; inset: 0; z-index: 34; background: rgba(0, 0, 0, .45); }
+#sb-scrim { position: fixed; inset: 64px 0 0; z-index: 34; background: rgba(0, 0, 0, .45); }
+#sb-scrim[hidden], body[data-sbopen="0"] #sidebar, body[data-sbopen="0"] #sb-resize { display: none; }
+body:has(#details:not([hidden])) #sidebar { flex-basis: var(--sb-w); width: var(--sb-w); }
+body:has(#details:not([hidden])) #sidebar .sb-body,
+body:has(#details:not([hidden])) #sidebar .sb-panel { display: block; }
+body:has(#details:not([hidden])) #sidebar .sb-panel[hidden] { display: none; }
+@media (min-width: 701px) and (max-width: 1199px) {
+  .top { gap: 8px; }
+  .top .progress, #sb-resize { display: none; }
+  #search { width: clamp(120px, 16vw, 180px); }
+  #sidebar { position: fixed; inset: 64px auto 0 0; height: auto; z-index: 35; box-shadow: 6px 0 24px rgba(0, 0, 0, .4); }
+}
 #tabbar { display: none; }
-
-/* ---- sidebar: always docked ≥ 701 px, user-resizable via #sb-resize ------ */
 .sb-resize {
   flex: 0 0 6px; margin-left: -3px; z-index: 5; cursor: col-resize; touch-action: none;
   background: transparent; border-left: 1px solid var(--border);
@@ -642,7 +614,6 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
 .pg { padding: 12px 16px 28px; overflow-y: auto; flex: 1 1 auto; min-height: 0; }
 .pg[hidden] { display: none; }
 
-/* ---- ≤ 700 px phone shell (§10, P1–P5) --------------------------------- */
 @media (max-width: 700px) {
   .phone-only { display: inline-flex; }
   .desktop-only { display: none !important; }
@@ -654,7 +625,7 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
   }
   #search { width: 100%; height: 44px; font-size: 16px; }  /* 16 px kills iOS zoom */
 
-  .top { min-height: var(--header-h); padding: 6px 10px; gap: 8px; }
+  .top { flex-basis: var(--header-h); min-height: var(--header-h); padding: 6px 10px; gap: 8px; }
   .top-title h1 { font-size: 15px; }
   .progress { display: none; }
   .tabs { display: none; }              /* the bottom tab bar replaces them */
@@ -687,9 +658,6 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     background: var(--state-open); color: var(--state-open-fg);
   }
 
-  /* Inbox/Menu: an off-canvas drawer (~80 % width, P2) — not a full-screen
-     takeover. Keeps D5b (own >= 44 px close control) and D5d (only .sb-body
-     scrolls; page locked). */
   #sidebar { display: none; }
   body[data-screen="menu"] #sidebar {
     display: flex; position: fixed;
@@ -699,7 +667,6 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     border-right: 1px solid var(--border);
     box-shadow: 6px 0 24px rgba(0, 0, 0, .4);
   }
-  /* D5b: the overlay gets its own ≥ 44 px close control, back to Graph */
   body[data-screen="menu"] #sb-close {
     display: flex; align-items: center; justify-content: center;
     flex: 0 0 auto; align-self: flex-end;
@@ -708,14 +675,13 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     color: var(--fg); background: var(--panel);
     border: 1px solid var(--border); border-radius: 8px;
   }
-  /* D5d: the overlay owns the ONLY scrollbar: window page, body and the
-     sheet are locked while it is open — only .sb-body scrolls. */
   body[data-screen="menu"] { overflow: hidden; }
   body[data-screen="menu"] #details { display: none; }
-  #sb-scrim { display: none; }
+  #sb-scrim { inset: 0 0 var(--tabbar-h); z-index: 19; }
+  #legend-toggle { flex: 0 0 44px; align-items: center; padding: 0 12px; border: 0; border-top: 1px solid var(--border); background: var(--panel); color: var(--fg); font: inherit; }
+  #legend-toggle[aria-expanded="false"] + #legend { display: none; }
+  .details-close { min-width: 44px; min-height: 44px; }
 
-  /* BottomSheet: 120 px peek / 50 vh / 60 vh full (P4 + P7: never occlude
-     more than 60 % of the graph context) */
   #details.details {
     position: fixed; left: 0; right: 0; top: auto;
     bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom));   /* over the graph, under the bar */
@@ -742,18 +708,15 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     background: var(--muted); opacity: .6;
   }
 
-  /* ≥ 44 px targets everywhere on the phone (P2, A11) */
   button, input, select, textarea { min-height: 44px; font-size: 16px; }
   input[type="checkbox"], input[type="radio"] { min-width: 44px; }
   .jump, .keylink { min-height: 44px; display: inline-flex; align-items: center; padding: 6px 14px; }
   .seg button { min-height: 44px; }
   .icon-btn { min-height: 44px; }
 }
-
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
-
 /* ---- Activity page (D-696): range presets, per-project counts, groups --- */
 .act-range{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
 .act-range button[aria-pressed="true"]{background:var(--accent);color:var(--bg)}
@@ -954,7 +917,6 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     </nav>
     <div class="sb-body">
       <section id="sb-panel-projects" class="sb-panel" data-panel="projects" aria-label="Projects">
-        <label class="toggle"><input type="checkbox" id="collapse-done" checked> Collapse done per track</label>
         <div id="project-tree" class="ptree" role="tree" aria-label="Projects, phases and tasks"></div>
       </section>
     </div>
@@ -1227,7 +1189,6 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     tracks: [],
     projectsOff: {},
     tracksOff: {},
-    collapseDone: true,
     display: {},
     unblocks: {},
     critical: { keys: [], hours: 0 },
@@ -1314,23 +1275,6 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     $("progress-bar").style.width = pe + "%";
     setText($("progress-text"), pe + "% done by estimate · " + pc + "% by count");
   }
-  function chip(label, on, onToggle, color) {
-    var b = el("button", "chip" + (on ? " on" : ""));
-    b.type = "button";
-    b.setAttribute("aria-pressed", on ? "true" : "false");
-    if (color) {
-      var dot = el("span", "chip-dot");
-      dot.style.background = color;
-      b.appendChild(dot);
-      b.appendChild(el("span", "chip-label", label));
-    } else {
-      b.textContent = String(label);
-    }
-    b.addEventListener("click", function () {
-      onToggle(!on);
-    });
-    return b;
-  }
   function renderLegend() {
     var box = $("legend");
     clear(box);
@@ -1354,189 +1298,6 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
       box.appendChild(item);
     });
   }
-  function nodeData(it) {
-    return {
-      id: it.key,
-      key: it.key,
-      label: String(it.key).split(":").pop(),
-      title: it.title || "",
-      kind: it.kind || "lane",
-      track: it.track || "",
-      project: it.project || "",
-      state: state.display[it.key] || it.state,
-      critical: Object.prototype.hasOwnProperty.call(state.criticalIndex, it.key),
-      operator: !!it.operator,
-      estimate: PG.estimate(it),
-      unblocks: state.unblocks[it.key] || 0
-    };
-  }
-  function buildElements() {
-    var vis = visibleItems();
-    var nodes = [];
-    var edges = [];
-    var visibleKeys = {};
-    var doneGroup = {};
-    var groups = {};
-    vis.forEach(function (it) {
-      if (it.state === "done" && state.collapseDone) {
-        groups[it.track] = (groups[it.track] || 0) + 1;
-        doneGroup[it.key] = "__done__" + it.track;
-        return;
-      }
-      visibleKeys[it.key] = true;
-      var st = state.display[it.key] || it.state;
-      var cls = "state-" + st + " kind-" + (it.kind || "lane");
-      if (Object.prototype.hasOwnProperty.call(state.criticalIndex, it.key)) cls += " critical";
-      nodes.push({ data: nodeData(it), classes: cls });
-    });
-    Object.keys(groups).forEach(function (tr) {
-      nodes.push({
-        data: {
-          id: "__done__" + tr,
-          key: "__done__" + tr,
-          label: groups[tr] + " done",
-          kind: "group",
-          track: tr,
-          project: "",
-          state: "done",
-          synthetic: true
-        },
-        classes: "state-done kind-group"
-      });
-    });
-    var seen = {};
-    vis.forEach(function (it) {
-      if (!visibleKeys[it.key]) return;
-      var targetIdx = Object.prototype.hasOwnProperty.call(state.criticalIndex, it.key)
-        ? state.criticalIndex[it.key]
-        : -1;
-      (it.depends_on || []).forEach(function (d) {
-        var src = visibleKeys[d] ? d : doneGroup[d];
-        if (!src) return;
-        var id = src + "->" + it.key;
-        if (seen[id]) return;
-        seen[id] = true;
-        var srcIdx = Object.prototype.hasOwnProperty.call(state.criticalIndex, src)
-          ? state.criticalIndex[src]
-          : -2;
-        edges.push({
-          data: {
-            id: id,
-            source: src,
-            target: it.key,
-            critical: srcIdx >= 0 && targetIdx === srcIdx + 1,
-            blocked: state.display[it.key] === "blocked",
-            goal: it.kind === "goal"
-          },
-          classes: srcIdx >= 0 && targetIdx === srcIdx + 1 ? "critical" : ""
-        });
-      });
-    });
-    var incoming = {};
-    edges.forEach(function (e) {
-      incoming[e.data.target] = true;
-    });
-    nodes.forEach(function (n) {
-      if (!incoming[n.data.key]) {
-        edges.push({
-          data: { id: "__start__->" + n.data.key, source: "__start__", target: n.data.key, start: true },
-          classes: "start"
-        });
-      }
-    });
-    nodes.unshift({
-      data: { id: "__start__", key: "__start__", label: "START", kind: "start", synthetic: true, state: "start" },
-      classes: "start"
-    });
-    return nodes.concat(edges);
-  }
-  function cyStyles() {
-    var list = [
-      {
-        selector: "node",
-        style: {
-          label: "data(label)",
-          color: cssVar("--fg"),
-          "font-size": 11,
-          "text-valign": "center",
-          "text-halign": "center",
-          "text-wrap": "ellipsis",
-          "text-max-width": "110px",
-          width: 118,
-          height: 40,
-          "background-color": cssVar("--state-done"),
-          "border-width": 2,
-          "border-color": cssVar("--border")
-        }
-      }
-    ];
-    ["ready", "blocked", "claimed", "in_review", "open", "done", "cancelled"].forEach(function (s) {
-      list.push({
-        selector: "node.state-" + s,
-        style: { "background-color": cssVar("--state-" + s), color: cssVar("--state-" + s + "-fg") }
-      });
-    });
-    list.push(
-      { selector: "node.kind-goal", style: { shape: "round-rectangle", "border-width": 3, "border-color": cssVar("--critical"), width: 120 } },
-      { selector: "node.kind-group", style: { shape: "round-rectangle", "background-color": cssVar("--group"), color: "#ffffff", "border-style": "dashed" } },
-      { selector: "node.start", style: { "background-color": cssVar("--state-start"), color: cssVar("--state-start-fg"), width: 70, height: 34 } },
-      { selector: "node.critical", style: { "border-width": 4, "border-color": cssVar("--critical") } },
-      { selector: "edge", style: { width: 1.5, "curve-style": "bezier", "target-arrow-shape": "triangle", "arrow-scale": 0.8, "line-color": cssVar("--border"), "target-arrow-color": cssVar("--border") } },
-      { selector: "edge.start", style: { "line-style": "dashed", "line-color": cssVar("--muted"), "target-arrow-color": cssVar("--muted") } },
-      { selector: "edge.critical", style: { width: 3, "line-color": cssVar("--critical"), "target-arrow-color": cssVar("--critical") } },
-      { selector: "node:selected", style: { "border-width": 4, "border-color": cssVar("--accent") } }
-    );
-    return list;
-  }
-  function registerDagre() {
-    try {
-      if (global.cytoscape && global.cytoscapeDagre) global.cytoscape.use(global.cytoscapeDagre);
-    } catch (e) {
-    }
-  }
-  function updateEmpty() {
-    var empty = $("graph-empty");
-    var none = visibleItems().length === 0;
-    empty.hidden = !none;
-    if (none) empty.textContent = state.items.length ? "No items match the current filters." : "This snapshot has no items.";
-  }
-  function renderGraph() {
-    updateEmpty();
-    var container = $("cy");
-    if (!global.cytoscape) {
-      container.textContent = "Graph library unavailable.";
-      return;
-    }
-    registerDagre();
-    if (state.cy) {
-      state.cy.destroy();
-      state.cy = null;
-    }
-    if (!container.clientWidth || !container.clientHeight) return; // shown later
-    var options = {
-      container: container,
-      elements: buildElements(),
-      style: cyStyles(),
-      layout: { name: "dagre", rankDir: "LR", nodeSep: 34, rankSep: 90, edgeSep: 16, animate: false, fit: true, padding: 24 },
-      wheelSensitivity: 0.2,
-      minZoom: 0.15,
-      maxZoom: 3,
-      userZoomingEnabled: true,
-      userPanningEnabled: true,
-      boxSelectionEnabled: false,
-      autoungrabify: true,
-      selectionType: "single"
-    };
-    try {
-      state.cy = global.cytoscape(options);
-    } catch (e) {
-      options.layout = { name: "breadthfirst", directed: true, spacingFactor: 1.2, animate: false, fit: true, padding: 24 };
-      state.cy = global.cytoscape(options);
-    }
-    state.cy.on("tap", "node", function (ev) {
-      if (global.PlanPage.selectNode) global.PlanPage.selectNode(ev.target.data("key"));
-    });
-  }
   global.PlanPage = {
     state: state,
     $: $,
@@ -1549,8 +1310,7 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     visibleItems: visibleItems,
     recompute: recompute,
     renderHeader: renderHeader,
-    renderLegend: renderLegend,
-    renderGraph: renderGraph
+    renderLegend: renderLegend
   };
 })(typeof window !== "undefined" ? window : globalThis);
 ;
@@ -1560,19 +1320,6 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
   if (!PP || typeof document === "undefined") return;
   function effectivePhase(it) {
     return it.phase || it.track || "";
-  }
-  function tracksOf(p) {
-    var seen = {}, out = [];
-    PP.state.items.forEach(function (it) {
-      if (it.project === p) {
-        var ph = effectivePhase(it);
-        if (ph && !seen[ph]) {
-          seen[ph] = true;
-          out.push(ph);
-        }
-      }
-    });
-    return out;
   }
   function pushFilters() {
     var app = global.PlanUI && global.PlanUI.app, ui = app && app.ui;
@@ -1700,7 +1447,7 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
                     V && known ? V.humanize(k) : k);
       b.type = "button";
       b.title = k;
-      if (known) b.addEventListener("click", function () { focusNode(k); });
+      if (known) b.addEventListener("click", function () { PP.focusNode(k); });
       else b.disabled = true;
       dd.appendChild(b);
     });
@@ -1735,13 +1482,11 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     var show = PP.el("button", null, "Show in table");
     show.type = "button";
     show.addEventListener("click", function () {
-      var U = UI();
-      if (U) U.set("view", "table");
-      setTab("list");
+      PlanUI.Pages.show("table");
     });
     var expand = PP.el("button", null, "Expand in graph");
     expand.type = "button";
-    expand.addEventListener("click", function () { focusNode(rec.key); });
+    expand.addEventListener("click", function () { PP.focusNode(rec.key); });
     var copy = PP.el("button", null, "Copy key");
     copy.type = "button";
     copy.addEventListener("click", function () { copyKey(rec.key, copy); });
@@ -1785,13 +1530,13 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
       return;
     }
     body.appendChild(PP.el("p", "dp-crumb",
-      [rec.project, rec.phase, rec.title || key].filter(Boolean).join(" › ")));
+      [rec.project, rec.phase || "No phase", rec.title || key].filter(Boolean).join(" › ")));
     var head = PP.el("div", "details-head");
     head.appendChild(PP.el("h2", null, key));
     var close = PP.el("button", "details-close", "\u00d7");
     close.type = "button";
     close.setAttribute("aria-label", "Close details");
-    close.addEventListener("click", function () { selectNode(null); });
+    close.addEventListener("click", function () { PP.selectNode(null); });
     head.appendChild(close);
     body.appendChild(head);
     body.appendChild(PP.el("p", "details-title", rec.title || key));
@@ -1876,73 +1621,6 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     });
     render(state.selected);
   }
-  function selectNode(key) {
-    state.selected = key;
-    var U = UI();
-    if (U && U.get("sel") !== key) U.set("sel", key);   // mount's subscriber renders
-    else render(key);
-    if (state.cy) {
-      state.cy.nodes().unselect();
-      if (key) {
-        var n = state.cy.getElementById(key);
-        if (n && n.length) n.select();
-      }
-    }
-  }
-  function focusNode(key) {
-    setTab("graph");
-    selectNode(key);
-    var U = UI();
-    if (U) U.set("view", "graph");
-    if (state.cy) {
-      var n = state.cy.getElementById(key);
-      if (n && n.length) {
-        state.cy.animate({ center: { eles: n } }, { duration: 250 });
-        n.select();
-      }
-    }
-  }
-  function row(it, st, blockers) {
-    var li = PP.el("li", "row row-" + st);
-    var b = PP.el("button", "row-main");
-    b.type = "button";
-    b.appendChild(PP.el("span", "row-key", it.key));
-    b.appendChild(PP.el("span", "row-title", it.title || ""));
-    var meta = "est " + PG.estimate(it) + "h";
-    if (state.unblocks[it.key]) meta += " · unblocks " + state.unblocks[it.key];
-    if (it.owner) meta += " · " + it.owner;
-    b.appendChild(PP.el("span", "row-meta", meta));
-    b.addEventListener("click", function () { selectNode(it.key); });
-    li.appendChild(b);
-    if (blockers && blockers.length) li.appendChild(PP.el("div", "row-blockers", "blocked by " + blockers.join(", ")));
-    return li;
-  }
-  function section(box, title, rows) {
-    box.appendChild(PP.el("h2", "list-h", title + " (" + rows.length + ")"));
-    if (!rows.length) { box.appendChild(PP.el("p", "muted", "none")); return; }
-    var ul = PP.el("ul", "list");
-    rows.forEach(function (r) { ul.appendChild(r); });
-    box.appendChild(ul);
-  }
-  function renderList() {
-    var bx = PP.$("list-content");
-    PP.clear(bx);
-    var vis = PP.visibleItems();
-    if (!vis.length) {
-      bx.appendChild(PP.el("p", "muted", state.items.length ? "No items match the current filters." : "This snapshot has no items."));
-      return;
-    }
-    var ready = state.ready.filter(PP.visible);
-    var inprog = state.inProgress.filter(PP.visible);
-    var blocked = state.items.filter(function (it) { return PP.visible(it) && state.blocked[it.key]; });
-    var done = vis.filter(function (it) { return it.state === "done"; });
-    var cancelled = vis.filter(function (it) { return it.state === "cancelled"; });
-    section(bx, "Ready", ready.map(function (it) { return row(it, "ready", null); }));
-    section(bx, "Blocked-by", blocked.map(function (it) { return row(it, state.display[it.key], state.blocked[it.key]); }));
-    section(bx, "In progress", inprog.map(function (it) { return row(it, state.display[it.key], null); }));
-    section(bx, "Done", done.map(function (it) { return row(it, "done", null); }));
-    if (cancelled.length) section(bx, "Cancelled", cancelled.map(function (it) { return row(it, "cancelled", null); }));
-  }
   function setTab(name) {
     PP.$("tab-graph").classList.toggle("active", name === "graph");
     PP.$("tab-list").classList.toggle("active", name === "list");
@@ -1952,32 +1630,16 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     PP.$("panel-list").hidden = name !== "list";
     if (name === "graph") {
       var ready = function () {
-        if (!state.cy) PP.renderGraph();
+        if (!state.cy) { if (PP.renderGraph) PP.renderGraph(); }
         else { state.cy.resize(); }
       };
       if (typeof global.requestAnimationFrame === "function") global.requestAnimationFrame(ready);
       else setTimeout(ready, 20);
     }
   }
-  function rerender() {
-    PP.renderGraph();
-    if (PP.renderTable) PP.renderTable(); else renderList();
-    PP.renderChips();
-    PP.renderLegend();
-    PP.renderHeader();
-    if (state.selected) render(state.selected);
-  }
   function bind() {
     if (bind.done) return;
     bind.done = true;
-    if (!global.PlanUI || !global.PlanUI.Pages) {      // legacy path without the page router
-      PP.$("tab-graph").addEventListener("click", function () { setTab("graph"); var U = UI(); if (U) U.set("view", "graph"); });
-      PP.$("tab-list").addEventListener("click", function () { setTab("list"); var U = UI(); if (U) U.set("view", "table"); });
-    }
-    PP.$("collapse-done").addEventListener("change", function (e) {
-      state.collapseDone = !!e.target.checked;
-      rerender();
-    });
     if (global.matchMedia) {
       var mq = global.matchMedia("(prefers-color-scheme: dark)"), re = function () { PP.renderLegend(); if (state.cy) PP.renderGraph(); };
       if (mq.addEventListener) mq.addEventListener("change", re);
@@ -2000,19 +1662,14 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     return true;
   }
   function init() {
-    if (!state.booted && !state.snapshot) initData(); // page_boot pre-boot skips this
+    if (!state.snapshot) initData();
     bind();
     if (body) render(state.selected);
-    renderList();
-    PP.renderGraph();
+    if (PP.renderGraph) PP.renderGraph();
     setTab("graph");
   }
-  PP.selectNode = selectNode;
-  PP.focusNode = focusNode;
-  PP.renderList = renderList;
   PP.renderDetails = render;        // legacy name kept for page_ui.js callers
   PP.setTab = setTab;
-  PP.rerender = rerender;
   PP.init = init;
   PP.initData = initData;
   PlanUI.DetailPanel = { mount: mount, render: render, snap: snap };
@@ -2341,8 +1998,12 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
 (function (global) {
   "use strict";
   var PlanUI = (global.PlanUI = global.PlanUI || {});
+  function sidebarStartsOpen() {
+    return !global.matchMedia || !global.matchMedia("(max-width: 1199px)").matches;
+  }
   function freshDefaults() {
     return {
+      page: "graph",
       view: "graph",                     // "graph" | "table"
       sel: null,                         // selected key | null (hash param `sel`)
       query: "",
@@ -2359,7 +2020,7 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
       group: "project>phase",            // "project>phase" | "none"
       tableSel: new Set(),
       prioPending: new Map(),            // key -> int, T3 batch panel
-      sidebar: { open: true, tab: "needs" },
+      sidebar: { open: sidebarStartsOpen(), tab: "needs" },
       settings: { textSize: "M", theme: "auto", workMode: "batch", showCritical: true,
                   showCross: true, autoCollapseDone: false, animate: true },
       focusProject: null                 // phone: one project in view (A11)
@@ -2379,49 +2040,68 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
   function hDecS(raw) {
     try { return decodeURIComponent(raw); } catch (e) { return null; }
   }
-  function hEncList(set) {
+  function hEncList(set, allowEmpty) {
     var out = [];
     try {
       if (set && typeof set.forEach === "function") {
-        set.forEach(function (v) { if (v != null && String(v) !== "") out.push(hEnc(v)); });
+        set.forEach(function (v) { if (v != null && (allowEmpty || String(v) !== "")) out.push(hEnc(v)); });
       }
     } catch (e) { /* malformed set: encode what we have */ }
     return out.join(",");
   }
-  function hDecList(raw) {
+  function hDecList(raw, allowEmpty) {
     var set = new Set();
     try {
       String(raw == null ? "" : raw).split(",").forEach(function (p) {
-        if (!p) return;
+        if (!p && !allowEmpty) return;
         var d;
         try { d = decodeURIComponent(p); } catch (e) { return; }
-        if (d) set.add(d);
+        if (d || allowEmpty) set.add(d);
       });
     } catch (e) { return null; }
     return set.size ? set : null;
   }
-  function hashEncode(st) {
+  function hashEncode(st, vm) {
     if (!st) return "";
     var p = [];
     try {
+      if (vm) p.push("gc=3");
+      else if (st.graphStateVersion) p.push("gc=2");
+      if (st.page && (vm || (st.page !== "graph" && st.page !== "table"))) p.push("pg=" + hEnc(st.page));
       if (st.view === "table") p.push("v=table");
       if (st.sel) p.push("sel=" + hEnc(st.sel));
       if (st.query) p.push("q=" + hEnc(st.query));
       var sb = st.sidebar || {};
       if (sb.tab && sb.tab !== "needs") p.push("sb=" + hEnc(sb.tab));
-      if (sb.open === false) p.push("so=0");
-      var cp = hEncList(st.collapsedPhases);
-      if (cp) p.push("cph=" + cp);
-      var cr = hEncList(st.collapsedProjects);
-      if (cr) p.push("cpr=" + cr);
+      if (typeof sb.open === "boolean" && sb.open !== sidebarStartsOpen()) p.push("so=" + (sb.open ? "1" : "0"));
+      if (vm) {
+        var open = [], phases = [];
+        vm.projects.forEach(function (project) {
+          if (!st.collapsedProjects.has(project.name)) open.push(project.name);
+          project.phases.forEach(function (phase) {
+            var id = project.name + "|" + phase.name;
+            if (!st.collapsedPhases.has(id)) phases.push(id);
+          });
+        });
+        if (open.length) p.push("op=" + hEncList(open));
+        if (phases.length) p.push("oph=" + hEncList(phases));
+      } else {
+        var cp = hEncList(st.collapsedPhases), cr = hEncList(st.collapsedProjects);
+        if (cp || st.graphStateVersion) p.push("cph=" + cp);
+        if (cr) p.push("cpr=" + cr);
+      }
       var ex = hEncList(st.expanded);
       if (ex) p.push("ex=" + ex);
       if (st.focusProject) p.push("fp=" + hEnc(st.focusProject));
       var f = st.filters || {};
       var fpr = hEncList(f.projects);
       if (fpr) p.push("fpr=" + fpr);
-      var fph = hEncList(f.phases);
-      if (fph) p.push("fph=" + fph);
+      if (f.phases && f.phases.size) p.push("fph=" + hEncList(f.phases, true));
+      var states = hEncList(f.states), owners = hEncList(f.owners);
+      if (states) p.push("fst=" + states);
+      if (owners) p.push("fow=" + owners);
+      if (f.operatorOnly) p.push("fop=1");
+      if (f.loopOnly) p.push("fl=1");
       if (f.edgeMode === "critical" || f.edgeMode === "blocking" || f.edgeMode === "cross") {
         p.push("em=" + hEnc(f.edgeMode));
       }
@@ -2433,34 +2113,137 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     var out = {};
     var s = String(str == null ? "" : str).replace(/^#/, "");
     if (!s) return out;
-    var fPr = null, fPh = null, fEm = null;
+    var filters = freshDefaults().filters, hasFilters = false, explicitEmptyPhases = false;
     s.split("&").forEach(function (pair) {
       try {
         var i = pair.indexOf("=");
         if (i < 1) return;
         var k = pair.slice(0, i), raw = pair.slice(i + 1), v = hDec(raw);
         if (k === "v") out.view = v === "table" ? "table" : "graph";
+        else if (k === "gc" && (v === "2" || v === "3")) out.graphStateVersion = Number(v);
+        else if (k === "pg") out.page = v;
+        else if (k === "op") out.openProjects = hDecList(raw);
+        else if (k === "oph") out.openPhases = hDecList(raw);
         else if (k === "sel") { var s1 = hDecS(raw); if (s1) out.sel = s1; }
         else if (k === "q") { var q1 = hDecS(raw); if (q1) out.query = q1; }
         else if (k === "sb") { var t1 = hDecS(raw); if (t1) out.tab = t1; }
         else if (k === "so") out.open = v !== "0";
-        else if (k === "cph") { var a = hDecList(raw); if (a) out.collapsedPhases = a; }
+        else if (k === "cph") { var a = hDecList(raw); if (a) out.collapsedPhases = a; else if (!raw) explicitEmptyPhases = true; }
         else if (k === "cpr") { var b = hDecList(raw); if (b) out.collapsedProjects = b; }
         else if (k === "ex") { var c = hDecList(raw); if (c) out.expanded = c; }
         else if (k === "fp") { var f1 = hDecS(raw); if (f1) out.focusProject = f1; }
-        else if (k === "fpr") { var d = hDecList(raw); if (d) fPr = d; }
-        else if (k === "fph") { var e = hDecList(raw); if (e) fPh = e; }
-        else if (k === "em") { if (v === "critical" || v === "blocking" || v === "cross") fEm = v; }
+        else if (["fpr", "fph", "fst", "fow"].indexOf(k) >= 0) {
+          var field = { fpr: "projects", fph: "phases", fst: "states", fow: "owners" }[k];
+          filters[field] = hDecList(raw, k === "fph") || new Set(); hasFilters = true;
+        }
+        else if (k === "fop") { filters.operatorOnly = v === "1"; hasFilters = true; }
+        else if (k === "fl") { filters.loopOnly = v === "1"; hasFilters = true; }
+        else if (k === "em" && ["critical", "blocking", "cross"].indexOf(v) >= 0) {
+          filters.edgeMode = v; hasFilters = true;
+        }
         else if (k === "mm") { if (v === "hide" || v === "dim") out.matchMode = v; }
       } catch (e) { /* one bad field never breaks the rest */ }
     });
-    if (fPr || fPh || fEm) {
-      out.filters = { projects: fPr || new Set(), phases: fPh || new Set(),
-        states: new Set(), owners: new Set(), operatorOnly: false, loopOnly: false,
-        edgeMode: fEm || "all" };
-    }
+    if (explicitEmptyPhases && out.graphStateVersion === 2) out.collapsedPhases = new Set();
+    if (hasFilters) out.filters = filters;
     return out;
   }
+  var PAGE_NAMES = ["graph", "table", "needs", "activity", "progress", "hosts", "agents", "knowledge", "settings"];
+  var coreKeys = /^(?:v|gc|pg|sel|q|sb|so|cph|cpr|op|oph|ex|fp|fpr|fph|fst|fow|fop|fl|em|mm)=/;
+  var extras = {}, urlUI, urlVM, restoring = false, queryRemainder = "", currentAddress = "";
+  function readAddress(vm) {
+    var loc = global.location || {};
+    var search = (loc.search || "").slice(1).split("&").filter(Boolean);
+    var hash = (loc.hash || "").slice(1).split("&").filter(Boolean);
+    var merged = new Map();
+    search.concat(hash).forEach(function (part) { merged.set(part.split("=")[0], part); });
+    var parts = Array.from(merged.values());
+    ["t", "n", "a"].forEach(function (kind) {
+      extras[kind] = parts.filter(function (part) { return part.indexOf(kind + "_") === 0; }).join("&");
+    });
+    queryRemainder = search.filter(function (part) { return !coreKeys.test(part) && !/^[tna]_/.test(part); }).join("&");
+    var state = hashDecode(parts.join("&"));
+    var def = freshDefaults();
+    if (state.graphStateVersion === 3) {
+      var overview = PlanUI.overviewState(vm, { level: "project" });
+      (state.openProjects || []).forEach(function (name) { overview.collapsedProjects.delete(name); });
+      (state.openPhases || []).forEach(function (name) { overview.collapsedPhases.delete(name); });
+      Object.assign(state, overview);
+    }
+    var page = state.page === "qa" ? "needs" : state.page;
+    if (PAGE_NAMES.indexOf(page) < 0) page = state.view || def.view;
+    if (!state.page && !state.view && extras.n) page = "needs";
+    else if (!state.page && !state.view && extras.t) page = "table";
+    var clusters = PlanUI.startingClusters(vm, state);
+    var selected = vm.items.get(state.sel);
+    var reveal = selected && PlanUI.revealPatch(vm, clusters, selected.key);
+    if (selected && state.focusProject && state.focusProject !== selected.project) {
+      state.focusProject = selected.project;
+    }
+    return Object.assign(clusters, reveal, {
+      page: page, view: page === "graph" || page === "table" ? page : (state.view || def.view),
+      sel: state.sel || null,
+      query: state.query || (extras.t && PlanUI.tableUrlDecode ? PlanUI.tableUrlDecode(extras.t).search : ""), expanded: state.expanded || def.expanded,
+      filters: state.filters || def.filters, focusProject: state.focusProject || null,
+      matchMode: state.matchMode || def.matchMode,
+      sidebar: { open: state.open === undefined ? def.sidebar.open : state.open,
+        tab: ["projects", "needs", "qa", "answers", "settings"].indexOf(state.tab) >= 0 ? state.tab : def.sidebar.tab }
+    });
+  }
+  function address(state, parts) {
+    var hash = hashEncode(state, urlVM);
+    var extra = [parts.t, parts.n, parts.a].filter(Boolean).join("&");
+    if (extra) hash += (hash ? "&" : "#") + extra;
+    return global.location.pathname + (queryRemainder ? "?" + queryRemainder : "") + hash;
+  }
+  function writeAddress(push) {
+    if (!urlUI || restoring || !global.history || !global.location) return;
+    var next = address(urlUI.get(), extras), loc = global.location;
+    if (next === loc.pathname + loc.search + loc.hash) return;
+    try { global.history[push ? "pushState" : "replaceState"](null, "", next); }
+    catch (e) { global.console.warn("Could not update the plan page address."); }
+    currentAddress = loc.href;
+  }
+  function mountAddress(ui, vm, restore) {
+    urlUI = ui; urlVM = vm;
+    ui.subscribe(function (keys) {
+      writeAddress(keys.indexOf("page") >= 0 || keys.indexOf("sel") >= 0);
+    });
+    function visit() {
+      if (currentAddress === global.location.href) return;
+      currentAddress = global.location.href;
+      restoring = true;
+      try { restore(readAddress(vm)); } finally { restoring = false; }
+    }
+    if (global.addEventListener) {
+      global.addEventListener("popstate", visit);
+      global.addEventListener("hashchange", visit);
+    }
+    currentAddress = global.location && global.location.href;
+  }
+  PlanUI.PageURL = {
+    read: readAddress, mount: mountAddress, replace: function () { writeAddress(false); },
+    get: function (kind) { return extras[kind] || ""; },
+    set: function (kind, value, mode) {
+      extras[kind] = value;
+      if (mode !== "defer") writeAddress(mode === "push");
+    },
+    activity: function (mode, from, to) {
+      if (mode) {
+        extras.a = "a_range=" + hEnc(mode) + (from ? "&a_start=" + hEnc(from) : "") +
+          (to ? "&a_end=" + hEnc(to) : "");
+        writeAddress(false);
+      }
+      var params = new URLSearchParams(extras.a || "");
+      return { mode: params.get("a_range") || params.get("a_mode") || "24h",
+        from: params.get("a_start") || "", to: params.get("a_end") || "" };
+    },
+    needsLink: function (value, key) {
+      return urlUI && global.location
+        ? address(Object.assign(urlUI.get(), { page: "needs", sel: key || null }), Object.assign({}, extras, { n: value }))
+        : "#pg=needs&" + value;
+    }
+  };
   PlanUI.hashEncode = hashEncode;
   PlanUI.hashDecode = hashDecode;
   function Store(initial) {
@@ -2639,12 +2422,6 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
       updatedAt: "", crossDeps: []
     };
   }
-  function shapeD(d) {                       // §9: id · title · project · date · items
-    var s = shapeQ({ id: d.id, text: d.title, project: d.project });
-    s.kind = "decision"; s.key = d.id;
-    s.title = d.title || d.id; s.deps = d.items || [];
-    return s;
-  }
   function shaped(entry) { return entry.text !== undefined ? shapeQ(entry) : entry; }
   function pass(entry) {
     var q = UI ? UI.get("query") : "";
@@ -2718,11 +2495,12 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     var pct = ph.total ? Math.round(100 * ph.done / ph.total) : 0;
     b.style.setProperty("--pct", pct + "%");
     b.appendChild(rowHead(open, true));
-    b.appendChild(el("span", "pt-title", ph.name));
+    var label = ph.name || "No phase";
+    b.appendChild(el("span", "pt-title", label));
     b.appendChild(el("span", "pt-count", ph.done + "/" + ph.total));
     b.addEventListener("click", function () { expanded[id] = !expanded[id]; renderProjects(); });
     row.appendChild(b);
-    row.appendChild(eyeBtn("phase", ph.name, "phase " + ph.name));
+    row.appendChild(eyeBtn("phase", ph.name, "phase " + label));
     li.appendChild(row);
     if (open) {
       var ul = el("ul", "pt-list"); ul.setAttribute("role", "group");
@@ -3238,7 +3016,7 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
         var pKeys = ph.keys || [];
         var phMatch = !filtering || pKeys.some(function (k) { return matches(vm.items.get(k)); });
         if (matchMode === "hide" && filtering && !phMatch) return;
-        var phLabel = ph.name + " ▾ " + ph.total + " task" + (ph.total === 1 ? "" : "s") + " · " + ph.done + " done";
+        var phLabel = (ph.name || "No phase") + " ▾ " + ph.total + " task" + (ph.total === 1 ? "" : "s") + " · " + ph.done + " done";
         if (isPhCol) {
           putNode({
             data: { id: "phc:" + phId, parent: "p:" + proj.name, project: proj.name, phase: ph.name, label: phLabel, total: ph.total, done: ph.done, keys: pKeys.slice(), width: 300, height: 72 },
@@ -3272,7 +3050,7 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
           if (it.kind === "gate") cls.push("gate-node");
           if (it.kind === "goal") cls.push("goal-node");
           if (it.operator) cls.push("operator-node");
-          if (it.wait) cls.push("wait-" + it.wait);   // D-677
+          if (it.wait) cls.push("wait-" + it.wait);
           if (it.critical) cls.push("critical-node");
           if (it.display) cls.push("state-" + it.display);
           if (filtering && !m) cls.push("dim");
@@ -3647,10 +3425,10 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
       { selector: "node.project-compound", style: { "font-size": 20, "font-weight": "bold", "border-width": 2, "border-color": function (ele) { return ele.data("color") || bdr; }, "text-wrap": "wrap" } },
       { selector: "node.phase-compound", style: { "font-size": 16, "font-weight": "normal", "border-width": 1.5, "border-color": function (ele) { var c = ele.data("color"); return c ? PlanUI.colorTint(c, -0.25) : bdr; }, "text-wrap": "wrap" } },
       { selector: "node.phase-collapsed, node.project-collapsed", style: { shape: "round-rectangle", width: 300, height: 72, label: function (ele) { return PlanUI.wrapLabel(ele.data("label"), 272, PlanUI.measurer(ele)); }, "text-wrap": "wrap", "text-max-width": 10000, "border-width": 2, "border-color": bdr, "text-valign": "center", "text-halign": "center", "background-fill": "linear-gradient", "background-gradient-direction": "to-right", "background-gradient-stop-colors": function (el) { var c = el.data("color") || "#2f6f4f"; return c + " " + c + " " + panel + " " + panel; }, "background-gradient-stop-positions": function (el) { var tot = el.data("total") || 0, d = el.data("done") || 0; var pct = tot > 0 ? Math.round((d / tot) * 100) : 0; return "0% " + pct + "% " + pct + "% 100%"; } } },
-      { selector: "node.project-collapsed", style: { "font-size": 24, "font-weight": "bold" } },
+      { selector: "node.project-collapsed", style: { "font-size": 18, "font-weight": "bold", "line-height": 1.1, "text-max-width": 272 } },
       { selector: "node.phase-collapsed", style: { "font-size": 20, "font-weight": "normal" } },
-      { selector: "node:selected", style: { "border-width": 4, "border-color": acc } },
-      { selector: "edge", style: { "curve-style": "taxi", "taxi-direction": "rightward", "taxi-turn": "50%", width: 2, "target-arrow-shape": "triangle", "arrow-scale": 1.2, "line-color": bdr, "target-arrow-color": bdr, label: "data(label)", "font-size": 11, color: mut, "text-rotation": "autorotate", "text-background-opacity": 0.8, "text-background-color": cv("--bg") || "#ffffff", "text-background-padding": 2 } },
+      { selector: "node:selected", style: { "border-color": acc, "background-blacken": -0.12 } },
+      { selector: "edge", style: { events: "no", "curve-style": "taxi", "taxi-direction": "rightward", "taxi-turn": "50%", width: 2, "target-arrow-shape": "triangle", "arrow-scale": 1.2, "line-color": bdr, "target-arrow-color": bdr, label: "data(label)", "font-size": 11, color: mut, "text-rotation": "autorotate", "text-background-opacity": 0.8, "text-background-color": cv("--bg") || "#ffffff", "text-background-padding": 2 } },
       { selector: "edge[width]", style: { width: "data(width)" } },
       { selector: "edge.critical-edge", style: { "line-color": crit, "target-arrow-color": crit, width: 4 } },
       { selector: ".dim", style: { opacity: 0.15 } }
@@ -5167,13 +4945,7 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
           if (st && typeof st.update === "function") st.update();
         }
         var tasks = c.nodes(".task-node, .exit-node, .ghost-node");
-        var edges = (typeof c.edges === "function") ? c.edges() : null;
-        if (phone && z < 0.7) {
-          tasks.style("display", "none"); if (edges) edges.style("display", "none");
-        } else {
-          tasks.style("display", "element"); if (edges) edges.style("display", "element");
-          tasks.style("text-opacity", z < 0.5 ? 0 : 1);
-        }
+        tasks.style("text-opacity", z < 0.5 ? 0 : 1);
       }
     });
   }
@@ -5381,6 +5153,7 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     cy.on("mouseout", "node", function () { var c = cy.container(); if (c) c.title = ""; });
     var cc = cy.container(); if (cc && cc.addEventListener) cc.addEventListener("mouseleave", function () { cc.title = ""; });
     cy.on("vmousedown", function (e) {
+      if (typeof cy.stop === "function") cy.stop(true);
       var p = cy.pan();
       pd = { x: e.renderedPosition.x, y: e.renderedPosition.y, pan: { x: p.x, y: p.y }, moved: false, manual: e.target !== cy };
     });
@@ -5435,6 +5208,56 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     try { bb = eles.boundingBox(bbOpts); } catch (e4) {}
     return { zoom: cy.zoom(), pan: cy.pan(), box: bb };
   }
+  function startingClusters(vm, saved) {
+    var overview = PlanUI.overviewState(vm, { level: "project" });
+    var collapsed = saved.collapsedProjects;
+    var legacyOverview = !saved.focusProject && collapsed &&
+      vm.projects.every(function (p) { return collapsed.has(p.name); });
+    if (saved.graphStateVersion || (!legacyOverview && (collapsed || saved.collapsedPhases))) {
+      return {
+        collapsedProjects: collapsed || new Set(),
+        collapsedPhases: saved.collapsedPhases || (saved.graphStateVersion && !collapsed ? new Set() : overview.collapsedPhases)
+      };
+    }
+    if (saved.focusProject === "all") return overview;
+    var counts = new Map();
+    vm.items.forEach(function (item) {
+      if (item.state !== "done" && item.state !== "cancelled") {
+        counts.set(item.project, (counts.get(item.project) || 0) + 1);
+      }
+    });
+    var selected = vm.items.get(saved.sel);
+    var preferred = selected ? selected.project : saved.focusProject;
+    var first = vm.projects.find(function (p) { return p.name === preferred; });
+    if (!first) {
+      first = vm.projects.reduce(function (best, p) {
+        return !best || (counts.get(p.name) || 0) > (counts.get(best.name) || 0) ? p : best;
+      }, null);
+    }
+    if (first) {
+      overview.collapsedProjects.delete(first.name);
+      if (first.phases.length === 1) overview.collapsedPhases.delete(first.name + "|" + first.phases[0].name);
+    }
+    return overview;
+  }
+  function openingBox(before, after, layout) {
+    if (!before) return null;
+    return [["collapsedProjects", "p:"], ["collapsedPhases", "ph:"]].reduce(function (found, entry) {
+      if (found) return found;
+      return Array.from(before[entry[0]]).reduce(function (box, id) {
+        return box || (!after[entry[0]].has(id) && layout[entry[1] + id]) || null;
+      }, null);
+    }, null);
+  }
+  function fitBox(cy, box, inset) {
+    var size = PlanUI.freshCanvasSize(cy), margins = inset || { left: 0, right: 0, top: 0, bottom: 0 };
+    var raw = Math.min((size.w - margins.left - margins.right - 48) / box.w,
+      (size.h - margins.top - margins.bottom - 48) / box.h);
+    return PlanUI.panZoomFor(box, size, Math.max(cy.minZoom(), Math.min(1, raw)), margins);
+  }
+  PlanUI.startingClusters = startingClusters;
+  PlanUI.openingBox = openingBox;
+  PlanUI.fitGraphBox = fitBox;
   PlanUI.PanDrag = { install: install };
   PlanUI.isOverviewState = isOverviewState; PlanUI.fitOverview = fitOverview;
   if (typeof module !== "undefined" && module.exports) module.exports = PlanUI;
@@ -5449,8 +5272,8 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
   var GraphExt = { call: function (n, a, c) { if (PlanUI.GraphExt && typeof PlanUI.GraphExt.call === "function") return PlanUI.GraphExt.call(n, a, c); return n === "transformElements" ? a : (n === "styles" ? [] : null); } };
   var cy = null, currentUI = null, currentVM = null, lastElements = null, lastStackedLayout = null;
   var projectSignatures = {}, projectLayouts = {}, syncTimer = null, syncPromise = null, syncResolve = null;
-  var initialViewportDone = false, positionsApplied = false, userTouched = false, applying = false;
-  var lastToggledId = null, lastToggledRenderedPos = null;
+  var initialViewportDone = false, positionsApplied = false;
+  var closing = null, laidOutState = null;
   var ctx = {
     get cy() { return cy; }, set cy(v) { cy = v; }, vm: function () { return currentVM; }, ui: function () { return currentUI; },
     sync: function (immediate) { return sync(immediate); }, selectNode: function (key) { return selectNode(key); }, isPhone: function () { return isPhone(); }, get container() { return typeof document !== "undefined" && document.getElementById ? document.getElementById("cy") : null; }, set container(v) {}
@@ -5518,23 +5341,32 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     if (!positionsApplied || !cy || !currentVM) return;
     cy.resize();
     if (cy.width() <= 0 || cy.height() <= 0) return;
-    applying = true;
-    try {
-      PlanUI.GraphViewport.initial(cy, currentVM, currentUI, isPhone(), function (v) { applying = v; });
-    } finally {
-      applying = false;
+    var selected = currentVM.items.get(currentUI.get("sel"));
+    var target = selected && cy.getElementById("t:" + selected.key);
+    if (!target || !target.length) target = cy.nodes(".project-compound").first();
+    if (target.length && lastStackedLayout[target.id()]) {
+      fitOpened(lastStackedLayout[target.id()], 0);
+      PlanUI.GraphViewport.installHook(cy);
+    } else {
+      PlanUI.GraphViewport.initial(cy, currentVM, currentUI, isPhone());
     }
     initialViewportDone = true;
     updateSemanticZoom();
   }
-  function refreshInitialViewport() { if (userTouched) return; setInitialViewport(); }
-  function sync(immediate) {
+  function refreshInitialViewport() { if (!initialViewportDone) setInitialViewport(); }
+  function fitOpened(box, duration) {
+    cy.stop(true);
+    var viewport = PlanUI.fitGraphBox(cy, box, isPhone() ? PlanUI.sheetInset() : null);
+    if (duration) cy.animate(viewport, { duration: duration });
+    else cy.viewport(viewport);
+  }
+  function sync(immediate, focus) {
     if (syncTimer) { clearTimeout(syncTimer); syncTimer = null; }
     if (!syncPromise) syncPromise = new Promise(function (resolve) { syncResolve = resolve; });
-    if (immediate) runSync(); else syncTimer = setTimeout(runSync, 60);
+    if (immediate) runSync(focus); else syncTimer = setTimeout(runSync, 60);
     return syncPromise;
   }
-  function runSync() {
+  function runSync(jump) {
     syncTimer = null;
     if (!cy || !currentVM || !currentUI) {
       if (syncResolve) { syncResolve(); syncResolve = null; syncPromise = null; }
@@ -5543,12 +5375,12 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     var epoch = PlanUI.LayoutService.bumpEpoch(), uiState = currentUI.get();
     var effectiveUI = uiState;
     if (isPhone()) {
-      var focus = uiState.focusProject, cProjs = new Set(uiState.collapsedProjects || []);
-      if (focus === "all") {
+      var focusProject = uiState.focusProject, cProjs = new Set(uiState.collapsedProjects || []);
+      if (focusProject === "all") {
         (currentVM.projects || []).forEach(function (p) { cProjs.add(p.name); });
         effectiveUI = Object.assign({}, uiState, { collapsedProjects: cProjs });
-      } else if (focus) {
-        (currentVM.projects || []).forEach(function (p) { if (p.name !== focus) cProjs.add(p.name); });
+      } else if (focusProject) {
+        (currentVM.projects || []).forEach(function (p) { if (p.name !== focusProject) cProjs.add(p.name); });
         effectiveUI = Object.assign({}, uiState, { collapsedProjects: cProjs });
       }
     }
@@ -5589,7 +5421,7 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
       });
     });
     Promise.all(layoutPromises).then(function (results) {
-      if (epoch !== PlanUI.LayoutService.getEpoch()) return;
+      if (syncTimer || epoch !== PlanUI.LayoutService.getEpoch()) return;
       checkEngineBanner(false);
       var layoutsToStack = [];
       results.forEach(function (r) { if (r && r.layout) layoutsToStack.push(r.layout); });
@@ -5597,31 +5429,29 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
       lastStackedLayout = stacked;
       var reducedMotion = typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       var dur = (initialViewportDone && uiState.settings && uiState.settings.animate !== false && !reducedMotion) ? 250 : 0;
+      var opened = PlanUI.openingBox(laidOutState, effectiveUI, stacked);
+      laidOutState = effectiveUI;
+      var moveDuration = opened || closing || jump ? 0 : dur;
       cy.batch(function () {
         cy.nodes().forEach(function (n) {
           if (!n.isParent() && stacked[n.id()]) {
             var l = stacked[n.id()], cx = l.x + (l.width / 2), cyPos = l.y + (l.height / 2);
-            if (dur > 0) n.animate({ position: { x: cx, y: cyPos } }, { duration: dur });
+            n.stop(true);
+            if (moveDuration > 0) n.animate({ position: { x: cx, y: cyPos } }, { duration: moveDuration });
             else n.position({ x: cx, y: cyPos });
           }
         });
       });
       positionsApplied = true;
-      if (lastToggledId && lastToggledRenderedPos) {
-        var node = cy.getElementById("ph:" + lastToggledId);
-        if (!node.length) node = cy.getElementById("phc:" + lastToggledId);
-        if (!node.length) node = cy.getElementById("p:" + lastToggledId);
-        if (!node.length) node = cy.getElementById("pc:" + lastToggledId);
-        if (node.length) {
-          try {
-            var rp = node.renderedPosition();
-            if (rp) cy.panBy({ x: lastToggledRenderedPos.x - rp.x, y: lastToggledRenderedPos.y - rp.y });
-          } catch (e) {}
-        }
-        lastToggledId = null; lastToggledRenderedPos = null;
-      }
       if (!initialViewportDone) setInitialViewport();
-      else updateSemanticZoom();
+      else if (opened && !jump) fitOpened(opened, dur);
+      else if (closing && closing.point && stacked[closing.id]) {
+        cy.stop(true);
+        var stub = cy.getElementById(closing.id).renderedPosition();
+        cy.panBy({ x: closing.point.x - stub.x, y: closing.point.y - stub.y });
+      }
+      closing = null;
+      updateSemanticZoom();
       if (typeof window !== "undefined") {
         window.__planTimings = window.__planTimings || {};
         if (!window.__planTimings.graphFirstPaintMs) {
@@ -5633,6 +5463,7 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
       GraphExt.call("afterSync", null, ctx);
       var res = syncResolve; syncResolve = null; syncPromise = null; if (res) res();
     }).catch(function () {
+      if (syncTimer || epoch !== PlanUI.LayoutService.getEpoch()) return;
       checkEngineBanner(true);
       var res = syncResolve; syncResolve = null; syncPromise = null; if (res) res();
     });
@@ -5646,44 +5477,40 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     }
     if (PP && PP.renderDetails) PP.renderDetails(key);
   }
+  var focusRequest = 0, pendingFocus = null;
+  function cameraBusy() { return pendingFocus || (cy && typeof cy.animated === "function" && cy.animated()); }
   function focusNode(key) {
-    if (!cy || !currentVM || !key) return;
-    var targetProj = PlanUI.focusProjectFor ? PlanUI.focusProjectFor(currentUI, currentVM, key) : null;
-    var prep = Promise.resolve();
-    if (targetProj && currentUI) {
-      if (typeof currentUI.patch === "function") currentUI.patch({ focusProject: targetProj });
-      else if (typeof currentUI.set === "function") currentUI.set("focusProject", targetProj);
-      prep = sync(true);
+    if (key && PlanUI.Pages && PlanUI.Pages.current() !== "graph" && PlanUI.app) {
+      return PlanUI.app.jump(key);
     }
-    prep.then(function () {
+    if (!cy || !currentVM || !key) return;
+    var request = ++focusRequest;
+    pendingFocus = key;
+    if (typeof cy.stop === "function") cy.stop(true);
+    selectNode(key);
+    var patch = PlanUI.revealPatch(currentVM, currentUI.get(), key) || {};
+    var target = currentVM.items.get(key);
+    var targetProj = target && currentUI.get("focusProject") === "all" ? target.project :
+      (PlanUI.focusProjectFor && PlanUI.focusProjectFor(currentUI, currentVM, key));
+    if (targetProj) patch.focusProject = targetProj;
+    currentUI.patch(patch);
+    sync(true, true).then(function () {
+      if (request !== focusRequest) return;
+      pendingFocus = null;
       if (!cy) return;
-      selectNode(key);
-      var patch = PlanUI.revealPatch(currentVM, currentUI ? currentUI.get() : null, key);
-      if (patch && currentUI) currentUI.patch(patch);
-      sync(true).then(function () {
-        if (!cy) return;
-        var z = Math.max(cy.zoom(), isPhone() ? 0.8 : 0.9);
-        var b = PlanUI.fitTarget(lastElements, lastStackedLayout, key);
-        var inset = PlanUI.sheetInset ? PlanUI.sheetInset() : null;
-        if (isPhone() && (!inset || !inset.bottom)) inset = { top: 0, bottom: 120, left: 0, right: 0 };
-        if (b) {
-          var v = PlanUI.panZoomFor(b, PlanUI.freshCanvasSize(cy), z, inset);
-          applying = true;
-          cy.animate({ pan: v.pan, zoom: v.zoom }, { duration: 250, complete: function () { applying = false; } });
-          setTimeout(function () { applying = false; }, 300);
-        } else {
-          var node = cy.getElementById("t:" + key);
-          if (!node.length) node = cy.getElementById(key);
-          if (node && node.length) {
-            var nb = node.boundingBox();
-            var nv = PlanUI.panZoomFor({ x: nb.x1, y: nb.y1, w: nb.w, h: nb.h }, PlanUI.freshCanvasSize(cy), z, inset);
-            cy.animate({ pan: nv.pan, zoom: nv.zoom }, { duration: 250 });
-          }
-        }
-        var n = cy.getElementById("t:" + key);
-        if (!n.length) n = cy.getElementById(key);
-        if (n && n.length) n.select();
-      });
+      if (typeof cy.stop === "function") cy.stop(true);
+      var z = Math.max(cy.zoom(), isPhone() ? 0.8 : 0.9);
+      var b = PlanUI.fitTarget(lastElements, lastStackedLayout, key);
+      var inset = PlanUI.sheetInset ? PlanUI.sheetInset() : null;
+      if (isPhone() && (!inset || !inset.bottom)) inset = { top: 0, bottom: 120, left: 0, right: 0 };
+      var node = cy.getElementById("t:" + key);
+      if (!node.length) node = cy.getElementById(key);
+      if (!b && node.length) {
+        var bounds = node.boundingBox();
+        b = { x: bounds.x1, y: bounds.y1, w: bounds.w, h: bounds.h };
+      }
+      if (b) cy.animate(PlanUI.panZoomFor(b, PlanUI.freshCanvasSize(cy), z, inset), { duration: 250 });
+      if (node.length) node.select();
     });
   }
   function bindEvents() {
@@ -5701,18 +5528,24 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
       if (currentVM && currentUI && currentVM.items.get(k)) currentUI.set("focusProject", currentVM.items.get(k).project);
     });
     on("tap", "node.phase-compound, node.phase-collapsed", function (evt) {
-      var d = evt.target.data(); if (!d || !d.project || !d.phase || !currentUI || !inHeader(evt)) return;
+      var d = evt.target.data(); if (!d || !d.project || d.phase == null || !currentUI || !inHeader(evt)) return;
       var k = d.project + "|" + d.phase, c = new Set(currentUI.get("collapsedPhases") || []);
-      lastToggledId = k; try { var rp = evt.target.renderedPosition(); lastToggledRenderedPos = rp ? { x: rp.x, y: rp.y } : null; } catch (e) {}
-      if (c.has(k)) c.delete(k); else c.add(k);
+      if (c.has(k)) c.delete(k);
+      else { closing = { id: "phc:" + k, point: evt.renderedPosition }; c.add(k); }
       currentUI.set("collapsedPhases", c);
     });
     on("tap", "node.project-compound, node.project-collapsed", function (evt) {
       var d = evt.target.data(); if (!d || !d.project || !currentUI || !inHeader(evt)) return;
       var p = d.project, c = new Set(currentUI.get("collapsedProjects") || []);
-      lastToggledId = p; try { var rp = evt.target.renderedPosition(); lastToggledRenderedPos = rp ? { x: rp.x, y: rp.y } : null; } catch (e) {}
-      if (c.has(p)) c.delete(p); else c.add(p);
-      currentUI.set("collapsedProjects", c);
+      var focus = currentUI.get("focusProject");
+      if (evt.target.hasClass("project-collapsed")) {
+        c.delete(p);
+        currentUI.patch({ collapsedProjects: c, focusProject: isPhone() && focus ? p : focus });
+      } else {
+        closing = { id: "pc:" + p, point: evt.renderedPosition };
+        c.add(p);
+        currentUI.set("collapsedProjects", c);
+      }
     });
     on("dbltap", "node.task-node", function (evt) {
       var k = evt.target.data("key"); if (!k || !currentUI) return;
@@ -5721,7 +5554,6 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
       currentUI.set("expanded", exp);
     });
     cy.on("zoom", updateSemanticZoom);
-    cy.on("viewport", function () { if (!applying) userTouched = true; });
     GraphExt.call("bind", null, ctx);
   }
   function initGraphView() {
@@ -5734,19 +5566,12 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     if (currentUI && currentVM) {
       var extPatch = GraphExt.call("state", null, ctx);
       if (extPatch && typeof extPatch === "object") currentUI.patch(extPatch);
-      else {
-        var cPh = currentUI.get("collapsedPhases"), cPr = currentUI.get("collapsedProjects");
-        if ((!cPh || cPh.size === 0) && (!cPr || cPr.size === 0)) {
-          var ov = PlanUI.overviewState ? PlanUI.overviewState(currentVM, { level: "project" }) : { collapsedPhases: PlanUI.initialCollapsed(currentVM), collapsedProjects: new Set() };
-          currentUI.patch({ collapsedPhases: ov.collapsedPhases, collapsedProjects: ov.collapsedProjects });
-        }
-      }
     }
     if (!cy) {
       renderFocusChips(); checkEngineBanner(false);
       cy = global.cytoscape({
         container: container, elements: [], style: buildStyles(),
-        minZoom: 0.35, maxZoom: 2.5, wheelSensitivity: 2,
+        minZoom: 0.02, maxZoom: 2.5, wheelSensitivity: 2,
         userZoomingEnabled: true, userPanningEnabled: true,
         boxSelectionEnabled: false, autoungrabify: true, selectionType: "single"
       });
@@ -5756,12 +5581,13 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
       if (typeof ResizeObserver !== "undefined" && container) new ResizeObserver(function () { refreshInitialViewport(); }).observe(container);
       if (typeof window !== "undefined") window.addEventListener("resize", function () { refreshInitialViewport(); });
       if (currentUI) {
-        var KEYS = ["collapsedPhases", "collapsedProjects", "expanded", "query", "filters", "matchMode", "revealMatches", "focusProject", "settings"];
+        var KEYS = ["collapsedPhases", "collapsedProjects", "expanded", "query", "filters", "matchMode", "revealMatches", "focusProject", "settings", "moreShown"];
         currentUI.subscribe(function (keys) {
           if (keys.some(function (k) { return KEYS.indexOf(k) >= 0; })) sync();
           if (keys.indexOf("focusProject") >= 0) updateFocusChips();
           if (keys.indexOf("sel") >= 0) {
             var selKey = currentUI.get("sel");
+            if (pendingFocus && selKey !== pendingFocus) { pendingFocus = null; focusRequest++; }
             if (cy) {
               cy.nodes().unselect();
               if (selKey) { var n = cy.getElementById("t:" + selKey); if (!n.length) n = cy.getElementById(selKey); if (n && n.length) n.select(); }
@@ -5782,7 +5608,7 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
   PlanUI.GraphView = {
     mount: function (ui, vm) { currentUI = ui; currentVM = vm; initGraphView(); },
     sync: sync, getCy: function () { return cy; },
-    refreshInitialViewport: refreshInitialViewport
+    refreshInitialViewport: refreshInitialViewport, cameraBusy: cameraBusy
   };
   if (typeof window !== "undefined") window.__pgLayoutIdle = function () {
     return new Promise(function (resolve) { var waits = 0; (function pump() {
@@ -6258,7 +6084,7 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
           st.filters.priority = val.split(",").filter(Boolean).map(function (v) {
             return Number(safeDec(v)) || 0;
           });
-        } else if (st.filters[facet] !== undefined) {
+        } else if (Object.prototype.hasOwnProperty.call(st.filters, facet)) {
           st.filters[facet] = val.split(",").map(safeDec);
         }
       }
@@ -6333,14 +6159,14 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     return out;
   }
   function save() {
-    var f = state.filters;
+    var f = state.filters, view = PlanUI.TablePage && PlanUI.TablePage.view;
     var st = {
       filters: {
         state: f.state.slice(), owner: f.owner.slice(), priority: f.priority.slice(),
         kind: f.kind.slice(), op: !!f.op, project: [], phase: []
       },
       cols: PlanUI.tableDefaults ? PlanUI.tableDefaults().cols : [], sort: [{ col: "priority", dir: "desc" }],
-      group: "project>phase", collapsed: [], search: ""
+      group: "project>phase", collapsed: view ? Object.keys(view.collapsed).filter(function (key) { return view.collapsed[key]; }) : [], search: ""
     };
     var q = PlanUI.tableUrlMerge ? (PlanUI.tableUrlMerge(base, st) || "") : "";
     var hid = hiddenIds();
@@ -6352,23 +6178,32 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
       q = (q ? q + "&" : "?") + "t_vsort=" +
         encodeURIComponent(s.col) + ":" + encodeURIComponent(s.dir);
     }
-    try {
-      if (typeof document !== "undefined" && global.history && global.location) {
-        global.history.replaceState(null, "", global.location.pathname + q + global.location.hash);
-      }
-    } catch (e) { /* file:// may throw */ }
+    if (view && view.group !== "project") {
+      q = (q ? q + "&" : "?") + "t_vgroup=" + encodeURIComponent(view.group);
+    }
+    if (PlanUI.PageURL && PlanUI.app) PlanUI.PageURL.set("t", q.replace(/^\?/, ""));
     return q;
   }
   function load(search) {
-    var raw = search == null ? "" : String(search);
+    var live = PlanUI.PageURL && PlanUI.app;
+    var raw = live ? PlanUI.PageURL.get("t") : (search == null ? "" : String(search));
     var trimmed = raw;
     if (trimmed.charAt(0) === "?" || trimmed.charAt(0) === "#") trimmed = trimmed.slice(1);
     base = trimmed.split("&").filter(function (p) { return p && p.indexOf("t_") !== 0; }).join("&");
     state.filters = { state: [], owner: [], priority: [], kind: [], op: false };
     state.hide = {};
     state.sort = null;
+    var view = PlanUI.TablePage && PlanUI.TablePage.view;
+    if (view) {
+      view.group = "project"; view.sort = { col: "task", dir: "asc" };
+      view.collapsed = Object.create(null);
+    }
     if (PlanUI.tableUrlDecode) {
       var st = PlanUI.tableUrlDecode(raw);
+      if (st && view) {
+        if (st.group === "none") view.group = "";
+        st.collapsed.forEach(function (key) { view.collapsed[key] = true; });
+      }
       if (st && st.filters) {
         FACETS.forEach(function (k) {
           if (st.filters[k]) state.filters[k] = st.filters[k].slice();
@@ -6382,6 +6217,11 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
       eq = pairs[i].indexOf("=");
       key = eq >= 0 ? pairs[i].slice(0, eq) : pairs[i];
       val = eq >= 0 ? pairs[i].slice(eq + 1) : "";
+      if (key === "t_vgroup" && view) {
+        try { val = decodeURIComponent(val); } catch (e) { continue; }
+        if (!val || PlanUI.TablePage.columns.some(function (col) { return col.id === val; })) view.group = val;
+        continue;
+      }
       if (key === "t_vsort") {
         try { val = decodeURIComponent(val); } catch (e) { val = val; }
         cp = val.indexOf(":");
@@ -6500,7 +6340,7 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
   var ROLE = { planning: "◇", implementation: "▭", review: "⬡" };
   var ROLE_LABEL = { planning: "Planning", implementation: "Implementation", review: "Review" };
   var MAX_ROWS = 300;                                   // per group, "show more" beyond
-  var view = { group: "project", sort: { col: "task", dir: "asc" }, collapsed: {}, more: {} };
+  var view = { group: "project", sort: { col: "task", dir: "asc" }, collapsed: Object.create(null), more: {} };
   var urlLoaded = false;
   function el(tag, cls, text) {
     var n = document.createElement(tag);
@@ -6724,6 +6564,10 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     if (q && PlanUI.Query && PlanUI.Query.match) { try { return PlanUI.Query.match(r, q); } catch (e) { return true; } }
     return true;
   }
+  function saveGrouping() {
+    if (PlanUI.TableCtl) PlanUI.TableCtl.save();
+    render();
+  }
   function render() {
     var box = document.getElementById("list-content");
     var vm = VM();
@@ -6745,7 +6589,7 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     var none = el("option", null, "No grouping"); none.value = ""; sel.appendChild(none);
     COLS.forEach(function (c) { var o = el("option", null, c.label); o.value = c.id; if (view.group === c.id) o.selected = true; sel.appendChild(o); });
     if (!view.group) none.selected = true;
-    sel.addEventListener("change", function () { view.group = sel.value; render(); });
+    sel.addEventListener("change", function () { view.group = sel.value; saveGrouping(); });
     lab.appendChild(sel); bar.appendChild(lab);
     var slab = el("label", "tt-sortlab", "Sort by "), ssel = el("select", "tt-sel tt-sort");
     ssel.setAttribute("aria-label", "Sort table by column");
@@ -6765,7 +6609,7 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     var ea = el("button", "tt-btn", "Expand all"); ea.type = "button";
     box.appendChild(bar);
     if (global.PlanUI.TableCtl) box.appendChild(global.PlanUI.TableCtl.bar(all, render));
-    var groups = [], map = {};
+    var groups = [], map = Object.create(null);
     rows.sort(cmp);
     rows.forEach(function (r) {
       var k = view.group ? groupKey(view.group, r) : "All tasks";
@@ -6774,8 +6618,8 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     });
     var cn = PlanUI.naturalCmp || function (a, b) { return String(a).localeCompare(String(b), undefined, { numeric: true }); };
     if (view.group) groups.sort(function (a, b) { return cn(a.key, b.key); });
-    ca.addEventListener("click", function () { groups.forEach(function (g) { view.collapsed[g.key] = true; }); render(); });
-    ea.addEventListener("click", function () { view.collapsed = {}; render(); });
+    ca.addEventListener("click", function () { groups.forEach(function (g) { view.collapsed[g.key] = true; }); saveGrouping(); });
+    ea.addEventListener("click", function () { view.collapsed = Object.create(null); saveGrouping(); });
     if (view.group) { bar.appendChild(ca); bar.appendChild(ea); }
     if (!rows.length) { box.appendChild(el("p", "muted", all.length ? "No tasks match the current filters." : "This snapshot has no items.")); return; }
     groups.forEach(function (g) {
@@ -6786,7 +6630,7 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
       var tgl = el("button", "tg-toggle", view.collapsed[g.key] ? "▸" : "▾"); tgl.type = "button";
       tgl.setAttribute("aria-expanded", String(!view.collapsed[g.key]));
       tgl.setAttribute("aria-label", (view.collapsed[g.key] ? "Expand " : "Collapse ") + g.key);
-      tgl.addEventListener("click", function () { view.collapsed[g.key] = !view.collapsed[g.key]; render(); });
+      tgl.addEventListener("click", function () { view.collapsed[g.key] = !view.collapsed[g.key]; saveGrouping(); });
       hd.appendChild(tgl);
       hd.appendChild(el("span", "tg-name", g.key));
       hd.appendChild(el("span", "tg-count", g.rows.length + " tasks"));
@@ -7144,10 +6988,10 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
       eq = pairs[i].indexOf("=");
       k = eq >= 0 ? pairs[i].slice(0, eq) : pairs[i];
       v = eq >= 0 ? pairs[i].slice(eq + 1) : "";
-      try { v = decodeURIComponent(v); } catch (e) { v = v; }
-      if (k === "n_type" || k === "n_project" || k === "n_state") {
-        parts = v.split(",");
-        for (j = 0; j < parts.length; j++) if (parts[j]) f[k.slice(2)].push(parts[j]);
+      var decoded = function (raw) { try { return decodeURIComponent(raw); } catch (e) { return raw; } };
+      if (eq >= 0 && (k === "n_type" || k === "n_project" || k === "n_state")) {
+        parts = v.split(",").map(decoded);
+        for (j = 0; j < parts.length; j++) f[k.slice(2)].push(parts[j]);
       } else if (k === "n_priority") {
         parts = v.split(",");
         for (j = 0; j < parts.length; j++) {
@@ -7155,15 +6999,15 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
           if (parts[j] !== "" && !isNaN(n)) f.priority.push(n);
         }
       } else if (k === "n_age") {
-        if (AGES.indexOf(v) >= 0) f.age = v;
+        if (AGES.indexOf(decoded(v)) >= 0) f.age = decoded(v);
       } else if (k === "n_sort") {
-        parts = v.split(":");
+        parts = decoded(v).split(":");
         if (COLS.indexOf(parts[0]) >= 0) {
           spec.col = parts[0];
           spec.dir = parts[1] === "asc" ? "asc" : "desc";
         }
       } else if (k === "n_row") {
-        row = v;
+        row = decoded(v);
       }
     }
     return { f: f, sort: spec, row: row };
@@ -7256,14 +7100,7 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
   }
   function refresh() { showAll = false; commit(); }
   function commit() {
-    var q = NP.encode ? NP.encode(f, sort, rowId) : "";
-    try {
-      var parts = [q].concat(String(global.location.search || "").slice(1).split("&")
-        .filter(function (p) { return p && p.indexOf("n_") !== 0; })).filter(Boolean);
-      var url = global.location.pathname + (parts.length ? "?" + parts.join("&") : "") +
-        (global.location.hash || "");
-      global.history.replaceState(null, "", url);
-    } catch (e) { /* file:// may throw */ }
+    if (PlanUI.PageURL) PlanUI.PageURL.set("n", NP.encode(f, sort, rowId));
     render(vm);
   }
   function head() {
@@ -7295,8 +7132,19 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     td(tr, "tc-type", "Type", el("span", null,
       r.type.charAt(0).toUpperCase() + r.type.slice(1)));
     var a = el("a", "ny-id", r.id);
-    a.href = (global.location ? global.location.pathname : "") + "?" +
-      (NP.encode ? NP.encode(f, sort, r.id) : "") + "#pg=needs";
+    var encoded = NP.encode(f, sort, r.id);
+    a.href = PlanUI.PageURL ? PlanUI.PageURL.needsLink(encoded, r.key) : "#pg=needs&" + encoded;
+    a.addEventListener("click", function (event) {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      var ui = PlanUI.app && PlanUI.app.ui;
+      var select = ui && r.key && r.key !== ui.get("sel") && global.PlanPage;
+      var prior = rowId;
+      rowId = r.id; flashed = false;
+      if (PlanUI.PageURL) PlanUI.PageURL.set("n", encoded, select ? "defer" : (prior === rowId ? null : "push"));
+      if (select) global.PlanPage.selectNode(r.key);
+      flash();
+    });
     if (r.type !== "task" && PlanUI.Preview && PlanUI.Preview.attach) {
       try {
         PlanUI.Preview.attach(a, r.type === "decision"
@@ -7356,17 +7204,16 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     tr.className += " flash";
     setTimeout(function () { tr.classList.remove("flash"); }, 1600);
   }
+  function restore(raw) {
+    var saved = NP.decode(raw);
+    f = saved.f; sort = saved.sort; rowId = saved.row;
+    flashed = false; showAll = false; init = true;
+  }
   function render(m) {
     vm = m || vm;
     var host = document.getElementById("sb-panel-needs");
     if (!host || !vm) return;
-    if (!init) {
-      init = true;
-      var d = NP.decode ? NP.decode(global.location ? global.location.search : "") : null;
-      if (d && d.f) f = d.f;
-      if (d && d.sort) sort = d.sort;
-      rowId = (d && d.row) || "";
-    }
+    if (!init) restore(PlanUI.PageURL ? PlanUI.PageURL.get("n") : "");
     var now = Date.now(), seen = new Map(), all = [], rows = NP.rows(vm, now), real = new Map();
     rows.forEach(function (r) {
       var ref = r.ref || {};
@@ -7406,6 +7253,7 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     flash();
   }
   NP.render = render;
+  NP.restore = restore;
 })(typeof window !== "undefined" ? window : globalThis);
 ;
 (function (global) {
@@ -7603,11 +7451,11 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
   function $(id) { return document.getElementById(id); }
   function show(name) {
     if (name === "qa") name = "needs";
-    if (!PANELS[name] || !$(PANELS[name]) || (name === "knowledge" && !(PlanUI.Knowledge && PlanUI.Knowledge.enabled()))) name = "graph";
+    if (!PANELS[name] || !$(PANELS[name])) name = "graph";
     cur = name;
     var PP = global.PlanPage;
+    if (ui) ui.patch({ page: name, view: name === "graph" || name === "table" ? name : ui.get("view") });
     if (name === "graph" || name === "table") {
-      if (ui && ui.get("view") !== (name === "table" ? "table" : "graph")) ui.set("view", name === "table" ? "table" : "graph");
       if (PP && PP.setTab) PP.setTab(name === "table" ? "list" : "graph");
     }
     Object.keys(PANELS).forEach(function (k) {
@@ -7621,8 +7469,14 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     });
     document.body.setAttribute("data-page", name);
     if (name === "table" && PP && PP.renderTable) PP.renderTable();
+    if (name === "needs" && PlanUI.NeedsPage) PlanUI.NeedsPage.render();
     if (name === "graph" && PP && PP.state && PP.state.cy) { try { PP.state.cy.resize(); } catch (e) { /* not ready */ } }
-    if (name === "activity" && PlanUI.ActivityPage && PlanUI.ActivityPage.render) PlanUI.ActivityPage.render();
+    if (name === "activity" && PlanUI.ActivityPage) {
+      var range = PlanUI.PageURL.activity();
+      if (range.mode === "custom") PlanUI.ActivityPage.setCustom(range.from, range.to);
+      else PlanUI.ActivityPage.setPreset(range.mode);
+      PlanUI.ActivityPage.render();
+    }
     if (name === "progress" && PlanUI.ProgressPage && PlanUI.ProgressPage.render) PlanUI.ProgressPage.render();
     if (name === "agents" && PlanUI.AgentsPage) PlanUI.AgentsPage.render();
     if (name === "hosts" && PlanUI.HostsPage) PlanUI.HostsPage.render();
@@ -7871,21 +7725,27 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
       var b = el("button", null, name);
       b.type = "button";
       b.setAttribute("aria-pressed", str(mode === name));
-      b.addEventListener("click", function () { mode = name; render(); });
+      b.addEventListener("click", function () {
+        mode = name;
+        if (PlanUI.PageURL) PlanUI.PageURL.activity(mode);
+        render();
+      });
       bar.appendChild(b);
     });
     var from = el("input", "act-custom");
     from.setAttribute("type", "datetime-local");
     from.setAttribute("aria-label", "Range start");
-    from.value = localInput(customStart || rg.start);
+    from.value = customStart || localInput(rg.start);
     var to = el("input", "act-custom");
     to.setAttribute("type", "datetime-local");
     to.setAttribute("aria-label", "Range end");
-    to.value = localInput(customEnd || rg.end);
+    to.value = customEnd || localInput(rg.end);
     var apply = el("button", null, "Show");
     apply.type = "button";
     apply.addEventListener("click", function () {
-      mode = "custom"; customStart = from.value; customEnd = to.value; render();
+      mode = "custom"; customStart = from.value; customEnd = to.value;
+      if (PlanUI.PageURL) PlanUI.PageURL.activity(mode, customStart, customEnd);
+      render();
     });
     bar.appendChild(from); bar.appendChild(to); bar.appendChild(apply);
     box.appendChild(bar);
@@ -8091,9 +7951,7 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
   var LS_KEY = "plangraph.ui.settings.v1";
   var SIZES = ["S", "M", "L"], THEMES = ["auto", "light", "dark"];
   var BOOLS = ["showCritical", "showCross", "autoCollapseDone", "animate", "showAllEdges"];
-  var TABS = ["projects", "needs", "qa", "answers", "settings"];
   var body = document.body;
-  var HASH_PG = /[#&]pg=(qa|needs|settings|hosts)\b/.exec(location.hash);   // read before the first writeHash drops it
   function $(id) { return document.getElementById(id); }
   function is(str) {
     return body.getAttribute("data-screen") === str;
@@ -8136,7 +7994,12 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     var sb = ui.get("sidebar");
     body.setAttribute("data-sbopen", sb.open ? "1" : "0");
     var scrim = $("sb-scrim");
-    if (scrim) scrim.hidden = !(sb.open && drawer());
+    if (scrim) scrim.hidden = !(sb.open && (drawer() || is("menu")));
+    var toggle = $("sb-toggle");
+    if (toggle) toggle.setAttribute("aria-expanded", String(sb.open));
+  }
+  function setSidebarOpen(open) {
+    ui.set("sidebar", { open: open, tab: ui.get("sidebar").tab });
   }
   function setScreen(name) {
     body.setAttribute("data-screen", name);
@@ -8146,6 +8009,7 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
       if (on) b.setAttribute("aria-current", "page");
       else b.removeAttribute("aria-current");
     });
+    syncSB(ui);
     return want;
   }
   var ui = null;                            // bound in boot()
@@ -8159,32 +8023,30 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
       l.classList.toggle("active", view === "table");
     }
   }
-  var lastW = -1;
-  function resizeGraph() {
+  function resizeGraph(reveal) {
     var run = function () {
       var st = PP.state;
       if (!st.cy) return;
       var c = $("cy");
       st.cy.resize();
-      var w = c ? c.clientWidth : 0;
-      if (w !== lastW) {
-        lastW = w;
-        if (PlanUI.GraphView && typeof PlanUI.GraphView.refreshInitialViewport === "function") PlanUI.GraphView.refreshInitialViewport();
+      if (PlanUI.GraphView && PlanUI.GraphView.refreshInitialViewport) PlanUI.GraphView.refreshInitialViewport();
+      if (!reveal || !drawer() || !c || !st.selected || !$("details") || $("details").hidden ||
+          PlanUI.GraphView.cameraBusy()) return;
+      var n = st.cy.getElementById("t:" + st.selected);
+      if (!n.length) return;
+      var b = n.renderedBoundingBox(), pan = st.cy.pan();
+      var dx = Math.max(24 - b.x1, Math.min(0, c.clientWidth - 24 - b.x2));
+      var dy = Math.max(24 - b.y1, Math.min(0, c.clientHeight - 24 - b.y2));
+      if (dx || dy) {
+        var to = { x: pan.x + dx, y: pan.y + dy };
+        if (ui.get("settings").animate && !global.matchMedia("(prefers-reduced-motion: reduce)").matches) st.cy.animate({ pan: to }, { duration: 200 });
+        else st.cy.pan(to);
       }
     };
     if (global.requestAnimationFrame) global.requestAnimationFrame(run);
     else setTimeout(run, 40);
   }
-  function writeHash() {
-    var h = PlanUI.hashEncode(ui.get());
-    var pg = PlanUI.Pages && PlanUI.Pages.current();
-    if (pg && pg !== "graph" && pg !== "table") h += (h ? "&" : "#") + "pg=" + pg;
-    try {
-      if (global.history && global.history.replaceState) {
-        global.history.replaceState(null, "", h || (location.pathname + location.search));
-      } else if (h && location.hash !== h) location.hash = h;
-    } catch (e) { /* file:// quirks: the view still works, links just stay plain */ }
-  }
+  function writeHash() { PlanUI.PageURL.replace(); }
   function typing(e) {
     var t = e.target;
     return t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
@@ -8209,7 +8071,7 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
   function collapsePhase() {
     var V = PlanUI.app.vm, k = PP.state.selected;
     var rec = k && V.items.get(k);
-    if (!rec || !rec.phase) return;
+    if (!rec || rec.phase == null) return;
     var next = new Set(ui.get("collapsedPhases"));
     next.add(rec.project + "|" + rec.phase);
     ui.set("collapsedPhases", next);
@@ -8222,7 +8084,7 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
   }
   function clearAll() {
     if (body.getAttribute("data-search") === "1") body.removeAttribute("data-search");
-    if (ui.get("sidebar").open && drawer()) ui.set("sidebar", { open: false, tab: ui.get("sidebar").tab });
+    if (ui.get("sidebar").open && drawer()) setSidebarOpen(false);
     PP.selectNode(null);
     var s = $("search");
     if (s && s.value) { s.value = ""; ui.set("query", ""); }
@@ -8262,6 +8124,7 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     catch (err) { /* focus is best-effort, it never breaks the close */ }
   }
   function closeOverlay() {              // one exit path: #sb-close, Esc, Jump
+    if (is("menu")) setSidebarOpen(false);
     ui.set("view", "graph"); setScreen("graph"); focusAfter();
   }
   function debounced(fn, ms) {
@@ -8286,22 +8149,36 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
       else { body.setAttribute("data-search", "1"); focusSearch(); }
       st.setAttribute("aria-expanded", on ? "false" : "true");
     });
-    var sbt = $("sb-toggle");
-    if (sbt) sbt.addEventListener("click", function () {
-      var cur = ui.get("sidebar");
-      ui.set("sidebar", { open: !cur.open, tab: cur.tab });
-    });
+    var header = document.querySelector(".top");
+    if (header && header.insertBefore) {
+      var toggle = document.createElement("button");
+      toggle.id = "sb-toggle"; toggle.type = "button"; toggle.className = "icon-btn desktop-only";
+      toggle.textContent = "Projects"; toggle.setAttribute("aria-controls", "sidebar");
+      toggle.addEventListener("click", function () { setSidebarOpen(!ui.get("sidebar").open); });
+      header.insertBefore(toggle, header.firstChild);
+    }
     var scrim = $("sb-scrim");
     if (scrim) scrim.addEventListener("click", function () {
-      var cur = ui.get("sidebar");
-      ui.set("sidebar", { open: false, tab: cur.tab });
+      if (is("menu")) closeOverlay(); else setSidebarOpen(false);
     });
+    var legend = $("legend");
+    if (legend && legend.parentNode && legend.parentNode.insertBefore) {
+      var legendToggle = document.createElement("button");
+      legendToggle.id = "legend-toggle"; legendToggle.type = "button"; legendToggle.className = "phone-only";
+      legendToggle.textContent = "Colour legend"; legendToggle.setAttribute("aria-controls", "legend");
+      legendToggle.setAttribute("aria-expanded", "false");
+      legendToggle.addEventListener("click", function () {
+        legendToggle.setAttribute("aria-expanded", legendToggle.getAttribute("aria-expanded") === "false" ? "true" : "false");
+      });
+      legend.parentNode.insertBefore(legendToggle, legend);
+    }
     var sbc = $("sb-close");               // phone overlay → back to Graph (§10)
     if (sbc) sbc.addEventListener("click", closeOverlay);
     Array.prototype.forEach.call(document.querySelectorAll("#tabbar .tab-btn"), function (b) {
       b.addEventListener("click", function () {
         var target = b.getAttribute("data-screen");
-        if (target === "menu") { setScreen("menu"); return; }
+        if (target === "menu") { setScreen("menu"); setSidebarOpen(true); return; }
+        if (is("menu")) setSidebarOpen(false);
         if (PlanUI.Pages) PlanUI.Pages.show(target);
         setScreen(target);
       });
@@ -8310,28 +8187,17 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
   }
   function boot() {
     PP.initData();                     // parse snapshot + header/chips/legend
-    PP.state.booted = true;
     var vm = PlanUI.buildViewModel(PP.state.snapshot);
     var initial = { settings: readSettings() };
     ui = new PlanUI.Store(initial);    // defaults + our `settings` object on top
-    var h = PlanUI.hashDecode(location.hash); // restore BEFORE subscribing (no echo)
-    var patch = {};
-    if (h.view) patch.view = h.view;
-    if (h.sel) { patch.sel = h.sel; PP.state.selected = h.sel; }
-    if (h.query) patch.query = h.query;
-    if (h.collapsedPhases) patch.collapsedPhases = h.collapsedPhases;
-    if (h.collapsedProjects) patch.collapsedProjects = h.collapsedProjects;
-    if (h.expanded) patch.expanded = h.expanded;
-    if (h.focusProject) patch.focusProject = h.focusProject;
-    if (h.filters) patch.filters = h.filters;
-    if (h.matchMode) patch.matchMode = h.matchMode;
-    patch.sidebar = {
-      open: h.open === false ? false : true,
-      tab: TABS.indexOf(h.tab) >= 0 ? h.tab : "needs"
-    };
-    ui.patch(patch);
+    ui.patch(PlanUI.PageURL.read(vm));
+    PP.state.selected = ui.get("sel");
+    restoreEyes(ui.get("filters"), vm);
     PlanUI.app = { ui: ui, store: ui, vm: vm, jump: function (k) {
-      ui.set("view", "graph"); if (PlanUI.Pages) PlanUI.Pages.show("graph"); PP.focusNode(k); setScreen("graph"); focusAfter();
+      if (is("menu")) setSidebarOpen(false);
+      ui.patch({ page: "graph", view: "graph", sel: k });
+      if (PlanUI.Pages) PlanUI.Pages.show("graph");
+      PP.focusNode(k); setScreen("graph"); focusAfter();
     } };
     applySettings(ui.get("settings"));
     syncSB(ui);
@@ -8345,6 +8211,7 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
     global.__planTimings.shellPaintMs = t0;
     try { console.log("[plan] shell paint " + t0 + " ms"); } catch (e) { /* noop */ }
     bindControls();
+    syncSB(ui);
     ui.subscribe(function (keys) {
       if (keys.indexOf("settings") >= 0) {
         var sett = normalize(ui.get("settings"));
@@ -8358,28 +8225,41 @@ body.sb-resizing { cursor: col-resize; user-select: none; }
         syncView();
       }
       if (keys.indexOf("sidebar") >= 0) { syncSB(ui); resizeGraph(); }
-      if (keys.indexOf("sel") >= 0) resizeGraph();
+      if (keys.indexOf("sel") >= 0) resizeGraph(true);
       if (keys.indexOf("query") >= 0) {
         var s = $("search");
         if (s && s.value !== ui.get("query")) s.value = ui.get("query");
       }
-      writeHash();
     });
   }
-  function afterInit() {               // runs after legacy init(): cy exists here
-    PP.initData();                     // idempotent when boot() already parsed
+  function restoreEyes(filters, vm) {
+    var projects = Object.create(null), phases = Object.create(null);
+    vm.projects.forEach(function (project) {
+      if (filters.projects.size && !filters.projects.has(project.name)) projects[project.name] = true;
+      project.phases.forEach(function (phase) {
+        if (filters.phases.size && !filters.phases.has(phase.name)) phases[phase.name] = true;
+      });
+    });
+    PP.state.projectsOff = projects;
+    PP.state.tracksOff = phases;
+  }
+  function restoreAddress(state) {
+    if (PlanUI.TableCtl) PlanUI.TableCtl.load(PlanUI.PageURL.get("t"));
+    if (PlanUI.NeedsPage && PlanUI.NeedsPage.restore) PlanUI.NeedsPage.restore(PlanUI.PageURL.get("n"));
+    restoreEyes(state.filters, PlanUI.app.vm);
+    ui.patch(state);
+    if (PlanUI.Sidebar && PlanUI.Sidebar.renderProjects) PlanUI.Sidebar.renderProjects();
+    if (PlanUI.Pages) PlanUI.Pages.show(state.page);
+    setScreen(state.page);
+    PP.selectNode(state.sel);
+  }
+  function afterInit() {
     if (ui.get("view") === "table") PP.setTab("list");
     else PP.setTab("graph");
-    if (PlanUI.Pages) {
-      var m = HASH_PG || /[#&]pg=(qa|needs|settings|hosts)\b/.exec(location.hash);
-      PlanUI.Pages.onChange = writeHash;
-      var first = m ? m[1] : (ui.get("view") === "table" ? "table" : "graph");
-      PlanUI.Pages.show(first);
-      if (m) setScreen(first);
-    }
-    if (PP.state.selected) PP.selectNode(PP.state.selected);
-    var c = $("cy");
-    lastW = c ? c.clientWidth : 0;
+    restoreAddress(ui.get());
+    PlanUI.PageURL.mount(ui, PlanUI.app.vm, restoreAddress);
+    writeHash();
+    if (ui.get("sidebar").open && global.matchMedia && global.matchMedia("(max-width: 700px)").matches) setScreen("menu");
     resizeGraph();
   }
   boot();
