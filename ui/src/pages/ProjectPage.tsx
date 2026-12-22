@@ -148,11 +148,10 @@ export function ProjectPage({ items, groups, route, pulls }: Props) {
       {/* On the phone an opened phase is a page of its own. */}
       <div className={`flex flex-wrap items-center gap-2 border-b px-3 py-1 sm:px-4 ${phone && (phase || alone) ? "hidden" : ""}`}>
         <h1 className="sr-only">{name}</h1>
-        <p className="text-xs text-muted-foreground">
-          {plural(tree.groups.length, "group")}
-          {drawn && <span className={arrows ? undefined : "invisible"}> · arrows point at what waits · thicker = more</span>}
-        </p>
+        <p className="text-xs text-muted-foreground">{plural(tree.groups.length, "group")}</p>
         <Legend />
+        {/* Keeps its place while hidden, at the end of the line, so that the graph does not move. */}
+        {drawn && <p className={`text-xs text-muted-foreground ${arrows ? "" : "invisible"}`}>Arrows point at what waits · thicker = more</p>}
         <div className="ml-auto flex gap-2">
           {drawn && (
             <Button variant="outline" className="h-10" role="switch" aria-checked={allLinks} onClick={() => setAllLinks(!allLinks)}>
