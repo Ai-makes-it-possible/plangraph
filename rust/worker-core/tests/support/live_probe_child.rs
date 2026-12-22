@@ -5,14 +5,16 @@ fn main() {
         Some("fail") => std::process::exit(1),
         Some("sleep") => std::thread::sleep(std::time::Duration::from_secs(2)),
         #[cfg(target_os = "linux")]
-        Some("cargo") => cargo(),
+        Some("cargo") => cargo(false),
+        #[cfg(target_os = "linux")]
+        Some("unreadable-cargo") => cargo(true),
         _ => {}
     }
 }
 
 /// Report the open build descriptor after the process leader has acquired its name.
 #[cfg(target_os = "linux")]
-fn cargo() {
+fn cargo(unreadable: bool) {
     use std::{fs::File, io::Write, os::fd::AsRawFd};
 
     // SAFETY: the static name is NUL-terminated and this is the process leader.
@@ -20,6 +22,10 @@ fn cargo() {
         unsafe { libc::prctl(libc::PR_SET_NAME, c"cargo".as_ptr()) },
         0
     );
+    if unreadable {
+        // SAFETY: PR_SET_DUMPABLE with 0 restricts reads of this fixture's proc paths.
+        assert_eq!(unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) }, 0);
+    }
     let file = File::open(std::env::args_os().nth(2).expect("build output path")).unwrap();
     let mut stdout = std::io::stdout().lock();
     stdout.write_all(&file.as_raw_fd().to_ne_bytes()).unwrap();

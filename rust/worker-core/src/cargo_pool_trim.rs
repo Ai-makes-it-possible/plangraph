@@ -145,7 +145,7 @@ fn process_inventory(deadline: Instant) -> io::Result<HygieneInventory> {
     crate::disk_runtime::hygiene_references(deadline)
 }
 
-/// Require complete evidence, retrying a failed probe within its original deadline.
+/// Use observable evidence, retrying a failed probe within its original deadline.
 #[cfg(unix)]
 pub(crate) fn finished_review_target_is_idle(path: &Path) -> bool {
     #[cfg(target_os = "linux")]
@@ -159,7 +159,6 @@ pub(crate) fn finished_review_target_is_idle(path: &Path) -> bool {
                     Err(error)
                 }
             })
-            .and_then(HygieneInventory::require_complete)
             .is_ok_and(|inventory| !inventory.blocks(path))
     }
     #[cfg(not(target_os = "linux"))]
@@ -235,6 +234,7 @@ mod artifact_walk {
             Some(true)
         }
 
+        /// Advance the bounded ownership, age and project-protection walk by one entry.
         pub(crate) fn step(
             &mut self,
             root: &Path,
@@ -260,6 +260,9 @@ mod artifact_walk {
                     }
                 }
             };
+            if crate::disk_hygiene::reserved_component(&path) {
+                return Err("protected_project");
+            }
             let meta = fs::symlink_metadata(&path).map_err(|error| match error.kind() {
                 io::ErrorKind::NotFound => "vanished",
                 _ => "probe_unavailable",
