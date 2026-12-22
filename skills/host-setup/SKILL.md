@@ -27,7 +27,7 @@ Collect these and ask for them in two blocks, never one by one. Do everything el
 | B | after the restart | Ubuntu user name and password (W3) |
 | B | | admin PowerShell: keep-alive task, OpenSSH server, firewall limit, power, scanner exclusions (W5 to W8) |
 | B | | tailscale sign-in |
-| B | | logins: `gh`, `claude`, `codex`, `agy` (linux.md L10) |
+| B | | logins: `gh`, `claude`, `codex`, `agy`, `opencode` (linux.md L10) |
 | B | | OK for the router to create this host's tokens and for the gateway key to be placed |
 | later | only if reported | BIOS virtualization; AppArmor profile for `bwrap`; logon after a reboot |
 
@@ -36,12 +36,12 @@ Collect these and ask for them in two blocks, never one by one. Do everything el
 | # | Phase | Check (skip when it passes) | Where | Proof | When it fails |
 |---|---|---|---|---|---|
 | 1 | WSL, memory limit (Windows) | `wsl -l -v` shows version 2 | windows W1 to W3 | distribution listed, `.wslconfig` present | virtualization off in firmware |
-| 2 | Network | `tailscale status` shows the controller | windows W4 | `tailscale ip -4` | operator signs in |
+| 2 | Network | `tailscale status` shows the controller | windows W4 (full path there) | `tailscale ip -4` | operator signs in |
 | 3 | systemd, keep-alive | `systemctl is-system-running` | windows W5 | `running` or `degraded` | `/etc/wsl.conf`, then `wsl --shutdown` |
 | 4 | SSH from the controller | controller runs `ssh -o BatchMode=yes <route> true` | windows W6 | exit 0 | key in the wrong file |
 | 5 | Packages and toolchains | versions print | linux L1, L2 | `rustc 1.100.0`, node 22, protoc 29.3 | retry after the apt lock |
 | 6 | Agent CLIs | four `--version` calls | linux L3 | versions | `agy` is a hand step |
-| 7 | Repositories and folders | `git -C ~/code/plangraph log -1` | linux L4 | head subject | sign in to GitHub first (block B) |
+| 7 | Repositories and folders | `git -C ~/code/plangraph log -1`; `mountpoint` on the work root | linux L4 | head subject, work root is its own filesystem | sign in to GitHub first (block B) |
 | 8 | Binaries and Python | `plangraph --version` | linux L5, L6 | version, `python ok` | fewer Cargo jobs |
 | 9 | Tokens and configuration | `plangraph keeper --as host-<id> whoami` | linux L7, register R1 to R4 | `role reader` | router mints again under a new name |
 | 10 | Release, units, hooks | `host-sync --check-release` | linux L8, L9 | exit 0, timers listed | read the receipt: it names missing inputs |

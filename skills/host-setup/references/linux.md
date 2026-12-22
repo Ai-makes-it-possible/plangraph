@@ -373,7 +373,7 @@ git config --global init.defaultBranch main
 (
 set -euo pipefail
 cd "$HOME/code/plangraph"
-"$HOME/.local/bin/commit-msg" --install "$PWD"
+"$HOME/.local/bin/commit-msg" --install "$HOME/code/plangraph"
 set -a; . "$HOME/.config/plangraph/host-profile.env"; set +a
 CARGO_TARGET_DIR=$(pg-spawnd host build-target | jq -er .primary)
 export CARGO_TARGET_DIR

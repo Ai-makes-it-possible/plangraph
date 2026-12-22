@@ -14,7 +14,7 @@ All of R1 to R8 is NOT AUTOMATED YET except where a command does it.
 ```sh
 echo "id=$HOST_ID os=linux cores=$(nproc) mem_mb=$(free -m | awk '/^Mem:/{print $2}')"
 df -BG --output=avail "$WORK_ROOT" | tail -1
-tailscale ip -4   # on Windows: run in PowerShell
+tailscale ip -4   # on Windows, in PowerShell: & "$env:ProgramFiles\Tailscale\tailscale.exe" ip -4
 ```
 
 Send to the controller: id, class, OS, cores, memory, free disk, roles, caps, ssh target,
@@ -29,23 +29,29 @@ WSL distribution. No secret.
 ## R2 tokens (router; values never on a screen)
 
 Two principals: `host-<id>` (role `reader`, used by host-sync `whoami`) and `<id>-spawnd`
-(role `spawner`, project `plangraph`). The router runs this on the keeper host; the value goes
+(role `spawner`, project `plangraph`). The router pastes this on the keeper host; each value goes
 through a pipe straight into a 0600 file on the new host:
 
 ```sh
 cd <controller-checkout>
+# WSL host, through Windows SSH:
+on_host() { ssh <windows-ssh> wsl -d Ubuntu-24.04 --exec "$@"; }
+# native Linux host instead: on_host() { ssh <fleet-user>@<address> "$@"; }
+dir=/home/<fleet-user>/.config/plangraph
 mint() {  # name role projects
+  on_host install -d -m 700 $dir </dev/null && on_host install -m 600 /dev/null $dir/$1.token </dev/null || return 1
   PYTHONPATH=src python3 -m plangraph.keeper.cli --config <keeper-config> \
     admin add-principal "$1" --role "$2" --projects "$3" |
-  ssh <new-host-route> "umask 077; mkdir -p ~/.config/plangraph; sed -n 's/^$1 token (shown once): //p' > ~/.config/plangraph/$1.token; test -s ~/.config/plangraph/$1.token"
+    sed -n "s/^$1 token (shown once): //p" | on_host dd of=$dir/$1.token status=none
+  on_host test -s $dir/$1.token </dev/null || echo "FAIL $1: revoke it and mint a new name"
 }
 mint host-<id> reader ""
 mint <id>-spawnd spawner plangraph
 ```
 
-For a WSL host `<new-host-route>` is `<windows-ssh> wsl -d <distro> -- bash -c` with the remote
-command quoted once more. A nonzero exit means the token is lost: run
-`admin revoke <name>` with the same `--config` and mint under a new name.
+After `FAIL` the value is lost: run `admin revoke <name>` with the same `--config` and mint under
+a new name. Do not use `plangraph keeper ... token --host`: it mints an ingest-only telemetry
+token, not one of these two principals.
 Gateway key (`omniroute-client.key`) and `omniroute-base-url`: router or operator places them,
 mode 0600. Never copy a token file from another host.
 
@@ -59,7 +65,8 @@ The registry is per host and not in the repository. Two files change:
 1. **Controller** (`~/.config/plangraph/hosts.json`): back it up, add the entry below.
 2. **New host**: the same entry, `"self": "<id>"`, `"transport": "local"`, no `ssh_target`.
 
-Other hosts need the entry only if they place work on the new host.
+Other hosts need the entry only if they place work on the new host. Nobody edits `ps-hosts.json`
+or `overflow-hosts.json` by hand: `plangraph genconfig write --registry` derives both.
 
 ```json
 {
@@ -88,7 +95,8 @@ Other hosts need the entry only if they place work on the new host.
 }
 ```
 
-Leave `wsl_distro` out on native Linux. `<work-root>` must be a mounted filesystem.
+Leave `wsl_distro` out on native Linux. `<work-root>` must be a filesystem of its own, not `/`
+or a folder on it (linux.md L4).
 `remote_placement` stays `false` until R5 passes. Then (controller, and the new host):
 
 ```sh
@@ -100,10 +108,17 @@ If the fleet launch policy lists hosts, an explicit launch on the new host also 
 `host_exceptions` row or a policy entry (router; docs/operations/spawner-remote-placement.md).
 The new host gets its copy with `plangraph host-sync --install-host-policy <source-file>`.
 
+The controller needs no restart for a registry change: `pg-spawnd` reads `hosts.json` when it
+admits work and `pg-spawnd serve` keeps no copy; the liveness timer reads it every minute; the
+keeper does not read it for this. Read from the code, not tried with a new host. If the id does
+not show up, restart once: `systemctl --user restart pg-spawnd-serve.service`.
+
 ## R4 files on the new host
 
 `plangraph.env`: `PG_URL=<keeper-url>`, `PG_TOKEN_FILE=<home>/.config/plangraph/<id>-spawnd.token`,
-`PLANGRAPH_HOST_NAME=<id>`, the two mount variables. `host-roles`: `worker`.
+`PLANGRAPH_HOST_NAME=<id>`. The mount variables come from the host profile (linux.md L8); do not
+write them here by hand, a hand line overrides the profile. `host-roles`: `worker`, under WSL
+`worker wsl`.
 `host-sync.json`: see linux.md L7; `whoami` =
 `["plangraph","keeper","--as","host-<id>","whoami"]`, `spawn` =
 `["env","PYTHONPATH=<home>/code/plangraph/src","/usr/bin/python3","-m","plangraph.spawner.cli","spawn","--dry-run"]`.
@@ -129,6 +144,9 @@ On the controller:
 cd ~/code/plangraph
 PYTHONPATH=src python3 -m plangraph.spawner.host_ready --host <id> --json
 ```
+
+Also on the controller: `pg-spawnd worker-liveness` (the new id with `"ssh": true`) and
+`pg-spawnd host check-spawn-host <id>` (prints `null` when the fleet policy lets it be named).
 
 `"ok": true` passes; each failure prints `HOST-NOT-READY <id> <check> <reason>`. The check
 covers checkout, main SHA, tools, logins, memory and disk. Then set `remote_placement: true`
@@ -158,7 +176,8 @@ What happens today:
 
 - The controller's `pg-worker-liveness.timer` (`pg-spawnd worker-liveness --deliver`, once a
   minute) probes SSH. The first missed probe blocks new placement on the host and raises an
-  alert to routing that lists the affected run IDs. A successful probe clears the block.
+  alert to routing that lists the affected run IDs. The first good probe clears the block at
+  once; there is no extra hold after a long absence.
 - A running run is **not** moved or restarted elsewhere. Its record stays `running` or
   `unknown`. If only the link dropped, the run goes on and its result is read later.
 - If the machine was switched off or WSL stopped, the run process is gone. Work that was not
@@ -176,5 +195,6 @@ no run on the host. This does not stop running work.
 2. Host: push or fetch any unmerged work; `systemctl --user disable --now` the plangraph and
    `pg-` timers and `pg-spawnd-serve.service`.
 3. Controller: back up `hosts.json`, remove the entry, `genconfig write` and `check`.
-4. Router: `admin revoke host-<id>` and `admin revoke <id>-spawnd`; rotate any gateway key.
+4. Router, on the keeper host: `PYTHONPATH=src python3 -m plangraph.keeper.cli --config
+   <keeper-config> admin revoke host-<id>`, the same for `<id>-spawnd`; rotate any gateway key.
 5. Operator: remove the machine from the tailnet; delete the SSH key line and the scheduled task.
