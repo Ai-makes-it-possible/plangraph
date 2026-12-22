@@ -126,6 +126,7 @@ fn run_cycle(args: &[OsString]) -> i32 {
         }
     };
     let mut cycle = Cycle {
+        unit_health: Default::default(),
         config: &config,
         home,
         sha: "unknown".into(),

@@ -136,16 +136,40 @@ pub(super) fn spawn_health(repo: &Path, argv: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) struct UnitBaseline {
+#[derive(serde::Deserialize, serde::Serialize)]
+pub(in crate::host_sync::release) struct UnitBaseline {
     failed: BTreeSet<String>,
     running: BTreeSet<String>,
     cutoff: String,
+    residual: BTreeSet<String>,
 }
 
 impl UnitBaseline {
     /// Capture running and failed units and the journal cutoff just before publication.
-    pub(super) fn capture(repo: &Path) -> Result<Self, String> {
+    pub(in crate::host_sync::release) fn capture(
+        repo: &Path,
+        carryover: &std::collections::BTreeMap<String, String>,
+    ) -> Result<Self, String> {
         let failed = failed_units(repo)?;
+        let residual = carryover
+            .iter()
+            .filter(|(unit, invocation)| {
+                if !failed.contains(*unit) {
+                    return false;
+                }
+                match super::unit_retry::residual(repo, unit) {
+                    Ok(current) => current.as_ref() == Some(*invocation),
+                    Err(cause) => {
+                        eprintln!(
+                            "NOT VERIFIED {}: {cause}",
+                            pg_worker_core::redact::redact(unit)
+                        );
+                        false
+                    }
+                }
+            })
+            .map(|(unit, _)| unit.clone())
+            .collect();
         let mut running = list_units(repo, "--state=active")?;
         running.extend(list_units(repo, "--state=activating")?);
         let time = SystemTime::now()
@@ -156,6 +180,7 @@ impl UnitBaseline {
             failed,
             running,
             cutoff,
+            residual,
         })
     }
 
@@ -167,8 +192,15 @@ impl UnitBaseline {
     ) -> Result<Vec<String>, String> {
         let failed = failed_units(repo)?;
         let mut newly_failed = Vec::new();
-        for unit in failed.difference(&self.failed) {
+        for unit in &failed {
             if excluded(unit) {
+                continue;
+            }
+            if self.residual.contains(unit) {
+                newly_failed.push(unit.clone());
+                continue;
+            }
+            if self.failed.contains(unit) {
                 continue;
             }
             let previous = last_result(repo, unit, &self.cutoff)?;

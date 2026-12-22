@@ -173,3 +173,40 @@ Enable the timer and run the 30-minute Cargo and pytest probe. Confirm Windows
 free physical memory stays above 12 GiB and the launcher admits the workstation
 on every probe. Inspect the guard's before and after samples, then retire the
 temporary timer on the orchestration host once the replacement is verified.
+
+### Ended run processes
+
+The Linux disk-hygiene unit first runs `pg-disk-hygiene --reap-ended-processes`.
+Set `PG_ENDED_RUN_PROCESS_ROOTS` to canonical hand-writer, review or brief
+directories, separated by colons, and set a positive
+`PG_ENDED_RUN_PROCESS_MIN_AGE_SECS` for orphaned anchors. A host with empty
+roots reports that the pass is disabled. The example age is one hour.
+Protected project paths are excluded from root enrollment and candidate
+selection, including reserved names and entries in `protected-projects.json`.
+
+Read the first scheduled tick with `journalctl --user -u pg-disk-hygiene.service`.
+The `ended-run-process-reap` JSON rows record mode and disposition, plus the PID,
+monotonic age in seconds, executable basename and proven run ID for each candidate.
+Review those rows before setting `PG_ENDED_RUN_PROCESS_APPLY=1` on the host.
+The process gate is independent of filesystem apply. An incomplete process pass
+is logged and the service continues with filesystem hygiene.
+
+An ended local run requires a terminal record, departed writer identities and
+a verified process group. Live or resumable records, checkout ownership
+conflicts, interactive sessions and active watchers protect their groups.
+A session cgroup or an unverified supervising service can protect a process
+even when it has no controlling terminal and the run record is terminal.
+Apply holds the writer-supervisor lock and any existing writer-control lock
+through the final readback and sends signals through Linux pidfds. An unavailable
+supervisor lock defers the run. TERM gets a shared five-second grace period.
+A surviving member gets KILL only after the group and ownership are checked
+again. The pass has a 30-second budget.
+
+For one supervised tick, the operator may put boot-scoped legacy orphan
+evidence in the private service environment as `PG_ENDED_RUN_PROCESS_ORPHANS`.
+Each JSON array entry has `boot`, `pid`, `start_ticks` and, for `tail` pipelines,
+the exact canonical `outbox` path. Enroll only identities independently
+verified as unattended. Remove the enrollment after the tick. Record the
+installed release, effective unit, pre-tick PID identities, journal outcomes
+and post-tick readback in private rollout evidence. Record verified prior
+exits separately.
