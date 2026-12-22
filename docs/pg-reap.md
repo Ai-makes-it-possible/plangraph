@@ -163,9 +163,10 @@ that evidence and rechecks run ownership. Worktree mutations and run directory
 moves hold the creation lock. Run directory deletion uses the applicable
 writer locks without blocking new worktree creation. The reaper also takes the
 legacy attempt root lock for legacy paths.
-A missing authority protects the path. Process discovery checks cwd,
-executable, root and open descriptors. A host that needs the privileged process
-reader must install the version supporting `pg-process-cwds --references`.
+A missing inventory source protects the path. On Linux the unprivileged
+inventory keeps readable working directories, executables, open and mapped
+files, and Cargo target allocations. It reports unreadable processes by PID
+and name when available and continues inspecting the remaining processes.
 
 The approved quarantine step records the move in a private receipt under
 `STATE/reap-quarantine` and preserves local and remote refs. The source and
@@ -199,8 +200,9 @@ See [the environment example](../deploy/systemd/hand-writer-reaper.env.example).
 The timer runs `pg-worktree-sweep --reap-hand-writers` before the worktree
 approval report. Unavailable hand-writer safety evidence fails this pre-start
 command and stops the approval report for that timer run. The pass uses GitHub
-authentication for each clone's origin and the existing privileged process
-reader where needed.
+authentication for each clone's origin and the shared observable Linux process
+inventory for local evidence. A usable inventory includes at least one working
+directory. Read failures for individual processes leave the remaining evidence usable.
 
 Hand-writer cleanup starts in report-only mode for both the scheduled reaper
 and the host-sync cache pass.
@@ -247,6 +249,10 @@ unlink. A kept cache also keeps its enclosing clone. The host-sync pass
 considers only the caches.
 
 ### Hand-writer target hygiene
+
+The scheduled Linux hygiene pass uses observable process evidence and applies a
+24-hour idle floor, including to recognized temporary test trees. Its host
+release switch and first-pass preview are described in [host tools](host-tools.md#host-deletion-release).
 
 `pg-disk-hygiene --apply` uses the same configured roots for rebuildable
 `rust/target` directories. It verifies the Cargo cache tag and Git's ignored,

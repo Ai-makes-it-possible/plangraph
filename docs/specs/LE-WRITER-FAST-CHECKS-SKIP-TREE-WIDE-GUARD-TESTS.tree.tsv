@@ -11,3 +11,9 @@ docs/ci-gate.md	write	-	required observation	changed
 docs/TESTING.md	write	-	guard fixture and reproduction	changed
 changelog.d/LE-WRITER-FAST-CHECKS-SKIP-TREE-WIDE-GUARD-TESTS.md	write	-	release note	new
 rust/plangraph-cli/src/ci_select/gate-golden.json	write	-	required, skipped, text-only and tested-reuse gate cases	changed
+rust/plangraph-cli/tests/ci_select_entry/tree_guards.rs	write	-	Installed pytest, affected wrapper and forged guard-mode fixtures	changed
+rust/plangraph-cli/tests/ci_workflow_rules/spec_only.rs	write	-	Replay failed selection and the docs-only guard job	changed
+rust/plangraph-cli/tests/ci_workflow_rules/tree_reuse.rs	write	-	Pin unchanged base argv, trusted coordinates and fresh queue coverage	changed
+rust/plangraph-cli/src/ci_select/repository_guards.rs	write	-	Exercise the early guard inventory for granted PR prechecks	changed
+rust/plangraph-cli/src/fast_check_gate.rs	write	-	Exercise the writer plan for gate-edit regressions	changed
+docs/host-tools.md	write	-	Keep the pytest quoting fixture note separate from the sccache trial	changed

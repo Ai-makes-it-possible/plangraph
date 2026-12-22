@@ -1,46 +1,8 @@
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
-/// Run the installed CLI shape with an isolated working directory and configuration.
-fn spec(repo: &Path, args: &[&str]) -> Output {
-    spec_command(repo, args).output().unwrap()
-}
-
-/// Prepare a CLI invocation so a fixture can supply its own Keeper endpoint.
-fn spec_command(repo: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
-    command
-        .current_dir(repo)
-        .env("PLANGRAPH_ENV_FILE", repo.join("isolated.env"))
-        .args(["spec"])
-        .args(args);
-    command
-}
-
-/// Create a base commit in a private repository for staged spec files.
-fn fixture_repo() -> tempfile::TempDir {
-    let repo = tempfile::tempdir().unwrap();
-    let root = repo.path();
-    for args in [
-        ["init", "-q"].as_slice(),
-        &["commit", "--allow-empty", "-qm", "base"],
-    ] {
-        assert!(Command::new("git")
-            .envs([
-                ("GIT_AUTHOR_NAME", "Fixture"),
-                ("GIT_AUTHOR_EMAIL", "fixture@example.test"),
-                ("GIT_COMMITTER_NAME", "Fixture"),
-                ("GIT_COMMITTER_EMAIL", "fixture@example.test"),
-            ])
-            .current_dir(root)
-            .args(args)
-            .status()
-            .unwrap()
-            .success());
-    }
-    repo
-}
+use prerequisite_fixture::{repo as fixture_repo, spec};
 
 /// Start a spec from one YAML item, preserving its link and identifying missing design inputs.
 #[test]
@@ -146,12 +108,15 @@ fn spec_start_links_keeper_references_without_replacing_the_note() {
                 body.len()).unwrap();
         }
     });
-    let result = spec_command(root, &["start", "demo:SAMPLE", ".", "plan.yaml", "--link"])
-        .env("PG_URL", format!("http://{address}"))
-        .env("PG_TOKEN_FILE", token_file)
-        .env("NO_PROXY", "*")
-        .output()
-        .unwrap();
+    let result = prerequisite_fixture::spec_command(
+        root,
+        &["start", "demo:SAMPLE", ".", "plan.yaml", "--link"],
+    )
+    .env("PG_URL", format!("http://{address}"))
+    .env("PG_TOKEN_FILE", token_file)
+    .env("NO_PROXY", "*")
+    .output()
+    .unwrap();
     assert!(
         result.status.success(),
         "{}",
@@ -326,3 +291,8 @@ fn spec_render_rejects_invalid_rows_and_digests() {
         "{stderr}"
     );
 }
+
+#[path = "keeper_merge_refresh/prerequisites/fixture.rs"]
+mod prerequisite_fixture;
+
+include!("spec_tools/prerequisites.rs");

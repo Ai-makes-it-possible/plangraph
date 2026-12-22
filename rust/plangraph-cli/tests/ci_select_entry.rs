@@ -15,6 +15,8 @@ mod replay;
 mod selection;
 #[path = "../../test_support/python.rs"]
 mod test_python;
+#[path = "ci_select_entry/tree_guards.rs"]
+mod tree_guards;
 
 /// Make a Git fixture without using the caller's hooks or configuration.
 fn git(root: &Path, args: &[&str]) {

@@ -101,6 +101,7 @@ See [General skills and project fits](docs/general-skills.md) when setting up th
 - `skills/plangraph-spawn/SKILL.md`: before you dispatch an agent to a host with a card.
 - `skills/structured-memory/SKILL.md`: at session start, before a decision and when a durable
   fact appears or changes: recall, remember and supersede in the shared memory graph via `og-memory`.
+- `skills/host-setup/SKILL.md`: when a new or reinstalled computer should join the fleet as a placement host, or a host leaves it.
 - `skills/mcp-servers-setup/SKILL.md`: when an MCP server is missing or misbehaves.
 - `skills/skill-writer/SKILL.md`: before you write a new skill or change an existing one.
 - `skills/evidence-acquisition/SKILL.md`: before and after a change that is meant to raise

@@ -22,6 +22,44 @@ macro_rules! isolated_fixture {
 
 const CARGO_FIXTURE: &str = env!("CARGO_BIN_EXE_live_probe_child");
 
+/// A real service-account proc scan publishes its preview with no fixture reader.
+#[test]
+fn real_proc_hygiene_publishes_a_preview_as_an_unprivileged_user() {
+    // SAFETY: geteuid has no preconditions.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let (fixture, repo, roots) = fixture();
+    let target = aged_rust_target(&roots.join("clean"), 8192);
+    let mut command = pressure_cli(
+        fixture.path(),
+        &repo,
+        &roots,
+        Path::new("unused"),
+        "state",
+        "--dry-run",
+    );
+    command
+        .env_remove("PG_PROCESS_CWD_READER")
+        .env_remove("PG_PROCESS_INVENTORY");
+    let witness = fixture.path().join("unreadable-process");
+    fs::write(&witness, "").unwrap();
+    let report = support::with_unreadable_proc(CARGO_FIXTURE, &witness, |pid| {
+        let report = support::successful_report(&support::capture(&mut command));
+        assert_eq!(report["unreadable_processes"][pid.to_string()], "cargo");
+        report
+    });
+    assert_eq!(report["dry_run"], true);
+    assert_eq!(report["error"], serde_json::Value::Null);
+    assert!(!report["devices"].as_array().unwrap().is_empty());
+    assert!(report["would_free_bytes"].as_u64().unwrap() > 0);
+    assert!(target.is_dir());
+    assert!(fixture
+        .path()
+        .join("state/disk-hygiene-delete-preview.json")
+        .is_file());
+}
+
 /// The real CLI protects the busy checkout and private target and reclaims the idle sibling.
 #[test]
 fn active_build_in_a_keeps_only_a() {
@@ -71,6 +109,17 @@ fn run_pressure_cli(
     support::capture(&mut pressure_cli(home, repo, root, reader, state, mode))
 }
 
+/// Seed the previous preview for tests of an already released host.
+fn release_fixture(command: &mut Command, state: &Path) {
+    fs::create_dir_all(state).unwrap();
+    fs::write(
+        state.join("disk-hygiene-delete-preview.json"),
+        r#"{"paths":[],"would_free_bytes":0}"#,
+    )
+    .unwrap();
+    command.env("PG_DISK_HYGIENE_DELETE", "1");
+}
+
 /// Supply the CLI with only the paths and process evidence belonging to this case.
 fn pressure_cli(
     home: &Path,
@@ -100,6 +149,9 @@ fn pressure_cli(
         .env("PLANGRAPH_CARGO_TARGET_DIR", home.join("shared"))
         .env("PG_PROCESS_INVENTORY", "reader")
         .env("PG_PROCESS_CWD_READER", reader);
+    if mode == "--apply" {
+        release_fixture(&mut command, &home.join(state));
+    }
     command
 }
 
@@ -156,10 +208,6 @@ if [ -e "$0.seen" ]; then echo '{busy}'; else touch "$0.seen"; echo '{empty}'; f
                 row["path"] == path.to_str().unwrap() && row["reason"] == reason));
         }
         let outbox = state.join("watchdog/outbox");
-        if mode == "--dry-run" {
-            assert!(!outbox.exists());
-            continue;
-        }
         let entries: Vec<_> = fs::read_dir(outbox).unwrap().map(Result::unwrap).collect();
         assert_eq!(entries.len(), 1);
         let event = read(entries[0].path());
@@ -171,12 +219,22 @@ if [ -e "$0.seen" ]; then echo '{busy}'; else touch "$0.seen"; echo '{empty}'; f
                 output
             );
             assert_eq!(event["process_reader"], report["process_reader"]);
-            assert!(!String::from_utf8_lossy(&output.stderr).contains("disk hygiene zero progress"));
+            assert!(
+                !String::from_utf8_lossy(&output.stderr).contains("disk hygiene zero progress on ")
+            );
         }
         if old {
             assert_eq!(report["error"], report["process_reader"]);
+        } else if mode == "--dry-run" {
+            assert!(report["error"].is_null());
         } else {
-            assert_eq!(report["error"], "disk hygiene zero progress");
+            assert_eq!(
+                report["error"],
+                format!(
+                    "disk hygiene zero progress on {}",
+                    event["mount"].as_str().unwrap()
+                )
+            );
         }
         let kept = event["kept"].as_array().unwrap();
         assert_eq!(kept.len(), 5);
@@ -387,7 +445,9 @@ fn disk_hygiene_missing_or_malformed_pin_and_live_state_abort() {
     assert!(Guards::load(&pins, tmp.path()).is_err());
     fs::write(&pins, "[]").unwrap();
     fs::create_dir_all(tmp.path().join("runs/run-active")).unwrap();
-    assert!(Guards::load(&pins, tmp.path()).is_err());
+    assert!(Guards::load(&pins, tmp.path())
+        .unwrap()
+        .protects(&tmp.path().join("runs/run-active")));
     fs::write(
         tmp.path().join("runs/run-active/record.json"),
         "{\"status\":\"running\",\"cwd\":17}",
@@ -530,6 +590,7 @@ fn disk_hygiene_guard_failure_replaces_stale_healthy_report() {
     let pins = tmp.path().join("pins.json");
     fs::write(&pins, "[]").unwrap();
     fs::create_dir_all(tmp.path().join("runs/stray")).unwrap();
+    fs::write(tmp.path().join("runs/stray/record.json"), "malformed").unwrap();
     let output = support::capture(
         hygiene_command(tmp.path())
             .arg("--repo")
@@ -547,10 +608,7 @@ fn disk_hygiene_guard_failure_replaces_stale_healthy_report() {
     let row: serde_json::Value =
         serde_json::from_slice(&fs::read(tmp.path().join("disk-hygiene.json")).unwrap()).unwrap();
     assert_eq!(row["alarm"], true);
-    assert!(row["error"]
-        .as_str()
-        .unwrap()
-        .contains("record unavailable"));
+    assert!(row["error"].as_str().unwrap().contains("expected value"));
 }
 
 /// Check large ignored caches without listing every file through Git.
@@ -725,7 +783,10 @@ fn outbox_failure_keeps_the_pressure_report() {
     let (saved, queued) = report.persist(state, || Ok("fixture-worker".into()));
     assert!(queued.is_err());
     let row: serde_json::Value = serde_json::from_slice(&saved.unwrap()).unwrap();
-    assert_eq!(row["error"], "disk hygiene zero progress");
+    assert_eq!(
+        row["error"],
+        format!("disk hygiene zero progress on {}", state.display())
+    );
 }
 
 #[path = "disk_hygiene/protected_projects.rs"]

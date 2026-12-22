@@ -1,4 +1,4 @@
-use super::{fast_checks_with_fixture_target, fs, git};
+use super::{fast_checks_with_fixture_target, fs, gate_fixture, git};
 
 /// An early Rust failure still runs pytest and records both failing nodes.
 #[cfg(unix)]
@@ -9,7 +9,7 @@ fn red_test_steps_report_every_failure_but_clippy_stops_the_tests() {
     let root = fixture.path();
     let build = tempfile::tempdir().unwrap();
     git(root, &["init", "-q"]);
-    fs::create_dir_all(root.join("tools")).unwrap();
+    gate_fixture::install(root);
     fs::write(root.join("tools/ci_select.py"), "").unwrap();
     for (path, text) in [
         ("rust/Cargo.toml", "[workspace]\nmembers = ['case']\n"),
@@ -75,7 +75,7 @@ esac
             .output()
             .unwrap()
     };
-    git(root, &["add", "tools/ci_select.py"]);
+    git(root, &["add", "tools"]);
     git(root, &["commit", "-qm", "base"]);
     let both = run("", "");
     let stdout = String::from_utf8_lossy(&both.stdout);
